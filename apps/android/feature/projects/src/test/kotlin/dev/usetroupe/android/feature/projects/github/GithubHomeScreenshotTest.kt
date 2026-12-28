@@ -1,13 +1,23 @@
 package dev.usetroupe.android.feature.projects.github
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.projects.shell.ScopeLink
 import dev.usetroupe.android.feature.projects.shell.ShellSamples
 import dev.usetroupe.android.feature.projects.shell.Tab
 import dev.usetroupe.android.feature.projects.shell.TroupeTabBar
 import dev.usetroupe.android.feature.projects.shell.scope
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -15,11 +25,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/**
- * The GitHub tab at 412x915 dp, named after the mockup frames they match (`g-home.png`,
- * `g-issues.png`, `g-signin.png`). Dark by default, light for the list and the sign-in card.
- * Reduced motion is on so the spinners hold still.
- */
+/** The GitHub tab at 412x915 dp; `t_git_*` is the mockup's `t-git`. Reduced motion holds the spinners still. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w412dp-h915dp-xxhdpi")
@@ -27,56 +33,121 @@ class GithubHomeScreenshotTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private fun capture(name: String, state: GithubHomeUiState, dark: Boolean = true) {
-        composeRule.setContent {
+    private val events = mutableListOf<GithubHomeEvent>()
+
+    private fun show(
+        state: GithubHomeUiState,
+        dark: Boolean = true,
+        link: ScopeLink = ScopeLink.Online,
+        fontScale: Float = 1f,
+        menuOn: GithubFilterKind? = null,
+    ) = composeRule.setContent {
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
             TroupeTheme(dark = dark, reducedMotion = true) {
                 GithubHomeScreen(
                     state = state,
-                    scope = ShellSamples.home().scope(Tab.GitHub),
-                    onEvent = {},
+                    scope = ShellSamples.home().scope(Tab.GitHub).copy(link = link),
+                    onEvent = { events += it },
                     tabBar = { TroupeTabBar(current = Tab.GitHub, attentionCount = 1, onSelect = {}) },
+                    menuOn = menuOn,
                 )
             }
         }
+    }
+
+    private fun capture(
+        name: String,
+        state: GithubHomeUiState,
+        dark: Boolean = true,
+        link: ScopeLink = ScopeLink.Online,
+        fontScale: Float = 1f,
+        menuOn: GithubFilterKind? = null,
+    ) {
+        show(state, dark, link, fontScale, menuOn)
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
     }
 
     @Test
-    fun prsDark() = capture("g_home_dark", GithubHomeSamples.prs())
+    fun pullsDark() = capture("t_git_dark", GithubHomeSamples.pulls())
 
     @Test
-    fun prsLight() = capture("g_home_light", GithubHomeSamples.prs(), dark = false)
+    fun pullsLight() = capture("t_git_light", GithubHomeSamples.pulls(), dark = false)
 
     @Test
-    fun issuesDark() = capture("g_issues_dark", GithubHomeSamples.issues())
+    fun issuesDark() = capture("t_git_issues_dark", GithubHomeSamples.issues())
 
     @Test
-    fun checksDark() = capture("g_home_checks_dark", GithubHomeSamples.checks())
+    fun checksDark() = capture("t_git_checks_dark", GithubHomeSamples.checks())
 
     @Test
-    fun signedOutDark() = capture("g_signin_dark", GithubHomeSamples.signedOut())
+    fun awayDark() = capture("t_git_away_dark", GithubHomeSamples.away(), link = ScopeLink.Offline)
 
     @Test
-    fun signedOutLight() = capture("g_signin_light", GithubHomeSamples.signedOut(), dark = false)
+    fun awayLight() = capture("t_git_away_light", GithubHomeSamples.away(), dark = false, link = ScopeLink.Offline)
 
     @Test
-    fun cliMissingDark() = capture("g_cli_missing_dark", GithubHomeSamples.cliMissing())
+    fun crowdedDark() = capture("t_git_crowded_dark", GithubHomeSamples.crowded())
 
     @Test
-    fun notGithubDark() = capture("g_not_github_dark", GithubHomeSamples.notGithub())
+    @Config(qualifiers = "w360dp-h780dp-xxhdpi")
+    fun crowdedBigTextDark() = capture("t_git_bigtext_dark", GithubHomeSamples.crowded(), fontScale = 2f)
 
     @Test
-    fun emptyDark() = capture("g_home_empty_dark", GithubHomeSamples.empty())
+    fun signedOutDark() = capture(
+        "t_git_signin_dark",
+        GithubHomeSamples.note("Sign in to GitHub on Studio to see its pull requests and issues here.", GithubHelp.SignIn),
+    )
 
     @Test
-    fun loadingDark() = capture("g_home_loading_dark", GithubHomeSamples.loading())
+    fun signedOutLight() = capture(
+        "t_git_signin_light",
+        GithubHomeSamples.note("Sign in to GitHub on Studio to see its pull requests and issues here.", GithubHelp.SignIn),
+        dark = false,
+    )
 
     @Test
-    fun failedDark() = capture("g_home_failed_dark", GithubHomeSamples.failed())
+    fun toolMissingDark() = capture(
+        "t_git_notool_dark",
+        GithubHomeSamples.note("Studio needs the GitHub command line tool, gh, for this tab.", GithubHelp.HowToInstall),
+    )
 
     @Test
-    fun stateSheetDark() = capture("g_filter_state_dark", GithubHomeSamples.filterSheet())
+    fun notGithubDark() = capture("t_git_notgithub_dark", GithubHomeSamples.note("This project is not on GitHub.", GithubHelp.OtherProject))
 
     @Test
-    fun labelsSheetDark() = capture("g_filter_labels_dark", GithubHomeSamples.labelsSheet())
+    fun emptyDark() = capture(
+        "t_git_empty_dark",
+        GithubHomeSamples.note("No pull request is open in this project.", GithubHelp.OpenOnGithub, listing = true),
+    )
+
+    @Test
+    fun searchingDark() = capture("t_git_search_dark", GithubHomeSamples.searching())
+
+    @Test
+    fun staleDark() = capture("t_git_stale_dark", GithubHomeSamples.stale())
+
+    @Test
+    fun stateFilterDark() = capture("t_git_filter_state_dark", GithubHomeSamples.pulls(), menuOn = GithubFilterKind.State)
+
+    @Test
+    fun awayTheListIsReadOnlyAndSaysWhy() {
+        show(GithubHomeSamples.away(), link = ScopeLink.Offline)
+        composeRule.onNodeWithText("This is what the phone read before Studio went offline.").assertExists()
+        composeRule.onNodeWithText("Add dark mode to settings", substring = true).assertExists()
+        composeRule.onNodeWithContentDescription("Search GitHub").assertIsNotEnabled()
+
+        composeRule.onNodeWithContentDescription("More for GitHub").performClick()
+        composeRule.onNodeWithText("Refresh").assertIsNotEnabled()
+        composeRule.onNodeWithText("Open on GitHub").assertIsEnabled()
+    }
+
+    @Test
+    fun aFilterIsPickedBehindTheDots() {
+        show(GithubHomeSamples.pulls())
+        composeRule.onNodeWithContentDescription("More for GitHub").performClick()
+        composeRule.onNodeWithText("State").performClick()
+        composeRule.onNodeWithText("Merged").performClick()
+        assertEquals(listOf<GithubHomeEvent>(GithubHomeEvent.Pick(GithubFilterKind.State, "Merged")), events)
+        composeRule.onNodeWithText("Assignee").assertExists()
+    }
 }

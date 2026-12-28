@@ -3,6 +3,7 @@ package dev.usetroupe.android.feature.chat.github
 import dev.usetroupe.android.core.data.github.GithubGlyph
 import dev.usetroupe.android.core.data.github.GithubItemKind
 import dev.usetroupe.android.core.data.github.GithubMergeMethod
+import dev.usetroupe.android.core.design.ToastMessage
 
 /** PR, issue and checks states matching the mockup screens (`g-pr`, `g-merge`, `g-issue`, `g-checks`), for previews and screenshots. */
 object GithubItemSamples {
@@ -69,7 +70,7 @@ object GithubItemSamples {
         ),
     )
 
-    val prReadOnly = pr.copy(readOnlyReason = "This computer lets this phone read GitHub but not change it.")
+    val prReadOnly = pr.copy(blocked = "This computer lets this phone read GitHub but not change it.")
 
     private val issueDetail = GithubIssueUi(
         header = GithubHeaderUi(
@@ -104,6 +105,19 @@ object GithubItemSamples {
 
     val issueHandOff = issue.copy(handOffs = listOf(GithubHandOff.StartWorking, GithubHandOff.Ask))
 
+    private const val AWAY = "This is what the phone read before Studio went offline."
+
+    val issueAway = issue.copy(blocked = AWAY, canHandOff = false)
+
+    val issueClosed = issue.copy(
+        body = GithubItemBody.Issue(issueDetail.copy(header = issueDetail.header.copy(pill = GithubPillUi(GithubGlyph.IssueDone, "Closed")), stateAction = "Reopen issue")),
+        toast = ToastMessage(id = 1, text = "Issue closed", action = "Undo"),
+    )
+
+    val issueRefused = issueComposer.copy(
+        composer = issueComposer.composer?.copy(error = "No answer came back. Look at the comments before you send it again."),
+    )
+
     val itemLoading = GithubItemUiState(kind = GithubItemKind.Pr, number = 128, title = "Pull request #128", repo = REPO)
 
     val itemFailed = itemLoading.copy(
@@ -132,7 +146,7 @@ object GithubItemSamples {
         subtitle = "Failed · CI · #128",
         subtitleTone = CheckTone.Failed,
         url = JOB_URL,
-        canAskToFix = true,
+        canHandOff = true,
         body = GithubChecksBody.Ready(
             failed = listOf(
                 GithubFailedCheckUi(

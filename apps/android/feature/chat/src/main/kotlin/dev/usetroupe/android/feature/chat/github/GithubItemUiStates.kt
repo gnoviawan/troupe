@@ -3,6 +3,7 @@ package dev.usetroupe.android.feature.chat.github
 import dev.usetroupe.android.core.data.github.GithubGlyph
 import dev.usetroupe.android.core.data.github.GithubItemKind
 import dev.usetroupe.android.core.data.github.GithubMergeMethod
+import dev.usetroupe.android.core.design.ToastMessage
 
 /** A check's result as a word: a dot for passed and failed, a muted spinner while running, never amber. */
 enum class CheckTone { Passed, Failed, Running, Skipped }
@@ -74,7 +75,8 @@ data class GithubIssueUi(
 sealed interface GithubItemBody {
     data object Loading : GithubItemBody
 
-    data class Failed(val message: String) : GithubItemBody
+    /** Without [retry] nothing on this phone helps: the computer is away. */
+    data class Failed(val message: String, val retry: Boolean = true) : GithubItemBody
 
     data class Pr(val pr: GithubPrUi) : GithubItemBody
 
@@ -103,9 +105,6 @@ enum class GithubHandOff(val title: String, val hint: String) {
     FixChecks("Fix the failing checks", "A new chat with the failed job's log"),
 }
 
-/** A result line after a write, with Undo for a close. */
-data class GithubToastUi(val text: String, val undo: Boolean = false)
-
 /** A PR (`g-pr`) or an issue (`g-issue`). */
 data class GithubItemUiState(
     val kind: GithubItemKind,
@@ -116,13 +115,15 @@ data class GithubItemUiState(
     val repo: String? = null,
     val body: GithubItemBody = GithubItemBody.Loading,
     val refreshing: Boolean = false,
-    /** Writes refused for this device, in words; null when it may write. */
-    val readOnlyReason: String? = null,
+    /** Why nothing here can be changed now, in words: the computer is away, or it lets this phone only look. */
+    val blocked: String? = null,
+    /** A new chat can start on the computer. */
+    val canHandOff: Boolean = true,
     val mergeSheet: GithubMergeSheetUi? = null,
     val composer: GithubComposerUi? = null,
-    /** The bot icon's sheet: what each hand-off does, in words. */
+    /** The Hand to an agent sheet: what each hand-off does, in words. */
     val handOffs: List<GithubHandOff>? = null,
-    val toast: GithubToastUi? = null,
+    val toast: ToastMessage? = null,
 )
 
 sealed interface GithubItemEvent {
@@ -197,15 +198,15 @@ data class GithubOtherChecksUi(val summary: String, val tone: CheckTone, val nam
 sealed interface GithubChecksBody {
     data object Loading : GithubChecksBody
 
-    data class Failed(val message: String) : GithubChecksBody
+    data class Failed(val message: String, val retry: Boolean = true) : GithubChecksBody
 
     /** [empty]: `This pull request has no checks.` */
     data class Ready(val failed: List<GithubFailedCheckUi>, val others: GithubOtherChecksUi?, val empty: String? = null) : GithubChecksBody
 }
 
 /**
- * A PR's checks (`g-checks`). With one failed job the bar names it (`e2e (chromium)`, `Failed · CI ·
- * #128`); otherwise it reads `Checks`. Ask to fix opens a new chat with the failed log.
+ * A PR's checks. With one failed job the header names it (`e2e (chromium)`, `Failed · CI · #128`);
+ * otherwise it reads `Checks`. Hand to an agent opens a new chat with the failed log.
  */
 data class GithubChecksUiState(
     val number: Long,
@@ -216,8 +217,10 @@ data class GithubChecksUiState(
     val refreshing: Boolean = false,
     /** The first failed check's page on GitHub, for the bar's external link. */
     val url: String? = null,
-    /** False hides Ask to fix: nothing failed. */
-    val canAskToFix: Boolean = false,
+    /** Something failed and a new chat can start on the computer. */
+    val canHandOff: Boolean = false,
+    /** The computer is not there: these checks are what the phone read last. */
+    val away: String? = null,
 )
 
 sealed interface GithubChecksEvent {

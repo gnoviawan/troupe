@@ -110,7 +110,7 @@ class TerminalConnectionTest {
 
         val second = connect(host.device("b"))
         advanceUntilIdle()
-        val joined = async { second.join("e2e-alpha", session.id, 80, 24) }
+        val joined = async { second.join("e2e-alpha", session.terminalId, 80, 24) }
         advanceUntilIdle()
         val screen = joined.await().ok().also { advanceUntilIdle() }.screen.value
         assertTrue(screen.lines.any { it.text == "ready" })

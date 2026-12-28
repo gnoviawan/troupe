@@ -43,6 +43,9 @@ class FakeGithubApi(private val now: Long = Fixtures.NOW) : GithubApi {
     /** Set to fail every list read with this code. */
     var failLists: String? = null
 
+    /** Set to fail the first question, whether the computer has GitHub here, with this code. */
+    var failContext: String? = null
+
     /** Set to refuse every write with this code. */
     var refuseWrites: String? = null
 
@@ -106,6 +109,7 @@ class FakeGithubApi(private val now: Long = Fixtures.NOW) : GithubApi {
 
     override suspend fun context(cwd: String): WorkspaceResult<GithubContext> {
         calls += "context"
+        failContext?.let { return WorkspaceResult.Failed(it, "context failed: $it") }
         return WorkspaceResult.Ok(GithubContext(auth, resolution))
     }
 

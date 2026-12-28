@@ -4,10 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.github.GithubApi
 import dev.usetroupe.android.core.data.github.GithubAssignee
-import dev.usetroupe.android.core.data.github.GithubAuth
 import dev.usetroupe.android.core.data.github.GithubCheckStatus
 import dev.usetroupe.android.core.data.github.GithubCloseReason
-import dev.usetroupe.android.core.data.github.GithubCodes
 import dev.usetroupe.android.core.data.github.GithubItemDetail
 import dev.usetroupe.android.core.data.github.GithubItemKind
 import dev.usetroupe.android.core.data.github.GithubItemState
@@ -18,6 +16,8 @@ import dev.usetroupe.android.core.data.github.GithubStateAction
 import dev.usetroupe.android.core.data.github.GithubStateFilter
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.isReadOnly
+import dev.usetroupe.android.core.design.ToastMessage
+import dev.usetroupe.android.feature.chat.github.CheckTone
 import dev.usetroupe.android.feature.chat.github.GithubChecksBody
 import dev.usetroupe.android.feature.chat.github.GithubChecksEvent
 import dev.usetroupe.android.feature.chat.github.GithubChecksUiState
@@ -32,20 +32,20 @@ import dev.usetroupe.android.feature.chat.github.GithubLogUi
 import dev.usetroupe.android.feature.chat.github.GithubMergeSheetUi
 import dev.usetroupe.android.feature.chat.github.GithubMergeUi
 import dev.usetroupe.android.feature.chat.github.GithubPrUi
-import dev.usetroupe.android.feature.chat.github.GithubToastUi
-import dev.usetroupe.android.feature.chat.github.CheckTone
-import dev.usetroupe.android.feature.projects.github.GithubChipUi
 import dev.usetroupe.android.feature.projects.github.GithubFilterKind
-import dev.usetroupe.android.feature.projects.github.GithubFilterSheet
-import dev.usetroupe.android.feature.projects.github.GithubFiltersUi
+import dev.usetroupe.android.feature.projects.github.GithubHelp
 import dev.usetroupe.android.feature.projects.github.GithubHomeBody
 import dev.usetroupe.android.feature.projects.github.GithubHomeEvent
 import dev.usetroupe.android.feature.projects.github.GithubHomeUiState
-import dev.usetroupe.android.feature.projects.github.GithubPick
 import dev.usetroupe.android.feature.projects.github.GithubSegment
+import dev.usetroupe.android.feature.projects.shell.ScopeLink
 import dev.usetroupe.android.session.SessionPort
+import java.time.ZoneId
+import java.util.Locale
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +55,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -63,7 +65,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * The GitHub tab (mockups `g-*`): the active project's repository through the computer's `gh`
+ * The GitHub tab: the active project's repository through the computer's `gh`
  * login. Every request goes through [dev.usetroupe.android.session.HostWorkspace.github], which
  * rides the host's `/ws` as `http.invoke`, so every route (LAN, tunnel, relay) serves this tab.
  * The host never streams GitHub changes, so lists read again on each visit and on pull to refresh.
@@ -73,16 +75,35 @@ class GithubViewModel(
     private val sessions: SessionPort,
     private val computerName: () -> String? = { null },
     private val clock: () -> Long = System::currentTimeMillis,
+    private val zone: ZoneId = ZoneId.systemDefault(),
+    private val locale: Locale = Locale.getDefault(),
 ) : ViewModel() {
     private val model = MutableStateFlow(GithubModel())
     private var opened = false
+    private var searching: Job? = null
+    private var toastSeq = 0L
+
+    /** Comments that are typed and not sent. They outlive the sheet and a look at another project. */
+    private val drafts = HashMap<Pair<Checkout, ItemKey>, String>()
 
     private val _nav = MutableSharedFlow<GithubNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<GithubNav> = _nav.asSharedFlow()
 
-    private val writable: Flow<Boolean> = combine(sessions.links, sessions.activeHostId) { links, id ->
-        ShellMapping.canWrite(id?.let { links[it] })
-    }
+    private val link: StateFlow<ScopeLink> = sessions.shownLink.map { it.inHeader(null, clock()).state }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ScopeLink.Connecting)
+
+    /** What this phone may do on the computer now. */
+    private data class Rights(val write: Boolean, val link: ScopeLink)
+
+    private val rights: Flow<Rights> = combine(sessions.links, sessions.activeHostId, link) { links, id, link ->
+        Rights(ShellMapping.canWrite(id?.let { links[it] }), link)
+    }.distinctUntilChanged()
+
+    private fun away(rights: Rights): String? = AwayWords.over(rights.link, computer())
+
+    /** Why nothing can be changed on GitHub, in words; null when it can. */
+    private fun blocked(m: GithubModel, rights: Rights): String? =
+        away(rights) ?: GithubMapping.READ_ONLY.takeIf { !rights.write || m.refusedWrites }
 
     private val checkouts: Flow<Checkout?> = sessions.workspace.flatMapLatest { workspace ->
         workspace?.projects?.map { projects ->
@@ -91,19 +112,43 @@ class GithubViewModel(
         } ?: flowOf(null)
     }.distinctUntilChanged()
 
-    val state: StateFlow<GithubHomeUiState> = model.map { homeUi(it) }
+    val state: StateFlow<GithubHomeUiState> = combine(model, rights, ::homeUi)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GithubHomeUiState())
 
     init {
         viewModelScope.launch {
             checkouts.collect { checkout ->
-                if (checkout != model.value.checkout) {
-                    model.value = GithubModel(checkout = checkout, method = model.value.method)
+                val before = model.value
+                if (checkout != before.checkout) {
+                    model.value = GithubModel(checkout = checkout, method = before.method)
+                    searching?.cancel()
                     if (checkout != null && opened) loadContext(refreshLists = false)
+                    // A page that came back with the app was asked for before the project was known.
+                    if (before.checkout == null) {
+                        before.items.keys.forEach { loadItem(it, refresh = false) }
+                        before.checks.keys.forEach { loadChecks(it, refresh = false) }
+                    }
                 }
             }
         }
+        viewModelScope.launch {
+            link.map(AwayWords::isAway).distinctUntilChanged().drop(1).filter { away -> !away }.collect { readAgain() }
+        }
     }
+
+    /** The computer is back: the lists, and the pages that could not be read without it. */
+    private fun readAgain() {
+        if (!opened) return
+        open()
+        model.value.items.filterValues { it.detail == null }.keys.forEach { loadItem(it, refresh = false) }
+        model.value.checks.filterValues { it.checks == null }.keys.forEach { loadChecks(it, refresh = false) }
+    }
+
+    private fun isAway(): Boolean = AwayWords.isAway(link.value)
+
+    private fun computer(): String = computerName() ?: "your computer"
+
+    private fun toast(text: String, action: String? = null, error: Boolean = false) = ToastMessage(++toastSeq, text, action, error)
 
     private val api: GithubApi? get() = sessions.workspace.value?.github
 
@@ -113,12 +158,16 @@ class GithubViewModel(
     fun open() {
         opened = true
         if (model.value.checkout == null) return
-        if (model.value.context == null) loadContext(refreshLists = false) else loadLists(refresh = false, reread = true)
+        when {
+            model.value.repoReady -> loadLists(refresh = false, reread = true)
+            // Back from the sign-in or from another project's folder: what the computer said before may be over.
+            else -> loadContext(refreshLists = false, quiet = model.value.context != null)
+        }
     }
 
-    /** The setup card's 15 s re-check (`GithubPanel.tsx:34-35,95-100`). */
+    /** While the tab says what is missing it looks again every 15 s (`GithubPanel.tsx:34-35,95-100`). */
     fun poll() {
-        if (model.value.checkout != null && !model.value.repoReady) loadContext(refreshLists = false, quiet = true)
+        if (model.value.checkout != null && !model.value.repoReady && !isAway()) loadContext(refreshLists = false, quiet = true)
     }
 
     fun onEvent(event: GithubHomeEvent) {
@@ -129,13 +178,9 @@ class GithubViewModel(
                 loadLists(refresh = false)
             }
             GithubHomeEvent.Refresh -> if (model.value.repoReady) loadLists(refresh = true) else loadContext(refreshLists = true)
-            is GithubHomeEvent.OpenSheet -> {
-                model.update { it.copy(sheet = event.kind) }
-                if (event.kind == GithubFilterKind.Label && model.value.meta == null) loadMeta()
-            }
-            GithubHomeEvent.CloseSheet -> model.update { it.copy(sheet = null) }
+            GithubHomeEvent.LoadLabels -> if (model.value.meta == null) loadMeta()
             is GithubHomeEvent.Pick -> {
-                model.update { m -> m.copy(sheet = null, chips = pick(m, event.kind, event.id)) }
+                model.update { m -> m.copy(chips = pick(m, event.kind, event.id)) }
                 loadLists(refresh = false)
             }
             is GithubHomeEvent.ToggleLabel -> {
@@ -145,10 +190,7 @@ class GithubViewModel(
                 }
                 loadLists(refresh = false)
             }
-            GithubHomeEvent.ClearLabels -> {
-                model.update { it.copy(chips = it.chips.copy(labels = emptySet())) }
-                loadLists(refresh = false)
-            }
+            GithubHomeEvent.ClearFilters -> clearFilters()
             is GithubHomeEvent.Open -> {
                 val row = event.row
                 if (model.value.segment == GithubSegment.Checks) {
@@ -157,21 +199,42 @@ class GithubViewModel(
                     _nav.tryEmit(GithubNav.OpenItem(row.kind, row.number))
                 }
             }
-            GithubHomeEvent.CheckAgain -> loadContext(refreshLists = true)
-            is GithubHomeEvent.CopyCommand -> {
-                model.update { it.copy(copiedCommand = true) }
-                _nav.tryEmit(GithubNav.Copy(event.command))
-            }
+            is GithubHomeEvent.Help -> help(event.help)
             GithubHomeEvent.OpenOnGithub -> repoUrl()?.let { _nav.tryEmit(GithubNav.OpenUrl(it)) }
             is GithubHomeEvent.SearchOpen -> {
-                val clear = !event.open && model.value.chips.search.isNotEmpty()
-                model.update { it.copy(searchOpen = event.open, chips = if (event.open) it.chips else it.chips.copy(search = "")) }
-                if (clear) loadLists(refresh = false)
+                model.update { it.copy(searchOpen = event.open) }
+                if (!event.open) search("", after = 0)
             }
-            is GithubHomeEvent.Search -> {
-                model.update { it.copy(chips = it.chips.copy(search = event.query)) }
-                loadLists(refresh = false)
-            }
+            is GithubHomeEvent.Search -> search(event.query, after = SEARCH_AFTER_MS)
+        }
+    }
+
+    /** The lists follow the typing when it rests, so a word is one question to GitHub and not one per letter. */
+    private fun search(query: String, after: Long) {
+        model.update { it.copy(search = query) }
+        searching?.cancel()
+        searching = viewModelScope.launch {
+            delay(after)
+            if (model.value.chips.search == query) return@launch
+            model.update { it.copy(chips = it.chips.copy(search = query)) }
+            loadLists(refresh = false)
+        }
+    }
+
+    private fun clearFilters() {
+        searching?.cancel()
+        model.update { it.copy(chips = GithubChips(), search = "", searchOpen = false) }
+        loadLists(refresh = false)
+    }
+
+    private fun help(help: GithubHelp) {
+        when (help) {
+            GithubHelp.ChooseProject, GithubHelp.OtherProject -> _nav.tryEmit(GithubNav.OpenProjects)
+            GithubHelp.SignIn -> _nav.tryEmit(GithubNav.SignIn(GithubMapping.signInCommand(model.value.context?.auth)))
+            GithubHelp.HowToInstall -> _nav.tryEmit(GithubNav.OpenUrl(INSTALL_URL))
+            GithubHelp.CheckAgain, GithubHelp.TryAgain -> if (model.value.repoReady) loadLists(refresh = true) else loadContext(refreshLists = true)
+            GithubHelp.ClearFilters -> clearFilters()
+            GithubHelp.OpenOnGithub -> repoUrl()?.let { _nav.tryEmit(GithubNav.OpenUrl(it)) }
         }
     }
 
@@ -201,7 +264,7 @@ class GithubViewModel(
             model.update { m ->
                 if (m.checkout != checkout) return@update m
                 when (result) {
-                    is WorkspaceResult.Ok -> m.copy(context = result.value, contextError = null, checking = false, copiedCommand = false)
+                    is WorkspaceResult.Ok -> m.copy(context = result.value, contextError = null, checking = false)
                     is WorkspaceResult.Failed -> if (quiet && m.context != null) m.copy(checking = false) else m.copy(contextError = result, checking = false)
                 }
             }
@@ -265,110 +328,52 @@ class GithubViewModel(
         }
     }
 
-    private fun homeUi(m: GithubModel): GithubHomeUiState {
+    private fun homeUi(m: GithubModel, rights: Rights): GithubHomeUiState {
         val now = clock()
-        if (m.checkout == null) return GithubHomeUiState(body = GithubHomeBody.NoProject)
-        val context = m.context
-        if (context == null) {
-            val error = m.contextError
-            return GithubHomeUiState(body = if (error == null) GithubHomeBody.Loading else GithubHomeBody.Failed(GithubMapping.failure(error)))
+        val away = away(rights)
+        if (m.checkout == null) {
+            return GithubHomeUiState(body = GithubHomeBody.Note("Choose a project to see its pull requests and issues.", GithubHelp.ChooseProject))
         }
-        val repo = (context.repo as? GithubRepo.Resolved)?.origin
-        val setup = GithubMapping.setup(context.auth, context.repo is GithubRepo.NotGithub, computerName() ?: "your computer")
-        if (setup != null) {
-            return GithubHomeUiState(
-                body = GithubHomeBody.Setup(setup.copy(checking = m.checking, copied = m.copiedCommand)),
-                repo = repo?.slug,
-                signedOut = context.auth is GithubAuth.SignedOut,
-            )
+        val nothingRead = GithubHomeBody.Note(AwayWords.instead("Pull requests and issues", computer()))
+        val context = m.context
+        val repo = (context?.repo as? GithubRepo.Resolved)?.origin?.slug
+        if (!m.repoReady) {
+            val setup = context?.let { GithubMapping.setup(it.auth, it.repo is GithubRepo.NotGithub, computer(), rights.write) }
+            val body = when {
+                away != null -> nothingRead
+                m.checking -> GithubHomeBody.Loading
+                setup != null -> setup
+                m.contextError != null -> GithubMapping.failed(m.contextError, computer())
+                else -> GithubHomeBody.Loading
+            }
+            return GithubHomeUiState(body = body, repo = repo, setup = setup != null)
         }
         val queries = GithubMapping.queries(m.segment, m.chips)
         val docs = queries.associate { it.role to m.lists[it.filter] }
         val loaded = docs.mapNotNull { (role, doc) -> doc?.list?.let { role to it.items } }.toMap()
-        val sections = GithubMapping.sections(m.segment, loaded, now)
+        val sections = GithubMapping.sections(m.segment, loaded, { GithubMapping.time(it, now, zone, locale) }, now)
         val firstError = docs.values.firstNotNullOfOrNull { it?.error }
         val body = when {
-            sections == null && firstError != null -> GithubHomeBody.Failed(GithubMapping.failure(firstError))
+            sections == null && away != null -> nothingRead
+            sections == null && firstError != null && docs.values.none { it?.loading == true } -> GithubMapping.failed(firstError, computer())
             sections == null -> GithubHomeBody.Loading
-            sections.isEmpty() -> GithubHomeBody.Items(emptyList(), GithubMapping.emptyText(m.segment, m.chips))
+            sections.isEmpty() -> GithubMapping.empty(m.segment, m.chips)
             else -> GithubHomeBody.Items(sections)
         }
-        val openPulls = m.lists[GithubMapping.pullQueries(m.chips.copy(prState = GithubStateFilter.Open)).first().filter]?.list
-        val openIssues = m.lists[GithubMapping.issueQueries(m.chips.copy(issueState = GithubStateFilter.Open)).first().filter]?.list
         val primary = docs[queries.first().role]
-        val stale = primary?.error?.takeIf { primary.list != null }?.let {
-            val age = GithubMapping.shortAge(primary.list!!.fetchedAt, now)
-            "${if (it.code == GithubCodes.RATE_LIMITED) "GitHub rate limit reached." else "Couldn't refresh."} Showing the list from ${if (age == "now" || age.isEmpty()) "just now" else "$age ago"}."
-        }
+        val stale = primary?.error?.let { error -> primary.list?.let { GithubMapping.stale(error, it.fetchedAt, now) } }
         return GithubHomeUiState(
             body = body,
-            repo = repo?.slug,
+            repo = repo,
             segment = m.segment,
-            pullCount = openPulls?.items?.size,
-            issueCount = openIssues?.items?.size,
             listing = true,
-            filters = filtersUi(m),
+            filters = GithubMapping.filters(m.segment, m.chips, m.meta, m.metaError),
+            filterLine = GithubMapping.filterLine(m.segment, m.chips),
             refreshing = m.refreshing,
-            footer = if (body is GithubHomeBody.Items) GithubMapping.footer(primary?.list?.fetchedAt, now) else null,
-            notice = stale ?: GithubMapping.loginNotice(context.auth),
-            sheet = sheetUi(m),
+            notice = stale ?: context?.auth?.let(GithubMapping::loginNotice),
+            away = away.takeIf { sections != null },
             searchOpen = m.searchOpen,
-            search = m.chips.search,
-        )
-    }
-
-    private fun stateOptions(segment: GithubSegment): List<Pair<GithubStateFilter, String>> = when (segment) {
-        GithubSegment.Issues -> listOf(GithubStateFilter.Open to "Open", GithubStateFilter.Closed to "Closed", GithubStateFilter.All to "All states")
-        else -> listOf(
-            GithubStateFilter.Open to "Open",
-            GithubStateFilter.Draft to "Draft",
-            GithubStateFilter.Merged to "Merged",
-            GithubStateFilter.Closed to "Closed",
-            GithubStateFilter.All to "All states",
-        )
-    }
-
-    private fun currentState(m: GithubModel) = if (m.segment == GithubSegment.Issues) m.chips.issueState else m.chips.prState
-
-    private fun filtersUi(m: GithubModel): GithubFiltersUi? {
-        if (m.segment == GithubSegment.Checks) return null
-        val state = currentState(m)
-        val stateLabel = stateOptions(m.segment).firstOrNull { it.first == state }?.second ?: "Open"
-        val assignee = when (val a = m.chips.assignee) {
-            GithubAssignee.Anyone -> GithubChipUi("Mine", false)
-            GithubAssignee.Me -> GithubChipUi("Assigned to me", true)
-            GithubAssignee.Unassigned -> GithubChipUi("Unassigned", true)
-            is GithubAssignee.User -> GithubChipUi(a.login, true)
-        }
-        val labels = m.chips.labels
-        val label = when (labels.size) {
-            0 -> GithubChipUi("Label", false)
-            1 -> GithubChipUi(labels.first(), true)
-            else -> GithubChipUi("${labels.size} labels", true)
-        }
-        return GithubFiltersUi(GithubChipUi(stateLabel, state != GithubStateFilter.All), assignee, label)
-    }
-
-    private fun sheetUi(m: GithubModel): GithubFilterSheet? = when (m.sheet) {
-        null -> null
-        GithubFilterKind.State -> GithubFilterSheet.PickOne(
-            GithubFilterKind.State,
-            "State",
-            stateOptions(m.segment).map { (state, label) -> GithubPick(state.wire, label, state == currentState(m)) },
-        )
-        GithubFilterKind.Assignee -> GithubFilterSheet.PickOne(
-            GithubFilterKind.Assignee,
-            "Assignee",
-            listOf(
-                GithubPick("anyone", "Anyone", m.chips.assignee == GithubAssignee.Anyone),
-                GithubPick("me", "Assigned to me", m.chips.assignee == GithubAssignee.Me),
-                GithubPick("unassigned", "Unassigned", m.chips.assignee == GithubAssignee.Unassigned),
-            ),
-        )
-        GithubFilterKind.Label -> GithubFilterSheet.Labels(
-            options = m.meta?.labels.orEmpty().map { GithubPick(it.name, it.name, it.name in m.chips.labels) },
-            loading = m.meta == null && m.metaError == null,
-            error = m.metaError,
+            search = m.search,
         )
     }
 
@@ -381,7 +386,7 @@ class GithubViewModel(
             loadItem(key, refresh = false)
             if (kind == GithubItemKind.Pr) loadChecks(number, refresh = false)
         }
-        return combine(model, writable) { m, write -> itemUi(m, key, write) }.distinctUntilChanged()
+        return combine(model, rights) { m, rights -> itemUi(m, key, rights) }.distinctUntilChanged()
     }
 
     private fun loadItem(key: ItemKey, refresh: Boolean) {
@@ -418,8 +423,11 @@ class GithubViewModel(
                 if (event.on) GithubMergeAction.EnableAutoMerge(model.value.method) else GithubMergeAction.DisableAutoMerge,
                 if (event.on) "Auto-merge enabled" else "Auto-merge disabled",
             )
-            is GithubItemEvent.Composer -> updateItem(key) { it.copy(composer = if (event.open) it.composer ?: GithubComposerUi() else null) }
-            is GithubItemEvent.Draft -> updateItem(key) { it.copy(composer = (it.composer ?: GithubComposerUi()).copy(draft = event.text, error = null)) }
+            is GithubItemEvent.Composer -> composer(key, event.open)
+            is GithubItemEvent.Draft -> {
+                model.value.checkout?.let { drafts[it to key] = event.text }
+                updateItem(key) { it.copy(composer = (it.composer ?: GithubComposerUi()).copy(draft = event.text, error = null)) }
+            }
             GithubItemEvent.SendComment -> sendComment(key)
             GithubItemEvent.ToggleState -> {
                 val open = doc.detail?.item?.state == GithubItemState.Open || doc.detail?.item?.state == GithubItemState.Draft
@@ -427,7 +435,7 @@ class GithubViewModel(
             }
             GithubItemEvent.CloseNotPlanned -> setState(key, GithubStateAction.Close(GithubCloseReason.NotPlanned))
             GithubItemEvent.Undo -> doc.undo?.let { setState(key, it, undoable = false) }
-            GithubItemEvent.DismissToast -> updateItem(key) { it.copy(toast = null, undo = null) }
+            GithubItemEvent.DismissToast -> updateItem(key) { it.copy(toast = null) }
             is GithubItemEvent.HandOffSheet -> updateItem(key) { it.copy(handOffs = event.open) }
             is GithubItemEvent.HandOff -> {
                 updateItem(key) { it.copy(handOffs = false) }
@@ -436,7 +444,19 @@ class GithubViewModel(
             GithubItemEvent.OpenOnGithub -> doc.detail?.item?.url?.takeIf { it.isNotBlank() }?.let { _nav.tryEmit(GithubNav.OpenUrl(it)) }
             GithubItemEvent.CopyLink -> doc.detail?.item?.url?.takeIf { it.isNotBlank() }?.let {
                 _nav.tryEmit(GithubNav.Copy(it))
-                updateItem(key) { d -> d.copy(toast = GithubToastUi("Link copied")) }
+                updateItem(key) { d -> d.copy(toast = toast("Link copied")) }
+            }
+        }
+    }
+
+    /** A pull on the sheet closes it and keeps the text; while a comment is on its way the sheet stays. */
+    private fun composer(key: ItemKey, open: Boolean) {
+        val checkout = model.value.checkout ?: return
+        updateItem(key) { doc ->
+            when {
+                doc.composer?.sending == true -> doc
+                open -> doc.copy(composer = doc.composer ?: GithubComposerUi(draft = drafts[checkout to key].orEmpty()))
+                else -> doc.copy(composer = null)
             }
         }
     }
@@ -447,12 +467,13 @@ class GithubViewModel(
         updateItem(key) { it.copy(merging = true) }
         viewModelScope.launch {
             val result = api.merge(checkout.root, key.number, action)
-            updateItem(key) {
-                when (result) {
-                    is WorkspaceResult.Ok -> it.copy(merging = false, mergeSheet = false, toast = GithubToastUi(done))
-                    is WorkspaceResult.Failed -> it.copy(merging = false, toast = GithubToastUi(writeFailure(result, "GitHub refused the merge")))
-                }
+            if (model.value.checkout != checkout) return@launch
+            val said = when (result) {
+                is WorkspaceResult.Ok -> toast(done)
+                is WorkspaceResult.Failed -> toast(writeFailure(result, "GitHub refused the merge"), error = true)
             }
+            // The toast lies under the sheet, so a refusal closes it too.
+            updateItem(key) { it.copy(merging = false, mergeSheet = false, toast = said) }
             if (result is WorkspaceResult.Ok) {
                 loadItem(key, refresh = true)
                 loadLists(refresh = true)
@@ -468,6 +489,9 @@ class GithubViewModel(
         updateItem(key) { it.copy(composer = it.composer?.copy(sending = true, error = null)) }
         viewModelScope.launch {
             val result = api.comment(checkout.root, key.kind, key.number, draft)
+            if (result is WorkspaceResult.Ok) drafts.remove(checkout to key)
+            if (model.value.checkout != checkout) return@launch
+            val refused = (result as? WorkspaceResult.Failed)?.let { if (refuses(it)) GithubMapping.READ_ONLY else GithubMapping.commentFailure(it) }
             updateItem(key) { doc ->
                 when (result) {
                     is WorkspaceResult.Ok -> doc.copy(
@@ -475,7 +499,7 @@ class GithubViewModel(
                         detail = doc.detail?.let { d -> d.copy(comments = d.comments + result.value, item = d.item.copy(commentCount = d.item.commentCount + 1)) },
                     )
                     is WorkspaceResult.Failed -> doc.copy(
-                        composer = doc.composer?.copy(sending = false, error = writeFailure(result, "GitHub didn't accept the comment")),
+                        composer = doc.composer?.copy(sending = false, error = refused),
                     )
                 }
             }
@@ -488,23 +512,29 @@ class GithubViewModel(
         updateItem(key) { it.copy(stateBusy = true, toast = null, undo = null) }
         viewModelScope.launch {
             val result = api.setState(checkout.root, key.kind, key.number, action)
+            if (model.value.checkout != checkout) return@launch
             val noun = if (key.kind == GithubItemKind.Pr) "Pull request" else "Issue"
+            val said = when {
+                result is WorkspaceResult.Failed -> toast(writeFailure(result, "GitHub did not change it"), error = true)
+                action is GithubStateAction.Close -> toast("$noun closed", action = if (undoable) "Undo" else null)
+                else -> toast("$noun reopened")
+            }
             updateItem(key) {
                 when (result) {
                     is WorkspaceResult.Ok -> when (action) {
                         is GithubStateAction.Close -> it.copy(
                             stateBusy = false,
-                            toast = GithubToastUi("$noun closed", undo = undoable),
+                            toast = said,
                             undo = if (undoable) GithubStateAction.Reopen else null,
                             detail = it.detail?.let { d -> d.copy(item = d.item.copy(state = GithubItemState.Closed), stateReason = action.reason) },
                         )
                         GithubStateAction.Reopen -> it.copy(
                             stateBusy = false,
-                            toast = GithubToastUi("$noun reopened"),
+                            toast = said,
                             detail = it.detail?.let { d -> d.copy(item = d.item.copy(state = GithubItemState.Open), stateReason = null) },
                         )
                     }
-                    is WorkspaceResult.Failed -> it.copy(stateBusy = false, toast = GithubToastUi(writeFailure(result, "Couldn't change the state")))
+                    is WorkspaceResult.Failed -> it.copy(stateBusy = false, toast = said)
                 }
             }
             if (result is WorkspaceResult.Ok) {
@@ -515,11 +545,12 @@ class GithubViewModel(
     }
 
     private fun writeFailure(failed: WorkspaceResult.Failed, lead: String): String {
-        if (failed.isReadOnly()) {
-            model.update { it.copy(refusedWrites = true) }
-            return GithubMapping.READ_ONLY
-        }
+        if (refuses(failed)) return GithubMapping.READ_ONLY
         return "$lead: ${GithubMapping.failure(failed)}"
+    }
+
+    private fun refuses(failed: WorkspaceResult.Failed): Boolean = failed.isReadOnly().also { refused ->
+        if (refused) model.update { it.copy(refusedWrites = true) }
     }
 
     private fun handOff(key: ItemKey, handOff: GithubHandOff) {
@@ -544,13 +575,16 @@ class GithubViewModel(
         return GithubPrompts.fixChecks(repo, number, detail?.pr?.headRef.orEmpty(), checks, logs)
     }
 
-    private fun itemUi(m: GithubModel, key: ItemKey, write: Boolean): GithubItemUiState {
+    private fun itemUi(m: GithubModel, key: ItemKey, rights: Rights): GithubItemUiState {
         val now = clock()
         val doc = m.items[key] ?: ItemDoc()
         val detail = doc.detail
-        val canWrite = write && !m.refusedWrites
+        val away = away(rights)
+        val blocked = blocked(m, rights)
+        val canWrite = blocked == null
         val title = "${if (key.kind == GithubItemKind.Pr) "Pull request" else "Issue"} #${key.number}"
         val body = when {
+            detail == null && away != null -> GithubItemBody.Failed(AwayWords.instead(title, computer()), retry = false)
             detail == null && doc.error != null -> GithubItemBody.Failed(doc.error)
             detail == null -> GithubItemBody.Loading
             key.kind == GithubItemKind.Pr -> GithubItemBody.Pr(prUi(m, detail, doc, canWrite, now))
@@ -580,7 +614,8 @@ class GithubViewModel(
             repo = detail?.repo?.slug ?: (m.context?.repo as? GithubRepo.Resolved)?.origin?.slug,
             body = body,
             refreshing = doc.loading && detail != null,
-            readOnlyReason = if (canWrite) null else GithubMapping.READ_ONLY,
+            blocked = blocked.takeIf { detail != null },
+            canHandOff = rights.write && away == null,
             mergeSheet = if (doc.mergeSheet && detail != null && pr != null) {
                 GithubMergeSheetUi(
                     title = "Merge #${key.number} into ${pr.baseRef}",
@@ -604,8 +639,8 @@ class GithubViewModel(
         val open = detail.item.state == GithubItemState.Open
         return GithubPrUi(
             header = GithubMapping.header(detail, now),
-            headRef = pr?.headRef.orEmpty(),
-            baseRef = pr?.baseRef.orEmpty(),
+            headRef = oneLine(pr?.headRef.orEmpty()),
+            baseRef = oneLine(pr?.baseRef.orEmpty()),
             changes = pr?.let(GithubMapping::changes),
             checks = GithubMapping.checksRow(checks, detail.item.checks),
             mergeReason = if (pr != null && (open || detail.item.state == GithubItemState.Draft)) GithubMapping.mergeReason(detail.item.state, pr, checks) else null,
@@ -637,7 +672,7 @@ class GithubViewModel(
         // Ask to fix names the PR's head branch, which only the item carries.
         val pr = ItemKey(GithubItemKind.Pr, number)
         if (model.value.items[pr]?.detail == null) loadItem(pr, refresh = false)
-        return model.map { checksUi(it, number) }.distinctUntilChanged()
+        return combine(model, rights) { m, rights -> checksUi(m, number, rights) }.distinctUntilChanged()
     }
 
     private fun loadChecks(number: Long, refresh: Boolean) {
@@ -666,6 +701,7 @@ class GithubViewModel(
         val api = api ?: return
         viewModelScope.launch {
             val result = api.checkLog(checkout.root, jobId)
+            if (model.value.checkout != checkout) return@launch
             updateChecks(number) {
                 val doc = when (result) {
                     is WorkspaceResult.Ok -> LogDoc(log = result.value)
@@ -698,12 +734,14 @@ class GithubViewModel(
         }
     }
 
-    private fun checksUi(m: GithubModel, number: Long): GithubChecksUiState {
+    private fun checksUi(m: GithubModel, number: Long, rights: Rights): GithubChecksUiState {
+        val away = away(rights)
         val doc = m.checks[number] ?: ChecksDoc()
         val checks = doc.checks
         val failed = checks?.checks.orEmpty().filter { it.status == GithubCheckStatus.Failure }
         val one = failed.singleOrNull()
         val body = when {
+            checks == null && away != null -> GithubChecksBody.Failed(AwayWords.instead("The checks", computer()), retry = false)
             checks == null && doc.error != null -> GithubChecksBody.Failed(doc.error)
             checks == null -> GithubChecksBody.Loading
             checks.checks.isEmpty() -> GithubChecksBody.Ready(emptyList(), null, empty = "This pull request has no checks.")
@@ -738,7 +776,8 @@ class GithubViewModel(
             body = body,
             refreshing = doc.loading && checks != null,
             url = failed.firstNotNullOfOrNull { it.detailsUrl },
-            canAskToFix = failed.isNotEmpty(),
+            canHandOff = failed.isNotEmpty() && rights.write && away == null,
+            away = away.takeIf { checks != null },
         )
     }
 
@@ -749,5 +788,7 @@ class GithubViewModel(
     private companion object {
         /** Most failed job logs read for one PR, as the web client's Fix CI (`fix-ci.ts` FIX_CI_MAX_LOGS). */
         const val MAX_LOGS = 5
+        const val SEARCH_AFTER_MS = 300L
+        const val INSTALL_URL = "https://cli.github.com"
     }
 }

@@ -45,6 +45,12 @@ internal class NavScope(
         vms.shell.onEvent(event)
     }
 
+    /** A new chat in [projectId] with [draft] in its composer: terminal output, a pull request, an issue. */
+    fun newChatWith(projectId: String?, draft: String) {
+        vms.launcher.open(projectId, draft)
+        nav.openLauncher(projectId)
+    }
+
     fun copy(text: String) {
         val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
         clipboard.setPrimaryClip(ClipData.newPlainText("Troupe", text))

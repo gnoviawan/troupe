@@ -4,11 +4,23 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,7 +28,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Pull request, issue and checks at the mockup's 412x915 dp phone viewport (`g-pr`, `g-merge`, `g-issue`, `g-checks`). */
+/** Pull request, issue and checks at the mockup's 412x915 dp phone viewport. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
@@ -71,4 +83,53 @@ class GithubScreenshotTest {
 
     @Test
     fun itemFailedDark() = capture("g_item_failed_dark") { GithubItemScreen(GithubItemSamples.itemFailed, onEvent = {}) }
+
+    /** What was read last stays, the buttons are off, and one sentence says why. */
+    @Test
+    fun issueAwayDark() = capture("g_issue_away_dark") { GithubItemScreen(GithubItemSamples.issueAway, onEvent = {}) }
+
+    @Test
+    fun issueAwayLight() = capture("g_issue_away_light", dark = false) { GithubItemScreen(GithubItemSamples.issueAway, onEvent = {}) }
+
+    @Test
+    fun issueClosedDark() = capture("g_issue_closed_dark") { GithubItemScreen(GithubItemSamples.issueClosed, onEvent = {}) }
+
+    @Test
+    fun commentRefusedDark() = capture("g_issue_refused_dark") { GithubItemScreen(GithubItemSamples.issueRefused, onEvent = {}) }
+
+    @Test
+    fun prBigTextDark() = capture("g_pr_bigtext_dark") {
+        BigText { GithubItemScreen(GithubItemSamples.pr, onEvent = {}) }
+    }
+
+    @Test
+    fun aComputerThatIsAwayLeavesTheIssueToReadAndTurnsTheButtonsOff() {
+        composeRule.setContent { TroupeTheme { GithubItemScreen(GithubItemSamples.issueAway, onEvent = {}) } }
+        composeRule.onNodeWithText("This is what the phone read before Studio went offline.").assertExists()
+        composeRule.onNodeWithText("Comment").assertIsNotEnabled()
+        composeRule.onNodeWithText("Hand to an agent").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("More actions").performClick()
+        composeRule.onNodeWithText("Close issue").assertIsNotEnabled()
+        composeRule.onNodeWithText("Open on GitHub").assertIsEnabled()
+    }
+
+    @Test
+    fun aPullRequestAndAnIssueHaveTheSameTwoButtons() {
+        val events = mutableListOf<GithubItemEvent>()
+        var state by mutableStateOf(GithubItemSamples.pr)
+        composeRule.setContent { TroupeTheme { GithubItemScreen(state, onEvent = { events += it }) } }
+        composeRule.onNodeWithText("Comment").performClick()
+        composeRule.onNodeWithText("Hand to an agent").performClick()
+        state = GithubItemSamples.issue
+        composeRule.onNodeWithText("Comment").performClick()
+        composeRule.onNodeWithText("Hand to an agent").performClick()
+        val once = listOf(GithubItemEvent.Composer(true), GithubItemEvent.HandOffSheet(true))
+        assertEquals(once + once, events)
+    }
+
+    @Composable
+    private fun BigText(content: @Composable () -> Unit) {
+        val density = LocalDensity.current
+        CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f), content = content)
+    }
 }

@@ -9,9 +9,9 @@ private const val NON_JOINER = 0x200C
  * turn a name around or hide a part of it, and a prompt's private symbols draw as empty boxes, so none of
  * them stays. Gaps become one space, and what no phone can show is not measured.
  */
-internal fun oneLine(text: String): String = buildString {
+internal fun oneLine(text: String, longest: Int = LONGEST): String = buildString {
     var at = 0
-    while (at < text.length && length < LONGEST) {
+    while (at < text.length && length < longest) {
         val point = text.codePointAt(at)
         at += Character.charCount(point)
         when (Character.getType(point).toByte()) {
