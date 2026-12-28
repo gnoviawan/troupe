@@ -57,6 +57,7 @@ fn listed<'a>(pieces: &'a [Piece], words: &'a [String]) -> Listed<'a> {
     Listed {
         pieces,
         kept_back: 0,
+        unknown: 0,
         reached: None,
         is_partial: false,
         words,
@@ -79,6 +80,7 @@ fn a_list_says_where_when_who_asked_and_what_was_said() {
     ];
     let mut found = listed(&pieces, &[]);
     found.kept_back = 1;
+    found.unknown = 2;
     found.reached = Some(77);
     let (text, shown) = list_text(&crew(), &Place::Personal, &found, noon());
     assert_eq!(shown, 5);
@@ -96,6 +98,7 @@ fn a_list_says_where_when_who_asked_and_what_was_said() {
          [turn 812]\n\
          Read one in full: crew_look_back with its turn.\n\
          1 is left out because it may hold a password or a key.\n\
+         2 answers are left out because Troupe cannot tell what they were for.\n\
          Look further back: crew_look_back with before 77.\n\
          </troupe-look-back>"
     );
