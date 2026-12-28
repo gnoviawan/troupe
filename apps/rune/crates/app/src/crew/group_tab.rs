@@ -41,6 +41,7 @@ impl State {
         self.crew_ui.groups.in_code.from_home = home.then(|| id.to_owned());
         // A member's chat still on its way must not take the place of what the user opened now.
         self.crew_ui.code_open = None;
+        self.crew_ui.rooms.work.take_if(|work| work.is_in(id));
         if self.crew_ui.groups.about.as_deref() == Some(id) {
             self.close_group_about();
         }
@@ -79,6 +80,7 @@ impl State {
 
     /// Close a group's tab in the visible project, or the view it has without one.
     fn close_code_group(&mut self, id: &str) {
+        self.crew_ui.rooms.work.take_if(|work| work.is_in(id));
         if self.crew_ui.groups.about.as_deref() == Some(id) {
             self.close_group_about();
         }
@@ -264,8 +266,11 @@ impl State {
     }
 
     /// The group whose turn made a request, as far as this window knows. The host says the turn
-    /// and not the group.
+    /// and not the group, unless the chat is a teammate's own for that group.
     pub(super) fn request_group(&self, request: &ApprovalRequest) -> Option<String> {
+        if self.crew.only_to_read(&request.session_id) {
+            return self.chat_group(&request.session_id).map(|group| group.id.clone());
+        }
         let turn = request.turn_id.as_deref()?.strip_prefix("crew-")?;
         if let Some(id) = self.crew_ui.rooms.group_of(turn) {
             return Some(id.to_owned());
@@ -306,14 +311,16 @@ impl State {
                     .filter(|turn| self.turn_needs(turn))
                     .count()
                     + self.stray_requests(group).count()
+                    + self.stray_chats(id).count()
             }
             // What is read of the others can be old. The requests are not.
-            None => self
-                .crew_ui
-                .approvals
-                .pending()
-                .filter(|r| self.request_group(r).as_deref() == Some(id))
-                .count(),
+            None => {
+                let asked = self.crew_ui.approvals.pending();
+                asked
+                    .filter(|r| self.request_group(r).as_deref() == Some(id))
+                    .count()
+                    + self.stray_chats(id).count()
+            }
         }
     }
 

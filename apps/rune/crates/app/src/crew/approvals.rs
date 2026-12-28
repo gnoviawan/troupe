@@ -173,7 +173,9 @@ impl State {
     }
 
     pub(crate) fn crew_approval_name(&self, r: &ApprovalRequest) -> String {
-        self.crew_approval_member(r).map_or_else(|| "Your crew".to_owned(), |m| m.name.clone())
+        // Somebody who left can still ask, and the host keeps their name.
+        let left = || self.crew.seat(&r.session_id).and_then(|seat| seat.name);
+        self.crew_approval_member(r).map(|m| m.name.as_str()).or_else(left).unwrap_or("Your crew").to_owned()
     }
 
     pub(crate) fn crew_approval_member(&self, r: &ApprovalRequest) -> Option<&model::crew::CrewMemberView> {
@@ -186,7 +188,7 @@ impl State {
 
     /// Whether a teammate made this request. The ledger has those of every other chat too.
     fn crew_made(&self, r: &ApprovalRequest) -> bool {
-        r.member_id.is_some() || self.crew.crew_chat(&r.session_id).is_some()
+        r.member_id.is_some() || self.crew.seat(&r.session_id).is_some_and(|seat| seat.on_crew())
     }
 
     /// The crew's requests that wait for an answer, newest first.

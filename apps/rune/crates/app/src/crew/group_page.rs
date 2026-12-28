@@ -28,6 +28,9 @@ pub(super) fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: 
     if s.crew_ui.groups.about.as_deref() == Some(id) {
         return super::group_settings::page(s, t, &group, phone, layer);
     }
+    if let Some(work) = s.work_in(id) {
+        return super::work_view::page(s, t, &group, work, phone);
+    }
     let panel = super::group_side::panel(s, phone);
     let bar = if phone { phone_header(s, t, &group, layer) } else { header(s, t, &group, panel) };
     let out = out.strip().bar(bar).child(conversation(s, t, &group, phone)).children(foot(s, t, &group, phone));

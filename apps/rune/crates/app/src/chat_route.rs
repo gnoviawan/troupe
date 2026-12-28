@@ -296,6 +296,14 @@ impl State {
         if let Some(id) = self.session.chat_route.pending.clone()
             && self.session.chats.is_loaded
         {
+            // A teammate's work for a group is read at its group.
+            if self.crew.only_to_read(&id) {
+                log::info!("[route] opening the place of the routed chat");
+                self.session.chat_route.pending = None;
+                self.route = Route::Workspace;
+                self.session.chat_route.shown = Route::Workspace;
+                return self.open_chat_in_place(&id) || changed;
+            }
             // A quick or crew chat shows in the quick chat view and needs no project.
             let quick = self.session.chats.get(&id).is_some_and(|c| c.is_quick() || c.is_crew());
             if quick || self.session.workspace.ready {

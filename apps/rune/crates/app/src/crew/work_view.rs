@@ -5,7 +5,6 @@
 
 use model::crew_groups::CrewGroupView;
 use model::crew_places::Seat;
-use model::crew_rooms;
 use rune::{col, el, row, text, El};
 use theme::icons as i;
 use theme::Tokens;
@@ -18,6 +17,9 @@ use super::group_transcript::Page as Talk;
 use super::page::Page;
 use crate::State;
 
+/// How far up a chain of hand-offs is looked at. The host ends one long before.
+const DEEPEST: usize = 64;
+
 /// The chat open over a group's conversation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Work {
@@ -25,6 +27,16 @@ pub(crate) struct Work {
     chat: String,
     /// The turn it was opened from. Back shows it again.
     turn: Option<String>,
+}
+
+impl Work {
+    pub(super) fn chat(&self) -> &str {
+        &self.chat
+    }
+
+    pub(super) fn is_in(&self, group: &str) -> bool {
+        self.group == group
+    }
 }
 
 impl State {
@@ -50,16 +62,25 @@ impl State {
     }
 
     /// Back to the conversation, at the turn the chat was opened from.
-    pub(super) fn close_work(&mut self, tx: &mut rune::Tx) {
+    pub(super) fn close_work(&mut self) {
         let Some(work) = self.crew_ui.rooms.work.take() else {
             return;
         };
         let turn = work.turn.as_deref();
-        if let Some(key) =
-            turn.and_then(|turn| super::group_transcript::turn_key(self, &work.group, turn))
-        {
-            tx.scroll_center_in(ui::chat::scroll_key(&crew_rooms::scope(&work.group)), key);
+        if let Some(turn) = turn.and_then(|turn| self.shown_turn(&work.group, turn)) {
+            self.jump_to_group_turn(&work.group, turn);
         }
+    }
+
+    /// The turn that shows `turn` in its group's conversation: itself, or for a hand-off the one
+    /// that asked, whose card it is in.
+    fn shown_turn(&self, group: &str, turn: &str) -> Option<String> {
+        let keys = super::group_transcript::shown_keys(self, group, i64::MIN);
+        let room = &self.crew_ui.rooms.group(group)?.room;
+        std::iter::successors(Some(turn), |id| room.turn(id)?.from_turn_id.as_deref())
+            .take(DEEPEST)
+            .find(|id| keys.contains(&format!("crew-group-turn-{id}")))
+            .map(str::to_owned)
     }
 
     /// The chat open over this group's conversation.
@@ -68,7 +89,7 @@ impl State {
             .rooms
             .work
             .as_ref()
-            .filter(|work| work.group == group)
+            .filter(|work| work.is_in(group))
     }
 
     /// The chat open over a group's conversation, on screen or in a tab behind another.
@@ -96,6 +117,7 @@ pub(super) fn page(
     let place = if phone { Place::Phone } else { Place::Chat };
     let tab = super::today::chat_tab(&work.chat);
     Page::new("crew-work")
+        .strip()
         .bar(top(s, t, group, work, phone))
         .children(crate::chat_view::tab_body(s, t, &tab, place))
 }
@@ -131,7 +153,7 @@ fn top(s: &State, t: &'static Tokens, group: &CrewGroupView, work: &Work, phone:
             .min_w(side)
             .min_h(side)
             .key("crew-work-back")
-            .on_press(|s: &mut State, tx: &mut rune::Tx| s.close_work(tx)),
+            .on_press(|s: &mut State| s.close_work()),
         )
         .children(s.crew.seat(&work.chat).map(|seat| face(s, t, &seat, 24.0)))
         .child(

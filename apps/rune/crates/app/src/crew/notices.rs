@@ -25,10 +25,10 @@ impl State {
             .crew_ui
             .approvals
             .pending()
-            .filter(|r| r.member_id.is_some() && !before.contains(&r.request_id) && !self.crew_request_covered(&r.session_id))
+            .filter(|r| (r.member_id.is_some() || self.crew.only_to_read(&r.session_id)) && !before.contains(&r.request_id) && !self.crew_request_covered(&r.session_id))
             .map(|r| {
                 let event = ChatEvent::NeedsApproval { session_id: r.session_id.clone(), request_id: r.request_id.clone() };
-                (event, self.crew_approval_name(r))
+                (event, self.crew_chat_name(&r.session_id).unwrap_or_else(|| self.crew_approval_name(r)))
             })
             .collect();
         let mut pinged = std::mem::take(&mut self.notify.ledger_pinged);
@@ -43,9 +43,11 @@ impl State {
         self.notify.ledger_pinged = pinged;
     }
 
-    /// The chat on screen in Crew; none while the hire page or its member's About covers it.
+    /// The chat on screen in Crew, a member's work over their group too; none while the hire page or
+    /// its member's About covers it.
     pub(crate) fn crew_viewed_chat(&self) -> Option<String> {
-        self.crew_chat_session().filter(|_| !super::shell::hiring(self) && self.about_member_id().is_none())
+        let page = self.crew_chat_session().filter(|_| !super::shell::hiring(self) && self.about_member_id().is_none());
+        page.or_else(|| self.work_on_screen().map(str::to_owned))
     }
 
     /// The chat notifier pings for this chat, or the user is looking at the request.
@@ -59,7 +61,7 @@ impl State {
         if crate::thread_window::native::watched(self).as_deref() == Some(session) {
             return true;
         }
-        self.crew_lists_requests() || (self.window_watched() && self.crew_viewed_chat().as_deref() == Some(session))
+        self.crew_lists_requests() || (self.window_watched() && (self.crew_viewed_chat().as_deref() == Some(session) || self.asks_on_screen(session)))
     }
 
     /// The user is looking at the list of waiting requests: Today, or Crew's page in Code. That
@@ -79,11 +81,22 @@ impl State {
         self.window_watched() && (home() || today())
     }
 
+    /// Whether the chat notifier says nothing of this. A teammate's work for a group ends in the
+    /// group, which is never unread, and what it asks there needs no ping while it is on screen.
+    pub(crate) fn crew_keeps_quiet(&self, event: &ChatEvent) -> bool {
+        let chat = event.session_id();
+        self.crew.only_to_read(chat)
+            && match event {
+                ChatEvent::TurnFinished { .. } | ChatEvent::TurnFinishDeferred { .. } => true,
+                ChatEvent::NeedsApproval { .. } | ChatEvent::HasQuestion { .. } => self.window_watched() && self.asks_on_screen(chat),
+            }
+    }
+
     /// The list on screen has this request, or gets it with the next ledger: a loaded chat can
     /// hear of its request first.
     pub(crate) fn crew_request_listed(&self, session: &str, request: &str) -> bool {
         self.crew_lists_requests()
-            && (self.crew.members.iter().any(|m| m.chat_id.as_deref() == Some(session))
+            && (self.crew.seat(session).is_some_and(|seat| seat.on_crew())
                 || self.crew_ui.approvals.pending().any(|r| r.request_id == request))
     }
 
@@ -91,6 +104,11 @@ impl State {
     /// made in, else its member's chat, else the list of what waits when it is in a chat that is
     /// no member's own. False when it is not Crew's.
     pub(crate) fn open_crew_notice(&mut self, session: &str) -> bool {
+        if self.crew.only_to_read(session) {
+            log::info!("[crew] a notification click opens the place of {session}");
+            self.route = crate::Route::Workspace;
+            return self.open_chat_in_place(session);
+        }
         let member = self.crew.members.iter().find(|m| m.chat_id.as_deref() == Some(session)).map(|m| m.id.clone());
         let approvals = &self.crew_ui.approvals;
         let asked: Vec<_> = approvals.pending().filter(|r| r.member_id.is_some() && r.session_id == session).collect();

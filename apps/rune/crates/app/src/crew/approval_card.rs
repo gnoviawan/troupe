@@ -192,7 +192,8 @@ fn chat_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) ->
     let c = &t.colors;
     let id = &r.request_id;
     let words = words(s, r);
-    let place = if s.crew_member_for_chat(&r.session_id).is_some() { Place::Chat } else { Place::Group };
+    let in_chat = s.crew_member_for_chat(&r.session_id).is_some() || s.work_on_screen() == Some(r.session_id.as_str());
+    let place = if in_chat { Place::Chat } else { Place::Group };
     let body = if editing(s, id) {
         Some(col().w_full().px(10.0).py(10.0).gap(8.0).child(edit_field(s, t, r, phone)))
     } else {

@@ -133,6 +133,7 @@ mod page;
 pub(crate) mod page_swap;
 pub(crate) mod pause;
 mod paused_strip;
+mod places;
 mod question;
 mod rail;
 mod rail_marks;
@@ -200,6 +201,8 @@ mod today_scenes;
 pub use today_scenes::{today_busy_scene, today_menu_scene, today_paused_scene, today_quiet_scene};
 mod transcript;
 mod transcript_hand_offs;
+mod work_view;
+pub(crate) use work_view::work_requests;
 pub(crate) use transcript::{hired_words, view as member_transcript};
 mod zero;
 

@@ -59,6 +59,10 @@ fn group(s: &State, id: &str) -> String {
     if ui.groups.about.as_deref() == Some(id) {
         return format!("about group {id} {loaded}");
     }
+    if let Some(work) = s.work_in(id) {
+        let read = s.session.chat.loaded.contains(work.chat());
+        return format!("work {} {read}", work.chat());
+    }
     let read = ui.rooms.group(id).is_some_and(|room| room.room.loaded);
     format!("group {id} {loaded} {} {read} {}", s.crew.detailed, s.crew.group_panel_closed)
 }

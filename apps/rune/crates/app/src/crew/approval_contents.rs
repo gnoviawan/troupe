@@ -246,14 +246,19 @@ fn missing(s: &State, r: &ApprovalRequest, words: &Words, away: bool) -> Option<
     })
 }
 
-/// "Open chat", while the member is on the crew.
+/// "Open chat": what the teammate did for a group, or their own chat while they are on the crew.
 pub(super) fn open_chat(
     s: &State,
     t: &'static Tokens,
     r: &ApprovalRequest,
     phone: bool,
 ) -> Option<El> {
-    let member = s.crew_approval_member(r)?.id.clone();
+    let read = s.crew.only_to_read(&r.session_id);
+    let member = s.crew_approval_member(r).map(|m| m.id.clone());
+    if !read && member.is_none() {
+        return None;
+    }
+    let chat = r.session_id.clone();
     let open = Button::new("Open chat")
         .variant(ButtonVariant::Secondary)
         .size(if phone {
@@ -263,5 +268,8 @@ pub(super) fn open_chat(
         })
         .build(t)
         .key(format!("crew-approval-open-{}", r.request_id));
-    Some(open.on_press(move |s: &mut State| s.open_member_here(&member)))
+    Some(open.on_press(move |s: &mut State| match &member {
+        Some(member) if !read => s.open_member_here(member),
+        _ => s.open_work(&chat, None),
+    }))
 }

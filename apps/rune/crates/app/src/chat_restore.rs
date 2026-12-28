@@ -151,6 +151,9 @@ impl State {
         if let Some(session) = self.crew_chat_session() {
             f(&session);
         }
+        if let Some(session) = self.work_chat() {
+            f(session);
+        }
     }
 
     /// Whether [`Self::each_open_chat`] visits exactly `sessions`, in order, so a poll can tell
@@ -474,7 +477,8 @@ pub(crate) fn unloaded_body(s: &State, t: &'static Tokens, session_id: &str, pho
         );
     };
     // Unavailable only once the host's loaded list lacks the chat; before that, Retry.
-    let indexed = s.in_history(session_id) != Some(false);
+    // A teammate's chat for a group is in no list at all.
+    let indexed = s.in_history(session_id) != Some(false) || s.crew.only_to_read(session_id);
     let (title, detail, action, key) = if indexed {
         ("Failed to restore chat.", error.to_owned(), "Retry", "retry")
     } else {

@@ -63,6 +63,8 @@ enum Go {
     Member(String, Option<String>),
     /// A chat with no teammate behind it.
     Chat(String),
+    /// What a teammate does for a group: the group, or the chat alone once that is gone.
+    Work(String),
     Routine(String),
     /// A group, at one of its turns.
     Group(String, String),
@@ -71,6 +73,7 @@ enum Go {
 impl Go {
     fn of(s: &State, entry: &Row) -> Option<Go> {
         match entry.what {
+            What::Waiting(r) if s.crew.only_to_read(&r.session_id) => Some(Go::Work(r.session_id.clone())),
             What::Waiting(r) | What::Auto(r) | What::Answered(r) | What::Expired(r) => match s.crew_approval_member(r) {
                 Some(m) => Some(Go::Member(m.id.clone(), r.turn_id.clone())),
                 None if r.is_pending() && !r.session_id.is_empty() => Some(Go::Chat(r.session_id.clone())),
@@ -110,6 +113,9 @@ impl Go {
                 s.jump_to_turn(turn.clone());
             }
             Go::Chat(id) => s.open_crew_chat(id),
+            Go::Work(id) => {
+                s.open_chat_in_place(id);
+            }
             Go::Routine(id) => s.open_routine(id),
             Go::Group(id, turn) => {
                 s.open_group_here(id);

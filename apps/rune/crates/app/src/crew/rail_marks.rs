@@ -217,7 +217,7 @@ pub(super) fn member_waiting(s: &State, member: &CrewMemberView) -> usize {
     let approvals = &s.crew_ui.approvals;
     let asked = approvals
         .pending()
-        .filter(|r| s.crew_approval_member(r).is_some_and(|m| m.id == member.id))
+        .filter(|r| s.asks_in_own_chat(r, member))
         .count();
     let chat = member.chat_id.as_deref().is_some_and(|chat| {
         !approvals.pending().any(|r| r.session_id == chat)

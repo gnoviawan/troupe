@@ -47,6 +47,12 @@ impl State {
         self.crew_ui.feeds.activity.jump = turn.map(|turn| Jump { page, turn, pages: 0, found: false });
     }
 
+    /// A group's page in either workspace shows `turn`, once its conversation is drawn again.
+    pub(super) fn jump_to_group_turn(&mut self, group: &str, turn: String) {
+        let page = CrewPage::Group { id: group.to_owned() };
+        self.crew_ui.feeds.activity.jump = Some(Jump { page, turn, pages: 0, found: false });
+    }
+
     /// Everything of the week again: no filter, no teammate and no search.
     pub(super) fn show_all_activity(&mut self) {
         let feeds = &mut self.crew_ui.feeds;
@@ -64,7 +70,9 @@ impl State {
             ui.open.clear();
         }
         let Some(jump) = self.crew_ui.feeds.activity.jump.take() else { return false };
-        if jump.page != self.crew.crew_page {
+        // Code shows a group too, and its place in Crew stays another page.
+        let here = |id: &String| self.groups_on_screen().contains(id);
+        if jump.page != self.crew.crew_page && !matches!(&jump.page, CrewPage::Group { id } if here(id)) {
             return false;
         }
         match self.jump_place(&jump) {

@@ -529,6 +529,7 @@ impl State {
         ui.menu = None;
         ui.delete = None;
         ui.why = false;
+        self.crew_ui.rooms.work = None;
         for menu in [ANSWERS, HOPS, ADD, MENU].into_iter().chain(super::group_parts::PICK_AI) {
             self.close(menu);
         }

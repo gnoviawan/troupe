@@ -49,14 +49,6 @@ fn works(s: &State, chat: &TodayRow<'_>) -> Doing {
     }
 }
 
-/// Opens the chat where it is read: a group's own page, else the teammate's.
-fn open(s: &mut State, member: &str, group: Option<&str>) {
-    match group {
-        Some(id) => s.open_group_here(id),
-        None => s.open_member_here(member),
-    }
-}
-
 /// The name in bold, then what they do and in which group.
 fn words(s: &State, t: &Tokens, chat: &TodayRow<'_>, doing: &Doing, phone: bool) -> (String, El) {
     let c = &t.colors;
@@ -92,8 +84,7 @@ fn frame(phone: bool) -> El {
 /// with everything else on the page.
 fn pressable(t: &Tokens, out: El, label: String, chat: &TodayRow<'_>) -> El {
     let c = &t.colors;
-    let member = chat.chat.member.id.clone();
-    let group = chat.chat.group.map(str::to_owned);
+    let id = chat.session_id.to_owned();
     out.role("button")
         .label(label)
         .mx(-8.0)
@@ -103,7 +94,9 @@ fn pressable(t: &Tokens, out: El, label: String, chat: &TodayRow<'_>) -> El {
         .press(c.row_hover)
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
-        .on_press(move |s: &mut State| open(s, &member, group.as_deref()))
+        .on_press(move |s: &mut State| {
+            s.open_chat_in_place(&id);
+        })
 }
 
 /// Everyone whose chat waits for something that is no request to approve.
@@ -120,8 +113,7 @@ pub(super) fn needs_you(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                 let chevron = icon(&i::CHEVRON_RIGHT, 16.0).color(t.colors.muted_foreground).a11y_hidden();
                 return pressable(t, out.child(chevron), said, chat);
             }
-            let member = chat.chat.member.id.clone();
-            let group = chat.chat.group.map(str::to_owned);
+            let id = chat.session_id.to_owned();
             let answer = Button::new("Answer")
                 .variant(ButtonVariant::Secondary)
                 .size(ButtonSize::Xs)
@@ -130,7 +122,9 @@ pub(super) fn needs_you(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                 .key(format!("crew-today-answer-{}", chat.session_id));
             // A finger on a desktop window needs the same room as on a phone.
             let answer = if ui::pointer::coarse() { answer.min_h(44.0) } else { answer };
-            out.role("group").label(said).child(answer.on_press(move |s: &mut State| open(s, &member, group.as_deref())))
+            out.role("group").label(said).child(answer.on_press(move |s: &mut State| {
+                s.open_chat_in_place(&id);
+            }))
         })
         .collect()
 }

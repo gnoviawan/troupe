@@ -34,13 +34,16 @@ pub(crate) fn bottom(s: &State, t: &'static Tokens, session_id: &str, place: Pla
         let picks = &s.session.chat.reader.picks;
         let id = &q.question_id;
         ("question-dock", vec![ui::chat::approvals::question_card(t, q, picks.of(id), picks.other_of(id), picks.is_minimized(id), phone, lenses(), asker(s, session_id))])
+    } else if s.crew.only_to_read(session_id) {
+        // The user reads a teammate's work here, and the host takes no words for it.
+        ("work-dock", Vec::new())
     } else {
         ("composer-dock", vec![crate::composer_view::composer(s, t, &Host::Chat(session_id.to_owned()), place)])
     };
     // The tray holds a 38-point slot (its strip and the 6-point gap) above the topmost card, in the
     // same column and as wide; opened, it grows upward over the chat.
     // A crew member's chat reads as a conversation, so it has none.
-    let tray = (name == "composer-dock" && s.crew_member_for_chat(session_id).is_none()).then(|| crate::chat_agents_tray::agents_tray(s, t, session_id, place)).flatten();
+    let tray = (matches!(name, "composer-dock" | "work-dock") && s.crew_member_for_chat(session_id).is_none()).then(|| crate::chat_agents_tray::agents_tray(s, t, session_id, place)).flatten();
     let stack = col().w_full().shrink().min_h(0.0).children(tray).children(prompt_cards(s, t, session_id, phone)).children(parts);
     let narrow = s.composer_narrow(&Host::Chat(session_id.to_owned()));
     // A teammate's message box is as wide as their words, and as far from the edge as a group's.
@@ -64,6 +67,7 @@ pub(crate) fn prompt_cards(s: &State, t: &'static Tokens, session_id: &str, phon
         .into_iter()
         .chain(crate::chat_strips::cards(s, t, session_id, phone))
         .chain(permission_card(s, t, session_id, phone))
+        .chain(crate::crew::work_requests(s, t, session_id, phone))
         .map(|card| card.mb(CARD_GAP))
         .collect()
 }

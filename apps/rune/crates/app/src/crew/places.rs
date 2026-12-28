@@ -9,6 +9,7 @@ use model::crew_activity::PAST;
 use model::crew_groups::CrewGroupView;
 use model::crew_places::{Place, Seat};
 use model::crew_requests::ApprovalRequest;
+use model::crew_rooms::{Room, Turn};
 
 use crate::new_chat::QuickView;
 use crate::{Route, State};
@@ -22,6 +23,11 @@ pub(super) enum Way {
     Member(String),
     /// The chat by itself: its group is deleted, or it is for no group.
     Alone(String),
+}
+
+/// Whether a turn of this conversation made the request, and so shows it.
+pub(super) fn made_in(room: &Room, r: &ApprovalRequest) -> bool {
+    r.turn_id.is_some() && room.turns().any(|turn| turn.chat_turn_id == r.turn_id)
 }
 
 impl State {
@@ -119,6 +125,36 @@ impl State {
                 .is_some_and(|m| m.id == member.id)
     }
 
+    /// Whether a request is from a teammate's chat for this group. None when its chat is for no
+    /// group, or the host does not say.
+    pub(super) fn in_chat_of_group(&self, r: &ApprovalRequest, group: &str) -> Option<bool> {
+        let seat = self.crew.seat(&r.session_id)?;
+        (!seat.is_personal()).then_some(seat.place == Place::Group(group))
+    }
+
+    /// Whether a request waits in this chat for a group. It is drawn with its turn or by itself,
+    /// so the turn needs no words that point to the chat.
+    pub(super) fn asks_for_group(&self, chat: &str) -> bool {
+        self.crew.only_to_read(chat)
+            && self
+                .crew_ui
+                .approvals
+                .pending()
+                .any(|r| r.session_id == chat)
+    }
+
+    /// Whether the member of an old turn, which ran in their own chat, has a chat for the group now.
+    /// What their own chat asks since is then not about that turn.
+    pub(super) fn has_moved_to_group(&self, turn: &Turn) -> bool {
+        let own = |chat: &str| self.crew.seat(chat).is_some_and(|seat| seat.is_personal());
+        let theirs = |seat: Seat<'_>| seat.member.is_some_and(|m| m.id == turn.member_id);
+        turn.chat_id.as_deref().is_some_and(own)
+            && turn
+                .group_id
+                .as_deref()
+                .is_some_and(|group| self.crew.chats_in(group).any(theirs))
+    }
+
     /// The chats of a group that wait for something no turn on its page shows: a question whose
     /// turn is not loaded, or one asked after the turn. Chats with a request to approve are not
     /// here; `stray_requests` has those.
@@ -137,8 +173,7 @@ impl State {
             // A question that was answered here a moment ago counts as shown: the host still says
             // that the chat waits.
             let shown = room.is_some_and(|room| {
-                let theirs =
-                    |turn: &&model::crew_rooms::Turn| turn.chat_id.as_deref() == Some(seat.chat);
+                let theirs = |turn: &&Turn| turn.chat_id.as_deref() == Some(seat.chat);
                 room.room
                     .turns()
                     .filter(theirs)

@@ -91,8 +91,18 @@ impl<'a> Page<'a> {
         Button::new(label).variant(variant).size(if self.phone { ButtonSize::Touch } else { ButtonSize::Xs })
     }
 
-    /// "Open Raka's chat", while Raka is on the crew.
+    /// The way to the chat a turn ran in: "Open Raka's work" for one Raka has for the group, also
+    /// after they left, else "Open Raka's chat", while Raka is on the crew.
     pub fn open_chat(&self, turn: &Turn) -> Option<El> {
+        if let Some(chat) = turn.chat_id.clone().filter(|chat| self.s.crew.only_to_read(chat)) {
+            let id = turn.id.clone();
+            return Some(
+                self.small_button(format!("Open {}'s work", turn.member_name), ButtonVariant::Ghost)
+                    .build(self.t)
+                    .key(format!("crew-group-open-chat-{}", turn.id))
+                    .on_press(move |s: &mut State| s.open_work(&chat, Some(&id))),
+            );
+        }
         let id = self.member(&turn.member_id)?.id.clone();
         Some(
             self.small_button(format!("Open {}'s chat", turn.member_name), ButtonVariant::Ghost)
@@ -208,7 +218,8 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         content = content.child(drawn.key(key(item)));
     }
     let strays: Vec<&ApprovalRequest> = s.stray_requests(group).collect();
-    if room.room.is_empty() && strays.is_empty() {
+    let waiting: Vec<_> = s.stray_chats(&group.id).collect();
+    if room.room.is_empty() && strays.is_empty() && waiting.is_empty() {
         return empty(&page);
     }
     // Nothing that holds a card grows or fades: it and the rows by it take their places at once. All
@@ -216,7 +227,9 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     if ui::workspace::swapped("crew-group-asks", super::approval_card::shapes(s)) {
         content = content.instant_changes();
     }
-    content = content.children(strays.into_iter().map(|request| stray(&page, request)));
+    content = content
+        .children(strays.into_iter().map(|request| stray(&page, request)))
+        .children(waiting.iter().map(|seat| super::work_view::stray_chat(&page, seat)));
 
     let session = crew_rooms::scope(&group.id);
     let (at_end, top) = (session.clone(), group.id.clone());

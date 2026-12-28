@@ -463,7 +463,7 @@ fn happening(s: &State, m: &CrewMemberView, doing: Doing) -> String {
             .crew_ui
             .approvals
             .pending()
-            .find(|r| s.crew_approval_member(r).is_some_and(|x| x.id == m.id))
+            .find(|r| s.asks_in_own_chat(r, m))
             .map_or_else(|| "Waiting for your answer".to_owned(), |r| r.title.clone()),
         Doing::Idle => {
             let now = now_ms() as i64;

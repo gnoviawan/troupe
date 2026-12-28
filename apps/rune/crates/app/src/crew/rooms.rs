@@ -184,6 +184,8 @@ pub(crate) struct RoomsUi {
     answered: BTreeMap<String, (String, String)>,
     /// The element that holds its place while an older page goes in above it.
     keep: Option<String>,
+    /// The teammate's chat open over a group's conversation (`work_view`).
+    pub(super) work: Option<super::work_view::Work>,
     /// Takes a key press that lands after its field closed.
     scratch: TextEdit,
 }
@@ -672,11 +674,11 @@ impl State {
         self.crew_ui.approvals.requests.iter().filter(of).filter(move |r| r.is_pending() || self.crew_result_shown(&r.request_id))
     }
 
-    /// Requests of this group's turns that no loaded entry holds. The host does not say which
-    /// group a request is from, so one is only taken here when it can be nowhere else: this page
-    /// lacks older entries, and the crew's hand-offs say that it is this group's, or more turns of
-    /// the group run than it shows running, or its member is in no other group and every hand-off
-    /// between two members is known.
+    /// Requests of this group's turns that no loaded entry holds. One from a teammate's chat for a
+    /// group is that group's. The host does not say it of any other, so one is only taken here when
+    /// it can be nowhere else: this page lacks older entries, and the crew's hand-offs say that it
+    /// is this group's, or more turns of the group run than it shows running, or its member is in
+    /// no other group and every hand-off between two members is known.
     pub(super) fn stray_requests<'a>(&'a self, group: &'a CrewGroupView) -> impl Iterator<Item = &'a ApprovalRequest> {
         let rooms = &self.crew_ui.rooms;
         let shown = rooms.group(&group.id);
@@ -690,6 +692,9 @@ impl State {
             hand_offs.complete() && !self.crew.groups.iter().any(|g| g.id != group.id && g.members.iter().any(|id| id == member))
         };
         self.crew_ui.approvals.pending().filter(move |r| {
+            if let Some(ours) = self.in_chat_of_group(r, &group.id) {
+                return ours && !shown.is_some_and(|shown| super::places::made_in(&shown.room, r));
+            }
             let Some(turn) = r.turn_id.as_deref().and_then(|id| id.strip_prefix("crew-")) else { return false };
             if !older || rooms.group_of(turn).is_some() {
                 return false;
@@ -723,9 +728,15 @@ impl State {
     pub(super) fn turn_blocked(&self, turn: &Turn) -> bool {
         let Some(chat) = turn.chat_id.as_deref().filter(|chat| self.chat_needs_you(chat, false)) else { return false };
         match turn.state {
-            TurnState::Running => turn.question.is_none() && !self.turn_requests(turn).any(ApprovalRequest::is_pending),
+            TurnState::Running => {
+                turn.question.is_none() && !self.asks_for_group(chat) && !self.turn_requests(turn).any(ApprovalRequest::is_pending)
+            }
             TurnState::Done => {
                 let rooms = &self.crew_ui.rooms;
+                // What their own chat asks since they have one for this group is not about it.
+                if self.has_moved_to_group(turn) {
+                    return false;
+                }
                 let same = |other: &&Turn| other.chat_id.as_deref() == Some(chat) && other.id != turn.id;
                 let newer = |other: &Turn| other.started_at > turn.started_at;
                 let asked = self.crew_ui.approvals.pending().any(|request| request.session_id == chat);
