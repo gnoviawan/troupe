@@ -49,7 +49,7 @@ fn asked(seq: i64, id: &str, from: (&str, &str), name: &str, title: &str, fields
 }
 
 /// Shop team's page with these entries.
-fn show(s: &mut State, entries: &[Value], running: u32) {
+pub(super) fn show(s: &mut State, entries: &[Value], running: u32) {
     super::group_scenes::crew(s, super::group_scenes::groups());
     s.crew.open_page(CrewPage::Group { id: "shop-team".into() });
     s.crew_rooms_activity(&json!({"groups": [{"groupId": "shop-team", "running": running, "lastAt": at(8)}], "handoffsRev": 1}));
@@ -73,7 +73,7 @@ fn requested(s: &mut State) {
 }
 
 /// Nina splits the promo three ways: Bima is done, Raka works, Mia works.
-fn promo(raka: &Value) -> Vec<Value> {
+pub(super) fn promo(raka: &Value) -> Vec<Value> {
     let nina = ("t-nina", "Nina");
     vec![
         message(PROMO, &json!(["nina"])),

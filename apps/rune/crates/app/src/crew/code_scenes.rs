@@ -120,7 +120,7 @@ pub fn code_new_group_scene(s: &mut State) {
 }
 
 /// Two groups open in Code's panes, Shop team in front.
-fn group_tab(s: &mut State, conversation: fn(&mut State)) {
+pub(super) fn group_tab(s: &mut State, conversation: fn(&mut State)) {
     with_project(s);
     conversation(s);
     s.crew.mode = WorkspaceMode::Code;

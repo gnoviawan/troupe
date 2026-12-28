@@ -201,6 +201,8 @@ mod today_scenes;
 pub use today_scenes::{today_busy_scene, today_menu_scene, today_paused_scene, today_quiet_scene};
 mod transcript;
 mod transcript_hand_offs;
+mod work_scenes;
+pub use work_scenes::{code_work_scene, group_stray_scene, work_scene, work_waiting_scene};
 mod work_view;
 pub(crate) use work_view::work_requests;
 pub(crate) use transcript::{hired_words, view as member_transcript};

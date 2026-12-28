@@ -201,3 +201,7 @@ impl State {
                 .is_some_and(|group| self.group_talk_on_screen(&group.id))
     }
 }
+
+#[cfg(test)]
+#[path = "places_tests.rs"]
+mod tests;

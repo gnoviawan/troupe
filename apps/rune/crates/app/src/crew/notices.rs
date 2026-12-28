@@ -107,7 +107,14 @@ impl State {
         if self.crew.only_to_read(session) {
             log::info!("[crew] a notification click opens the place of {session}");
             self.route = crate::Route::Workspace;
-            return self.open_chat_in_place(session);
+            let opened = self.open_chat_in_place(session);
+            let asked = self.crew_ui.approvals.pending().find(|r| r.session_id == session);
+            let turn = asked.and_then(|r| r.turn_id.as_deref()?.strip_prefix("crew-")).map(str::to_owned);
+            let group = self.chat_group(session).map(|group| group.id.clone());
+            if let (Some(group), Some(turn)) = (group, turn) {
+                self.jump_to_group_turn(&group, turn);
+            }
+            return opened;
         }
         let member = self.crew.members.iter().find(|m| m.chat_id.as_deref() == Some(session)).map(|m| m.id.clone());
         let approvals = &self.crew_ui.approvals;
