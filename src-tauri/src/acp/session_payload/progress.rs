@@ -12,7 +12,9 @@ use serde_json::Value;
 use crate::acp::session_persistence::PersistedEventRecord;
 
 /// What a `usage_update` says about the chat. Its `rateLimit` and
-/// `limitReached` stay out: they are about the moment it was sent.
+/// `limitReached` stay out: they are about the moment it was sent. A report
+/// that has only those comes with 0 tokens and sets nothing, as in the live
+/// clients (`_onUsageUpdate`), so the last real count stays.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ContextUsage {
     pub used: u64,
@@ -24,7 +26,10 @@ pub struct ContextUsage {
 
 impl ContextUsage {
     fn of_record(record: &PersistedEventRecord) -> Option<Self> {
-        let count = |field: &str| record.payload.get(field).and_then(Value::as_u64);
+        let count = |field: &str| {
+            let count = record.payload.get(field).and_then(Value::as_u64);
+            count.filter(|count| *count > 0)
+        };
         Some(Self {
             used: count("used")?,
             size: count("size")?,

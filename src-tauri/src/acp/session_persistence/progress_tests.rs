@@ -272,6 +272,39 @@ async fn an_emptied_plan_is_sent_empty() {
     );
 }
 
+/// An agent reports a plan limit with 0 tokens. Live clients keep the count
+/// they have, so a chat that is opened later gets that count too.
+#[tokio::test]
+async fn a_report_without_tokens_keeps_the_last_count() {
+    let (root, persistence) = chat().await;
+    enqueue_progress_then_turns(&persistence);
+    enqueue(
+        &persistence,
+        CHAT,
+        33,
+        "usage_update",
+        json!({
+            "agentId": "runtime-1",
+            "sessionId": CHAT,
+            "used": 0,
+            "size": 0,
+            "limitReached": {"status": "rejected", "overageInUse": false},
+        }),
+    );
+    assert_eq!(
+        both_payloads(&persistence, CHAT).await,
+        [logged_progress(), logged_progress()]
+    );
+
+    persistence.shutdown().await.unwrap();
+    drop(persistence);
+    let reopened = open(root.path()).await;
+    assert_eq!(
+        both_payloads(&reopened, CHAT).await,
+        [logged_progress(), logged_progress()]
+    );
+}
+
 /// The first read after a restart has scanned the log but not cached it when
 /// the agent reports: the newer usage wins, the logged plan stays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
