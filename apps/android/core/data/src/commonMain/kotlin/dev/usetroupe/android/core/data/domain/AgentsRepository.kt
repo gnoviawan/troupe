@@ -90,7 +90,7 @@ class AgentsRepository(
     /** The host does not say which account an agent runs on; this is what an account change on this phone found out. */
     private val accounts = MutableStateFlow<Map<AgentId, AccountId>>(emptyMap())
 
-    /** The agent this phone last opened each chat on. */
+    /** The agent each chat was last opened on by this phone, or last got a message on from anybody. */
     private val openedOn = mutableMapOf<SessionId, AgentId>()
 
     init {
@@ -99,7 +99,10 @@ class AgentsRepository(
                 .catch { failure -> DataLog.warn("agents watch ended: ${simpleNameOf(failure)}") }
                 .collect { update ->
                     when (update) {
-                        is WatchUpdate.AgentsState -> show(update.agents.map(::toLiveAgent))
+                        is WatchUpdate.AgentsState -> {
+                            show(update.agents.map { withItsChats(toLiveAgent(it)) })
+                            refresh()
+                        }
                         is WatchUpdate.AgentsChanged -> refresh()
                         is WatchUpdate.Malformed -> DataLog.warn("agents frame did not decode: ${update.reason}")
                         else -> Unit
@@ -119,6 +122,16 @@ class AgentsRepository(
         return list
     }
 
+    /**
+     * The watch's own list never names the chats (`agents_state` in `src-tauri/src/web/watch/sources.rs`).
+     * [agent] keeps the ones it had until `list_agents` has said which they are now.
+     */
+    private fun withItsChats(agent: LiveAgent): LiveAgent {
+        val had = _agents.value.firstOrNull { it.id == agent.id }
+        if (had == null || agent.ownsSession.isNotEmpty()) return agent
+        return agent.copy(ownsSession = had.ownsSession, workingSessions = had.workingSessions, backgroundCommands = had.backgroundCommands)
+    }
+
     private fun show(list: List<LiveAgent>) {
         setApart(list)
         _agents.value = list
@@ -131,7 +144,7 @@ class AgentsRepository(
 
     /**
      * The live agent that owns [chat], if any. An agent that cannot close a chat keeps a copy when
-     * the chat moves to another one, and the host then lists both: the one it was opened on goes first.
+     * the chat moves to another one, and the host then lists both: the one in [openedOn] goes first.
      */
     fun agentFor(chat: SessionId): LiveAgent? = agentFor(chat, _agents.value)
 
@@ -141,7 +154,10 @@ class AgentsRepository(
         return owners.firstOrNull { it.id == openedOn[chat] } ?: owners.firstOrNull()
     }
 
-    /** [chat] was opened again on [agent]. */
+    /** Every agent that lists [chat]. All but [agentFor] have a copy they kept when the chat moved on. */
+    internal fun agentsWith(chat: SessionId): List<LiveAgent> = _agents.value.filter { it.owns(chat) }
+
+    /** [chat] was opened again on [agent], or a message of it went there. */
     fun opened(chat: SessionId, agent: AgentId) {
         openedOn[chat] = agent
     }

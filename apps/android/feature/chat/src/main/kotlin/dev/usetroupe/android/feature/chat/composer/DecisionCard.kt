@@ -183,7 +183,8 @@ private class DecisionCardPolicy(
                 open.note?.placeRelativeWithLayer(start, head, layerBlock = seen)
                 val y = head + if (title == null) top else titleGap + (open.note?.height ?: 0)
                 text.placeRelativeWithLayer(0, y, layerBlock = seen)
-                open.more?.placeRelativeWithLayer(start, y + text.height, layerBlock = seen)
+                // At the end of a fold less is left than this row and what is over it. It gives way upwards, never onto the buttons.
+                open.more?.let { it.placeRelativeWithLayer(start, minOf(y + text.height, head + middle - it.height), layerBlock = seen) }
             }
             if (folded > 0f) row?.placeRelativeWithLayer(start, head + minOf(briefTop, middle - row.height)) { alpha = folded }
             answers.placeRelative(end, head + middle)

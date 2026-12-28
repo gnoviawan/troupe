@@ -106,8 +106,8 @@ internal sealed interface ComposerCardEvent {
 /**
  * The one composer. At rest it is a line: `+`, the placeholder or the first words of the draft, the
  * microphone. A tap opens it with the keyboard ([ComposerOpening]): where the chat goes, the picked
- * files, the draft, and the model, mode and Send around it. Back, a tap on the page and the keyboard
- * leaving close it, and the draft stays. Chat and Home both render this, so they cannot drift; what
+ * files, the draft, and the model, mode and Send around it. Back ([ClosesOnBack]), a tap on the page and
+ * the keyboard leaving close it, and the draft stays. Chat and Home both render this, so they cannot drift; what
  * differs comes in through [state] and the slots.
  *
  * On a short screen the card keeps its place and the rest gives way ([ComposerStack]). While
@@ -138,7 +138,6 @@ internal fun Composer(
     val onAssist: (AssistEvent) -> Unit = { onEvent(ComposerCardEvent.Assist(it)) }
     val onPicker: (ModelPickerEvent) -> Unit = { onEvent(ComposerCardEvent.Picker(it)) }
     val listening = voice.phase as? VoicePhase.Listening
-    BackHandler(enabled = opening.isOpen) { opening.close() }
     OpensByItself(opening, state, listening != null)
     val menu = state.menu.takeIf { opening.isOpen }
     Layout(
@@ -159,6 +158,13 @@ internal fun Composer(
         measurePolicy = ComposerStack,
     )
 }
+
+/**
+ * Back closes the open composer. It stands where the composer is, also while a card takes the composer's
+ * place: the last one to come takes Back first, and this one may never come after a sheet over it.
+ */
+@Composable
+internal fun ClosesOnBack(opening: ComposerOpening, shown: Boolean = true) = BackHandler(enabled = shown && opening.isOpen) { opening.close() }
 
 /** Dictation, a pick from the `+` sheet and a refused file go on in the open card, so they open it. A draft that comes back does not. */
 @Composable
@@ -226,10 +232,12 @@ private fun ComposerCard(
         band = { if (band != null) Column(content = band) },
         context = { if (context != null) shown.Part { context() } },
         files = {
-            if (state.draft.attachments.isNotEmpty() || state.assist.local.notice != null) {
-                shown.Part { AttachmentStrip(state.draft.attachments, state.assist.local.notice, state.enabled) { onEvent(ComposerCardEvent.Assist(it)) } }
+            if (state.draft.attachments.isNotEmpty()) {
+                shown.Part { AttachmentStrip(state.draft.attachments, state.enabled) { onEvent(ComposerCardEvent.Assist(it)) } }
             }
         },
+        refusal = { state.assist.local.notice?.let { shown.Part { AttachmentRefusal(it, alone = state.draft.attachments.isEmpty()) } } },
+        refused = { state.assist.local.notice?.let { NotAdded(it, state.draft.attachments) } },
         text = {
             if (listening != null) DictatedWords(listening) else ComposerField(state, onEvent, editor, focusRequester, opening)
         },
@@ -391,6 +399,30 @@ private fun FilesCount(files: List<PendingAttachment>) {
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.padding(end = 8.dp).testTag("composer-files-count").semantics { contentDescription = "$words attached" },
+    )
+}
+
+/**
+ * In the place of [FilesCount] when [why] the last pick was refused has no room either: first with the [files]
+ * that do go along, then without them for a narrow line. A screen reader says all of it with both.
+ */
+@Composable
+private fun NotAdded(why: String, files: List<PendingAttachment>) {
+    val count = files.takeIf { it.isNotEmpty() }?.let(::filesInWords)
+    val said = if (count == null) why else "$why $count attached"
+    if (count != null) NotAdded("$count, 1 not added", said, "composer-refused-one")
+    NotAdded("Not added", said, "composer-refused")
+}
+
+@Composable
+private fun NotAdded(words: String, said: String, tag: String) {
+    Text(
+        words,
+        style = TroupeTheme.typography.control,
+        color = TroupeTheme.colors.destructive,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(end = 8.dp).testTag(tag).semantics { contentDescription = said },
     )
 }
 
