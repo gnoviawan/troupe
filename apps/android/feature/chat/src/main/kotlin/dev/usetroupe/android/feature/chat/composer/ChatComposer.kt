@@ -83,7 +83,8 @@ fun ChatComposer(
             opening = opening,
             tray = composerTray(state, waiting(state, clock, onEvent, onOwnWords = { inputFocus.requestFocus() }), dock, onEvent),
             band = {
-                state.notice?.let { NoticeDock(it, onEvent) }
+                // What an agent asks comes before the limit it stands at.
+                state.notice?.takeIf { it !is ComposerNotice.Limit || !state.asks }?.let { NoticeDock(it, onEvent) }
                 if (state.editing) EditMessageLabel(onCancel = { onEvent(ComposerEvent.CancelEdit) }, modifier = Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp))
             },
         )
@@ -162,6 +163,8 @@ fun ComposerOverlays(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit) {
         onClose = { onEvent(ComposerEvent.CloseSheet) },
         onAssist = { onEvent(ComposerEvent.Assist(it)) },
         onPicker = { onEvent(ComposerEvent.Picker(it)) },
+        context = state.context,
+        onCompact = { onEvent(ComposerEvent.Compact) },
     )
     // A sheet about a request leaves with it, also when another device answered.
     SheetHost(state.permission?.takeIf { state.sheet == ComposerSheet.Command(it.requestId) }) {

@@ -56,9 +56,12 @@ internal sealed interface Ask {
     data class Failed(val message: String?) : Ask
 }
 
+/** An agent that does not start often waits for a sign-in, and that is on the Agents page. */
+internal const val OPEN_AGENTS = "Open Agents"
+
 /** The model list while the agent is asked for it, and when it did not answer. */
 internal fun ModelPickerState.asking(ask: Ask?): ModelPickerState = when {
     ask == null || models is ModelListState.Loaded -> this
-    ask is Ask.Failed -> copy(models = ModelListState.Failed("$agentName did not list its models", ask.message))
+    ask is Ask.Failed -> copy(models = ModelListState.Failed("$agentName did not list its models", ask.message, listOf("Try again", OPEN_AGENTS)))
     else -> copy(models = ModelListState.Loading())
 }

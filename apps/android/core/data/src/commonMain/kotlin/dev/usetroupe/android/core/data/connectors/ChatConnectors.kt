@@ -20,6 +20,7 @@ import dev.usetroupe.android.core.data.domain.reopenMethod
 import dev.usetroupe.android.core.data.randomUuid
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AgentSessionPayload
+import dev.usetroupe.android.core.model.BackgroundCommandState
 import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.KillAgentPayload
 import dev.usetroupe.android.core.model.SessionId
@@ -53,6 +54,7 @@ enum class RestartBlock(val reason: String) {
     NotOpen("This chat is not open."),
     Restarting("This chat is reloading."),
     Moving("This chat is moving to another account."),
+    Switching("This chat is moving to another agent."),
     BackgroundAgents("Background agents are still running. Wait until they finish, or stop the reply."),
     Busy("Wait until this reply finishes."),
     CannotReopen("This agent cannot reload a chat. Open a new chat to use the new settings."),
@@ -75,6 +77,9 @@ sealed interface RestartResult {
 
     /** Nothing was touched. */
     data class Blocked(val block: RestartBlock) : RestartResult
+
+    /** Nothing was touched: the chat works in the background, and nobody said yet that this may stop. */
+    data object StopsWork : RestartResult
 
     /** With [closed] the chat was closed and did not open again: opening it is the way on. */
     data class Failed(val code: String?, val message: String?, val closed: Boolean) : RestartResult
@@ -119,6 +124,8 @@ class ChatConnectors(
         val agent = agents.agentFor(chat.id)
         val block = when {
             chat.id in restarting.value -> RestartBlock.Restarting
+            gate.moving -> RestartBlock.Moving
+            gate.switching -> RestartBlock.Switching
             agent == null -> RestartBlock.NotOpen
             gate.turnRunning || gate.restoring || gate.queued || gate.permission || gate.question ->
                 if (gate.backgroundSubagents) RestartBlock.BackgroundAgents else RestartBlock.Busy
@@ -135,19 +142,24 @@ class ChatConnectors(
      * host's scope, so leaving the screen halfway does not leave the chat closed. While something else
      * decides which agent the chat runs on, like a move to another account, it waits. What is typed
      * until it is over stays in the queue and goes to the agent the chat has then.
+     *
+     * @param mayStopWork the user knows that work in the background ends with it
      */
-    suspend fun restart(chat: ChatSummary, gate: SwitchGateInputs): RestartResult =
-        scope.async { restartInTurn(chat, gate) }.awaitOrNull() ?: noAnswer(chat.id)
+    suspend fun restart(chat: ChatSummary, gate: SwitchGateInputs, mayStopWork: Boolean = false): RestartResult =
+        scope.async { restartInTurn(chat, gate, mayStopWork) }.awaitOrNull() ?: noAnswer(chat.id)
 
-    private suspend fun restartInTurn(chat: ChatSummary, gate: SwitchGateInputs): RestartResult {
-        (check(chat, gate) as? RestartCheck.Blocked)?.let { return RestartResult.Blocked(it.block) }
+    private suspend fun restartInTurn(chat: ChatSummary, gate: SwitchGateInputs, mayStopWork: Boolean): RestartResult {
+        when (val now = check(chat, gate)) {
+            is RestartCheck.Blocked -> return RestartResult.Blocked(now.block)
+            is RestartCheck.Ready -> if (now.stopsBackgroundWork && !mayStopWork) return RestartResult.StopsWork
+        }
         val asked = agents.agentFor(chat.id) ?: return RestartResult.Blocked(RestartBlock.NotOpen)
         _restarting.update { it + chat.id }
         actions.hold(chat.id)
         try {
             return actions.decideAgent(chat) { start ->
                 try {
-                    decided(chat.id, asked.id, start)
+                    decided(chat.id, asked.id, mayStopWork, start)
                 } finally {
                     // The next one in line may send at once, so the queue has to know by then.
                     actions.release(chat.id)
@@ -159,7 +171,7 @@ class ChatConnectors(
     }
 
     /** The restart itself, once nobody else decides which agent [chatId] runs on. */
-    private suspend fun decided(chatId: SessionId, asked: AgentId, start: suspend () -> ReopenResult): RestartResult {
+    private suspend fun decided(chatId: SessionId, asked: AgentId, mayStopWork: Boolean, start: suspend () -> ReopenResult): RestartResult {
         val prompt = actions.prompt(chatId).value
         // Paused with something in it: whoever had the chat before got stuck, and that queue waits for them.
         if (prompt.running || (prompt.route == PromptRoute.Paused && prompt.queued.isNotEmpty())) return RestartResult.Blocked(RestartBlock.Busy)
@@ -172,6 +184,7 @@ class ChatConnectors(
         if (agent.id != asked) return RestartResult.Restarted(agent.id, connectors.forLaunch(agent.capabilities))
         // The answer can take as long as a lost connection, and anyone can start a turn meanwhile.
         if (actions.busy(chatId) || chatId in agent.workingSessions) return RestartResult.Blocked(RestartBlock.Busy)
+        if (!mayStopWork && agent.backgroundIn(chatId)?.commands.orEmpty().any { it.state == BackgroundCommandState.Running }) return RestartResult.StopsWork
         return restartNow(agent, chatId, start)
     }
 
@@ -191,7 +204,10 @@ class ChatConnectors(
 
     /** Null once the old agent let go of the chat. A close it refuses is not in the way: the new agent takes the chat over. */
     private suspend fun end(agent: LiveAgent, chatId: SessionId): RestartResult.Failed? {
-        if (agent.ownsSession.any { it != chatId }) {
+        val alone = agent.ownsSession.all { it == chatId }
+        // First, so that no new chat of this phone joins an agent that is about to end.
+        if (alone) agents.retire(agent.id)
+        if (!alone || actions.isJoined(agent.id)) {
             val closed = link.command(WsMethods.CloseSession, AgentSessionPayload(agent.id, chatId), CommandId(idFactory()))
             if (closed.okOrNull() == null) DataLog.warn("close_session before a restart failed: ${closed.failureLabel()}")
             return null

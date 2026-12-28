@@ -106,6 +106,12 @@ class AccountsRepository(
         return slot(provider).state.value
     }
 
+    /** A login of [provider] is new. The agents that run now keep the old one, so no new chat joins them. */
+    suspend fun signedIn(provider: AccountProvider): AccountsState {
+        choicesChanged(provider)
+        return load(provider, fresh = true)
+    }
+
     /** The accounts without their usage. */
     internal suspend fun list(provider: AccountProvider, fresh: Boolean): AccountsState {
         val slot = slot(provider)
@@ -147,6 +153,7 @@ class AccountsRepository(
                 slot.edit { it.withUsage(usage.usage) }
             } else {
                 DataLog.warn("${provider.methods.listUsage.type} failed: ${reply.failureLabel()}")
+                slot.edit { it.withUnreadUsage() }
             }
             usage != null
         }

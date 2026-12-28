@@ -185,7 +185,7 @@ internal fun RestartFooter(restart: RestartUi, onEvent: (ConnectorEvent) -> Unit
                     text = "Restart chat",
                     onClick = {
                         asking = false
-                        onEvent(ConnectorEvent.RestartChat)
+                        onEvent(ConnectorEvent.RestartChat(mayStopWork = true))
                     },
                     size = TroupeButtonSize.Phone,
                     modifier = Modifier.testTag("connectors-restart-confirm"),
@@ -204,7 +204,11 @@ internal fun RestartFooter(restart: RestartUi, onEvent: (ConnectorEvent) -> Unit
         if (restart is RestartUi.Ready) {
             TroupeButton(
                 text = "Restart chat",
-                onClick = { if (stops) asking = true else onEvent(ConnectorEvent.RestartChat) },
+                onClick = {
+                    // Work can start in this very moment: the restart then does nothing, and the question comes up here.
+                    asking = true
+                    if (!stops) onEvent(ConnectorEvent.RestartChat())
+                },
                 variant = TroupeButtonVariant.Secondary,
                 size = TroupeButtonSize.PhoneSmall,
                 modifier = Modifier.testTag("connectors-restart"),

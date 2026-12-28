@@ -27,8 +27,18 @@ appId: ${APP_ID}
       TILE: Fake Second
 - takeScreenshot: switch-agent-sheet
 - tapOn: "Fake Second"
+# The sheet stays and says what happens next.
 - extendedWaitUntil:
-    visible: "→ Fake Second"
+    visible: "Fake Second takes over with your next message.*"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: switch-agent-next
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "Fake Second takes over with your next message.*"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "(?s)→ Fake Second.*"
     timeout: 10000
 - waitForAnimationToEnd
 - takeScreenshot: switch-agent-armed
@@ -46,7 +56,7 @@ appId: ${APP_ID}
     timeout: 60000
 - assertVisible: "You are taking over a conversation previously handled by Fake Longrun\\. .*"
 - assertVisible: "\\[REPLY:40\\] S2 after switch"
-- assertNotVisible: "→ Fake Second"
+- assertNotVisible: "(?s)→ Fake Second.*"
 - takeScreenshot: switch-agent-chat
 # The divider names both agents, above the new turn.
 - scrollUntilVisible:
