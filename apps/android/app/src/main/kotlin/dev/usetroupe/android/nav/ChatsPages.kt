@@ -31,6 +31,7 @@ import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.projects.shell.ShellUiState
 import dev.usetroupe.android.feature.projects.shell.Tab
 import dev.usetroupe.android.feature.projects.shell.scope
+import dev.usetroupe.android.feature.projects.shell.toastFloor
 import dev.usetroupe.android.ui.ChatNav
 import dev.usetroupe.android.ui.LauncherNav
 import dev.usetroupe.android.ui.LauncherViewModel
@@ -267,6 +268,7 @@ internal fun HomeTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () 
             },
             accountInitials = initials(settings.connectLogin),
             tabBar = tabBar,
+            canArchive = shell.canPlace,
         )
         HomeSheets(app.vms.launcher, onLauncher)
     }
@@ -297,5 +299,6 @@ private fun LauncherPane(launcher: LauncherViewModel, projectId: String?) {
             if (event is LauncherEvent.PickProject) project = event.projectId
             launcher.onEvent(event)
         },
+        composerModifier = Modifier.toastFloor(),
     )
 }

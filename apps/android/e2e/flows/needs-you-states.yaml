@@ -7,7 +7,7 @@
 #   with no free text allowed the card has no "Answer in my own words" row.
 # - `[ASK:elicitation]` sends a form, "Name the branch to test" (D3); Save accepts it and the
 #   agent writes `[ANSWERED elicitation accept]`.
-# - More options opens the chat menu (J1); Delete chat asks "Delete this chat?" in a sheet (J2),
+# - Chat menu opens the chat menu (J1); Delete chat asks "Delete this chat?" in a sheet (J2),
 #   and Cancel keeps the chat.
 # - The server stops: after the reconnect escalation the open chat says its computer is
 #   offline (I6). The server starts again and Try again brings the chat back.
@@ -112,10 +112,11 @@ onFlowComplete:
     timeout: 10000
 
 # J1 and J2: the chat menu lists only items with a host route; delete asks first.
-- tapOn: "More options"
+- tapOn: "Chat menu"
 - extendedWaitUntil:
     visible: "Rename"
     timeout: 5000
+- tapOn: "More"
 - assertVisible: "Reload chat"
 - assertVisible: "Copy chat ID"
 - assertVisible: "Delete chat"
@@ -129,7 +130,7 @@ onFlowComplete:
 - extendedWaitUntil:
     notVisible: "Delete this chat?"
     timeout: 5000
-- assertVisible: "More options"
+- assertVisible: "Chat menu"
 
 # The computer goes offline under the open chat, which keeps its messages, then comes back.
 - runScript:
@@ -147,6 +148,6 @@ onFlowComplete:
 - extendedWaitUntil:
     notVisible: "Can't send while offline"
     timeout: 90000
-- assertVisible: "More options"
+- assertVisible: "Chat menu"
 - takeScreenshot: back-online
 - stopRecording

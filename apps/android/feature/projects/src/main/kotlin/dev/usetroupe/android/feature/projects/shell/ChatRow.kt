@@ -8,9 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -26,16 +24,14 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import java.util.Locale
 
-/** TalkBack's name for a row's long press, also offered as a custom action. */
-const val MORE_ACTIONS_LABEL: String = "More actions"
-
 /**
  * One chat. Its state hangs in the gutter, where it runs and what happens stand under the title. A row
  * without a note says the state in a word. TalkBack reads one sentence ([ChatRowUi.label]).
  *
- * @param modifier a list adds its own touches here, such as a swipe
  * @param look how much of it shows
  * @param raised it is the chat on the card
+ * @param onArchive where it is given the row can be swiped away
+ * @param carousel it stands in something that scrolls sideways, which takes a sideways drag
  * @param showAgent puts the agent's mark in front of the second line, for a list that mixes them
  */
 @Composable
@@ -47,23 +43,15 @@ fun ChatRow(
     look: ChatRowLook = ChatRowLook.Full,
     raised: Boolean = false,
     showAgent: Boolean = false,
+    onArchive: (() -> Unit)? = null,
+    carousel: Boolean = false,
 ) {
     val colors = TroupeTheme.colors
     val note = row.note.takeIf { look == ChatRowLook.Full }
     ListRow(
         title = row.title,
         onClick = onClick,
-        modifier = modifier.semantics {
-            contentDescription = row.label
-            if (onLongClick != null) {
-                customActions = listOf(
-                    CustomAccessibilityAction(MORE_ACTIONS_LABEL) {
-                        onLongClick()
-                        true
-                    },
-                )
-            }
-        },
+        modifier = modifier.semantics { contentDescription = row.label }.chatRowActions(onLongClick, onArchive, carousel),
         mark = if (look == ChatRowLook.InWords) null else mark(row),
         weight = when {
             raised || (row.unread && row.status == RowStatus.Idle) -> RowWeight.Unread

@@ -3,6 +3,8 @@
 //   ACTION   find: store the chat whose title contains MATCH in output.chat
 //            rename: rename output.chat on the host to TITLE
 //            archive, unarchive: archive output.chat on the host, or bring it back
+//            expect-place: wait up to 10 s until the host holds output.chat as PLACE says it:
+//              pinned, archived, or none (neither)
 //            expect-title: fail unless the host lists output.chat as TITLE
 //            expect-gone: fail while the host still lists output.chat
 //   MATCH, TITLE as above.
@@ -39,6 +41,19 @@ if (ACTION === 'find') {
   const response = http.post(CONTROL + path, { body: '' })
   if (!response.ok)
     throw new Error('fixture ' + path + ' answered ' + response.status + ': ' + response.body)
+} else if (ACTION === 'expect-place') {
+  // The phone shows a change before the host has it.
+  const until = Date.now() + 10000
+  let held = ''
+  while (true) {
+    const response = http.get(CONTROL + '/chats/places')
+    if (!response.ok) throw new Error('fixture /chats/places answered ' + response.status)
+    const place = json(response.body).places[output.chat.sessionId] || {}
+    held = place.archivedAt ? 'archived' : place.pinKey ? 'pinned' : 'none'
+    if (held === PLACE || Date.now() > until) break
+    http.post(CONTROL + '/wait?ms=300', { body: '' })
+  }
+  if (held !== PLACE) throw new Error('the host holds the chat as ' + held + ', not ' + PLACE)
 } else if (ACTION === 'expect-title') {
   const chat = stored()
   if (!chat) throw new Error('the host no longer lists ' + output.chat.sessionId)

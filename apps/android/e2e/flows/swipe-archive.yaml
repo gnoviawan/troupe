@@ -1,0 +1,104 @@
+# V22: archive on the phone, for every device. A row swiped to the left on Home leaves with
+# "Archived" and Undo, and Undo brings it back. The chat's own menu does the same and goes back to
+# Home; from the archive in search it comes back. The host's record is read after each step.
+# Pass screenshots: swiped, undone, menu-archived, search-archived.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BREPLY%3A40%5D%20V22%20swipe%20target
+- extendedWaitUntil:
+    visible: "(?s).*V22 swipe target, .*"
+    timeout: 30000
+- runScript:
+    file: scripts/chats.js
+    env:
+      ACTION: find
+      MATCH: V22 swipe target
+# Only a desktop makes a computer's first layout, so the fixture does it as one.
+- runScript:
+    file: scripts/chats.js
+    env:
+      ACTION: archive
+- extendedWaitUntil:
+    notVisible: "(?s).*V22 swipe target, .*"
+    timeout: 10000
+- runScript:
+    file: scripts/chats.js
+    env:
+      ACTION: unarchive
+- extendedWaitUntil:
+    visible: "(?s).*V22 swipe target, .*"
+    timeout: 10000
+
+- startRecording: V22-review
+- swipe:
+    from:
+      text: "(?s).*V22 swipe target, .*"
+    direction: LEFT
+    duration: 400
+- extendedWaitUntil:
+    visible: "Undo"
+    timeout: 5000
+- assertVisible: "Archived"
+- assertNotVisible: "(?s).*V22 swipe target, .*"
+- takeScreenshot: swiped
+- tapOn: "Undo"
+- extendedWaitUntil:
+    visible: "(?s).*V22 swipe target, .*"
+    timeout: 10000
+- takeScreenshot: undone
+- runScript:
+    file: scripts/chats.js
+    env:
+      ACTION: expect-place
+      PLACE: none
+
+# The same from the chat's own menu.
+- tapOn: "(?s).*V22 swipe target, .*"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*V22 swipe target.*"
+    timeout: 30000
+- tapOn: "Chat menu"
+- tapOn: "Archive"
+- extendedWaitUntil:
+    visible: "Search chats"
+    timeout: 10000
+- assertNotVisible: "(?s).*V22 swipe target, .*"
+- takeScreenshot: menu-archived
+- runScript:
+    file: scripts/chats.js
+    env:
+      ACTION: expect-place
+      PLACE: archived
+
+# It is under Archived in search, and comes back from there. The notice says the same word, so it goes first.
+- extendedWaitUntil:
+    notVisible: "Undo"
+    timeout: 30000
+- tapOn: "Search chats"
+- tapOn: "Archived"
+- extendedWaitUntil:
+    visible: "(?s).*V22 swipe target, .*"
+    timeout: 10000
+- takeScreenshot: search-archived
+- longPressOn: "(?s).*V22 swipe target, .*"
+- tapOn: "Unarchive"
+- extendedWaitUntil:
+    notVisible: "(?s).*V22 swipe target, .*"
+    timeout: 10000
+- runScript:
+    file: scripts/chats.js
+    env:
+      ACTION: expect-place
+      PLACE: none
+- stopRecording
+- runFlow: common/hide-keyboard.yaml
+- tapOn: "Back"
+- runFlow: common/home.yaml
+- runFlow:
+    file: common/delete-chat.yaml
+    env:
+      MATCH: V22 swipe target

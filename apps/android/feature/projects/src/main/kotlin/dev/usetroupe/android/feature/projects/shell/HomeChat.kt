@@ -66,7 +66,7 @@ internal fun HomeChatItem(
     onLongClick: () -> Unit,
     onAnswer: (requestId: String, allow: Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    rowModifier: Modifier = Modifier,
+    onArchive: (() -> Unit)? = null,
 ) {
     val card = chat.card
     val raised = card != null
@@ -96,8 +96,10 @@ internal fun HomeChatItem(
                     chat.row,
                     onClick = onOpen,
                     onLongClick = onLongClick,
-                    modifier = rowModifier.offset { IntOffset(0, (inset - if (raised) CardInset else 0.dp).roundToPx()) },
+                    modifier = Modifier.offset { IntOffset(0, (inset - if (raised) CardInset else 0.dp).roundToPx()) },
                     raised = raised,
+                    // The card holds a decision; its menu has Archive.
+                    onArchive = onArchive.takeIf { !raised && !chat.answered },
                 )
             }
             if (shown != null) {

@@ -27,6 +27,7 @@ uses the fake ACP agent and a seeded project. Each user journey is a Maestro flo
      | `POST /chats/create?prompt=P&project=ID&subdir=D` | Makes a chat in project ID (alpha-app without one) whose first prompt is P; `subdir=composer-row-e2e` gives it the fake's modes, model and effort options. A turn still running after 5 s, such as one waiting on a permission, keeps running |
      | `GET /chats`, `POST /chats/rename`    | Lists the host's chats, or renames one as another device would    |
      | `POST /chats/archive?sessionId=S&archived=1` | Archives a chat as the desktop does; `archived=0` brings it back |
+     | `GET /chats/places`                   | The pins and the archive the host holds, and whether it has a layout for them |
      | `POST /server/restart?downMs=N`       | Kills the server, waits N ms, then starts it on the same state    |
      | `POST /server/stop`, `/server/start`  | Stops or starts the server                                        |
      | `POST /devices/ask?name=N`            | Another device pairs and waits: `{name, code}` with the digits it shows |
@@ -112,7 +113,8 @@ Flows after the lanes:
 
 | Flow           | Covers                                                    | Screenshots                                                                                     |
 | -------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `chat-actions` | A chat row's Rename, Close and Delete; the default project (M4)  | see the flow's header comment                                                                   |
+| `chat-actions` | A chat's menu: Rename, Pin, Close and Delete; the default project (M4)  | see the flow's header comment                                                                   |
+| `swipe-archive` | V22: a row swiped away on Home, Undo, the same from the chat's menu, and Unarchive from search; the host has each | `swiped`, `undone`, `menu-archived`, `search-archived` |
 | `dead-ui`      | U01: a changed file opens its diff, a subagent opens as a chat, no row that does nothing | `diff`, `diff-next`, `subagent`, `subagent-back`, `more-sheet`, `switcher`, `drawer`; video `U01-review.mp4` in the logs artifact |
 | `terminal`     | U07b: the Terminal tab opens a real shell in alpha-app's folder, takes keys, Ctrl-C, an output flood and the exit | `terminal-list`, `terminal-snapshots`, `terminal-new`, `terminal-hello`, `terminal-ctrl-c`, `terminal-flood`, `terminal-exited`, `terminal-actions`, `terminal-list-after`; videos `U07b-review.mp4` and `U07b-review-exit.mp4` and `terminal/gfxinfo-flood.txt` in the logs artifact |
 | `chat-states`  | C1: a chat made on another device: its models in the chip and the Agent sheet, a markdown reply with a long URL, thinking, a failed turn, the idle strip, typing, and a JPEG attached from the photo picker | `states-markdown`, `states-markdown-2`, `states-agent-sheet`, `states-thinking`, `states-failed`, `states-strip-idle`, `states-composer-typing`, `states-attach`, `states-attach-sent`; video `C1-review.mp4` in the logs artifact |
@@ -191,7 +193,7 @@ Selector notes:
   composer's "Start a task", its agent pill ("<model>. <effort>. <agent>", or "Default model.
   <agent>" while the model is not known) and "Start chat". A chat row
   reads "<title>, <status>, <project>, <what it does>, <time>": a tap opens it, a long press
-  (`longPressOn`) opens its actions. In a chat: "Back", "More options" (the chat's actions), "Message",
+  (`longPressOn`) opens its actions. In a chat: "Back", "Chat menu" (the chat's actions), "Message",
   "Send message" and "Cancel turn".
 - Sheets draw in the app's window, so the screen under a sheet stays in the hierarchy.
   Pick a sheet row with `below: "<sheet title>"` when the screen behind shows the same
