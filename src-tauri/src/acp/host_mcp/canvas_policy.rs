@@ -335,6 +335,9 @@ fn route_execute(execute: &Value) -> CanvasRoute {
         }
         Some((_, CommandPolicy::ExportTo)) => match string_param(params, "path") {
             None => CanvasRoute::Forward,
+            Some(path) if command == EXPORT_FRAMES_PDF && export_format(path) != Some("pdf") => {
+                CanvasRoute::Refuse(no_pdf(path))
+            }
             Some(path) => {
                 let mut execute = execute.clone();
                 if let Some(params) = execute.get_mut("params").and_then(Value::as_object_mut) {
@@ -513,6 +516,14 @@ fn unknown_format(path: &str) -> CanvasError {
             "export cannot tell the format of `{path}`: give it a png, jpg, svg, webp, pdf, xml \
              or fig extension, or pass `format`"
         ),
+    )
+}
+
+/// A PDF under another ending could take the place of any file.
+fn no_pdf(path: &str) -> CanvasError {
+    CanvasError::new(
+        CanvasErrorCode::EngineError,
+        format!("a PDF of every frame needs a path that ends in `.pdf`, and `{path}` does not"),
     )
 }
 

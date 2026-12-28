@@ -137,20 +137,18 @@ fn an_export_with_a_path_runs_without_it_and_keeps_its_options() {
     );
 }
 
-/// The command takes no `format`, and its path needs no extension.
+/// The command takes no `format`.
 #[test]
 fn a_pdf_of_all_frames_runs_without_its_path_and_gets_no_format() {
-    for requested in ["out/deck.pdf", "out/deck"] {
-        let (path, stripped) = written_by_troupe(
-            "file.exportFramesPdf",
-            json!({"path": requested, "page": 7, "cmyk": true}),
-        );
-        assert_eq!(path, requested);
-        assert_eq!(
-            stripped,
-            execute("file.exportFramesPdf", json!({"page": 7, "cmyk": true}))
-        );
-    }
+    let (path, stripped) = written_by_troupe(
+        "file.exportFramesPdf",
+        json!({"path": "out/deck.PDF", "page": 7, "cmyk": true}),
+    );
+    assert_eq!(path, "out/deck.PDF");
+    assert_eq!(
+        stripped,
+        execute("file.exportFramesPdf", json!({"page": 7, "cmyk": true}))
+    );
     assert_eq!(
         route(
             "engine.execute",
@@ -158,6 +156,20 @@ fn a_pdf_of_all_frames_runs_without_its_path_and_gets_no_format() {
         ),
         CanvasRoute::Forward
     );
+}
+
+#[test]
+fn a_pdf_of_all_frames_replaces_nothing_but_a_pdf() {
+    for requested in ["src/main.rs", "out/deck", "hero.png"] {
+        let route = route(
+            "engine.execute",
+            &execute("file.exportFramesPdf", json!({"path": requested})),
+        );
+        let CanvasRoute::Refuse(error) = route else {
+            panic!("{requested} is not a PDF");
+        };
+        assert!(error.message.contains(".pdf"), "{}", error.message);
+    }
 }
 
 #[test]
