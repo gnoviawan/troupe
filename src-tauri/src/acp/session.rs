@@ -60,9 +60,9 @@ pub use tool_policy::ToolAllowlist;
 pub(crate) use tool_policy::{
     claude_tool_name, ToolDecision, PROTECTED_DIRS, PROTECTED_FILES, SUBAGENT_TOOL,
 };
-pub(crate) use unprompted::UnpromptedWork;
 #[cfg(test)]
 pub(crate) use unprompted::UNPROMPTED_QUIET;
+pub(crate) use unprompted::{UnpromptedWork, UNPROMPTED_STALE};
 
 /// A permission request awaiting the user's decision.
 ///
