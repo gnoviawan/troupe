@@ -540,7 +540,10 @@ async fn start_claimed_prompt(
         return Err(PromptTurnError::Stopped);
     }
     // Here, with the claim held: no other turn of the chat can be told the same.
-    let news = if ephemeral {
+    // One that goes on after an account limit is still the answer that the turn
+    // before it began, which was told.
+    let after_limit = turn_id.as_deref().is_some_and(is_notice_turn);
+    let news = if ephemeral || after_limit {
         None
     } else {
         news_for(&session_id.0)
@@ -649,13 +652,15 @@ pub async fn complete_prompt_turn(
     let release_session = claim.turn_id.is_none().then(|| claim.session_id.clone());
     let chat = claim.session_id.clone();
     let result = acp.wait_prompt(started).await;
-    // Before the claim goes: the next turn is not told the same.
-    if let (Ok(_), Some(news)) = (&result, news) {
-        news.told();
-    }
-    // Every other end leaves open what the session kept of the prompt.
-    if let (Ok(StopReason::EndTurn), Some(telling)) = (&result, telling) {
-        telling.told();
+    // Before the claim goes: the next turn is not told the same. Every other end
+    // leaves open what the session kept of the prompt.
+    if matches!(result, Ok(StopReason::EndTurn)) {
+        if let Some(news) = news {
+            news.told();
+        }
+        if let Some(telling) = telling {
+            telling.told();
+        }
     }
     // However it ended: what was written stays written. Before the claim goes,
     // so the next turn of the chat gets none of it.
