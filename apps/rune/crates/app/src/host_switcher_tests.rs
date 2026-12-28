@@ -1186,3 +1186,114 @@ fn a_host_advertising_another_hosts_origin_does_not_repin_other_configs() {
     assert!(client::host_pin::admits(&beta, "host-beta", "test"));
     assert!(!client::host_pin::admits(&beta, "host-alpha", "test"), "beta's config refuses alpha");
 }
+
+/// Saves host gamma with a Troupe Connect relay as its first route, then `more`.
+fn save_gamma_behind_a_relay(s: &mut State, more: &[Route]) {
+    let mut routes = vec![Route {
+        url: "https://connect.example.com".into(),
+        kind: RouteKind::Relay,
+        source: RouteSource::Advertised,
+    }];
+    routes.extend_from_slice(more);
+    s.remote_hosts
+        .upsert_host(&auth_host("host-gamma", "Relay Box", "spki-gamma"), &routes, NOW - 60_000)
+        .unwrap();
+}
+
+#[test]
+fn a_computer_saved_with_its_relay_first_is_dialed_at_its_tunnel() {
+    let (mut s, _store) = seeded_state(true, LOCAL_HOST_ID);
+    save_gamma_behind_a_relay(&mut s, &[tunnel_route("https://gamma.example.com")]);
+
+    let config = s.config_for_host("host-gamma").expect("gamma config");
+
+    assert_eq!(config.base_url, "https://gamma.example.com");
+}
+
+#[test]
+fn a_computer_with_only_a_relay_is_dialed_at_its_relay_path() {
+    let (mut s, _store) = seeded_state(true, LOCAL_HOST_ID);
+    save_gamma_behind_a_relay(&mut s, &[]);
+
+    let config = s.config_for_host("host-gamma").expect("gamma config");
+
+    assert_eq!(config.base_url, "https://connect.example.com/v1/relay/host-gamma");
+}
+
+/// Host gamma's link moved to its relay. A new one starts at its other route.
+fn gamma_moved_to_its_relay() -> State {
+    let (mut s, _store) = seeded_state(true, "host-gamma");
+    s.remote_hosts
+        .upsert_host(
+            &auth_host("host-gamma", "Relay Box", "spki-gamma"),
+            &[tunnel_route("http://127.0.0.1:9")],
+            NOW - 60_000,
+        )
+        .unwrap();
+    s.troupe_connect.model.session = Some(crate::settings_troupe_connect_tests::sample_session());
+    s.session.server = "https://connect.usetroupe.dev/v1/relay/host-gamma".into();
+    s.waker = Some(Arc::new(|| {}));
+    s
+}
+
+fn assert_left_the_relay(s: &State) {
+    assert_eq!(s.session.server, "http://127.0.0.1:9");
+    let host = s.session.host.as_ref().expect("host");
+    assert_eq!(host.relay_auth(), None, "the Connect bearer stays off the tunnel");
+}
+
+#[test]
+fn a_reconnect_leaves_the_relay_address_of_the_old_link_behind() {
+    let mut s = gamma_moved_to_its_relay();
+    s.reconnect_host("host-gamma");
+    assert_left_the_relay(&s);
+}
+
+#[test]
+fn a_reconnect_of_the_web_app_leaves_the_relay_address_of_the_old_link_behind() {
+    let mut s = gamma_moved_to_its_relay();
+    let config = s.config_for_host("host-gamma").expect("gamma config");
+    s.first_run_start(config, Arc::new(|| {}));
+    s.first_run_connect();
+    assert_left_the_relay(&s);
+}
+
+const RELAY: &str = "http://127.0.0.1:9";
+
+/// Hosts alpha and beta, each with this device's key, saved with one relay and no other route.
+/// The page starts at `base_url`.
+fn page_with_two_computers_on_one_relay(active_host_id: &str, base_url: &str) -> State {
+    let (mut s, _store) = seeded_state(false, active_host_id);
+    let relay = Route { url: RELAY.into(), kind: RouteKind::Relay, source: RouteSource::Advertised };
+    for name in ["alpha", "beta"] {
+        let host = auth_host(&format!("host-{name}"), name, &format!("spki-{name}"));
+        s.remote_hosts.upsert_host(&host, std::slice::from_ref(&relay), crate::ids::now_ms() as u64).unwrap();
+    }
+    let mut config = s.config_for_host("host-alpha").expect("alpha config");
+    config.base_url = base_url.into();
+    config.expected_host_id = None;
+    s.first_run_start(config, Arc::new(|| {}));
+    s
+}
+
+/// Every computer on a relay has the relay's address, so it does not say which one is meant.
+#[test]
+fn a_page_opened_for_a_computer_races_the_routes_of_that_computer() {
+    let mut picked = page_with_two_computers_on_one_relay("host-beta", RELAY);
+    picked.first_run_connect();
+    assert_eq!(picked.session.race_host.as_deref(), Some("host-beta"), "picked in the computer picker");
+
+    let mut opened = page_with_two_computers_on_one_relay("host-alpha", RELAY);
+    opened.first_run.config.as_mut().unwrap().expected_host_id = Some("host-beta".into());
+    opened.first_run_connect();
+    assert_eq!(opened.session.race_host.as_deref(), Some("host-beta"), "opened from Settings");
+}
+
+#[test]
+fn a_page_that_its_computer_serves_does_not_go_over_the_relay() {
+    const ORIGIN: &str = "http://127.0.0.2:9";
+    let mut s = page_with_two_computers_on_one_relay("host-beta", ORIGIN);
+    s.first_run.page_origin = Some(ORIGIN.into());
+    s.first_run_connect();
+    assert_eq!(s.session.race_host, None);
+}

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use client::link::Status;
 #[cfg(not(target_arch = "wasm32"))]
-use model::remote::last_successful_route_url;
+use model::remote::planned_endpoint;
 use model::remote::SavedHost;
 use model::remote_cache::{
     LOCAL_HOST_ID, LOCAL_HOST_LABEL, OfflineCachedChat, format_relative_time_ms,
@@ -431,18 +431,13 @@ impl State {
                     .and_then(|l| l.config.as_ref().map(|c| c.base_url.clone()))
                     .unwrap_or_default();
             } else if let Some(saved) = self.remote_hosts.get(&target, now) {
-                self.session.server = self.preferred_route_url(&saved).unwrap_or_default();
+                self.session.server =
+                    planned_endpoint(&saved, None, self.session.remote_epoch.current()).unwrap_or_default();
                 self.session.remote_host = Some(saved);
             } else {
                 self.session.remote_host = None;
             }
         }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn preferred_route_url(&self, host: &SavedHost) -> Option<String> {
-        last_successful_route_url(host, self.session.remote_epoch.current())
-            .or_else(|| host.routes.first().map(|route| route.url.clone()))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -452,7 +447,7 @@ impl State {
         }
         let now = self.host_switcher_now_ms();
         let saved = self.remote_hosts.get(host_id, now)?;
-        let base_url = self.preferred_route_url(&saved)?;
+        let base_url = planned_endpoint(&saved, None, self.session.remote_epoch.current())?;
         let device = self
             .host_switcher
             .device_auth
@@ -913,12 +908,8 @@ impl State {
             // By the host asked for: saved hosts can share a route URL, so a lookup by URL
             // could race another host's routes.
             let race = self.route_race_config_for(Some(host_id), &config);
-            #[cfg(test)]
-            {
-                self.session.race_host = race.as_ref().map(|r| r.host_id.clone());
-            }
-            self.session.terms.host = Some(crate::term_host::TermHost::connect(config.clone(), wake.clone()));
-            self.connect(crate::Host::connect_with_race(config, wake, race));
+            self.session.server = config.base_url.clone();
+            self.connect_links(config, wake, race, true);
         }
         #[cfg(target_arch = "wasm32")]
         {

@@ -387,6 +387,7 @@ pub fn http_send_with(
     request: &HttpRequest,
     extra: &[(String, String)],
 ) -> Result<Value, HttpError> {
+    request.check_transport(&config.base_url)?;
     with_session(config, extra, |session| send_once(config, request, extra, session.as_deref()))
 }
 

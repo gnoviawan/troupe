@@ -123,12 +123,18 @@ impl State {
     #[cfg(not(target_arch = "wasm32"))]
     fn connect_terminals(&mut self) {
         let host_id = self.host_switcher.active_host_id.clone();
-        let (Some(wake), Some(config)) = (self.waker.clone(), self.config_for_host(&host_id)) else {
+        let (Some(wake), Some(mut config)) = (self.waker.clone(), self.config_for_host(&host_id)) else {
             log::warn!("[fleet] no terminal link for {host_id}: no waker or route");
             return;
         };
+        // Its `/ws` link has started already: go where that link is, or wait until it is there.
+        if !self.session.server.is_empty() {
+            config.base_url = self.session.server.clone();
+        }
+        let awaits_route = self.session.status != client::link::Status::Live
+            && self.session.host.as_ref().is_some_and(crate::Host::follows_route);
         log::info!("[fleet] connect terminals of {host_id}");
-        self.session.terms.host = Some(crate::term_host::TermHost::connect(config, wake));
+        self.session.terms.host = Some(crate::term_host::TermHost::connect(config, wake, awaits_route));
     }
 
     /// Reads the background sync setting this device saved. Desktop only, as the setting is.
