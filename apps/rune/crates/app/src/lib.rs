@@ -260,6 +260,10 @@ mod crew_knows_tests;
 #[cfg(test)]
 mod crew_remembered_tests;
 #[cfg(test)]
+mod crew_skill_sheet_tests;
+#[cfg(test)]
+mod crew_skills_tests;
+#[cfg(test)]
 mod crew_suggested_tests;
 #[cfg(test)]
 mod crew_look_hours_tests;
@@ -277,6 +281,10 @@ mod crew_routines_tests;
 mod crew_schedule_tests;
 #[cfg(test)]
 mod crew_works_tests;
+#[cfg(test)]
+mod crew_works_halts_tests;
+#[cfg(test)]
+mod crew_works_today_tests;
 #[cfg(test)]
 mod crew_activity_tests;
 #[cfg(test)]
@@ -1514,6 +1522,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let (files_changed, next_file_line) = state.crew_outbox_tick(now);
     changed |= files_changed;
     state.crew_remembered_tick();
+    state.crew_skills_tick();
+    state.skill_sheets_tick();
     state.crew_works_tick();
     let (talk_changed, next_talk) = state.crew_talk_tick(now);
     changed |= talk_changed;
@@ -1973,11 +1983,34 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-remembered", crew::group_remembered_scene),
             ("crew-group-remembered-kept", crew::group_remembered_kept_scene),
             ("crew-work-remembered", crew::work_remembered_scene),
+            ("code-crew-about-skills", crew::code_about_skills_scene),
+            ("crew-about-skills", crew::about_skills_scene),
+            ("crew-about-skills-detailed", crew::about_skills_detailed_scene),
+            ("crew-about-skills-empty", crew::about_skills_empty_scene),
+            ("crew-about-skills-failed", crew::about_skills_failed_scene),
+            ("crew-about-skills-light", crew::about_skills_light_scene),
+            ("crew-about-skills-loading", crew::about_skills_loading_scene),
+            ("crew-about-skills-older", crew::about_skills_older_scene),
+            ("crew-about-skills-unreadable", crew::about_skills_unreadable_scene),
+            ("crew-about-skills-view-only", crew::about_skills_view_only_scene),
+            ("crew-skill-sheet", crew::skill_sheet_scene),
+            ("crew-skill-sheet-change", crew::skill_sheet_change_scene),
+            ("crew-skill-sheet-conflict", crew::skill_sheet_conflict_scene),
+            ("crew-skill-sheet-failed", crew::skill_sheet_failed_scene),
+            ("crew-skill-sheet-file", crew::skill_sheet_file_scene),
+            ("crew-skill-sheet-light", crew::skill_sheet_light_scene),
+            ("crew-skill-sheet-new", crew::skill_sheet_new_scene),
+            ("crew-skill-sheet-offer", crew::skill_sheet_offer_scene),
+            ("crew-skill-sheet-versions", crew::skill_sheet_versions_scene),
+            ("crew-skill-sheet-view-only", crew::skill_sheet_view_only_scene),
             ("crew-chat-routine-offer", crew::chat_routine_offer_scene),
             ("crew-chat-routine-on", crew::chat_routine_on_scene),
             ("code-crew-chat-routine", crew::code_chat_routine_scene),
             ("crew-group-routine", crew::group_routine_scene),
             ("crew-today-routine-offer", crew::today_routine_offer_scene),
+            ("crew-today-until", crew::today_until_scene),
+            ("crew-today-until-light", crew::today_until_light_scene),
+            ("crew-today-until-needs", crew::today_until_needs_scene),
             ("crew-until-offer", crew::until_offer_scene),
             ("crew-until-offer-light", crew::until_offer_light_scene),
             ("crew-until-offer-rounds", crew::until_offer_rounds_scene),
@@ -1999,6 +2032,21 @@ fn window_spec() -> AppSpec<State> {
             ("crew-until-hand-offs", crew::until_hand_offs_scene),
             ("crew-until-away", crew::until_away_scene),
             ("code-crew-until-away", crew::code_until_away_scene),
+            ("crew-until-limit", crew::until_limit_scene),
+            ("crew-until-stuck", crew::until_stuck_scene),
+            ("crew-until-cannot", crew::until_cannot_scene),
+            ("crew-until-asks", crew::until_asks_scene),
+            ("crew-until-needs-yes", crew::until_needs_yes_scene),
+            ("crew-until-waits", crew::until_waits_scene),
+            ("crew-until-ai-limit", crew::until_ai_limit_scene),
+            ("crew-until-failed", crew::until_failed_scene),
+            ("crew-until-restarted", crew::until_restarted_scene),
+            ("crew-until-paused", crew::until_paused_scene),
+            ("crew-until-stopped", crew::until_stopped_scene),
+            ("crew-until-rounds", crew::until_rounds_scene),
+            ("crew-until-rounds-open", crew::until_rounds_open_scene),
+            ("code-crew-until-rounds", crew::code_until_rounds_scene),
+            ("crew-group-until-rounds", crew::group_until_rounds_scene),
             ("crew-about-memory-from", crew::memory_from_scene),
             ("crew-about-memory-kept", crew::memory_kept_scene),
             ("crew-about-memory-alike", crew::memory_alike_scene),

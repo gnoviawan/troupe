@@ -3,6 +3,7 @@
 # 320 is the narrowest phone, 1024x768 a narrow window with the window's own buttons.
 code-crew-about
 code-crew-about-initiative 1440x1200 390x844
+code-crew-about-skills
 code-crew-activity
 code-crew-apart
 code-crew-apart-open
@@ -34,6 +35,7 @@ code-crew-settings
 code-crew-unasked
 code-crew-until
 code-crew-until-away
+code-crew-until-rounds
 code-crew-work
 code-crew-working
 crew-about
@@ -46,14 +48,23 @@ crew-about-brain-signed-out
 crew-about-job-full
 crew-about-job-saved
 crew-about-memory
+crew-about-memory-alike
 crew-about-memory-detailed
 crew-about-memory-empty
-crew-about-memory-alike
 crew-about-memory-from
 crew-about-memory-kept
 crew-about-memory-light
 crew-about-older
 crew-about-routines 390x844
+crew-about-skills 1440x1100 390x1500
+crew-about-skills-detailed 1440x1100 390x1500
+crew-about-skills-empty
+crew-about-skills-failed
+crew-about-skills-light 1440x1100 390x1500
+crew-about-skills-loading
+crew-about-skills-older
+crew-about-skills-unreadable
+crew-about-skills-view-only
 crew-activity
 crew-activity-failed
 crew-activity-handoffs
@@ -211,6 +222,7 @@ crew-group-until-away
 crew-group-until-away-light
 crew-group-until-detailed
 crew-group-until-hand-offs
+crew-group-until-rounds
 crew-group-waiting
 crew-group-waiting-answer
 crew-group-waiting-apps
@@ -321,6 +333,16 @@ crew-settings-approvals-waiting
 crew-settings-initiative
 crew-settings-list 390x844 320x640
 crew-shell
+crew-skill-sheet 1440x900 390x844 320x640
+crew-skill-sheet-change
+crew-skill-sheet-conflict 1440x900 390x844 320x640
+crew-skill-sheet-failed
+crew-skill-sheet-file
+crew-skill-sheet-light
+crew-skill-sheet-new 1440x900 390x844 320x640
+crew-skill-sheet-offer
+crew-skill-sheet-versions
+crew-skill-sheet-view-only
 crew-stopped
 crew-stopped-details
 crew-stopped-failed
@@ -345,19 +367,35 @@ crew-today-routines-all
 crew-today-routines-failed
 crew-today-routines-loading
 crew-today-runs-failed
+crew-today-until
+crew-today-until-light
+crew-today-until-needs
 crew-today-waiting
 crew-unavailable
 crew-until-away
+crew-until-ai-limit
+crew-until-asks
 crew-until-between
+crew-until-cannot
 crew-until-done
 crew-until-done-unchecked
+crew-until-failed
 crew-until-hand-offs
 crew-until-last-look
 crew-until-left
+crew-until-limit
+crew-until-needs-yes
 crew-until-offer
 crew-until-offer-light
 crew-until-offer-rounds
+crew-until-paused
 crew-until-proof
+crew-until-restarted
+crew-until-rounds
+crew-until-rounds-open
+crew-until-stopped
+crew-until-stuck
+crew-until-waits
 crew-until-working
 crew-until-working-many
 crew-welcome

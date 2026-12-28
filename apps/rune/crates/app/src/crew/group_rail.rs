@@ -100,7 +100,7 @@ pub(super) fn group_row(
     let out = if collapsed {
         out.help(marks.help()).help_side(rune::Side::Right).child(marks.on_face(t, faces, side))
     } else {
-        out.child(faces).child(name_line(t, &group.name, &marks, phone).grow(1.0)).children(marks.trail(t, phone))
+        marks.explained(out).child(faces).child(name_line(t, &group.name, &marks, phone).grow(1.0)).children(marks.trail(t, phone))
     };
     if open { out.fill(t.colors.foreground.alpha(0.10)) } else { out }
 }

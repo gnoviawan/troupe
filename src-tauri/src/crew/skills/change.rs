@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use troupe_protocol::ws::{
-    CrewNoteBy, CrewNoteFrom, CrewSkillChange, CrewSkillChangeKind, CrewSkillRefusal, CrewSkillText,
+    CrewNoteFrom, CrewSkillChange, CrewSkillChangeKind, CrewSkillRefusal, CrewSkillText,
 };
 
 use super::book::{Book, Skill, MAX_ON, MAX_SKILLS};
@@ -18,6 +18,9 @@ pub struct Change {
     pub kind: CrewSkillChangeKind,
     pub because: Option<String>,
     pub from: CrewNoteFrom,
+    /// The member learned or suggested it, so taking it back is a no to the
+    /// member, also after a person kept it.
+    pub is_members_idea: bool,
     pub undone: bool,
     /// Epoch ms.
     pub undone_at: Option<u64>,
@@ -106,6 +109,7 @@ impl Change {
             kind,
             because: None,
             from,
+            is_members_idea: false,
             undone: false,
             undone_at: None,
             words: Some(words),
@@ -170,7 +174,7 @@ impl Book {
         let there = words.here_and_there(!undone).1.cloned();
         let skill = self.skills.iter().position(|skill| skill.id == skill_id);
         match (skill, there) {
-            (Some(skill), Some(text)) => self.skills[skill].go_back_to(text, now),
+            (Some(skill), Some(text)) => self.skills[skill].change_to(text, now),
             (Some(skill), None) => words.aside = Some(self.skills.remove(skill)),
             (None, _) => {
                 let mut skill = words.aside.take().ok_or_else(refused)?;
@@ -187,8 +191,7 @@ impl Book {
         change.rev = self.rev;
         change.undone = undone;
         change.undone_at = undone.then_some(now);
-        // Only what the member did can be wrong of it.
-        if change.from.by == CrewNoteBy::Member {
+        if change.is_members_idea {
             if undone {
                 self.said_no(now);
             } else {

@@ -11,9 +11,10 @@ use super::apps_view::{button, quiet, words};
 use super::form_rows::error;
 use crate::State;
 
-const WIDTH: f32 = 420.0;
+pub(super) const WIDTH: f32 = 420.0;
 
-fn part(t: &Tokens, key: &str) -> El {
+/// A section of a side sheet.
+pub(super) fn part(t: &Tokens, key: &str) -> El {
     col().key(key.to_owned()).w_full().px(20.0).py(16.0).gap(8.0).border_sides([0.0, 0.0, 0.5, 0.0], t.colors.border)
 }
 

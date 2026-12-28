@@ -90,8 +90,9 @@ impl WorksUi {
 }
 
 impl State {
-    /// Watch the jobs while a talk of the crew is on screen, never at boot. To watch is a promise:
-    /// from then on the computer lets teammates offer to go on, because somebody sees the card.
+    /// Watch the jobs while a talk of the crew or a page that tells of them is on screen, never at
+    /// boot. To watch is a promise: from then on the computer lets teammates offer to go on, because
+    /// somebody sees the card, or a row that leads to it.
     /// The menu goes with its offer.
     pub(crate) fn crew_works_tick(&mut self) {
         let talk = self.crew_talk_on();
@@ -101,7 +102,7 @@ impl State {
             self.crew_ui.works.menu = None;
             self.close(ROUNDS_MENU);
         }
-        if !talk || self.crew_ui.works.watched || self.session.status != client::link::Status::Live || !self.crew.loaded {
+        if !(talk || self.jobs_on_page()) || self.crew_ui.works.watched || self.session.status != client::link::Status::Live || !self.crew.loaded {
             return;
         }
         self.crew_ui.works.watched = true;

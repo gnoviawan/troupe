@@ -85,7 +85,7 @@ fn drawn(look: Look, id: &str, words: String, group: (&str, &str)) -> El {
 
 /// The runs of a teammate's own chat, for the transcript Code draws. None where nothing can open the
 /// group, such as in a window of the chat alone: the chat shows all of it there.
-pub(crate) fn folds(s: &State, session: &str) -> Option<Folds<State>> {
+pub(super) fn folds(s: &State, session: &str) -> Option<Folds<State>> {
     let member = s.crew_home_member(session)?;
     if s.route != crate::Route::Workspace || !(s.in_crew() || s.crew.code_rail_visible()) {
         return None;
@@ -96,10 +96,7 @@ pub(crate) fn folds(s: &State, session: &str) -> Option<Folds<State>> {
     if runs.is_empty() {
         return None;
     }
-    let asked = |(first, run): (&usize, &Run<'_>)| -> Vec<String> {
-        shown[*first..=run.last].iter().filter(|m| m.role == Role::User).map(|m| m.id.clone()).collect()
-    };
-    let ids: Vec<Vec<String>> = runs.iter().map(asked).collect();
+    let ids: Vec<Vec<String>> = runs.iter().map(|(first, run)| asked(&shown[*first..=run.last])).collect();
     let lines: BTreeMap<String, (String, String, String)> =
         runs.iter().map(|(first, run)| (shown[*first].id.clone(), (summary(run), run.group.id.clone(), run.group.name.clone()))).collect();
     let (chat, name) = (session.to_owned(), member.name.clone());
@@ -115,7 +112,12 @@ pub(crate) fn folds(s: &State, session: &str) -> Option<Folds<State>> {
         // A phone's line has its space in its height.
         col().w_full().py(if phone { 0.0 } else { 8.0 }).gap(8.0).child(line).children(works)
     };
-    Some(Folds { runs: Rc::new(ids), line: Rc::new(line) })
+    Some(Folds { runs: Rc::new(ids), quiet: Rc::default(), line: Rc::new(line) })
+}
+
+/// The ids of a run's messages on the person's side.
+pub(super) fn asked(run: &[&ChatMessage]) -> Vec<String> {
+    run.iter().filter(|m| m.role == Role::User).map(|m| m.id.clone()).collect()
 }
 
 fn says_something(message: &ChatMessage) -> bool {

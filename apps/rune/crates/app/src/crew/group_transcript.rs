@@ -175,9 +175,12 @@ pub(super) fn hooks(s: &State, t: &'static Tokens, chat: &str, font: rune::TextS
 }
 
 pub(super) fn reading<'a>(s: &State, room: &'a GroupRoom) -> Reading<'a> {
-    let mut reading = room.room.read(s.crew.detailed, &room.open_chains, |turn| s.turn_shows(turn));
-    super::works_group::leave_out(s, room, &mut reading);
-    reading
+    let mut out = room.room.read(s.crew.detailed, &room.open_chains, |turn| s.turn_shows(turn));
+    if !s.crew.detailed {
+        super::works_rounds::leave_out(s, &room.room, &mut out);
+    }
+    super::works_group::leave_out(s, room, &mut out);
+    out
 }
 
 fn key(item: &Item) -> String {
@@ -246,7 +249,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     }
     // Nothing that holds a card grows or fades: it and the rows by it take their places at once. All
     // requests count, not only this group's, since Code can have two groups side by side.
-    let asks = ui::workspace::swapped("crew-group-asks", super::approval_card::shapes(s));
+    let asks = ui::workspace::swapped("crew-group-asks", super::approval_card::shapes(s) + &super::works_rounds::shapes(s));
     // The talk opens at the "New" line, so the line does not grow in either.
     let news = ui::workspace::swapped("crew-group-new", s.crew_ui.rooms.reads.lines());
     // While a card waits it is pressed where it is drawn, so an answer above it lands at once too.

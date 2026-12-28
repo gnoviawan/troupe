@@ -307,7 +307,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
         let transcript = if let Some(member) = s.crew_member_for_chat(session_id) {
             crate::crew::member_transcript(s, t, member, session_id, phone)
         } else {
-            let hooks = Hooks { folds: crate::crew::group_folds(s, session_id), ..hooks_pane(s, Some(session_id), None, pane.as_deref()) };
+            let hooks = Hooks { folds: crate::crew::chat_folds(s, session_id), ..hooks_pane(s, Some(session_id), None, pane.as_deref()) };
             ui::chat::transcript_mode_on(t, s, session_id, lenses(), hooks, phone, simple)
         };
         crate::chat_start::stage(s, session_id, transcript)

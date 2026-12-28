@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use troupe_protocol::ws::{CrewWork, CrewWorkAnswer as Answer};
 
-use super::{About, Press, Proof, Rows, Works, count, is_line, line, part_word, presses, proof, rows};
+use super::{About, Press, Proof, Rows, Works, count, earlier, is_line, line, part_word, presses, proof, rows, words};
 
 const MINUTE: i64 = 60_000;
 const NOW: i64 = 1_766_966_460_000;
@@ -133,6 +133,59 @@ fn each_reason_to_stand_still_has_its_words() {
     assert_eq!(says(json!({"state": "halted", "why": "limit", "rounds": 4})), "The time for this is used up. 2 of 5 so far.");
 }
 
+/// The card's line, marked with # when it is a heading, and what stands over the buttons.
+fn card(fields: Value, about: &About<'_>, asks: bool) -> (String, Option<String>) {
+    let words = words(&read(fields), about, asks);
+    (if words.heading { format!("# {}", words.line) } else { words.line }, words.more)
+}
+
+fn pair(line: &str, more: &str) -> (String, Option<String>) {
+    (line.to_owned(), (!more.is_empty()).then(|| more.to_owned()))
+}
+
+#[test]
+fn a_card_that_stands_still_says_what_it_wants_and_why() {
+    let of = |why: &str| {
+        card(json!({"state": "halted", "why": why, "rounds": 10, "said": "The other shops have no website"}), &about(None), true)
+    };
+    assert_eq!(of("limit"), pair("# Keep going?", "10 rounds used. 2 of 5 so far."));
+    let stuck = "3 rounds brought nothing new. 2 of 5 so far. The other shops have no website.";
+    assert_eq!(of("stuck"), pair("# Bima is stuck", stuck));
+    assert_eq!(of("cannot"), pair("# It can't be done", "The other shops have no website. 2 of 5 so far."));
+    assert_eq!(of("failed"), pair("# Something went wrong", "Two rounds in a row ended with an error. 2 of 5 so far."));
+    assert_eq!(of("asks"), pair("Needs you: 2 of 5 so far", "Bima has a question. Answer below and the work goes on."));
+    assert_eq!(of("ai_limit"), pair("Stands still at 2 of 5", "ChatGPT's limit is reached."));
+    assert_eq!(of("hand_offs"), pair("Stands still at 2 of 5", "They asked each other as often as you allow."));
+    assert_eq!(of("restarted").0, "Stands still at 2 of 5");
+    assert!(of("restarted").1.is_some_and(|more| more.ends_with("Look before you go on.")));
+    assert_eq!(of("bored"), pair("Stands still at 2 of 5", ""), "a reason of a newer host");
+    let offer = "Bima can keep going until it is done.";
+    assert_eq!(card(json!({}), &about(None), true), pair("Not done yet, 2 of 5.", offer));
+}
+
+#[test]
+fn a_card_that_waits_says_until_when_and_for_what() {
+    let next = about(Some("at 14:00"));
+    let reply = json!({"state": "waiting", "said": "Waiting for the reply from Takengon Beans"});
+    let why = "Waiting for the reply from Takengon Beans.";
+    assert_eq!(card(reply.clone(), &next, true), pair("2 of 5 · Bima looks again at 14:00", why));
+    assert_eq!(card(reply.clone(), &about(None), true), pair("2 of 5 · Bima looks again later", why));
+    assert_eq!(card(reply, &About { paused: true, ..next }, true), pair("Paused at 2 of 5", why));
+    let limit = json!({"state": "waiting", "why": "ai_limit"});
+    assert_eq!(card(limit, &next, true), pair("2 of 5 · goes on by itself at 14:00", "ChatGPT's limit is reached."));
+    let nothing_to_count = json!({"state": "waiting", "total": null, "parts": []});
+    assert_eq!(card(nothing_to_count, &next, true), pair("Bima looks again at 14:00", ""));
+}
+
+#[test]
+fn who_may_only_look_is_asked_for_nothing() {
+    let of = |fields: Value| card(fields, &about(None), false);
+    assert_eq!(of(json!({})), pair("Not done yet, 2 of 5.", ""));
+    let limit = json!({"state": "halted", "why": "limit", "rounds": 10});
+    assert_eq!(of(limit), pair("Stands still at 2 of 5", "10 rounds used. 2 of 5 so far."));
+    assert_eq!(of(json!({"state": "halted", "why": "asks"})), pair("Needs you: 2 of 5 so far", "Bima has a question."));
+}
+
 #[test]
 fn what_goes_on_by_itself_says_when() {
     let waits = |fields: Value| line(&read(fields), &about(Some("at 14:00")));
@@ -215,4 +268,21 @@ fn a_turn_belongs_to_the_job_it_was_a_round_of_and_else_to_the_one_it_began() {
     assert!(works.of_turn("crew-raka", "r1").is_none());
     let turns = |id: &str| works.turns_of(works.get(id).expect("the job")).collect::<Vec<_>>();
     assert_eq!((turns("w1"), turns("w2")), (vec!["u1", "r1", "r2"], vec!["r3"]));
+}
+
+#[test]
+fn the_last_answer_there_is_never_stands_behind_the_row() {
+    let of = |fields: Value| {
+        let mut all = json!({"state": "working", "roundTurns": ["r1", "r2", "r3"]});
+        all.as_object_mut().expect("fields").extend(fields.as_object().expect("fields").clone());
+        earlier(&read(all)).to_vec()
+    };
+    assert_eq!(of(json!({"phase": "round"})), ["r1"], "the third has said nothing yet");
+    assert_eq!(of(json!({"phase": "needs_you"})), ["r1"]);
+    assert_eq!(of(json!({"phase": null})), ["r1", "r2"], "between two rounds");
+    assert_eq!(of(json!({"phase": "free_place"})), ["r1", "r2"]);
+    assert_eq!(of(json!({"state": "halted", "why": "stuck"})), ["r1", "r2"]);
+    assert_eq!(of(json!({"state": "ended", "why": "done"})), ["r1", "r2"]);
+    assert!(of(json!({"phase": "round", "roundTurns": ["r1", "r2"]})).is_empty());
+    assert!(of(json!({"roundTurns": []})).is_empty());
 }

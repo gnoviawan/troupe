@@ -1,5 +1,5 @@
 //! Scenes of a job that a teammate goes on with until it is done, for the snapshot runner: the card
-//! under the answer it began with, as an offer, at work and done.
+//! under the answer it began with, as an offer, at work and done. `works_halt_scenes` has the rest.
 
 use model::crew::{CrewPage, MemberChat, WorkspaceMode};
 use serde_json::{Value, json};
@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::room_scenes::{message, show, turn};
 use crate::State;
 
-const MINUTE: i64 = 60_000;
+pub(super) const MINUTE: i64 = 60_000;
 /// Bima's own chat, and the turn in which the job began.
 pub(super) const CHAT: &str = "crew-bima";
 pub(super) const FOUND_TWO: &str = "I have two of the five so far:\n\n- **Koperasi Gayo Mandiri**, Rp 98.000 per kg, 20 kg at least\n- **Takengon Beans**, Rp 104.000 per kg, 10 kg at least\n\nThree more write their prices only when somebody asks.";
@@ -17,11 +17,11 @@ fn part(text: &str) -> Value {
 }
 
 /// A part that is done, with what proves it and what the computer found of that.
-fn done(text: &str, found: &str, proof: &str) -> Value {
+pub(super) fn done(text: &str, found: &str, proof: &str) -> Value {
     json!({"text": text, "done": true, "found": found, "proof": proof, "doneAt": 1})
 }
 
-fn five() -> Vec<Value> {
+pub(super) fn five() -> Vec<Value> {
     vec![
         done("Koperasi Gayo Mandiri, with prices", "seen", "suppliers.xlsx"),
         done("Takengon Beans, with prices", "seen", "https://takengon-beans.example/prices"),
@@ -57,7 +57,7 @@ pub(crate) fn job(fields: &Value) -> Value {
 pub(crate) fn at_work(fields: &Value) -> Value {
     let since = crate::ids::now_ms() as i64 - 2 * MINUTE;
     let mut out = job(&json!({
-        "rev": 6, "state": "working", "phase": "round", "rounds": 3, "roundTurns": ["r1", "r2", "r3"],
+        "rev": 6, "state": "working", "phase": "round", "rounds": 3, 
         "workedMs": 4 * MINUTE, "workingSince": since, "answers": ["stop"],
     }));
     out.as_object_mut().expect("a job").extend(fields.as_object().expect("fields").clone());
