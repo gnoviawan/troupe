@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 4, partial 120, tested 48, todo 691.
+Progress on rows that aren't skipped: no property 6, partial 121, tested 48, todo 688.
 
 ## Rows
 
@@ -158,7 +158,7 @@ Progress on rows that aren't skipped: no property 4, partial 120, tested 48, tod
 | `a02c277d8` | 2026-12-10 | #2689 | rune | in scope | todo |  |  | fix(rune): keep tool-call rows inside the chat column (#2689) |
 | `72fbde1db` | 2026-12-10 | #2688 | rune | in scope | todo |  |  | fix(rune): take the first chat index row for a live agent that names a config (#2688) |
 | `d44d0d036` | 2026-12-10 | #2687 | rune | in scope | todo |  |  | fix(rune): centre the line in every single-line text field (#2687) |
-| `a04bd4d8b` | 2026-12-10 | #2685 | rune | in scope | todo |  |  | fix(rune): stop linking a lone "/" in prose and show the agent's icon on native subagents (#2685) |
+| `a04bd4d8b` | 2026-12-10 | #2685 | rune | in scope | partial | each file path in prose is a link with its line and without what stands around it, and words with slashes are none. The icon of a native subagent: example tests only | `the_paths_of_a_text_are_found_bare` in `apps/rune/crates/ui/src/markdown/path_links_props_tests.rs` | fix(rune): stop linking a lone "/" in prose and show the agent's icon on native subagents (#2685) |
 | `c88ee5919` | 2026-12-10 | #2686 | rune | in scope | todo |  |  | fix(rune): clear the macOS traffic lights in the rail header and draw the rail divider (#2686) |
 | `22cf7dbb3` | 2026-12-10 | #2684 | nightly | needs review | todo |  |  | fix(nightly): rerun unknown failures on --lib only, record the macOS pty job test (#2684) |
 | `eb7c6054e` | 2026-12-10 | #2682 | rune | in scope | todo |  |  | fix(rune): drop the duplicate new-terminal focus from two overlapping merges (#2682) |
@@ -418,7 +418,7 @@ Progress on rows that aren't skipped: no property 4, partial 120, tested 48, tod
 | `dd7ed0060` | 2026-10-27 | #1539 | mcp | in scope | partial | check_safe_url opens only https, and http to a loopback host for the host opener, and refuses everything else with the documented reason: any whitespace or control character anywhere, http to a non-loopback host, loopback for a remote opener, any other scheme, over schemes in any case, every loopback spelling and look-alike hosts, ports, paths and queries (tested in a harness of the production code and in CI). The OAuth sign-in callers and the MCP_UNSAFE_URL wire code: example tests only | `only_https_and_host_loopback_http_are_opened` in `src-tauri/src/acp/safe_url_props_tests.rs` | fix(mcp): refuse unsafe OAuth sign-in links with MCP\_UNSAFE\_URL (#1539) |
 | `9148d590f` | 2026-10-27 | #1525 | chat | in scope | partial | git_get_diff_stat on real repositories where every file has a random version, or none, in the commit, the index and on disk (text with or without a final newline, CRLF, empty, binary), with or without a commit, from the root or a subdirectory, matches git's own numstat of everything on disk; a new SHA-256 repository fails (#3434, pinned by an ignored test). The panel's refreshes: renderer tests only | `the_line_counts_are_gits_own` in `src-tauri/src/trackers/git_tracker/diff_stat_props_tests.rs` | fix(chat): derive the Changed files panel from live git state (#1525) |
 | `7a9f599e6` | 2026-10-27 | #1520 | landing | skipped | landing (out of scope) |  |  | fix(landing): correct JSON-LD version, add real 404 page, fix sitemap (#1520) |
-| `1981b6654` | 2026-10-27 | #1515 | terminal | in scope | todo |  |  | fix(terminal): finish PTY teardown in the background so closing a terminal returns at once (#1515) |
+| `1981b6654` | 2026-10-27 | #1515 | terminal | in scope | no property | the rule is about one point where a close can be cancelled, which random timing would hardly hit; the fix's own tests force it by holding the child's lock (`cancelling_a_contended_close_cannot_strand_the_teardown` in `src-tauri/src/pty/manager/lifecycle_tests.rs`) |  | fix(terminal): finish PTY teardown in the background so closing a terminal returns at once (#1515) |
 | `611c988f7` | 2026-10-27 | #1510 | acp | in scope | todo |  |  | fix(acp): attach MCP servers when a chat is reopened outside Reload (#1510) |
 | `68537d18f` | 2026-10-27 | #1444 | linux | needs review | todo |  |  | fix(linux): grant core:window:allow-hide so close hides the window to the tray (#1444) |
 | `eb2d1031b` | 2026-10-27 | #1410 | macos | needs review | todo |  |  | fix(macos): declare microphone access so terminal voice tools can record (#1410) |
@@ -445,7 +445,7 @@ Progress on rows that aren't skipped: no property 4, partial 120, tested 48, tod
 | `752a39ca5` | 2026-10-18 | #1383 | explorer | needs Rune check | todo |  |  | fix(explorer): keep verbatim Windows roots valid when listing and showing paths (#1383) |
 | `ef9296d80` | 2026-10-17 | #925 | theme | needs Rune check | todo |  |  | fix(theme): soften light canvas brightness (#925) |
 | `60430a539` | 2026-10-17 | #928 | chat | needs Rune check | todo |  |  | fix(chat): align and open queued prompts smoothly (#928) |
-| `5f54b35da` | 2026-10-17 | #1360 | acp | in scope | todo |  |  | fix(acp): continue a Claude chat in a new session when the new account cannot resume it (#1360) |
+| `5f54b35da` | 2026-10-17 | #1360 | acp | in scope | no property | on the host it adds one row each to two fixed tables, which example tests cover (`session_reopen_resource_not_found_is_prefixed`, `a_session_the_agent_no_longer_has_answers_not_found`); the rest is in the React client |  | fix(acp): continue a Claude chat in a new session when the new account cannot resume it (#1360) |
 | `f49115423` | 2026-10-17 | #909 | acp | needs Rune check | todo |  |  | fix(acp): auto-open the sign-in browser for every desktop agent (#909) |
 | `1331ee2d4` | 2026-10-17 | #1361 | e2e | needs review | todo |  |  | fix(e2e): stop the scoped Playwright job flaking on launch, project click and chat title (#1361) |
 | `adb76dfa7` | 2026-10-17 | #1357 | editor | needs Rune check | todo |  |  | fix(editor): stop a save racing a rename from recreating the old file (#1357) |
