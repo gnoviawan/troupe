@@ -235,13 +235,11 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
         RunStatus::Failed => icon(&i::XCIRCLE, 14.0).color(c.destructive),
         RunStatus::Running => icon(&i::CIRCLE_DASHED, 14.0).color(c.muted_foreground),
         // Nothing went wrong: the person stopped it.
-        RunStatus::Cancelled => row()
-            .size(14.0, 14.0)
-            .items_center()
-            .justify_center()
-            .child(el().size(6.0, 6.0).radius(3.0).fill(c.muted_foreground)),
+        RunStatus::Cancelled => el().size(6.0, 6.0).radius(3.0).fill(c.muted_foreground),
         _ => icon(&i::CIRCLE_MINUS, 14.0).color(c.muted_foreground),
     };
+    // As wide as the glyph of a routine, so both lists of the page start their words on one line.
+    let mark = row().size(16.0, 16.0).shrink_by(0.0).items_center().justify_center().child(mark);
     let fix = Fix::of(s, run);
     let result = if stopped { "Stopped by you".to_owned() } else { run.with_items(run.result(&m.name, local_time::clock)) };
     let words = text(format!("{} · {result}", run.routine_name))
@@ -256,7 +254,7 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
         .min_h(if phone { 52.0 } else { 44.0 })
         .px(14.0)
         .py(4.0)
-        .gap(10.0)
+        .gap(12.0)
         .items_center()
         .child(mark.a11y_hidden())
         .child(if phone { words.wrap().max_lines(2) } else { words.single_line().truncate_fade_width(FADE) })
