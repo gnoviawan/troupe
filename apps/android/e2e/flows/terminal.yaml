@@ -1,7 +1,6 @@
 # U07b: the Terminal tab against the fixture's real shell in alpha-app's folder.
 # Pass screenshots:
-# - terminal-list (the Terminal tab lists the project's terminals under New terminal),
-#   terminal-snapshots (the Snapshots row opens the project's snapshots on this phone),
+# - terminal-list (the Terminal tab; New terminal is the plus in its header),
 #   terminal-new (the New terminal sheet, Shell picked);
 # - terminal-hello (Open terminal spawns a shell and opens "Terminal 1" full screen with no tab
 #   bar; a tap on the output raises the keyboard and the extra keys; `echo hello` prints
@@ -12,14 +11,16 @@
 #   logs artifact hold the frame stats from the command to the last line);
 # - terminal-exited (`exit` ends the shell with code 0: Exited and Restart, keyboard closed),
 #   terminal-actions (its actions sheet offers Restart, not Stop process),
-#   terminal-list-after (back returns to the list, which still lists Terminal 1).
+#   terminal-list-after (back returns to the list, which still lists the terminal, now "Exited"),
+#   terminal-saved (Save open terminals puts it under Saved screens, on this phone).
 # The review videos (U07b-review.mp4 up to Ctrl-C, U07b-review-exit.mp4 from exit to the list,
 # in the logs artifact) leave out the flood: screenrecord encodes on the emulator's CPU and would
 # skew its frame stats.
 # The fixture's shell shows no prompt, and each typed line shows twice (tty echo, then
 # readline), so a command's output is matched as a whole row: the output node's text is the
 # visible rows joined with newlines.
-# Ends on Home. The exited terminal stays listed: shell.yaml only waits for New terminal.
+# Ends on Home. The exited terminal and its saved screen stay listed: shell.yaml only waits for
+# New terminal.
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
@@ -35,16 +36,6 @@ appId: ${APP_ID}
     timeout: 30000
 - waitForAnimationToEnd
 - takeScreenshot: terminal-list
-
-- tapOn: "Snapshots"
-- extendedWaitUntil:
-    visible: "Save snapshot"
-    timeout: 10000
-- takeScreenshot: terminal-snapshots
-- tapOn: "Back"
-- extendedWaitUntil:
-    visible: "New terminal"
-    timeout: 10000
 
 - tapOn: "New terminal"
 - extendedWaitUntil:
@@ -149,8 +140,23 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "(?s).*Terminal 1\\b.*"
     timeout: 15000
+- assertVisible: "(?s).*Exited.*"
 - assertVisible: "New terminal"
 - takeScreenshot: terminal-list-after
+
+- tapOn: "Save open terminals"
+- extendedWaitUntil:
+    visible: "Save"
+    timeout: 10000
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "Saved on this phone"
+    timeout: 10000
+- takeScreenshot: terminal-saved
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Saved screens"
+    timeout: 10000
 - stopRecording
 
 - tapOn: "Chats.*"

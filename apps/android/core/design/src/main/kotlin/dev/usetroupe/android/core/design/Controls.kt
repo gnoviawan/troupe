@@ -191,6 +191,8 @@ fun <T> Segment(
         if (TroupeTheme.reducedMotion) snap() else tween(TroupeDurations.SEGMENT, easing = TroupeEasing.Out),
         label = "segment",
     )
+    // A segment does not get wider with the text size, so a long word may shrink back to what fits.
+    val smallest = with(LocalDensity.current) { 9.dp.toSp() }
     Box(
         modifier
             .fillMaxWidth()
@@ -239,7 +241,7 @@ fun <T> Segment(
                         ),
                         maxLines = if (twoLines) 2 else 1,
                         softWrap = twoLines,
-                        autoSize = if (twoLines) WholeWords else TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 14.sp, stepSize = 0.5.sp),
+                        autoSize = if (twoLines) WholeWords else TextAutoSize.StepBased(minFontSize = smallest, maxFontSize = 14.sp, stepSize = 0.5.sp),
                     )
                 }
             }
