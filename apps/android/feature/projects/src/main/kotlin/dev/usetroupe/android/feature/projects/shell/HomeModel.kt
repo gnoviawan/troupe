@@ -57,7 +57,7 @@ object HomeModel {
             val ask = now.ask.takeIf { (now === lead || focus) && now.status == RowStatus.NeedsYou && !input.away }
             return HomeChatUi(
                 row = if (ask != null) row(now).copy(note = wants(ask)) else row(now),
-                card = ask?.let { card(it, now.answer, input) },
+                card = ask?.let { card(it, now.answer, input) } ?: CardToCome.takeIf { input.detailsComing && (now === lead || focus) && now.status == RowStatus.NeedsYou && !input.away },
                 answered = now.answer is HomeAnswer.Settled,
             )
         }
@@ -137,6 +137,8 @@ object HomeModel {
             RowStatus.Idle -> detail?.last?.let { said(it, chat.unread) }
         }?.ifBlank { null }
     }
+
+    private val CardToCome = AskCardUi(requestId = "", button = CardButton.Open("Review it"), coming = true)
 
     private fun card(ask: ChatAsk, answer: HomeAnswer?, input: HomeInput): AskCardUi {
         val command = ask.text?.takeIf { ask.kind == ChatAskKind.Permission && ask.tool == ToolKind.Execute }?.let(::ended)?.ifBlank { null }

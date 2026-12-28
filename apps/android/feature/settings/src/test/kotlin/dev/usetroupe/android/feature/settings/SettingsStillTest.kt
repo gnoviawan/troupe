@@ -1,9 +1,10 @@
 package dev.usetroupe.android.feature.settings
 
 import androidx.compose.ui.test.junit4.createComposeRule
+import dev.usetroupe.android.core.data.connectors.ConnectorStatus
 import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.design.shiftsBetween
-import dev.usetroupe.android.feature.settings.accounts.AccountProvider
+import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.feature.settings.accounts.AccountsList
 import dev.usetroupe.android.feature.settings.accounts.AccountsScreen
 import dev.usetroupe.android.feature.settings.accounts.AccountsUiState
@@ -18,7 +19,6 @@ import dev.usetroupe.android.feature.settings.agents.AgentsUiState
 import dev.usetroupe.android.feature.settings.agents.SecretActions
 import dev.usetroupe.android.feature.settings.agents.SettingsAgent
 import dev.usetroupe.android.feature.settings.connectors.ConnectorListUi
-import dev.usetroupe.android.core.data.connectors.ConnectorStatus
 import dev.usetroupe.android.feature.settings.connectors.ConnectorsScreen
 import dev.usetroupe.android.feature.settings.connectors.ConnectorsUi
 import dev.usetroupe.android.feature.settings.connectors.SettingsConnector

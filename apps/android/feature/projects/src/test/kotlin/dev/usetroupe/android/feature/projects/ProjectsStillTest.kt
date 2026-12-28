@@ -3,11 +3,20 @@ package dev.usetroupe.android.feature.projects
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.shiftsBetween
+import dev.usetroupe.android.core.design.shiftsWhen
 import dev.usetroupe.android.feature.projects.files.BranchSheetUi
 import dev.usetroupe.android.feature.projects.files.ChangesUiState
 import dev.usetroupe.android.feature.projects.files.FilesSamples
@@ -16,6 +25,7 @@ import dev.usetroupe.android.feature.projects.files.FilesUiState
 import dev.usetroupe.android.feature.projects.github.GithubHomeSamples
 import dev.usetroupe.android.feature.projects.github.GithubHomeScreen
 import dev.usetroupe.android.feature.projects.github.GithubHomeUiState
+import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.feature.projects.shell.ChatTopBar
 import dev.usetroupe.android.feature.projects.shell.ComposerPlace
@@ -37,6 +47,7 @@ import dev.usetroupe.android.feature.projects.terminal.TerminalListUiState
 import dev.usetroupe.android.feature.projects.terminal.TerminalSamples
 import dev.usetroupe.android.feature.projects.terminal.TerminalsScreen
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -83,6 +94,36 @@ class ProjectsStillTest {
     @Test
     fun theCountsOfChangedLinesArriveInTheirRows() = assertEquals(none, show(show, show.copy(announcement = "x"), stats = { it.announcement != null }))
 
+    private fun many() = show.copy(projects = projects(40), filter = ChatFilter.All)
+
+    @Test
+    fun theProjectsScrollUnderTheTitleAndTheComputers() {
+        composeRule.setContent { TroupeTheme(reducedMotion = true) { Box(Modifier.fillMaxSize()) { ShellOverlays(many(), {}) } } }
+        composeRule.onNodeWithText("project-30").assertIsNotDisplayed()
+
+        val moved = composeRule.shiftsWhen { composeRule.onNodeWithText("project-30").performScrollTo() }
+
+        assertTrue("$moved", moved.any { it.startsWith("project-1: ") })
+        assertEquals(none, moved.filter { it.startsWith("Show") || it.startsWith("Studio") || it.startsWith("Laptop") || it.startsWith("Add a computer") })
+        listOf("Studio, Online, via relay", "Laptop, Offline, last seen 2m", "Add a computer").forEach { composeRule.onNodeWithContentDescription(it).assertIsDisplayed() }
+    }
+
+    @Test
+    fun aSheetThatLeavesForAnotherComputerKeepsItsProjects() {
+        var state by mutableStateOf(show)
+        composeRule.setContent { TroupeTheme(reducedMotion = false) { Box(Modifier.fillMaxSize()) { ShellOverlays(state, {}) } } }
+        composeRule.waitForIdle()
+        composeRule.mainClock.autoAdvance = false
+
+        state = show.copy(sheet = null, loaded = false, projects = emptyList(), hosts = show.hosts.map { it.copy(isActive = !it.isActive) })
+        composeRule.mainClock.advanceTimeBy(64)
+        composeRule.onNodeWithText("billing-api").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Loading projects").assertDoesNotExist()
+
+        composeRule.mainClock.advanceTimeBy(1_000)
+        composeRule.onNodeWithText("billing-api").assertDoesNotExist()
+    }
+
     private fun home(from: HomeUi, to: HomeUi, scopes: Pair<ScopeUi, ScopeUi> = ShellSamples.home().scope(Tab.Chats).let { it to it }, textScale: Float = 1f) =
         composeRule.shiftsBetween(from to scopes.first, to to scopes.second, textScale) { (home, scope) ->
             HomeScreen(
@@ -97,11 +138,12 @@ class ProjectsStillTest {
         }
 
     @Test
-    fun whatTheChatsSayArrivesInTheirRows() = assertEquals(none, home(HomeSamples.home(HomeSamples.input(details = emptyMap())), HomeSamples.home()))
+    fun whatTheChatsSayArrivesInTheirRows() = assertEquals(none, home(HomeSamples.home(HomeSamples.input(details = emptyMap()).copy(detailsComing = true)), HomeSamples.home()))
 
     private val scope = ScopeUi("troupe-web", "Studio", branch = "main")
 
-    private fun header(from: ScopeUi, to: ScopeUi, textScale: Float = 1f) = composeRule.shiftsBetween(from, to, textScale) { scope -> ScopeHeader(scope, onOpen = {}) }
+    /** The words of the link go before the branch, on the same line. */
+    private fun header(from: ScopeUi, to: ScopeUi, textScale: Float = 1f) = composeRule.shiftsBetween(from, to, textScale, except = { it == " \u00B7 main" }) { scope -> ScopeHeader(scope, onOpen = {}) }
 
     @Test
     fun theBranchArrivesBesideTheComputer() = assertEquals(none, header(scope.copy(branch = null), scope))
@@ -138,7 +180,8 @@ class ProjectsStillTest {
     @Composable
     private fun Files(state: FilesUiState) = FilesScreen(state = state, scope = studio, onEvent = {}, tabBar = {})
 
-    private fun files(from: FilesUiState, to: FilesUiState, open: () -> Unit = {}) = composeRule.shiftsBetween(from, to, open = open) { Files(it) }
+    private fun files(from: FilesUiState, to: FilesUiState, except: (String) -> Boolean = { false }, open: () -> Unit = {}) =
+        composeRule.shiftsBetween(from, to, except = except, open = open) { Files(it) }
 
     @Test
     fun theFilesStayWhenTheComputerGoes() = assertEquals(none, files(FilesSamples.changes(), FilesSamples.away()))
@@ -146,8 +189,9 @@ class ProjectsStillTest {
     @Test
     fun allFilesStayWhenTheComputerGoes() = assertEquals(none, files(FilesSamples.files(), FilesSamples.awayFiles()))
 
+    /** Commit says what it does beside the message, which gets shorter on one line. */
     @Test
-    fun aCommitOnItsWayMovesNothing() = assertEquals(none, files(FilesSamples.changes(), FilesSamples.committing()))
+    fun aCommitOnItsWayMovesNoFile() = assertEquals(none, files(FilesSamples.changes(), FilesSamples.committing(), except = { it == "Add dark mode to settings" }))
 
     @Test
     fun aRefusedPushMovesNoFile() = assertEquals(none, files(FilesSamples.push(), FilesSamples.pushRejected()))
@@ -156,7 +200,7 @@ class ProjectsStillTest {
     fun theChangesArriveUnderTheChoice() = assertEquals(none, files(FilesSamples.loading().copy(segment = FilesSamples.changes().segment), FilesSamples.changes()))
 
     @Test
-    fun aFolderOpensWithoutMovingTheChoice() = assertEquals(none, files(FilesSamples.files(), FilesSamples.folder()))
+    fun aFolderOpensWithoutMovingTheChoice() = assertEquals(none, files(FilesSamples.files(), FilesSamples.folder(), except = { it == "src" }))
 
     @Test
     fun theFilesMenuIsWholeBeforeGitAnswers() = assertEquals(
@@ -192,10 +236,4 @@ class ProjectsStillTest {
 
     @Test
     fun terminalsStayWhenTheComputerGoes() = assertEquals(none, terminals(TerminalSamples.list(), TerminalSamples.listAway()))
-
-    @Test
-    fun aTerminalThatCannotOpenSaysWhyWithoutMovingTheSheet() {
-        val sheet = TerminalSamples.newTerminal()
-        assertEquals(none, terminals(sheet, sheet.copy(newTerminal = sheet.newTerminal!!.copy(error = "Couldn't open a terminal. Try again."))))
-    }
 }

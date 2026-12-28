@@ -196,11 +196,11 @@ class ConnectorsViewModel internal constructor(
             if (all.isEmpty() || access == null) return@onEach
             if (place.open) connectors.look(all, dark) else viewModelScope.launch { connectors.loadLogos(all, dark) }
         }
-        val known = combine(connectors.statuses, connectors.logos, connectors.capabilities(place.chatId?.let(::SessionId), place.configId), signIn) { statuses, logos, capabilities, signIn ->
-            Known(statuses, logos, capabilities, signIn?.takeIf { it.hostId == host.hostId })
+        val known = combine(connectors.statuses, connectors.logos, connectors.tells, connectors.capabilities(place.chatId?.let(::SessionId), place.configId), signIn) { statuses, logos, tells, capabilities, signIn ->
+            Known(statuses, logos, notAsked = tells == null, capabilities, signIn?.takeIf { it.hostId == host.hostId })
         }
-        val shown = combine(list, known, chatOf(connectors, place), watching(host)) { (state, _, _), facts, chat, viewOnly ->
-            ConnectorsUiState(state.shown(facts, place.agentName), chat, viewOnly)
+        val shown = combine(list, known, chatOf(connectors, place), watching(host)) { (state, _, access), facts, chat, viewOnly ->
+            ConnectorsUiState(state.shown(facts, place.agentName, asking = place.open && access != null && facts.notAsked), chat, viewOnly)
         }
         if (place.open) shown.onStart { pagesOf += host.hostId }.onCompletion { pagesOf -= host.hostId } else shown
     }
@@ -208,11 +208,13 @@ class ConnectorsViewModel internal constructor(
     private data class Known(
         val statuses: Map<String, ConnectorStatus>,
         val logos: Map<String, ConnectorIcon>,
+        val notAsked: Boolean,
         val capabilities: AgentCapabilities?,
         val signIn: SignInNow?,
     )
 
-    private fun ConnectorsState.shown(known: Known, agentName: String): ConnectorListUi = when (this) {
+    /** With [asking] each row says from the start that it is checked, so its name does not make room for that later. */
+    private fun ConnectorsState.shown(known: Known, agentName: String, asking: Boolean): ConnectorListUi = when (this) {
         ConnectorsState.Loading -> ConnectorListUi.Loading
         ConnectorsState.Unreadable -> ConnectorListUi.Unreadable
         is ConnectorsState.Ready -> ConnectorListUi.Ready(
@@ -223,7 +225,7 @@ class ConnectorsViewModel internal constructor(
                     name = connector.name,
                     on = connector.enabled,
                     logo = known.logos[connector.id]?.dataUri,
-                    status = known.statuses[connector.id]?.takeIf { connector.enabled && canUse }?.shown(connector, known.signIn?.takeIf { it.connectorId == connector.id }),
+                    status = (known.statuses[connector.id] ?: ConnectorStatus.Checking.takeIf { asking })?.takeIf { connector.enabled && canUse }?.shown(connector, known.signIn?.takeIf { it.connectorId == connector.id }),
                     unsupportedBy = agentName.takeUnless { canUse },
                 )
             }.placed(known.statuses),

@@ -84,7 +84,7 @@ private fun StartIn(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit) {
         key(project.id) {
             SheetRow(
                 title = project.name,
-                subtitle = project.branch,
+                subtitle = project.branch ?: " ".takeIf { project.branchComing },
                 leading = { RowTile { Text(project.letter, style = TroupeTheme.typography.control, color = colors.secondaryForeground) } },
                 selected = project.id == state.projectId,
                 onClick = { onEvent(LauncherEvent.PickProject(project.id)) },

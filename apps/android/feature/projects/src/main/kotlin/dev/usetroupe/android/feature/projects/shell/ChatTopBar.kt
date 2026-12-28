@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -173,11 +174,18 @@ private fun Waiting(count: Int, onClick: () -> Unit) {
     }
 }
 
+/** The pill is higher than the line it stands in, and does not push the title up. */
+private val NoHigherThanTheLine = Modifier.layout { measurable, constraints ->
+    val pill = measurable.measure(constraints)
+    val height = minOf(pill.height, HeaderText.subtitle.lineHeight.roundToPx())
+    layout(pill.width, height) { pill.placeRelative(0, (height - pill.height) / 2) }
+}
+
 @Composable
 private fun HeaderStatus(status: ChatHeaderStatus) {
     val colors = TroupeTheme.colors
     if (status == ChatHeaderStatus.NeedsYou) {
-        NeedsYouPill(status.label)
+        NeedsYouPill(status.label, NoHigherThanTheLine)
         return
     }
     Text("\u00B7", style = HeaderText.subtitle, color = colors.mutedForeground)

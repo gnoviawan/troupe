@@ -8,6 +8,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,11 +19,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.TroupeDurations
+import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeTypography
@@ -81,4 +86,18 @@ fun selectableRowFill(selected: Boolean, interactionSource: InteractionSource): 
         tween(TroupeDurations.QUICK),
         label = "pick-row-fill",
     ).value
+}
+
+/** One line over the tab bar: why nothing can be changed, or what went wrong. The list above it stays where it is. */
+@Composable
+internal fun TabNote(text: String) {
+    Text(
+        text = text,
+        style = TroupeTheme.typography.listSecond,
+        color = TroupeTheme.colors.mutedForeground,
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .padding(start = TroupeLayout.TextEdge, end = TroupeLayout.RowEnd, top = 6.dp, bottom = 10.dp),
+    )
 }

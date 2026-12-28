@@ -47,6 +47,8 @@ data class LauncherProject(
     val name: String,
     /** What its folder has checked out; null off a repository, and until the computer has said. */
     val branch: String? = null,
+    /** The computer has not said [branch] yet, so its line is kept free. */
+    val branchComing: Boolean = false,
 ) {
     val letter: String get() = name.trim().take(1).uppercase(Locale.ROOT)
 }

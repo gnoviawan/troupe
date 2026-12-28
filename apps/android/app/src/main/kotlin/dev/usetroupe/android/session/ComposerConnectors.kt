@@ -27,6 +27,9 @@ interface ComposerConnectors {
     val list: StateFlow<ConnectorsState>
     val statuses: StateFlow<Map<String, ConnectorStatus>>
     val logos: StateFlow<Map<String, ConnectorIcon>>
+
+    /** Whether the computer tells this phone [statuses]; null until it was asked. */
+    val tells: StateFlow<Boolean?>
     val restarting: StateFlow<Set<SessionId>>
 
     /** A chat has waited a while to start because the computer did not send [list] yet. */
@@ -63,6 +66,7 @@ internal class HostComposerConnectors(private val host: HostConnectors, private 
     override val list get() = host.list.state
     override val statuses get() = host.health.statuses
     override val logos get() = host.health.logos
+    override val tells get() = host.health.tells
     override val restarting get() = host.chats.restarting
     override val holdsStart get() = host.list.holdsStart
 

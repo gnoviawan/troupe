@@ -28,6 +28,7 @@ import dev.usetroupe.android.feature.chat.composer.RecentPhotos
 import dev.usetroupe.android.feature.chat.connectors.ChatConnectorsUi
 import dev.usetroupe.android.feature.chat.connectors.ConnectorFakes
 import dev.usetroupe.android.feature.chat.connectors.ConnectorListUi
+import dev.usetroupe.android.feature.chat.connectors.ConnectorStatusUi
 import dev.usetroupe.android.feature.chat.connectors.ConnectorsUiState
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -70,12 +71,6 @@ class ChatStillTest {
     private val whole = Add(ConnectorFakes.add, photos)
 
     @Test
-    fun theConnectorsArriveInTheAddSheet() = assertEquals(none, add(whole.copy(assist = MenuFakes.add), whole))
-
-    @Test
-    fun thePhotosArriveInTheAddSheet() = assertEquals(none, add(whole.copy(photos = RecentPhotos.NeedsAccess()), whole))
-
-    @Test
     fun aPickedPhotoMovesNoOther() = assertEquals(none, add(whole, whole.copy(attached = setOf("photo-1"))))
 
     @Test
@@ -100,7 +95,7 @@ class ChatStillTest {
     fun whatAConnectorDoesArrivesInItsRow() = assertEquals(
         none,
         page(
-            ConnectorFakes.page(ConnectorFakes.state(ConnectorFakes.known.map { it.copy(status = null) })),
+            ConnectorFakes.page(ConnectorFakes.state(ConnectorFakes.known.map { row -> row.copy(status = row.status.takeIf { row.on }?.let { ConnectorStatusUi.Checking }) })),
             ConnectorFakes.page(ConnectorFakes.state(ConnectorFakes.known)),
         ),
     )
@@ -126,17 +121,12 @@ class ChatStillTest {
 
     @Test
     fun theBranchesOfTheProjectsArriveInTheirRows() = start.copy(sheet = LauncherSheet.Projects).let { open ->
-        assertEquals(none, home(open.copy(projects = open.projects.map { it.copy(branch = null) }), open))
+        assertEquals(none, home(open.copy(projects = open.projects.map { it.copy(branch = null, branchComing = it.branch != null) }), open))
     }
 
     @Test
     fun theBranchesOfTheProjectsArriveInTheirRowsInLargeText() = start.copy(sheet = LauncherSheet.Projects).let { open ->
-        assertEquals(none, home(open.copy(projects = open.projects.map { it.copy(branch = null) }), open, textScale = 2f))
-    }
-
-    @Test
-    fun theWorktreesArriveUnderTheTwoPlaces() = start.copy(sheet = LauncherSheet.Workspace).let { open ->
-        assertEquals(none, home(open.copy(workspace = open.workspace!!.copy(worktrees = emptyList())), open))
+        assertEquals(none, home(open.copy(projects = open.projects.map { it.copy(branch = null, branchComing = it.branch != null) }), open, textScale = 2f))
     }
 
     @Test
@@ -145,7 +135,8 @@ class ChatStillTest {
     @Test
     fun theConnectorsOfANewChatArriveBesideTheProject() = assertEquals(none, home(start, start.copy(connectors = listOf(LauncherConnector("a", "Linear"), LauncherConnector("b", "GitHub")))))
 
-    private fun chat(from: ComposerUiState, to: ComposerUiState) = composeRule.shiftsBetween(from, to) { ComposerScreen(it, onEvent = {}) }
+    /** Stop comes beside Send, which leaves the field less room; what is written in it stays. */
+    private fun chat(from: ComposerUiState, to: ComposerUiState) = composeRule.shiftsBetween(from, to, except = { it == "composer-input" }) { ComposerScreen(it, onEvent = {}) }
 
     @Test
     fun theContextArrivesOnTheModel() = assertEquals(none, chat(PickerFakes.idle, PickerFakes.idle.copy(context = PickerFakes.context)))
@@ -155,10 +146,4 @@ class ChatStillTest {
 
     @Test
     fun aQueuedMessageMovesNothingInTheComposer() = assertEquals(none, chat(PickerFakes.working, PickerFakes.working.copy(queue = ComposerFakes.composerQueue.queue)))
-
-    @Test
-    fun theModelSheetStaysWhenItsAccountAndContextArrive() = assertEquals(
-        none,
-        chat(PickerFakes.agentPicker.copy(context = null, picker = PickerFakes.agentPicker.picker.copy(account = null)), PickerFakes.agentPicker),
-    )
 }

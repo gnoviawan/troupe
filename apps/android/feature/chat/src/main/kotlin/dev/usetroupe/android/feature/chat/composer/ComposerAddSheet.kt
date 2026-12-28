@@ -87,24 +87,20 @@ internal fun AddToChatSheet(
         bodyPadding = PaddingValues(),
         bodySpacing = 0.dp,
         actions = {
+            if (shownPage == null && picked > 0) {
+                TroupeButton(
+                    text = if (picked == 1) "Add 1 photo" else "Add $picked photos",
+                    onClick = onDismiss,
+                    size = TroupeButtonSize.PhoneSmall,
+                    modifier = Modifier.padding(end = 8.dp).testTag("attach-done"),
+                )
+            }
             if (shownPage == AddPage.Connectors) HeaderAction(TroupeIcons.Settings, "Manage connectors", { onConnectors(ConnectorEvent.Manage) })
         },
-        footer = when {
-            restart != null -> {
-                { RestartFooter(restart, onConnectors) }
-            }
-            picked == 0 || page != null -> null
-            else -> {
-                {
-                    TroupeButton(
-                        text = if (picked == 1) "Add 1 photo" else "Add $picked photos",
-                        onClick = onDismiss,
-                        size = TroupeButtonSize.Phone,
-                        modifier = Modifier.fillMaxWidth().testTag("attach-done"),
-                    )
-                }
-            }
-        },
+        // Their rows come late, or fewer are left by a search, or a switch adds a footer.
+        tall = { route -> route != null && route != AddPage.Tools.name },
+        pinned = { route -> AddPageSearch(route?.let(AddPage::valueOf), assist, onAssist) },
+        footer = restart?.let { { RestartFooter(it, onConnectors) } },
     ) { route ->
         when (route?.let(AddPage::valueOf)) {
             null -> FirstView(recent, attached, enabled, assist, onPick, onAssist)

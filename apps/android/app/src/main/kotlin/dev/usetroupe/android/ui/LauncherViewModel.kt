@@ -179,7 +179,7 @@ private data class HostFacts(
     val places: Places? = null,
     val accounts: AccountsState? = null,
     /** What the folders of the projects have checked out, by path. */
-    val branches: Pair<HostWorkspace, Map<String, String>>? = null,
+    val branches: Pair<HostWorkspace, Map<String, String?>>? = null,
 )
 
 /**
@@ -379,18 +379,18 @@ class LauncherViewModel(
         ws to AccountProvider.forConfig(agentOf(d, ask)?.configId)
     }.distinctUntilChanged().flatMapLatest { (ws, provider) -> provider?.let { ws?.accountsOf(it) } ?: flowOf(null) }
 
-    /** Read each time the list of projects opens. */
-    private val branches: Flow<Pair<HostWorkspace, Map<String, String>>?> = combine(
+    /** By path, null off a repository. Read each time the list of projects opens; a path that is not in it is not read yet. */
+    private val branches: Flow<Pair<HostWorkspace, Map<String, String?>>?> = combine(
         sessions.workspace,
         data.map { d -> d.projects.startable.mapNotNull { it.path } }.distinctUntilChanged(),
         local.map { it.sheet == LauncherSheet.Projects }.distinctUntilChanged(),
         ::Triple,
     ).transformLatest { (ws, paths, shown) ->
         if (ws == null || !shown) return@transformLatest
-        val known = mutableMapOf<String, String>()
+        val known = mutableMapOf<String, String?>()
         paths.chunked(BRANCHES_AT_ONCE).forEach { some ->
             coroutineScope { some.map { path -> async { path to (ws.files.commitContext(path) as? WorkspaceResult.Ok)?.value?.branch } }.awaitAll() }
-                .forEach { (path, branch) -> if (branch != null) known[path] = branch }
+                .forEach { (path, branch) -> known[path] = branch }
             emit(ws to known.toMap())
         }
     }
@@ -819,7 +819,10 @@ class LauncherViewModel(
             workspace = facts.places
                 ?.takeIf { it.host === ws && it.path == project?.path }
                 ?.let { places -> places.found?.let { workspaceOf(it, l.place, d.chats, places.canChange) } },
-            projects = projects.startable.map { LauncherProject(it.id.value, it.name, branch = facts.branches?.takeIf { (from) -> from === ws }?.second?.get(it.path)) },
+            projects = projects.startable.map { project ->
+                val read = facts.branches?.takeIf { (from) -> from === ws }?.second.orEmpty()
+                LauncherProject(project.id.value, project.name, branch = read[project.path], branchComing = project.path != null && project.path !in read)
+            },
             projectId = project?.id?.value,
             sheet = l.sheet,
             assist = ComposerAssist(

@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -28,13 +30,25 @@ import dev.usetroupe.android.core.design.sheet.SheetSearchField
 /** A page shows this many rows of one kind; past it the search finds the others. */
 private const val MOST_ROWS = 40
 
+/** The search field of [page], which stands over its list. */
+@Composable
+internal fun AddPageSearch(page: AddPage?, assist: ComposerAssist, onAssist: (AssistEvent) -> Unit) {
+    val query = assist.local.sheetQuery
+    when (page) {
+        AddPage.Mention -> PageSearch(query, "Search ${if (assist.canMention) assist.projectName ?: "this project" else "chats"}", onAssist)
+        AddPage.Skills -> if (assist.itemCount > SEARCH_FROM) PageSearch(query, "Search skills and commands", onAssist)
+        AddPage.Connectors, AddPage.Tools, null -> Unit
+    }
+}
+
 /** The files the project changed and the other chats; a search looks in all of its files. */
 @Composable
 internal fun MentionPage(assist: ComposerAssist, enabled: Boolean, onAssist: (AssistEvent) -> Unit) {
     val query = assist.local.sheetQuery
-    PageSearch(query, "Search ${if (assist.canMention) assist.projectName ?: "this project" else "chats"}", onAssist)
     val chats = assist.sheetChats
-    when (val files = assist.sheetFiles) {
+    // Each letter is a new search. The files of the last one stay until it has an answer.
+    val held = remember { mutableStateOf(assist.sheetFiles) }.apply { if (assist.sheetFiles !is FileSearch.Loading) value = assist.sheetFiles }
+    when (val files = held.value) {
         FileSearch.NoProject ->
             if (assist.canPickProject) NoteWithAction("No project folder to search", "Pick a project") { onAssist(AssistEvent.PickProject) }
         FileSearch.Idle -> {
@@ -95,7 +109,6 @@ private fun FileRows(label: String, files: List<FileMention>, enabled: Boolean, 
 @Composable
 internal fun SkillsPage(assist: ComposerAssist, enabled: Boolean, onAssist: (AssistEvent) -> Unit) {
     val query = assist.local.sheetQuery
-    if (assist.itemCount > SEARCH_FROM) PageSearch(query, "Search skills and commands", onAssist)
     val sections = assist.sheetSections
     if (sections.isEmpty()) slashEmptyText(assist, query)?.let { RowNote(it) }
     sections.forEach { section ->
