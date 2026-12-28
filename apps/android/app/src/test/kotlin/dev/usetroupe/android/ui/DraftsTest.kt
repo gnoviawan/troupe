@@ -43,7 +43,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** Unsent messages across the app's process death, in the chat composer and in the one Home and New chat share. */
+/** Unsent messages across the app's process death, in the chat composer and in Home's. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class DraftsTest {
     @get:Rule
@@ -215,7 +215,7 @@ class DraftsTest {
         assertEquals("no search on the computer", emptyList<String>(), after.ws.files.finds.map { it.second })
         after.home("p-web")
         assertEquals("/rev", after.homeField)
-        assertNull("Home and New chat", after.launcher.state.value.menu)
+        assertNull("Home", after.launcher.state.value.menu)
 
         after.type(after.field.copy(selectionStart = 8, selectionEnd = 8))
         assertTrue("the caret went into the word", after.chat.composer.value.menu is InlineMenu.Mention)
@@ -296,15 +296,14 @@ class DraftsTest {
     }
 
     @Test
-    fun newChatForAnotherProjectNeitherShowsNorTakesTheWords() = runTest(main.dispatcher) {
+    fun anotherProjectNeitherShowsNorTakesTheWords() = runTest(main.dispatcher) {
         val app = App(this)
         app.home("p-web")
         app.typeHome("for the web app")
-        app.then { app.launcher.onEvent(LauncherEvent.Close) }
         app.home(null)
         assertEquals("Home set to nothing", "", app.homeField)
         app.home("p-api")
-        assertEquals("New chat for another project", "", app.homeField)
+        assertEquals("Home set to another project", "", app.homeField)
         app.home("p-web")
         assertEquals("for the web app", app.homeField)
         app.passes()

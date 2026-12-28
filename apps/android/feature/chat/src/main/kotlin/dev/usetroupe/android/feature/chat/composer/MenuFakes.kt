@@ -104,23 +104,22 @@ object MenuFakes {
 
     private val launcherAssist = ComposerAssist(projectName = "troupe-web", canMention = true, canPickProject = true, skills = skills, beforeSession = true)
 
-    /** New chat before Send: no session, so the `/` menu lists skills only. */
-    val launcherSlash = PickerFakes.newChat.copy(recent = emptyList(), draft = ComposerDraft("/"), assist = launcherAssist)
+    /** Before Send: no session, so the `/` menu lists skills only. */
+    val launcherSlash = PickerFakes.newChat.copy(draft = ComposerDraft("/"), assist = launcherAssist)
 
     val launcherMention = PickerFakes.newChat.copy(draft = ComposerDraft("Add a test for @login"), assist = launcherAssist.copy(files = FileSearch.Done("login", hits)))
 
-    /** Chat v2 flow A: New chat in troupe-web on thio-desktop, Claude Code before Send. */
+    /** Chat v2 flow A: Home's composer in troupe-web on thio-desktop, Claude Code before Send. */
     private val startAssist = launcherAssist.copy(skills = skills + AgentSkill("frontend-design", "Design and build UI from a brief", "global", "/home/me/.agents/skills/frontend-design/SKILL.md"))
 
     private val start = PickerFakes.newChat.copy(
-        recent = emptyList(),
         draft = ComposerDraft(),
         computerName = "thio-desktop",
         branch = "main",
         assist = startAssist,
     )
 
-    /** A1: the empty start with the computer and branch strip. */
+    /** A1: the empty start with the project and branch chips. */
     val a1NewChat = start
 
     private val loginHits = listOf(

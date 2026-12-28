@@ -140,8 +140,8 @@ class ParityScreensTest {
 
     private data class Box(val tag: String, val x: Float, val y: Float, val w: Float, val h: Float)
 
-    /** New chat on the active project, as a starter opens it. */
-    private fun App.openNewChat() {
+    /** Home's composer on the active project, as a starter opens it. */
+    private fun App.openComposer() {
         vms.shell.onEvent(ShellEvent.StartFromStarter(""))
         composeRule.waitForIdle()
     }
@@ -149,14 +149,14 @@ class ParityScreensTest {
     @Test
     fun composer() {
         val app = App()
-        capture("composer", app) { app.openNewChat() }
+        capture("composer", app) { app.openComposer() }
     }
 
     @Test
     fun picker() {
         val app = App()
         capture("picker", app) {
-            app.openNewChat()
+            app.openComposer()
             composeRule.onNodeWithTag("agent-picker", useUnmergedTree = true).performClick()
         }
     }

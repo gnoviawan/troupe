@@ -32,6 +32,7 @@ data class ProjectEntry(
     /** A pathless project cannot become the default one. */
     val hasPath: Boolean = true,
 ) {
+    val startsChats: Boolean get() = hasPath && !archived
     val letter: String get() = name.trim().take(1).uppercase(Locale.ROOT)
 }
 
@@ -195,7 +196,6 @@ data class ComposerTarget(val projectId: String?, val projectName: String?)
 object ShellTitles {
     const val NO_TAB = "Troupe"
     const val QUICK_CHAT = "Quick chat"
-    const val NEW_CHAT = "New chat"
     const val AGENT_CHAT = "Agent Chat"
     const val ALL_CHATS = "All chats"
     const val QUICK_CHATS = "Quick chats"
@@ -249,7 +249,6 @@ data class ShellUiState(
     val attentionCount: Int = 0,
     /** The one of them the chat's header goes to. */
     val nextWaiting: String? = null,
-    val canNewChat: Boolean = true,
     val chatOnScreen: String? = null,
     /** The active project: Terminal, Files and GitHub show it. */
     val project: ProjectEntry? = null,

@@ -60,7 +60,7 @@ import kotlinx.coroutines.launch
 sealed interface ShellNav {
     data class OpenChat(val chatId: String) : ShellNav
 
-    /** New chat on [projectId], or a quick chat when null; [draft] fills its composer (a starter). */
+    /** Home with its composer open in [projectId], or for a quick chat when null; [draft] fills it (a starter). */
     data class NewChat(val projectId: String?, val draft: String? = null) : ShellNav
 
     data object CloseChat : ShellNav
@@ -215,7 +215,6 @@ class ShellViewModel(
                 agentLogo = agent?.let(ChatMapping::logo),
                 attentionCount = ShellMapping.attention(homeChats),
                 nextWaiting = ShellMapping.nextWaiting(homeChats),
-                canNewChat = data != null,
                 homeViews = HomeView.entries,
                 chatOnScreen = chatId,
                 project = projectEntries.firstOrNull { it.isCurrent },
@@ -393,6 +392,16 @@ class ShellViewModel(
             combine(state, place, sessions.workspace) { ui, now, ws -> ws !== workspace || (now == there && ui.project?.id == project.id.value) }.first { it }
             if (sessions.workspace.value === workspace) _nav.emit(nav(chat))
         }
+    }
+
+    /** Has the composer start chats in [projectId], null for quick ones, and returns once [state] says so. */
+    suspend fun composeIn(projectId: String?) {
+        val workspace = sessions.workspace.value ?: return
+        if (state.value.composerTarget.projectId == projectId) return
+        onEvent(ShellEvent.composeIn(projectId))
+        combine(state, sessions.workspace) { ui, ws ->
+            ws !== workspace || ui.composerTarget.projectId == projectId || projectId != null && ui.projects.none { it.id == projectId && it.startsChats }
+        }.first { it }
     }
 
     private fun placeOf(workspace: HostWorkspace, project: ProjectId?): String = "${workspace.hostId}/${project?.value.orEmpty()}"

@@ -75,27 +75,18 @@ object PickerFakes {
     /** Before Send on an agent with no chats yet: only its name is known. */
     val beforeStart = chat.copy(label = chat.agentName, effortLabel = null, modeId = null, models = ModelListState.UntilStart, options = emptyList(), emptyChat = true)
 
-    private val recent = listOf(
-        LauncherRecentChat("c1", "Fix the flaky login test", "Claude Code", claudeLogo, RecentStatus.Working),
-        LauncherRecentChat("c2", "Write the release notes", "Gemini CLI", geminiLogo, RecentStatus.Done, time = "6:02 PM"),
-    )
-
-    /**
-     * `c-new-chat`: two recent chats, a typed draft and the project chip. No workspace or branch:
-     * the host sends neither to this client, so the live launcher has none either.
-     */
+    /** Home's composer with a typed draft, in a project without git. */
     val newChat = LauncherUiState(
         projectName = "troupe-web",
         picker = beforeStartKnown,
         draft = ComposerDraft("Add a retry to the upload client when the network drops for a moment"),
         projects = listOf(LauncherProject("p1", "troupe-web"), LauncherProject("p2", "billing-api")),
         projectId = "p1",
-        recent = recent,
     )
 
     /**
      * `c-agent-picker`: the sheet with models and settings. Only a running chat has them, so this
-     * is the chat composer's sheet, not New chat's.
+     * is the chat composer's sheet, not Home's.
      */
     val agentPicker = ComposerUiState(picker = chat.copy(sheetOpen = true), context = context)
 
@@ -122,7 +113,7 @@ object PickerFakes {
         context = ContextMeter(used = 191_000, size = 200_000, canCompact = true),
     )
 
-    /** New chat's own sheet before Send: the agents, and the default model note. */
+    /** Home's own sheet before Send: the agents, and the default model note. */
     val agentPickerBeforeStart = newChat.copy(picker = beforeStart.copy(sheetOpen = true))
 
     /** Devin picked but not installed: the way to the Agents page stands in place of the models. */

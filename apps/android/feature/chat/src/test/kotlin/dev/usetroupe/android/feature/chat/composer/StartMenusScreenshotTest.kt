@@ -40,7 +40,7 @@ class StartMenusScreenshotTest {
     private fun capture(name: String) = composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/start/$name.png")
 
     private fun launcher(name: String, state: LauncherUiState, dark: Boolean = true) {
-        setScreen(dark) { NewChatLauncherScreen(state, onEvent = {}, autoFocus = false) }
+        setScreen(dark) { HomePage(state) }
         capture(name)
     }
 

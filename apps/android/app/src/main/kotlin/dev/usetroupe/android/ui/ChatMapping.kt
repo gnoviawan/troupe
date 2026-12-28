@@ -207,7 +207,7 @@ object ChatMapping {
     }
 
     /**
-     * What "Start a new chat with this context" opens New chat with. Nothing on the wire carries a
+     * What "Start a new chat with this context" opens the composer with. Nothing on the wire carries a
      * chat's context into another, so the draft quotes this chat's title and its last prompt for
      * the user to send or edit.
      */
