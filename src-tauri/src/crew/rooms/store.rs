@@ -10,6 +10,7 @@
 //! command ledger forgets it when the host restarts; a client that sends the
 //! command again then gets what is stored here, not a second copy.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use parking_lot::Mutex;
@@ -24,6 +25,7 @@ mod elsewhere;
 pub use elsewhere::{AskedBy, Did, Elsewhere, MAX_QUOTED};
 mod files;
 pub use files::{FileCopy, GroupFile};
+mod groups;
 mod hand_offs;
 pub use hand_offs::Ask;
 use hand_offs::UNREPORTED;
@@ -262,6 +264,9 @@ pub struct Sent<'a> {
 
 pub struct RoomStore {
     db: Mutex<Connection>,
+    /// The groups that are gone and whose entries are still to be deleted. No
+    /// other lock is taken while this one is held.
+    hidden: Mutex<HashSet<String>>,
     files: RoomFiles,
 }
 
@@ -275,6 +280,7 @@ impl RoomStore {
         log::info!("[crew-rooms] store opened");
         Ok(Self {
             db: Mutex::new(db),
+            hidden: Mutex::default(),
             files: RoomFiles::beside(path),
         })
     }
@@ -380,25 +386,6 @@ impl RoomStore {
         let queued = read_turn(&tx, &id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
         tx.commit()?;
         Ok(queued)
-    }
-
-    /// The newest `limit` entries of `group`, or those before `before`.
-    pub fn page(&self, group: &str, before: Option<i64>, limit: usize) -> Result<Page> {
-        let db = self.db.lock();
-        let mut query = db.prepare_cached(
-            "SELECT * FROM entry WHERE group_id = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3",
-        )?;
-        let fetch = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
-        let mut entries = query
-            .query_map(
-                params![group, before.unwrap_or(i64::MAX), fetch],
-                read_entry,
-            )?
-            .collect::<Result<Vec<_>>>()?;
-        let has_more = entries.len() > limit;
-        entries.truncate(limit);
-        entries.reverse();
-        Ok(Page { entries, has_more })
     }
 
     /// The entries of `ids` that still exist, oldest first.
@@ -582,33 +569,6 @@ impl RoomStore {
                 _ => Ok(()),
             },
         )
-    }
-
-    pub fn delete_group(&self, group: &str) -> Result<usize> {
-        let db = self.db.lock();
-        files::forget_waiting(&db, group)?;
-        db.execute("DELETE FROM request WHERE group_id = ?1", params![group])?;
-        read_mark::forget(&db, group)?;
-        db.execute("DELETE FROM entry WHERE group_id = ?1", params![group])
-    }
-
-    pub fn summary(&self, group: &str) -> Result<Summary> {
-        let db = self.db.lock();
-        let running = db.query_row(
-            "SELECT COUNT(*) FROM entry WHERE state = 'running' AND group_id = ?1",
-            params![group],
-            |row| row.get(0),
-        )?;
-        let last = db
-            .query_row(
-                "SELECT * FROM entry WHERE group_id = ?1
-                 AND (kind = 'message' OR (state = 'done' AND text IS NOT NULL))
-                 ORDER BY posted_rev DESC LIMIT 1",
-                params![group],
-                read_posted,
-            )
-            .optional()?;
-        Ok(Summary { running, last })
     }
 
     /// [`change_turn`] in a transaction of its own.

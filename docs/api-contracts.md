@@ -2265,7 +2265,8 @@ not read its mark: say nothing about a group then.
 `watch {watch:"crew", scope:"group:<groupId>"}` starts with the newest 50 entries,
 `{groupId, entries, hasMore, canTakeBack, takesFiles, live}`. A delta is `{groupId, entries}` with only new and
 changed entries, and `removed` when a message was taken back. When the group is deleted the watch ends with one last delta
-`{groupId, entries: [], deleted: true}`. An unknown group is `not_found`.
+`{groupId, entries: [], deleted: true}`. An unknown group is `not_found`. One made with the id of
+a deleted group is empty from the start, also while the old entries could not be deleted yet.
 
 `live` is what the running turns have said so far. A turn's entry has no `text` until the turn
 ends, so show these words in its place until then:

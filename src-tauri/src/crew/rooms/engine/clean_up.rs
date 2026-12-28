@@ -115,8 +115,10 @@ impl RoomsEngine {
     }
 
     /// Stops the work of a group that is gone and deletes its entries.
-    /// Answers whether it worked; `uncleared` keeps the group until it does.
+    /// Answers whether it worked; `uncleared` keeps the group until it does, and
+    /// nobody reads them meanwhile.
     pub(super) fn clear_group(&self, uncleared: &mut HashSet<String>, group: &str) -> bool {
+        self.store.hide_group(group);
         let gone = self
             .end_open(Scope::Group(group), |_| Some(End::Stopped))
             .and_then(|_| self.store.delete_group(group));

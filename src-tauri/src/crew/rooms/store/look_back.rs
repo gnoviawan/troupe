@@ -152,7 +152,10 @@ impl RoomStore {
     ) -> Result<Option<i64>> {
         let rows = self.rows_before(look, before)?;
         for batch in rows.chunks(BATCH) {
-            let told = batch.iter().filter(|row| may_tell(row.group.as_deref()));
+            let told = batch.iter().filter(|row| {
+                let group = row.group.as_deref();
+                may_tell(group) && !group.is_some_and(|group| self.is_hidden(group))
+            });
             // What changed since is read as it is now, or not found.
             let db = self.db.lock();
             let pieces = told.map(|row| Ok((row.at, read_piece(&db, look, row.seq)?)));
@@ -201,7 +204,10 @@ impl RoomStore {
         may_tell: impl Fn(Option<&str>) -> bool,
     ) -> Result<Option<Piece>> {
         let piece = read_piece(&self.db.lock(), look, seq)?;
-        Ok(piece.filter(|piece| may_tell(piece.place.group())))
+        Ok(piece.filter(|piece| {
+            let group = piece.place.group();
+            may_tell(group) && !group.is_some_and(|group| self.is_hidden(group))
+        }))
     }
 
     /// The groups the member did something for.
