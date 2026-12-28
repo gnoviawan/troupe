@@ -23,10 +23,10 @@ data class ToolCallSummary(
 )
 
 /**
- * One run's rolled-up label and summed diff counts (`ToolActivitySummary`). [short] is the label where
- * that does not fit on its line: one sum for all the files that changed.
+ * One run's rolled-up label and summed diff counts (`ToolActivitySummary`). [shorter] is for a line that
+ * has no room for the label: with one sum for all the files that changed, then that sum alone.
  */
-data class ToolActivitySummary(val label: String, val added: Int, val removed: Int, val short: String = label)
+data class ToolActivitySummary(val label: String, val added: Int, val removed: Int, val shorter: List<String> = emptyList())
 
 internal fun JsonElement?.asRecord(): JsonObject? = this as? JsonObject
 
@@ -274,7 +274,9 @@ fun summarizeToolActivity(calls: List<WorkToolCall>, thoughts: Int = 0, running:
     val summed = calls.groupBy { (if (activityCategory(it) in FILE_CHANGES) ActivityCategory.FileEdited else activityCategory(it)) to running(it) }
         .mapValues { (key, same) -> (if (key.first == ActivityCategory.FileEdited) changedFiles(same) else same.size) to same.size }
     val oneKind = calls.map(::activityCategory).filter { it in FILE_CHANGES }.distinct().size < 2
-    return ToolActivitySummary(label, stats.sumOf { it.added }, stats.sumOf { it.removed }, short = if (oneKind) label else activityLabel(summed, thoughts))
+    val changes = summed.filterKeys { it.first == ActivityCategory.FileEdited }
+    val shorter = listOfNotNull(activityLabel(summed, thoughts).takeUnless { oneKind }, activityLabel(changes, 0).takeIf { changes.isNotEmpty() })
+    return ToolActivitySummary(label, stats.sumOf { it.added }, stats.sumOf { it.removed }, shorter.filter { it != label }.distinct())
 }
 
 private val FILE_CHANGES = setOf(ActivityCategory.FileCreated, ActivityCategory.FileEdited, ActivityCategory.FileDeleted, ActivityCategory.FileMoved)
