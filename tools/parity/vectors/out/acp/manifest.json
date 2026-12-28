@@ -33,7 +33,7 @@
         "src/renderer/components/chat/tool-call-summary.ts": "285bb168f1d46d156b165a69e77e1c8e767b35a2",
         "src/renderer/lib/agents/acp-spawn-errors.ts": "2be11badb570f9d4d3e106fe8a391e937d37845f",
         "src/renderer/lib/acp-api.ts": "751d5d409bac92e4f187091e68dfe94fbe06ab68",
-        "src/shared/types/web-protocol.types.ts": "8c4fc7382e5e925bdc781510f105ba17d4f52680",
+        "src/shared/types/web-protocol.types.ts": "fc406ca2c4942325a756ededf3c0e793f68999c5",
         "src/renderer/stores/acp-store/composer-options.ts": "1076012d247fabd9eb7e21cc7e553cf964cc217e",
         "src/renderer/stores/acp-store/chat-tab-prune.ts": "d71996dd7ade033932cd54eab92b0db45edcae62",
         "src/renderer/lib/acp-history-persistence.ts": "fc03949720a43d4e54f534e480c93250108b321a",
