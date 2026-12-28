@@ -41,6 +41,10 @@ fn chat() -> State {
 }
 
 fn echo(state: &mut State, turn: &str, blocks: Vec<Value>) {
+    echo_with(state, turn, blocks, None);
+}
+
+fn echo_with(state: &mut State, turn: &str, blocks: Vec<Value>, knows: Option<Value>) {
     let mut ids = Counter(0);
     let mut env = Env {
         now: 1_000.0,
@@ -51,6 +55,7 @@ fn echo(state: &mut State, turn: &str, blocks: Vec<Value>) {
         session_id: "s1".into(),
         turn_id: Some(turn.into()),
         content: Some(blocks),
+        knows,
     };
     step(state, Event::UserPrompt(event, Some(3.0)), &mut env);
 }
@@ -184,4 +189,21 @@ fn a_restored_and_an_echoed_skill_prompt_keep_the_skill_paths_for_retry() {
     .expect("a message");
     normalize_user_message(&mut plain);
     assert!(super::queries::wire_skills(&plain).is_empty());
+}
+
+#[test]
+fn the_bubble_a_client_sent_itself_gets_what_the_teammate_was_told() {
+    let mut state = chat();
+    let blocks = || vec![json!({ "type": "text", "text": "What did you do?" })];
+    let shop = json!({ "groupId": "shop", "name": "Shop team", "count": 1, "since": 5 });
+    let knows = json!({ "places": [shop], "text": "- Shop team" });
+    echo(&mut state, "t1", blocks());
+    echo_with(&mut state, "t1", blocks(), Some(knows.clone()));
+    let rows = &state.messages["s1"];
+    assert_eq!(rows.len(), 1);
+    assert_eq!(crate::crew_knows::news(&rows[0]).expect("news").places[0].count, 1);
+    echo(&mut state, "t2", blocks());
+    let rows = &state.messages["s1"];
+    assert_eq!(rows.len(), 2);
+    assert_eq!(crate::crew_knows::news(&rows[1]), None);
 }

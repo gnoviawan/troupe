@@ -296,6 +296,29 @@ pub(crate) fn is_over(chat: &str) -> bool {
         .is_some_and(|seat| seat.stand != Stand::Open)
 }
 
+/// What a member's agent is told when it wants to read a chat of the crew.
+pub const NOT_YOURS_TO_READ: &str =
+    "That chat is a Troupe Crew member's, so you cannot read it here. Look up your own earlier \
+     work with crew_look_back.";
+
+impl CrewStore {
+    /// Whether what works for `reader` may read `chat`. An agent of the crew
+    /// reads no other chat of the crew, not even another one of the same member:
+    /// `crew_look_back` has the rules for that.
+    #[must_use]
+    pub fn may_read(&self, reader: &str, chat: &str) -> bool {
+        reader == chat
+            || self.member_of_chat(reader).is_none()
+            || self.member_of_chat(chat).is_none()
+    }
+}
+
+/// [`CrewStore::may_read`] on this host.
+#[must_use]
+pub fn may_read(reader: &str, chat: &str) -> bool {
+    super::installed().is_none_or(|store| store.may_read(reader, chat))
+}
+
 /// The code of a refused try to do in a member's chat that is not its personal
 /// one what only the host may do.
 pub const NOT_THE_PERSONAL_CHAT: &str = "not_the_personal_chat";

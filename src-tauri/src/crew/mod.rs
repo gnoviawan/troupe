@@ -79,7 +79,8 @@ pub(crate) use open_agents::{
 pub use reopen::{reopen_cwd, reopen_home, CrewReopen};
 pub(crate) use seats::is_over;
 pub use seats::{
-    is_place_chat, place_title, NOT_THE_PERSONAL_CHAT, ONLY_THE_HOST_DELETES, ONLY_THE_HOST_WRITES,
+    is_place_chat, may_read, place_title, NOT_THE_PERSONAL_CHAT, NOT_YOURS_TO_READ,
+    ONLY_THE_HOST_DELETES, ONLY_THE_HOST_WRITES,
 };
 pub use store::{CrewStore, CrewView};
 pub(crate) use tool_name::word_parts;

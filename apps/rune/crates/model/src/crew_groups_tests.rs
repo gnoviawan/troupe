@@ -205,3 +205,13 @@ fn letting_a_member_go_names_the_groups_they_leave() {
     );
     assert!(leaving_words(&groups, &crew(), "leo", "Leo").is_empty());
 }
+
+#[test]
+fn a_group_is_told_of_elsewhere_until_it_keeps_to_itself() {
+    assert_eq!(shop().told_elsewhere(), None, "the host does not know the setting");
+    let mut told = group(json!({"id": "g", "keepsToItself": false}));
+    assert_eq!(told.told_elsewhere(), Some(true));
+    told.apply(&Change::ToldElsewhere(false));
+    assert_eq!(told.told_elsewhere(), Some(false));
+    assert_eq!(serde_json::to_value(&told).expect("json")["keepsToItself"], true);
+}

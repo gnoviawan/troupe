@@ -256,6 +256,8 @@ mod crew_initiative_tests;
 #[cfg(test)]
 mod crew_member_initiative_tests;
 #[cfg(test)]
+mod crew_knows_tests;
+#[cfg(test)]
 mod crew_look_hours_tests;
 #[cfg(test)]
 mod crew_offers_tests;
@@ -1886,6 +1888,11 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-long-words", crew::group_long_words_scene),
             ("crew-group-left", crew::group_left_scene),
             ("crew-chat-group-gone", crew::chat_group_gone_scene),
+            ("crew-chat-knows", crew::chat_knows_scene),
+            ("crew-chat-knows-text", crew::chat_knows_text_scene),
+            ("code-crew-chat-knows", crew::code_chat_knows_scene),
+            ("crew-group-kept", crew::group_kept_scene),
+            ("crew-group-looked", crew::group_looked_scene),
             ("crew-chat-handoff", crew::chat_hand_offs_scene),
             ("crew-chat-handoff-phone", crew::chat_hand_offs_phone_scene),
             ("crew-chat-handoff-detailed", crew::chat_hand_offs_detailed_scene),

@@ -678,7 +678,7 @@ fn without_a_host_the_browser_tool_is_advertised_fail_closed() {
     }
 }
 
-const HOST_TOOLS: [&str; 32] = [
+const HOST_TOOLS: [&str; 33] = [
     "ask_user",
     "mcp_install",
     "message_parent",
@@ -693,6 +693,7 @@ const HOST_TOOLS: [&str; 32] = [
     "browser",
     "comu_guide",
     "crew_hand_off",
+    "crew_look_back",
     "crew_routine_propose",
     "get_canvas_style",
     "list_started_chats",

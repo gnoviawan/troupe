@@ -38,6 +38,7 @@ pub mod crew_groups;
 pub mod crew_handoffs;
 pub mod crew_initiative;
 pub mod crew_initiative_settings;
+pub mod crew_knows;
 pub mod crew_live;
 pub mod crew_mentions;
 pub mod crew_offers;
