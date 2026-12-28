@@ -149,6 +149,7 @@ class PictureArrivesTest {
     @Test
     fun `a picture seen before has its place at once`() {
         known = 0.75f
+        picture.value = MediaImageState.Loading(known)
         show(after = 30)
         readTheReply(over = null)
         val before = listOf("Over it", "Under it").map(::topOf)
