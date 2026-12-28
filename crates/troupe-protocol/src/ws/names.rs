@@ -317,6 +317,12 @@ wire_enum! {
         CrewTurnStop = "crew_turn_stop",
         CrewTurnRetry = "crew_turn_retry",
         CrewTurnContinue = "crew_turn_continue",
+        // A press on the card of a job that goes on until it is done
+        // ([`super::CrewWorkAnswerPayload`]) → [`super::CrewWorkReply`].
+        // `not_found`, `VALIDATION_ERROR`, `CREW_WORK_CHANGED` or
+        // `CREW_WORK_OTHER_RUNS` (both with the job in `err.details`),
+        // `CREW_READ_ONLY`, `CREW_WRITE_FAILED` or `CREW_ROOMS_UNAVAILABLE`.
+        CrewWorkAnswer = "crew_work_answer",
         CrewHandoffs = "crew_handoffs",
         CrewSetPaused = "crew_set_paused",
         // `{ memberId }` → `{ memberId, chatId }`: the member's one home chat,
@@ -565,7 +571,9 @@ wire_enum! {
         ChatActivity = "chat_activity",
         // The Crew view (host-wide, empty scope); state and every delta are
         // the whole view. Scope `requests` carries the approval requests and
-        // scope `routines` every member's routines.
+        // scope `routines` every member's routines. Scope `works` carries
+        // the jobs that go on until they are done
+        // ([`super::CrewWorksWatchState`], [`super::CrewWorksWatchDelta`]).
         Crew = "crew",
     }
 }

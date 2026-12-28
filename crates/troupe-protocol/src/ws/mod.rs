@@ -11,6 +11,7 @@ mod payloads;
 mod remembered;
 mod ssh;
 mod watch;
+mod works;
 
 pub use agents::*;
 pub use crew::*;
@@ -21,6 +22,7 @@ pub use payloads::*;
 pub use remembered::*;
 pub use ssh::*;
 pub use watch::*;
+pub use works::*;
 
 mod push;
 pub use push::*;

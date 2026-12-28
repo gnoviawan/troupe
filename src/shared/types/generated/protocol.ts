@@ -422,6 +422,224 @@ export type CrewRetainedChat = {
 }
 
 /**
+ * A job a member goes on with until it is done: an entry of `works` in the
+ * `works` scope of the `crew` watch. Its card stands under the answer
+ * `turnId` of `chatId`.
+ */
+export type CrewWork = {
+  /** The presses the host takes now, the main one first. */
+  answers: Array<CrewWorkAnswer>
+  chatId: string
+  /** Epoch ms, like `endedAt`. */
+  createdAt: number
+  endedAt?: number
+  goal: string
+  /** Only on work for a group. */
+  groupId?: string
+  id: string
+  memberId: string
+  /** When it goes on by itself (epoch ms). */
+  nextAt?: number
+  parts: Array<CrewWorkPart>
+  /** Only while `working`; absent between two rounds. */
+  phase?: CrewWorkPhase
+  /**
+   * Higher for each later change. Of two with one `id` the higher one
+   * counts.
+   */
+  rev: number
+  /** The turns of `chatId` that are rounds of this job, the oldest first. */
+  roundTurns: Array<string>
+  /** Rounds begun, with the one that runs. 0 before the first. */
+  rounds: number
+  /** How many are allowed. The last look may be one more. */
+  roundsMax: number
+  /** One sentence of the member about why it stands still or waits. */
+  said?: string
+  state: CrewWorkState
+  /** How many parts have to be done. Without it all of `parts` have to be. */
+  total?: number
+  /**
+   * The turn of `chatId` that ended with the answer the card stands under.
+   * For a group it is the `chatTurnId` of the group's turn.
+   */
+  turnId: string
+  /** Always on a job that is `halted` or `ended`. */
+  why?: CrewWorkWhy
+  /** The words of the person that started the job without a press. */
+  words?: string
+  /** Time at work in the rounds, without the stretch from `workingSince` on. */
+  workedMs: number
+  /** Set while the member is at work (epoch ms). */
+  workingSince?: number
+}
+
+/**
+ * A press on the card of a job. `go_on`: start, or go on after it stood
+ * still. `no`: leave an offer. `stop`: end the job, with the round that runs.
+ * `look_now`: do not wait for `nextAt`.
+ */
+export type CrewWorkAnswer = 'go_on' | 'no' | 'stop' | 'look_now' | 'unknown'
+
+export const CrewWorkAnswerValues = ['go_on', 'no', 'stop', 'look_now', 'unknown'] as const
+
+/** Payload of `crew_work_answer`. */
+export type CrewWorkAnswerPayload = {
+  answer: CrewWorkAnswer
+  /**
+   * The `rev` of the card that was pressed. When the job changed since,
+   * nothing happens and the answer is `CREW_WORK_CHANGED`. `stop` ends the
+   * job at any `rev`.
+   */
+  rev: number
+  /**
+   * Only with `go_on`: 5, 10 or 25 rounds from here on. Without it 10, or
+   * what is left of the rounds allowed before.
+   */
+  rounds?: number
+  workId: string
+}
+
+/**
+ * What the host found of the proof of a part: `seen`, `unchecked` (it is only
+ * the member's word) or `missing` (the file is not there, so the part is not
+ * done). A client shows `unknown` like `unchecked`.
+ */
+export type CrewWorkFound = 'seen' | 'unchecked' | 'missing' | 'unknown'
+
+export const CrewWorkFoundValues = ['seen', 'unchecked', 'missing', 'unknown'] as const
+
+/** One part of a job. */
+export type CrewWorkPart = {
+  done: boolean
+  /** Epoch ms. */
+  doneAt?: number
+  /** Absent as long as the member has not called the part done. */
+  found?: CrewWorkFound
+  /** Where a person can check it: a file, a link, or the member's words. */
+  proof?: string
+  text: string
+}
+
+/**
+ * What a `working` job does now: `round` (the member works on it), `last_look`
+ * (it checks once more what it calls done), `needs_you` (the round waits for a
+ * yes or an answer), `free_place` (the round waits until the member is free)
+ * or `your_message` (a message of the person goes first).
+ */
+export type CrewWorkPhase =
+  | 'round'
+  | 'last_look'
+  | 'needs_you'
+  | 'free_place'
+  | 'your_message'
+  | 'unknown'
+
+export const CrewWorkPhaseValues = [
+  'round',
+  'last_look',
+  'needs_you',
+  'free_place',
+  'your_message',
+  'unknown'
+] as const
+
+/**
+ * The job as it is now: the reply to `crew_work_answer`, and `err.details` of
+ * `CREW_WORK_CHANGED`. In those of `CREW_WORK_OTHER_RUNS` it is the other job.
+ */
+export type CrewWorkReply = {
+  work: CrewWork
+}
+
+/**
+ * Where a job stands. `offered`: a person has to say yes before anything
+ * starts. `working`: rounds follow each other, see `phase`. `waiting`: it goes
+ * on by itself at `nextAt`. `halted`: it stands still for `why` until a person
+ * answers. `ended`: it is over for `why`. A client shows `unknown` as a job
+ * that stands still.
+ */
+export type CrewWorkState = 'offered' | 'working' | 'waiting' | 'halted' | 'ended' | 'unknown'
+
+export const CrewWorkStateValues = [
+  'offered',
+  'working',
+  'waiting',
+  'halted',
+  'ended',
+  'unknown'
+] as const
+
+/**
+ * Why a job stands still or is over.
+ *
+ * Halted: `limit` (the rounds are used up, or with rounds left the time),
+ * `stuck` (three rounds brought nothing new), `cannot` (the member says it
+ * can't be done), `asks` (the member asked in its reply; the next message of
+ * the person answers it), `ai_limit`, `failed` (two rounds in a row ended with
+ * an error), `restarted` (the host stopped in a round that may have sent
+ * something) and `hand_offs` (the members reached their hand-off limit).
+ *
+ * Ended: `done`, `stopped` (by a person), `declined` (a person said no, or
+ * nobody answered for a week), `left` (the member was let go), `replaced` (by
+ * a newer job in the chat) and `chat_gone`.
+ *
+ * A `waiting` job has `ai_limit` when it waits for the AI's limit to pass, and
+ * none when the member waits for something.
+ */
+export type CrewWorkWhy =
+  | 'limit'
+  | 'stuck'
+  | 'cannot'
+  | 'asks'
+  | 'ai_limit'
+  | 'failed'
+  | 'restarted'
+  | 'hand_offs'
+  | 'done'
+  | 'stopped'
+  | 'declined'
+  | 'left'
+  | 'replaced'
+  | 'chat_gone'
+  | 'unknown'
+
+export const CrewWorkWhyValues = [
+  'limit',
+  'stuck',
+  'cannot',
+  'asks',
+  'ai_limit',
+  'failed',
+  'restarted',
+  'hand_offs',
+  'done',
+  'stopped',
+  'declined',
+  'left',
+  'replaced',
+  'chat_gone',
+  'unknown'
+] as const
+
+/**
+ * A `works` delta: the jobs that are new or changed, and the ids of those that
+ * went with their group.
+ */
+export type CrewWorksWatchDelta = {
+  removed: Array<string>
+  works: Array<CrewWork>
+}
+
+/**
+ * `works` watch state: every job that is not over and the newest ones that
+ * are, the oldest first.
+ */
+export type CrewWorksWatchState = {
+  works: Array<CrewWork>
+}
+
+/**
  * `delete_session` request payload. The reply is `true` when the record was
  * deleted and `false` when it was already absent.
  */
@@ -2059,6 +2277,7 @@ export type WsRequestType =
   | 'crew_turn_stop'
   | 'crew_turn_retry'
   | 'crew_turn_continue'
+  | 'crew_work_answer'
   | 'crew_handoffs'
   | 'crew_set_paused'
   | 'crew_member_open_chat'
@@ -2267,6 +2486,7 @@ export const WsRequestTypeValues = [
   'crew_turn_stop',
   'crew_turn_retry',
   'crew_turn_continue',
+  'crew_work_answer',
   'crew_handoffs',
   'crew_set_paused',
   'crew_member_open_chat',

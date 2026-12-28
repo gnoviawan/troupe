@@ -55,6 +55,7 @@ const MUTATIONS: &[&str] = &[
     "crew_turn_stop",
     "crew_turn_retry",
     "crew_turn_continue",
+    "crew_work_answer",
 ];
 
 /// A view-only peer on the `/ws` carrier: non-loopback, no opt-in.

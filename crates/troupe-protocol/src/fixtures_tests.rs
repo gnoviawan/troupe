@@ -125,6 +125,9 @@ fn every_ws_request_round_trips() {
             WsRequestType::DevicesRestore => drop(round_trip::<DevicesRestorePayload>(&label, body)),
             WsRequestType::DevicesForget => drop(round_trip::<DevicesForgetPayload>(&label, body)),
             WsRequestType::HttpInvoke => drop(round_trip::<HttpInvokeRequest>(&label, body)),
+            WsRequestType::CrewWorkAnswer => {
+                drop(round_trip::<CrewWorkAnswerPayload>(&label, body));
+            }
             WsRequestType::SshSessionRespondHostKey => {
                 drop(round_trip::<SshHostKeyAnswer>(&label, body));
             }
@@ -171,6 +174,7 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         }
         "watch" => drop(round_trip::<WsWatchReply>(label, body)),
         "mark_chat_read" => drop(round_trip::<ChatReadMarkReply>(label, body)),
+        "crew_work_answer" => drop(round_trip::<CrewWorkReply>(label, body)),
         "canvas_mount" => drop(round_trip::<WsCanvasMountReply>(label, body)),
         "http.invoke" => drop(round_trip::<HttpInvokeReply>(label, body)),
         _ => {}
@@ -206,6 +210,10 @@ fn every_ws_reply_round_trips() {
                 let known = WsErrorCode::ALL.iter().any(|known| known.as_str() == code);
                 let domain = code.bytes().all(|b| b.is_ascii_uppercase() || b == b'_');
                 assert!(known || domain, "{label}: unknown error code {code}");
+                let of_a_job = reply.err.details.as_ref();
+                if let Some(details) = of_a_job.filter(|_| code.starts_with("CREW_WORK_")) {
+                    round_trip::<CrewWorkReply>(&label, details);
+                }
             }
         }
     }
@@ -304,6 +312,8 @@ fn check_watch_body(name: &str, label: &str, body: &Value) {
         agents if agents.starts_with("agents.delta.") => {
             drop(round_trip::<AgentsWatchDelta>(label, body));
         }
+        "crew.works.state" => drop(round_trip::<CrewWorksWatchState>(label, body)),
+        "crew.works.delta" => drop(round_trip::<CrewWorksWatchDelta>(label, body)),
         "ssh.state" => drop(round_trip::<SshWatchState>(label, body)),
         ssh if ssh.starts_with("ssh.delta.") => {
             let delta: SshWatchDelta = round_trip(label, body);

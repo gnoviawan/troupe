@@ -647,6 +647,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_turn_stop` | idempotent | Write access; exactly one of `{turnId}` and `{requestId}`; returns `{stopped}`, how many turns were still open. |
 | `crew_turn_retry` | command | Write access and `command_id`; `{turnId}` of a `failed` or `stopped` turn queues the same work again and returns `{turn}`. |
 | `crew_turn_continue` | command | Write access and `command_id`; `{turnId}` of a turn with `canContinue` lets the members hand off again after they reached the limit and returns the new `{turn}`. |
+| `crew_work_answer` | command | Write access and `command_id`; `{workId, rev, answer, rounds?}` (`CrewWorkAnswerPayload`) is a press on the card of a job that goes on until it is done and returns `{work}`. See [Work until it is done](#work-until-it-is-done). |
 | `crew_handoffs` | read | `{memberId?, before?, limit?}` → `{turns}`: hand-offs and reached limits, in groups and outside them, newest first; `before` is epoch ms, `limit` is 1 to 100, default 50. |
 | `crew_set_paused` | idempotent | Payload `{ pausedUntil }` (epoch ms, or `null` to resume). Replies the new view. Every Crew change also reaches each `crew` watcher; a change to a read-only record is `CREW_READ_ONLY`, a failed write `CREW_WRITE_FAILED`. |
 | `crew_member_memory` | read | `{memberId}`: reads MEMORY.md afresh as `{notes:[{id,text,addedAt?,from?}],file:"MEMORY.md",truncated}`. `addedAt` is Unix seconds. `from` (`CrewNoteFrom`) says who wrote the note as it is now, when and in which chat; it is left out when the host did not see it written, and by older hosts (see [What a member remembers](#what-a-member-remembers)). Unmarked nonblank lines (including headings) are notes with a stable text-derived id and no timestamp. Ids are normalized in one pass over the file, so every id in the view is unique; a repeated marker or text-derived id receives the first free `<id>#<n>` suffix. Reads and injected memory are capped at 64 KiB; when the file is longer, `truncated` is true and the view and injection use its newest end. Bytes that are not UTF-8 read as replacement characters. Unknown members return `not_found`; unsafe files return `CREW_WRITE_FAILED`. |
@@ -1152,7 +1153,7 @@ Every session subscription holds a bounded channel (256 items, plus room for the
 
 The project list, the chat-history index, the agent roster, a project's file changes, shared store keys and a project's terminal set are state, not session logs. They reach a client through `watch` instead of `seq = 0` broadcasts, which a client could miss, receive twice or never receive on a socket without a session subscription.
 
-- `watch{watch, scope?}` with `watch` one of `projects`, `chat_history`, `agents`, `chat_activity`, `crew` (scope `""` for the crew itself, `requests`, `routines`, `initiative`, `remembered`, `groups` or `group:<groupId>`), `fs` and `terminals` (scope = a project id) or `store` (scope = a store key: `shared/...`, or `device/<deviceId>/...` of the connection's own device; any other key is refused with `STORE_KEY_SCOPE`). The host queues one top-level frame `{"type":"watch","watch","scope","revision":{"hostEpoch","n":1},"reset":true,"state":...}` and then replies `{watch, scope, revision}`, so the client holds the state when the reply arrives. `unwatch{watch, scope?}` is idempotent. View-only connections may watch. An unknown watch or scope is `unsupported`; an `fs` watch of an unknown or archived project is `not_found`; a `store` watch on a host without a store is `STORE_UNAVAILABLE`; a full connection queue is `rate_limited`. `watch_project` and `unwatch_project` no longer exist.
+- `watch{watch, scope?}` with `watch` one of `projects`, `chat_history`, `agents`, `chat_activity`, `crew` (scope `""` for the crew itself, `requests`, `routines`, `initiative`, `remembered`, `works`, `groups` or `group:<groupId>`), `fs` and `terminals` (scope = a project id) or `store` (scope = a store key: `shared/...`, or `device/<deviceId>/...` of the connection's own device; any other key is refused with `STORE_KEY_SCOPE`). The host queues one top-level frame `{"type":"watch","watch","scope","revision":{"hostEpoch","n":1},"reset":true,"state":...}` and then replies `{watch, scope, revision}`, so the client holds the state when the reply arrives. `unwatch{watch, scope?}` is idempotent. View-only connections may watch. An unknown watch or scope is `unsupported`; an `fs` watch of an unknown or archived project is `not_found`; a `store` watch on a host without a store is `STORE_UNAVAILABLE`; a full connection queue is `rate_limited`. `watch_project` and `unwatch_project` no longer exist.
 - Each change is a delta frame `{"type":"watch","watch","scope","revision":{"hostEpoch","n"},"delta":...}`. `n` counts per connection and watch, and a socket receives each watch once, whatever sessions it subscribed to. A second `watch` of the same watch replaces the subscription and restarts at `n = 1` with fresh state.
 - State and deltas: `projects` — state `{projects, defaultProjectId}` (what `GET /projects` returns), delta the replacement state; `chat_history` — state the persisted-session index (what `list_persisted_sessions` returns, empty without durable history), delta `{changed: [sessionId]}` (empty list: changed in bulk) which the client answers by refetching; `agents` — state the live agent summaries, delta `{event, payload}` for `agent_spawned`, `agent_crashed`, `agent_error` and `agent_disconnected` (a kill or an idle reap arrives as `agent_disconnected` with a `reason`; applying one is idempotent). `agents` also carries the transient `{event: "browser_open_request", payload: {agentId, url}}`, which is not roster state, so a delta lost to a gap is lost. `chat_history` also carries `{changed: [], event: "worktree_branch_renamed", payload: {worktreePath, oldBranch, newBranch}}` for a branch rename. `fs` — state `{root}` (a state after the first one tells the client to refresh its trees), delta `{root, paths}` for one debounced batch of changes, and a last delta `{ended: true, reason}` when the project is no longer watchable (the host then releases the subscription; the client asks again). `store` — state and delta `{exists, value?}`, the value the key holds after a write or delete from any connection. `terminals` — state and delta `{terminals: [{terminalId, projectId, cwd, attached}]}`, the project's terminals including detached ones, replaced after each spawn, kill, reap, first attach or last detach, with no claim credential (`list_preserved` still issues claims). `chat_activity` — state `{sessions: {sessionId: {busy, needsYou, unread, turnEnd, projectId}}}`, delta `{sessionId, busy, needsYou, unread, turnEnd, projectId}`, one chat's record as it stands. The relay derives the record from the session events it numbers, so a connection with no subscription to the session gets it too: `busy` while a prompt turn is open (`user_prompt` without its `prompt_complete`) or `agent_working` is true, cleared by `session_closed` and by the agent's `agent_crashed` or `agent_disconnected`; `needsYou` while the relay holds a pending permission, question or elicitation of the session (host `host:` tickets are not counted); `unread` while the newest `prompt_complete` the host saw (`turnEnd`, `{seq, logEpoch}`) is past the session's last-read marker (`mark_chat_read`), and never for a chat a crew member has besides its personal one; `projectId` is the project in the session's persisted record (`null` without one), so a surface counts a chat it never opened under its project. A record with every flag false means the chat has nothing to show and leaves the state (a read turn end is not kept, so `turnEnd` is `null` then). Records live in memory, and a deleted session's record is dropped along with any later event of it. A host restart starts with no records: the agents it ran are gone, so nothing is busy or needs the user, and the New activity of turns that ended before the restart is lost, because the last-read markers it is compared with live in memory too (rebuilding the turn ends from the session logs without them would flag every chat ever answered). Every chat list (the desktop Chats panel and tab chrome, the phone drawer) and every project-level count (the rail's Needs you badges and activity marks, the status bar pill, the phone's Needs you count and its screen-reader announcements) reads this watch; a surface showing an unread chat sends `mark_chat_read` at `turnEnd`. `crew` — state and delta the Crew view (what `crew_list` returns), the whole view after each change.
 - The host never waits to queue a delta. A delta that finds the connection queue full is dropped but keeps its `n`, so the next frame shows the hole. A `{"resync":true}` marker then takes the next `n` and is queued as soon as there is room, so a hole shows even when no later change comes.
@@ -2433,6 +2434,85 @@ gone; drop them and take no older copy of them. Its `entries` are the same turns
 for a client that does not know `removed`. The state of the scope has `canTakeBack: true`; a
 host without this command leaves it out.
 
+### Work until it is done
+
+A member that ends its answer with parts of the job missing can go on by itself, round after
+round, until they are all there. A round is a turn the host starts. The job, a *work*, is a state
+of one answer: its card stands under the turn `turnId` of `chatId` and changes in place. In a
+group `turnId` is the `chatTurnId` of the group's turn. The types are in
+`crates/troupe-protocol/src/ws/works.rs`.
+
+`watch {watch:"crew", scope:"works"}` starts with `{works: CrewWork[]}`: every work that is not
+over and the newest 50 that are, the oldest first. A delta is `{works, removed}` with the works
+that are new or changed and the ids of those that went with their group. Of two with one `id` the
+higher `rev` counts. Older hosts refuse the scope as `unsupported`. Watch it only when the client
+draws the card: the host remembers for good that somebody did, and offers from then on.
+
+```json
+{
+  "id": "work-1", "rev": 47, "memberId": "bima", "chatId": "chat-bima", "turnId": "turn-1",
+  "goal": "Five suppliers for Gayo beans", "total": 5,
+  "parts": [
+    { "text": "Koperasi Gayo Mandiri", "done": true, "found": "seen",
+      "proof": "https://example.com/gayo-mandiri", "doneAt": 1766966460000 },
+    { "text": "Price list", "done": false, "found": "missing", "proof": "prices.xlsx" },
+    { "text": "Third supplier", "done": false }
+  ],
+  "state": "working", "phase": "round", "rounds": 3, "roundsMax": 10,
+  "roundTurns": ["crew-5b0c…", "crew-77aa…", "crew-9e31…"],
+  "workedMs": 300000, "workingSince": 1766966800000,
+  "answers": ["stop"], "createdAt": 1766966400000
+}
+```
+
+| `state` | What it means | `answers` |
+| --- | --- | --- |
+| `offered` | Nothing starts until a person says yes. | `go_on`, `no` |
+| `working` | Rounds follow each other. `phase` says what goes on now and is left out between two rounds. | `stop` |
+| `waiting` | It goes on by itself at `nextAt`: the member waits for something (`said`), or with `why: "ai_limit"` the AI's limit has to pass. | `look_now` (not at an AI limit), `stop` |
+| `halted` | It stands still for `why`: `limit`, `stuck`, `cannot`, `asks`, `ai_limit`, `failed`, `restarted` or `hand_offs`. | `go_on`, `stop`; only `stop` for `asks`, which the person's next message answers, and for `hand_offs`, which `crew_turn_continue` lets go on |
+| `ended` | It is over for `why`: `done`, `stopped`, `declined`, `left`, `replaced` or `chat_gone`. | `go_on` after `stopped` and `declined`, else none |
+
+- **How far:** done parts of `total`, or of all `parts` when there is no `total`. Never more than
+  that (`CrewWork::progress`).
+- **Proof:** `found` is what the host saw of it: `seen`, `unchecked` (it is only the member's
+  word) or `missing` (the file is not there, and the part is not done). It is left out on a part
+  the member never called done.
+- **Time:** `workedMs` is time at work. While `workingSince` is there, add the time since then.
+  Time in which the round waited for a place or for the person does not count. `why: "limit"`
+  with `rounds` below `roundsMax` means that the 3 hours are used up.
+- **`words`** are the person's own words that started the work without a press.
+- **A paused member or crew** starts no round. The work stays `working`; the Crew view says who is
+  paused.
+- **Words of a newer host:** `state`, `phase`, `why`, `found` and `answers` may hold more than is
+  listed here. Show such a work as one that stands still, with how far it is and the buttons in
+  `answers`.
+
+`crew_work_answer` is a press on the card. `rev` is the one of the card that was pressed. When the
+work changed since, or takes that answer no more, nothing happens and the answer is
+`CREW_WORK_CHANGED` with the work as it is in `err.details.work`: of two devices that press at
+once the first one wins. `stop` is the exception. It ends the work at any `rev`, and one that is
+over answers as it is.
+
+```json
+{
+  "id": "req-1", "type": "crew_work_answer", "command_id": "cmd-1",
+  "payload": { "workId": "work-1", "rev": 41, "answer": "go_on", "rounds": 10 }
+}
+```
+
+- `rounds` is 5, 10 or 25, counted from here on, and only read with `go_on`. Without it a work gets
+  10, or keeps what is left of the rounds it had. Each `go_on` allows 3 more hours of work.
+- A chat has one work that is `working` or `waiting`. `go_on` on another one is
+  `CREW_WORK_OTHER_RUNS` with the one that goes on in `err.details.work`. A new offer ends the ones
+  that nobody answered, as `replaced`.
+- The same command sent again, also after a host restart, starts nothing twice.
+- An offer or a halted work that nobody answers for 7 days ends as `declined`.
+- Errors: `VALIDATION_ERROR`, `not_found`, `CREW_WORK_CHANGED`, `CREW_WORK_OTHER_RUNS`,
+  `CREW_READ_ONLY`, `CREW_WRITE_FAILED` and `CREW_ROOMS_UNAVAILABLE`.
+
+A group's turn that is a round has `workId`.
+
 ### Devices that may not approve
 
 A signed full-control device whose approving is off keeps write access, but the host refuses with `APPROVE_NOT_ALLOWED` a change that lets an agent act with fewer questions. It refuses before anything is saved and does not record the refusal in the command ledger, so the same `command_id` works once approving is on. Changes that make approval stricter, or leave it alone, stay open.
@@ -2716,8 +2796,9 @@ a valid envelope `command_id` (the client API calls it `commandId`); replay uses
 `watch {watch:"crew", scope:"requests"}` sends the same `{requests}` as its
 initial state and each replacement delta, with the existing watch revisions.
 Changes publish only at permission lifecycle boundaries. Scope `routines` is
-described under Crew routines, `initiative` under Crew initiative, and `remembered` under
-[What a member remembers](#what-a-member-remembers). The unscoped `crew`
+described under Crew routines, `initiative` under Crew initiative, `remembered` under
+[What a member remembers](#what-a-member-remembers), and `works` under
+[Work until it is done](#work-until-it-is-done). The unscoped `crew`
 watch continues to publish the Crew view, now schema 2 with `rules` in
 `crew.json`. Version 1 records load with an empty rules list.
 
