@@ -91,6 +91,17 @@ fn what_was_handed_on_in_a_round_is_a_row_of_the_card_and_of_nothing_else() {
 }
 
 #[test]
+fn what_was_handed_on_in_an_earlier_round_stays_in_the_card_when_the_round_is_folded_away() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(live(crew::group_until_rounds_scene), size);
+        assert!(is_in_card(&rt, "crew-group-asked-t-raka") && !tells(&rt, "Two of them answered me"), "at {size:?}");
+        press(&mut rt, "crew-work-earlier-beans");
+        assert!(tells(&rt, "Two of them answered me") && !present(&rt, "crew-group-plan-r1"), "the answer is read, and the row stands once");
+        assert!(is_in_card(&rt, "crew-group-asked-t-raka"));
+    }
+}
+
+#[test]
 fn without_a_card_the_plan_card_has_the_rows() {
     let mut s = live(crew::group_until_hand_offs_scene);
     tells_of(&mut s, &[]);
