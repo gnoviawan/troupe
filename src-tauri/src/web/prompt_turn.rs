@@ -46,7 +46,7 @@ use crate::acp::limit_runtime::is_notice_turn;
 use crate::acp::manager::{PromptAcceptHook, StartedPrompt};
 use crate::acp::{AcpManager, AgentId, SessionId};
 use crate::crew::remembered::Remembering;
-use crate::crew::rooms::{goes_on_with, news_for, News};
+use crate::crew::rooms::{goes_on_with, news_for, news_of_cut_off, News};
 use crate::crew::told::{AgentSession, Telling};
 use crate::web::permissions::TurnClaim;
 use crate::web::WsRelaySink;
@@ -564,10 +564,10 @@ async fn start_claimed_prompt(
     // One that goes on after an account limit is still the answer that the turn
     // before it began, which was told.
     let after_limit = turn_id.as_deref().is_some_and(is_notice_turn);
-    let news = if ephemeral || after_limit {
-        None
-    } else {
-        news_for(&session_id.0)
+    let news = match (ephemeral, after_limit) {
+        (true, _) => None,
+        (false, true) => news_of_cut_off(&session_id.0),
+        (false, false) => news_for(&session_id.0),
     };
     let knows = news.as_ref().and_then(|news| news.knows.as_ref());
     if let Some(knows) = knows {
@@ -682,13 +682,14 @@ pub async fn complete_prompt_turn(
     let result = acp.wait_prompt(started).await;
     // Before the claim goes: the next turn is not told the same. Every other end
     // leaves open what the session kept of the prompt.
-    if matches!(result, Ok(StopReason::EndTurn)) {
-        if let Some(news) = news {
-            news.told();
-        }
-        if let Some(telling) = telling {
-            telling.told();
-        }
+    let is_well = matches!(result, Ok(StopReason::EndTurn));
+    match news {
+        Some(news) if is_well => news.told(),
+        Some(news) => news.cut_off(),
+        None => {}
+    }
+    if let Some(telling) = telling.filter(|_| is_well) {
+        telling.told();
     }
     // However it ended: what was written stays written. Before the claim goes,
     // so the next turn of the chat gets none of it.

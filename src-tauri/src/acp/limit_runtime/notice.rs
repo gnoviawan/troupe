@@ -11,6 +11,7 @@ use crate::acp::claude_limit::schedule::ScheduledResume;
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::manager::PromptAcceptHook;
 use crate::acp::AcpManager;
+use crate::crew::asking::CannotAskWhy;
 use crate::crew::PausedTurn;
 use crate::logging::redact_session_id;
 use crate::web::prompt_turn::{
@@ -108,6 +109,10 @@ fn not_taken(error: PromptTurnError, session_id: &SessionId, label: &str) -> Not
         PromptTurnError::Paused(paused) => NotTaken::Refused(paused_words(&paused)),
         PromptTurnError::Ended(_) => {
             NotTaken::Refused("This chat is over, so its work did not go on.".to_string())
+        }
+        // Also while a supervisor holds the chat for this very turn.
+        PromptTurnError::CannotAsk(refusal) if refusal.why == CannotAskWhy::Reopening => {
+            NotTaken::Later
         }
         PromptTurnError::CannotAsk(refusal) => NotTaken::Refused(refusal.to_string()),
         PromptTurnError::Failed(why) => {
