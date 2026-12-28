@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use model::crew::CrewPage;
+use model::crew::{CrewPage, WorkspaceMode};
 use model::crew_groups::{CrewGroupView, asks_first};
 use model::crew_handoffs::{self, HandOffs, LISTED};
 use model::crew_requests::unknown_command;
@@ -187,7 +187,14 @@ impl State {
             return std::iter::once(Of::Everyone).chain((!whole).then(|| Of::Member(id.to_owned()))).collect();
         }
         let shown = self.in_crew() && matches!(self.crew.crew_page, CrewPage::Today | CrewPage::Activity);
-        if shown { vec![Of::Everyone] } else { Vec::new() }
+        // Code says on a group's row that something in it waits. Only this list knows the group of a
+        // request from a conversation that is not open.
+        let asked = || {
+            self.crew.mode == WorkspaceMode::Code
+                && !self.crew.groups.is_empty()
+                && self.crew_ui.approvals.pending().any(|r| r.turn_id.as_deref().is_some_and(|id| id.starts_with("crew-")))
+        };
+        if shown || asked() { vec![Of::Everyone] } else { Vec::new() }
     }
 
     /// The host said how many changes there were, and which groups it has. The hand-offs of a

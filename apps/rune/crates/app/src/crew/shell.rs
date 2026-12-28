@@ -129,7 +129,7 @@ fn in_chat(s: &State) -> bool {
     match &s.crew.crew_page {
         CrewPage::Chat { .. } => true,
         CrewPage::Member { .. } => !(s.crew_ui.about && open_member(s).is_some()),
-        CrewPage::Group { .. } => !s.crew_ui.groups.about && s.open_group().is_some(),
+        CrewPage::Group { id } => s.crew_ui.groups.about.as_ref() != Some(id) && s.open_group().is_some(),
         _ => false,
     }
 }

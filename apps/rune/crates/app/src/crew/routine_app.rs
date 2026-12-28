@@ -169,13 +169,17 @@ pub(super) fn failing_line(
                 .min_w(0.0),
         );
     let Some(fix) = run.and_then(|run| Fix::of(s, run)) else { return Some(out) };
+    let words = match fix {
+        Fix::App { .. } => s.app_words(fix.label()),
+        Fix::Edit(_) => fix.label().to_owned(),
+    };
     Some(
         out.child(
-            Button::new(fix.label())
+            Button::new(words.clone())
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Xs)
                 .build(t)
-                .label(format!("{}: {}", fix.label(), routine.name))
+                .label(format!("{words}: {}", routine.name))
                 .key(format!("{key}-fix"))
                 .min_h(if phone { 44.0 } else { 28.0 })
                 .on_press(move |s: &mut State| fix.run(s)),

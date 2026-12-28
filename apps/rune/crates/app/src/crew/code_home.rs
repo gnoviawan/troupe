@@ -139,7 +139,9 @@ impl State {
     pub(crate) fn crew_code_tick(&mut self) -> bool {
         let covered = self.crew_ui.code_page.is_some() && self.code_page_on().is_none();
         let closed = covered && self.close_code_page();
-        self.hire_reads() || closed
+        let read = self.hire_reads();
+        let opened = self.open_waiting_group();
+        closed || read || opened
     }
 
     /// A member's home chat as Code opens any chat: a tab, or with no project the view a chat
@@ -225,6 +227,7 @@ pub fn code_page_phone(s: &State, t: &'static Tokens) -> Option<El> {
 /// What the page and the rail's Crew section hang over the shell.
 pub fn code_layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, layer: &mut Vec<El>) {
     add_menu(s, t, phone.is_some(), layer);
+    s.group_layer(t, phone, layer);
     match s.code_page_on().map(|page| page.kind) {
         Some(Kind::Home) => routine_panel::layer(s, t, phone, layer),
         Some(Kind::Hire) => {
@@ -256,7 +259,7 @@ fn add_menu(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let blocked = s.new_group_blocked();
     let group = MenuItem::new("New group").icon(&i::USERS).disabled(blocked.is_some()).on_select(|s: &mut State| {
         s.close(ADD_MENU);
-        s.new_group_from_code();
+        s.new_group();
     });
     let group = match blocked {
         Some(reason) => group.help(reason),

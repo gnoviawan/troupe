@@ -19,7 +19,8 @@ pub(crate) fn place(s: &State) -> String {
     // A phone shows a hire in two steps.
     let form = ui.editor.as_ref().is_some_and(|e| e.on_form);
     if !s.in_crew() {
-        return format!("code {:?} {form}", s.code_page_on().map(|page| page.kind));
+        let groups: Vec<String> = s.groups_on_screen().iter().map(|id| group(s, id)).collect();
+        return format!("code {:?} {form} {groups:?}", s.code_page_on().map(|page| page.kind));
     }
     // On a phone the member list is a tab too, and it covers the page.
     if s.overlays.is_open(crate::DRAWER) {
@@ -48,10 +49,16 @@ pub(crate) fn place(s: &State) -> String {
             let failed = matches!(&s.crew.member_chat, MemberChat::Error { member_id, .. } if member_id == id);
             format!("member {id} {loaded} {} {chat:?} {failed}", s.crew.detailed)
         }
-        CrewPage::Group { id } if ui.groups.about => format!("about group {id} {loaded}"),
-        CrewPage::Group { id } => {
-            let read = ui.rooms.group(id).is_some_and(|room| room.room.loaded);
-            format!("group {id} {loaded} {} {read}", s.crew.detailed)
-        }
+        CrewPage::Group { id } => group(s, id),
     }
+}
+
+/// What a group's page shows, in either workspace.
+fn group(s: &State, id: &str) -> String {
+    let (ui, loaded) = (&s.crew_ui, s.crew.loaded);
+    if ui.groups.about.as_deref() == Some(id) {
+        return format!("about group {id} {loaded}");
+    }
+    let read = ui.rooms.group(id).is_some_and(|room| room.room.loaded);
+    format!("group {id} {loaded} {} {read}", s.crew.detailed)
 }

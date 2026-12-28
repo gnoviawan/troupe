@@ -324,6 +324,8 @@ pub struct Sync {
     pages_due: Option<(Vec<(String, String)>, f64)>,
     /// Projects whose stored record failed to read or decode: this session never writes over it.
     unwritable: HashSet<String>,
+    /// Projects whose Crew group tabs are back in the panes (`crew::group_tab`).
+    pub(crate) group_tabs_back: HashSet<String>,
 }
 
 /// `schedulePersist`'s delay (`use-editor-persistence.ts`): a page change is written once no
@@ -713,6 +715,7 @@ impl State {
                     if self.crew.loaded && self.crew.mode == model::crew::WorkspaceMode::Crew { self.show_crew_member(&id); }
                 }
                 self.leave_gone_group();
+                self.restore_group_tabs();
             }
             return;
         }
@@ -1816,7 +1819,11 @@ impl State {
                 log::info!("[browser] {} restored browser tabs carry a saved page", self.browser.restored.len());
             }
         }
+        if hydrated.is_some() {
+            self.session.sync.group_tabs_back.remove(project_id);
+        }
         self.session.workspace.activate(project_id, hydrated);
+        self.restore_group_tabs();
         self.troupe_connect_check_waiting_launch();
     }
 
@@ -1991,6 +1998,9 @@ impl State {
         self.session.sync.pages_due = None;
         self.session.sync.persisted_revision = self.session.workspace.revision;
         self.session.sync.persisted_pages = pages;
+        if tree_changed {
+            self.keep_group_tabs();
+        }
         let (Some(project_id), Some(record)) = (
             self.session.workspace.project().map(str::to_owned),
             self.session.workspace.record(),
