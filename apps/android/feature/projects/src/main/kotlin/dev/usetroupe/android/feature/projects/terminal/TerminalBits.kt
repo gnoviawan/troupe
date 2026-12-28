@@ -123,6 +123,9 @@ internal object TerminalText {
     val chipMono: TextStyle = base.code.copy(fontSize = 13.sp, lineHeight = 18.sp)
     val footMono: TextStyle = base.code.copy(fontSize = 12.sp, lineHeight = 18.sp)
     val boxMono: TextStyle = base.code.copy(fontSize = 12.5.sp, lineHeight = 18.sp)
+
+    /** The last output line in a row, on the row's own second line. */
+    val lastLine: TextStyle = base.command
     val intro: TextStyle = base.body.copy(fontSize = 14.sp, lineHeight = 20.sp)
     val panelBody: TextStyle = base.body.copy(fontSize = 15.sp, lineHeight = 22.sp)
     val menuItem: TextStyle = base.row.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)

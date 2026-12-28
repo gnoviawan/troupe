@@ -146,8 +146,8 @@ class GithubHomeScreenshotTest {
         show(GithubHomeSamples.pulls())
         composeRule.onNodeWithContentDescription("More for GitHub").performClick()
         composeRule.onNodeWithText("State").performClick()
-        composeRule.onNodeWithText("Merged").performClick()
-        assertEquals(listOf<GithubHomeEvent>(GithubHomeEvent.Pick(GithubFilterKind.State, "Merged")), events)
+        composeRule.onNodeWithText("Closed").performClick()
+        assertEquals(listOf<GithubHomeEvent>(GithubHomeEvent.Pick(GithubFilterKind.State, "Closed")), events)
         composeRule.onNodeWithText("Assignee").assertExists()
     }
 }

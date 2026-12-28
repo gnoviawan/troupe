@@ -82,7 +82,7 @@ object GithubHomeSamples {
 
     fun loading(): GithubHomeUiState = base.copy(body = GithubHomeBody.Loading)
 
-    fun stale(): GithubHomeUiState = pulls().copy(notice = "GitHub rate limit reached. This list is from 4m ago.")
+    fun stale(): GithubHomeUiState = pulls().copy(notice = "GitHub rate limit reached. This one is from 4m ago.")
 
     /** A tab with nothing to list: [text] and the button for it. */
     fun note(text: String, help: GithubHelp? = null, listing: Boolean = false): GithubHomeUiState =

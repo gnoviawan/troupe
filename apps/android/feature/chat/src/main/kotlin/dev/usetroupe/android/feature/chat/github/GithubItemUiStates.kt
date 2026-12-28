@@ -99,8 +99,8 @@ data class GithubComposerUi(val draft: String = "", val sending: Boolean = false
 
 /** A hand-off to an agent: a new chat in the project with the item as an editable prompt. */
 enum class GithubHandOff(val title: String, val hint: String) {
-    StartWorking("Start working", "A new chat with the issue as an editable prompt"),
-    Ask("Ask", "A new chat that asks about this, with the item as an editable prompt"),
+    StartWorking("Start working", "A new chat with the issue in it"),
+    Ask("Ask", "A new chat with your question about it"),
     Review("Review", "A new chat that reviews this pull request"),
     FixChecks("Fix the failing checks", "A new chat with the failed job's log"),
 }

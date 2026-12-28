@@ -361,12 +361,15 @@ internal fun BusyButton(
 @Composable
 internal fun CheckToneIcon(tone: CheckTone?, size: Dp) {
     val colors = TroupeTheme.colors
-    when (tone) {
-        CheckTone.Passed -> Icon(TroupeIcons.CircleCheck, contentDescription = null, tint = colors.success, modifier = Modifier.size(size))
-        CheckTone.Failed -> Icon(TroupeIcons.XCircle, contentDescription = null, tint = colors.destructive, modifier = Modifier.size(size))
-        CheckTone.Running -> TroupeSpinner(size = size * 0.8f, tint = colors.mutedForeground)
-        CheckTone.Skipped -> Icon(TroupeIcons.CircleMinus, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(size))
-        null -> Icon(TroupeIcons.Circle, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(size))
+    // The glyphs differ in size and the words beside them start at one edge.
+    Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+        when (tone) {
+            CheckTone.Passed -> Icon(TroupeIcons.CircleCheck, contentDescription = null, tint = colors.success, modifier = Modifier.size(size))
+            CheckTone.Failed -> Icon(TroupeIcons.XCircle, contentDescription = null, tint = colors.destructive, modifier = Modifier.size(size))
+            CheckTone.Running -> TroupeSpinner(size = size * 0.8f, tint = colors.mutedForeground)
+            CheckTone.Skipped -> Icon(TroupeIcons.CircleMinus, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(size))
+            null -> Icon(TroupeIcons.Circle, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(size))
+        }
     }
 }
 

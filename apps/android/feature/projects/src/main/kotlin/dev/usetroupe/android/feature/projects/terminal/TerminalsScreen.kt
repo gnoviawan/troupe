@@ -201,7 +201,7 @@ internal fun TerminalRowUi.words(colors: TroupeColors): AnnotatedString? {
         if (word != null) withStyle(if (failed) SpanStyle(color = colors.destructive) else SpanStyle()) { append(word) }
         if (lastLine != null) {
             if (word != null) append("  ")
-            withStyle(TerminalText.boxMono.toSpanStyle()) { append(lastLine) }
+            withStyle(TerminalText.lastLine.toSpanStyle()) { append(lastLine) }
         }
     }
 }

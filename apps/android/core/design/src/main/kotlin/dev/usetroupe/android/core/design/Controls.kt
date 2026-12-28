@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -170,6 +171,8 @@ fun <T> Segment(
         if (TroupeTheme.reducedMotion) snap() else tween(TroupeDurations.SEGMENT, easing = TroupeEasing.Out),
         label = "segment",
     )
+    // A segment does not get wider with the text size, so a long word may shrink back to what fits.
+    val smallest = with(LocalDensity.current) { 9.dp.toSp() }
     Box(
         modifier
             .fillMaxWidth()
@@ -215,7 +218,7 @@ fun <T> Segment(
                         style = TroupeTheme.typography.control.copy(color = if (i == index) colors.foreground else colors.mutedForeground),
                         maxLines = 1,
                         softWrap = false,
-                        autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 14.sp, stepSize = 0.5.sp),
+                        autoSize = TextAutoSize.StepBased(minFontSize = smallest, maxFontSize = 14.sp, stepSize = 0.5.sp),
                     )
                 }
             }
