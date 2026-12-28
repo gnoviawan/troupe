@@ -54,7 +54,7 @@ data class AssistLocal(
     val openAttachment: String? = null,
     /**
      * The draft came by itself (a kept draft, a message that did not go out), so its `@` or `/` opens
-     * no menu until the user types in the field or moves the caret.
+     * no menu, and its files do not open the composer, until the user edits it or moves the caret.
      */
     val untouched: Boolean = false,
 )
@@ -255,7 +255,7 @@ sealed interface AssistEvent {
 data class AssistResult(val draft: ComposerDraft, val local: AssistLocal)
 
 fun ComposerAssist.reduce(draft: ComposerDraft, event: AssistEvent): AssistResult = when (event) {
-    is AssistEvent.Attach -> AssistResult(draft.copy(attachments = draft.attachments + event.attachment), local.copy(notice = null))
+    is AssistEvent.Attach -> AssistResult(draft.copy(attachments = draft.attachments + event.attachment), local.copy(notice = null, untouched = false))
     is AssistEvent.Refused -> AssistResult(draft, local.copy(notice = event.message))
     is AssistEvent.RemoveAttachment ->
         AssistResult(draft.copy(attachments = draft.attachments.filterNot { it.id == event.id }), local.copy(notice = null))

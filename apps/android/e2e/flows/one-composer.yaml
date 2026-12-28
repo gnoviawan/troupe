@@ -125,7 +125,7 @@ appId: ${APP_ID}
 - tapOn: "Agent prompt"
 - eraseText: 30
 - extendedWaitUntil:
-    visible: "Ask anything…"
+    visible: "New task in alpha-app"
     timeout: 5000
 - hideKeyboard
 - tapOn: "Close new chat"
