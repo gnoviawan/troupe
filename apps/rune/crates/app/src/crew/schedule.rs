@@ -81,7 +81,7 @@ pub(super) fn frame(t: &'static Tokens, key: &'static str, title: &str, side: Op
         content = content.px(16.0).pt(16.0).children(side.map(|side| row().w_full().child(side)));
     } else {
         content = content.max_w(COLUMN + 2.0 * PAD).px(PAD).pt(28.0);
-        out = out.bar(super::today::top_bar(t, title, None).pr(8.0).children(side));
+        out = out.bar(super::today::top_bar(t, title).pr(8.0).children(side));
     }
     out.child(
         col()

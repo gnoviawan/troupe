@@ -308,8 +308,8 @@ fn more(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El> {
     Some(row().shrink_by(0.0).mt(-8.0).mr(-14.0).child(button))
 }
 
-pub(super) fn top_bar(t: &'static Tokens, title: &str, session: Option<&str>) -> El {
-    let mut bar = row()
+pub(super) fn top_bar(t: &'static Tokens, title: &str) -> El {
+    row()
         .key("crew-top")
         .w_full()
         .h(ui::shell::TOP_ROW)
@@ -324,19 +324,8 @@ pub(super) fn top_bar(t: &'static Tokens, title: &str, session: Option<&str>) ->
                 .single_line()
                 .truncate()
                 .min_w(0.0),
-        );
-    if session.is_some() {
-        bar = bar.child(
-            ui::Button::new("Today")
-                .variant(ui::ButtonVariant::Ghost)
-                .size(ui::ButtonSize::Sm)
-                .build(t)
-                .key("crew-back-today")
-                .shrink_by(0.0)
-                .on_press(|s: &mut State| s.open_crew_page(CrewPage::Today)),
-        );
-    }
-    bar.child(el_drag())
+        )
+        .child(el_drag())
 }
 
 fn el_drag() -> El {

@@ -2051,9 +2051,10 @@ Members hand work to each other:
   leave the group: `group_work`, see below. A hand-off to the member that waits for what
   this turn answers: `waits_for_you`, because the reply goes to that member by itself. This
   holds in the hand-off's own turn and in its `replies` turns, not in a turn the host
-  starts to go on after them, whose words reach nobody. A request that reached its limit and
-  an asker that left the group answer with their own code instead, because no reply goes to
-  that member then. These store nothing. The checks after them store a `refused` turn with
+  starts to go on after them, whose words reach nobody. These store nothing. A request that
+  reached its limit and an asker that left the group answer with their own code instead of
+  `waits_for_you`, because no reply goes to that member then. That code and the ones of the
+  checks after it store a `refused` turn with
   the code as its `reason`, at most 5 per asking turn: `not_in_group` (in a group, anyone
   may ask anyone in it), `not_teammate` (outside a group, only members
   in the asker's `canAsk`), `turn_cap` (5 per turn), `hop_cap` (the group's `hopCap` in a
