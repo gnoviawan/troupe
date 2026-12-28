@@ -45,7 +45,7 @@ import kotlinx.coroutines.launch
  * - [setup] installs agents and signs them in, [subagents] says what agents may start themselves.
  *
  * The wiring that is not obvious: the picker's per-chat controls are fed by the transcript's live
- * events and history pages (they are not in `SessionControls`' own stream), the prompt queue is
+ * events, resets and history pages (they are not in `SessionControls`' own stream), the prompt queue is
  * released by the transcript's turn ends, an answered question leaves the transcript through the
  * actions, an open chat stops working when the chat list's activity watch says so, the agents are
  * read again when a chat starts to work (the host does not say when an agent gets a chat), and the
@@ -89,7 +89,7 @@ class HostDomain(
     val devices: DevicesRepository = DevicesRepository(link, scope)
 
     val transcript: TranscriptRepository =
-        TranscriptRepository(link, hostId, scope, cache, clock, pageSize, onHistoryPage = picker::seedFromHistory)
+        TranscriptRepository(link, hostId, scope, cache, clock, pageSize, onHistoryPage = picker::seedFromHistory, onReset = picker::restarted)
 
     private val connectorList = ConnectorsRepository(link, scope, idFactory)
 

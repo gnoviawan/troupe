@@ -7,19 +7,29 @@ import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SessionConfigOption
+import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionModeState
+import dev.usetroupe.android.core.model.SessionModel
+import dev.usetroupe.android.core.model.SessionModelState
 import dev.usetroupe.android.core.model.SessionReopenOutcome
+import dev.usetroupe.android.core.model.SessionSnapshot
 import dev.usetroupe.android.core.model.SetConfigOptionPayload
 import dev.usetroupe.android.core.model.SetModePayload
 import dev.usetroupe.android.core.model.SetModelPayload
 import dev.usetroupe.android.core.model.TroupeJson
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsAgentSummary
+import dev.usetroupe.android.core.model.WsEvent
 import dev.usetroupe.android.core.model.WsRequestType
+import dev.usetroupe.android.core.net.ws.RequestFailure
+import dev.usetroupe.android.core.net.ws.SessionUpdate
 import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.JsonPrimitive
+
+/** Whether the host's event about a mode comes to this phone, and when. */
+enum class Says { BeforeTheReply, Never }
 
 /** What a chat runs on. */
 data class Running(val model: String = "opus-5-5", val effort: String = "high", val mode: String = "default")
@@ -40,14 +50,28 @@ class PicksHost(scope: CoroutineScope, spawn: String = Fixtures.SPAWN_REPLY_RESU
     var models = listOf("opus-5-5", "sonnet-5-5", "haiku-5-5")
     var modes = listOf("default", "plan", "acceptEdits")
 
+    /** The efforts a model has; every one that is not here has all three. */
+    var efforts = mapOf<String, List<String>>()
+
     /** What the agent runs on when it starts, and says to a resume or a load. */
     var startsOn = Running()
     var saysNothing = false
 
+    /** The agent takes a mode and stays in its own. */
+    var staysInItsMode = false
+
+    /** When the phone hears of a change by an event. The log of the host has it before the reply. */
+    var says = Says.BeforeTheReply
+
+    /** What the host's log says the chat runs on, and where the last change of it is. */
+    private var logged: Running? = null
+    private var seq = 0L
+
     private var ids = 0
-    val agents: AgentsRepository
-    val picker: PickerRepository
-    val actions: ChatActions
+    val domain: HostDomain
+    val agents: AgentsRepository get() = domain.agents
+    val picker: PickerRepository get() = domain.picker
+    val actions: ChatActions get() = domain.actions
 
     val row = ChatSummary(
         id = chat,
@@ -72,26 +96,39 @@ class PicksHost(scope: CoroutineScope, spawn: String = Fixtures.SPAWN_REPLY_RESU
         link.respond(WsRequestType.SpawnAgent, Fixtures.spawn(spawn))
         listOf(WsRequestType.ResumeSession, WsRequestType.LoadSession).forEach { type -> link.on(type) { WsResult.Ok(opens()) } }
         link.on(WsRequestType.SetModel) {
-            now = now.copy(model = (it as SetModelPayload).modelId)
+            val model = (it as SetModelPayload).modelId
+            now = now.copy(model = model, effort = now.effort.takeIf { effort -> effort in effortsOf(model) } ?: effortsOf(model).last())
+            log((logged ?: now).copy(model = now.model, effort = now.effort), SessionEvent.ConfigOptionsUpdated(agent, chat, options(now)))
             WsResult.Ok(Empty)
         }
         link.on(WsRequestType.SetMode) {
-            now = now.copy(mode = (it as SetModePayload).modeId)
+            if (!staysInItsMode) now = now.copy(mode = (it as SetModePayload).modeId)
+            log((logged ?: now).copy(mode = now.mode), SessionEvent.ModeUpdated(agent, chat, now.mode))
             WsResult.Ok(Empty)
         }
         link.on(WsRequestType.SetConfigOption) {
             now = now.copy(effort = (it as SetConfigOptionPayload).valueId.content)
+            log((logged ?: now).copy(model = now.model, effort = now.effort), SessionEvent.ConfigOptionsUpdated(agent, chat, options(now)))
             WsResult.Ok(options(now))
         }
-        agents = AgentsRepository(link, scope)
-        picker = PickerRepository(link, scope)
-        actions = ChatActions(link, agents, picker, scope, idFactory = { "id-${ids++}" })
+        link.on(WsRequestType.GetSessionPayloadTail) {
+            logged?.let { WsResult.Ok(page(it, seq)) } ?: WsResult.Failed(RequestFailure.NotConnected)
+        }
+        domain = HostDomain(link, scope, "host-fixture", idFactory = { "id-${ids++}" })
     }
+
+    private fun log(on: Running, event: SessionEvent) {
+        logged = on
+        seq++
+        if (says == Says.BeforeTheReply) picker.apply(event, seq)
+    }
+
+    private fun effortsOf(model: String) = efforts[model] ?: listOf("low", "medium", "high")
 
     private fun opens(): SessionReopenOutcome {
         now = startsOn
         runs()
-        return if (saysNothing) SessionReopenOutcome() else SessionReopenOutcome(modes = modes(now), configOptions = options(now))
+        return if (saysNothing) SessionReopenOutcome() else SessionReopenOutcome(modes = modes(now), models = models(now), configOptions = options(now))
     }
 
     /** No agent has the chat. */
@@ -105,8 +142,11 @@ class PicksHost(scope: CoroutineScope, spawn: String = Fixtures.SPAWN_REPLY_RESU
 
     fun options(on: Running): List<SessionConfigOption> = Fixtures.configOptions(
         """[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"${on.model}","options":[${models.joinToString(",") { """{"value":"$it","name":"$it"}""" }}]},""" +
-            """{"id":"thought_level","name":"Thinking","category":"thought_level","type":"select","currentValue":"${on.effort}","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}]""",
+            """{"id":"thought_level","name":"Thinking","category":"thought_level","type":"select","currentValue":"${on.effort}","options":[${effortsOf(on.model).joinToString(",") { """{"value":"$it","name":"$it"}""" }}]}]""",
     )
+
+    /** The real host sends these along with the model option, and builds them from it. */
+    fun models(on: Running) = SessionModelState(on.model, models.map { SessionModel(it, it) })
 
     fun modes(on: Running): SessionModeState = TroupeJson.decodeFromJsonElement(
         SessionModeState.serializer(),
@@ -114,13 +154,28 @@ class PicksHost(scope: CoroutineScope, spawn: String = Fixtures.SPAWN_REPLY_RESU
     )
 
     /** The chat ran on [on] when its agent stopped, and this phone saw that. */
-    fun showed(on: Running) = picker.seed(chat, agent, modes = modes(on), configOptions = options(on))
+    fun showed(on: Running) {
+        recorded(on)
+        picker.seedFromHistory(chat, agent, page(on, seq))
+    }
 
     fun page(on: Running, seq: Long): MaterializedSessionPayload =
-        Fixtures.history(Fixtures.HISTORY_TAIL).copy(configOptions = options(on), modes = modes(on), controlsSeq = seq)
+        Fixtures.history(Fixtures.HISTORY_TAIL).copy(configOptions = options(on), modes = modes(on), models = models(on), controlsSeq = seq)
 
-    /** The computer says the chat ran on [on]. */
-    fun recorded(on: Running, seq: Long = 60) = link.respond(WsRequestType.GetSessionPayloadTail, page(on, seq))
+    /** The chat came to run on [on], and this phone did not hear of it. */
+    fun recorded(on: Running) {
+        logged = on
+        seq += 50
+    }
+
+    /** The phone reads a page of the chat, as it does when it opens it. */
+    fun phoneReadsAPage() = picker.seedFromHistory(chat, agent, page(checkNotNull(logged), seq))
+
+    /** The host started its log over, with [events] as its end. */
+    fun reset(vararg events: WsEvent) = SessionUpdate.Reset(
+        SessionSnapshot(chat, watermark = events.maxOf { it.seq }, headSeq = events.maxOf { it.seq }, logEpoch = "epoch-2", events = events.toList()),
+        events.map { it.decode() },
+    )
 
     /** What the chips show. */
     val shown: Running

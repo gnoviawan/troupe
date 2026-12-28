@@ -2,6 +2,7 @@ package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.testing.PlatformTest
 import dev.usetroupe.android.core.model.SendPromptReply
+import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.StopReason
 import dev.usetroupe.android.core.model.TurnId
@@ -63,14 +64,14 @@ class ChatPicksTest : PlatformTest() {
     @Test
     fun `a pick goes on top of what another device changed`() = runTest(UnconfinedTestDispatcher()) {
         val host = PicksHost(backgroundScope)
-        host.showed(Running())
+        host.showed(Running(mode = "acceptEdits"))
         host.actions.pick(host.chat, low)
-        host.recorded(Running("haiku-5-5", "medium", "acceptEdits"))
+        host.recorded(Running("haiku-5-5", "medium", "plan"))
 
         host.type("go on")
         runCurrent()
 
-        assertEquals(Running("haiku-5-5", "low", "acceptEdits"), host.now)
+        assertEquals(Running("haiku-5-5", "low", "plan"), host.now)
         assertEquals(host.now, host.shown)
     }
 
@@ -136,6 +137,57 @@ class ChatPicksTest : PlatformTest() {
         assertEquals("Fake Longrun did not switch to the model you picked. Not on this plan.", refused.message)
         assertEquals(Running(), host.shown)
         assertEquals(host.agent, host.actions.readyAgent(host.chat))
+    }
+
+    @Test
+    fun `the second of two quick picks says so when it is refused along with the first`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope)
+        host.showed(Running())
+        host.runs()
+        host.agents.refresh()
+        host.link.refuse(WsRequestType.SetConfigOption, "acp_error", "Not with this model.")
+        val answered = host.link.hold(WsRequestType.SetModel)
+        val first = async { host.actions.pick(host.chat, sonnet) }
+        val second = async { host.actions.pick(host.chat, low) }
+
+        answered.complete(Unit)
+
+        assertEquals(ControlResult.Ok, first.await())
+        assertEquals("Fake Longrun did not switch to the setting you picked. Not with this model.", assertIs<ControlResult.Failed>(second.await()).message)
+        assertEquals("high", host.shown.effort)
+    }
+
+    @Test
+    fun `a model another device picked shows and a tap on the one before is sent`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope)
+        host.showed(Running())
+        host.runs()
+        host.agents.refresh()
+        host.now = Running("haiku-5-5")
+        host.picker.apply(SessionEvent.ConfigOptionsUpdated(host.agent, host.chat, host.options(host.now)), seq = 70)
+        assertEquals("haiku-5-5", host.shown.model)
+
+        assertEquals(ControlResult.Ok, host.actions.pick(host.chat, ControlPick.Model("opus-5-5")))
+
+        assertEquals(listOf("model opus-5-5"), host.told)
+        assertEquals("opus-5-5", host.shown.model)
+    }
+
+    @Test
+    fun `a mode the reader picks while the agent starts is no news to them`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope)
+        host.modes = listOf("plan", "default", "bypassPermissions")
+        host.showed(Running(mode = "plan"))
+        val started = host.link.hold(WsRequestType.SpawnAgent)
+        val opened = async { host.type("go on") }
+        val picked = async { host.actions.pick(host.chat, ControlPick.Mode("bypassPermissions")) }
+
+        started.complete(Unit)
+
+        assertIs<ReopenResult.Reopened>(opened.await())
+        assertEquals(ControlResult.Ok, picked.await())
+        runCurrent()
+        assertEquals(listOf("mode bypassPermissions", "say go on"), host.told)
     }
 
     @Test

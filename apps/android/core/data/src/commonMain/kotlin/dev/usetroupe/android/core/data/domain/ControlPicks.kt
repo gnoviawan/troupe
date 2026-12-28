@@ -26,12 +26,14 @@ private fun ControlPick.replaces(other: ControlPick): Boolean =
     rank == other.rank && (this as? ControlPick.Option)?.id == (other as? ControlPick.Option)?.id
 
 /** A pick the agent does not have yet. */
-internal class PendingPick(
+internal data class PendingPick(
     val pick: ControlPick,
     /** The reader picked it. Else the chat showed it when its agent stopped. */
     val own: Boolean,
     /** The agent did not say what it runs on, so this is set in any case. */
     val unreported: Boolean = false,
+    /** A mode that asks less than the one the reader saw when they sent. They have to hear of it first. */
+    val unseen: Boolean = false,
 )
 
 /** What the agent [reported] for one chat, and the picks that are still on their way to it. */
@@ -100,43 +102,56 @@ internal fun SessionControls.picks(): List<ControlPick> = buildList {
 private fun decidesApproval(optionId: String): Boolean =
     optionId.filterNot { it in "-_ " }.lowercase().let { id -> listOf("permission", "approv", "sandbox").any { it in id } }
 
-/** A pick the agent did not take. */
-internal class UnsetPick(val pick: ControlPick, private val what: String, private val cause: String?) {
+/** What the reader has to hear about [pick] before anything is sent: mostly that the agent did not take it. */
+internal class PickProblem(val pick: ControlPick, private val what: String, private val cause: String?) {
     val text: String get() = "$what. ${cause.orEmpty()}".trim()
 
     /** [text] for the reader whose new chat was not started because of it. */
     val nothingSent: String get() = "$what, so nothing was sent. ${cause.orEmpty()}".trim()
 }
 
+/** Mostly by another device: the chat is in a mode that asks less, and this phone did not show it. */
+internal const val MODE_CHANGED = "This chat's mode has changed"
+internal const val LOOK_AT_THE_MODE = "Check it, then try again."
+
 /** Gives an agent the picks of a chat that it does not have yet. */
 internal class PickSettler(private val picker: PickerRepository, private val agents: AgentsRepository) {
     /**
      * Sets every pending pick of [chat] on [agent], also those that come while this runs, and answers
      * the ones the agent did not take. What it runs on already, and what it does not offer any more, is
-     * not sent. When the agent turns out to be gone and [keepIfGone] is set, the picks wait for the next one.
+     * not sent. An agent that does not answer one gets none of the others: each could take a minute.
+     * When the agent turns out to be gone and [keepIfGone] is set, the picks wait for the next one.
      */
-    suspend fun settle(chat: SessionId, agent: AgentId, name: String, configId: String?, keepIfGone: Boolean = false): List<UnsetPick> {
-        val unset = mutableListOf<UnsetPick>()
+    suspend fun settle(chat: SessionId, agent: AgentId, name: String, configId: String?, keepIfGone: Boolean = false): List<PickProblem> {
+        val problems = mutableListOf<PickProblem>()
         while (true) {
-            val next = picker.pending(chat).firstOrNull() ?: return unset
+            val next = picker.pending(chat).firstOrNull() ?: return problems
             val pick = next.pick
             val now = picker.reported(chat)
+            val before = problems.size
             when {
                 now.runs(pick) && !next.unreported -> Unit
                 now.offers(pick) -> {
                     val set = picker.set(chat, agent, pick)
-                    if (set is ControlResult.Failed && keepIfGone && agents.refresh()?.none { it.id == agent } == true) return unset
+                    if (set is ControlResult.Failed && set.code == ControlResult.NO_REPLY) {
+                        val waiting = picker.pending(chat)
+                        waiting.filter { it === next || it.own }.mapTo(problems) { PickProblem(it.pick, "$name did not switch to ${it.words}", set.message) }
+                        waiting.forEach { picker.settled(chat, it) }
+                        return problems
+                    }
+                    if (set is ControlResult.Failed && keepIfGone && agents.refresh()?.none { it.id == agent } == true) return problems
                     // An agent can take a mode and stay in its own.
                     val stayed = pick is ControlPick.Mode && picker.reported(chat).let { it.currentModeId != null && !it.runs(pick) }
                     if (set is ControlResult.Failed || stayed) {
-                        unset += UnsetPick(pick, "$name did not switch to ${next.words}", (set as? ControlResult.Failed)?.message)
+                        problems += PickProblem(pick, "$name did not switch to ${next.words}", (set as? ControlResult.Failed)?.message)
                     }
                 }
                 next.own || (pick is ControlPick.Mode && goesPast(configId, now.currentModeId.orEmpty(), pick.id)) ->
-                    unset += UnsetPick(pick, "$name does not offer ${next.words} any more", null)
+                    problems += PickProblem(pick, "$name does not offer ${next.words} any more", null)
                 // Its options belong to it.
                 pick is ControlPick.Model -> picker.dropShownOptions(chat)
             }
+            if (next.unseen && problems.size == before) problems += PickProblem(pick, MODE_CHANGED, LOOK_AT_THE_MODE)
             picker.settled(chat, next)
         }
     }

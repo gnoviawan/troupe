@@ -13,6 +13,7 @@ import dev.usetroupe.android.core.model.SessionConfigOption
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionModeState
+import dev.usetroupe.android.core.model.SessionModel
 import dev.usetroupe.android.core.model.SessionModelState
 import dev.usetroupe.android.core.model.SessionReopenOutcome
 import dev.usetroupe.android.core.model.SetConfigOptionPayload
@@ -45,6 +46,11 @@ sealed interface ControlResult {
     data object Ok : ControlResult
 
     data class Failed(val code: String?, val message: String?) : ControlResult
+
+    companion object {
+        /** The code of a [Failed] write that nobody answered. */
+        const val NO_REPLY: String = "timeout"
+    }
 }
 
 /**
@@ -85,7 +91,7 @@ data class SessionControls(
             models = event.models ?: models,
             modes = event.modes ?: modes,
             configOptions = event.configOptions ?: configOptions,
-        )
+        ).onItsModelOption()
         is SessionEvent.ModelsUpdated -> copy(agentId = agentId ?: event.agentId, models = event.models)
         is SessionEvent.ModeUpdated -> copy(
             agentId = agentId ?: event.agentId,
@@ -95,9 +101,30 @@ data class SessionControls(
             ),
         )
         is SessionEvent.ConfigOptionsUpdated ->
-            copy(agentId = agentId ?: event.agentId, configOptions = event.configOptions)
+            copy(agentId = agentId ?: event.agentId, configOptions = event.configOptions).onItsModelOption()
         else -> this
     }
+
+    /**
+     * An agent with a model option says there which model runs. The host sends [models] along in replies
+     * and pages, but a change only as the new option list (`session_payload/controls.rs`).
+     */
+    internal fun onItsModelOption(): SessionControls {
+        val option = modelOption ?: return this
+        val current = option.currentValue.asString() ?: return this
+        if (models == null || models.currentModelId == current) return this
+        val offered = option.flatOptions.map { SessionModel(it.value, it.name, it.description) }
+        return copy(models = SessionModelState(current, offered.ifEmpty { models.availableModels }))
+    }
+}
+
+/** The chat whose controls [event] changes; null when it changes none. */
+private fun controlsChat(event: SessionEvent): SessionId? = when (event) {
+    is SessionEvent.SessionCreated -> event.sessionId
+    is SessionEvent.ModelsUpdated -> event.sessionId
+    is SessionEvent.ModeUpdated -> event.sessionId
+    is SessionEvent.ConfigOptionsUpdated -> event.sessionId
+    else -> null
 }
 
 /** A `JsonElement` read as a string, or null when it is not a JSON string. */
@@ -221,7 +248,7 @@ class PickerRepository(
         models: SessionModelState?,
         modes: SessionModeState?,
         configOptions: List<SessionConfigOption>?,
-    ) = SessionControls(agentId ?: agent, models ?: this.models, modes ?: this.modes, configOptions ?: this.configOptions)
+    ) = SessionControls(agentId ?: agent, models ?: this.models, modes ?: this.modes, configOptions ?: this.configOptions).onItsModelOption()
 
     /**
      * Fills the controls a chat lacks from a history page: the host folds the session's models,
@@ -244,7 +271,9 @@ class PickerRepository(
                         models = had.models ?: page.models,
                         modes = had.modes ?: page.modes,
                         configOptions = had.configOptions.ifEmpty { page.offeredOptions.orEmpty() },
-                    ),
+                    ).onItsModelOption(),
+                    // So that the next page knows whether it is newer.
+                    seq = held.seq ?: pageSeq,
                 )
             }
         }
@@ -256,14 +285,19 @@ class PickerRepository(
 
     /** Applies a live session event (from [TranscriptRepository.liveEvents]) to its chat's controls. */
     fun apply(event: SessionEvent, seq: Long? = null) {
-        val chat = when (event) {
-            is SessionEvent.SessionCreated -> event.sessionId
-            is SessionEvent.ModelsUpdated -> event.sessionId
-            is SessionEvent.ModeUpdated -> event.sessionId
-            is SessionEvent.ConfigOptionsUpdated -> event.sessionId
-            else -> return
-        }
+        val chat = controlsChat(event) ?: return
         held(chat).update { it.copy(reported = it.reported.withEvent(event), seq = seq?.takeIf { at -> at > 0 } ?: it.seq) }
+    }
+
+    /**
+     * The host started [chatId]'s log over with [events] ([TranscriptRepository]). They are the end of
+     * the log, so a control they do not name may have changed too: the next history page wins.
+     */
+    internal fun restarted(chatId: SessionId, events: List<Pair<Long, SessionEvent>>) {
+        val changes = events.filter { (_, event) -> controlsChat(event) == chatId }
+        held(chatId).update { held ->
+            held.copy(reported = changes.fold(held.reported) { controls, (_, event) -> controls.withEvent(event) }, seq = changes.lastOrNull()?.first ?: 0L)
+        }
     }
 
     /** The reader picked [pick]: it shows at once, and waits until the agent has it ([PickSettler]). */
@@ -291,13 +325,19 @@ class PickerRepository(
     /**
      * An agent starts for [chatId], and may start it on its defaults. What the chat had until now
      * has to be put back. The computer says what that is, in [page], as another device can have
-     * changed it; without a page it is what this phone has. The reader's own picks go on top.
+     * changed it; without a page it is what this phone has. The reader's own picks go on top. [seen] is
+     * the mode the chat showed when the reader sent: one that asks less is [PendingPick.unseen].
      */
-    internal fun reopening(chatId: SessionId, page: MaterializedSessionPayload?) = held(chatId).update { held ->
+    internal fun reopening(chatId: SessionId, page: MaterializedSessionPayload?, seen: String?, configId: String?) = held(chatId).update { held ->
         val had = if (page == null) held.reported else held.reported.reportedBy(null, page.models, page.modes, page.offeredOptions)
-        val shown = had.picks().map { PendingPick(it, own = false) }
-        (shown + held.pending.filter { it.own }).fold(ChatControls(had, seq = held.seq), ChatControls::wanting)
+        val shown = had.picks().map {
+            PendingPick(it, own = false, unseen = it is ControlPick.Mode && seen != null && goesPast(configId, it.id, shown = seen))
+        }
+        (shown + held.pending.filter { it.own }).fold(ChatControls(had, seq = page?.controlsSeq ?: held.seq), ChatControls::wanting)
     }
+
+    /** Whether [chatId] is about to go on in a mode the reader did not see. */
+    internal fun hasUnseenMode(chatId: SessionId): Boolean = pending(chatId).any { it.unseen }
 
     /** The agent has [chatId] again and [outcome] says on what. What it does not mention may be anything. */
     internal fun reopened(chatId: SessionId, agentId: AgentId, outcome: SessionReopenOutcome) = held(chatId).update { held ->
@@ -310,7 +350,7 @@ class PickerRepository(
                     is ControlPick.Mode -> outcome.modes == null
                     is ControlPick.Option -> options == null
                 }
-                if (unreported) PendingPick(it.pick, it.own, unreported = true) else it
+                if (unreported) it.copy(unreported = true) else it
             },
         )
     }
@@ -320,11 +360,12 @@ class PickerRepository(
 
     /**
      * `set_model`, `set_mode` or `set_config_option`. The host also emits the change as an event, which
-     * stays authoritative: when it came first and says otherwise, it stands. An option's reply is the
-     * whole new list, or nothing when the agent sent none, which this app cannot decode.
+     * stays authoritative: when it came first and says otherwise, it stands. For a mode that is so also
+     * when it names the one before, as an agent can take a mode and stay in its own. An option's reply is
+     * the whole new list, or nothing when the agent sent none, which this app cannot decode.
      */
     internal suspend fun set(chatId: SessionId, agentId: AgentId, pick: ControlPick): ControlResult {
-        val before = reported(chatId).valueFor(pick)
+        val had = reported(chatId)
         var listed = false
         val reply: WsResult<*> = when (pick) {
             is ControlPick.Model -> link.request(WsMethods.SetModel, SetModelPayload(agentId, chatId, pick.id))
@@ -332,16 +373,44 @@ class PickerRepository(
             is ControlPick.Option -> link.request(WsMethods.SetConfigOption, SetConfigOptionPayload(agentId, chatId, pick.id, pick.value)).also { options ->
                 options.okOrNull()?.let { list ->
                     listed = true
-                    held(chatId).update { it.copy(reported = it.reported.copy(configOptions = list)) }
+                    held(chatId).update { it.copy(reported = it.reported.copy(configOptions = list).onItsModelOption()) }
                 }
             }
         }
         val withoutList = pick is ControlPick.Option && reply.requestFailureOrNull() == RequestFailure.Malformed
         if (reply.okOrNull() == null && !withoutList) {
-            return ControlResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
+            val silent = reply.requestFailureOrNull() == RequestFailure.Timeout
+            return ControlResult.Failed(if (silent) ControlResult.NO_REPLY else reply.errOrNull()?.code?.value, reply.failureText())
         }
-        if (!listed) held(chatId).update { if (it.reported.valueFor(pick) == before) it.copy(reported = it.reported.with(pick)) else it }
+        if (!listed) {
+            held(chatId).update { held ->
+                // An event brings a new object, whatever it says.
+                val told = if (pick is ControlPick.Mode) held.reported.modes !== had.modes else held.reported.valueFor(pick) != had.valueFor(pick)
+                if (told) held else held.copy(reported = held.reported.with(pick))
+            }
+        }
+        // The event can also come after the reply. The host logs it before, so a page has it.
+        val decidesMore = pick is ControlPick.Mode || (pick is ControlPick.Model && pending(chatId).any { it.pick is ControlPick.Option })
+        if (decidesMore) link.pageTail(chatId, limit = 1)?.let { recorded(chatId, pick, it) }
         return ControlResult.Ok
+    }
+
+    /** What the host logged for [pick] in [page], when that is newer than what this phone has: the mode the agent is in, or the options of the new model. */
+    private fun recorded(chatId: SessionId, pick: ControlPick, page: MaterializedSessionPayload) = held(chatId).update { held ->
+        val at = page.controlsSeq
+        val modes = page.modes
+        val options = page.offeredOptions
+        when {
+            at == null || at <= (held.seq ?: 0L) -> held
+            pick is ControlPick.Mode && modes != null -> held.copy(
+                reported = held.reported.copy(modes = modes.copy(availableModes = modes.availableModes.ifEmpty { held.reported.modes?.availableModes.orEmpty() })),
+            )
+            pick is ControlPick.Model && options != null -> {
+                val listed = held.reported.copy(configOptions = options)
+                if (listed.modelOption?.currentValue?.asString() == pick.id) held.copy(reported = listed.onItsModelOption()) else held
+            }
+            else -> held
+        }
     }
 
     private fun reproject() {
