@@ -251,6 +251,7 @@ crew-today-first
 crew-today-first-day
 crew-today-hello
 crew-today-ideas 320x844
+crew-today-link-back
 crew-today-menu 390x844
 crew-today-paused
 crew-today-quiet
@@ -258,6 +259,7 @@ crew-today-routines
 crew-today-routines-all
 crew-today-routines-failed
 crew-today-routines-loading
+crew-today-runs-failed
 crew-today-waiting
 crew-unavailable
 crew-welcome

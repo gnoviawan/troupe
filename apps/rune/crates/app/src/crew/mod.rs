@@ -197,7 +197,7 @@ pub use room_scenes::{
     activity_hand_offs_scene, chat_group_gone_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene,
     chat_hand_offs_scene, group_approval_scene, group_chat_phone_scene, group_chat_scene, group_detailed_scene, group_empty_scene,
     group_failed_scene, group_limit_phone_scene, group_limit_scene, group_mention_scene, group_unsupported_scene,
-    group_waiting_scene, group_window_buttons_scene,
+    group_waiting_scene, group_window_buttons_scene, today_runs_failed_scene,
 };
 pub(crate) mod rooms;
 mod routine_app;
@@ -260,7 +260,7 @@ mod today_routines;
 mod today_rows;
 mod today_scenes;
 pub use today_scenes::{
-    today_busy_scene, today_checking_scene, today_menu_scene, today_paused_scene, today_quiet_scene,
+    today_busy_scene, today_checking_scene, today_link_back_scene, today_menu_scene, today_paused_scene, today_quiet_scene,
     today_routines_failed_scene, today_routines_loading_scene,
 };
 mod transcript;
@@ -525,6 +525,7 @@ pub fn shell_scene(s: &mut State) {
     s.crew.groups.clear();
     s.crew_ui.approvals.heard = model::crew_requests::Heard::Answer;
     s.rail.live.heard = model::crew_requests::Heard::Answer;
+    s.crew_ui.hand_offs.hear(model::crew_requests::Heard::Answer);
     s.crew.enter(CrewPage::Today);
 }
 

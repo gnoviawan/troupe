@@ -13,7 +13,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 use super::handoffs::Of;
 use super::local_time;
 use super::routine_parts::{hand_offs_failed, held, read_failed, runs_failed, time};
-use super::routines::RunsOf;
+use super::routines::{Runs, RunsOf};
 use crate::State;
 
 const COMING_UP: usize = 3;
@@ -218,15 +218,21 @@ fn done_rows(s: &State, now: f64) -> Vec<Done<'_>> {
     rows
 }
 
-/// How many things were done today, for Today's headline.
-pub(super) fn done_count(s: &State) -> usize {
-    done_rows(s, crate::ids::now_ms()).iter().map(|done| done.times).sum()
+/// How many things were done today. None until both the runs and the hand-offs are read, over the
+/// link that is live now: half of them is no number.
+pub(super) fn done_count(s: &State) -> Option<usize> {
+    let routines = &s.crew_ui.routines;
+    let ran = routines.list.status == Status::Unsupported
+        || routines.list.status == Status::Ready && routines.runs(&RunsOf::Today).is_some_and(Runs::known);
+    // One teammate alone has nobody to hand work to, and is not asked about.
+    let handed = !s.crew_hands_off() || s.crew_ui.hand_offs.known(&Of::Everyone);
+    let known = super::today::link_live(s) && ran && handed;
+    known.then(|| done_rows(s, crate::ids::now_ms()).iter().map(|done| done.times).sum())
 }
 
 fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
     let done = done_rows(s, crate::ids::now_ms());
-    let count = done.iter().map(|done| done.times).sum();
-    let mut out = section(t, "crew-today-done", "Done today", count, phone);
+    let mut out = section(t, "crew-today-done", "Done today", done_count(s).unwrap_or(0), phone);
     let routines = &s.crew_ui.routines;
     let runs = routines.runs(&RunsOf::Today);
     let read = runs.is_some_and(|runs| runs.loaded);

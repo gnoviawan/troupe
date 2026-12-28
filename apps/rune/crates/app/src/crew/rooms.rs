@@ -332,9 +332,7 @@ impl State {
         // Code's rail has the groups on every page, and Crew's page there has the hand-offs too.
         let home = || self.code_home_on();
         let listed = self.in_crew() || !self.crew.groups.is_empty() || home();
-        // Members hand work to each other without a group too, and this scope tells of that.
-        let any = !self.crew.groups.is_empty() || self.crew.members.len() > 1;
-        if !self.crew_ui.rooms.watching_all && listed && any {
+        if !self.crew_ui.rooms.watching_all && listed && self.crew_hands_off() {
             self.crew_ui.rooms.watching_all = true;
             self.send(client::ws::Command::Watch { watch: WsWatchName::Crew, scope: GROUPS_SCOPE.to_owned() });
         }
@@ -364,6 +362,11 @@ impl State {
             self.read_shown_steps(&own, false);
         }
         changed
+    }
+
+    /// Members hand work to each other in a group, and without one when there are two.
+    pub(super) fn crew_hands_off(&self) -> bool {
+        !self.crew.groups.is_empty() || self.crew.members.len() > 1
     }
 
     /// Ask again for a conversation that could not be read.
@@ -416,7 +419,9 @@ impl State {
 
     pub(crate) fn crew_room_refused(&mut self, scope: &str, error: &WsError) {
         log::warn!("[crew.rooms] watch of {scope} refused: {}", error.code);
-        let Some(id) = crew_rooms::scope_group(scope) else { return };
+        let Some(id) = crew_rooms::scope_group(scope) else {
+            return self.crew_ui.hand_offs.refused(unknown(error));
+        };
         if unknown(error) {
             self.crew_ui.rooms.unsupported = true;
             return;

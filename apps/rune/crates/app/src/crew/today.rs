@@ -77,16 +77,46 @@ pub(super) fn things_waiting(s: &State) -> usize {
     crew::needs_you(&s.rail.live.activity, |chat| ours(chat) && !asked(chat)) + s.crew_requests().count()
 }
 
-/// Whether [`things_waiting`] is the whole truth: both lists it counts were read.
+impl State {
+    /// The link is back, and what it missed is on its way. The rows stay; what is counted from them,
+    /// and "nobody", wait for the lists of this link.
+    pub(crate) fn crew_link_back(&mut self) {
+        // A computer without the ledger is not asked for it again.
+        if !self.crew_ui.approvals.unsupported {
+            self.crew_ui.approvals.heard.link_back();
+        }
+        self.rail.live.heard.link_back();
+        self.crew_ui.routines.link_back();
+        self.crew_ui.hand_offs.link_back();
+    }
+}
+
+pub(super) fn link_live(s: &State) -> bool {
+    s.session.status == client::link::Status::Live
+}
+
+/// Whether [`things_waiting`] is the whole truth: both lists it counts were read, over the link
+/// that is live now.
 fn heard(s: &State) -> Heard {
-    s.crew_ui.approvals.heard.min(s.rail.live.heard)
+    let least = s.crew_ui.approvals.heard.min(s.rail.live.heard);
+    if link_live(s) { least } else { least.min(Heard::Old) }
+}
+
+/// [`things_waiting`], once it is known.
+pub(super) fn known_waiting(s: &State) -> Option<usize> {
+    heard(s).known().then(|| things_waiting(s))
+}
+
+/// Whether the chats at work can be counted.
+pub(super) fn work_known(s: &State) -> bool {
+    link_live(s) && s.rail.live.heard.known()
 }
 
 /// Stands where what needs the user goes until that is known. None once it is.
 pub(super) fn not_known(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     let words = match heard(s) {
-        Heard::Answer => return None,
-        Heard::Nothing => "Checking what needs you…",
+        Heard::Answer | Heard::HasNone => return None,
+        Heard::Nothing | Heard::Old => "Checking what needs you…",
         Heard::Refused => "Could not check what needs you. Troupe keeps trying.",
     };
     Some(super::today_routines::quiet(t, words, phone).key("crew-today-not-known").role("status"))
@@ -149,7 +179,8 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
         return page.own_banner().child(scroller(body.child(in_columns(main, side))));
     }
     let quiet = needs.is_none();
-    let needs = needs.into_iter().chain(not_known(s, t, phone));
+    // After a lost link the rows of before it stand here, and a line over them would push them down.
+    let needs = needs.into_iter().chain((heard != Heard::Old).then(|| not_known(s, t, phone)).flatten());
     let ideas = super::today_ideas::section(s, t, phone);
     let offers = super::today_offers::section(s, t, phone);
     // The offers read as the last of the ideas, as the design has them.
@@ -159,7 +190,7 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     let hello = super::intro::hello_list(s, t, phone);
     let quiet = quiet && ideas.is_none() && working.is_none();
     // Whether a day is quiet, or the first, is known only then.
-    let try_these = (heard == Heard::Answer).then(|| super::intro::or_try(s, t, phone, quiet)).flatten();
+    let try_these = heard.known().then(|| super::intro::or_try(s, t, phone, quiet)).flatten();
     let side = super::today_routines::columns(s, t, phone);
     if phone {
         // A person on a phone writes to someone on that one's page, so there is no box here.
@@ -198,19 +229,19 @@ fn in_columns(main: El, side: Option<El>) -> El {
 /// Who needs the user, or a greeting, over the day and what it holds.
 fn headline(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
     let now = crate::ids::now_ms();
-    let things = things_waiting(s);
-    let known = heard(s) == Heard::Answer;
-    let first = known && crew_intro::first_day(&s.crew, &s.rail.live.activity, now as u64);
+    let heard = heard(s);
+    let things = known_waiting(s);
+    let first = things.is_some() && crew_intro::first_day(&s.crew, &s.rail.live.activity, now as u64);
     let hour = super::local_time::minute(now as i64).hour;
     let counts = crew_intro::Counts {
-        working: board(s).working.len(),
-        done: super::today_routines::done_count(s),
+        working: if work_known(s) { board(s).working.len() } else { 0 },
+        done: super::today_routines::done_count(s).unwrap_or(0),
         ideas: super::today_ideas::waiting(s),
     };
     let mut day = vec![super::local_time::long_day(now as i64)];
     // One line in one step: a count that came first would be pushed along by the next.
-    if s.crew.loaded && heard(s) != Heard::Nothing {
-        day.extend(counts.words(known.then_some(things), first));
+    if s.crew.loaded && !matches!(heard, Heard::Nothing | Heard::Old) {
+        day.extend(counts.words(things, first));
     }
     let words = col()
         .key("words")
@@ -218,7 +249,7 @@ fn headline(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> 
         .min_w(0.0)
         .gap(4.0)
         .child(
-            text(crew_intro::headline(things, first, hour))
+            text(crew_intro::headline(things.unwrap_or(0), first, hour))
                 .key("crew-today-headline")
                 .font(sans(22.0, 500.0, 28.0))
                 .color(t.colors.foreground)

@@ -365,15 +365,33 @@ pub enum Heard {
     Refused,
     #[default]
     Nothing,
-    /// It sent its state once, or it is too old to have any. A new link does not undo this.
+    /// It sent its state over a link that dropped since. The rows of then may stay, but no number
+    /// and no "nobody" comes from them.
+    Old,
+    /// It sent its state over the link that is live, or it is too old to have any.
     Answer,
+    /// It does not know this watch, and a link that comes back does not ask it again.
+    HasNone,
 }
 
 impl Heard {
     /// A refusal does not take back what is on screen.
     pub fn refuse(&mut self) {
-        if *self == Heard::Nothing {
+        if !self.known() {
             *self = Heard::Refused;
+        }
+    }
+
+    /// Nothing can have changed since without this client hearing it.
+    #[must_use]
+    pub fn known(self) -> bool {
+        self >= Heard::Answer
+    }
+
+    /// The link came back. What was sent over the one before it is old until the host sends it again.
+    pub fn link_back(&mut self) {
+        if *self == Heard::Answer {
+            *self = Heard::Old;
         }
     }
 }

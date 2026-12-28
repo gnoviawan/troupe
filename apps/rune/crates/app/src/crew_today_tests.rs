@@ -1,5 +1,6 @@
 //! Today as a person reads it: who, what first, where things stand and what a press does.
 
+use client::link::Status as Link;
 use client::ws::Output;
 use model::crew_requests::{Approvals, Heard};
 use model::crew_routines::Status;
@@ -330,4 +331,124 @@ fn crews_page_in_code_knows_no_more_than_today() {
     assert!(says(&rt, "Could not read the routines.") && !says(&rt, NOTHING_PLANNED));
     tap(&mut rt, "crew-today-routines-failed-retry");
     assert_eq!(rt.state.crew_ui.routines.list.status, Status::Loading);
+}
+
+/// The number at the end of the heading "Done today".
+fn done_beside(rt: &Runtime<State>) -> Option<String> {
+    let all = rt.elements();
+    let head = all.iter().find(|e| !e.exiting && e.text.as_deref() == Some("Done today")).expect("the block").rect;
+    let beside = |r: [f32; 4]| r[0] >= head[0] + head[2] && r[0] < head[0] + 400.0 && (r[1] - head[1]).abs() < 12.0;
+    let number = |e: &&rune::ElementInfo| e.text.as_deref().is_some_and(|w| w.parse::<usize>().is_ok());
+    all.iter().filter(|e| !e.exiting && beside(e.rect)).find(number).and_then(|e| e.text.clone())
+}
+
+#[test]
+fn half_of_what_was_done_is_no_number() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = open(crew::today_runs_failed_scene, size);
+        let date = |rt: &Runtime<State>| text_of(rt, "crew-today-date").expect("the date");
+        assert!(says(&rt, "Could not read the runs.") || present(&rt, "crew-today-done-failed"), "{size:?}");
+        assert!(present(&rt, "crew-today-done-t-bima"), "{size:?}: what was handed on is read");
+        assert!(!date(&rt).contains("done today") && done_beside(&rt).is_none(), "{size:?}: {}", date(&rt));
+
+        update(&mut rt, |s| s.crew_ui.routines.fill(RunsOf::Today, &json!({"runs": []})));
+        let count = done_beside(&rt).expect("both are read");
+        assert!(date(&rt).contains(&format!("{count} done today")), "{size:?}: {}", date(&rt));
+    }
+    // The other half: the runs are read, and the host has not said whether it has hand-offs.
+    let mut rt = open(crew::today_busy_scene, DESKTOP);
+    assert_eq!(done_beside(&rt).as_deref(), Some("6"));
+    update(&mut rt, |s| s.crew_ui.hand_offs = Default::default());
+    assert_eq!(done_beside(&rt), None);
+    update(&mut rt, |s| s.crew_rooms_activity(&json!({"groups": []})));
+    assert_eq!(done_beside(&rt).as_deref(), Some("6"));
+}
+
+/// The link drops and comes back by itself.
+fn drop_and_back(s: &mut State) {
+    s.apply(Output::Status(Link::Reconnecting { tries: 1, delay_s: 1.0 }));
+    s.apply(Output::Status(Link::Live));
+}
+
+#[test]
+fn a_lost_link_leaves_the_rows_and_takes_the_numbers_back() {
+    const SARI: &str = "crew-today-answer-crew-sari";
+    for size in [DESKTOP, PHONE] {
+        let mut rt = open(crew::today_busy_scene, size);
+        let date = |rt: &Runtime<State>| text_of(rt, "crew-today-date").expect("the date");
+        assert!(says(&rt, "2 things need you") && present(&rt, SARI), "{size:?}");
+
+        update(&mut rt, |s| s.apply(Output::Status(Link::Reconnecting { tries: 1, delay_s: 1.0 })));
+        assert!(!says(&rt, "2 things need you") && present(&rt, SARI), "{size:?}: nobody can tell now");
+        update(&mut rt, |s| s.apply(Output::Status(Link::Live)));
+        let day = date(&rt);
+        assert!(!day.contains("working") && !day.contains("done today") && !day.contains("nobody"), "{size:?}: {day}");
+        assert!(present(&rt, SARI) && present(&rt, "crew-today-coming-up"), "{size:?}: the rows stay");
+        assert!(!present(&rt, "crew-today-not-known"), "{size:?}: a line over them would push them down");
+
+        update(&mut rt, |s| {
+            s.apply(no_requests());
+            s.apply(Output::WatchState {
+                watch: WsWatchName::ChatActivity,
+                scope: String::new(),
+                state: json!({"sessions": {"crew-sari": {"busy": true, "needsYou": true}}}),
+            });
+        });
+        assert!(says(&rt, "1 thing needs you") && !date(&rt).contains("done today"), "{size:?}: {}", date(&rt));
+        update(&mut rt, |s| {
+            s.crew_rooms_activity(&json!({"groups": []}));
+            s.crew_ui.routines.fill(RunsOf::Today, &json!({"runs": []}));
+        });
+        assert!(says(&rt, NOTHING_DONE), "{size:?}");
+    }
+}
+
+#[test]
+fn a_quiet_day_is_not_said_from_before_the_link_came_back() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = open(crew::today_quiet_scene, size);
+        assert!(says_quiet_day(&rt), "{size:?}");
+        update(&mut rt, drop_and_back);
+        assert!(!says_quiet_day(&rt), "{size:?}");
+        update(&mut rt, |s| s.apply(no_requests()));
+        assert!(!says_quiet_day(&rt), "{size:?}: only one of the two lists is here");
+        update(&mut rt, |s| {
+            s.apply(Output::WatchState {
+                watch: WsWatchName::ChatActivity,
+                scope: String::new(),
+                state: json!({"sessions": {}}),
+            });
+        });
+        assert!(says_quiet_day(&rt), "{size:?}");
+    }
+    // A computer too old for both lists is not asked for them again, so there is nothing to wait for.
+    let mut rt = open(crew::today_quiet_scene, DESKTOP);
+    update(&mut rt, |s| {
+        s.apply(refusal(WsWatchName::Crew, "requests", "unsupported"));
+        s.apply(refusal(WsWatchName::ChatActivity, "", "unsupported"));
+        drop_and_back(s);
+    });
+    assert!(says_quiet_day(&rt));
+}
+
+#[test]
+fn crews_page_in_code_counts_nothing_from_before_the_link() {
+    let counted = |rt: &Runtime<State>| {
+        let all = rt.elements();
+        all.iter()
+            .filter(|e| !e.exiting)
+            .filter_map(|e| e.text.clone())
+            .find(|w| w.contains(" teammates"))
+            .expect("the heading")
+    };
+    let mut rt = open(crew::code_home_scene, DESKTOP);
+    assert!(counted(&rt).contains(" need"), "{}", counted(&rt));
+    update(&mut rt, drop_and_back);
+    assert!(!counted(&rt).contains('·'), "{}", counted(&rt));
+    assert!(!says(&rt, "Nothing needs you right now."));
+    update(&mut rt, |s| {
+        s.crew_ui.approvals.requests.clear();
+        s.rail.live.activity.sessions.clear();
+    });
+    assert!(says(&rt, "Checking what needs you…") && !says(&rt, "Nothing needs you right now."));
 }
