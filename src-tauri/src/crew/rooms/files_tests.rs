@@ -90,6 +90,36 @@ fn a_picture_is_one_by_its_bytes_and_not_by_what_a_client_says() {
 }
 
 #[test]
+fn an_agent_sees_the_first_pictures_that_its_service_takes() {
+    let of = |id: &str, mime_type: &str, size: u64| RoomFile {
+        id: id.to_string(),
+        name: String::new(),
+        mime_type: mime_type.to_string(),
+        size,
+    };
+    let shown = |files: &[RoomFile]| {
+        let shown = shown_to_agents(files);
+        let ids = files.iter().map(|file| file.id.clone());
+        ids.filter(|id| shown.contains(id.as_str()))
+            .collect::<String>()
+    };
+    let mib = 1024 * 1024;
+    let largest = 5 * mib / 4 * 3;
+    let files = [
+        of("a", "image/png", largest),
+        of("b", "image/png", largest + 1),
+        of("c", "image/bmp", 10),
+        of("d", "application/pdf", 10),
+        of("e", "image/webp", 10),
+    ];
+    assert_eq!(shown(&files), "ae");
+    // Four of the largest are 15 MB.
+    let ids = ["a", "b", "c", "d", "e"];
+    let five = ids.map(|id| of(id, "image/jpeg", largest));
+    assert_eq!(shown(&five), "abcd");
+}
+
+#[test]
 fn only_an_id_of_this_host_names_a_file() {
     let dir = tempfile::tempdir().unwrap();
     let files = RoomFiles::beside(&dir.path().join("crew-rooms.sqlite"));

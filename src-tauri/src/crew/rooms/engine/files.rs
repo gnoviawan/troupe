@@ -11,7 +11,9 @@ use base64::Engine as _;
 
 use super::{now, Active, RoomsEngine};
 use crate::crew::home::is_parked_name;
-use crate::crew::rooms::files::{copy_path, put_copy, remove_copy, RoomFile, MAX_FILES};
+use crate::crew::rooms::files::{
+    copy_path, put_copy, remove_copy, shown_to_agents, RoomFile, MAX_FILES,
+};
 use crate::crew::rooms::model::{Cause, RoomError, Turn};
 use crate::crew::rooms::store::{FileCopy, GroupFile};
 use crate::crew::rooms::text::{self, Given};
@@ -112,13 +114,18 @@ impl RoomsEngine {
         let earlier = earlier.split_off(left_out);
 
         let mut pictures = Vec::new();
-        let asked_for = self.give(&turn.member_id, chat, group, &asked, |file, bytes| {
-            if file.is_for_agents() {
+        let shown = shown_to_agents(&asked);
+        let mut asked_for = self.give(&turn.member_id, chat, group, &asked, |file, bytes| {
+            if shown.contains(file.id.as_str()) {
                 let data = base64::engine::general_purpose::STANDARD.encode(bytes);
                 let picture = ImageContent::new(data, file.mime_type.clone());
                 pictures.push(ContentBlock::Image(picture));
             }
         });
+        for given in &mut asked_for {
+            given.is_too_large =
+                given.file.is_for_agents() && !shown.contains(given.file.id.as_str());
+        }
         let earlier = self.give(&turn.member_id, chat, group, &earlier, |_, _| {});
         // A second try shows only that it is one.
         let is_again = self.store.tried_in(turn)?.as_deref() == Some(chat);
@@ -181,6 +188,7 @@ impl RoomsEngine {
             given.push(Given {
                 file: file.clone(),
                 path: copied.is_ok().then(|| copy_path(group, &name)),
+                is_too_large: false,
             });
         }
         given

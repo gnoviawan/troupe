@@ -30,6 +30,11 @@ const MAX_TYPE_BYTES: usize = 100;
 pub const ANY_TYPE: &str = "application/octet-stream";
 /// The pictures an agent may be given as such.
 const FOR_AGENTS: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+/// The largest picture an agent is given as such: 5 MiB in base64. The service
+/// behind an agent refuses a larger one, and with it the whole message.
+const MAX_SHOWN_BYTES: u64 = 3_932_160;
+/// The most all pictures of one message may hold that an agent is given as such.
+const MAX_ALL_SHOWN_BYTES: u64 = 15 * 1024 * 1024;
 
 /// The host's folder, next to the store.
 const FOLDER: &str = "crew-room-files";
@@ -184,6 +189,21 @@ pub fn type_of(bytes: &[u8], claimed: &str) -> String {
         claimed if claimed.starts_with("image/") => ANY_TYPE.to_string(),
         claimed => claimed,
     }
+}
+
+/// The ids of those of `files` that an agent is given as pictures: the first ones
+/// that fit. It opens the others from its folder.
+#[must_use]
+pub fn shown_to_agents(files: &[RoomFile]) -> HashSet<&str> {
+    let mut left = MAX_ALL_SHOWN_BYTES;
+    let mut shown = HashSet::new();
+    for file in files.iter().filter(|file| file.is_for_agents()) {
+        if file.size <= MAX_SHOWN_BYTES && file.size <= left {
+            left -= file.size;
+            shown.insert(file.id.as_str());
+        }
+    }
+    shown
 }
 
 /// The words that stand for a message without any, for clients and members that

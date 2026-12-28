@@ -14,6 +14,9 @@ pub struct Given {
     /// Where its copy is, from the member's home; `None` when it could not be
     /// put there.
     pub path: Option<String>,
+    /// A picture of the message that the agent does not get as such, because the
+    /// service behind it would refuse it.
+    pub is_too_large: bool,
 }
 
 /// The names of `files` under a message, as the member's chat shows them.
@@ -63,7 +66,8 @@ pub fn files_block(asked: &[Given], earlier: &[Given], left_out: usize) -> Strin
 }
 
 fn push_files(block: &mut String, files: &[Given]) {
-    for Given { file, path } in files {
+    for given in files {
+        let Given { file, path, .. } = given;
         let name = one_line(&file.name);
         let size = size_text(file.size);
         match path {
@@ -74,8 +78,13 @@ fn push_files(block: &mut String, files: &[Given]) {
                 } else {
                     format!("{name}, ")
                 };
+                let shown = if given.is_too_large {
+                    ": too large to show you here, open it from the folder"
+                } else {
+                    ""
+                };
                 block.push_str(&format!(
-                    "- `{path}` ({sent_as}{}, {size})\n",
+                    "- `{path}` ({sent_as}{}, {size}){shown}\n",
                     file.mime_type
                 ));
             }

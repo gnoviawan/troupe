@@ -11,6 +11,7 @@ fn given(name: &str, path: Option<&str>) -> Given {
             size: 2_202_010,
         },
         path: path.map(str::to_string),
+        is_too_large: false,
     }
 }
 
@@ -25,6 +26,15 @@ fn a_member_reads_where_each_file_is_and_which_one_is_missing() {
     assert!(block.contains("- lost.png (2.1 MB): it could not be put in your folder."));
     assert!(!block.contains("earlier messages"));
     assert!(block.starts_with("<troupe-files>") && block.ends_with("</troupe-files>"));
+}
+
+#[test]
+fn a_picture_that_is_not_shown_is_told_as_such() {
+    let mut photo = given("photo.png", Some("groups/launch/files/12345678-photo.png"));
+    photo.is_too_large = true;
+    let block = files_block(&[photo], &[], 0);
+    let line = "2.1 MB): too large to show you here, open it from the folder\n";
+    assert!(block.contains(line), "{block}");
 }
 
 #[test]

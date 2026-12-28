@@ -122,6 +122,28 @@ async fn a_picture_alone_goes_to_everybody_asked_as_a_picture_or_as_a_file() {
     }
 }
 
+/// The service behind an agent refuses a message with a larger picture, and the
+/// second try would bring the same again.
+#[tokio::test]
+async fn a_picture_that_is_too_large_goes_only_as_a_copy_on_every_try() {
+    let host = host(&["ana"], Some("ana"));
+    let ana = host.agent("ana", vec![FakeTurn::Fail("refused".to_string())]);
+    host.acp.let_agent_take_pictures(&agent_of("ana"));
+    let mut bytes = PNG.to_vec();
+    bytes.resize(3_932_161, 0);
+    let (large, small) = (file(&host, "large.png", &bytes), file(&host, "s.png", PNG));
+
+    let (_, turns) = send(&host, "Look", &[&large, &small], &[]);
+    let first = host.ended(&turns[0].id).await;
+    assert_eq!(first.state, TurnState::Failed);
+    let told = "too large to show you here, open it from the folder";
+    assert_eq!((pictures(&ana), times(&ana, told)), (1, 1));
+    let again = host.engine.retry(&first.id, None).unwrap();
+    assert_eq!(host.ended(&again.id).await.state, TurnState::Done);
+    assert_eq!((pictures(&ana), times(&ana, told)), (2, 2));
+    assert!(copy_of(&host, "ana", &large).exists());
+}
+
 #[tokio::test]
 async fn who_is_asked_later_finds_the_files_of_what_was_said() {
     let host = host(&["ana", "ben"], Some("ana"));
