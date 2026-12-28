@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -106,7 +108,7 @@ private fun TabItem(tab: Tab, selected: Boolean, count: Int, words: TextStyle, o
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(Modifier.height(30.dp), contentAlignment = Alignment.Center) {
             Box(
                 Modifier
                     .size(width = 56.dp, height = 30.dp)
@@ -125,6 +127,8 @@ private fun TabItem(tab: Tab, selected: Boolean, count: Int, words: TextStyle, o
                     count = count,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
+                        // Large text makes it higher than the pill. The label stays where the others are.
+                        .wrapContentHeight(Alignment.Top, unbounded = true)
                         .offset(x = 16.dp, y = (-4).dp),
                 )
             }

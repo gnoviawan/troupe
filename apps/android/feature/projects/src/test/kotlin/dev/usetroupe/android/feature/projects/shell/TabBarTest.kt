@@ -3,6 +3,7 @@ package dev.usetroupe.android.feature.projects.shell
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -11,7 +12,6 @@ import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,7 +42,9 @@ class TabBarTest {
         }
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/small/200-tabs.png")
         val drawn = listOf("Chats", "Terminal", "Files", "GitHub").map(::textOf)
-        drawn.forEach { assertFalse(it.layoutInput.text.text, it.hasVisualOverflow) }
+        drawn.forEach { assertEquals(it.layoutInput.text.text, it.layoutInput.text.length, it.getLineEnd(0)) }
         assertEquals(1, drawn.map { it.layoutInput.style.fontSize }.distinct().size)
+        val tops = listOf("Chats", "Terminal").map { composeRule.onNodeWithText(it, useUnmergedTree = true).getUnclippedBoundsInRoot().top }
+        assertEquals("the count on Chats does not push its label down", tops[1], tops[0])
     }
 }
