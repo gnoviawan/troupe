@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import android.content.ClipboardManager
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -50,6 +51,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -359,6 +361,15 @@ class LongDecisionTest {
         composer = composer.copy(permission = composer.permission!!.copy(requestId = "next", toolTitle = "rm -rf ~/photos\n$LONG"))
         composeRule.waitForIdle()
         assertEquals(0f, scrollIn("decision-command").scrolled())
+    }
+
+    @Test
+    fun theWholeCommandCanBeCopied() {
+        show(command(LONG))
+        composeRule.onNodeWithText("Show all 37 lines").performClick()
+        composeRule.onNodeWithContentDescription("Copy the command").performClick()
+        val clipboard = RuntimeEnvironment.getApplication().getSystemService(ClipboardManager::class.java)
+        assertEquals(LONG, clipboard.primaryClip!!.getItemAt(0).text.toString())
     }
 
     @Test

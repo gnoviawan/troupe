@@ -23,7 +23,10 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
@@ -291,6 +294,18 @@ class DecisionRoomTest {
         ask = Ask("37 lines", command("short", lines(37)), answers + "Show all 37 lines: echo \"line 1 of a script\"", shows = listOf("decision-brief"))
         chat()
         assertEquals(emptyList<String>(), problems())
+    }
+
+    @Test
+    fun aRoomTooLowForTheCommandHasNoAllow() {
+        room = Room(412, 200, 1f, keyboard = true)
+        ask = Ask("37 lines", command("low", lines(37)), emptyList())
+        chat()
+        val placed = composeRule.onAllNodes(hasText("Allow once")).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }
+        assertEquals(emptyList<SemanticsNode>(), placed)
+        room = Room(412, 420, 1f, keyboard = true)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Allow once").assertIsDisplayed()
     }
 
     private companion object {

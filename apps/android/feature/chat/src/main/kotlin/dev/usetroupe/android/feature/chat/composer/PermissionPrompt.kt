@@ -25,11 +25,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -42,6 +44,7 @@ import dev.usetroupe.android.core.design.ScrollBox
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
+import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.fadeEnd
@@ -236,15 +239,19 @@ internal fun PermissionButtons(request: PermissionRequest, onEvent: (ComposerEve
 @Composable
 internal fun CommandSheet(request: PermissionRequest, onEvent: (ComposerEvent) -> Unit, folder: String? = null) {
     val lines = request.toolTitle.lineCount()
+    val clipboard = LocalClipboardManager.current
     TroupeMobileSheet(
         visible = true,
         onDismissRequest = { onEvent(ComposerEvent.CloseSheet) },
         title = request.tool.question,
-        bodyPadding = PaddingValues(start = 24.dp, end = 20.dp, bottom = 4.dp),
+        bodyPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 4.dp),
         footer = { PermissionButtons(request, onEvent) },
     ) {
         val about = listOfNotNull(folder?.let { "in $it" }, if (lines > 1) "$lines lines" else null)
-        if (about.isNotEmpty()) DecisionNote(about.joinToString(", "))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            DecisionNote(about.joinToString(", "), Modifier.weight(1f).padding(start = 4.dp))
+            TroupeIconButton(TroupeIcons.Copy, "Copy the command", onClick = { clipboard.setText(AnnotatedString(request.toolTitle)) })
+        }
         NumberedLines(request.toolTitle)
     }
 }

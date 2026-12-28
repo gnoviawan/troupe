@@ -166,7 +166,8 @@ internal fun Composer(
 /**
  * Above, menu, banner and dock over the card, 8dp apart, less when there is no room for that; the dock
  * touches the card. The tray is right on the card, and one surface is behind the two. The card is measured
- * first and leaves the tray, or else the first thing above it, room for its buttons.
+ * first and leaves the tray, or else the first thing above it, room for its buttons. A tray that gets less
+ * than that is left out: nobody may allow what is not there to read.
  * The rest gets what is left, most important first, and what cannot show its own buttons any more is
  * left out until there is room.
  */
@@ -188,7 +189,7 @@ private object ComposerStack : MultiContentMeasurePolicy {
 
         val held = leastFirst + if (first == null || first === asks) 0 else gap
         val composer = card.single().take(maxOf(left - held, leastCard), space = 0)
-        val asked = asks?.take(left, space = 0)
+        val asked = asks?.takeIf { leastFirst <= left }?.take(left, space = 0)
         val cards = above.mapNotNull { if (it === first) it.take(left - gap) else it.takeIfItFits() }
         val banners = banner.mapNotNull { it.takeIfItFits() }
         val docked = dock.map { it.take(left, space = 0) }
