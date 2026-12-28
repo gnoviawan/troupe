@@ -34,6 +34,7 @@ const val MORE_ACTIONS_LABEL: String = "More actions"
  * without a note says the state in a word. TalkBack reads one sentence ([ChatRowUi.label]).
  *
  * @param modifier a list adds its own touches here, such as a swipe
+ * @param look how much of it shows
  * @param raised it is the chat on the card
  * @param showAgent puts the agent's mark in front of the second line, for a list that mixes them
  */
@@ -43,10 +44,12 @@ fun ChatRow(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    look: ChatRowLook = ChatRowLook.Full,
     raised: Boolean = false,
     showAgent: Boolean = false,
 ) {
     val colors = TroupeTheme.colors
+    val note = row.note.takeIf { look == ChatRowLook.Full }
     ListRow(
         title = row.title,
         onClick = onClick,
@@ -61,20 +64,31 @@ fun ChatRow(
                 )
             }
         },
-        mark = mark(row),
+        mark = if (look == ChatRowLook.InWords) null else mark(row),
         weight = when {
             raised || (row.unread && row.status == RowStatus.Idle) -> RowWeight.Unread
             row.status == RowStatus.Idle -> RowWeight.Old
             else -> RowWeight.Live
         },
         meta = row.time,
-        strong = row.place,
-        quiet = row.note ?: stateWords(row),
-        quietColor = if (row.note != null && row.status == RowStatus.Failed) colors.destructive else Color.Unspecified,
+        strong = if (look == ChatRowLook.OneLine) null else row.place,
+        quiet = if (look == ChatRowLook.OneLine) null else note ?: stateWords(row),
+        quietColor = if (note != null && row.status == RowStatus.Failed) colors.destructive else Color.Unspecified,
         glyph = if (showAgent) ({ AgentGlyph(row.agentLogo, row.agentName, size = 13.dp) }) else null,
         onLongClick = onLongClick,
         onLongClickLabel = if (onLongClick != null) MORE_ACTIONS_LABEL else null,
     )
+}
+
+enum class ChatRowLook {
+    /** The mark, and what happens. */
+    Full,
+
+    /** The mark and the title. */
+    OneLine,
+
+    /** The state in a word, for a card that says what happens itself. */
+    InWords,
 }
 
 /** The word for the state in its colour, then the branch. */

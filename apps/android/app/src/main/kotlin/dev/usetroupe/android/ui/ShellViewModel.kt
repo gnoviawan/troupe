@@ -208,6 +208,7 @@ class ShellViewModel(
                 agentLogo = agent?.let(ChatMapping::logo),
                 attentionCount = ShellMapping.attention(homeChats),
                 canNewChat = data != null,
+                homeViews = HomeView.entries,
                 chatOnScreen = chatId,
                 project = projectEntries.firstOrNull { it.isCurrent },
                 branch = branch,
@@ -237,11 +238,14 @@ class ShellViewModel(
      */
     val search: StateFlow<SearchUi> = found.asStateFlow()
 
-    /** The uncommitted lines of each project that has some, by its id. The computer reads them while this is collected. */
+    /** The uncommitted lines of each project that has chats and some lines, by its id. The computer reads them while this is collected. */
     val projectChanges: StateFlow<Map<String, DiffStat>> = sessions.workspace.flatMapLatest { ws ->
         if (ws == null) return@flatMapLatest flowOf(emptyMap<String, DiffStat>())
-        ws.projects
-            .map { all -> all.projects.filterNot { it.archived }.mapNotNull { p -> p.path?.let { p.id.value to it } } }
+        combine(ws.projects, ws.chats) { all, chats ->
+            // By project has a head only for these.
+            val listed = chats.mapNotNullTo(HashSet()) { chat -> chat.projectId.takeUnless { chat.archived || chat.quick || chat.legacy } }
+            all.projects.filter { !it.archived && it.id in listed }.mapNotNull { p -> p.path?.let { p.id.value to it } }
+        }
             .distinctUntilChanged()
             .flatMapLatest { folders ->
                 if (folders.isEmpty()) return@flatMapLatest flowOf(emptyMap<String, DiffStat>())
@@ -329,6 +333,7 @@ class ShellViewModel(
             is ShellEvent.SetHomeView -> viewModelScope.launch { lastPlace.saveHomeView(event.view.name) }
             ShellEvent.CommitRenameProject -> (before.sheet as? ShellSheet.Scope)?.let { renameProject(it, before) }
             is ShellEvent.StartFromStarter -> _nav.tryEmit(ShellNav.NewChat(before.composerTarget.projectId, event.text))
+            is ShellEvent.NewTask -> _nav.tryEmit(ShellNav.NewChat(event.projectId))
             ShellEvent.CopyChatReference -> {
                 val chatId = actions?.chatId ?: onScreen.value
                 if (chatId != null) _nav.tryEmit(ShellNav.Copy(chatId))

@@ -195,6 +195,29 @@ class PartsTest {
         composeRule.onNodeWithText("Allow once").assertExists()
     }
 
+    @Test
+    fun equalButtonsHaveOneWidthUnlessALabelNeedsMore() {
+        var first by mutableStateOf("Allow once")
+        show {
+            ButtonRow(Modifier.width(320.dp), equal = true) {
+                TroupeButton(first, {}, Modifier.testTag("first"), size = TroupeButtonSize.Phone)
+                TroupeButton("Reject", {}, Modifier.testTag("second"), size = TroupeButtonSize.Phone)
+            }
+        }
+        fun width(tag: String) = composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot().let { it.right - it.left }.value
+        assertEquals(156f, width("first"), 0f)
+        assertEquals(156f, width("second"), 0f)
+
+        first = "Allow the whole session"
+        composeRule.waitForIdle()
+        assertTrue(width("first") > 156f)
+        // Not hasVisualOverflow: it is also true for a line that is shorter than the room it has.
+        val label = textOf(first)
+        assertEquals(1, label.lineCount)
+        assertFalse(label.isLineEllipsized(0))
+        assertEquals(320f, width("first") + 8f + width("second"), 1f)
+    }
+
     private fun textOf(words: String): TextLayoutResult {
         val found = mutableListOf<TextLayoutResult>()
         val node = composeRule.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode()
