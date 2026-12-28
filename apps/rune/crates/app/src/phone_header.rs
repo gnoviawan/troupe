@@ -6,7 +6,7 @@ use rune::{El, col, el, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use ui::mobile::{self, TOUCH};
-use ui::type_::TEXT_XS_SEMIBOLD;
+use ui::type_::{TEXT_XS_SEMIBOLD, sans};
 
 use crate::phone::{PROJECTS, drawer, glyph};
 use crate::{DRAWER, State};
@@ -91,13 +91,22 @@ pub(crate) fn place(s: &State, drawer: bool) -> Place {
 
 /// The phone frame: header, main area, and the drawer when open.
 pub fn frame(s: &State, t: &'static Tokens, main: El, width: f32) -> El {
-    // A Crew group's page has a header of its own, with its way back.
-    if s.code_group_on_phone().is_some_and(|id| s.shown_group(&id).is_some()) {
+    // Crew's pages and groups have a header of their own, with its way back.
+    if s.code_crew_heads_phone() {
         let drawer = s.overlays.is_open(DRAWER).then(|| drawer(s, t));
         return col().w_full().h_full().child(main).children(drawer);
     }
     let attention = attention_count(s);
     let folded = attention > 0 && width <= phone_shell::NARROW_WIDTH;
+    // A teammate's chat is about them. Which folder they work in says nothing to the user.
+    let member = header_member(s);
+    let under = match member {
+        Some(m) => text(m.job.clone()).key("phone-member-job").font(sans(15.0, 400.0, 20.0)).color(t.colors.muted_foreground).single_line().truncate(),
+        None => {
+            let (line, label) = header_subtitle(s);
+            mobile::header_subtitle(t, &line, &label).key("phone-project-line").on_press(|s: &mut State| s.overlays.open(PROJECTS))
+        }
+    };
     let header = row()
         .key("phone-header")
         .w_full()
@@ -106,16 +115,8 @@ pub fn frame(s: &State, t: &'static Tokens, main: El, width: f32) -> El {
         .px(12.0)
         .gap(4.0)
         .child(menu_button(t, attention, folded).mr(4.0))
-        .child(mobile::header_title(
-            t,
-            &header_title(s),
-            {
-                let (line, label) = header_subtitle(s);
-                mobile::header_subtitle(t, &line, &label)
-            }
-            .key("phone-project-line")
-            .on_press(|s: &mut State| s.overlays.open(PROJECTS)),
-        ))
+        .children(member.map(|m| crate::crew::avatar(s, m, 28.0, ui::crew_face::Motion::Ambient).key("phone-member-face").mr(4.0)))
+        .child(mobile::header_title(t, &header_title(s), under))
         .children((!folded).then(|| attention_pill(t, attention)).flatten())
         .child(new_button(s, t))
         .child(crate::phone_terminal_sheet::more_button(s, t));
@@ -129,7 +130,7 @@ pub fn frame(s: &State, t: &'static Tokens, main: El, width: f32) -> El {
 /// The header's subtitle and its label: the project line, or "Quick chat" while the quick
 /// chat view (a chat with no project, or its launcher) covers the panes.
 pub(crate) fn header_subtitle(s: &State) -> (String, String) {
-    if s.new_chat.quick.is_some() && crate::crew::code_page_title(s).is_none() {
+    if s.new_chat.quick.is_some() {
         return (
             "Quick chat".to_owned(),
             "Quick chat, no project, switch project".to_owned(),
@@ -233,9 +234,6 @@ fn new_button(s: &State, t: &'static Tokens) -> El {
 /// one), a file its name, a Git History tab "Git History" and the launcher "New chat".
 /// Everything else reads "Troupe".
 fn header_title(s: &State) -> String {
-    if let Some(title) = crate::crew::code_page_title(s) {
-        return title.to_owned();
-    }
     if let Some(tab) = s.quick_chat_tab() {
         return crate::chat_view::tab_title(s, &tab).unwrap_or_else(|| "Agent Chat".to_owned());
     }
@@ -271,6 +269,13 @@ fn header_title(s: &State) -> String {
         model::workspace::Reply::Tab(None) if s.active_project().is_some() => "New chat".to_owned(),
         _ => "Troupe".to_owned(),
     }
+}
+
+/// The crew member whose own chat the header is over. The launcher lies over the chat.
+fn header_member(s: &State) -> Option<&model::crew::CrewMemberView> {
+    let launcher = s.new_chat.quick.is_none()
+        && s.session.workspace.launcher_pane() == Some(s.session.workspace.tree().active_pane_id.as_str());
+    header_chat(s).filter(|_| !launcher).and_then(|id| s.crew_home_member(&id))
 }
 
 /// The agent chat the phone header shows, if it shows one.

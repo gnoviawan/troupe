@@ -161,16 +161,16 @@ fn tab_ref(tab: &Tab) -> Option<TabRef> {
             old_path,
         },
         Tab::Automations { id, project_id } => TabRef::Automations { id, project_id },
-        Tab::Canvas { .. } | Tab::CrewGroup { .. } => return None,
+        Tab::Canvas { .. } | Tab::CrewGroup { .. } | Tab::CrewPage { .. } => return None,
     })
 }
 
-/// The leaf's active tab as the record keeps it. None for a Crew group's: its id is Crew's.
+/// The leaf's active tab as the record keeps it. None for one of Crew's: its id is Crew's.
 #[must_use]
 pub fn stored_active(leaf: &Leaf) -> Option<String> {
     let active = leaf.active_tab_id.as_deref()?;
-    let group = leaf.tabs.iter().any(|tab| tab.id() == active && matches!(tab, Tab::CrewGroup { .. }));
-    (!group).then(|| active.to_owned())
+    let crew = leaf.tabs.iter().any(|tab| tab.id() == active && matches!(tab, Tab::CrewGroup { .. } | Tab::CrewPage { .. }));
+    (!crew).then(|| active.to_owned())
 }
 
 #[must_use]

@@ -1107,7 +1107,6 @@ impl State {
         self.projects_step(projects::Event::SelectProject(id.to_owned()));
         // A project leaves the quick chat view (`leaveQuickChatView`).
         self.leave_quick_view("select-project");
-        self.close_code_page();
         // A member's chat still on its way must not land as a tab of this project.
         self.crew_ui.code_open = None;
         // Directly, without `forget`: keep an open terminal rename as the drawer does on blur.

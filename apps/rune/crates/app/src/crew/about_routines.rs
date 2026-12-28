@@ -273,6 +273,6 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
     let member = m.id.clone();
     out.child(button(t, format!("crew-routine-run-open-{id}"), &label, phone, false, move |s| match &fix {
         Some(fix) => fix.run(s),
-        None => s.open_crew_member(&member),
+        None => s.open_member_here(&member),
     }))
 }

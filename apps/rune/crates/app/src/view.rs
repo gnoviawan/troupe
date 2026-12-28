@@ -537,14 +537,14 @@ pub(crate) fn tab_title(s: &State, tab: &model::workspace::Tab) -> Option<String
     crate::terminal_view::tab_title(s, tab)
         .or_else(|| crate::chat_view::tab_title(s, tab))
         .or_else(|| s.browser_tab_title(tab))
-        .or_else(|| crate::crew::group_tab::title(s, tab))
+        .or_else(|| crate::crew::code_tabs::title(s, tab))
 }
 
 /// The mark before a chat's tab: the crew member it belongs to, else its agent. A Crew group's
-/// tab has its faces.
+/// tab has its faces, and an About page's its teammate's.
 pub(crate) fn tab_glyph(s: &State, t: &'static Tokens, tab: &model::workspace::Tab) -> Option<El> {
     let model::workspace::Tab::AgentChat { session_id, .. } = tab else {
-        return crate::crew::group_tab::glyph(s, t, tab);
+        return crate::crew::code_tabs::glyph(s, t, tab);
     };
     if let Some(face) = crate::crew::member_face(s, session_id, 16.0) {
         return Some(face);
@@ -598,17 +598,17 @@ fn main_area(
         .min_w(0.0);
     // A project switch swaps the main area whole (another project's tabs or its launcher): that
     // commit lands at once instead of cross-fading the two projects.
-    let page = crate::crew::code_page_title(s).unwrap_or_default();
-    let shown = format!("{}\n{page}", s.active_project().map_or("", |p| p.id.as_str()));
+    let shown = s.active_project().map_or("", |p| p.id.as_str()).to_owned();
     let main = if ui::workspace::swapped("shell-main", shown) { main.instant_changes() } else { main };
     let width = cx.layout_size("shell-main").map_or_else(|| main_width(s, cx), |[w, _]| w);
-    if let Some(page) = crate::crew::code_page(s, t, width, caption) {
-        return main.child(page);
-    }
     if s.new_chat.quick.is_some() {
         return main
-            .child(shell::top_row(t, start, shell::controls_inset(caption).into_iter().collect()))
-            .child(crate::crew::group_tab::over_panes(s, t, width, layer).unwrap_or_else(|| quick_main(s, t, false)));
+            .child(shell::top_row(
+                t,
+                start.into_iter().chain(crate::crew::code_tabs::view_name(s, t)).collect(),
+                shell::controls_inset(caption).into_iter().collect(),
+            ))
+            .child(crate::crew::code_tabs::over_panes(s, t, width, layer).unwrap_or_else(|| quick_main(s, t, false)));
     }
     let shown = s.active_project().filter(|p| s.session.workspace.project() == Some(p.id.as_str()));
     if let Some(project) = shown {
@@ -632,7 +632,7 @@ fn main_area(
                 .or_else(|| crate::automations_view::tab_body(s, t, tab, false, &mut menus.borrow_mut()))
                 .or_else(|| s.canvas_tab_body(t, tab, false))
                 .or_else(|| s.browser_tab_body(t, tab, false, &mut menus.borrow_mut()))
-                .or_else(|| crate::crew::group_tab::body(s, t, cx, tab, width, &mut menus.borrow_mut()))
+                .or_else(|| crate::crew::code_tabs::body(s, t, cx, tab, width, &mut menus.borrow_mut()))
         };
         let slots = ui::workspace::Slots {
             leading,
@@ -874,10 +874,7 @@ pub(crate) fn active_phone_tab(s: &State) -> Option<&model::workspace::Tab> {
 }
 
 fn workspace_main(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
-    if let Some(page) = crate::crew::code_page_phone(s, t) {
-        return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(page);
-    }
-    if let Some(page) = crate::crew::group_tab::phone(s, t, layer) {
+    if let Some(page) = crate::crew::code_tabs::phone(s, t, layer) {
         return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(page);
     }
     if s.new_chat.quick.is_some() {

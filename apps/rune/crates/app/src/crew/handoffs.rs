@@ -186,7 +186,9 @@ impl State {
             let whole = ui.loaded(&Of::Everyone).is_none() || ui.complete();
             return std::iter::once(Of::Everyone).chain((!whole).then(|| Of::Member(id.to_owned()))).collect();
         }
-        let shown = self.in_crew() && matches!(self.crew.crew_page, CrewPage::Today | CrewPage::Activity);
+        let shown = self.in_crew() && matches!(self.crew.crew_page, CrewPage::Today | CrewPage::Activity)
+            || self.code_home_on()
+            || self.code_activity_on();
         // Code says on a group's row that something in it waits. Only this list knows the group of a
         // request from a conversation that is not open.
         let asked = || {

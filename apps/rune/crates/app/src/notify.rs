@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use crate::State;
 use crate::crew::first_run::{Path, Step};
+use crate::new_chat::QuickView;
 
 /// Posts one notice for the shell. A click comes back through [`State::notification_clicked`]
 /// with the notice's [`Target::encode`].
@@ -265,10 +266,11 @@ impl State {
         changed |= self.show_pending_terminal();
 
         let viewing = match self.notify_active_tab() {
-            // A Crew page in Code covers the tabs.
-            _ if !self.window_watched() || self.code_page_on().is_some() => None,
+            _ if !self.window_watched() => None,
             // Crew covers Code's tabs.
             _ if self.in_crew() => self.crew_viewed_chat(),
+            // So does one of its pages with no project.
+            _ if matches!(self.new_chat.quick, Some(QuickView::Group(_) | QuickView::Crew(_))) => None,
             Some(Tab::AgentChat { session_id, .. }) => Some(session_id),
             _ => None,
         };

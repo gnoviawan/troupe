@@ -98,8 +98,8 @@ pub struct Ui {
     pub collapse_pending: bool,
     /// The Crew page that was opened from Code, while it is on screen.
     pub(crate) from_code: Option<super::code_rail::FromCode>,
-    /// The Crew page over Code's panes. In memory only: no record knows it.
-    pub(crate) code_page: Option<super::code_home::CodePage>,
+    /// What Code remembers of the Crew tabs opened in it.
+    pub(crate) code_tabs: super::code_tabs::CodeTabs,
     /// The chat the page on screen waits for.
     pub(crate) wait: super::chat_wait::Wait,
     /// The page of a phone that is the rail on a computer.
@@ -164,28 +164,6 @@ impl State {
         let changed = self.crew_ui.pause_banner_shown != paused;
         self.crew_ui.pause_banner_shown = paused;
         changed
-    }
-
-    /// The host has the new member: open their first chat, which starts with one hello. A user
-    /// who has left Code's form meanwhile stays where they are and is told.
-    fn hire_landed(&mut self, id: &str) {
-        let left = self.left_code_hire();
-        let in_code = self.crew.mode == model::crew::WorkspaceMode::Code
-            && self.crew_ui.editor.as_ref().is_some_and(|e| e.in_code);
-        super::editor::close_editor(self);
-        if left {
-            let name = self.crew.members.iter().find(|m| m.id == id).map_or(id, |m| m.name.as_str());
-            let words = format!("{name} joined your crew");
-            self.toasts.push(self.now, ui::overlay::ToastKind::Success, words, None);
-            return;
-        }
-        if in_code {
-            self.close_code_page();
-            self.show_code_crew_member(id);
-        } else {
-            self.show_crew_member(id);
-        }
-        self.greet_new_hire(id);
     }
 
     pub(crate) fn crew_watched(&mut self, value: Value) {
@@ -320,6 +298,9 @@ impl State {
             return;
         }
         self.read_agents();
+        if id.is_some() {
+            self.put_hire_aside();
+        }
         super::editor::close_editor(self);
         let member = id.and_then(|id| self.crew.members.iter().find(|m| m.id == id));
         let agent = member
@@ -700,13 +681,15 @@ impl State {
         }
         self.crew_ui.mutation_pending = false;
         // Only a form save reports into the form; everything else is a toast. A hire whose page
-        // was left while it saved has no form on screen to report into: it closes.
+        // was closed while it saved has no form to report into, and one behind another tab says it
+        // in both places.
         let mut form = matches!(call, Call::Save { editor: true, .. });
         if form && result.as_ref().is_err_and(|e| self.hire_under_offered_id(e)) {
             return;
         }
         let mut hired = None;
-        if form && result.is_err() && self.left_code_hire() {
+        let behind = form && result.is_err() && self.left_code_hire();
+        if behind && !self.hire_tab_open() {
             hired = self.crew_ui.editor.as_ref().map(|e| e.name.text.trim().to_owned());
             super::editor::close_editor(self);
             form = false;
@@ -731,7 +714,10 @@ impl State {
                                 CrewPage::Member { id: open } if open == &id
                             );
                         super::editor::close_editor(self);
-                        self.show_crew_member(&id);
+                        // Code's About is a tab, and it is still there.
+                        if self.in_crew() {
+                            self.show_crew_member(&id);
+                        }
                         if was_about
                             && matches!(&self.crew.crew_page, CrewPage::Member { id: open } if open == &id)
                         {
@@ -740,7 +726,10 @@ impl State {
                     }
                     Call::LetGo(_) => {
                         self.crew.member_chat = MemberChat::Idle;
-                        self.open_crew_page(CrewPage::Today);
+                        // In Code their tabs close, and the user stays where they are.
+                        if self.crew.mode == model::crew::WorkspaceMode::Crew {
+                            self.open_crew_page(CrewPage::Today);
+                        }
                     }
                     _ => {}
                 }
@@ -769,13 +758,16 @@ impl State {
                 };
                 editor.saving = false;
                 editor.sent = None;
-                let name = editor.name.text.trim();
+                let name = editor.name.text.trim().to_owned();
                 let refused = (e.code == APPROVE_NOT_ALLOWED).then(|| editor.hire_refused()).flatten();
                 editor.error = Some(match refused {
                     Some(words) => words.to_owned(),
                     None if editor.id.is_none() => format!("{name} couldn't be hired. Try again."),
                     None => format!("{name} wasn't changed. Try again."),
                 });
+                if behind {
+                    self.toast_error(&format!("{name} couldn't be hired"), "Open Hire someone to try again.");
+                }
             }
         }
         self.flush_queued_about_role();

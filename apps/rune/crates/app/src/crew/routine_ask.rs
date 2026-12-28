@@ -192,7 +192,7 @@ pub(super) fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool
         let member = m.id.clone();
         small(t, "Open chat", ButtonVariant::Ghost, phone)
             .key("crew-routine-ask-open")
-            .on_press(move |s: &mut State| s.open_crew_member(&member))
+            .on_press(move |s: &mut State| s.open_member_here(&member))
     });
     let foot = row()
         .w_full()

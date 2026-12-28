@@ -236,7 +236,7 @@ impl State {
 
     /// The member whose Initiative tab is on screen.
     pub(crate) fn initiative_tab_member(&self) -> Option<String> {
-        self.about_member_id().filter(|_| self.in_crew() && self.crew_ui.about_tab == AboutTab::Initiative)
+        self.about_member_id().filter(|_| self.crew_ui.about_tab == AboutTab::Initiative)
     }
 
     /// Save one setting. While one of this member's is on its way, it waits for the revision the

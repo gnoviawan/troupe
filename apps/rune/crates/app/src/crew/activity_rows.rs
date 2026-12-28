@@ -106,10 +106,10 @@ impl Go {
     fn run(&self, s: &mut State) {
         match self {
             Go::Member(id, turn) => {
-                s.open_crew_member(id);
+                s.open_member_here(id);
                 s.jump_to_turn(turn.clone());
             }
-            Go::Chat(id) => s.open_crew_chat(id),
+            Go::Chat(id) => s.open_chat_here(id),
             Go::Routine(id) => s.open_routine(id),
             Go::Group(id, turn) => {
                 s.open_group_here(id);
