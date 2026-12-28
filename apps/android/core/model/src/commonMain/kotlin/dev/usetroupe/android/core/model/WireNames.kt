@@ -30,6 +30,7 @@ value class WsRequestType(val value: String) {
         val GetSessionPayloadTail = WsRequestType("get_session_payload_tail")
         val GetSessionPayloadBefore = WsRequestType("get_session_payload_before")
         val SendPrompt = WsRequestType("send_prompt")
+        val SteerPrompt = WsRequestType("steer_prompt")
         val CancelPrompt = WsRequestType("cancel_prompt")
         val StopSubagent = WsRequestType("stop_subagent")
         val RespondPermission = WsRequestType("respond_permission")
@@ -50,6 +51,7 @@ value class WsRequestType(val value: String) {
         val RenameSession = WsRequestType("rename_session")
         val DeleteSession = WsRequestType("delete_session")
         val CloseSession = WsRequestType("close_session")
+        val DisposeEphemeralSession = WsRequestType("dispose_ephemeral_session")
         val RecordAgentSwitch = WsRequestType("record_agent_switch")
         val SetDefaultProject = WsRequestType("set_default_project")
         val UpdateProject = WsRequestType("update_project")
@@ -94,6 +96,7 @@ value class WsEventType(val value: String) {
         val AuthChallenge = WsEventType("authChallenge")
         val SessionCreated = WsEventType("session_created")
         val UserPrompt = WsEventType("user_prompt")
+        val UserSteer = WsEventType("user_steer")
         val MessageChunk = WsEventType("message_chunk")
         val ToolCall = WsEventType("tool_call")
         val ToolCallUpdate = WsEventType("tool_call_update")
@@ -114,6 +117,7 @@ value class WsEventType(val value: String) {
         val ConfigOptionsUpdate = WsEventType("config_options_update")
         val CommandsUpdate = WsEventType("commands_update")
         val AgentSwitch = WsEventType("agent_switch")
+        val UsageUpdate = WsEventType("usage_update")
         val McpInstallRequest = WsEventType("mcp_install_request")
         val McpInstallResolved = WsEventType("mcp_install_resolved")
         val McpRegistryChanged = WsEventType("mcp_registry_changed")
@@ -167,6 +171,8 @@ value class WsErrorCode(val value: String) {
         val AlreadyResolved = WsErrorCode("already_resolved")
         val InvalidAgentConfig = WsErrorCode("invalid_agent_config")
         val InvalidCommandId = WsErrorCode("invalid_command_id")
+        /** The answer to a request this computer does not know, so it is older than the app (`web/ws/dispatch.rs`). */
+        val NotImplemented = WsErrorCode("not_implemented")
     }
 }
 

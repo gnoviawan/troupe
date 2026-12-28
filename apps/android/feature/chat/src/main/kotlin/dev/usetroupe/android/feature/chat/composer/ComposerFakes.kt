@@ -204,6 +204,8 @@ object ComposerFakes {
         banner = LauncherBanner.authRequired("Claude Agent", "Sign in to start chats with Claude Agent.", listOf("Use API key", "Sign in with Claude")),
     )
 
+    val launcherSavedIn = launcherTyping.copy(banner = LauncherBanner.savedIn("docs-site"))
+
     val launcherProjects = launcher.copy(sheet = LauncherSheet.Projects)
     val launcherWorkspace = launcher.copy(sheet = LauncherSheet.Workspace)
     val launcherQuick = launcher.copy(projectName = null, workspace = null)
@@ -309,6 +311,9 @@ object ComposerFakes {
         draft = ComposerDraft("and check the mobile layout too"),
         queue = listOf(QueuedPrompt("q1", "Also cover the logout path"), QueuedPrompt("q2", "Then run the whole auth suite")),
     )
+
+    /** [queued] and one more, whose named chat is still being read. */
+    val queuedReading = queued.copy(queue = queued.queue + QueuedPrompt("q3", "Do it as in Billing webhook retries", reading = true))
 
     /** `c-view-only` and its requested and refused states. */
     val viewOnly = mockupChat.copy(enabled = false, busy = true, viewOnly = ViewOnlyCard("Studio"))

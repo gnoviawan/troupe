@@ -14,8 +14,6 @@
 # (runSubagentTurn), which the host marks with `_meta["termul/subagent"]`.
 appId: ${APP_ID}
 ---
-# A fresh pairing: chat-actions, the flow before this one, ends paired, but a fresh pairing
-# keeps this flow independent of it.
 - runFlow: common/paired.yaml
 - runFlow: common/open-seeded-chat.yaml
 - startRecording: U01-review
@@ -82,8 +80,9 @@ appId: ${APP_ID}
     visible: "(?s)Subagent of .*"
     timeout: 10000
 - assertVisible: "(?s).*Read src/store\\.ts and src/slices/chat\\.ts.*"
-# Its row in the parent reads stopped once the turn ended, so its screen is not working.
-- assertNotVisible: "Working.*"
+# Nothing reports the end of a background subagent of this form, so it reads Working until the
+# next message in the chat, as in the web app (`isSubagentRunning`, tool-call-summary.ts).
+- assertVisible: "Working.*"
 - takeScreenshot: subagent
 # Back lands on the parent's Work sheet, still on Subagents; a second back closes it.
 - pressKey: back

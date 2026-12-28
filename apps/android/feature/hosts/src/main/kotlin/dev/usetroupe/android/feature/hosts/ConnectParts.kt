@@ -319,11 +319,8 @@ internal fun IconTile(icon: ImageVector, modifier: Modifier = Modifier, check: B
     }
 }
 
-/**
- * The strip tones: [Muted] for offline and waiting, [Connection] for the remote link while it
- * reconnects, [Warning] only when the user has to act (pairing again).
- */
-internal enum class StripTone { Muted, Connection, Warning }
+/** The strip tones: [Muted] for offline and waiting, [Warning] only when the user has to act (pairing again). */
+internal enum class StripTone { Muted, Warning }
 
 /** A rounded banner in one status tone: tint fill and a soft edge, never a coloured side bar. */
 @Composable
@@ -336,7 +333,6 @@ internal fun ConnectStrip(
     val shape = TroupeRadii.XxlShape
     val (fill, edge) = when (tone) {
         StripTone.Muted -> colors.card to colors.border
-        StripTone.Connection -> colors.connection.copy(alpha = 0.15f) to colors.connection.copy(alpha = 0.3f)
         StripTone.Warning -> colors.warning.copy(alpha = 0.1f) to colors.warning.copy(alpha = 0.3f)
     }
     Column(

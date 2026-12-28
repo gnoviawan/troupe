@@ -160,6 +160,8 @@ data class QueuedPrompt(
     val textOnly: Boolean = true,
     /** The whole prompt in display form, pill tokens included: what Edit puts back into the draft. */
     val editText: String = summary,
+    /** Not in the queue yet: the chats it names are being read. It joins behind the others, so it cannot move or go first. */
+    val reading: Boolean = false,
 )
 
 /** A tool approval waiting on the user (`PermissionPrompt`), drawn as the decision card. */
@@ -324,6 +326,10 @@ data class ComposerUiState(
     val assist: ComposerAssist = ComposerAssist(),
     /** A sent message is back in the draft for Edit and resend (v2 G2): the card says so. */
     val editing: Boolean = false,
+    /** A turn runs and the agent takes a message into it: [ComposerEvent.Steer] sends the draft there. */
+    val canSteer: Boolean = false,
+    /** The agent's context window; null until it reports one. */
+    val context: ContextMeter? = null,
 ) {
     val placeholder: String get() = when {
         !enabled -> disabledPlaceholder

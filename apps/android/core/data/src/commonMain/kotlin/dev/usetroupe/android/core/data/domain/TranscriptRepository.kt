@@ -24,6 +24,7 @@ import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.installRequests
 import dev.usetroupe.android.core.net.ws.SessionCursor
 import dev.usetroupe.android.core.net.ws.SessionUpdate
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -157,6 +158,9 @@ class TranscriptRepository(
     /** The open model of [chatId], or null when it is not open. */
     fun observe(chatId: SessionId): StateFlow<TranscriptModel>? = opened[chatId.value]?.view
 
+    /** What this phone last saw of [chatId], open or closed lately. */
+    fun lastSeen(chatId: SessionId): TranscriptModel? = opened[chatId.value]?.view?.value ?: recent[chatId.value]
+
     /** The host's activity watch ([ChatsRepository.busyChats]) moved: open chats take their part of it. */
     fun onHostActivity(busy: Set<String>?) {
         busyChats = busy
@@ -165,6 +169,10 @@ class TranscriptRepository(
 
     private fun TranscriptModel.withHostActivity(): TranscriptModel =
         TranscriptFold.hostActivity(this, idle = busyChats?.contains(chatId.value) == false)
+
+    /** A chat this phone still holds, open or closed lately, shows [key]. */
+    fun shows(chatId: SessionId, key: String): Boolean =
+        (opened[chatId.value]?.state?.value ?: recent[chatId.value])?.items.orEmpty().any { it.key == key }
 
     /** Every open chat, newest open first; for a UI that re-attaches after a recomposition. */
     fun openChats(): Set<String> = opened.keys.toSet()
@@ -272,6 +280,8 @@ class TranscriptRepository(
                     // Only the stream that follows ends this: the page may be older than the newest message.
                     catchingUp = current.catchingUp,
                     commands = history.commands ?: current.commands,
+                    // A history page has no usage: the last report stays until the next one.
+                    usage = current.usage,
                 ),
             )
         }
@@ -283,15 +293,17 @@ class TranscriptRepository(
     }
 
     /**
-     * Loads the page above the oldest user message (`get_session_payload_before`, anchor
-     * included). Once the host reports `exhausted`, a chat that continues an earlier session after
+     * Loads the page above the oldest loaded message (`get_session_payload_before`, anchor
+     * included). A tail also carries the file changes made before it, so its oldest item is not
+     * where the loaded history starts. Once the host reports `exhausted`, a chat that continues an earlier session after
      * an agent switch goes on into that session ([SwitchChain.nextEarlierStep]). Returns
      * [OlderResult.NoMore] at the start of the conversation.
      */
     suspend fun older(chatId: SessionId, limit: Int = pageSize): OlderResult {
         val entry = opened[chatId.value] ?: return OlderResult.Failed(null, "The chat is not open.")
         val current = entry.state.value
-        val oldest = current.items.firstOrNull { !it.spliced }?.seq
+        val own = current.items.filter { !it.spliced }
+        val oldest = (own.firstOrNull { it.isMessage } ?: own.firstOrNull())?.seq
         if (!current.hasOlder || oldest == null) return earlierPage(chatId, entry, limit)
         val reply = link.request(
             WsMethods.GetSessionPayloadBefore,
@@ -304,17 +316,17 @@ class TranscriptRepository(
         // Prepend to the model as it is now, not as it was before the round trip: live events that
         // arrived while the page loaded stay. The page goes under the earlier session's band.
         val latest = entry.state.value
-        val known = latest.items.mapTo(HashSet()) { it.key }
-        val added = page.items.filter { it.key !in known }
-        val (band, own) = latest.items.partition { it.spliced }
+        val (band, held) = latest.items.partition { it.spliced }
+        val items = band + TranscriptFold.prependPage(held, page.items)
+        val added = items.size - latest.items.size
         val exhausted = payload.exhausted == true
         entry.state.value = latest.copy(
-            items = band + added + own,
+            items = items,
             hasOlder = !exhausted,
             switches = SwitchChain.merge(latest.switches, page.switches),
         )
-        if (added.isEmpty() && exhausted) return earlierPage(chatId, entry, limit)
-        return OlderResult.Loaded(added.size)
+        if (added == 0 && exhausted) return earlierPage(chatId, entry, limit)
+        return OlderResult.Loaded(added)
     }
 
     /** Draws the next page of the session this chat continues ([SwitchChain.splice]). */
@@ -603,7 +615,13 @@ class TranscriptRepository(
 suspend fun HostLink.pageTail(
     chatId: SessionId,
     limit: Int = TranscriptRepository.DEFAULT_PAGE_SIZE,
-): MaterializedSessionPayload? = request(WsMethods.GetSessionPayloadTail, SessionPayloadTailRequest(chatId, limit)).okOrNull()
+): MaterializedSessionPayload? = readTail(chatId, limit).okOrNull()
+
+/** [pageTail] that says why there is no page. */
+suspend fun HostLink.readTail(
+    chatId: SessionId,
+    limit: Int = TranscriptRepository.DEFAULT_PAGE_SIZE,
+): WsResult<MaterializedSessionPayload> = request(WsMethods.GetSessionPayloadTail, SessionPayloadTailRequest(chatId, limit))
 
 /** The chat's cursor, seeded without subscribing (`get_session_cursor`, protocol.md §4.3). */
 suspend fun HostLink.sessionCursor(chatId: SessionId): SessionCursor? {

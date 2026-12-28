@@ -113,7 +113,7 @@ object ShellReducer {
             is ShellEvent.SetFilter -> state.copy(filter = event.filter, sheet = null)
             is ShellEvent.UseProject -> if (state.filter == ChatFilter.All) state else state.copy(filter = ChatFilter.Project(event.projectId))
             is ShellEvent.OpenScope -> state.copy(sheet = ShellSheet.Scope(event.tab))
-            is ShellEvent.OpenProjectActions -> if (scope == null) state else state.copy(sheet = scope.copy(actionsFor = event.projectId))
+            is ShellEvent.OpenProjectActions -> if (scope == null || !state.canWrite) state else state.copy(sheet = scope.copy(actionsFor = event.projectId))
             ShellEvent.ScopeBack -> when {
                 scope == null -> state
                 scope.renameDraft != null -> state.copy(sheet = scope.copy(renameDraft = null))
@@ -183,7 +183,7 @@ object ShellReducer {
             canRename = chat?.canRename ?: true,
             canDelete = chat?.canDelete ?: true,
             isOpen = chat?.open ?: true,
-            hasProject = chat?.projectId != null,
+            hasProject = state.projects.any { it.id == chat?.projectId && !it.archived },
         )
     }
 

@@ -1,9 +1,11 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import dev.usetroupe.android.core.data.composer.ChatMention
 import dev.usetroupe.android.core.data.composer.ComposeResult
 import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.SlashItem
+import dev.usetroupe.android.core.data.composer.TROUPE_TOOLS
 import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.model.ContentBlock
 import org.junit.Assert.assertEquals
@@ -40,12 +42,12 @@ class ComposerAssistTest {
     private fun slash(state: ComposerUiState) = state.menu as InlineMenu.Slash
 
     @Test
-    fun `the slash menu lists skills, commands, then the chat's model and options`() {
+    fun `the slash menu lists skills, commands, the chat's model and options, then the tools`() {
         val menu = slash(typed("/"))
-        assertEquals(listOf("Skills", "Commands", "Model", "Effort", "Mode"), menu.sections.map { it.heading })
+        assertEquals(listOf("Skills", "Commands", "Model", "Effort", "Mode", "Troupe tools"), menu.sections.map { it.heading })
         assertEquals(listOf("bmad-build"), menu.sections[0].rows.map { (it as SlashRow.Item).item.name })
         assertEquals(listOf("review", "compact", "init"), menu.sections[1].rows.map { (it as SlashRow.Item).item.name })
-        assertEquals(listOf("compact"), slash(typed("/co")).rows.map { (it as SlashRow.Item).item.name })
+        assertEquals(listOf("compact"), slash(typed("/comp")).rows.filterIsInstance<SlashRow.Item>().map { it.item.name })
         assertTrue(slash(typed("/zzz")).sections.isEmpty())
     }
 
@@ -64,7 +66,7 @@ class ComposerAssistTest {
 
     @Test
     fun `a slash opens the menu wherever a word starts`() {
-        assertEquals(listOf("compact"), slash(typed("fix it /co")).rows.map { (it as SlashRow.Item).item.name })
+        assertEquals(listOf("compact"), slash(typed("fix it /compa")).rows.map { (it as SlashRow.Item).item.name })
         assertNull(typed("open src/co").menu)
     }
 
@@ -123,7 +125,7 @@ class ComposerAssistTest {
     @Test
     fun `a skills failure still opens the menu with the agent's commands`() {
         val state = typed("/").let { it.copy(assist = it.assist.copy(skills = emptyList(), skillsFailure = AssistFailure.Failed)) }
-        assertEquals(listOf("Commands", "Model", "Effort", "Mode"), slash(state).sections.map { it.heading })
+        assertEquals(listOf("Commands", "Model", "Effort", "Mode", "Troupe tools"), slash(state).sections.map { it.heading })
     }
 
     @Test
@@ -172,12 +174,55 @@ class ComposerAssistTest {
         assertTrue(state.menu is InlineMenu.Mention)
     }
 
+    private val webhook = ChatMention("s-9", "Webhook retries", "billing-api")
+
     @Test
-    fun `Mention a file adds an at sign as its own word and closes the sheet`() {
-        val state = MenuFakes.attachSheet.copy(draft = ComposerDraft("look at")).reduce(ComposerEvent.Assist(AssistEvent.StartMention))
-        assertEquals("look at @", state.draft.text)
+    fun `the at menu finds chats beside files, five at most`() {
+        val chats = (1..7).map { ChatMention("s-$it", "Login $it", "troupe-web") } + webhook
+        fun mention(text: String) = typed(text).let { it.copy(assist = it.assist.copy(chats = chats)) }.menu as InlineMenu.Mention
+        assertEquals(listOf("s-1", "s-2", "s-3", "s-4", "s-5"), mention("see @").chats.map { it.id })
+        assertEquals(listOf(webhook), mention("see @webh").chats)
+        assertTrue(mention("see @zzz").chats.isEmpty())
+    }
+
+    @Test
+    fun `a chat picked in the at menu takes the place of its word`() {
+        val state = typed("go on from @web").reduce(ComposerEvent.Assist(AssistEvent.PickChat(webhook)))
+        assertEquals("go on from Webhook retries ", state.draft.text)
+        assertEquals("go on from \uE00AWebhook retries\u001Fs-9\uE00B ", state.draft.displayText())
+        assertNull(state.menu)
+    }
+
+    @Test
+    fun `a pick on a page of the sheet goes to the caret as its own word, and the sheet closes on its first view`() {
+        fun picked(event: AssistEvent) = MenuFakes.attachSheet.copy(draft = ComposerDraft("look at"))
+            .reduce(ComposerEvent.Assist(AssistEvent.OpenPage(AddPage.Mention)))
+            .reduce(ComposerEvent.Assist(AssistEvent.SheetQuery("log")))
+            .reduce(ComposerEvent.Assist(event))
+        assertEquals("look at login.ts ", picked(AssistEvent.PickFile(login)).draft.text)
+        assertEquals("look at Webhook retries ", picked(AssistEvent.PickChat(webhook)).draft.text)
+        val state = picked(AssistEvent.PickTool(TROUPE_TOOLS.single { it.id == "canvas" }, null))
+        assertEquals("look at Canvas ", state.draft.text)
         assertNull(state.sheet)
-        assertTrue(state.menu is InlineMenu.Mention)
+        assertNull(state.assist.local.page)
+        assertEquals("", state.assist.local.sheetQuery)
+    }
+
+    @Test
+    fun `a tool asks the agent in words, and takes the place of the slash word`() {
+        val start = typed("draw it /canv")
+        val row = slash(start).rows.first() as SlashRow.Tool
+        val state = start.reduce(ComposerEvent.Assist(AssistEvent.PickTool(row.tool, slash(start).trigger)))
+        assertEquals("draw it Canvas ", state.draft.text)
+        assertEquals(ContentBlock.Text("draw it (Use the canvas tools from the troupe MCP server)"), sent(state.draft).blocks!!.wire.single())
+    }
+
+    @Test
+    fun `the search of a page finds files and chats`() {
+        val page = MenuFakes.assist.copy(chats = listOf(webhook), local = AssistLocal(page = AddPage.Mention, sheetQuery = "webhook"))
+        assertEquals(FileSearch.Loading("webhook"), page.sheetFiles)
+        assertEquals(listOf(webhook), page.sheetChats)
+        assertEquals(emptyList<ChatMention>(), page.copy(local = page.local.copy(sheetQuery = "zzz")).sheetChats)
     }
 
     @Test

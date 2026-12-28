@@ -28,6 +28,8 @@
  *   POST /server/thaw      it goes on where it stopped (SIGCONT)
  *   POST /mark?flow=&name= record a timestamp in marks.jsonl (the suite's timers)
  *   GET  /state            {serverUp, port, hostId, hostName, projects, seededChat}
+ *   POST /skills           {listed}: whether this server lists skills over the socket, which the
+ *                          app needs for its Skills row. A server older than #3436 refuses it
  *   POST /wait?ms=5000     answer after ms (at most 8000): the flows' clock for long waits
  *   POST /gfx?action=reset  `adb shell dumpsys gfxinfo <APP_ID> reset`: frame stats start now
  *   POST /gfx?action=dump&flow=F&name=N   `dumpsys gfxinfo <APP_ID>` into <F>/gfxinfo-<N>.txt and
@@ -42,6 +44,7 @@
  *                          closer together than a flow can send them
  *   POST /agent/start?delayMs=5000&fail=1   how the fake agents answer their next `initialize`:
  *                          after delayMs, and with an error when fail=1. No parameters: at once.
+ *                          steer=1: they take a message into a running turn.
  *                          A running agent is not touched, so restart the server first.
  *   POST /touch?x=91&y=58.2   a finger on that percent of the screen for 60 ms, through the emulator's
  *                          touch screen, so `/device?touches=1` draws it in a recording
@@ -570,6 +573,24 @@ class Fixture {
     }
   }
 
+  /** Asks the way the app asks. Any answer but the skills or the old refusal is an error. */
+  async listsSkills(): Promise<boolean> {
+    const ws = await Ws.open()
+    try {
+      const reply = await ws.request<{ status: number }>('http.invoke', {
+        method: 'GET',
+        path: '/skills'
+      })
+      if (reply.status !== 200) throw new Error(`GET /skills answered ${reply.status}`)
+      return true
+    } catch (error) {
+      if (String(error).includes('HTTP_INVOKE_ROUTE_REFUSED')) return false
+      throw error
+    } finally {
+      ws.close()
+    }
+  }
+
   /** A fresh single-use code, as a link on the emulator's LAN base. */
   async pairingLink(
     access: 'full-control' | 'view-only' = 'full-control'
@@ -1043,6 +1064,8 @@ async function main(): Promise<void> {
           }
           case 'POST /connectors/seed':
             return json(await fixture.seedConnectors(url.searchParams.get('servers') === '1'))
+          case 'POST /skills':
+            return json({ listed: await fixture.listsSkills() })
           case 'POST /server/stop':
             await fixture.stop()
             return json({ serverUp: fixture.up })
@@ -1128,7 +1151,8 @@ async function main(): Promise<void> {
           case 'POST /agent/start': {
             const plan = {
               delayMs: Math.min(Number(url.searchParams.get('delayMs') ?? 0) || 0, 30_000),
-              fail: url.searchParams.get('fail') === '1'
+              fail: url.searchParams.get('fail') === '1',
+              steer: url.searchParams.get('steer') === '1'
             }
             await writeFile(START_PLAN, JSON.stringify(plan))
             note(`agent start ${JSON.stringify(plan)}`)

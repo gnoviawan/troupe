@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.data.domain.ElicitationCard
 import dev.usetroupe.android.core.data.domain.FormFieldKind
 import dev.usetroupe.android.core.data.domain.PermissionCard
 import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.QuestionCard
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
@@ -107,14 +108,15 @@ object ChatMapping {
             model.gone -> ChatPhase.SessionGone
             else -> ChatPhase.Ready
         }
-        val lastPrompt = model?.items?.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced } as? TranscriptItem.UserMessage
+        val lastPrompt = model?.items?.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced && !it.steered } as? TranscriptItem.UserMessage
         val draft = newChatDraft(chatTitle ?: model?.title, lastPrompt?.text)
         if (model == null) return ChatTranscriptUiState(phase = phase, hero = hero, agent = agent, newChatDraft = draft)
         val thinking = thinking(model)
         val writable = canWrite && !model.busy
         val retryable = writable && lastPrompt != null && (lastPrompt.text.isNotBlank() || lastPrompt.attachments.isNotEmpty())
         val all = WorkMapping.rows(model, projection ?: WorkMapping.project(model), agentNames::get)
-        val lastPromptRow = all.indexOfLast { it is TranscriptRow.User }
+        val steered = model.items.mapNotNullTo(HashSet()) { item -> item.key.takeIf { item is TranscriptItem.UserMessage && item.steered } }
+        val lastPromptRow = all.indexOfLast { it is TranscriptRow.User && it.key !in steered }
         // A summary-only handoff turn has no prompt row: it starts at the switch divider.
         val turnStart = all.indexOfLast { it is TranscriptRow.User || it is TranscriptRow.AgentSwitch }
         // Before the first output the turn's rows are an empty work header and caret: the thinking row stands in.
@@ -178,6 +180,7 @@ object ChatMapping {
     /** What a message the host has not echoed waits for. */
     private fun thinking(send: PendingSend, linked: Boolean): Thinking = when (val stage = send.stage) {
         is PendingSend.Stage.Starting -> Thinking(null, if (linked) ThinkingStep.StartingAgent(stage.agent) else ThinkingStep.Connecting)
+        PendingSend.Stage.Reading -> Thinking(null, if (linked) ThinkingStep.ReadingChats else ThinkingStep.Connecting)
         is PendingSend.Stage.Sent -> if (linked) Thinking(stage.atMs) else Thinking(null, ThinkingStep.Connecting)
     }
 
@@ -194,6 +197,7 @@ object ChatMapping {
             when (item) {
                 is TranscriptItem.AssistantText -> item.text.isNotBlank()
                 is TranscriptItem.Thought -> item.text.isNotBlank()
+                is TranscriptItem.UserMessage -> false
                 else -> true
             }
         }
@@ -357,8 +361,11 @@ object ChatMapping {
         return ComposerNotice.TurnError(message = sendError.message, code = sendError.code)
     }
 
-    fun queue(prompt: PromptState): List<UiQueuedPrompt> =
-        prompt.queued.map { UiQueuedPrompt(id = it.id, summary = it.preview, textOnly = it.textOnly, editText = it.displayText) }
+    /** The queue of [prompt], and behind it the messages whose named chats are still being read. */
+    fun queue(prompt: PromptState, reading: List<QueuedPrompt>): List<UiQueuedPrompt> = prompt.queued.map { it.row() } + reading.map { it.row(reading = true) }
+
+    private fun QueuedPrompt.row(reading: Boolean = false) =
+        UiQueuedPrompt(id = id, summary = preview, textOnly = textOnly, editText = displayText, reading = reading)
 
     /**
      * `selector-model.ts` `agentGroup`: an agent the host has not installed is Install; an

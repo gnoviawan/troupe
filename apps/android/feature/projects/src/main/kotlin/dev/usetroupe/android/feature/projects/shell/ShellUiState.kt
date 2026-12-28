@@ -26,10 +26,10 @@ data class ProjectEntry(
     val name: String,
     val color: ProjectColor = ProjectColor.Blue,
     val isCurrent: Boolean = false,
-    /** The host default: new clients start here. */
+    /** The default project: new devices start here. */
     val isDefault: Boolean = false,
     val archived: Boolean = false,
-    /** A pathless project cannot become the host default. */
+    /** A pathless project cannot become the default one. */
     val hasPath: Boolean = true,
 ) {
     val letter: String get() = name.trim().take(1).uppercase(Locale.ROOT)
@@ -175,6 +175,8 @@ data class SearchUi(
     val rows: List<ChatRowUi> = emptyList(),
     /** The chat list arrived: only then can no rows mean nothing matches. */
     val loaded: Boolean = false,
+    /** Counts the times the page was opened: another one starts with a new field. */
+    val opening: Int = 0,
 )
 
 /** Where a new chat from Home's composer goes: a project, or a quick chat when [projectId] is null. */
@@ -277,4 +279,6 @@ data class ShellUiState(
     val announcement: String? = null,
     /** The toast over the shell, e.g. a rename the host refused. */
     val toast: ShellToast? = null,
+    /** This phone may change things on the computer; false once the connection said view only. */
+    val canWrite: Boolean = true,
 )

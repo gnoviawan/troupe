@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
@@ -29,6 +30,7 @@ import kotlinx.coroutines.launch
  *   and [TranscriptRepository.turnEnds].
  * - [actions] mutates: new chat, send and queue, stop, permission and question answers, reopen,
  *   and a chat's rename, delete and close, which show in [chats] at once.
+ * - [catalogs] is what each agent offers before it has a chat.
  * - [chatDetails], [changes] and [answers] are for a chat list: what each chat asks and does, a
  *   project's uncommitted changes, and answering without opening the chat. Pins and the archive are in [chats].
  * - [settings] is what the app settings of every device say on this host.
@@ -56,6 +58,8 @@ class HostDomain(
     idFactory: () -> String = ::randomUuid,
     handoff: HandoffBuilder = HandoffBuilder.DraftOnly,
     snapshots: HostSnapshots? = null,
+    /** This phone's id on the host, once signed in. */
+    deviceId: () -> String? = { null },
 ) {
     val projects: ProjectsRepository = ProjectsRepository(link, scope)
 
@@ -73,6 +77,8 @@ class HostDomain(
 
     val picker: PickerRepository = PickerRepository(link, scope)
 
+    val catalogs: AgentCatalogs = AgentCatalogs(link, deviceId, clock)
+
     val settings: AppSettingsRepository = AppSettingsRepository(link, scope)
 
     val transcript: TranscriptRepository =
@@ -89,10 +95,20 @@ class HostDomain(
         idFactory = idFactory,
         turnEnds = transcript.turnEnds,
         hostBusy = { chatId -> chats.chats.value.any { it.id == chatId && it.busy } },
+        steerLanded = { chatId, steerId ->
+            val key = TranscriptFold.steerKey(steerId)
+            if (transcript.shows(chatId, key)) {
+                true
+            } else {
+                val page = link.readTail(chatId)
+                if (page is WsResult.Failed) null else page.okOrNull()?.messages.orEmpty().any { it.id == key }
+            }
+        },
         chats = chats,
         onQuestionSettled = transcript::settleQuestion,
         onElicitationSettled = transcript::settleElicitation,
         connectors = connectorList,
+        onAgentControls = catalogs::keep,
     )
 
     val connectors: HostConnectors = HostConnectors(link, scope, connectorList, agents, picker, actions, transcript::settleInstall)

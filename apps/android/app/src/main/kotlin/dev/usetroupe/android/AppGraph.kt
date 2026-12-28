@@ -8,6 +8,9 @@ import dev.usetroupe.android.core.data.session.ConnectionSettings
 import dev.usetroupe.android.core.data.session.DictationSettings
 import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
 import dev.usetroupe.android.core.data.session.InMemoryDictationSettings
+import dev.usetroupe.android.core.data.session.InMemoryLaunchPicksStore
+import dev.usetroupe.android.core.data.session.LaunchPicksStore
+import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.hosts.HostsPort
 import dev.usetroupe.android.nav.LastPlaceStore
 import dev.usetroupe.android.session.SessionPort
@@ -40,11 +43,17 @@ interface AppGraph {
     /** Terminal names, typed commands and snapshots kept on this phone. */
     val terminalNotes: TerminalNotes get() = InMemoryTerminalNotes()
 
+    /** Keeps unsent messages while the app is closed; the benchmark graphs keep none. */
+    val drafts: DraftKeeper? get() = null
+
     /** Light or dark, from Preferences. */
     val appearance: AppearanceSettings get() = DefaultAppearance
 
     /** The language the user dictates in. */
     val dictation: DictationSettings get() = DefaultDictation
+
+    /** The agent, model, effort and mode last picked in each project. */
+    val launchPicks: LaunchPicksStore get() = InMemoryLaunchPicksStore()
 
     /** The name this phone gives a computer when it pairs (connect-relay §1.3), at most 80 characters. */
     val deviceName: String get() = (Build.MODEL ?: "Android").take(80)

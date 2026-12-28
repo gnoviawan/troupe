@@ -3,7 +3,9 @@ package dev.usetroupe.android.fakes
 import dev.usetroupe.android.connect.SignInPort
 import dev.usetroupe.android.connect.SignInState
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
+import dev.usetroupe.android.core.data.workspace.WorktreeApi
 import dev.usetroupe.android.core.data.domain.AgentStatus
+import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SwitchBlock
@@ -48,6 +50,7 @@ import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import dev.usetroupe.android.core.net.ws.WsResult
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.StoredAgentConfig
+import dev.usetroupe.android.core.data.domain.SteeringPrompt
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
@@ -85,9 +88,12 @@ import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import dev.usetroupe.android.session.SubagentStopResult
 import dev.usetroupe.android.ui.followLink
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -443,7 +449,7 @@ class FakeSignIn : SignInPort {
 class FakeSessions(workspace: HostWorkspace? = null, link: LinkState = LinkState.Connected(write = true)) : SessionPort {
     override val links = MutableStateFlow(if (workspace != null) mapOf(workspace.hostId to link) else emptyMap())
     override val activeHostId = MutableStateFlow(workspace?.hostId)
-    override val shownLink = followLink(links, activeHostId) { Fixtures.NOW }
+    override val shownLink = followLink(links, activeHostId, onScreen = flowOf(true)) { Fixtures.NOW }
     override val workspace = MutableStateFlow(workspace)
     val visible = mutableListOf<Pair<String, List<SessionId>>>()
 
@@ -488,6 +494,7 @@ class FakeWorkspace(
     override val chatsLoaded = MutableStateFlow(true)
     override val agentEntries = MutableStateFlow(entries)
     override val cards = MutableStateFlow(false)
+    override val cardsKnown = MutableStateFlow(true)
 
     /** Set to have the computer refuse the cards setting. */
     var refusesCards = false
@@ -608,6 +615,17 @@ class FakeWorkspace(
     /** Holds the answer to a [storedControls] read back. */
     var beforeStoredControls: suspend () -> Unit = {}
 
+    /** What the computer has of a chat that is not open, by session; one that is not here cannot be read. */
+    val tails = mutableMapOf<String, TranscriptModel>()
+
+    /** Runs before a [chatTail] is answered. */
+    var beforeTail: suspend (String) -> Unit = {}
+
+    override suspend fun chatTail(chatId: SessionId, messages: Int): TranscriptModel? {
+        beforeTail(chatId.value)
+        return tails[chatId.value]
+    }
+
     override suspend fun storedControls(chatId: SessionId): SessionControls? {
         beforeStoredControls()
         return historyControls[chatId.value]
@@ -638,6 +656,30 @@ class FakeWorkspace(
         }
         run(chatId.value, agentId, turnId)
         return SubmitResult.Sent(turnId)
+    }
+
+    /** The chats' agent takes messages into its running turn. */
+    val steerable = MutableStateFlow(false)
+
+    /** Each message steered into a turn, as (text, blocks). */
+    val steers = mutableListOf<Pair<String, PromptBlocks?>>()
+
+    override fun canSteer(chatId: SessionId): Flow<Boolean> = steerable
+
+    override fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?): SubmitResult? {
+        val flow = promptFlow(chatId.value)
+        if (!flow.value.running) return null
+        steers += text to blocks
+        val item = QueuedPrompt("s-${steers.size}", text, Fixtures.NOW, blocks)
+        flow.update { it.copy(steering = it.steering + SteeringPrompt(item)) }
+        return SubmitResult.Steering(item.id)
+    }
+
+    override fun steerQueued(chatId: SessionId, queuedId: String) {
+        val flow = promptFlow(chatId.value)
+        val item = flow.value.queued.first { it.id == queuedId }
+        flow.update { it.copy(queued = it.queued - item) }
+        steer(chatId, AgentId("agent-1"), item.text, item.blocks)
     }
 
     /** [chatId]'s turn [turnId] is open, as the domain leaves it after a send. */
@@ -755,6 +797,27 @@ class FakeWorkspace(
     /** The (model id, effort) each [newChat] asked for, in [newChats]'s order. */
     val newChatPicks = mutableListOf<Pair<String?, Pair<String, JsonPrimitive>?>>()
 
+    /** The (folder, mode id) each [newChat] asked for; a null folder is the project's own. */
+    val newChatPlaces = mutableListOf<Pair<String?, String?>>()
+
+    /** Whether the user picked the mode of each [newChat]. */
+    val newChatModesPicked = mutableListOf<Boolean>()
+
+    /** The project's worktrees, over whatever the test answers; null is a computer without the routes. */
+    override var worktrees: WorktreeApi? = null
+
+    override val agentCatalogs = MutableStateFlow<Map<String, SessionControls>>(emptyMap())
+
+    /** What the agent answers when it is asked for what it offers; null is a computer that cannot ask. */
+    var askResult: AskResult? = null
+    val asked = mutableListOf<String>()
+
+    override suspend fun askAgent(project: Project, entry: ComposerAgentEntry): AskResult? {
+        asked += entry.configId
+        agentStart()
+        return askResult.also { if (it is AskResult.Offered) agentCatalogs.value += entry.configId to it.controls }
+    }
+
     override suspend fun newChat(
         project: Project?,
         entry: ComposerAgentEntry,
@@ -763,7 +826,12 @@ class FakeWorkspace(
         blocks: PromptBlocks?,
         effort: Pair<String, JsonPrimitive>?,
         turnId: TurnId,
+        cwd: String?,
+        modeId: String?,
+        modePicked: Boolean,
     ): NewChatResult {
+        newChatPlaces += cwd to modeId
+        newChatModesPicked += modePicked
         newChats += project to draft
         newChatBlocks += blocks
         newChatPicks += modelId to effort
@@ -824,8 +892,12 @@ class FakeWorkspace(
     val projectRenames = mutableListOf<Pair<String, String>>()
     var projectRenameResult: RenameProjectResult = RenameProjectResult.Renamed
 
+    /** Holds the answer of a project rename back. */
+    var projectRenameGate: CompletableDeferred<Unit>? = null
+
     override suspend fun renameProject(projectId: ProjectId, name: String): RenameProjectResult {
         projectRenames += projectId.value to name
+        projectRenameGate?.await()
         return projectRenameResult
     }
 
