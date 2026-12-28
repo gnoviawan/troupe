@@ -189,7 +189,11 @@ private object ComposerStack : MultiContentMeasurePolicy {
 
         val held = leastFirst + if (first == null || first === asks) 0 else gap
         val composer = card.single().take(maxOf(left - held, leastCard), space = 0)
-        val asked = asks?.takeIf { leastFirst <= left }?.take(left, space = 0)
+        // Measured also when it cannot show: a part that is asked for its height and then left alone never settles.
+        val asked = when {
+            leastFirst <= left -> asks?.take(left, space = 0)
+            else -> null.also { asks?.measure(Constraints.fixedWidth(width)) }
+        }
         val cards = above.mapNotNull { if (it === first) it.take(left - gap) else it.takeIfItFits() }
         val banners = banner.mapNotNull { it.takeIfItFits() }
         val docked = dock.map { it.take(left, space = 0) }
