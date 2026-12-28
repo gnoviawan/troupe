@@ -1682,7 +1682,8 @@ class ChatViewModel(
             "but reopening this chat reconnects to the original agent."
 
         /** Failures without a message that Retry could send. */
-        private val NOTHING_TO_SEND_AGAIN = setOf(QUESTION_FAILED, ANSWERED_ELSEWHERE, STOP_FAILED, TURN_NOT_STOPPED)
+        private val NOTHING_TO_SEND_AGAIN =
+            setOf(QUESTION_FAILED, ANSWERED_ELSEWHERE, STOP_FAILED, TURN_NOT_STOPPED, SWITCH_REFUSED, SWITCH_SAVED_TITLE)
 
         fun switchRefusal(block: SwitchBlock): String = "$SWITCH_PREFIX ${block.reason}"
         const val TICK_MS = 1_000L
