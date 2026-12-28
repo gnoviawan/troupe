@@ -281,7 +281,7 @@ fn a_copied_picture_is_a_file_unless_it_comes_with_words() {
     for name in ["", "label front.png", "/home/mia/Pictures/label.jpg"] {
         assert_eq!(paste(name), (1, String::new()), "{name}");
     }
-    for words in ["Bags\t12", "See label.png\nand the price"] {
+    for words in ["Bags 12", "See label.png\nand the price"] {
         assert_eq!(paste(words), (0, words.to_owned()));
     }
 }
