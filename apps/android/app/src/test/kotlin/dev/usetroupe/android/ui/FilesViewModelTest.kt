@@ -241,6 +241,15 @@ class FilesViewModelTest {
         fromAChat.vm.show(FilesSegment.Files)
         fromAChat.look()
         assertEquals("the page another tab asked for", FilesSegment.Files, fromAChat.ui.segment)
+
+        val first = CompletableDeferred<Unit>()
+        val inAFolder = harness(api = FakeWorkspaceApi().apply {
+            disk["README.md"] = "edited"
+            beforeStatus = { first.await() }
+        })
+        inAFolder.vm.onEvent(FilesEvent.Open(inAFolder.ui.tree.rows.single { it.name == "docs" }))
+        first.complete(Unit)
+        assertEquals("a folder opened before the first answer", FilesSegment.Files, inAFolder.ui.segment)
     }
 
     @Test
@@ -508,6 +517,69 @@ class FilesViewModelTest {
         h.sessions.setLink(LinkState.Connected(write = true))
         assertFalse(h.ui.away)
         assertEquals(listOf("README.md", "notes.md"), h.ui.changes.rows.map { it.name })
+    }
+
+    @Test
+    fun aReadWithoutAnAnswerWhileConnectedSaysThatTheListMayBeOld() = runTest(main.dispatcher) {
+        val h = harness()
+        h.host.disk["README.md"] = "edited"
+        h.look()
+        h.host.readFailure = WorkspaceResult.Failed(WorkspaceCodes.UNREACHABLE, "The computer did not answer.")
+        h.look()
+        assertFalse(h.ui.away)
+        assertEquals(listOf("README.md"), h.ui.changes.rows.map { it.name })
+        assertEquals(GitTrouble("studio-mac did not answer. This list may be old."), h.ui.changes.trouble)
+        assertEquals("studio-mac did not answer. This list may be old.", h.ui.notice)
+
+        h.host.readFailure = null
+        h.look()
+        assertNull(h.ui.changes.trouble)
+        assertNull(h.ui.notice)
+    }
+
+    @Test
+    fun anAnswerLostInADropTheHeaderDoesNotSayIsAskedAgain() = runTest(main.dispatcher) {
+        val h = harness()
+        h.host.disk["README.md"] = "edited"
+        h.look()
+        backgroundScope.launch { h.vm.follow() }
+        h.host.readFailure = WorkspaceResult.Failed(WorkspaceCodes.UNREACHABLE, "The computer did not answer.")
+        h.look()
+        assertNotNull(h.ui.changes.trouble)
+        assertNotNull(h.ui.notice)
+
+        h.sessions.setLink(LinkState.Reconnecting(1))
+        assertFalse("less than a second is not said", h.ui.away)
+        val answer = CompletableDeferred<Unit>()
+        h.host.readFailure = null
+        h.host.beforeStatus = { answer.await() }
+        h.host.disk["notes.md"] = "written meanwhile"
+        h.sessions.setLink(LinkState.Connected(write = true))
+        assertNull("gone before the answer", h.ui.changes.trouble)
+        assertNull(h.ui.notice)
+
+        answer.complete(Unit)
+        assertEquals(listOf("README.md", "notes.md"), h.ui.changes.rows.map { it.name })
+    }
+
+    @Test
+    fun nothingIsReadWithTheAppInTheBackAndOnceWhenItComesBack() = runTest(main.dispatcher) {
+        val h = harness()
+        var reads = 0
+        h.host.beforeStatus = { reads++ }
+        val front = backgroundScope.launch { h.vm.follow() }
+        assertEquals("opening read it", 0, reads)
+
+        front.cancel()
+        h.host.disk["README.md"] = "edited"
+        h.sessions.setLink(LinkState.Offline)
+        h.sessions.setLink(LinkState.Connected(write = true))
+        assertEquals(0, reads)
+        assertEquals(0, h.ui.changeCount)
+
+        backgroundScope.launch { h.vm.follow() }
+        assertEquals(1, reads)
+        assertEquals(listOf("README.md"), h.ui.changes.rows.map { it.name })
     }
 
     @Test

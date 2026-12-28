@@ -27,6 +27,7 @@ uses the fake ACP agent and a seeded project. Each user journey is a Maestro flo
      | `POST /chats/create?prompt=P&project=ID&subdir=D` | Makes a chat in project ID (alpha-app without one) whose first prompt is P; `subdir=composer-row-e2e` gives it the fake's modes, model and effort options. A turn still running after 5 s, such as one waiting on a permission, keeps running |
      | `GET /chats`, `POST /chats/rename`    | Lists the host's chats, or renames one as another device would    |
      | `POST /chats/archive?sessionId=S&archived=1` | Archives a chat as the desktop does; `archived=0` brings it back |
+     | `GET /chats/places`                   | The pins and the archive the host holds, and whether it has a layout for them |
      | `POST /server/restart?downMs=N`       | Kills the server, waits N ms, then starts it on the same state    |
      | `POST /server/stop`, `/server/start`  | Stops or starts the server                                        |
      | `POST /devices/ask?name=N`            | Another device pairs and waits: `{name, code}` with the digits it shows |
@@ -34,6 +35,7 @@ uses the fake ACP agent and a seeded project. Each user journey is a Maestro flo
      | `POST /repo/write?path=P`             | Adds a line to that file of alpha-app, as an agent would          |
     | `POST /repo/check?title=T&committed=F&left=G` | Compares alpha-app's last commit (title, files) and its changed files on disk; a difference fails the flow |
      | `POST /skills`                        | Whether the server lists skills over the socket (`{listed}`). The `settings` flow then expects the Skills row, or expects none |
+     | `POST /subagents?enabled=1&maxRunning=N` | The server's own subagent settings, `{enabled, maxRunning, maxDepth}`: once they are as asked, or after 5 s as they are then |
      | `POST /wait?ms=N`                     | Sleeps (Maestro has no sleep command)                             |
      | `POST /mark?flow=F&name=N`            | Adds a timestamp to `marks.jsonl` for the suite timers            |
      | `POST /gfx?action=reset`              | Runs `adb shell dumpsys gfxinfo <APP_ID> reset` on the runner, so frame stats start now |
@@ -104,7 +106,7 @@ The `shell` flow runs right after `pair`. It covers the U02 shell: the tab bar, 
 from the avatar, a chat that needs you, the header's picks, the one-line composer and back.
 Its screenshots are `shell-home`, `composer-agent`, `tab-terminal`, `tab-files`,
 `tab-github`, `tab-chats`, `settings-avatar`, `needs-you`, `needs-you-open`,
-`needs-you-answered`, `show-beta`, `show-alpha`, `show-all`, `composer-typed`,
+`needs-you-answered`, `show-beta`, `show-alpha`, `show-all`, `view-focus`, `view-projects`, `composer-typed`,
 `composer-reply`, `back-chat`, `back-tab`, `back-exit` and `back-relaunch`. Its review video
 is `shell/U02-review.mp4` in the logs artifact.
 
@@ -112,7 +114,8 @@ Flows after the lanes:
 
 | Flow           | Covers                                                    | Screenshots                                                                                     |
 | -------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `chat-actions` | A chat row's Rename, Close and Delete; the default project (M4)  | see the flow's header comment                                                                   |
+| `chat-actions` | A chat's menu: Rename, Pin, Close and Delete; the default project (M4)  | see the flow's header comment                                                                   |
+| `swipe-archive` | V22: a row swiped away on Home, Undo, the same from the chat's menu, and Unarchive from search; the host has each | `swiped`, `undone`, `menu-archived`, `search-archived` |
 | `dead-ui`      | U01: a changed file opens its diff, a subagent opens as a chat, no row that does nothing | `diff`, `diff-next`, `subagent`, `subagent-back`, `more-sheet`, `switcher`, `drawer`; video `U01-review.mp4` in the logs artifact |
 | `terminal`     | U07b: the Terminal tab opens a real shell in alpha-app's folder, takes keys, Ctrl-C, an output flood and the exit | `terminal-list`, `terminal-snapshots`, `terminal-new`, `terminal-hello`, `terminal-ctrl-c`, `terminal-flood`, `terminal-exited`, `terminal-actions`, `terminal-list-after`; videos `U07b-review.mp4` and `U07b-review-exit.mp4` and `terminal/gfxinfo-flood.txt` in the logs artifact |
 | `chat-states`  | C1: a chat made on another device: its models in the chip and the Agent sheet, a markdown reply with a long URL, thinking, a failed turn, the idle strip, typing, and a JPEG attached from the photo picker | `states-markdown`, `states-markdown-2`, `states-agent-sheet`, `states-thinking`, `states-failed`, `states-strip-idle`, `states-composer-typing`, `states-attach`, `states-attach-sent`; video `C1-review.mp4` in the logs artifact |
@@ -125,6 +128,7 @@ Flows after the lanes:
 | `connectors-composer` | V15: a connector turned off behind the composer's + does not reach the chat that starts next; turned on again in that chat, Restart chat gives it to it | `connectors-page`, `connectors-off`, `connectors-old-list`, `connectors-restarted` |
 | `install-request` | V17: an agent asks to install a connector: declined, answered in your own words, and read and installed | `install-asked`, `install-typed`, `install-review`, `install-done` |
 | `launch-worktree` | V07: a chat starts in a new worktree from main, names its branch in the header, and the next New chat lists that worktree with the chat that uses it | `launch-work-on`, `launch-new-worktree`, `launch-worktree-chat`, `launch-worktree-listed` |
+| `agents-accounts` | V32: Settings opens Agents (the fake agents are ready), Accounts and usage with the first step of adding one, and Subagents, where one more may work at once. The server is asked after each change, and it goes back to what it was | `agents-list`, `agents-accounts`, `agents-add-account`, `subagents`, `subagents-five`, `subagents-off`, `subagents-row` |
 
 ### Terminal flow
 
@@ -192,7 +196,7 @@ Selector notes:
   composer's "Start a task", its agent pill ("<model>. <effort>. <agent>", or "Default model.
   <agent>" while the model is not known) and "Start chat". A chat row
   reads "<title>, <status>, <project>, <what it does>, <time>": a tap opens it, a long press
-  (`longPressOn`) opens its actions. In a chat: "Back", "More options" (the chat's actions), "Message",
+  (`longPressOn`) opens its actions. In a chat: "Back", "Chat menu" (the chat's actions), "Message",
   "Send message" and "Cancel turn".
 - Sheets draw in the app's window, so the screen under a sheet stays in the hierarchy.
   Pick a sheet row with `below: "<sheet title>"` when the screen behind shows the same

@@ -1,0 +1,19 @@
+# On Home: lays it out as VIEW ("Inbox", "By project" or "Focus") from the sheet behind the header.
+appId: ${APP_ID}
+---
+- tapOn: "(?s).*\\. Change"
+- extendedWaitUntil:
+    visible: "Show"
+    timeout: 10000
+- scrollUntilVisible:
+    element: "${VIEW}"
+    direction: DOWN
+- tapOn: "${VIEW}"
+- runFlow:
+    when:
+      visible: "View"
+    commands:
+      - back
+- extendedWaitUntil:
+    notVisible: "View"
+    timeout: 10000

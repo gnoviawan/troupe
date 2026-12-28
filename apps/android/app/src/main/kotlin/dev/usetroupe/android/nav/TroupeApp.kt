@@ -4,9 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -14,7 +13,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -25,9 +23,13 @@ import dev.usetroupe.android.core.design.TroupeToast
 import dev.usetroupe.android.feature.hosts.DevicePendingScreen
 import dev.usetroupe.android.feature.hosts.OfflineHostScreen
 import dev.usetroupe.android.feature.hosts.RemotePolicyOffScreen
+import dev.usetroupe.android.feature.projects.shell.LocalToastFloor
 import dev.usetroupe.android.feature.projects.shell.ShellOverlays
 import dev.usetroupe.android.feature.projects.shell.Tab
+import dev.usetroupe.android.feature.projects.shell.ToastFloor
 import dev.usetroupe.android.feature.projects.shell.TroupeTabBar
+import dev.usetroupe.android.feature.projects.shell.overToastFloor
+import dev.usetroupe.android.feature.projects.shell.toastFloor
 import dev.usetroupe.android.ui.Gate
 import dev.usetroupe.android.ui.HostCover
 
@@ -92,26 +94,28 @@ fun TroupeApp(
     BackHandler(enabled = gate == Gate.Shell && nav.tabs.current != Tab.Chats && nav.tabs.visible.size == 1) {
         nav.showTab(Tab.Chats)
     }
-    Box(Modifier.fillMaxSize()) {
-        val motion = rememberNavMotion()
-        NavDisplay(
-            backStack = visible,
-            entryDecorators = rememberScreenDecorators(),
-            transitionSpec = motion.change,
-            popTransitionSpec = motion.change,
-            predictivePopTransitionSpec = motion.swipeBack,
-            onBack = {
-                motion.onBack()
-                if (!nav.back(gate)) onExit()
-            },
-            entryProvider = { route -> routeEntry(route) { Page(app, route) } },
-        )
-        if (gate == Gate.Shell) {
-            ShellCover(app, covering = top?.inWorkspace == true)
-            val shell by vms.shell.state.collectAsStateWithLifecycle()
-            ShellOverlays(shell, app.onShell, changes = { vms.shell.projectChanges.collectAsStateWithLifecycle().value })
-            val notice by vms.connectors.toast.collectAsStateWithLifecycle()
-            TroupeToast(notice, vms.connectors::toastGone, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 44.dp))
+    CompositionLocalProvider(LocalToastFloor provides remember { ToastFloor() }) {
+        Box(Modifier.fillMaxSize()) {
+            val motion = rememberNavMotion()
+            NavDisplay(
+                backStack = visible,
+                entryDecorators = rememberScreenDecorators(),
+                transitionSpec = motion.change,
+                popTransitionSpec = motion.change,
+                predictivePopTransitionSpec = motion.swipeBack,
+                onBack = {
+                    motion.onBack()
+                    if (!nav.back(gate)) onExit()
+                },
+                entryProvider = { route -> routeEntry(route) { Page(app, route) } },
+            )
+            if (gate == Gate.Shell) {
+                ShellCover(app, covering = top?.inWorkspace == true)
+                val shell by vms.shell.state.collectAsStateWithLifecycle()
+                ShellOverlays(shell, app.onShell, changes = { vms.shell.projectChanges.collectAsStateWithLifecycle().value })
+                val notice by vms.connectors.toast.collectAsStateWithLifecycle()
+                TroupeToast(notice, vms.connectors::toastGone, Modifier.align(Alignment.BottomCenter).overToastFloor())
+            }
         }
     }
 }
@@ -136,7 +140,9 @@ private fun TabPage(app: NavScope, tab: Tab) {
     val lifecycle = LocalLifecycleOwner.current
     LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { app.vms.home.followFailures() } }
     val shell by app.vms.shell.state.collectAsStateWithLifecycle()
-    val tabBar = @Composable { TroupeTabBar(current = tab, attentionCount = shell.attentionCount, onSelect = app.nav::selectTab) }
+    val tabBar = @Composable {
+        TroupeTabBar(current = tab, attentionCount = shell.attentionCount, onSelect = app.nav::selectTab, modifier = Modifier.toastFloor())
+    }
     when (tab) {
         Tab.Chats -> HomeTab(app, shell, tabBar)
         Tab.Terminal -> TerminalTab(app, shell, tabBar)

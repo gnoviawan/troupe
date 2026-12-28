@@ -54,7 +54,23 @@ enum class HomePage(val home: HomeUi, val scope: ScopeUi = ScopeUi("All chats", 
     EMPTY(HomeSamples.home(HomeSamples.input(HomeSamples.chats.filter { it.projectId != "docs-site" }).copy(filter = ChatFilter.Project("docs-site"))), ScopeUi("docs-site", "Studio", branch = "main")),
     LOADING(HomeUi()),
     AWAY_NOTHING_KEPT(HomeUi(HomeBody.Away("Studio")), ScopeUi("All chats", "Studio", ScopeLink.Offline), "Studio is offline"),
+    B(HomeSamples.home(HomeSamples.byProject)),
+    C(HomeSamples.home(HomeSamples.input().copy(view = HomeView.Focus))),
+    C_LONG(HomeSamples.home(HomeSamples.input(HomeSamples.withScript).copy(view = HomeView.Focus))),
+    C_WORKING(HomeSamples.home(HomeSamples.input(HomeSamples.chats.filter { it.status == RowStatus.Working || it.status == RowStatus.Idle }).copy(view = HomeView.Focus))),
+    C_FAILED(HomeSamples.home(HomeSamples.input(HomeSamples.chats.filter { it.status == RowStatus.Failed || it.status == RowStatus.Idle }).copy(view = HomeView.Focus))),
+    C_NOW(HomeSamples.home(HomeSamples.input(details = emptyMap()).copy(view = HomeView.Focus))),
     LONG_WORDS(HomeSamples.home(HomeSamples.input(longWords(), longWordsDetails()))),
+    B_LONG_WORDS(
+        HomeSamples.home(
+            HomeSamples.input(longWords()).copy(
+                view = HomeView.ByProject,
+                projects = listOf(ProjectEntry(id = PROJECT_40, name = PROJECT_40, isCurrent = true)),
+                changes = mapOf(PROJECT_40 to DiffStat(12_840, 3_207)),
+            ),
+        ),
+    ),
+    C_LONG_WORDS(HomeSamples.home(HomeSamples.input(longWords(), longWordsDetails()).copy(view = HomeView.Focus))),
 }
 
 private fun answer(of: (ChatAsk) -> HomeAnswer) = mapOf("cache" to of(HomeSamples.details.getValue("cache").ask!!))
@@ -87,7 +103,12 @@ class HomeScreenshotTest(private val page: HomePage) {
     val composeRule = createComposeRule()
 
     private fun capture(name: String, dark: Boolean = true, fontScale: Float = 1f) {
-        val waiting = (page.home.body as? HomeBody.Inbox)?.groups?.firstOrNull { it.kind == HomeGroupKind.NeedsYou }?.chats?.size ?: 0
+        val waiting = when (val body = page.home.body) {
+            is HomeBody.Inbox -> body.groups.firstOrNull { it.kind == HomeGroupKind.NeedsYou }?.chats?.size ?: 0
+            is HomeBody.Projects -> body.groups.sumOf { group -> group.chats.count { it.status == RowStatus.NeedsYou || it.status == RowStatus.Failed } }
+            is HomeBody.Focus -> body.cards.count { it.row.status != RowStatus.Working }
+            else -> 0
+        }
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {

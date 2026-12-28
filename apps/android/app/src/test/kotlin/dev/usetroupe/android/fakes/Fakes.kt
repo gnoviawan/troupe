@@ -55,6 +55,7 @@ import dev.usetroupe.android.core.data.host.StoredRoute
 import dev.usetroupe.android.core.data.workspace.BugReportApi
 import dev.usetroupe.android.core.data.workspace.GitDiffStat
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
+import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ChatAsk
 import dev.usetroupe.android.core.model.ChatDetail
@@ -524,11 +525,14 @@ class FakeWorkspace(
     override fun changesIn(folder: String): StateFlow<GitDiffStat?> = changes.getOrPut(folder) { MutableStateFlow(null) }
 
     override val noLayoutYet = MutableStateFlow(false)
+    override val movingChats = MutableStateFlow<Map<SessionId, AccountId>>(emptyMap())
+    override val restartingChats = MutableStateFlow<Set<SessionId>>(emptySet())
 
     /** `setPinned` and `setArchived` calls, and what the computer says to them. */
     val pins = mutableListOf<Pair<String, Boolean>>()
     val archives = mutableListOf<Pair<String, Boolean>>()
     var placeResult: PlaceResult = PlaceResult.Saved
+    var archiveGate: CompletableDeferred<Unit>? = null
 
     override suspend fun setPinned(chatId: SessionId, pinned: Boolean): PlaceResult {
         pins += chatId.value to pinned
@@ -538,6 +542,7 @@ class FakeWorkspace(
 
     override suspend fun setArchived(chatId: SessionId, archived: Boolean): PlaceResult {
         archives += chatId.value to archived
+        archiveGate?.await()
         if (placeResult == PlaceResult.Saved) place(chatId) { it.copy(archivedAt = if (archived) Fixtures.NOW else null) }
         return placeResult
     }
@@ -915,9 +920,11 @@ class FakeWorkspace(
         return deleteResult
     }
 
+    var closeResult: CloseResult = CloseResult.Closed
+
     override suspend fun closeChat(chatId: SessionId): CloseResult {
         closes += chatId.value
-        return CloseResult.Closed
+        return closeResult
     }
 
     override suspend fun setDefaultProject(projectId: ProjectId): SetDefaultResult {

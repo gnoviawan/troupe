@@ -26,6 +26,7 @@ import dev.usetroupe.android.core.data.session.ProcessForegroundSignal
 import dev.usetroupe.android.core.data.session.RepositoryHostCredentialStore
 import dev.usetroupe.android.core.data.session.RoomSessionStore
 import dev.usetroupe.android.core.data.session.asHostDirectory
+import dev.usetroupe.android.core.data.session.SignInAgents
 import dev.usetroupe.android.core.data.session.create
 import dev.usetroupe.android.core.model.DeviceId
 import dev.usetroupe.android.core.net.connect.ConnectClient
@@ -147,6 +148,7 @@ class AppContainer(context: Context) : AppGraph {
         manager = manager,
         cacheFor = { hostId -> ChatCacheTranscriptCache(chatCache, hostId) },
         snapshots = snapshots,
+        signIns = runBlocking(Dispatchers.IO) { SignInAgents.create(app) },
         scope = appScope,
     )
 
