@@ -39,8 +39,10 @@ impl State {
         log::warn!("[chat] an answer was refused: {}: {}", e.code, e.message);
         let resolved = e.code == "already_resolved";
         let is_permission = matches!(&answer, Answer::Permission { .. });
+        // The link dropped with it, and the crew's card says that the host may have it.
+        let mut on_a_card = false;
         if let Answer::Permission { pending, .. } = &answer {
-            self.crew_answer_refused(&pending.request_id, &e);
+            on_a_card = self.crew_answer_refused(&pending.request_id, &e);
         }
         // The host closed the request while the answer was out: there is nothing to try again.
         let closed = self.session.chat.acp.closed_consents.iter().any(|id| id == answer.request().0);
@@ -56,7 +58,7 @@ impl State {
             Answer::Elicitation { .. } => None,
         };
         self.acp_step(Event::AnswerFailed(answer, e.message.clone(), Some(e.code.clone())));
-        if closed && !resolved {
+        if on_a_card || closed && !resolved {
             return;
         }
         if resolved && is_permission {

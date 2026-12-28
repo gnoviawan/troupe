@@ -1,8 +1,13 @@
-//! Requests that the crew's card can't answer, and one beside a question, for the snapshot runner.
+//! Requests that the crew's card can't answer, one beside a question, and one whose answer was lost,
+//! for the snapshot runner.
 
+use model::crew_requests::Act;
 use serde_json::{json, Value};
+use troupe_protocol::ws::WsError;
 
 use super::approval_scenes::{chat_scene, request};
+use super::approvals::ApprovalCall;
+use crate::sync::CLOSED;
 use crate::State;
 
 /// `entry` with only the answers that its AI keeps for good, so the crew's card has no button for it.
@@ -86,4 +91,17 @@ pub(super) fn questioned(s: &mut State, chat: &str) {
 pub fn work_question_scene(s: &mut State) {
     super::work_scenes::work_asked_scene(s);
     questioned(s, "shop-raka");
+}
+
+/// `--scene crew-approval-lost`: Mia may send without asking, and the link dropped on the press.
+pub fn lost_scene(s: &mut State) {
+    chat_scene(s);
+    s.crew_approval_rule_toggle("perm-mia");
+    s.crew_approval_act("perm-mia", Act::AllowAndRule);
+    let error = WsError {
+        code: CLOSED.into(),
+        message: String::new(),
+        details: None,
+    };
+    s.crew_approval_reply(ApprovalCall::Rule("perm-mia".into()), Err(error));
 }

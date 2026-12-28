@@ -44,7 +44,8 @@ impl State {
             if self.crew_card_does(r) {
                 return Some(Ask::Card(r));
             }
-            if let Some(prompt) = prompts.get(&r.request_id) {
+            let unsure = self.crew_answer_unsure(&r.request_id).is_some();
+            if let Some(prompt) = prompts.get(&r.request_id).filter(|_| !unsure) {
                 return Some(Ask::Prompt(prompt));
             }
         }
@@ -53,8 +54,12 @@ impl State {
         if let Some(prompt) = own.find(|p| approvals.get(&p.request_id).is_none()) {
             return Some(Ask::Prompt(prompt));
         }
-        // The answers of the last one are still on their way to this chat.
-        let mut rest = waiting().filter(|r| !self.crew_answer_out(&r.request_id));
+        // The answers of the last one are still on their way to this chat, or the user's answer was
+        // lost with its link, which the card says.
+        let mut rest = waiting().filter(|r| {
+            let id = &r.request_id;
+            self.crew_answer_unsure(id).is_some() || !self.crew_answer_out(id)
+        });
         rest.next().map(Ask::Card)
     }
 
@@ -133,7 +138,7 @@ impl State {
     /// An answer to the chat's own prompt. It can come to stand where the crew's card was, so it
     /// has the same pause, and until the host's list has the answer it does not ask again.
     pub(crate) fn crew_prompt_step(&mut self, event: Event) {
-        if let Event::RespondPermission(id, _) = &event {
+        if let Event::RespondPermission(id, option) = &event {
             if self.crew_prompt_too_early(id) {
                 log::info!("[crew.approvals] a press came before the prompt had stood long enough");
                 return;
@@ -144,7 +149,7 @@ impl State {
                 .get(id)
                 .is_some_and(ApprovalRequest::is_pending)
             {
-                self.crew_answer_leaves(id);
+                self.crew_answer_leaves(id, self.crew_lost_words(id, option.as_deref()));
             }
         }
         self.acp_step(event);
