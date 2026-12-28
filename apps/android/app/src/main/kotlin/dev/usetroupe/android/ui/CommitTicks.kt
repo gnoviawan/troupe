@@ -10,12 +10,13 @@ data class FileChange(val path: String, val staged: GitFileStatus?, val unstaged
     val isRepository: Boolean get() = path.endsWith('/')
 }
 
-/** A person's tick, for the [change] it was made on. It no longer counts once the file changed state. */
+/** A person's tick, with the state of the file it was made on. */
 data class ChosenTick(val change: FileChange, val tick: Tick)
 
 /**
  * Which files go into the commit. With nothing staged on the computer every file does. Once something
- * is staged, that choice stands: only what is staged does. The ticks live on the phone until Commit.
+ * is staged, that choice stands: only what is staged does. From the person's first tap on, no file is
+ * ticked without them or the computer's index. The ticks live on the phone until Commit.
  */
 object CommitTicks {
     fun changes(entries: List<GitStatusEntry>): List<FileChange> = entries.groupBy { it.path }.toSortedMap().map { (path, of) ->
@@ -26,6 +27,8 @@ object CommitTicks {
      * What a tap on [change] goes through. A file that is staged in part is never left out: taking it
      * out of the index would lose the person's selection. And where the index has the only copy (the
      * file is gone from the folder), staging the rest would lose that copy, so there is no choice.
+     * Nor is there for a rename: the host names only the new path, so the old one, staged as deleted,
+     * could not be left out with it.
      * [inFolder] is false for a file outside the project's folder, which the host does not stage from here.
      */
     fun choices(change: FileChange, inFolder: Boolean = true): List<Tick> {
@@ -34,24 +37,30 @@ object CommitTicks {
             change.isRepository -> listOf(Tick.Out)
             partly && inFolder && change.unstaged == GitFileStatus.Modified && change.staged != GitFileStatus.Deleted -> listOf(Tick.Part, Tick.In)
             partly -> listOf(Tick.Part)
+            change.staged == GitFileStatus.Renamed -> listOf(Tick.In)
             inFolder -> listOf(Tick.In, Tick.Out)
             else -> listOf(if (change.staged != null) Tick.In else Tick.Out)
         }
     }
 
+    /** [chosen] holds a tick for every file there was when the person last tapped, and is empty before that. */
     fun ticks(changes: List<FileChange>, chosen: Map<String, ChosenTick>, inFolder: (FileChange) -> Boolean = { true }): Map<String, Tick> {
         val anyStaged = changes.any { it.staged != null }
         return changes.associate { change ->
             val choices = choices(change, inFolder(change))
-            val picked = chosen[change.path]?.takeIf { it.change == change }?.tick?.takeIf { it in choices }
-            change.path to (picked ?: start(change, anyStaged, choices))
+            val picked = chosen[change.path]?.takeIf { it.holdsFor(change) }?.tick?.takeIf { it in choices }
+            change.path to (picked ?: start(change, noneStart = anyStaged || chosen.isNotEmpty(), choices))
         }
     }
 
-    private fun start(change: FileChange, anyStaged: Boolean, choices: List<Tick>): Tick = when {
+    /** What the computer stages, or takes off its index, after the tap is the newer word on the file. */
+    private fun ChosenTick.holdsFor(now: FileChange): Boolean =
+        now == change || now.staged == null && (change.staged == null || tick == Tick.Out)
+
+    private fun start(change: FileChange, noneStart: Boolean, choices: List<Tick>): Tick = when {
         choices.size == 1 -> choices.single()
         change.staged != null -> choices.first()
-        else -> if (anyStaged) Tick.Out else Tick.In
+        else -> if (noneStart) Tick.Out else Tick.In
     }
 
     /**

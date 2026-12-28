@@ -140,6 +140,7 @@ class FilesMappingTest {
             FilesMapping.commitTrouble(CommitResult.Conflict("src/a.ts"), "Studio"),
         )
         assertEquals("lib could not be added. Leave it out, then commit again.", FilesMapping.commitTrouble(CommitResult.NotAdded("vendor/lib"), "Studio")?.text)
+        assertEquals("Studio is on no branch now, so nothing was committed.", FilesMapping.commitTrouble(CommitResult.OtherBranch(null), "Studio")?.text)
         assertEquals("Couldn't commit.\nlint failed\n  12:3 error", commit("lint failed\n\n  12:3 error\n")?.text)
         assertEquals("Couldn't add key.pem. Nothing was committed.\nrefused", commit("refused", code = "FORBIDDEN", path = "certs/key.pem")?.text)
         assertEquals(
@@ -186,6 +187,19 @@ class FilesMappingTest {
         assertEquals("what the commit takes of a.ts", true, FilesMapping.diffsStaged(rows[1], git))
         assertEquals(false, FilesMapping.diffsStaged(rows[4], git))
         assertEquals(true, FilesMapping.diffsStaged(rows[5], git))
+    }
+
+    @Test
+    fun aRenamedFileSaysWhyItStaysIn() {
+        val git = GitSnapshot(entries = GitWorkspaceApi.entries(listOf("R  old.ts -> new.ts", "RM a.ts -> b.ts")))
+        val checkout = Checkout("host", "p", "alpha-app", "/w/alpha-app")
+        assertEquals(
+            listOf(
+                Triple(Tick.Part, true, "staged in part"),
+                Triple(Tick.In, false, "old and new name go in together"),
+            ),
+            FilesMapping.changeRows(checkout, git, emptyMap()).map { Triple(it.tick, it.canTick, it.note) },
+        )
     }
 
     @Test

@@ -158,6 +158,7 @@ object FilesMapping {
                     change.isRepository -> "its own repository"
                     tick == Tick.Part -> "staged in part"
                     change.staged != null && change.unstaged != null -> "the whole file"
+                    change.staged == GitFileStatus.Renamed -> "old and new name go in together"
                     !inFolder -> "outside this project"
                     else -> null
                 },
@@ -222,6 +223,8 @@ object FilesMapping {
     fun commitTrouble(result: CommitResult, computer: String): GitTrouble? = when (result) {
         CommitResult.Done -> null
         CommitResult.Moved -> GitTrouble("Files changed on $computer in the meantime. Check the ticks, then commit again.")
+        is CommitResult.OtherBranch -> otherBranch(result.now, computer, "committed")
+        CommitResult.NoRoot -> GitTrouble("${first(computer)} did not say where this repository starts, so nothing was committed.")
         is CommitResult.Conflict -> GitTrouble("${name(result.path)} has a merge conflict. Solve it on $computer first.", GitHelp.Terminal)
         is CommitResult.NotAdded -> GitTrouble("${name(result.path)} could not be added. Leave it out, then commit again.")
         is CommitResult.Failed -> {
@@ -239,6 +242,10 @@ object FilesMapping {
             }
         }
     }
+
+    /** The header shows [now] by then. */
+    fun otherBranch(now: String?, computer: String, done: String): GitTrouble =
+        GitTrouble("${first(computer)} is on ${now ?: "no branch"} now, so nothing was $done.")
 
     /** Why a push did not arrive, with the next step. The computer has no pull route, so "pull" happens in its terminal. */
     fun pushTrouble(failure: WorkspaceResult.Failed, branch: String, computer: String): GitTrouble {

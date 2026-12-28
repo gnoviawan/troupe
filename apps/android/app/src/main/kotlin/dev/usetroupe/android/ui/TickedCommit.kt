@@ -1,6 +1,5 @@
 package dev.usetroupe.android.ui
 
-import dev.usetroupe.android.core.data.workspace.GitFileStatus
 import dev.usetroupe.android.core.data.workspace.WorkspaceApi
 import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
@@ -9,8 +8,14 @@ import dev.usetroupe.android.feature.projects.files.Tick
 sealed interface CommitResult {
     data object Done : CommitResult
 
-    /** The folder, the index or the branch is no longer what the person ticked. Nothing was committed. */
+    /** The folder, the index or the last commit is no longer what the person ticked. Nothing was committed. */
     data object Moved : CommitResult
+
+    /** The computer is on [now], not on the branch the person saw; null for no branch. Nothing was committed. */
+    data class OtherBranch(val now: String?) : CommitResult
+
+    /** The computer did not say where the repository starts, so no path can be sent to it. Nothing was committed. */
+    data object NoRoot : CommitResult
 
     /** [path] has a merge conflict; staging it would call the conflict solved. Nothing was committed. */
     data class Conflict(val path: String) : CommitResult
@@ -25,13 +30,19 @@ sealed interface CommitResult {
 /**
  * Commits exactly the ticked files. `/git/commit` takes the whole index and has no list of files, so
  * this brings the index to the ticks, reads it back, and commits only if it holds the ticked files and
- * nothing else. It stops before it writes when what is staged changed since the person looked, and the
- * commit itself is refused when another one landed meanwhile. Stopped halfway, the folder is untouched
- * and every file is where it was, only staged or not.
+ * nothing else. It stops before it writes when the branch or what is staged changed since the person
+ * looked, and the commit itself is refused when another one landed meanwhile. Stopped halfway, the
+ * folder is untouched and every file is where it was, only staged or not.
  *
- * [project] is the folder every request runs in, [inFolder] a repository path relative to it.
+ * [project] is the folder every request runs in, [branch] the one the person saw, [inFolder] a
+ * repository path relative to [project].
  */
-internal class TickedCommit(private val api: WorkspaceApi, private val project: String, private val inFolder: (String) -> String) {
+internal class TickedCommit(
+    private val api: WorkspaceApi,
+    private val project: String,
+    private val branch: String?,
+    private val inFolder: (String) -> String,
+) {
     suspend fun run(shown: List<FileChange>, ticks: Map<String, Tick>, title: String, description: String): CommitResult = try {
         val ticked = shown.filter { ticks[it.path] != Tick.Out }
         val left = shown.filter { ticks[it.path] == Tick.Out }
@@ -41,9 +52,10 @@ internal class TickedCommit(private val api: WorkspaceApi, private val project: 
         val now = changes()
         if (!now.containsAll(ticked) || staged(now) != staged(shown)) throw Stop(CommitResult.Moved)
         ticked.filter { it.staged != null && it.unstaged != null }.forEach { refuseConflict(it.path) }
+        refuseOtherBranch()
 
         stage(ticked.filter { it.unstaged != null && ticks[it.path] == Tick.In }, now)
-        unstage(left.filter { it.staged != null }, shown)
+        for (file in left) if (file.staged != null) api.unstage(project, inFolder(file.path)).orStop(file.path)
 
         val ready = changes()
         val wanted = ticked.map { it.path }.toSet()
@@ -51,6 +63,7 @@ internal class TickedCommit(private val api: WorkspaceApi, private val project: 
         if (!wanted.containsAll(inIndex)) throw Stop(CommitResult.Moved)
         ready.firstOrNull { it.path in wanted && it.staged == null }?.let { throw Stop(CommitResult.NotAdded(it.path)) }
         if (inIndex.isEmpty()) throw Stop(CommitResult.Moved)
+        refuseOtherBranch()
 
         when (val result = api.commit(project, title, description, expectedHead = head)) {
             is WorkspaceResult.Ok -> CommitResult.Done
@@ -66,16 +79,20 @@ internal class TickedCommit(private val api: WorkspaceApi, private val project: 
             ticked = files.map { inFolder(it.path) }.toSet(),
             changed = now.filter { it.unstaged != null }.map { inFolder(it.path) }.toSet(),
         )
-        for (step in steps) api.stage(project, step).orStop(step)
+        for (step in steps) {
+            val refused = api.stage(project, step) as? WorkspaceResult.Failed ?: continue
+            // `git add` of a tracked file in an ignored folder stages it and still exits 1.
+            val wanted = files.map { it.path }.filter { path -> inFolder(path).let { it == step || it.startsWith("$step/") } }.toSet()
+            if (refused.code == WorkspaceCodes.UNREACHABLE || changes().any { it.path in wanted && it.unstaged != null }) {
+                throw Stop(CommitResult.Failed(refused, step))
+            }
+        }
     }
 
-    /** A renamed file is one row, by its new name; out of the index its old name shows up staged as deleted. */
-    private suspend fun unstage(files: List<FileChange>, shown: List<FileChange>) {
-        for (file in files) api.unstage(project, inFolder(file.path)).orStop(file.path)
-        if (files.none { it.staged == GitFileStatus.Renamed }) return
-        val known = shown.map { it.path }.toSet()
-        val oldNames = changes().filter { it.staged == GitFileStatus.Deleted && it.path !in known }
-        for (old in oldNames) api.unstage(project, inFolder(old.path)).orStop(old.path)
+    /** The host commits on whatever branch the folder is on. A new branch has the same head, so the head does not tell. */
+    private suspend fun refuseOtherBranch() {
+        val now = api.commitContext(project).orStop().branch
+        if (now != branch) throw Stop(CommitResult.OtherBranch(now))
     }
 
     /** `/git/status` says "modified" twice for a file with a conflict, so its diff has to tell. */

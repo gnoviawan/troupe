@@ -113,12 +113,13 @@ object FilesSamples {
         )
     }
 
-    /** What a person staged on the computer stands: a file staged in part, one left out, a nested repository. */
-    fun staged(): FilesUiState = changes().copy(changeCount = 4).with {
+    /** What a person staged on the computer stands: a file staged in part, one renamed, one left out, a nested repository. */
+    fun staged(): FilesUiState = changes().copy(changeCount = 5).with {
         copy(
             rows = listOf(
                 change("src/pages/settings.tsx", GitWord.Modified, 40, 2, Tick.Part, "staged in part"),
                 change("src/styles/theme.css", GitWord.Modified, 64, 20),
+                change("src/ui/primary-button.tsx", GitWord.Renamed, 0, 0, note = "old and new name go in together").copy(canTick = false),
                 change("src/ui/toggle.tsx", GitWord.Untracked, 38, 0, Tick.Out),
                 change("vendor/icons/", GitWord.Untracked, 0, 0, Tick.Out, "its own repository").copy(name = "icons", dir = "vendor", canTick = false),
             ),

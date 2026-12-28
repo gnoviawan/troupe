@@ -47,13 +47,13 @@ class FilesScreenTest {
     fun `a tick box is 48 dp and says its state, and the row beside it opens the diff`() {
         val state = FilesSamples.staged()
         show(state)
-        composeRule.onNodeWithText("2 of 4 in the commit").assertIsDisplayed()
+        composeRule.onNodeWithText("3 of 5 in the commit").assertIsDisplayed()
         box("settings.tsx").assert(ticked(ToggleableState.Indeterminate)).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         box("theme.css").assert(ticked(ToggleableState.On))
         box("toggle.tsx").assert(ticked(ToggleableState.Off)).performClick()
         composeRule.onNodeWithContentDescription("settings.tsx, Modified, in src/pages, 40 lines added, 2 lines removed, staged in part").performClick()
         assertEquals(
-            listOf(FilesEvent.TickFile(state.changes.rows[2]), FilesEvent.OpenChange(state.changes.rows[0])),
+            listOf(FilesEvent.TickFile(state.changes.rows[3]), FilesEvent.OpenChange(state.changes.rows[0])),
             events.toList(),
         )
     }
@@ -62,6 +62,13 @@ class FilesScreenTest {
     fun `a nested repository cannot be ticked`() {
         show(FilesSamples.staged())
         box("icons").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `a renamed file cannot be left out and says why`() {
+        show(FilesSamples.staged())
+        box("primary-button.tsx").assert(ticked(ToggleableState.On)).assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("primary-button.tsx, Renamed, in src/ui, old and new name go in together").assertIsDisplayed()
     }
 
     @Test

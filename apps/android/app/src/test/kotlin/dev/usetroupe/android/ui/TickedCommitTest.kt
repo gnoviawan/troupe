@@ -35,9 +35,10 @@ class TickedCommitTest {
         shown: List<FileChange> = shown(),
         prefix: String = "",
         project: File = File(git.repo, prefix),
+        branch: String? = "main",
     ): CommitResult = runBlocking {
         val all = CommitTicks.ticks(shown, emptyMap()) { it.path.startsWith(prefix) } + ticks
-        TickedCommit(git, project.path) { it.removePrefix(prefix) }.run(shown, all, "Change it", "")
+        TickedCommit(git, project.path, branch) { it.removePrefix(prefix) }.run(shown, all, "Change it", "")
     }
 
     @Test
@@ -252,6 +253,29 @@ class TickedCommitTest {
         assertEquals(CommitResult.Moved, commit())
         assertEquals("Someone else", git.git("log", "-1", "--format=%s"))
         assertEquals(listOf("M  README.md"), git.porcelain())
+    }
+
+    @Test
+    fun `a branch switched on the computer stops it before it writes`() {
+        git.write("README.md", "changed\n")
+        git.git("switch", "-q", "-c", "feature")
+
+        assertEquals(CommitResult.OtherBranch("feature"), commit())
+        assertEquals(emptyList<String>(), git.writes)
+        assertEquals(listOf(" M README.md"), git.porcelain())
+
+        git.git("switch", "-q", "--detach")
+        assertEquals(CommitResult.OtherBranch(null), commit())
+        assertEquals(CommitResult.Done, commit(branch = null))
+    }
+
+    @Test
+    fun `a branch switched halfway does not get the commit`() {
+        git.write("README.md", "changed\n")
+        git.before = 0 to { git.git("switch", "-q", "-c", "feature") }
+
+        assertEquals(CommitResult.OtherBranch("feature"), commit())
+        assertEquals("Initial commit", git.git("log", "-1", "--format=%s"))
     }
 
     @Test

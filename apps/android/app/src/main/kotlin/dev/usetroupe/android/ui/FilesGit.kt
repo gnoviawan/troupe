@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 internal data class ChangesDoc(
     val loaded: Boolean = false,
     val error: String? = null,
-    /** The person's ticks by path; the rest follow what is staged ([CommitTicks]). */
+    /** The ticks by path from the person's first tap on; before it they follow what is staged ([CommitTicks]). */
     val chosen: Map<String, ChosenTick> = emptyMap(),
     val message: String = "",
     val messageId: Int = 0,
@@ -104,6 +104,7 @@ internal class FilesGit(
                 error = read.failure?.let { FilesMapping.unread(it, computer()) },
                 hasRemote = read.hasRemote,
                 trouble = m.changes.trouble.takeIf { read.git.context == m.git.context },
+                chosen = if (read.failure == null && read.git.entries.isEmpty()) emptyMap() else m.changes.chosen,
             )
             edit(m.copy(git = read.git, changes = changes, segment = if (m.segment == null || m.pickAgain) firstPage(read) ?: m.segment else m.segment, pickAgain = false))
         }
@@ -137,8 +138,11 @@ internal class FilesGit(
             pick(change, CommitTicks.choices(change, change.path.startsWith(prefix)), ticks.getValue(change.path))
                 ?.let { change.path to ChosenTick(change, it) }
         }
-        m.copy(changes = m.changes.copy(chosen = m.changes.chosen + picked))
+        if (picked.isEmpty()) m else m.copy(changes = m.changes.copy(chosen = m.changes.chosen + asShown(m.git, ticks) + picked))
     }
+
+    /** Every tick as the person sees it now, so none of them changes on its own from here on. */
+    private fun asShown(git: GitSnapshot, ticks: Map<String, Tick>) = git.changes.associate { it.path to ChosenTick(it, ticks.getValue(it.path)) }
 
     fun commit() {
         val m = model.value
@@ -149,12 +153,15 @@ internal class FilesGit(
         val ticks = FilesMapping.ticks(checkout, m.git, m.changes.chosen)
         if (m.changes.busy != null || title.isEmpty() || ticks.values.all { it == Tick.Out }) return
         reading?.cancel()
-        // Every tick is kept as it is now: stopped halfway, what is staged says something else than the person did.
-        val chosen = m.git.changes.associate { it.path to ChosenTick(it, ticks.getValue(it.path)) }
-        update { it.copy(busy = GitBusy.Committing, trouble = null, chosen = chosen) }
+        // Stopped halfway, what is staged says something else than the person did.
+        update { it.copy(busy = GitBusy.Committing, trouble = null, chosen = asShown(m.git, ticks)) }
         scope.launch {
             val prefix = FilesMapping.prefix(checkout, m.git)
-            val result = TickedCommit(api, checkout.root) { it.removePrefix(prefix) }.run(m.git.changes, ticks, title, description)
+            val result = if (m.git.stat?.root.isNullOrEmpty()) {
+                CommitResult.NoRoot
+            } else {
+                TickedCommit(api, checkout.root, m.git.context?.branch) { it.removePrefix(prefix) }.run(m.git.changes, ticks, title, description)
+            }
             val trouble = FilesMapping.commitTrouble(result, computer())
             val read = read(checkout, api)
             if (trouble == null && drafts[checkout] == written) drafts -= checkout
@@ -179,18 +186,25 @@ internal class FilesGit(
         val m = model.value
         val checkout = m.checkout ?: return
         val api = api() ?: return
-        val context = m.git.context
-        val branch = context?.branch ?: return
+        val branch = m.git.context?.branch ?: return
         if (m.changes.busy != null) return
         reading?.cancel()
         update { it.copy(busy = GitBusy.Pushing, trouble = null) }
         scope.launch {
-            val result = api.push(checkout.root)
+            // The host pushes the branch the folder is on, and publishes it when the remote does not have it.
+            val context = api.commitContext(checkout.root)
+            val onIt = (context as? WorkspaceResult.Ok)?.value
+            val result = when {
+                context is WorkspaceResult.Failed -> context
+                onIt?.branch == branch -> api.push(checkout.root)
+                else -> null
+            }
             show(checkout, read(checkout, api)) { now ->
                 when (result) {
+                    null -> now.copy(changes = now.changes.copy(busy = null, trouble = FilesMapping.otherBranch(onIt?.branch, computer(), "pushed")))
                     is WorkspaceResult.Ok -> now.copy(
                         changes = now.changes.copy(busy = null),
-                        toast = toast(if (context.hasUpstream) "Pushed to origin" else "Published $branch"),
+                        toast = toast(if (onIt?.hasUpstream == true) "Pushed to origin" else "Published $branch"),
                     )
                     is WorkspaceResult.Failed -> now.copy(
                         changes = now.changes.copy(busy = null, trouble = FilesMapping.pushTrouble(result, branch, computer())),
