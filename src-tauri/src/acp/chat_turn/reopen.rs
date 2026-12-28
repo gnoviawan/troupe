@@ -38,7 +38,8 @@ pub(crate) enum ReopenStep {
 #[must_use]
 pub(crate) fn caller_safe_reason(detail: &str, step: ReopenStep) -> &'static str {
     let lower = detail.to_ascii_lowercase();
-    if detail.starts_with(ACP_AUTH_REQUIRED_PREFIX)
+    // A failed restore names both of its calls before what they answered.
+    if detail.contains(ACP_AUTH_REQUIRED_PREFIX)
         || [
             "authentication",
             "unauthorized",

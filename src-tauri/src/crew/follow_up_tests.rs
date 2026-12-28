@@ -73,7 +73,7 @@ fn follow_up_of(store: &CrewStore, id: &str) -> String {
 }
 
 /// What became of the only edit in `store`.
-fn follow_up(store: &CrewStore) -> String {
+pub(in crate::crew) fn follow_up(store: &CrewStore) -> String {
     let view = store.requests.view();
     let id = view["requests"][0]["requestId"].as_str().unwrap();
     follow_up_of(store, id)

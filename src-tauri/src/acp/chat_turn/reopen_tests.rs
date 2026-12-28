@@ -20,6 +20,9 @@ fn authentication_failures_say_so_whatever_the_step() {
             ),
             "authentication required"
         );
+        let both =
+            format!("resume: {ACP_AUTH_REQUIRED_PREFIX}: no; load: {ACP_AUTH_REQUIRED_PREFIX}: no");
+        assert_eq!(caller_safe_reason(&both, step), "authentication required");
         assert_eq!(
             caller_safe_reason("Authentication required: run /login", step),
             "authentication required"

@@ -169,7 +169,11 @@ impl CrewStore {
 
     /// [`Self::room`] for a chat that is about to reopen; `None` also for one
     /// that is no member's.
-    async fn room_of_chat(&self, acp: &AcpManager, chat: &str) -> Result<Option<Room>, NoRoom> {
+    pub(super) async fn room_of_chat(
+        &self,
+        acp: &AcpManager,
+        chat: &str,
+    ) -> Result<Option<Room>, NoRoom> {
         match self.seat(chat) {
             Some(seat) => self.room(acp, &seat.member, &seat.place).await,
             None => Ok(None),
