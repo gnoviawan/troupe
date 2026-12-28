@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::acp::queries::opens_turn;
+use model::acp::types::Role;
 use model::crew_groups::CrewGroupView;
 use model::crew_handoffs::by_chat_turn;
 use model::crew_posts::turn_id;
@@ -54,10 +55,15 @@ impl<'a> Spot<'a> {
     }
 }
 
+/// The turn of this group that a job knows as `turn`, once it is read.
+fn turn_in<'a>(room: &'a GroupRoom, work: &CrewWork, turn: &str) -> Option<&'a Turn> {
+    let chat = Some(work.chat_id.as_str());
+    room.room.turns().find(|t| t.chat_id.as_deref() == chat && t.chat_turn_id.as_deref() == Some(turn))
+}
+
 /// The answer a job began with, among the turns of its group that are here.
 fn answer<'a>(room: &'a GroupRoom, work: &CrewWork) -> Option<&'a Turn> {
-    let own = |turn: &&Turn| turn.chat_id.as_deref() == Some(&work.chat_id) && turn.chat_turn_id.as_deref() == Some(&work.turn_id);
-    room.room.turns().find(own)
+    turn_in(room, work, &work.turn_id)
 }
 
 /// Whether the card of a job in this group has what `turn` handed on.
@@ -105,8 +111,7 @@ impl Card<'_> {
         let work = self.work;
         let turns = self.s.crew_ui.works.list.turns_of(work);
         if let Spot::Group(p) = self.spot {
-            let own = |own: &str| p.room.room.turns().find(|t| t.chat_id.as_deref() == Some(&work.chat_id) && t.chat_turn_id.as_deref() == Some(own));
-            let rows: Vec<&Turn> = turns.filter_map(own).flat_map(|turn| p.reading.plan(&turn.id)).collect();
+            let rows: Vec<&Turn> = turns.filter_map(|turn| turn_in(p.room, work, turn)).flat_map(|turn| p.reading.plan(&turn.id)).collect();
             return self.lines(p, &rows);
         }
         let room = self.s.crew_ui.rooms.group(&own_room(&work.member_id))?;
@@ -122,7 +127,7 @@ impl Card<'_> {
             return None;
         }
         let many = rows.len() > MANY;
-        let (done, shown): (Vec<&Turn>, Vec<&Turn>) = rows.iter().partition(|asked| many && group_plan::is_done(p, asked));
+        let (done, shown): (Vec<&Turn>, Vec<&Turn>) = rows.iter().copied().partition(|asked| many && group_plan::is_done(p, asked));
         let mut out = group_plan::plan_rows(p, &shown, true);
         if !done.is_empty() {
             let key = self.key("handed-on");
@@ -192,7 +197,9 @@ pub(super) fn away<'a>(s: &'a State, talk: &'a str) -> impl Iterator<Item = &'a 
 pub(super) fn buttons(s: &State, look: Look, talk: &str, mut goes: bool) -> Vec<El> {
     away(s, talk)
         .map(|work| {
-            let first = works::needs_you(work) && !std::mem::replace(&mut goes, goes || works::needs_you(work));
+            let waits = works::needs_you(work);
+            let first = waits && !goes;
+            goes |= waits;
             button(s, look, work, first)
         })
         .collect()
@@ -229,7 +236,7 @@ fn code_row(s: &State, chat: &str, turn: &str) -> Option<String> {
     let said = s.session.chat.acp.messages.get(chat)?;
     let at = said.iter().position(|m| turn_id(&m.id).as_deref() == Some(turn))?;
     let answer = said[at + 1..].iter().take_while(|m| !opens_turn(m));
-    let words = answer.filter(|m| model::crew::simple_message(&m.role) && !ui::chat::timeline::message_text(m).trim().is_empty());
+    let words = answer.filter(|m| m.role != Role::User && model::crew::simple_message(&m.role) && !ui::chat::timeline::message_text(m).trim().is_empty());
     Some(words.last().unwrap_or(&said[at]).id.clone())
 }
 
