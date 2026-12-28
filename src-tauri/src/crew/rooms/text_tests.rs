@@ -238,6 +238,7 @@ fn handed(to: &str, title: &str, state: TurnState, text: Option<&str>) -> Turn {
         state,
         waiting: None,
         waits_for: None,
+        working: None,
         reason: None,
         question: None,
         can_continue: false,

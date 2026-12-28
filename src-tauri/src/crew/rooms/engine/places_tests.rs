@@ -6,6 +6,7 @@ use crate::acp::limit_runtime::send_notice;
 use crate::crew::rooms::test_install;
 use crate::web::permissions::QuestionRendezvous;
 use crate::web::prompt_turn::PromptTurnError;
+use crate::web::sink::EventSink;
 
 const SHOP: &str = "shop";
 const ADS: &str = "ads";
@@ -79,8 +80,9 @@ impl Host {
         self.chat_event(events::EVENT_QUESTION_CANCELLED, gone);
     }
 
-    /// Sends a turn of `origin` to `chat` as a wake or an edited draft does.
-    async fn sends(&self, member: &str, chat: &str, origin: TurnOrigin) -> bool {
+    /// Whether `chat` takes a turn of `origin`, sent as a wake or an edited draft
+    /// is.
+    async fn takes_turn(&self, member: &str, chat: &str, origin: TurnOrigin) -> bool {
         let blocks = vec![ContentBlock::Text(TextContent::new("Outside the queue"))];
         let request = PromptTurnRequest {
             agent_id: agent_of(member),
@@ -270,13 +272,13 @@ async fn outside_the_queue_the_host_waits_and_a_person_does_not() {
     runs.await.unwrap();
 
     let chat = teammates_chat_of("ben");
-    assert!(!host.sends("ben", &chat, TurnOrigin::Host).await);
-    assert!(host.sends("ben", &chat, TurnOrigin::User).await);
+    assert!(!host.takes_turn("ben", &chat, TurnOrigin::Host).await);
+    assert!(host.takes_turn("ben", &chat, TurnOrigin::User).await);
     let own = chat_of("ben");
-    assert!(host.sends("ben", &own, TurnOrigin::Host).await);
+    assert!(host.takes_turn("ben", &own, TurnOrigin::Host).await);
     release.send(()).unwrap();
     host.quiet().await;
-    assert!(host.sends("ben", &chat, TurnOrigin::Host).await);
+    assert!(host.takes_turn("ben", &chat, TurnOrigin::Host).await);
 }
 
 /// Both chats of ana reached the limit of the same account, on a host with one
@@ -303,7 +305,7 @@ async fn every_chat_goes_on_when_the_limit_of_its_account_resets() {
     }
     // Any other turn of the host still waits for them.
     let chat = teammates_chat_of("ana");
-    assert!(!host.sends("ana", &chat, TurnOrigin::Host).await);
+    assert!(!host.takes_turn("ana", &chat, TurnOrigin::Host).await);
 }
 
 #[tokio::test]
@@ -369,8 +371,9 @@ async fn who_does_one_thing_at_a_time_waits_for_the_own_chat_too() {
 
     group_runs.await.unwrap();
     let other = teammates_chat_of("ana");
-    assert!(!host.sends("ana", &other, TurnOrigin::Host).await);
-    let routine = host.sends("ana", &chat_of("ana"), TurnOrigin::Host);
+    assert!(!host.takes_turn("ana", &other, TurnOrigin::Host).await);
+    let own = chat_of("ana");
+    let routine = host.takes_turn("ana", &own, TurnOrigin::Host);
     assert!(!routine.await);
     assert!(host.own_turn("ana").await.unwrap(), "a person's words");
     release_group.send(()).unwrap();
