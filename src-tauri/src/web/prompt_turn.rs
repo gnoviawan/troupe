@@ -660,7 +660,7 @@ pub async fn complete_prompt_turn(
         news,
         remembering,
     } = running;
-    let release_session = claim.turn_id.is_none().then(|| claim.session_id.clone());
+    let has_no_id = claim.turn_id.is_none();
     let chat = claim.session_id.clone();
     let result = acp.wait_prompt(started).await;
     // Before the claim goes: the next turn is not told the same. Every other end
@@ -679,9 +679,13 @@ pub async fn complete_prompt_turn(
         remembering.end().await;
     }
     claim.complete();
-    if let Some(sid) = release_session {
+    // The end of a turn with an id was told before the claim went, and what
+    // waited for a member then found its chat still taken.
+    let is_members =
+        crate::crew::installed().is_some_and(|crew| crew.member_of_chat(&chat).is_some());
+    if has_no_id || is_members {
         for sink in acp.sinks() {
-            sink.note_turn_claim_released(&sid);
+            sink.note_turn_claim_released(&chat);
         }
     }
     crate::crew::picks::close_for_apps(acp, &chat);

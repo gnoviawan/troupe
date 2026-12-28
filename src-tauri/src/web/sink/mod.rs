@@ -97,8 +97,9 @@ pub trait EventSink: Send + Sync {
     fn note_prompt_accepted(&self, _session_id: &str, _turn_id: Option<&str>, _origin: TurnOrigin) {
     }
 
-    /// Notification that a turnless prompt claim was released for `session_id`
-    /// after its turn completed. Default no-op.
+    /// Notification that the claim of a turn was released for `session_id` after
+    /// it completed: of a turn without an id, and of every turn in the chat of a
+    /// crew member. Default no-op.
     fn note_turn_claim_released(&self, _session_id: &str) {}
 }
 

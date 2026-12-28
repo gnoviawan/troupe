@@ -22,6 +22,8 @@ use crate::acp::{AcpManager, AgentId, SessionId};
 use crate::crew::model::MemberId;
 use crate::crew::rooms::sink::RoomsSink;
 use crate::crew::PausedTurn;
+use crate::web::permissions::TurnClaim;
+use crate::web::sink::{AcpEvent, EventSink};
 use crate::web::WsRelaySink;
 
 #[path = "prompt_turn_told_tests.rs"]
@@ -45,6 +47,16 @@ struct Env {
 /// A member `member` whose home chat `chat` is open on a fake agent that
 /// keeps every prompt it receives.
 async fn member_chat(member: &str, chat: &str, role: &str) -> Env {
+    member_chat_told_to(member, chat, role, Vec::new()).await
+}
+
+/// [`member_chat`] whose events `others` get too.
+async fn member_chat_told_to(
+    member: &str,
+    chat: &str,
+    role: &str,
+    others: Vec<Arc<dyn EventSink>>,
+) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().join("cwd");
     std::fs::create_dir_all(&cwd).unwrap();
@@ -60,7 +72,9 @@ async fn member_chat(member: &str, chat: &str, role: &str) -> Env {
         .await
         .unwrap();
     let relay = Arc::new(WsRelaySink::with_persistence(64, persistence.clone()));
-    let acp = Arc::new(AcpManager::new(vec![relay.clone(), RoomsSink::new()]));
+    let mut sinks: Vec<Arc<dyn EventSink>> = vec![relay.clone(), RoomsSink::new()];
+    sinks.extend(others);
+    let acp = Arc::new(AcpManager::new(sinks));
     let agent = AgentId(format!("agent-{member}"));
     let prompts =
         acp.install_test_agent_capturing_prompts(agent.clone(), HashSet::from([chat.to_string()]));
@@ -90,6 +104,27 @@ fn text_blocks(blocks: &[ContentBlock]) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+/// The chats that were told to be free, each with whether a turn could begin.
+#[derive(Default)]
+struct Freed {
+    relay: std::sync::OnceLock<Arc<WsRelaySink>>,
+    chats: Mutex<Vec<(String, bool)>>,
+}
+
+impl EventSink for Freed {
+    fn emit(&self, _event: &AcpEvent) {}
+
+    fn note_turn_claim_released(&self, session_id: &str) {
+        let watermark = self.relay.get().unwrap().turn_watermark();
+        let claim = watermark.claim_turn(session_id, Some("the-next"));
+        let is_free = matches!(claim, TurnClaim::Claimed);
+        self.chats.lock().push((session_id.to_string(), is_free));
+        if is_free {
+            watermark.release_claim(session_id, Some("the-next"));
+        }
+    }
 }
 
 impl Env {
@@ -246,4 +281,16 @@ async fn a_paused_member_refuses_the_hosts_turns_but_not_the_users() {
     assert_eq!(received.len(), 1, "the host turn never reached the agent");
     assert_eq!(received[0][0], "Are you there?");
     assert!(received[0][1].contains("Noa keeps the books."));
+}
+
+#[tokio::test]
+async fn every_end_of_a_turn_of_a_member_tells_that_its_chat_is_free() {
+    let freed = Arc::new(Freed::default());
+    let others: Vec<Arc<dyn EventSink>> = vec![freed.clone()];
+    let env = member_chat_told_to("freed", "chat-freed", "Sells shoes.", others).await;
+    freed.relay.set(env.relay.clone()).ok().unwrap();
+    // The turn has an id, as every turn a client sends.
+    env.user_turn("Hello").await.unwrap();
+    let told = freed.chats.lock().clone();
+    assert_eq!(told, [("chat-freed".to_string(), true)]);
 }
