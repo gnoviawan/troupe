@@ -77,7 +77,7 @@ pub(crate) fn launch_draft_key(project_id: &str) -> String {
 
 /// Restarts the debounce for `text` while a write is out, so the reply only has to wait
 /// for what is left of the pause.
-fn track(saved: &mut Saved, text: &str, now: f64) {
+pub(crate) fn track(saved: &mut Saved, text: &str, now: f64) {
     if saved.waiting.as_ref().is_none_or(|(w, _)| w != text) {
         saved.waiting = Some((text.to_owned(), now + DEBOUNCE));
     }
@@ -85,7 +85,7 @@ fn track(saved: &mut Saved, text: &str, now: f64) {
 
 /// What one saved draft does this poll.
 #[derive(Debug, PartialEq)]
-enum Step {
+pub(crate) enum Step {
     Nothing,
     Write(String),
     Delete,
@@ -94,7 +94,7 @@ enum Step {
 /// The write rule for `text` against what the store holds: an emptied draft deletes at once, a
 /// changed one waits `DEBOUNCE` after its last change. After a failed write (store state
 /// unknown) the retry also waits `DEBOUNCE`, so a dropped link is not hammered every poll.
-fn step(saved: &mut Saved, text: &str, now: f64) -> Step {
+pub(crate) fn step(saved: &mut Saved, text: &str, now: f64) -> Step {
     if saved.stored.as_deref() == Some(text) {
         saved.waiting = None;
         return Step::Nothing;

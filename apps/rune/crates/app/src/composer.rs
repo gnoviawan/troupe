@@ -964,6 +964,7 @@ impl State {
             .is_some_and(|d| !d.edit.text.trim().is_empty() || !d.attachments.is_empty())
         {
             self.start_auto_resume(session);
+            self.reopen_for_send(session);
         }
         if !self.notes_ready_for(session, &token_text) || !self.skills_ready_for(host, &token_text)
         {

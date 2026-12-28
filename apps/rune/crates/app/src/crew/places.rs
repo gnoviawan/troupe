@@ -304,6 +304,8 @@ impl State {
             }
         } else if self.crew_apps.sheet.is_some() {
             self.crew_apps.sheet = None;
+        } else if self.crew_ui.approval_settings.sheet.is_some() {
+            self.crew_ui.approval_settings.sheet = None;
         } else {
             return false;
         }

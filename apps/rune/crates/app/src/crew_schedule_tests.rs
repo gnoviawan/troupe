@@ -269,16 +269,21 @@ fn a_routine_that_was_turned_on_stays_with_its_member() {
 
 #[test]
 fn every_page_draws_on_a_desktop_and_a_phone() {
-    let scenes: [(fn(&mut State), &str); 9] = [
-        (crew::schedule_scene, "crew-schedule-run-r1"),
+    let scenes: [(fn(&mut State), &str); 14] = [
+        (crew::schedule_scene, "crew-schedule-daily-sweep"),
+        (crew::schedule_scene, "crew-schedule-daily-prices"),
         (crew::schedule_scene, "crew-schedule-all-day-emails"),
         (crew::schedule_scene, "crew-schedule-proposal-friday"),
         (crew::schedule_scene, "crew-schedule-switch-chase"),
         (crew::schedule_all_scene, "crew-routine-sweep"),
         (crew::schedule_empty_scene, "crew-schedule-empty"),
+        (crew::schedule_failed_scene, "crew-schedule-do-r1"),
         (crew::activity_scene, "crew-activity-open-ask-raka"),
         (crew::activity_needs_you_scene, "crew-activity-ask-raka"),
-        (crew::activity_failed_scene, "crew-activity-open-r3"),
+        (crew::activity_failed_scene, "crew-activity-do-r3"),
+        (crew::activity_times_scene, "crew-activity-open-e3"),
+        (crew::activity_search_scene, "crew-activity-open-r3"),
+        (crew::activity_no_match_scene, "crew-activity-show-all"),
     ];
     for size in [DESKTOP, PHONE] {
         for (scene, key) in scenes {
@@ -319,19 +324,69 @@ fn the_week_says_how_each_row_stands() {
     crew::schedule_scene(&mut s);
     let rt = runtime_with(s, DESKTOP);
     for words in [
-        "6 routines · 1 paused · 1 failed yesterday",
+        "7 routines · 1 paused · 1 failed yesterday",
+        "Every day",
+        "Done today",
+        "Stopped by you",
+        "3 times today",
+        "Raka, every 30 minutes",
         "Today",
-        "Done",
-        "You stopped it",
         "6 times so far",
-        "Tomorrow",
-        "Daily",
         "Once",
         "Weekly",
         "1st, 15th",
     ] {
         assert!(says(&rt, words), "{words}");
     }
+    let sweeps = rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Morning inbox sweep")).count();
+    assert_eq!(sweeps, 1, "a daily routine is one row and not one a day");
+}
+
+#[test]
+fn a_failed_daily_routine_says_so_and_can_be_put_right() {
+    let mut s = State::default();
+    crew::schedule_failed_scene(&mut s);
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Failed today") && says(&rt, "4 times today, 1 failed"));
+    tap(&mut rt, "crew-schedule-do-r1");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "leo".into() });
+    assert_eq!(rt.state.crew_ui.about_tab, crate::crew::about_state::AboutTab::Abilities);
+}
+
+#[test]
+fn a_phones_row_says_when_under_its_name() {
+    let mut s = State::default();
+    crew::schedule_scene(&mut s);
+    let rt = runtime_with(s, PHONE);
+    // A device whose zone is unknown adds the routine's own behind the time.
+    let begins = |words: &str| {
+        rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.starts_with(words)))
+    };
+    for words in ["Leo, every day at 08:00", "Raka, once at 10:00", "Bima, Mondays at 08:00", "Raka, every 30 minutes"] {
+        assert!(begins(words), "{words}");
+    }
+    assert!(!says(&rt, "Weekly"), "a later day has nothing at the right");
+}
+
+#[test]
+fn an_empty_schedule_offers_sentences_that_fill_the_box() {
+    let mut s = State::default();
+    crew::schedule_empty_scene(&mut s);
+    let mut rt = runtime_with(s, PHONE);
+    assert!(says(&rt, "Your crew can work on a clock.") && !present(&rt, "crew-schedule-view/0"));
+    tap(&mut rt, "crew-schedule-example-1");
+    assert_eq!(rt.state.crew_ui.routines.ask.text, "Every Monday at 09:00, list the invoices that are late");
+}
+
+#[test]
+fn the_foot_of_the_box_picks_who_sets_it_up() {
+    let mut s = State::default();
+    crew::schedule_empty_scene(&mut s);
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Leo sets it up and shows it to you first"));
+    tap_settled(&mut rt, "crew-schedule-ask-member");
+    tap_settled(&mut rt, "crew-schedule-whom-item1");
+    assert!(says(&rt, "Raka sets it up and shows it to you first"));
 }
 
 #[test]
@@ -360,7 +415,7 @@ fn look_opens_the_chat_and_fix_opens_the_apps() {
     let mut s = State::default();
     crew::activity_failed_scene(&mut s);
     let mut rt = runtime_with(s, DESKTOP);
-    tap(&mut rt, "crew-activity-open-r3");
+    tap(&mut rt, "crew-activity-do-r3");
     assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "leo".into() });
     assert_eq!(rt.state.crew_ui.about_tab, crate::crew::about_state::AboutTab::Abilities);
 }
@@ -376,7 +431,7 @@ fn older(page: CrewPage) -> State {
 #[test]
 fn a_host_without_routines_says_so_and_keeps_what_it_has() {
     let rt = runtime_with(older(CrewPage::Schedule), DESKTOP);
-    assert!(says(&rt, "Schedule needs a newer Troupe server"));
+    assert!(says(&rt, "Your computer has an older Troupe.") && says(&rt, "Check again"));
     assert!(!present(&rt, "crew-routine-ask") && !present(&rt, "crew-schedule-view/0"));
 
     let mut s = older(CrewPage::Activity);

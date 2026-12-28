@@ -3,7 +3,7 @@
 //! bottom sheet on a phone.
 
 use model::crew::CrewMemberView;
-use model::crew_app_source::AppSource;
+use model::crew_app_source::{AppSource, plain, readable};
 use model::crew_initiative::{CrewLook, Level};
 use model::crew_initiative_settings::Setting;
 use rune::{El, ScrollSpec, col, el, row, text};
@@ -15,11 +15,11 @@ use ui::ThinBar as _;
 use ui::overlay::{Dialog, MobileSheet};
 use ui::settings::card;
 use ui::type_::sans;
-use ui::{Button, ButtonVariant};
+use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::app_source::{Host, Picker, issues};
+use super::app_source::{Host, Part, Picker, issues};
 use super::app_source_view;
-use super::form_rows::{FADE, error, note};
+use super::form_rows::{FADE, error, more, note};
 use super::initiative_settings::{CHANGED, MemberCall, Request, Spot, words};
 use super::members::Call;
 use crate::State;
@@ -32,6 +32,7 @@ const AROUND: f32 = 32.0 + 50.0 + 24.0 + 36.0 + 32.0;
 pub(super) const HOST: Host = Host {
     get: |s| s.crew_ui.initiative.settings.dialog.as_mut().map(|dialog| &mut dialog.picker),
     leave: close,
+    save: State::save_look_dialog,
 };
 
 pub(crate) struct LookDialog {
@@ -50,6 +51,11 @@ pub(crate) struct LookDialog {
 impl LookDialog {
     fn saving(&self) -> bool {
         self.sent.as_ref().is_some_and(|request| !request.lost)
+    }
+
+    /// A save waits for what the app answers, or is on the wire. Nothing here changes until then.
+    fn busy(&self) -> bool {
+        self.saving() || self.picker.saves
     }
 }
 
@@ -88,7 +94,7 @@ impl State {
 
     pub(crate) fn save_look_dialog(&mut self) {
         let locked = self.ideas_locked();
-        let Some(dialog) = self.crew_ui.initiative.settings.dialog.as_mut().filter(|d| !locked && !d.saving()) else {
+        let Some(dialog) = self.crew_ui.initiative.settings.dialog.as_mut().filter(|d| !locked && !d.busy()) else {
             return;
         };
         if dialog.look.is_some() && dialog.picker.picked() && !dialog.picker.differs() {
@@ -98,7 +104,11 @@ impl State {
         let source = match dialog.picker.source() {
             Ok(source) => source,
             Err(fault) => {
-                dialog.picker.refuse(fault);
+                if fault.0 == Part::Look && self.look_to_save(HOST) {
+                    log::info!("[crew.initiative] looking into the app before the save");
+                } else if let Some(dialog) = &mut self.crew_ui.initiative.settings.dialog {
+                    dialog.picker.refuse(fault);
+                }
                 return;
             }
         };
@@ -228,11 +238,13 @@ pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                 .children(body)
                 .thin_bar(t);
             // Under the form, not in it: a long one scrolls and these stay in reach.
-            let foot = row().w_full().px(28.0).pt(12.0).gap(8.0).items_center().justify_end().child(cancel).child(save);
+            // The sheet's own ✕ is the way out.
+            let foot = row().w_full().px(28.0).pt(12.0).child(save.grow(1.0));
             let rule = el().h(0.5).w_full().fill(t.colors.border).a11y_hidden();
             MobileSheet::new("crew-look", title)
                 .open(true)
                 .fill()
+                .close_button()
                 .child(col().w_full().shrink().min_h(0.0).child(form).child(rule).child(foot))
                 .on_close(close)
                 .build(t, window, layer);
@@ -284,16 +296,28 @@ fn body(
     menus: &mut Vec<El>,
 ) -> Vec<El> {
     let picker = &dialog.picker;
-    let locked = s.ideas_locked() || dialog.saving();
-    let rows = app_source_view::rows(s, t, HOST, picker, &m.name, locked, touch, menus);
+    let locked = s.ideas_locked() || dialog.busy();
+    let shown = app_source_view::rows(s, t, HOST, picker, &m.name, locked, touch, menus);
+    let mut rows = vec![col().key("crew-look-what").w_full().children(shown.first)];
+    if picker.tool.is_some() {
+        let given: Vec<String> =
+            picker.other_details().iter().map(|given| format!("{}: {}", readable(&given.name), plain(&given.value))).collect();
+        let summary = (!given.is_empty()).then(|| given.join(" · "));
+        rows.push(more(t, "crew-look-more", picker.more, summary, touch, |s| {
+            if let Some(dialog) = &mut s.crew_ui.initiative.settings.dialog {
+                dialog.picker.more = !dialog.picker.more;
+            }
+        }));
+        rows.extend(shown.more);
+    }
     let mut out = vec![card(t, "crew-look-card", rows)];
     let app = picker.app_name();
     let first = s.crew_ui.initiative.list.member(&m.id).is_none_or(|x| x.looks.is_empty());
     if first && let Some(app) = app {
-        let words = format!("New items from {app} are read by {}'s agent and use your plan.", m.name);
+        let words = format!("{} reads the new items from {app}, and that uses your plan.", m.name);
         out.push(note(t, &words, touch).key("crew-look-plan"));
     }
-    if dialog.saving() {
+    if dialog.busy() {
         let words = format!("Checking with {}. This can take a few seconds.", app.unwrap_or("the app"));
         out.push(note(t, &words, touch).key("crew-look-saving").role("status"));
     }
@@ -302,26 +326,26 @@ fn body(
 }
 
 fn buttons(s: &State, t: &'static Tokens, dialog: &LookDialog, touch: bool) -> [El; 2] {
-    let saving = dialog.saving();
-    let height = if touch { 44.0 } else { 36.0 };
-    let save = match (saving, dialog.look.is_some()) {
-        (true, _) => "Saving…",
-        (false, true) => "Save",
-        (false, false) => "Add",
+    let size = if touch { ButtonSize::Touch } else { ButtonSize::Sm };
+    let save = match (dialog.saving(), dialog.picker.saves, dialog.look.is_some()) {
+        (true, ..) => "Saving…",
+        (_, true, _) => "Checking…",
+        (.., true) => "Save",
+        _ => "Add",
     };
     [
         // What is on its way to the host is not taken back.
-        Button::new(if saving { "Close" } else { "Cancel" })
+        Button::new(if dialog.saving() { "Close" } else { "Cancel" })
             .variant(ButtonVariant::Secondary)
+            .size(size)
             .build(t)
             .key("crew-look-cancel")
-            .min_h(height)
             .on_press(close),
         Button::new(save)
-            .disabled(saving || s.ideas_locked())
+            .size(size)
+            .disabled(dialog.busy() || s.ideas_locked())
             .build(t)
             .key("crew-look-save")
-            .min_h(height)
             .on_press(|s: &mut State| s.save_look_dialog()),
     ]
 }

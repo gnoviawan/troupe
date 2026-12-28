@@ -838,6 +838,33 @@ fn a_members_page_reads_the_messages_again_when_the_host_stopped_the_chat_off_sc
 }
 
 #[test]
+fn crews_chat_page_reads_the_messages_again_when_the_host_stopped_the_chat_while_code_showed() {
+    use model::crew::{CrewPage, WorkspaceMode};
+    let mut rt = stopped_chat();
+    set(&mut rt, |s| {
+        s.session.chat.acp.messages.entry("chat-1".into()).or_default();
+        s.switch_workspace(WorkspaceMode::Crew);
+        s.open_crew_page(CrewPage::Chat { session_id: "chat-1".into() });
+        s.sync_chats();
+        close_tab(s, "chat-1");
+        s.sync_chats();
+        s.switch_workspace(WorkspaceMode::Code);
+        s.sync_chats();
+    });
+    let before = payload_reads(&rt.state).len();
+    set(&mut rt, |s| {
+        s.switch_workspace(WorkspaceMode::Crew);
+        s.switch_workspace(WorkspaceMode::Code);
+    });
+    assert_eq!(payload_reads(&rt.state).len(), before, "a chat that kept its messages shows at once");
+    set(&mut rt, |s| {
+        s.session.chat.acp.messages.remove("chat-1");
+        s.switch_workspace(WorkspaceMode::Crew);
+    });
+    assert_eq!(payload_reads(&rt.state).len(), before + 1, "the page reads its history");
+}
+
+#[test]
 fn a_switched_chat_follows_live_only_from_its_whole_history() {
     let mut rt = stopped_chat();
     set(&mut rt, |s| {

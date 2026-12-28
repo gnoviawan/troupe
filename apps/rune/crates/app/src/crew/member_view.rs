@@ -178,6 +178,7 @@ fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView) -> El 
         &["Simple", "Detailed"],
         usize::from(s.crew.detailed),
     )
+    .page(&[])
     .build(t, "crew-mode", false, |s: &mut State, i| s.show_every_step(i == 1));
     let about_id = m.id.clone();
     bar(t, "crew-member-head", false)

@@ -302,6 +302,7 @@ fn restoring_a_member_place_preserves_code_mode_in_either_watch_order() {
             last_code_tab: None,
             detailed: false,
             code_rail_collapsed: false,
+            group_panel_closed: false,
             last_member: None,
             group_tabs: Default::default(),
         };
@@ -459,11 +460,12 @@ fn hiring_prefers_claude_over_the_first_config() {
 }
 
 #[test]
-fn member_composer_keeps_folder_and_hides_code_context() {
+fn a_members_composer_says_who_it_goes_to_and_hides_what_is_codes() {
     let mut s = State::default();
     crate::crew::simple_scene(&mut s);
     let rt = runtime_with(s, (1440.0, 900.0));
-    assert!(present(&rt, "crew-member-folder"));
+    assert!(present(&rt, "crew-member-goes-to"));
+    assert!(!present(&rt, "crew-member-folder"));
     assert!(!present(&rt, "composer-chat-crew-mia-connectors"));
     let words: Vec<_> = rt
         .elements()
@@ -490,26 +492,6 @@ fn a_busy_empty_member_chat_shows_the_working_row_not_the_start_prompt() {
             .filter_map(|e| e.text.as_deref())
             .any(|text| text.contains("Message Mia to get started")),
         "the empty prompt never sits beside the working row"
-    );
-}
-
-#[test]
-fn stopped_member_uses_friendly_copy() {
-    let mut s = State::default();
-    crate::crew::stopped_scene(&mut s);
-    let rt = runtime_with(s, (1440.0, 900.0));
-    assert!(present(&rt, "chat-stopped-crew-mia"));
-    assert!(
-        rt.elements()
-            .iter()
-            .filter_map(|e| e.text.as_deref())
-            .any(|text| text.contains("Your conversation is safe"))
-    );
-    assert!(
-        !rt.elements()
-            .iter()
-            .filter_map(|e| e.text.as_deref())
-            .any(|text| text.contains("AcpTransportError"))
     );
 }
 

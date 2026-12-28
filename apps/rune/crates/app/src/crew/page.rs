@@ -14,8 +14,16 @@ pub struct Page {
     bar: Option<El>,
     body: Vec<El>,
     side: Option<Side>,
-    own_banner: bool,
-    strip: bool,
+    banner: Banner,
+}
+
+/// How a page says that the crew is paused or read-only.
+enum Banner {
+    /// The first row of the page's own column.
+    Card,
+    Strip,
+    /// On a desktop window the page draws it itself.
+    Own,
 }
 
 struct Side {
@@ -33,8 +41,7 @@ impl Page {
             bar: None,
             body: Vec::new(),
             side: None,
-            own_banner: false,
-            strip: false,
+            banner: Banner::Card,
         }
     }
 
@@ -54,29 +61,30 @@ impl Page {
         self
     }
 
-    /// The page draws the banner among its own rows on a desktop window (`member_view::banner_card`).
-    pub(super) fn own_banner(mut self) -> Self {
-        self.own_banner = true;
-        self
-    }
-
     /// A conversation: while the crew is paused, one line under the bar says so and not the card.
     pub(super) fn strip(mut self) -> Self {
-        self.strip = true;
+        self.banner = Banner::Strip;
         self
     }
 
-    /// The paused or read-only banner under the bar: the first row of the page's own column.
+    /// The page draws the banner among its own rows on a desktop window (`member_view::banner_card`).
+    pub(super) fn own_banner(mut self) -> Self {
+        self.banner = Banner::Own;
+        self
+    }
+
+    /// The paused or read-only banner under the bar.
     fn banner(&self, s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
-        if self.strip {
-            return Some(super::paused_strip::view(s, t, phone));
+        match self.banner {
+            Banner::Strip => Some(super::paused_strip::view(s, t, phone)),
+            Banner::Card | Banner::Own if phone => Some(super::member_view::banner(s, t, true)),
+            Banner::Own => None,
+            Banner::Card => {
+                let card = super::member_view::banner_card(s, t, false)?;
+                let (pad, width) = column(self.key);
+                Some(row().w_full().max_w(width + 2.0 * pad).px(pad).pt(16.0).child(card))
+            }
         }
-        if phone {
-            return Some(super::member_view::banner(s, t, true));
-        }
-        let card = super::member_view::banner_card(s, t, false).filter(|_| !self.own_banner)?;
-        let (pad, width) = column(self.key);
-        Some(row().w_full().max_w(width + 2.0 * pad).px(pad).pt(16.0).child(card))
     }
 
     /// A second column at the window's right edge: `column` with its width and border, then its

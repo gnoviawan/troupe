@@ -24,6 +24,7 @@ pub mod mentions;
 pub mod queue;
 pub mod selector;
 pub mod send;
+pub mod talk;
 pub mod view;
 pub mod viewer;
 

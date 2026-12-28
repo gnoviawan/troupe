@@ -82,6 +82,8 @@ pub(crate) struct Open {
     /// The payload starts at the conversation head (not a tail cut mid-turn).
     pub(super) head_anchored: bool,
     pub(super) turn_live: bool,
+    /// The host refused the reopen: another agent works on the chat.
+    pub(super) owner_refused: bool,
     pub(super) keep_error: bool,
     pub(super) owner_connected: bool,
     pub(super) live_agent: String,
@@ -165,6 +167,11 @@ fn text(value: &Value, key: &str) -> Option<String> {
 /// `isReopenTurnActiveError`.
 fn turn_active(error: &HostError) -> bool {
     error_text(error).contains("ACP_REOPEN_TURN_ACTIVE")
+}
+
+/// `isSessionOwnedByOtherError`: a turn started on another agent since the history was read.
+fn owned_by_other(error: &HostError) -> bool {
+    error_text(error).contains("ACP_SESSION_OWNED_BY_OTHER")
 }
 
 impl State {
@@ -274,6 +281,7 @@ impl State {
                 payload: Value::Null,
                 head_anchored: true,
                 turn_live: false,
+                owner_refused: false,
                 keep_error: false,
                 owner_connected: false,
                 live_agent: String::new(),
@@ -798,6 +806,9 @@ impl State {
             return self.attach_live_turn(id, fx);
         }
         let session_id = open.session_id.clone();
+        if owned_by_other(&error) && !open.owner_refused && !open.options.force_new_agent {
+            return self.read_refused_reopen_again(id, session_id, fx);
+        }
         if let Effect::ResumeSession {
             agent_id,
             session_id: _,
@@ -834,6 +845,25 @@ impl State {
         // payload's back.
         self.restore_history_transcript(&session_id, &open.payload, open.head_anchored, fx);
         self.fail_open(id, &error, fx);
+    }
+
+    /// Reads the history again, which says whether the turn runs yet, and then asks for the agent
+    /// that has the chat. Once per open: a second refusal fails it.
+    fn read_refused_reopen_again(&mut self, id: OpenId, session_id: String, fx: &mut Vec<Effect>) {
+        if let Some(open) = self.book.history.opens.get_mut(&id) {
+            open.owner_refused = true;
+        }
+        if let Some(session) = self.sessions.get_mut(&session_id) {
+            session.replaying = Some(None);
+        }
+        fx.push(Effect::info(
+            SOURCE,
+            format!("Another agent works on session {session_id}; looking for it instead of failing the reopen"),
+        ));
+        fx.push(Effect::ReadSessionPayload {
+            session_id,
+            read: PayloadRead::HistoryTail(id),
+        });
     }
 
     fn clear_replay_if_current(&mut self, open: &Open) {

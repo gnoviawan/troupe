@@ -187,16 +187,6 @@ pub fn more_words(hops: u8) -> String {
     }
 }
 
-/// The line under the composer: who answers.
-#[must_use]
-pub fn foot(lead: Option<&str>, paused: bool) -> String {
-    match lead {
-        _ if paused => "Hand-offs wait while your crew is paused.".to_owned(),
-        Some(lead) => format!("{lead} picks who answers unless you @mention someone"),
-        None => "@mention who should answer".to_owned(),
-    }
-}
-
 /// What an empty conversation says.
 #[must_use]
 pub fn empty(lead: Option<&str>) -> String {

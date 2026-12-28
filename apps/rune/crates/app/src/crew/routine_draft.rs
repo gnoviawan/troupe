@@ -139,6 +139,8 @@ pub(crate) struct Draft {
     pub name: TextEdit,
     /// The name is a person's or the host's. Until then it follows the message.
     pub named: bool,
+    /// The title is a field, to change the name in.
+    pub naming: bool,
     /// The sentence this device sent the member and got this routine for, to quote.
     pub sentence: Option<String>,
     /// Something new in an app starts it, not a clock. Both sides keep what was typed.
@@ -152,8 +154,11 @@ pub(crate) struct Draft {
     pub every: TextEdit,
     pub message: TextEdit,
     pub missed: Missed,
-    /// The When row is unfolded into the picker.
+    /// The When row is unfolded into the picker: from the start for a new one, whose first
+    /// question it is.
     pub when_open: bool,
+    /// What a save that waits for a look into the app is for.
+    pub waits: Option<Then>,
     /// It ran once from here.
     pub tried: bool,
     /// It was left for an app's page and opened again.
@@ -188,6 +193,7 @@ impl Draft {
             enabled: false,
             name: TextEdit::default(),
             named: false,
+            naming: false,
             sentence: None,
             from_app: false,
             event: Event::new(member),
@@ -198,7 +204,8 @@ impl Draft {
             every: TextEdit::default(),
             message: TextEdit::default(),
             missed: Missed::default(),
-            when_open: false,
+            when_open: true,
+            waits: None,
             tried: false,
             resumed: false,
             stored: false,
@@ -219,6 +226,7 @@ impl Draft {
         draft.routine = Some(routine.id.clone());
         draft.turns_on = false;
         draft.fresh = false;
+        draft.when_open = false;
         draft.listed = true;
         draft.sentence = sentence;
         draft.load(routine);
@@ -284,6 +292,7 @@ impl Draft {
     /// Start at a time, or when an app has something new.
     pub fn set_from_app(&mut self, on: bool) {
         self.from_app = on;
+        self.waits = None;
         self.error = None;
         if on {
             self.event.picker.want();
@@ -298,9 +307,15 @@ impl Draft {
         }
     }
 
+    /// A save waits for what the app answers. Nothing here changes until then.
+    pub fn looking(&self) -> bool {
+        self.waits.is_some() && self.event.picker.saves
+    }
+
     /// Open again where it was left, with the member's apps read anew.
     pub fn resume(&mut self) {
         self.when_open = true;
+        self.waits = None;
         self.resumed = true;
         self.error = None;
         self.event.picker.resume();
@@ -334,7 +349,8 @@ impl Draft {
 
     /// Say what is wrong where it is.
     pub fn refuse(&mut self, field: Field, why: String) {
-        self.when_open |= matches!(field, Field::Source(_)) || (field == Field::When && self.from_app);
+        self.when_open |= matches!(field, Field::Source(_));
+        self.naming |= field == Field::Name;
         self.error = Some(match field {
             Field::Source(part) => {
                 self.event.picker.want();
@@ -369,6 +385,7 @@ impl Draft {
     }
 
     fn merge(&mut self, routine: &CrewRoutine) {
+        self.waits = None;
         let Some(old) = self.opened.take() else { return self.load(routine) };
         let new = Stored::of(routine, self.since);
         self.slots(routine, old.starts == new.starts);
@@ -434,6 +451,7 @@ impl Draft {
         self.home = routine.member_id.clone();
         self.member = routine.member_id.clone();
         self.saving = None;
+        self.naming = false;
         self.error = None;
         self.resumed = false;
         self.stored = true;
@@ -456,6 +474,11 @@ impl Draft {
         self.enabled = false;
         self.turns_on = true;
         self.fresh = true;
+        self.when_open = true;
+        self.waits = None;
+        if self.from_app {
+            self.event.picker.want();
+        }
         self.tried = false;
         self.stored = false;
         self.sentence = None;
@@ -587,12 +610,7 @@ impl Draft {
         // The host takes a moment that has passed for a routine that stays off.
         let runs = enabled.unwrap_or(self.enabled && !self.proposed);
         let now = if runs { now } else { i64::MIN };
-        let when = match self.starts()? {
-            Starts::Clock(picked) => {
-                picked.compile(zone, now, self.since).map_err(|error| (Field::When, error.to_owned()))?
-            }
-            Starts::App(when) => when,
-        };
+        // What only a person can say comes first: a look into an app may have to follow.
         let message = self.message.text.trim();
         if message.is_empty() {
             return Err((Field::What, "Say what to do.".to_owned()));
@@ -601,6 +619,12 @@ impl Draft {
         if name.is_empty() {
             return Err((Field::Name, "Give it a name.".to_owned()));
         }
+        let when = match self.starts()? {
+            Starts::Clock(picked) => {
+                picked.compile(zone, now, self.since).map_err(|error| (Field::When, error.to_owned()))?
+            }
+            Starts::App(when) => when,
+        };
         let mut out = json!({
             "memberId": self.member,
             "name": name,

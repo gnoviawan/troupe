@@ -1,5 +1,5 @@
-//! The rail while Crew Settings is open: Back to Crew, then the settings pages. Approvals,
-//! Initiative and Apps are Crew's own; the pages the app already has open there; the rest are not built yet.
+//! The rail while Crew Settings is open: Back to Crew, Crew's own pages, and under a line the
+//! pages of the app's Settings window that a crew needs too. Those leave the page, and say so.
 
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
@@ -10,26 +10,28 @@ use ui::type_::sans;
 use super::apps::SettingsPage;
 use crate::State;
 
-#[derive(Clone, Copy)]
-enum Goes {
-    /// A page Crew draws itself.
-    Crew(SettingsPage),
-    /// A page of the app's Settings window.
-    App(&'static str),
-    Soon,
+/// Crew's own pages.
+const OWN: [(&str, &str, SettingsPage); 3] = [
+    ("ShieldCheck", "Approvals", SettingsPage::Approvals),
+    ("Compass", "Initiative", SettingsPage::Initiative),
+    ("Plug", "Apps", SettingsPage::Apps),
+];
+
+/// Pages of the app's Settings window. Notifications are on General.
+const ALL_OF_TROUPE: [(&str, &str, &str); 3] = [
+    ("SlidersHorizontal", "General", "preferences"),
+    ("KeyRound", "Accounts", crate::settings_accounts::PAGE),
+    ("MonitorSmartphone", "Remote access", crate::settings_remote_access::PAGE),
+];
+
+/// The bar over each of Crew's own pages on a wide window. The page under it has its own name.
+pub(super) fn top_bar(t: &'static Tokens) -> El {
+    super::today::top_bar(t, "Crew settings", None)
 }
 
-const ROWS: [(&str, &str, Goes); 8] = [
-    ("SlidersHorizontal", "General", Goes::App("preferences")),
-    ("Users", "Crew mode", Goes::Soon),
-    ("ShieldCheck", "Approvals", Goes::Crew(SettingsPage::Approvals)),
-    ("Compass", "Initiative", Goes::Crew(SettingsPage::Initiative)),
-    ("KeyRound", "Accounts", Goes::App(crate::settings_accounts::PAGE)),
-    ("Plug", "Apps", Goes::Crew(SettingsPage::Apps)),
-    ("MonitorSmartphone", "Remote access", Goes::App(crate::settings_remote_access::PAGE)),
-    // The app keeps its notification switches on Preferences.
-    ("Bell", "Notifications", Goes::App("preferences")),
-];
+fn row_key(label: &str) -> String {
+    format!("crew-settings-nav-{}", label.to_lowercase().replace(' ', "-"))
+}
 
 /// `head` is what a phone's list has over it; without it the top keeps room for the window's own
 /// buttons (`lights`).
@@ -47,23 +49,36 @@ pub(super) fn body(s: &State, t: &'static Tokens, collapsed: bool, lights: f32, 
     if !phone {
         nav = nav
             .child(
-                nav_row(t, "ArrowLeft", "Back to Crew", collapsed, phone, false, true)
+                nav_row(t, "ArrowLeft", "Back to Crew", collapsed, phone, false)
                     .key("crew-settings-back")
                     .on_press(|s: &mut State| s.leave_crew_settings()),
             )
             .child(el().h(10.0));
     }
-    for (glyph, label, goes) in ROWS {
-        let active = !phone && matches!(goes, Goes::Crew(page) if page == s.crew_apps.page);
-        let r = nav_row(t, glyph, label, collapsed, phone, active, !matches!(goes, Goes::Soon))
-            .key(format!("crew-settings-nav-{}", label.to_lowercase().replace(' ', "-")));
-        nav = nav.child(match goes {
-            Goes::Crew(SettingsPage::Approvals) => r.on_press(|s: &mut State| s.open_crew_approvals()),
-            Goes::Crew(SettingsPage::Apps) => r.on_press(|s: &mut State| s.open_crew_apps(None)),
-            Goes::Crew(SettingsPage::Initiative) => r.on_press(|s: &mut State| s.open_crew_initiative()),
-            Goes::App(page) => r.on_press(move |s: &mut State| s.open_settings(Some(page))),
-            Goes::Soon => r.help(format!("{label} is coming soon")),
-        });
+    for (glyph, label, page) in OWN {
+        let active = !phone && page == s.crew_apps.page;
+        let r = nav_row(t, glyph, label, collapsed, phone, active).key(row_key(label));
+        nav = nav.child(r.on_press(move |s: &mut State| match page {
+            SettingsPage::Approvals => s.open_crew_approvals(),
+            SettingsPage::Initiative => s.open_crew_initiative(),
+            SettingsPage::Apps => s.open_crew_apps(None),
+        }));
+    }
+    let c = &t.colors;
+    nav = nav.child(el().key("rule").mt(10.0).h(0.5).w_full().fill(c.border).a11y_hidden());
+    if collapsed {
+        nav = nav.child(el().h(10.0));
+    } else {
+        let words = text("All of Troupe").font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 16.0)).color(c.muted_foreground);
+        nav = nav.child(row().key("crew-settings-all").px(12.0).pt(12.0).pb(4.0).child(words.role("heading")));
+    }
+    for (glyph, label, page) in ALL_OF_TROUPE {
+        let mut r = nav_row(t, glyph, label, collapsed, phone, false).label(format!("{label}, opens Troupe's settings"));
+        if !collapsed {
+            let leaves = icon(&theme::icons::EXTERNAL_LINK, 12.0).color(c.muted_foreground).a11y_hidden();
+            r = r.child(el().grow(1.0)).child(leaves);
+        }
+        nav = nav.child(r.key(row_key(label)).on_press(move |s: &mut State| s.open_settings(Some(page))));
     }
     col()
         .w_full()
@@ -72,7 +87,7 @@ pub(super) fn body(s: &State, t: &'static Tokens, collapsed: bool, lights: f32, 
         .child(super::rail::rail_bar(nav, t, collapsed))
 }
 
-fn nav_row(t: &Tokens, glyph: &str, label: &str, collapsed: bool, phone: bool, active: bool, enabled: bool) -> El {
+fn nav_row(t: &Tokens, glyph: &str, label: &str, collapsed: bool, phone: bool, active: bool) -> El {
     let c = &t.colors;
     let ink = if active { c.foreground } else { c.secondary_foreground };
     let h = if phone { 44.0 } else { 28.0 };
@@ -96,9 +111,6 @@ fn nav_row(t: &Tokens, glyph: &str, label: &str, collapsed: bool, phone: bool, a
                 .min_w(0.0),
         )
     };
-    if !enabled {
-        return r.disabled(true).opacity(0.4);
-    }
     if collapsed {
         r = r.help(label.to_owned());
     }
