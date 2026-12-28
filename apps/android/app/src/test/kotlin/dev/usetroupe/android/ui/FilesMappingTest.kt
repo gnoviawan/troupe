@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.workspace.FsEntry
 import dev.usetroupe.android.core.data.workspace.GitCommitContext
 import dev.usetroupe.android.core.data.workspace.GitDiffStat
 import dev.usetroupe.android.core.data.workspace.LineCounts
@@ -172,6 +173,14 @@ class FilesMappingTest {
     }
 
     @Test
+    fun allFilesLeavesGitsOwnFolderOutAndKeepsTheOtherDotFiles() {
+        fun entry(name: String, isDirectory: Boolean = true) = FsEntry(name, "/w/alpha-app/$name", isDirectory, size = 10, modifiedAt = 0)
+        val entries = listOf(entry(".github"), entry("src"), entry(".env", isDirectory = false), entry(".gitignore", isDirectory = false), entry(".git").copy(ignored = true))
+        assertEquals(listOf(".github", "src", ".env", ".gitignore"), FilesMapping.rows(checkout, entries, GitSnapshot(), 0).map { it.name })
+        assertEquals("a worktree has a file there", emptyList<String>(), FilesMapping.rows(checkout, listOf(entry(".git", isDirectory = false)), GitSnapshot(), 0).map { it.name })
+    }
+
+    @Test
     fun aChangedFileSaysWhatIsInTheCommit() {
         val git = GitSnapshot(
             entries = GitWorkspaceApi.entries(listOf("MM web/a.ts", "A  web/ui/new.ts", " D web/old.css", "MD web/gone.ts", "?? web/icons/", "M  README.md")),
@@ -228,9 +237,10 @@ class FilesMappingTest {
     }
 
     @Test
-    fun aCommitsTimeReadsLikeAChats() {
+    fun aCommitSaysYesterdayAndNotItsHour() {
         val now = java.time.OffsetDateTime.parse("2026-12-20T12:00:00+00:00").toInstant().toEpochMilli()
         assertEquals("2h", FilesMapping.gitTime("2026-12-20T10:00:00+00:00", now, ZoneOffset.UTC, Locale.UK))
+        assertEquals("Yesterday", FilesMapping.gitTime("2026-12-19T17:27:00+00:00", now, ZoneOffset.UTC, Locale.UK))
         assertEquals("Thu", FilesMapping.gitTime("2026-12-17T12:00:00+00:00", now, ZoneOffset.UTC, Locale.UK))
         assertEquals("", FilesMapping.gitTime("not a date", now))
     }
