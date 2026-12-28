@@ -24,6 +24,7 @@ import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.installRequests
 import dev.usetroupe.android.core.net.ws.SessionCursor
 import dev.usetroupe.android.core.net.ws.SessionUpdate
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -169,6 +170,10 @@ class TranscriptRepository(
     private fun TranscriptModel.withHostActivity(): TranscriptModel =
         TranscriptFold.hostActivity(this, idle = busyChats?.contains(chatId.value) == false)
 
+    /** A chat this phone still holds, open or closed lately, shows [key]. */
+    fun shows(chatId: SessionId, key: String): Boolean =
+        (opened[chatId.value]?.state?.value ?: recent[chatId.value])?.items.orEmpty().any { it.key == key }
+
     /** Every open chat, newest open first; for a UI that re-attaches after a recomposition. */
     fun openChats(): Set<String> = opened.keys.toSet()
 
@@ -267,6 +272,8 @@ class TranscriptRepository(
                     // Only the stream that follows ends this: the page may be older than the newest message.
                     catchingUp = current.catchingUp,
                     commands = history.commands ?: current.commands,
+                    // A history page has no usage: the last report stays until the next one.
+                    usage = current.usage,
                 ),
             )
         }
@@ -600,7 +607,13 @@ class TranscriptRepository(
 suspend fun HostLink.pageTail(
     chatId: SessionId,
     limit: Int = TranscriptRepository.DEFAULT_PAGE_SIZE,
-): MaterializedSessionPayload? = request(WsMethods.GetSessionPayloadTail, SessionPayloadTailRequest(chatId, limit)).okOrNull()
+): MaterializedSessionPayload? = readTail(chatId, limit).okOrNull()
+
+/** [pageTail] that says why there is no page. */
+suspend fun HostLink.readTail(
+    chatId: SessionId,
+    limit: Int = TranscriptRepository.DEFAULT_PAGE_SIZE,
+): WsResult<MaterializedSessionPayload> = request(WsMethods.GetSessionPayloadTail, SessionPayloadTailRequest(chatId, limit))
 
 /** The chat's cursor, seeded without subscribing (`get_session_cursor`, protocol.md §4.3). */
 suspend fun HostLink.sessionCursor(chatId: SessionId): SessionCursor? {
