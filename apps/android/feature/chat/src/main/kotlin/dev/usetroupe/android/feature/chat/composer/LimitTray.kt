@@ -33,8 +33,8 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.hairlineBottom
 
 /**
- * The first rows of the composer card while the chat stands at a usage limit: which one, until when, and
- * the ways on. On a short screen the sentence shrinks and goes, then the title. The buttons stay.
+ * A chat that stands at a usage limit, over the input: which one, until when, and the
+ * ways on. On a short screen the sentence shrinks and goes, then the title. The buttons stay.
  */
 @Composable
 internal fun LimitTray(limit: ComposerNotice.Limit, onEvent: (ComposerEvent) -> Unit) {

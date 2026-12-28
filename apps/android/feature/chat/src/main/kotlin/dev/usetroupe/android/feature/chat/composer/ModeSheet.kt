@@ -44,11 +44,11 @@ private fun Modes(picker: ModelPickerState, onEvent: (ModelPickerEvent) -> Unit)
         SheetRow(
             title = mode.title,
             subtitle = mode.detail,
-            icon = modeIcon(picker.agentId, mode.id),
+            icon = modeIcon(picker.modeAgent, mode.id),
             warning = mode.risky || mode.unknown,
             selected = mode.id == option.value,
             enabled = picker.enabled && !choice.unavailable,
-            onClick = { onEvent(optionPick(option, mode.id, picker.agentId) ?: ModelPickerEvent.Close) },
+            onClick = { onEvent(optionPick(option, mode.id, picker.modeAgent) ?: ModelPickerEvent.Close) },
             modifier = Modifier.testTag("picker-choice-${mode.id}"),
         )
     }

@@ -38,9 +38,9 @@ import dev.usetroupe.android.feature.chat.work.WorkDock
 import dev.usetroupe.android.feature.chat.work.WorkLineRow
 
 /**
- * The one thing on top of the input, the first of these: what the agent waits on ([asks]), a turn that failed, the
- * messages that wait, the line that says what runs. What a request or a failure stands in front of is a row over it,
- * one tap away.
+ * The one thing on top of the input, the first of these: what the agent waits on ([asks]), a turn that failed or a
+ * usage limit, the messages that wait, the line that says what runs. What stands behind a request, a failure or a
+ * limit is a row over it, one tap away.
  */
 internal fun composerTray(
     state: ComposerUiState,
@@ -49,6 +49,7 @@ internal fun composerTray(
     onEvent: (ComposerEvent) -> Unit,
 ): (@Composable () -> Unit)? {
     val failure = state.notice as? ComposerNotice.TurnError
+    val limit = state.notice as? ComposerNotice.Limit
     val waits = state.queue.size
     val typing = !state.draft.isBlank
     return when {
@@ -61,7 +62,8 @@ internal fun composerTray(
                 front = asks,
             )
         })
-        failure != null -> ({ InFront(behind = { BehindRow(waits, work, onEvent) }) { FailureTray(failure, state.agentName, onEvent, typing) } })
+        failure != null -> ({ InFront(behind = { BehindRow(waits, work, onEvent) }) { FailureTray(failure, onEvent, typing) } })
+        limit != null -> ({ InFront(behind = { BehindRow(waits, work, onEvent) }) { LimitTray(limit, onEvent) } })
         waits > 0 -> ({ QueueTray(state.queue, steer = state.canSteer, work, onEvent) })
         work != null -> ({ WorkLineRow(work.line, work.onOpen, Modifier.hairlineBottom(TroupeTheme.colors.border)) })
         else -> null
