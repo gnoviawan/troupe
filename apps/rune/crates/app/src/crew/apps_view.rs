@@ -270,7 +270,7 @@ fn installed_card(s: &State, t: &'static Tokens, server: &Object, line: String, 
             .color(if state == AppState::Off { c.muted_foreground } else { c.foreground })
             .single_line()
             .truncate()
-            .on_press(move |s: &mut State| s.crew_apps.sheet = Some(open_name.clone())),
+            .on_press(move |s: &mut State| s.open_app_sheet(&open_name)),
         quiet(t, phone, line).single_line().truncate(),
     ];
     lines.push(match state {
@@ -286,7 +286,7 @@ fn installed_card(s: &State, t: &'static Tokens, server: &Object, line: String, 
     let label = format!("{name}, {}, {users}", state_word(state).1);
     app_card(t, format!("crew-app-{id}"), label, tile(s, t, &name, Some(&id), 28.0), lines, right)
         .hover(c.secondary)
-        .on_press(move |s: &mut State| s.crew_apps.sheet = Some(open.clone()))
+        .on_press(move |s: &mut State| s.open_app_sheet(&open))
 }
 
 /// An app that is not in yet: its name, what it does, and Add.

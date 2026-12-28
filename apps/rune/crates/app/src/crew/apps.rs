@@ -146,7 +146,7 @@ impl State {
         }
         if let Some(id) = found {
             self.open_crew_apps(None);
-            self.crew_apps.sheet = Some(id);
+            self.open_app_sheet(&id);
             return;
         }
         if self.about_member_id().as_deref() != Some(member) {
@@ -182,6 +182,13 @@ impl State {
         self.crew_apps.member = None;
         self.close_app_sheet();
         self.crew_ui.approval_settings.sheet = None;
+    }
+
+    /// Opens an app's sheet. A question about another app, whose sheet went when somebody removed
+    /// it elsewhere, does not stand over this one.
+    pub(super) fn open_app_sheet(&mut self, id: &str) {
+        self.crew_apps.asking = None;
+        self.crew_apps.sheet = Some(id.to_owned());
     }
 
     /// Closes an app's sheet, and a question over it.
