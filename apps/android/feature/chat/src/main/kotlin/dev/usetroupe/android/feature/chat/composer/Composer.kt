@@ -20,6 +20,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -30,6 +31,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -53,7 +55,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.sent
 import dev.usetroupe.android.core.design.LocalOnRaised
@@ -87,6 +90,8 @@ internal data class ComposerCardState(
     val canSteer: Boolean = false,
     /** A chat's context window, drawn round the agent's logo. */
     val context: ContextMeter? = null,
+    /** Whose [draft] it is, compared by identity: dictation is for the stay it began in. */
+    val stay: Any? = null,
 ) {
     /** Nothing can be sent now, but there is a draft: the card opens to read it. */
     val isRead: Boolean get() = !enabled && !draft.isBlank
@@ -95,6 +100,9 @@ internal data class ComposerCardState(
 /** What a tap or a keystroke on [Composer] asks for; each screen maps it onto its own event. */
 internal sealed interface ComposerCardEvent {
     data class DraftChanged(val draft: ComposerDraft) : ComposerCardEvent
+
+    /** The card left while it listened: [words] were for the draft of [stay], and that can be another one than it holds now. */
+    data class Spoken(val words: String, val stay: Any?) : ComposerCardEvent
 
     /** Send, or Queue while a turn runs. */
     data object Submit : ComposerCardEvent
@@ -191,8 +199,22 @@ private fun ComposerCard(
     val shown = rememberOpenParts(opening)
     val style = TroupeTheme.typography.field
     val use = { voice.use().takeIf { it.isNotBlank() }?.let { onEvent(ComposerCardEvent.DraftChanged(state.draft.insertDictation(it))) } }
-    // The page can be made anew after this (a turned phone) or never come back, and the words are only here.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (!listening?.words.isNullOrEmpty()) use() }
+    val leaves by rememberUpdatedState(onEvent)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // The words are only here, and the page can be made anew (a turned phone) or never come back. A page that is left
+    // stops before it goes, and its model can have turned to another chat by then: so they go out with their stay.
+    DisposableEffect(voice, state.stay, lifecycle) {
+        val stay = state.stay
+        val handOver = { voice.use().takeIf { it.isNotBlank() }?.let { leaves(ComposerCardEvent.Spoken(it, stay)) } }
+        val stopped = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && !(voice.phase as? VoicePhase.Listening)?.words.isNullOrEmpty()) handOver()
+        }
+        lifecycle.addObserver(stopped)
+        onDispose {
+            lifecycle.removeObserver(stopped)
+            handOver()
+        }
+    }
     var refocus by remember { mutableStateOf(false) }
     LaunchedEffect(listening == null, refocus) {
         // The field is back once dictation has ended, with the words in it.

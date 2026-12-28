@@ -9,8 +9,8 @@ import kotlin.math.roundToLong
  */
 
 /**
- * Whole seconds, minimum 1: `{s}s`, `{m}m {s}s`, `{h}h {m}m {s}s`; null stays null
- * (`formatTurnDuration`, `components/chat/format-turn-duration.ts`).
+ * The one form of a time in a chat, of a turn, a step, a subagent or a command: whole seconds, minimum 1, as
+ * `{s}s`, `{m}m {s}s`, `{h}h {m}m`; null stays null.
  */
 fun formatTurnDuration(durationMs: Long?): String? {
     if (durationMs == null) return null
@@ -19,7 +19,7 @@ fun formatTurnDuration(durationMs: Long?): String? {
     val minutes = (totalSeconds % 3600) / 60
     val seconds = totalSeconds % 60
     return when {
-        hours > 0 -> "${hours}h ${minutes}m ${seconds}s"
+        hours > 0 -> "${hours}h ${minutes}m"
         minutes > 0 -> "${minutes}m ${seconds}s"
         else -> "${seconds}s"
     }
@@ -49,20 +49,6 @@ fun formatToolDuration(ms: Long): String = when {
     ms < 1000 -> "${max(0L, ms)}ms"
     ms < 60_000 -> String.format(Locale.ROOT, "%.1fs", ms / 1000.0)
     else -> "${Math.round(ms / 1000.0)}s"
-}
-
-/** `42s`, `3m 05s`, `1h 02m`; negative clamps to `0s` (`formatSubagentElapsed`, `subagent-strip.ts:240-250`). */
-fun formatSubagentElapsed(ms: Long): String {
-    val total = if (ms > 0) ms / 1000 else 0
-    val hours = total / 3600
-    val minutes = (total % 3600) / 60
-    val seconds = total % 60
-    fun pad(n: Long) = n.toString().padStart(2, '0')
-    return when {
-        hours > 0 -> "${hours}h ${pad(minutes)}m"
-        minutes > 0 -> "${minutes}m ${pad(seconds)}s"
-        else -> "${seconds}s"
-    }
 }
 
 /** `842 tok`, `37.8k tok`, `1.2M tok` (`formatTokens`, `subagent-strip.ts:253-260`). */

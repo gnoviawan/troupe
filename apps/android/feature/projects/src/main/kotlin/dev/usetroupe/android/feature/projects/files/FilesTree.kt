@@ -65,13 +65,14 @@ import dev.usetroupe.android.feature.projects.shell.MORE_ACTIONS_LABEL
  * new entries edit in place; system back cancels them.
  */
 @Composable
-internal fun FilesTree(tree: TreeUiState, canWrite: Boolean, onEvent: (FilesEvent) -> Unit) {
+internal fun FilesTree(tree: TreeUiState, canWrite: Boolean, computer: String, onEvent: (FilesEvent) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         if (tree.crumbs.size > 1) Crumbs(tree.crumbs, onGoTo = { onEvent(FilesEvent.GoTo(it)) })
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (val phase = tree.phase) {
                 LoadPhase.Loading -> PageLoading("Loading")
                 LoadPhase.NoProject -> PageNote("Pick a project to see its files.", title = "No project")
+                LoadPhase.NoFolder -> NoFolderNote(computer, onEvent)
                 is LoadPhase.Failed -> PageNote(phase.message, title = "Couldn't read this", action = "Try again", live = true) { onEvent(FilesEvent.Refresh) }
                 LoadPhase.Ready ->
                     if (tree.rows.isEmpty() && tree.creating == null) {

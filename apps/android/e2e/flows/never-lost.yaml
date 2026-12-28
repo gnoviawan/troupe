@@ -25,7 +25,7 @@ onFlowComplete:
 
 # Words in the field.
 - tapOn: "Message"
-- inputText: "[DURATION:30] [QUIET] V08C long turn"
+- inputText: "[DURATION:50] [QUIET] V08C long turn"
 - runScript:
     file: scripts/control.js
     env:
@@ -34,11 +34,12 @@ onFlowComplete:
 - runFlow: common/workspace.yaml
 - tapOn: "(?s).*V08C own chat, .*"
 - extendedWaitUntil:
-    visible: "\\[DURATION:30\\] \\[QUIET\\] V08C long turn"
+    visible: "\\[DURATION:50\\] \\[QUIET\\] V08C long turn"
     timeout: 20000
 - takeScreenshot: never-lost-typed
 
-# Two messages that wait for a turn. It ends while the app is closed.
+# Two messages that wait for a turn, which a slow emulator needs 34 s to type. It ends while the app is closed: the
+# server waits 8 s at most for one call, so six of them.
 - tapOn: "Message"
 - tapOn: "Send message"
 - extendedWaitUntil:
@@ -58,10 +59,13 @@ onFlowComplete:
     timeout: 20000
 - takeScreenshot: never-lost-queued
 - stopApp
-- runScript:
-    file: scripts/control.js
-    env:
-      PATH_AND_QUERY: /wait?ms=25000
+- repeat:
+    times: 6
+    commands:
+      - runScript:
+          file: scripts/control.js
+          env:
+            PATH_AND_QUERY: /wait?ms=8000
 - runFlow: common/workspace.yaml
 - tapOn: "(?s).*V08C own chat, .*"
 - extendedWaitUntil:

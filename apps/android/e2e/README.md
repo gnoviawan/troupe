@@ -120,6 +120,9 @@ failed or left no results.
 - To rebalance after adding flows, download the logs artifact of a green run and run
   `python3 -I apps/android/e2e/shards.py balance shard-*/results.tsv > apps/android/e2e/shards.txt`.
 - A dispatch with `-f flows=<names>` runs only those flows, in one job.
+- `files-git` and `launch-worktree` never share a job: a new worktree leaves a `.gitignore` in
+  alpha-app, and `files-git` counts the changed files there. Naming both stops the run at once, and so
+  does a `shards.txt` with both on one shard (`APART` in `shards.py`). Start two runs instead.
 - `notifications` sends a real push, so it needs the internet and Google's push service. It has
   an emulator of its own that may fail without failing the round (`OUTSIDE` in `shards.py`,
   `continue-on-error` in the workflow). A failure is a red job, a note in the summary and a

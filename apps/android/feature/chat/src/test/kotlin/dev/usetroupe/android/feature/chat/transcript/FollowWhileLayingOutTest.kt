@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,7 +55,7 @@ class FollowWhileLayingOutTest {
                     Box(Modifier.requiredHeight(200.dp)) {
                         ChatTranscriptScreen(state = ChatTranscriptUiState(rows = listOf(message())), onEvent = {})
                     }
-                    if (sheet) BoxWithConstraints { Text("Always allow?") }
+                    if (sheet) BoxWithConstraints { Text("Always allow?", Modifier.widthIn(max = maxWidth)) }
                 }
             }
         }

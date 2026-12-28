@@ -25,13 +25,22 @@ data class WorkTranscriptItem(
  * The transcript rows for the work items of a grouped timeline ([groupTurnActivity]), keyed as the
  * grouping keys them. Messages and dividers stay with the transcript unit and are skipped.
  */
-fun workTranscriptRows(items: List<TurnTimelineItem>): List<TranscriptRow.AgentWork> = items.mapNotNull { item ->
-    val parent = when (item) {
-        is TurnActivityItem -> activityParentTurn(items, item)
-        is TimelineItem.Tool, is TimelineItem.ThoughtGroup -> ParentTurn.Ended
-        else -> return@mapNotNull null
+fun workTranscriptRows(items: List<TurnTimelineItem>): List<TranscriptRow.AgentWork> {
+    val unanswered = latestUnansweredTurn(items)
+    return items.mapNotNull { item ->
+        val parent = when (item) {
+            is TurnActivityItem -> activityParentTurn(items, item)
+            is TimelineItem.Tool, is TimelineItem.ThoughtGroup -> ParentTurn.Ended
+            else -> return@mapNotNull null
+        }
+        TranscriptRow.AgentWork(key = item.key, work = WorkTranscriptItem(item, parent), reply = unanswered?.replyUnder(item))
     }
-    TranscriptRow.AgentWork(key = item.key, work = WorkTranscriptItem(item, parent))
+}
+
+/** What the icons under this turn copy and share, when [item] is the turn's last activity. */
+fun UnansweredTurn.replyUnder(item: TurnTimelineItem): TranscriptRow.Assistant? {
+    if (item.key != key) return null
+    return TranscriptRow.Assistant(key = key, messageId = messages.last().id, markdown = text, lastReply = true, amongSteps = true)
 }
 
 /**

@@ -24,6 +24,7 @@ import dev.usetroupe.android.core.design.LocalRowEnd
 import dev.usetroupe.android.core.design.LocalTextEdge
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.commandToRead
 import dev.usetroupe.android.core.design.keyCovered
 import dev.usetroupe.android.core.design.visible
 
@@ -46,7 +47,7 @@ fun ReviewFact(label: String, value: String, modifier: Modifier = Modifier, code
 /** A [ReviewFact] where the key in an address is under dots until somebody taps the line. */
 @Composable
 fun CoveredFact(label: String, value: String, code: Boolean = false) {
-    val whole = visible(value)
+    val whole = if (code) commandToRead(value) else visible(value)
     val covered = if (value.startsWith("http", ignoreCase = true)) keyCovered(whole) else whole
     var open by remember(whole) { mutableStateOf(false) }
     if (open || covered == whole) {

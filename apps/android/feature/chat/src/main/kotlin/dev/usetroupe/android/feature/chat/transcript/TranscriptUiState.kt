@@ -160,6 +160,8 @@ sealed interface TranscriptRow {
         val turnText: String = markdown,
         /** Names the message for its cards, the same live and after the chat was loaded again. */
         val cardId: String = messageId,
+        /** Its words stand among the steps of a turn, where nothing can select them. */
+        val amongSteps: Boolean = false,
     ) : TranscriptRow
 
     /** Agent handoff divider (`AgentSwitchSeparator.tsx`). Null names use the web fallbacks. */
@@ -177,10 +179,24 @@ sealed interface TranscriptRow {
 
     /**
      * A row of the turn's work (tool calls, thinking, plans, sub-agents). Drawn by the agent-work
-     * unit through the screen's `agentWork` slot; this unit only places it in the list.
+     * unit through the screen's `agentWork` slot; this unit only places it in the list. [reply] is
+     * all that the agent said in a turn that ended without an answer: the last such turn of the thread
+     * has the icons of an answer under its last line.
      */
     @Immutable
-    data class AgentWork(override val key: String, val work: AgentWorkItem) : TranscriptRow
+    data class AgentWork(
+        override val key: String,
+        val work: AgentWorkItem,
+        val reply: Assistant? = null,
+    ) : TranscriptRow
+}
+
+/** This row, offering to send the last prompt again or not. */
+fun TranscriptRow.withRetry(offered: Boolean): TranscriptRow = when (this) {
+    is TranscriptRow.User -> if (retryOffered == offered) this else copy(retryOffered = offered)
+    is TranscriptRow.Assistant -> if (retryOffered == offered) this else copy(retryOffered = offered)
+    is TranscriptRow.AgentWork -> if (reply == null || reply.retryOffered == offered) this else copy(reply = reply.copy(retryOffered = offered))
+    else -> this
 }
 
 /**

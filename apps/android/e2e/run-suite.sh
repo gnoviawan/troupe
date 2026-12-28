@@ -35,6 +35,8 @@ if [ ${#flows[@]} -eq 0 ] || [ -z "${flows[*]// /}" ]; then
     [[ "$name" == tour-* ]] && continue # by name only, see shards.py
     [[ " ${flows[*]} " == *" $name "* ]] || flows+=("$name")
   done
+else
+  python3 -I "$HERE/shards.py" plan "${flows[@]}" >/dev/null || exit 1
 fi
 
 # The crash and "isn't responding" dialogs on screen. Their window titles name the process

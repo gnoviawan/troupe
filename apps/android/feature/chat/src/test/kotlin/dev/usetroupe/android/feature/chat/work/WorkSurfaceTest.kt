@@ -124,6 +124,6 @@ class WorkSurfaceTest {
     fun aBackgroundRowSaysHowItEndedInWords() {
         val rows = WorkFakes.backgroundV2.background
         assertEquals(listOf(CommandOutcome.Running, CommandOutcome.Passed, CommandOutcome.Failed), rows.map { it.outcome() })
-        assertEquals(listOf("Running, 4m 00s", "Passed, 38s", "Failed, exit 1, 6s"), rows.map { it.detail(WorkFakes.NOW) })
+        assertEquals(listOf("Running, 4m 0s", "Passed, 38s", "Failed, exit 1, 6s"), rows.map { it.detail(WorkFakes.NOW) })
     }
 }

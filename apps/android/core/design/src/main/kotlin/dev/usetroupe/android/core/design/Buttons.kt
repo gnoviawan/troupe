@@ -143,6 +143,7 @@ fun TroupeButton(
 
     Row(
         modifier = modifier
+            .then(if (size == TroupeButtonSize.Phone && variant == TroupeButtonVariant.Primary) MainWidth else Modifier)
             .then(if (scales) Modifier.pressScale(interaction, enabled) else Modifier)
             .alpha(if (enabled) 1f else disabledAlpha)
             .troupeShadow(shadow, shape, fill = fill)
@@ -281,10 +282,22 @@ private object OwnWidth : ParentDataModifier {
     override fun Density.modifyParentData(parentData: Any?): Any = OwnWidth
 }
 
+/** The [TroupeButtonVariant.Primary] button, which a [ButtonRow] makes the widest. An [ownWidth] from outside goes before it. */
+private object MainWidth : ParentDataModifier {
+    override fun Density.modifyParentData(parentData: Any?): Any = MainWidth
+}
+
+/** What the main button of a line takes, and what each other one does: 1.3 to 1. */
+private const val MAIN_PARTS = 13
+private const val OTHER_PARTS = 10
+
 /**
- * The buttons of a card, 8dp apart. They share the width, but for one with [ownWidth]. When they do not fit
- * their sides get smaller first. Then one that does not fit beside the others goes to the next line, and a
- * label longer than a whole line wraps in its button, so no option loses its words. Use [TroupeButtonSize.Phone] in it. In a [RaisedCard] it starts at the right place by itself.
+ * The buttons of a card, 8dp apart. They share the width, but for one with [ownWidth]: the main button gets
+ * 1.3 parts and each other one 1, as long as every label fits, with smaller sides if need be; else the longer
+ * label has the wider one. When they do not fit on a line their sides get smaller first. Then one that does
+ * not fit beside the others goes to the next line, and a label longer than a whole line wraps in its button,
+ * so no option loses its words. Use [TroupeButtonSize.Phone] in it. In a [RaisedCard] it starts at the right
+ * place by itself.
  *
  * @param equal the buttons of a line are equally wide, as long as every label fits, with smaller sides if need be; else the longer label has the wider one
  */
@@ -311,8 +324,14 @@ fun ButtonRow(modifier: Modifier = Modifier, equal: Boolean = false, content: @C
         }
         val placed = lines.map { line ->
             val shared = width - gap * (line.size - 1)
-            val each = shared / line.size
-            if (equal && line.all { it.second - tighter <= each }) return@map line.map { it.first.measure(Constraints.fixedWidth(each)) }
+            if (line.none { it.first.parentData === OwnWidth }) {
+                val parts = line.map { if (!equal && it.first.parentData === MainWidth) MAIN_PARTS else OTHER_PARTS }
+                val widths = parts.map { shared * it / parts.sum() }
+                val chosen = equal || MAIN_PARTS in parts
+                if (chosen && line.indices.all { line[it].second - tighter <= widths[it] }) {
+                    return@map line.mapIndexed { i, (button, _) -> button.measure(Constraints.fixedWidth(widths[i])) }
+                }
+            }
             val over = shared - line.sumOf { it.second }
             val growing = line.filter { over < 0 || it.first.parentData !== OwnWidth }.ifEmpty { line }
             val spare = Math.floorDiv(over, growing.size)

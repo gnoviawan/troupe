@@ -31,6 +31,14 @@ class MessageActionsTest {
     }
 
     @Test
+    fun wordsAmongTheStepsOfATurnCannotBeSelected() {
+        assertEquals(
+            listOf(SheetAction.Copy, SheetAction.CopyMarkdown, SheetAction.Retry, SheetAction.Share),
+            sheetActions(reply.copy(amongSteps = true), notesEnabled = false),
+        )
+    }
+
+    @Test
     fun aPromptOffersEditAndResendAndNoMarkdownCopy() {
         assertEquals(
             listOf(SheetAction.Copy, SheetAction.Edit, SheetAction.SelectText, SheetAction.Share),

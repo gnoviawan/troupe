@@ -14,9 +14,11 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -35,6 +37,7 @@ import dev.usetroupe.android.feature.chat.composer.ComposerFakes
 import dev.usetroupe.android.feature.chat.work.LineStat
 import dev.usetroupe.android.feature.chat.work.LocalWorkEnvironment
 import dev.usetroupe.android.feature.chat.work.MessageRole
+import dev.usetroupe.android.feature.chat.work.STOPPED_NOTICE
 import dev.usetroupe.android.feature.chat.work.TimelineItem
 import dev.usetroupe.android.feature.chat.work.TranscriptWorkRow
 import dev.usetroupe.android.feature.chat.work.WorkEnvironment
@@ -49,6 +52,7 @@ import dev.usetroupe.android.feature.chat.work.workTranscriptRows
 import kotlin.math.abs
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -70,6 +74,7 @@ class TurnEndTest {
     val composeRule = createComposeRule()
 
     private var state by mutableStateOf(ChatTranscriptUiState())
+    private val events = mutableListOf<TranscriptEvent>()
 
     private fun show(first: ChatTranscriptUiState, dark: Boolean = true, motion: Boolean = false) {
         state = first
@@ -81,7 +86,7 @@ class TurnEndTest {
                         Box(Modifier.weight(1f)) {
                             ChatTranscriptScreen(
                                 state = state,
-                                onEvent = {},
+                                onEvent = { events += it },
                                 agentWork = { TranscriptWorkRow(it) },
                                 composer = { ChatComposer(ComposerFakes.composerEmpty, onEvent = {}) },
                             )
@@ -205,6 +210,88 @@ class TurnEndTest {
         step(name).assertDoesNotExist()
     }
 
+    // ---- a turn that ends in a step ------------------------------------------------------------
+
+    private fun icon(name: String) = composeRule.onNodeWithContentDescription(name)
+
+    private fun endsInAStep(dark: Boolean) {
+        val theme = if (dark) "dark" else "light"
+        show(chat(turn(1, 2), active = true), dark)
+        icon("Copy").assertDoesNotExist()
+        icon("More actions").assertDoesNotExist()
+        update(chat(turn(1, 2)))
+        capture("ends-in-a-step_open_$theme")
+        assertAbove(step("check-1-2"), icon("Copy"))
+        icon("Copy").performClick()
+        assertEquals(TranscriptEvent.Copy("Now check-1-1.\n\nNow check-1-2."), events.last())
+
+        text("Worked for").performClick()
+        composeRule.waitForIdle()
+        capture("ends-in-a-step_folded_$theme")
+        step("check-1-2").assertDoesNotExist()
+        assertAbove(text("Worked"), icon("More actions"))
+    }
+
+    @Test
+    fun aTurnThatEndsInAStepHasTheIconsOfAnAnswerDark() = endsInAStep(dark = true)
+
+    @Test
+    fun aTurnThatEndsInAStepHasTheIconsOfAnAnswerLight() = endsInAStep(dark = false)
+
+    @Test
+    fun theIconsStandUnderTheNoteOfAStoppedTurn() {
+        show(chat(turn(1, 2), stopped = true))
+        capture("ends-in-a-step_stopped")
+        assertAbove(text(STOPPED_NOTICE), icon("Copy"))
+    }
+
+    @Test
+    fun theMenuOfSuchATurnTakesAllItsWordsAndALongPressOnlyThose() {
+        show(chat(turn(1, 2)))
+        icon("More actions").performClick()
+        composeRule.onNodeWithText("Select text").assertDoesNotExist()
+        composeRule.onNodeWithText("Share").performClick()
+        assertEquals(TranscriptEvent.Share("Now check-1-1.\n\nNow check-1-2."), events.last())
+
+        step("check-1-1").performTouchInput { longClick() }
+        composeRule.onNodeWithText("Select text").assertDoesNotExist()
+        composeRule.onNodeWithText("Share").performClick()
+        assertEquals(TranscriptEvent.Share("Now check-1-1."), events.last())
+    }
+
+    @Test
+    fun aLongPressOnTheWordsOfARunningTurnOpensNothing() {
+        show(chat(turn(1, 2), active = true))
+        step("check-1-1").performTouchInput { longClick() }
+        composeRule.onNodeWithText("Share").assertDoesNotExist()
+    }
+
+    @Test
+    fun theListFollowsToTheIconsWhenTheTurnEnds() {
+        show(chat(turn(1, 60), active = true))
+        update(chat(turn(1, 60)))
+        capture("ends-in-a-step_live-edge")
+        val more = icon("More actions")
+        more.assertIsDisplayed()
+        assertEquals("cut off by the end of the list", more.getUnclippedBoundsInRoot().bottom.value, more.getBoundsInRoot().bottom.value, 0.5f)
+    }
+
+    @Test
+    fun theIconsMoveNothingUnderAReaderWhoScrolledUpAndAreNoNewMessage() {
+        show(chat(turn(1, 60), active = true))
+        drag(400)
+        drag(400)
+        val (name, before) = readingAt()
+        update(chat(turn(1, 60)))
+        capture("ends-in-a-step_reading")
+        assertNear(before, topOf(step(name)))
+        val jump = icon("Scroll to latest")
+        jump.assertIsDisplayed()
+        jump.performClick()
+        composeRule.waitForIdle()
+        icon("More actions").assertIsDisplayed()
+    }
+
     // ---- a turn that waits for an answer -------------------------------------------------------
 
     @Test
@@ -323,7 +410,7 @@ class TurnEndTest {
     }
 
     private fun assertWholeTime() {
-        val time = composeRule.onNodeWithText("Worked for 1h 40m 12s", useUnmergedTree = true)
+        val time = composeRule.onNodeWithText("Worked for 1h 40m", useUnmergedTree = true)
         time.assertIsDisplayed()
         val layouts = mutableListOf<TextLayoutResult>()
         time.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
@@ -333,12 +420,14 @@ class TurnEndTest {
     private fun words(text: String) = composeRule.onNodeWithText(text, useUnmergedTree = true)
 
     @Test
+    @Config(qualifiers = "w384dp-h915dp-xxhdpi")
     fun aLongTimeDropsNoChangesFirst() = keepsItsWholeTime("long-time", diff = null) {
         words("20 steps failed").assertIsDisplayed()
         words("no changes").assertIsNotDisplayed()
     }
 
     @Test
+    @Config(qualifiers = "w384dp-h915dp-xxhdpi")
     fun aLongTimeKeepsTheCountsAndShortensTheFailures() = keepsItsWholeTime("long-time-diff", diff = LineStat(204, 31)) {
         // Once: the run that holds the edit does not say them again.
         words("+204 −31").assertIsDisplayed()
@@ -486,11 +575,11 @@ class TurnEndTest {
         return Turn(messages, calls)
     }
 
-    private fun chat(vararg turns: Turn, active: Boolean = false, waiting: Boolean = false): ChatTranscriptUiState {
+    private fun chat(vararg turns: Turn, active: Boolean = false, waiting: Boolean = false, stopped: Boolean = false): ChatTranscriptUiState {
         val items = groupTurnActivity(consolidateThoughtGroups(buildTimeline(turns.flatMap { it.messages }, turns.flatMap { it.calls })), active)
         val work = workTranscriptRows(items).associateBy { it.key }
         val rows = items.mapNotNull { item ->
-            work[item.key]?.let { row -> row.copy(work = (row.work as WorkTranscriptItem).copy(waiting = active && waiting)) } ?: (item as? TimelineItem.Message)?.message?.let { message ->
+            work[item.key]?.let { row -> row.copy(work = (row.work as WorkTranscriptItem).copy(waiting = active && waiting, stopped = stopped)) } ?: (item as? TimelineItem.Message)?.message?.let { message ->
                 val text = agentText(message)
                 if (message.role == MessageRole.User) TranscriptRow.User(item.key, item.key, text) else TranscriptRow.Assistant(item.key, item.key, text)
             }

@@ -55,7 +55,9 @@ import dev.usetroupe.android.feature.chat.work.isFileCreation
 import dev.usetroupe.android.feature.chat.work.isRunning
 import dev.usetroupe.android.feature.chat.work.isSubagentCall
 import dev.usetroupe.android.feature.chat.work.lastFailedStep
+import dev.usetroupe.android.feature.chat.work.latestUnansweredTurn
 import dev.usetroupe.android.feature.chat.work.readableOutput
+import dev.usetroupe.android.feature.chat.work.replyUnder
 import dev.usetroupe.android.feature.chat.work.subagentRowState
 import dev.usetroupe.android.feature.chat.work.subagentStatus
 import dev.usetroupe.android.feature.chat.work.toolCallChangedPaths
@@ -141,7 +143,8 @@ object WorkMapping {
         val users = model.items.filterIsInstance<TranscriptItem.UserMessage>().associateBy { it.key }
         val markers = model.switches.associateBy { it.key }
         val replies = model.items.filterIsInstance<TranscriptItem.AssistantText>().associateBy { it.key }
-        val lastReplyKey = timeline.lastOrNull { it is TimelineItem.Message && it.message.role == MessageRole.Agent }?.key
+        val unanswered = latestUnansweredTurn(timeline)
+        val lastReplyKey = if (unanswered != null) null else timeline.lastOrNull { it is TimelineItem.Message && it.message.role == MessageRole.Agent }?.key
         val statusLine = model.statusLine
         val waiting = model.waitsForAnswer
         val lastUser = timeline.indexOfLast { it is TimelineItem.Message && it.message.role == MessageRole.User }
@@ -184,6 +187,7 @@ object WorkMapping {
                         stopped = item.key == stoppedKey,
                         waiting = item.active && waiting,
                     ),
+                    reply = unanswered?.replyUnder(item),
                 )
                 is TimelineItem.Tool, is TimelineItem.ThoughtGroup ->
                     TranscriptRow.AgentWork(item.key, WorkTranscriptItem(item, ParentTurn.Ended))

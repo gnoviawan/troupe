@@ -59,6 +59,7 @@ import dev.usetroupe.android.feature.chat.transcript.Thinking
 import dev.usetroupe.android.feature.chat.transcript.ThinkingStep
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import dev.usetroupe.android.feature.chat.transcript.withRetry
 import dev.usetroupe.android.feature.hosts.ChangesRequestStatus
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.feature.hosts.HostsLogic
@@ -127,7 +128,7 @@ object ChatMapping {
         // Retry sends the last prompt again, so only a reply to that prompt offers it.
         val rows = shown.mapIndexed { index, row ->
             when {
-                row is TranscriptRow.Assistant && row.lastReply -> row.copy(retryOffered = retryable && index > lastPromptRow)
+                (row is TranscriptRow.Assistant && row.lastReply) || row is TranscriptRow.AgentWork -> row.withRetry(retryable && index > lastPromptRow)
                 // The last prompt's own menu offers "Retry from here" (v2 G1): the same resend.
                 row is TranscriptRow.User && index == lastPromptRow -> row.copy(retryOffered = retryable)
                 else -> row
@@ -165,13 +166,7 @@ object ChatMapping {
     private fun ChatTranscriptUiState.withPending(pending: PendingSend, waits: Thinking): ChatTranscriptUiState {
         val unsent = rows.none { it.key == pending.key }
         // The message is about to be the last one, so nothing before it can be edited or tried again.
-        val still = rows.map { row ->
-            when {
-                row is TranscriptRow.Assistant && row.retryOffered -> row.copy(retryOffered = false)
-                row is TranscriptRow.User && row.retryOffered -> row.copy(retryOffered = false)
-                else -> row
-            }
-        }
+        val still = rows.map { it.withRetry(false) }
         return copy(
             rows = if (unsent) still + pending.row() else still,
             thinking = if (unsent) waits else thinking,

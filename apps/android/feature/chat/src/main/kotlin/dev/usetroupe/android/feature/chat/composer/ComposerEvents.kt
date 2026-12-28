@@ -52,6 +52,9 @@ sealed interface QuestionEvent {
 
 sealed interface ComposerEvent {
     data class DraftChanged(val draft: ComposerDraft) : ComposerEvent
+
+    /** Dictated [words] whose composer left before they were used: they are for the draft of [stay] ([ComposerUiState.stay]). */
+    data class Spoken(val words: String, val stay: Any?) : ComposerEvent
     data object Send : ComposerEvent
     data object Stop : ComposerEvent
 

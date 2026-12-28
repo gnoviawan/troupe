@@ -112,6 +112,42 @@ class ConnectorPagesViewModelTest {
     }
 
     @Test
+    fun aRemovedOneWhoseSignInTheComputerKeepsSaysSo() = runTest(main.dispatcher) {
+        studio.routes["/mcp-servers/oauth/status"] = """{"success":true,"data":{"hasToken":true,"tokenGeneration":4}}"""
+        open()
+        vm.onEvent(ConnectorsEvent.Remove("id-linear"))
+        runCurrent()
+        assertEquals("Linear is removed. Its sign-in stays on Studio.", toast())
+        assertEquals("Undo", shared.toast.value?.action)
+
+        vm.onEvent(ConnectorsEvent.Remove("id-files"))
+        runCurrent()
+        assertEquals("a command has no sign-in", "Files is removed", toast())
+    }
+
+    @Test
+    fun aRemovedOneNeverHadASignIn() = runTest(main.dispatcher) {
+        studio.routes["/mcp-servers/oauth/status"] = """{"success":true,"data":{"hasToken":false,"tokenGeneration":0}}"""
+        open()
+        vm.onEvent(ConnectorsEvent.Remove("id-linear"))
+        runCurrent()
+        assertEquals("Linear is removed", toast())
+    }
+
+    @Test
+    fun theNoticeOfARemovalWaitsOnlyAMomentForTheSignIn() = runTest(main.dispatcher) {
+        open()
+        studio.holds["http.invoke"] = CompletableDeferred()
+        vm.onEvent(ConnectorsEvent.Remove("id-linear"))
+        runCurrent()
+        assertEquals(listOf("Files"), rows().map { it.name })
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertEquals("Linear is removed", toast())
+        assertEquals("Undo", shared.toast.value?.action)
+    }
+
+    @Test
     fun theKeysOfARemovedOneAreForgottenWithItsNotice() = runTest(main.dispatcher) {
         open()
         vm.onEvent(ConnectorsEvent.Remove("id-linear"))

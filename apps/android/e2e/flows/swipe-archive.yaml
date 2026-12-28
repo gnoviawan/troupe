@@ -38,7 +38,8 @@ appId: ${APP_ID}
     from:
       text: "(?s).*V22 swipe target, .*"
     direction: LEFT
-    duration: 400
+    # A slow emulator hears few of its moves, and only what it heard counts: at 400 ms the row once stopped short of the point.
+    duration: 1000
 - extendedWaitUntil:
     visible: "Undo"
     timeout: 5000

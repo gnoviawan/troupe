@@ -1,6 +1,8 @@
 package dev.usetroupe.android.feature.projects.shell
 
 import dev.usetroupe.android.core.design.clockTime
+import dev.usetroupe.android.core.design.commandToRead
+import dev.usetroupe.android.core.design.isOddSpace
 import dev.usetroupe.android.core.model.ChatAsk
 import dev.usetroupe.android.core.model.ChatAskKind
 import dev.usetroupe.android.core.model.ChatLastMessage
@@ -137,12 +139,12 @@ object HomeModel {
     }
 
     private fun card(ask: ChatAsk, answer: HomeAnswer?, input: HomeInput): AskCardUi {
-        val command = ask.text?.takeIf { ask.kind == ChatAskKind.Permission && ask.tool == ToolKind.Execute }?.trimEnd()?.ifBlank { null }
+        val command = ask.text?.takeIf { ask.kind == ChatAskKind.Permission && ask.tool == ToolKind.Execute }?.let(::ended)?.ifBlank { null }
         val answerable = input.canAnswer && (answer as? HomeAnswer.Failed)?.answerable != false
         val allow = ask.allowOption
         return AskCardUi(
             requestId = ask.requestId,
-            command = command,
+            command = command?.let(::commandToRead),
             text = ask.text?.takeIf { command == null }?.ifBlank { null },
             button = when {
                 (ask.kind == ChatAskKind.Question || ask.kind == ChatAskKind.Form) && answerable && showsAll(ask) -> CardButton.Open("Answer")
@@ -163,16 +165,20 @@ object HomeModel {
      * send no text at all; and a character that does not show can hide a part. Then only the chat may ask.
      */
     fun fitsOnCard(ask: ChatAsk): Boolean {
-        val command = ask.text?.trimEnd().orEmpty()
+        val command = ended(ask.text.orEmpty())
         return showsAll(ask) && command.length <= CARD_CHARS && command.lines().size <= CARD_LINES && command.codePoints().noneMatch(::hides)
     }
+
+    /** [command] without the spaces and new lines after it. An odd space there stays: it is a part of the last word. */
+    private fun ended(command: String): String = command.trimEnd(' ', '\t', '\r', '\n')
 
     /**
      * Whether [point] does not show, or turns the direction of the text. The rule of the host's `hides`
      * (`chat_details.rs`): `\p{C}`, `\p{Zl}`, `\p{Zp}` and `\p{Default_Ignorable_Code_Point}`, but for a new line and a tab.
+     * Here also what only looks like a space.
      */
     private fun hides(point: Int): Boolean = point != '\n'.code && point != '\t'.code &&
-        (Character.getType(point).toByte() in HIDDEN_TYPES || IGNORABLE.any { point in it })
+        (Character.getType(point).toByte() in HIDDEN_TYPES || IGNORABLE.any { point in it } || isOddSpace(point))
 
     /** The host gave us the whole text. */
     private fun showsAll(ask: ChatAsk): Boolean = !ask.cut && !ask.text.isNullOrBlank() && MASKED !in ask.text.orEmpty()

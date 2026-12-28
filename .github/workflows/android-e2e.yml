@@ -242,6 +242,9 @@ jobs:
           persist-credentials: false
           sparse-checkout: apps/android/e2e
 
+      - name: Test the split
+        run: python3 apps/android/e2e/shards_test.py
+
       - name: Plan the shards
         id: plan
         env:

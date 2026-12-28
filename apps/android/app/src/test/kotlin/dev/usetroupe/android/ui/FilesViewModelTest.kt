@@ -840,6 +840,18 @@ class FilesViewModelTest {
     }
 
     @Test
+    fun aProjectWithoutAFolderIsNotNoProject() = runTest(main.dispatcher) {
+        val h = harness()
+        val workspace = h.sessions.workspace.value as FakeWorkspace
+        val all = workspace.projects.value
+        workspace.projects.value = all.copy(projects = all.projects.map { if (it.id == all.activeProjectId) it.copy(path = null) else it })
+        assertEquals(LoadPhase.NoFolder, h.vm.state.value.tree.phase)
+        assertEquals(LoadPhase.NoFolder, h.vm.state.value.changes.phase)
+        workspace.projects.value = all.copy(activeProjectId = null)
+        assertEquals(LoadPhase.NoProject, h.vm.state.value.tree.phase)
+    }
+
+    @Test
     fun aCommitMessageOutlivesTheApp() = runTest(main.dispatcher) {
         val temp = TemporaryFolder().apply { create() }
         val api = FakeWorkspaceApi()

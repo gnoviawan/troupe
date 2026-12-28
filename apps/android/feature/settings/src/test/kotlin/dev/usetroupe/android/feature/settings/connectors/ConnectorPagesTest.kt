@@ -247,6 +247,12 @@ class ConnectorPagesTest {
     }
 
     @Test
+    fun beforeAnAgentHasStartedItSaysWhenItsAgentsAreKnown() {
+        one(linear.copy(works = WorksWith.Unknown))
+        says("Works with", "Known once an agent has started")
+    }
+
+    @Test
     fun itsToolsShowWhenTheyAreKnown() {
         val tools = List(12) { ConnectorTool("linear_tool_$it", "Does $it") }
         one(linear.copy(status = ConnectorStatus.Works(tools)), dark = false)
