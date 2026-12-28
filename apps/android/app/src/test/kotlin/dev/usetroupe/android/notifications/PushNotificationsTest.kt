@@ -174,14 +174,36 @@ class PushNotificationsTest {
             runCurrent()
             return kindsTold(w.studio)
         }
-        assertEquals("""["permission-needed","question-waiting"]""", told(needsYou))
-        assertEquals("""["permission-needed","question-waiting","turn-failed"]""", told(needsYou.copy(problems = true)))
+        assertEquals("""["permission-needed","question-waiting","device-paired","device-changes-requested"]""", told(needsYou))
+        assertEquals("""["permission-needed","question-waiting","device-paired","device-changes-requested","turn-failed"]""", told(needsYou.copy(problems = true)))
         assertEquals("""["turn-failed","turn-finished"]""", told(NotificationChoices(problems = true, finished = true)))
         assertEquals("""["turn-finished"]""", told(NotificationChoices(finished = true)))
 
         w.push.setChoices(NotificationChoices(finished = true, showCommand = true))
         runCurrent()
         assertEquals("a choice the computer has no part in", 4, w.studio.payloads("push.subscribe").size)
+    }
+
+    /** An older Troupe took no notice of the list, and the app cannot see that it was updated. */
+    @Test
+    fun aComputerThatComesBackUnderTheAppHearsTheKindsAgain() = runTest(main.dispatcher) {
+        val w = off(this)
+        w.reach.connected.value = setOf(HOST_A)
+        w.push.setChoices(needsYou)
+        runCurrent()
+        fun reconnect(): Int {
+            w.reach.connected.value = emptySet()
+            runCurrent()
+            w.reach.connected.value = setOf(HOST_A)
+            runCurrent()
+            return w.studio.payloads("push.subscribe").size
+        }
+        assertEquals("nobody looks", 1, reconnect())
+        w.foreground.value = true
+        runCurrent()
+        assertEquals(2, reconnect())
+        assertEquals("sub-a", w.settings.registrations.value[HOST_A]?.id)
+        assertEquals("the endpoint did not change", emptyList<Any?>(), w.studio.payloads("push.unsubscribe"))
     }
 
     @Test
@@ -201,7 +223,7 @@ class PushNotificationsTest {
         w.reach.away.clear()
         w.reach.connected.value = setOf(HOST_A)
         runCurrent()
-        assertEquals("""["permission-needed","question-waiting","turn-failed"]""", kindsTold(w.studio))
+        assertEquals("""["permission-needed","question-waiting","device-paired","device-changes-requested","turn-failed"]""", kindsTold(w.studio))
         assertEquals(ComputerPush.On, w.push.state.value.computers[HOST_A])
     }
 

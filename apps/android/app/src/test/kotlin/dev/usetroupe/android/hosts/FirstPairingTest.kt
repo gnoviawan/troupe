@@ -116,6 +116,15 @@ class FirstPairingTest {
         assertEquals(listOf("ABCD-1234"), phone.host.codes)
     }
 
+    @Test
+    fun leavingAComputerEndsItsNotificationsAndKeepsIt() {
+        val pairing = phone.pairUntilSaved()
+        phone.finish(pairing)
+        runBlocking { phone.controller.leave(HOST) }
+        assertEquals(listOf(HOST), phone.left)
+        assertEquals(listOf(HOST), phone.controller.hosts.value?.map { it.hostId })
+    }
+
     /** Runs what is due on the main thread, and gives the database's own threads the time to answer. */
     private fun runMain(rounds: Int, done: () -> Boolean = { false }): Boolean {
         repeat(rounds) {
@@ -177,7 +186,10 @@ class FirstPairingTest {
 
         val sessions = AppSessions(manager, cacheFor = { null }, scope = appScope)
 
-        private val controller = HostsController(
+        /** Computers whose notifications were ended. */
+        val left = mutableListOf<String>()
+
+        val controller = HostsController(
             repository = repository,
             credentials = credentials,
             sessions = ConnectSessionStore(PreferenceDataStoreFactory.create(scope = io) { folder.root.resolve("connect.preferences_pb") }, PlainCipher),
@@ -187,6 +199,7 @@ class FirstPairingTest {
             hostKeys = keys,
             http = http,
             scope = appScope,
+            beforeRemove = { left += it },
         )
 
         private val steps = Steps()

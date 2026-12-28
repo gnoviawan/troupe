@@ -43,6 +43,9 @@ interface HostLink {
     /** Live-only or cursor resume of one chat's log (protocol.md §4.2). One collector per stream. */
     suspend fun subscribe(sessionId: SessionId, cursor: SessionCursor? = null): SessionStream
 
+    /** A live subscription to [sessionId] of its own, or null when the chat is subscribed already. */
+    suspend fun subscribeIfFree(sessionId: SessionId): SessionStream? = subscribe(sessionId)
+
     /**
      * The requests waiting in a chat that is subscribed already, or null when it is not. Waits until
      * the host said which. A second [subscribe] would end that stream.
@@ -84,6 +87,12 @@ class HostConnectionLink(private val connection: HostConnection) : HostLink {
 
     override suspend fun subscribe(sessionId: SessionId, cursor: SessionCursor?): SessionStream =
         SubscriptionStream(connection.subscribe(sessionId, cursor))
+
+    override suspend fun subscribeIfFree(sessionId: SessionId): SessionStream? =
+        connection.subscribeIfFree(sessionId)?.let(::SubscriptionStream)
+
+    override suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested>? =
+        connection.waitingPermissions(sessionId)
 }
 
 private class SubscriptionStream(private val subscription: SessionSubscription) : SessionStream {

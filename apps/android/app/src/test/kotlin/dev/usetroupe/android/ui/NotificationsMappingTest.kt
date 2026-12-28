@@ -46,7 +46,7 @@ class NotificationsMappingTest {
     @Test
     fun aPhoneThatCannotReceiveSaysSo() {
         assertEquals(
-            listOf(NotificationsNote("This phone cannot receive notifications. It needs Google Play services.")),
+            listOf(NotificationsNote("This phone cannot receive notifications. It needs Google Play services or a UnifiedPush app.")),
             page(chosen.copy(available = false)).notes,
         )
     }

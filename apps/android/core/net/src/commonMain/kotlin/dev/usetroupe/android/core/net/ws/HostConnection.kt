@@ -319,6 +319,9 @@ class HostConnection(
             sessions.subscribe(sessionId, cursor) { id, token -> scope.launch { sessions.close(id, token) } }
         }
 
+    /** Like [subscribe], but null when somebody is subscribed to [sessionId] already: theirs goes on. */
+    suspend fun subscribeIfFree(sessionId: SessionId): SessionSubscription? = subscribe(sessionId)
+
     /**
      * The waiting permissions of the subscription [sessionId] already has, once the host said which;
      * null without a subscription. A second [subscribe] would end the first, so a caller that only

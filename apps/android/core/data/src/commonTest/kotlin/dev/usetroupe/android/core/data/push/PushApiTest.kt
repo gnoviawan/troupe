@@ -66,10 +66,10 @@ class PushApiTest {
         assertEquals(PushReply.Ok("key"), api.publicKey())
         link.respond(PushMethods.Config.type, PushConfigReply("key", supported = false))
         assertEquals(PushReply.TooOld, api.publicKey())
-        for (code in listOf("not_implemented", "unsupported")) {
-            link.refuse(PushMethods.Config.type, code)
-            assertEquals(PushReply.TooOld, api.publicKey(), code)
-        }
+        link.refuse(PushMethods.Config.type, "not_implemented")
+        assertEquals(PushReply.TooOld, api.publicKey())
+        link.refuse(PushMethods.Config.type, "unsupported")
+        assertEquals(PushReply.Refused("unsupported"), api.publicKey(), "it knows the request and cannot do it")
         link.failWith(PushMethods.Config.type, RequestFailure.Timeout)
         assertEquals(PushReply.NoAnswer, api.publicKey())
     }
@@ -97,6 +97,13 @@ class PushApiTest {
         assertEquals(TurnEnd.AtLimit, link.turnEnd(chat))
         link.failWith(tail, RequestFailure.Timeout)
         assertEquals(null, link.turnEnd(chat))
+
+        link.respond(tail, page(null))
+        val next = async { link.turnEnd(chat) }
+        delay(1)
+        link.watchFlow(WsWatchName.ChatActivity)
+            .emit(WatchUpdate.ChatActivity(ChatActivityState(mapOf("chat-1" to ChatActivityRecord(busy = true, needsYou = false, unread = false)))))
+        assertEquals(null, next.await(), "the next turn runs, and hides how this one ended")
     }
 
     @Test

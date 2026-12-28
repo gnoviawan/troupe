@@ -380,10 +380,14 @@ class FakeHostsPort(
     val paired = mutableListOf<AddHostInput.PairingLink>()
     var openResult: OpenHostResult = OpenHostResult.Started
 
+    /** Runs while a computer is opened, as the grant request does. */
+    var opening: suspend (hostId: String) -> Unit = {}
+
     override suspend fun refreshFleet() = Unit
 
     override suspend fun open(hostId: String): OpenHostResult {
         opened += hostId
+        opening(hostId)
         return openResult
     }
 

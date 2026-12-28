@@ -27,6 +27,7 @@ import dev.usetroupe.android.ui.NotificationsViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellViewModel
 import dev.usetroupe.android.ui.TerminalViewModel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,19 +47,25 @@ class NoticeTapRouteTest {
 
     private val taps = NoticeTaps()
     private val shown = mutableListOf<String?>()
+
+    /** What notifications take for the chat on screen. */
+    private val places = mutableListOf<ChatPlace>()
+
+    /** The disk hands out the last chat once this is complete. */
+    private var slowDisk: CompletableDeferred<Unit>? = null
     private val sessions = FakeSessions(FakeWorkspace())
     private val hosts = FakeHostsPort(listOf(Fixtures.host(HOST_A, "Studio"), Fixtures.host(HOST_B, "Laptop")), signedIn = true)
 
     /** The app as it starts with "Fix the flaky login test" on Studio as the last chat shown. */
     private fun start() {
-        val places = InMemoryLastPlaceStore(LastPlace(hostId = HOST_A, chatId = "c1"))
-        val hostsVm = HostsViewModel(hosts, sessions, FakeSignIn(), places, clock = { Fixtures.NOW }, askedFor = { taps.pending.value?.hostId })
+        val lastPlace = InMemoryLastPlaceStore(LastPlace(hostId = HOST_A, chatId = "c1"))
+        val hostsVm = HostsViewModel(hosts, sessions, FakeSignIn(), lastPlace, clock = { Fixtures.NOW }, askedFor = { taps.pending.value?.hostId })
         val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW })
-        val shell = ShellViewModel(sessions, hosts, places, clock = { Fixtures.NOW }, starts = launcher.starts)
+        val shell = ShellViewModel(sessions, hosts, lastPlace, clock = { Fixtures.NOW }, starts = launcher.starts)
         val vms = AppViewModels(
             hosts = hostsVm,
             shell = shell,
-            chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate, starts = launcher.starts),
+            chat = ChatViewModel(sessions, lastPlace, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate, starts = launcher.starts),
             launcher = launcher,
             settings = SettingsViewModel(InMemoryConnectionSettings(), hosts, InMemoryAppearanceSettings(), AboutThisPhone("Pixel 9", "0.1.0")) { "" },
             files = FilesViewModel(sessions, clock = { Fixtures.NOW }),
@@ -70,11 +77,17 @@ class NoticeTapRouteTest {
             TroupeTheme(dark = true, reducedMotion = true) {
                 TroupeApp(
                     vms = vms,
-                    lastChat = { places.load().chatId },
+                    lastChat = {
+                        slowDisk?.await()
+                        lastPlace.load().chatId
+                    },
                     onOpenUrl = {},
                     onExit = {},
                     noticeTaps = taps,
-                    onShowing = { shown += it },
+                    onShowing = { chatId ->
+                        shown += chatId
+                        sessions.activeHostId.value?.let { places += ChatPlace(it, chatId) }
+                    },
                 )
             }
         }
@@ -110,6 +123,31 @@ class NoticeTapRouteTest {
         sessions.workspace.value = FakeWorkspace(hostId = HOST_B)
         composeRule.waitForIdle()
         assertEquals("c2", shown.last())
+    }
+
+    @Test
+    fun aTapWhileTheLastChatIsReadIsNotCoveredByIt() {
+        val disk = CompletableDeferred<Unit>().also { slowDisk = it }
+        start()
+        taps.tap(ChatPlace(HOST_A, "c3"))
+        composeRule.waitForIdle()
+        assertEquals("c3", shown.last())
+        disk.complete(Unit)
+        composeRule.waitForIdle()
+        assertEquals("c3", shown.last())
+    }
+
+    /** A copied Troupe folder gives two computers the same chats. */
+    @Test
+    fun theSameChatOnAnotherComputerIsAnotherChatOnScreen() {
+        start()
+        assertEquals(ChatPlace(HOST_A, "c1"), places.last())
+        taps.tap(ChatPlace(HOST_B, "c1"))
+        composeRule.waitForIdle()
+        sessions.activeHostId.value = HOST_B
+        sessions.workspace.value = FakeWorkspace(hostId = HOST_B)
+        composeRule.waitForIdle()
+        assertEquals(ChatPlace(HOST_B, "c1"), places.last())
     }
 
     @Test

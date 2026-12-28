@@ -3,6 +3,7 @@ package dev.usetroupe.android.core.net.ws
 import dev.usetroupe.android.core.model.SessionId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,6 +44,31 @@ class WaitingPermissionsTest {
         h.settle()
         assertEquals(listOf("req-1"), waiting.await()?.map { it.requestId })
         subscription.await().close()
+        h.finish()
+    }
+
+    @Test
+    fun a_look_into_an_open_chat_leaves_its_subscription_alone() = runTest {
+        val host = FakeHost()
+        val h = Harness(this, host).start()
+        val chat = async { h.connection.subscribe(SessionId(sid)) }
+        h.settle()
+        var ended = false
+        backgroundScope.launch {
+            chat.await().updates.collect {}
+            ended = true
+        }
+        val look = async { h.connection.subscribeIfFree(SessionId(sid)) }
+        h.settle()
+        assertEquals(null, look.await())
+        assertFalse("the chat still hears its computer", ended)
+
+        chat.await().close()
+        h.settle()
+        val alone = async { h.connection.subscribeIfFree(SessionId(sid)) }
+        h.settle()
+        assertEquals(SessionId(sid), alone.await()?.sessionId)
+        alone.await()?.close()
         h.finish()
     }
 }
