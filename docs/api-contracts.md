@@ -641,6 +641,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_group_messages` | read | `{groupId, before?, limit?}` → `{entries, hasMore}`, oldest first; `limit` is 1 to 100, default 50. See Crew group chats below. |
 | `crew_turn_steps` | read | `{turnId}` → `{steps}`: the tools the member used in that turn, at most the newest 100, oldest first. |
 | `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions}` posts a person's message and returns `{entries}`: the message and the turns it began. |
+| `crew_message_take_back` | idempotent | Write access; `{groupId, messageId}` takes a person's message out of the group while no member has read it and returns `{takenBack, readBy}`. See [Taking a message back](#taking-a-message-back). |
 | `crew_turn_stop` | idempotent | Write access; exactly one of `{turnId}` and `{requestId}`; returns `{stopped}`, how many turns were still open. |
 | `crew_turn_retry` | command | Write access and `command_id`; `{turnId}` of a `failed` or `stopped` turn queues the same work again and returns `{turn}`. |
 | `crew_turn_continue` | command | Write access and `command_id`; `{turnId}` of a turn with `canContinue` lets the members hand off again after they reached the limit and returns the new `{turn}`. |
@@ -1826,7 +1827,7 @@ turn.
 `crew_group_messages`, `crew_handoffs` and `crew_turn_steps` need View access, the others
 Write. The three commands (`crew_group_send`, `crew_turn_retry`, `crew_turn_continue`) need an
 envelope `command_id` and replay through the command ledger with their reply;
-clients should send one with `crew_turn_stop` too. The same command sent again after a
+clients should send one with `crew_message_take_back` and `crew_turn_stop` too. The same command sent again after a
 host restart, or after a reply over 32 KiB that the ledger does not keep, does nothing
 twice either: it answers the stored message with its turns, or the stored new turn, in the
 state they have by then:
@@ -2121,9 +2122,38 @@ most 160 characters, with `memberId: null` for a person. A group with no message
 `last` and `lastAt: 0`.
 
 `watch {watch:"crew", scope:"group:<groupId>"}` starts with the newest 50 entries,
-`{groupId, entries, hasMore}`. A delta is `{groupId, entries}` with only new and changed
-entries. When the group is deleted the watch ends with one last delta
+`{groupId, entries, hasMore, canTakeBack}`. A delta is `{groupId, entries}` with only new and
+changed entries, and `removed` when a message was taken back. When the group is deleted the watch ends with one last delta
 `{groupId, entries: [], deleted: true}`. An unknown group is `not_found`.
+
+#### Taking a message back
+
+```json
+{
+  "id": "req-7", "type": "crew_message_take_back", "command_id": "cmd-7",
+  "payload": { "groupId": "launch", "messageId": "<message id>" }
+}
+```
+
+It ends in one of two ways, however often and from however many devices it is asked:
+
+- `{ "takenBack": true, "readBy": [] }`: nobody has read it. The message and the turns
+  that waited on it are out of the conversation, and no member is ever told about it. The
+  `command_id` that sent the message posts nothing any more, also after a host restart:
+  `crew_group_send` then answers `{ "entries": [] }`.
+- `{ "takenBack": false, "readBy": [{ "memberId": "ben", "memberName": "Ben" }] }`: these
+  members were given it, with a turn of its own or with what is new in the group. Nothing
+  changes. `crew_turn_stop` with the message's id as `requestId` stops the work on it, and
+  the message stays.
+
+A member who had a turn that started after the message was posted has read it, also when that
+turn failed or was stopped. One who still has the message to answer has not. An id that is no
+message of the group is `not_found`.
+
+The delta of the `group:<groupId>` scope then has `removed`, the ids of the entries that are
+gone; drop them and take no older copy of them. Its `entries` are the same turns as `stopped`,
+for a client that does not know `removed`. The state of the scope has `canTakeBack: true`; a
+host without this command leaves it out.
 
 ### Devices that may not approve
 

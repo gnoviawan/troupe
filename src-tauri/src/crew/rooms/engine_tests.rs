@@ -29,6 +29,8 @@ mod elsewhere_tests;
 mod hand_offs_tests;
 #[path = "engine/queue_tests.rs"]
 mod queue_tests;
+#[path = "engine/take_back_tests.rs"]
+mod take_back_tests;
 
 const GROUP: &str = "launch";
 

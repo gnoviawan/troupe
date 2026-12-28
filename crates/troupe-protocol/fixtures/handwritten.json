@@ -4046,6 +4046,20 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_message_take_back",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_message_take_back",
+      "type": "crew_message_take_back",
+      "payload": {
+        "groupId": "launch",
+        "messageId": "message-1"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_turn_stop",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_rooms.rs",
@@ -4239,6 +4253,20 @@
             "finishedAt": null
           }
         ]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_message_take_back",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_message_take_back",
+      "ok": true,
+      "payload": {
+        "takenBack": false,
+        "readBy": [{ "memberId": "ben", "memberName": "Ben" }]
       }
     }
   },

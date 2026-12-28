@@ -33,6 +33,7 @@ pub(crate) use in_chat::{
     wakes_for, was_stopped, work_turn, AsksFor, WorkFor,
 };
 mod moves;
+mod take_back;
 
 use super::model::{
     chat_turn_id, End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Waiting, MAX_MENTIONS,
@@ -222,7 +223,7 @@ impl RoomsEngine {
         // Before any refusal: the group may have changed since.
         if let Some(command) = command {
             let sent = self.store.sent(group_id, command)?;
-            if !sent.is_empty() {
+            if !sent.is_empty() || self.store.is_taken_back(command)? {
                 return Ok(sent);
             }
         }

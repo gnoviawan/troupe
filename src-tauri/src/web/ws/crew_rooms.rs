@@ -33,6 +33,13 @@ struct StopPayload {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TakeBackPayload {
+    group_id: String,
+    message_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct TurnPayload {
     turn_id: String,
 }
@@ -51,10 +58,10 @@ pub(super) fn unavailable(id: String) -> WsReply {
     WsReply::err_with_code(id, error.code(), error.to_string())
 }
 
-/// `crew_group_messages`, `crew_group_send`, `crew_turn_stop`,
-/// `crew_turn_retry`, `crew_turn_continue` and `crew_handoffs`. What a
-/// command stored keeps its id, so a resend after a restart does nothing
-/// twice.
+/// `crew_group_messages`, `crew_group_send`, `crew_message_take_back`,
+/// `crew_turn_stop`, `crew_turn_retry`, `crew_turn_continue` and
+/// `crew_handoffs`. What a command stored keeps its id, so a resend after a
+/// restart does nothing twice.
 pub(super) fn handle_crew_rooms(id: String, request: &WsRequest) -> WsReply {
     let (payload, command) = (&request.payload, request.command_id.as_deref());
     let request = request.type_.as_str();
@@ -71,6 +78,7 @@ pub(super) fn handle_crew_rooms(id: String, request: &WsRequest) -> WsReply {
     let answer = match request {
         "crew_group_messages" => messages(&crew, &rooms, payload),
         "crew_group_send" => send(&rooms, payload, command),
+        "crew_message_take_back" => take_back(&rooms, payload),
         "crew_turn_stop" => stop(&rooms, payload),
         "crew_turn_retry" => parse(payload, "turnId")
             .and_then(|turn: TurnPayload| turn_value(rooms.retry(&turn.turn_id, command)?)),
@@ -156,6 +164,16 @@ pub(super) fn stored_reply(request: &str, payload: &Value, command: &str) -> Opt
         _ => rooms.store().retried(turn, command),
     };
     Some(json!({ "turn": entry(turn.ok()??) }))
+}
+
+fn take_back(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
+    let parsed: TakeBackPayload = parse(payload, "groupId, messageId")?;
+    let read_by: Vec<Value> = rooms
+        .take_back(&parsed.group_id, &parsed.message_id)?
+        .into_iter()
+        .map(|by| json!({ "memberId": by.id, "memberName": by.name }))
+        .collect();
+    Ok(json!({ "takenBack": read_by.is_empty(), "readBy": read_by }))
 }
 
 fn stop(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {

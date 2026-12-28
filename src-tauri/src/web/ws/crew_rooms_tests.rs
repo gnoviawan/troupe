@@ -12,6 +12,8 @@ use crate::crew::{CrewStore, MemberId};
 use crate::web::ws::tests::{test_env, test_outbound};
 use crate::web::ws::OutboundReceiver;
 
+#[path = "crew_rooms_take_back_tests.rs"]
+mod take_back_tests;
 #[path = "crew_rooms_turn_tests.rs"]
 mod turn_tests;
 
@@ -292,6 +294,11 @@ async fn malformed_and_unknown_requests_are_refused() {
             "crew_group_messages",
             json!({ "groupId": group, "limit": 101 }),
         ),
+        ("crew_message_take_back", json!({ "groupId": group })),
+        (
+            "crew_message_take_back",
+            json!({ "groupId": group, "messageId": "a", "extra": 1 }),
+        ),
         ("crew_turn_stop", json!({})),
         ("crew_turn_stop", json!({ "turnId": "a", "requestId": "b" })),
         ("crew_turn_stop", json!({ "turnId": "a", "extra": 1 })),
@@ -312,6 +319,11 @@ async fn malformed_and_unknown_requests_are_refused() {
     );
     for (request, command, payload) in [
         ("crew_group_messages", None, json!({ "groupId": "rm-none" })),
+        (
+            "crew_message_take_back",
+            None,
+            json!({ "groupId": group, "messageId": "none" }),
+        ),
         ("crew_turn_stop", None, json!({ "turnId": "none" })),
         ("crew_turn_stop", None, json!({ "requestId": "none" })),
         (

@@ -159,6 +159,7 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("crew_turn_steps", CommandClass::read()),
     // A resend after a lost reply must not post the message again.
     ("crew_group_send", CommandClass::command(Replay::Payload)),
+    ("crew_message_take_back", CommandClass::idempotent()),
     ("crew_turn_stop", CommandClass::idempotent()),
     ("crew_turn_retry", CommandClass::command(Replay::Payload)),
     ("crew_turn_continue", CommandClass::command(Replay::Payload)),
