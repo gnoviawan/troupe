@@ -8,7 +8,7 @@ use model::crew_groups::CrewGroupView;
 use model::crew_handoffs::by_chat_turn;
 use model::crew_posts::{HandOff, Kind, Post};
 use model::crew_rooms::{Cause, Turn, TurnState};
-use rune::{El, col, icon, row, text};
+use rune::{El, Span, col, icon, row, text};
 use theme::Tokens;
 
 use super::group_transcript::Page;
@@ -169,7 +169,13 @@ impl<'a> HandedOff<'a> {
         let told = says.is_some_and(|says| !matches!(says, HandOff::More { .. }));
         if told && self.s.crew.detailed && !post.body.is_empty() {
             let key = format!("crew-{slug}-marker-body-{id}");
-            out = out.child(super::transcript::post_body(self.t, key, post.body, self.phone));
+            let answers = matches!(says, Some(HandOff::Replies { .. } | HandOff::Limit { .. }));
+            out = out.child(if answers {
+                let (words, names) = answered(post.body);
+                super::transcript::post_body(self.t, key, &words, self.phone).spans(names)
+            } else {
+                super::transcript::post_body(self.t, key, post.body, self.phone)
+            });
         }
         Some(out)
     }
@@ -178,6 +184,23 @@ impl<'a> HandedOff<'a> {
     fn line(&self, id: &str, glyph: &'static rune::Icon, words: String, group: Option<&CrewGroupView>) -> El {
         open_line(Look { t: self.t, phone: self.phone }, id, glyph, words, group.map(|group| (group.id.as_str(), group.name.as_str())))
     }
+}
+
+/// The answers in a post, one on a line, and where the name of who answered stands in each. The host
+/// writes them for the member, as a list with dashes.
+fn answered(body: &str) -> (String, Vec<Span>) {
+    let (mut words, mut names) = (String::new(), Vec::new());
+    for line in body.lines() {
+        if !words.is_empty() {
+            words.push('\n');
+        }
+        let answer = line.strip_prefix("- ");
+        if let Some((name, _)) = answer.and_then(|answer| answer.split_once(": ")) {
+            names.push(Span::new(words.len(), words.len() + name.len()).weight(500.0));
+        }
+        words.push_str(answer.unwrap_or(line));
+    }
+    (words, names)
 }
 
 /// One line that opens the group it names, by id and name.

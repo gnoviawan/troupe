@@ -133,8 +133,12 @@ fn the_states_of_a_plan_stand_under_each_other() {
         let rt = runtime_with(scene(crew::group_chat_scene), size);
         let drawn = rt.elements();
         let words = drawn.iter().filter(|e| !e.exiting && e.key.as_deref() == Some("word") && e.path.contains("crew-group-plan-t-nina"));
-        let starts: Vec<f32> = words.map(|e| e.rect[0]).collect();
-        assert!(starts.len() > 1 && starts.iter().all(|x| (x - starts[0]).abs() < 0.5), "{starts:?} at {size:?}");
+        let words: Vec<[f32; 4]> = words.map(|e| e.rect).collect();
+        assert!(words.len() > 1 && words.iter().all(|word| (word[0] - words[0][0]).abs() < 0.5), "{words:?} at {size:?}");
+        // The rest of the row is for the title.
+        let end = words.iter().copied().map(right).fold(0.0, f32::max);
+        let left = right(rect(&rt, "crew-group-plan-t-nina")) - end;
+        assert!((left - 12.0).abs() <= 2.0, "{left} px left of the widest at {size:?}");
     }
 }
 
@@ -162,6 +166,36 @@ fn a_turn_that_waits_can_be_skipped() {
     assert!(says(&rt, "Raka is next.") && says(&rt, "Skip Raka"));
     tap(&mut rt, "crew-group-skip-t-raka");
     assert_eq!(calls(&rt.state, "crew_turn_stop")[0].1, json!({"turnId": "t-raka"}));
+}
+
+#[test]
+fn on_a_phone_skip_is_an_icon_and_the_face_stands_at_the_first_line() {
+    let mut rt = runtime_with(scene(crew::group_waiting_scene), PHONE);
+    for id in ["t-raka", "t-bima"] {
+        let row = rect(&rt, &format!("crew-group-turn-{id}"));
+        let skip = rect(&rt, &format!("crew-group-skip-{id}"));
+        assert_eq!(skip[2..], [44.0, 44.0]);
+        assert!((right(skip) - right(row)).abs() < 1.0 && (skip[1] - row[1]).abs() < 1.0, "{skip:?} in {row:?}");
+        assert!(row[3] <= 64.0, "no taller than its words: {row:?}");
+    }
+    assert_eq!(label(&rt, "crew-group-skip-t-raka").as_deref(), Some("Skip Raka"));
+    assert!(!says(&rt, "Skip Raka"));
+    tap(&mut rt, "crew-group-skip-t-raka");
+    assert_eq!(calls(&rt.state, "crew_turn_stop")[0].1, json!({"turnId": "t-raka"}));
+}
+
+#[test]
+fn on_a_phone_copy_stands_only_under_words_that_nothing_follows() {
+    let copy = |fields: &serde_json::Value| {
+        let mut s = scene(crew::group_empty_scene);
+        s.apply(room_delta(&json!([turn("t-raka", 3, fields)])));
+        present(&runtime_with(s, PHONE), "crew-copy-t-raka")
+    };
+    assert!(copy(&json!({"state": "done", "text": "Draft for Saturday.", "finishedAt": 2})));
+    assert!(!copy(&json!({"state": "stopped", "text": "Draft for", "finishedAt": 2})), "Try again is there");
+    assert!(!copy(&json!({"state": "done", "text": "Draft for", "truncated": true, "finishedAt": 2})), "the way to the rest is there");
+    let rt = runtime_with(scene(crew::group_remembered_scene), PHONE);
+    assert!(!present(&rt, "crew-copy-t-bima"), "what Bima remembered is there");
 }
 
 #[test]

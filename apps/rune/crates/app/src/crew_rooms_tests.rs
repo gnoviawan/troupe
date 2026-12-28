@@ -788,7 +788,7 @@ fn a_hand_offs_posts_in_the_members_own_chat_are_markers() {
     assert!(!says(&rt, "Count the beans.") && !says(&rt, "Check the stock"));
     assert!(present(&rt, "crew-message-mine") && says(&rt, "She says thanks."), "a person's own words stay theirs");
     update(&mut rt, |s| s.crew.detailed = true);
-    assert!(says(&rt, "Count the beans.") && says(&rt, "- Bima: Check the stock"));
+    assert!(says(&rt, "Count the beans.") && says(&rt, "Bima: Check the stock"));
 }
 
 #[test]

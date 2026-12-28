@@ -267,8 +267,11 @@ pub(super) fn step_row(look: Look, step: Step) -> El {
         .children(end)
 }
 
+/// How wide [`spinner`] is.
+pub(super) const SPINNER: f32 = 12.0;
+
 pub(super) fn spinner(look: Look) -> El {
-    ui::Spinner::new().size(12.0).decorative().build(look.t.colors.muted_foreground, false)
+    ui::Spinner::new().size(SPINNER).decorative().build(look.t.colors.muted_foreground, false)
 }
 
 /// What to ask for, made from the jobs of those who are here. A press fills the field and leaves
