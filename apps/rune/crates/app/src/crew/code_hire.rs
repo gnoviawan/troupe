@@ -267,7 +267,7 @@ fn profile_row(s: &State, t: &'static Tokens, p: &Profile, phone: bool) -> El {
     let locked = super::editor::locked(s) || !p.installed();
     let agent = p.agent_label();
     let about = if !p.installed() {
-        format!("{agent} is not installed on this computer")
+        format!("{agent} is not installed on your computer")
     } else if p.description.is_empty() {
         agent
     } else {

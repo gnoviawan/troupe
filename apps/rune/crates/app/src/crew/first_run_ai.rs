@@ -105,7 +105,7 @@ pub(super) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
                 .child(note(t, "Looking for the AI you already have", phone).min_w(0.0))
                 .child(state_word(t, StatusTone::Muted, "Checking…", true, phone))
         } else {
-            note(t, "Troupe couldn't read what is on this computer. Check again.", phone).w_full()
+            note(t, "Troupe couldn't read what is on your computer. Check again.", phone).w_full()
         };
         content = content.child(card(t, "onboarding-agents-list", vec![line.min_h(56.0).px(14.0).py(10.0)]));
     } else {
