@@ -302,6 +302,29 @@ class NothingLostTest {
     }
 
     @Test
+    fun aMessageForAnotherAgentComesBackWhileAnotherComputerIsShown() = runTest(main.dispatcher) {
+        val app = App(this, computer("c2").apply {
+            switchTakesLong = true
+            agentEntries.value = listOf(Fixtures.claude, Fixtures.gemini)
+        })
+        app.open("c2")
+        app.then { app.ws.switchFlow("c2").value = SwitchState.Armed(SwitchTarget(Fixtures.gemini.configId, Fixtures.gemini.name)) }
+        app.send("carry on")
+        app.then { app.sessions.workspace.value = FakeWorkspace(hostId = Fixtures.HOST_B) }
+        app.passes()
+        app.ws.switchResult = { SwitchOutcome.RolledBack(it, SwitchStep.Session, "npx not found") }
+        app.then { app.ws.switchEnds() }
+        app.passes()
+        app.then { app.sessions.workspace.value = app.ws }
+        app.open("c2")
+        app.passes()
+        assertEquals("carry on", app.field.text)
+        app.on(ComposerEvent.Send)
+        assertEquals("it can be sent", listOf("carry on"), app.sent)
+        assertEquals("", app.field.text)
+    }
+
+    @Test
     fun aQueueIsInTheSessionItsChatWentOnIn() = runTest(main.dispatcher) {
         val before = App(this, computer().apply { works("c2", "t-now") })
         before.open("c2")

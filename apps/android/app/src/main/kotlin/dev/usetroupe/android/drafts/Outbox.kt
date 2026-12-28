@@ -23,8 +23,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -135,6 +138,11 @@ class Outbox internal constructor(
     /** The messages that are not on their way, by the chat they were typed in. That one can go on under another name: [heldIn]. */
     val held: StateFlow<Map<DraftKey.Chat, List<Message>>> = _held.asStateFlow()
 
+    private val _back = MutableSharedFlow<String>()
+
+    /** The messages whose words are a draft again: no screen shows them on their way any more. */
+    val back: SharedFlow<String> = _back.asSharedFlow()
+
     /** Why words came back into a chat's draft, until its screen said it. */
     private val notes = MutableStateFlow<Map<DraftKey.Chat, String>>(emptyMap())
 
@@ -205,6 +213,7 @@ class Outbox internal constructor(
         drafts.giveBack(chat, words)
         // Asked for after the draft that has the words now, so it is written after it.
         ids.forEach(::returned)
+        ids.forEach { _back.emit(it) }
         if (why != null) notes.update { it + (chat to why) }
     }
 

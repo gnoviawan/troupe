@@ -720,6 +720,9 @@ class ChatViewModel(
                     pendings.update { sent -> if (sent.values.none { it.turnId.value in ids }) sent else sent.filterValues { it.turnId.value !in ids } }
                 }
             }
+            viewModelScope.launch {
+                outbox.back.collect { id -> pendings.update { sent -> sent.filterValues { it.turnId.value != id } } }
+            }
         }
         // A chat that turns unread while it is on screen is read.
         viewModelScope.launch {
