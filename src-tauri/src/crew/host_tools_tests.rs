@@ -22,6 +22,7 @@ fn given() -> Value {
 #[test]
 fn only_the_crew_tools_never_ask() {
     assert!(allowed(claude("mcp__troupe__crew_hand_off", given())));
+    assert!(allowed(claude("mcp__troupe__crew_until_done", given())));
     assert!(allowed(claude(
         "mcp__troupe__crew_routine_propose",
         given()

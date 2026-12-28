@@ -44,6 +44,7 @@ mod crew;
 mod mcp_install;
 mod read_chat;
 mod subagents;
+mod until_done;
 mod worker_chats;
 
 /// Env-derived configuration for the child. Extracted so the arg parser is
@@ -150,6 +151,9 @@ impl TermulPlanServer {
             + Self::mcp_install_tool_router()
             + Self::subagent_tool_router()
             + Self::crew_tool_router();
+        if super::crew_until_done::IS_ON {
+            tool_router += Self::until_done_tool_router();
+        }
         if config.cards {
             tool_router += Self::cards_tool_router();
         }
