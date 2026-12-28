@@ -63,7 +63,6 @@ import dev.usetroupe.android.core.design.sheet.SheetHeight
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.core.design.twoLineRowHeight
-import kotlin.math.max
 
 private const val ACTIONS_VIEW = "actions"
 private const val RENAME_VIEW = "rename"
@@ -87,8 +86,8 @@ fun ScopeSheet(
     onEvent: (ShellEvent) -> Unit,
     changes: @Composable () -> Map<String, DiffStat>,
 ) {
-    // Kept while it is open: what arrives in it then does not change its height. Null: nothing is known yet.
-    val fullest = rememberSaveable { max(state.projects.count { !it.archived }, state.mostProjects).takeIf { it > 0 || state.loaded } }
+    // Kept while it is open: what arrives in it then does not change its height. 0: nothing is known yet.
+    val fullest = rememberSaveable { maxOf(state.projects.count { !it.archived }, state.mostProjects, if (state.loaded) 1 else 0) }
     val onChats = sheet.tab == Tab.Chats
     val views = onChats && state.homeViews.size > 1
     val project = sheet.actionsFor?.let { id -> state.projects.firstOrNull { it.id == id } }
@@ -105,7 +104,7 @@ fun ScopeSheet(
         bodyPadding = PaddingValues(0.dp),
         bodySpacing = 0.dp,
         tall = { route -> route == null },
-        tallHeight = SheetHeight.Frame(needs = fullest?.let { heightFor(it, onChats, views) } ?: Dp.Infinity),
+        tallHeight = SheetHeight.Frame(needs = if (fullest > 0) heightFor(fullest, onChats, views) else Dp.Infinity),
         pinned = { route -> if (route == null) Computers(state, onEvent) },
         actions = {
             if (sheet.actionsFor == null) {
@@ -126,12 +125,11 @@ fun ScopeSheet(
     }
 }
 
-/** What the sheet needs under its title for a computer with [projects] of them. */
+/** What the sheet needs under its title for a computer with [projects] of them. Without one a note takes the room of one. */
 @Composable
 private fun heightFor(projects: Int, onChats: Boolean, views: Boolean): Dp {
     val computers = 2.dp + TroupeTouch.Floor + 8.dp
-    // Without a project there is a note in their place.
-    val rows = twoLineRowHeight() * (projects.coerceAtLeast(1) + if (onChats) 2 else 0)
+    val rows = twoLineRowHeight() * (projects + if (onChats) 2 else 0)
     val view = if (views) ViewTop + lineHeightOf(TroupeTheme.typography.sectionLabel) + 3.dp + 3.dp + segmentHeight() + 4.dp else 0.dp
     // One more for what the pixels of the parts round up to: a list that just fits does not scroll.
     return computers + rows + view + 1.dp
