@@ -54,28 +54,17 @@ fn switching_workspace_keeps_each_place() {
 }
 
 #[test]
-fn today_rows_follow_activity_flags() {
-    let s = seeded(json!({
+fn a_projects_chats_are_not_on_today() {
+    let mut s = seeded(json!({
         "chat-needs": { "busy": true, "needsYou": true, "unread": false, "turnEnd": null, "projectId": "p-a" },
         "chat-work": { "busy": true, "needsYou": false, "unread": false, "turnEnd": null, "projectId": "p-a" }
     }));
-    let board = model::crew::today_board(&s.rail.live.activity, |id| id.to_owned());
-    assert_eq!(
-        board
-            .needs_you
-            .iter()
-            .map(|r| r.session_id.as_str())
-            .collect::<Vec<_>>(),
-        ["chat-needs"]
-    );
-    assert_eq!(
-        board
-            .working
-            .iter()
-            .map(|r| r.session_id.as_str())
-            .collect::<Vec<_>>(),
-        ["chat-work"]
-    );
+    s.crew.apply_watch(json!({"members": [{"id": "mia", "name": "Mia"}]})).expect("a crew");
+    s.switch_workspace(model::crew::WorkspaceMode::Crew);
+    let rt = runtime_with(s, (1280.0, 800.0));
+    for key in ["crew-nav-Today-count", "crew-waiting", "crew-today-working-now"] {
+        assert!(!present(&rt, key), "{key}");
+    }
 }
 
 #[test]
@@ -102,16 +91,15 @@ fn a_crew_chat_is_an_open_chat_without_a_code_tab() {
 }
 
 #[test]
-fn crew_today_draws_the_zero_member_call_to_action() {
+fn an_empty_crew_is_said_once_the_host_has_answered() {
     let mut s = seeded(json!({}));
     s.switch_workspace(model::crew::WorkspaceMode::Crew);
-    let rt = runtime_with(s, (1280.0, 800.0));
-    assert!(rt.state.in_crew());
+    let mut rt = runtime_with(s, (1280.0, 800.0));
     assert!(present(&rt, "crew-today"), "Today is the Crew main pane");
-    assert!(
-        present(&rt, "crew-hire-first"),
-        "the hire call to action is on screen"
-    );
+    assert!(!present(&rt, "crew-today-zero"), "nobody knows yet who works here");
+    rt.update(|s, _| s.crew.apply_watch(json!({"members": []})).expect("a crew"));
+    rt.frame(0.1);
+    assert!(present(&rt, "crew-zero-send"), "the way to hire is on screen");
 }
 
 #[test]

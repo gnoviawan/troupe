@@ -646,15 +646,15 @@ async function run() {
     return await snapSettled('chat-approval-card')
   })
 
-  await step('answer it from Waiting on you on Today', async () => {
+  await step('answer it from Needs you on Today', async () => {
     await clickKey('crew-nav-Today')
-    await poll('Waiting on you on Today', { key: 'crew-waiting' }, 15_000)
+    await poll('Needs you on Today', { key: 'crew-waiting' }, 15_000)
     await poll('the Today approval card', { key: `crew-approval-${approvalId}` }, 10_000)
     // Today cross-fades in over the chat; shoot once it has settled.
     await sleep(1_500)
     const waiting = await snapSettled('today-waiting')
     await clickKey(`crew-approval-send-${approvalId}`)
-    await pollGone('Waiting on you', { key: 'crew-waiting' }, 20_000)
+    await pollGone('Needs you', { key: 'crew-waiting' }, 20_000)
     const answered = await snapSettled('today-answered')
     return `${waiting}, ${answered}`
   })

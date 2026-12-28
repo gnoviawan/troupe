@@ -183,15 +183,23 @@ pub(super) fn is_tomorrow(ms: i64, now: i64) -> bool {
     days_from(ms, now) == 1
 }
 
+/// The day of a slot ahead, and nothing for today: "Tomorrow", "Fri", "19 Dec".
+pub(super) fn slot_day(ms: i64, now: i64) -> Option<String> {
+    match (days_from(ms, now), local(ms)) {
+        (0, _) | (_, None) => None,
+        (1, _) => Some("Tomorrow".to_owned()),
+        (2..=6, Some((_, day))) => Some(DAYS[day % 7].to_owned()),
+        (_, Some((at, _))) => Some(dated(at, now)),
+    }
+}
+
 /// A slot ahead: "Today 15:00", "Tomorrow 08:00", "Fri 08:00".
 pub(super) fn slot(ms: i64, now: i64) -> String {
     let time = clock(ms);
-    match (days_from(ms, now), local(ms)) {
-        (0, _) => format!("Today {time}"),
-        (1, _) => format!("Tomorrow {time}"),
-        (2..=6, Some((_, day))) => format!("{} {time}", DAYS[day % 7]),
-        (_, Some((at, _))) => format!("{} {time}", dated(at, now)),
-        (_, None) => time,
+    match slot_day(ms, now) {
+        Some(day) => format!("{day} {time}"),
+        None if time.is_empty() => time,
+        None => format!("Today {time}"),
     }
 }
 

@@ -38,7 +38,7 @@ A switch between Crew's pages, or between Crew and Code, shows the new page whol
 
 Mode lives in Rune's client-local device record `crew/workspace`. It is not stored in `sidebar/layout`, `shell-layout`, or workspace tabs.
 
-Members are not on the host yet. The shell draws `CrewMemberView` with an empty list and the zero-member states (Today: "Hire your first teammate", inert until hiring lands). Code chats that already need the user still appear on Today, because those flags already reach every socket.
+Members are not on the host yet. The shell draws `CrewMemberView` with an empty list and the zero-member states (Today: "Hire your first teammate", inert until hiring lands). Today and the counts of the rail have the chats of the crew only: a member's own chat, and the chat they have in each group (`State::crew_chat`). A chat of a project stays in Code.
 
 ## The window's own buttons
 
@@ -65,7 +65,7 @@ Crew has three steps, drawn under a bar with the mark, "1 of 3" and Back:
 
 The first hire writes `onboardingCompletedAt`, so closing the app after it never brings first run back. The path ends on Crew's Today.
 
-On the first day Today offers ideas under "Or try". Each names the member whose job it came from. Pressing one fills the field, and the words go to that member until the field is empty. When that member leaves the crew first, the words stay and go to nobody: Send waits until the field is cleared.
+On the first day Today offers ideas under "Or try". Each names the member whose job it came from. Pressing one fills the field, and the words go to that member until the field is empty. A phone has no field on Today: there the words wait in the message box of that member's chat. A quiet day after the first one has the same suggestions. When that member leaves the crew first, the words stay and go to nobody: Send waits until the field is cleared.
 
 A face the client picks, here, on the hire form or with Shuffle, is one that no member and nobody still being hired here has: a job's own face changes colour first, then character, when somebody already wears it. It is checked again as the hire is sent, in case somebody joined with it meanwhile. A face the user picked stays, a shuffled one included. Once every character is taken in every colour, only a detail differs.
 
@@ -88,6 +88,18 @@ Code goes to the Crew workspace only from a control that says so: the workspace 
 A hire starts from a job, a sub-agent profile or a blank role, in Crew too. A profile is copied, not linked: its agent, model and options, and its description as the role when none was typed. Its mode, and any option that decides what runs unasked, is copied only when it is known to ask first. That is the host's word (`asks.agents` in the Crew view: the mode it has the agent ask in); only a host that sends no `asks` is judged by the mode's name. The rest (`auto`, `acceptEdits`, allow everything, a mode this client does not know) is left out and the form names it. Then the form says what is true of the picked agent (`model::crew_asks`): that it has no mode that asks, so nothing would be sent to it, that it only answers while it has to ask, or, by the names of the host's `approval_reach.rs`, that it starts in a mode that acts unasked. Each is a line under what it runs on. For any other it names only the setting ("This teammate is set to Ask me first"), because an agent's own settings decide the mode it starts in. The tag on the hire card and over the first chat reads Ask first only when the host says so, because one that sends no `asks` holds nobody to it; else Only answers, Set to ask first, Asks sometimes, Never asks, Can't ask first or Just do it. A member on Just do it whose agent did not take their own mode back has a second tag, "Still in ask mode". `fromProfile` keeps where the member came from. Profiles are read when the choice opens, never at boot; a host that does not know the request or refuses it loses the choice, and any other failure can be tried again. In Code the form also sets Thinking (once a chat has shown the agent's levels), Before acting and Can ask.
 
 After a hire in Code the first chat opens as an ordinary Code tab with the member's face, a card over the transcript, the "Hired" work row, and the member's face, name and time over each answer. Snapshot scenes: `code-crew-menu`, `code-crew-home-empty`, `code-crew-home`, `code-crew-hire-profile`, `code-crew-first-chat`, `code-crew-groups`, `code-crew-group`, `code-crew-group-settings`, `code-crew-new-group`.
+
+## Today
+
+Today answers four questions in one look: who needs me, what is done, who works, what comes. It is one page that scrolls as a whole. A window that is wide enough (820 px for the page) has the box, what needs you, the ideas and who works in a column of 640 px, and what comes and what is done in a column of 260 px beside it. A narrower one puts the second column under the first. A phone starts with what needs you and has no box: a person there writes to someone on that one's page.
+
+The headline is what needs you ("2 things need you"), "Your crew is settling in" on the first day, else a greeting by the hour. The line under it has the date and what is going on ("2 working · 6 done today"), or "nobody needs you". While the crew is read, the page has only the headline, because an empty crew must not be said of ten people who are on their way.
+
+**Needs you** has the requests, the first one open, and then who asks something else: "Sari has a question" with the question when this device has it, or "Raka needs your answer in Shop team". A chat with a request on the page is not listed twice. **Working now** says what a member works on when a routine's run tells it, else "Leo is working". No row shows a chat's title, because the chat of a teammate has none worth reading. A press opens the member's page, or the group's when the chat belongs to one.
+
+**Coming up** has each routine once, with its next slot, and "All routines" or, with none, "Add a routine". **Done today** has one line for the same thing done by the same member ("4 times") and four lines at most; "Show all" opens Activity. A paused crew has its banner in the page's own column, and "Pause crew" goes. On a phone that button is in the menu beside the headline.
+
+Snapshot scenes: `crew-today-busy`, `crew-today-menu`, `crew-today-quiet`, `crew-today-paused`, `crew-today-waiting`, `crew-today-first-day`, `crew-today-ideas`, `crew-today-routines` and `crew-today-routines-all`.
 
 ## Schedule and Activity
 
@@ -115,7 +127,7 @@ On a phone both pages sit under the shell's header and above its tab bar. Schedu
 
 ## Ideas and looking around
 
-A member who may suggest leaves ideas, and **Ideas from your crew** on Today lists the ones nobody has answered, under what waits on the user. The words are a model's, so they are drawn whole and as plain text, with a word longer than the line broken over lines: no Markdown, no links, nothing behind "more". Start sends exactly the text on the row, and "Edit before starting" is the only way to send another. The host puts "Idea · <title>" above whatever is sent, so the edit dialog shows that line, fixed, over the field. The host never runs an idea nobody started. A phone has the desktop row in one column, with the buttons on their own line; there is no phone mockup of this list.
+A member who may suggest leaves ideas, and **Ideas from your crew** on Today lists the ones nobody has answered, under what needs the user (on a phone at the end of the page). The words are a model's, so they are drawn whole and as plain text, with a word longer than the line broken over lines: no Markdown, no links, nothing behind "more". Start sends exactly the text on the row, and "Edit before starting" is the only way to send another. The host puts "Idea · <title>" above whatever is sent, so the edit dialog shows that line, fixed, over the field. The host never runs an idea nobody started. A phone has the desktop row in one column, with the buttons on their own line; there is no phone mockup of this list.
 
 Start asks nothing and has no Undo, so no row may slide under a press that was meant for another one. New ideas go below the ones on screen. What became of an idea takes its row's place, at the row's height: "Leo is on it" with Open, "Put away" with Undo, "Already answered on another device", or "This idea is gone" when it ran out or its member was let go. That line leaves after ten seconds, but only while nobody is at the list: not while the pointer is over it, the keyboard's focus is in it, or a menu or the edit dialog is open, and not within ten seconds of the last touch in it, because a finger has no hover. Leaving Today ends every line. Rows can still move for reasons outside the list, such as a new approval above it, so Start ignores a press that went down on a row less than half a second after it came to its place. An idea that Undo brings back counts as just come, because its Start stands where Undo stood. A scroll does not count as a move. The keyboard is not held back: focus stays with its row.
 

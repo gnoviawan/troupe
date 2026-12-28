@@ -13,6 +13,7 @@ pub struct Page {
     bar: Option<El>,
     body: Vec<El>,
     side: Option<Side>,
+    own_banner: bool,
 }
 
 struct Side {
@@ -30,6 +31,7 @@ impl Page {
             bar: None,
             body: Vec::new(),
             side: None,
+            own_banner: false,
         }
     }
 
@@ -46,6 +48,12 @@ impl Page {
 
     pub(super) fn children(mut self, body: impl IntoIterator<Item = El>) -> Self {
         self.body.extend(body);
+        self
+    }
+
+    /// The page draws the banner among its own rows on a desktop window (`member_view::banner_card`).
+    pub(super) fn own_banner(mut self) -> Self {
+        self.own_banner = true;
         self
     }
 
@@ -82,7 +90,7 @@ impl Page {
             .h_full()
             .min_w(0.0)
             .child(bar)
-            .child(super::member_view::banner(s, t, false))
+            .children((!self.own_banner).then(|| super::member_view::banner(s, t, false)))
             .children(self.body);
         row()
             .key(self.key)

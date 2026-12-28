@@ -1,46 +1,37 @@
-//! Today's routine columns (mockup 11): what runs next, and what finished today, hand-offs too. A
-//! host without routines keeps the quiet lines.
+//! Today's second column (mockup 11): what runs next, each routine once, and what finished today by
+//! its name, hand-offs too. A host without routines keeps the quiet lines.
 
-use model::crew::CrewMemberView;
+use model::crew::{CrewMemberView, CrewPage};
+use model::crew_activity::Filter;
 use model::crew_handoffs::finished;
-use model::crew_routines::done_since;
+use model::crew_routines::{Status, done_since};
 use rune::{El, col, row, text};
 use theme::Tokens;
-use ui::ThinBar as _;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::handoffs::Of;
 use super::local_time;
-use super::routine_parts::{FADE, hand_offs_failed, held, runs_failed, time};
+use super::routine_parts::{hand_offs_failed, held, runs_failed, time};
 use super::routines::RunsOf;
 use crate::State;
 
 const COMING_UP: usize = 3;
 const DONE: usize = 4;
 
-/// Beside the page on a desktop window, under it on a phone.
+/// The room every time takes at the end of a row, so the rows of all blocks end alike.
+const TIME: f32 = 48.0;
+
+/// Beside the page's own column where there is room, under it where there is not.
 pub(super) fn columns(s: &State, t: &'static Tokens, phone: bool) -> El {
-    let out = col()
+    col()
         .key("crew-today-routines")
-        .gap(22.0)
+        .gap(if phone { 24.0 } else { 22.0 })
         .child(coming_up(s, t, phone))
         .child(done_today(s, t, phone))
         .children(super::done_alone_view::section(s, t, phone))
-        // A phone shows this right under the ideas (`today`).
-        .children((!phone).then(|| super::today_ideas::looking_around(s, t, false)).flatten());
-    if phone {
-        out.w_full().pb(16.0)
-    } else {
-        // An expanded "Done today" is longer than a window; it scrolls beside the page.
-        out.w(308.0)
-            .min_h(0.0)
-            .pr(48.0)
-            .pt(140.0)
-            .pb(24.0)
-            .scroll(rune::ScrollSpec { stick_bottom: false })
-            .thin_bar(t)
-    }
+        // A phone shows this last on the page (`today`).
+        .children((!phone).then(|| super::today_ideas::looking_around(s, t, false)).flatten())
 }
 
 fn member<'a>(s: &'a State, id: &str) -> Option<&'a CrewMemberView> {
@@ -67,35 +58,73 @@ fn quiet(t: &Tokens, words: &str, phone: bool) -> El {
         .wrap()
 }
 
-pub(super) fn line(s: &State, t: &'static Tokens, key: String, m: &CrewMemberView, words: String, at: String, phone: bool) -> El {
+/// A ghost button under a block, its words in line with the rows.
+pub(super) fn button(t: &'static Tokens, key: &str, words: &str, phone: bool) -> El {
+    let button = Button::new(words)
+        .variant(ButtonVariant::Ghost)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+        .rest_ink(t.colors.muted_foreground)
+        .build(t)
+        .key(key.to_owned());
+    if ui::pointer::coarse() { button.min_h(44.0) } else { button }
+}
+
+pub(super) fn under(button: El, phone: bool) -> El {
+    row().w_full().pt(2.0).ml(if phone { -16.0 } else { -8.0 }).child(button)
+}
+
+/// What a row of the blocks says: a line of up to two rows, a muted word under it, and a time.
+pub(super) struct Line {
+    pub words: String,
+    pub under: Option<String>,
+    pub at: String,
+}
+
+pub(super) fn line(s: &State, t: &'static Tokens, key: String, m: &CrewMemberView, said: Line, phone: bool) -> El {
     let c = &t.colors;
+    let Line { words, under, at } = said;
+    let more = under.as_ref().map(|under| format!(", {under}")).unwrap_or_default();
+    let (size, height) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
+    let label = format!("{}: {words}{more}, {at}", m.name);
+    let words = text(words).font(sans(size, 400.0, height)).color(c.secondary_foreground).wrap().max_lines(2);
+    let under = under.map(|under| text(under).font(sans(size, 400.0, height)).color(c.muted_foreground).single_line());
     row()
         .key(key)
         .role("button")
-        .label(format!("{}: {words}, {at}", m.name))
+        .label(label)
         .w_full()
         .min_h(if phone { 44.0 } else { 36.0 })
+        .py(4.0)
         .gap(10.0)
         .items_center()
         .radius(8.0)
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .hover(c.row_hover)
-        .child(super::member_view::avatar(s, m, 20.0, ui::crew_face::Motion::Still))
-        .child(
-            text(words)
-                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0))
-                .color(c.secondary_foreground)
-                .single_line()
-                .truncate_fade_width(FADE)
-                .grow(1.0)
-                .min_w(0.0),
-        )
-        .child(time(t, at, phone))
+        .child(super::member_view::avatar(s, m, if phone { 24.0 } else { 20.0 }, ui::crew_face::Motion::Still))
+        .child(col().key("words").grow(1.0).min_w(0.0).child(words).children(under))
+        .child(row().w(TIME).shrink_by(0.0).justify_end().child(time(t, at, phone)))
 }
 
 fn coming_up(s: &State, t: &'static Tokens, phone: bool) -> El {
-    section(t, "crew-today-coming-up", "Coming up", 0, phone).children(coming_up_rows(s, t, phone))
+    let ui = &s.crew_ui.routines;
+    let out = section(t, "crew-today-coming-up", "Coming up", 0, phone).children(coming_up_rows(s, t, phone));
+    if ui.list.status != Status::Ready {
+        return out;
+    }
+    let some = !ui.list.all().is_empty();
+    let to = model::crew_intro::today_target(&s.crew).map(|m| m.id.clone()).filter(|_| !s.routines_locked());
+    let more = match to {
+        _ if some => Some(button(t, "crew-today-all-routines", "All routines", phone).on_press(|s: &mut State| {
+            s.crew_ui.feeds.all_routines = true;
+            s.open_crew_page(CrewPage::Schedule);
+        })),
+        Some(to) => {
+            Some(button(t, "crew-today-add-routine", "Add a routine", phone).on_press(move |s: &mut State| s.new_routine(&to)))
+        }
+        None => None,
+    };
+    out.children(more.map(|more| under(more, phone)))
 }
 
 /// The next runs, or one line on why there are none.
@@ -111,7 +140,12 @@ pub(super) fn coming_up_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<
             let m = member(s, &routine.member_id)?;
             let id = routine.id.clone();
             let key = format!("crew-today-slot-{id}-{at}");
-            let row = line(s, t, key, m, routine.name.clone(), local_time::slot(at, now), phone);
+            let said = Line {
+                words: routine.name.clone(),
+                under: local_time::slot_day(at, now),
+                at: local_time::clock(at),
+            };
+            let row = line(s, t, key, m, said, phone);
             Some(row.on_press(move |s: &mut State| s.open_routine(&id)))
         })
         .collect();
@@ -128,7 +162,7 @@ pub(super) fn coming_up_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<
     rows
 }
 
-/// A line of Done today.
+/// A line of Done today: one thing, however often it was done.
 struct Done<'a> {
     at: i64,
     id: &'a str,
@@ -136,37 +170,55 @@ struct Done<'a> {
     words: String,
     /// The group it was done in. Else a press opens the member's chat.
     group: Option<&'a str>,
+    times: usize,
 }
 
+/// What was done since midnight, newest first. The same thing done again by the same teammate
+/// adds to its line.
 fn done_rows(s: &State, now: f64) -> Vec<Done<'_>> {
     let midnight = crate::ids::day_start(now) as i64;
     let runs = s.crew_ui.routines.runs(&RunsOf::Today).map_or(&[][..], |runs| runs.rows.as_slice());
     // Work of a member who left has no row here, so it does not count or fill the list.
     let ran = done_since(runs, midnight).into_iter().filter_map(|run| {
         let member = member(s, &run.member_id)?;
-        let words = match run.summary.as_deref().map(str::trim).filter(|words| !words.is_empty()) {
-            Some(summary) => summary.to_owned(),
-            None => format!("{} ran {}", member.name, run.routine_name),
+        let words = match run.routine_name.trim() {
+            "" => "A routine".to_owned(),
+            name => name.to_owned(),
         };
-        Some(Done { at: run.at(), id: &run.run_id, member, words, group: None })
+        Some(Done { at: run.at(), id: &run.run_id, member, words, group: None, times: 1 })
     });
     // What a routine's run handed off is part of that run's own line.
     let ran_turn = |turn: &str| turn.strip_prefix("routine-").is_some_and(|id| runs.iter().any(|run| run.run_id == id));
     let handed = finished(s.crew_ui.hand_offs.rows(&Of::Everyone), midnight, ran_turn).into_iter().filter_map(|done| {
         let member = member(s, done.member())?;
         let group = done.group_id().filter(|id| s.group_named(id).is_some());
-        Some(Done { at: done.at, id: done.id(), member, words: done.title(), group })
+        Some(Done { at: done.at, id: done.id(), member, words: done.title(), group, times: 1 })
     });
-    let mut rows: Vec<Done<'_>> = ran.chain(handed).collect();
-    rows.sort_by_key(|done| std::cmp::Reverse(done.at));
+    let mut all: Vec<Done<'_>> = ran.chain(handed).collect();
+    all.sort_by_key(|done| std::cmp::Reverse(done.at));
+    let mut rows: Vec<Done<'_>> = Vec::new();
+    for done in all {
+        let same = |row: &Done<'_>| {
+            row.member.id == done.member.id && row.words == done.words && row.group == done.group
+        };
+        match rows.iter().position(same) {
+            Some(at) => rows[at].times += 1,
+            None => rows.push(done),
+        }
+    }
     rows
 }
 
+/// How many things were done today, for Today's headline.
+pub(super) fn done_count(s: &State) -> usize {
+    done_rows(s, crate::ids::now_ms()).iter().map(|done| done.times).sum()
+}
+
 fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
-    let ui = &s.crew_ui.routines;
     let done = done_rows(s, crate::ids::now_ms());
-    let mut out = section(t, "crew-today-done", "Done today", done.len(), phone);
-    let runs_missing = ui.runs(&RunsOf::Today).is_some_and(|runs| runs.failed);
+    let count = done.iter().map(|done| done.times).sum();
+    let mut out = section(t, "crew-today-done", "Done today", count, phone);
+    let runs_missing = s.crew_ui.routines.runs(&RunsOf::Today).is_some_and(|runs| runs.failed);
     let handed_missing = s.crew_ui.hand_offs.failed(&Of::Everyone);
     if runs_missing {
         out = out.child(runs_failed(t, "crew-today-done-failed", RunsOf::Today, phone));
@@ -177,10 +229,14 @@ fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
     if done.is_empty() && !runs_missing && !handed_missing {
         return out.child(quiet(t, "Nothing yet. What your crew finishes shows up here.", phone));
     }
-    let shown = if ui.done_all { done.len() } else { DONE };
-    for row in done.iter().take(shown) {
+    for row in done.iter().take(DONE) {
         let key = format!("crew-today-done-{}", row.id);
-        let line = line(s, t, key, row.member, row.words.clone(), local_time::clock(row.at), phone);
+        let said = Line {
+            words: row.words.clone(),
+            under: (row.times > 1).then(|| format!("{} times", row.times)),
+            at: local_time::clock(row.at),
+        };
+        let line = line(s, t, key, row.member, said, phone);
         out = out.child(match row.group.map(str::to_owned) {
             Some(id) => line.on_press(move |s: &mut State| s.open_group_here(&id)),
             None => {
@@ -189,19 +245,12 @@ fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
             }
         });
     }
-    let more = done.len().saturating_sub(shown);
-    if more > 0 {
-        out = out.child(
-            row().w_full().pl(20.0).child(
-                Button::new(format!("Show {more} more"))
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Xs)
-                    .build(t)
-                    .key("crew-today-done-more")
-                    .min_h(if phone { 44.0 } else { 36.0 })
-                    .on_press(|s: &mut State| s.crew_ui.routines.done_all = true),
-            ),
-        );
-    }
-    out
+    let more = (done.len() > DONE).then(|| {
+        button(t, "crew-today-done-more", "Show all", phone).on_press(|s: &mut State| {
+            s.crew_ui.feeds.filter = Filter::All;
+            s.crew_ui.feeds.member = None;
+            s.open_crew_page(CrewPage::Activity);
+        })
+    });
+    out.children(more.map(|more| under(more, phone)))
 }

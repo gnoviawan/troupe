@@ -1,4 +1,4 @@
-//! The approval card (mockups 11, 14, 66): Today's "Waiting on you N" group and the card in a
+//! The approval card (mockups 11, 14, 66): Today's "Needs you N" group and the card in a
 //! member chat's transcript. Today opens one request and lists the rest as rows, which stay
 //! rows after it resolves until the user presses Look; the chat adds the "without asking"
 //! switch. An answered request reads as one line.
@@ -19,37 +19,22 @@ enum Place {
     Chat,
 }
 
-/// Today's group, or None when nothing is pending (so the zero states stay as they are).
+/// Everything that needs the user: the requests, the first one open, then who asks something
+/// else. None when nothing does.
 pub(super) fn today_group(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
-    let a = &s.crew_ui.approvals;
     let open = s.crew_today_open();
     let results: Vec<El> = s.crew_today_results().map(|r| result_line(s, t, r, phone, Place::Today)).collect();
-    let count = a.pending_count();
+    let count = super::today::things_waiting(s);
     if count == 0 && results.is_empty() {
         return None;
     }
-    let mut group = col().key("crew-waiting").role("region").label("Waiting on you").w_full().gap(10.0);
-    if !phone {
-        group = group.child(
-            row()
-                .gap(6.0)
-                .items_baseline()
-                .child(text("Waiting on you").font(sans(14.0, 500.0, 20.0)).color(t.colors.foreground).role("heading"))
-                .children((count > 0).then(|| {
-                    text(count.to_string())
-                        .font(sans(12.0, 400.0, 16.0))
-                        .color(t.colors.muted_foreground)
-                        .key("crew-waiting-count")
-                })),
-        );
-    }
-    group = group.children(open.map(|r| today_card(s, t, r, phone)));
-    let mut list = col().w_full().gap(if phone { 4.0 } else { 0.0 });
-    for r in a.pending().filter(|r| open.is_none_or(|o| o.request_id != r.request_id)) {
+    let group = super::today_routines::section(t, "crew-waiting", "Needs you", count, phone).role("region").label("Needs you");
+    let group = group.children(open.map(|r| today_card(s, t, r, phone)));
+    let mut list = col().w_full().pt(4.0).gap(if phone { 4.0 } else { 0.0 });
+    for r in s.crew_requests().filter(|r| open.is_none_or(|o| o.request_id != r.request_id)) {
         list = list.child(compact_row(s, t, r, phone));
     }
-    list = list.children(results);
-    Some(group.child(list))
+    Some(group.child(list.children(super::today_rows::needs_you(s, t, phone)).children(results)))
 }
 
 /// What a member chat's transcript shows for its approvals, and where.
