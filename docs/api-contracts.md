@@ -1881,7 +1881,7 @@ An entry is a message or a turn. `seq` orders a conversation and never changes.
   `chat_refused_the_turn`, `cannot_ask_first` (see
   [Members that ask first](#members-that-ask-first)) or `crew_unavailable`.
 - `reason` of a `refused` hand-off: `not_in_group`, `not_teammate`, `turn_cap`, `hop_cap`
-  or `request_cap`.
+  or `request_cap`. A hand-off refused with `waits_for_you` has no turn.
 - `cause` says why the turn exists: `message` (a person wrote), `handoff` (another member
   asked), `replies` (the answers to this member's hand-offs), `cap` (the members reached
   the hand-off limit) or `continue` (a person let them go on).
@@ -1952,13 +1952,20 @@ How it runs:
   `waited_too_long`.
 - **In the member's chat** the turn has the id `crew-<turn id>` (`chatTurnId`) and shows
   the line `Group · <group name>`, a blank line and the message. The agent also gets a
-  hidden `<troupe-group>` block: the brief, the members, and what was posted since its
-  last turn in the group (at most 20 messages and 8 KiB).
+  hidden `<troupe-group>` block: the brief, the members, what was posted since its last
+  turn in the group (at most 20 messages and 8 KiB, and how many earlier ones are left
+  out), which other members the same message went to and who of them answered before this
+  turn started, and that everyone reads what the others post, so it adds to that and does
+  not repeat it. A post is told as new once: continuing after a limit does not tell the
+  `cap` turn's message again.
 - **Long work:** after 2 hours the turn fails with `still_working`. The chat goes on, but
   its reply no longer reaches the group.
 - **Stop** ends the turn at once and cancels it in the member's chat; `turnId` also stops
   every turn it led to. Cancelling in the member's own chat stops the turn in the group.
-- **Retry** makes a new turn with `retryOf`. The member must still be in the group.
+- **Retry** makes a new turn with `retryOf`. The member must still be in the group. The
+  agent gets the whole request again, after a hidden line that it is a second try. When the
+  first try was in the same chat, the chat shows `Tried again` in place of the request,
+  under the `Group · <group name>` line for a turn of a group.
 - **Restart:** a turn that ran when the host stopped is `failed` with `host_stopped` and
   is not sent again by itself. So is one whose agent was still starting. Queued turns
   go on.
@@ -1978,11 +1985,14 @@ Members hand work to each other:
 - **Tool:** a member calls the host MCP tool `crew_hand_off` with `{to, title, message}`:
   a member's id or exact name, one line of 1 to 80 characters, and 1 byte to 8 KiB. It
   answers at once with `{turnId, to, state: "queued", hop, hopCap, handOffsLeft, note}`.
-  Nothing waits, so two members can ask each other.
+  The call does not wait for the answer.
 - **Refused calls** answer `{code, message}`. In a chat that is no member's:
   `not_a_member_chat`. With no running turn: `no_turn`. An unknown target, the member
   itself or bad text: `VALIDATION_ERROR`. Work of a group from which the new turn would
-  leave the group: `group_work`, see below. These store nothing. The checks after them store
+  leave the group: `group_work`, see below. A hand-off to the member that waits for what
+  this turn answers: `waits_for_you`, because the reply goes to that member by itself. This
+  holds in the hand-off's own turn and in its `replies` turns, not in a turn the host
+  starts to go on after them, whose words reach nobody. These store nothing. The checks after them store
   a `refused` turn with the code as its `reason`, at most 5 per asking turn: `not_in_group`
   (in a group, anyone may ask anyone in it), `not_teammate` (outside a group, only members
   in the asker's `canAsk`), `turn_cap` (5 per turn), `hop_cap` (the group's `hopCap` in a
@@ -2050,7 +2060,8 @@ Members hand work to each other:
   limit (then one line per answer). Outside a group it is `From <asker>` and
   `Replies · <names>`. A `continue` turn has the `Group · <group>` line. What other members
   answered is in hidden `<troupe-teammate name="…" title="…">` blocks, at most 8 KiB each
-  and 32 KiB together; what the host says about hand-offs is in `<troupe-hand-offs>`.
+  and 32 KiB together; what the host says about hand-offs is in `<troupe-hand-offs>`. That
+  says for the answers whether the user has read them: in a group yes, outside one no.
 
 Errors: `VALIDATION_ERROR`, `not_found` (group, turn or request),
 `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`, `CREW_TURN_STATE` (a retry of a turn

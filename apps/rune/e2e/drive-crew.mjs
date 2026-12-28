@@ -898,8 +898,9 @@ async function run() {
     return await snapSettled('group-handoff')
   })
 
-  await step('stop a circle at one hand-off and let them try once more', async () => {
-    await writeInGroup('ana', '[HANDOFF:bo:[HANDOFF:ana:again]]')
+  await step('stop Ana at one hand-off and let them try once more', async () => {
+    // Ana asks Bo once more in the turn in which she reads his answer.
+    await writeInGroup('ana', '[NEXT:[HANDOFF:bo:again]] [HANDOFF:bo:say hi]')
     const more = await poll('the way on', { keyPrefix: 'crew-group-continue-' }, 120_000)
     await poll('how many more', { text: 'Let them try 1 more time' }, 10_000)
     await groupAtRest()

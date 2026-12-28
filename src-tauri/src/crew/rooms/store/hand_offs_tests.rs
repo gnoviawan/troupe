@@ -206,6 +206,60 @@ fn a_person_lets_the_members_go_on_once_per_limit() {
     assert_eq!(store.caps_due().unwrap().len(), 1, "a restart keeps it");
 }
 
+/// Letting the members go on changes the limit turn, not what it said.
+#[test]
+fn a_limit_message_is_told_to_the_others_once() {
+    let (store, _dir) = store();
+    let ana = asker(&store, "ana");
+    hand_on(&store, &ana);
+    let cap = store.queue_cap(&ana, Some(target("ana")), 10);
+    let cap = run(&store, &cap.unwrap().unwrap().id);
+    let said = "We reached the limit.";
+    finish(&store, &cap, End::Done(Some(said.to_string())));
+    let reads = |turn: &Turn| {
+        let missed = store.recent(turn, 20).unwrap();
+        missed.posted.iter().any(|posted| posted.text == said)
+    };
+
+    let dan = asker(&store, "dan");
+    assert!(reads(&dan));
+    done(&store, &dan);
+    let changed = store.go_on(&cap, target("ana"), 3, None, 11);
+    let changed = changed.unwrap().unwrap();
+    assert_eq!(changed[1].id, cap.id);
+    let newest = store.summary(GROUP).unwrap().last.unwrap();
+    assert_eq!(newest.text, "Done.", "what dan said after it");
+    let dan = asker(&store, "dan");
+    assert!(!reads(&dan), "dan read it in the turn before");
+}
+
+/// Its asker waits until the last answer is told, also while the member only
+/// sums up what others answered.
+#[test]
+fn who_waits_for_a_turn_is_who_handed_the_work_over() {
+    let (store, _dir) = store();
+    let ana = asker(&store, "ana");
+    assert_eq!(store.waits_for(&ana).unwrap(), None, "a person asked");
+    let to_ben = asked(&store, &ana, "ben");
+    let ben = run(&store, &to_ben.id);
+    assert_eq!(store.waits_for(&ben).unwrap().as_deref(), Some("ana"));
+    let to_cleo = asked(&store, &ben, "cleo");
+    let cleo = run(&store, &to_cleo.id);
+    assert_eq!(store.waits_for(&cleo).unwrap().as_deref(), Some("ben"));
+    done(&store, &ana);
+    done(&store, &ben);
+    done(&store, &cleo);
+
+    let sums_up = tell(&store, &ben);
+    assert_eq!(store.waits_for(&sums_up).unwrap().as_deref(), Some("ana"));
+    let sums_up = run(&store, &sums_up.id);
+    done(&store, &sums_up);
+    let told = tell(&store, &ana);
+    run(&store, &told.id);
+    assert_eq!(store.waits_for(&told).unwrap(), None);
+    assert_eq!(store.waits_for(&sums_up).unwrap(), None, "ana was told");
+}
+
 #[test]
 fn a_limit_that_was_not_told_yet_can_be_lifted_too() {
     let (store, _dir) = store();
@@ -535,6 +589,8 @@ fn a_store_from_before_hand_offs_is_upgraded() {
     let store = open(&dir);
     assert_eq!(store.message_text("old").unwrap().as_deref(), Some("Hi"));
     let ana = asker(&store, "ana");
+    let missed = store.recent(&ana, 20).unwrap();
+    assert_eq!(missed.total, 1, "what was posted before is not lost");
     asked(&store, &ana, "ben");
     assert_eq!(store.delete_group(GROUP).unwrap(), 4);
     let requests: i64 = store

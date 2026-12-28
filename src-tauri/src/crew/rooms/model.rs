@@ -92,6 +92,9 @@ pub enum Refused {
     NotInGroup,
     /// The asker may not ask this member outside a group.
     NotTeammate,
+    /// The member handed the asker this very work and waits for the answer.
+    /// The host keeps no row of it.
+    WaitsForYou,
     /// The turn handed off as often as one turn may.
     TurnCap,
     /// Too many hand-offs in a row.
@@ -117,6 +120,11 @@ impl Refused {
             Self::NotTeammate => {
                 "You may not ask that member. Do it yourself, or tell the user, who can switch \
                  teammates on under About, Abilities."
+            }
+            Self::WaitsForYou => {
+                "That member handed you this work and waits for your answer, so nothing was \
+                 handed off. Your reply goes to them by itself. Finish it now, and say in it \
+                 what you still need from them."
             }
             Self::TurnCap => {
                 "You handed off as often as one turn may. Finish your reply now: you get the \
@@ -257,7 +265,8 @@ impl Turn {
 /// What became of one hand-off.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HandedOff {
-    /// `None` when a turn was refused so often that no more rows are kept.
+    /// `None` when a turn was refused so often that no more rows are kept, and
+    /// for [`Refused::WaitsForYou`].
     pub turn: Option<Turn>,
     pub refused: Option<Refused>,
     /// How many more hand-offs the asking turn may make.

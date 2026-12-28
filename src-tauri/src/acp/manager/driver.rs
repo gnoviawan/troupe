@@ -366,6 +366,16 @@ pub(super) async fn handle_session_notification(
             return Ok(());
         }
     }
+    // The host wrote and recorded the prompt itself, so an agent's live copy
+    // of it would be a second message, and part of the answer after a reload.
+    if is_own_user_chunk(&notification.update) && state.lock().subagent_route(&session_id).is_none()
+    {
+        log::debug!(
+            "[acp] session {}: dropped the agent's copy of a prompt",
+            crate::logging::redact_session_id(&session_id)
+        );
+        return Ok(());
+    }
     // Antigravity reports a used-up quota as turn text. Mark the session so
     // the turn's end becomes a plan-limit error (`command_loop`).
     if state
@@ -561,6 +571,16 @@ fn is_replayed_history(update: &agent_client_protocol::schema::v1::SessionUpdate
             | SessionUpdate::AgentThoughtChunk(_)
             | SessionUpdate::ToolCall(_)
             | SessionUpdate::ToolCallUpdate(_)
+    )
+}
+
+/// A person's words in the chat itself. With a parent tool call they are the
+/// task a sub-agent was given, which only the agent tells about.
+fn is_own_user_chunk(update: &agent_client_protocol::schema::v1::SessionUpdate) -> bool {
+    matches!(
+        update,
+        agent_client_protocol::schema::v1::SessionUpdate::UserMessageChunk(chunk)
+            if client::chunk_parent_tool_call_id(chunk).is_none()
     )
 }
 

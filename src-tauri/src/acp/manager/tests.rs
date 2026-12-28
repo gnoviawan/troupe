@@ -1897,6 +1897,46 @@ async fn live_update_during_active_turn_nudges_idle_clock_and_fans_out() {
     );
 }
 
+/// The host wrote and recorded a prompt itself. What an agent sends of it
+/// during a turn is dropped; the task of a sub-agent, which has a parent
+/// call, is told by nobody else and stays.
+#[tokio::test]
+async fn a_live_copy_of_the_prompt_is_dropped_and_a_subagents_task_stays() {
+    let state = held_session_state("sess-1");
+    let _turn = state.lock().try_begin_turn("sess-1").expect("turn starts");
+    let sink = Arc::new(CapturingSink::default());
+    let sinks: Vec<Arc<dyn EventSink>> = vec![sink.clone()];
+    let user_chunk = |text: &str, meta: serde_json::Value| {
+        serde_json::from_value(serde_json::json!({
+            "sessionId": "sess-1",
+            "update": {
+                "sessionUpdate": "user_message_chunk",
+                "content": { "type": "text", "text": text },
+                "_meta": meta
+            }
+        }))
+        .expect("notification")
+    };
+
+    let task = serde_json::json!({ "claudeCode": { "parentToolUseId": "call-1" } });
+    for update in [
+        user_chunk("Draft it", serde_json::json!({})),
+        user_chunk("Look at the tests", task),
+    ] {
+        handle_session_notification(&state, None, &sinks, &AgentId::new(), update)
+            .await
+            .expect("update");
+    }
+
+    let seen = sink.seen.lock();
+    let chunks: Vec<_> = seen
+        .iter()
+        .filter(|event| event.type_ == crate::acp::events::EVENT_MESSAGE_CHUNK)
+        .map(|event| event.payload["content"]["text"].as_str())
+        .collect();
+    assert_eq!(chunks, [Some("Look at the tests")]);
+}
+
 async fn send_command_list(
     state: &Mutex<DriverState>,
     sinks: &[Arc<dyn EventSink>],
