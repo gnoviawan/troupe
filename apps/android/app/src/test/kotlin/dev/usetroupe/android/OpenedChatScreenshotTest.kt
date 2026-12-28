@@ -3,13 +3,16 @@ package dev.usetroupe.android
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.usetroupe.android.core.data.domain.SwitchChain
 import dev.usetroupe.android.core.data.domain.TranscriptFold
+import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.TranscriptRepository
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.model.SessionEvents
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TroupeJson
+import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsEventType
 import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
@@ -96,17 +99,47 @@ class OpenedChatScreenshotTest {
         assertEquals(emptyList<PlanItem>(), work.plan)
     }
 
+    /** A long turn: the page starts in the middle of it, so nothing on it says where the turn began. */
+    @Test
+    fun aPlanFromBeforeThePageStaysAwayWhenThePageHasNoPrompt() {
+        fun work(model: TranscriptModel) = WorkMapping.work(model, chat = null, agentLive = true, canControl = true, nowMs = Fixtures.NOW)
+
+        val before = opened(answer(planSeq = 6, fromPrompt = false))
+        assertEquals("Working", work(before).working?.text)
+        assertEquals(emptyList<PlanItem>(), work(before).plan)
+
+        // A session it continues stands above the page; its prompt did not start this turn.
+        val old = TranscriptItem.UserMessage(
+            key = "${SwitchChain.SPLICE_PREFIX}old:turn:t0",
+            seq = -9,
+            turnId = TurnId("t0"),
+            blocks = emptyList(),
+            text = "Why is the login slow?",
+        )
+        val continued = work(before.copy(items = listOf(old) + before.items))
+        assertEquals("Working", continued.working?.text)
+        assertEquals(emptyList<PlanItem>(), continued.plan)
+
+        assertEquals("Step 2 of 3", work(opened(answer(planSeq = 8, fromPrompt = false))).working?.text)
+    }
+
     private companion object {
         const val CHAT = "c2"
 
-        /** `get_session_payload_tail`: two turns, the second one running, and the newest usage and plan of the log. */
-        fun answer(planSeq: Long) =
+        /**
+         * `get_session_payload_tail`: two turns, the second one running, and the newest usage and plan of the log.
+         * Without [fromPrompt] the page has only the last message.
+         */
+        fun answer(planSeq: Long, fromPrompt: Boolean = true) =
             """{"metadata":{"id":"$CHAT","agentId":"agent-1","title":"Fix the login","messageCount":4,"lastSeq":12,"logEpoch":"e1","status":"active","turnActive":true},"messages":[""" +
-                """{"id":"turn:t1","role":"user","blocks":[{"type":"text","text":"Why does the login test fail?"}],"streaming":false,"timestamp":${Fixtures.NOW - 400_000},"seq":1},""" +
-                """{"id":"snapshot:agent:3","role":"agent","blocks":[{"type":"text","text":"It reads the page before the session cookie is set."}],"streaming":false,"timestamp":${Fixtures.NOW - 390_000},"seq":3},""" +
-                """{"id":"turn:t2","role":"user","blocks":[{"type":"text","text":"Fix it, and run the test ten times."}],"streaming":false,"timestamp":${Fixtures.NOW - 84_000},"seq":5},""" +
+                (if (fromPrompt) TO_THE_PROMPT else "") +
                 """{"id":"snapshot:agent:7","role":"agent","blocks":[{"type":"text","text":"I will set the cookie first."}],"streaming":false,"timestamp":${Fixtures.NOW - 80_000},"seq":7}],""" +
                 """"usage":{"used":124000,"size":200000,"cost":{"amount":0.25,"currency":"USD"},"seq":12},""" +
                 """"plan":{"entries":[{"content":"Read the code","priority":"high","status":"completed"},{"content":"Write the fix","priority":"high","status":"in_progress"},{"content":"Run the test ten times","priority":"medium","status":"pending"}],"seq":$planSeq}}"""
+
+        private val TO_THE_PROMPT =
+            """{"id":"turn:t1","role":"user","blocks":[{"type":"text","text":"Why does the login test fail?"}],"streaming":false,"timestamp":${Fixtures.NOW - 400_000},"seq":1},""" +
+                """{"id":"snapshot:agent:3","role":"agent","blocks":[{"type":"text","text":"It reads the page before the session cookie is set."}],"streaming":false,"timestamp":${Fixtures.NOW - 390_000},"seq":3},""" +
+                """{"id":"turn:t2","role":"user","blocks":[{"type":"text","text":"Fix it, and run the test ten times."}],"streaming":false,"timestamp":${Fixtures.NOW - 84_000},"seq":5},"""
     }
 }

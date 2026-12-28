@@ -146,10 +146,13 @@ data class MaterializedSessionPayload(
     val modes: SessionModeState? = null,
     val models: SessionModelState? = null,
     val controlsSeq: Long? = null,
-    /** Absent when the log has no report, on a `_before` page, and from a computer that does not send it. */
-    val usage: SessionUsageReport? = null,
-    /** Absent as [usage] is. A plan the agent took back is there without entries. */
-    val plan: SessionPlanReport? = null,
+    /**
+     * A [SessionUsageReport], kept raw as [commands] is: one odd value must not cost the whole page. Absent when the
+     * log has no report, on a `_before` page, and from a computer that does not send it.
+     */
+    val usage: JsonElement? = null,
+    /** A [SessionPlanReport], raw and absent as [usage] is. A plan the agent took back is there without entries. */
+    val plan: JsonElement? = null,
     val exhausted: Boolean? = null,
 )
 
