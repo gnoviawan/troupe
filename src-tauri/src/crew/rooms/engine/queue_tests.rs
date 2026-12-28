@@ -25,7 +25,7 @@ async fn queued_work_waits_until_the_host_starts_the_queue() {
         .unwrap();
     persistence
         .register_session(SessionRegistration {
-            session_id: chat_of("ana"),
+            session_id: group_chat_of("ana"),
             cwd: dir.path().to_path_buf(),
             ..Default::default()
         })

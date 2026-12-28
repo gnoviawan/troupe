@@ -1,11 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! What people see of a group's turns: who answers, in what order, and what
-//! ends them. Members run on scripted agents in chats of their own.
+//! ends them. Members run on scripted agents, each with a personal chat and one
+//! for the group.
 //!
 //! `until` gives up before the slow round of the queue, so whatever it waits
 //! for did not need it.
 
-use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
+use agent_client_protocol::schema::v1::{ContentBlock, StopReason, TextContent};
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
@@ -14,9 +15,9 @@ use crate::acp::events;
 use crate::acp::manager::FakeTurn;
 use crate::acp::session_persistence::{SessionPersistence, SessionRegistration};
 use crate::acp::{AgentId, SessionId};
-use crate::crew::rooms::model::Cause;
+use crate::crew::rooms::model::{chat_turn_id, Cause};
 use crate::crew::rooms::store::DB_FILE_NAME;
-use crate::crew::{test_member, CrewGroup};
+use crate::crew::{test_member, CrewGroup, MemberId};
 use crate::web::prompt_turn::{run_prompt_turn, PromptTurnRequest};
 use crate::web::watch::WatchKind;
 use crate::web::ws::{outbound_channel, Outbound};
@@ -45,8 +46,27 @@ struct Host {
     dir: tempfile::TempDir,
 }
 
+/// The personal chat of `member`.
 fn chat_of(member: &str) -> String {
     format!("{member}-chat")
+}
+
+/// The chat `member` has for the group.
+fn group_chat_of(member: &str) -> String {
+    chat_in(GROUP, member)
+}
+
+fn chat_in(group: &str, member: &str) -> String {
+    format!("{member}-{group}")
+}
+
+/// Every chat of `member` that a test may use.
+fn chats_of(member: &str) -> Vec<String> {
+    let own_group = format!("{member}-group");
+    let groups = [GROUP, &own_group];
+    let mut chats = vec![chat_of(member)];
+    chats.extend(groups.iter().map(|group| chat_in(group, member)));
+    chats
 }
 
 fn agent_of(member: &str) -> AgentId {
@@ -61,7 +81,8 @@ fn group(members: &[&str], lead: Option<&str>) -> CrewGroup {
     .unwrap()
 }
 
-/// A crew of `members`, each with an open home chat, in one group.
+/// A crew of `members`, each with an open personal chat, in one group for which
+/// each has a chat too.
 fn crew(dir: &std::path::Path, members: &[&str], lead: Option<&str>) -> Arc<CrewStore> {
     let crew = Arc::new(CrewStore::open(dir));
     hire(&crew, members, lead);
@@ -76,6 +97,9 @@ fn hire(crew: &CrewStore, members: &[&str], lead: Option<&str>) {
             .unwrap();
     }
     crew.upsert_group(group(members, lead)).unwrap();
+    for id in members {
+        crew.chat_in_group(id, GROUP, &group_chat_of(id));
+    }
 }
 
 fn start(
@@ -169,7 +193,24 @@ fn hold() -> (FakeTurn, oneshot::Sender<()>, oneshot::Receiver<()>) {
 impl Host {
     fn agent(&self, member: &str, turns: Vec<FakeTurn>) -> Prompts {
         self.acp
-            .install_scripted_agent(agent_of(member), &chat_of(member), turns)
+            .install_scripted_agent_with_chats(agent_of(member), chats_of(member), turns)
+    }
+
+    /// The chat `member` works in now. When it is idle, the group's once it
+    /// worked there.
+    fn works_in(&self, member: &str) -> String {
+        let (own, group) = (chat_of(member), group_chat_of(member));
+        let sink = &self.engine.sink;
+        if sink.is_busy(&own) || sink.works_for(&group).is_none() {
+            return own;
+        }
+        group
+    }
+
+    /// None of `member`'s chats runs a turn.
+    fn is_free(&self, member: &str) -> bool {
+        let sink = &self.engine.sink;
+        !chats_of(member).iter().any(|chat| sink.is_busy(chat))
     }
 
     /// Posts a message and answers its turns.
@@ -231,7 +272,7 @@ impl Host {
 
     /// The agent of `member` says `text` in the turn it runs.
     fn say(&self, member: &str, text: &str) {
-        let chat = chat_of(member);
+        let chat = self.works_in(member);
         let event = events::MessageChunkEvent {
             agent_id: agent_of(member),
             session_id: SessionId(chat.clone()),
@@ -294,7 +335,7 @@ async fn a_message_goes_to_who_it_mentions_or_else_to_the_lead() {
     assert_eq!(turns[0].state, TurnState::Queued);
     let turn = host.ended(&turns[0].id).await;
     assert_eq!(turn.state, TurnState::Done);
-    assert_eq!(turn.chat_id.as_deref(), Some("ben-chat"));
+    assert_eq!(turn.chat_id.as_deref(), Some("ben-launch"));
     assert_eq!(turn.chat_turn_id, Some(format!("crew-{}", turn.id)));
     assert!(ana.lock().is_empty());
 
@@ -359,14 +400,14 @@ async fn one_member_takes_one_message_at_a_time_and_two_members_work_together() 
 }
 
 /// The clock stands still while anything can run, so the turn starts here
-/// only because the chat got free, not because a timer passed.
+/// only because the member got free, not because a timer passed.
 #[tokio::test(start_paused = true)]
-async fn a_turn_starts_as_soon_as_the_members_chat_gets_free() {
+async fn a_turn_starts_as_soon_as_its_member_gets_free() {
     let host = host(&["ana"], Some("ana"));
-    let (own, release_own, own_runs) = hold();
-    let ana = host.agent("ana", vec![own]);
-    let own_turn = host.own_turn("ana");
-    own_runs.await.unwrap();
+    let (first, release_first, first_runs) = hold();
+    let ana = host.agent("ana", vec![first]);
+    host.send("First", &[]);
+    first_runs.await.unwrap();
     let began = tokio::time::Instant::now();
 
     let turn = host.send("When you can", &[]).remove(0);
@@ -383,9 +424,34 @@ async fn a_turn_starts_as_soon_as_the_members_chat_gets_free() {
     };
     reaches(TurnState::Queued, Some(Waiting::Busy)).await;
     assert_eq!(times(&ana, "When you can"), 0);
-    release_own.send(()).unwrap();
+    release_first.send(()).unwrap();
     reaches(TurnState::Done, None).await;
     assert_eq!(began.elapsed(), Duration::ZERO);
+}
+
+/// Neither waits for the other: the user gets an answer while the member works
+/// in a group, and the group while the member answers the user.
+#[tokio::test]
+async fn a_member_answers_in_its_own_chat_while_it_works_in_a_group() {
+    let host = host(&["ana"], Some("ana"));
+    let (in_group, release_group, group_runs) = hold();
+    let ana = host.agent("ana", vec![in_group]);
+    let turn = host.send("Check the orders", &[]).remove(0);
+    group_runs.await.unwrap();
+    assert!(host.own_turn("ana").await.unwrap(), "it was taken at once");
+    assert_eq!(host.turn(&turn.id).state, TurnState::Running);
+    assert_eq!(times(&ana, "Something else"), 1);
+    release_group.send(()).unwrap();
+    host.ended(&turn.id).await;
+
+    let (own, release_own, own_runs) = hold();
+    host.agent("ana", vec![own]);
+    let own_turn = host.own_turn("ana");
+    own_runs.await.unwrap();
+    let turn = host.send("And the stock", &[]).remove(0);
+    assert_eq!(host.ended(&turn.id).await.state, TurnState::Done);
+    assert!(host.engine.sink.is_busy(&chat_of("ana")));
+    release_own.send(()).unwrap();
     assert!(own_turn.await.unwrap());
 }
 
@@ -397,7 +463,7 @@ async fn a_turn_keeps_what_its_member_said_in_it_and_nothing_else() {
         .unwrap();
     persistence
         .register_session(SessionRegistration {
-            session_id: chat_of("ana"),
+            session_id: group_chat_of("ana"),
             cwd: dir.path().to_path_buf(),
             ..Default::default()
         })
@@ -491,7 +557,7 @@ async fn stopping_a_message_stops_everyone_it_set_to_work() {
 }
 
 #[tokio::test]
-async fn a_turn_cancelled_in_the_members_chat_is_stopped_in_the_group() {
+async fn a_turn_cancelled_in_the_groups_chat_is_stopped_in_the_group() {
     let host = host(&["ana"], Some("ana"));
     let (running, _never, runs) = hold();
     host.agent("ana", vec![running]);
@@ -499,7 +565,7 @@ async fn a_turn_cancelled_in_the_members_chat_is_stopped_in_the_group() {
     runs.await.unwrap();
 
     host.acp
-        .cancel_prompt(&agent_of("ana"), SessionId(chat_of("ana")))
+        .cancel_prompt(&agent_of("ana"), SessionId(group_chat_of("ana")))
         .await
         .unwrap();
     assert_eq!(host.ended(&turn.id).await.state, TurnState::Stopped);
@@ -508,21 +574,21 @@ async fn a_turn_cancelled_in_the_members_chat_is_stopped_in_the_group() {
 #[tokio::test]
 async fn a_late_stop_leaves_the_chats_next_turn_alone() {
     let host = host(&["ana"], Some("ana"));
-    let (own, release_own, own_runs) = hold();
-    host.agent("ana", vec![FakeTurn::Stop(StopReason::EndTurn), own]);
+    let (second, release_second, second_runs) = hold();
+    host.agent("ana", vec![FakeTurn::Stop(StopReason::EndTurn), second]);
     let turn = host.send("Quick one", &[]).remove(0);
     host.ended(&turn.id).await;
-    let own_turn = host.own_turn("ana");
-    own_runs.await.unwrap();
+    let next = host.send("And another", &[]).remove(0);
+    second_runs.await.unwrap();
 
     assert_eq!(host.engine.stop_turn(&turn.id).unwrap(), 0);
     host.engine
-        .stop_chat(&turn, &agent_of("ana"), &SessionId(chat_of("ana")))
+        .stop_chat(&turn, &agent_of("ana"), &SessionId(group_chat_of("ana")))
         .await;
     assert_eq!(host.turn(&turn.id).state, TurnState::Done);
     // A cancelled turn would have dropped its end of this.
-    release_own.send(()).unwrap();
-    assert!(own_turn.await.unwrap());
+    release_second.send(()).unwrap();
+    assert_eq!(host.ended(&next.id).await.state, TurnState::Done);
 }
 
 #[tokio::test]
@@ -697,7 +763,7 @@ async fn letting_a_member_go_ends_its_turns_and_cancels_its_chat() {
         assert_eq!(turn.reason.as_deref(), Some("member_gone"));
     }
     let began = std::time::Instant::now();
-    while host.engine.sink.is_busy(&chat_of("ana")) {
+    while !host.is_free("ana") {
         assert!(began.elapsed() < ROUND, "the chat was not cancelled");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
@@ -780,7 +846,7 @@ async fn deleting_a_group_stops_its_work_and_drops_its_transcript() {
     let scope = watch::group_scope(GROUP);
     assert_eq!(watches.subscriber_count(WatchKind::Crew, &scope), 0);
     let began = std::time::Instant::now();
-    while host.engine.sink.is_busy(&chat_of("ana")) {
+    while !host.is_free("ana") {
         assert!(began.elapsed() < ROUND, "the chat was not cancelled");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }

@@ -126,15 +126,6 @@ impl Work {
         self.asks_as.as_ref().unwrap_or(&self.root)
     }
 
-    /// The engine waits for the end of it, to end the turn of a group.
-    fn is_waited_for(&self) -> bool {
-        self.is_open()
-            && self
-                .waiter
-                .as_ref()
-                .is_some_and(|waiter| !waiter.is_closed())
-    }
-
     fn late_work(&self, chat: &str) -> Option<LateWork> {
         let late = self.late.as_ref()?;
         Some(LateWork {
@@ -545,13 +536,15 @@ impl RoomsSink {
             chats.wakes.remove(chat);
         }
         if let Some(id) = turn.filter(|id| origin == TurnOrigin::Host && goes_on(id)) {
+            // The group heard the end of it already, or never waited.
+            let was_over = chats.works.get(chat).is_none_or(|work| !work.is_open());
             let work = chats
                 .works
                 .entry(chat.to_string())
                 .or_insert_with(|| Work::begin(id));
             // A stop is for the work it found open, not for what comes later.
             work.stopping &= work.is_open();
-            if is_groups && !work.is_waited_for() {
+            if is_groups && was_over {
                 work.late.get_or_insert_default();
             }
             work.turn = id.to_string();

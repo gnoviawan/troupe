@@ -13,20 +13,23 @@ mod group_work_tests;
 mod moved_work_tests;
 
 impl Host {
-    /// The host goes on with what the member's chat did, in the turn `id`.
+    /// The host goes on with what the member did last, in the turn `id`.
     async fn goes_on(&self, member: &str, id: &str) {
-        drop(self.start_going_on(member, id));
-        let chat = chat_of(member);
+        self.goes_on_in(&self.works_in(member), member, id).await;
+    }
+
+    async fn goes_on_in(&self, chat: &str, member: &str, id: &str) {
+        drop(self.start_going_on(chat, member, id));
         self.wait("the turn that goes on", || {
-            self.engine.sink.running_turn(&chat).as_deref() == Some(id)
+            self.engine.sink.running_turn(chat).as_deref() == Some(id)
         })
         .await;
     }
 
     /// [`Self::goes_on`] without waiting for the turn to run.
-    fn start_going_on(&self, member: &str, id: &str) -> tokio::task::JoinHandle<()> {
+    fn start_going_on(&self, chat: &str, member: &str, id: &str) -> tokio::task::JoinHandle<()> {
         let (acp, relay) = (Arc::clone(&self.acp), Arc::clone(&self.relay));
-        let (chat, agent) = (chat_of(member), agent_of(member));
+        let (chat, agent) = (chat.to_string(), agent_of(member));
         let turn = id.to_string();
         tokio::spawn(async move {
             loop {
@@ -52,15 +55,14 @@ impl Host {
 
     /// Cuts the member's turn off as an account move does.
     async fn begin_move(&self, member: &str) -> crate::acp::manager::HostMove {
-        let chat = SessionId(chat_of(member));
+        let chat = SessionId(self.works_in(member));
         let moving = self.acp.begin_host_move(&chat).await;
         self.acp
-            .cancel_prompt(&agent_of(member), chat)
+            .cancel_prompt(&agent_of(member), chat.clone())
             .await
             .unwrap();
         self.wait("the cut", || {
-            let chat = chat_of(member);
-            self.engine.sink.running_turn(&chat).is_none()
+            self.engine.sink.running_turn(&chat.0).is_none()
         })
         .await;
         moving
@@ -217,7 +219,7 @@ async fn a_move_that_fails_ends_the_turn_and_a_stop_ends_what_goes_on() {
     host.runs(&again).await;
     let moving = host.begin_move("ana").await;
     assert_eq!(host.engine.stop_turn(&again.id).unwrap(), 1);
-    let next = host.start_going_on("ana", "claude-limit-2");
+    let next = host.start_going_on(&group_chat_of("ana"), "ana", "claude-limit-2");
     let ended = tokio::time::timeout(ROUND, next).await;
     ended.expect("it is cancelled").unwrap();
     drop(moving);
@@ -247,7 +249,7 @@ async fn a_turn_whose_end_was_missed_ends_with_the_next_one() {
 }
 
 #[tokio::test]
-async fn a_person_who_writes_during_a_move_does_not_stop_the_hand_offs() {
+async fn a_draft_edited_during_a_move_does_not_stop_the_hand_offs() {
     let host = host(&["ana", "ben"], Some("ana"));
     let (turns, _ana_ends) = holds(1);
     host.agent("ana", turns);
@@ -259,7 +261,8 @@ async fn a_person_who_writes_during_a_move_does_not_stop_the_hand_offs() {
     host.runs(&asked).await;
     let _moving = host.begin_move("ana").await;
     let sink = &host.engine.sink;
-    sink.note_prompt_accepted(&chat_of("ana"), Some("a-persons"), TurnOrigin::User);
+    let edited = Some("crew-edit-perm-1");
+    sink.note_prompt_accepted(&group_chat_of("ana"), edited, TurnOrigin::User);
     let ended = host.ended(&asker.id).await;
     assert_eq!(ended.state, TurnState::Failed);
     assert_eq!(ended.reason.as_deref(), Some("account_move_failed"));
@@ -274,10 +277,7 @@ async fn a_stop_reaches_what_goes_on_after_a_turn_ended() {
     host.agent("ana", turns);
     let (turns, mut ben_ends) = holds(4);
     host.agent("ben", turns);
-    let chats_free = || {
-        let sink = &host.engine.sink;
-        !sink.is_busy(&chat_of("ana")) && !sink.is_busy(&chat_of("ben"))
-    };
+    let chats_free = || host.is_free("ana") && host.is_free("ben");
     for whole_request in [false, true] {
         let asker = host.send("Go", &[]).remove(0);
         host.runs(&asker).await;
@@ -328,14 +328,13 @@ async fn a_wake_is_stopped_also_while_the_turn_before_it_is_not_saved() {
         assert_eq!(host.turn(&asked.id).state, TurnState::Running);
 
         if in_the_chat {
-            let chat = SessionId(chat_of("ben"));
+            let chat = SessionId(group_chat_of("ben"));
             let cancelled = host.acp.cancel_prompt(&agent_of("ben"), chat).await;
             cancelled.unwrap();
         } else {
             assert!(host.engine.stop_turn(&asker.id).is_err());
         }
-        host.wait("ben's chat", || !host.engine.sink.is_busy(&chat_of("ben")))
-            .await;
+        host.wait("ben's chat", || host.is_free("ben")).await;
         free_disk(&disk);
         host.engine.wake();
         host.ended(&asked.id).await;

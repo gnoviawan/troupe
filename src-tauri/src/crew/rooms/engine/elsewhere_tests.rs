@@ -20,12 +20,17 @@ fn quiet() -> Host {
 impl Host {
     /// Ana begins to work on `text` in her chat for the group.
     fn begins_elsewhere(&self, text: &str) -> String {
+        self.begins_in(&group_chat_of("ana"), text)
+    }
+
+    /// The same in `chat`.
+    fn begins_in(&self, chat: &str, text: &str) -> String {
         let store = &self.engine.store;
         let ana = target(&self.crew.state(), "ana").unwrap();
         let entries = store.post(GROUP, text, &[], vec![ana], None, now());
         let id = entries.unwrap()[1].id().to_string();
         store.claim(&id, now()).unwrap().unwrap();
-        store.accepted(&id, "ana-launch").unwrap().unwrap();
+        store.accepted(&id, chat).unwrap().unwrap();
         id
     }
 
@@ -103,10 +108,27 @@ async fn a_member_hears_once_what_it_did_in_another_chat_and_the_record_says_so(
     assert!(!prompts[1]["content"].to_string().contains("elsewhere"));
 }
 
-/// Until a group has chats of its own, every turn runs in the member's own
-/// chat, which holds it already.
+/// Before the update a group's turns ran in the member's own chat, which holds
+/// them already.
 #[tokio::test]
-async fn work_in_the_members_own_chat_is_not_told_there() {
+async fn work_from_before_the_update_is_not_told_where_it_was_done() {
+    let host = quiet();
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    let ana = host.agent("ana", vec![]);
+    let own = chat_of("ana");
+    let done = host.begins_in(&own, "Is it paid?");
+    host.ends_elsewhere(&done, End::Done(Some("Yes.".to_string())));
+    let failed = host.begins_in(&own, "And shipped?");
+    host.ends_elsewhere(&failed, End::Failed("turn_failed"));
+    assert!(host.asks_ana().await);
+    assert_eq!(times(&ana, "Something else"), 1);
+    assert_eq!(times(&ana, BLOCK), 0);
+}
+
+/// What the group saw, the member has to be able to answer for in its own chat,
+/// also when it never got as far as a chat.
+#[tokio::test]
+async fn a_member_hears_in_its_own_chat_of_every_turn_in_a_group() {
     let host = host(&["ana"], Some("ana"));
     let _installed = test_install::install(Arc::clone(&host.engine));
     let fails = FakeTurn::Fail("no".to_string());
@@ -115,11 +137,22 @@ async fn work_in_the_members_own_chat_is_not_told_there() {
     assert_eq!(host.ended(&done.id).await.state, TurnState::Done);
     let failed = host.send("And shipped?", &[]).remove(0);
     assert_eq!(host.ended(&failed.id).await.state, TurnState::Failed);
-    let again = host.send("Anything else?", &[]).remove(0);
-    assert_eq!(host.ended(&again.id).await.state, TurnState::Done);
+    let store = &host.engine.store;
+    let target = target(&host.crew.state(), "ana").unwrap();
+    let entries = store.post(GROUP, "And packed?", &[], vec![target], None, now());
+    let id = entries.unwrap()[1].id().to_string();
+    store.claim(&id, now()).unwrap().unwrap();
+    host.ends_elsewhere(&id, End::Failed("agent_did_not_start"));
+    assert_eq!(host.turn(&id).chat_id, None);
+
+    assert_eq!(times(&ana, BLOCK), 0, "a group's chat is not told");
     assert!(host.asks_ana().await);
-    assert_eq!(times(&ana, "Something else"), 1);
-    assert_eq!(times(&ana, BLOCK), 0);
+    assert_eq!(times(&ana, BLOCK), 1);
+    assert_eq!(times(&ana, "the user asked: \"Is it paid?\""), 1);
+    for lost in ["And shipped?", "And packed?"] {
+        let told = format!("your work on \"{lost}\" did not finish");
+        assert_eq!(times(&ana, &told), 1, "{lost}");
+    }
 }
 
 #[tokio::test]

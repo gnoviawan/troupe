@@ -10,9 +10,20 @@ impl AcpManager {
         session: &str,
         turns: Vec<FakeTurn>,
     ) -> Arc<Mutex<Vec<Vec<ContentBlock>>>> {
+        self.install_scripted_agent_with_chats(agent, vec![session.to_string()], turns)
+    }
+
+    /// [`Self::install_scripted_agent`] with several chats. They share `turns`:
+    /// each prompt takes the next one, in whichever chat it comes.
+    pub(crate) fn install_scripted_agent_with_chats(
+        &self,
+        agent: AgentId,
+        chats: Vec<String>,
+        turns: Vec<FakeTurn>,
+    ) -> Arc<Mutex<Vec<Vec<ContentBlock>>>> {
         let capture = Arc::new(Mutex::new(Vec::new()));
         let driver = FakeDriver::new(self.sinks.clone(), agent.clone(), turns, false);
-        let sessions = std::collections::HashSet::from([session.to_string()]);
+        let sessions = chats.into_iter().collect();
         self.install_fake_driver_agent(agent, sessions, driver, Some(Arc::clone(&capture)));
         capture
     }
