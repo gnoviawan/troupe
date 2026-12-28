@@ -2,6 +2,8 @@ package dev.usetroupe.android.notifications
 
 import dev.usetroupe.android.core.data.domain.HostLink
 import dev.usetroupe.android.core.data.domain.SessionStream
+import dev.usetroupe.android.core.model.ChatActivityRecord
+import dev.usetroupe.android.core.model.ChatActivityState
 import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SendPromptReply
@@ -19,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 
 /** Android's shade, as a map. */
 class FakeBoard(override var allowed: Boolean = true) : NoticeBoard {
@@ -46,6 +49,12 @@ class FakeBoard(override var allowed: Boolean = true) : NoticeBoard {
 }
 
 class FakeTransport(var available: Boolean = true) : PushTransport {
+    /** How often the phone was asked whether it can receive. */
+    var asked = 0
+
+    /** Runs at every call that is slow on a real phone. */
+    var onAsk: () -> Unit = {}
+
     /** Registrations as (host id, key). */
     val registered = mutableListOf<Pair<String, String>>()
     val ended = mutableListOf<String>()
@@ -53,15 +62,21 @@ class FakeTransport(var available: Boolean = true) : PushTransport {
     /** Runs as the push service would, after the call. */
     var onRegister: (hostId: String) -> Unit = {}
 
-    override fun available(): Boolean = available
+    override fun available(): Boolean {
+        asked++
+        onAsk()
+        return available
+    }
 
     override fun register(hostId: String, publicKey: String): Boolean {
+        onAsk()
         registered += hostId to publicKey
         onRegister(hostId)
         return true
     }
 
     override fun unregister(hostId: String) {
+        onAsk()
         ended += hostId
     }
 }
@@ -72,7 +87,10 @@ class FakeComputer : HostLink {
     val replies = mutableMapOf<String, Any>()
     var waiting: List<SessionEvent.PermissionRequested> = emptyList()
 
-    /** How long it takes to say what waits. */
+    /** The chats that need the person, as its `chat_activity` says; null when it does not say. */
+    var needing: Set<String>? = emptySet()
+
+    /** How long it takes to say what waits, or how a turn ended. */
     var readMs = 0L
 
     fun refuse(type: String, code: String) {
@@ -88,10 +106,15 @@ class FakeComputer : HostLink {
         else -> WsResult.Ok(reply as R)
     }
 
-    override fun watch(name: WsWatchName, scope: String): Flow<WatchUpdate> = emptyFlow()
+    override fun watch(name: WsWatchName, scope: String): Flow<WatchUpdate> {
+        asked += name.value to scope
+        val chats = needing.takeIf { name == WsWatchName.ChatActivity } ?: return emptyFlow()
+        return flowOf(WatchUpdate.ChatActivity(ChatActivityState(chats.associateWith { ChatActivityRecord(busy = true, needsYou = true, unread = false) })))
+    }
 
     override suspend fun <P, R> request(method: WsMethod<P, R>, payload: P): WsResult<R> {
         asked += method.type.value to payload
+        if (method.type.value == "get_session_payload_tail") delay(readMs)
         return reply(method.type.value)
     }
 

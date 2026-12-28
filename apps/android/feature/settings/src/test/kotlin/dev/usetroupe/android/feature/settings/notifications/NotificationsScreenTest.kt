@@ -66,7 +66,7 @@ class NotificationsScreenTest {
         composeRule.onNodeWithText("Failed or at a limit").assertIsOn()
         composeRule.onNodeWithText("Finished").assertIsOff()
         composeRule.onNodeWithText("Show the command").assertIsOff().assertIsEnabled()
-        composeRule.onNodeWithText("Allow and Reject buttons").assertIsOff().assertIsEnabled()
+        composeRule.onNodeWithText("Reject button").assertIsOff().assertIsEnabled()
     }
 
     @Test
@@ -87,7 +87,7 @@ class NotificationsScreenTest {
         show(chosen)
         composeRule.onNodeWithText("Finished").assertHeightIsAtLeast(48.dp).performClick()
         composeRule.onNodeWithText("Needs you").performClick()
-        composeRule.onNodeWithText("Allow and Reject buttons").performClick()
+        composeRule.onNodeWithText("Reject button").performClick()
         composeRule.onNodeWithContentDescription("Back").performClick()
         assertEquals(
             listOf(
@@ -104,13 +104,13 @@ class NotificationsScreenTest {
     fun theLockScreenRowsWaitForNeedsYou() {
         show(NotificationsUiState(on = setOf(NotificationSwitch.Finished)))
         composeRule.onNodeWithText("Show the command").assertIsNotEnabled()
-        composeRule.onNodeWithText("Allow and Reject buttons").assertIsNotEnabled()
+        composeRule.onNodeWithText("Reject button").assertIsNotEnabled()
     }
 
     @Test
     fun anOlderPhoneHasNoButtonsRow() {
         show(chosen.copy(canAskToUnlock = false))
-        composeRule.onNodeWithText("Allow and Reject buttons").assertDoesNotExist()
+        composeRule.onNodeWithText("Reject button").assertDoesNotExist()
         composeRule.onNodeWithText("Show the command").assertExists()
     }
 
@@ -126,7 +126,7 @@ class NotificationsScreenTest {
     fun atTwiceTheTextSizeEveryRowCanBeReached() {
         show(refused.copy(on = chosen.on), fontScale = 2f)
         shot("s-notif_text200_dark")
-        composeRule.onNodeWithText("Allow and Reject buttons").performScrollTo().performClick()
+        composeRule.onNodeWithText("Reject button").performScrollTo().performClick()
         assertEquals(listOf(NotificationsEvent.Turn(NotificationSwitch.AnswerButtons, true)), events)
     }
 }

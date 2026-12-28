@@ -1,39 +1,29 @@
 package dev.usetroupe.android.notifications
 
-import dev.usetroupe.android.core.data.push.InMemoryPushSettings
 import dev.usetroupe.android.core.data.push.NotificationChoices
 import dev.usetroupe.android.core.data.push.RequestAnswer
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.LastTurnError
-import dev.usetroupe.android.core.model.MaterializedSessionPayload
-import dev.usetroupe.android.core.model.PermissionOption
-import dev.usetroupe.android.core.model.PermissionOptionKind
-import dev.usetroupe.android.core.model.PushConfigReply
-import dev.usetroupe.android.core.model.PushKeys
 import dev.usetroupe.android.core.model.PushSubscribePayload
 import dev.usetroupe.android.core.model.PushSubscribeReply
-import dev.usetroupe.android.core.model.PushSubscription
 import dev.usetroupe.android.core.model.PushUnsubscribePayload
 import dev.usetroupe.android.core.model.RespondPermissionPayload
-import dev.usetroupe.android.core.model.SessionEvent
-import dev.usetroupe.android.core.model.SessionId
-import dev.usetroupe.android.core.model.SessionPayloadMetadata
 import dev.usetroupe.android.core.model.StopReason
-import dev.usetroupe.android.core.model.ToolCallUpdate
-import dev.usetroupe.android.fakes.FakeHostsPort
-import dev.usetroupe.android.fakes.FakeSessions
-import dev.usetroupe.android.fakes.FakeWorkspace
+import dev.usetroupe.android.core.model.TroupeJson
 import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.fakes.Fixtures.HOST_A
 import dev.usetroupe.android.fakes.Fixtures.HOST_B
+import dev.usetroupe.android.notifications.PushWorld.Companion.endpoint
+import dev.usetroupe.android.notifications.PushWorld.Companion.page
+import dev.usetroupe.android.notifications.PushWorld.Companion.request
 import dev.usetroupe.android.ui.MainDispatcherRule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -46,50 +36,10 @@ class PushNotificationsTest {
 
     private val needsYou = NotificationChoices(needsYou = true)
 
-    private inner class World(scope: TestScope, choices: NotificationChoices = needsYou, saved: List<String> = listOf(HOST_A)) {
-        val studio = computer("key-a", "sub-a")
-        val laptop = computer("key-b", "sub-b")
-        val reach = FakeReach(mapOf(HOST_A to studio, HOST_B to laptop))
-        val board = FakeBoard()
-        val transport = FakeTransport()
-        val settings = InMemoryPushSettings(choices)
-        val foreground = MutableStateFlow(false)
-        val hosts = FakeHostsPort(saved.map { Fixtures.host(it, if (it == HOST_A) "Studio" else "Laptop") })
-        val workspace = FakeWorkspace()
-        var endpoints = 0
-        val push: PushNotifications
+    private fun world(scope: TestScope, choices: NotificationChoices = needsYou, saved: List<String> = listOf(HOST_A)) =
+        PushWorld(scope.backgroundScope, main.dispatcher.scheduler, FakeBoard(), choices, saved)
 
-        init {
-            // With a kind already on, the first registration comes while the constructor still runs.
-            var made: PushNotifications? = null
-            val early = mutableListOf<String>()
-            fun arrive(hostId: String) = made?.onEndpoint(hostId, endpoint("$hostId-$endpoints")) ?: early.add(hostId)
-            transport.onRegister = { arrive(it) }
-            push = PushNotifications(
-                settings, board, transport, reach, hosts, FakeSessions(workspace), foreground, scope.backgroundScope, canAskToUnlock = true,
-            )
-            made = push
-            early.forEach(::arrive)
-        }
-
-        fun receive(kind: String, chat: String? = "c2", body: String = "Approval needed: bun test", event: String = "e1", host: String = HOST_A) = push.onMessage(
-            host,
-            """{"v":1,"eventId":"$event","hostId":"$host",${chat?.let { "\"chatId\":\"$it\"," }.orEmpty()}"kind":"$kind","url":"/","title":"Add dark mode","body":"$body"}""",
-        )
-    }
-
-    private fun computer(key: String, id: String) = FakeComputer().apply {
-        replies["push.config"] = PushConfigReply(key, supported = true)
-        replies["push.subscribe"] = PushSubscribeReply(id)
-        replies["push.unsubscribe"] = Empty
-    }
-
-    private fun endpoint(name: String) = PushSubscription("https://push.example/$name", PushKeys("p", "a"))
-
-    private fun page(error: LastTurnError? = null) =
-        MaterializedSessionPayload(SessionPayloadMetadata(SessionId("c2"), messageCount = 1, lastSeq = 1, lastTurnError = error), messages = emptyList())
-
-    private fun off(scope: TestScope, saved: List<String> = listOf(HOST_A)) = World(scope, NotificationChoices(), saved)
+    private fun off(scope: TestScope, saved: List<String> = listOf(HOST_A)) = world(scope, NotificationChoices(), saved)
 
     @Test
     fun turningAKindOnSubscribesEachComputerWithItsOwnKey() = runTest(main.dispatcher) {
@@ -200,11 +150,76 @@ class PushNotificationsTest {
     @Test
     fun anOlderComputerIsNamedAsTooOld() = runTest(main.dispatcher) {
         val w = off(this)
-        w.studio.refuse("push.config", "unsupported")
+        // `src-tauri/src/web/ws/dispatch.rs`, before push messages existed.
+        w.studio.refuse("push.config", "not_implemented")
         w.push.setChoices(needsYou)
         runCurrent()
         assertEquals(ComputerPush.TooOld, w.push.state.value.computers[HOST_A])
         assertEquals(emptyList<Any>(), w.transport.registered)
+    }
+
+    /** The kinds of the newest `push.subscribe`, as they go over the wire. */
+    private fun kindsTold(computer: FakeComputer): String {
+        val payload = computer.payloads("push.subscribe").last() as PushSubscribePayload
+        return TroupeJson.encodeToJsonElement(PushSubscribePayload.serializer(), payload).jsonObject["kinds"].toString()
+    }
+
+    @Test
+    fun aComputerIsAskedForTheKindsThatShowAndNoOthers() = runTest(main.dispatcher) {
+        val w = off(this)
+        w.reach.connected.value = setOf(HOST_A)
+        fun told(choices: NotificationChoices): String {
+            w.push.setChoices(choices)
+            runCurrent()
+            return kindsTold(w.studio)
+        }
+        assertEquals("""["permission-needed","question-waiting"]""", told(needsYou))
+        assertEquals("""["permission-needed","question-waiting","turn-failed"]""", told(needsYou.copy(problems = true)))
+        assertEquals("""["turn-failed","turn-finished"]""", told(NotificationChoices(problems = true, finished = true)))
+        assertEquals("""["turn-finished"]""", told(NotificationChoices(finished = true)))
+
+        w.push.setChoices(NotificationChoices(finished = true, showCommand = true))
+        runCurrent()
+        assertEquals("a choice the computer has no part in", 4, w.studio.payloads("push.subscribe").size)
+    }
+
+    @Test
+    fun aComputerThatWasAwayHearsOfNewKindsWhenItConnects() = runTest(main.dispatcher) {
+        val w = off(this)
+        w.push.setChoices(NotificationChoices(needsYou = true, finished = true))
+        runCurrent()
+        w.reach.away += HOST_A
+
+        w.push.setChoices(needsYou)
+        runCurrent()
+        assertEquals("it sends more than is shown, which hides nothing", ComputerPush.On, w.push.state.value.computers[HOST_A])
+        w.push.setChoices(needsYou.copy(problems = true))
+        runCurrent()
+        assertEquals(ComputerPush.NotReached, w.push.state.value.computers[HOST_A])
+
+        w.reach.away.clear()
+        w.reach.connected.value = setOf(HOST_A)
+        runCurrent()
+        assertEquals("""["permission-needed","question-waiting","turn-failed"]""", kindsTold(w.studio))
+        assertEquals(ComputerPush.On, w.push.state.value.computers[HOST_A])
+    }
+
+    @Test
+    fun thePhoneIsOnlyAskedWhenSomeoneWantsNotifications() = runTest(main.dispatcher) {
+        val w = off(this)
+        w.transport.onAsk = { assertTrue("the phone is asked away from the main thread", w.background.running) }
+        w.foreground.value = true
+        runCurrent()
+        assertEquals("nothing is on", 0, w.transport.asked)
+
+        w.push.setChoices(needsYou)
+        runCurrent()
+        assertEquals(1, w.transport.asked)
+        assertEquals(listOf(HOST_A to "key-a"), w.transport.registered)
+        w.foreground.value = false
+        w.foreground.value = true
+        runCurrent()
+        assertEquals("it may have changed while the app was away", 2, w.transport.asked)
     }
 
     @Test
@@ -245,7 +260,7 @@ class PushNotificationsTest {
 
     @Test
     fun aMessageBecomesANotificationAndSaysWhichComputer() = runTest(main.dispatcher) {
-        val w = World(this, saved = listOf(HOST_A, HOST_B))
+        val w = world(this, saved = listOf(HOST_A, HOST_B))
         w.receive("permission-needed", host = HOST_B)
         runCurrent()
         assertEquals(
@@ -256,7 +271,7 @@ class PushNotificationsTest {
 
     @Test
     fun aComputerThisPhoneForgotStaysSilent() = runTest(main.dispatcher) {
-        val w = World(this, saved = listOf(HOST_A))
+        val w = world(this, saved = listOf(HOST_A))
         w.receive("permission-needed", host = HOST_B)
         runCurrent()
         assertEquals(0, w.board.shown)
@@ -264,7 +279,7 @@ class PushNotificationsTest {
 
     @Test
     fun theChatOnScreenMakesNoNotification() = runTest(main.dispatcher) {
-        val w = World(this)
+        val w = world(this)
         w.foreground.value = true
         w.push.showing(ChatPlace(HOST_A, "c2"))
         w.receive("permission-needed")
@@ -283,7 +298,7 @@ class PushNotificationsTest {
 
     @Test
     fun openingTheChatTakesItsNotificationAway() = runTest(main.dispatcher) {
-        val w = World(this)
+        val w = world(this)
         w.receive("question-waiting")
         w.receive("question-waiting", chat = "c3")
         runCurrent()
@@ -297,7 +312,7 @@ class PushNotificationsTest {
 
     @Test
     fun anAnswerElsewhereTakesItAway() = runTest(main.dispatcher) {
-        val w = World(this)
+        val w = world(this)
         fun waits(on: Boolean) {
             w.workspace.chats.value = Fixtures.chats.map { if (it.id.value == "c2") it.copy(needsYou = on) else it }
         }
@@ -312,7 +327,7 @@ class PushNotificationsTest {
 
     @Test
     fun aFinishedTurnIsSortedByHowItEnded() = runTest(main.dispatcher) {
-        val w = World(this, NotificationChoices(problems = true))
+        val w = world(this, NotificationChoices(problems = true))
         w.studio.replies["get_session_payload_tail"] = page()
         w.receive("turn-finished", body = "Agent finished")
         runCurrent()
@@ -326,7 +341,7 @@ class PushNotificationsTest {
 
     @Test
     fun finishedIsForSomeoneWhoIsAway() = runTest(main.dispatcher) {
-        val w = World(this, NotificationChoices(finished = true))
+        val w = world(this, NotificationChoices(finished = true))
         w.studio.replies["get_session_payload_tail"] = page()
         w.foreground.value = true
         w.receive("turn-finished", body = "Agent finished")
@@ -340,7 +355,7 @@ class PushNotificationsTest {
 
     @Test
     fun aTurnThatEndedTakesItsNeedsYouAway() = runTest(main.dispatcher) {
-        val w = World(this)
+        val w = world(this)
         w.receive("permission-needed")
         runCurrent()
         w.receive("turn-finished", body = "Agent finished", event = "e2")
@@ -348,32 +363,20 @@ class PushNotificationsTest {
         assertEquals(0, w.board.standing.size)
     }
 
-    private fun waitingRequest(command: String? = null) = SessionEvent.PermissionRequested(
-        agentId = AgentId("agent-1"),
-        sessionId = SessionId("c2"),
-        requestId = "e1",
-        toolCall = ToolCallUpdate("tool-1", title = command),
-        options = listOf(
-            PermissionOption("yes-always", "Always", PermissionOptionKind.AllowAlways),
-            PermissionOption("yes", "Allow", PermissionOptionKind.AllowOnce),
-            PermissionOption("no", "Reject", PermissionOptionKind.RejectOnce),
-        ),
-    )
-
-    private fun shown(w: World) = w.board.standing.values.single().let { it.text to it.buttons }
+    private fun shown(w: PushWorld<FakeBoard>) = w.board.standing.values.single().let { it.text to it.buttons }
 
     /** A computer whose message names no command (`push/payload.rs` before its answer buttons). */
     @Test
     fun aMessageWithoutTheCommandGetsItFromTheChat() = runTest(main.dispatcher) {
-        val w = World(this, needsYou.copy(showCommand = true, answerButtons = true))
-        w.studio.waiting = listOf(waitingRequest("npm test -- auth"))
+        val w = world(this, needsYou.copy(showCommand = true, answerButtons = true))
+        w.studio.waiting = listOf(request("npm test -- auth"))
         w.receive("permission-needed", body = "Approval needed")
         runCurrent()
         assertEquals("Needs you to allow: npm test -- auth" to listOf(NoticeButton.AllowOnce, NoticeButton.Reject), shown(w))
     }
 
-    private fun slowComputer(scope: TestScope, readMs: Long = 3_000) = World(scope, needsYou.copy(showCommand = true, answerButtons = true)).apply {
-        studio.waiting = listOf(waitingRequest("npm test -- auth"))
+    private fun slowComputer(scope: TestScope, readMs: Long = 3_000) = world(scope, needsYou.copy(showCommand = true, answerButtons = true)).apply {
+        studio.waiting = listOf(request("npm test -- auth"))
         studio.readMs = readMs
         receive("permission-needed", body = "Approval needed")
     }
@@ -409,8 +412,8 @@ class PushNotificationsTest {
 
     @Test
     fun aButtonAnswersTheRequestAndTakesTheNotificationAway() = runTest(main.dispatcher) {
-        val w = World(this, needsYou.copy(showCommand = true, answerButtons = true))
-        w.studio.waiting = listOf(waitingRequest())
+        val w = world(this, needsYou.copy(showCommand = true, answerButtons = true))
+        w.studio.waiting = listOf(request())
         w.studio.replies["respond_permission"] = Empty
         w.receive("permission-needed")
         runCurrent()
@@ -427,7 +430,7 @@ class PushNotificationsTest {
 
     @Test
     fun anAnswerThatDidNotArriveSaysSo() = runTest(main.dispatcher) {
-        val w = World(this)
+        val w = world(this)
         w.receive("permission-needed")
         w.reach.away += HOST_A
         var done = 0

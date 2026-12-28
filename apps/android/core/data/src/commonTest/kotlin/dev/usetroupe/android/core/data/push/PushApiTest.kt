@@ -59,8 +59,10 @@ class PushApiTest {
         assertEquals(PushReply.Ok("key"), api.publicKey())
         link.respond(PushMethods.Config.type, PushConfigReply("key", supported = false))
         assertEquals(PushReply.TooOld, api.publicKey())
-        link.refuse(PushMethods.Config.type, "unsupported")
-        assertEquals(PushReply.TooOld, api.publicKey())
+        for (code in listOf("not_implemented", "unsupported")) {
+            link.refuse(PushMethods.Config.type, code)
+            assertEquals(PushReply.TooOld, api.publicKey(), code)
+        }
         link.failWith(PushMethods.Config.type, RequestFailure.Timeout)
         assertEquals(PushReply.NoAnswer, api.publicKey())
     }

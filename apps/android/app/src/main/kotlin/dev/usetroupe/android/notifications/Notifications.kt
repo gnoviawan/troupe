@@ -16,6 +16,7 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.hosts.HostsPort
 import dev.usetroupe.android.session.SessionPort
 import java.util.UUID
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -130,6 +131,12 @@ class PushNotifications(
     private val foreground: StateFlow<Boolean>,
     private val scope: CoroutineScope,
     private val canAskToUnlock: Boolean,
+    /** Where slow calls to the phone run: they touch the package manager, the Keystore and a database. */
+    private val background: CoroutineDispatcher,
+    /** The computer lets this phone look and nothing else. */
+    private val viewOnly: suspend (hostId: String) -> Boolean,
+    /** Keeps a sleeping phone awake until it is closed, or for as long as one message may take. */
+    private val keepAwake: () -> AutoCloseable,
     private val registry: PushRegistry = PushRegistry(settings, transport, reach),
 ) : Notifications {
     private data class Phone(val allowed: Boolean, val available: Boolean)

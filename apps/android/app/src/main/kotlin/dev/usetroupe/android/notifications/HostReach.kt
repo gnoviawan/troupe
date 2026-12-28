@@ -2,6 +2,7 @@ package dev.usetroupe.android.notifications
 
 import dev.usetroupe.android.core.data.domain.HostLink
 import dev.usetroupe.android.core.data.session.HostSessionManager
+import dev.usetroupe.android.core.data.session.HostSessionState
 import dev.usetroupe.android.core.data.session.HostStatus
 import dev.usetroupe.android.session.ManagerHostLink
 import kotlinx.coroutines.CoroutineScope
@@ -28,16 +29,39 @@ interface HostReach {
     }
 }
 
-/** [HostReach] over the app's [HostSessionManager]. Call it from the main thread only. */
+/** What an errand needs of the app's connections; a seam so tests see who opens and closes them. */
+interface HostSockets {
+    val states: StateFlow<Map<String, HostSessionState>>
+
+    /** Safe to repeat: a connection that waits between two tries goes on at once. */
+    fun start(hostId: String)
+
+    /** Never closes the computer on screen. */
+    fun release(hostId: String)
+
+    fun link(hostId: String): HostLink
+}
+
+class ManagerSockets(private val manager: HostSessionManager) : HostSockets {
+    override val states: StateFlow<Map<String, HostSessionState>> get() = manager.states
+
+    override fun start(hostId: String) = manager.start(hostId)
+
+    override fun release(hostId: String) = manager.release(hostId)
+
+    override fun link(hostId: String): HostLink = ManagerHostLink(manager, hostId)
+}
+
+/** [HostReach] over the app's own connections. Call it from the main thread only. */
 class ManagerHostReach(
-    private val manager: HostSessionManager,
+    private val sockets: HostSockets,
     private val paired: suspend (hostId: String) -> Boolean,
     scope: CoroutineScope,
 ) : HostReach {
     /** Errands running on a connection this class opened, by computer. */
     private val opened = mutableMapOf<String, Int>()
 
-    override val connected: StateFlow<Set<String>> = manager.states
+    override val connected: StateFlow<Set<String>> = sockets.states
         .map { states -> states.filterValues { it.status is HostStatus.Connected }.keys }
         .stateIn(scope, SharingStarted.Eagerly, emptySet())
 
@@ -46,18 +70,18 @@ class ManagerHostReach(
         val mine = hostId in opened || isStopped(hostId)
         if (mine) opened[hostId] = (opened[hostId] ?: 0) + 1
         try {
-            if (mine) manager.start(hostId)
-            withTimeoutOrNull(waitMs) { manager.states.first { it[hostId]?.status is HostStatus.Connected } } ?: return null
-            return errand(ManagerHostLink(manager, hostId))
+            if (mine) sockets.start(hostId)
+            withTimeoutOrNull(waitMs) { sockets.states.first { it[hostId]?.status is HostStatus.Connected } } ?: return null
+            return errand(sockets.link(hostId))
         } finally {
             if (mine) {
                 val left = opened.getValue(hostId) - 1
                 if (left > 0) opened[hostId] = left else opened.remove(hostId)
-                if (left == 0) manager.release(hostId)
+                if (left == 0) sockets.release(hostId)
             }
         }
     }
 
     private fun isStopped(hostId: String): Boolean =
-        manager.states.value[hostId]?.status.let { it == null || it == HostStatus.Offline }
+        sockets.states.value[hostId]?.status.let { it == null || it == HostStatus.Offline }
 }
