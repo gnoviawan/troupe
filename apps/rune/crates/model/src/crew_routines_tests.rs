@@ -260,9 +260,46 @@ fn a_routines_post_is_told_from_a_persons_message() {
 fn a_name_comes_from_what_the_routine_does() {
     assert_eq!(name_from("\n Sort the inbox. \nThen stop."), "Sort the inbox");
     assert_eq!(name_from("Sort\tthe  inbox"), "Sort the inbox");
-    let long = name_from("Total the sales from Monday to Friday and then list every unpaid invoice");
-    assert_eq!(long, "Total the sales from Monday to Friday and then");
-    assert!(name_from(&"x".repeat(500)).chars().count() <= MAX_NAME_CHARS);
+    assert_eq!(name_from(", then sort the inbox"), "then sort the inbox");
+    assert_eq!(name_from("\n - Sort the inbox"), "Sort the inbox");
+    assert_eq!(name_from("Mail"), "Mail");
+    assert_eq!(name_from("?!"), "?!");
+    assert_eq!(name_from(" \n\t"), "");
+}
+
+#[test]
+fn the_name_of_a_long_routine_ends_where_its_words_do_or_says_that_it_goes_on() {
+    for (message, name) in [
+        ("Sort the new mail, and tell me what needs an answer today.", "Sort the new mail"),
+        ("Total this month's sales and list the unpaid invoices.", "Total this month's sales"),
+        ("Total the sales from Monday to Friday and then list every unpaid invoice", "Total the sales from Monday to Friday"),
+        ("Read the reviews. Then write an answer to each one that has none.", "Read the reviews"),
+        ("Is there new stock today? Tell me which of the shelves has room for it.", "Is there new stock today?"),
+        ("Ask Mr. Budi Santoso how many of the 1,000 boxes came before 08:00", "Ask Mr. Budi Santoso how many of the 1,000…"),
+        ("Rapikan semua email baru di kotak masuk toko setiap pagi sebelum buka", "Rapikan semua email baru di kotak masuk toko…"),
+        ("整理收件箱里的新邮件，告诉我哪些需要回复，然后把发票放进文件夹里，再告诉我一共有多少封需要今天处理的邮件", "整理收件箱里的新邮件，告诉我哪些需要回复，然后把发票放进文件夹里"),
+    ] {
+        assert_eq!(name_from(message), name);
+    }
+    assert_eq!(name_from(&"x".repeat(500)), format!("{}…", "x".repeat(47)));
+    assert_eq!(name_from(&"é".repeat(500)), format!("{}…", "é".repeat(47)));
+}
+
+#[test]
+fn the_host_takes_every_name_a_message_gives() {
+    let words = ["", "a", ",", ".", "，", "Sort", "the", "\n", "\t", "\u{1}", "and", "x".repeat(60).as_str(), "早上好"].map(str::to_owned);
+    for a in &words {
+        for b in &words {
+            for by in ["", " "] {
+                let message = [a, b, a, b, a, b, a, b, a, b, a, b].map(String::as_str).join(by);
+                let name = name_from(&message);
+                let blank = message.chars().all(|c| c.is_whitespace() || c.is_control());
+                assert_eq!(name.is_empty(), blank, "{message:?} gives {name:?}");
+                assert!(name == name.trim() && !name.chars().any(char::is_control), "{message:?} gives {name:?}");
+                assert!(name.chars().count() <= MAX_NAME_CHARS, "{message:?} gives {name:?}");
+            }
+        }
+    }
 }
 
 #[test]
