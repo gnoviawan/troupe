@@ -22,7 +22,10 @@
 //! like a secret are not saved. No words go into a log.
 //!
 //! Locks: the writer of the crew, then the one in here. The second is never
-//! held while a watcher is told.
+//! held while a watcher is told. A reading holds the writer, also in [`hears`]:
+//! what a person writes between the reading and the comparison would look like
+//! the member's, the home of a member who leaves moves away meanwhile, and a
+//! watcher would get two deltas in the wrong order.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
