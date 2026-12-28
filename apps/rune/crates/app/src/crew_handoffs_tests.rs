@@ -524,6 +524,28 @@ fn done_today_has_a_request_once_all_its_hand_offs_are_done() {
 }
 
 #[test]
+fn done_today_tells_the_same_work_in_a_group_and_in_the_own_chat_apart() {
+    let at = crate::ids::now_ms() as i64;
+    let counted = |id: &str, group: Option<&str>| {
+        let mut turn = asked(id, at);
+        turn["title"] = json!("Count the beans");
+        turn["finishedAt"] = json!(at);
+        turn["groupId"] = json!(group);
+        turn
+    };
+    let page = |turns: Vec<Value>| {
+        let mut s = scene(crew::activity_hand_offs_scene);
+        read_again(&mut s, 2, turns);
+        s.crew.open_page(CrewPage::Today);
+        runtime_with(s, TALL)
+    };
+    let rt = page(vec![counted("own", None), counted("one", Some("shop-team")), counted("two", Some("shop-team"))]);
+    assert!(present(&rt, "crew-today-done-own") && says(&rt, "Shop team · 2 times"));
+    let rt = page(vec![counted("one", Some("shop-team")), counted("two", Some("shop-team"))]);
+    assert!(says(&rt, "2 times") && !says(&rt, "Shop team · 2 times"), "one line needs no place");
+}
+
+#[test]
 fn a_question_asked_after_the_turn_was_done_shows_at_that_turn() {
     let mut s = scene(crew::group_failed_scene);
     let done = |id: &str, seq: i64, at: i64| {
