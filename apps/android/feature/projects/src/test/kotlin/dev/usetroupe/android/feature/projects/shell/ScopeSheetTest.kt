@@ -218,6 +218,20 @@ class ScopeSheetTest {
         assertEquals(listOf(ShellEvent.ChangeRenameDraft("api"), ShellEvent.CommitRenameProject), events)
     }
 
+    @Test
+    fun aPhoneThatCanOnlyViewHasNoProjectActions() {
+        show(home.copy(canWrite = false).open())
+        composeRule.onNode(hasText("billing-api") and hasClickAction()).performTouchInput { longClick() }
+        assertEquals(emptyList<ShellEvent.OpenProjectActions>(), events.filterIsInstance<ShellEvent.OpenProjectActions>())
+    }
+
+    @Test
+    fun aComputerThatTakesNoRemoteAccessSaysSoAsTheHeaderDoes() {
+        show(home.copy(link = HostLink(ScopeLink.NotAllowed)).open())
+        composeRule.onNodeWithText("remote access is off", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("${home.hosts.first { it.isActive }.name}, remote access is off").assertIsDisplayed()
+    }
+
     private fun search(query: String, filter: SearchFilter? = null, from: List<HomeChat> = chats) =
         SearchUi(query, filter, SearchModel.build(from, query, filter, now, ShellSamples.zone, ShellSamples.locale), loaded = true)
 

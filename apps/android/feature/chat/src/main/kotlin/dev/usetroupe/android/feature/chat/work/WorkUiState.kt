@@ -43,6 +43,8 @@ data class ChatWorkUiState(
     val canOpenFiles: Boolean = true,
     /** This screen can send to the agent: a failed step offers Retry and "Ask <agent> to fix". */
     val canReply: Boolean = true,
+    /** The app can go on in the chat's project: Changes offers "Open in Git". */
+    val canOpenGit: Boolean = true,
 ) {
     /** The strip, without the clock: equal while nothing it shows changed, so it skips ticks. */
     val strip: LiveStrip

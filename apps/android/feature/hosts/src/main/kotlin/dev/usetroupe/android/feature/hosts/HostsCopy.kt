@@ -52,9 +52,6 @@ object HostsCopy {
     /** `HostSwitcherRow.tsx:73`. */
     const val HOST_SAVED = "Saved"
 
-    /** `HostSwitcher.tsx:779`. */
-    const val SERVER_QR_SETTINGS = "Server QR & settings"
-
     /** Android only: the diagnostics row of the computers. */
     const val COPY_CONNECTION_LOG = "Copy connection log"
 

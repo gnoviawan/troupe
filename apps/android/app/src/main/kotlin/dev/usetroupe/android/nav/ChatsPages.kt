@@ -14,6 +14,7 @@ import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherOverlays
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
 import dev.usetroupe.android.feature.chat.work.FileDiffEvent
+import dev.usetroupe.android.feature.projects.files.FilesSegment
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.HomeScreen
 import dev.usetroupe.android.feature.projects.shell.SearchScreen
@@ -116,6 +117,7 @@ internal fun ChatsPage(app: NavScope, route: ChatsRoute) {
 }
 
 internal fun CoroutineScope.collectChats(app: NavScope) {
+    launch { app.vms.shell.place.collect(app.nav::startProject) }
     launch { app.vms.shell.nav.collect { onShellNav(app, it) } }
     launch { app.vms.chat.nav.collect { onChatNav(app, it) } }
     launch { app.vms.launcher.nav.collect { onLauncherNav(app, it) } }
@@ -123,6 +125,8 @@ internal fun CoroutineScope.collectChats(app: NavScope) {
 }
 
 private suspend fun onShellNav(app: NavScope, nav: ShellNav) {
+    // Before the page it opens, or the project it came with would close that page again.
+    app.nav.startProject(app.vms.shell.place.value)
     when (nav) {
         is ShellNav.OpenChat -> {
             val tappedFrom = app.nav.tabs.current
@@ -145,8 +149,14 @@ private suspend fun onShellNav(app: NavScope, nav: ShellNav) {
             app.nav.selectTab(Tab.Terminal)
             app.vms.terminal.openHere(nav.cwd)
         }
-        ShellNav.OpenFiles -> app.nav.selectTab(Tab.Files)
+        ShellNav.OpenFiles -> openFiles(app, FilesSegment.Files)
+        ShellNav.OpenChanges -> openFiles(app, FilesSegment.Changes)
     }
+}
+
+private fun openFiles(app: NavScope, segment: FilesSegment) {
+    app.vms.files.show(segment)
+    app.nav.showRoot(Tab.Files)
 }
 
 private fun CoroutineScope.onChatNav(app: NavScope, nav: ChatNav) {
@@ -170,7 +180,7 @@ private fun CoroutineScope.onChatNav(app: NavScope, nav: ChatNav) {
         is ChatNav.ShareMedia -> launch {
             if (!shareMedia(app.context, nav.item)) Toast.makeText(app.context, "Couldn't share this file", Toast.LENGTH_SHORT).show()
         }
-        ChatNav.OpenGit -> app.nav.showTab(Tab.Files)
+        ChatNav.OpenGit -> app.vms.shell.openGit()
         // The switched chat's new session replaces it on screen, so Back skips the old one.
         is ChatNav.Continue -> app.nav.editTab(Tab.Chats) { BackStack.continueChat(it, nav.chatId) }
     }

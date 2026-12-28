@@ -3,6 +3,7 @@ package dev.usetroupe.android.ui
 import dev.usetroupe.android.core.data.domain.ChatActivity
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
+import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.host.SavedHost
 import dev.usetroupe.android.core.model.PersistedSessionStatus
@@ -98,6 +99,14 @@ object ShellMapping {
             )
         }
     }
+
+    /** The chat [id], also by the id it had before it switched agents. */
+    fun chatOf(id: String?, all: List<ChatSummary>): ChatSummary? =
+        all.firstOrNull { it.id.value == id } ?: all.firstOrNull { row -> row.chainIds.any { it.value == id } }
+
+    /** The project whose Terminal and Files [chat] can go on in: an archived one is not shown anywhere. */
+    fun projectOf(chat: ChatSummary?, all: ProjectsState): Project? =
+        chat?.projectId?.let { id -> all.projects.firstOrNull { it.id == id && !it.archived } }
 
     /**
      * Whether the shown host takes this device's writes: false only once a connection said

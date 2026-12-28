@@ -90,6 +90,9 @@ data class TabStacks(val current: Tab, val stacks: Map<Tab, List<Route>>) {
     /** A tab tap. Tapping the tab on screen goes back to its root, as Android's tab bars do. */
     fun select(tab: Tab): TabStacks = if (tab == current) edit { BackStack.toRoot(it) } else copy(current = tab)
 
+    /** Another project: what Terminal, Files and GitHub have open is of the one before. Chats are of every project. */
+    fun startProjectOver(): TabStacks = (Tab.entries - Tab.Chats).fold(this) { all, tab -> all.edit(tab, BackStack::toRoot) }
+
     /** System back: pops the tab, then a tab's root goes to Chats; null on Home's root, which exits. */
     fun back(): TabStacks? = when {
         visible.size > 1 -> edit { it.dropLast(1) }

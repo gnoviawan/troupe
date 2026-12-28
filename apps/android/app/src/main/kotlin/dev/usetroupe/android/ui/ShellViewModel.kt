@@ -38,6 +38,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -76,8 +78,11 @@ sealed interface ShellNav {
     /** The chat menu's Open terminal here: a terminal in [cwd], the chat's folder (null: its project's). */
     data class OpenTerminal(val cwd: String?) : ShellNav
 
-    /** The chat menu's Open files: the Files tab. */
+    /** The chat menu's Open files: the first page of the Files tab. */
     data object OpenFiles : ShellNav
+
+    /** The Work sheet's Open in Git: the Files tab on Changes. */
+    data object OpenChanges : ShellNav
 }
 
 private data class WorkspaceData(
@@ -112,6 +117,17 @@ class ShellViewModel(
     private val onScreen = MutableStateFlow<String?>(null)
     private val ticks = MutableStateFlow(0L)
     private var toastSeq = 0L
+
+    /** The computer whose project from last time is picked again. */
+    private val restored = MutableStateFlow<HostWorkspace?>(null)
+
+    /**
+     * The project Terminal, Files and GitHub have open, with its computer. Null until the project from
+     * last time is back, so that a start is not taken for a switch.
+     */
+    val place: StateFlow<String?> = combine(sessions.workspace, restored) { ws, done -> ws.takeIf { it === done } }
+        .flatMapLatest { ws -> ws?.projects?.map { placeOf(ws, it.activeProjectId) } ?: flowOf(null) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** The computer that is being told its default project. */
     private var defaulting: HostWorkspace? = null
@@ -171,7 +187,7 @@ class ShellViewModel(
             val projects = data?.projects ?: ProjectsState()
             val chats = data?.chats.orEmpty()
             val entries = data?.entries.orEmpty()
-            val listed = chats.firstOrNull { it.id.value == chatId } ?: chats.firstOrNull { row -> row.chainIds.any { it.value == chatId } }
+            val listed = ShellMapping.chatOf(chatId, chats)
             val current = listed?.takeIf { starting == null || it.title.isNotBlank() } ?: starting
             val agent = ShellMapping.agent(current, entries)
             val hostEntries = rows.map(ShellMapping::hostEntry)
@@ -195,6 +211,7 @@ class ShellViewModel(
                 hosts = hostEntries,
                 chats = ShellMapping.homeChats(chats, projects, entries, chatId, ShellMapping.canWrite(link)),
                 loaded = data?.loaded == true,
+                canWrite = ShellMapping.canWrite(link),
                 filter = filter,
                 composerTarget = ShellMapping.composerTarget(filter, projects),
             )
@@ -209,11 +226,14 @@ class ShellViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShellUiState())
 
     private val asked = MutableStateFlow(SearchUi())
+    private val found = MutableStateFlow(SearchUi())
 
-    /** The search page. Apart from [state], so a letter typed here does not lay out Home again. */
-    val search: StateFlow<SearchUi> = combine(state, asked) { ui, page ->
-        page.copy(rows = SearchModel.build(ui.chats, page.query, page.filter, ui.nowMs), loaded = ui.loaded)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchUi())
+    /**
+     * The search page. Apart from [state], so a letter typed here does not lay out Home again. Its
+     * query and filter change with the event itself, so a page that opens never seeds its field from
+     * an older search; its rows follow while it shows ([init]).
+     */
+    val search: StateFlow<SearchUi> = found.asStateFlow()
 
     /** The uncommitted lines of each project that has some, by its id. The computer reads them while this is collected. */
     val projectChanges: StateFlow<Map<String, DiffStat>> = sessions.workspace.flatMapLatest { ws ->
@@ -231,6 +251,16 @@ class ShellViewModel(
 
     init {
         viewModelScope.launch {
+            found.subscriptionCount.map { it > 0 }.distinctUntilChanged().collectLatest { shows ->
+                if (!shows) return@collectLatest
+                combine(state, asked, ::Pair).collect { (ui, ask) ->
+                    if (ask == asked.value) {
+                        found.value = ask.copy(rows = SearchModel.build(ui.chats, ask.query, ask.filter, ui.nowMs), loaded = ui.loaded)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
             val saved = lastPlace.homeView()
             HomeView.entries.firstOrNull { it.name == saved }?.let { view -> presentation.update { it.copy(homeView = view) } }
         }
@@ -245,12 +275,12 @@ class ShellViewModel(
         }
         // Process death: re-select the project the user last had, once per host workspace.
         viewModelScope.launch {
-            sessions.workspace.collect { workspace ->
-                workspace ?: return@collect
-                val place = lastPlace.load()
-                if (place.hostId != workspace.hostId || place.projectId == null) return@collect
+            sessions.workspace.collectLatest { workspace ->
+                workspace ?: return@collectLatest
+                val last = lastPlace.load()
                 workspace.projects.first { it.loaded }
-                workspace.selectProject(ProjectId(place.projectId))
+                if (last.hostId == workspace.hostId && last.projectId != null) workspace.selectProject(ProjectId(last.projectId))
+                restored.value = workspace
             }
         }
     }
@@ -277,7 +307,6 @@ class ShellViewModel(
                 toast = next.toast,
             )
         }
-        val workspace = sessions.workspace.value
         val actions = before.sheet as? ShellSheet.ChatActions
         when (event) {
             ShellEvent.CommitRenameChat -> if (actions != null && actions.renameDraft.isNotBlank()) {
@@ -310,21 +339,23 @@ class ShellViewModel(
                 _nav.tryEmit(ShellNav.CloseChat)
             }
             ShellEvent.ReloadChat -> _nav.tryEmit(ShellNav.ReloadChat)
-            ShellEvent.OpenTerminalHere -> {
-                val cwd = onScreen.value?.let { id -> workspace?.chats?.value?.firstOrNull { it.id.value == id }?.cwd }
-                inProjectOfChat(before, ShellNav.OpenTerminal(cwd))
-            }
-            ShellEvent.OpenFiles -> inProjectOfChat(before, ShellNav.OpenFiles)
+            ShellEvent.OpenTerminalHere -> inProjectOfChat { ShellNav.OpenTerminal(it.cwd) }
+            ShellEvent.OpenFiles -> inProjectOfChat { ShellNav.OpenFiles }
             ShellEvent.AddHost -> _nav.tryEmit(ShellNav.AddHost)
             ShellEvent.OpenSettings -> _nav.tryEmit(ShellNav.OpenSettings)
             ShellEvent.OpenSearch -> {
-                asked.value = SearchUi()
+                ask { SearchUi(opening = it.opening + 1) }
                 _nav.tryEmit(ShellNav.OpenSearch)
             }
-            is ShellEvent.SetSearch -> asked.update { it.copy(query = event.query) }
-            is ShellEvent.SetSearchFilter -> asked.update { it.copy(filter = event.filter) }
+            is ShellEvent.SetSearch -> ask { it.copy(query = event.query) }
+            is ShellEvent.SetSearchFilter -> ask { it.copy(filter = event.filter) }
             else -> Unit
         }
+    }
+
+    private fun ask(change: (SearchUi) -> SearchUi) {
+        asked.update(change)
+        found.update(change)
     }
 
     private fun select(projectId: String) {
@@ -333,21 +364,26 @@ class ShellViewModel(
         viewModelScope.launch { lastPlace.save(lastPlace.load().copy(hostId = workspace.hostId, projectId = projectId)) }
     }
 
-    /** Goes to a tab that shows one project, which has to be the one of the chat on screen. */
-    private fun inProjectOfChat(before: ShellUiState, nav: ShellNav) {
-        val workspace = sessions.workspace.value
-        val chatId = onScreen.value
-        val project = before.chats.firstOrNull { it.id == chatId }?.projectId?.takeIf { id -> before.projects.any { it.id == id } }
-        if (project == null || project == before.project?.id) {
-            _nav.tryEmit(nav)
-            return
-        }
-        onEvent(ShellEvent.UseProject(project))
+    /** The Work sheet's Open in Git: the changes of the project of the chat on screen. */
+    fun openGit() = inProjectOfChat { ShellNav.OpenChanges }
+
+    /**
+     * Goes to a tab that shows one project, once the app is in the one of the chat on screen. A chat
+     * without a project, or of an archived one, has no such page ([ShellMapping.projectOf]).
+     */
+    private fun inProjectOfChat(nav: (ChatSummary) -> ShellNav) {
+        val workspace = sessions.workspace.value ?: return
+        val chat = ShellMapping.chatOf(onScreen.value, workspace.chats.value) ?: return
+        val project = ShellMapping.projectOf(chat, workspace.projects.value) ?: return
+        val there = placeOf(workspace, project.id)
+        if (place.value != there) onEvent(ShellEvent.UseProject(project.id.value))
         viewModelScope.launch {
-            state.first { it.project?.id == project || sessions.workspace.value !== workspace }
-            if (sessions.workspace.value === workspace) _nav.emit(nav)
+            combine(state, place, sessions.workspace) { ui, now, ws -> ws !== workspace || (now == there && ui.project?.id == project.id.value) }.first { it }
+            if (sessions.workspace.value === workspace) _nav.emit(nav(chat))
         }
     }
+
+    private fun placeOf(workspace: HostWorkspace, project: ProjectId?): String = "${workspace.hostId}/${project?.value.orEmpty()}"
 
     private fun renameProject(sheet: ShellSheet.Scope, before: ShellUiState) {
         val workspace = sessions.workspace.value ?: return

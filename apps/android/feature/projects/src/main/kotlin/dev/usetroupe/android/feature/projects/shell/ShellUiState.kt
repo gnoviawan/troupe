@@ -216,6 +216,8 @@ data class SearchUi(
     val rows: List<ChatRowUi> = emptyList(),
     /** The chat list arrived: only then can no rows mean nothing matches. */
     val loaded: Boolean = false,
+    /** Counts the times the page was opened: another one starts with a new field. */
+    val opening: Int = 0,
 )
 
 /** Where a new chat from Home's composer goes: a project, or a quick chat when [projectId] is null. */
@@ -319,4 +321,6 @@ data class ShellUiState(
     val announcement: String? = null,
     /** The toast over the shell, e.g. a rename the host refused. */
     val toast: ShellToast? = null,
+    /** This phone may change things on the computer; false once the connection said view only. */
+    val canWrite: Boolean = true,
 )
