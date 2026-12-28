@@ -122,7 +122,6 @@ fn a_new_routine_is_made_from_what_the_app_has_now() {
     s.crew_source_tick();
     assert_eq!(asked(&s), 0, "a routine at a time needs no app");
     let mut rt = runtime_with(s, DESKTOP);
-    tap(&mut rt, "crew-routine-when");
     tap(&mut rt, "crew-routine-start/1");
     rt.state.crew_source_tick();
     rt.state.crew_source_tick();
@@ -168,7 +167,7 @@ fn a_new_routine_is_made_from_what_the_app_has_now() {
 }
 
 #[test]
-fn turning_on_without_a_look_says_what_to_do_and_sends_nothing() {
+fn turning_on_without_an_app_says_what_to_do_and_sends_nothing() {
     let mut s = with(&[]);
     s.new_routine("mia");
     set_message(&mut s, "Tell me.");
@@ -180,6 +179,79 @@ fn turning_on_without_a_look_says_what_to_do_and_sends_nothing() {
     assert_eq!(draft(&mut s).event.picker.error, Some((Part::App, "Pick an app.".to_owned())));
     assert!(matches!(dialog(&s).error, Some((Field::Form, _))));
     assert!(calls(&s, "crew_routine_save").is_empty());
+}
+
+/// A new routine with everything a person has to say in it, and "Turn it on" pressed.
+fn waiting() -> State {
+    let mut s = with(&[]);
+    s.new_routine("mia");
+    set_message(&mut s, "Tell me what needs an answer.");
+    draft(&mut s).set_from_app(true);
+    s.crew_source_tick();
+    answer(&mut s, "crew_app_checks", Ok(apps()));
+    let picker = &mut draft(&mut s).event.picker;
+    picker.pick_app("gmail");
+    picker.pick_tool("search_mail");
+    picker.fill("folder", "INBOX");
+    s.submit_routine(Then::Close);
+    s
+}
+
+#[test]
+fn a_save_looks_into_the_app_itself_and_goes_on_when_it_answers() {
+    let mut s = waiting();
+    s.submit_routine(Then::Close);
+    assert_eq!(calls(&s, "crew_app_sample").len(), 1, "one look for one save");
+    assert!(calls(&s, "crew_routine_save").is_empty());
+    let mut rt = runtime_with(s, DESKTOP);
+    draw(&mut rt);
+    assert!(present(&rt, "crew-routine-saving"), "it says what it waits for");
+    answer(&mut rt.state, "crew_app_sample", Ok(sample()));
+    let sent = saved(&rt.state);
+    assert_eq!((&sent["when"]["key"], &sent["enabled"]), (&json!("{{item.id}}"), &json!(true)));
+    assert_eq!(asked(&rt.state), 2, "the apps, and one look");
+}
+
+#[test]
+fn a_save_stops_where_the_look_finds_nothing_to_use() {
+    let nothing = json!({"lists": [{"items": "{{result.rows}}", "count": 0, "keys": [], "times": [], "preview": []}]});
+    for answered in [Ok(nothing), Err(("mcp_server_unavailable", "Gmail did not answer"))] {
+        let mut s = waiting();
+        answer(&mut s, "crew_app_sample", answered);
+        assert!(calls(&s, "crew_routine_save").is_empty());
+        assert!(draft(&mut s).event.picker.error.is_some(), "the reason is on screen");
+        assert!(!draft(&mut s).looking(), "and the buttons are back");
+        // The next press is a new one.
+        draft(&mut s).event.picker.fill("folder", "Orders");
+        s.submit_routine(Then::Close);
+        assert_eq!(calls(&s, "crew_app_sample").len(), 2);
+        answer(&mut s, "crew_app_sample", Ok(sample()));
+        assert_eq!(calls(&s, "crew_routine_save").len(), 1);
+    }
+}
+
+#[test]
+fn a_save_that_was_given_up_sends_nothing_when_the_app_answers() {
+    type Leave = fn(&mut State);
+    let ways: [Leave; 3] = [
+        routine_dialog::close,
+        |s| draft(s).set_from_app(false),
+        |s| s.crew_ui.routines.relink(),
+    ];
+    for leave in ways {
+        let mut s = waiting();
+        leave(&mut s);
+        answer(&mut s, "crew_app_sample", Ok(sample()));
+        assert!(calls(&s, "crew_routine_save").is_empty());
+    }
+    // Offline there is nobody to ask.
+    let mut s = waiting();
+    s.crew_ui.routines.relink();
+    s.session.status = client::link::Status::Connecting;
+    s.submit_routine(Then::Close);
+    assert_eq!(calls(&s, "crew_app_sample").len(), 1);
+    let (part, why) = draft(&mut s).event.picker.error.clone().expect("a reason");
+    assert!(part == Part::Look && why.starts_with("Not connected."), "{why}");
 }
 
 #[test]
@@ -238,10 +310,16 @@ fn new_hours_are_in_this_devices_zone() {
 }
 
 #[test]
-fn the_sentence_names_the_app_the_check_and_the_member() {
-    let mut s = editing();
-    let words = "When Gmail has something new (Search mail), Mia starts within 7 minutes, 08:00 to 20:00 (Asia/Jayapura).";
-    assert_eq!(draft(&mut s).event.sentence("Mia", "UTC").as_deref(), Some(words));
+fn the_form_says_what_it_looks_for_and_how_often() {
+    let rt = runtime_with(editing(), DESKTOP);
+    assert!(says(&rt, "Looks for new mail in INBOX."));
+    assert!(says(&rt, "Something new in Gmail") && says(&rt, "Every 7 minutes"));
+    // An hour and a day have words of their own.
+    for (ms, words) in [(3_600_000, "Every hour"), (86_400_000, "Once a day")] {
+        let mut s = editing();
+        draft(&mut s).event.every_ms = ms;
+        assert!(says(&runtime_with(s, DESKTOP), words), "{words}");
+    }
 }
 
 #[test]
@@ -302,7 +380,7 @@ fn an_older_host_keeps_routines_at_a_time() {
     answer(&mut s, "crew_app_checks", Err(("not_implemented", "`crew_app_checks` is not implemented by this server")));
     draft(&mut s).when_open = true;
     let rt = runtime_with(s, DESKTOP);
-    let said = "From an app needs a newer Troupe server";
+    let said = "Your computer has an older Troupe. Update it to use apps here.";
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(said)));
     let mut s = rt.state;
     draft(&mut s).set_from_app(false);
@@ -453,7 +531,7 @@ fn a_change_on_another_device_keeps_a_check_changed_here() {
     let mut s = editing();
     newer["when"]["tool"] = json!("list_labels");
     frame(&mut s, &[newer]);
-    assert_eq!(draft(&mut s).event.picker.tool_name().as_deref(), Some("List labels"));
+    assert_eq!(draft(&mut s).event.picker.tool.as_deref(), Some("list_labels"));
     assert!(draft(&mut s).untouched());
 }
 
@@ -509,8 +587,12 @@ fn a_proposal_approved_elsewhere_goes_back_to_its_members_apps() {
 fn a_folded_when_says_what_the_app_is_asked_with() {
     let mut s = with(&[event(proposal("p"))]);
     s.open_routine("p");
-    let rt = runtime_with(s, DESKTOP);
-    assert!(says(&rt, "The app calls this search_mail. Folder: INBOX, Limit: 20."));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Looks for new mail in INBOX.") && says(&rt, "Folder: INBOX, Limit: 20."));
+    assert!(!present(&rt, "crew-routine-raw-name"));
+    tap(&mut rt, "crew-routine-rest");
+    draw(&mut rt);
+    assert!(says(&rt, "The app calls this search_mail."), "two tools can read the same");
     let mut s = with(&[event(routine("a"))]);
     s.edit_routine("a");
     assert!(says(&runtime_with(s, DESKTOP), "Folder: INBOX, Limit: 20."));
@@ -571,7 +653,7 @@ fn the_narrowest_phone_keeps_every_row_on_screen() {
             let [x, _, w, _] = e.rect;
             assert!(x >= 0.0 && x + w <= NARROW.0 + 0.5, "{key} is at {x} and {w} wide");
         }
-        for key in ["crew-routine-try", "crew-routine-cancel", "crew-routine-save"] {
+        for key in ["crew-routine-try", "crew-routine-save"] {
             let elements = rt.elements();
             let [x, _, w, _] = elements.iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).expect(key).rect;
             assert!(x >= 27.5 && x + w <= NARROW.0 - 27.5, "{key} keeps the sheet's margins: at {x} and {w} wide");
@@ -580,20 +662,16 @@ fn the_narrowest_phone_keeps_every_row_on_screen() {
 }
 
 #[test]
-fn the_words_under_name_and_when_wrap_inside_the_card() {
+fn the_words_of_when_wrap_inside_the_card() {
     for size in [NARROW, PHONE, DESKTOP] {
         let mut s = State::default();
-        crew::event_details_scene(&mut s);
+        crew::event_edit_scene(&mut s);
         let mut rt = runtime_with(s, size);
         draw(&mut rt);
         let rect = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).map(|e| e.rect);
         let card = rect("crew-routine-card").expect("the form");
-        assert!(rect("crew-routine-sentence-when").is_some());
-        for key in ["crew-routine-name-whole", "crew-routine-sentence-when"] {
-            // A name that fits its field is not spelled out again.
-            let Some([x, _, w, _]) = rect(key) else { continue };
-            assert!(x >= card[0] && x + w <= card[0] + card[2], "{key} at {size:?} is at {x} and {w} wide, in {card:?}");
-        }
+        let [x, _, w, _] = rect("crew-source-looks-for").expect("what it looks for");
+        assert!(x >= card[0] && x + w <= card[0] + card[2], "at {size:?} it is at {x} and {w} wide, in {card:?}");
         let title = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("When")).expect("the row's title").rect;
         let value = rect("crew-routine-when").expect("the row's value");
         assert!(title[2] >= 30.0, "the title keeps room for its word at {size:?}: {title:?}");

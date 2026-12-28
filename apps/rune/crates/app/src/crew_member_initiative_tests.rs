@@ -379,7 +379,7 @@ fn suggest_with_nothing_to_look_at_picks_the_first_look_and_then_starts() {
     crew::initiative_look_scene(&mut s);
     frame(&mut s, &[member("leo", &json!({}))]);
     let mut rt = settled(s);
-    assert!(says(&rt, "New items from Gmail are read by Leo's agent and use your plan."));
+    assert!(says(&rt, "Leo reads the new items from Gmail, and that uses your plan."));
     tap_settled(&mut rt, "crew-look-save");
     let saves = sent(&rt.state, SAVE);
     assert_eq!(saves.len(), 1);
@@ -406,6 +406,27 @@ fn the_first_look_leaves_a_level_another_device_picked_meanwhile() {
     });
     assert!(sent(&rt.state, SET).is_empty());
     assert_eq!(level(&rt.state), Level::Act);
+}
+
+#[test]
+fn a_save_looks_into_the_app_itself_and_goes_on_when_it_answers() {
+    let mut s = State::default();
+    crew::initiative_look_scene(&mut s);
+    frame(&mut s, &[member("leo", &json!({}))]);
+    let mut rt = settled(s);
+    // Another thing to check: what the app had for the first one says nothing about it.
+    pick(&mut rt, "crew-source-tool-pick", "crew-source-tool-item1");
+    tap_settled(&mut rt, "crew-look-save");
+    tap_settled(&mut rt, "crew-look-save");
+    assert!(sent(&rt.state, SAVE).is_empty());
+    assert_eq!(sent(&rt.state, "crew_app_sample").len(), 1, "one look for one save");
+    assert!(present(&rt, "crew-look-saving"), "it says what it waits for");
+    let labels = json!({"lists": [{"items": "{{result.labels}}", "count": 3, "keys": ["{{item.id}}"], "times": [],
+        "preview": []}]});
+    rt.update(|s, _| answer(s, "crew_app_sample", Ok(labels)));
+    let saves = sent(&rt.state, SAVE);
+    assert_eq!(saves.len(), 1);
+    assert_eq!((&saves[0]["source"]["tool"], &saves[0]["source"]["key"]), (&json!("list_labels"), &json!("{{item.id}}")));
 }
 
 #[test]

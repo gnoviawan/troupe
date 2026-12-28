@@ -1,11 +1,12 @@
 //! The rows of a form in a card: a title with its control, the outlined value picker and its menu,
-//! and the quiet or red line under one.
+//! the text field, the small button, and the quiet or red line under one.
 
 use rune::{El, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::overlay::{Menu, MenuItem};
 use ui::type_::sans;
+use ui::{Button, ButtonSize};
 
 use crate::State;
 
@@ -80,10 +81,27 @@ pub(super) fn choices(
     layer: &mut Vec<El>,
     pick: impl Fn(&mut State, usize) + Clone + 'static,
 ) {
+    choices_for(s, t, overlay, anchor, name, options, picked, false, layer, pick);
+}
+
+/// [`choices`] with the rows of a phone, 44 px tall and 15 px, when `touch`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn choices_for(
+    s: &State,
+    t: &'static Tokens,
+    overlay: &'static str,
+    anchor: &str,
+    name: &str,
+    options: &[&str],
+    picked: Option<usize>,
+    touch: bool,
+    layer: &mut Vec<El>,
+    pick: impl Fn(&mut State, usize) + Clone + 'static,
+) {
     if !s.overlays.is_open(overlay) {
         return;
     }
-    let mut menu = Menu::new(overlay).name(name).open(true).on_close(move |s: &mut State| s.close(overlay));
+    let mut menu = Menu::new(overlay).name(name).touch(touch).open(true).on_close(move |s: &mut State| s.close(overlay));
     for (n, option) in options.iter().enumerate() {
         let pick = pick.clone();
         menu = menu.item(MenuItem::new(*option).picked(picked == Some(n)).on_select(move |s: &mut State| {
@@ -96,10 +114,31 @@ pub(super) fn choices(
 
 /// One row of the card: its title on the left, with room for a control.
 pub(super) fn line(t: &Tokens, title: &str, touch: bool) -> El {
-    let words = text(title.to_owned()).font(sans(if touch { 15.0 } else { 12.0 }, 500.0, 16.0)).color(t.colors.foreground).grow(1.0);
+    titled(t, title, 500.0, touch)
+}
+
+/// A row of one of the form's questions: its title is lighter than the question's own.
+pub(super) fn part(t: &Tokens, title: &str, touch: bool) -> El {
+    titled(t, title, 400.0, touch)
+}
+
+fn titled(t: &Tokens, title: &str, weight: f32, touch: bool) -> El {
+    let words = text(title.to_owned()).font(sans(if touch { 15.0 } else { 12.0 }, weight, 16.0)).color(t.colors.foreground).grow(1.0);
     // One word has nowhere to wrap: the value beside it gives way, or it is drawn over the title.
     let words = if title.contains(' ') { words.shrink().wrap() } else { words.single_line().shrink_by(0.0) };
     row().w_full().min_h(52.0).px(14.0).py(8.0).gap(12.0).items_center().child(words)
+}
+
+/// A text field or a text area of Crew: while it is typed in, a 2 px ring stands round it, as
+/// round every other control here.
+pub(super) fn ringed(t: &Tokens, field: El) -> El {
+    field.focus_within_ring(2.0, 0.0, t.colors.focus_ring)
+}
+
+/// A small button of a form: 28 px tall for a mouse. For a finger it is 44 px tall and at least
+/// 72 px wide, with 16 px on each side.
+pub(super) fn small_button(t: &Tokens, button: Button, touch: bool) -> El {
+    if touch { button.size(ButtonSize::Touch).build(t).min_w(72.0) } else { button.size(ButtonSize::Xs).build(t) }
 }
 
 /// What a row says where there is nothing to pick.
@@ -125,7 +164,7 @@ pub(super) fn error(t: &Tokens, why: &str, touch: bool) -> El {
 /// A muted line under a control.
 pub(super) fn note(t: &Tokens, words: &str, touch: bool) -> El {
     text(words.to_owned())
-        .font(sans(if touch { 13.0 } else { 12.0 }, 400.0, if touch { 18.0 } else { 16.0 }))
+        .font(sans(if touch { 15.0 } else { 12.0 }, 400.0, if touch { 20.0 } else { 16.0 }))
         .color(t.colors.muted_foreground)
         .wrap()
 }
@@ -136,23 +175,29 @@ pub(super) fn under(child: El) -> El {
     row().w_full().px(14.0).pb(10.0).child(child.w_full())
 }
 
-/// The chevron row that unfolds the rest of a part.
-pub(super) fn disclosure(t: &Tokens, key: &str, label: &str, open: bool, touch: bool) -> El {
+/// The last row of a form: what most people never change, folded. While it is, `summary` says
+/// how it stands.
+pub(super) fn more(t: &Tokens, key: &str, open: bool, summary: Option<String>, touch: bool, press: impl Fn(&mut State) + 'static) -> El {
     let c = &t.colors;
     let glyph = if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT };
-    row()
+    let mut head = row()
         .key(key.to_owned())
         .role("button")
-        .label(label.to_owned())
+        .label("More")
         .expanded(open)
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .min_h(if touch { 44.0 } else { 32.0 })
         .grow(1.0)
+        .min_w(0.0)
         .gap(6.0)
         .items_center()
         .radius(6.0)
         .hover(c.row_hover)
         .child(icon(glyph, 14.0).color(c.muted_foreground).a11y_hidden())
-        .child(text(label.to_owned()).font(sans(if touch { 15.0 } else { 12.0 }, 400.0, 18.0)).color(c.secondary_foreground))
+        .child(text("More").font(sans(if touch { 15.0 } else { 12.0 }, 500.0, 18.0)).color(c.foreground).single_line());
+    if let Some(words) = summary.filter(|_| !open) {
+        head = head.description(words.clone()).child(value(t, &words, touch).key(format!("{key}-summary")).pl(6.0));
+    }
+    row().w_full().px(14.0).py(if touch { 4.0 } else { 10.0 }).child(head.on_press(move |s: &mut State| press(s)))
 }

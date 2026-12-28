@@ -128,7 +128,7 @@ fn a_switch_a_tool_requires_is_sent_as_off_and_an_optional_one_only_once_touched
 #[test]
 fn what_was_found_is_said_in_words() {
     let list = |count: usize, keys: Value| json!({"lists": [{"items": "{{result.rows}}", "count": count, "keys": keys, "times": [], "preview": []}]});
-    for (answer, words, advanced) in [
+    for (answer, words, unfolds) in [
         (json!({"lists": []}), "Gmail didn't answer with a list. Pick something else to check.", false),
         (
             list(0, json!([])),
@@ -137,7 +137,7 @@ fn what_was_found_is_said_in_words() {
         ),
         (
             list(3, json!([])),
-            "Troupe can't tell these apart. Say how under Advanced, or pick something else to check.",
+            "Troupe can't tell these apart. Say how under More, or pick something else to check.",
             true,
         ),
         (list(450, json!([])), "450 there now, which is more than Troupe can keep track of. Narrow it down.", false),
@@ -145,7 +145,7 @@ fn what_was_found_is_said_in_words() {
         let mut picker = ready();
         picker.sample_read(Ok(answer));
         assert_eq!(picker.found_words("Mia").as_deref(), Some(words));
-        assert_eq!(picker.advanced, advanced, "{words}");
+        assert_eq!(picker.more, unfolds, "{words}");
         assert!(picker.source().is_err(), "{words}");
     }
 }
@@ -159,7 +159,7 @@ fn a_path_written_by_hand_has_to_be_looked_at() {
     picker.write_by_hand(Place::Key);
     *picker.slot(Slot::Path(Place::Key)).expect("a field") = TextEdit::new("message_id");
     picker.path_typed();
-    assert_eq!(picker.source().expect_err("nobody looked").0, Part::Advanced);
+    assert_eq!(picker.source().expect_err("nobody looked").0, Part::More);
     picker.sample_read(Ok(json!({"lists": [{"items": "{{result.messages}}", "count": 1,
         "keys": ["{{item.message_id}}", "{{item.id}}"], "times": ["{{item.received_at}}"], "preview": []}]})));
     assert_eq!(picker.source().expect("found").key, "{{item.message_id}}");
@@ -177,9 +177,10 @@ fn every_reason_of_the_host_lands_on_its_part() {
         ("unknown_mcp_tool", "", Part::Tool),
         ("mcp_tool_not_read_only", "", Part::Tool),
         ("invalid_mcp_arguments", "tool search_mail requires argument folder", Part::Details),
-        ("invalid_template", "items: must be one {{result…}}", Part::Advanced),
-        ("invalid_template", "key: unknown root", Part::Advanced),
-        ("invalid_template", "time: unknown root", Part::Advanced),
+        ("invalid_mcp_arguments", "argument limit of search_mail must be a number", Part::More),
+        ("invalid_template", "items: must be one {{result…}}", Part::More),
+        ("invalid_template", "key: unknown root", Part::More),
+        ("invalid_template", "time: unknown root", Part::More),
         ("invalid_template", "arguments.folder: unknown root", Part::Details),
         ("app_items_invalid", "Gmail answered more than 200 items; ask it for fewer", Part::Details),
         ("app_check_failed", "", Part::Details),
@@ -193,10 +194,30 @@ fn every_reason_of_the_host_lands_on_its_part() {
     assert_eq!(picker.fault(&issue("invalid_template", "message: invalid reference")), None);
     picker.path_typed();
     let place = |picker: &Picker, message: &str| picker.fault(&issue("app_items_invalid", message)).map(|(part, _)| part);
-    assert_eq!(place(&picker, "Gmail answered, but not with items that these fields fit"), Some(Part::Advanced));
+    assert_eq!(place(&picker, "Gmail answered, but not with items that these fields fit"), Some(Part::More));
     assert_eq!(place(&picker, "Gmail answered more than 200 items; ask it for fewer"), Some(Part::Details));
-    picker.refuse((Part::Advanced, "why".into()));
-    assert!(picker.advanced, "the part with the error is unfolded");
+    picker.refuse((Part::More, "why".into()));
+    assert!(picker.more, "the part with the error is unfolded");
+}
+
+#[test]
+fn only_what_an_app_needs_and_names_in_plain_words_is_asked_first() {
+    let picker = ready();
+    let first: Vec<String> = picker.first_fields().into_iter().map(|field| field.name).collect();
+    assert_eq!(first, ["folder"], "the rest can stay as it is");
+    assert!(picker.other_details().is_empty());
+
+    // A required one under a name of the app's own waits under More, and unfolds it when it is missing.
+    let schema = json!({"type": "object", "required": ["q"], "properties": {"q": {"type": "string"}}});
+    let mut picker = Picker::new("mia");
+    picker.checks_read(Ok(json!({"apps": [{"serverId": "shop", "name": "Shop", "status": "ready",
+        "tools": [{"name": "orders", "inputSchema": schema}]}]})));
+    picker.pick_app("shop");
+    assert!(picker.first_fields().is_empty());
+    let fault = picker.source().expect_err("it is required");
+    assert_eq!(fault.0, Part::More);
+    picker.refuse(fault);
+    assert!(picker.more);
 }
 
 #[test]

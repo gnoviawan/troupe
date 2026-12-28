@@ -388,7 +388,7 @@ impl State {
             Err(e) => {
                 log::warn!("[crew.routines] unreadable routines: {e}");
                 self.crew_ui.routines.list.status =
-                    Status::Error("The host sent routines this app cannot read.".to_owned());
+                    Status::Error("Troupe couldn't read your routines.".to_owned());
             }
         }
     }

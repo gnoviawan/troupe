@@ -56,7 +56,6 @@ fn open(s: &mut State, apps: Value) {
     draft.message = TextEdit::new("Sort the new mail, and tell me what needs an answer.");
     draft.message_changed();
     draft.set_from_app(true);
-    draft.when_open = true;
     draft.event.picker.checks_read(Ok(apps));
 }
 
@@ -84,7 +83,7 @@ pub fn sign_in_scene(s: &mut State) {
     picker(s).pick_app("shopee");
 }
 
-/// What a check wants to know, with the rest unfolded and one value that does not fit.
+/// More unfolded: what else the check can be told, with one value that does not fit.
 pub fn details_scene(s: &mut State) {
     open(s, apps());
     let picker = picker(s);
@@ -107,7 +106,8 @@ pub fn found_scene(s: &mut State) {
     picker.sample_read(Ok(sample()));
 }
 
-/// A stored routine whose field for the arrival was changed, between two times in another zone.
+/// A stored routine with More unfolded and another field for the arrival. It looks between two times in
+/// another zone.
 pub fn edit_scene(s: &mut State) {
     found_scene(s);
     let mut stored = routine("mail", "mia", "When a customer emails", "0 8 * * *", 0);
@@ -127,6 +127,6 @@ pub fn edit_scene(s: &mut State) {
     let picker = &mut draft.event.picker;
     picker.checks_read(Ok(apps()));
     picker.sample_read(Ok(sample()));
-    picker.advanced = true;
+    picker.more = true;
     picker.pick_path(Place::Time, "{{item.received_at}}");
 }
