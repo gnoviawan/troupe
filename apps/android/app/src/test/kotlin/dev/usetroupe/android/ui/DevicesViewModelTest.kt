@@ -203,6 +203,7 @@ class DevicesViewModelTest {
     fun aLateAnswerStaysWithTheComputerItWasAskedOf() = runTest(main.dispatcher) {
         val other = FakeDevices(phone, tablet)
         val away = FakeWorkspace(Fixtures.HOST_B).also { it.devices = other }
+        sessions.links.value += Fixtures.HOST_B to LinkState.Connected(write = true, deviceId = "phone")
         val asks = listOf(
             listOf(DevicesEvent.Open("laptop"), DevicesEvent.SetMay(DeviceMay.ViewOnly)) to DeviceResult.Failed(null),
             listOf(DevicesEvent.Reject("new")) to DeviceResult.Failed(null),
