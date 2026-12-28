@@ -84,18 +84,16 @@ fn byte_matches(text: &str, query: &Query, limit: Option<usize>) -> (Vec<Found>,
     (out, false)
 }
 
+fn char_ranges(text: &Rope, found: &[Found]) -> Vec<Range<usize>> {
+    found.iter().map(|(r, _)| text.byte_to_char(r.start)..text.byte_to_char(r.end)).collect()
+}
+
 /// The matches of `query` in `text`, at most [`MATCH_LIMIT`].
 #[must_use]
 pub fn matches(text: &Rope, query: &Query) -> Matches {
     let source = text.to_string();
     let (found, capped) = byte_matches(&source, query, Some(MATCH_LIMIT));
-    Matches {
-        ranges: found
-            .into_iter()
-            .map(|(r, _)| text.byte_to_char(r.start)..text.byte_to_char(r.end))
-            .collect(),
-        capped,
-    }
+    Matches { ranges: char_ranges(text, &found), capped }
 }
 
 /// The 1-based place of `range` among `ranges`, or 0 when it is not one of them.
@@ -117,6 +115,15 @@ pub fn next_match(ranges: &[Range<usize>], from: usize, backward: bool) -> Optio
     } else {
         ranges.iter().find(|r| r.start >= from).or(ranges.first()).cloned()
     }
+}
+
+/// [`next_match`] over every match of `query` in `text`, not only the first [`MATCH_LIMIT`]:
+/// find-next past the limit keeps going instead of wrapping to the top.
+#[must_use]
+pub fn next_match_in(text: &Rope, query: &Query, from: usize, backward: bool) -> Option<Range<usize>> {
+    let source = text.to_string();
+    let (found, _) = byte_matches(&source, query, None);
+    next_match(&char_ranges(text, &found), from, backward)
 }
 
 /// `replacement` for one match: CodeMirror's `$&` (the match), `$1`..`$9` (groups) and `$$`
@@ -163,7 +170,7 @@ pub fn replace_next(ed: &mut Editor, query: &Query, replacement: &str, now: f64)
         .iter()
         .find(|(r, _)| rope.byte_to_char(r.start) == sel.start && rope.byte_to_char(r.end) == sel.end);
     let Some((_, groups)) = hit else {
-        if let Some(next) = next_match(&matches(ed.rope(), query).ranges, sel.start, false) {
+        if let Some(next) = next_match_in(ed.rope(), query, sel.start, false) {
             ed.apply(crate::Command::Select(crate::Selection { anchor: next.start, head: next.end }), now);
         }
         return false;
@@ -172,7 +179,7 @@ pub fn replace_next(ed: &mut Editor, query: &Query, replacement: &str, now: f64)
     let at = sel.start;
     ed.replace(sel, &text, now);
     let after = at + text.chars().count();
-    if let Some(next) = next_match(&matches(ed.rope(), query).ranges, after, false) {
+    if let Some(next) = next_match_in(ed.rope(), query, after, false) {
         ed.apply(crate::Command::Select(crate::Selection { anchor: next.start, head: next.end }), now);
     }
     true
