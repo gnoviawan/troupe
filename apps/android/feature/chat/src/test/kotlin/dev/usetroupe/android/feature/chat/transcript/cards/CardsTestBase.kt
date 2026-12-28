@@ -35,6 +35,9 @@ abstract class CardsTestBase {
     /** The replies before it. */
     internal var older by mutableStateOf(emptyList<String>())
 
+    /** What came after it. */
+    internal var newer by mutableStateOf(emptyList<TranscriptRow>())
+
     internal val store = CardStore(compute = Dispatchers.Unconfined, clock = { rule.mainClock.currentTime / 1000.0 })
 
     /** The setting. */
@@ -77,7 +80,7 @@ abstract class CardsTestBase {
                                     rows = older.mapIndexed { n, text -> TranscriptRow.Assistant(key = "o$n", messageId = "o$n", markdown = text) } + listOf(
                                         TranscriptRow.User(key = "u1", messageId = "u1", text = "Show me."),
                                         TranscriptRow.Assistant(key = "a1", messageId = "a1", markdown = reply, streaming = streaming, lastReply = true),
-                                    ),
+                                    ) + newer,
                                 ),
                                 onEvent = { events += it },
                                 agentWork = {},
