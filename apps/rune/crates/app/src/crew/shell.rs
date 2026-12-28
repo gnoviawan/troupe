@@ -136,17 +136,7 @@ fn in_chat(s: &State) -> bool {
 
 /// The phone's header, or none where the page draws its own (a member's or a group's).
 fn phone_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El> {
-    if hiring(s) {
-        let close = mobile::icon_button(t, &theme::icons::X, "Close")
-            .key("crew-phone-hire-close")
-            .on_press(|s: &mut State| {
-                if s.crew_ui.editor.as_ref().is_some_and(|e| !e.saving) {
-                    super::editor::close_editor(s);
-                }
-            });
-        return Some(phone_bar(t, "Hire someone", Some(close), false));
-    }
-    if open_member(s).is_some() || s.open_group().is_some() {
+    if hiring(s) || open_member(s).is_some() || s.open_group().is_some() {
         return None;
     }
     if in_chat(s) {
@@ -188,7 +178,7 @@ fn phone_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El
     )
 }
 
-fn phone_bar(t: &'static Tokens, title: &str, lead: Option<El>, line: bool) -> El {
+pub(super) fn phone_bar(t: &'static Tokens, title: &str, lead: Option<El>, line: bool) -> El {
     row()
         .key("crew-phone-header")
         .w_full()
@@ -273,6 +263,7 @@ fn phone_drawer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
         .w_full()
         .h_full()
         .fill(t.colors.background)
+        .children(shell::caption_band())
         .child(rail::body(s, t, false, 0.0, None, layer, true))
         .modal_surface(true, |s: &mut State| s.close(crate::DRAWER))
 }

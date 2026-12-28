@@ -1,10 +1,7 @@
 //! About a teammate as a person meets it: what each tab says, where its controls are, and that a
 //! finger reaches them.
 
-use client::ws::Command;
 use rune::{ElementInfo, Runtime};
-use serde_json::{Value, json};
-use troupe_protocol::ws::WsRequestType;
 
 use crate::crew::about_state::AboutTab;
 use crate::crew_initiative_tests::{rect, text_of};
@@ -49,14 +46,6 @@ fn on_page(rt: &Runtime<State>) -> Vec<ElementInfo> {
 
 fn says(rt: &Runtime<State>, words: &str) -> bool {
     on_page(rt).iter().any(|e| e.text.as_deref() == Some(words))
-}
-
-fn upsert(rt: &Runtime<State>) -> Value {
-    let sent = rt.state.session.sync.sent.iter().rev().find_map(|c| match c {
-        Command::Call { kind: WsRequestType::CrewMemberUpsert, payload, .. } => Some(payload.clone()),
-        _ => None,
-    });
-    sent.expect("a change was sent")
 }
 
 #[test]
@@ -108,21 +97,12 @@ fn the_brain_names_the_ai_its_model_and_the_sign_in() {
 }
 
 #[test]
-fn another_ai_starts_at_its_own_usual_model() {
+fn change_opens_the_sheet_that_picks_the_ai_and_its_model() {
     let mut rt = show(crew::about_brain_scene, DESKTOP);
     tap_settled(&mut rt, "crew-brain-change");
-    tap_settled(&mut rt, "crew-brain-ai-item1");
-    let brain = upsert(&rt)["member"]["brain"].clone();
-    assert_eq!((&brain["agentId"], &brain["model"], &brain["configOptions"]), (&json!("second-assistant"), &Value::Null, &json!({})));
-}
-
-#[test]
-fn a_model_of_the_same_ai_is_picked_beside_it() {
-    let mut rt = show(crew::about_brain_scene, DESKTOP);
-    tap_settled(&mut rt, "crew-brain-model-pick");
-    tap_settled(&mut rt, "crew-brain-model-item2");
-    let brain = upsert(&rt)["member"]["brain"].clone();
-    assert_eq!((&brain["agentId"], &brain["model"]), (&json!("assistant"), &json!("small")));
+    let editor = rt.state.crew_ui.editor.as_ref().expect("the sheet");
+    assert!(editor.brain && editor.agent == "assistant");
+    assert!(present(&rt, "crew-runs-on") && present(&rt, "crew-hire-model"));
 }
 
 #[test]

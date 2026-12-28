@@ -181,11 +181,12 @@ pub(super) fn gaze(state: FaceState, size: Size) -> Option<Clip> {
 }
 
 /// The shut-eyes frame's opacity: one blink, then a double blink, every 4.8 s (`blinkFace`).
-/// `phase` spreads faces apart so a crew never blinks in unison.
+/// `phase` spreads faces apart so a crew never blinks in unison. It stays inside the long stretch
+/// with open eyes, so a face is awake on the first frame and in a picture taken of it.
 pub(super) fn blink(phase: f32) -> Cycle {
     Cycle {
         period: 4.8,
-        phase,
+        phase: phase * 0.34 - 0.18,
         stops: &[
             (0.0, 0.0),
             (0.22, 0.0),

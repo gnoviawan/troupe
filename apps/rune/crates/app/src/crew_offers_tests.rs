@@ -273,7 +273,7 @@ fn today_lists_who_did_what_and_its_menu_turns_the_rule_off_everywhere() {
         let mut rt = open(done_today(), size);
         assert!(present(&rt, "crew-done-r"), "Leo's");
         assert!(!present(&rt, "crew-done-left-Read"), "someone who left has no row");
-        assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Label mail · 8 times")));
+        assert!(["Label mail", "8 times"].iter().all(|words| rt.elements().iter().any(|e| e.text.as_deref() == Some(words))));
         assert!(!rt.elements().iter().any(|e| e.text.as_deref() == Some("Undo")), "nothing here can be undone");
         tap_settled(&mut rt, "crew-done-more-r");
         assert!(says(&rt, "Covers every \"Label mail\" in Gmail"), "what the label can hide");

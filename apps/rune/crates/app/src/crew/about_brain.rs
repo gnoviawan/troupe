@@ -22,8 +22,6 @@ use super::member_chat_id;
 use super::rows::{blank, button, part, shell, title, words};
 
 /// Overlay keys of the menus.
-const AI: &str = "crew-brain-ai";
-const MODEL: &str = "crew-brain-model";
 const THINKING: &str = "crew-brain-thinking-menu";
 const MODE: &str = "crew-brain-mode-menu";
 pub(super) const USUAL: &str = "Its usual model";
@@ -153,7 +151,7 @@ fn choice(t: &Tokens, key: &str, name: &str, under: &str, phone: bool, control: 
     shell(key, phone).role("group").label(name.to_owned()).child(words).child(control)
 }
 
-/// The AI, then its model and its thinking level where it has any to pick from.
+/// The AI and its model, then its thinking level where it has any to pick from.
 fn thinks_with(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>) -> El {
     let agents = &s.session.composer.agents;
     let connect = |s: &mut State| s.open_settings(Some(model::settings::agents::PAGE));
@@ -173,72 +171,24 @@ fn thinks_with(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, l
     let config = agents.iter().find(|a| a.id == id);
     let model = if brain_model(m).is_some() { model_label(s, m) } else { usual(s, m).replacen("Its", "its", 1) };
     let (name, under) = match config {
-        Some(agent) => (format!("{} · {model}", agent.name), format!("Uses the {} sign-in on this computer", agent.name)),
+        Some(agent) => {
+            let ai = model::setup::agents::crew_name(id, &agent.name);
+            (format!("{ai} · {model}"), format!("Uses the {ai} sign-in on this computer"))
+        }
         None if agents.is_empty() => ("Loading…".to_owned(), String::new()),
         None => ("No AI picked".to_owned(), format!("The one {} had is no longer on this computer.", m.name)),
     };
     let glyph = crate::agent_icons::agent_ref_data(s, id, config.map(|a| a.name.as_str()));
-    let anchor = "crew-brain-change";
+    let member = m.id.clone();
     let first = shell("crew-brain-agent", phone)
         .child(crate::agent_icons::glyph(s, t, &glyph, 20.0))
         .child(words(t, &name, &under, phone))
-        .child(button(t, anchor, "Change", phone, locked, |s| s.overlays.open(AI)));
-    if s.overlays.is_open(AI) && !locked {
-        ai_menu(s, t, m, phone, layer, anchor);
-    }
+        .child(button(t, "crew-brain-change", "Change", phone, locked, move |s| s.edit_crew_brain(&member)));
     let mut rows = vec![first];
     if config.is_some() {
-        rows.extend(model_row(s, t, m, phone, layer));
         rows.extend(thinking_row(s, t, m, phone, layer));
     }
     card(t, "crew-brain-runs-card", rows)
-}
-
-/// The AIs on this computer, and the way to one more.
-fn ai_menu(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>, anchor: &str) {
-    let now = brain_agent(m);
-    let mut menu = Menu::new(AI).name("AI").touch(phone).open(true).on_close(|s: &mut State| s.close(AI));
-    for agent in &s.session.composer.agents {
-        let (member, id, on) = (m.id.clone(), agent.id.clone(), agent.id == now);
-        menu = menu.item(MenuItem::new(agent.name.clone()).picked(on).on_select(move |s: &mut State| {
-            s.close(AI);
-            if !on {
-                s.set_member_ai(&member, &id);
-            }
-        }));
-    }
-    menu.separator()
-        .item(MenuItem::new("Connect another AI").on_select(|s: &mut State| {
-            s.close(AI);
-            s.open_settings(Some(model::settings::agents::PAGE));
-        }))
-        .overlay(t, layer, anchor);
-}
-
-/// Which of the AI's models. Not there until the AI was seen running, with nothing to pick from.
-fn model_row(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>) -> Option<El> {
-    let now = brain_model(m);
-    let offered = models(s, m, usual(s, m), now);
-    if offered.len() < 2 {
-        return None;
-    }
-    let locked = locked(s);
-    let at = offered.iter().position(|(id, _)| id.as_deref() == now);
-    let names: Vec<&str> = offered.iter().map(|(_, name)| name.as_str()).collect();
-    let shown = at.map_or(USUAL, |at| names[at]);
-    let anchor = "crew-brain-model-pick";
-    if !locked {
-        let ids: Vec<Option<String>> = offered.iter().map(|(id, _)| id.clone()).collect();
-        let member = m.id.clone();
-        choices(s, t, MODEL, anchor, "Model", &names, at, layer, move |s, n| {
-            if at != Some(n) {
-                s.set_member_model(&member, ids[n].as_deref());
-            }
-        });
-    }
-    let open = s.overlays.is_open(MODEL);
-    let control = picker(t, anchor, "Model", shown, open, locked, phone, |s| s.overlays.open(MODEL));
-    Some(choice(t, "crew-brain-model-row", "Model", "", phone, control))
 }
 
 /// The config options the member's agent exposes: the live home chat's own first, then the
@@ -438,33 +388,4 @@ fn mode_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, lay
         );
     }
     card(t, "crew-brain-mode-card", rows)
-}
-
-impl State {
-    /// Think with another AI, at its own usual model. A model, a mode and a thinking level belong
-    /// to the AI they were picked for.
-    pub(crate) fn set_member_ai(&mut self, id: &str, agent: &str) {
-        self.set_member_brain(id, |brain| {
-            brain["agentId"] = json!(agent);
-            brain["model"] = Value::Null;
-            brain["mode"] = Value::Null;
-            brain["configOptions"] = json!({});
-        });
-    }
-
-    /// Think with `model` of the same AI, or with the one it would take itself.
-    pub(crate) fn set_member_model(&mut self, id: &str, model: Option<&str>) {
-        self.set_member_brain(id, |brain| brain["model"] = json!(model));
-    }
-
-    fn set_member_brain(&mut self, id: &str, change: impl FnOnce(&mut Value)) {
-        if self.crew.read_only || self.crew_ui.mutation_pending {
-            return;
-        }
-        let Some(member) = self.crew.members.iter().find(|m| m.id == id) else { return };
-        let mut brain = member.rest.get("brain").filter(|brain| brain.is_object()).cloned().unwrap_or_else(|| json!({}));
-        change(&mut brain);
-        let value = crew::set_member_field(member, "brain", brain);
-        self.upsert_about_member(id, value);
-    }
 }

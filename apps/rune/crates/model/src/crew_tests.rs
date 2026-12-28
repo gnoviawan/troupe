@@ -93,28 +93,30 @@ fn the_group_tabs_are_part_of_the_place_and_older_places_have_none() {
 }
 
 #[test]
-fn today_rows_come_from_needs_you_then_working_flags() {
+fn today_lists_the_chats_of_the_crew_and_no_other() {
+    let mut crew = State::default();
+    crew.apply_watch(json!({"members": [
+        {"id": "mia", "name": "Mia", "chatId": "home-mia"},
+        {"id": "raka", "name": "Raka", "chatId": "home-raka", "chats": [
+            {"chatId": "home-raka", "place": {"kind": "personal"}, "ended": false},
+            {"chatId": "shop-raka", "place": {"kind": "group", "id": "shop"}, "ended": false}
+        ]}
+    ]}))
+    .expect("a crew");
     let activity = activity(json!({
-        "idle": { "busy": false, "needsYou": false, "unread": true },
-        "needs": { "busy": true, "needsYou": true, "unread": false },
-        "work": { "busy": true, "needsYou": false, "unread": false },
-        "also": { "busy": false, "needsYou": true, "unread": false }
+        "home-mia": { "busy": true, "needsYou": true },
+        "home-raka": { "busy": true },
+        "shop-raka": { "needsYou": true },
+        "project-waits": { "needsYou": true },
+        "project-works": { "busy": true }
     }));
-    let board = today_board(&activity, |id| format!("Chat {id}"));
-    let needs: Vec<_> = board
-        .needs_you
-        .iter()
-        .map(|r| r.session_id.as_str())
-        .collect();
-    let working: Vec<_> = board
-        .working
-        .iter()
-        .map(|r| r.session_id.as_str())
-        .collect();
-    assert_eq!(needs, ["also", "needs"]);
-    assert_eq!(working, ["work"]);
-    assert_eq!(board.needs_you[0].title, "Chat also");
-    assert!(board.needs_you.iter().all(|r| r.session_id != "work"));
+    let board = today_board(&crew, &activity);
+    let who = |rows: &[TodayRow<'_>]| {
+        rows.iter().map(|row| (row.chat.member.name.clone(), row.chat.group.map(str::to_owned))).collect::<Vec<_>>()
+    };
+    assert_eq!(who(&board.needs_you), [("Mia".to_owned(), None), ("Raka".to_owned(), Some("shop".to_owned()))]);
+    assert_eq!(who(&board.working), [("Raka".to_owned(), None)], "a chat that waits is not at work too");
+    assert!(crew.crew_chat("project-waits").is_none());
 }
 
 #[test]
