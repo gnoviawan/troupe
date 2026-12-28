@@ -1,8 +1,7 @@
 /**
- * What the `tour-*` flows show: the projects, chats, connectors and pull requests of the version 3
- * mockup (`_bmad-output/ux-mobile-android/v3/mockup/js/data.js` and `screens/chat.js`). Neutral
- * sample data, no real project, person or computer. `tour-agent.ts` plays the chats and `tour.ts`
- * puts all of it on the test server.
+ * What the `tour-*` flows show: the projects, chats, connectors and pull requests that the mockup of
+ * the app's design has, so a picture can stand beside it. Neutral sample data, no real project, person
+ * or computer. `tour-agent.ts` plays the chats and `tour.ts` puts all of it on the test server.
  */
 import { type Check, freshState, type Item, type State, type When } from './fake-gh/scenario'
 

@@ -1,5 +1,5 @@
 /**
- * Puts the version 3 mockup's data (`tour-world.ts`) on the test server for the `tour-*` flows:
+ * Puts the mockup's data (`tour-world.ts`) on the test server for the `tour-*` flows:
  * its four projects with their changed files, its agents, connectors, pull requests and chats.
  * It replaces what the other flows are seeded with, so the tour runs by itself.
  *

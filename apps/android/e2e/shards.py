@@ -102,7 +102,7 @@ def balance(paths: list[str], count: int) -> str:
     for path in paths:
         for line in Path(path).read_text().splitlines()[1:]:
             parts = line.split("\t")
-            if len(parts) >= 3 and parts[2].isdigit() and parts[0] not in OUTSIDE:
+            if len(parts) >= 3 and parts[2].isdigit() and parts[0] not in OUTSIDE and not parts[0].startswith(BY_NAME):
                 seconds[parts[0]] = int(parts[2])
     for flow, _, old in read_shards():
         seconds.setdefault(flow, old)

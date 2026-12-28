@@ -73,9 +73,9 @@
  *   POST /github/reset     the GitHub data as seeded and mode `connected`; restarts a running
  *                          server so its 30 s read cache is dropped: {mode, restarted}
  *   POST /tour/seed?stage=empty|quiet|full   replaces projects, agents, connectors and chats with the
- *                          mockup's (`tour.ts`), in the background. Only the `tour-*` flows do this
- *   POST /tour/chat?id=links|form|issues   one more chat of the mockup, in the background
- *   POST /tour/connectors?without=Linear   the mockup's connectors, all or without that one: {names}
+ *                          design's (`tour.ts`), in the background. Only the `tour-*` flows do this
+ *   POST /tour/chat?id=links|form|plan|issues   one more chat of the design, in the background
+ *   POST /tour/connectors?without=Linear   the design's connectors, all or without that one: {names}
  *   POST /tour/state       {stage, busy, error, sessions}
  *
  * alpha-app is seeded as a git repository with one commit (README.md, docs/guide.md, src/main.ts)
@@ -117,16 +117,7 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync, type WriteStream } from 'node:fs'
-import {
-  appendFile,
-  chmod,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rename,
-  rm,
-  writeFile
-} from 'node:fs/promises'
+import { appendFile, chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -159,10 +150,7 @@ const run = promisify(execFile)
 
 /** The stored `shared/cas/sidebar/layout` value, as far as `/chats/archive` reads it. */
 interface SidebarRecord {
-  data: {
-    chats: Record<string, { archivedAt?: number; pinKey?: string }>
-    [field: string]: unknown
-  }
+  data: { chats: Record<string, { archivedAt?: number; pinKey?: string }>; [field: string]: unknown }
   [field: string]: unknown
 }
 
@@ -1372,8 +1360,7 @@ async function main(): Promise<void> {
           }
           case 'POST /repo/write': {
             const path = url.searchParams.get('path') ?? ''
-            if (!/^[\w-]+(\/[\w-]+)*\.\w+$/.test(path))
-              return json({ error: 'path is a file' }, 400)
+            if (!/^[\w-]+(\/[\w-]+)*\.\w+$/.test(path)) return json({ error: 'path is a file' }, 400)
             const dir = join(fixture.workspace, SEED.projects[0].dir)
             await appendFile(join(dir, path), '\nOne more line.\n')
             return json(await repoState(dir))

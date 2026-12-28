@@ -122,7 +122,7 @@ appId: ${APP_ID}
       - extendedWaitUntil:
           visible: "Locked wants you to sign in\\.|(?s).*is too old to check this connector.*"
           timeout: 30000
-      # A server from before #3684 has no sign-in for a phone. V31's own pictures stand in then.
+      # A server from before #3684 has no sign-in for a phone, so these two pictures are missing then.
       - runFlow:
           when:
             visible: "Locked wants you to sign in\\."
