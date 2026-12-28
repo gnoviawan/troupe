@@ -108,32 +108,18 @@ fn save_is_the_host_save_whatever_path_it_names() {
     }
 }
 
-fn export_to(command: &str, params: Value) -> (String, Value) {
+fn export_to(params: Value) -> (String, Value) {
     let CanvasRoute::ExportTo { path, execute } =
-        route("engine.execute", &execute(command, params))
+        route("engine.execute", &execute("file.export", params))
     else {
-        panic!("{command} with a path is written by Troupe");
+        panic!("an export with a path is written by Troupe");
     };
     (path, execute)
 }
 
 #[test]
 fn an_export_with_a_path_runs_without_it_and_keeps_its_options() {
-    for command in ["file.exportSvg", "file.exportFramesPdf"] {
-        let params =
-            json!({"path": "out/a.pdf", "ids": [18_446_744_073_709_551_615u64], "cmyk": true});
-        let (path, stripped) = export_to(command, params);
-        assert_eq!(path, "out/a.pdf");
-        assert_eq!(
-            stripped,
-            execute(
-                command,
-                json!({"ids": [18_446_744_073_709_551_615u64], "cmyk": true})
-            )
-        );
-    }
     let (path, stripped) = export_to(
-        "file.export",
         json!({"path": "out/a.pdf", "ids": [18_446_744_073_709_551_615u64], "cmyk": true}),
     );
     assert_eq!(path, "out/a.pdf");
@@ -159,10 +145,10 @@ fn an_export_without_a_format_takes_it_from_the_paths_extension() {
         ("design.fig", "fig"),
         ("res/drawable/ic_logo.XML", "xml"),
     ] {
-        let (_, stripped) = export_to("file.export", json!({"path": requested}));
+        let (_, stripped) = export_to(json!({"path": requested}));
         assert_eq!(stripped["params"], json!({"format": format}), "{requested}");
     }
-    let (_, stripped) = export_to("file.export", json!({"path": "a.png", "format": "svg"}));
+    let (_, stripped) = export_to(json!({"path": "a.png", "format": "svg"}));
     assert_eq!(
         stripped["params"],
         json!({"format": "svg"}),
@@ -263,6 +249,18 @@ fn refusal(method: &str, params: &Value) -> CanvasError {
 #[test]
 fn a_command_that_names_a_file_is_refused_and_its_inline_form_goes_to_the_editor() {
     for (command, with_file, inline, instead) in [
+        (
+            "file.exportSvg",
+            json!({"ids": [4], "path": "brand/logo.svg"}),
+            json!({"ids": [4]}),
+            "the `export` tool",
+        ),
+        (
+            "file.exportFramesPdf",
+            json!({"path": "out/deck.pdf", "cmyk": true}),
+            json!({"cmyk": true}),
+            "the `export` tool",
+        ),
         (
             "text.loadFont",
             json!({"path": "fonts/Brand.ttf"}),
@@ -370,7 +368,7 @@ fn sending_the_document_outside_termul_is_refused() {
 }
 
 #[test]
-fn opening_links_and_reaching_servers_or_the_machine_outside_termul_is_refused() {
+fn opening_links_deleting_for_good_and_reaching_outside_termul_is_refused() {
     assert_eq!(
         refusal("engine.execute", &execute("text.openLink", json!({}))).message,
         "`text.openLink` opens a link in a web browser, which the Troupe canvas does not allow"
@@ -385,6 +383,16 @@ fn opening_links_and_reaching_servers_or_the_machine_outside_termul_is_refused()
             "font.download",
             json!({"family": "Inter"}),
             "downloads a font family and installs it into this machine's shared font folder",
+        ),
+        (
+            "version.delete",
+            json!({"index": 0}),
+            "deletes a saved version of the design for good",
+        ),
+        (
+            DELETES_A_PLUGIN,
+            json!({"id": "x.y"}),
+            "removes a plugin the user installed, with its settings",
         ),
     ] {
         let error = refusal("engine.execute", &execute(command, params));
@@ -419,6 +427,9 @@ const PLUGIN_CODE: &[(&str, &str)] = &[
     ),
 ];
 
+/// It brings in no code, but drops what the user installed.
+const DELETES_A_PLUGIN: &str = "plugin.remove";
+
 /// `plugin.*` and `plugins.*` commands that bring in no code: listing, and
 /// running, using or closing a plugin that is already installed.
 const PLUGIN_KEPT: &[(&str, &str)] = &[
@@ -427,7 +438,6 @@ const PLUGIN_KEPT: &[(&str, &str)] = &[
     ("plugin.ui", "{}"),
     ("plugin.event", r#"{"id": "x.y", "control": "go"}"#),
     ("plugin.close", r#"{"id": "x.y"}"#),
-    ("plugin.remove", r#"{"id": "x.y"}"#),
     ("plugins.runLast", "{}"),
     ("plugins.manage", "{}"),
 ];
@@ -467,6 +477,7 @@ fn every_plugin_command_the_pinned_engine_runs_is_refused_or_known_to_bring_in_n
         .iter()
         .chain(PLUGIN_KEPT)
         .map(|(command, _)| *command)
+        .chain([DELETES_A_PLUGIN])
         .chain(
             REACHES_A_SERVER
                 .iter()
@@ -823,7 +834,8 @@ fn a_batch_step_cannot_take_a_param_termul_checks_from_an_earlier_step() {
             Some(
                 "batch step 2: `file.exportSvg` reads or writes files, which the Troupe canvas \
                  does not allow: save_file saves the project's document, and export returns \
-                 bytes or writes inside the project"
+                 bytes or writes inside the project. Instead, write the file with the `export` \
+                 tool and its `path`, or leave out `path` here to get the file back as `data`"
                     .to_string()
             ),
         ]
@@ -1045,10 +1057,8 @@ fn repeating_the_editors_last_command_is_refused() {
 
 #[test]
 fn an_android_vector_drawable_export_is_written_by_termul_with_its_options() {
-    let (path, stripped) = export_to(
-        "file.export",
-        json!({"path": "res/drawable/ic_logo.xml", "vdCompat": "exact"}),
-    );
+    let (path, stripped) =
+        export_to(json!({"path": "res/drawable/ic_logo.xml", "vdCompat": "exact"}));
     assert_eq!(path, "res/drawable/ic_logo.xml");
     assert_eq!(
         stripped["params"],

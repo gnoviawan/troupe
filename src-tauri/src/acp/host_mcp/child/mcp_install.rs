@@ -11,7 +11,11 @@ use crate::acp::host_mcp::{FrameKind, FrameRequest};
 
 #[tool_router(router = mcp_install_tool_router, vis = "pub(super)")]
 impl TermulPlanServer {
-    #[tool(name = "mcp_install", description = MCP_INSTALL_DESCRIPTION)]
+    #[tool(
+        name = "mcp_install",
+        description = MCP_INSTALL_DESCRIPTION,
+        annotations(destructive_hint = false, open_world_hint = true)
+    )]
     async fn mcp_install(
         &self,
         Parameters(input): Parameters<McpInstallToolInput>,

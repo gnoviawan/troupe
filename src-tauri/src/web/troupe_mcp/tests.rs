@@ -7,6 +7,7 @@ use tower::ServiceExt;
 
 use super::settings::{self, McpSettings, DEFAULT_PORT};
 use super::{router_with, Exposure, MCP_PATH};
+use crate::acp::host_mcp::child::tool_marks_tests::{decided, served, THREAD_TOOLS};
 use crate::acp::thread_control::ThreadControl;
 use crate::acp::AcpManager;
 use crate::web::auth::{WebAuth, WebAuthToken};
@@ -210,32 +211,8 @@ async fn a_client_with_the_token_initializes_lists_the_read_tools_and_calls_one(
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let tools = message(&body);
-    let read_only: std::collections::BTreeMap<&str, bool> = tools["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|tool| {
-            (
-                tool["name"].as_str().unwrap(),
-                tool["annotations"]["readOnlyHint"] == true,
-            )
-        })
-        .collect();
-    assert_eq!(
-        read_only,
-        std::collections::BTreeMap::from([
-            ("cancel_thread", false),
-            ("get_thread_status", true),
-            ("list_agents", true),
-            ("list_pending_approvals", true),
-            ("list_projects", true),
-            ("list_threads", true),
-            ("read_thread", true),
-            ("respond_approval", false),
-            ("send_to_thread", false),
-            ("start_thread", false),
-        ])
-    );
+    let tools = tools["result"]["tools"].as_array().unwrap();
+    assert_eq!(served(tools), decided(&[THREAD_TOOLS]));
 
     let call = json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
         "params": {"name": "list_projects", "arguments": {}}});
