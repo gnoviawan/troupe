@@ -115,7 +115,9 @@ fn every_other_change_tells_all_notes() {
     let by_hand = raka("", &many(&["Written by hand"]));
     let told = then(&by_hand, &raka("", &many(&[])));
     assert!(told.contains("Fact 19"), "a line without an id: {told}");
-    let told = then(&before, &raka("", &[OLD.to_string()]));
+    let more = (0..100).map(|n| format!("- Fact {n} <!-- crew-note:n{n} added:1 -->"));
+    let more: Vec<String> = more.chain([OLD.to_string()]).collect();
+    let told = then(&raka("", &more), &raka("", &[OLD.to_string()]));
     assert!(told.contains("your notes as they are now"), "{told}");
     assert!(told.contains(OLD), "longer as a change: {told}");
 }
