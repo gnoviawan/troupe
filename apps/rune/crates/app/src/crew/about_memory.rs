@@ -190,7 +190,7 @@ fn note_row(
 
 /// Under a note that a group keeps to itself: from then on it counts in every chat.
 fn use_everywhere(t: &'static Tokens, m: &CrewMemberView, note: &crew::MemoryNote, pending: bool, phone: bool) -> El {
-    let (member, id) = (m.id.clone(), note.id.clone());
+    let (member, note_seen) = (m.id.clone(), note.clone());
     let button = Button::new("Use everywhere")
         .variant(ButtonVariant::Ghost)
         .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
@@ -199,7 +199,7 @@ fn use_everywhere(t: &'static Tokens, m: &CrewMemberView, note: &crew::MemoryNot
         .label(format!("Use everywhere: \u{201c}{}\u{201d}", note.text))
         .shrink_by(0.0)
         .key(format!("crew-memory-everywhere-{}", note.id));
-    pressed(button, pending, move |s| s.use_note_everywhere(&member, &id))
+    pressed(button, pending, move |s| s.use_note_everywhere(&member, &note_seen))
 }
 
 /// "Today", "Yesterday" or "8 Dec", in the user's zone.

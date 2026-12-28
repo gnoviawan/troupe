@@ -45,15 +45,21 @@ impl Line {
 
     /// The words as a person reads them.
     pub(super) fn said(&self) -> Option<String> {
-        let text = note(self.raw.as_deref()?).text;
-        let text = text.trim();
-        let marks = ["- ", "* ", "+ "];
-        let text = marks
-            .iter()
-            .find_map(|mark| text.strip_prefix(mark))
-            .unwrap_or(text);
-        Some(text.trim_start().chars().take(MAX_SAID).collect())
+        let words = words(self.raw.as_deref()?);
+        Some(words.chars().take(MAX_SAID).collect())
     }
+}
+
+/// The words of a line, whatever list mark, id and date it has.
+pub(super) fn words(raw: &str) -> String {
+    let text = note(raw).text;
+    let text = text.trim();
+    let marks = ["- ", "* ", "+ "];
+    let text = marks
+        .iter()
+        .find_map(|mark| text.strip_prefix(mark))
+        .unwrap_or(text);
+    text.trim_start().to_string()
 }
 
 pub(super) fn digest(raw: &str) -> String {

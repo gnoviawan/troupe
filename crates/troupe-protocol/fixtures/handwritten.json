@@ -2981,7 +2981,8 @@
       "type": "crew_member_memory_everywhere",
       "payload": {
         "memberId": "ana",
-        "noteId": "note-1"
+        "noteId": "note-1",
+        "text": "Remember this"
       }
     }
   },

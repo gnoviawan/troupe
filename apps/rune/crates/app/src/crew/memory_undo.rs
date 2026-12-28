@@ -80,7 +80,7 @@ impl State {
             Ok(value) => {
                 let went = leaving.remove(at);
                 let change = value.as_ref().and_then(|value| parse_memory(value).ok()?.change_id);
-                self.offer_memory_undo(went.member, went.note.text, change);
+                self.offer_memory_undo(went.member, went.note, change);
             }
         }
     }
@@ -94,15 +94,18 @@ impl State {
         for Leaving { member, note, .. } in settled {
             // An older note can be out of a list that shows only the newest.
             if !view.truncated && view.notes.iter().all(|now| now.id != note.id) {
-                self.offer_memory_undo(member, note.text, None);
+                self.offer_memory_undo(member, note, None);
             }
         }
     }
 
-    fn offer_memory_undo(&mut self, member: String, text: String, change: Option<String>) {
+    /// Without `change` the words go back as a note of the person, which counts everywhere. So there is no
+    /// way back for one that a group keeps to itself.
+    fn offer_memory_undo(&mut self, member: String, note: MemoryNote, change: Option<String>) {
+        let MemoryNote { text, only_in, .. } = note;
         let title = format!("Removed from what {} remembers", self.crew_name(&member));
         let toast = self.toasts.push(self.now, ToastKind::Message, title, Some(&short(&text)));
-        if change.is_some() || fits(&text) {
+        if change.is_some() || (only_in.is_empty() && fits(&text)) {
             self.put_memory_undo_on(toast, Gone { member, text, change, command: crate::ids::uuid() });
         }
     }
