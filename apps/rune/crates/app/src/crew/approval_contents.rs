@@ -189,7 +189,7 @@ pub(super) fn view(
             .min_w(0.0)
             .shrink()
             .key(format!("crew-approval-missing-{id}"));
-        let open = (away && words.missing == Missing::Rest)
+        let open = (away && words.missing.in_part())
             .then(|| open_chat(s, t, r, phone))
             .flatten();
         parts.push(
@@ -229,11 +229,20 @@ fn missing(s: &State, r: &ApprovalRequest, words: &Words, away: bool) -> Option<
         (Missing::Rest, true) if command => {
             "This is only part of the command. Open the chat to read all of it.".to_owned()
         }
-        (Missing::Rest, true) if message && words.facts.is_empty() => {
+        (Missing::Rest | Missing::More(_), true) if message && words.facts.is_empty() => {
             "This is only the text. Open the chat to see the rest, such as who gets it.".to_owned()
         }
         (Missing::Rest, true) => "This is not all of it. Open the chat to see the rest.".to_owned(),
-        (Missing::Rest, false) if message && words.facts.is_empty() => {
+        (Missing::Maybe, true) => {
+            "This may not be all of it. Open the chat to see the rest.".to_owned()
+        }
+        (Missing::More(1), true) => {
+            "One more thing is not shown here. Open the chat to see it.".to_owned()
+        }
+        (Missing::More(others), true) => {
+            format!("{others} more things are not shown here. Open the chat to see them.")
+        }
+        (Missing::Rest | Missing::More(_), false) if message && words.facts.is_empty() => {
             format!(
                 "This is only the text. Troupe can't show the rest, such as who gets it. {}",
                 doubt()
@@ -243,6 +252,24 @@ fn missing(s: &State, r: &ApprovalRequest, words: &Words, away: bool) -> Option<
             "This is not all of it, and Troupe can't show the rest. {}",
             doubt()
         ),
+        (Missing::Maybe, false) => {
+            format!(
+                "This may not be all of it, and Troupe can't tell. {}",
+                doubt()
+            )
+        }
+        (Missing::More(1), false) => {
+            format!(
+                "There is one more thing that Troupe can't show. {}",
+                doubt()
+            )
+        }
+        (Missing::More(others), false) => {
+            format!(
+                "There are {others} more things that Troupe can't show. {}",
+                doubt()
+            )
+        }
     })
 }
 

@@ -34,6 +34,8 @@ pub(crate) mod approvals;
 mod approval_card;
 pub(crate) use approval_card::dock_card as approval_dock_card;
 mod approval_contents;
+mod approval_guard;
+mod approval_kept;
 mod approval_scenes;
 pub use approval_scenes::{
     chat_scene as approval_chat_scene, command_scene as approval_command_scene, edit_scene as approval_edit_scene,

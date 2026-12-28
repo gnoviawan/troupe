@@ -12,7 +12,7 @@ use troupe_protocol::ws::{WsError, WsRequestType};
 
 use super::members::Call;
 use super::rooms::{GroupRoom, RoomCall};
-use crate::composer_drafts::{step, track, Step, READ_RETRY};
+use crate::composer_drafts::{add_below, step, track, Step, READ_RETRY};
 use crate::sync::Pending;
 use crate::State;
 
@@ -174,13 +174,26 @@ impl State {
         due
     }
 
-    /// The saved draft fills a field that is still empty and untouched.
+    /// The saved draft came back, and the words that waited for it go under it.
     pub(super) fn group_draft_read(
         &mut self,
         id: &str,
         seq: u64,
         result: Result<Option<Value>, WsError>,
     ) {
+        self.group_draft_fill(id, seq, result);
+        let room = self.crew_ui.rooms.groups.get_mut(id);
+        let Some(room) = room.filter(|room| !room.saved.reading && !room.saved.unread) else {
+            return;
+        };
+        if let Some(words) = room.saved.add.take() {
+            add_below(&mut room.draft, &words);
+            self.group_draft_changed(id);
+        }
+    }
+
+    /// The saved draft fills a field that is still empty and untouched.
+    fn group_draft_fill(&mut self, id: &str, seq: u64, result: Result<Option<Value>, WsError>) {
         let now = self.now;
         let Some(room) = self.crew_ui.rooms.groups.get_mut(id) else {
             return;
@@ -241,6 +254,19 @@ impl State {
                 payload,
                 Pending::Crew(Call::Room(call, 0)),
             );
+        }
+    }
+
+    /// Put `words` in the group's field, under what is typed or saved there.
+    pub(super) fn group_words_add(&mut self, id: &str, words: &str) {
+        let room = self.crew_ui.rooms.group_mut(id);
+        let saved = &mut room.saved;
+        let read = saved.key.is_some() && !saved.reading && !saved.unread;
+        if read || !room.draft.text.is_empty() {
+            add_below(&mut room.draft, words);
+            self.group_draft_changed(id);
+        } else {
+            saved.hold(words);
         }
     }
 

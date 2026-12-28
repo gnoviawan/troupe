@@ -54,6 +54,23 @@ pub(crate) struct Saved {
     /// Text the read brought back while the chat was starting again elsewhere: it goes to the
     /// replacement's composer, or back here once the restart ends without one.
     pub(crate) held: Option<String>,
+    /// Words that go under the draft once it is read, so that they are never written over it.
+    pub(crate) add: Option<String>,
+}
+
+impl Saved {
+    /// Hold `words` until the draft is read, after any that are held already.
+    pub(crate) fn hold(&mut self, words: &str) {
+        self.add = Some(self.add.take().map_or_else(|| words.to_owned(), |held| format!("{held}\n\n{words}")));
+    }
+}
+
+/// `words` under what a field already has, with the caret at their end.
+pub(crate) fn add_below(edit: &mut rune::TextEdit, words: &str) {
+    let gap = if edit.text.trim().is_empty() { "" } else { "\n\n" };
+    let end = edit.text.len();
+    edit.set_caret(end);
+    edit.insert(&format!("{gap}{words}"));
 }
 
 /// Every composer's saved draft, by composer.
@@ -184,10 +201,10 @@ impl State {
         let now = self.now;
         let mut next: Option<f64> = None;
         // An edited draft whose read failed can't be saved before a read works, so that is
-        // asked again even after its composer left the screen.
+        // asked again even after its composer left the screen. So is one that words wait for.
         let mut to_read = shown;
         for (host, saved) in &self.session.composer.saved.by_host {
-            if saved.unread && saved.touched && !saved.seeded && !to_read.contains(host) {
+            if saved.unread && (saved.touched || saved.add.is_some()) && !saved.seeded && !to_read.contains(host) {
                 to_read.push(host.clone());
             }
         }
@@ -287,10 +304,34 @@ impl State {
         self.saved_draft_read_seq(host, None, result);
     }
 
+    /// Put `words` in `host`'s composer, under what is typed or saved there.
+    pub(crate) fn composer_words_add(&mut self, host: &Host, words: &str) {
+        let typed = self.draft(host).is_some_and(|d| !d.edit.text.is_empty());
+        let saved = self.session.composer.saved.by_host.get(host);
+        if typed || saved.is_some_and(|s| !s.reading && !s.unread) {
+            add_below(&mut self.draft_mut(host).edit, words);
+            self.composer_changed(host);
+            return;
+        }
+        let saved = self.session.composer.saved.by_host.entry(host.clone()).or_default();
+        saved.unread |= !saved.reading;
+        saved.hold(words);
+    }
+
+    /// The saved draft came back, and the words that waited for it go under it.
+    pub(crate) fn saved_draft_read_seq(&mut self, host: Host, seq: Option<u64>, result: Result<Option<Value>, WsError>) {
+        self.saved_draft_fill(host.clone(), seq, result);
+        let saved = self.session.composer.saved.by_host.get_mut(&host);
+        if let Some(words) = saved.filter(|s| !s.reading && !s.unread).and_then(|s| s.add.take()) {
+            add_below(&mut self.draft_mut(&host).edit, &words);
+            self.composer_changed(&host);
+        }
+    }
+
     /// The saved draft came back: it fills a composer that is still empty and untouched. Text
     /// typed while the read was out stays and is written over the stored copy; a draft
     /// cleared or sent meanwhile is not brought back, and the stored copy is deleted.
-    pub(crate) fn saved_draft_read_seq(&mut self, host: Host, seq: Option<u64>, result: Result<Option<Value>, WsError>) {
+    fn saved_draft_fill(&mut self, host: Host, seq: Option<u64>, result: Result<Option<Value>, WsError>) {
         let locked = self.restart_locked(&host);
         let Some(saved) = self
             .session

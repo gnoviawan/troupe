@@ -24,7 +24,9 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     let plan = if p.detailed() { None } else { super::group_plan::card(p, turn, &mut limit) };
     parts.extend(work.into_iter().chain(said).chain(turn.truncated.then(|| rest_of_it(p, turn))).chain(plan));
     let empty = parts.is_empty();
-    let requests = p.s.turn_requests(turn).map(|r| super::approval_card::turn_card(p.s, p.t, r, p.phone));
+    // One at a time, as in a chat: the next takes its place, so no answer moves another card.
+    let requests = p.s.turn_requests(turn).filter(|r| !r.is_pending() || p.s.crew_comes_first(r, true));
+    let requests = requests.map(|r| super::approval_card::turn_card(p.s, p.t, r, p.phone));
     parts.extend(requests);
     if let Some(asks) = p.s.turn_question(turn) {
         parts.push(question(p, turn, asks));

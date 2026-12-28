@@ -199,7 +199,8 @@ pub(crate) fn work_requests(s: &State, t: &'static Tokens, chat: &str, phone: bo
         .crew_ui
         .approvals
         .pending()
-        .filter(|r| r.session_id == chat && !here.contains_key(&r.request_id));
+        .filter(|r| r.session_id == chat && !here.contains_key(&r.request_id))
+        .take(1);
     theirs
         .map(|r| super::approval_card::turn_card(s, t, r, phone))
         .collect()
