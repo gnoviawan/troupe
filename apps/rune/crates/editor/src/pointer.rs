@@ -33,7 +33,7 @@ impl Editor {
         let anchor = Spot { at: self.sel.anchor, after: false };
         let pressed = self.pressed.unwrap_or(Pressed { spot: anchor, clicks: 1, extends: None });
         let start = self.on_a_character(pressed.spot);
-        let extends = pressed.extends.map(|sel| self.clamp(sel));
+        let extends = pressed.extends.map(|sel| Selection { anchor: self.whole_character(sel.anchor), ..sel });
         self.go_on(Pressed { spot: start, extends, ..pressed }, self.on_a_character(spot));
     }
 
@@ -82,7 +82,8 @@ impl Editor {
                 let i = stops.partition_point(|stop| *stop < spot.at);
                 let first = if i > 0 && (!spot.after || i + 1 == stops.len()) { i - 1 } else { i };
                 let kind = |i: usize| group(self.words, &self.text, stops[i], stops[i + 1]);
-                let same = |i: &usize| kind(*i) == kind(first);
+                let wanted = kind(first);
+                let same = |i: &usize| kind(*i) == wanted;
                 let from = (0..first).rev().take_while(same).last().unwrap_or(first);
                 let to = (first..stops.len() - 1).take_while(same).last().unwrap_or(first);
                 stops[from]..stops[to + 1]
