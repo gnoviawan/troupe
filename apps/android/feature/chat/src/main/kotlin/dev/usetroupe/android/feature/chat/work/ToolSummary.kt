@@ -24,7 +24,7 @@ data class ToolCallSummary(
 
 /**
  * One run's rolled-up label and summed diff counts (`ToolActivitySummary`). [shorter] is for a line that
- * has no room for the label: with one sum for all the files that changed, then that sum alone.
+ * has no room for the label: the count of a file that is named, one sum for all the files that changed, that sum alone.
  */
 data class ToolActivitySummary(val label: String, val added: Int, val removed: Int, val shorter: List<String> = emptyList())
 
@@ -93,6 +93,12 @@ private fun diffInfo(content: List<ToolCallContent>): DiffInfo {
         }
     }
     return DiffInfo(path, added, removed, hasDiff)
+}
+
+/** The lines a call changed. A restored one carries no diff; the host's durable summary has its counts. */
+private fun changedLines(call: WorkToolCall): LineStat? {
+    val diff = diffInfo(call.content)
+    return if (diff.hasDiff) LineStat(diff.added, diff.removed) else call.diffStat
 }
 
 /**
@@ -190,14 +196,13 @@ fun describeToolCall(call: WorkToolCall): ToolCallSummary {
         "read", "delete", "move" -> {
             val path = toolCallPath(call)
             val primary = if (path != null) baseName(path) else title ?: "file"
-            ToolCallSummary(verb, primary, if (kind == "read") lineRange(input) else null)
+            // The lines of a deleted or moved file count in the sum of its turn; its own line does not say them.
+            ToolCallSummary(verb, primary, if (kind == "read") lineRange(input) else null, if (kind == "read") null else changedLines(call))
         }
         "edit" -> {
-            val diff = diffInfo(call.content)
             val path = toolCallPath(call)
             val primary = if (path != null) baseName(path) else title ?: "file"
-            // Restored calls carry no diff content; the host's durable summary has the counts.
-            val stat = if (diff.hasDiff) LineStat(diff.added, diff.removed) else call.diffStat
+            val stat = changedLines(call)
             val detail = stat?.let { if (it.removed > 0) "+${it.added} −${it.removed}" else "+${it.added}" }
             ToolCallSummary(verb, primary, detail, stat)
         }
@@ -264,22 +269,31 @@ private const val MAX_ACTIVITY_PHRASES = 4
  * Roll calls into one categorized line, "Ran 2 commands, created 1 file", plus summed diff counts.
  * A thought count leads; phrases keep first-occurrence order; past four the label ends
  * ", and N more" where N counts the hidden calls. The calls that are still [running] count apart, in
- * the present: "ran 2 commands, running 1 command". Null with neither calls nor thoughts
+ * the present: "ran 2 commands, running 1 command". One file alone has its name, "Edited login.spec.ts",
+ * and is counted only where the name does not fit. Null with neither calls nor thoughts
  * (`summarizeToolActivity`, `tool-call-summary.ts:502-531`; `summarize`, Rune `tool_call.rs`).
  */
 fun summarizeToolActivity(calls: List<WorkToolCall>, thoughts: Int = 0, running: (WorkToolCall) -> Boolean = { false }): ToolActivitySummary? {
     if (calls.isEmpty() && thoughts == 0) return null
     val stats = calls.mapNotNull { describeToolCall(it).diffStat }
-    val label = activityLabel(calls.groupBy { activityCategory(it) to running(it) }.mapValues { it.value.size to it.value.size }, thoughts)
+    val counted = activityLabel(calls.groupBy { activityCategory(it) to running(it) }.mapValues { it.value.size to it.value.size }, thoughts)
     val summed = calls.groupBy { (if (activityCategory(it) in FILE_CHANGES) ActivityCategory.FileEdited else activityCategory(it)) to running(it) }
         .mapValues { (key, same) -> (if (key.first == ActivityCategory.FileEdited) changedFiles(same) else same.size) to same.size }
     val oneKind = calls.map(::activityCategory).filter { it in FILE_CHANGES }.distinct().size < 2
     val changes = summed.filterKeys { it.first == ActivityCategory.FileEdited }
-    val shorter = listOfNotNull(activityLabel(summed, thoughts).takeUnless { oneKind }, activityLabel(changes, 0).takeIf { changes.isNotEmpty() })
+    val label = calls.singleOrNull()?.takeIf { thoughts == 0 }?.let { fileLabel(it, running(it)) } ?: counted
+    val shorter = listOfNotNull(counted, activityLabel(summed, thoughts).takeUnless { oneKind }, activityLabel(changes, 0).takeIf { changes.isNotEmpty() })
     return ToolActivitySummary(label, stats.sumOf { it.added }, stats.sumOf { it.removed }, shorter.filter { it != label }.distinct())
 }
 
 private val FILE_CHANGES = setOf(ActivityCategory.FileCreated, ActivityCategory.FileEdited, ActivityCategory.FileDeleted, ActivityCategory.FileMoved)
+
+/** "Edited login.spec.ts"; null for a call that is not about one file, or that does not name it. */
+private fun fileLabel(call: WorkToolCall, running: Boolean): String? {
+    val category = activityCategory(call).takeIf { it in FILE_CHANGES || it == ActivityCategory.FileRead } ?: return null
+    val name = toolCallPath(call)?.let(::baseName)?.trim()?.ifEmpty { null } ?: return null
+    return "${if (running) category.running else category.settled} $name".replaceFirstChar { it.uppercaseChar() }
+}
 
 /** A file that was created and then edited is one. */
 private fun changedFiles(calls: List<WorkToolCall>): Int = calls.mapNotNull(::toolCallPath).distinct().size + calls.count { toolCallPath(it) == null }

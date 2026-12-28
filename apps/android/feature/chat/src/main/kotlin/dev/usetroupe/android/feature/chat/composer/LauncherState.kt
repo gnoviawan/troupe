@@ -83,6 +83,8 @@ data class LauncherUiState(
     val branch: String? = null,
     /** The connectors that are on for the new chat, in the order the chip shows them. */
     val connectors: List<LauncherConnector> = emptyList(),
+    /** One stay of the composer with a draft, by identity. It is another one when the composer turns to another draft. */
+    val stay: Any? = null,
 ) {
     /** The project's folder is a git repository, so it has a branch chip. */
     val isGitRepo: Boolean get() = workspace != null || branch != null
@@ -135,6 +137,9 @@ fun canLaunch(state: LauncherUiState): Boolean {
 
 sealed interface LauncherEvent {
     data class DraftChanged(val draft: ComposerDraft) : LauncherEvent
+
+    /** Dictated [words] whose composer left before they were used: they are for the draft of [stay] ([LauncherUiState.stay]). */
+    data class Spoken(val words: String, val stay: Any?) : LauncherEvent
     data object Launch : LauncherEvent
     data object OpenAddSheet : LauncherEvent
     data object OpenProjects : LauncherEvent

@@ -167,7 +167,7 @@ fun callLine(key: String, call: WorkToolCall, stopped: Boolean = false): CallLin
             else -> toolIconName(call)
         },
         durationMs = if (!call.isRunning && started != null && ended != null && ended >= started) ended - started else null,
-        diff = summary.diffStat,
+        diff = summary.diffStat.takeIf { kind == "edit" },
         diffPath = if (kind == "edit" && call.status != ToolCallStatus.Failed) toolCallPath(call)?.trim()?.ifEmpty { null } else null,
         stopped = stopped,
     )
@@ -207,7 +207,7 @@ fun turnHeaderLabel(active: Boolean, startedAt: Long?, durationMs: Long?, nowMs:
     return if (duration != null) "Worked for $duration" else "Worked"
 }
 
-/** A step's time on the right: `1s`, `48s`, `1m 48s`. */
+/** [formatTurnDuration] of a time that is known: `1s`, `48s`, `1m 48s`. */
 fun formatStepDuration(ms: Long): String = formatTurnDuration(ms) ?: "0s"
 
 /** The turn's failed steps; a subagent's own end is its row's to tell. */

@@ -36,6 +36,7 @@ import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.commandToRead
 import dev.usetroupe.android.core.design.hairlineTop
 import dev.usetroupe.android.core.design.sheet.ReviewFact
 import dev.usetroupe.android.core.design.sheet.SheetRow
@@ -83,7 +84,7 @@ fun ConnectorScreen(
         )
         WorksWithRow(connector)
         if (connector.isCommand) {
-            ReviewFact(ConnectorsCopy.COMMAND.of(computer?.name), visible(connector.command.joinToString("\n")), code = true)
+            ReviewFact(ConnectorsCopy.COMMAND.of(computer?.name), commandToRead(connector.command.joinToString("\n")), code = true)
             RowNote(ConnectorsCopy.COMMAND_HOW.of(computer?.name))
         } else {
             if (watch == null) SheetRow(ConnectorsCopy.ADDRESS, chevron = true, enabled = state.canChange, onClick = onEdit)
@@ -146,7 +147,7 @@ private fun WorksWithRow(connector: SettingsConnector) {
     val second = when {
         works.not.isNotEmpty() -> "Not supported by ${works.not.joinToString()}"
         works.everyone -> "Every agent"
-        works.agents.isEmpty() -> "Agents say so when they start"
+        works.agents.isEmpty() -> ConnectorsCopy.WORKS_LATER
         else -> names
     }
     SheetRow(

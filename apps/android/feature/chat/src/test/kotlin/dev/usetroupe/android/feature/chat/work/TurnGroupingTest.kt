@@ -222,6 +222,29 @@ class TurnGroupingTest {
         assertTrue(isSubagentWaiting(asking, subagentStatus(asking, ParentTurn.Active, agentLive = true)))
     }
 
+    private fun unanswered(vararg items: TimelineItem, activeTurn: Boolean = false) =
+        latestUnansweredTurn(groupTurnActivity(items.toList(), activeTurn))?.let { it.key to it.text }
+
+    @Test
+    fun aTurnThatEndsInAStepIsUnansweredWithAllItsWords() {
+        val first = arrayOf<TimelineItem>(msg(user("u1")), msg(agent("a1", "Looking.")), call(tool("c1")), msg(agent("a2", "Done.")), call(tool("c2")))
+        assertEquals("activity:u1" to "Looking.\n\nDone.", unanswered(*first))
+        assertNull("an answer is the last thing", unanswered(*first, msg(agent("a3", "All green."))))
+        assertNull("it runs", unanswered(*first, activeTurn = true))
+        assertEquals("the newer turn runs", "activity:u1" to "Looking.\n\nDone.", unanswered(*first, msg(user("u2")), msg(agent("b1", "On it.")), activeTurn = true))
+        assertEquals("the newer turn says nothing", "activity:u1" to "Looking.\n\nDone.", unanswered(*first, msg(user("u2")), call(tool("c3"))))
+        assertNull("the newer turn has an answer", unanswered(*first, msg(user("u2")), msg(agent("b1", "Yes."))))
+        assertNull("no word at all", unanswered(msg(user("u1")), call(tool("c1"))))
+    }
+
+    @Test
+    fun aSteeredTurnIsUnansweredAsAWhole() {
+        val steer = msg(user("u2").copy(steered = true))
+        assertEquals("activity:u2" to "First.", unanswered(msg(user("u1")), msg(agent("a1", "First.")), call(tool("c1")), steer, call(tool("c2"))))
+        assertNull(unanswered(msg(user("u1")), msg(agent("a1", "First.")), call(tool("c1")), steer, call(tool("c2")), activeTurn = true))
+        assertNull("its answer came before the steer", unanswered(msg(user("u1")), call(tool("c1")), msg(agent("a1", "Yes.")), steer, call(tool("c2"))))
+    }
+
     @Test
     fun workTranscriptRowsKeepOnlyWorkWithItsTurnState() {
         val items = listOf(

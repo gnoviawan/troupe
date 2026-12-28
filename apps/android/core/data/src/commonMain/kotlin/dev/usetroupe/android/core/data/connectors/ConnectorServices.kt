@@ -113,7 +113,9 @@ class ConnectorServices(private val http: WorkspaceHttp) {
     suspend fun signedIn(url: String, started: ConnectorSignIn): ConnectorAnswer<Boolean> =
         ipc.post("$ROUTE/oauth/status", server(url), SignedIn.serializer()) { it.hasToken && it.tokenGeneration != started.generation }.answer()
 
-    suspend fun signOut(url: String): ConnectorAnswer<Unit> = ipc.unit("$ROUTE/oauth/disconnect", server(url)).answer()
+    /** Whether the computer keeps a sign-in to the server at [url], also an expired one. */
+    suspend fun keepsSignIn(url: String): ConnectorAnswer<Boolean> =
+        ipc.post("$ROUTE/oauth/status", server(url), SignedIn.serializer()) { it.hasToken }.answer()
 
     private fun server(url: String): JsonObject = buildJsonObject {
         put("projectId", HOST_ITSELF)

@@ -74,6 +74,7 @@ private fun LauncherUiState.card(placeholder: String) = ComposerCardState(
     enabled = enabled,
     // Of "New task in troupe-web" the project is the part that matters.
     shortPlaceholder = projectName.takeIf { enabled && placeholder == this.placeholder },
+    stay = stay,
 )
 
 /**
@@ -93,6 +94,7 @@ private fun launcherEvents(onEvent: (LauncherEvent) -> Unit): (ComposerCardEvent
 /** Null for Stop and Steer: no turn runs before the chat starts. */
 private fun ComposerCardEvent.toLauncher(): LauncherEvent? = when (this) {
     is ComposerCardEvent.DraftChanged -> LauncherEvent.DraftChanged(draft)
+    is ComposerCardEvent.Spoken -> LauncherEvent.Spoken(words, stay)
     ComposerCardEvent.Submit -> LauncherEvent.Launch
     ComposerCardEvent.Stop, ComposerCardEvent.Steer -> null
     ComposerCardEvent.OpenAdd -> LauncherEvent.OpenAddSheet

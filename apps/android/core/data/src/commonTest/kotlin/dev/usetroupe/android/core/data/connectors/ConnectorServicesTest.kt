@@ -86,6 +86,8 @@ class ConnectorServicesTest {
         assertEquals(ConnectorAnswer.Ok(true), services.signedIn("https://mcp.example.com", started))
         answers("""{"success":true,"data":{"hasToken":true,"tokenGeneration":3}}""")
         assertEquals(ConnectorAnswer.Ok(false), services.signedIn("https://mcp.example.com", started), "that is the one from before, which may be expired")
+        assertEquals(ConnectorAnswer.Ok(true), services.keepsSignIn("https://mcp.example.com"), "but the computer has it")
+        assertEquals("POST /mcp-servers/oauth/status" to Fixtures.json("""{"projectId":"","serverUrl":"https://mcp.example.com"}"""), lastCall())
     }
 
     @Test

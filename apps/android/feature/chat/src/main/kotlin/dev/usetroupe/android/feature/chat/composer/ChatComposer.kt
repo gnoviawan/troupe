@@ -136,10 +136,12 @@ private fun ComposerUiState.card() = ComposerCardState(
     enabled = enabled,
     canSteer = offersSteer,
     context = context,
+    stay = stay,
 )
 
 private fun ComposerCardEvent.toChat(): ComposerEvent = when (this) {
     is ComposerCardEvent.DraftChanged -> ComposerEvent.DraftChanged(draft)
+    is ComposerCardEvent.Spoken -> ComposerEvent.Spoken(words, stay)
     ComposerCardEvent.Submit -> ComposerEvent.Send
     ComposerCardEvent.Steer -> ComposerEvent.Steer
     ComposerCardEvent.Stop -> ComposerEvent.Stop
