@@ -233,9 +233,12 @@ internal class AnswerGate(private val guardMs: Long, private val haptics: Haptic
 
 /** The [AnswerGate] of [request], in a [DecisionCard] from the moment its buttons are on the screen. */
 @Composable
-internal fun rememberAnswerGate(request: Any, guardMs: Long = PERMISSION_ACTIVATION_GUARD_MS): AnswerGate {
+internal fun rememberAnswerGate(
+    request: Any,
+    guardMs: Long = PERMISSION_ACTIVATION_GUARD_MS,
+    clock: ButtonsClock? = LocalButtonsClock.current,
+): AnswerGate {
     val haptics = LocalHapticFeedback.current
-    val clock = LocalButtonsClock.current
     return remember(request, clock) { AnswerGate(guardMs, haptics, clock) }
 }
 

@@ -304,6 +304,39 @@ class AnsweringInTheChatTest {
     }
 
     @Test
+    fun anAnswerThatGoesThroughTakesTheWordsOfTheFailedOneAway() = runTest(main.dispatcher) {
+        ws.live("c1")
+        running()
+        model { copy(items = items + TranscriptItem.Permission(key = "perm:req-1", seq = 99, card = permission("allow_once" to "yes", "reject_once" to "no"))) }
+        val vm = open()
+        ws.permissionResult = PermissionResult.Failed(null, "timeout")
+        vm.onComposer(ComposerEvent.RespondPermission("req-1", "yes"))
+        runCurrent()
+        assertEquals("The answer was not sent.", (vm.composer.value.notice as ComposerNotice.TurnError).title)
+        ws.permissionResult = PermissionResult.Answered
+        vm.onComposer(ComposerEvent.RespondPermission("req-1", "yes"))
+        runCurrent()
+        assertNull(vm.composer.value.notice)
+    }
+
+    @Test
+    fun wordsAnswerTheRequestThatShowsAndNotTheQuestionBehindIt() = runTest(main.dispatcher) {
+        ws.live("c1")
+        running()
+        model {
+            copy(
+                items = items + TranscriptItem.Permission(key = "perm:req-1", seq = 99, card = permission("allow_once" to "yes", "reject_once" to "no")),
+                pendingQuestions = listOf(question("q1").copy(allowFreeText = true)),
+            )
+        }
+        val vm = open()
+        say(vm, "Do something else")
+        assertEquals(listOf<Pair<String, String?>>("req-1" to "no"), ws.answers)
+        assertTrue(ws.questionAnswers.isEmpty())
+        assertEquals(listOf("Do something else"), ws.submitted.map { it.third })
+    }
+
+    @Test
     fun wordsUnderAFormDeclineIt() = runTest(main.dispatcher) {
         ws.live("c1")
         running()
@@ -413,6 +446,26 @@ class AnsweringInTheChatTest {
         advanceTimeBy(10_500)
         runCurrent()
         assertEquals(InstallStep.Installing, vm.composer.value.install?.step)
+    }
+
+    @Test
+    fun anInstallThatWasAnsweredElsewhereIsSaidInItsOwnChat() = runTest(main.dispatcher) {
+        ws.live("c1")
+        model { copy(pendingInstalls = listOf(install())) }
+        val vm = open()
+        ws.installResult = InstallAnswerResult.AlreadyAnswered
+        ws.replies = CompletableDeferred()
+        vm.onComposer(ComposerEvent.Install(InstallEvent.Install))
+        runCurrent()
+        vm.show("c2")
+        model { copy(pendingInstalls = emptyList()) }
+        ws.replies?.complete(Unit)
+        runCurrent()
+        assertNull("another chat is on the screen", vm.composer.value.installOutcome)
+        assertNull(vm.composer.value.notice)
+        vm.show("c1")
+        runCurrent()
+        assertEquals("Already answered", (vm.composer.value.notice as ComposerNotice.TurnError).title)
     }
 
     @Test

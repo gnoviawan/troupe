@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
@@ -311,13 +312,18 @@ class DecisionRoomTest {
         assertEquals(emptyList<SemanticsNode>(), placed)
         SystemClock.sleep(500)
         room = Room(412, 420, 1f, keyboard = false)
+        ask = ask.copy(composer = ask.composer.copy(draft = ComposerDraft("Do something else")))
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Allow once").performClick()
-        assertEquals("it came under a finger that was there already", emptyList<ComposerEvent>(), events)
+        composeRule.onNodeWithTag("composer-send").performClick()
+        assertEquals("it came under a finger that was there already", emptyList<ComposerEvent>(), answers())
         SystemClock.sleep(500)
+        composeRule.onNodeWithTag("composer-send").performClick()
         composeRule.onNodeWithText("Allow once").performClick()
-        assertEquals(listOf<ComposerEvent>(ComposerEvent.RespondPermission("low", "allow-once")), events)
+        assertEquals(listOf(ComposerEvent.Send, ComposerEvent.RespondPermission("low", "allow-once")), answers())
     }
+
+    private fun answers() = events.filterNot { it is ComposerEvent.DraftChanged }
 
     private companion object {
         const val RUN = "Run this command?"

@@ -22,6 +22,8 @@ data class InstallAsk(
     val values: InstallValues = InstallValues.of(card.fields),
     /** The values the card's review was made of. */
     val reviewed: InstallValues = values,
+    /** The values a new review was asked for. */
+    val asked: InstallValues? = null,
     val step: InstallStep? = null,
     /** Required fields that were blank when the reader went on. */
     val missing: Set<String> = emptySet(),
@@ -43,7 +45,11 @@ data class InstallAsk(
     }
 
     /** The same request as the computer sends it now. A change ends the answer that was on its way. */
-    fun of(next: InstallCard): InstallAsk = if (next == card) this else copy(card = next, step = null, failure = null)
+    fun of(next: InstallCard): InstallAsk {
+        if (next == card) return this
+        val now = copy(card = next, step = null, failure = null)
+        return if (next.review == card.review || asked == null) now else now.copy(reviewed = asked, asked = null)
+    }
 }
 
 /** Typing is local. [Review], [Install] and [Decline] send an answer, one at a time ([reduce]). */
@@ -62,7 +68,7 @@ fun InstallAsk.reduce(event: InstallEvent): InstallAsk {
         InstallEvent.Decline -> copy(step = InstallStep.Declining, failure = null)
         InstallEvent.Review -> {
             val blank = values.missing(secretsToo = false)
-            if (blank.isEmpty()) copy(step = InstallStep.Reviewing, reviewed = values, failure = null) else copy(missing = blank)
+            if (blank.isEmpty()) copy(step = InstallStep.Reviewing, asked = values, failure = null) else copy(missing = blank)
         }
         InstallEvent.Install -> {
             val blank = values.missing()

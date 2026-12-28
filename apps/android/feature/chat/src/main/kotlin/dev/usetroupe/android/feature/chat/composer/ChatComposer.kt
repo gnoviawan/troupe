@@ -66,7 +66,8 @@ fun ChatComposer(
         val inputFocus = remember { FocusRequester() }
         val asking = state.asking
         // Send answers what waits, so it is no quicker with a new request than the buttons of that are.
-        val gate = asking?.let { rememberAnswerGate(it.requestId, it.guardMs) }
+        val clock = remember(asking?.requestId) { ButtonsClock() }
+        val gate = asking?.let { rememberAnswerGate(it.requestId, it.guardMs, clock) }
         Composer(
             state = state.card(),
             onEvent = { event ->
@@ -80,7 +81,7 @@ fun ChatComposer(
                 state.notice?.let { NoticeCard(it, state.agentName, onEvent) }
                 if (state.queue.isNotEmpty()) PromptQueuePanel(state.queue, onEvent)
             },
-            tray = waiting(state, onEvent, onOwnWords = { inputFocus.requestFocus() }),
+            tray = waiting(state, clock, onEvent, onOwnWords = { inputFocus.requestFocus() }),
             dock = dock,
             band = {
                 state.notice?.let { NoticeDock(it, onEvent) }
@@ -94,7 +95,7 @@ fun ChatComposer(
  * What the agent waits on, one at a time: the next one shows once this one is answered. Each is keyed by its
  * request, so nothing of it (how far it was scrolled, when it came) goes over to the next.
  */
-private fun waiting(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit, onOwnWords: () -> Unit): (@Composable () -> Unit)? {
+private fun waiting(state: ComposerUiState, clock: ButtonsClock, onEvent: (ComposerEvent) -> Unit, onOwnWords: () -> Unit): (@Composable () -> Unit)? {
     val typing = !state.draft.isBlank
     val permission = state.permission
     val question = state.question
@@ -102,19 +103,19 @@ private fun waiting(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit, on
     val install = state.install
     val outcome = state.installOutcome
     return when {
-        permission != null -> tray(permission.requestId) { PermissionPrompt(permission, onEvent, state.project, typing) }
-        question != null -> tray(question.requestId) {
+        permission != null -> tray(permission.requestId, clock) { PermissionPrompt(permission, onEvent, state.project, typing) }
+        question != null -> tray(question.requestId, clock) {
             QuestionPanel(question, onEvent = { onEvent(ComposerEvent.Question(it)) }, onOwnWords = onOwnWords, typing = typing)
         }
-        form != null -> tray(form.requestId) { ElicitationPrompt(form, onEvent = { onEvent(ComposerEvent.Elicitation(it)) }, typing = typing) }
-        install != null -> tray(install.requestId) { InstallPrompt(install, onEvent, typing) }
-        outcome != null -> tray(outcome.requestId) { InstallOutcomeCard(outcome) { onEvent(ComposerEvent.CloseOutcome(outcome.requestId)) } }
+        form != null -> tray(form.requestId, clock) { ElicitationPrompt(form, onEvent = { onEvent(ComposerEvent.Elicitation(it)) }, typing = typing) }
+        install != null -> tray(install.requestId, clock) { InstallPrompt(install, onEvent, typing) }
+        outcome != null -> tray(outcome.requestId, clock) { InstallOutcomeCard(outcome) { onEvent(ComposerEvent.CloseOutcome(outcome.requestId)) } }
         else -> null
     }
 }
 
-private fun tray(request: String, content: @Composable () -> Unit): @Composable () -> Unit = {
-    key(request) { CompositionLocalProvider(LocalButtonsClock provides remember { ButtonsClock() }, content = content) }
+private fun tray(request: String, clock: ButtonsClock, content: @Composable () -> Unit): @Composable () -> Unit = {
+    key(request) { CompositionLocalProvider(LocalButtonsClock provides clock, content = content) }
 }
 
 private class Asking(val requestId: String, val guardMs: Long)

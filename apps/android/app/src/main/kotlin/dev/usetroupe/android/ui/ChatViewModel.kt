@@ -212,6 +212,10 @@ private data class ComposerLocal(
     /** A message that did not go out is back, ahead of what was typed since. */
     fun with(back: Returned): ComposerLocal =
         copy(draft = back.draft?.backBefore(draft) ?: draft, localError = back.message, localErrorTitle = back.title)
+
+    /** An answer goes out: that one before it did not is no news any more. */
+    fun answersAgain(): ComposerLocal =
+        if (ChatViewModel.QUESTION_FAILED == localErrorTitle || ChatViewModel.QUESTION_FAILED == localError) copy(localError = null) else this
 }
 
 /** The work surface state this device owns: which diffs the user opened, stops in flight. */
@@ -917,8 +921,8 @@ class ChatViewModel(
         val id = chatId.value?.let(::SessionId) ?: return
         when (event) {
             ComposerEvent.Send -> {
-                // A waiting question that takes free text: the draft is the answer in your own words (v2 `D2`).
-                val ownWords = current.question?.takeIf { current.draft.attachments.isEmpty() }?.answerInOwnWords(current.draft.readableText())
+                // A question that shows and takes free text: the draft is the answer in your own words (v2 `D2`).
+                val ownWords = current.question?.takeIf { current.permission == null && current.draft.attachments.isEmpty() }?.answerInOwnWords(current.draft.readableText())
                 when {
                     ownWords == null -> sendInstead(ws, id, current)
                     ownWords.submit -> {
@@ -948,7 +952,7 @@ class ChatViewModel(
             is ComposerEvent.RespondPermission -> if (event.requestId !in local.value.permissionsSent) onPermission(ws, id, event)
             is ComposerEvent.Question -> onQuestion(ws, id, next.question ?: return, event.event)
             is ComposerEvent.Elicitation -> onElicitation(ws, id, next.elicitation ?: return, event.event)
-            is ComposerEvent.Install -> if (current.install?.step == null) next.install?.let { onInstall(ws, it) }
+            is ComposerEvent.Install -> if (current.install?.step == null) next.install?.let { onInstall(ws, id, it) }
             ComposerEvent.AskToMakeChanges -> sessions.activeHostId.value?.let(sessions::askToMakeChanges)
             ComposerEvent.RetryTurn -> when {
                 local.value.localError == null -> retryLastTurn()
@@ -972,7 +976,7 @@ class ChatViewModel(
         val composed = current.draft.prompt(current.assist.skills)
         val refuse = refusal(ws, id, current)
         if (refuse == null || composed !is ComposeResult.Ready) return sendComposed(ws, id, composed, restore = current.draft)
-        local.update { it.copy(answering = current.draft) }
+        local.update { it.answersAgain().copy(answering = current.draft) }
         viewModelScope.launch {
             val refusal = refuse()
             // Leaving the chat empties the field, and it stays empty when the chat opens again.
@@ -1036,18 +1040,22 @@ class ChatViewModel(
     /** Answers a permission request. Its buttons are off until the computer has it, also when the chat is left in between. */
     private suspend fun answerPermission(ws: HostWorkspace, id: SessionId, requestId: String, optionId: String?): PermissionResult {
         val card = transcriptModel()?.pendingPermissions?.firstOrNull { it.requestId == requestId }
-        local.update { it.copy(permissionsSent = it.permissionsSent + (requestId to PermissionAnswer(optionId))) }
+        local.update { it.answersAgain().copy(permissionsSent = it.permissionsSent + (requestId to PermissionAnswer(optionId))) }
         val result = ws.answerPermission(requestId, card?.agentId ?: ws.agentFor(id), optionId)
         local.update { it.copy(permissionsSent = it.permissionsSent - requestId) }
         return result
     }
 
     /** Sends [ask]'s answer. The card changes or leaves by the computer's own event; without one it can be used again. */
-    private fun onInstall(ws: HostWorkspace, ask: InstallAsk) {
+    private fun onInstall(ws: HostWorkspace, id: SessionId, ask: InstallAsk) {
         val answer = ask.answer ?: return
         viewModelScope.launch {
             val result = ws.answerInstall(ask.card, answer)
             if (result == InstallAnswerResult.Sent) delay(INSTALL_WAIT_MS)
+            if (id.value != chatId.value) {
+                if (result == InstallAnswerResult.AlreadyAnswered) giveBack(id.value, Returned(ANSWERED_ELSEWHERE, ANSWERED_ELSEWHERE_WHY))
+                return@launch
+            }
             local.update { l ->
                 val gone = if (result == InstallAnswerResult.AlreadyAnswered) ask.card.answeredElsewhere() else l.installGone
                 val waits = transcriptModel()?.pendingInstalls.orEmpty().any { it.requestId == ask.requestId }
@@ -1074,7 +1082,7 @@ class ChatViewModel(
             QuestionEvent.Cancel -> null
             else -> return
         }
-        local.update { it.copy(question = question.copy(submitting = true)) }
+        local.update { it.answersAgain().copy(question = question.copy(submitting = true)) }
         viewModelScope.launch {
             val card = transcriptModel()?.pendingQuestions?.firstOrNull { it.questionId == question.requestId }
             val result = ws.answerQuestion(question.requestId, card?.agentId ?: ws.agentFor(id), values)
@@ -1097,7 +1105,7 @@ class ChatViewModel(
             }
             else -> return
         }
-        local.update { it.copy(elicitation = form.copy(submitting = true)) }
+        local.update { it.answersAgain().copy(elicitation = form.copy(submitting = true)) }
         viewModelScope.launch {
             val card = transcriptModel()?.pendingElicitations?.firstOrNull { it.requestId == form.requestId }
             val agent = card?.agentId ?: ws.agentFor(id)

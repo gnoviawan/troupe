@@ -93,6 +93,11 @@ class DecisionsComposerTest {
         val changed = filled.type("url", "postgres://other")
         assertNull("another address needs another review", changed.review)
         assertNull(changed.reduce(InstallEvent.Install).step)
+        val again = changed.reduce(InstallEvent.Review)
+        assertNull("the review of the first address is not shown for the other one", again.review)
+        assertNull("also when no new one came", again.copy(step = null, failure = "Try again.").review)
+        assertNull(again.of(again.card.copy(error = "It did not answer.")).review)
+        assertEquals("docker", again.of(again.card.copy(review = again.card.review!!.copy(planId = "plan-2"))).review?.command)
         assertFalse(InstallEvent.Type("password", "hunter2").toString().contains("hunter2"))
         assertFalse(filled.toString().contains("hunter2"))
     }
