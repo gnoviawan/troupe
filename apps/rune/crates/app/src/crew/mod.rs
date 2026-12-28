@@ -337,6 +337,11 @@ mod works;
 mod works_card;
 mod works_group;
 pub(crate) use works_group::watched as watched_talk;
+mod works_group_scenes;
+pub use works_group_scenes::{
+    code_until_away_scene, group_until_away_code_scene, group_until_away_light_scene, group_until_away_scene, group_until_detailed_scene,
+    group_until_hand_offs_scene, until_away_scene, until_hand_offs_scene,
+};
 mod works_scenes;
 pub use works_scenes::{
     code_until_scene, group_until_scene, until_between_scene, until_done_scene, until_done_unchecked_scene, until_last_look_scene,

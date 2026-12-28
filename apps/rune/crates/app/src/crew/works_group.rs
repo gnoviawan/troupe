@@ -192,6 +192,11 @@ pub(super) fn away<'a>(s: &'a State, talk: &'a str) -> impl Iterator<Item = &'a 
     ui.list.all().iter().filter(move |work| ui.row.away.contains(&work.id) && talk_of(work) == talk)
 }
 
+/// The card of `id` is scrolled away, for a scene that is drawn before anything was laid out.
+pub(super) fn set_away(s: &mut State, id: &str) {
+    s.crew_ui.works.row.away.insert(id.to_owned());
+}
+
 /// A button for each of them. The row goes to the first that needs the person, unless it goes to
 /// another button already.
 pub(super) fn buttons(s: &State, look: Look, talk: &str, mut goes: bool) -> Vec<El> {
@@ -324,3 +329,7 @@ impl State {
         asked
     }
 }
+
+#[cfg(test)]
+#[path = "works_group_tests.rs"]
+mod tests;

@@ -9,8 +9,8 @@ use crate::State;
 
 const MINUTE: i64 = 60_000;
 /// Bima's own chat, and the turn in which the job began.
-const CHAT: &str = "crew-bima";
-const FOUND_TWO: &str = "I have two of the five so far:\n\n- **Koperasi Gayo Mandiri**, Rp 98.000 per kg, 20 kg at least\n- **Takengon Beans**, Rp 104.000 per kg, 10 kg at least\n\nThree more write their prices only when somebody asks.";
+pub(super) const CHAT: &str = "crew-bima";
+pub(super) const FOUND_TWO: &str = "I have two of the five so far:\n\n- **Koperasi Gayo Mandiri**, Rp 98.000 per kg, 20 kg at least\n- **Takengon Beans**, Rp 104.000 per kg, 10 kg at least\n\nThree more write their prices only when somebody asks.";
 
 fn part(text: &str) -> Value {
     json!({"text": text, "done": false})
@@ -73,13 +73,13 @@ pub(crate) fn at_end(parts: &[Value]) -> Value {
 }
 
 /// What the computer tells of the jobs.
-fn works(s: &mut State, works: &[Value]) {
+pub(super) fn works(s: &mut State, works: &[Value]) {
     s.session.status = client::link::Status::Live;
     s.crew_works_watched(&json!({"works": works}), false);
 }
 
 /// Bima's own chat. While he works, his chat says so.
-fn talk(s: &mut State, works_now: bool) {
+pub(super) fn talk(s: &mut State, works_now: bool) {
     super::group_scenes::crew(s, super::group_scenes::groups());
     s.crew.enter(CrewPage::Member { id: "bima".into() });
     s.crew.member_chat = MemberChat::Open { member_id: "bima".into(), chat_id: CHAT.into() };
