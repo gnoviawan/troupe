@@ -316,20 +316,30 @@ fn a_message_that_the_host_was_too_busy_for_runs_before_the_ones_after_it() {
     assert!(queue[0].contains("message-0;") && queue[1].contains("message-1;"), "{queue:?}");
 }
 
-#[test]
-fn a_switch_armed_during_a_launch_waits_for_its_first_prompt() {
+/// A chat whose launch waits, with a switch that was armed just before.
+fn armed_in_a_launch() -> World {
     let mut world = World::new(false);
     world.apply(Event::HoldForLaunch("s1".into()));
-    assert!(world.state.switch_blocked_besides_turn("s1").is_some_and(|why| why.contains("still starting up")));
-    // The switch was armed all the same, just before.
     world.state.sessions.get_mut("s1").expect("a chat").rest.insert("switching".into(), json!({ "toConfigId": "cfg-b" }));
-    let blocks = |text: &str| vec![json!({ "type": "text", "text": text })];
-    world.apply(Event::SendPromptBlocks("s1".into(), blocks("meanwhile"), None));
+    world
+}
+
+#[test]
+fn a_switch_waits_for_a_launchs_first_prompt() {
+    let mut world = armed_in_a_launch();
+    assert!(world.state.switch_blocked_besides_turn("s1").is_some_and(|why| why.contains("still starting up")));
+    world.apply(Event::SendPrompt("s1".into(), "meanwhile".into()));
     assert!(world.prompts.is_empty(), "it neither overtakes the first prompt nor switches");
-    world.apply(Event::SendPromptBlocks("s1".into(), blocks("first"), Some(SendOptions { leads_queue: true, ..Default::default() })));
-    let (_, sent) = world.prompts.pop_front().expect("the first prompt goes to the chat's agent");
-    assert_eq!(sent, blocks("first"));
-    assert!(world.state.book.awaiting_launch.is_empty(), "and the queue is free");
+}
+
+#[test]
+fn a_launchs_first_prompt_goes_past_an_armed_switch_and_frees_the_queue() {
+    let mut world = armed_in_a_launch();
+    let first = vec![json!({ "type": "text", "text": "first" })];
+    world.apply(Event::SendPromptBlocks("s1".into(), first.clone(), Some(SendOptions { leads_queue: true, ..Default::default() })));
+    let (_, sent) = world.prompts.pop_front().expect("it goes to the agent that the chat started with");
+    assert_eq!(sent, first);
+    assert!(world.state.book.awaiting_launch.is_empty());
 }
 
 /// What can happen in a new chat while its launch still applies the launcher's picks.
