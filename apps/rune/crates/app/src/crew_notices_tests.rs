@@ -210,3 +210,50 @@ fn a_click_in_code_opens_the_member_there() {
         .collect();
     assert_eq!(opened, [&json!({ "memberId": "leo" })], "the member open before stays closed");
 }
+
+/// The notices of a new request that Raka's turn in Shop team made in his own chat, as an older
+/// host runs it, with `show` on screen. `loaded`: his chat hears of it before the ledger does.
+fn told_of_a_groups_request(loaded: bool, show: fn(&mut State)) -> usize {
+    let mut s = State::default();
+    crew::group_approval_scene(&mut s);
+    show(&mut s);
+    let mut list = ledger(&s);
+    list[0]["turnId"] = json!("crew-t-raka");
+    s.apply(requests_frame(list.clone()));
+    if loaded {
+        let session = json!({ "id": "crew-raka", "agentId": "assistant", "status": "active", "title": "Raka", "activeTurn": true, "openTurnId": null, "projectId": "p-a" });
+        s.session.chat.acp.sessions.insert("crew-raka".into(), serde_json::from_value(session).expect("a session"));
+        s.notify_tick(1.0, true);
+        let permission = json!({ "requestId": "perm-new", "agentId": "assistant", "sessionId": "crew-raka", "options": [], "toolCall": null });
+        s.session.chat.acp.pending_permissions.insert("perm-new".into(), serde_json::from_value(permission).expect("a permission"));
+        s.notify_tick(2.0, true);
+    }
+    let mut new = list[0].clone();
+    new["requestId"] = json!("perm-new");
+    list.as_array_mut().expect("a list").push(new);
+    s.apply(requests_frame(list));
+    s.notify_tick(3.0, true);
+    s.notify.sent.len()
+}
+
+#[test]
+fn a_request_on_screen_in_its_group_does_not_ping() {
+    fn in_code(s: &mut State) {
+        s.crew.mode = WorkspaceMode::Code;
+        s.open_group_here("shop-team");
+    }
+    for loaded in [false, true] {
+        assert_eq!(told_of_a_groups_request(loaded, |_| {}), 0, "the group in Crew, loaded: {loaded}");
+        assert_eq!(told_of_a_groups_request(loaded, in_code), 0, "the group in Code, loaded: {loaded}");
+
+        let covered: fn(&mut State) = |s| {
+            in_code(s);
+            s.open_group_about("shop-team");
+        };
+        let elsewhere: fn(&mut State) = |s| s.open_crew_page(CrewPage::Schedule);
+        let unwatched: fn(&mut State) = |s| s.notify.focused = false;
+        for (place, show) in [("its settings", covered), ("Schedule", elsewhere), ("another window", unwatched)] {
+            assert_eq!(told_of_a_groups_request(loaded, show), 1, "{place} in front, loaded: {loaded}");
+        }
+    }
+}

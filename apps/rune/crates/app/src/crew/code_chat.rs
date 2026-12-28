@@ -70,6 +70,7 @@ impl State {
     /// The way back on an About page: to their chat in Crew, and in Code to what it opened over.
     pub(super) fn leave_about(&mut self) {
         if self.crew.mode == WorkspaceMode::Crew {
+            self.crew_address.up = true;
             self.close_crew_about();
             return;
         }

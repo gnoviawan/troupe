@@ -47,25 +47,28 @@ fn the_other_routes_are_no_crew_page() {
 #[test]
 fn back_never_leads_down_again() {
     // A page opened from Today, and its arrow back.
-    assert_eq!(step("#/crew/activity", "#/crew", Some("#/crew"), true), Write::Back("#/crew".into()));
+    assert_eq!(step("#/crew/activity", "#/crew", &["#/crew".into()], true), Write::Back("#/crew".into()));
     // A member's settings close with a button of their own.
-    assert_eq!(step("#/crew/m/leo/about", "#/crew/m/leo", Some("#/crew/m/leo"), false), Write::Back("#/crew/m/leo".into()));
+    assert_eq!(step("#/crew/m/leo/about", "#/crew/m/leo", &["#/crew/m/leo".into()], false), Write::Back("#/crew/m/leo".into()));
     // Opened from a link: there is nothing behind, and the link's page is not left there.
-    assert_eq!(step("#/crew/m/leo", "#/crew/people", None, true), Write::Replace("#/crew/people".into()));
+    assert_eq!(step("#/crew/m/leo", "#/crew/people", &[], true), Write::Replace("#/crew/people".into()));
     // To Code, whose root can have no hash.
-    assert_eq!(step("#/crew/m/leo", "#/", Some(""), true), Write::Back("#/".into()));
-    assert_eq!(step("#/crew/m/leo", "#/", None, true), Write::Push("#/".into()));
+    assert_eq!(step("#/crew/m/leo", "#/", &["".into()], true), Write::Back("#/".into()));
+    assert_eq!(step("#/crew/m/leo", "#/", &[], true), Write::Push("#/".into()));
+    // Settings close over the pages of them the user looked at.
+    let settings = ["#/crew/m/leo".to_owned(), "#/crew/settings/approvals".to_owned()];
+    assert_eq!(step("#/crew/settings/apps", "#/crew/m/leo", &settings, true), Write::Back("#/crew/m/leo".into()));
 }
 
 #[test]
 fn a_page_the_user_opens_is_a_new_entry() {
-    assert_eq!(step("#/crew", "#/crew/m/leo", None, false), Write::Push("#/crew/m/leo".into()));
-    assert_eq!(step("#/crew/schedule", "#/crew", Some("#/crew"), false), Write::Push("#/crew".into()), "a tab");
-    assert_eq!(step("#/c/a", "#/crew", Some("#/"), false), Write::Push("#/crew".into()));
+    assert_eq!(step("#/crew", "#/crew/m/leo", &[], false), Write::Push("#/crew/m/leo".into()));
+    assert_eq!(step("#/crew/schedule", "#/crew", &["#/crew".into()], false), Write::Push("#/crew".into()), "a tab");
+    assert_eq!(step("#/c/a", "#/crew", &["#/".into()], false), Write::Push("#/crew".into()));
 }
 
 #[test]
 fn the_hire_form_leaves_no_entry() {
-    assert_eq!(step("#/crew/hire", "#/crew/m/ana", Some("#/crew"), false), Write::Replace("#/crew/m/ana".into()));
-    assert_eq!(step("#/crew/hire", "#/crew", Some("#/crew"), true), Write::Back("#/crew".into()));
+    assert_eq!(step("#/crew/hire", "#/crew/m/ana", &["#/crew".into()], false), Write::Replace("#/crew/m/ana".into()));
+    assert_eq!(step("#/crew/hire", "#/crew", &["#/crew".into()], true), Write::Back("#/crew".into()));
 }

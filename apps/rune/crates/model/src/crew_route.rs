@@ -1,6 +1,6 @@
 //! The addresses of the Crew workspace, `#/crew/…`: a page's address survives a reload, can be
 //! sent to another device, and moves with the browser's Back and Forward. [`chat_route`] has the
-//! ones of Code's chats.
+//! ones of Code's chats, and [`code_route`](crate::code_route) the ones of its groups.
 
 use crate::chat_route::{Write, decode, encode, hash_path};
 
@@ -100,17 +100,20 @@ impl Place {
     }
 }
 
-/// How the address follows the app from the page at `from` to the one at `to`. `last` is the
-/// address of the entry before this one, and `up` is true after a press on a page's back arrow.
+/// How the address follows the app from the page at `from` to the one at `to`. `behind` has the
+/// addresses of the entries before this one, newest last, and `up` is true after a press on a
+/// page's back arrow.
 ///
 /// Going up to the page a page belongs to, when that page is the entry before, is the browser's
-/// own Back: a new entry there would make Back lead down again. A back arrow never adds an entry,
+/// own Back: a new entry there would make Back lead down again. A back arrow goes back to the entry
+/// of the page it opens, over the ones the user looked at since. It never adds an entry,
 /// and neither does leaving the hire form, which Back must not open empty.
 #[must_use]
-pub fn step(from: &str, to: &str, last: Option<&str>, up: bool) -> Write {
+pub fn step(from: &str, to: &str, behind: &[String], up: bool) -> Write {
     let here = Place::of(from);
     let parent = here.as_ref().and_then(Place::parent).is_some_and(|parent| parent.hash() == to);
-    if (up || parent) && last.is_some_and(|last| same(last, to)) {
+    let last = behind.last().is_some_and(|last| same(last, to));
+    if parent && last || up && behind.iter().any(|entry| same(entry, to)) {
         return Write::Back(to.to_owned());
     }
     if here == Some(Place::Hire) || up && here.is_some() && Place::of(to).is_some() {
@@ -119,8 +122,9 @@ pub fn step(from: &str, to: &str, last: Option<&str>, up: bool) -> Write {
     Write::Push(to.to_owned())
 }
 
-/// The workspace root is `#/` and no hash at all.
-fn same(a: &str, b: &str) -> bool {
+/// Whether two addresses are one. The workspace root is `#/` and no hash at all.
+#[must_use]
+pub fn same(a: &str, b: &str) -> bool {
     let root = |hash: &str| if hash.is_empty() { "#/".to_owned() } else { hash.to_owned() };
     root(a) == root(b)
 }

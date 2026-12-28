@@ -186,9 +186,18 @@ impl State {
             // A half-filled hire is in memory only, and its page is nothing without it.
             places.retain(|place| page_of(&place.tab) != Some(&CrewTab::Hire) || self.code_hiring());
             log::info!("[crew] {} tabs are back in Code", places.len());
+            // The chat the address names was opened by it, maybe before these tabs came.
+            let linked = model::chat_route::session_of(&self.url_hash());
+            let linked = linked.filter(|chat| self.routed_chat().as_ref() == Some(chat));
             self.session
                 .workspace
                 .step(Event::RestoreCrewGroupTabs(places));
+            if let Some(chat) = linked.filter(|chat| self.routed_chat().as_ref() != Some(chat)) {
+                self.session
+                    .workspace
+                    .step(Event::AddAgentChatTab(chat, None));
+            }
+            self.session.chat_route.code.forget_front();
             self.close_gone_group_tabs();
         }
         self.keep_group_tabs();

@@ -100,7 +100,7 @@ fn top(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: b
                 .min_w(side)
                 .min_h(side)
                 .key("crew-group-about-back")
-                .on_press(|s: &mut State| s.close_group_about()),
+                .on_press(|s: &mut State| s.leave_group_about()),
         );
     if let Some(edit) = &s.crew_ui.groups.name {
         let (enter, save) = (group.id.clone(), group.id.clone());
