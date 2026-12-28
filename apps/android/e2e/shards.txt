@@ -113,5 +113,9 @@ connectors-composer 7 95
 # shard 9 (V17)
 install-request 9 110
 
+# shard 7 (V31)
+connectors-settings 7 120
+connector-sign-in 7 60
+
 # shard 5 (V22)
 swipe-archive 5 110

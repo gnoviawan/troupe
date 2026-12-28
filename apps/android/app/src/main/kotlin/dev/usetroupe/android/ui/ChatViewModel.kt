@@ -219,8 +219,8 @@ private data class ComposerLocal(
     val install: InstallAsk? = null,
     /** An install request another device answered first, until it is put away. */
     val installGone: InstallOutcome? = null,
-    /** The ended install request that was put away. */
-    val installSeen: String? = null,
+    /** The ended install requests that were put away. They stay so when the chat is opened again. */
+    val installsSeen: Set<String> = emptySet(),
     /** The chats whose words go out once the computer has the no to the request in their way. */
     val answering: Set<String> = emptySet(),
     /** The answers to permission requests that are on their way, by request. */
@@ -818,7 +818,7 @@ class ChatViewModel(
         chatId.value = id
         val back = id?.let { returned.remove(it) }
         val kept = if (continuing) local.value else with(local.value) {
-            ComposerLocal(dismissedError = id?.let(refused::get), permissionsSent = permissionsSent, answering = answering, notStopped = notStopped)
+            ComposerLocal(dismissedError = id?.let(refused::get), permissionsSent = permissionsSent, answering = answering, installsSeen = installsSeen, notStopped = notStopped)
         }
         local.value = if (back == null) kept else kept.with(back)
         workLocal.update { it.copy(stopping = emptySet()) }
@@ -1049,7 +1049,7 @@ class ChatViewModel(
                 install = next.install ?: l.install,
                 installGone = l.installGone?.takeIf { event != ComposerEvent.CloseOutcome(it.requestId) },
                 // How it ended can still come after "Already answered" was put away.
-                installSeen = if (event is ComposerEvent.CloseOutcome && current.installOutcome != l.installGone) event.requestId else l.installSeen,
+                installsSeen = if (event is ComposerEvent.CloseOutcome && current.installOutcome != l.installGone) l.installsSeen + event.requestId else l.installsSeen,
                 assist = next.assist.local,
             ).let { if (event == ComposerEvent.CancelEdit) it.editEnded() else it }
         }
@@ -1668,7 +1668,7 @@ class ChatViewModel(
             }
             .copy(account = words.use(i.usage.accounts, chat?.projectId, chat?.id, i.usage.runsOn), computer = view.computer)
         val permission = i.model?.pendingPermissions?.firstOrNull()?.let { ChatMapping.permission(it, agentName, entry?.templateId ?: agentKey).copy(sent = l.permissionsSent[it.requestId]) }
-        val ended = i.model?.installEnded?.takeIf { it.requestId != l.installSeen }
+        val ended = i.model?.installEnded?.takeIf { it.requestId !in l.installsSeen }
         return ComposerUiState(
             draft = l.draft,
             picker = picker,
@@ -1688,7 +1688,7 @@ class ChatViewModel(
             install = i.model?.pendingInstalls?.firstOrNull()?.let { card ->
                 l.install?.takeIf { it.requestId == card.requestId }?.of(card) ?: InstallAsk(card, computer, agentName)
             },
-            installOutcome = l.installGone?.takeIf { it.requestId != ended?.requestId } ?: ended?.words(computer),
+            installOutcome = l.installGone?.takeIf { it.requestId != ended?.requestId } ?: ended?.words(),
             folder = chat?.cwd?.takeIf { it.isNotBlank() },
             project = projectOf(i)?.name.takeIf { chat?.quick != true },
             notice = notice,

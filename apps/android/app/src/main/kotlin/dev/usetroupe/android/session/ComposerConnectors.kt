@@ -51,7 +51,8 @@ interface ComposerConnectors {
 
     suspend fun finishSignIn(callbackUrl: String): ConnectorAnswer<Unit>
 
-    suspend fun signedIn(url: String): ConnectorAnswer<Boolean>
+    /** Whether [started] ended in a sign-in. */
+    suspend fun signedIn(url: String, started: ConnectorSignIn): ConnectorAnswer<Boolean>
 }
 
 internal class HostComposerConnectors(private val host: HostConnectors, private val agents: AgentsRepository) : ComposerConnectors {
@@ -75,5 +76,5 @@ internal class HostComposerConnectors(private val host: HostConnectors, private 
     override suspend fun restart(chat: ChatSummary, gate: SwitchGateInputs, mayStopWork: Boolean) = host.chats.restart(chat, gate, mayStopWork)
     override suspend fun startSignIn(url: String) = host.services.startSignIn(url)
     override suspend fun finishSignIn(callbackUrl: String) = host.services.finishSignIn(callbackUrl)
-    override suspend fun signedIn(url: String) = host.services.signedIn(url)
+    override suspend fun signedIn(url: String, started: ConnectorSignIn) = host.services.signedIn(url, started)
 }

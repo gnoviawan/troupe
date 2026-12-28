@@ -27,6 +27,8 @@
  *                          waits up to 30 s for the handoff turn: {sessionId, sourceId, summaryText}
  *   POST /connectors/seed?servers=1   the host's connector list: one program and one address that are on,
  *                          and one program that is off. No parameter: an empty list. {ids}
+ *                          servers=sign-in: one that wants a sign-in at the provider in
+ *                          `fake-provider.ts`, new each time
  *   POST /server/stop      kill the server (SIGTERM, then SIGKILL)
  *   POST /server/start     start it again on the same port and state
  *   POST /server/restart?downMs=10000   stop now, start after downMs, answer at once
@@ -118,12 +120,16 @@ import { promisify } from 'node:util'
 import { WS_PROTOCOL_VERSION } from '../../../src/shared/types/generated/protocol'
 import { seededServerArgs } from '../../../tests/e2e/seeded-server-args'
 import { freshState, type Mode } from './fake-gh/scenario'
+import { FakeProvider } from './fake-provider'
 import { SecondDevice } from './second-device'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..')
 const SERVER_BIN = resolve(REPO_ROOT, required('TROUPE_SERVER_BIN'))
 const PORT = Number(process.env.E2E_PORT ?? 8188)
 const CONTROL_PORT = Number(process.env.E2E_CONTROL_PORT ?? 8190)
+/** The fake sign-in provider: what the computer calls, and the page the person sees. */
+const PROVIDER_PORT = Number(process.env.E2E_PROVIDER_PORT ?? 8192)
+const PROVIDER_PAGE_PORT = Number(process.env.E2E_PROVIDER_PAGE_PORT ?? 8193)
 const PUBLIC_BASE = process.env.E2E_PUBLIC_BASE ?? `http://10.0.2.2:${PORT}`
 const OUT = resolve(process.env.E2E_OUT ?? 'android-e2e-out')
 const TOKEN = 'android-e2e-token'
@@ -422,6 +428,7 @@ class Fixture {
   hostId = ''
   seededChat: { sessionId: string; title: string } | null = null
   gh: FakeGh | null = null
+  private provider: FakeProvider | null = null
   private tunnelSet = false
 
   async setup(): Promise<void> {
@@ -771,10 +778,20 @@ class Fixture {
   }
 
   /** The fake agent takes programs only, so a chat must start with the first and without the second. */
-  async seedConnectors(filled: boolean): Promise<{ ids: string[] }> {
+  async seedConnectors(servers: string | null): Promise<{ ids: string[] }> {
     const key = 'shared/lww/acp/mcp-servers'
-    const data = filled
-      ? [
+    if (servers === 'sign-in')
+      this.provider ??= await FakeProvider.start(PROVIDER_PORT, PROVIDER_PAGE_PORT)
+    const locked = {
+      id: 'e2e-locked',
+      type: 'http',
+      name: 'Locked',
+      url: this.provider?.newServer(),
+      headers: [],
+      enabled: true
+    }
+    const lists: Record<string, Record<string, unknown>[]> = {
+      '1': [
           {
             id: 'e2e-notes',
             type: 'stdio',
@@ -801,8 +818,10 @@ class Fixture {
             env: [],
             enabled: false
           }
-        ]
-      : []
+        ],
+      'sign-in': [locked]
+    }
+    const data = lists[servers ?? ''] ?? []
     const ws = await Ws.open()
     try {
       const current = await ws.request<{ revision?: number }>('store_read', { key })
@@ -1204,7 +1223,7 @@ async function main(): Promise<void> {
             return json(await fixture.switchChat(sessionId, url.searchParams.get('draft') ?? ''))
           }
           case 'POST /connectors/seed':
-            return json(await fixture.seedConnectors(url.searchParams.get('servers') === '1'))
+            return json(await fixture.seedConnectors(url.searchParams.get('servers')))
           case 'POST /skills':
             return json({ listed: await fixture.listsSkills() })
           case 'POST /subagents':

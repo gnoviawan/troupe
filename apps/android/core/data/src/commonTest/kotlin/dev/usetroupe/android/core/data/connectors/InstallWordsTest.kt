@@ -73,7 +73,7 @@ class InstallWordsTest {
     }
 
     private fun ended(outcome: String, name: String? = "Linear", steps: List<InstallNextStep> = emptyList()) =
-        InstallEnded("mcp-1", outcome, name, "id-1", steps, signInNeeded = false).words("Studio")
+        InstallEnded("mcp-1", outcome, name, "id-1", steps, signInNeeded = false).words()
 
     @Test
     fun everyEndHasWords() {
@@ -85,11 +85,12 @@ class InstallWordsTest {
             InstallOutcome(
                 "mcp-1",
                 "Linear is added",
-                listOf("Sign in to it on Studio: open Settings, then Connectors.", "Install uvx so `uvx` is available, then try the server again."),
+                listOf("Sign in to it: open Settings, then Connectors.", "Install uvx so `uvx` is available, then try the server again."),
             ),
             ended("installed", steps = steps),
         )
         assertEquals("Linear is already there", ended("already_exists").title)
+        assertEquals("Linear: the request ended", ended("unseen").title)
         assertEquals(InstallOutcome("mcp-1", "The connector was not added", listOf("Nothing was saved.")), ended("error", name = null))
     }
 }

@@ -43,7 +43,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.ownWidth
-import dev.usetroupe.android.feature.chat.transcript.cards.visible
+import dev.usetroupe.android.core.design.visible
 
 /** A label ending in `(Recommended)` loses the suffix and gains the quiet word (`question-panel.tsx:43-49`). */
 fun splitRecommended(label: String): Pair<String, Boolean> {

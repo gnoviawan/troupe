@@ -22,9 +22,12 @@ import dev.usetroupe.android.core.model.WsErrorCode
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -54,9 +57,15 @@ sealed interface ConnectorSave {
     /** Another device removed the connector. */
     data object Gone : ConnectorSave
 
+    /** Nothing was written: another device changed what the connector starts since the reader saw it. */
+    data object Changed : ConnectorSave
+
     /** The change is not in the list; the list shows what the computer has. */
     data class Failed(val code: String?, val message: String?) : ConnectorSave
 }
+
+/** Another thing for a connector to start or call: [to], made out of [from], which is what the reader saw. */
+class LaunchEdit(val from: ConnectorLaunch, val to: ConnectorLaunch)
 
 /** A removed connector and its place, to put it back. */
 data class RemovedConnector(val connector: Connector, internal val index: Int)
@@ -89,11 +98,11 @@ class ConnectorsRepository(
     private val _state = MutableStateFlow<ConnectorsState>(ConnectorsState.Loading)
     private val writes = Mutex()
 
-    /** The list as the host last sent it, and the change on its way there. */
+    /** The list as the host last sent it, and the changes on their way there, the oldest first. */
     private var host: StoredConnectors? = null
-    private var pending: ConnectorChange? = null
+    private val pending = ArrayList<ConnectorChange>()
 
-    /** The list the watch told while a change was on its way. */
+    /** The list the watch told while an answer was on its way. */
     private var told: StoredConnectors? = null
 
     /**
@@ -132,10 +141,21 @@ class ConnectorsRepository(
         return save(connector.id, ConnectorChanges.put(connector))
     }
 
-    /** Changes [id]'s name and what it starts or calls. */
-    suspend fun edit(id: String, name: String, launch: ConnectorLaunch): ConnectorSave {
-        if (Connector.create(id, name.trim(), launch) == null) return INVALID
-        return save(id, ConnectorChanges.edit(id) { it.edited(name.trim(), launch) })
+    /**
+     * Changes [id]'s name, what it starts or calls, or both; what is null stays as the computer has it
+     * now. So a key that another device changed or removed never comes back with an edit made before.
+     */
+    suspend fun edit(id: String, name: String? = null, launch: LaunchEdit? = null): ConnectorSave {
+        val to = launch?.to
+        if (name?.isBlank() == true || (to != null && Connector.create(id, "-", to) == null)) return INVALID
+        val saved = save(
+            id,
+            ConnectorChanges.edit(id) { now ->
+                // Already there: the same edit made again after a lost answer.
+                if (to != null && now.launch != launch.from && now.launch != to) now else now.edited(name?.trim() ?: now.name, to ?: now.launch)
+            },
+        )
+        return if (to != null && saved is ConnectorSave.Saved && saved.connector?.launch != to) ConnectorSave.Changed else saved
     }
 
     suspend fun remove(id: String): ConnectorRemoval {
@@ -171,7 +191,12 @@ class ConnectorsRepository(
 
     /** Reads the list again, after a change that is on its way. Without an answer the list stays as the watch told it. */
     suspend fun refresh() {
-        writes.withLock { read().okOrNull()?.let { show(StoredConnectors.parse(it.value)) } }
+        writes.withLock {
+            told = null
+            val read = read().okOrNull() ?: return
+            val answer = StoredConnectors.parse(read.value) ?: return show(null)
+            newest(answer)?.let(::show)
+        }
     }
 
     /**
@@ -210,24 +235,43 @@ class ConnectorsRepository(
         data class Failed(val code: String?, val message: String?) : Write
     }
 
-    private suspend fun write(change: ConnectorChange): Write = scope.async {
-        writes.withLock {
-            pending = change
-            told = null
+    /** It shows before its turn comes: another change or a read may take a round trip first. */
+    private suspend fun write(change: ConnectorChange): Write {
+        val written = scope.async {
+            pending += change
             publish()
             try {
-                writeOver(change).also { if (it is Write.Landed) host = newest(it.list) }
+                writes.withLock {
+                    told = null
+                    writeOver(change).also { if (it is Write.Landed) host = newest(it.list) ?: it.list }
+                }
             } finally {
-                pending = null
+                pending -= change
                 publish()
             }
         }
-    }.await()
+        return try {
+            written.await()
+        } catch (gone: CancellationException) {
+            // The computer was removed. The caller goes on, or its spinner would stay.
+            currentCoroutineContext().ensureActive()
+            Write.Failed(null, gone.message)
+        }
+    }
 
-    /** What the list is after an answer with [landed]. The watch may have told a newer one first, and only a read can say. */
-    private suspend fun newest(landed: StoredConnectors): StoredConnectors {
-        if (told == null || told?.data == landed.data) return landed
-        return read().okOrNull()?.let { StoredConnectors.parse(it.value) } ?: landed
+    /**
+     * What the list is after an answer with [answer]. The watch may have told another one meanwhile,
+     * and only a read can say which is newer. Null when none did: the computer went, or it never stops changing.
+     */
+    private suspend fun newest(answer: StoredConnectors): StoredConnectors? {
+        var list = answer
+        repeat(ATTEMPTS) {
+            val other = told
+            if (other == null || other.data == list.data) return list
+            told = null
+            list = read().okOrNull()?.let { StoredConnectors.parse(it.value) } ?: return null
+        }
+        return null
     }
 
     private suspend fun writeOver(change: ConnectorChange): Write {
@@ -271,8 +315,8 @@ class ConnectorsRepository(
         _state.value = ConnectorsState.Ready((shown() ?: return).connectors)
     }
 
-    /** The list with the change that is on its way: a connector somebody just turned off is off. */
-    private fun shown(): StoredConnectors? = host?.let { list -> pending?.invoke(list.data)?.let(list::with) ?: list }
+    /** The list with the changes that are on their way: a connector somebody just turned off is off. */
+    private fun shown(): StoredConnectors? = host?.let { list -> list.with(pending.fold(list.data) { data, change -> change(data) ?: data }) }
 
     private companion object {
         val KNOWN_LIST_WAIT = 5.seconds
