@@ -78,13 +78,14 @@ struct Log {
     beyond: bool,
 }
 
-fn record(seq: u64, type_: &str, chat: &str, version: u32) -> Vec<u8> {
+/// `at` tells two records with one number apart.
+fn record(at: usize, seq: u64, type_: &str, chat: &str, version: u32) -> Vec<u8> {
     let record = PersistedEventRecord {
         schema_version: version,
         session_id: chat.to_string(),
         seq,
         type_: type_.to_string(),
-        recorded_at: 1_000 + seq,
+        recorded_at: 1_000 + at as u64,
         payload: json!({ "sessionId": chat, "toolCallId": format!("call-{seq}") }),
     };
     serde_json::to_vec(&record).expect("a record")
@@ -96,12 +97,15 @@ fn a_log(type_: &str, lines: &[Line], end: &End) -> Log {
     for (at, line) in lines.iter().enumerate() {
         let (mut bytes, seq) = match line {
             Line::Next(gap) => (
-                record(highest + gap, type_, CHAT, SESSION_SCHEMA_VERSION),
+                record(at, highest + gap, type_, CHAT, SESSION_SCHEMA_VERSION),
                 Some(highest + gap),
             ),
             Line::Old(which) => {
                 let seq = which.index(usize::try_from(highest).expect("small") + 1) as u64;
-                (record(seq, type_, CHAT, SESSION_SCHEMA_VERSION), Some(seq))
+                (
+                    record(at, seq, type_, CHAT, SESSION_SCHEMA_VERSION),
+                    Some(seq),
+                )
             }
             Line::Blank => (Vec::new(), None),
             Line::Foreign(chat) => {
@@ -110,7 +114,7 @@ fn a_log(type_: &str, lines: &[Line], end: &End) -> Log {
                 } else {
                     (CHAT, SESSION_SCHEMA_VERSION + 1)
                 };
-                (record(highest + 1, type_, chat, version), None)
+                (record(at, highest + 1, type_, chat, version), None)
             }
             Line::Garbage(bytes) => (bytes.clone(), None),
         };
@@ -239,7 +243,7 @@ proptest! {
             }
             if beyond {
                 // It is changed to one that can be repaired.
-                let lines = [1, 2, 1].map(|seq| [record(seq, "message_chunk", CHAT, SESSION_SCHEMA_VERSION), b"\n".to_vec()].concat());
+                let lines = [1, 2, 1].map(|seq| [record(0, seq, "message_chunk", CHAT, SESSION_SCHEMA_VERSION), b"\n".to_vec()].concat());
                 fs::write(dir.join(MESSAGES_FILE), lines.concat()).expect("the log");
                 fs::write(dir.join(TOOL_CALLS_FILE), b"").expect("the log");
                 prop_assert_eq!(seqs(&host.replay_after(CHAT, 0).expect("it is repaired")), [1, 2]);
@@ -292,7 +296,7 @@ fn an_odd_line() -> impl Strategy<Value = Vec<u8>> {
     let around = prop::sample::select(vec!["", " ", "\t", "\r", "x", "{}", ",", "\u{feff}", "\0"]);
     (change, around.clone(), around, prop::bool::weighted(0.8)).prop_map(
         |(change, before, after, plain)| {
-            let line = String::from_utf8(record(7, "user_prompt", CHAT, SESSION_SCHEMA_VERSION))
+            let line = String::from_utf8(record(0, 7, "user_prompt", CHAT, SESSION_SCHEMA_VERSION))
                 .expect("text");
             let line = match change {
                 None => line,
