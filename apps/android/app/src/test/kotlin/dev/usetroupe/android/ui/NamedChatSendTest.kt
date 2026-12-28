@@ -1,6 +1,7 @@
 package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.composer.ChatMention
+import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
@@ -64,6 +65,11 @@ class NamedChatSendTest {
             on(ComposerEvent.Send)
         }
 
+        fun steer(display: String) {
+            on(ComposerEvent.DraftChanged(ComposerDraft.fromDisplay(display)))
+            on(ComposerEvent.Steer)
+        }
+
         fun on(event: ComposerEvent) {
             chat.onComposer(event)
             scope.runCurrent()
@@ -103,6 +109,29 @@ class NamedChatSendTest {
 
         phone.answer()
         assertEquals("one row, now the computer's", listOf(named to false), phone.queue)
+        assertEquals(listOf("c1" to "agent-1"), phone.sent)
+    }
+
+    @Test
+    fun aSteerGoesIntoTheTurnWithTheChatItNames() = runTest(main.dispatcher) {
+        val phone = busyPhone()
+        phone.steer(named)
+        assertTrue(phone.composer.draft.isBlank)
+        assertEquals("in the queue while the chat is read", listOf(named to true), phone.queue)
+
+        phone.answer()
+        assertTrue("the turn goes on with it", phone.queue.isEmpty() && phone.ws.submitted.isEmpty())
+        val transcript = (phone.ws.steers.single().second!!.wire.last() as ContentBlock.Text).text
+        assertTrue(transcript, "User: retry it twice" in transcript)
+    }
+
+    @Test
+    fun aSteerWhoseTurnEndsDuringTheReadIsANormalMessage() = runTest(main.dispatcher) {
+        val phone = busyPhone()
+        phone.steer(named)
+        phone.ws.promptFlow("c1").value = PromptState()
+        phone.answer()
+        assertTrue(phone.ws.steers.isEmpty())
         assertEquals(listOf("c1" to "agent-1"), phone.sent)
     }
 

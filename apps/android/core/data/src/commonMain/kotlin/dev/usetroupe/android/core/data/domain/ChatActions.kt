@@ -2,10 +2,6 @@ package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.ConcurrentMap
 import dev.usetroupe.android.core.data.DataLog
-import dev.usetroupe.android.core.data.composer.attachmentSummary
-import dev.usetroupe.android.core.data.composer.promptPreviewText
-import dev.usetroupe.android.core.data.composer.promptText
-import dev.usetroupe.android.core.data.composer.sentAttachments
 import dev.usetroupe.android.core.data.connectors.ConnectorsRepository
 import dev.usetroupe.android.core.data.connectors.LaunchConnectors
 import dev.usetroupe.android.core.data.epochMillis
@@ -15,7 +11,6 @@ import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AgentSessionPayload
 import dev.usetroupe.android.core.model.AnswerQuestionPayload
 import dev.usetroupe.android.core.model.CommandId
-import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.CreateSessionPayload
 import dev.usetroupe.android.core.model.DeleteSessionPayload
 import dev.usetroupe.android.core.model.ElicitationAction
@@ -23,7 +18,6 @@ import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.RenameSessionPayload
 import dev.usetroupe.android.core.model.RespondElicitationPayload
 import dev.usetroupe.android.core.model.RespondPermissionPayload
-import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SendPromptReply
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionReopenPayload
@@ -31,10 +25,8 @@ import dev.usetroupe.android.core.model.SpawnAgentPayload
 import dev.usetroupe.android.core.model.SpawnOutcome
 import dev.usetroupe.android.core.model.TitleSource
 import dev.usetroupe.android.core.model.TurnId
-import dev.usetroupe.android.core.model.WsError
 import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsMethods
-import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CancellationException
@@ -45,90 +37,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-
-/**
- * A prompt's ACP blocks (`components/chat/composer-send-blocks.ts` `ComposerSend` `blocks`): [wire]
- * goes out as `send_prompt.content`, and [display], when set, as `displayContent`, the copy the
- * host records as the user's message (`src-tauri/src/web/ws/prompts.rs:84-88`).
- */
-data class PromptBlocks(val wire: List<ContentBlock>, val display: List<ContentBlock>? = null)
-
-/**
- * A prompt waiting for the running turn to finish. The queue is client-side only (protocol.md §3.7).
- * [text] is what the user typed; [blocks] is set when the prompt carries attachments, mentions or
- * skills, and then it is what goes out.
- */
-data class QueuedPrompt(val id: String, val text: String, val createdAt: Long, val blocks: PromptBlocks? = null) {
-    /** The queue's Edit puts the text back into the draft, so it is offered only when no attachment would be lost. */
-    val textOnly: Boolean get() = shown.let { it.isNotEmpty() && it.all { block -> block is ContentBlock.Text } }
-
-    /** The whole prompt as its bubble will show it, pill tokens included (`PromptQueuePanel.tsx:74`). */
-    val displayText: String get() = shown.promptText()
-
-    /** The bubble the timeline shows above the composer: one readable line, at most [PREVIEW_CHARS], or what it carries. */
-    val preview: String
-        get() {
-            val readable = promptPreviewText(displayText).ifEmpty { attachmentSummary(sentAttachments(shown)) }
-            val line = readable.lineSequence().first().take(PREVIEW_CHARS)
-            return if (readable.length > PREVIEW_CHARS) "$line…" else line
-        }
-
-    /** The blocks its bubble will show. */
-    val shown: List<ContentBlock> get() = blocks?.let { it.display ?: it.wire } ?: listOf(ContentBlock.Text(text))
-
-    companion object {
-        const val PREVIEW_CHARS: Int = 80
-    }
-}
-
-/** Whether a chat's prompts can go out. */
-sealed interface PromptRoute {
-    /** They go to the agent that has the chat; [agentId] took the last one. */
-    data class Open(val agentId: AgentId? = null) : PromptRoute
-
-    /** The chat is on its way to another agent: every prompt waits in the queue. */
-    data object Held : PromptRoute
-
-    /** That way ended half done. The queue waits for it to go on, or for the next prompt the user sends. */
-    data object Paused : PromptRoute
-}
-
-/** One chat's prompt turn and its queue. */
-data class PromptState(
-    val running: Boolean = false,
-    val turnId: TurnId? = null,
-    val route: PromptRoute = PromptRoute.Open(),
-    val queued: List<QueuedPrompt> = emptyList(),
-    val lastError: PromptError? = null,
-) {
-    /** The agent that took the last prompt. */
-    val agentId: AgentId? get() = (route as? PromptRoute.Open)?.agentId
-
-    /** The state's own "running" or the host's busy flag, for a Stop button that is always honest. */
-    fun busy(hostBusy: Boolean): Boolean = running || hostBusy
-}
-
-/** A refused prompt: the wire code (`rate_limited`, `agent_auth_required`, ...) and its message. */
-data class PromptError(val code: String?, val message: String)
-
-/** The result of [ChatActions.submit]. */
-sealed interface SubmitResult {
-    /** Minted a turn id and sent it; the reply arrives when the turn ends. */
-    data class Sent(val turnId: TurnId) : SubmitResult
-
-    /** The chat is busy, so the prompt waits for the current turn to end. */
-    data class Queued(val id: String, val position: Int) : SubmitResult
-
-    data class Rejected(val code: String?, val message: String?) : SubmitResult
-}
 
 /** The result of [ChatActions.newChat]. */
 sealed interface NewChatResult {
@@ -285,9 +198,7 @@ internal suspend fun <T : Any> Deferred<T>.awaitOrNull(): T? = try {
  *
  * - **New chat** reuses a live agent for the same stored config, else `spawn_agent`, then
  *   `create_session` (protocol.md §3.4). A quick chat omits `cwd` and sends `kind: "quick"`.
- * - **Send** mints `turnId` and sends it as `command_id` too; the socket journals it and resends
- *   the same turn after a reconnect (protocol.md §4.4). While a turn runs, the prompt waits in
- *   [PromptState.queued]; a `rate_limited` refusal puts it back at the head of the queue.
+ * - **Send, queue, steer and stop** are the [PromptQueue]'s.
  * - **Reopen** spawns the chat's stored config with `sessionId`, then `resume_session` or
  *   `load_session` per the agent's capabilities (`acp-resume-policy.ts:24-30`). An agent that can
  *   do neither leaves the chat read-only over its history.
@@ -306,11 +217,13 @@ class ChatActions(
     private val agents: AgentsRepository,
     private val picker: PickerRepository,
     private val scope: CoroutineScope,
-    private val clock: () -> Long = ::epochMillis,
+    clock: () -> Long = ::epochMillis,
     private val idFactory: () -> String = ::randomUuid,
     turnEnds: Flow<TurnEnded>? = null,
     /** The host's busy flag for a chat (`chat_activity.busy`); a busy chat queues instead of sending. */
-    private val hostBusy: (SessionId) -> Boolean = { false },
+    hostBusy: (SessionId) -> Boolean = { false },
+    /** Whether the host recorded a steer as part of the chat ([PromptQueue]). */
+    steerLanded: suspend (chatId: SessionId, steerId: String) -> Boolean? = { _, _ -> false },
     /** The chat list a rename or delete shows at once; null leaves the list to the host's watch. */
     private val chats: ChatsRepository? = null,
     /** Takes an answered question off the transcript that shows it ([TranscriptRepository.settleQuestion]). */
@@ -322,7 +235,7 @@ class ChatActions(
     /** Keeps what an agent's new session started with, by config id ([AgentCatalogs.keep]). */
     private val onAgentControls: suspend (configId: String, controls: SessionControls) -> Unit = { _, _ -> },
 ) {
-    private val prompts = ConcurrentMap<String, MutableStateFlow<PromptState>>()
+    private val queue = PromptQueue(link, agents, scope, clock, idFactory, turnEnds, hostBusy, steerLanded)
 
     /** The newest rename per chat and the title the host last stored before it, for a rollback. */
     private val renames = ConcurrentMap<String, PendingRename>()
@@ -339,104 +252,41 @@ class ChatActions(
 
     private data class PendingRename(val seq: Long, val confirmed: String, val confirmedSource: TitleSource?)
 
-    init {
-        if (turnEnds != null) {
-            scope.launch {
-                turnEnds.collect { ended -> onTurnEnded(ended) }
-            }
-        }
-    }
-
     /** One chat's prompt state; the flow is stable per chat. */
-    fun prompt(chatId: SessionId): StateFlow<PromptState> =
-        prompts.computeIfAbsent(chatId.value) { MutableStateFlow(PromptState()) }.asStateFlow()
+    fun prompt(chatId: SessionId): StateFlow<PromptState> = queue.state(chatId)
 
-    /**
-     * Sends [text], or [blocks] when the prompt carries more than text, or queues it when the chat
-     * is busy. A prompt with neither is rejected before any frame goes out. The send itself runs in
-     * [scope]: `send_prompt` answers only when the turn ends, so blocking the caller until then
-     * would freeze the composer. A caller-minted [turnId] is sent as is: the host's echo then carries
-     * it, so a screen that already shows the message knows it again. A queued prompt gets a fresh one
-     * when it goes out.
-     */
-    fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null, turnId: TurnId? = null): SubmitResult {
-        val body = text.trim()
-        val wire = blocks?.takeIf { it.wire.isNotEmpty() }
-        if (body.isEmpty() && wire == null) return SubmitResult.Rejected("empty_prompt", "Type a message first.")
-        val flow = promptFlow(chatId)
-        val current = flow.value
-        if (current.running || current.route == PromptRoute.Held || hostBusy(chatId)) {
-            val queued = QueuedPrompt(idFactory(), body, clock(), wire)
-            flow.value = current.copy(queued = current.queued + queued)
-            return SubmitResult.Queued(queued.id, current.queued.size)
-        }
-        val turn = turnId ?: TurnId(idFactory())
-        flow.value = current.copy(running = true, turnId = turn, route = PromptRoute.Open(agentId), lastError = null)
-        scope.launch { dispatch(chatId, flow, agentId, body, wire, turn) }
-        return SubmitResult.Sent(turn)
-    }
+    /** [PromptQueue.submit]. */
+    fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null, turnId: TurnId? = null): SubmitResult =
+        queue.submit(chatId, agentId, text, blocks, turnId)
 
-    /** Keeps [chatId]'s prompts in the queue while the chat goes to another agent, until [sendFirst], [release] or [pause]. */
-    internal fun hold(chatId: SessionId) {
-        promptFlow(chatId).update { it.copy(route = PromptRoute.Held) }
-    }
+    /** [PromptQueue.steer]. */
+    fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null): SubmitResult? =
+        queue.steer(chatId, agentId, text, blocks)
 
-    /**
-     * The first prompt on the agent [chatId] came to: ahead of the queue, which follows when its turn
-     * ends. Answers what the host said. A refused one is not queued, the caller sends it again.
-     */
-    internal fun sendFirst(chatId: SessionId, agentId: AgentId, text: String, turnId: TurnId): Deferred<WsResult<SendPromptReply>> {
-        val flow = promptFlow(chatId)
-        flow.update { it.copy(running = true, turnId = turnId, route = PromptRoute.Open(agentId), lastError = null) }
-        return scope.async {
-            link.sendPrompt(SendPromptPayload(agentId, chatId, text = text, turnId = turnId)).also { settle(chatId, flow, turnId, it) }
-        }
-    }
+    /** [PromptQueue.steerQueued]. */
+    fun steerQueued(chatId: SessionId, queuedId: String) = queue.steerQueued(chatId, queuedId)
 
-    /** The chat stays with the agent it has: a held queue goes on. */
-    internal fun release(chatId: SessionId) {
-        val flow = promptFlow(chatId)
-        if (flow.value.route != PromptRoute.Held) return
-        flow.update { it.copy(route = PromptRoute.Open()) }
-        if (!hostBusy(chatId)) flush(chatId, flow)
-    }
+    /** [PromptQueue.hold]. */
+    internal fun hold(chatId: SessionId) = queue.hold(chatId)
 
-    /** The chat got stuck between two agents: a held queue waits. */
-    internal fun pause(chatId: SessionId) {
-        promptFlow(chatId).update { if (it.route == PromptRoute.Held) it.copy(route = PromptRoute.Paused) else it }
-    }
+    /** [PromptQueue.sendFirst]. */
+    internal fun sendFirst(chatId: SessionId, agentId: AgentId, text: String, turnId: TurnId): Deferred<WsResult<SendPromptReply>> =
+        queue.sendFirst(chatId, agentId, text, turnId)
+
+    /** [PromptQueue.release]. */
+    internal fun release(chatId: SessionId) = queue.release(chatId)
+
+    /** [PromptQueue.pause]. */
+    internal fun pause(chatId: SessionId) = queue.pause(chatId)
 
     /** Removes a queued prompt the user took back. */
-    fun cancelQueued(chatId: SessionId, queuedId: String) {
-        val flow = prompts[chatId.value] ?: return
-        flow.value = flow.value.copy(queued = flow.value.queued.filterNot { it.id == queuedId })
-    }
+    fun cancelQueued(chatId: SessionId, queuedId: String) = queue.cancel(chatId, queuedId)
 
-    /**
-     * Moves a queued prompt to [toIndex] (`moveQueued`, `PromptQueuePanel.tsx` drag). The queue sends
-     * top to bottom, so the head goes next. An unknown id leaves the queue as it is.
-     */
-    fun moveQueued(chatId: SessionId, queuedId: String, toIndex: Int) {
-        val flow = prompts[chatId.value] ?: return
-        val queue = flow.value.queued.toMutableList()
-        val from = queue.indexOfFirst { it.id == queuedId }
-        if (from < 0) return
-        val item = queue.removeAt(from)
-        queue.add(toIndex.coerceIn(0, queue.size), item)
-        flow.value = flow.value.copy(queued = queue)
-    }
+    /** [PromptQueue.move]. */
+    fun moveQueued(chatId: SessionId, queuedId: String, toIndex: Int) = queue.move(chatId, queuedId, toIndex)
 
-    /** `cancel_prompt`: the turn then ends with `prompt_complete` `cancelled`. Queued prompts stay. */
-    suspend fun stop(chatId: SessionId): StopResult {
-        val flow = promptFlow(chatId)
-        val current = flow.value
-        val agentId = current.agentId ?: agents.agentFor(chatId)?.id
-        if (!current.running && agents.agentFor(chatId) == null) return StopResult.Idle
-        if (agentId == null) return StopResult.Failed(null, "No live agent owns this chat.")
-        val reply = link.request(WsMethods.CancelPrompt, AgentSessionPayload(agentId, chatId))
-        if (reply.okOrNull() != null) return StopResult.Stopped
-        return StopResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
-    }
+    /** [PromptQueue.stop]. */
+    suspend fun stop(chatId: SessionId): StopResult = queue.stop(chatId)
 
     /**
      * Answers a permission card. [optionId] null denies (`RequestPermissionOutcome::Cancelled`);
@@ -567,7 +417,7 @@ class ChatActions(
             return DeleteResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
         }
         renames.remove(chatId.value)
-        prompts.remove(chatId.value)
+        queue.forget(chatId)
         chats?.forget(chatId)
         return DeleteResult.Deleted
     }
@@ -580,7 +430,7 @@ class ChatActions(
      * the chat instead of reusing a session the agent has ended.
      */
     suspend fun close(chatId: SessionId): CloseResult {
-        prompts[chatId.value]?.value = PromptState()
+        queue.clear(chatId)
         val agentId = agents.agentFor(chatId)?.id ?: return CloseResult.NotLive
         val reply = link.command(WsMethods.CloseSession, AgentSessionPayload(agentId, chatId), CommandId(idFactory()))
         if (reply.okOrNull() == null) {
@@ -832,116 +682,6 @@ class ChatActions(
             commandId = CommandId(idFactory()),
         )
 
-    /**
-     * A turn ended. Our own turn clears the running flag; any turn end also releases a queue that
-     * was waiting on the chat's busy flag (another device's turn, or a `rate_limited` requeue).
-     * A premature release only sends early, and the host answers `rate_limited` again.
-     */
-    private fun onTurnEnded(ended: TurnEnded) {
-        val flow = prompts[ended.chatId.value] ?: return
-        val current = flow.value
-        if (current.running) {
-            if (ended.turnId == null || current.turnId == null || ended.turnId == current.turnId) {
-                finish(ended.chatId, flow, current.turnId)
-            }
-        }
-        flush(ended.chatId, flow)
-    }
-
-    private suspend fun dispatch(
-        chatId: SessionId,
-        flow: MutableStateFlow<PromptState>,
-        agentId: AgentId,
-        text: String,
-        blocks: PromptBlocks?,
-        turn: TurnId,
-    ) {
-        val payload = if (blocks == null) {
-            SendPromptPayload(agentId, chatId, text = text, turnId = turn)
-        } else {
-            SendPromptPayload(agentId, chatId, content = blocks.wire, turnId = turn, displayContent = blocks.display?.takeIf { it.isNotEmpty() })
-        }
-        val reply = link.sendPrompt(payload)
-        val error = reply.errOrNull()
-        if (error != null && isTurnBusy(error)) requeue(chatId, flow, turn, text, blocks) else settle(chatId, flow, turn, reply)
-    }
-
-    private fun settle(chatId: SessionId, flow: MutableStateFlow<PromptState>, turn: TurnId, reply: WsResult<SendPromptReply>) {
-        if (reply.okOrNull() != null) {
-            // The reply arrives when the turn ends, or as a receipt for a resend.
-            finish(chatId, flow, turn)
-            return
-        }
-        val error = reply.errOrNull()
-        if (error != null) {
-            fail(flow, turn, error.code.value, error.message)
-            return
-        }
-        when (reply.requestFailureOrNull()) {
-            // The socket journals the command and resends it with the same turn id; a
-            // `prompt_complete` in the replay, or `Expired`, settles it.
-            RequestFailure.Timeout, RequestFailure.Closed -> Unit
-            else -> fail(flow, turn, null, reply.failureText())
-        }
-    }
-
-    private fun isTurnBusy(error: WsError): Boolean =
-        error.code.value == "rate_limited" ||
-            error.message.contains(ACP_TURN_IN_PROGRESS) ||
-            error.message.contains("prompt turn is already in progress")
-
-    private fun requeue(chatId: SessionId, flow: MutableStateFlow<PromptState>, turn: TurnId, text: String, blocks: PromptBlocks?) {
-        val current = flow.value
-        if (current.turnId != turn) return
-        val head = QueuedPrompt(idFactory(), text, clock(), blocks)
-        // Back to the head of the queue; it goes out when the turn that refused it ends
-        // (`prompt_complete`), not now: an immediate retry would spin against a busy host.
-        flow.value = current.copy(
-            running = false,
-            turnId = null,
-            queued = listOf(head) + current.queued,
-        )
-    }
-
-    private fun fail(flow: MutableStateFlow<PromptState>, turn: TurnId, code: String?, message: String?) {
-        val current = flow.value
-        if (current.turnId != turn) return
-        flow.value = current.copy(
-            running = false,
-            turnId = null,
-            lastError = PromptError(code, message ?: "The prompt was not sent."),
-        )
-    }
-
-    /** Clears [turn] and sends the next queued prompt, one at a time. */
-    private fun finish(chatId: SessionId, flow: MutableStateFlow<PromptState>, turn: TurnId?) {
-        val current = flow.value
-        if (turn != null && current.turnId != turn) return
-        flow.value = current.copy(running = false, turnId = null)
-        flush(chatId, flow)
-    }
-
-    private fun flush(chatId: SessionId, flow: MutableStateFlow<PromptState>) {
-        val current = flow.value
-        if (current.running) return
-        val next = current.queued.firstOrNull() ?: return
-        val route = current.route as? PromptRoute.Open ?: return
-        // Who has the chat now, not who had it when the prompt was queued.
-        val agentId = agents.agentFor(chatId)?.id ?: route.agentId ?: return
-        val turn = TurnId(idFactory())
-        flow.value = current.copy(
-            running = true,
-            turnId = turn,
-            route = PromptRoute.Open(agentId),
-            queued = current.queued.drop(1),
-            lastError = null,
-        )
-        scope.launch { dispatch(chatId, flow, agentId, next.text, next.blocks, turn) }
-    }
-
-    private fun promptFlow(chatId: SessionId): MutableStateFlow<PromptState> =
-        prompts.computeIfAbsent(chatId.value) { MutableStateFlow(PromptState()) }
-
     private sealed interface Attempt<out T> {
         data class Ok<T>(val value: T) : Attempt<T>
 
@@ -975,9 +715,6 @@ class ChatActions(
     }
 
     companion object {
-        /** The host's stable code for "a turn is already running" (`prompt-queue-orchestration.ts:15`). */
-        const val ACP_TURN_IN_PROGRESS: String = "ACP_TURN_IN_PROGRESS"
-
         /** `create_session.kind` for a chat with no project. */
         const val KIND_QUICK: String = "quick"
 
