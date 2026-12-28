@@ -112,7 +112,7 @@ private fun CommitBody(state: CommitUiState, onEvent: (CommitEvent) -> Unit) {
                 diffStatText(state.added, state.removed)?.let { Text(it, style = GitText.stat, maxLines = 1) }
             }
         }
-        itemsIndexed(state.files, key = { _, file -> file.path }) { index, file ->
+        itemsIndexed(state.files, key = { _, file -> "file:${file.path}" }) { index, file ->
             FileRow(
                 file = file,
                 state = state,
