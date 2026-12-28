@@ -1687,6 +1687,8 @@ Not covered:
 - What the user allowed in the own settings of another agent runs without a request, so none of
   the above sees it. A timer such an agent sets for itself can go off later: the host then judges
   it by the newest turn of the chat, which may be a person's.
+- Cline asks before it starts a sub-agent, also in such work. After a yes that sub-agent asks
+  about nothing, so none of the above holds for what it does, commands too.
 - A sub-agent on an agent of its own gets a mode that asks, as in a group's work. When the host
   does not know the modes of that agent, only their names say that they ask.
 - A rule for `Edit` or `Write` also covers the member's `MEMORY.md`, which later turns and looks
