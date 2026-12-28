@@ -278,6 +278,8 @@ mod crew_schedule_tests;
 #[cfg(test)]
 mod crew_works_tests;
 #[cfg(test)]
+mod crew_works_halts_tests;
+#[cfg(test)]
 mod crew_activity_tests;
 #[cfg(test)]
 mod crew_page_switch_tests;
@@ -1990,6 +1992,21 @@ fn window_spec() -> AppSpec<State> {
             ("crew-until-left", crew::until_left_scene),
             ("code-crew-until", crew::code_until_scene),
             ("crew-group-until", crew::group_until_scene),
+            ("crew-until-limit", crew::until_limit_scene),
+            ("crew-until-stuck", crew::until_stuck_scene),
+            ("crew-until-cannot", crew::until_cannot_scene),
+            ("crew-until-asks", crew::until_asks_scene),
+            ("crew-until-needs-yes", crew::until_needs_yes_scene),
+            ("crew-until-waits", crew::until_waits_scene),
+            ("crew-until-ai-limit", crew::until_ai_limit_scene),
+            ("crew-until-failed", crew::until_failed_scene),
+            ("crew-until-restarted", crew::until_restarted_scene),
+            ("crew-until-paused", crew::until_paused_scene),
+            ("crew-until-stopped", crew::until_stopped_scene),
+            ("crew-until-rounds", crew::until_rounds_scene),
+            ("crew-until-rounds-open", crew::until_rounds_open_scene),
+            ("code-crew-until-rounds", crew::code_until_rounds_scene),
+            ("crew-group-until-rounds", crew::group_until_rounds_scene),
             ("crew-about-memory-from", crew::memory_from_scene),
             ("crew-about-memory-kept", crew::memory_kept_scene),
             ("crew-about-memory-alike", crew::memory_alike_scene),

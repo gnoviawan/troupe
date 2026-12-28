@@ -143,7 +143,7 @@ impl<'a> Card<'a> {
                 row()
                     .key("how-far")
                     .w_full()
-                    .min_h(if phone { 44.0 } else { 28.0 })
+                    .min_h(if phone || ui::pointer::coarse() { 44.0 } else { 28.0 })
                     .pl(MARK + GAP)
                     .gap(GAP)
                     .items_center()

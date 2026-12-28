@@ -334,6 +334,14 @@ pub use work_scenes::{code_work_scene, group_stray_scene, work_asked_scene, work
 mod work_view;
 mod works;
 mod works_card;
+mod works_halt_scenes;
+pub use works_halt_scenes::{
+    code_until_rounds_scene, group_until_rounds_scene, until_ai_limit_scene, until_asks_scene, until_cannot_scene, until_failed_scene,
+    until_limit_scene, until_needs_yes_scene, until_paused_scene, until_restarted_scene, until_rounds_open_scene, until_rounds_scene,
+    until_stopped_scene, until_stuck_scene, until_waits_scene,
+};
+#[cfg(test)]
+pub(crate) use works_halt_scenes::still as until_still;
 mod works_halts;
 mod works_rounds;
 pub(crate) use works_rounds::chat_folds;
