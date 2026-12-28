@@ -1954,6 +1954,7 @@ impl State {
                 ui::workspace::Request::SaveAndCloseBulk { token, tabs } => {
                     self.save_and_close_bulk(token, tabs)
                 }
+                ui::workspace::Request::AskToClose { tab } => self.ask_to_close_tab(&tab),
             }
         }
         asked

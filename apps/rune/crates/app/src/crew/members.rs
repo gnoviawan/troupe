@@ -286,6 +286,7 @@ impl State {
         if id.is_some() {
             // Closing brings a hire back, and the edit would take its place.
             self.put_hire_aside();
+            self.keep_crew_hire();
         }
         let member = id.and_then(|id| self.crew.members.iter().find(|m| m.id == id));
         let agent = member

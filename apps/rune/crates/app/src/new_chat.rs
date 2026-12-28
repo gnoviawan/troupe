@@ -182,8 +182,11 @@ impl State {
     /// `closeTab`: the active tab, unless the launcher is open. A page or a group of Crew over the
     /// panes closes as one.
     pub(crate) fn close_active_tab(&mut self) {
+        self.crew_hire_asks();
         if matches!(self.new_chat.quick, Some(QuickView::Group(_) | QuickView::Crew(_))) {
-            self.leave_quick_view("close-tab");
+            if !self.ask_to_close_hire_page() {
+                self.leave_quick_view("close-tab");
+            }
             return;
         }
         if self.session.workspace.tree().agent_launcher_pane_id.is_some() {

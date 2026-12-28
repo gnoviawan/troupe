@@ -16,8 +16,8 @@ use ui::{Button, ButtonSize, ButtonVariant};
 use super::code_hire::Start;
 use super::members::Editor;
 use super::{
-    activity, code_hire_page, code_home, code_home_view, editor, group_tab, hire, member_view,
-    routine_dialog, routine_panel,
+    activity, code_hire_page, code_home, code_home_view, group_tab, hire, member_view, routine_dialog,
+    routine_panel,
 };
 use crate::new_chat::QuickView;
 use crate::{Route, State};
@@ -35,9 +35,11 @@ pub(crate) struct CodeTabs {
     pub card_menu: Option<String>,
     /// Whose About was on screen last. Leaving it saves the words typed there.
     about: Option<String>,
-    /// The half-filled hire of the workspace that is not on screen, or the one under an edit of
-    /// a teammate.
-    aside: Option<Editor>,
+    /// The half-filled hires that are not on screen, at most one of each workspace: the one of the
+    /// other workspace, and the one under an edit of a teammate.
+    pub(super) aside: Vec<Editor>,
+    /// Code's filled hire is on no page. "Hire someone" goes on with it.
+    pub(super) loose: bool,
     /// Crew's own filled hire, left for another page. "Hire someone" goes on with it.
     pub(super) left: Option<Editor>,
 }
@@ -45,7 +47,7 @@ pub(crate) struct CodeTabs {
 impl CodeTabs {
     /// A half-filled hire is not on screen.
     pub(super) fn hire_waits(&self) -> bool {
-        self.aside.is_some() || self.left.is_some()
+        !self.aside.is_empty() || self.left.is_some()
     }
 
     /// Another page was opened over the hire, and its way back leads there. This is so only without
@@ -311,6 +313,9 @@ impl State {
             None => {}
         }
         // A hire closes with its page.
+        if id == CrewTab::Hire.tab_id() {
+            self.close_code_hire();
+        }
         self.keep_hire_and_tab();
     }
 
@@ -437,75 +442,12 @@ impl State {
             })
     }
 
-    /// The hire and its page close together, whichever goes first. A hire on its way to the host
-    /// keeps its form until the answer.
-    fn keep_hire_and_tab(&mut self) -> bool {
-        match (self.code_hiring(), self.hire_tab_open()) {
-            (true, false) => {
-                let waited = self
-                    .crew_ui
-                    .code_tabs
-                    .aside
-                    .take_if(|e| e.in_code)
-                    .is_some();
-                let open = self
-                    .crew_ui
-                    .editor
-                    .as_ref()
-                    .is_some_and(|e| e.id.is_none() && e.in_code && !e.saving);
-                if open {
-                    log::info!("[crew] the hire closed with its tab");
-                    editor::close_editor(self);
-                }
-                waited || open
-            }
-            (false, true) => self.drop_hire_tab(),
-            _ => false,
-        }
-    }
-
     pub(super) fn drop_hire_tab(&mut self) -> bool {
         for places in self.crew.group_tabs.values_mut() {
             places.retain(|place| page_of(&place.tab) != Some(&CrewTab::Hire));
         }
         self.crew_ui.code_tabs.forget_hire();
         self.drop_code_tabs(|_, shown| shown == Shown::Page(&CrewTab::Hire)) > 0
-    }
-
-    /// Code and Crew each keep a half-filled hire of their own, and the one of the workspace that
-    /// is on screen now takes the form. An edit, and a hire on its way to the host, keep it.
-    pub(super) fn sort_hires(&mut self) {
-        let code = self.crew.mode == WorkspaceMode::Code;
-        let ui = &mut self.crew_ui;
-        if ui
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.id.is_none() && !e.saving && e.in_code != code)
-        {
-            std::mem::swap(&mut ui.editor, &mut ui.code_tabs.aside);
-        }
-        self.take_hire_back();
-    }
-
-    /// An edit of a teammate opens over Code's hire page: what is typed there waits.
-    pub(super) fn put_hire_aside(&mut self) {
-        if self
-            .crew_ui
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.id.is_none() && e.in_code && !e.saving)
-        {
-            self.crew_ui.code_tabs.aside = self.crew_ui.editor.take();
-        }
-    }
-
-    /// The hire of the workspace on screen is back once nothing is over it.
-    pub(super) fn take_hire_back(&mut self) {
-        let code = self.crew.mode == WorkspaceMode::Code;
-        let ui = &mut self.crew_ui;
-        if ui.editor.is_none() {
-            ui.editor = ui.code_tabs.aside.take_if(|e| e.in_code == code);
-        }
     }
 
     /// Save what was typed on an About page that is not on screen any more.
@@ -529,6 +471,7 @@ impl State {
     pub(crate) fn crew_code_tick(&mut self) -> bool {
         let mut changed = self.open_waiting_code_tab();
         changed |= self.keep_hire_and_tab();
+        self.crew_hire_asks();
         changed |= self.about_left();
         let routines = &self.crew_ui.routines;
         if self.crew.mode == WorkspaceMode::Code

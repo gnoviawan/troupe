@@ -38,16 +38,18 @@ impl Workspace {
 
     fn close_many_with_pane(&mut self, pane: Option<String>, tab_ids: Vec<String>) {
         self.tab_menu = None;
-        let tabs: Vec<Tab> = tab_ids
+        let (asks, tabs): (Vec<Tab>, Vec<Tab>) = tab_ids
             .iter()
             .filter_map(|id| self.tab_in(pane.as_deref(), id))
-            .collect();
+            .partition(|tab| self.asks.as_deref() == Some(tab.id()));
         self.logs.push(Effect::Log {
             level: Level::Info,
             source: "WorkspaceTabBar.bulkClose".to_owned(),
             message: format!("bulk close requested: {} tab(s)", tabs.len()),
         });
         if tabs.is_empty() {
+            // It is the only one that was meant.
+            self.requests.extend(asks.first().map(|tab| Request::AskToClose { tab: tab.id().to_owned() }));
             return;
         }
         let terminal_count = tabs.iter().filter(|tab| matches!(tab, Tab::Terminal { .. })).count();

@@ -6,7 +6,7 @@ use client::ws::{Command, Output};
 use model::crew::WorkspaceMode;
 use model::crew_groups::CrewGroupView;
 use model::crew_requests::APPROVE_NOT_ALLOWED;
-use model::workspace::Event;
+use model::workspace::{CrewTab, Event};
 use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsEvent, WsEventType, WsRequestType, WsWatchName};
@@ -190,9 +190,90 @@ fn another_tab_leaves_crews_page_and_a_half_filled_hire_open() {
     assert_eq!(front(&s), Some(HIRE));
     assert_eq!(s.crew_ui.editor.as_ref().expect("the form").name.text, "Sari", "as it was left");
 
+}
+
+/// One tick, as the app's poll does between two presses.
+fn polled(s: &mut State) {
+    s.crew_code_tick();
+    s.run_workspace_requests();
+}
+
+fn kept_said(s: &State) -> usize {
+    s.toasts.visible().iter().filter(|t| t.title == "Your changes are kept").count()
+}
+
+fn hired_name(s: &State) -> Option<&str> {
+    s.crew_ui.editor.as_ref().map(|e| e.name.text.as_str())
+}
+
+/// Typed words never go by one press. The ✕ of the hire's tab threw them away until 2026-12, and a
+/// test here asked for that.
+#[test]
+fn every_way_to_close_the_hires_tab_asks_first() {
+    type Way = (&'static str, fn(&mut State));
+    let ways: [Way; 4] = [
+        ("the ✕", |s| s.session.workspace.close(HIRE)),
+        ("Close tab", |s| s.close_active_tab()),
+        ("Close All of it alone", |s| s.session.workspace.close_many(vec![HIRE.into()])),
+        ("the ✕ while another tab is in front", |s| {
+            s.session.workspace.step(Event::AddEditorTab("/w/alpha/a.md".into(), None));
+            s.session.workspace.close(HIRE);
+        }),
+    ];
+    for (way, press) in ways {
+        let mut s = hiring(Start::Job);
+        polled(&mut s);
+        press(&mut s);
+        polled(&mut s);
+        assert_eq!((front(&s), hired_name(&s)), (Some(HIRE), Some("Sari")), "{way}");
+        let mut rt = runtime_with(s, DESKTOP);
+        rt.settle_all();
+        rt.frame(0.016);
+        assert!(says(&rt, "Throw this away?"), "{way}");
+        tap_settled(&mut rt, "confirm");
+        polled(&mut rt.state);
+        assert!(rt.state.crew_ui.editor.is_none() && !present(&rt, "tab-crew-hire"), "{way}");
+        assert_eq!(kept_said(&rt.state), 0, "{way}: they said so themselves");
+    }
+
+    let mut s = code();
+    s.open_code_hire(Start::Job);
+    polled(&mut s);
+    s.session.workspace.close(HIRE);
+    polled(&mut s);
+    assert!(s.crew_ui.editor.is_none() && s.crew_ui.throw_away.is_none(), "nothing was typed");
+}
+
+#[test]
+fn close_others_leaves_a_filled_hire_open() {
+    let mut s = hiring(Start::Job);
+    s.open_code_page(CrewTab::Activity);
+    polled(&mut s);
+    s.session.workspace.close_many(vec!["chat-chat-1".into(), HIRE.into()]);
+    polled(&mut s);
+    assert_eq!((front(&s), hired_name(&s)), (Some("crew-activity"), Some("Sari")));
+    assert!(!s.open_chat_tabs().contains(&"chat-1".to_owned()));
+    assert!(s.crew_ui.throw_away.is_none(), "nobody asked to close it");
+    s.open_code_hire(Start::Job);
+    assert_eq!((front(&s), hired_name(&s)), (Some(HIRE), Some("Sari")));
+}
+
+#[test]
+fn a_filled_hire_whose_page_went_waits_for_hire_someone() {
+    let mut s = hiring(Start::Job);
     s.session.workspace.step(Event::RemoveTab(HIRE.into()));
-    assert!(s.crew_code_tick());
-    assert!(s.crew_ui.editor.is_none(), "a hire nobody sent goes with its tab");
+    polled(&mut s);
+    polled(&mut s);
+    assert_eq!((hired_name(&s), kept_said(&s)), (Some("Sari"), 1));
+    s.open_code_hire(Start::Job);
+    polled(&mut s);
+    assert_eq!((front(&s), hired_name(&s)), (Some(HIRE), Some("Sari")));
+
+    let mut s = code();
+    s.open_code_hire(Start::Job);
+    s.session.workspace.step(Event::RemoveTab(HIRE.into()));
+    polled(&mut s);
+    assert!(s.crew_ui.editor.is_none() && kept_said(&s) == 0, "nothing was in it");
 }
 
 #[test]
