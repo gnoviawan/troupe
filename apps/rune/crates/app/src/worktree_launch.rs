@@ -229,8 +229,7 @@ impl State {
             WorkspaceAct::Open(menu) => return pick.open = menu,
             WorkspaceAct::Computer(host_id) => {
                 pick.open = None;
-                self.troupe_connect.model.composer_target_host_id = host_id;
-                return;
+                return self.composer_open_computer(host, host_id);
             }
             WorkspaceAct::Repo(slug) => {
                 pick.open = None;

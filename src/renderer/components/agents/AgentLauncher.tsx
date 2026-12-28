@@ -135,6 +135,7 @@ import { logFrontendError } from '@/lib/log-api'
 import { replaceCommandTokensInline } from '@/lib/skill-tokens'
 import { platform as osPlatform } from '@/lib/tauri-os'
 import { isTauriContext } from '@/lib/tauri-runtime'
+import { useLiveComposerDraft, withoutMovedDraft } from '@/lib/troupe-connect/composer-move'
 import {
   handoffLaunchToComputer,
   launchBaseBranch,
@@ -663,6 +664,7 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
   const launchDraftHydratedRef = useRef(false)
   const launchDraftValueRef = useRef(prompt)
   launchDraftValueRef.current = prompt
+  useLiveComposerDraft(launchDraftKey, prompt, attachments.length > 0)
   const previousLaunchDraftKeyRef = useRef(launchDraftKey)
   useEffect(() => {
     const previousKey = previousLaunchDraftKeyRef.current
@@ -691,7 +693,8 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
       try {
         const result = await persistenceApi.read<string>(launchDraftKey)
         if (cancelled) return
-        const saved = result.success && typeof result.data === 'string' ? result.data : ''
+        const stored = result.success && typeof result.data === 'string' ? result.data : ''
+        const saved = withoutMovedDraft(launchDraftKey, stored)
         // First hydration only fills an untouched composer — a starter pick or
         // typing may land while the read is in flight. A project switch
         // replaces the prompt, like a chat session switch does.
@@ -1798,6 +1801,7 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
         interactive={projectIsGitRepo}
         newWorktreeDisabledReason={serverAdmitsWrites ? undefined : READ_ONLY_SERVER_REASON}
         gitBranch={projectGitBranch}
+        draftKey={launchDraftKey}
         isGitRepo={projectIsGitRepo}
         className={className}
       />

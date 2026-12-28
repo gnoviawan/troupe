@@ -205,6 +205,7 @@ impl State {
     }
 
     pub(crate) fn troupe_connect_switch_to_host(&mut self, host_id: &str) {
+        self.troupe_connect.draft_move.take_if(|moving| moving.to != host_id);
         let now_ms = crate::ids::now_ms() as u64;
         let this_host_id = self.this_desktop_host_id();
         self.troupe_connect.model.sync_fleet_into_saved_hosts(
@@ -613,6 +614,7 @@ impl State {
         let next_oauth = self.troupe_connect_poll_oauth_tick(now);
         let (intent_changed, next_intent) = self.troupe_connect_cross_host_tick(now);
         changed |= intent_changed;
+        changed |= self.composer_move_tick();
         self.troupe_connect_check_waiting_launch();
         if let Some(text) = self.troupe_connect.pending_copy.take() {
             changed = true;

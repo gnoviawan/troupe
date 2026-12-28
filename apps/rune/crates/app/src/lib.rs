@@ -172,6 +172,7 @@ mod composer_mention_launcher_tests;
 mod composer_mentions;
 #[cfg(test)]
 mod composer_mentions_tests;
+mod composer_move;
 mod composer_selector;
 mod composer_selector_rejected;
 #[cfg(test)]

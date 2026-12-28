@@ -467,6 +467,7 @@ impl State {
         if self.troupe_connect.show_next.as_ref() == Some(&here) {
             self.troupe_connect.show_next = None;
         }
+        self.troupe_connect.draft_move = None;
         let sent = self.troupe_connect.cross_host_intent.as_ref().filter(|intent| intent.target_host_id == here);
         let is_sent = sent.is_some();
         let from = sent.and_then(|intent| intent.source.as_ref()).map(|source| source.computer.clone());

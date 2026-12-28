@@ -8,6 +8,7 @@ import { copyText } from '@/lib/copy-text'
 import { announceRecoveredLaunchDraft } from '@/lib/launch-draft-recovery'
 import { logFrontendError } from '@/lib/log-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
+import { landComposerMove } from '@/lib/troupe-connect/composer-move'
 import {
   popPendingLaunchForActiveHost,
   provisionGithubRepoForLaunch,
@@ -77,6 +78,7 @@ function abortToast(message: string, kept: KeptLaunch, alreadyHinted = false): v
  *    (`savedHostsStore`), and accessible GitHub repositories.
  * 2. Resumes any pending cross-computer launch intent (`CrossHostLaunchIntent`)
  *    once the destination host is authenticated and agent configs are ready.
+ * 3. Opens New chat on the computer picked under a composer (`composer-move`).
  */
 export function useTroupeConnectBoot(): void {
   const webAuthGateOk = useWebAuthGateOk()
@@ -90,6 +92,11 @@ export function useTroupeConnectBoot(): void {
   useEffect(() => {
     void useTroupeConnectStore.getState().initialize()
   }, [])
+
+  useEffect(() => {
+    if (isTauriContext() || !webAuthGateOk || !isProjectsLoaded) return
+    void landComposerMove()
+  }, [webAuthGateOk, isProjectsLoaded])
 
   useEffect(() => {
     if (consumedRef.current) return

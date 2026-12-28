@@ -87,6 +87,7 @@ export function LauncherContextStrip({
   newWorktreeDisabledReason,
   gitBranch,
   isGitRepo,
+  draftKey,
   surface = 'launcher',
   className
 }: {
@@ -110,6 +111,8 @@ export function LauncherContextStrip({
   gitBranch: string | null
   /** A project that is not a git repo has no worktree row. */
   isGitRepo: boolean
+  /** Where the composer above saves its draft. */
+  draftKey: string | null
   /** Which surface hosts the row (its data hook): the launcher or an empty chat. */
   surface?: 'launcher' | 'chat-start'
   /** Extra classes (Composer V2 foot row: no top inset). */
@@ -127,7 +130,7 @@ export function LauncherContextStrip({
         : { 'data-agent-launcher-context-strip': 'true' })}
       className={cn(CONTEXT_ROW_CLASS, className)}
     >
-      <ConnectTargetPickers />
+      <ConnectTargetPickers draftKey={draftKey} />
       {isGitRepo &&
         (interactive ? (
           <>

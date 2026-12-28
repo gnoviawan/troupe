@@ -85,7 +85,7 @@ fn switching_computers_drops_the_last_computers_settings_drafts() {
 }
 
 /// The computer `host_id`, connected in the background.
-fn connected(host_id: &str) -> State {
+pub(crate) fn connected(host_id: &str) -> State {
     let mut there = ready();
     there.waker = Some(Arc::new(|| {}));
     there.host_switcher.active_host_id = host_id.into();
@@ -95,7 +95,7 @@ fn connected(host_id: &str) -> State {
 
 /// This computer with `host-remote-3` picked in the composer, and that computer connected in the
 /// background with a credential for this device.
-fn aimed_at_a_ready_computer() -> State {
+pub(crate) fn aimed_at_a_ready_computer() -> State {
     let mut there = connected("host-remote-3");
     let mut s = ready();
     s.waker = Some(Arc::new(|| {}));
@@ -121,7 +121,7 @@ fn aimed_at_a_ready_computer() -> State {
     s
 }
 
-fn aimed_at_an_offline_computer() -> State {
+pub(crate) fn aimed_at_an_offline_computer() -> State {
     let mut s = aimed_at_a_ready_computer();
     s.fleet.parked.get_mut("host-remote-3").unwrap().session.status = client::link::Status::HostOffline;
     s

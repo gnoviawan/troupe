@@ -8,6 +8,7 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { getActiveHostId } from '@/lib/host-context'
+import { openComputerFromComposer } from '@/lib/troupe-connect/composer-move'
 import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { cn } from '@/lib/utils'
 import { useProjectStore } from '@/stores/project-store'
@@ -40,20 +41,25 @@ export function useHasConnectTargetPickers(): boolean {
 
 /**
  * Antigravity-style connected Computer Picker + GitHub Repository Picker
- * rendered inside `LauncherContextStrip` (`#2386`).
+ * rendered inside `LauncherContextStrip` (`#2386`). Picking a computer opens
+ * New chat there and takes the message along (`composer-move`).
  *
  * Uses the exact 24px ghost button geometry (`ROW_TRIGGER_CLASS`) and semantic
  * tokens (`bg-connection`, `text-secondary-foreground`, `bg-muted`) from
  * `DESIGN.md`. When the user selects an uncloned GitHub repository, nothing
  * downloads until first Send (`provisionSelectedComposerRepo`).
  */
-export function ConnectTargetPickers(): React.JSX.Element | null {
+export function ConnectTargetPickers({
+  draftKey
+}: {
+  /** Where the composer above saves its draft. */
+  draftKey: string | null
+}): React.JSX.Element | null {
   const fleetHosts = useTroupeConnectStore((s) => s.fleetHosts)
   const githubRepos = useTroupeConnectStore((s) => s.githubRepos)
   const hostStatus = useTroupeConnectStore((s) => s.hostStatus)
   const composerTargetHostId = useTroupeConnectStore((s) => s.composerTargetHostId)
   const composerTargetRepo = useTroupeConnectStore((s) => s.composerTargetRepo)
-  const setComposerTargetHostId = useTroupeConnectStore((s) => s.setComposerTargetHostId)
   const setComposerTargetRepo = useTroupeConnectStore((s) => s.setComposerTargetRepo)
   const projects = useProjectStore((s) => s.projects)
   const activeProjectId = useProjectStore((s) => s.activeProjectId)
@@ -87,11 +93,16 @@ export function ConnectTargetPickers(): React.JSX.Element | null {
         <Select
           value={selectedHostValue}
           onValueChange={(value) => {
-            if (value === CURRENT_HOST_VALUE || value === currentResolvedHostId) {
-              setComposerTargetHostId(null)
-            } else {
-              setComposerTargetHostId(value)
-            }
+            if (value === CURRENT_HOST_VALUE || value === currentResolvedHostId) return
+            void openComputerFromComposer({
+              hostId: value,
+              fromName:
+                fleetHosts.find((h) => h.hostId === currentResolvedHostId)?.displayName ??
+                hostStatus?.displayName ??
+                'This computer',
+              draftKey,
+              projectName: activeProject?.name ?? null
+            })
           }}
         >
           <SelectTrigger

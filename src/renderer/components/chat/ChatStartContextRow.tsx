@@ -1,3 +1,4 @@
+import { PersistenceKeys } from '@shared/types/persistence.types'
 import {
   ConnectTargetPickers,
   useHasConnectTargetPickers
@@ -50,6 +51,7 @@ export function ChatStartContextRow({
   const project = useProjectStore((s) => s.projects.find((p) => p.id === projectId))
   const start = useChatStartPick(session)
   const hasConnectPickers = useHasConnectTargetPickers()
+  const draftKey = projectId ? PersistenceKeys.chatDraft(projectId, session.id) : null
 
   // A worktree chat prefers the listed worktree's branch (the reconciler keeps
   // it fresh after a checkout) over the branch recorded at launch.
@@ -71,7 +73,7 @@ export function ChatStartContextRow({
           phone && PHONE_CONTEXT_ROW_CLASS
         )}
       >
-        <ConnectTargetPickers />
+        <ConnectTargetPickers draftKey={draftKey} />
       </div>
     )
   }
@@ -80,6 +82,7 @@ export function ChatStartContextRow({
     return (
       <LauncherContextStrip
         surface="chat-start"
+        draftKey={draftKey}
         workspace={start.workspace}
         worktrees={start.worktrees}
         baseBranch={start.pick.baseBranch}
@@ -104,7 +107,7 @@ export function ChatStartContextRow({
         phone && PHONE_CONTEXT_ROW_CLASS
       )}
     >
-      <ConnectTargetPickers />
+      <ConnectTargetPickers draftKey={draftKey} />
       <ContextRowWorkspace
         isWorktree={isWorktree}
         label={isWorktree ? 'Worktree' : 'Current checkout'}

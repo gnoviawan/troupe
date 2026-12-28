@@ -1,3 +1,4 @@
+import { PersistenceKeys } from '@shared/types/persistence.types'
 import type { Editor } from '@tiptap/core'
 import { motion, useReducedMotion } from 'framer-motion'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -24,6 +25,7 @@ import { registerSessionTempFiles } from '@/lib/attachment-temp-cleanup'
 import { takeLaunchFocus } from '@/lib/composer/launch-focus'
 import type { TermulToolId } from '@/lib/composer/termul-tools'
 import { isComposerOpensOnFocusEnabled } from '@/lib/composer-fold-flag'
+import { useLiveComposerDraft } from '@/lib/troupe-connect/composer-move'
 import { cn } from '@/lib/utils'
 import {
   type AcpSession,
@@ -325,6 +327,11 @@ export function ChatInputBar({
     canPickImages,
     canDropPaste
   } = useComposerAttachments({ imageCapable, embedCapable, disabled: disabled || sending })
+  useLiveComposerDraft(
+    session.projectId ? PersistenceKeys.chatDraft(session.projectId, session.id) : null,
+    value,
+    attachments.length > 0
+  )
   // Drag feedback for the attachment drop zone (shared with AgentLauncher):
   // depth-counted dragenter/dragleave pairs; the overlay stays local.
   const { dragActive, dropProps } = useAttachmentDropZone({ canDropPaste, addFiles })

@@ -146,6 +146,9 @@ pub struct TroupeConnectUi {
     /// The computer the next tick shows (`open_computer`). It goes with the window: a Send that
     /// waited for a read can ask for it after its own computer left the screen.
     pub(crate) show_next: Option<String>,
+    /// The message that goes along to the computer picked in a composer's menu. It goes with the
+    /// window, as `show_next` does.
+    pub(crate) draft_move: Option<crate::composer_move::DraftMove>,
     /// A prompt whose Copy prompt action was pressed: copied to the clipboard on the next
     /// tick (`settings_troupe_connect_restore`).
     pub pending_copy: Option<String>,
@@ -212,6 +215,7 @@ impl Default for TroupeConnectUi {
             intent_launch_repo_pending: false,
             cross_host_intent: None,
             show_next: None,
+            draft_move: None,
             pending_copy: None,
             recovery_toasts: BTreeMap::new(),
             switch_seq: 0,

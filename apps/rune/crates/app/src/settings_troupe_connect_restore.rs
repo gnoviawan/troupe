@@ -170,6 +170,7 @@ impl State {
     /// composer gets its text and attachments back. If that composer holds something new, the
     /// prompt goes to a launcher (or its toast) instead.
     pub(crate) fn troupe_connect_abort_switch(&mut self, why: &str) {
+        self.troupe_connect.draft_move = None;
         let Some(intent) = self.troupe_connect.cross_host_intent.take() else {
             return;
         };

@@ -1,6 +1,7 @@
 import { PersistenceKeys } from '@shared/types/persistence.types'
 import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from 'react'
 import { persistenceApi } from '@/lib/api'
+import { withoutMovedDraft } from '@/lib/troupe-connect/composer-move'
 import { isLaunchPlaceholderSessionId } from '@/stores/acp-store/live-turn'
 
 /** Drafts handed to a chat before its composer mounts, by draft key (see {@link seedComposerDraft}). */
@@ -117,7 +118,7 @@ export function useComposerDraft({
       .then((result) => {
         if (cancelled) return
         if (result.success && typeof result.data === 'string' && result.data) {
-          setValue(result.data)
+          setValue(withoutMovedDraft(draftKey, result.data))
         }
       })
       .catch(() => {
