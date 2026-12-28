@@ -31,11 +31,24 @@ appId: ${APP_ID}
     visible: "This phone"
     timeout: 10000
 
-# No Skills row on a server from before it listed skills over the socket.
+# The row is there exactly when the server lists skills over the socket (#3436 and later).
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /skills
+      OUTPUT: skills
 - runFlow:
     when:
-      visible: "Skills.*"
+      true: ${!output.skills.listed}
     commands:
+      - assertNotVisible: "Skills.*"
+- runFlow:
+    when:
+      true: ${output.skills.listed}
+    commands:
+      - extendedWaitUntil:
+          visible: "Skills.*"
+          timeout: 10000
       - tapOn: "Skills.*"
       - extendedWaitUntil:
           visible: "(?s)(No skills yet.*|Search skills)"
