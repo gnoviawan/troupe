@@ -603,7 +603,7 @@ fn the_page_says_why_nothing_looks_and_when_the_plan_cannot_be_read() {
     let mut s = State::default();
     crew::initiative_limit_scene(&mut s);
     let rt = runtime_with(s, DESKTOP);
-    assert_eq!(text_of(&rt, "crew-initiative-holding").as_deref(), Some("Plan is above 80%"));
+    assert_eq!(text_of(&rt, "crew-initiative-holding").as_deref(), Some("Not looking now: your AI plan is past 80%"));
     let mut s = State::default();
     crew::initiative_unknown_scene(&mut s);
     let rt = runtime_with(s, DESKTOP);

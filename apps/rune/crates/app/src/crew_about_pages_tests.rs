@@ -165,7 +165,8 @@ fn a_computer_without_an_ai_says_what_to_do_first() {
 #[test]
 fn the_folder_speaks_of_the_job_and_names_files_only_in_detailed() {
     let mut rt = show(crew::about_memory_scene, DESKTOP);
-    assert!(says(&rt, "The job") && says(&rt, "What Mia remembers: 3 notes"));
+    assert!(says(&rt, "The job"));
+    assert!(!present(&rt, "crew-memory-file-memory"), "the notes are the list above");
     assert!(says(&rt, "Reply templates.md"), "a file Mia made has its own name");
     assert!(!present(&rt, "crew-memory-open-in-code"));
     tap(&mut rt, "crew-memory-file-role");
@@ -173,9 +174,10 @@ fn the_folder_speaks_of_the_job_and_names_files_only_in_detailed() {
 
     let rt = show(crew::about_memory_detailed_scene, DESKTOP);
     assert!(says(&rt, "ROLE.md") && says(&rt, "MEMORY.md") && present(&rt, "crew-memory-open-in-code"));
+    assert!(says(&rt, "What Mia remembers: 3 notes"));
 
     let rt = show(crew::about_memory_empty_scene, DESKTOP);
-    assert!(says(&rt, "What Mia remembers: 0 notes") && says(&rt, "Files Mia made: none yet"));
+    assert!(says(&rt, "Files Mia made: none yet") && !present(&rt, "crew-memory-file-memory"));
 }
 
 #[test]
@@ -187,6 +189,8 @@ fn an_older_computer_is_told_from_one_that_does_not_answer() {
         let rt = show(scene, PHONE);
         assert!(says(&rt, "Your computer has an older Troupe") && present(&rt, again));
     }
+    let rt = show(crew::about_older_scene, PHONE);
+    assert!(says(&rt, "Update it to see what Mia remembers."));
 }
 
 #[test]
@@ -201,12 +205,34 @@ fn fix_stands_at_the_rows_end_before_its_switch() {
 }
 
 #[test]
+fn a_phone_has_the_reason_and_its_button_under_the_whole_row() {
+    let mut rt = show(crew::routines_failing_scene, PHONE);
+    let (line, failing) = (rect(&rt, "crew-routine-line-emails"), rect(&rt, "crew-routine-failing-emails"));
+    let (why, fix) = (rect(&rt, "crew-routine-failing-emails-why"), rect(&rt, "crew-routine-failing-emails-fix"));
+    let switch = rect(&rt, "crew-routine-switch-emails");
+    assert!((failing[0] - line[0]).abs() < 0.5 && (fix[0] - line[0]).abs() < 0.5, "from where the words start: {failing:?}, {fix:?}, {line:?}");
+    assert!(failing[1] >= line[1] + line[3] && fix[1] >= why[1] + why[3], "under each other");
+    assert!(failing[0] + failing[2] >= switch[0] + switch[2] - 0.5, "as far as the switch: {failing:?}");
+    tap(&mut rt, "crew-routine-failing-emails-fix");
+    assert!(rt.state.crew_ui.routines.panel.is_none(), "the button is not the row");
+}
+
+#[test]
+fn a_phone_shows_how_a_run_went_on_a_line_of_its_own() {
+    let rt = show(crew::routines_runs_scene, PHONE);
+    let (row, line) = (rect(&rt, "crew-routine-run-stopped"), rect(&rt, "crew-routine-run-line-stopped"));
+    assert!(line[1] >= row[1] + 20.0 && line[1] + line[3] <= row[1] + row[3], "under the name: {line:?} in {row:?}");
+    assert!(line[3] < 30.0, "one line: {line:?}");
+}
+
+#[test]
 fn recent_runs_leave_out_what_the_row_says_and_call_a_stop_a_stop() {
     for size in [DESKTOP, PHONE] {
         let rt = show(crew::routines_runs_scene, size);
         assert!(!present(&rt, "crew-routine-run-failed"), "the routine's row says it");
         let stopped = text_of(&rt, "crew-routine-run-line-stopped").expect("the stopped run");
-        assert!(stopped.ends_with(" · Stopped by you"), "{stopped}");
+        let name = if size == DESKTOP { "Check the shop inbox for wholesale orders · " } else { "" };
+        assert_eq!(stopped, format!("{name}Stopped by you"));
         let (first, runs) = (rect(&rt, "crew-routines-card"), rect(&rt, "crew-routine-runs-list"));
         assert_eq!((first[0], first[2]), (runs[0], runs[2]), "both lists have the same edges");
     }
@@ -231,14 +257,53 @@ fn a_quiet_teammate_has_two_cards_and_one_sentence() {
 fn one_who_looks_around_says_when_and_folds_the_limits() {
     for size in [DESKTOP, PHONE] {
         let mut rt = show(crew::initiative_scene, size);
-        let said = text_of(&rt, "crew-initiative-sentence");
-        assert_eq!(said.as_deref(), Some("Looks every 30 minutes, Mon to Sat, 08 to 20"));
+        assert!(!present(&rt, "crew-initiative-sentence"), "the part below says when");
+        assert!(says(&rt, "Mon to Sat, 08:00 to 20:00"));
         assert!(!present(&rt, "crew-initiative-stop-pick"));
         rt.update(|s, _| s.crew_ui.initiative.settings.limits = true);
         rt.frame(0.016);
         assert!(present(&rt, "crew-initiative-stop-pick") && present(&rt, "crew-initiative-per-day-inc"));
         rt.update(|s, _| s.select_about_tab(AboutTab::Job));
         assert!(!rt.state.crew_ui.initiative.settings.limits, "folded again for the next time");
+    }
+}
+
+#[test]
+fn initiative_promises_no_question_that_a_teammates_ai_may_skip() {
+    let short = "Paying, deleting and writing to many people always asks you first.";
+    let honest = crew::approval_settings::ALWAYS_ASKS;
+    for size in [DESKTOP, PHONE] {
+        let rt = show(crew::initiative_scene, size);
+        assert!(says(&rt, short) && !says(&rt, honest), "nothing is known of the AI, at {size:?}");
+        let rt = show(crew::initiative_unasked_scene, size);
+        assert!(says(&rt, honest) && !says(&rt, short), "this AI does some things unasked, at {size:?}");
+    }
+}
+
+/// "8 Dec", as everywhere else in Crew, and not "Dec 8".
+#[test]
+fn a_note_and_a_file_have_the_day_before_the_month() {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let rt = show(crew::about_memory_scene, DESKTOP);
+    let words: Vec<String> = on_page(&rt).into_iter().filter_map(|e| e.text).collect();
+    let dated = |w: &&String| w.split(' ').any(|part| MONTHS.contains(&part));
+    let dates: Vec<&String> = words.iter().filter(dated).filter(|w| w.chars().any(|c| c.is_ascii_digit())).collect();
+    assert_eq!(dates.len(), 2, "a note and a folder: {dates:?}");
+    for date in dates {
+        let parts: Vec<&str> = date.split(' ').collect();
+        let month = parts.iter().position(|part| MONTHS.contains(part)).expect("a month");
+        assert!(month > 0 && parts[month - 1].parse::<u8>().is_ok(), "{date}");
+    }
+}
+
+#[test]
+fn a_phone_shows_that_there_is_a_sixth_tab() {
+    for width in [360.0, 390.0, 412.0] {
+        let rt = show(crew::about_scene, (width, 844.0));
+        let (strip, last) = (rect(&rt, "crew-about-tabs"), rect(&rt, "crew-about-tab-memory-and-files"));
+        let in_view = strip[0] + strip[2] - (last[0] + 8.0);
+        assert!(in_view >= 10.0, "{in_view} of its words at {width}");
+        assert!(last[0] + last[2] > strip[0] + strip[2], "and not all of it, so it looks cut at {width}");
     }
 }
 
@@ -262,6 +327,18 @@ fn a_phone_stacks_the_ways_out_of_letting_go() {
     let (card, pause) = (rect(&rt, "crew-let-go-pause-card"), rect(&rt, "crew-let-go-pause"));
     assert!(pause[2] >= card[2] - 30.0, "the pause is as wide as its card: {} of {}", pause[2], card[2]);
     assert!(pause[3] >= 43.5 && rect(&rt, "crew-let-go-confirm")[3] >= 43.5);
+}
+
+/// As the shared question of a phone.
+#[test]
+fn letting_go_on_a_phone_has_two_buttons_of_one_width_and_a_red_one() {
+    let rt = show(crew::let_go_scene, (390.0, 844.0));
+    let (cancel, confirm) = (rect(&rt, "crew-let-go-cancel"), rect(&rt, "crew-let-go-confirm"));
+    assert!((cancel[2] - confirm[2]).abs() < 1.0 && cancel[1] == confirm[1], "{cancel:?}, {confirm:?}");
+    assert!(cancel[0] + cancel[2] <= confirm[0]);
+    let fill = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).expect("it is drawn").fill;
+    let c = &rt.state.tokens().colors;
+    assert_eq!((fill("crew-let-go-confirm"), fill("crew-let-go-dialog")), (c.destructive, c.popover));
 }
 
 /// Mia's Abilities on a host that says this about one thing at a time.

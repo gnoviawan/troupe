@@ -49,3 +49,10 @@ fn a_folder_of_somebody_else_says_nothing() {
     s.crew_folder_read("/data/crew/leo", Ok(json!([])));
     assert_eq!(s.crew_ui.folder.of(HOME).map(<[_]>::len), Some(1), "a late answer changes nothing");
 }
+
+#[test]
+fn a_day_long_ago_is_said_with_the_day_first() {
+    // Noon in UTC on 28 December 2026.
+    let now = 1_798_459_200_000.0;
+    assert_eq!(super::changed_words(now - 20.0 * DAY, now).as_deref(), Some("changed 8 Dec"));
+}

@@ -60,38 +60,45 @@ pub(in crate::crew) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer:
                 )),
         );
     if let Some(m) = member {
-        dialog = dialog
-            .title_icon(crate::crew::member_view::avatar(
-                s,
-                m,
-                48.0,
-                ui::crew_face::Motion::Ambient,
-            ))
-            .description(format!("{} · on your crew", m.job));
+        let face = crate::crew::member_view::avatar(s, m, 48.0, ui::crew_face::Motion::Ambient);
+        let job = format!("{} · on your crew", m.job);
+        dialog = dialog.description(job.clone());
+        dialog = if phone { dialog.header(phone_header(t, face, name, job)) } else { dialog.title_icon(face) };
         if !m.paused {
             dialog = dialog.child(pause_card(t, &m.id, name, phone, locked));
         }
     }
+    let cancel = Button::new("Cancel").variant(ButtonVariant::Outline);
+    let confirm = Button::new(format!("Let {name} go")).variant(ButtonVariant::Destructive).disabled(locked);
+    // A phone's questions have two buttons of one width, and their own red.
+    let (cancel, confirm) = if phone {
+        let half = |button: Button| button.size(ButtonSize::Touch).build(t).radius(10.0).grow(1.0);
+        (half(cancel), half(confirm.fill(t.colors.destructive).ink(t.colors.primary_foreground)))
+    } else {
+        (cancel.build(t).min_h(44.0), confirm.build(t).min_h(44.0))
+    };
     dialog
+        .footer(cancel.key("crew-let-go-cancel").on_press(|s: &mut State| s.crew_ui.let_go = None))
         .footer(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Outline)
-                .build(t)
-                .min_h(44.0)
-                .on_press(|s: &mut State| s.crew_ui.let_go = None),
-        )
-        .footer(
-            Button::new(format!("Let {name} go"))
-                .variant(ButtonVariant::Destructive)
-                .disabled(locked)
-                .build(t)
-                .min_h(44.0)
+            confirm
                 .key("crew-let-go-confirm")
                 .on_press(|s: &mut State| s.let_go_crew_member()),
         )
         .open(true)
         .on_close(|s: &mut State| s.crew_ui.let_go = None)
         .build(t, layer);
+}
+
+/// The title and the job as a phone's questions have them. A header of its own also puts the dialog on
+/// their surface.
+fn phone_header(t: &Tokens, face: El, name: &str, job: String) -> El {
+    let title = text(format!("Let {name} go?")).font(sans(17.0, 500.0, 25.5)).color(t.colors.foreground).role("heading");
+    col()
+        .key("header")
+        .w_full()
+        .gap(6.0)
+        .child(row().w_full().gap(8.0).items_center().child(face).child(title.wrap().grow(1.0).min_w(0.0)))
+        .child(text(job).font(sans(15.0, 400.0, 22.5)).color(t.colors.muted_foreground).wrap())
 }
 
 /// The pause that may be enough. A phone stacks it: beside a button its words break after each

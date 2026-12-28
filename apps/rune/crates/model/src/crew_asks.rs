@@ -255,6 +255,19 @@ pub fn member_says(view: Option<&AsksView>, member: &CrewMemberView) -> Asks {
     view.word(brain(member).0, view.members.get(&member.id))
 }
 
+/// Whether the AI of `member` is known to do things without a request to Troupe, so that even what
+/// always asks may not. "Without asking" leaves a chat in its own mode, and there the names count and
+/// whether the AI has a mode that asks at all.
+#[must_use]
+pub fn acts_unasked(view: Option<&AsksView>, member: &CrewMemberView) -> bool {
+    if !member.just_does_it() {
+        // One that cannot ask gets nothing to do.
+        return matches!(member_says(view, member), Asks::SomeThings | Asks::Never);
+    }
+    let never = view.and_then(|view| view.agent(brain(member).0)).is_some_and(|reach| reach.level == Level::Never);
+    never || matches!(member_asks(member), Asks::SomeThings | Asks::Never)
+}
+
 /// What a new member on `agent` will do when set to ask: the host's word, or what [`setup_asks`]
 /// warns of without one. A mode the host would not have picked, and an approval option, count by name.
 pub fn hire_says<'a>(

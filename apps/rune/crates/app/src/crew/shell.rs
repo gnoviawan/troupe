@@ -155,21 +155,26 @@ fn today_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
         .children((waiting > 0).then(|| rail::count_pill(t, waiting, "crew-phone-count", true)))
 }
 
+/// `lead` is an icon button of 44 px. Its glyph of 16 starts with the page's words, and the title
+/// stands 6 px behind the glyph, over the button's empty edge, as on About a teammate.
 pub(super) fn phone_bar(t: &'static Tokens, title: &str, lead: Option<El>, line: bool) -> El {
+    let (start, back) = if lead.is_some() { (2.0, -12.0) } else { (16.0, 0.0) };
     row()
         .key("crew-phone-header")
         .w_full()
         .h(mobile::HEADER)
         .items_center()
-        .pl(if lead.is_some() { 8.0 } else { 16.0 })
+        .pl(start)
         .pr(16.0)
         .gap(4.0)
         .border_sides([0.0, 0.0, if line { 1.0 } else { 0.0 }, 0.0], t.colors.border)
         .children(lead)
         .child(
             text(title.to_owned())
+                .role("heading")
                 .font(sans(16.0, 500.0, 24.0))
                 .color(t.colors.foreground)
+                .ml(back)
                 .grow(1.0)
                 .min_w(0.0)
                 .single_line()

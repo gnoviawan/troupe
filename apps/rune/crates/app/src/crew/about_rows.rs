@@ -141,7 +141,8 @@ pub(super) fn blank(
         .children(action.map(|action| row().key("action").pt(8.0).child(action)))
 }
 
-/// The computer runs a Troupe that does not know this part yet. `it` is what an update brings.
+/// The computer runs a Troupe that does not know this part yet. `it` is what an update lets a person
+/// do, from its verb on.
 pub(super) fn older(t: &'static Tokens, key: &str, glyph: &'static Icon, it: &str, phone: bool, again: El) -> El {
-    blank(t, key, glyph, "Your computer has an older Troupe", &format!("Update it to use {it}."), phone, Some(again))
+    blank(t, key, glyph, "Your computer has an older Troupe", &format!("Update it to {it}."), phone, Some(again))
 }

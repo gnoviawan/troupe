@@ -14,10 +14,13 @@ use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 use super::rows::{blank, button, older, part, says};
 use crate::State;
 use crate::crew::local_time;
-use crate::crew::routine_app::{Fix, count_today, failing_fix, failing_line, failing_words, told_by_row};
+use crate::crew::routine_app::{Fix, count_today, failing_fix, failing_words, told_by_row};
 use crate::crew::routine_ask::ask;
 use crate::crew::routine_parts::{FADE, paused_note, routine_line, runs_failed, short_line, time};
 use crate::crew::routines::RunsOf;
+
+/// Where the words of a routine's row start: past its icon.
+const ICON_AND_GAP: f32 = 28.0;
 
 /// Overlay key of a row's menu.
 const ROW_MENU: &str = "crew-routine-menu";
@@ -138,17 +141,15 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, m: &CrewMember
         .child(if full && count.is_some() {
             // The count comes last, after words that can fill a line or two.
             line.wrap().max_lines(3)
+        } else if phone {
+            // The end of it is how the routine stands.
+            line.wrap().max_lines(2)
         } else {
             line.single_line().truncate_fade_width(FADE)
         })
-        // A phone has no room for the button beside the switch, so it stays with its words.
-        .children(if phone {
-            failing_line(s, t, m, routine, &failing, true)
-        } else {
-            failing_words(s, t, m, routine, &failing, false)
-        });
+        .children((!phone).then(|| failing_words(s, t, m, routine, &failing, false)).flatten());
     let open_id = id.clone();
-    let mut out = row()
+    let whole = col()
         .key(format!("crew-routine-{id}"))
         .role("button")
         .label(format!("Open {}", routine.name))
@@ -159,9 +160,10 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, m: &CrewMember
         .min_h(if phone { 58.0 } else { 52.0 })
         .px(14.0)
         .py(8.0)
-        .gap(12.0)
-        .items_center()
+        .gap(4.0)
+        .justify_center()
         .on_press(move |s: &mut State| s.open_routine(&open_id));
+    let mut out = row().w_full().gap(12.0).items_center();
     if full {
         let glyph = if routine.is_event() { &i::INBOX } else { &i::CALENDAR_CLOCK };
         out = out.child(icon(glyph, 16.0).color(c.muted_foreground).a11y_hidden());
@@ -187,7 +189,8 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, m: &CrewMember
     }
     if routine.proposed {
         let look = id.clone();
-        return out.child(button(t, format!("crew-routine-look-{id}"), "Check it", phone, false, move |s| s.edit_routine(&look)));
+        let look = button(t, format!("crew-routine-look-{id}"), "Check it", phone, false, move |s| s.edit_routine(&look));
+        return whole.child(out.child(look));
     }
     let on = ui.switch_on(routine);
     let toggle = Switch::new(on)
@@ -196,11 +199,22 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, m: &CrewMember
         .disabled(locked || ui.switching(&id))
         .build(t)
         .key(format!("crew-routine-switch-{id}"));
-    out.child(if locked || ui.switching(&id) {
+    // Between the icon and the switch a phone has no room for the reason and its button.
+    let below = phone.then(|| failing_words(s, t, m, routine, &failing, true)).flatten().map(|why| {
+        let fix = failing_fix(s, t, routine, &failing, true);
+        col()
+            .w_full()
+            .pl(if full { ICON_AND_GAP } else { 0.0 })
+            .gap(8.0)
+            .child(why)
+            .children(fix.map(|fix| row().w_full().pb(4.0).child(fix)))
+    });
+    let out = out.child(if locked || ui.switching(&id) {
         toggle
     } else {
         toggle.on_press(move |s: &mut State| s.set_routine_enabled(&id, !on))
-    })
+    });
+    whole.child(out).children(below)
 }
 
 fn row_menu(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
@@ -242,12 +256,16 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
     let mark = row().size(16.0, 16.0).shrink_by(0.0).items_center().justify_center().child(mark);
     let fix = Fix::of(s, run);
     let result = if stopped { "Stopped by you".to_owned() } else { run.with_items(run.result(&m.name, local_time::clock)) };
-    let words = text(format!("{} · {result}", run.routine_name))
-        .key(format!("crew-routine-run-line-{id}"))
-        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
-        .color(c.secondary_foreground)
-        .grow(1.0)
-        .min_w(0.0);
+    let line = |words: String| text(words).font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }));
+    let key = format!("crew-routine-run-line-{id}");
+    let words = if phone {
+        // After a long name in the same line how it went was cut off.
+        let name = line(run.routine_name.clone()).color(c.secondary_foreground).single_line().truncate_fade_width(FADE);
+        col().child(name).child(line(result).key(key).color(c.muted_foreground).wrap().max_lines(2))
+    } else {
+        let words = line(format!("{} · {result}", run.routine_name)).key(key).color(c.secondary_foreground);
+        words.single_line().truncate_fade_width(FADE)
+    };
     let out = row()
         .key(format!("crew-routine-run-{id}"))
         .w_full()
@@ -257,7 +275,7 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
         .gap(12.0)
         .items_center()
         .child(mark.a11y_hidden())
-        .child(if phone { words.wrap().max_lines(2) } else { words.single_line().truncate_fade_width(FADE) })
+        .child(words.grow(1.0).min_w(0.0))
         .child(time(t, local_time::ended(run.at(), crate::ids::now_ms() as i64), phone));
     // A run that never reached the chat has nothing to open.
     if fix.is_none() && run.chat_id.is_none() {

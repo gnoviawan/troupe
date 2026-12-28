@@ -324,8 +324,8 @@ impl MemberInitiative {
                 n => format!("Waiting for you to answer {n} ideas"),
             },
             HoldReason::PlanLimit => match self.stop_at_percent {
-                0 => "Plan is almost used up".to_owned(),
-                percent => format!("Plan is above {percent}%"),
+                0 => "Not looking now: your AI plan is almost used up".to_owned(),
+                percent => format!("Not looking now: your AI plan is past {percent}%"),
             },
             HoldReason::Unknown => "Not looking around now".to_owned(),
         }
