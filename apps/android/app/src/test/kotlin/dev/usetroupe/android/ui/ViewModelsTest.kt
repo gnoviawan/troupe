@@ -1267,10 +1267,10 @@ class ViewModelsTest {
 
         assertFalse("the reason is on the page", vm.composer.value.picker.sheetOpen)
         assertEquals(SwitchState.Idle, ws.switchFlow("c2").value)
-        assertEquals(
-            "Could not switch agent: queued prompts are waiting — let them send before switching",
-            (vm.composer.value.notice as ComposerNotice.TurnError).message,
-        )
+        val notice = vm.composer.value.notice as ComposerNotice.TurnError
+        assertEquals("Could not switch agent: queued prompts are waiting — let them send before switching", notice.message)
+        // Retry would send the draft to the agent the user wants to leave.
+        assertFalse(notice.canRetry)
     }
 
     @Test
@@ -1303,7 +1303,9 @@ class ViewModelsTest {
         vm.show((navs.single() as ChatNav.Continue).chatId)
         runCurrent()
 
-        assertEquals(ChatViewModel.MARKER_NOT_SAVED, (vm.composer.value.notice as ComposerNotice.TurnError).message)
+        val notice = vm.composer.value.notice as ComposerNotice.TurnError
+        assertEquals(ChatViewModel.MARKER_NOT_SAVED, notice.message)
+        assertFalse("the message went out", notice.canRetry)
     }
 
     @Test

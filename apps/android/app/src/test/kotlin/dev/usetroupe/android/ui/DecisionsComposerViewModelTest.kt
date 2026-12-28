@@ -157,6 +157,7 @@ class DecisionsComposerViewModelTest {
         assertFalse(notice.canRetry)
 
         prompt.value = PromptState()
+        ws.chats.value = ws.chats.value.map { if (it.id.value == "c1") it.copy(busy = false) else it }
         runCurrent()
         assertNull(vm.composer.value.notice)
     }
