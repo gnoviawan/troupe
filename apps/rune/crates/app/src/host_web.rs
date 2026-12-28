@@ -21,6 +21,8 @@ pub struct Host {
     /// The wake time a `setTimeout` is already armed for.
     armed: Option<f64>,
     config: Config,
+    /// `config` at the address HTTP goes to now (`host_route`).
+    http: Config,
     fetched: Rc<RefCell<Vec<Fetched>>>,
     media: Rc<RefCell<Vec<MediaFetched>>>,
     streamed: Rc<RefCell<Vec<Streamed>>>,
@@ -40,6 +42,10 @@ pub struct Host {
     _visibility: Option<VisibilityListener>,
     /// Requests waiting for the `/ws` sign-in (`host_session_wait`).
     session_wait: crate::host_session_wait::SessionWait,
+    /// What `session_wait` let go, for [`Host::send_released`].
+    released: Vec<Held>,
+    /// Whether HTTP moves to the address the `/ws` link's race chooses (`host_route`).
+    follows_route: bool,
 }
 
 /// Wakes the page on `visibilitychange`, so the link hears a hide while the
@@ -82,6 +88,21 @@ impl Host {
         &self.config
     }
 
+    /// Whether HTTP moves to the address the `/ws` link's race chooses (`host_route`).
+    pub fn follows_route(&self) -> bool {
+        self.follows_route
+    }
+
+    /// The address HTTP goes to.
+    pub fn address(&self) -> &str {
+        &self.http.base_url
+    }
+
+    /// Sends the requests from here on to `base_url`, an address of the computer `host_id`.
+    pub fn move_to(&mut self, host_id: &str, base_url: &str) {
+        self.http.move_to(host_id, base_url);
+    }
+
     /// Whether the route forwards plaintext workspace HTTP, set before anything is sent.
     pub fn set_plaintext_http(&mut self, verdict: crate::host_plaintext::PlaintextHttp) {
         crate::host_plaintext::set_verdict(self, verdict);
@@ -108,10 +129,12 @@ impl Host {
         self.relay_auth.as_ref()
     }
 
-    /// Where the page's error reporter sends its reports (`client::report_target`).
+    /// Where the page's error reporter sends its reports (`client::report_target`). It keeps them
+    /// under the computer's id, else under the address this host was opened at.
     pub fn publish_report_target(&self) {
         let plaintext = self.plaintext_http() == crate::host_plaintext::PlaintextHttp::Allowed;
-        client::report_target::publish(&self.config.base_url, plaintext);
+        let computer = client::host_pin::expected_host_id(&self.config).unwrap_or_else(|| self.config.base_url.clone());
+        client::report_target::publish(&computer, &self.http, plaintext);
     }
 
     /// How long ago this host served the page. `None` for a page from elsewhere: Connect's web app,
@@ -122,7 +145,7 @@ impl Host {
             return None;
         }
         let window = web_sys::window()?;
-        if window.location().origin().ok()? != self.config.base_url.trim_end_matches('/') {
+        if window.location().origin().ok()? != self.address().trim_end_matches('/') {
             return None;
         }
         // Not `performance.now()`, which can stop while the computer sleeps.
@@ -145,7 +168,11 @@ impl Host {
         log::info!("[app] connecting to {}", config.base_url);
         let notify = wake.clone();
         let visibility = VisibilityListener::install(wake.clone());
-        let session_wait = crate::host_session_wait::SessionWait::for_config(&config);
+        let page_origin = crate::first_run_direct::page_origin();
+        let follows_route =
+            crate::host_route::follows_race(&config, race.is_some(), page_origin.as_deref());
+        let may_move = follows_route && race.as_ref().is_some_and(|race| race.routes.len() > 1);
+        let session_wait = crate::host_session_wait::SessionWait::for_link(&config, may_move);
         Host {
             driver: WebDriver::new(
                 client::raced_ws::RacingWsClient::new(ws::WsClient::new(config.clone()), race),
@@ -155,6 +182,7 @@ impl Host {
             started: false,
             wake,
             armed: None,
+            http: config.clone(),
             config,
             fetched: Rc::default(),
             media: Rc::default(),
@@ -167,6 +195,8 @@ impl Host {
             hidden: false,
             _visibility: visibility,
             session_wait,
+            released: Vec::new(),
+            follows_route,
         }
     }
 
@@ -226,7 +256,7 @@ impl Host {
     }
 
     fn proxy_web_image(&mut self, url: String) {
-        let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.media.clone());
+        let (config, wake, done) = (self.http.clone(), self.wake.clone(), self.media.clone());
         let path = crate::chat_images::image_proxy_path(&url);
         let extra = self.extra_headers();
         wasm_bindgen_futures::spawn_local(async move {
@@ -266,7 +296,7 @@ impl Host {
         outputs.extend(self.driver.pump(None, now));
         self.arm(now);
         crate::host_session_backstop::track_link(&mut self.link_live, &outputs);
-        crate::host_session_wait::follow(self, &outputs, now);
+        self.released.extend(self.session_wait.follow(&outputs, now));
         // Bridged workspace replies (`host_socket_http`) join the HTTP queues.
         let (outputs, replies) = self.socket.intercept(outputs);
         self.fetched.borrow_mut().extend(replies.fetched);
@@ -276,6 +306,14 @@ impl Host {
             crate::host_plaintext::GatedHost::send_socket_call(self, call, payload);
         }
         outputs
+    }
+
+    /// Sends what the last [`Host::drain`] released, once its outputs are applied: one of them
+    /// may have moved this host to another address.
+    pub fn send_released(&mut self) {
+        for held in std::mem::take(&mut self.released) {
+            crate::host_plaintext::admit(self, held);
+        }
     }
 
     /// Wakes the page when the machine's next timer comes due.
@@ -308,7 +346,7 @@ impl crate::host_plaintext::GatedHost for Host {
     }
     fn send_request(&mut self, request: HttpRequest, tag: Fetch) {
         let (config, wake, done) =
-            (self.config.clone(), self.wake.clone(), self.fetched.clone());
+            (self.http.clone(), self.wake.clone(), self.fetched.clone());
         let extra = self.extra_headers();
         let refused = self.refused.clone();
         wasm_bindgen_futures::spawn_local(async move {
@@ -332,7 +370,7 @@ impl crate::host_plaintext::GatedHost for Host {
     }
     fn send_stream(&mut self, request: HttpRequest, tag: Fetch) {
         let (config, wake, done) =
-            (self.config.clone(), self.wake.clone(), self.fetched.clone());
+            (self.http.clone(), self.wake.clone(), self.fetched.clone());
         let frames = self.streamed.clone();
         let extra = self.extra_headers();
         let refused = self.refused.clone();
@@ -357,7 +395,7 @@ impl crate::host_plaintext::GatedHost for Host {
         });
     }
     fn send_media(&mut self, path: String) {
-        let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.media.clone());
+        let (config, wake, done) = (self.http.clone(), self.wake.clone(), self.media.clone());
         let extra = self.extra_headers();
         let refused = self.refused.clone();
         wasm_bindgen_futures::spawn_local(async move {

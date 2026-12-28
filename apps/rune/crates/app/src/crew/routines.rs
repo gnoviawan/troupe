@@ -132,7 +132,7 @@ pub(crate) struct RoutinesUi {
     sentences: BTreeMap<String, String>,
     pub dialog: Option<Draft>,
     /// Dialogs left for an app's page or with their own, each to open again where it was.
-    pub(super) parked: Vec<Draft>,
+    pub(crate) parked: Vec<Draft>,
     /// The routine whose panel is open.
     pub panel: Option<String>,
     /// The routine row whose menu is open.

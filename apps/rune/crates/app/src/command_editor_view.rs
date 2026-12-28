@@ -86,11 +86,11 @@ pub fn strip(s: &State, t: &'static Tokens, id: &str, touch: bool) -> Option<El>
         let y = r as f32 * cell_h;
         let range = sel.range();
         if !sel.is_empty() && range.start <= *to && range.end >= *from {
-            let a = range.start.max(*from) - from;
-            let b = range.end.min(*to) - from;
-            let w = (b.saturating_sub(a)) as f32 * cell_w + if range.end > *to { cell_w } else { 0.0 };
+            let (a, b) = (range.start.max(*from), range.end.min(*to));
+            let x = editor.columns_between(*from, a) as f32 * cell_w;
+            let w = editor.columns_between(a, b) as f32 * cell_w + if range.end > *to { cell_w } else { 0.0 };
             if w > 0.0 {
-                body = body.child(el().absolute(a as f32 * cell_w, y).size(w, cell_h).fill(c.foreground.alpha(0.14)));
+                body = body.child(el().absolute(x, y).size(w, cell_h).fill(c.foreground.alpha(0.14)));
             }
         }
         let piece = rope.slice(*from..*to).to_string();
@@ -99,7 +99,7 @@ pub fn strip(s: &State, t: &'static Tokens, id: &str, touch: bool) -> Option<El>
         }
     }
     let (_, row_from, _) = rows.get(caret_row).copied().unwrap_or((0, 0, 0));
-    let caret_x = (sel.head - row_from) as f32 * cell_w;
+    let caret_x = editor.columns_between(row_from, sel.head) as f32 * cell_w;
     let caret_y = caret_row as f32 * cell_h;
     if let Some(ghost) = s.ghost(id) {
         body = body.child(text(ghost).font(m.style).color(c.muted_foreground).absolute(caret_x, caret_y));
@@ -126,7 +126,7 @@ pub fn strip(s: &State, t: &'static Tokens, id: &str, touch: bool) -> Option<El>
             let Some(line) = s.session.terms.editor.lines.get(&pressed) else { return };
             let r = ((d.y / cell_h).floor().max(0.0) as usize).min(rows_for_press.len().saturating_sub(1));
             let Some((_, from, to)) = rows_for_press.get(r).copied() else { return };
-            let at = (from + (d.x / cell_w).round().max(0.0) as usize).min(to);
+            let at = line.editor.at_column(from, (d.x / cell_w).round().max(0.0) as usize, to);
             let anchor = match d.phase {
                 Phase::Down => at,
                 Phase::Move => line.editor.selection().anchor,
@@ -165,7 +165,7 @@ pub fn strip(s: &State, t: &'static Tokens, id: &str, touch: bool) -> Option<El>
         })
         .child(body);
     // CodeMirror anchors the list at the completed word's start, not at the caret.
-    let word_x = s.completion_from(id).map_or(caret_x, |from| caret_x - sel.head.saturating_sub(from) as f32 * cell_w).max(0.0);
+    let word_x = s.completion_from(id).map_or(caret_x, |from| caret_x - editor.columns_between(from, sel.head) as f32 * cell_w).max(0.0);
     if let Some(list) = completion_list(s, t, m, id, word_x + PAD, caret_y + PAD + CONTENT_PAD) {
         field = field.child(list);
     }

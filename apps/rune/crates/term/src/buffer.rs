@@ -184,9 +184,10 @@ impl Buffer {
         }
     }
 
-    /// `Buffer.resize` without reflow: rows come back from the scrollback when the screen grows
-    /// and go to it when it shrinks below the cursor.
-    pub fn resize(&mut self, old: (usize, usize), cols: usize, rows: usize, scrollback: usize) {
+    /// `Buffer.resize`: rows come back from the scrollback when the screen grows and go to it
+    /// when it shrinks below the cursor. The normal screen (`wraps`) wraps its lines again;
+    /// `mark` is a line of it that moves along, see [`Buffer::reflow`].
+    pub fn resize(&mut self, old: (usize, usize), cols: usize, rows: usize, scrollback: usize, wraps: Option<&mut Option<usize>>) {
         let (old_cols, old_rows) = old;
         let fill = Style::default();
         if cols > old_cols {
@@ -229,17 +230,20 @@ impl Buffer {
         self.cap = cap;
         self.x = self.x.min(cols - 1);
         self.y = self.y.min(rows - 1) + add_to_y;
-        self.saved.x = self.saved.x.min(cols - 1);
         self.top = 0;
         self.bottom = rows - 1;
+        // The screen is the last `rows` lines; a buffer shorter than that grows at the bottom.
+        self.fill_rows(cols.max(old_cols), rows, fill);
+        if let Some(mark) = wraps {
+            self.reflow(old_cols, cols, rows, mark);
+        }
+        self.saved.x = self.saved.x.min(cols - 1);
         if cols < old_cols {
             for line in &mut self.lines {
                 line.resize(cols, fill);
                 line.touch();
             }
         }
-        // The screen is the last `rows` lines; a buffer shorter than that grows at the bottom.
-        self.fill_rows(cols, rows, fill);
         let max_y = self.lines.len().saturating_sub(self.base(rows)).saturating_sub(1);
         self.y = self.y.min(max_y);
         if self.tabs.len() != cols {

@@ -187,7 +187,7 @@ fn watch_rooms(
     crew: &crate::crew::CrewStore,
     env: &HandlerEnv,
 ) -> WsReply {
-    use crate::crew::rooms::watch::{group_value, groups_value};
+    use crate::crew::rooms::watch::groups_value;
 
     let Some(rooms) = crate::crew::rooms::installed() else {
         return super::crew_rooms::unavailable(id);
@@ -199,7 +199,7 @@ fn watch_rooms(
     let kind = WatchKind::Crew;
     let hub = env.relay.watches();
     let subscribed = hub.subscribe(kind, scope, &env.out_tx, || match group {
-        Some(group) => group_value(rooms.store(), group),
+        Some(group) => rooms.group_state(group),
         None => groups_value(crew, rooms.store()),
     });
     // Again after the subscription: a group deleted from here on ends it, so

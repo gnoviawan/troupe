@@ -104,6 +104,8 @@ pub(super) struct Said<'a> {
 
 /// The icon of Copy, across.
 const GLYPH: f32 = 14.0;
+/// The height of Copy on a phone.
+pub(super) const COPY_PHONE: f32 = 44.0;
 
 /// A quiet icon that shows with the pointer on the message or the focus on itself. On a phone it is
 /// always there, so only the last answer has one.
@@ -113,7 +115,7 @@ pub(super) fn copy(s: &State, look: Look, said: Said<'_>) -> El {
     let copied = s.session.chat.copy_ticks.get(&key).is_some_and(|until| *until > s.now);
     let (glyph, state, ink) = if copied { (&i::CHECK, "copied", c.success) } else { (&i::COPY, "copy", c.muted_foreground) };
     let label = if copied { "Copied" } else { "Copy" };
-    let side = if look.phone { 44.0 } else { 28.0 };
+    let side = if look.phone { COPY_PHONE } else { 28.0 };
     let words = said.words.to_owned();
     let button = row()
         .key(format!("crew-copy-{}", said.id))

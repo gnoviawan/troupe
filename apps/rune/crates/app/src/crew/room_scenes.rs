@@ -165,6 +165,39 @@ pub fn group_waiting_scene(s: &mut State) {
     show(s, &entries, 1);
 }
 
+/// The words so far of turns that run, as the host sends them.
+fn writing(s: &mut State, words: &[(&str, &str)]) {
+    s.session.status = client::link::Status::Live;
+    let live: Vec<Value> = words.iter().map(|(turn, text)| json!({"turnId": turn, "from": 0, "text": text})).collect();
+    s.crew_room_watched("group:shop-team", &json!({"groupId": "shop-team", "entries": [], "live": live}), true);
+}
+
+const WEEK: &str = "Here is the week so far:\n\n- **Monday** roast 14 kg of Gayo Wine\n- **Wednesday** post the weekend promo\n- **Friday** ";
+
+/// `--scene crew-group-writing`: Bima answered, and Nina's answer grows below his.
+pub fn group_writing_scene(s: &mut State) {
+    let entries = [
+        message("@Bima how much Gayo Wine is left? @Nina plan the week.", &json!(["bima", "nina"])),
+        turn(2, "t-bima", "Bima", &json!({"text": STOCK})),
+        turn(3, "t-nina", "Nina", &json!({"state": "running", "finishedAt": null})),
+    ];
+    show(s, &entries, 1);
+    writing(s, &[("t-nina", WEEK)]);
+}
+
+/// `--scene crew-group-writing-two`: Nina and Raka write at once, and Mia has said nothing yet.
+pub fn group_writing_two_scene(s: &mut State) {
+    let runs = json!({"state": "running", "finishedAt": null});
+    let entries = [
+        message("@Nina plan the week. @Raka draft one post. @Mia answer the open chats.", &json!(["nina", "raka", "mia"])),
+        turn(2, "t-nina", "Nina", &runs),
+        turn(3, "t-raka", "Raka", &runs),
+        turn(4, "t-mia", "Mia", &runs),
+    ];
+    show(s, &entries, 1);
+    writing(s, &[("t-nina", WEEK), ("t-raka", "Sabtu ini aja: Gayo Wine diskon 20%. Fruity, winey, roasted Kamis ")]);
+}
+
 /// `--scene crew-group-failed`: the host stopped in the middle, and one more reason.
 pub fn group_failed_scene(s: &mut State) {
     let entries = [

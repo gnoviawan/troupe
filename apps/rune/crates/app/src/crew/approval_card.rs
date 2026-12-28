@@ -117,16 +117,6 @@ fn face(s: &State, t: &Tokens, r: &ApprovalRequest, side: f32) -> El {
     }
 }
 
-/// "Gmail · 8 min ago": the app or server, else the member's job, then the age.
-pub(super) fn muted_line(s: &State, r: &ApprovalRequest) -> String {
-    let age = model::crew_requests::age(r.created_at, crate::ids::now_ms() as u64);
-    let what = r.source().or_else(|| s.crew_approval_member(r).map(|m| m.job.clone()).filter(|j| !j.is_empty()));
-    match what {
-        Some(what) => format!("{what} · {age}"),
-        None => age,
-    }
-}
-
 /// The card's words. The member's chat has the call itself while it waits there.
 fn words(s: &State, r: &ApprovalRequest) -> Words {
     r.words(&s.crew_approval_name(r), s.crew_call(&r.request_id))

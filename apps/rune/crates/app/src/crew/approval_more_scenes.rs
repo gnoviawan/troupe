@@ -1,7 +1,7 @@
 //! Requests as they are when something is missing, waiting or gone, for the snapshot runner.
 use serde_json::{Value, json};
 
-use super::approval_scenes::{chat_scene, many_scene, question_scene, request, supported, today_waiting_scene, waiting};
+use super::approval_scenes::{chat_scene, many_scene, question_scene, request, today_waiting_scene, waiting};
 use crate::State;
 
 /// A command as the list has it: its first words, and how much there was.
