@@ -20,6 +20,8 @@ use serde_json::Value;
 
 mod context;
 pub use context::{Asked, Missed, Read};
+mod elsewhere;
+pub use elsewhere::{AskedBy, Did, Elsewhere, MAX_QUOTED};
 mod hand_offs;
 pub use hand_offs::Ask;
 use hand_offs::UNREPORTED;
@@ -116,6 +118,16 @@ ALTER TABLE entry ADD COLUMN posted_rev INTEGER;
 UPDATE entry SET posted_rev = rev WHERE kind = 'message' OR state = 'done';
 DROP INDEX idx_entry_group_rev;
 CREATE INDEX idx_entry_group_posted ON entry(group_id, posted_rev);
+"#,
+    // Up to which `posted_rev` a member's own chat was told what the member did
+    // in its other chats. A table of its own: `entry` stays as older hosts know
+    // it.
+    r#"
+CREATE TABLE chat_mark (
+    chat_id TEXT PRIMARY KEY,
+    told_rev INTEGER NOT NULL
+);
+CREATE INDEX idx_entry_member_posted ON entry(member_id, posted_rev);
 "#,
 ];
 

@@ -1,0 +1,197 @@
+//! What a member hears in its own chat of its work in others: once, when the
+//! agent takes the turn, and in the record of that turn.
+
+use super::*;
+use crate::crew::rooms::test_install;
+
+const BLOCK: &str = "<troupe-elsewhere>";
+
+/// Ana with a chat for the group next to her own one. The queue stands still,
+/// so the tests say what runs there.
+fn quiet_host(dir: tempfile::TempDir, history: Option<Arc<SessionPersistence>>) -> Host {
+    let crew = crew(dir.path(), &["ana"], Some("ana"));
+    with_closed_queue(dir, crew, history, Box::new(|_| None))
+}
+
+fn quiet() -> Host {
+    quiet_host(tempfile::tempdir().unwrap(), None)
+}
+
+impl Host {
+    /// Ana begins to work on `text` in her chat for the group.
+    fn begins_elsewhere(&self, text: &str) -> String {
+        let store = &self.engine.store;
+        let ana = target(&self.crew.state(), "ana").unwrap();
+        let entries = store.post(GROUP, text, &[], vec![ana], None, now());
+        let id = entries.unwrap()[1].id().to_string();
+        store.claim(&id, now()).unwrap().unwrap();
+        store.accepted(&id, "ana-launch").unwrap().unwrap();
+        id
+    }
+
+    fn ends_elsewhere(&self, id: &str, end: End) {
+        let ended = self
+            .engine
+            .store
+            .finish(id, TurnState::Running, end, now())
+            .unwrap();
+        assert!(ended.is_some());
+    }
+
+    fn did_elsewhere(&self, text: &str) {
+        let id = self.begins_elsewhere(text);
+        self.ends_elsewhere(&id, End::Done(Some("Yes.".to_string())));
+    }
+
+    /// Whether the agent took a turn the user starts in ana's own chat.
+    async fn asks_ana(&self) -> bool {
+        self.own_turn("ana").await.unwrap()
+    }
+
+    fn keeps_to_itself(&self, keeps: bool) {
+        let mut group = group(&["ana"], Some("ana"));
+        group.keeps_to_itself = keeps;
+        self.crew.upsert_group(group).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_member_hears_once_what_it_did_in_another_chat_and_the_record_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let history = SessionPersistence::open(dir.path().join("sessions"))
+        .await
+        .unwrap();
+    let registration = SessionRegistration {
+        session_id: chat_of("ana"),
+        cwd: dir.path().to_path_buf(),
+        ..Default::default()
+    };
+    history.register_session(registration).await.unwrap();
+    let host = quiet_host(dir, Some(Arc::clone(&history)));
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    let ana = host.agent("ana", vec![]);
+
+    assert!(host.asks_ana().await);
+    assert_eq!(times(&ana, BLOCK), 0, "nothing happened yet");
+    host.did_elsewhere("Is it paid?");
+    assert!(host.asks_ana().await);
+    let line = "the user asked: \"Is it paid?\" You said: \"Yes.\"";
+    assert_eq!(times(&ana, line), 1);
+    assert!(host.asks_ana().await);
+    assert_eq!(times(&ana, BLOCK), 1);
+
+    history.flush_session(&chat_of("ana")).await.unwrap();
+    let records = history.replay_after_async(chat_of("ana"), 0).await;
+    let prompts: Vec<Value> = records
+        .unwrap()
+        .into_iter()
+        .filter(|record| record.type_ == "user_prompt")
+        .map(|record| record.payload)
+        .collect();
+    let told: Vec<bool> = prompts
+        .iter()
+        .map(|prompt| prompt.get("knows").is_some())
+        .collect();
+    assert_eq!(told, [false, true, false]);
+    let knows = &prompts[1]["knows"];
+    assert_eq!(knows["places"][0]["groupId"], GROUP);
+    assert_eq!(knows["places"][0]["name"], "Launch");
+    assert_eq!(knows["places"][0]["count"], 1);
+    let text = knows["text"].as_str().unwrap();
+    assert_eq!(times(&ana, text), 1, "the text is what the agent read");
+    // What the person wrote is shown as written.
+    assert!(!prompts[1]["content"].to_string().contains("elsewhere"));
+}
+
+/// Until a group has chats of its own, every turn runs in the member's own
+/// chat, which holds it already.
+#[tokio::test]
+async fn work_in_the_members_own_chat_is_not_told_there() {
+    let host = host(&["ana"], Some("ana"));
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    let fails = FakeTurn::Fail("no".to_string());
+    let ana = host.agent("ana", vec![FakeTurn::Stop(StopReason::EndTurn), fails]);
+    let done = host.send("Is it paid?", &[]).remove(0);
+    assert_eq!(host.ended(&done.id).await.state, TurnState::Done);
+    let failed = host.send("And shipped?", &[]).remove(0);
+    assert_eq!(host.ended(&failed.id).await.state, TurnState::Failed);
+    let again = host.send("Anything else?", &[]).remove(0);
+    assert_eq!(host.ended(&again.id).await.state, TurnState::Done);
+    assert!(host.asks_ana().await);
+    assert_eq!(times(&ana, "Something else"), 1);
+    assert_eq!(times(&ana, BLOCK), 0);
+}
+
+#[tokio::test]
+async fn work_that_goes_on_is_named_each_time_and_its_end_once() {
+    let host = quiet();
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    let ana = host.agent("ana", vec![]);
+    let id = host.begins_elsewhere("Is it paid?");
+    let runs = "- Launch, now: you are working on \"Is it paid?\".";
+    assert!(host.asks_ana().await);
+    assert!(host.asks_ana().await);
+    assert_eq!(times(&ana, runs), 2);
+
+    host.ends_elsewhere(&id, End::Done(Some("Yes.".to_string())));
+    assert!(host.asks_ana().await);
+    assert!(host.asks_ana().await);
+    assert_eq!(times(&ana, runs), 2);
+    assert_eq!(times(&ana, "You said: \"Yes.\""), 1);
+    assert_eq!(times(&ana, BLOCK), 3);
+
+    let id = host.begins_elsewhere("Call them");
+    host.ends_elsewhere(&id, End::Failed("turn_failed"));
+    assert!(host.asks_ana().await);
+    assert!(host.asks_ana().await);
+    assert_eq!(times(&ana, "your work on \"Call them\" did not finish"), 2);
+}
+
+/// The agent never answered these prompts, so it does not know.
+#[tokio::test]
+async fn a_turn_the_agent_did_not_take_leaves_the_news_for_the_next() {
+    for lost in [FakeTurn::Refuse, FakeTurn::SpawnFail] {
+        let host = quiet();
+        let _installed = test_install::install(Arc::clone(&host.engine));
+        let ana = host.agent("ana", vec![lost]);
+        host.did_elsewhere("Is it paid?");
+        assert!(!host.asks_ana().await);
+        let lost = times(&ana, BLOCK);
+        assert!(host.asks_ana().await);
+        assert_eq!(times(&ana, BLOCK), lost + 1);
+        assert!(host.asks_ana().await);
+        assert_eq!(times(&ana, BLOCK), lost + 1);
+    }
+}
+
+#[tokio::test]
+async fn two_turns_at_the_same_moment_are_not_both_told() {
+    let host = quiet();
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    let ana = host.agent("ana", vec![]);
+    host.did_elsewhere("Is it paid?");
+    let (one, two) = (host.own_turn("ana"), host.own_turn("ana"));
+    let (one, two) = tokio::join!(one, two);
+    assert!(one.unwrap() || two.unwrap());
+    assert!(host.asks_ana().await);
+    assert_eq!(times(&ana, BLOCK), 1);
+}
+
+#[tokio::test]
+async fn a_group_that_keeps_to_itself_is_not_told_about_then_or_later() {
+    let host = quiet();
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    let ana = host.agent("ana", vec![]);
+    host.keeps_to_itself(true);
+    host.did_elsewhere("Between us");
+    host.begins_elsewhere("Also between us");
+    assert!(host.asks_ana().await);
+    assert_eq!(times(&ana, BLOCK), 0);
+
+    host.keeps_to_itself(false);
+    host.did_elsewhere("Is it paid?");
+    assert!(host.asks_ana().await);
+    assert_eq!(times(&ana, "Is it paid?"), 1);
+    assert_eq!(times(&ana, "\"Between us\""), 0);
+    assert_eq!(times(&ana, "you are working on \"Also between us\""), 1);
+}
