@@ -34,6 +34,7 @@ import kotlinx.coroutines.launch
  * - [switches] moves a running chat to another agent; [handoff] builds what the new agent reads.
  * - [accounts] has the logins of each provider and how much of them is left, [limits] says when a
  *   chat ran out, and [moves] goes on with another account.
+ * - [setup] installs agents and signs them in, [subagents] says what agents may start themselves.
  *
  * The wiring that is not obvious: the picker's per-chat controls are fed by the transcript's live
  * events and history pages (they are not in `SessionControls`' own stream), the prompt queue is
@@ -115,6 +116,10 @@ class HostDomain(
     val accounts: AccountsRepository = AccountsRepository(link, agents, picker, clock, idFactory)
 
     val limits: ChatLimits = ChatLimits(transcript, chats, agents, accounts, scope, clock)
+
+    val setup: AgentSetup = AgentSetup(link, picker, accounts, idFactory)
+
+    val subagents: SubagentSettingsRepository = SubagentSettingsRepository(link)
 
     val moves: AccountMoves = AccountMoves(link, accounts, agents, chats, transcript, actions, limits, scope, idFactory)
 

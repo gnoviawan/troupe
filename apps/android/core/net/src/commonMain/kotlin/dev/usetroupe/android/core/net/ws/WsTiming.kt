@@ -61,15 +61,17 @@ data class WsTiming(
     /**
      * The reply budget for one request type: at least the host's own bound
      * (`ws-transport-timing.ts:66-95`). `null` = no timer: `send_prompt` answers when the turn
-     * ends and `prompt_complete` stays authoritative (protocol.md §3.7).
+     * ends and `prompt_complete` stays authoritative (protocol.md §3.7), and `authenticate_agent`
+     * when the person has signed in.
      */
     fun replyBudgetMs(type: WsRequestType): Long? = when (type.value) {
-        "send_prompt" -> null
+        "send_prompt", "authenticate_agent" -> null
         "authenticate" -> handshakeMs
         "watch", "unwatch" -> watchMs
         "create_session", "load_session", "resume_session", "list_acp_catalog" -> 90_000
         "spawn_agent", "import_agent_session", "start_antigravity_account_login" -> 150_000
         "check_antigravity_usage" -> 210_000
+        "install_acp_agent" -> 330_000
         "http.invoke" -> 200_000
         else -> requestMs
     }
