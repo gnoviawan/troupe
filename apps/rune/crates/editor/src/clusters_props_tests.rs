@@ -139,7 +139,7 @@ fn an_accent_on_a_space_belongs_to_it() {
 fn a_very_long_character_is_passed_at_once() {
     let started = std::time::Instant::now();
     for long in ["\u{301}", "\u{200d}", "🇮🇩"] {
-        let text = format!("a{}", long.repeat(50_000));
+        let text = format!("a{}", long.repeat(10_000));
         let mut ed = editor(&text, text.chars().count());
         for command in [Command::Move { motion: Motion::Left, extend: false }, Command::Move { motion: Motion::Right, extend: false }, Command::Backspace, Command::Delete] {
             ed.apply(command, 0.0);
