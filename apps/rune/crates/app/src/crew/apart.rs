@@ -120,18 +120,19 @@ pub(super) fn works_words(s: &State, chat: &str) -> &'static str {
     }
 }
 
-/// What stands under such a chat where another has its message box, and Stop while the teammate
-/// works there. That they work is said by the talk itself, and the way to the chat where the user
-/// can write is in the page's bar (`apart_bar`). A chat for a group has the group's page for that.
+/// What stands under a chat that is only to read, where another has its message box, and Stop while
+/// the teammate works there. That they work is said by the talk itself, and the way to the chat where
+/// the user can write is in the page's bar (`apart_bar`). The group's page has both for work in a
+/// group: it is a press on Back away, with Stop at the turn.
 pub(crate) fn dock(s: &State, t: &'static Tokens, chat: &str, phone: bool) -> Vec<El> {
-    let Some(seat) = s.apart(chat) else { return Vec::new() };
+    let Some(seat) = s.crew.seat(chat) else { return Vec::new() };
     let look = Look { t, phone };
     // Somebody who left waits for nothing.
     let waits = seat.member.filter(|_| s.chat_waiting(chat) > 0);
     let words = waits.map_or_else(|| "You can only read this.".to_owned(), |member| format!("{} needs you", member.name));
     let here = chat.to_owned();
     // Only what this device can see at work can be stopped from here.
-    let stop = (s.chat_busy(chat) && s.groups_locked().is_none()).then(|| {
+    let stop = (is_apart(&seat) && s.chat_busy(chat) && s.groups_locked().is_none()).then(|| {
         Button::new("Stop")
             .variant(ButtonVariant::Secondary)
             .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })

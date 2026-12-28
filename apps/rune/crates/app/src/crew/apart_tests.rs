@@ -313,7 +313,7 @@ fn work_nobody_asked_for_can_be_stopped_where_it_is_read() {
         // The talk says what goes on, and the foot does not say it again.
         let foot: Vec<String> = words_in(&rt, "crew-apart-foot").into_iter().map(|(words, _)| words).collect();
         assert_eq!(foot, ["You can only read this.", "Stop"], "{size:?}");
-        assert!(says(&rt, "Bima is working"));
+        assert!(says(&rt, "Bima is thinking…"));
         tap_settled(&mut rt, "crew-apart-stop-bima-ideas");
         assert_eq!(stops(&rt.state), [json!(IDEAS)]);
     }

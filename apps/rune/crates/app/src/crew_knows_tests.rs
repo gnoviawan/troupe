@@ -7,7 +7,7 @@ use serde_json::json;
 
 use crate::crew_groups_tests::{about, frame, page, says, shop, tells};
 use crate::crew_routines_tests::calls;
-use crate::tests::{present, runtime_with, tap};
+use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
 
 const DESKTOP: (f32, f32) = (1440.0, 900.0);
@@ -133,7 +133,7 @@ fn a_place_opens_its_group() {
         let mut rt = drawn(crew::chat_knows_scene, size);
         if size == PHONE {
             assert!(!present(&rt, SHOP), "the line is one press");
-            tap(&mut rt, ARROW);
+            tap_settled(&mut rt, ARROW);
         }
         tap(&mut rt, SHOP);
         assert_eq!(page(&rt.state), Some("shop-team"));

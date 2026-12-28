@@ -574,7 +574,9 @@ fn the_card_says_how_the_member_really_acts() {
             let sari = s.crew.members.iter_mut().find(|m| m.id == "sari").expect("Sari");
             sari.rest.insert("approvals".into(), json!(approvals));
             sari.rest.insert("brain".into(), json!({"agentId": "assistant", "mode": mode}));
-            assert!(says(&runtime_with(s, size), words), "{words} at {size:?}");
+            // A phone's header names them and has the rest in its menu, so there it is only what is unusual.
+            let is_said = size == DESKTOP || words != "Ask me first";
+            assert_eq!(says(&runtime_with(s, size), words), is_said, "{words} at {size:?}");
         }
     }
 }
@@ -846,7 +848,7 @@ fn a_phone_names_the_page_once() {
             let mut s = State::default();
             scene(&mut s);
             let rt = runtime_with(s, size);
-            let large = |e: &rune::ElementInfo| e.text.as_deref() == Some("Crew") && e.role == "heading";
+            let large = |e: &rune::ElementInfo| e.text.as_deref() == Some("Crew") && e.text_style.as_ref().is_some_and(|style| style.size > 20.0);
             assert_eq!(rt.elements().iter().filter(|e| large(e)).count(), titles, "{size:?}");
         }
     }

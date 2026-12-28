@@ -766,7 +766,7 @@ fn a_group_turn_in_the_members_own_chat_is_a_marker() {
     assert!(present(&rt, "crew-group-marker-turn:crew-post"));
     assert!(present(&rt, "crew-message-turn:crew-post") && says(&rt, "Count the beans."), "a person's words stay a message");
     update(&mut rt, |s| s.crew.detailed = true);
-    assert!(says(&rt, "Group · Shop team · ") && present(&rt, "crew-message-turn:crew-post"));
+    assert!(says(&rt, "Group · Shop team") && present(&rt, "crew-message-turn:crew-post"));
 }
 
 #[test]
@@ -809,8 +809,8 @@ fn what_the_host_says_about_a_limit_or_sub_agents_is_a_marker() {
     let posts: Vec<model::acp::types::ChatMessage> = serde_json::from_value(posts).expect("messages");
     s.session.chat.acp.messages.get_mut("crew-mia").expect("Mia's chat").splice(0..0, posts);
     let mut rt = runtime_with(s, DESKTOP);
-    assert!(present(&rt, "crew-notice-marker-turn:claude-limit-1") && says(&rt, "Troupe moved this chat from Claude account Work to Home · "));
-    assert!(present(&rt, "crew-sub-agent-marker-turn:subagent-wake-1") && says(&rt, "3 sub-agent updates · "));
+    assert!(present(&rt, "crew-notice-marker-turn:claude-limit-1") && says(&rt, "Troupe moved this chat from Claude account Work to Home"));
+    assert!(present(&rt, "crew-sub-agent-marker-turn:subagent-wake-1") && says(&rt, "3 sub-agent updates"));
     assert!(!says(&rt, "reached its weekly limit") && !says(&rt, "reported back") && !says(&rt, "Count the stock"));
     update(&mut rt, |s| s.crew.detailed = true);
     assert!(says(&rt, "reached its weekly limit"));

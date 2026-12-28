@@ -107,8 +107,7 @@ pub(super) fn asking(s: &mut State) {
         .expect("scene request");
 }
 
-/// `--scene crew-work-waiting`: the same chat while it waits for the user. The card is all that
-/// stands under it.
+/// `--scene crew-work-waiting`: the same chat while it waits for the user.
 pub fn work_waiting_scene(s: &mut State) {
     asking(s);
     s.open_work(CHAT, Some(TURN));

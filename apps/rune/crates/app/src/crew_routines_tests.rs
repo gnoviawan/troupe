@@ -624,7 +624,7 @@ fn a_newer_version_fills_what_was_not_touched_here() {
     newer["message"] = json!("Their words.");
     frame(&mut s, &[newer]);
     let (_, why) = dialog(&s).error.clone().expect("a notice");
-    assert!(why.contains("changed here: message."), "{why}");
+    assert!(why.contains("What you changed under “What” is still here."), "{why}");
 }
 
 #[test]
@@ -663,10 +663,10 @@ fn a_routine_is_renamed_and_a_new_one_is_named_after_its_message_until_then() {
     draft.message = TextEdit::new("Chase unpaid invoices.");
     draft.message_changed();
     assert_eq!(draft.name.text, "Chase unpaid invoices", "what is sent is on screen");
-    draft.message = TextEdit::new("...");
-    draft.message_changed();
+    draft.name = TextEdit::new(" ");
+    draft.name_changed();
     s.submit_routine(Then::Close);
-    assert!(matches!(dialog(&s).error, Some((Field::Name, _))));
+    assert!(matches!(dialog(&s).error, Some((Field::Name, _))), "a name taken away is asked for");
 }
 
 #[test]

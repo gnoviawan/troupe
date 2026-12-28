@@ -164,12 +164,14 @@ fn no_thanks_leaves_a_suggestion_that_changed_meanwhile() {
     let mut rt = polled(crew::chat_routine_offer_scene, DESKTOP);
     tap_settled(&mut rt, CHECK);
     tap_settled(&mut rt, "crew-routine-no");
+    // The dialog read the list when it opened.
+    let read = calls(&rt.state, "crew_routines").len();
     answer(&mut rt.state, "crew_routine_delete", Err(("REVISION_CONFLICT", "")));
     update(&mut rt, State::crew_suggested_tick);
     assert!(present(&rt, CHECK) && !tells(&rt, "You said no to this."));
     let told = rt.state.toasts.visible().last().map(|toast| toast.title.clone());
     assert_eq!(told.as_deref(), Some("The suggestion just changed"));
-    assert_eq!(calls(&rt.state, "crew_routines").len(), 1, "the newest one is read");
+    assert_eq!(calls(&rt.state, "crew_routines").len(), read + 1, "the newest one is read");
 }
 
 /// A routine that is on is no suggestion: its form has a Cancel and no "No thanks".

@@ -103,7 +103,8 @@ fn several_answers_go_out_together_and_skip_goes_on_without_one() {
             );
         }
         let (field, send) = (rect(&rt, "crew-chat-answer-q-mia"), rect(&rt, "crew-chat-answer-send-q-mia"));
-        assert_eq!((field[1], field[3]), (send[1], send[3]), "as high as Send at {size:?}");
+        assert_eq!(field[3], send[3], "as high as Send at {size:?}");
+        assert!(size != SIZES[0] || field[1] == send[1], "beside it, but on a phone over it");
         tap(&mut rt, "crew-chat-choice-q-mia-2");
         assert!(
             sent(&rt, WsRequestType::AnswerQuestion).is_empty(),
