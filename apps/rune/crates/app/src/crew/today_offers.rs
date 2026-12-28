@@ -31,7 +31,7 @@ pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
         col()
             .key("crew-offers")
             .role("region")
-            .label("What your crew could do on its own")
+            .label("What your crew could do without asking")
             .w_full()
             .gap(8.0)
             .children(rows)
@@ -56,16 +56,14 @@ fn offer_row(s: &State, t: &'static Tokens, offered: &OfferRow, m: &CrewMemberVi
         _ => false,
     };
     let said = match &offered.stand {
-        Stand::Open { .. } | Stand::Sending(..) => offer.question(name),
-        Stand::Allowed => format!("Done. You can stop this in About {name}."),
-        Stand::Asking if m.just_does_it() => {
-            format!("With \"Just do it\" on, {name} asks only in groups that ask first.")
-        }
-        Stand::Asking => format!("{name} goes on asking."),
+        Stand::Open { .. } | Stand::Sending(..) => None,
+        Stand::Allowed => Some(format!("Done. You can stop this in About {name}.")),
+        Stand::Asking if m.just_does_it() => Some(format!("{name} asks only in groups that ask first.")),
+        Stand::Asking => Some(format!("{name} goes on asking.")),
         Stand::Gone if allowed => {
-            format!("{name} does this without asking now. You can stop it in About {name}.")
+            Some(format!("{name} does this without asking now. You can stop it in About {name}."))
         }
-        Stand::Gone => "This question isn't open any more.".to_owned(),
+        Stand::Gone => Some("This question isn't open any more.".to_owned()),
     };
     let small = |words: String| {
         text(words)
@@ -74,16 +72,16 @@ fn offer_row(s: &State, t: &'static Tokens, offered: &OfferRow, m: &CrewMemberVi
             .wrap_anywhere()
             .pt(2.0)
     };
-    let title = text(said)
+    // The question stays, muted, over what became of it.
+    let title = text(offer.question(name))
         .key(format!("crew-offer-title-{id}"))
         .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
-        .color(if open { c.foreground } else { c.secondary_foreground })
+        .color(if open { c.foreground } else { c.muted_foreground })
         .wrap_anywhere();
-    let mut words = col()
-        .key("words")
-        .grow(1.0)
-        .min_w(0.0)
-        .child(if open { title } else { title.role("status") });
+    let mut words = col().key("words").grow(1.0).min_w(0.0).child(title);
+    words = words.children(said.map(|said| {
+        small(said).color(c.secondary_foreground).key(format!("crew-offer-said-{id}")).role("status")
+    }));
     if open {
         words = words.child(small(offer.covers(name)).key(format!("crew-offer-covers-{id}")));
         let locked = s.may_not_approve();
@@ -94,7 +92,7 @@ fn offer_row(s: &State, t: &'static Tokens, offered: &OfferRow, m: &CrewMemberVi
             text(why.clone())
                 .key(format!("crew-offer-error-{id}"))
                 .role("alert")
-                .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 18.0))
+                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 18.0 }))
                 .color(c.destructive)
                 .wrap_anywhere()
                 .pt(4.0),
@@ -113,8 +111,7 @@ fn offer_row(s: &State, t: &'static Tokens, offered: &OfferRow, m: &CrewMemberVi
         .min_h(height)
         .radius(10.0)
         .fill(c.card)
-        // The design's stronger edge tells the question from the ideas over it.
-        .border(1.0, c.field_border)
+        .border(0.5, c.border)
         .on_layout_tx(move |s: &mut State, [_, y, _, h], tx| {
             s.crew_ui.offers.places.row_at(&row_id, y, h, tx.clock());
             tx.live_only();
@@ -147,9 +144,9 @@ fn answers(s: &State, t: &'static Tokens, offered: &OfferRow, phone: bool) -> Op
             .key(format!("crew-offer-{slug}-{id}"))
             .on_press(move |s: &mut State, tx: &mut rune::Tx| s.press_offer(&press, answer, tx));
         // A finger on a desktop window needs the same room as on a phone.
-        if ui::pointer::coarse() { out.min_h(44.0) } else { out }
+        if phone || ui::pointer::coarse() { out.min_h(44.0).min_w(72.0) } else { out }
     };
-    let yes = s.may_not_approve().is_none().then(|| button(Answer::Accept, "Yes, on its own", "yes", ButtonVariant::Secondary));
+    let yes = s.may_not_approve().is_none().then(|| button(Answer::Accept, "Yes, without asking", "yes", ButtonVariant::Secondary));
     let keep = button(Answer::KeepAsking, "Keep asking", "keep", ButtonVariant::Ghost);
     if phone {
         return Some(row().w_full().gap(8.0).items_center().children(yes.map(|yes| yes.grow(1.0))).child(keep));

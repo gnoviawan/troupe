@@ -129,6 +129,7 @@ impl State {
         if !on_today {
             self.crew_ui.done.menu = None;
             self.crew_ui.done.page = false;
+            self.crew_ui.intro.all = super::intro::All::default();
         }
         let live = self.session.status == Link::Live && self.crew.loaded;
         if !live || self.crew_ui.initiative.list.status != Status::Ready {
@@ -184,7 +185,7 @@ impl State {
         }
     }
 
-    /// "Stop allowing this": turns the rule off. Its member asks again next time.
+    /// "Ask me again": turns the rule off. Its member asks again next time.
     pub(crate) fn stop_allowing(&mut self, rule: &str) {
         self.crew_ui.done.menu = None;
         self.crew_rule_set_enabled(rule, false);

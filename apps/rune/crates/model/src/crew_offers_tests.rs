@@ -19,7 +19,7 @@ fn an_offer_for_an_app_says_that_it_covers_more_than_the_five() {
     let mail = offer(json!({}));
     assert_eq!(
         mail.question("Leo"),
-        "You said yes 5 times to \"Label mail\" in Gmail. Should Leo just do it from now on?"
+        "You said yes 5 times to \"Label mail\" in Gmail. Should Leo do it without asking from now on?"
     );
     assert_eq!(
         mail.covers("Leo"),
