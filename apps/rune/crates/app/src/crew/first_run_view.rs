@@ -350,7 +350,7 @@ fn foot(s: &State, t: &'static Tokens, phone: bool) -> El {
         reason
     } else if run.unnamed() {
         "Give everyone a name.".to_owned()
-    } else if let Some(agent) = s.crew_run_agent() {
+    } else if let Some(agent) = s.new_hire_agent() {
         format!(
             "Everyone thinks with {} and is set to Ask me first. You can change both for each of them later.",
             model::setup::agents::crew_name(&agent.id, &agent.name)

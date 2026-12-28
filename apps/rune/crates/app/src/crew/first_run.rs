@@ -16,10 +16,9 @@ use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
-use super::members::{Call, recommended_agent};
+use super::members::Call;
 use super::refusals::lasting;
 use crate::State;
-use crate::composer::AgentConfig;
 use crate::settings_troupe_connect::ConnectFetch;
 use crate::sync::{CLOSED, Pending};
 
@@ -280,14 +279,6 @@ impl State {
         }
     }
 
-    /// The agent every hire starts on: the one Connect picked, else the one a new hire gets.
-    pub(crate) fn crew_run_agent(&self) -> Option<&AgentConfig> {
-        let agents = &self.session.composer.agents;
-        let picked = self.first_run.agent.as_deref();
-        let id = picked.filter(|id| agents.iter().any(|a| a.id == *id)).or_else(|| recommended_agent(agents));
-        agents.iter().find(|a| Some(a.id.as_str()) == id).or_else(|| agents.first())
-    }
-
     /// "Suggest people", and the send button of Crew's empty Today.
     pub(crate) fn suggest_crew(&mut self) {
         let answer = clip_role_bytes(self.first_run.crew.answer.text.trim()).to_owned();
@@ -369,7 +360,7 @@ impl State {
             && run.to_hire() > 0
             && !run.unnamed()
             && self.crew.hire_blocked().is_none()
-            && self.crew_run_agent().is_some()
+            && self.new_hire_agent().is_some()
     }
 
     /// "Hire N": everyone picked goes in line, one crew write at a time.
@@ -389,7 +380,7 @@ impl State {
 
     /// One refused person's "Try again"; they join the line if others are still going out.
     pub(crate) fn hire_again(&mut self, at: usize) {
-        if self.crew.hire_blocked().is_some() || self.crew_run_agent().is_none() {
+        if self.crew.hire_blocked().is_some() || self.new_hire_agent().is_none() {
             return;
         }
         let run = &mut self.first_run.crew;
@@ -475,7 +466,7 @@ impl State {
 
     /// False when there is no agent to hire them on: they are marked refused.
     fn send_hire(&mut self, at: usize) -> bool {
-        let Some(agent) = self.crew_run_agent().map(|a| a.id.clone()) else {
+        let Some(agent) = self.new_hire_agent().map(|a| a.id.clone()) else {
             self.first_run.crew.people[at].hire = Hire::Failed("Set up an AI first.".into());
             return false;
         };

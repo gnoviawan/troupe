@@ -27,6 +27,7 @@ crew-about-abilities
 crew-about-abilities-empty
 crew-about-brain
 crew-about-brain-none
+crew-about-brain-signed-out
 crew-about-job-full
 crew-about-memory
 crew-about-memory-detailed
@@ -125,7 +126,9 @@ crew-hire-form
 crew-hire-jobs
 crew-hire-no-agent
 crew-hire-no-apps
+crew-hire-reconnected
 crew-hire-refused
+crew-hire-signed-out
 crew-idea-marker
 crew-ideas
 crew-ideas-edit

@@ -243,7 +243,7 @@ fn nina_opens_only_once_the_picked_agent_is_saved() {
         s.apply(Output::Reply { call, result });
         if saved {
             assert_eq!(s.first_run.crew.path, Path::Crew(Step::Meet));
-            assert_eq!(s.crew_run_agent().map(|a| a.id.as_str()), Some("acp-registry:codex-acp"));
+            assert_eq!(s.new_hire_agent().map(|a| a.id.as_str()), Some("acp-registry:codex-acp"));
         } else {
             assert_eq!(s.first_run.crew.path, Path::Crew(Step::Ai), "a hire would name an agent the host does not have");
             assert!(s.toasts.visible().iter().any(|t| t.title == "Could not save your AI"));
@@ -868,7 +868,7 @@ fn an_install_that_ends_after_the_step_changes_no_pick_and_opens_no_sign_in() {
     tap(&mut rt, "onboarding-continue");
     assert_eq!(rt.state.first_run.crew.path, Path::Crew(Step::Meet));
     let calm = |s: &State| {
-        assert_eq!(s.crew_run_agent().map(|a| a.id.as_str()), Some("acp-registry:claude-acp"));
+        assert_eq!(s.new_hire_agent().map(|a| a.id.as_str()), Some("acp-registry:claude-acp"));
         assert_eq!(s.first_run.agent.as_deref(), Some("acp-registry:claude-acp"));
         assert!(s.accounts_ui.sign_in.is_none() && s.accounts_ui.add.is_none());
         assert!(s.first_run.agents_step.sign_in_after_save.is_none());

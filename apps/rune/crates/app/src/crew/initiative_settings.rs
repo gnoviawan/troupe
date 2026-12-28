@@ -330,12 +330,14 @@ impl State {
         self.choose_level(member, level);
     }
 
-    /// The saved list of the models a member's agent offers, for the picker. Read once.
+    /// The saved list of the models a member's agent offers, for the picker, and its sign-in, for
+    /// Brain. Read once.
     pub(super) fn read_member_models(&mut self, member: &str) {
         let member = self.crew.members.iter().find(|m| m.id == member);
         let agent = member.map(|m| super::about::brain_agent(m).to_owned()).filter(|agent| !agent.is_empty());
         if let Some(agent) = agent.filter(|_| self.session.status == client::link::Status::Live) {
             self.read_catalog(&agent);
+            self.sign_in_read(&agent);
         }
     }
 

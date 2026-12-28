@@ -235,6 +235,7 @@ impl State {
         self.session.composer.picked = data
             .filter(|v| v.get("mode").and_then(Value::as_str) == Some("acp"))
             .and_then(|v| v.get("agentId").and_then(Value::as_str).map(str::to_owned));
+        self.crew_agents_loaded();
         if folder {
             self.sync_selected_agent();
         }

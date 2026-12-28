@@ -68,6 +68,8 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     form_menus(s, t, phone, layer);
     super::pause::dialog(s, t, phone, layer);
     super::about::let_go_dialog(s, t, phone, layer);
+    // "Sign in" of the form and of Brain, over the sheet it may be pressed in.
+    crate::settings_accounts_dialogs::dialogs(s, t, layer);
 }
 
 /// What the open form hangs over itself: its menus and the face picker.
@@ -93,7 +95,7 @@ fn brain_title(e: &Editor) -> &'static str {
 }
 
 fn runs_menu(s: &State, t: &'static Tokens, e: &Editor, phone: bool, layer: &mut Vec<El>) {
-    let recommended = super::members::recommended_agent(&s.session.composer.agents);
+    let recommended = super::hire_ai::recommended_agent(&s.session.composer.agents);
     let mut menu = Menu::new(RUNS_MENU)
         .name(brain_title(e))
         .width(320.0)
@@ -111,6 +113,7 @@ fn runs_menu(s: &State, t: &'static Tokens, e: &Editor, phone: bool, layer: &mut
                     && !e.saving
                 {
                     e.pick_agent(&id);
+                    e.agent_picked = true;
                 }
                 s.close(RUNS_MENU);
             },
@@ -296,23 +299,46 @@ fn role_input(s: &State, t: &'static Tokens, phone: bool) -> El {
         })
 }
 
-/// Whose sign-in the picked AI uses, or how to get one.
-pub(super) fn runs_on_hint(s: &State, t: &'static Tokens, phone: bool) -> El {
+/// What is known about the sign-in of the picked AI, or how to get an AI. None while nothing is.
+pub(super) fn runs_on_hint(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     let e = open_editor(s);
     let agents = &s.session.composer.agents;
     if agents.iter().any(|a| a.id == e.agent) {
-        return note(t, format!("Uses the {} sign-in on your computer.", s.hire_agent_name(e)), phone);
+        let member = e.id.as_ref().and_then(|id| s.crew.members.iter().find(|m| m.id == *id));
+        let chat = member.and_then(|m| super::about::member_chat_id(s, m));
+        let known = s.sign_in_known(&e.agent, &s.hire_agent_name(e), chat.as_deref())?;
+        let words = note(t, format!("{}.", known.words), phone);
+        let Some(account) = known.missing else { return Some(words) };
+        let sign_in = Button::new("Sign in")
+            .variant(ButtonVariant::Secondary)
+            .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+            .build(t)
+            .key("crew-hire-sign-in")
+            .shrink_by(0.0)
+            .on_press(move |s: &mut State| s.accounts_sign_in(account.clone()));
+        return Some(
+            row()
+                .key("crew-hire-signed-out")
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .justify_between()
+                .child(words.min_w(0.0).shrink())
+                .child(sign_in),
+        );
     }
     if !agents.is_empty() {
-        return note(t, if e.in_code { "Pick the agent they run on." } else { "Pick the AI they think with." }, phone);
+        return Some(note(t, if e.in_code { "Pick the agent they run on." } else { "Pick the AI they think with." }, phone));
     }
-    row().w_full().child(
-        Button::new("Set up an AI")
-            .variant(ButtonVariant::Secondary)
-            .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
-            .build(t)
-            .key("crew-hire-install-agent")
-            .on_press(|s: &mut State| s.open_settings(Some(model::settings::agents::PAGE))),
+    Some(
+        row().w_full().child(
+            Button::new("Set up an AI")
+                .variant(ButtonVariant::Secondary)
+                .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
+                .build(t)
+                .key("crew-hire-install-agent")
+                .on_press(|s: &mut State| s.open_settings(Some(model::settings::agents::PAGE))),
+        ),
     )
 }
 
@@ -371,7 +397,7 @@ fn who_fields(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
 /// The AI and, when it has more than one, its model.
 fn brain_fields(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     let e = open_editor(s);
-    let mut out = vec![field(t, brain_title(e), phone, runs_on(s, t, phone)).child(runs_on_hint(s, t, phone))];
+    let mut out = vec![field(t, brain_title(e), phone, runs_on(s, t, phone)).children(runs_on_hint(s, t, phone))];
     out.extend(model_control(s, t, phone).map(|control| field(t, "Model", phone, control)));
     out
 }
@@ -450,7 +476,7 @@ pub(super) fn runs_on(s: &State, t: &'static Tokens, phone: bool) -> El {
     let agent = s.session.composer.agents.iter().find(|a| a.id == e.agent);
     let words = agent.map_or_else(|| "Pick one".to_owned(), |a| agent_label(e, &a.id, &a.name));
     let recommended = agent.is_some()
-        && super::members::recommended_agent(&s.session.composer.agents) == Some(e.agent.as_str());
+        && super::hire_ai::recommended_agent(&s.session.composer.agents) == Some(e.agent.as_str());
     picker_button(s, t, "crew-runs-on", RUNS_MENU, phone)
         .label(format!("{} {words}", brain_title(e)))
         .children(agent.map(|a| {

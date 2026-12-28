@@ -45,7 +45,8 @@ mod about_saved;
 mod about_scenes;
 pub use about_scenes::{
     abilities_empty_scene as about_abilities_empty_scene, abilities_scene as about_abilities_scene,
-    brain_none_scene as about_brain_none_scene, brain_scene as about_brain_scene, job_full_scene as about_job_full_scene,
+    brain_none_scene as about_brain_none_scene, brain_scene as about_brain_scene,
+    brain_signed_out_scene as about_brain_signed_out_scene, job_full_scene as about_job_full_scene,
     memory_detailed_scene as about_memory_detailed_scene, memory_empty_scene as about_memory_empty_scene,
     memory_scene as about_memory_scene, older_scene as about_older_scene, runs_scene as routines_runs_scene,
 };
@@ -118,6 +119,7 @@ mod group_turn;
 pub(crate) mod groups;
 pub(crate) mod handoffs;
 mod hire;
+mod hire_ai;
 mod hire_form;
 pub(crate) mod idea_places;
 mod idea_scenes;
@@ -214,7 +216,7 @@ pub use scenes::{
     about_scene, approval_rule_scene, approval_settings_empty_scene, approval_settings_scene, code_collapsed_scene,
     code_expanded_scene, detailed_scene, faces_done_scene,
     edit_brain_scene, edit_name_scene, faces_idle_scene, faces_working_scene, first_scene, hire_form_scene, hire_jobs_scene,
-    hire_refused_scene, hire_scene, let_go_scene, member_window_buttons_scene, members_scene,
+    hire_reconnected_scene, hire_refused_scene, hire_scene, hire_signed_out_scene, let_go_scene, member_window_buttons_scene, members_scene,
     pause_scene, paused_scene, phone_scene, simple_scene, switch_scene,
     working_scene,
 };

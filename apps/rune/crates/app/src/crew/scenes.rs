@@ -108,6 +108,36 @@ pub fn hire_refused_scene(s: &mut State) {
     }
 }
 
+/// The one AI is Claude, and nobody is signed in to it.
+pub(super) fn claude_signed_out(s: &mut State) {
+    s.session.composer.agents = vec![crate::composer::AgentConfig {
+        id: "acp-registry:claude-acp".into(),
+        name: "Claude Agent".into(),
+        raw: json!({"id":"acp-registry:claude-acp","name":"Claude Agent"}),
+    }];
+    s.account_group_mut(model::settings::accounts::Provider::Claude).snapshot =
+        Some(json!({"defaultAccountId":"a1","accounts":[{"id":"a1","name":"Default","signedIn":false}]}));
+}
+
+/// `--scene crew-hire-signed-out`: the AI Sari would think with needs a sign-in.
+pub fn hire_signed_out_scene(s: &mut State) {
+    hire_scene(s);
+    claude_signed_out(s);
+    if let Some(e) = &mut s.crew_ui.editor {
+        e.agent = "acp-registry:claude-acp".into();
+    }
+}
+
+/// `--scene crew-hire-reconnected`: Hire was pressed, "Reconnect" came between, and what was typed
+/// is still there.
+pub fn hire_reconnected_scene(s: &mut State) {
+    hire_scene(s);
+    if let Some(e) = &mut s.crew_ui.editor {
+        e.saving = true;
+        e.link_lost();
+    }
+}
+
 /// `--scene crew-edit-name`: Mia's name and face.
 pub fn edit_name_scene(s: &mut State) {
     about_scene(s);

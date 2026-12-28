@@ -170,13 +170,16 @@ fn thinks_with(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, l
     let id = brain_agent(m);
     let config = agents.iter().find(|a| a.id == id);
     let model = if brain_model(m).is_some() { model_label(s, m) } else { usual(s, m).replacen("Its", "its", 1) };
+    let mut known = None;
     let (name, under) = match config {
         Some(agent) => {
             let ai = model::setup::agents::crew_name(id, &agent.name);
-            (format!("{ai} · {model}"), format!("Uses the {ai} sign-in on this computer"))
+            known = s.sign_in_known(id, &ai, member_chat_id(s, m).as_deref());
+            let signed_in = known.as_ref().filter(|known| known.missing.is_none());
+            (format!("{ai} · {model}"), signed_in.map(|known| known.words.clone()).unwrap_or_default())
         }
         None if agents.is_empty() => ("Loading…".to_owned(), String::new()),
-        None => ("No AI picked".to_owned(), format!("The one {} had is no longer on this computer.", m.name)),
+        None => ("No AI picked".to_owned(), format!("The one {} had is no longer on your computer.", m.name)),
     };
     let glyph = crate::agent_icons::agent_ref_data(s, id, config.map(|a| a.name.as_str()));
     let member = m.id.clone();
@@ -185,6 +188,15 @@ fn thinks_with(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, l
         .child(words(t, &name, &under, phone))
         .child(button(t, "crew-brain-change", "Change", phone, locked, move |s| s.edit_crew_brain(&member)));
     let mut rows = vec![first];
+    if let Some(known) = known
+        && let Some(account) = known.missing
+    {
+        rows.push(
+            shell("crew-brain-signed-out", phone)
+                .child(words(t, "Needs sign-in", &known.words, phone))
+                .child(button(t, "crew-brain-signed-out-sign-in", "Sign in", phone, false, move |s| s.accounts_sign_in(account.clone()))),
+        );
+    }
     if config.is_some() {
         rows.extend(thinking_row(s, t, m, phone, layer));
     }
