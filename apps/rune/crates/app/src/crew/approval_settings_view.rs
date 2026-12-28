@@ -11,14 +11,14 @@ use ui::ThinBar as _;
 use ui::paint::shadows;
 use ui::settings::{card, letter_tile};
 use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
+use ui::{ButtonVariant, Switch, SwitchSize};
 
 use super::approval_settings::NEEDS_FULL_CONTROL;
 use super::page::Page;
 use crate::State;
 
-const EMPTY: &str = "Nothing yet. When you let a teammate do something without asking, it shows up here.";
-const OLDER_HOST: &str = "Update Troupe on this computer to see this here.";
+const EMPTY: &str = "Nobody acts without asking yet. Turn it on in a request, or when Troupe offers it on Today.";
+const OLDER_HOST: &str = "Your computer has an older Troupe. Update it to see this here.";
 const FAILED: &str = "Could not load this.";
 const LOADING: &str = "Loading…";
 const OWN_DEVICE: &str = "This is the device you're on. Change it from another one.";
@@ -33,11 +33,11 @@ fn rules_note(s: &State) -> String {
     let has_rule = |id: &str| s.crew_ui.approval_settings.shown_rules().any(|(rule, _)| rule.member_id == id);
     let free: Vec<&str> =
         s.crew.members.iter().filter(|m| m.just_does_it() && has_rule(&m.id)).map(|m| m.name.as_str()).collect();
-    let mut note = "Things you told a member to just do. Turn one off and they ask again next time.".to_owned();
+    let mut note = "What you told a teammate to just do. Turn one off, and that teammate asks again next time.".to_owned();
     if !free.is_empty() {
         let names = model::crew_room_words::name_list(&free);
         let (are, ask) = if free.len() == 1 { ("is", "asks") } else { ("are", "ask") };
-        note.push_str(&format!(" {names} {are} on \"Just do it\" and {ask} only in groups that ask first."));
+        note.push_str(&format!(" {names} {are} set to \"Without asking\" for everything, and {ask} only in groups that ask first."));
     }
     note
 }
@@ -70,7 +70,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
             phone,
             "Always asks",
             None,
-            "Set to ask you every time, whatever a member or a group is set to.",
+            "These ask you every time, whatever a teammate or a group is set to.",
             always_card(s, t, phone),
         ))
         .child(section(
@@ -87,11 +87,13 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
         .w_full()
         .min_h(0.0)
         .px(if phone { 16.0 } else { 56.0 })
+        .pt(if phone { 0.0 } else { 24.0 })
         .pb(40.0)
         .child(page)
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .thin_bar(t);
-    Page::new("crew-approvals-page").child(scroller)
+    let page = Page::new("crew-approvals-page").child(scroller);
+    if phone { page } else { page.bar(super::settings_rail::top_bar(t)) }
 }
 
 /// A part of a Settings page: its words, then its card.
@@ -142,6 +144,24 @@ pub(super) fn line(t: &Tokens, phone: bool, key: &str, words_: &str) -> El {
 }
 
 pub(super) fn retry(t: &'static Tokens, phone: bool, key: &str, message: &str, again: impl Fn(&mut State) + 'static) -> El {
+    asking(t, phone, key, "alert", message, "Try again", again)
+}
+
+/// What an older Troupe on the computer has no answer for, and the button for after the update.
+fn older(t: &'static Tokens, phone: bool, key: &str) -> El {
+    asking(t, phone, key, "status", OLDER_HOST, "Check again", |s: &mut State| s.crew_rules_check_again())
+}
+
+/// One line and a button.
+fn asking(
+    t: &'static Tokens,
+    phone: bool,
+    key: &str,
+    role: &'static str,
+    message: &str,
+    label: &str,
+    again: impl Fn(&mut State) + 'static,
+) -> El {
     row()
         .key(key.to_owned())
         .w_full()
@@ -151,7 +171,7 @@ pub(super) fn retry(t: &'static Tokens, phone: bool, key: &str, message: &str, a
         .items_center()
         .child(
             text(message.to_owned())
-                .role("alert")
+                .role(role)
                 .font(words(phone, 400.0))
                 .color(t.colors.muted_foreground)
                 .wrap()
@@ -159,18 +179,13 @@ pub(super) fn retry(t: &'static Tokens, phone: bool, key: &str, message: &str, a
                 .min_w(0.0),
         )
         .child(
-            Button::new("Try again")
-                .variant(ButtonVariant::Secondary)
-                .size(ButtonSize::Xs)
-                .build(t)
-                .min_h(if phone { 44.0 } else { 28.0 })
-                .key(format!("{key}-retry"))
+            super::apps_view::button(t, &format!("{key}-retry"), label, ButtonVariant::Secondary, false, phone)
                 .on_press(again),
         )
 }
 
 /// A row's words: what it is, what is known about it, and why its last change failed.
-fn label(t: &Tokens, phone: bool, weight: f32, title: &str, detail: Option<&str>, error: Option<&String>) -> El {
+pub(super) fn label(t: &Tokens, phone: bool, weight: f32, title: &str, detail: Option<&str>, error: Option<&String>) -> El {
     let c = &t.colors;
     let mut out = col()
         .grow(1.0)
@@ -188,7 +203,7 @@ fn label(t: &Tokens, phone: bool, weight: f32, title: &str, detail: Option<&str>
 fn rules_card(s: &State, t: &'static Tokens, phone: bool) -> El {
     let ui = &s.crew_ui.approval_settings;
     let rows = match ui.rules_support {
-        Support::No => vec![line(t, phone, "crew-rules-older", OLDER_HOST)],
+        Support::No => vec![older(t, phone, "crew-rules-older")],
         Support::Unknown if ui.rules_failed => {
             vec![retry(t, phone, "crew-rules-failed", FAILED, |s: &mut State| s.crew_approval_settings_opened())]
         }
@@ -201,25 +216,33 @@ fn rules_card(s: &State, t: &'static Tokens, phone: bool) -> El {
     card(t, "crew-rules-card", rows)
 }
 
-/// A rule: what it is for, what it covers, how it was used, and its switch. `face` names whose it
-/// is, where the page does not.
-pub(super) fn rule_row(s: &State, t: &'static Tokens, phone: bool, rule: &Rule, on: bool, face: bool) -> El {
-    let ui = &s.crew_ui.approval_settings;
+/// Whose rule it is.
+pub(super) fn rule_face(s: &State, t: &'static Tokens, rule: &Rule, side: f32) -> El {
     let member = s.crew.members.iter().find(|m| m.id == rule.member_id);
-    let avatar = face.then(|| {
-        member.map_or_else(
-            || letter_tile(t, &rule.member_id, 24.0),
-            |m| super::member_view::avatar(s, m, 24.0, ui::crew_face::Motion::Still),
-        )
-    });
+    member.map_or_else(
+        || letter_tile(t, &rule.member_id, side),
+        |m| super::member_view::avatar(s, m, side, ui::crew_face::Motion::Still),
+    )
+}
+
+/// Since when, how often and where from: "Since 12 Dec · used 14 times · allowed on Dina's iPhone".
+pub(super) fn rule_meta(s: &State, rule: &Rule) -> String {
     let now = crate::ids::now_ms();
     let since = rule.created_at.and_then(|at| day_month(at, now as u64));
     let last = rule.last_used_at.map(|at| super::local_time::ended(at, now as i64));
-    let meta = crew_rules::meta(since.as_deref(), rule.uses, last.as_deref(), allowed_on(s, rule).as_deref());
+    crew_rules::meta(since.as_deref(), rule.uses, last.as_deref(), allowed_on(s, rule).as_deref())
+}
+
+/// A rule: what it is for, what it covers, how it was used, and its switch. `face` names whose it
+/// is, where the page does not. A press on the row opens the rule's sheet, which can delete it.
+pub(super) fn rule_row(s: &State, t: &'static Tokens, phone: bool, rule: &Rule, on: bool, face: bool) -> El {
+    let ui = &s.crew_ui.approval_settings;
+    let meta = rule_meta(s, rule);
     // The label can be one command, and the rule every command: say so.
     let detail = rule.covers().into_iter().chain((!meta.is_empty()).then_some(meta)).collect::<Vec<_>>().join(" · ");
     let title = rule.title();
-    let mut out = row()
+    let words = label(t, phone, 400.0, &title, Some(&detail), ui.rule_errors.get(&rule.id).map(|error| &error.why));
+    let out = row()
         .key(format!("crew-rule-{}", rule.id))
         .w_full()
         .min_h(56.0)
@@ -227,37 +250,35 @@ pub(super) fn rule_row(s: &State, t: &'static Tokens, phone: bool, rule: &Rule, 
         .py(8.0)
         .gap(12.0)
         .items_center()
-        .hover_group()
-        .children(avatar)
-        .child(label(t, phone, 400.0, &title, Some(&detail), ui.rule_errors.get(&rule.id).map(|error| &error.why)));
+        .children(face.then(|| rule_face(s, t, rule, 24.0)));
     if ui.rules_fixed {
-        return out;
+        return out.child(words);
     }
-    if !s.crew.read_only {
-        let id = rule.id.clone();
-        let side = if phone { 44.0 } else { 24.0 };
-        let remove = Button::icon_only(super::rail::glyph("X"), format!("Delete: {title}"), ButtonSize::IconXs)
-            .variant(ButtonVariant::Ghost)
-            .build(t)
-            .key(format!("crew-rule-delete-{}", rule.id))
-            .min_w(side)
-            .min_h(side)
-            .on_press(move |s: &mut State| s.crew_rule_delete(&id));
-        // Quiet until the row is hovered or focused; a finger has neither, so it stays visible.
-        let rest = if phone || ui::pointer::coarse() { 1.0 } else { 0.0 };
-        out = out.child(row().group_opacity(rest, 1.0).child(remove));
-    }
+    let open = |id: &str| {
+        let id = id.to_owned();
+        move |s: &mut State| s.crew_ui.approval_settings.sheet = Some(id.clone())
+    };
+    let words = words
+        .key(format!("crew-rule-open-{}", rule.id))
+        .role("button")
+        .label(format!("{title}, details"))
+        .focusable(true)
+        .radius(6.0)
+        .focus_ring(2.0, 2.0, t.colors.focus_ring)
+        .on_press(open(&rule.id));
+    out.hover(t.colors.row_hover).on_press(open(&rule.id)).child(words).child(rule_switch(s, t, rule, on, phone, "crew-rule-switch"))
+}
+
+pub(super) fn rule_switch(s: &State, t: &'static Tokens, rule: &Rule, on: bool, phone: bool, key: &str) -> El {
     let toggle = Switch::new(on)
-        .size(SwitchSize::Sm)
-        .label(title)
+        .size(if phone { SwitchSize::Default } else { SwitchSize::Sm })
+        .label(rule.title())
         .disabled(s.crew.read_only)
         .build(t)
-        .key(format!("crew-rule-switch-{}", rule.id));
-    if s.crew.read_only {
-        return out.child(toggle);
-    }
+        .key(format!("{key}-{}", rule.id))
+        .shrink_by(0.0);
     let id = rule.id.clone();
-    out.child(toggle.on_press(move |s: &mut State| s.crew_rule_set_enabled(&id, !on)))
+    super::form_rows::pressed(toggle, s.crew.read_only, move |s| s.crew_rule_set_enabled(&id, !on))
 }
 
 /// The device a rule was allowed on, when this client can name it.
@@ -265,17 +286,17 @@ fn allowed_on(s: &State, rule: &Rule) -> Option<String> {
     let id = rule.created_by_device.as_deref()?;
     let list = &s.device_trust.list;
     if let Some(device) = list.devices.iter().find(|d| d.id == id) {
-        return Some(device.name.clone());
+        return Some(device_words(&device.name, false));
     }
     // The computer's own window is no paired device: it signs in under its own id.
-    (list.current_device_id.is_none() && s.session.device_id == id).then(|| "this computer".to_owned())
+    (list.current_device_id.is_none() && s.session.device_id == id).then(|| "your computer".to_owned())
 }
 
 fn always_card(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
     let ui = &s.crew_ui.approval_settings;
     let rows = match ui.always_support {
-        Support::No => vec![line(t, phone, "crew-always-older", OLDER_HOST)],
+        Support::No => vec![older(t, phone, "crew-always-older")],
         Support::Unknown if ui.always_failed => {
             vec![retry(t, phone, "crew-always-failed", FAILED, |s: &mut State| s.crew_approval_settings_opened())]
         }
@@ -294,7 +315,7 @@ fn always_card(s: &State, t: &'static Tokens, phone: bool) -> El {
                     .items_center()
                     .child(icon(super::rail::glyph(crew_rules::always_icon(&a.id)), 14.0).color(c.muted_foreground).a11y_hidden())
                     .child(
-                        text(a.label.clone())
+                        text(always_words(a))
                             .font(words(phone, 400.0))
                             .color(c.secondary_foreground)
                             .wrap()
@@ -307,10 +328,34 @@ fn always_card(s: &State, t: &'static Tokens, phone: bool) -> El {
     card(t, "crew-always-card", rows)
 }
 
+/// The computer's own words, but for the one that says "member".
+fn always_words(a: &crew_rules::AlwaysAsks) -> String {
+    if a.id == "unassigned_app" { "Using an app that teammate wasn't given".to_owned() } else { a.label.clone() }
+}
+
+/// The names a client gives itself (`model::this_device`), up to " on ".
+const BROWSERS: [&str; 7] = ["Browser", "Chrome", "Edge", "Firefox", "Opera", "Safari", "Samsung Internet"];
+
+/// A device's name for its owner: "This browser on Linux" for the one in use. The app calls
+/// itself by the name of its toolkit, which nobody knows. A name someone typed stays.
+fn device_words(name: &str, own: bool) -> String {
+    let Some((client, system)) = name.split_once(" on ") else { return name.to_owned() };
+    let app = client == "Rune";
+    if !app && !BROWSERS.contains(&client) {
+        return name.to_owned();
+    }
+    match (own, app) {
+        (true, true) if cfg!(not(target_arch = "wasm32")) => format!("This app on {system}"),
+        (true, _) => format!("This browser on {system}"),
+        (false, true) => format!("Troupe on {system}"),
+        (false, false) => name.to_owned(),
+    }
+}
+
 fn devices_card(s: &State, t: &'static Tokens, phone: bool) -> El {
     let list = &s.device_trust.list;
     let always = text("Always").font(words(phone, 400.0)).color(t.colors.muted_foreground);
-    let mut rows = vec![device_shell(t, phone, "crew-approver-host", "Monitor", "This computer", None, None).child(always)];
+    let mut rows = vec![device_shell(t, phone, "crew-approver-host", "Monitor", "Your computer", None, None).child(always)];
     if let Some(message) = list.error_message {
         rows.push(retry(t, phone, "crew-approvers-failed", message, |s: &mut State| s.refresh_devices()));
     } else if list.loading {
@@ -341,12 +386,14 @@ fn device_shell(t: &Tokens, phone: bool, key: &str, glyph: &str, name: &str, det
 fn device_row(s: &State, t: &'static Tokens, phone: bool, device: &DevicePublic) -> El {
     let ui = &s.crew_ui.approval_settings;
     let id = &device.id;
+    let own = s.device_trust.list.current_device_id.as_deref() == Some(id.as_str());
+    let name = device_words(&device.name, own);
     let full = shown_device_access(device.access, s.remote_access_writes()) == DeviceAccess::FullControl;
     let control = crew_rules::device_control(DeviceFacts {
         support: ui.approve_support,
         manages: s.remote_manages_devices(),
         compat: is_compat_device(device),
-        own: s.device_trust.list.current_device_id.as_deref() == Some(id.as_str()),
+        own,
         full_control: full,
     });
     let hint = match control {
@@ -355,7 +402,7 @@ fn device_row(s: &State, t: &'static Tokens, phone: bool, device: &DevicePublic)
         DeviceControl::Label | DeviceControl::Choice => None,
     };
     let glyph = crate::settings_remote_access_devices_view::platform_glyph(&device.platform);
-    let shell = device_shell(t, phone, &format!("crew-approver-{id}"), glyph, &device.name, hint, ui.approve_errors.get(id));
+    let shell = device_shell(t, phone, &format!("crew-approver-{id}"), glyph, &name, hint, ui.approve_errors.get(id));
     if control == DeviceControl::Label {
         return shell.child(
             text(if full { "Full control" } else { "Watch only" })
@@ -369,7 +416,7 @@ fn device_row(s: &State, t: &'static Tokens, phone: bool, device: &DevicePublic)
     let mut choice = row()
         .key(format!("crew-approver-{id}-choice"))
         .role("radiogroup")
-        .label(format!("What {} may do", device.name))
+        .label(format!("What {name} may do"))
         .h(if phone { 44.0 } else { 28.0 })
         .padding(2.0)
         .gap(2.0)

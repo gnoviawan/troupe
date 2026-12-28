@@ -33,12 +33,18 @@ crew-approval-unseen
 crew-apps
 crew-apps-all
 crew-apps-connect
+crew-apps-connect-details
 crew-apps-empty
 crew-apps-failed
+crew-apps-found
+crew-apps-hidden
+crew-apps-nothing
 crew-apps-searching
 crew-apps-sheet
+crew-apps-sheet-refused
 crew-apps-sign-in
 crew-apps-who
+crew-apps-who-nobody
 crew-chat-group-gone
 crew-chat-handoff
 crew-chat-handoff-detailed
@@ -153,6 +159,8 @@ crew-schedule-all
 crew-schedule-empty
 crew-schedule-failed
 crew-settings-approvals
+crew-settings-approvals-empty
+crew-settings-approvals-rule
 crew-settings-initiative
 crew-shell
 crew-stopped

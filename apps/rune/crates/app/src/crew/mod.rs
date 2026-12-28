@@ -7,15 +7,19 @@ mod activity;
 mod activity_rows;
 mod activity_state;
 pub(crate) mod apps;
+mod app_sheet;
+pub(crate) use app_sheet::layer as apps_layer;
+pub(crate) mod app_shelf;
 pub(crate) mod apps_install;
 mod apps_scenes;
 pub use apps_scenes::{
-    all_scene as apps_all_scene, connect_scene as apps_connect_scene, empty_scene as apps_empty_scene,
-    failed_scene as apps_failed_scene, installed_scene as apps_scene, searching_scene as apps_searching_scene,
-    sheet_scene as apps_sheet_scene, sign_in_scene as apps_sign_in_scene, who_scene as apps_who_scene,
+    all_scene as apps_all_scene, connect_details_scene as apps_connect_details_scene, connect_scene as apps_connect_scene,
+    empty_scene as apps_empty_scene, failed_scene as apps_failed_scene, found_scene as apps_found_scene,
+    hidden_scene as apps_hidden_scene, installed_scene as apps_scene, nothing_scene as apps_nothing_scene,
+    searching_scene as apps_searching_scene, sheet_refused_scene as apps_sheet_refused_scene, sheet_scene as apps_sheet_scene,
+    sign_in_scene as apps_sign_in_scene, who_nobody_scene as apps_who_nobody_scene, who_scene as apps_who_scene,
 };
 mod apps_view;
-pub(crate) use apps_view::layer as apps_layer;
 pub(crate) mod app_source;
 mod app_source_calls;
 mod app_source_view;
@@ -177,12 +181,14 @@ pub use schedule_scenes::{
 };
 mod scenes;
 pub use scenes::{
-    about_scene, approval_settings_scene, code_collapsed_scene, code_expanded_scene, detailed_scene, faces_done_scene,
+    about_scene, approval_rule_scene, approval_settings_empty_scene, approval_settings_scene, code_collapsed_scene,
+    code_expanded_scene, detailed_scene, faces_done_scene,
     edit_brain_scene, edit_name_scene, faces_idle_scene, faces_working_scene, first_scene, hire_form_scene, hire_jobs_scene,
     hire_refused_scene, hire_scene, let_go_scene, member_window_buttons_scene, members_scene,
     pause_scene, paused_scene, phone_scene, simple_scene, switch_scene,
     working_scene,
 };
+mod rule_sheet;
 mod settings_rail;
 mod shell;
 mod today;

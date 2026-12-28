@@ -61,6 +61,8 @@ pub struct Ui {
     pub asked: bool,
     pub devices_asked: bool,
     pub(crate) probed: bool,
+    /// The rule whose sheet is open, by id.
+    pub sheet: Option<String>,
     /// Where Back to Crew goes.
     pub back: Option<CrewPage>,
 }
@@ -119,11 +121,24 @@ impl State {
         let ui = &mut self.crew_ui.approval_settings;
         ui.asked = false;
         ui.devices_asked = false;
+        ui.sheet = None;
         ui.rules_failed = false;
         ui.always_failed = false;
         ui.rule_errors.clear();
         ui.approve_errors.clear();
         self.crew_approval_settings_tick();
+    }
+
+    /// Check again, after the computer got a newer Troupe: both lists are asked for once more.
+    pub(crate) fn crew_rules_check_again(&mut self) {
+        let ui = &mut self.crew_ui.approval_settings;
+        for support in [&mut ui.rules_support, &mut ui.always_support] {
+            if *support == Support::No {
+                *support = Support::Unknown;
+            }
+        }
+        self.crew_ui.approval.probed = false;
+        self.crew_approval_settings_opened();
     }
 
     /// Send the open page's reads once they can be answered. Cheap when there is nothing to do.
@@ -288,7 +303,7 @@ impl State {
         let name = &m.name;
         let (words, detail) = if m.just_does_it() {
             let detail = format!(
-                "\"Just do it\" is on in About {name}, under Brain. {name} now asks only in groups that ask first."
+                "About {name} still says \"Without asking\", under Brain. {name} now asks only in groups that ask first."
             );
             (format!("{name} may still act without asking"), Some(detail))
         } else {
