@@ -22,6 +22,7 @@ use crate::ids::now_ms;
 use crate::{Route, State};
 
 const GONE: &str = "This suggestion isn't open any more.";
+const SAID_NO: &str = "You said no to this.";
 /// The words of the quiet line start here, as those of what a teammate remembered do.
 const INDENT: f32 = 20.0;
 
@@ -39,6 +40,20 @@ struct Kept {
 pub(crate) struct SuggestedUi {
     talk: Kept,
     today: Kept,
+    /// Those the person said no to here, for as long as a page shows them.
+    declined: BTreeSet<String>,
+}
+
+impl SuggestedUi {
+    pub(super) fn said_no(&mut self, id: &str) {
+        self.declined.insert(id.to_owned());
+    }
+
+    /// What is said of one that is not there any more.
+    fn gone(&self, id: &str) -> String {
+        let words = if self.declined.contains(id) { SAID_NO } else { GONE };
+        words.to_owned()
+    }
 }
 
 /// A suggestion as it stood, and the routine as it is.
@@ -132,6 +147,8 @@ impl State {
         let RoutinesUi { list, suggested, .. } = &mut self.crew_ui.routines;
         suggested.talk.follow(list, |routine| chat_of(routine).is_some_and(|chat| shown.contains(chat)));
         suggested.today.follow(list, |_| today);
+        let SuggestedUi { talk, today, declined } = suggested;
+        declined.retain(|id| talk.has(id) || today.has(id));
     }
 
     /// Whether a turn of a group suggested something: then it has a place of its own there.
@@ -174,7 +191,7 @@ fn standing(s: &State, routine: &CrewRoutine) -> String {
 fn became(s: &State, row: &Row) -> String {
     match row.now {
         Some(routine) => format!("{} is {}", routine.name, standing(s, routine)),
-        None => GONE.to_owned(),
+        None => s.crew_ui.routines.suggested.gone(&row.was.id),
     }
 }
 
@@ -242,7 +259,7 @@ fn card_row(s: &State, look: Look, kept: &Kept, row_of: &Row) -> El {
     let said = match row_of.now {
         Some(routine) if waits => when_words(routine),
         Some(routine) => capital(&standing(s, routine)),
-        None => GONE.to_owned(),
+        None => s.crew_ui.routines.suggested.gone(&id),
     };
     let name = text(routine.name.clone())
         .font(look.body(400.0))

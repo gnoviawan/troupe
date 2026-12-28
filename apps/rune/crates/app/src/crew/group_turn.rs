@@ -72,8 +72,8 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     let mut line = name(p, turn, copy);
     if writing.is_some() && !needs && !quiet {
         line.so_far = Some(match held(p, turn) {
-            Some(Side::Above) => "· waits for your answer above",
-            Some(Side::Below) => "· waits for your answer below",
+            Some(Side::Above) => "· goes on after your answer above",
+            Some(Side::Below) => "· goes on after your answer below",
             None if writes(p, turn) => "· writing…",
             None => "· the words so far",
         });
@@ -95,8 +95,8 @@ fn writes(p: &Page, turn: &Turn) -> bool {
     follows(p) && p.room.is_writing(turn)
 }
 
-/// Where the card is that this turn's words wait for. None while it is in view, where it says so
-/// itself.
+/// Where the card is that this turn's words wait for, which is another turn's. None while it is in
+/// view, where it says so itself.
 fn held(p: &Page, turn: &Turn) -> Option<Side> {
     let waits = p.room.room.keeps_words() && (writes(p, turn) || follows(p) && p.room.room.holds_words(turn));
     if waits { p.s.group_card_out_of_view(&p.group.id) } else { None }
@@ -153,7 +153,7 @@ pub(super) fn now(p: &Page, turn: &Turn) -> Doing {
 fn works(p: &Page, turn: &Turn) -> El {
     if let Some(side) = held(p, turn) {
         let side = if side == Side::Above { "above" } else { "below" };
-        return note(p, format!("{} waits for your answer {side}.", turn.member_name)).key("writing");
+        return note(p, format!("What {} writes shows after your answer {side}.", turn.member_name)).key("writing");
     }
     let mut doing = now(p, turn);
     let writes = writes(p, turn);

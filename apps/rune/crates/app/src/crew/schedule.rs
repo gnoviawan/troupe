@@ -571,8 +571,8 @@ fn brief(routine: &CrewRoutine) -> String {
 fn proposal_row(s: &State, t: &'static Tokens, routine: &CrewRoutine, phone: bool) -> Option<El> {
     let m = s.crew.members.iter().find(|m| m.id == routine.member_id)?;
     let (open, look) = (routine.id.clone(), routine.id.clone());
-    let look = small(t, "Look", ButtonVariant::Secondary, phone)
-        .label(format!("Look: {}", routine.name))
+    let look = small(t, "Check it", ButtonVariant::Secondary, phone)
+        .label(format!("Check it: {}", routine.name))
         .key(format!("crew-schedule-look-{}", routine.id))
         .on_press(move |s: &mut State| s.open_routine(&look));
     let out = line(s, t, m, &routine.name, brief(routine), who(m, routine, false, phone), false, phone);

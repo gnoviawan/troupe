@@ -187,7 +187,7 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, m: &CrewMember
     }
     if routine.proposed {
         let look = id.clone();
-        return out.child(button(t, format!("crew-routine-look-{id}"), "Look", phone, false, move |s| s.edit_routine(&look)));
+        return out.child(button(t, format!("crew-routine-look-{id}"), "Check it", phone, false, move |s| s.edit_routine(&look)));
     }
     let on = ui.switch_on(routine);
     let toggle = Switch::new(on)

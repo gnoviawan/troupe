@@ -516,6 +516,11 @@ impl Draft {
         self.load(routine);
     }
 
+    /// A teammate's suggestion that nobody answered yet, so there is something to say no to.
+    pub fn waits_for_an_answer(&self) -> bool {
+        self.proposed && self.routine.is_some()
+    }
+
     /// The host no longer lists the routine a frame listed before.
     pub fn deleted(&self) -> bool {
         self.routine.is_some() && self.listed && self.saving.is_none()

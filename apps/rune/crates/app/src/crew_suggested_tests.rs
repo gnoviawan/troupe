@@ -127,6 +127,58 @@ fn an_answer_changes_the_card_in_its_place_and_nothing_moves() {
 }
 
 #[test]
+fn no_thanks_takes_the_suggestion_away_where_it_stood() {
+    const NO: &str = "crew-routine-no";
+    let scenes: [(fn(&mut State), &str); 2] =
+        [(crew::chat_routine_offer_scene, ROW), (crew::today_routine_offer_scene, ON_TODAY)];
+    for size in [DESKTOP, PHONE, SMALL_PHONE] {
+        for (scene, row) in scenes {
+            let mut rt = polled(scene, size);
+            // On a phone the row of Today is below what fits.
+            update(&mut rt, |s| s.open_routine("promo"));
+            rt.settle_all();
+            rt.frame(0.3);
+            let [no, try_it, save] = [NO, "crew-routine-try", "crew-routine-save"].map(|key| rect(&rt, key));
+            assert!(no[0] >= 0.0 && no[0] + no[2] <= size.0 && no[1] + no[3] <= size.1, "{no:?} at {size:?}");
+            assert!(size == DESKTOP || no[3] >= 44.0 && no[1] >= try_it[1] + try_it[3], "under the others");
+            assert!(size != DESKTOP || try_it[0] + try_it[2] <= no[0] && no[0] + no[2] < save[0], "beside the others");
+            tap_settled(&mut rt, NO);
+            assert!(!present(&rt, DIALOG));
+            let sent = calls(&rt.state, "crew_routine_delete");
+            assert_eq!(sent.last().expect("a delete").1, json!({"routineId": "promo", "revision": 1}));
+            answer(&mut rt.state, "crew_routine_delete", Ok(json!({})));
+            update(&mut rt, State::crew_suggested_tick);
+            assert!(present(&rt, row) && !present(&rt, CHECK));
+            assert!(tells(&rt, "You said no to this.") && !tells(&rt, GONE), "at {size:?}");
+        }
+    }
+}
+
+/// Somebody may have turned it on, or the teammate changed it, since it was read.
+#[test]
+fn no_thanks_leaves_a_suggestion_that_changed_meanwhile() {
+    let mut rt = polled(crew::chat_routine_offer_scene, DESKTOP);
+    tap_settled(&mut rt, CHECK);
+    tap_settled(&mut rt, "crew-routine-no");
+    answer(&mut rt.state, "crew_routine_delete", Err(("REVISION_CONFLICT", "")));
+    update(&mut rt, State::crew_suggested_tick);
+    assert!(present(&rt, CHECK) && !tells(&rt, "You said no to this."));
+    let told = rt.state.toasts.visible().last().map(|toast| toast.title.clone());
+    assert_eq!(told.as_deref(), Some("The suggestion just changed"));
+    assert_eq!(calls(&rt.state, "crew_routines").len(), 1, "the newest one is read");
+}
+
+/// A routine that is on is no suggestion: its form has a Cancel and no "No thanks".
+#[test]
+fn only_a_suggestion_can_be_said_no_to() {
+    let mut s = live(crew::chat_routine_offer_scene);
+    routines(&mut s, &[on()]);
+    s.edit_routine("promo");
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, DIALOG) && present(&rt, "crew-routine-cancel") && !present(&rt, "crew-routine-no"));
+}
+
+#[test]
 fn the_next_time_it_is_one_quiet_line_that_opens_the_routine() {
     for size in [DESKTOP, PHONE] {
         let mut rt = polled(crew::chat_routine_on_scene, size);

@@ -93,7 +93,7 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
     let title = if draft.fresh { "New routine" } else { "Routine" };
     let head = header(s, t, draft, member, touch, menus);
     let body = body(s, t, draft, member, touch, menus);
-    let [try_it, cancel, save] = buttons(s, t, draft, touch);
+    let Buttons { try_it, no, cancel, save } = buttons(s, t, draft, touch);
     match phone {
         Some(window) => {
             let form = col()
@@ -117,7 +117,8 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                 .pt(12.0)
                 .gap(8.0)
                 .children(try_note(t, draft, true))
-                .child(row().w_full().gap(8.0).items_center().child(try_it).child(save.grow(1.0)));
+                .child(row().w_full().gap(8.0).items_center().child(try_it).child(save.grow(1.0)))
+                .children(no.map(El::w_full));
             let rule = el().h(0.5).w_full().fill(t.colors.border).a11y_hidden();
             MobileSheet::new("crew-routine", title)
                 .open(true)
@@ -135,7 +136,16 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                 .width(560.0)
                 .header(head)
                 .child(form.scroll(ScrollSpec { stick_bottom: false }).children(body).thin_bar(t))
-                .footer(row().grow(1.0).min_w(0.0).gap(8.0).items_center().child(try_it).children(try_note(t, draft, false)))
+                .footer(
+                    row()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(8.0)
+                        .items_center()
+                        .child(try_it)
+                        .children(no)
+                        .children(try_note(t, draft, false)),
+                )
                 .footer(cancel)
                 .footer(save)
                 .open(true)
@@ -706,8 +716,16 @@ fn what_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El 
     out
 }
 
-/// Try it now, Cancel, and the button that finishes. On a phone the sheet's ✕ is the Cancel.
-fn buttons(s: &State, t: &'static Tokens, draft: &Draft, touch: bool) -> [El; 3] {
+struct Buttons {
+    try_it: El,
+    /// "No thanks", while a suggestion waits.
+    no: Option<El>,
+    /// On a phone the sheet's ✕ is the Cancel.
+    cancel: El,
+    save: El,
+}
+
+fn buttons(s: &State, t: &'static Tokens, draft: &Draft, touch: bool) -> Buttons {
     let looking = draft.waits.filter(|_| draft.looking());
     let locked = s.routines_locked() || draft.saving.is_some() || looking.is_some();
     let save = match (draft.saving, looking) {
@@ -730,17 +748,25 @@ fn buttons(s: &State, t: &'static Tokens, draft: &Draft, touch: bool) -> [El; 3]
     let button = |label: &str, variant: ButtonVariant| {
         Button::new(label).variant(variant).size(if touch { ButtonSize::Touch } else { ButtonSize::Sm })
     };
-    [
-        button(try_it, ButtonVariant::Ghost)
+    let no = draft.waits_for_an_answer().then(|| {
+        button("No thanks", ButtonVariant::Ghost)
+            .disabled(locked)
+            .build(t)
+            .key("crew-routine-no")
+            .on_press(|s: &mut State| s.decline_routine())
+    });
+    Buttons {
+        try_it: button(try_it, ButtonVariant::Ghost)
             .disabled(locked)
             .build(t)
             .key("crew-routine-try")
             .on_press(|s: &mut State| s.submit_routine(Then::Try)),
-        button(way_out, ButtonVariant::Secondary).build(t).key("crew-routine-cancel").on_press(go),
-        button(save, ButtonVariant::Default)
+        no,
+        cancel: button(way_out, ButtonVariant::Secondary).build(t).key("crew-routine-cancel").on_press(go),
+        save: button(save, ButtonVariant::Default)
             .disabled(locked)
             .build(t)
             .key("crew-routine-save")
             .on_press(|s: &mut State| s.submit_routine(Then::Close)),
-    ]
+    }
 }

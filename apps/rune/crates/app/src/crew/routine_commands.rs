@@ -22,6 +22,7 @@ pub(super) const RETRY_MS: f64 = 10.0 * 60_000.0;
 const CANNOT_CHANGE: &str = "This device can't change routines";
 const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
 const RUN_NEEDS_NEWER: &str = "Your computer has an older Troupe. Update it to run a routine from here.";
+const NO_NEEDS_NEWER: &str = "Your computer has an older Troupe. Update it to say no from here.";
 pub(super) const TIME_PASSED: &str = "The time for this routine has passed. Pick a new time.";
 
 pub(super) fn words(error: &WsError) -> String {
@@ -194,6 +195,30 @@ impl State {
         }
     }
 
+    /// "No thanks", to the suggestion on screen. Only the version shown goes: one that somebody
+    /// turned on meanwhile stays, and so does a newer one of the teammate.
+    pub(crate) fn decline_routine(&mut self) {
+        let open = self.crew_ui.routines.dialog.as_ref();
+        let open = open.filter(|draft| draft.waits_for_an_answer() && draft.saving.is_none() && !draft.looking());
+        let Some((id, revision)) = open.and_then(|draft| Some((draft.routine.clone()?, draft.revision))) else { return };
+        if self.routines_locked() {
+            return;
+        }
+        super::routine_dialog::close(self);
+        let payload = json!({"routineId": id, "revision": revision});
+        self.routine_command("crew_routine_delete", payload, Act::Decline(id));
+    }
+
+    /// The suggestion is still there: say why. Its card and its row still have the way to it.
+    fn no_refused(&mut self, error: &WsError) {
+        if error.code == "REVISION_CONFLICT" {
+            self.toast_error("The suggestion just changed", "Check it again before you answer.");
+            return self.read_routines();
+        }
+        let why = if takes_no_revision(error) { NO_NEEDS_NEWER.to_owned() } else { words(error) };
+        self.toast_error("The suggestion is still there", &why);
+    }
+
     /// Whether this exact command is still unanswered.
     pub(crate) fn routine_busy(&self, kind: &str, payload: &Value) -> bool {
         self.crew_ui.routines.busy.contains(&fingerprint(kind, payload))
@@ -293,6 +318,13 @@ impl State {
             Act::Delete(id) => match result {
                 Ok(_) => self.routine_deleted(&id),
                 Err(e) => self.toast_error("Could not delete the routine", &words(&e)),
+            },
+            Act::Decline(id) => match result {
+                Err(e) if e.code != "not_found" => self.no_refused(&e),
+                _ => {
+                    self.crew_ui.routines.suggested.said_no(&id);
+                    self.routine_deleted(&id);
+                }
             },
             Act::Replace { id, revision, again } => match result {
                 // It may have reached the host: the next list says whether to send it again.

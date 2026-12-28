@@ -83,7 +83,7 @@ pub fn waiting_words<'a>(turn: &Turn, group: impl Fn(&str) -> Option<&'a str>, m
         (_, Some(WaitsFor::Place(place))) if turn.apps_wait && !member.needs_you => {
             let is_here = matches!(place, Some(CrewPlace::Group { id }) if turn.group_id.as_ref() == Some(id));
             let what = if is_here { "something here" } else { "something" };
-            format!("{name} still runs {what}, so the change to their apps waits.").into()
+            format!("{name} still runs {what}, so the change to {name}'s apps waits.").into()
         }
         (_, Some(WaitsFor::Place(place))) => busy_words(turn, place.as_ref(), group, member.needs_you),
         // An older host does not say where. A newer one says nothing more when the member's chat for

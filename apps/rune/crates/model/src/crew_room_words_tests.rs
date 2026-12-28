@@ -167,8 +167,8 @@ fn a_waiting_turn_says_that_a_change_to_the_apps_waits() {
         said.words
     };
     let here = || CrewPlace::Group { id: "launch".into() };
-    assert_eq!(waits(here(), true, false), "Raka still runs something here, so the change to their apps waits.");
-    assert_eq!(waits(CrewPlace::Teammates, true, false), "Raka still runs something, so the change to their apps waits.");
+    assert_eq!(waits(here(), true, false), "Raka still runs something here, so the change to Raka's apps waits.");
+    assert_eq!(waits(CrewPlace::Teammates, true, false), "Raka still runs something, so the change to Raka's apps waits.");
     assert_eq!(waits(here(), true, true), "Waiting, Raka needs your answer here first.");
     // What a client that does not know the reason goes on to say.
     assert_eq!(waits(here(), false, false), "Waiting, Raka is still on something here.");

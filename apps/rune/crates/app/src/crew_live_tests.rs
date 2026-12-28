@@ -480,7 +480,7 @@ fn words_that_wait_for_a_card_out_of_view_say_where_it_is() {
     wait(&mut rt);
     update_in_place(&mut rt, |s| s.apply(words("t-1", 9, "of beans ")));
     look(&mut rt);
-    assert!(says(&rt, "· writing…") && !says(&rt, "waits for your answer"), "the card is in view and says it");
+    assert!(says(&rt, "· writing…") && !says(&rt, "after your answer"), "the card is in view and says it");
 
     // Up until the card is below the talk, and the words are still there.
     let talk = rect(&rt, "crew-group-transcript");
@@ -495,7 +495,7 @@ fn words_that_wait_for_a_card_out_of_view_say_where_it_is() {
     rest(&mut rt);
     look(&mut rt);
     look(&mut rt);
-    assert!(says(&rt, "· waits for your answer below") && !says(&rt, "· writing…"));
+    assert!(says(&rt, "· goes on after your answer below") && !says(&rt, "· writing…"));
     assert!(says(&rt, "Two bags") && !says(&rt, "of beans"), "they still wait");
 }
 

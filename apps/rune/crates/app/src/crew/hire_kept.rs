@@ -15,6 +15,9 @@ use super::{editor, shell};
 use crate::State;
 use crate::new_chat::QuickView;
 
+/// Who the form is for while it has no name.
+const NAMELESS: &str = "This teammate";
+
 /// The form as something that is not lost by one wrong press.
 pub(super) static FORM: Form = Form {
     key: "crew-hire-throw-away",
@@ -32,11 +35,11 @@ fn lost(s: &State) -> String {
     let name = e.map_or("", |e| e.name.text.trim());
     // The link closed on it, so the host may have them.
     if e.is_some_and(|e| e.sent.is_some()) {
-        let who = if name.is_empty() { "They" } else { name };
+        let who = if name.is_empty() { NAMELESS } else { name };
         return format!("{who} may be hired already. What is in this form is lost.");
     }
-    let who = if name.is_empty() { "They aren't".to_owned() } else { format!("{name} isn't") };
-    format!("{who} hired yet, and what you filled in is lost.")
+    let who = if name.is_empty() { NAMELESS } else { name };
+    format!("{who} isn't hired yet, and what you filled in is lost.")
 }
 
 /// Why the form shows somebody else than the job that was pressed, and the way to that job.
@@ -45,7 +48,7 @@ pub(super) fn note(t: &'static Tokens, e: &Editor, phone: bool) -> Option<El> {
     let job = *job;
     // The link closed on it, so the host may have them.
     let before = match (e.sent.is_some(), name.as_str()) {
-        (true, "") => "They may be hired already".to_owned(),
+        (true, "") => format!("{NAMELESS} may be hired already"),
         (true, name) => format!("{name} may be hired already"),
         (false, "") => "You were hiring somebody".to_owned(),
         (false, name) => format!("You were hiring {name}"),

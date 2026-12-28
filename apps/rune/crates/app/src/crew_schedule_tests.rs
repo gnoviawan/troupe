@@ -307,7 +307,7 @@ fn on_a_phone_the_button_of_a_failed_run_stands_under_the_words() {
     assert!(fix[1] >= name[1] + name[3] + 16.0 && fix[3] >= 44.0, "{fix:?} is under both lines of {name:?}");
 }
 
-/// The same for a routine that waits for a yes: its "Look" stood at the right.
+/// The same for a routine that waits for a yes: its "Check it" stood at the right.
 #[test]
 fn on_a_phone_the_button_of_a_proposal_stands_under_the_words() {
     let mut s = State::default();

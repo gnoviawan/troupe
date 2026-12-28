@@ -105,6 +105,8 @@ pub(crate) enum Act {
     RunNow(String),
     Stop,
     Delete(String),
+    /// "No thanks", to a suggestion.
+    Decline(String),
     /// The delete of a proposal, seen here at `revision`, whose copy another member now has.
     /// `again` after a link took the first answer with it.
     Replace { id: String, revision: i64, again: bool },
