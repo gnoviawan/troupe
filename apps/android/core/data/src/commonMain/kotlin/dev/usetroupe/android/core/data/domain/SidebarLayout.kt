@@ -1,5 +1,6 @@
 package dev.usetroupe.android.core.data.domain
 
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -7,6 +8,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 
 /** What the shared layout says about one chat (`sidebar-layout.types.ts` `SidebarChatEntry`). */
+@Serializable
 data class ChatPlace(
     /** Set on a pinned chat: pinned chats list by this key, then by id. */
     val pinKey: String? = null,
@@ -19,6 +21,7 @@ data class ChatPlace(
  * archive, by session id. The rest of the record (groups, folders, manual order) stays in the
  * stored JSON and is written back as it was.
  */
+@Serializable
 data class SidebarLayout(val chats: Map<String, ChatPlace> = emptyMap()) {
     /**
      * The id [row]'s entry is under. A switch of agents gives a chat a new id while its entry stays

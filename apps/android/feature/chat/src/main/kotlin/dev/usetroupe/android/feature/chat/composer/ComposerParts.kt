@@ -70,9 +70,6 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.pressScale
 import dev.usetroupe.android.core.design.troupeShadow
 
-/** The phone composer card, radius 20 (`chat-layout.ts:167-168`). */
-internal val ComposerCardShape = RoundedCornerShape(22.dp)
-
 /** Toolbar controls: 36dp, radius 10 (`ComposerAddSheet.tsx:165`, `ComposerSendButton.tsx:43-47`). */
 internal val ControlShape = RoundedCornerShape(10.dp)
 

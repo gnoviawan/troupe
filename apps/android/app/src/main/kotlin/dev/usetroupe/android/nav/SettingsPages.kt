@@ -21,6 +21,7 @@ import dev.usetroupe.android.feature.settings.projects.ProjectsScreen
 import dev.usetroupe.android.feature.settings.skills.SkillsScreen
 import dev.usetroupe.android.notifications.NotificationsState
 import dev.usetroupe.android.ui.ComputerRowSource
+import dev.usetroupe.android.ui.DevicesMapping
 import dev.usetroupe.android.ui.NotificationsMapping
 import dev.usetroupe.android.ui.NotificationsRoute
 import dev.usetroupe.android.ui.ProjectsViewModel
@@ -76,6 +77,7 @@ internal class LinkedPage(val route: Route, val row: ComputerRowSource? = null)
 internal val linkedPages: Map<SettingsLink, LinkedPage> = mapOf(
     SettingsLink.Skills to LinkedPage(SettingsRoute.Skills, SettingsMapping.skillsRow),
     SettingsLink.Projects to LinkedPage(SettingsRoute.Projects, SettingsMapping.projectsRow),
+    SettingsLink.Devices to LinkedPage(HostsRoute.Devices, DevicesMapping.settingsRow),
     SettingsLink.Notifications to LinkedPage(SettingsRoute.Notifications),
 )
 

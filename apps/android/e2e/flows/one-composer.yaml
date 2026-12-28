@@ -17,7 +17,10 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "(?s).*Q1 last chat, .*"
     timeout: 30000
-- tapOn: "alpha-app, \\d+ chats?"
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
 - extendedWaitUntil:
     visible: "Start a task in alpha-app.*"
     timeout: 15000
@@ -108,10 +111,19 @@ appId: ${APP_ID}
     timeout: 15000
 - takeScreenshot: one-new-picked-project
 - stopRecording
-- pressKey: back
+# What stays here waits in alpha-app's composer as its draft, and the project sheet took the focus.
+- tapOn: "Agent prompt"
+- eraseText: 30
+- extendedWaitUntil:
+    visible: "Ask anything…"
+    timeout: 5000
+- hideKeyboard
 - tapOn: "Close new chat"
 - runFlow: common/home.yaml
-- tapOn: "All"
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: All chats
 - runFlow:
     file: common/delete-chat.yaml
     env:

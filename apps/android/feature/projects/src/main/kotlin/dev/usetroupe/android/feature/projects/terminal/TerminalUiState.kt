@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.projects.terminal
 
+import dev.usetroupe.android.core.design.ToastMessage
 import dev.usetroupe.android.core.terminal.ScreenLine
 import dev.usetroupe.android.core.terminal.TerminalKey
 import dev.usetroupe.android.core.terminal.vt.Cursor
@@ -31,19 +32,22 @@ sealed interface TerminalStatusUi {
     data class Ended(val message: String) : TerminalStatusUi
 }
 
-/** One row of the sessions list (`e-terminals` card). */
+/** One row of the list. Its words are safe to show as they are: one line, no control or direction characters. */
 data class TerminalRowUi(
     val id: String,
     /** The name this phone gave it, else "Terminal <n>". */
     val name: String,
-    /** The shell's name, e.g. "zsh"; null until the host says. */
-    val shell: String?,
-    /** The cwd's last segment, e.g. "troupe-web". */
+    /** The folder's last part, when it is not the project's own or nothing else is known. */
     val folder: String?,
     val status: TerminalStatusUi,
-    /** The last non-blank screen row, drawn with its cell colours; null when not open here. */
-    val preview: ScreenLine?,
+    /** The last line of output; null when the terminal is not open on this phone. */
+    val lastLine: String? = null,
+    /** When the last output came in ("now", "4m"); null while this phone has seen none. */
+    val time: String? = null,
 )
+
+/** A saved screen as the list shows it under the terminals. */
+data class SavedScreenUi(val id: String, val name: String, val time: String)
 
 /** Why the list cannot show terminals. */
 sealed interface TerminalListPhase {
@@ -71,19 +75,25 @@ data class NewTerminalUi(
     /** Spawning: the button shows a spinner and does nothing. */
     val opening: Boolean = false,
     val error: String? = null,
+    /** The computer went away under the sheet: Open is off and this says why. */
+    val blocked: String? = null,
 )
 
-/** `e-terminals`: the project's terminals, the snapshots row and New terminal. */
+/** The Terminal tab: the project's terminals and the screens saved of them. */
 data class TerminalListUiState(
     val project: ProjectEntry? = null,
     val computerName: String? = null,
     val phase: TerminalListPhase = TerminalListPhase.Loading,
     val rows: List<TerminalRowUi> = emptyList(),
-    val snapshotCount: Int = 0,
-    /** A view-only device cannot start terminals: New terminal and snapshots restore are hidden. */
+    /** The newest saved screens. */
+    val saved: List<SavedScreenUi> = emptyList(),
+    val savedCount: Int = 0,
+    /** The computer is not there: [rows] are what the phone read last, and this sentence says so. */
+    val away: String? = null,
+    /** A view-only device cannot start terminals or bring saved ones back. */
     val readOnly: Boolean = false,
     val newTerminal: NewTerminalUi? = null,
-    val toast: String? = null,
+    val toast: ToastMessage? = null,
 )
 
 sealed interface TerminalListEvent {
@@ -91,7 +101,11 @@ sealed interface TerminalListEvent {
 
     data class Open(val terminalId: String) : TerminalListEvent
 
-    data object OpenSnapshots : TerminalListEvent
+    /** All saved screens, with [id] open. */
+    data class OpenSaved(val id: String) : TerminalListEvent
+
+    /** The saved screens with the sheet that saves the terminals open now. */
+    data object SaveScreens : TerminalListEvent
 
     data object NewTerminal : TerminalListEvent
 
@@ -159,7 +173,7 @@ data class TerminalSessionUiState(
     val totalLines: Int = 0,
     val exited: ExitedUi? = null,
     val sheet: SessionSheet? = null,
-    val toast: String? = null,
+    val toast: ToastMessage? = null,
 ) {
     companion object {
         const val DEFAULT_FONT_SIZE: Int = 13
@@ -239,7 +253,7 @@ data class SnapshotUi(
     val terminalNames: List<String>,
 )
 
-/** `e-snapshots`: snapshots this phone saved for the project. */
+/** The screens this phone saved for the project. */
 data class SnapshotsUiState(
     val projectName: String? = null,
     val snapshots: List<SnapshotUi> = emptyList(),
@@ -249,12 +263,14 @@ data class SnapshotsUiState(
     /** Open terminals still running, named in the warning. */
     val runningNames: List<String> = emptyList(),
     val saveFirst: Boolean = true,
-    /** The name field of Save snapshot; null when it is not open. */
+    /** The name field of the save sheet; null when it is not open. */
     val saveDraft: String? = null,
     val readOnly: Boolean = false,
+    /** The computer is not there: nothing can be saved or restored, and this sentence says so. */
+    val away: String? = null,
     /** A save or restore is running. */
     val busy: Boolean = false,
-    val toast: String? = null,
+    val toast: ToastMessage? = null,
 )
 
 sealed interface SnapshotsEvent {
@@ -267,6 +283,9 @@ sealed interface SnapshotsEvent {
     data class Restore(val id: String) : SnapshotsEvent
 
     data class Delete(val id: String) : SnapshotsEvent
+
+    /** Undo on the toast of the last [Delete]. */
+    data object UndoDelete : SnapshotsEvent
 
     data object StartSave : SnapshotsEvent
 
@@ -292,5 +311,6 @@ object TerminalLabels {
     const val CTRL = "Ctrl"
     const val RESTART = "Restart"
     const val CLOSE = "Close terminal"
-    const val SNAPSHOTS = "Snapshots"
+    const val SAVED_SCREENS = "Saved screens"
+    const val SAVE_SCREENS = "Save open terminals"
 }

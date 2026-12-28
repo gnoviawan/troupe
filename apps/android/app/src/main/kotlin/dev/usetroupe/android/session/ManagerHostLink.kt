@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.model.SendPromptReply
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WatchUpdate
+import dev.usetroupe.android.core.model.WsEvent
 import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.HostConnection
@@ -61,6 +62,8 @@ class ManagerHostLink(
 
     override suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested>? =
         connection()?.waitingPermissions(sessionId)
+
+    override val hostEvents: Flow<WsEvent> get() = connection()?.hostEvents ?: emptyFlow()
 }
 
 private class SubscriptionStream(private val subscription: SessionSubscription) : SessionStream {

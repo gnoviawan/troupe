@@ -61,11 +61,24 @@ onFlowComplete:
     text: "\\[REPLY:40\\] R1 reopened"
     index: 1
 
+# Home asks an agent it does not know yet what it offers, which starts it. That happens here, before
+# the agents are stopped, so that the message is what starts the next one. The keyboard goes first:
+# its own key is called Back too.
+- hideKeyboard
+- runFlow: common/home.yaml
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
+- runFlow: common/home-agent.yaml
 - runFlow:
     file: common/restart-agents.yaml
     env:
       START: "delayMs=5000"
-- tapOn: "alpha-app, \\d+ chats?"
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
 - extendedWaitUntil:
     visible: "Start a task in alpha-app.*"
     timeout: 15000
@@ -135,7 +148,10 @@ onFlowComplete:
 # Closes the keyboard, whose own key is called Back too.
 - hideKeyboard
 - runFlow: common/home.yaml
-- tapOn: "alpha-app, \\d+ chats?"
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
 - extendedWaitUntil:
     visible: "Start a task in alpha-app.*"
     timeout: 15000
@@ -157,7 +173,10 @@ onFlowComplete:
     index: 1
 - tapOn: "Start a task"
 - eraseText: 30
-- tapOn: "All"
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: All chats
 - runFlow:
     file: common/delete-chat.yaml
     env:

@@ -25,6 +25,8 @@
  * - START_PLAN_FILE (Android send-feedback suite): a JSON file read at each
  *   `initialize`, `{"delayMs": 5000, "fail": false}`. The answer waits that
  *   long, then is an error when `fail` is set. No file: answer at once.
+ *   `"steer": true` makes the agent say it takes messages into a running turn
+ *   (`_session/steering`); a steered message is answered with `[STEERED] <text>`.
  *
  * Prompt markers (crash-recovery suite): `[DURATION:n]` overrides the turn
  * length for that prompt, and `[CRASH]`/`[CRASH:<seconds>]` makes the agent
@@ -131,6 +133,11 @@
  * `session/resume`, without the host's own `troupe`, each with its transport
  * and the names of its variables, then the turn ends at once.
  *
+ * `[INSTALL]` (Android install suite): the agent calls the host's `mcp_install`
+ * with one pasted stdio server, "E2E notes", and the turn waits for the
+ * client's answer. Then it streams `[ANSWERED install <outcome>]` (`installed`,
+ * `already_exists`, `declined`, ...) and ends.
+ *
  * Android chat-states suite (additive):
  * - `[MD]` answers with one markdown reply (headings, a nested list, inline
  *   code, a code block, a table, a quote and a long bare URL) and ends the turn.
@@ -208,12 +215,16 @@ const wireLog = (line: string): void => {
 }
 
 const START_PLAN_FILE = process.env.START_PLAN_FILE ?? ''
-function startPlan(): { delayMs: number; fail: boolean } {
+function startPlan(): { delayMs: number; fail: boolean; steer: boolean } {
   try {
     const plan = JSON.parse(readFileSync(START_PLAN_FILE, 'utf8'))
-    return { delayMs: Number(plan.delayMs) || 0, fail: plan.fail === true }
+    return {
+      delayMs: Number(plan.delayMs) || 0,
+      fail: plan.fail === true,
+      steer: plan.steer === true
+    }
   } catch {
-    return { delayMs: 0, fail: false }
+    return { delayMs: 0, fail: false, steer: false }
   }
 }
 
@@ -1235,6 +1246,10 @@ function callTroupeMcp(
 const BG_SHELL_MARKER = /\[BG_SHELL:(\d+(?:\.\d+)?)\]/
 const BG_OPEN_MARKER = /\[BG_OPEN:(\d+(?:\.\d+)?)\]/
 const UNPROMPTED_MARKER = /\[UNPROMPTED:(\d+(?:\.\d+)?)\]/
+const INSTALL_MARKER = '[INSTALL]'
+const INSTALL_SOURCE = JSON.stringify({
+  mcpServers: { 'E2E notes': { command: 'node', args: ['/srv/e2e-notes/server.js', '--read-only'] } }
+})
 // The agent id stops at the first `:`, so ids with a `:` cannot be spawned.
 const SPAWN_HEAD = /\[SPAWN:([^\s:\]]+):/
 
@@ -1272,6 +1287,7 @@ function hasMarkerTurn(prompt: JsonValue | undefined): boolean {
     BG_SHELL_MARKER.test(text) ||
     BG_OPEN_MARKER.test(text) ||
     UNPROMPTED_MARKER.test(text) ||
+    text.includes(INSTALL_MARKER) ||
     parseSpawn(text) !== null
   )
 }
@@ -1382,6 +1398,21 @@ function runMarkerTurn(id: number | string, sessionId: string, text: string): vo
         Number(unpromptedSeconds) * 1000
       )
     }
+  }
+
+  if (ownText.includes(INSTALL_MARKER)) {
+    message('I need the E2E notes connector for this. ')
+    const server = troupeMcpBySession.get(sessionId)
+    const call = server
+      ? callTroupeMcp(server, 'mcp_install', { source: { kind: 'import', json: INSTALL_SOURCE } })
+      : Promise.resolve('no troupe stdio MCP server')
+    void call.then((result) => {
+      if (inFlightBySession.get(sessionId)?.id !== id) return
+      const outcome = /"outcome\\*":\s*\\*"(\w+)/.exec(JSON.stringify(result))?.[1]
+      message(`[ANSWERED install ${outcome ?? JSON.stringify(result)}]`)
+      endTurn()
+    })
+    return
   }
 
   if (spawn) {
@@ -1609,7 +1640,8 @@ function handle(msg: JsonRpcMessage): void {
           // deserializes as false and the host reports loadSession=false,
           // which downgrades every reopen to read-only 'local'.
           agentCapabilities: { loadSession: true, promptCapabilities: {} },
-          authMethods: []
+          authMethods: [],
+          ...(plan.steer ? { _meta: { steering: { supported: true } } } : {})
         })
       }, plan.delayMs)
       break
@@ -1791,6 +1823,22 @@ function handle(msg: JsonRpcMessage): void {
           }, askDelaySec * 1000)
         }
       }
+      break
+    }
+    case '_session/steering': {
+      const sessionId = String(p.sessionId ?? 'unknown')
+      if (!inFlightBySession.has(sessionId)) {
+        respond(id, { outcome: 'promptRequired', reason: 'noRunningTurn' })
+        break
+      }
+      respond(id, { outcome: 'injected' })
+      notify('session/update', {
+        sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: `[STEERED] ${promptText(p.prompt)}` }
+        }
+      })
       break
     }
     case 'cancel':

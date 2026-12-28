@@ -1,6 +1,6 @@
-# The seeded chat answers one prompt (its frames land in the device cache), then the
-# server stops: the chat shows its offline state, and Home the cached chats. The server stays down:
-# the calling flow starts it again.
+# The seeded chat answers one prompt (its frames land in the device cache), then the server
+# stops: the open chat keeps its messages and takes no new one, and Home keeps its list. The server
+# stays down: the calling flow starts it again.
 appId: ${APP_ID}
 ---
 - runFlow: workspace.yaml
@@ -16,13 +16,10 @@ appId: ${APP_ID}
     file: ../scripts/control.js
     env:
       PATH_AND_QUERY: /server/stop
-# After 30 s of retrying (the reconnect escalation) the open chat says its computer is offline
-# (v2 I6); back on Home the saved chats cover the shell.
+# After 30 s of retrying (the reconnect escalation) the computer counts as offline.
 - extendedWaitUntil:
-    visible: "(?s).* is offline"
+    visible: "Can't send while offline"
     timeout: 60000
-- assertVisible: "Try again"
+- assertVisible: "(?s).*Replied to:.*cached before the server stops.*"
 - tapOn: "Back"
-- extendedWaitUntil:
-    visible: "Saved on this phone"
-    timeout: 30000
+- runFlow: home-offline.yaml

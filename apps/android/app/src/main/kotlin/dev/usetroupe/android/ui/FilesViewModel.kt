@@ -3,6 +3,7 @@ package dev.usetroupe.android.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.composer.FileMention
+import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.workspace.FsEntry
 import dev.usetroupe.android.core.data.workspace.GitCommit
 import dev.usetroupe.android.core.data.workspace.GitCommitDetail
@@ -13,6 +14,7 @@ import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.WritePrecondition
 import dev.usetroupe.android.core.data.workspace.isReadOnly
+import dev.usetroupe.android.core.design.ToastMessage
 import dev.usetroupe.android.feature.chat.files.CommitEvent
 import dev.usetroupe.android.feature.chat.files.CommitFileUi
 import dev.usetroupe.android.feature.chat.files.CommitRowUi
@@ -37,18 +39,17 @@ import dev.usetroupe.android.feature.chat.files.UnifiedDiff
 import dev.usetroupe.android.feature.chat.files.changeSummary
 import dev.usetroupe.android.feature.chat.work.ChangedFile
 import dev.usetroupe.android.feature.chat.work.FileDiffUiState
-import dev.usetroupe.android.feature.projects.files.BranchSheetUi
-import dev.usetroupe.android.feature.projects.files.ChangeRowUi
 import dev.usetroupe.android.feature.projects.files.ChangesUiState
 import dev.usetroupe.android.feature.projects.files.FileRowUi
 import dev.usetroupe.android.feature.projects.files.FilesEvent
 import dev.usetroupe.android.feature.projects.files.FilesSegment
 import dev.usetroupe.android.feature.projects.files.FilesUiState
-import dev.usetroupe.android.feature.projects.files.GitBusy
-import dev.usetroupe.android.feature.projects.files.GitOutcome
+import dev.usetroupe.android.feature.projects.files.GitHelp
 import dev.usetroupe.android.feature.projects.files.LoadPhase
 import dev.usetroupe.android.feature.projects.files.NewEntry
 import dev.usetroupe.android.feature.projects.files.TreeUiState
+import dev.usetroupe.android.feature.projects.shell.ScopeLink
+import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.SessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -64,6 +65,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -99,6 +102,9 @@ sealed interface FilesNav {
     data class Copy(val text: String) : FilesNav
 
     data class OpenUrl(val url: String) : FilesNav
+
+    /** A terminal in [cwd], where Git says what the phone cannot do for it. */
+    data class OpenTerminal(val cwd: String) : FilesNav
 }
 
 /** One open file: the saved text it was read with, and the editor when editing. */
@@ -169,21 +175,15 @@ internal data class TreeDoc(
     val copiedPath: String? = null,
 )
 
-internal data class ChangesDoc(
-    val loaded: Boolean = false,
-    val error: String? = null,
-    val summary: String = "",
-    val description: String = "",
-    val descriptionOpen: Boolean = false,
-    val busy: GitBusy? = null,
-    val outcome: GitOutcome? = null,
-    val branchSheet: BranchSheetUi? = null,
-)
-
 /** Everything the Files tab holds for one checkout. A new checkout starts a new model. */
 internal data class FilesModel(
     val checkout: Checkout? = null,
-    val segment: FilesSegment = FilesSegment.Files,
+    /** Null until Git answered: the tab opens on Changes when there are any. */
+    val segment: FilesSegment? = null,
+    /** The person chose the page, by a tap on it or by opening something on it. */
+    val picked: Boolean = false,
+    /** The tab was opened again without a choice: the next answer of Git picks the page. */
+    val pickAgain: Boolean = false,
     val tree: TreeDoc = TreeDoc(),
     val git: GitSnapshot = GitSnapshot(),
     val changes: ChangesDoc = ChangesDoc(),
@@ -192,6 +192,7 @@ internal data class FilesModel(
     val history: HistoryDoc = HistoryDoc(),
     val commits: Map<String, CommitDoc> = emptyMap(),
     val notice: String? = null,
+    val toast: ToastMessage? = null,
     val refusedWrites: Boolean = false,
 )
 
@@ -221,21 +222,49 @@ class FilesViewModel(
     /** The tab has been on screen: a new checkout reads at once instead of on the next visit. */
     private var opened = false
 
+    /** The tab is on screen now. */
+    private var showing = false
+
     private val _nav = MutableSharedFlow<FilesNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<FilesNav> = _nav.asSharedFlow()
+
+    private val computer: String get() = computerName() ?: FilesMapping.NO_NAME
+
+    private val git = FilesGit(
+        model,
+        viewModelScope,
+        api = { api },
+        computer = { computer },
+        events = object : FilesGit.Events {
+            override fun branchChanged() {
+                _nav.tryEmit(FilesNav.BranchChanged)
+            }
+
+            override fun committed() {
+                if (model.value.history.commits != null) loadHistory()
+            }
+
+            override fun switched() = afterBranch()
+        },
+    )
+
+    private val online: StateFlow<Boolean> = sessions.shownLink.map { it.inHeader(null, 0).state == ScopeLink.Online }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     private val writable: Flow<Boolean> = combine(sessions.links, sessions.activeHostId) { links, id ->
         ShellMapping.canWrite(id?.let { links[it] })
     }
 
     private val checkouts: Flow<Checkout?> = sessions.workspace.flatMapLatest { workspace ->
-        workspace?.projects?.map { projects ->
-            val project = projects.projects.firstOrNull { it.id == projects.activeProjectId }
-            project?.path?.let { Checkout(workspace.hostId, project.id.value, project.name, it.trimEnd('/').ifEmpty { "/" }) }
-        } ?: flowOf(null)
+        workspace?.projects?.map { checkoutOf(workspace, it) } ?: flowOf(null)
     }.distinctUntilChanged()
 
-    val state: StateFlow<FilesUiState> = combine(model, writable) { m, write -> rootUi(m, write) }
+    private fun checkoutOf(workspace: HostWorkspace, projects: ProjectsState): Checkout? {
+        val project = projects.projects.firstOrNull { it.id == projects.activeProjectId }
+        return project?.path?.let { Checkout(workspace.hostId, project.id.value, project.name, it.trimEnd('/').ifEmpty { "/" }) }
+    }
+
+    val state: StateFlow<FilesUiState> = combine(model, writable, online) { m, write, on -> rootUi(m, write, away = !on) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FilesUiState())
 
     val search: StateFlow<FileSearchUiState> = model.map { searchUi(it) }
@@ -245,42 +274,62 @@ class FilesViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryUiState())
 
     init {
-        viewModelScope.launch {
-            checkouts.collect { checkout ->
-                val loaded = model.value.checkout
-                if (checkout != loaded) {
-                    model.value = FilesModel(checkout = checkout)
-                    if (checkout != null && opened) reload()
-                }
-            }
-        }
+        viewModelScope.launch { checkouts.collect(::start) }
+        viewModelScope.launch { online.drop(1).collect { back -> if (back && showing) reload() } }
+    }
+
+    private fun start(checkout: Checkout?) {
+        if (checkout == model.value.checkout) return
+        model.value = FilesModel(checkout = checkout, changes = git.start(checkout))
+        if (checkout != null && opened) reload()
+    }
+
+    /** Puts [segment] of the app's project on the tab's first page; [checkouts] may not have said the project yet. */
+    fun show(segment: FilesSegment) {
+        sessions.workspace.value?.let { start(checkoutOf(it, it.projects.value)) }
+        model.update { it.copy(segment = segment, picked = true, notice = null) }
     }
 
     private val api: WorkspaceApi? get() = sessions.workspace.value?.files
 
     // ---- root --------------------------------------------------------------------------------
 
-    /** The Files tab is on screen: read the folder and Git once, and Git again on each visit. */
+    /** The Files tab comes on screen: read its folder and Git, drop an old error, and pick the page again unless the person did. */
     fun open() {
         opened = true
-        val m = model.value
-        if (m.checkout == null) return
-        if (m.tree.entries == null && m.tree.error == null) reload() else refreshGit()
+        model.update { it.copy(pickAgain = !it.picked, notice = null, changes = it.changes.copy(trouble = null)) }
+        reload()
+    }
+
+    /** Runs while the tab is on screen: an agent that changed files shows up without a tap. */
+    suspend fun follow() {
+        showing = true
+        open()
+        try {
+            combine(sessions.workspace, model.map { it.checkout?.root }.distinctUntilChanged()) { workspace, root -> workspace to root }
+                .flatMapLatest { (workspace, root) -> if (workspace == null || root == null) emptyFlow() else workspace.changesIn(root).drop(1) }
+                .collect { reload() }
+        } finally {
+            showing = false
+        }
     }
 
     fun onEvent(event: FilesEvent) {
         val checkout = model.value.checkout
         when (event) {
             is FilesEvent.Segment -> {
-                model.update { it.copy(segment = event.segment, notice = null) }
-                if (event.segment == FilesSegment.Changes) refreshGit()
+                model.update { it.copy(segment = event.segment, picked = true, notice = null) }
+                if (event.segment == FilesSegment.Changes) git.refresh()
             }
             FilesEvent.OpenProjects -> _nav.tryEmit(FilesNav.OpenProjects)
             FilesEvent.Refresh -> reload()
             FilesEvent.Search -> _nav.tryEmit(FilesNav.OpenSearch)
             FilesEvent.History -> _nav.tryEmit(FilesNav.OpenHistory)
-            is FilesEvent.GoTo -> list(event.path)
-            is FilesEvent.Open -> if (event.row.isDirectory) list(event.row.path) else _nav.tryEmit(FilesNav.OpenFile(event.row.path))
+            is FilesEvent.GoTo -> browse(event.path)
+            is FilesEvent.Open -> when {
+                event.row.isDirectory -> browse(event.row.path)
+                model.value.files[event.row.path]?.body is FileBody.Text || here() -> _nav.tryEmit(FilesNav.OpenFile(event.row.path))
+            }
             is FilesEvent.Actions -> updateTree { it.copy(actions = event.row, copiedPath = null) }
             is FilesEvent.StartRename -> updateTree { it.copy(actions = null, renaming = event.row.path) }
             FilesEvent.CancelRename -> updateTree { it.copy(renaming = null) }
@@ -294,76 +343,71 @@ class FilesViewModel(
             is FilesEvent.Mention -> mention(event.row.path, event.row.isDirectory)
             is FilesEvent.AskDelete -> updateTree { it.copy(actions = null, confirmDelete = event.row) }
             is FilesEvent.Delete -> delete(event.row)
-            is FilesEvent.StartCreate -> updateTree { it.copy(creating = event.kind) }
+            is FilesEvent.StartCreate -> model.update { it.copy(segment = FilesSegment.Files, picked = true, tree = it.tree.copy(creating = event.kind, renaming = null)) }
             is FilesEvent.Create -> create(event.kind, event.name)
-            is FilesEvent.OpenChange -> _nav.tryEmit(FilesNav.OpenChange(event.row.path, event.row.staged))
-            is FilesEvent.Stage -> stage(listOf(event.row), stage = true)
-            is FilesEvent.Unstage -> stage(listOf(event.row), stage = false)
-            FilesEvent.StageAll -> stage(FilesMapping.changeRows(model.value.git, staged = false), stage = true)
-            FilesEvent.UnstageAll -> stage(FilesMapping.changeRows(model.value.git, staged = true), stage = false)
-            is FilesEvent.Summary -> updateChanges { it.copy(summary = event.text, outcome = null) }
-            is FilesEvent.Description -> updateChanges { it.copy(description = event.text) }
-            FilesEvent.ToggleDescription -> updateChanges { it.copy(descriptionOpen = !it.descriptionOpen) }
-            FilesEvent.Commit -> commit()
-            FilesEvent.Push -> push()
-            is FilesEvent.BranchSheet -> if (event.open) openBranches() else updateChanges { it.copy(branchSheet = null) }
-            is FilesEvent.BranchQuery -> updateSheet { it.copy(query = event.query) }
-            is FilesEvent.SwitchBranch -> switchBranch(event.name)
-            is FilesEvent.StartCreateBranch -> updateSheet { it.copy(creating = event.open, newName = "") }
-            is FilesEvent.NewBranchName -> updateSheet { it.copy(newName = event.name) }
-            FilesEvent.CreateBranch -> createBranch()
+            is FilesEvent.OpenChange -> when {
+                event.row.path.endsWith('/') -> say("${event.row.name} is its own repository.")
+                here() -> {
+                    model.update { it.copy(picked = true) }
+                    _nav.tryEmit(FilesNav.OpenChange(event.row.path, FilesMapping.diffsStaged(event.row, model.value.git)))
+                }
+            }
+            is FilesEvent.TickFile -> git.tick(event.row)
+            is FilesEvent.TickAll -> git.tickAll(event.tick)
+            is FilesEvent.Message -> git.write(event.text)
+            is FilesEvent.Help -> when (event.help) {
+                GitHelp.Terminal -> checkout?.let { _nav.tryEmit(FilesNav.OpenTerminal(it.root)) }
+            }
+            FilesEvent.ToastGone -> model.update { it.copy(toast = null) }
+            FilesEvent.Commit -> git.commit()
+            FilesEvent.Push -> git.push()
+            is FilesEvent.BranchSheet -> if (event.open) git.openBranches() else git.closeBranches()
+            is FilesEvent.BranchQuery -> git.updateSheet { it.copy(query = event.query) }
+            is FilesEvent.SwitchBranch -> git.switchTo(event.name)
+            is FilesEvent.StartCreateBranch -> git.updateSheet { it.copy(creating = event.open, newName = "") }
+            is FilesEvent.NewBranchName -> git.updateSheet { it.copy(newName = event.name) }
+            FilesEvent.CreateBranch -> git.createBranch()
         }
     }
 
     private fun reload() {
         val checkout = model.value.checkout ?: return
         list(model.value.tree.folder ?: checkout.root)
-        refreshGit()
+        git.refresh()
     }
+
+    private fun browse(folder: String) {
+        if (folder != model.value.tree.folder && !here()) return
+        model.update { it.copy(picked = true) }
+        list(folder)
+    }
+
+    /** False while the computer is away; then it says so. For what only the computer can answer. */
+    private fun here(): Boolean {
+        if (!online.value) say("You can open this when $computer is back.")
+        return online.value
+    }
+
+    private fun say(text: String) = model.update { it.copy(toast = git.toast(text)) }
 
     private fun list(folder: String) {
         val checkout = model.value.checkout ?: return
         val api = api ?: return
-        updateTree { it.copy(folder = folder, entries = if (it.folder == folder) it.entries else null, error = null, renaming = null, creating = null) }
+        updateTree { it.copy(folder = folder, entries = if (it.folder == folder) it.entries else null, error = null).let { t -> if (it.folder == folder) t else t.copy(renaming = null, creating = null) } }
         viewModelScope.launch {
             val result = api.list(folder)
             model.update { m ->
                 if (m.checkout != checkout || m.tree.folder != folder) return@update m
                 when (result) {
                     is WorkspaceResult.Ok -> m.copy(tree = m.tree.copy(entries = result.value, error = null))
-                    is WorkspaceResult.Failed -> m.copy(tree = m.tree.copy(entries = null, error = result.message))
+                    is WorkspaceResult.Failed ->
+                        // What was read last stays while the computer does not answer.
+                        if (result.code == WorkspaceCodes.UNREACHABLE && m.tree.entries != null) m
+                        else m.copy(tree = m.tree.copy(entries = null, error = FilesMapping.unread(result, computer)))
                 }
             }
         }
     }
-
-    private fun refreshGit() {
-        val checkout = model.value.checkout ?: return
-        val api = api ?: return
-        viewModelScope.launch {
-            val status = async { api.status(checkout.root) }
-            val stat = async { api.diffStat(checkout.root) }
-            val context = async { api.commitContext(checkout.root) }
-            val s = status.await()
-            val snapshot = GitSnapshot(
-                entries = (s as? WorkspaceResult.Ok)?.value.orEmpty(),
-                stat = (stat.await() as? WorkspaceResult.Ok)?.value,
-                context = (context.await() as? WorkspaceResult.Ok)?.value,
-            )
-            val before = model.value
-            if (before.checkout == checkout && before.changes.loaded && snapshot.context?.branch != before.git.context?.branch) {
-                _nav.tryEmit(FilesNav.BranchChanged)
-            }
-            model.update { m ->
-                if (m.checkout != checkout) return@update m
-                val error = (s as? WorkspaceResult.Failed)?.let { gitError(it) }
-                m.copy(git = snapshot, changes = m.changes.copy(loaded = true, error = error))
-            }
-        }
-    }
-
-    private fun gitError(failed: WorkspaceResult.Failed): String =
-        if (failed.message.contains("not a git repository", ignoreCase = true)) FilesMapping.NOT_A_REPO else failed.message
 
     /** A write the computer refused for this phone marks the whole tab read-only. */
     private fun noteFailure(prefix: String, failed: WorkspaceResult.Failed) {
@@ -437,7 +481,7 @@ class FilesViewModel(
     private fun afterWrite() {
         model.update { it.copy(notice = null) }
         model.value.tree.folder?.let(::list)
-        refreshGit()
+        git.refresh()
     }
 
     private fun mention(path: String, isDirectory: Boolean = false) {
@@ -448,122 +492,6 @@ class FilesViewModel(
         _nav.tryEmit(FilesNav.Mention(checkout.projectId, FileMention(FilesMapping.relative(checkout.root, full), full)))
     }
 
-    // ---- changes -----------------------------------------------------------------------------
-
-    private fun stage(rows: List<ChangeRowUi>, stage: Boolean) {
-        val checkout = model.value.checkout ?: return
-        val api = api ?: return
-        if (rows.isEmpty()) return
-        updateChanges { it.copy(busy = GitBusy.Staging, outcome = null) }
-        viewModelScope.launch {
-            var failed: WorkspaceResult.Failed? = null
-            for (path in rows.map { it.path }.distinct()) {
-                val result = if (stage) api.stage(checkout.root, path) else api.unstage(checkout.root, path)
-                if (result is WorkspaceResult.Failed) {
-                    failed = result
-                    break
-                }
-            }
-            updateChanges { it.copy(busy = null, outcome = failed?.let { f -> GitOutcome("Couldn't ${if (stage) "stage" else "unstage"}: ${f.message}", failed = true) }) }
-            failed?.let { f -> model.update { it.copy(refusedWrites = it.refusedWrites || f.isReadOnly()) } }
-            refreshGit()
-        }
-    }
-
-    private fun commit() {
-        val checkout = model.value.checkout ?: return
-        val api = api ?: return
-        val changes = model.value.changes
-        if (changes.summary.isBlank() || changes.busy != null) return
-        updateChanges { it.copy(busy = GitBusy.Committing, outcome = null) }
-        viewModelScope.launch {
-            val result = api.commit(checkout.root, changes.summary.trim(), changes.description.trim())
-            val branch = model.value.git.context?.branch
-            when (result) {
-                is WorkspaceResult.Ok -> updateChanges {
-                    it.copy(busy = null, summary = "", description = "", descriptionOpen = false, outcome = GitOutcome(branch?.let { b -> "Committed to $b" } ?: "Committed", failed = false))
-                }
-                is WorkspaceResult.Failed -> {
-                    updateChanges { it.copy(busy = null, outcome = GitOutcome("Couldn't commit: ${result.message}", failed = true)) }
-                    model.update { it.copy(refusedWrites = it.refusedWrites || result.isReadOnly()) }
-                }
-            }
-            refreshGit()
-            if (model.value.history.commits != null) loadHistory()
-        }
-    }
-
-    private fun push() {
-        val checkout = model.value.checkout ?: return
-        val api = api ?: return
-        if (model.value.changes.busy != null) return
-        updateChanges { it.copy(busy = GitBusy.Pushing, outcome = null) }
-        viewModelScope.launch {
-            val result = api.push(checkout.root)
-            updateChanges {
-                it.copy(
-                    busy = null,
-                    outcome = when (result) {
-                        is WorkspaceResult.Ok -> GitOutcome("Pushed to origin", failed = false)
-                        is WorkspaceResult.Failed -> GitOutcome(FilesMapping.pushFailure(result.message), failed = true)
-                    },
-                )
-            }
-            refreshGit()
-        }
-    }
-
-    private fun openBranches() {
-        val checkout = model.value.checkout ?: return
-        val api = api ?: return
-        val context = model.value.git.context
-        updateChanges { it.copy(branchSheet = BranchSheetUi(current = context?.branch, upstream = FilesMapping.upstream(context))) }
-        viewModelScope.launch {
-            val result = api.branches(checkout.root)
-            val (local, remote) = FilesMapping.splitBranches((result as? WorkspaceResult.Ok)?.value.orEmpty())
-            updateSheet { it.copy(local = local, remoteCount = remote, loading = false) }
-            if (result is WorkspaceResult.Failed) updateChanges { it.copy(outcome = GitOutcome("Couldn't list branches: ${result.message}", failed = true)) }
-        }
-    }
-
-    private fun switchBranch(name: String) {
-        val checkout = model.value.checkout ?: return
-        val api = api ?: return
-        if (name == model.value.git.context?.branch) {
-            updateChanges { it.copy(branchSheet = null) }
-            return
-        }
-        updateChanges { it.copy(branchSheet = null, busy = GitBusy.Switching, outcome = null) }
-        viewModelScope.launch {
-            val result = api.switchBranch(checkout.root, name)
-            updateChanges { it.copy(busy = null, outcome = branchOutcome(result, "Switched to $name", "Couldn't switch to $name")) }
-            afterBranch()
-        }
-    }
-
-    private fun createBranch() {
-        val checkout = model.value.checkout ?: return
-        val api = api ?: return
-        val name = model.value.changes.branchSheet?.newName?.trim().orEmpty()
-        if (name.isEmpty()) return
-        updateChanges { it.copy(branchSheet = null, busy = GitBusy.Switching, outcome = null) }
-        viewModelScope.launch {
-            val result = api.createBranch(checkout.root, name)
-            updateChanges { it.copy(busy = null, outcome = branchOutcome(result, "Created and switched to $name", "Couldn't create $name")) }
-            afterBranch()
-        }
-    }
-
-    private fun branchOutcome(result: WorkspaceResult<Unit>, ok: String, fail: String): GitOutcome = when (result) {
-        is WorkspaceResult.Ok -> GitOutcome(ok, failed = false)
-        // `git_api.rs:953-969`: an agent turn is running in this checkout.
-        is WorkspaceResult.Failed -> if (result.code == "DESTRUCTIVE_OP_BLOCKED") {
-            GitOutcome("$fail: an agent is working in this checkout. Try again when it finishes.", failed = true)
-        } else {
-            GitOutcome("$fail: ${result.message}", failed = true)
-        }
-    }
-
     /** A branch change rewrites the checkout: the folder, Git and every open file read again. */
     private fun afterBranch() {
         model.update { m -> m.copy(files = m.files.filterValues { it.editor?.save == SaveState.Dirty }) }
@@ -571,11 +499,6 @@ class FilesViewModel(
     }
 
     private fun updateTree(change: (TreeDoc) -> TreeDoc) = model.update { it.copy(tree = change(it.tree)) }
-
-    private fun updateChanges(change: (ChangesDoc) -> ChangesDoc) = model.update { it.copy(changes = change(it.changes)) }
-
-    private fun updateSheet(change: (BranchSheetUi) -> BranchSheetUi) =
-        updateChanges { c -> c.copy(branchSheet = c.branchSheet?.let(change)) }
 
     // ---- viewer and editor -------------------------------------------------------------------
 
@@ -721,7 +644,7 @@ class FilesViewModel(
                 )
             }
         }
-        refreshGit()
+        git.refresh()
     }
 
     private suspend fun conflict(path: String) {
@@ -791,14 +714,22 @@ class FilesViewModel(
 
     // ---- git diffs ---------------------------------------------------------------------------
 
-    /** A changed file's full-screen diff (U01's diff screen), Previous and Next through its section. */
+    /** Whether the diff of the changed file at [path] is the staged one: what the commit takes of it. */
+    fun showsStaged(path: String): Boolean {
+        val m = model.value
+        val row = m.checkout?.let { FilesMapping.changeRows(it, m.git, m.changes.chosen) }?.firstOrNull { it.path == path } ?: return false
+        return FilesMapping.diffsStaged(row, m.git)
+    }
+
+    /** A changed file's full-screen diff (U01's diff screen), Previous and Next through the list. */
     fun gitDiff(path: String, staged: Boolean): Flow<FileDiffUiState?> {
         val out = MutableStateFlow<FileDiffUiState?>(null)
         val checkout = model.value.checkout ?: return out
         val api = api ?: return out
         viewModelScope.launch {
-            val result = api.diff(checkout.root, path, staged)
-            val rows = FilesMapping.changeRows(model.value.git, staged)
+            val now = model.value
+            val result = api.diff(checkout.root, path.removePrefix(FilesMapping.prefix(checkout, now.git)), staged)
+            val rows = FilesMapping.changeRows(checkout, now.git, now.changes.chosen)
             val index = rows.indexOfFirst { it.path == path }
             val row = rows.getOrNull(index)
             val hunks = (result as? WorkspaceResult.Ok)?.value?.let(UnifiedDiff::parse).orEmpty()
@@ -809,7 +740,7 @@ class FilesViewModel(
                     dir = FilesMapping.parent(path),
                     added = added,
                     removed = removed,
-                    status = row?.let { r -> model.value.git.entries.firstOrNull { it.path == r.path && it.staged == staged } }?.let { FilesMapping.changedStatus(it.status) },
+                    status = row?.let { r -> now.git.entries.firstOrNull { it.path == r.path && it.staged == staged } }?.let { FilesMapping.changedStatus(it.status) },
                 ),
                 edits = listOf(hunks).filter { it.isNotEmpty() },
                 missing = if (result is WorkspaceResult.Failed) 1 else 0,
@@ -901,7 +832,9 @@ class FilesViewModel(
                 if (m.checkout != checkout) return@update m
                 when (result) {
                     is WorkspaceResult.Ok -> m.copy(history = m.history.copy(loading = false, commits = result.value))
-                    is WorkspaceResult.Failed -> m.copy(history = m.history.copy(loading = false, commits = emptyList(), error = gitError(result)))
+                    is WorkspaceResult.Failed ->
+                        if (result.code == WorkspaceCodes.UNREACHABLE && !m.history.commits.isNullOrEmpty()) m.copy(history = m.history.copy(loading = false))
+                        else m.copy(history = m.history.copy(loading = false, commits = emptyList(), error = FilesMapping.unread(result, computer)))
                 }
             }
         }
@@ -986,7 +919,7 @@ class FilesViewModel(
 
     // ---- UI projection -----------------------------------------------------------------------
 
-    private fun rootUi(m: FilesModel, write: Boolean): FilesUiState {
+    private fun rootUi(m: FilesModel, write: Boolean, away: Boolean): FilesUiState {
         val checkout = m.checkout
         val readOnly = if (!write || m.refusedWrites) FilesMapping.READ_ONLY else null
         if (checkout == null) {
@@ -995,20 +928,20 @@ class FilesViewModel(
                 tree = TreeUiState(phase = LoadPhase.NoProject),
                 changes = ChangesUiState(phase = LoadPhase.NoProject),
                 readOnlyReason = readOnly,
+                away = away,
             )
         }
         val folder = m.tree.folder ?: checkout.root
         val treePhase = when {
-            m.tree.error != null -> LoadPhase.Failed(m.tree.error)
-            m.tree.entries == null -> LoadPhase.Loading
-            else -> LoadPhase.Ready
+            m.tree.entries != null -> LoadPhase.Ready
+            m.tree.error != null && !away -> LoadPhase.Failed(m.tree.error)
+            else -> LoadPhase.Loading
         }
-        val staged = FilesMapping.changeRows(m.git, staged = true)
-        val busy = m.changes.busy != null
+        val rows = FilesMapping.changeRows(checkout, m.git, m.changes.chosen)
         return FilesUiState(
             projectName = checkout.name,
-            segment = m.segment,
-            changeCount = FilesMapping.changeCount(m.git),
+            segment = m.segment ?: FilesSegment.Files.takeIf { m.changes.error != null && !away },
+            changeCount = rows.size,
             tree = TreeUiState(
                 phase = treePhase,
                 crumbs = FilesMapping.crumbs(checkout, folder),
@@ -1021,25 +954,24 @@ class FilesViewModel(
             ),
             changes = ChangesUiState(
                 phase = when {
-                    m.changes.error != null -> LoadPhase.Failed(m.changes.error)
-                    !m.changes.loaded -> LoadPhase.Loading
-                    else -> LoadPhase.Ready
+                    m.changes.loaded -> LoadPhase.Ready
+                    m.changes.error != null && !away -> LoadPhase.Failed(m.changes.error)
+                    else -> LoadPhase.Loading
                 },
                 branch = m.git.context?.branch,
-                upstream = FilesMapping.upstream(m.git.context),
-                staged = staged,
-                unstaged = FilesMapping.changeRows(m.git, staged = false),
-                summary = m.changes.summary,
-                description = m.changes.description,
-                descriptionOpen = m.changes.descriptionOpen,
-                commit = FilesMapping.commitButton(m.git.context, staged.size, m.changes.summary, busy, readOnly != null),
-                push = FilesMapping.pushButton(m.git.context, busy, readOnly != null),
+                branchLine = FilesMapping.branchLine(m.git.context),
+                rows = rows,
+                message = m.changes.message,
+                messageId = m.changes.messageId,
+                action = FilesMapping.action(m.git.context, rows, m.changes.message, m.changes.hasRemote),
                 busy = m.changes.busy,
-                outcome = m.changes.outcome,
+                trouble = m.changes.trouble,
                 branchSheet = m.changes.branchSheet,
             ),
             readOnlyReason = readOnly,
+            away = away,
             notice = m.notice,
+            toast = m.toast,
         )
     }
 
@@ -1053,7 +985,6 @@ class FilesViewModel(
             val entry = m.git.entries.firstOrNull { it.path == gitPath } ?: return@let null
             FileGitStrip(FilesMapping.changedStatus(entry.status), mark.added, mark.removed, staged = m.git.entries.none { it.path == gitPath && !it.staged })
         }
-        val computer = computerName() ?: "the computer"
         return FileViewUiState(
             path = doc.path,
             name = FilesMapping.name(doc.path),

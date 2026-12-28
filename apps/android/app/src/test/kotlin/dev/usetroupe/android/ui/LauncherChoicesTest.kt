@@ -15,6 +15,9 @@ import dev.usetroupe.android.core.model.SessionModeState
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import dev.usetroupe.android.core.net.ws.WsResult
+import dev.usetroupe.android.drafts.DraftKeeper
+import dev.usetroupe.android.drafts.DraftKey
+import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
@@ -44,6 +47,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.util.Base64
 
 /** What the chips of a new chat say, and what each choice starts. */
@@ -52,9 +56,14 @@ class LauncherChoicesTest {
     @get:Rule
     val main = MainDispatcherRule()
 
+    @get:Rule
+    val temp = TemporaryFolder()
+
     private val sent = mutableListOf<HttpInvokeRequest>()
     /** Requests to make a worktree that get no answer. */
     private var createsLost = 0
+    /** Done once the computer gets to making a worktree. */
+    private var creates = CompletableDeferred(Unit)
     private var defaultBase = "main"
     private var createReply = """{"success":true,"data":{"name":"fix-login","branch":"fix-login","path":"/src/troupe-web/.termul/worktrees/fix-login","headCommit":"c"}}"""
 
@@ -62,6 +71,7 @@ class LauncherChoicesTest {
     private val worktrees = WorktreeApi(
         WorkspaceHttp {
             sent += it
+            if (it.path == "/worktree/create") creates.await()
             if (it.path == "/worktree/create" && createsLost-- > 0) return@WorkspaceHttp WsResult.Failed(RequestFailure.Closed)
             val web = "troupe-web" in it.path || it.bodyB64?.let { body -> "troupe-web" in String(Base64.getDecoder().decode(body)) } == true
             val body = when {
@@ -81,8 +91,8 @@ class LauncherChoicesTest {
     ).also { it.worktrees = worktrees }
     private val picks = InMemoryLaunchPicksStore()
 
-    private fun TestScope.launcher(sessions: FakeSessions = FakeSessions(ws), projectId: String? = "p-web"): LauncherViewModel {
-        val vm = LauncherViewModel(sessions, clock = { Fixtures.NOW }, lastPicks = picks)
+    private fun TestScope.launcher(sessions: FakeSessions = FakeSessions(ws), projectId: String? = "p-web", drafts: DraftKeeper? = null): LauncherViewModel {
+        val vm = LauncherViewModel(sessions, clock = { Fixtures.NOW }, drafts = drafts, lastPicks = picks)
         backgroundScope.launch { vm.state.collect {} }
         vm.open(projectId)
         runCurrent()
@@ -183,6 +193,30 @@ class LauncherChoicesTest {
         assertEquals("Fix the login", state.draft.text)
         assertEquals("Worktree creation failed: Branch 'main' not found.", state.banner?.body)
         assertEquals("the choice stays for Retry", WorkspaceMode.New, state.workspace?.mode)
+    }
+
+    @Test
+    fun aWorktreeThatIsNotMadeWhileAnotherProjectIsShownGivesTheMessageBackToItsOwn() = runTest(main.dispatcher) {
+        createReply = """{"success":false,"error":"Branch 'main' not found.","code":"BRANCH_NOT_FOUND"}"""
+        creates = CompletableDeferred()
+        val store = FileDraftStore(temp.root, clock = { Fixtures.NOW }, io = main.dispatcher)
+        val vm = launcher(drafts = DraftKeeper(store, backgroundScope))
+        on(vm, LauncherEvent.UseNewWorktree, type, LauncherEvent.Launch)
+        vm.open("p-api")
+        runCurrent()
+        on(vm, LauncherEvent.DraftChanged(ComposerDraft("For the server")))
+        creates.complete(Unit)
+        runCurrent()
+
+        assertTrue(ws.newChats.isEmpty())
+        assertTrue(vm.starts.value.isEmpty())
+        assertEquals("For the server", vm.state.value.draft.text)
+        assertEquals("troupe-web: the chat did not start", vm.state.value.banner?.title)
+        assertEquals("on the phone at once", "Fix the login", store.read(DraftKey.of("p-web"))?.text)
+        vm.open("p-web")
+        runCurrent()
+        assertEquals("Fix the login", vm.state.value.draft.text)
+        assertNull(vm.state.value.banner)
     }
 
     @Test

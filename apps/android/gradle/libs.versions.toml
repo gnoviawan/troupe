@@ -15,6 +15,8 @@ browser = "1.9.0"
 okhttp = "5.5.1"
 camerax = "1.4.2"
 mlkitBarcode = "17.3.0"
+# Draws the QR code of a pairing link; ML Kit only reads them.
+zxing = "3.5.3"
 datastore = "1.3.0"
 unifiedpushConnector = "3.3.6"
 unifiedpushEmbeddedFcm = "3.1.0"
@@ -71,6 +73,7 @@ androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "
 # with the computer's own VAPID key: no Firebase project and no proprietary library.
 unifiedpush-connector = { module = "org.unifiedpush.android:connector", version.ref = "unifiedpushConnector" }
 unifiedpush-embedded-fcm-distributor = { module = "org.unifiedpush.android:embedded-fcm-distributor", version.ref = "unifiedpushEmbeddedFcm" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 mlkit-barcode-scanning = { module = "com.google.mlkit:barcode-scanning", version.ref = "mlkitBarcode" }
 
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }

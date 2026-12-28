@@ -42,10 +42,10 @@ import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.feature.chat.files.GitText
 import dev.usetroupe.android.feature.chat.work.pressFill
 
-/** ⋯: Open on GitHub, Copy link, and for an open issue Close as not planned. */
+/** The dots: the page on GitHub, its link, and for an issue its state. */
 @Composable
 internal fun ItemMenuSheet(state: GithubItemUiState, readOnly: Boolean, onDismiss: () -> Unit, onEvent: (GithubItemEvent) -> Unit) {
-    val openIssue = (state.body as? GithubItemBody.Issue)?.issue?.header?.pill?.glyph == GithubGlyph.IssueOpen
+    val issue = (state.body as? GithubItemBody.Issue)?.issue
     TroupeMobileSheet(visible = true, onDismissRequest = onDismiss, title = state.title, bodySpacing = 10.dp) {
         SheetGroup {
             SheetRow(
@@ -65,29 +65,42 @@ internal fun ItemMenuSheet(state: GithubItemUiState, readOnly: Boolean, onDismis
                 },
             )
         }
-        if (openIssue) {
+        if (issue != null) {
             SheetGroup {
+                val open = issue.header.pill.glyph == GithubGlyph.IssueOpen
                 SheetRow(
-                    title = "Close as not planned",
-                    icon = TroupeIcons.CircleMinus,
-                    enabled = !readOnly,
+                    title = issue.stateAction,
+                    icon = if (open) TroupeIcons.CircleCheck else TroupeIcons.RotateCcw,
+                    enabled = !readOnly && !issue.stateBusy,
+                    reason = state.blocked,
                     onClick = {
                         onDismiss()
-                        onEvent(GithubItemEvent.CloseNotPlanned)
+                        onEvent(GithubItemEvent.ToggleState)
                     },
                 )
+                if (open) {
+                    SheetRow(
+                        title = "Close as not planned",
+                        icon = TroupeIcons.CircleMinus,
+                        enabled = !readOnly && !issue.stateBusy,
+                        onClick = {
+                            onDismiss()
+                            onEvent(GithubItemEvent.CloseNotPlanned)
+                        },
+                    )
+                }
             }
         }
     }
 }
 
-/** The bot icon's sheet: each hand-off with what it does, in words, since hints never show on touch. */
+/** Each hand-off with what it does, in words, since hints never show on touch. */
 @Composable
 internal fun HandOffSheet(handOffs: List<GithubHandOff>, onEvent: (GithubItemEvent) -> Unit) {
     TroupeMobileSheet(
         visible = true,
         onDismissRequest = { onEvent(GithubItemEvent.HandOffSheet(false)) },
-        title = "Hand to an agent",
+        title = HAND_OFF,
         bodySpacing = 10.dp,
     ) {
         SheetGroup {
@@ -113,6 +126,17 @@ internal fun MergeSheet(sheet: GithubMergeSheetUi, readOnly: Boolean, onEvent: (
         onDismissRequest = { onEvent(GithubItemEvent.MergeSheet(false)) },
         title = sheet.title,
         bodySpacing = 2.dp,
+        footer = {
+            BusyButton(
+                label = sheet.button,
+                icon = TroupeIcons.GitMerge,
+                busy = sheet.busy,
+                enabled = sheet.enabled && !sheet.busy && !readOnly,
+                variant = TroupeButtonVariant.Primary,
+                onClick = { onEvent(GithubItemEvent.Merge) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
     ) {
         Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             sheet.options.forEach { option ->
@@ -121,15 +145,6 @@ internal fun MergeSheet(sheet: GithubMergeSheetUi, readOnly: Boolean, onEvent: (
                 }
             }
         }
-        BusyButton(
-            label = sheet.button,
-            icon = TroupeIcons.GitMerge,
-            busy = sheet.busy,
-            enabled = sheet.enabled && !sheet.busy && !readOnly,
-            variant = TroupeButtonVariant.Primary,
-            onClick = { onEvent(GithubItemEvent.Merge) },
-            modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
-        )
     }
 }
 
@@ -166,7 +181,7 @@ private fun MethodRow(option: GithubMergeOptionUi, enabled: Boolean, onClick: ()
     }
 }
 
-/** The comment composer: a multi-line field, the error in words, and Send. */
+/** A comment: several lines, the error in words, and Send, which stays on the screen over the keyboard. */
 @Composable
 internal fun ComposerSheet(composer: GithubComposerUi, readOnly: Boolean, onEvent: (GithubItemEvent) -> Unit) {
     val colors = TroupeTheme.colors
@@ -178,6 +193,17 @@ internal fun ComposerSheet(composer: GithubComposerUi, readOnly: Boolean, onEven
         onDismissRequest = { onEvent(GithubItemEvent.Composer(false)) },
         title = "Comment",
         bodySpacing = 10.dp,
+        footer = {
+            BusyButton(
+                label = if (composer.sending) "Sending…" else "Send",
+                icon = TroupeIcons.ArrowUp,
+                busy = composer.sending,
+                enabled = composer.draft.isNotBlank() && !composer.sending && !readOnly,
+                variant = TroupeButtonVariant.Primary,
+                onClick = { onEvent(GithubItemEvent.SendComment) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
     ) {
         BasicTextField(
             value = composer.draft,
@@ -216,14 +242,5 @@ internal fun ComposerSheet(composer: GithubComposerUi, readOnly: Boolean, onEven
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Assertive },
             )
         }
-        BusyButton(
-            label = if (composer.sending) "Sending…" else "Send",
-            icon = TroupeIcons.ArrowUp,
-            busy = composer.sending,
-            enabled = composer.draft.isNotBlank() && !composer.sending && !readOnly,
-            variant = TroupeButtonVariant.Primary,
-            onClick = { onEvent(GithubItemEvent.SendComment) },
-            modifier = Modifier.fillMaxWidth(),
-        )
     }
 }

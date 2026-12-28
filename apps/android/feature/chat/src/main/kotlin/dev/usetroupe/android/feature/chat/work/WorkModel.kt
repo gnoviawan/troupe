@@ -36,6 +36,8 @@ data class WorkMessage(
     /** Monotonic arrival seq, or null for history persisted before seq existed. */
     val seq: Long? = null,
     val streaming: Boolean = false,
+    /** It joined the turn that was running, so it opens none (`ChatMessage.steered`). */
+    val steered: Boolean = false,
 ) {
     /** The host names a message anew when it reads it from its log. Where the message starts stays. */
     val cardId: String get() = seq?.let { "seq:$it" } ?: id

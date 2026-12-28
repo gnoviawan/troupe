@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.projects.terminal
 
+import dev.usetroupe.android.core.design.TroupeColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -51,6 +52,20 @@ class TerminalModelTest {
         assertEquals("Exited · code 1", exitedWord(1))
         assertEquals(StatusTone.Destructive, TerminalStatusUi.Exited(code = 2, signal = null).label()?.tone)
         assertEquals(StatusTone.Muted, TerminalStatusUi.Exited(code = 0, signal = null).label()?.tone)
+    }
+
+    @Test
+    fun everyRowSaysSomethingUnderItsName() {
+        fun words(status: TerminalStatusUi, folder: String? = null, line: String? = null) =
+            TerminalRowUi("t", "Terminal 1", folder, status, line).words(TroupeColors.Dark)?.text
+        assertEquals("Listening on 3000", words(TerminalStatusUi.Live, line = "Listening on 3000"))
+        assertEquals("No output yet", words(TerminalStatusUi.Live))
+        assertEquals("Exited · code 1  error: no table", words(TerminalStatusUi.Exited(1, null), line = "error: no table"))
+        assertEquals("Exited  done", words(TerminalStatusUi.Exited(0, null), line = "done"))
+        assertEquals("Ended", words(TerminalStatusUi.Ended("claim revoked"), folder = "db"))
+        assertEquals("Open on another device", words(TerminalStatusUi.NotOpen(elsewhere = true), folder = "alpha-app"))
+        assertNull("the folder is there", words(TerminalStatusUi.NotOpen(elsewhere = false), folder = "alpha-app"))
+        assertEquals("Not open on this phone", words(TerminalStatusUi.NotOpen(elsewhere = false)))
     }
 
     @Test

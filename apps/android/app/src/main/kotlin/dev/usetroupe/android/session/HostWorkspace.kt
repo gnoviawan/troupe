@@ -2,24 +2,22 @@ package dev.usetroupe.android.session
 
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
 import dev.usetroupe.android.core.data.connectors.HostConnectors
+import dev.usetroupe.android.core.data.connectors.InstallAnswer
+import dev.usetroupe.android.core.data.connectors.InstallAnswerResult
 import dev.usetroupe.android.core.data.domain.AccountMoves
 import dev.usetroupe.android.core.data.domain.AccountsRepository
-import dev.usetroupe.android.core.data.domain.ChatLimit
-import dev.usetroupe.android.core.data.domain.SwitchBlock
-import dev.usetroupe.android.core.data.domain.SwitchGateInputs
-import dev.usetroupe.android.core.data.domain.SwitchOutcome
-import dev.usetroupe.android.core.data.domain.SwitchState
-import dev.usetroupe.android.core.data.domain.SwitchTarget
 import dev.usetroupe.android.core.data.domain.AskResult
+import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
-import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.DeleteResult
+import dev.usetroupe.android.core.data.domain.DevicesApi
 import dev.usetroupe.android.core.data.domain.ElicitationReply
 import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
+import dev.usetroupe.android.core.data.domain.InstallCard
 import dev.usetroupe.android.core.data.domain.HostDomain
 import dev.usetroupe.android.core.data.domain.HostLink
 import dev.usetroupe.android.core.data.domain.ListAnswer
@@ -30,21 +28,27 @@ import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.PlaceResult
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
+import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionResult
+import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
-import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.SubmitResult
+import dev.usetroupe.android.core.data.domain.SwitchBlock
+import dev.usetroupe.android.core.data.domain.SwitchGateInputs
+import dev.usetroupe.android.core.data.domain.SwitchOutcome
+import dev.usetroupe.android.core.data.domain.SwitchState
+import dev.usetroupe.android.core.data.domain.SwitchTarget
 import dev.usetroupe.android.core.data.domain.TranscriptFold
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.pageTail
-import dev.usetroupe.android.core.data.workspace.BugReportApi
 import dev.usetroupe.android.core.data.github.GithubApi
 import dev.usetroupe.android.core.data.github.HttpGithubApi
+import dev.usetroupe.android.core.data.workspace.BugReportApi
 import dev.usetroupe.android.core.data.workspace.CardToolsApi
 import dev.usetroupe.android.core.data.workspace.GitDiffStat
 import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
@@ -57,8 +61,8 @@ import dev.usetroupe.android.core.model.ChatDetail
 import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
-import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.StopSubagentPayload
+import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import dev.usetroupe.android.core.net.ws.WsResult
@@ -67,7 +71,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -122,6 +128,9 @@ interface HostWorkspace {
     /** False when the computer did not save it. */
     suspend fun setCards(on: Boolean): Boolean
 
+    /** Who may open this computer; null where no host answers it. */
+    val devices: DevicesApi? get() = null
+
     /** What each chat asks, does and last said, while someone collects it; empty on an older computer. */
     val chatDetails: StateFlow<Map<SessionId, ChatDetail>> get() = MutableStateFlow(emptyMap())
 
@@ -151,7 +160,8 @@ interface HostWorkspace {
     /** Re-reads what has no watch: the chat index, live agents and the agent catalog. */
     suspend fun refresh()
 
-    suspend fun openTranscript(chatId: SessionId): StateFlow<TranscriptModel>
+    /** With [hostAway] a chat this phone kept shows at once, and catches up when the computer is back. */
+    suspend fun openTranscript(chatId: SessionId, hostAway: Boolean = false): StateFlow<TranscriptModel>
 
     /** [keep] leaves the messages in memory, so the next [openTranscript] shows them at once. */
     fun closeTranscript(chatId: SessionId, keep: Boolean = true)
@@ -174,6 +184,15 @@ interface HostWorkspace {
      * the prompt under [turnId], unless the chat was busy and it had to queue.
      */
     fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?, turnId: TurnId): SubmitResult
+
+    /** [chatId]'s live agent takes a message into its running turn (`_meta.steering.supported`). */
+    fun canSteer(chatId: SessionId): Flow<Boolean> = flowOf(false)
+
+    /** Sends a message into the running turn; null when none runs, so it is a normal prompt. */
+    fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?): SubmitResult? = null
+
+    /** [steer] for a message that waits in the queue. */
+    fun steerQueued(chatId: SessionId, queuedId: String) = Unit
 
     /** [chatId]'s agent switch (`AgentSwitches`); the flow is stable per chat. */
     fun switchState(chatId: SessionId): StateFlow<SwitchState>
@@ -209,6 +228,10 @@ interface HostWorkspace {
      * content. The card leaves the open transcript once the host takes the answer.
      */
     suspend fun respondElicitation(requestId: String, agentId: AgentId, reply: ElicitationReply): ElicitationResult
+
+    /** Answers an agent that asks to install a connector (`answer_mcp_install`). */
+    suspend fun answerInstall(card: InstallCard, answer: InstallAnswer): InstallAnswerResult =
+        connectors?.requests?.answer(card, answer) ?: InstallAnswerResult.Failed(null, null)
 
     /**
      * [effort] is the agent's thought-level option id and the picked value. The host echoes the first
@@ -326,6 +349,8 @@ class DomainWorkspace(
 
     override suspend fun setCards(on: Boolean): Boolean = domain.settings.setCards(on)
 
+    override val devices: DevicesApi get() = domain.devices
+
     override val chatDetails: StateFlow<Map<SessionId, ChatDetail>> get() = domain.chatDetails.details
 
     override fun changesIn(folder: String): StateFlow<GitDiffStat?> = domain.changes.of(folder)
@@ -348,10 +373,11 @@ class DomainWorkspace(
         domain.chats.refresh()
         domain.agents.refresh()
         domain.picker.refresh()
+        domain.devices.refresh()
     }
 
-    override suspend fun openTranscript(chatId: SessionId): StateFlow<TranscriptModel> =
-        domain.transcript.open(chatId, domain.agents.agentFor(chatId)?.id)
+    override suspend fun openTranscript(chatId: SessionId, hostAway: Boolean): StateFlow<TranscriptModel> =
+        domain.transcript.open(chatId, domain.agents.agentFor(chatId)?.id, hostAway)
 
     override fun closeTranscript(chatId: SessionId, keep: Boolean) = domain.transcript.close(chatId, keep)
 
@@ -367,6 +393,14 @@ class DomainWorkspace(
 
     override fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?, turnId: TurnId): SubmitResult =
         domain.switches.submit(chatId, agentId, text, blocks, turnId)
+
+    override fun canSteer(chatId: SessionId): Flow<Boolean> =
+        domain.agents.agents.map { agents -> agents.any { it.owns(chatId) && it.capabilities.canSteer } }.distinctUntilChanged()
+
+    override fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?): SubmitResult? =
+        domain.actions.steer(chatId, agentId, text, blocks)
+
+    override fun steerQueued(chatId: SessionId, queuedId: String) = domain.actions.steerQueued(chatId, queuedId)
 
     override fun switchState(chatId: SessionId): StateFlow<SwitchState> = domain.switches.state(chatId)
 

@@ -1,109 +1,38 @@
 package dev.usetroupe.android.feature.projects.github
 
-import dev.usetroupe.android.core.data.github.GithubGlyph
 import dev.usetroupe.android.core.data.github.GithubItemKind
 
-/** GitHub tab states matching the approved mockup frames (`g-home`, `g-issues`, `g-signin`), for screenshots and previews. */
+/** The mockup's lists, and the tab's other states, for screenshots. */
 object GithubHomeSamples {
-    private const val REPO = "gn/troupe-web"
+    private const val REPO = "octo/troupe-web"
+    private const val AWAY = "This is what the phone read before Studio went offline."
+
+    private fun pr(number: Long, title: String, time: String, checks: ChecksTone? = null, words: String? = null, old: Boolean = false) =
+        GithubRowUi(GithubItemKind.Pr, number, title, words, checks, time, old)
+
+    private fun issue(number: Long, title: String, time: String, words: String? = null, old: Boolean = false) =
+        GithubRowUi(GithubItemKind.Issue, number, title, words, null, time, old)
 
     private val filters = GithubFiltersUi(
-        state = GithubChipUi("Open", active = true),
-        assignee = GithubChipUi("Mine", active = false),
-        label = GithubChipUi("Label", active = false),
+        state = GithubFilterUi(
+            "Open",
+            listOf("Open", "Draft", "Merged", "Closed", "All states").map { GithubPick(it, it, selected = it == "Open") },
+        ),
+        assignee = GithubFilterUi("Anyone", listOf("Anyone", "Assigned to me", "Unassigned").map { GithubPick(it, it, selected = it == "Anyone") }),
+        labels = GithubFilterUi("Any", listOf("bug", "docs", "flaky", "idea").map { GithubPick(it, it, selected = false) }),
     )
 
-    private val base = GithubHomeUiState(
-        repo = REPO,
-        pullCount = 3,
-        issueCount = 2,
-        listing = true,
-        filters = filters,
-        footer = "Updated just now · pull down to refresh",
-    )
+    private val base = GithubHomeUiState(repo = REPO, listing = true, filters = filters)
 
-    private val pr125 = GithubRowUi(
-        kind = GithubItemKind.Pr,
-        number = 125,
-        title = "Rate limit the upload route",
-        glyph = GithubGlyph.PrOpen,
-        meta = listOf("#125", "dana", "1h"),
-        checks = GithubChecksWord(ChecksTone.Passed, "Checks passed"),
-        comments = 2,
-        a11y = "Pull request 125, Rate limit the upload route, by dana, 1 hour ago, checks passed, 2 comments",
-    )
+    private val dark = pr(512, "Add dark mode to settings", "now", ChecksTone.Running)
+    private val move = pr(509, "Move uploads to object storage", "2h", ChecksTone.Passed)
+    private val rate = pr(507, "Rate limit the upload route", "5h", ChecksTone.Failed)
 
-    private val pr128 = GithubRowUi(
-        kind = GithubItemKind.Pr,
-        number = 128,
-        title = "Fix the flaky login test",
-        glyph = GithubGlyph.PrOpen,
-        meta = listOf("#128", "gn", "4m"),
-        checks = GithubChecksWord(ChecksTone.Running, "Checks running"),
-        comments = 1,
-        a11y = "Pull request 128, Fix the flaky login test, open, by gn, checks running, 1 comment",
-    )
-
-    private val pr127 = GithubRowUi(
-        kind = GithubItemKind.Pr,
-        number = 127,
-        title = "Add dark mode to settings",
-        glyph = GithubGlyph.PrDraft,
-        meta = listOf("#127", "gn", "Draft", "1d"),
-        comments = 0,
-        a11y = "Pull request 127, Add dark mode to settings, draft, by gn, 0 comments",
-    )
-
-    private val pr126 = GithubRowUi(
-        kind = GithubItemKind.Pr,
-        number = 126,
-        title = "Write the release notes",
-        glyph = GithubGlyph.PrMerged,
-        meta = listOf("#126", "gn", "merged 2d"),
-        dim = true,
-        a11y = "Pull request 126, Write the release notes, merged, by gn",
-    )
-
-    private val issue131 = GithubRowUi(
-        kind = GithubItemKind.Issue,
-        number = 131,
-        title = "Login test fails one run in five",
-        glyph = GithubGlyph.IssueOpen,
-        meta = listOf("#131", "gn", "2d"),
-        labels = listOf("bug"),
-        assignees = listOf("GN"),
-        comments = 3,
-        a11y = "Issue 131, Login test fails one run in five, by gn, 2 days ago, label bug, assigned to gn, 3 comments",
-    )
-
-    private val issue129 = GithubRowUi(
-        kind = GithubItemKind.Issue,
-        number = 129,
-        title = "Dark mode for settings",
-        glyph = GithubGlyph.IssueOpen,
-        meta = listOf("#129", "dana", "5d"),
-        labels = listOf("enhancement", "ui"),
-        assignees = listOf("GN", "DK"),
-        comments = 1,
-        a11y = "Issue 129, Dark mode for settings, by dana, 5 days ago, labels enhancement and ui, assigned to gn and dana, 1 comment",
-    )
-
-    private val issue120 = GithubRowUi(
-        kind = GithubItemKind.Issue,
-        number = 120,
-        title = "Upload button stays disabled",
-        glyph = GithubGlyph.IssueDone,
-        meta = listOf("#120", "Closed 3d ago"),
-        dim = true,
-        a11y = "Closed issue 120, Upload button stays disabled, closed 3 days ago",
-    )
-
-    fun prs(): GithubHomeUiState = base.copy(
+    fun pulls(): GithubHomeUiState = base.copy(
         body = GithubHomeBody.Items(
-            sections = listOf(
-                GithubSectionUi("Needs your review", listOf(pr125)),
-                GithubSectionUi("Open", listOf(pr128, pr127)),
-                GithubSectionUi("Merged this week", listOf(pr126)),
+            listOf(
+                GithubSectionUi(null, listOf(dark, move, rate, pr(498, "Bump the test runner", "Tue", words = "Draft"))),
+                GithubSectionUi("Merged", listOf(pr(482, "Upgrade to React 20", "Yesterday", old = true), pr(477, "Swap the icon set", "Mon", old = true))),
             ),
         ),
     )
@@ -111,116 +40,77 @@ object GithubHomeSamples {
     fun issues(): GithubHomeUiState = base.copy(
         segment = GithubSegment.Issues,
         body = GithubHomeBody.Items(
-            sections = listOf(
-                GithubSectionUi(null, listOf(issue131, issue129)),
-                GithubSectionUi(null, listOf(issue120)),
+            listOf(
+                GithubSectionUi(
+                    null,
+                    listOf(
+                        issue(514, "Footer jumps on small screens", "3h", "bug"),
+                        issue(503, "Let people pick a date format", "Mon", "idea"),
+                        issue(495, "Login test fails once a day", "12 Dec", "bug, flaky"),
+                    ),
+                ),
+                GithubSectionUi("Closed", listOf(issue(488, "Upload button stays off", "Yesterday", old = true))),
             ),
         ),
     )
 
     fun checks(): GithubHomeUiState = base.copy(
         segment = GithubSegment.Checks,
-        filters = null,
+        filters = filters.copy(state = null),
+        body = GithubHomeBody.Items(listOf(GithubSectionUi(null, listOf(rate, dark, move)))),
+    )
+
+    /** Everything a row can say, with words that never stop, under a filter. */
+    fun crowded(): GithubHomeUiState = base.copy(
+        filterLine = "Assigned to me, flaky, bug",
         body = GithubHomeBody.Items(
-            sections = listOf(
+            listOf(
                 GithubSectionUi(
-                    "Failing",
+                    null,
                     listOf(
-                        pr128.copy(
-                            checks = GithubChecksWord(ChecksTone.Failed, "Checks failed"),
-                            a11y = "Pull request 128, Fix the flaky login test, open, by gn, checks failed, 1 comment",
-                        ),
+                        pr(12504, "Keep the last line of every terminal next to its name while the program goes on writing", "9:38 AM", ChecksTone.Failed, "Review asked, Draft"),
+                        pr(12498, "Rename", "12 Dec", ChecksTone.Passed, "Review asked"),
                     ),
                 ),
+            ),
+        ),
+    )
+
+    fun away(): GithubHomeUiState = pulls().copy(away = AWAY)
+
+    fun searching(): GithubHomeUiState = pulls().copy(searchOpen = true, search = "upload")
+
+    fun loading(): GithubHomeUiState = base.copy(body = GithubHomeBody.Loading)
+
+    fun stale(): GithubHomeUiState = pulls().copy(notice = "GitHub rate limit reached. This one is from 4m ago.")
+
+    fun allStates(): GithubHomeUiState = base.copy(
+        filterLine = "All states",
+        body = GithubHomeBody.Items(
+            listOf(
                 GithubSectionUi(
-                    "Running",
+                    null,
                     listOf(
-                        pr127.copy(
-                            checks = GithubChecksWord(ChecksTone.Running, "Checks running"),
-                            a11y = "Pull request 127, Add dark mode to settings, draft, by gn, checks running, 0 comments",
-                        ),
+                        rate,
+                        pr(498, "Bump the test runner", "Tue", words = "Draft"),
+                        pr(482, "Upgrade to React 20", "Yesterday", words = "Merged", old = true),
+                        pr(471, "Try another bundler", "12 Dec", words = "Closed", old = true),
                     ),
                 ),
-                GithubSectionUi("Passed", listOf(pr125)),
             ),
         ),
     )
 
-    fun filterSheet(): GithubHomeUiState = prs().copy(
-        sheet = GithubFilterSheet.PickOne(
-            kind = GithubFilterKind.State,
-            title = "State",
-            options = listOf(
-                GithubPick("open", "Open", selected = true),
-                GithubPick("closed", "Closed", selected = false),
-                GithubPick("merged", "Merged", selected = false),
-                GithubPick("draft", "Draft", selected = false),
-                GithubPick("all", "All", selected = false),
-            ),
+    /** Signed out, on a phone that cannot type on the computer. */
+    fun signInCommand(): GithubHomeUiState = GithubHomeUiState(
+        body = GithubHomeBody.Note(
+            "Nobody is signed in to GitHub on Studio, and this phone can only look. Run this command there:",
+            GithubHelp.CopyCommand,
+            command = "gh auth login --hostname github.com",
         ),
     )
 
-    fun labelsSheet(): GithubHomeUiState = issues().copy(
-        sheet = GithubFilterSheet.Labels(
-            options = listOf(
-                GithubPick("bug", "bug", selected = true),
-                GithubPick("enhancement", "enhancement", selected = false),
-                GithubPick("ui", "ui", selected = true),
-                GithubPick("docs", "docs", selected = false),
-            ),
-            loading = false,
-            error = null,
-        ),
-    )
-
-    fun signedOut(): GithubHomeUiState = GithubHomeUiState(
-        repo = REPO,
-        signedOut = true,
-        body = GithubHomeBody.Setup(
-            GithubSetupUi(
-                setup = GithubSetup.SignedOut,
-                title = "Sign in to GitHub on Studio",
-                body = "Troupe uses the GitHub CLI login on Studio and never stores a token. Sign in once there, and every device sees this repo.",
-                steps = listOf(
-                    "On Studio, open a terminal and run the command below.",
-                    "Copy the code it shows, then open `github.com/login/device` on this phone.",
-                    "Come back here. This screen checks again every 15 s.",
-                ),
-                command = "gh auth login --hostname github.com --web",
-            ),
-        ),
-    )
-
-    fun cliMissing(): GithubHomeUiState = GithubHomeUiState(
-        repo = REPO,
-        body = GithubHomeBody.Setup(
-            GithubSetupUi(
-                setup = GithubSetup.CliMissing,
-                title = "GitHub CLI not installed",
-                body = "Troupe reads issues and pull requests through the GitHub CLI (gh) on Studio. Install it from cli.github.com, then check again.",
-            ),
-        ),
-    )
-
-    fun notGithub(): GithubHomeUiState = GithubHomeUiState(
-        body = GithubHomeBody.Setup(
-            GithubSetupUi(
-                setup = GithubSetup.NotGithub,
-                title = "This project isn't a GitHub repository",
-                body = "Its git remote is missing or points to a host the GitHub CLI doesn't know.",
-            ),
-        ),
-    )
-
-    fun loading(): GithubHomeUiState = base.copy(body = GithubHomeBody.Loading, footer = null)
-
-    fun empty(): GithubHomeUiState = base.copy(
-        pullCount = 0,
-        body = GithubHomeBody.Items(sections = emptyList(), empty = "No open pull requests."),
-    )
-
-    fun failed(): GithubHomeUiState = base.copy(
-        footer = null,
-        body = GithubHomeBody.Failed("GitHub did not answer in time. Check that Studio is online and try again."),
-    )
+    /** A tab with nothing to list: [text] and the button for it. */
+    fun note(text: String, help: GithubHelp? = null, listing: Boolean = false): GithubHomeUiState =
+        if (listing) base.copy(body = GithubHomeBody.Note(text, help)) else GithubHomeUiState(body = GithubHomeBody.Note(text, help))
 }

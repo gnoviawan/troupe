@@ -26,8 +26,8 @@ typealias ComputerRowSource = (HostWorkspace) -> Flow<SettingsRow?>
 
 /**
  * The rows of the computer in use. Every source is read again after a reconnect; until it answers,
- * and while the computer is away, a row shows what that computer said last, or stays away when it
- * said it cannot do it. A row that is [SettingsLink.ofProject] too is asked and remembered per project.
+ * when it fails, and while the computer is away, a row shows what that computer said last, or stays
+ * away when it said it cannot do it. A row that is [SettingsLink.ofProject] too is asked and remembered per project.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class ComputerRows(sessions: SessionPort, private val sources: Map<SettingsLink, ComputerRowSource>) {
@@ -55,12 +55,12 @@ internal class ComputerRows(sessions: SessionPort, private val sources: Map<Sett
     private fun row(ws: HostWorkspace, link: SettingsLink, folder: String?, source: ComputerRowSource?): Flow<SettingsRow?> {
         val row = ws.hostId to link
         val about = Triple(ws.hostId, link, folder)
-        val last = if (row in cannot) null else said[about] ?: SettingsRow()
-        if (source == null) return flowOf(last)
+        fun last() = if (row in cannot) null else said[about] ?: SettingsRow()
+        if (source == null) return flowOf(last())
         return flow { emitAll(source(ws)) }
             .catch { emit(SettingsRow()) }
-            // "Not known" is no news about a row this computer cannot do.
-            .map { if (it == SettingsRow() && row in cannot) null else it }
+            // "Not known" is no news: a read that failed leaves what this computer said last.
+            .map { if (it == SettingsRow()) last() else it }
             .onEach { answer ->
                 if (answer == null) {
                     cannot += row
@@ -69,7 +69,7 @@ internal class ComputerRows(sessions: SessionPort, private val sources: Map<Sett
                     said[about] = answer
                 }
             }
-            .onStart { emit(last) }
+            .onStart { emit(last()) }
     }
 }
 
