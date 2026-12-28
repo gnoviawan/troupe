@@ -52,7 +52,23 @@ impl SessionPersistence {
         let mut metadata = self.metadata(session_id)?;
         metadata.status = PersistedSessionStatus::Active;
         metadata.last_activity_at = now_millis();
-        self.install_runtime(metadata)?;
+        // On disk before the writer takes an event: a start that finds the
+        // session active knows that it was not closed (see `recover`).
+        let installed = self
+            .persist_metadata(&metadata)
+            .and_then(|()| self.install_runtime(metadata));
+        if let Err(error) = installed {
+            // The catalog still has the session as it was, with any mark set
+            // meanwhile.
+            let restored = self.metadata(session_id).and_then(|metadata| self.persist_metadata(&metadata));
+            if let Err(error) = restored {
+                log::warn!(
+                    "[acp-history] session {} has no writer and stays active on disk: {error}",
+                    crate::logging::redact_session_id(session_id)
+                );
+            }
+            return Err(error);
+        }
         let runtime = self.runtime(session_id)?;
         *runtime.owner.lock() = owner.map(str::to_string);
         // The index refresh shows the reactivated status and doubles as the
@@ -184,6 +200,7 @@ impl SessionPersistence {
                 .insert(session_id.to_string(), message);
         }
         self.inner.sessions.lock().remove(session_id);
+        self.persist_late_mark(session_id);
         result?;
         self.persist_index().await
     }

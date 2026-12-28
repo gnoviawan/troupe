@@ -24,6 +24,8 @@ pub const NOT_FINISHED: &str = "The chat did not finish opening.";
 pub const TOO_LONG: &str = "Restoring this chat is taking longer than expected.";
 /// The toast of a press whose open of a stopped chat failed (`useChatCardActions`).
 pub const OPEN_FAILED: &str = "Could not open that chat. Try again.";
+/// `CRASH_RESUME_FAILED_QUEUED_TOAST`.
+pub const CRASH_RESUME_FAILED_QUEUED: &str = "Could not reopen this chat. Your message is still queued and goes out once the chat reopens.";
 /// `AUTO_RESUME_FAILED_QUEUED_TOAST`.
 pub const AUTO_RESUME_FAILED_QUEUED: &str = "Could not resume this chat. Your message is still queued — use Resume chat.";
 
@@ -77,6 +79,8 @@ pub struct ChatRestore {
     /// The sessions `open` was collected from, in tree order: while the tabs walk the same,
     /// `open` holds and the sync is skipped.
     walked: Vec<String>,
+    /// The chats that closed while Crew kept them, until its page is another one.
+    kept_for_crew: BTreeSet<String>,
     /// Resumable stopped chats whose draft was empty at the last render (`draftEmptyRef`):
     /// the first user edit or paste into one starts its resume.
     empty_drafts: RefCell<BTreeSet<String>>,
@@ -202,13 +206,15 @@ impl State {
     /// tab a project switch parked stays open and keeps its restore. The model's open itself
     /// runs on, as React's store open does after the panel's `cancelled` flag is set.
     pub(crate) fn forget_closed_restores(&mut self) {
+        self.free_chats_crew_left();
         if self.open_chats_are(true, &self.session.chat.restore.walked) {
             return;
         }
         let mut walked = Vec::new();
         self.each_open_chat(true, &mut |session: &str| walked.push(session.to_owned()));
-        let open = walked.iter().cloned().collect();
+        let open: BTreeSet<String> = walked.iter().cloned().collect();
         self.session.chat.restore.walked = walked;
+        self.session.chat.acp.book.chat_tabs_anywhere = open.clone();
         let before = std::mem::replace(&mut self.session.chat.restore.open, open);
         let closed: Vec<String> = before.difference(&self.session.chat.restore.open).cloned().collect();
         for session in &closed {
@@ -225,6 +231,29 @@ impl State {
                 log::debug!("[chat] a chat tab closed; dropping its restore");
             }
             self.session.chat.requested.remove(session);
+            if self.crew_keeps_chat(session) {
+                self.session.chat.restore.kept_for_crew.insert(session.clone());
+            } else if self.workspace_settled() {
+                // A tree still loading is a placeholder: its tabs can come back.
+                self.acp_step(Event::ChatTabsClosed(session.clone()));
+            }
+        }
+    }
+
+    /// Frees the closed chats Crew kept, once it does not come back to them any more.
+    fn free_chats_crew_left(&mut self) {
+        if self.session.chat.restore.kept_for_crew.is_empty() || !self.workspace_settled() {
+            return;
+        }
+        let kept = std::mem::take(&mut self.session.chat.restore.kept_for_crew);
+        let (kept, left): (BTreeSet<String>, BTreeSet<String>) = kept.into_iter().partition(|chat| self.crew_keeps_chat(chat));
+        self.session.chat.restore.kept_for_crew = kept;
+        if left.is_empty() {
+            return;
+        }
+        let open = self.chats_open_anywhere();
+        for session in left.difference(&open) {
+            self.acp_step(Event::ChatTabsClosed(session.clone()));
         }
     }
 
@@ -335,6 +364,20 @@ impl State {
             && !model::acp::queries::is_resume_failure_error(error)
     }
 
+    /// `isCrashed`: the chat's agent crashed or was retired, so a prompt cannot reach it. A
+    /// failed launch has its own Retry, which relaunches it.
+    fn crashed_stop(&self, session_id: &str) -> bool {
+        let acp = &self.session.chat.acp;
+        let Some(session) = acp.sessions.get(session_id) else { return false };
+        session.status == SessionStatus::Error
+            && acp.agent_status.get(&session.agent_id).and_then(serde_json::Value::as_str) == Some("error")
+            && model::acp::launch_failed::launch_config_id(session).is_none()
+            && self.session.chat.loaded.contains(session_id)
+            && self.in_history(session_id) == Some(true)
+            && !self.session.chats.get(session_id).is_some_and(|c| c.discovered)
+            && !acp.launching_session_ids.contains_key(session_id)
+    }
+
     /// `hasHistoryEntry`: whether the host's chat list holds the chat. Before that list has
     /// loaded, a row the app indexed itself counts, and absence proves nothing (`None`).
     pub(crate) fn in_history(&self, session_id: &str) -> Option<bool> {
@@ -374,10 +417,11 @@ impl State {
     /// `startAutoResume`: the first keystroke or a send into a resumable stopped chat reopens
     /// it; a send meanwhile queues until the agent is back. One attempt per stop: while it
     /// runs a second start joins it, and once it fails the recorded resume error ends the
-    /// resumable stop.
+    /// resumable stop. A crashed chat keeps its error notice, so only a send resumes it (#3570):
+    /// its draft is never noted as one that resumes on a keystroke.
     pub(crate) fn start_auto_resume(&mut self, session_id: &str) {
         let pending = self.session.chat.restore.opens.values().any(|why| matches!(why, Why::AutoResume(id) if id == session_id));
-        if pending || !self.resumable_stop(session_id) {
+        if pending || !(self.resumable_stop(session_id) || self.crashed_stop(session_id)) {
             return;
         }
         // An open already in flight (a rail click) takes this request as one more waiter, so
@@ -391,6 +435,15 @@ impl State {
     /// dock and its Resume chat come back; a message left queued says so.
     fn auto_resume_settled(&mut self, session_id: &str, rejected: Option<String>) {
         let Some(session) = self.session.chat.acp.sessions.get(session_id) else { return };
+        if session.status == SessionStatus::Error {
+            // A crashed chat keeps its error notice; its next send tries again.
+            let queued = self.session.chat.acp.prompt_queues.get(session_id).map_or(0, Vec::len);
+            log::warn!("[chat] reopening a crashed chat failed; {queued} queued");
+            if queued > 0 {
+                self.toasts.push(self.now, ui::overlay::ToastKind::Error, CRASH_RESUME_FAILED_QUEUED, None);
+            }
+            return;
+        }
         if session.status != SessionStatus::Closed {
             return;
         }

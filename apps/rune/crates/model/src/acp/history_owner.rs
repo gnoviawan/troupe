@@ -84,7 +84,7 @@ impl State {
                 .is_some_and(|ids| ids.contains(&json!(open.session_id)))
                 && entry["id"]
                     .as_str()
-                    .is_some_and(|id| !open.disconnected.contains(id))
+                    .is_some_and(|id| !open.disconnected.contains(id) && !self.book.stopping_agents.contains(id))
         };
         let owner = summaries
             .iter()
@@ -94,6 +94,11 @@ impl State {
         let Some(owner) = owner else {
             return self.finish_history_owner_lookup(id, true, false, fx);
         };
+        // Only Crew's idle chats stay on the agent the host runs them on. Any other one is opened
+        // again, which puts it back on its own model.
+        if !open.turn_live && meta["crew"] != json!(true) {
+            return self.finish_history_owner_lookup(id, true, false, fx);
+        }
         let agent_id = owner["id"].as_str().expect("filtered owner id").to_owned();
         self.agents.entry(agent_id.clone()).or_insert_with(|| json!({
             "id": agent_id, "capabilities": owner.get("capabilities").cloned().unwrap_or(Value::Null)

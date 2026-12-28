@@ -99,6 +99,9 @@ struct SessionRuntime {
     /// `with_ordered_sender` can wrap `enqueue_event` on the same thread.
     /// A non-reentrant mutex here deadlocks that path.
     send_lock: Arc<ReentrantMutex<()>>,
+    /// Set, under `send_lock`, with the command that ends the writer. It takes no
+    /// record from then on: one queued behind that command is never written.
+    closing: Arc<AtomicBool>,
     /// Cleared when the writer thread exits. Replaces tokio `Sender::is_closed`.
     alive: Arc<AtomicBool>,
     /// Latches the once-per-episode backpressure log.
@@ -157,6 +160,9 @@ struct Inner {
     /// Unhealthy writers that were finalized. Host sends stay refused until a
     /// reopened writer passes a durability probe or the session is deleted.
     finalized_unhealthy: Mutex<HashMap<String, String>>,
+    /// Sessions whose head-ahead mark is set and may not be on disk: the write
+    /// after their writer closed failed. The next mark tries it again.
+    unsaved_marks: Mutex<HashSet<String>>,
     /// Canonical in-memory metadata for both active and finalized sessions.
     catalog: Mutex<HashMap<String, Arc<Mutex<SessionMetadata>>>>,
     /// Secondary index over the catalog: creating `commandId` -> session id,
@@ -341,6 +347,11 @@ enum WriterCommand {
 }
 
 impl WriterCommand {
+    /// The writer stops after it and takes nothing queued behind it.
+    fn ends_the_writer(&self) -> bool {
+        matches!(self, Self::Finalize(..) | Self::Shutdown(..) | Self::ShutdownInterrupted(..))
+    }
+
     /// Short description for drop logs — names the variant and, for
     /// record-carrying commands, the durable seq so a replay gap is
     /// attributable to specific records.
@@ -388,6 +399,7 @@ impl SessionPersistence {
                 root,
                 sessions: Mutex::new(HashMap::new()),
                 finalized_unhealthy: Mutex::new(HashMap::new()),
+                unsaved_marks: Mutex::new(HashSet::new()),
                 catalog: Mutex::new(HashMap::new()),
                 command_index: Mutex::new(HashMap::new()),
                 registration_lock: tokio::sync::Mutex::new(()),
@@ -804,11 +816,9 @@ impl SessionPersistence {
     /// both the catalog and the writer map); (d) `persist_index` so the reactivated
     /// status surfaces in the listing.
     ///
-    /// On-disk `metadata.json` is deliberately NOT rewritten: the catalog is the
-    /// in-memory authority while the process lives, and `recover()` rebuilds from
-    /// disk on restart — where a reopened session correctly reads as `Closed`
-    /// because the agent subprocess cannot survive a restart. Persisting `Active`
-    /// to disk here would lie about liveness after a crash.
+    /// `metadata.json` says `Active` from here until the writer closes. A start
+    /// that finds it so knows that the host crashed: `recover()` closes the
+    /// session, as its agent is gone too, and gives the log a new epoch.
     pub async fn reopen_writer(&self, session_id: &str) -> Result<()> {
         self.reopen_writer_for(session_id, None).await.map(|_| ())
     }
@@ -832,15 +842,18 @@ impl SessionPersistence {
         record.payload = normalize_durable_payload(&record.type_, payload);
         let session_id = record.session_id.clone();
         let runtime = self.runtime(&session_id)?;
+        let _order = runtime.send_lock.lock();
+        if runtime.closing.load(Ordering::Acquire) {
+            return Err(SessionPersistenceError::SessionNotFound);
+        }
         // The writer updates `last_commands` / `last_controls` once the record
         // is on disk (see `session_cache::AppendedLogDerived`).
-        let _order = runtime.send_lock.lock();
         Self::deliver(&runtime, &session_id, WriterCommand::Append(record))
     }
 
     /// Hold this session's send lock across a critical section that both
     /// assigns a sequence and enqueues it. `arg` is handed to `body`; when no
-    /// writer is installed `body` does not run and `arg` comes back as
+    /// writer is installed, or it is closing, `body` does not run and `arg` comes back as
     /// `Err(arg)` (the caller falls through to the pre-registration buffer).
     ///
     /// The lock is a `ReentrantMutex` because the section calls
@@ -851,11 +864,22 @@ impl SessionPersistence {
         arg: T,
         body: impl FnOnce(T) -> R,
     ) -> std::result::Result<R, T> {
-        let Ok(runtime) = self.runtime(session_id) else {
-            return Err(arg);
-        };
-        let _order = runtime.send_lock.lock();
-        Ok(body(arg))
+        loop {
+            let Ok(runtime) = self.runtime(session_id) else {
+                return Err(arg);
+            };
+            let _order = runtime.send_lock.lock();
+            if !runtime.closing.load(Ordering::Acquire) {
+                // It can't be replaced while the lock is held: that starts with
+                // the command that closes it.
+                return Ok(body(arg));
+            }
+            let current = self.runtime(session_id);
+            if current.is_ok_and(|current| Arc::ptr_eq(&current.closing, &runtime.closing)) {
+                return Err(arg);
+            }
+            // Another writer took its place since the lookup.
+        }
     }
 
     /// Fail when the session has no writer installed
@@ -913,6 +937,9 @@ impl SessionPersistence {
         command: WriterCommand,
     ) -> Result<()> {
         let _order = runtime.send_lock.lock();
+        if command.ends_the_writer() {
+            runtime.closing.store(true, Ordering::Release);
+        }
         Self::deliver(runtime, session_id, command)
     }
 
@@ -1083,8 +1110,13 @@ impl SessionPersistence {
                 if self.inner.catalog.lock().contains_key(session_id) =>
             {
                 // Finalization already synced and removed the writer. A replay
-                // barrier for a finalized session is therefore already met.
-                return self.persist_index().await;
+                // barrier for a finalized session is therefore already met. The
+                // index is a cache: a chat stays readable when it can't be
+                // saved.
+                if let Err(error) = self.persist_index().await {
+                    log::warn!("[acp-history] could not save the index error={error}");
+                }
+                return Ok(());
             }
             Err(error) => return Err(error),
         };
@@ -1190,7 +1222,10 @@ impl SessionPersistence {
                 .map_err(|_| SessionPersistenceError::WriterStopped)??;
         }
         self.persist_index().await?;
-        self.inner.sessions.lock().clear();
+        let closed = std::mem::take(&mut *self.inner.sessions.lock());
+        for session_id in closed.keys() {
+            self.persist_late_mark(session_id);
+        }
         Ok(())
     }
 
@@ -1360,7 +1395,8 @@ impl SessionPersistence {
                 let mut metadata = entry.lock();
                 // Later passes re-queue even when the (cloned) flag is set: the
                 // new writer may not have written it.
-                if metadata.head_ahead_of_durable && pass == 0 {
+                let unsaved = self.inner.unsaved_marks.lock().remove(session_id);
+                if metadata.head_ahead_of_durable && pass == 0 && !unsaved {
                     return;
                 }
                 let was_set = metadata.head_ahead_of_durable;
@@ -1399,6 +1435,27 @@ impl SessionPersistence {
             if still_current {
                 return;
             }
+        }
+    }
+
+    /// Write the head-ahead mark again once a session's writer is removed: one
+    /// set while it closed may have come too late for its last metadata write.
+    /// A mark set after the removal is written by its own call.
+    fn persist_late_mark(&self, session_id: &str) {
+        let Some(entry) = self.inner.catalog.lock().get(session_id).cloned() else {
+            return;
+        };
+        if !entry.lock().head_ahead_of_durable {
+            return;
+        }
+        if let Some(error) = self.persist_mark_inline(session_id, &entry) {
+            // The next event without a writer tries again.
+            self.inner.unsaved_marks.lock().insert(session_id.to_string());
+            log::warn!(
+                "[acp-history] could not persist the head-ahead mark of a closed session \
+                 session_id={} error={error}",
+                crate::logging::redact_session_id(session_id)
+            );
         }
     }
 
@@ -1585,7 +1642,11 @@ impl SessionPersistence {
         // `session_cache`).
         self.remove_catalog_entry(session_id);
         fs::remove_dir_all(&dir)?;
-        self.persist_index().await?;
+        // The session is gone, whether or not the index can say so: the next
+        // start builds it anew.
+        if let Err(error) = self.persist_index().await {
+            log::warn!("[acp-history] could not save the index error={error}");
+        }
         log::info!(
             "[acp-history] host store delete success storage_key={}",
             metadata.storage_key
@@ -1752,11 +1813,13 @@ impl SessionPersistence {
     /// wrong `snapshot:<role>:<seq>` bubble id with truncated content — an id
     /// the full materialize never contains, so the renderer's
     /// `loadOlderMessages` anchor misses and scroll-back stalls. To prevent
-    /// that, the window is deepened (doubling `max_lines`) until the fold
-    /// state at the window edge is provably clean — the first fold-relevant
-    /// record starts a fresh bubble — or the file head is reached. Meta
-    /// records (plan/usage/mode/session-info updates, `tool_call_update`)
-    /// are transparent to the fold and never satisfy the check on their own.
+    /// that, the window is deepened (doubling `max_lines`) until the
+    /// oldest bubble shown is a whole one ([`shows_a_cut_bubble`]) or the file
+    /// head is reached. Records the fold passes over (plan/usage/mode/
+    /// session-info updates, `tool_call_update`, empty text, an `interrupted`
+    /// marker) never satisfy the check on their own. It also grows until it
+    /// holds the start of the newest turn ([`tells_the_turn`]), or the payload
+    /// would call a running chat idle.
     /// A single run spanning more than `TAIL_DEEPEN_MAX_LINES` records is
     /// pathological; beyond the cap we fall back to a full replay.
     ///
@@ -1803,16 +1866,20 @@ impl SessionPersistence {
         tool_calls.sort_by_key(|record| record.seq);
         loop {
             let tail = load_jsonl_tail(&messages_path, session_id, max_lines)?;
-            // Merge the message tail with every tool-call record so boundary
-            // detection sees `tool_call` splits that precede the window.
-            let mut universe = tail.records;
-            universe.extend(tool_calls.iter().cloned());
-            validate_and_sort(&mut universe)?;
+            let mut window = tail.records;
+            window.sort_by_key(|record| record.seq);
+            let tool_call_seqs = tool_calls.iter().filter(|record| record.type_ == "tool_call");
+            let tool_call_seqs = tool_call_seqs.map(|record| record.seq);
+            let must_grow = !tail.reached_head
+                && (!tells_the_turn(&metadata.status, &window)
+                    || shows_a_cut_bubble(&window, tool_call_seqs, limit, metadata.message_count));
+            let mut records = window;
+            records.extend(tool_calls.iter().cloned());
+            validate_and_sort(&mut records)?;
             // Determine the oldest message-record seq in the tail so tool
             // calls older than the tail are dropped from the RESULT (they
-            // belong to scrolled-away messages the renderer no longer shows)
-            // — they still participate in boundary detection via `universe`.
-            let oldest_tail_seq = universe
+            // belong to scrolled-away messages the renderer no longer shows).
+            let oldest_tail_seq = records
                 .iter()
                 .filter(|r| !is_tool_log_record(&r.type_, &r.payload))
                 .map(|r| r.seq)
@@ -1822,38 +1889,9 @@ impl SessionPersistence {
             // records (the tail scan already bounded them). Tool calls with
             // no seq (a corrupt edge) are always retained — the renderer
             // tolerates them.
-            let mut records = universe.clone();
             records
                 .retain(|r| !is_tool_log_record(&r.type_, &r.payload) || r.seq >= oldest_tail_seq);
-            // Find the first fold-relevant record the fold will process.
-            // Only a `message_chunk` can open mid-run; any other type starts
-            // deterministically regardless of preceding state.
-            let first = records.iter().find(|r| is_fold_relevant(r));
-            let crosses_edge = match first {
-                Some(first) if first.type_ == "message_chunk" && !tail.reached_head => {
-                    // The window opens on a chunk: safe only when the
-                    // immediately preceding fold-relevant record ends the
-                    // prior run — a boundary (`user_prompt`, `tool_call`,
-                    // `prompt_complete`) or a chunk of a different role.
-                    // Meta records before it are transparent and carry no
-                    // boundary information. `None` means no loaded
-                    // fold-relevant record precedes it while the file may
-                    // still hold more — the window must grow.
-                    match universe
-                        .iter()
-                        .rev()
-                        .find(|r| is_fold_relevant(r) && r.seq < first.seq)
-                    {
-                        None => true,
-                        Some(prev) => {
-                            prev.type_ == "message_chunk"
-                                && chunk_fold_role(prev) == chunk_fold_role(first)
-                        }
-                    }
-                }
-                _ => false,
-            };
-            if !crosses_edge {
+            if !must_grow {
                 log::info!(
                     "[acp-history] replay_tail session_id={} limit={} tail_records={} oldest_seq={}",
                     crate::logging::redact_session_id(session_id),
@@ -1888,7 +1926,7 @@ impl SessionPersistence {
             max_lines = (max_lines.saturating_mul(2)).min(TAIL_DEEPEN_MAX_LINES);
             log::debug!(
                 "[acp-history] replay_tail session_id={} limit={} deepened max_lines={} \
-                 (window edge continues an earlier run)",
+                 (its oldest message or newest turn starts further back)",
                 crate::logging::redact_session_id(session_id),
                 limit,
                 max_lines
@@ -2332,6 +2370,8 @@ impl SessionPersistence {
         // Sessions the loop could not visit (unreadable, quarantined,
         // conflicting): they miss the stamping, so they keep the migration open.
         let mut skipped = 0usize;
+        // Sessions whose repairs are not on disk: their stamps are missing too.
+        let mut unsaved = 0usize;
         let mut sweeps = sweep::SweepTotals::default();
         let mut recovered = HashMap::new();
         let mut logical_ids = HashSet::new();
@@ -2383,8 +2423,15 @@ impl SessionPersistence {
                 skipped += 1;
                 continue;
             }
-            ensure_log_exists(&dir.join(MESSAGES_FILE))?;
-            ensure_log_exists(&dir.join(TOOL_CALLS_FILE))?;
+            for name in [MESSAGES_FILE, TOOL_CALLS_FILE] {
+                if let Err(error) = ensure_log_exists(&dir.join(name)) {
+                    log::warn!(
+                        "[acp-history] recover() could not make the missing {name} of session_id={} \
+                         error={error}",
+                        crate::logging::redact_session_id(&metadata.session_id)
+                    );
+                }
+            }
 
             // One-time chain backfill (see CONTINUED_FROM_MIGRATION_MARKER):
             // a pre-feature `agent_switch` marker left no index edge on its
@@ -2543,8 +2590,13 @@ impl SessionPersistence {
             // restore, so mark it `Closed` before persisting: resume hooks
             // must not chase a dead process (reopen still works via
             // `openHistorySession` → agent respawn). `Error` stays `Error`.
+            // Its last events may have reached clients and not the disk, and
+            // the allocator would give their seqs to others. The mark is
+            // written together with the status: if the host stops again before
+            // the new epoch below is on disk, the next start still mints one.
             if metadata.status == PersistedSessionStatus::Active {
                 metadata.status = PersistedSessionStatus::Closed;
+                metadata.head_ahead_of_durable = true;
                 dirty = true;
             }
             // AD-5 host-start sweep: terminate a turn the crash left open
@@ -2572,12 +2624,15 @@ impl SessionPersistence {
                 dirty = true;
             }
             if dirty {
+                // The repairs hold in memory, and the next start finds the
+                // same damage and makes them again. One chat that can't be
+                // saved must not keep the others from opening.
                 if let Err(e) = self.persist_metadata(&metadata) {
+                    unsaved += 1;
                     log::error!(
                         "[acp-history] recover() persist_metadata failed session_id={} error={e}",
                         crate::logging::redact_session_id(&metadata.session_id)
                     );
-                    return Err(e);
                 }
             } else if sweep.checkpoint_changed || open_work.checkpoint_changed {
                 // Only a scan memo changed: an optimization, so a failed
@@ -2609,7 +2664,7 @@ impl SessionPersistence {
                 } else if rotated {
                     log::info!(
                         "[acp-history] recover() rotated the log epoch of session_id={} \
-                         (its seq frontier had run ahead of the disk)",
+                         (its seq frontier had, or may have, run ahead of the disk)",
                         crate::logging::redact_session_id(&metadata.session_id)
                     );
                 }
@@ -2665,37 +2720,50 @@ impl SessionPersistence {
         // bytes equal the file already on disk.
         let index_written = self
             .persist_index_unless_unchanged(existing_index.as_deref())
-            .await?;
-        if migrate_continued_from && skipped == 0 && !continued_from_incomplete {
+            .await
+            .unwrap_or_else(|error| {
+                log::warn!("[acp-history] recover() could not save the index error={error}");
+                false
+            });
+        let unstamped = skipped + unsaved;
+        if migrate_continued_from && unstamped == 0 && !continued_from_incomplete {
             // Marker last: a crash before this point re-runs the (idempotent)
             // stamping on the next open. A skipped session keeps the
             // migration open so its edge is stamped once it is readable.
-            atomic_file::replace(&continued_from_marker, b"1\n")?;
-            log::info!(
-                "[acp-history] continued-from migration complete stamped={continued_from_stamped} edges={}",
-                continued_from_edges.len()
-            );
+            match atomic_file::replace(&continued_from_marker, b"1\n") {
+                Ok(()) => log::info!(
+                    "[acp-history] continued-from migration complete stamped={continued_from_stamped} edges={}",
+                    continued_from_edges.len()
+                ),
+                Err(error) => log::warn!(
+                    "[acp-history] continued-from migration runs again on the next start: {error}"
+                ),
+            }
         } else if migrate_continued_from {
             log::warn!(
-                "[acp-history] continued-from migration left open stamped={continued_from_stamped} edges={} skipped={skipped} incomplete={continued_from_incomplete}",
+                "[acp-history] continued-from migration left open stamped={continued_from_stamped} edges={} skipped={skipped} unsaved={unsaved} incomplete={continued_from_incomplete}",
                 continued_from_edges.len()
             );
         }
-        if migrate_unassigned && skipped == 0 {
+        if migrate_unassigned && unstamped == 0 {
             // Marker last: a crash before this point re-runs the (idempotent)
             // stamping on the next open. A skipped session keeps the
             // migration open so it is stamped once it becomes readable.
-            atomic_file::replace(&migration_marker, b"1\n")?;
-            log::info!(
-                "[acp-history] unassigned-project migration complete stamped={unassigned_stamped}"
-            );
+            match atomic_file::replace(&migration_marker, b"1\n") {
+                Ok(()) => log::info!(
+                    "[acp-history] unassigned-project migration complete stamped={unassigned_stamped}"
+                ),
+                Err(error) => log::warn!(
+                    "[acp-history] unassigned-project migration runs again on the next start: {error}"
+                ),
+            }
         } else if migrate_unassigned {
             log::warn!(
-                "[acp-history] unassigned-project migration left open stamped={unassigned_stamped} skipped={skipped}"
+                "[acp-history] unassigned-project migration left open stamped={unassigned_stamped} skipped={skipped} unsaved={unsaved}"
             );
         }
         log::info!(
-            "[acp-history] recover() summary sessions={} skipped={skipped} checkpoint_hits={} \
+            "[acp-history] recover() summary sessions={} skipped={skipped} unsaved={unsaved} checkpoint_hits={} \
              rescans={} bytes_scanned={} swept={} stamped={} index_written={index_written} \
              stale_temps_removed={stale_temps_removed} elapsed_ms={}",
             recovered.len(),
@@ -2762,6 +2830,7 @@ impl SessionPersistence {
                 tx,
                 unhealthy,
                 send_lock: Arc::new(ReentrantMutex::new(())),
+                closing: Arc::new(AtomicBool::new(false)),
                 alive,
                 backpressured: Arc::new(AtomicBool::new(false)),
                 overflow: Arc::new(Mutex::new(VecDeque::new())),
@@ -2789,6 +2858,11 @@ impl SessionPersistence {
                 .insert(command_id, session_id.clone());
         }
         let mut catalog = self.inner.catalog.lock();
+        // A reopen works on a copy: a mark set on the entry since goes along.
+        if let Some(replaced) = catalog.get(&session_id) {
+            let marked = replaced.lock().head_ahead_of_durable;
+            metadata.lock().head_ahead_of_durable |= marked;
+        }
         self.register_log_derived(&session_id, &metadata);
         catalog.insert(session_id, metadata);
     }
@@ -2797,6 +2871,7 @@ impl SessionPersistence {
     /// and, under the catalog lock, its log-derived cache values.
     fn remove_catalog_entry(&self, session_id: &str) {
         self.inner.finalized_unhealthy.lock().remove(session_id);
+        self.inner.unsaved_marks.lock().remove(session_id);
         self.inner
             .unsalvageable_log_stamps
             .lock()
@@ -2990,9 +3065,13 @@ mod last_line_props_tests;
 #[cfg(test)]
 mod log_scan_tests;
 #[cfg(test)]
+mod log_repair_props_tests;
+#[cfg(test)]
 mod mcp_list_tests;
 #[cfg(test)]
 mod model_tests;
+#[cfg(test)]
+mod cut_turns_props_tests;
 #[cfg(test)]
 mod open_turn_props_tests;
 #[cfg(test)]
@@ -3000,9 +3079,13 @@ mod open_work_tests;
 #[cfg(test)]
 mod rename_tests;
 #[cfg(test)]
+mod slow_writer_props_tests;
+#[cfg(test)]
 mod store_hygiene_tests;
 #[cfg(test)]
 mod sweep_tests;
+#[cfg(test)]
+mod tail_props_tests;
 #[cfg(test)]
 mod tail_scan_tests;
 #[cfg(test)]
@@ -3013,5 +3096,7 @@ mod torn_tail_props_tests;
 mod unassigned_tests;
 #[cfg(test)]
 mod worktree_branch_tests;
+#[cfg(all(test, unix))]
+mod unwritable_props_tests;
 #[cfg(test)]
 mod writer_owner_tests;

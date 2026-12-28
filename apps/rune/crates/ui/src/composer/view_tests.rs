@@ -86,7 +86,6 @@ pub(super) fn hooks() -> Hooks<App> {
         key: Rc::new(|_, _, _| false),
         history: Rc::new(|_, _, _| false),
         measured: Rc::new(|_, _, _| {}),
-        field_width: Rc::new(|_, _, _| {}),
         paste: Rc::new(|_, _, _| false),
         pick: Rc::new(|_, _, _| {}),
         hover: Rc::new(|_, _| {}),

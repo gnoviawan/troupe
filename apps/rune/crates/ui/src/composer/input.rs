@@ -44,12 +44,6 @@ fn pill_look(t: &Tokens, id: &str) -> PillStyle {
     PillStyle::default().bg(bg).fg(ink).icon(glyph)
 }
 
-/// The desktop composer field's text style (14 px on a 22.75 line). Prompt recall measures
-/// soft wraps with this same style, breaking a long word as the field does.
-pub fn chat_field_style() -> rune::TextStyle {
-    BUBBLE_TEXT
-}
-
 pub(super) fn field<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>) -> El {
     let c = &t.colors;
     // One line, then up to six in a chat; the launcher has room for more.
@@ -58,13 +52,12 @@ pub(super) fn field<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S
         Place::Chat => (24.0, 22.75 * 6.0),
         Place::Phone => (24.0, 120.0),
     };
-    let (edit, change, key, paste, submit, field_width) = (
+    let (edit, change, key, paste, submit) = (
         hooks.edit.clone(),
         hooks.changed.clone(),
         field_keys(spec, hooks),
         hooks.paste.clone(),
         hooks.send.clone(),
-        hooks.field_width.clone(),
     );
     let input = text_input(spec.edit, field_font(spec))
         .key(format!("{}-field", spec.key))
@@ -78,7 +71,6 @@ pub(super) fn field<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S
         .on_input_key(move |s: &mut S, k, tx| key(s, k, tx))
         .on_input_paste(move |s: &mut S, content, tx| paste(s, content, tx))
         .on_submit(move |s: &mut S, tx| submit(s, tx))
-        .on_layout_tx(move |s: &mut S, rect, tx| field_width(s, rect[2], tx))
         .disabled(spec.disabled);
     // React's placeholder is one line, clipped with an ellipsis (`::before` out of flow,
     // `white-space: nowrap; text-overflow: ellipsis`); a wrapped field would instead wrap the
@@ -232,6 +224,6 @@ pub(super) fn suggestion_hint<S: 'static>(t: &Tokens, spec: &Spec, hooks: &Hooks
 pub(super) fn field_font(spec: &Spec) -> rune::TextStyle {
     match spec.place {
         Place::Phone => TEXT_BASE,
-        _ => chat_field_style(),
+        _ => BUBBLE_TEXT,
     }
 }

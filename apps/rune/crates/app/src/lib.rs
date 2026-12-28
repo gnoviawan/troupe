@@ -226,6 +226,8 @@ mod crew_first_run_tests;
 #[cfg(test)]
 mod crew_groups_tests;
 #[cfg(test)]
+mod crew_group_tab_tests;
+#[cfg(test)]
 mod crew_handoffs_tests;
 #[cfg(test)]
 mod crew_rooms_tests;
@@ -403,6 +405,10 @@ mod launch_holds;
 mod launch_claim_tests;
 #[cfg(test)]
 mod launch_saved_picks_tests;
+#[cfg(test)]
+mod launch_model_props_tests;
+#[cfg(test)]
+mod rail_rows_props_tests;
 #[cfg(test)]
 mod launch_tests;
 mod launcher_saved_picks;
@@ -1716,6 +1722,9 @@ fn window_spec() -> AppSpec<State> {
             ("crew-chat-handoff-detailed", crew::chat_hand_offs_detailed_scene),
             ("crew-activity-handoffs", crew::activity_hand_offs_scene),
             ("code-crew-groups", crew::code_groups_scene),
+            ("code-crew-group", crew::code_group_scene),
+            ("code-crew-group-settings", crew::code_group_settings_scene),
+            ("code-crew-new-group", crew::code_new_group_scene),
         ],
         min_size: Some((360.0, 400.0)),
         ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view)

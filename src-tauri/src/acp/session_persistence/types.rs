@@ -209,6 +209,14 @@ pub struct SessionMetadata {
 }
 
 impl SessionMetadata {
+    /// Whether the chat holds a message, as far as is known. After a crash its
+    /// log can be ahead of the saved counts; it is not counted anew then until
+    /// the chat opens again, and may hold one.
+    #[must_use]
+    pub fn may_have_messages(&self) -> bool {
+        self.message_count > 0 || (!self.fold_counted && self.last_seq > 0)
+    }
+
     pub(super) fn adopt_fold_counts(&mut self, counts: FoldCounts) {
         self.message_count = counts.message_count;
         self.tool_count = counts.tool_count;

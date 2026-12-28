@@ -105,7 +105,7 @@ impl Crew {
         ))
     }
 
-    async fn agent(&self, chat: &SessionId) -> AgentId {
+    pub(super) async fn agent(&self, chat: &SessionId) -> AgentId {
         let owner = live_owner(&self.host.acp, chat).await;
         owner.expect("a live agent")
     }

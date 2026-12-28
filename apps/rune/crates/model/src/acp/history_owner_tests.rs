@@ -1,4 +1,4 @@
-//! Host ownership is authoritative for idle sessions as well as running turns.
+//! Host ownership is authoritative for Crew's idle sessions as well as running turns.
 use serde_json::{json, Value};
 
 use super::history::OpenId;
@@ -23,7 +23,12 @@ fn run(state: &mut State, event: Event) -> Vec<Effect> {
         },
     )
 }
+/// A chat of Crew.
 fn opening(turn_live: bool) -> (State, OpenId) {
+    opening_of(json!({ "crew": true, "turnActive": turn_live }), json!([]))
+}
+/// The open of a chat with this in its metadata, up to the owner lookup.
+fn opening_of(extra: Value, options: Value) -> (State, OpenId) {
     let mut state = State::default();
     state.agent_configs.push(
         serde_json::from_value(json!({
@@ -39,17 +44,13 @@ fn opening(turn_live: bool) -> (State, OpenId) {
         .into_iter()
         .find(|e| matches!(e, Effect::ReadSessionPayload { .. }))
         .unwrap();
-    let fx = run(
-        &mut state,
-        Event::SessionPayloadRead(
-            read,
-            Ok(Some(json!({
-                "metadata": { "id": "s1", "agentId": "old", "agentConfigId": "config",
-                    "cwd": "/home/member", "projectId": "home-project", "turnActive": turn_live },
-                "messages": [], "toolCalls": []
-            }))),
-        ),
-    );
+    let mut metadata = json!({ "id": "s1", "agentId": "old", "agentConfigId": "config",
+        "cwd": "/home/member", "projectId": "home-project" });
+    for (key, value) in extra.as_object().unwrap() {
+        metadata[key] = value.clone();
+    }
+    let payload = json!({ "metadata": metadata, "messages": [], "toolCalls": [], "configOptions": options });
+    let fx = run(&mut state, Event::SessionPayloadRead(read, Ok(Some(payload))));
     let id = fx
         .iter()
         .find_map(|e| match e {
@@ -107,13 +108,66 @@ fn idle_host_session_attaches_without_spawn_resume_or_load() {
     );
 }
 #[test]
+fn an_adopted_idle_chat_does_not_take_the_model_picked_in_another_chat() {
+    let (mut state, id) = opening(false);
+    listed(&mut state, id, owners("config"));
+    let update = json!({ "_onConfigOptionsUpdate": { "agentId": "host", "sessionId": "s1", "configOptions": [{
+        "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "own",
+        "options": [{ "value": "own", "name": "Own" }, { "value": "other", "name": "Other" }]
+    }] } });
+    let read = run(&mut state, serde_json::from_value(update).unwrap())
+        .into_iter()
+        .find(|e| matches!(e, Effect::ReadComposerOptions { .. }))
+        .expect("the agent's saved picks are read");
+    let fx = run(
+        &mut state,
+        Event::ComposerOptionsRead(read, json!({ "modelId": "other" })),
+    );
+    assert!(!fx
+        .iter()
+        .any(|e| matches!(e, Effect::SetConfigOption { .. } | Effect::SetModel { .. })));
+}
+#[test]
+fn an_idle_chat_outside_crew_reopens_on_its_own_model_though_the_host_has_an_owner() {
+    let model = |current: &str| {
+        json!([{ "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": current,
+            "options": [{ "value": "own", "name": "Own" }, { "value": "default", "name": "Default" }] }])
+    };
+    let (mut state, id) = opening_of(json!({ "turnActive": false }), model("own"));
+    let fx = listed(&mut state, id, owners("config"));
+    let resume = finish_spawn_and_expect_resume(&mut state, fx);
+    let fx = run(
+        &mut state,
+        Event::AgentCommandDone(resume, json!({ "configOptions": model("default") })),
+    );
+    assert!(
+        fx.iter().any(|e| matches!(e, Effect::SetConfigOption { config_id, value, .. }
+            if config_id == "model" && *value == json!("own"))),
+        "{fx:?}"
+    );
+}
+#[test]
+fn a_running_turn_outside_crew_attaches_to_its_host_owner() {
+    let (mut state, id) = opening_of(json!({ "turnActive": true }), json!([]));
+    let fx = listed(&mut state, id, owners("config"));
+    assert_attached(&state, &fx);
+    assert!(state.sessions["s1"].active_turn);
+}
+#[test]
+fn an_owner_that_is_being_stopped_is_not_adopted() {
+    let (mut state, id) = opening(false);
+    run(&mut state, Event::KillAgent("host".into()));
+    let fx = listed(&mut state, id, owners("config"));
+    finish_spawn_and_expect_resume(&mut state, fx);
+}
+#[test]
 fn live_turn_attaches_to_its_host_owner() {
     let (mut state, id) = opening(true);
     let fx = listed(&mut state, id, owners("config"));
     assert_attached(&state, &fx);
     assert!(state.sessions["s1"].active_turn);
 }
-fn finish_spawn_and_expect_resume(state: &mut State, fx: Vec<Effect>) {
+fn finish_spawn_and_expect_resume(state: &mut State, fx: Vec<Effect>) -> Effect {
     let spawn = fx
         .into_iter()
         .find(|e| matches!(e, Effect::SpawnAgent { .. }))
@@ -127,11 +181,9 @@ fn finish_spawn_and_expect_resume(state: &mut State, fx: Vec<Effect>) {
             }),
         ),
     );
-    assert!(
-        fx.iter()
-            .any(|e| matches!(e, Effect::ResumeSession { agent_id, .. } if agent_id == "fresh")),
-        "{fx:?}"
-    );
+    fx.into_iter()
+        .find(|e| matches!(e, Effect::ResumeSession { agent_id, .. } if agent_id == "fresh"))
+        .expect("the chat is resumed on the new agent")
 }
 #[test]
 fn no_owner_falls_back_to_resume() {

@@ -16,13 +16,15 @@ const UNSUPPORTED: &str = "Group chats need a newer Troupe server";
 
 pub(super) fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Vec<El>) -> Page {
     let out = Page::new("crew-group-page");
+    // In Code the row over the page moves the window, so a page that waits needs no empty bar.
+    let out = if phone || s.in_crew() { out } else { out.bar(el()) };
     let Some(group) = s.shown_group(id) else {
         if let Some(reason) = &s.crew.unavailable {
             return out.child(super::member_view::unavailable(t, reason, phone).px(16.0).py(16.0));
         }
         return out.child(quiet(t, "Loading crew…", phone));
     };
-    if s.crew_ui.groups.about {
+    if s.crew_ui.groups.about.as_deref() == Some(id) {
         return super::group_settings::page(s, t, &group, phone, layer);
     }
     let side = super::group_side::fits(s, phone);
@@ -100,7 +102,8 @@ fn quiet(t: &Tokens, words: &str, phone: bool) -> El {
 }
 
 /// Faces, name and "4 members · Nina leads" on the left, Simple or Detailed on the right. The way
-/// to the settings is here only where the panel beside the conversation has no room.
+/// to the settings is here only where the panel beside the conversation has no room. In Code the
+/// tab over the page has the faces and the name.
 fn header(s: &State, t: &'static Tokens, group: &CrewGroupView, side: bool, phone: bool) -> El {
     let c = &t.colors;
     let (size, line) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
@@ -120,6 +123,7 @@ fn header(s: &State, t: &'static Tokens, group: &CrewGroupView, side: bool, phon
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border);
     let head = if phone { head.min_h(ui::mobile::HEADER) } else { head.h(ui::shell::TOP_ROW) };
     if phone {
+        let back = group.id.clone();
         return head
             .child(
                 Button::icon_only(&i::CHEVRON_LEFT, s.leave_crew_page_words(), ButtonSize::IconXs)
@@ -128,7 +132,7 @@ fn header(s: &State, t: &'static Tokens, group: &CrewGroupView, side: bool, phon
                     .min_w(44.0)
                     .min_h(44.0)
                     .key("crew-group-back")
-                    .on_press(|s: &mut State| s.leave_crew_page()),
+                    .on_press(move |s: &mut State| s.leave_group_page(&back)),
             )
             .child(faces)
             .child(name.grow(1.0))
@@ -149,10 +153,12 @@ fn header(s: &State, t: &'static Tokens, group: &CrewGroupView, side: bool, phon
             s.persist_crew();
         },
     );
-    head.child(faces.shrink_by(0.0))
-        .child(name)
+    let rest = el().grow(1.0).h_full();
+    let rest = if s.in_crew() { rest.window_drag() } else { rest };
+    let named = if s.group_has_tab() { Vec::new() } else { vec![faces.shrink_by(0.0), name] };
+    head.children(named)
         .child(who)
-        .child(el().grow(1.0).h_full().window_drag())
+        .child(rest)
         .children((!side).then_some(about))
         .child(modes.shrink_by(0.0))
 }
