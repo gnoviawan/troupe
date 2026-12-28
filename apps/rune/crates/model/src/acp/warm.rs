@@ -675,3 +675,7 @@ impl State {
 #[cfg(test)]
 #[path = "warm_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "warm_props_tests.rs"]
+mod props_tests;
