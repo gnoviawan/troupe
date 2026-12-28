@@ -27,6 +27,8 @@ OUTSIDE = {"notifications": "the internet and Google's push service"}
 # Flows that run first on their shard: chat-open reads the seeded chat's own reply, which a
 # flow that sends into that chat (send, stop, review, ...) replaces.
 RUNS_FIRST = {"chat-open"}
+# Two flows that may not share a server, and why. `plan` stops when one job would run both.
+APART = {("files-git", "launch-worktree"): "a new worktree leaves a .gitignore in alpha-app, and files-git counts the changed files there"}
 
 HEADER = """\
 # Which emulator job of android-e2e.yml runs each Maestro flow: <flow> <shard> <seconds>.
@@ -56,6 +58,12 @@ def all_flows() -> list[str]:
     return sorted(p.stem for p in (HERE / "flows").glob("*.yaml"))
 
 
+def keep_apart(job: str, flows: list[str]) -> None:
+    for (one, other), why in APART.items():
+        if one in flows and other in flows:
+            sys.exit(f"::error::{one} and {other} cannot run in one job ({job}): {why}.")
+
+
 def assign() -> dict[int, list[str]]:
     rows = read_shards()
     shards: dict[int, list[str]] = {}
@@ -71,12 +79,15 @@ def assign() -> dict[int, list[str]]:
         print(f"::warning::{flow} is not in shards.txt; it runs on shard {lightest}", file=sys.stderr)
         shards[lightest].append(flow)
         load[lightest] += UNMEASURED_S
+    for shard, flows in shards.items():
+        keep_apart(f"shard {shard} in shards.txt", flows)
     return dict(sorted(shards.items()))
 
 
 def plan(requested: list[str]) -> dict:
     selected = [f for f in requested if f not in NOT_FLOWS]
     if selected:
+        keep_apart("the flows you named", selected)
         return {"include": [{"shard": "selected", "name": "selected flows", "flows": " ".join(selected)}]}
     if requested:
         return {"include": []}
@@ -108,7 +119,11 @@ def balance(paths: list[str], count: int) -> str:
     load = {n: 0 for n in range(1, count + 1)}
     placed: dict[int, list[str]] = {n: [] for n in load}
     for flow in sorted(seconds, key=lambda f: (-seconds[f], f)):
-        n = min(load, key=lambda s: (load[s], s))
+        barred = {other for pair in APART if flow in pair for other in pair}
+        free = [n for n in load if not barred & set(placed[n])]
+        if not free:
+            sys.exit(f"::error::{count} shards are too few to keep {flow} apart (APART in shards.py).")
+        n = min(free, key=lambda s: (load[s], s))
         placed[n].append(flow)
         load[n] += seconds[flow]
     for n in placed:
