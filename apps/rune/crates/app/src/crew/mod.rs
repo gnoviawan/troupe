@@ -107,6 +107,7 @@ pub(crate) mod offers;
 mod own_rules;
 mod page;
 pub(crate) mod page_swap;
+pub(crate) mod pause;
 mod rail;
 mod room_scenes;
 pub use room_scenes::{

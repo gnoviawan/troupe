@@ -30,6 +30,7 @@ pub fn banner(s: &State, t: &Tokens, phone: bool) -> El {
     let title = s
         .crew
         .paused_until
+        .filter(|until| *until < super::pause::OPEN_END)
         .and_then(|until| until_label(until, now))
         .map_or_else(
             || "Your crew is paused".to_owned(),

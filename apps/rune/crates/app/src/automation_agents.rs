@@ -55,7 +55,7 @@ impl State {
     }
 
     /// The models of `agent_id`: its chats' live list when there is one, else the saved one.
-    fn agent_models(&self, agent_id: &str) -> Vec<Choice> {
+    pub(crate) fn agent_models(&self, agent_id: &str) -> Vec<Choice> {
         let live = self.session.chat.acp.agent_options_cache.get(agent_id).and_then(|entry| entry.get("models"));
         let saved = self
             .session.composer

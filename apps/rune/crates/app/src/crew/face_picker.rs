@@ -136,21 +136,15 @@ fn tile(t: &Tokens, side: f32, picked: bool, locked: bool, part: Part, n: u8, bo
     let tile = el().size(side, side)
         .center()
         .radius(side / 2.0)
-        .border(
-            2.0,
-            if picked {
-                t.colors.foreground
-            } else {
-                t.colors.background
-            },
-        )
         .hover(t.colors.row_hover)
+        .focus_ring(2.0, -2.0, t.colors.focus_ring)
         .key(format!("crew-face-{}-{n}", part.title().to_lowercase()))
         .role("button")
         .label(part.names()[usize::from(n)])
         .focusable(!locked)
         .child(body)
         .on_press(move |s: &mut State| s.set_crew_face(part, n));
+    let tile = if picked { tile.fill(t.colors.foreground.alpha(0.10)) } else { tile };
     if part == Part::Kind && n == 0 { tile.autofocus() } else { tile }
 }
 
