@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -66,6 +67,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.keycap
 import dev.usetroupe.android.core.design.parseDataUrl
+import dev.usetroupe.android.feature.chat.transcript.LocalTranscriptPlace
 import dev.usetroupe.android.feature.chat.transcript.markdown.MediaAltChip
 import dev.usetroupe.android.feature.chat.transcript.markdown.cardSurface
 import java.io.File
@@ -107,15 +109,7 @@ fun ReplyMediaBlock(items: List<ReplyMediaItem>, onOpen: (index: Int) -> Unit, m
 private fun ImageGridView(images: List<ReplyMediaItem>, onOpen: (Int) -> Unit) {
     when (val grid = imageGrid(images.size)) {
         null -> Unit
-        ImageGrid.Single -> {
-            val state = rememberMediaImage(images[0].url, TILE_IMAGE_PX)
-            val aspect = when (state) {
-                is MediaImageState.Failed -> return MediaFailedChip(images[0].name, state.why)
-                is MediaImageState.Ready -> singleImageAspect(state.bitmap.width, state.bitmap.height)
-                is MediaImageState.Loading -> state.ratio?.let(::keptAspect)
-            }
-            ImageTile(images[0], state, Modifier.fillMaxWidth().then(if (aspect == null) Modifier.height(UnknownHeight) else Modifier.aspectRatio(aspect)).clip(MediaShape)) { onOpen(0) }
-        }
+        ImageGrid.Single -> LoneImage(images[0]) { onOpen(0) }
         ImageGrid.SideBySide -> Row(
             Modifier.fillMaxWidth().height(GridHeight).clip(MediaShape),
             horizontalArrangement = Arrangement.spacedBy(GridGap),
@@ -133,6 +127,28 @@ private fun ImageGridView(images: List<ReplyMediaItem>, onOpen: (Int) -> Unit) {
                 ImageTile(images[1], rememberMediaImage(images[1].url, TILE_IMAGE_PX), Modifier.weight(1f).fillMaxWidth(), small = true) { onOpen(1) }
                 ImageTile(images[2], rememberMediaImage(images[2].url, TILE_IMAGE_PX), Modifier.weight(1f).fillMaxWidth(), more = grid.hidden, small = true) { onOpen(2) }
             }
+        }
+    }
+}
+
+/** A picture on its own, at its own shape as soon as that is known: from an earlier time, or from its first bytes. */
+@Composable
+private fun LoneImage(item: ReplyMediaItem, onOpen: () -> Unit) {
+    val state = rememberMediaImage(item.url, TILE_IMAGE_PX)
+    val aspect = when (state) {
+        is MediaImageState.Failed -> null
+        is MediaImageState.Ready -> singleImageAspect(state.bitmap.width, state.bitmap.height)
+        is MediaImageState.Loading -> state.ratio?.let(::keptAspect)
+    }
+    val room = remember { PictureRoom() }
+    val density = LocalDensity.current
+    room.take(aspect, reason = state is MediaImageState.Failed, unknown = with(density) { UnknownHeight.roundToPx() }, LocalTranscriptPlace.current)
+    Box(Modifier.fillMaxWidth().then(room.placed).heightIn(min = with(density) { room.least.toDp() })) {
+        if (state is MediaImageState.Failed) {
+            MediaFailedChip(item.name, state.why)
+        } else {
+            val size = if (aspect == null) Modifier.height(UnknownHeight) else Modifier.aspectRatio(aspect)
+            ImageTile(item, state, Modifier.fillMaxWidth().then(size).clip(MediaShape), onClick = onOpen)
         }
     }
 }

@@ -504,6 +504,7 @@ class ChatViewModel(
         ComputerFiles(File(System.getProperty("java.io.tmpdir").orEmpty(), "computer-media")) { host ->
             sessions.workspace.value?.takeIf { it.hostId == host }?.media
         },
+        PictureShapes(File(System.getProperty("java.io.tmpdir").orEmpty(), "picture-shapes")),
     )
 
     /** The tool calls of [cardStore]'s cards, which end with it. A card's chat is found again for each call. */

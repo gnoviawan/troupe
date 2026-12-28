@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -67,6 +68,22 @@ internal class TranscriptPlace(
         if (fadeOwner != turn) return
         fadeOwner = null
         headerFade = 1f
+    }
+
+    /**
+     * [part] of the row at the list's edge grows by [px] with the next measure. When its top is over the
+     * edge, the list moves on by as much, so what stands under it does not move, and the answer is true.
+     * Not while the list scrolls: it would stop there.
+     */
+    fun keepWhatIsUnder(part: LayoutCoordinates, px: Int): Boolean = Snapshot.withoutReadObservation {
+        val info = listState.layoutInfo
+        val first = info.visibleItemsInfo.firstOrNull { it.index == listState.firstVisibleItemIndex }
+        val top = topOf(part)?.minus(info.beforeContentPadding)
+        val overEdge = !follow.pinned && first != null && top != null && top < 0f && top >= first.offset
+        if (overEdge && px != 0 && !listState.isScrollInProgress) {
+            listState.requestScrollToItem(listState.firstVisibleItemIndex, (listState.firstVisibleItemScrollOffset + px).coerceAtLeast(0))
+        }
+        overEdge
     }
 
     /**

@@ -42,7 +42,6 @@ private const val IMAGE_MAX_BYTES = 25L * 1024 * 1024
 
 private const val IMAGE_CACHE_BYTES = 32 * 1024 * 1024
 private const val VIDEO_CACHE_ENTRIES = 32
-private const val RATIO_CACHE_ENTRIES = 512
 
 /** An agent that just wrote a picture often writes it again: the file was half done, or it looked at it. */
 private const val SECOND_LOOK_MS = 3_000L
@@ -68,7 +67,7 @@ internal val replyMediaHttp: OkHttpClient by lazy {
  * [MediaMetadataRetriever]. Decodes are kept in a memory LRU keyed by url and size, those of a
  * computer's file until its bytes change; failures are not cached, so a later attempt retries.
  */
-class ReplyMediaLoader(private val files: ComputerFiles) : MediaLoader {
+class ReplyMediaLoader(private val files: ComputerFiles, private val shapes: PictureShapes = PictureShapes()) : MediaLoader {
     private data class Key(val url: String, val maxPx: Int)
 
     private class Decoded(val bitmap: ImageBitmap, val version: Long)
@@ -76,12 +75,11 @@ class ReplyMediaLoader(private val files: ComputerFiles) : MediaLoader {
     private val images = object : LruCache<Key, Decoded>(IMAGE_CACHE_BYTES) {
         override fun sizeOf(key: Key, value: Decoded): Int = value.bitmap.asAndroidBitmap().byteCount
     }
-    private val ratios = LruCache<String, Float>(RATIO_CACHE_ENTRIES)
     private val videos = LruCache<String, VideoInfo>(VIDEO_CACHE_ENTRIES)
 
     override fun shown(url: String, maxPx: Int): ImageBitmap? = images.get(Key(url, maxPx))?.bitmap
 
-    override fun ratio(url: String): Float? = ratios.get(url)
+    override fun ratio(url: String): Float? = shapes[url]
 
     override suspend fun image(url: String, maxPx: Int): ImageBitmap? {
         val file = ComputerFile.of(url)
@@ -109,7 +107,7 @@ class ReplyMediaLoader(private val files: ComputerFiles) : MediaLoader {
         while (true) {
             val answer = files.get(file, onStart = { head ->
                 pictureRatio(head)?.let {
-                    ratios.put(url, it)
+                    shapes[url] = it
                     if (drawn == null) trySend(MediaImageState.Loading(it))
                 }
             })
@@ -155,7 +153,7 @@ class ReplyMediaLoader(private val files: ComputerFiles) : MediaLoader {
 
     private fun keep(key: Key, bitmap: ImageBitmap, version: Long) {
         images.put(key, Decoded(bitmap, version))
-        ratios.put(key.url, bitmap.width.toFloat() / bitmap.height)
+        shapes[key.url] = bitmap.width.toFloat() / bitmap.height
     }
 
     private fun fetchImage(url: String, maxPx: Int, onRatio: (Float) -> Unit): ImageBitmap? = openMediaSource(replyMediaHttp, url)?.use { source ->

@@ -198,7 +198,7 @@ private fun VisualTile(attachment: SentAttachment, lone: Boolean, place: String?
     val bitmap = if (video) rememberVideoInfo(item.url)?.poster else (image as? MediaImageState.Ready)?.bitmap
     if (image is MediaImageState.Failed) return FileCard(attachment.name, "image/*", onClick = null, onLongPress = null)
     Box(
-        (if (lone) Modifier.widthIn(max = LoneWidth).fillMaxWidth().aspectRatio(rememberAspect(bitmap)) else Modifier.size(TileSize))
+        (if (lone) Modifier.widthIn(max = LoneWidth).fillMaxWidth().aspectRatio(rememberAspect(item.url, bitmap)) else Modifier.size(TileSize))
             .clip(TileShape)
             .background(TroupeTheme.colors.muted)
             .opens(if (video) "Open video" else "Open image", Role.Image, onClick, onLongPress)
@@ -224,8 +224,9 @@ private fun Modifier.opens(label: String, role: Role, onClick: () -> Unit, onLon
 
 /** The lone tile's shape. It is kept with the row, so a picture scrolled back to does not grow into place. */
 @Composable
-private fun rememberAspect(bitmap: ImageBitmap?): Float {
-    var kept by rememberSaveable { mutableFloatStateOf(DEFAULT_IMAGE_ASPECT) }
+private fun rememberAspect(url: String, bitmap: ImageBitmap?): Float {
+    val seen = LocalMediaLoader.current.ratio(url)
+    var kept by rememberSaveable { mutableFloatStateOf(seen?.let(::keptAspect) ?: DEFAULT_IMAGE_ASPECT) }
     val aspect = if (bitmap == null) kept else singleImageAspect(bitmap.width, bitmap.height)
     LaunchedEffect(aspect) { kept = aspect }
     return aspect
