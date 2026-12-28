@@ -327,7 +327,7 @@ fn not_a_member_chat() -> Refusal {
     )
 }
 
-/// `crew_routine_propose`: a routine of the member whose home chat is
+/// `crew_routine_propose`: a routine of the member whose chat is
 /// `session_id`, waiting for a person's approval.
 async fn propose_routine(
     service: Arc<AutomationService>,
@@ -337,9 +337,9 @@ async fn propose_routine(
     let asked = Instant::now();
     let session = crate::logging::redact_session_id(session_id);
     let member = crate::crew::installed().and_then(|crew| {
-        let member = crew.member_of_chat(session_id)?;
-        let name = crew.state().member(member.as_str())?.name.clone();
-        Some((crew, member, name))
+        let member = crew.member_working_in(session_id)?;
+        let id = MemberId::parse(&member.id).ok()?;
+        Some((crew, id, member.name))
     });
     let Some((crew, member, name)) = member else {
         log::warn!("[host-mcp] crew_routine_propose refused for session {session}: not_a_member_chat");

@@ -20,6 +20,22 @@ pub enum CrewPlace {
     Initiative,
 }
 
+impl CrewPlace {
+    #[must_use]
+    pub fn is_personal(&self) -> bool {
+        *self == Self::Personal
+    }
+
+    /// The group the chat is for, if it is for one.
+    #[must_use]
+    pub fn group(&self) -> Option<&str> {
+        match self {
+            Self::Group { id } => Some(id),
+            Self::Personal | Self::Teammates | Self::Initiative => None,
+        }
+    }
+}
+
 /// One chat of a member on the crew: an entry of a member's `chats` in the
 /// Crew view. Only this list names a chat that is not the personal one; no
 /// chat list does. Older hosts send no `chats`.

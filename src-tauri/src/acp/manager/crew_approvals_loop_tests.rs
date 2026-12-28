@@ -11,9 +11,12 @@ use serde_json::{json, Value};
 use super::*;
 use crate::acp::orchestrator::SubagentApprovals;
 use crate::acp::session::{ClosingReservation, ReopenRefused};
+use crate::acp::work_turn::WorkTurn;
 use crate::crew::MemberId;
 use crate::web::sink::{AcpEvent, EventSink};
 
+#[path = "crew_places_loop_tests.rs"]
+mod crew_places_loop_tests;
 #[path = "crew_rooms_loop_tests.rs"]
 mod crew_rooms_loop_tests;
 
@@ -21,7 +24,8 @@ mod crew_rooms_loop_tests;
 /// with `end_turn` when it was allowed. `held` ends its turn, and `late` asks
 /// after its turn, once the file `go` is in the folder of the session. `leaves`
 /// asks, and ends its turn without an answer once that file is there. A close
-/// or a delete waits for it too.
+/// or a delete waits for it too, and so does the mode `acts-at-once`, in which
+/// it first asks for a tool.
 const MOCK_MEMBER: &str = r#"
 import json, os, sys, time
 
@@ -56,6 +60,19 @@ def wait(session):
 
 pending_prompt = None
 count = 0
+
+def ask(session, call):
+    global count
+    count += 1
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update":
+          dict(call, sessionUpdate="tool_call", toolCallId="call-%d" % count, status="pending")}})
+    send({"jsonrpc": "2.0", "id": 900 + count, "method": "session/request_permission",
+          "params": {"sessionId": session,
+                     "toolCall": {"toolCallId": "call-%d" % count, "kind": call["kind"],
+                                  "_meta": call["_meta"]},
+                     "options": [{"optionId": "allow", "name": "Allow",
+                                  "kind": "allow_once"}]}})
+
 for line in sys.stdin:
     line = line.strip()
     if not line:
@@ -72,6 +89,9 @@ for line in sys.stdin:
         homes[session] = home
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": session}})
     elif method == "session/set_mode":
+        if msg["params"]["modeId"] == "acts-at-once":
+            ask(msg["params"]["sessionId"], calls["edit"])
+            wait(msg["params"]["sessionId"])
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method in ("session/close", "session/delete"):
         wait(msg["params"]["sessionId"])
@@ -87,16 +107,7 @@ for line in sys.stdin:
         if tool == "late":
             send(ended)
             wait(session)
-        count += 1
-        call = calls["edit" if tool in ("late", "leaves") else tool]
-        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update":
-              dict(call, sessionUpdate="tool_call", toolCallId="call-%d" % count, status="pending")}})
-        send({"jsonrpc": "2.0", "id": 900 + count, "method": "session/request_permission",
-              "params": {"sessionId": session,
-                         "toolCall": {"toolCallId": "call-%d" % count, "kind": call["kind"],
-                                      "_meta": call["_meta"]},
-                         "options": [{"optionId": "allow", "name": "Allow",
-                                      "kind": "allow_once"}]}})
+        ask(session, calls["edit" if tool in ("late", "leaves") else tool])
         pending_prompt = None if tool in ("late", "leaves") else rid
         if tool == "leaves":
             wait(session)
@@ -153,6 +164,17 @@ async fn spawn(acp: &AcpManager, dir: &std::path::Path) -> AgentId {
         })
         .await;
     spawned.expect("mock agent").agent_id
+}
+
+/// The first request the user was asked.
+async fn first_of(asked: &Asked) -> Value {
+    for _ in 0..2000 {
+        if let Some(request) = asked.0.lock().first() {
+            return request.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("the member did not ask");
 }
 
 fn said(tool: &str) -> Vec<ContentBlock> {
@@ -220,13 +242,34 @@ impl Member {
     }
 
     async fn asked(&self) -> Value {
-        for _ in 0..2000 {
-            if let Some(request) = self.asked.0.lock().first() {
-                return request.clone();
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        panic!("the member did not ask");
+        first_of(&self.asked).await
+    }
+
+    /// A sub-agent the chat starts now, on a connection of its own. Its own
+    /// profile allows it everything.
+    async fn helper(&self, name: &str) -> (AgentId, SessionId) {
+        let (acp, chat) = (&self.acp, &self.chat.0);
+        let agent = spawn(acp, self.dir.path()).await;
+        let home = self.dir.path().join(name);
+        std::fs::create_dir(&home).expect("home");
+        let origin = ChildOrigin {
+            root_session_id: chat.clone(),
+            parent_session_id: chat.clone(),
+            parent_dispatch_id: None,
+            dispatch_id: format!("termul-subagent:{name}"),
+            depth: 1,
+            auto_approve: true,
+            work: WorkTurn::of_chat(chat),
+        };
+        let context = SessionCreationContext {
+            ephemeral: true,
+            child_origin: Some(origin),
+            ..SessionCreationContext::default()
+        };
+        let home = home.to_string_lossy().into_owned();
+        let created = acp.new_session_with_context(&agent, home, vec![], context);
+        let session = created.await.expect("helper session").session_id;
+        (agent, session)
     }
 
     /// The turn and state of every ledger entry of this chat.

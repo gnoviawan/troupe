@@ -32,7 +32,7 @@ fn hire(store: &CrewStore, member_id: &str, role: &str, chat: &str) {
         .unwrap();
 }
 
-fn role_of(admitted: Result<Option<String>, PausedTurn>) -> String {
+fn role_of(admitted: Result<Option<String>, NotAdmitted>) -> String {
     admitted
         .expect("the turn is admitted")
         .expect("the turn carries a role")
@@ -136,7 +136,7 @@ async fn after_let_go_the_chat_is_kept_but_its_turns_carry_no_role() {
     hire(&store, "ana", "Answer email.", "chat-ana");
     store.let_go("ana").unwrap();
 
-    assert_eq!(store.member_of_chat("chat-ana"), None);
+    assert_eq!(store.member_working_in("chat-ana"), None);
     assert_eq!(
         store.admit_turn("chat-ana", TurnOrigin::User).await,
         Ok(None)
@@ -158,9 +158,9 @@ async fn a_paused_member_refuses_host_turns_but_not_user_turns() {
 
     assert_eq!(
         store.admit_turn("chat-ana", TurnOrigin::Host).await,
-        Err(PausedTurn::Member {
+        Err(NotAdmitted::Paused(PausedTurn::Member {
             member: "ana".to_string()
-        })
+        }))
     );
     assert!(
         role_of(store.admit_turn("chat-ana", TurnOrigin::User).await).contains("Answer email.")
@@ -179,10 +179,10 @@ fn a_crew_pause_refuses_host_turns_until_it_ends() {
 
     assert_eq!(
         store.admit_turn_at("chat-ana", TurnOrigin::Host, 1_000),
-        Err(PausedTurn::Crew {
+        Err(NotAdmitted::Paused(PausedTurn::Crew {
             member: "ana".to_string(),
             until: 2_000
-        })
+        }))
     );
     assert!(store
         .admit_turn_at("chat-ana", TurnOrigin::User, 1_000)

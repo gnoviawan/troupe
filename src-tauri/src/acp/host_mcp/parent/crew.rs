@@ -1,5 +1,5 @@
 //! `Crew` frames, answered by the host's group conversations for the member
-//! whose home chat is calling. Logs hold ids and codes, never what is handed
+//! whose chat is calling. Logs hold ids and codes, never what is handed
 //! off.
 
 use serde_json::{json, Value};
@@ -22,7 +22,7 @@ pub(super) async fn hand_off(session_id: &str, input: Option<HandOffInput>) -> F
     // SQLite may wait for the disk, and this thread serves every chat.
     let answered = tokio::task::spawn_blocking(move || {
         let is_member =
-            crate::crew::installed().is_some_and(|crew| crew.member_of_chat(&chat).is_some());
+            crate::crew::installed().is_some_and(|crew| crew.member_working_in(&chat).is_some());
         if !is_member {
             return Err(HandOffError::NotAMemberChat);
         }

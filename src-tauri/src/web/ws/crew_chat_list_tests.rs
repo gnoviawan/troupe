@@ -1,7 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! `list_persisted_sessions` answers a crew member's home chat as a crew chat
 //! with no project, as the `chat_history` watch does. The chat opened by id
-//! stays a quick chat and says that it is a crew chat.
+//! stays a quick chat and says that it is a crew chat. What a member works in for
+//! a group is in no list and cannot be deleted from here.
 
 use std::sync::Arc;
 
@@ -50,4 +51,49 @@ async fn the_list_and_the_opened_chat_say_a_members_chat_is_a_crew_chat() {
     let opened = &ask("get_session_payload").await["metadata"];
     assert_eq!(opened["kind"], "quick");
     assert_eq!(opened.get("crew"), None);
+}
+
+#[tokio::test]
+async fn a_members_chat_for_a_group_opens_and_is_not_deleted_from_here() {
+    let dir = tempfile::tempdir().unwrap();
+    let (own, chat) = ("chat-ws-keeps-own", "chat-ws-keeps-shop");
+    let sessions = sessions_with_member_chat(dir.path(), "ws-keeps-raka", own).await;
+    let registration = crate::acp::SessionRegistration {
+        session_id: chat.to_string(),
+        cwd: dir.path().to_path_buf(),
+        ..Default::default()
+    };
+    sessions.register_session(registration).await.unwrap();
+    crate::crew::place::test_place_chat("ws-keeps-raka", chat);
+    let relay = Arc::new(WsRelaySink::with_persistence(8, sessions.clone()));
+    let (tx, _rx) = test_outbound();
+    let env = HandlerEnv {
+        history_mode: HistoryMode::Server,
+        ..test_env(
+            &Arc::new(AcpManager::new(vec![])),
+            &relay,
+            &Arc::new(ProjectRegistry::new()),
+            &tx,
+            &Arc::new(Subscriptions::default()),
+        )
+    };
+    let ask = async |request: &str, payload: Value| {
+        let frame = json!({ "id": "r1", "type": request, "payload": payload });
+        route(&frame.to_string(), &env).await
+    };
+
+    let opened = ask("get_session_payload", json!({ "sessionId": chat })).await;
+    let opened = opened.payload.unwrap();
+    assert_eq!(opened["metadata"]["crew"], true);
+    let rows = ask("list_persisted_sessions", json!({})).await.payload;
+    let rows = rows.unwrap();
+    assert_eq!(rows.as_array().map(Vec::len), Some(1));
+    assert_eq!(rows[0]["sessionId"], own);
+
+    for only_if_empty in [true, false] {
+        let delete = json!({ "sessionId": chat, "onlyIfEmpty": only_if_empty });
+        let refused = ask("delete_session", delete).await;
+        assert_eq!(refused.err.unwrap().code, "not_the_personal_chat");
+        assert!(sessions.metadata(chat).is_ok());
+    }
 }

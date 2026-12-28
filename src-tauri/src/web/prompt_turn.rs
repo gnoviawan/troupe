@@ -93,6 +93,8 @@ pub enum PromptTurnError {
     /// A host turn to a crew member's chat while the member or the crew is
     /// paused.
     Paused(crate::crew::PausedTurn),
+    /// Any turn to a crew member's chat that is only there to be read.
+    Ended(crate::crew::EndedChat),
     /// The turn must ask first, and the agent of the crew member could not be
     /// put in a mode that does.
     CannotAsk(crate::crew::asking::CannotAsk),
@@ -102,6 +104,15 @@ pub enum PromptTurnError {
     /// The driver/manager rejected or failed the prompt (carries the manager
     /// error string, e.g. `ACP_TURN_IN_PROGRESS: …` or an RPC failure).
     Failed(String),
+}
+
+impl From<crate::crew::NotAdmitted> for PromptTurnError {
+    fn from(refused: crate::crew::NotAdmitted) -> Self {
+        match refused {
+            crate::crew::NotAdmitted::Paused(paused) => Self::Paused(paused),
+            crate::crew::NotAdmitted::Ended(ended) => Self::Ended(ended),
+        }
+    }
 }
 
 impl PromptTurnError {
@@ -117,6 +128,7 @@ impl PromptTurnError {
             Self::NotOwned => "not_owned",
             Self::Busy { .. } => "busy",
             Self::Paused(_) => "paused",
+            Self::Ended(_) => "ended",
             Self::CannotAsk(_) => "cannot_ask",
             Self::Stopped => "stopped",
             Self::Failed(_) => "failed",
@@ -131,6 +143,7 @@ impl PromptTurnError {
             Self::NotOwned => "session does not belong to the supplied live agent".to_string(),
             Self::Busy { session_id } => format!("ACP_TURN_IN_PROGRESS: session {session_id}"),
             Self::Paused(paused) => format!("{}: {paused}", crate::crew::PausedTurn::CODE),
+            Self::Ended(ended) => format!("{}: {ended}", crate::crew::EndedChat::CODE),
             Self::CannotAsk(refusal) => {
                 format!("{}: {refusal}", crate::crew::asking::CannotAsk::CODE)
             }
@@ -153,6 +166,7 @@ pub(crate) fn tell_refused(
     let why = match error {
         PromptTurnError::CannotAsk(refusal) => refusal.to_string(),
         PromptTurnError::Stopped => PromptTurnError::STOPPED_MESSAGE.to_string(),
+        PromptTurnError::Ended(ended) => ended.to_string(),
         _ => return,
     };
     tell(acp, agent, chat, why);
@@ -288,11 +302,7 @@ pub(crate) async fn accept_turn_while(
     // A crew member's chat: the role rides as a hidden block the agent
     // reads; `record_content`, what the transcript shows, stays as sent.
     if let Some(crew) = crate::crew::installed() {
-        if let Some(role) = crew
-            .admit_turn(&session_id.0, origin)
-            .await
-            .map_err(PromptTurnError::Paused)?
-        {
+        if let Some(role) = crew.admit_turn(&session_id.0, origin).await? {
             content.push(ContentBlock::Text(TextContent::new(role)));
         }
     }
@@ -476,8 +486,7 @@ async fn start_claimed_prompt(
     // Again: the chat may just have been reopened, and a person may have paused
     // the member or lowered its level meanwhile.
     if let Some(crew) = crate::crew::installed() {
-        crew.admit_turn_at(&session_id.0, origin, super::store::unix_ms())
-            .map_err(PromptTurnError::Paused)?;
+        crew.admit_turn_at(&session_id.0, origin, super::store::unix_ms())?;
     }
     if still_wanted.is_some_and(|wanted| !wanted()) {
         return Err(PromptTurnError::Stopped);

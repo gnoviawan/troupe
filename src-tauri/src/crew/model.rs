@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
+use super::place::{Place, PlaceChat};
 use super::store::now_ms;
 use crate::acp::orchestrator::SubagentApprovals;
 use crate::web::auth::devices::{APPROVE_NOT_ALLOWED_CODE, APPROVE_NOT_ALLOWED_MESSAGE};
@@ -34,8 +35,8 @@ pub const MAX_MEMBERS: usize = 100;
 pub const MAX_GROUPS: usize = 50;
 /// Maximum unresolved let-go moves.
 pub const MAX_PENDING_MOVES: usize = 100;
-/// Let-go members' chats whose parked home is kept; past it the oldest is
-/// forgotten, and that chat can no longer reopen.
+/// Let-go members' personal chats whose parked home is kept; past it the
+/// oldest is forgotten, and that chat can no longer reopen.
 pub const MAX_RETAINED_CHATS: usize = 1000;
 /// 48-byte id plus separators and two u64 decimal fields.
 pub const MAX_PARKED_NAME_BYTES: usize = MAX_ID_CHARS + 1 + 20 + 1 + 20;
@@ -79,17 +80,31 @@ pub struct PendingMove {
     pub to: String,
 }
 
-/// The home chat of a member who was let go. The chat stays, and reopens
-/// in the member's parked folder `.let-go/<home>`. While it is kept, no new
-/// member takes its id. `home` is `None` when the member had no folder to
-/// park.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A chat of a member who was let go. The chat stays, and reopens in the
+/// member's parked folder `.let-go/<home>`. While it is kept, no new member
+/// takes its id. `home` is `None` when the member had no folder to park. The
+/// personal chat goes on as a quick chat; the others only stay to be read.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RetainedChat {
     pub chat_id: String,
     pub member_id: String,
     #[serde(default)]
     pub home: Option<String>,
+    #[serde(default, skip_serializing_if = "Place::is_personal")]
+    pub place: Place,
+    /// Its group was deleted, and the chat is to be.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+    /// The member's name and face when it was let go; none in a row of an
+    /// older host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    /// When it was let go (epoch ms).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_at: Option<u64>,
 }
 
 /// Which of a member's events reach the user.
@@ -159,8 +174,8 @@ pub struct CrewMember {
     pub initiative: Initiative,
     #[serde(default)]
     pub paused: bool,
-    /// The member's one home chat. Host-owned: an upsert keeps the stored
-    /// value.
+    /// The member's personal chat. Host-owned: an upsert keeps the stored
+    /// value. Its other chats are in [`CrewState::place_chats`].
     #[serde(default)]
     pub chat_id: Option<String>,
     /// Epoch ms. Host-owned: set on the first upsert, kept after.
@@ -278,6 +293,10 @@ pub struct CrewState {
     /// Let-go members' chats and where they reopen, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retained_chats: Vec<RetainedChat>,
+    /// The chats members on the crew have besides their personal one. An
+    /// older host drops the list when it writes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub place_chats: Vec<PlaceChat>,
 }
 
 impl Default for CrewState {
@@ -290,6 +309,7 @@ impl Default for CrewState {
             paused_until: None,
             pending_moves: Vec::new(),
             retained_chats: Vec::new(),
+            place_chats: Vec::new(),
         }
     }
 }

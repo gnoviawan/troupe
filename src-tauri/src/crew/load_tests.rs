@@ -245,6 +245,51 @@ fn destination_length_bound_includes_the_numeric_suffix_on_load_and_create() {
     assert!(copies(dir.path(), "invalid").is_empty());
 }
 
+/// Every row that is wrong costs its own chat only, and the file is kept.
+#[test]
+fn a_bad_chat_row_loses_that_row_and_nothing_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let shop = json!({ "kind": "group", "id": "shop" });
+    let row = |chat: &str, place: &Value, opened: u64| json!({ "chatId": chat, "memberId": "ana", "hire": 7, "place": place, "openedAt": opened });
+    let raw = json!({
+        "version": 1,
+        "members": [{
+            "id": "ana", "name": "Ana", "brain": { "agentId": "claude-acp" },
+            "createdAt": 7, "chatId": "own"
+        }],
+        "groups": [{ "id": "shop", "name": "Shop", "members": ["ana"] }],
+        "placeChats": [
+            row("newest", &shop, 3),
+            row("older", &shop, 2),
+            row("not-in-it", &json!({ "kind": "group", "id": "elsewhere" }), 1),
+            row("a-later-kind", &json!({ "kind": "moon" }), 1),
+            row("personal", &json!({ "kind": "personal" }), 1),
+            row("own", &shop, 1),
+            row("", &shop, 1),
+            { "chatId": "no-member" },
+            "not a row",
+        ],
+        "retainedChats": [{ "memberId": "ben", "chatId": "of-ben" }, { "memberId": "cy" }],
+    });
+    std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+    let loaded = load(&path);
+    assert!(loaded.read_only.is_none());
+    assert_eq!(loaded.state.members[0].chat_id.as_deref(), Some("own"));
+    let kept = loaded.state.place_chats.iter();
+    let kept: Vec<_> = kept
+        .map(|chat| (chat.chat_id.as_str(), chat.is_open()))
+        .collect();
+    let wanted = [("newest", true), ("older", false), ("not-in-it", false)];
+    assert_eq!(
+        kept, wanted,
+        "one open chat per place, and only in its group"
+    );
+    assert_eq!(loaded.state.retained_chats.len(), 1);
+    assert_eq!(loaded.state.retained_chats[0].chat_id, "of-ben");
+    assert_eq!(copies(dir.path(), "invalid").len(), 1);
+}
+
 #[test]
 fn a_let_go_record_whose_folder_name_does_not_parse_survives_a_load() {
     let dir = tempfile::tempdir().unwrap();

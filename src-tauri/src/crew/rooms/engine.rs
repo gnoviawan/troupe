@@ -110,6 +110,8 @@ pub struct RoomsEngine {
     /// The groups that are gone but could not be cleared. Locked before
     /// `active`.
     uncleared: Mutex<HashSet<String>>,
+    /// Deletes the chats of groups that are gone.
+    deleting: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl RoomsEngine {
@@ -139,6 +141,7 @@ impl RoomsEngine {
             active: Mutex::default(),
             unsaved: Mutex::default(),
             uncleared: Mutex::default(),
+            deleting: Mutex::default(),
         });
         engine.sink.attach(&engine);
         let weak = Arc::downgrade(&engine);
