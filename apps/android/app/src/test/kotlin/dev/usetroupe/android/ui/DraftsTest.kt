@@ -1,8 +1,9 @@
 package dev.usetroupe.android.ui
 
 import androidx.lifecycle.viewModelScope
-import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.FileMention
+import dev.usetroupe.android.core.data.composer.PendingAttachment
+import dev.usetroupe.android.core.data.composer.PromptToken
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SubmitResult
@@ -13,6 +14,7 @@ import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.feature.chat.composer.BannerAction
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.InlineMenu
@@ -22,10 +24,10 @@ import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.LinkState
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -526,8 +528,8 @@ class DraftsTest {
         val notice = before.launcher.state.value.banner
         assertEquals("troupe-web: the chat did not start", notice?.title)
         assertEquals("Your message is saved there.", notice?.body)
-        assertEquals("nothing here to try again", emptyList<Any>(), notice?.actions)
-        before.then { before.launcher.onEvent(LauncherEvent.BannerActionTapped("Retry")) }
+        assertNull("nothing here to try again", notice?.action)
+        before.then { before.launcher.onEvent(LauncherEvent.BannerActionTapped(BannerAction.TryAgain)) }
         assertEquals(listOf("troupe-web"), before.ws.newChats.map { it.first?.name })
 
         before.home("p-web")
@@ -578,8 +580,8 @@ class DraftsTest {
         assertEquals("it was for the first computer", "", app.homeField)
         val notice = app.launcher.state.value.banner
         assertEquals("Quick chat: the chat did not start", notice?.title)
-        assertEquals(emptyList<Any>(), notice?.actions)
-        app.then { app.launcher.onEvent(LauncherEvent.BannerActionTapped("Retry")) }
+        assertNull(notice?.action)
+        app.then { app.launcher.onEvent(LauncherEvent.BannerActionTapped(BannerAction.TryAgain)) }
         assertEquals(emptyList<Any>(), other.newChats)
         app.then {
             app.sessions.activeHostId.value = Fixtures.HOST_A

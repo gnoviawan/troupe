@@ -1,12 +1,10 @@
 package dev.usetroupe.android.feature.projects.files
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,9 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,26 +24,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.HeaderAction
+import dev.usetroupe.android.core.design.PageLoading
+import dev.usetroupe.android.core.design.PageNote
 import dev.usetroupe.android.core.design.Segment
 import dev.usetroupe.android.core.design.SegmentOption
-import dev.usetroupe.android.core.design.TroupeButton
-import dev.usetroupe.android.core.design.TroupeButtonSize
-import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeColors
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeLayout
-import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeToast
 import dev.usetroupe.android.core.design.sheet.SheetHost
@@ -99,9 +90,9 @@ fun FilesScreen(
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val phase = if (state.segment == FilesSegment.Changes) state.changes.phase else tree.phase
                 when {
-                    state.away && phase == LoadPhase.Loading && scope.link == ScopeLink.Connecting -> FilesLoading()
-                    state.away && phase != LoadPhase.Ready && scope.computer != null -> FilesEmpty("Nothing to show yet", "The files show here when $computer is back.")
-                    state.segment == null -> if (phase == LoadPhase.NoProject) FilesTree(tree, state.canWrite, onEvent) else FilesLoading()
+                    state.away && phase == LoadPhase.Loading && scope.link == ScopeLink.Connecting -> PageLoading("Loading")
+                    state.away && phase != LoadPhase.Ready && scope.computer != null -> PageNote("The files show here when $computer is back.", title = "Nothing to show yet")
+                    state.segment == null -> if (phase == LoadPhase.NoProject) FilesTree(tree, state.canWrite, onEvent) else PageLoading("Loading")
                     state.segment == FilesSegment.Changes -> ChangesList(state.changes, state.canWrite, computer, onEvent)
                     else -> FilesTree(tree, state.canWrite, onEvent)
                 }
@@ -228,45 +219,4 @@ internal fun FilesNote(text: String) {
             .semantics { liveRegion = LiveRegionMode.Polite }
             .padding(start = TroupeLayout.TextEdge, end = TroupeLayout.RowEnd, top = 6.dp, bottom = 10.dp),
     )
-}
-
-/** The muted spinner in the middle of the free space while a folder or the status loads. */
-@Composable
-internal fun FilesLoading() {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        TroupeSpinner(size = 20.dp, tint = TroupeTheme.colors.mutedForeground)
-    }
-}
-
-/** `.mt`: nothing to list, in a few words. */
-@Composable
-internal fun FilesEmpty(title: String, text: String?) {
-    val type = TroupeTheme.typography
-    val colors = TroupeTheme.colors
-    Column(
-        Modifier.fillMaxSize().padding(start = 40.dp, end = 40.dp, top = 120.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(title, style = type.cardTitle, color = colors.foreground, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
-        if (text != null) Text(text, style = type.listTitle.copy(fontWeight = FontWeight.Normal), color = colors.mutedForeground, textAlign = TextAlign.Center)
-    }
-}
-
-/** What went wrong, in words, and Retry. */
-@Composable
-internal fun FilesFailed(message: String, onRetry: () -> Unit) {
-    val colors = TroupeTheme.colors
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = 40.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(TroupeIcons.AlertCircle, contentDescription = null, tint = colors.destructive, modifier = Modifier.size(16.dp))
-            Text("Failed", style = TroupeTheme.typography.cardTitle, color = colors.destructive)
-        }
-        Text(message, style = TroupeTheme.typography.body, color = colors.mutedForeground, textAlign = TextAlign.Center)
-        TroupeButton("Try again", onClick = onRetry, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.Phone)
-    }
 }

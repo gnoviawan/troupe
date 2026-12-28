@@ -165,7 +165,6 @@ object DevicesCopy {
     const val OLD_LINK_DETAIL = "It came in through an old link. To change what it may do, remove it and add it again."
     const val REMOVE = "Remove this device"
     const val REMOVE_SHORT = "Remove"
-    const val CANCEL = "Cancel"
 
     const val NOT_ALLOWED = "This phone can only look, so it cannot see or change who else can open this computer."
     const val UNSUPPORTED = "Update Troupe on this computer to manage its devices from here."

@@ -132,7 +132,7 @@ class ChatMenuScreenshotTest {
         state = ShellReducer.reduce(held(), ShellEvent.RequestDeleteChat("dark"))
         screen()
         capture("delete-confirm_dark")
-        composeRule.onNodeWithText("Delete this chat?").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete “Add dark mode to settings”?").assertIsDisplayed()
         tap("Cancel")
         assertEquals(listOf<ShellEvent>(ShellEvent.CancelDeleteChat), events)
     }

@@ -1,5 +1,7 @@
 package dev.usetroupe.android.feature.projects.shell
 
+
+
 /**
  * What the shell's controls report. The screens are stateless: every tap becomes one of these and
  * a caller decides what happens to the data (open the chat, pick the project, store a rename).
@@ -168,10 +170,15 @@ object ShellReducer {
             is ShellEvent.SetArchived -> state.withoutMenuOf(event.chatId)
             is ShellEvent.UndoArchive -> state.withoutMenuOf(event.chatId)
             is ShellEvent.RequestDeleteChat -> {
-                val copy = deleteConfirmCopy(state.host?.name)
+                val name = state.chat(event.chatId)?.title?.ifBlank { null }
+                val computer = state.host?.name?.ifBlank { null } ?: "your computer"
                 state.copy(
                     sheet = null,
-                    confirm = ShellConfirm(chatId = event.chatId, title = copy.title, message = copy.body, confirmLabel = copy.confirm),
+                    confirm = ShellConfirm(
+                        chatId = event.chatId,
+                        title = "Delete ${name?.let { "“$it”" } ?: "this chat"}?",
+                        message = "The chat and its history are removed from $computer. Files the agent changed stay.",
+                    ),
                 )
             }
             ShellEvent.ConfirmDeleteChat, ShellEvent.CancelDeleteChat -> state.copy(confirm = null)

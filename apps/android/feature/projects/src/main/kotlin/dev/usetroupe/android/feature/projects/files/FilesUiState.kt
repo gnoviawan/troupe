@@ -80,7 +80,7 @@ data class FileRowUi(
     /** The folder relative to the project root, "" at the root. */
     val dir: String,
     val isDirectory: Boolean,
-    /** "312 B · 3 days ago"; empty for folders. */
+    /** "312 B · Fri"; empty for folders. */
     val meta: String = "",
     val git: GitMark? = null,
     val ignored: Boolean = false,

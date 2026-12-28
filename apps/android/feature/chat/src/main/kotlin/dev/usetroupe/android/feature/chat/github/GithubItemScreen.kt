@@ -33,16 +33,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -54,6 +51,8 @@ import dev.usetroupe.android.core.design.ButtonRow
 import dev.usetroupe.android.core.design.HeaderAction
 import dev.usetroupe.android.core.design.INTER_NUMERIC_FEATURES
 import dev.usetroupe.android.core.design.PageHeader
+import dev.usetroupe.android.core.design.PageLoading
+import dev.usetroupe.android.core.design.PageNote
 import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.SectionLabel
 import dev.usetroupe.android.core.design.TroupeButton
@@ -105,8 +104,8 @@ fun GithubItemScreen(state: GithubItemUiState, onEvent: (GithubItemEvent) -> Uni
             state.blocked?.let { RowNote(it) }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (body) {
-                    GithubItemBody.Loading -> GithubLoading(if (state.kind == GithubItemKind.Pr) "Loading pull request" else "Loading issue")
-                    is GithubItemBody.Failed -> GithubFailed(body.message, onRetry = if (body.retry) ({ onEvent(GithubItemEvent.Refresh) }) else null)
+                    GithubItemBody.Loading -> PageLoading(if (state.kind == GithubItemKind.Pr) "Loading pull request" else "Loading issue")
+                    is GithubItemBody.Failed -> PageNote(body.message, action = "Try again".takeIf { body.retry }, live = true) { onEvent(GithubItemEvent.Refresh) }
                     is GithubItemBody.Pr -> PrBody(pr = body.pr, readOnly = readOnly, onEvent = onEvent)
                     is GithubItemBody.Issue -> IssueBody(issue = body.issue)
                 }
@@ -369,38 +368,6 @@ internal fun CheckToneIcon(tone: CheckTone?, size: Dp) {
             CheckTone.Running -> TroupeSpinner(size = size * 0.8f, tint = colors.mutedForeground)
             CheckTone.Skipped -> Icon(TroupeIcons.CircleMinus, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(size))
             null -> Icon(TroupeIcons.Circle, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(size))
-        }
-    }
-}
-
-/** A muted spinner in the middle of the free space, labelled for TalkBack. */
-@Composable
-internal fun GithubLoading(label: String) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        TroupeSpinner(size = 20.dp, tint = TroupeTheme.colors.mutedForeground, modifier = Modifier.semantics { contentDescription = label })
-    }
-}
-
-/** Why there is nothing here, in words, and Try again where that can help. */
-@Composable
-internal fun GithubFailed(message: String, onRetry: (() -> Unit)?) {
-    val colors = TroupeTheme.colors
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(horizontal = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = message,
-            style = TroupeTheme.typography.body,
-            color = colors.mutedForeground,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        )
-        if (onRetry != null) {
-            TroupeButton(text = "Try again", onClick = onRetry, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.Phone)
         }
     }
 }

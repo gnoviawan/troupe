@@ -34,7 +34,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -42,17 +41,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
+import dev.usetroupe.android.core.design.HeaderToggle
+import dev.usetroupe.android.core.design.PageHeader
 import dev.usetroupe.android.core.design.TroupeButtonVariant
-import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
-import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
 
 /**
  * The in-app scanner (a-scan): the camera fills the screen, a corner-only frame with everything
- * outside it dimmed, Close and the torch in the top bar, and a small sheet that says where the code
+ * outside it dimmed, the page's header in the dark theme's inks over it, and a small sheet that says where the code
  * is, asks for the camera when needed, and offers "Enter a code instead".
  *
  * The camera itself sits behind [preview], a composable slot, so screenshots and tests draw a fake
@@ -89,39 +88,16 @@ fun ScanQrScreen(
             )
         }
 
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                .heightIn(min = 56.dp)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TroupeIconButton(
-                icon = TroupeIcons.X,
-                contentDescription = ConnectCopy.CLOSE,
-                onClick = { onEvent(ScanQrEvent.Back) },
-                size = 48.dp,
-                iconSize = 22.dp,
-                tint = Color.White,
-            )
-            Text(
-                text = ConnectCopy.SCAN_QR,
-                style = TroupeTheme.typography.sheetTitle,
-                color = Color.White,
-                maxLines = 1,
-                modifier = Modifier.weight(1f).padding(start = 8.dp).semantics { heading() },
-            )
-            if (live && state.torchAvailable) {
-                TroupeIconButton(
-                    icon = TroupeIcons.Zap,
-                    contentDescription = if (state.torchOn) ConnectCopy.TORCH_OFF else ConnectCopy.TORCH_ON,
-                    onClick = { onEvent(ScanQrEvent.ToggleTorch) },
-                    modifier = if (state.torchOn) Modifier.background(Color.White.copy(alpha = 0.2f), TroupeRadii.Full) else Modifier,
-                    size = 48.dp,
-                    iconSize = 22.dp,
-                    tint = Color.White,
-                )
+        // The picture under it is dimmed in both themes.
+        TroupeTheme(dark = true, reducedMotion = TroupeTheme.reducedMotion) {
+            PageHeader(
+                ConnectCopy.SCAN_QR,
+                Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+                onBack = { onEvent(ScanQrEvent.Back) },
+            ) {
+                if (live && state.torchAvailable) {
+                    HeaderToggle(TroupeIcons.Zap, ConnectCopy.FLASHLIGHT, state.torchOn) { onEvent(ScanQrEvent.ToggleTorch) }
+                }
             }
         }
 
