@@ -134,6 +134,10 @@ crew-group-draft
 crew-group-empty
 crew-group-empty-rail
 crew-group-failed
+crew-group-files
+crew-group-files-box
+crew-group-files-missing
+crew-group-files-sending
 crew-group-kept
 crew-group-lead-removed
 crew-group-left
