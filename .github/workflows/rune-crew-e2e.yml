@@ -65,7 +65,12 @@ jobs:
         if: steps.compiled.outputs.cache-hit != 'true'
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
+          # Same list, in the same order, as the Rust Checks job that saves this cache.
+          # scripts/ci/rust-cache-paths.test.ts checks it.
+          workspaces: |
+            src-tauri
+            crates/troupe-update
+            crates/troupe-fuzzy
           shared-key: rust-checks
           save-if: false
 
