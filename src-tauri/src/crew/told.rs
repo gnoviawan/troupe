@@ -48,6 +48,11 @@ const TURNS: u32 = 19;
 /// How a member saves a note.
 const SAVE_A_NOTE: &str = "- <text> <!-- crew-note:<unique-id> added:<unix secs> -->";
 
+/// What is worth a note. Without this a member saves only what it is asked to.
+const WORTH_A_NOTE: &str = "Save, without being asked, what will still help you next month: how \
+                            the user wants things done, what they corrected, and the names, \
+                            prices and days that stay. Leave out what only this task needs.";
+
 /// What a member has to know in one of its chats, as it is now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Briefing {
@@ -236,9 +241,9 @@ impl Notes {
         format!(
             "<troupe-memory>\nThese are your notes as they are now, from MEMORY.md in your home \
              folder. They count until you are told of a change. To remember something new, append \
-             one line there as: {SAVE_A_NOTE}. Notes save immediately; never store secrets. If \
-             you ever do not find your role or your notes in this chat, read ROLE.md and MEMORY.md \
-             again.\n{warning}{}\n</troupe-memory>",
+             one line there as: {SAVE_A_NOTE}. Notes save immediately; never store secrets. \
+             {WORTH_A_NOTE} If you ever do not find your role or your notes in this chat, read \
+             ROLE.md and MEMORY.md again.\n{warning}{}\n</troupe-memory>",
             self.text
         )
     }
