@@ -1,4 +1,4 @@
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 
@@ -267,4 +267,58 @@ fn what_a_person_decided_is_never_only_a_count() {
     let rows = all(&requests, &[], None);
     let lines: Vec<usize> = days(&rows, |_| 0)[0].lines.iter().map(|line| line.rows().len()).collect();
     assert_eq!(lines, [1, 1, 1, 1, 2]);
+}
+
+fn job(id: &str, fields: &Value) -> CrewWork {
+    let mut out = json!({
+        "id": id, "rev": 1, "memberId": "bima", "chatId": "crew-bima", "turnId": "u1", "goal": "Five suppliers", "parts": [],
+        "state": "working", "phase": "round", "rounds": 2, "roundsMax": 10, "roundTurns": ["crew-r1", "crew-r2"], "workedMs": 0,
+        "answers": [], "createdAt": NOW - 9 * HOUR,
+    });
+    for (key, value) in fields.as_object().expect("fields") {
+        out[key] = value.clone();
+    }
+    serde_json::from_value(out).expect("a job")
+}
+
+/// Bima hands a part on in the round `round`.
+fn part(id: &str, round: &str, at: i64) -> Turn {
+    serde_json::from_value(json!({
+        "id": id, "seq": at, "createdAt": at, "finishedAt": at, "cause": "handoff", "state": "done", "requestId": "m1",
+        "memberId": "raka", "memberName": "Raka", "fromMemberId": "bima", "fromMemberName": "Bima", "fromTurnId": round,
+        "fromChatTurnId": format!("crew-{round}"),
+    }))
+    .expect("a turn")
+}
+
+#[test]
+fn a_job_is_one_row_however_many_rounds_it_took() {
+    let turns = [part("other", "t9", NOW - HOUR), part("two", "r2", NOW - 2 * HOUR), part("one", "r1", NOW - 3 * HOUR)];
+    let hand_offs = HandOffs::of(&turns, |_| None);
+    let runs = [run("first", "bima", "succeeded", NOW - 8 * HOUR)];
+    let feed = || feed(&[], &runs, &hand_offs, NOW, None, |_| None);
+    let listed = |work: &CrewWork, stand: Stand| {
+        let rows = with_jobs(feed(), &[(work, stand)], &turns, NOW);
+        ids(&rows).into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let work = job("job", &json!({"turnId": "routine-first"}));
+    assert_eq!(listed(&work, Stand::Works), ["other", "job"], "no run it began in, and no part of a round");
+    let ended = job("job", &json!({"turnId": "routine-first", "endedAt": NOW - HOUR / 2}));
+    assert_eq!(listed(&ended, Stand::Done), ["job", "other"], "it moves to its end");
+    assert_eq!(listed(&work, Stand::Quiet), ["other", "two", "one", "first"], "an offer has no row");
+}
+
+#[test]
+fn an_open_job_stays_in_the_feed_and_an_ended_one_goes_after_seven_days() {
+    let old = job("old", &json!({"createdAt": 5, "endedAt": 6}));
+    let of = |stand: Stand| with_jobs(Vec::new(), &[(&old, stand)], &[], NOW).len();
+    assert_eq!((of(Stand::NeedsYou), of(Stand::Done)), (1, 0));
+}
+
+#[test]
+fn a_job_is_in_the_segment_of_what_it_waits_for() {
+    let failed = job("job", &json!({"state": "halted", "why": "failed"}));
+    let takes = |stand: Stand| Filter::ALL.map(|filter| filter.takes(&Row { at: 1, what: What::Job(&failed, stand) }));
+    assert_eq!(takes(Stand::NeedsYou), [true, true, false, true]);
+    assert_eq!(takes(Stand::Asks), [true, false, false, false], "the request it waits for has its own row");
 }
