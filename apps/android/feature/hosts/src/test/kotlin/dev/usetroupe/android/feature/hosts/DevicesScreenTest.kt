@@ -3,6 +3,7 @@ package dev.usetroupe.android.feature.hosts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
@@ -17,6 +18,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.google.zxing.BinaryBitmap
@@ -292,5 +295,37 @@ class DevicesScreenTest {
         /** As long as a link over Troupe Connect gets. */
         val LINK = "https://app.example.dev/#pair=${"c".repeat(43)}&host=0f8c1f8e-3c1e-4a52-9a7e-2f1f8f6d9c11&key=${"k".repeat(43)}" +
             "&spki=${"S".repeat(122)}&relay=https%3A%2F%2Fconnect.example.dev"
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun onTheSmallestPhone() = everyPage("320", textScale = 1f)
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun atOneAndAHalfTheTextSize() = everyPage("150", textScale = 1.5f)
+
+    private val pages: Map<String, @Composable () -> Unit> = mapOf(
+        "devices" to @Composable { DevicesScreen(state) {} },
+        "devices-type" to @Composable { DevicesScreen(state.asking(firefox.copy(code = null, wrongCode = true))) {} },
+        "add-device" to @Composable { AddDeviceScreen(ready) {} },
+    )
+
+    /** The top of each page, and its end. */
+    private fun everyPage(size: String, textScale: Float) {
+        var name by mutableStateOf(pages.keys.first())
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, textScale)) {
+                TroupeTheme(dark = true, reducedMotion = true) { key(name) { pages.getValue(name)() } }
+            }
+        }
+        pages.keys.forEach { page ->
+            name = page
+            composeRule.waitForIdle()
+            composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/small/$size-$page.png")
+            repeat(4) { composeRule.onRoot().performTouchInput { swipeUp() } }
+            composeRule.waitForIdle()
+            composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/small/$size-$page-end.png")
+        }
     }
 }
