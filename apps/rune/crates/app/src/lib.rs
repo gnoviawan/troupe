@@ -676,6 +676,8 @@ mod updater_view;
 mod view;
 mod viewer_host;
 pub mod whats_new;
+#[cfg(all(test, not(target_os = "macos")))]
+mod window_buttons_tests;
 mod worktree_launch;
 #[cfg(test)]
 mod worktree_launch_tests;
