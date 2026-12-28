@@ -90,6 +90,20 @@ pub fn began_alone(turn_id: &str) -> bool {
     )
 }
 
+/// [`began_alone`] for work that a chat may do beside its turn, such as what a
+/// command brings that runs since a turn whose beginning the host lost in a
+/// restart. That asks, but a rule for it counts. Not in a chat `for_teammates`:
+/// a teammate that had lost it too may have handed over what it began by
+/// itself. Of the chat for a member's own ideas, the chat says that it is alone.
+#[must_use]
+pub fn may_be_alone(turn_id: &str, for_teammates: bool) -> bool {
+    match installed_work_for(turn_id) {
+        WorkFor::Alone => true,
+        WorkFor::Unknown => for_teammates,
+        WorkFor::Group(_) | WorkFor::NoGroup | WorkFor::Teammates(_) => false,
+    }
+}
+
 /// Whether work without a turn may be anyone's: the store of the groups did
 /// not open, and only that knows what a chat worked on.
 #[must_use]

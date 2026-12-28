@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use super::native_subagent_work_tests::{tells, Member, ALONE, CHAT, CHILD};
 use super::DriverState;
 use crate::acp::session::TurnEnd;
-use crate::crew::rooms::asks_first;
+use crate::crew::rooms::{asks_first, may_be_alone, reports_to};
 
 fn update(driver: &Mutex<DriverState>, update: Value) {
     let update = serde_json::from_value(update).unwrap();
@@ -36,6 +36,63 @@ fn asks(driver: &Mutex<DriverState>, session: &str) -> bool {
     beside.iter().any(|turn| asks_first(turn))
 }
 
+fn ends_the_command(driver: &Mutex<DriverState>) {
+    let done = json!({
+        "sessionUpdate": "tool_call_update", "toolCallId": "command", "status": "completed",
+    });
+    update(driver, done);
+}
+
+/// A sub-agent of a group's turn reported to the chat, which then starts a
+/// server for the user.
+#[tokio::test]
+async fn a_command_does_not_ask_for_what_was_reported_to_the_turn_that_began_it() {
+    let member = Member::new();
+    let [one, ..] = member.turns();
+    member.begins("own-1");
+    reports_to(CHAT, one);
+    let driver = Mutex::new(DriverState::new());
+    leaves_a_command(&driver);
+    assert!(asks(&driver, CHAT), "the report counts");
+    takes(&member, &driver, "own-2");
+    assert!(asks(&driver, CHAT), "until the end of the next turn");
+    takes(&member, &driver, "own-3");
+    assert!(!asks(&driver, CHAT), "the server runs for the user");
+}
+
+/// The command ends before its turn does, and the agent hears of that only in
+/// the next one.
+#[tokio::test]
+async fn a_command_that_ended_in_its_own_turn_counts_in_the_next_one() {
+    let member = Member::new();
+    let [one, ..] = member.turns();
+    member.begins(one);
+    let driver = Mutex::new(DriverState::new());
+    leaves_a_command(&driver);
+    ends_the_command(&driver);
+    member.ends(one);
+    takes(&member, &driver, "own-1");
+    assert!(asks(&driver, CHAT), "the next turn");
+    takes(&member, &driver, "own-2");
+    assert!(!asks(&driver, CHAT), "the turn after that");
+}
+
+/// The host restarted since the work began that left the command running.
+#[tokio::test]
+async fn a_command_of_lost_work_asks_and_a_rule_counts_for_it() {
+    let member = Member::new();
+    member.takes("subagent-wake-lost");
+    let driver = Mutex::new(DriverState::new());
+    leaves_a_command(&driver);
+    takes(&member, &driver, "own-1");
+    assert!(asks(&driver, CHAT));
+    let beside = driver.lock().works_beside(CHAT);
+    let any_alone = |in_teammates| beside.iter().any(|turn| may_be_alone(turn, in_teammates));
+    assert!(!any_alone(false));
+    assert!(any_alone(true), "a teammate may have begun it by itself");
+    assert!(may_be_alone(ALONE, false));
+}
+
 #[tokio::test]
 async fn a_command_of_a_turn_that_asked_has_later_turns_ask_too() {
     let member = Member::new();
@@ -49,10 +106,7 @@ async fn a_command_of_a_turn_that_asked_has_later_turns_ask_too() {
         for session in [CHAT, CHILD] {
             assert_eq!(asks(&driver, session), then, "{began}, {session}");
         }
-        let done = json!({
-            "sessionUpdate": "tool_call_update", "toolCallId": "command", "status": "completed",
-        });
-        update(&driver, done);
+        ends_the_command(&driver);
         assert_eq!(asks(&driver, CHAT), then, "{began}, it ended");
         // The agent may hear of the end only in the next turn.
         takes(&member, &driver, "own-2");

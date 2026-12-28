@@ -28,7 +28,7 @@ use serde_json::Value;
 
 use super::unprompted::is_subagent_update;
 use crate::acp::work_turn::WorkTurn;
-use crate::crew::rooms::reports_to;
+use crate::crew::rooms::{member_turn_of, reports_to};
 
 /// One command the agent left running, as clients see it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -109,9 +109,21 @@ enum EndSignal {
 struct Tracked {
     command: BackgroundCommand,
     end: EndSignal,
-    /// What a member's chat did when it left the command running. The agent
-    /// goes on with that once the command ends.
+    /// The turn of a member's chat that left the command running. The agent
+    /// goes on with that once the command ends. Not what a sub-agent reported
+    /// to the chat meanwhile: a server that is started anew in each turn would
+    /// hand that on without end.
     work: WorkTurn,
+}
+
+impl Tracked {
+    /// The chat may go on with what the command brought, until the end of its
+    /// next turn.
+    fn report_to(&self, session_id: &str) {
+        if let Some(turn) = self.work.get() {
+            reports_to(session_id, &turn);
+        }
+    }
 }
 
 /// A tool call seen but not finished: what it has shown so far.
@@ -152,7 +164,7 @@ impl Seen {
                 state: CommandState::Running,
             },
             end,
-            work: WorkTurn::of_chat(session_id),
+            work: WorkTurn::new(member_turn_of(session_id)),
         }
     }
 }
@@ -392,9 +404,14 @@ impl BackgroundCommands {
         let session = self.sessions.get_mut(session_id)?;
         session.seen.clear();
         let before = session.commands.len();
-        session
-            .commands
-            .retain(|tracked| tracked.command.state == CommandState::Running);
+        session.commands.retain(|tracked| {
+            let runs = tracked.command.state == CommandState::Running;
+            if !runs {
+                // The agent may hear of the end only in the turn that starts.
+                tracked.report_to(session_id);
+            }
+            runs
+        });
         (session.commands.len() != before).then(|| self.changed(session_id))
     }
 
@@ -467,10 +484,9 @@ fn end(session_id: &str, tracked: &mut Tracked, now_ms: u64) {
         "[acp] background command of tool call {} ended",
         tracked.command.tool_call_id
     );
-    // The agent may hear of it only in the next turn, which lists it no more.
-    if let Some(turn) = tracked.work.get() {
-        reports_to(session_id, &turn);
-    }
+    // For what the chat does or starts from here on. Work that is the chat's
+    // own by now is reported once `begin_turn` drops the row.
+    tracked.report_to(session_id);
 }
 
 #[cfg(test)]

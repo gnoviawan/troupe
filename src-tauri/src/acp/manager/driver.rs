@@ -857,7 +857,7 @@ pub(super) async fn drive_connection(
                     && (place_asks || child_asks || turn_id.as_deref().map_or(for_a_teammate, crate::crew::rooms::asks_first));
                 let (kind, tool_name, title, mut guard_context) = perm_state.lock().crew_tool_details(session_id.0.as_ref(), &tool_call);
                 guard_context.began_alone = member_id.is_some()
-                    && (is_own_idea || beside.iter().any(|turn| crate::crew::rooms::began_alone(turn))
+                    && (is_own_idea || beside.iter().any(|turn| crate::crew::rooms::may_be_alone(turn, for_a_teammate))
                         || turn_id.as_deref().map_or_else(crate::crew::rooms::cannot_tell_work, crate::crew::rooms::began_alone));
                 guard_context.own_tool = crate::crew::host_tools::never_asks(tool_call.meta.as_ref());
                 let kind = kind.and_then(|k| serde_json::to_value(k).ok()).and_then(|v| v.as_str().map(str::to_string));

@@ -33,8 +33,9 @@ pub use hand_offs::HandOffError;
 mod in_chat;
 pub(crate) use in_chat::{
     asks_first, at_work_in, began_alone, cannot_tell_work, chat_turn_of, goes_on_with,
-    helper_works, installed_work_for, is_for_a_group, member_turn_of, open_work_asks_for,
-    reported_in, reports_to, turn_asks_for, wakes_for, work_turn, AsksFor, WorkFor,
+    helper_works, installed_work_for, is_for_a_group, may_be_alone, member_turn_of,
+    open_work_asks_for, reported_in, reports_to, turn_asks_for, wakes_for, work_turn, AsksFor,
+    WorkFor,
 };
 mod late;
 pub(crate) use late::shown_in;
