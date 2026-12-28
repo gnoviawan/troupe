@@ -182,3 +182,23 @@ fn an_empty_comment_goes_without_the_text_after_it() {
     ed.apply(Command::ToggleBlockComment(Some("css")), 0.0);
     assert_eq!(ed.text(), "a{}");
 }
+
+#[test]
+fn replacing_nothing_still_moves_the_caret() {
+    let mut ed = editor("abc", 3);
+    ed.replace(0..0, "", 0.0);
+    assert_eq!((ed.selection(), ed.can_undo()), (Selection::caret(0), false));
+}
+
+#[test]
+fn many_lines_go_back_at_once() {
+    let text = "        ab\n".repeat(50_000);
+    let mut ed = Editor::new(&text);
+    ed.apply(Command::SelectAll, 0.0);
+    for i in 0..4 {
+        ed.apply(Command::Outdent, 0.1 * f64::from(i));
+    }
+    assert_eq!(ed.text(), "ab\n".repeat(50_000));
+    ed.apply(Command::Undo, 9.0);
+    assert_eq!(ed.text(), text);
+}
