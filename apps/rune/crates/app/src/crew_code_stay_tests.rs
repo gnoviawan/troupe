@@ -113,13 +113,14 @@ fn press(rt: &mut Runtime<State>, path: &str) -> bool {
     true
 }
 
-/// Code is still there, or the control said Crew and there is a way back.
+/// Code is still there, or the control said Crew. One that opens a page there has a way back; one
+/// that opens the whole workspace goes to the page that was last open in it.
 fn stayed(rt: &Runtime<State>, said: &str, start: &str) -> bool {
     if rt.state.crew.mode == WorkspaceMode::Code {
         return true;
     }
     assert!(said.contains("Crew"), "\"{said}\" on {start} leaves Code without a word");
-    assert!(rt.state.page_from_code().is_some(), "\"{said}\" on {start} has no way back to Code");
+    assert!(rt.state.page_from_code().is_some() || said.contains("Crew workspace"), "\"{said}\" on {start} has no way back to Code");
     false
 }
 
