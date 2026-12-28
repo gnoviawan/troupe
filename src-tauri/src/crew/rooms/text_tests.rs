@@ -83,6 +83,9 @@ fn a_member_reads_who_is_there_and_what_was_said() {
              Everyone here and the user read what the others post. Do not repeat or sum up what \
              somebody already wrote, unless you are asked to. Add what is new, correct what \
              is wrong, or say in one sentence that nothing is missing. Answer only your own part.\n\
+             You may be working in another chat at the same moment. Read a file again before \
+             you change it, and keep this group's files in `groups/launch/`. Only add lines to \
+             `MEMORY.md`, do not write it anew.\n\
              The user does not see this block.\n\
              </troupe-group>"
         )

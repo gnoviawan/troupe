@@ -7,7 +7,9 @@
 //! no agent can resume it: a new chat is opened and recorded instead. The
 //! unused personal chat is left as it is, bound to no member and in no chat
 //! list; one for another place is deleted. Another place also gets a new chat
-//! when the member's agent changed since, and the old one stays to be read.
+//! when the member's agent changed since, and the old one stays to be read. It
+//! begins with the account, model, thinking and mode the member has then; what
+//! is picked for the personal chat later does not reach it yet.
 //!
 //! From the moment the agent has the chat until the record does, the chat has
 //! a seat in the index ([`super::seats`]), so nothing it asks for meanwhile is
@@ -147,20 +149,24 @@ pub(crate) async fn open_place_chat(
             log::warn!("[crew] the home of {id} could not be made ready: {error}");
             CrewError::Io(format!("the home of {id} could not be made ready: {error}"))
         })?;
+    // A chat for another place runs on the account of the personal one.
+    let shares_account = member.chat_id.clone().filter(|_| !place.is_personal());
     let cwd = crate::path_validation::strip_verbatim_prefix(&home.to_string_lossy()).into_owned();
     let OpenedChat { agent_id, created } = open_host_chat_resolving(
         acp,
         config,
         SpawnScope {
             project_id: None,
-            chat: LaunchChat::None,
+            chat: shares_account.clone().map_or(LaunchChat::None, |chat| {
+                LaunchChat::Existing(SessionId(chat))
+            }),
         },
         cwd,
         |agent| acp.mcp_servers_for_ids(&member.mcp_servers, Some(agent)),
         SessionCreationContext {
             project_id: Some(UNASSIGNED_PROJECT_ID.to_string()),
             home_chat: Some(home),
-            ask_rules: opening_ask_rules(&member),
+            ask_rules: opening_ask_rules(&view.state, &member, place),
             ..SessionCreationContext::default()
         },
         "crew",
@@ -172,6 +178,12 @@ pub(crate) async fn open_place_chat(
     })?;
     let chat = created.session_id;
     let _seat = store.seat_opening(&chat.0, &id, hire, place);
+    if let Some(personal) = &shares_account {
+        acp.claude_agent().share_chat_account(personal, &chat.0);
+        acp.codex_agent().share_chat_account(personal, &chat.0);
+        acp.antigravity_agent()
+            .share_chat_account(personal, &chat.0);
+    }
     save_member_apps(acp, &member, &chat.0).await;
     apply_brain(
         acp,

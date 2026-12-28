@@ -2,8 +2,9 @@
 //! [`CrewGroup`](crate::crew::CrewGroup), a transcript the host keeps
 //! ([`store`]) and an engine that runs its turns ([`engine`]).
 //!
-//! A member answers in its own home chat, so its role, memory, apps and
-//! approval rules apply there; what it said is copied into the transcript.
+//! A member answers in the chat it has for that group, with its role, memory,
+//! apps and approval rules; what it said is copied into the transcript. Its
+//! personal chat gets nothing of it and stays free meanwhile.
 //! A turn is one piece of work by one member. Members hand work to each other
 //! with the host MCP tool `crew_hand_off`, in a group and outside one.
 //!
@@ -33,8 +34,8 @@ pub use sink::RoomsSink;
 
 pub(crate) use engine::{
     asks_first, began_alone, cannot_tell_work, chat_turn_of, helper_works, installed_work_for,
-    is_for_a_group, member_turn_of, news_for, open_work_asks_for, turn_asks_for, wakes_for,
-    was_stopped, work_turn, AsksFor, News, WorkFor,
+    is_for_a_group, member_turn_of, news_for, open_work_asks_for, shown_in, turn_asks_for,
+    wakes_for, was_stopped, work_turn, AsksFor, News, WorkFor,
 };
 
 use crate::acp::AcpManager;

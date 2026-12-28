@@ -75,7 +75,9 @@ pub use model::{
 pub(crate) use open_agents::{is_for_places, room_to_reopen, IDLE_WINDOW as PLACE_IDLE_WINDOW};
 pub use reopen::{reopen_cwd, reopen_home, CrewReopen};
 pub(crate) use seats::is_over;
-pub use seats::{is_place_chat, place_title, NOT_THE_PERSONAL_CHAT, ONLY_THE_HOST_DELETES};
+pub use seats::{
+    is_place_chat, place_title, NOT_THE_PERSONAL_CHAT, ONLY_THE_HOST_DELETES, ONLY_THE_HOST_WRITES,
+};
 pub use store::{CrewStore, CrewView};
 pub(crate) use tool_name::word_parts;
 pub use turns::{EndedChat, NotAdmitted, PausedTurn};

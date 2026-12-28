@@ -13,7 +13,8 @@ use serde_json::{json, Value};
 use super::asking::opening_ask_rules;
 use super::cannot_ask::CannotAskWhy;
 use super::chat::open_member_chat;
-use super::model::CrewMember;
+use super::model::{CrewMember, CrewState};
+use super::place::Place;
 use super::rooms::store::{RoomStore, DB_FILE_NAME};
 use super::rooms::{test_install, RoomsEngine, RoomsSink};
 use super::store::CrewStore;
@@ -853,7 +854,7 @@ fn a_chat_is_opened_to_ask_about_what_its_member_asks_about() {
         let mut member = test_member("ana");
         member.approvals = approvals;
         member.brain.mode = mode.map(str::to_string);
-        opening_ask_rules(&member)
+        opening_ask_rules(&CrewState::default(), &member, &Place::Personal)
     };
     assert_eq!(rules(Ask, None), AskRules::All);
     assert_eq!(rules(Ask, Some("bypassPermissions")), AskRules::All);
@@ -861,4 +862,23 @@ fn a_chat_is_opened_to_ask_about_what_its_member_asks_about() {
     assert_eq!(rules(Ask, Some("auto")), AskRules::AllButEdits);
     assert_eq!(rules(AllowAll, None), AskRules::NoTimers);
     assert_eq!(rules(AllowAll, Some("default")), AskRules::NoTimers);
+
+    // The chat for a group also asks when the group has its members ask.
+    let in_group = |approvals: &str| {
+        let group = json!({
+            "id": "shop", "name": "Shop team", "members": ["ana"], "approvals": approvals
+        });
+        let crew = CrewState {
+            groups: vec![serde_json::from_value(group).unwrap()],
+            ..CrewState::default()
+        };
+        let mut member = test_member("ana");
+        member.approvals = AllowAll;
+        let shop = Place::Group {
+            id: "shop".to_string(),
+        };
+        opening_ask_rules(&crew, &member, &shop)
+    };
+    assert_eq!(in_group("ask"), AskRules::All);
+    assert_eq!(in_group("allowAll"), AskRules::NoTimers);
 }

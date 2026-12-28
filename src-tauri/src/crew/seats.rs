@@ -275,11 +275,18 @@ pub(crate) fn is_over(chat: &str) -> bool {
         .is_some_and(|seat| seat.stand != Stand::Open)
 }
 
-/// The code of a refused try to delete a chat only the host may delete.
+/// The code of a refused try to delete, switch or write in a chat that only the
+/// host may.
 pub const NOT_THE_PERSONAL_CHAT: &str = "not_the_personal_chat";
-/// What it says.
+/// What it says for a delete.
 pub const ONLY_THE_HOST_DELETES: &str =
     "Troupe keeps this chat for a crew member, so it cannot be deleted here.";
+/// What it says for a message or another agent. The places where a person's
+/// words come in ask [`is_place_chat`]; admission does not, because a group's
+/// message and an edited draft are a person's words too.
+pub const ONLY_THE_HOST_WRITES: &str =
+    "This is where a crew member works for a group. Write in the group, or in the member's own \
+     chat.";
 
 #[cfg(test)]
 #[path = "seats_tests.rs"]

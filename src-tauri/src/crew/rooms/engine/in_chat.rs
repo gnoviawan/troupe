@@ -14,7 +14,7 @@ use crate::acp::work_turn::WorkTurn;
 use crate::automation::initiative::is_begun_alone;
 use crate::crew::follow_up::EDIT_TURN;
 use crate::crew::rooms::installed;
-use crate::crew::rooms::model::{turn_of_chat_turn, TurnState};
+use crate::crew::rooms::model::{chat_turn_id, turn_of_chat_turn, TurnState};
 use crate::crew::rooms::sink::{goes_on, How};
 use crate::crew::rooms::steps::{steps, Step};
 use crate::crew::rooms::store::cut;
@@ -202,7 +202,7 @@ pub fn member_turn_of(chat: &str) -> Option<String> {
 }
 
 /// The turn whose request the user edited when `turn` hands the edit over.
-fn before_edit(turn: String) -> String {
+pub(super) fn before_edit(turn: String) -> String {
     let request = turn.strip_prefix(EDIT_TURN);
     let edited = request.and_then(|request| {
         let rooms = installed().map(|rooms| Arc::clone(&rooms.crew));
@@ -323,22 +323,39 @@ impl RoomsEngine {
     }
 
     /// A question was raised, answered or withdrawn in `chat`: the turn it
-    /// works on shows the oldest one of its own that waits.
+    /// works on shows the oldest one of its own that waits. Late work shows the
+    /// oldest of the chat, which has no other work then.
     pub(crate) fn question_changed(&self, chat: &str) {
-        let Some(root) = self.sink.open_root(chat) else {
-            return;
+        let questions = self.relay.question_rendezvous();
+        let late = self.sink.late(chat);
+        let is_late = late.is_some();
+        let asks_now = || {
+            let questions = questions.as_ref();
+            questions.is_some_and(|questions| !questions.pending_requests(chat).is_empty())
         };
-        let Some(turn) = turn_of_chat_turn(&root) else {
+        let entry = match late {
+            Some(late) => late.entry.or_else(|| {
+                // Only a question makes the entry, not the end of one.
+                asks_now().then(|| self.late_entry(chat)).flatten()
+            }),
+            None => self
+                .sink
+                .open_root(chat)
+                .and_then(|root| turn_of_chat_turn(&root).map(str::to_string)),
+        };
+        let Some(turn) = entry else {
             return;
         };
         let changed = {
             // Whoever stores last has read last.
             let _one_at_a_time = self.questions.lock();
-            let waiting = self
-                .relay
-                .question_rendezvous()
-                .and_then(|questions| questions.oldest_of_turn(chat, &root));
-            self.show_question(turn, waiting.as_ref().map(question))
+            let waiting = questions.as_ref().and_then(|questions| {
+                if is_late {
+                    return questions.pending_requests(chat).into_iter().next();
+                }
+                questions.oldest_of_turn(chat, &chat_turn_id(&turn))
+            });
+            self.show_question(&turn, waiting.as_ref().map(question))
         };
         match changed {
             Ok(Some(changed)) => self.send_changes(&[changed]),

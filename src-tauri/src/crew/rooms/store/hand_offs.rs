@@ -477,7 +477,7 @@ impl RoomStore {
             changed.extend(change_turn(
                 &tx,
                 &id,
-                "can_continue = 0, waiting = NULL,
+                "can_continue = 0, waiting = NULL, waits_for = NULL,
                  finished_at = CASE state WHEN 'queued' THEN ?3 ELSE finished_at END,
                  state = CASE state WHEN 'queued' THEN 'stopped' ELSE state END",
                 "can_continue",
@@ -701,7 +701,7 @@ pub(super) fn give_back(tx: &Transaction<'_>, turn: &Turn, now: i64) -> Result<(
     }
     if matches!(turn.cause, Cause::Handoff | Cause::Replies) && is_capped(tx, &turn.request_id)? {
         tx.execute(
-            "UPDATE entry SET state = 'stopped', waiting = NULL, finished_at = ?2 WHERE id = ?1",
+            "UPDATE entry SET state = 'stopped', waiting = NULL, waits_for = NULL, finished_at = ?2 WHERE id = ?1",
             params![turn.id, now],
         )?;
     }
@@ -726,7 +726,7 @@ fn cap(tx: &Transaction<'_>, request: &str, limit: Refused, now: i64) -> Result<
         dropped.extend(change_turn(
             tx,
             &id,
-            "state = 'stopped', waiting = NULL, finished_at = ?3",
+            "state = 'stopped', waiting = NULL, waits_for = NULL, finished_at = ?3",
             "state = 'queued'",
             &[&now],
         )?);

@@ -121,6 +121,12 @@ pub fn group_block(
     }
     block.push_str(&asked_too(also_asked, shown));
     block.push_str(ADD_ONLY);
+    block.push_str(&format!(
+        "\nYou may be working in another chat at the same moment. Read a file again before you \
+         change it, and keep this group's files in `groups/{}/`. Only add lines to `MEMORY.md`, do \
+         not write it anew.",
+        group.id
+    ));
     block.push_str("\nThe user does not see this block.\n</");
     block.push_str(BLOCK);
     block.push('>');

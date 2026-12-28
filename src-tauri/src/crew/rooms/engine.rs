@@ -1,6 +1,7 @@
 //! Runs the turns of every group. A turn is queued in the store, taken when
-//! its member is free, run in that member's home chat, and ended with what
-//! the member said there.
+//! its member is free, run in the chat the member has for that group, and ended
+//! with what the member said there. What happens in between, in order, is in
+//! [`deliver`].
 //!
 //! The queue stays closed until the turns a stopped host left running have
 //! ended in the store. Then nothing polls: it is looked at when a turn is
@@ -16,12 +17,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1::StopReason;
 use parking_lot::Mutex;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 mod clean_up;
+mod deliver;
 mod elsewhere;
 pub(crate) use elsewhere::{news_for, News};
 mod hand_offs;
@@ -32,23 +33,22 @@ pub(crate) use in_chat::{
     is_for_a_group, member_turn_of, open_work_asks_for, turn_asks_for, wakes_for, was_stopped,
     work_turn, AsksFor, WorkFor,
 };
+mod late;
+pub(crate) use late::shown_in;
 mod moves;
 
 use super::model::{
-    chat_turn_id, End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Waiting, MAX_MENTIONS,
+    End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Wait, Waiting, MAX_MENTIONS,
     MAX_MESSAGE_BYTES,
 };
 use super::sink::RoomsSink;
 use super::store::{RoomStore, Scope};
 use super::watch;
-use crate::acp::host_mcp::chat_reader::turn_reply;
 use crate::acp::AcpManager;
-use crate::crew::asking::CannotAsk;
-use crate::crew::place::Place;
-use crate::crew::post::{self, is_paused, OwnedResolver, StartError, Started};
+use crate::crew::post::{is_paused, OwnedResolver};
 use crate::crew::store::now_ms;
-use crate::crew::{CrewError, CrewMember, CrewState, CrewStore, CrewView, MemberId};
-use crate::web::prompt_turn::{complete_prompt_turn, TurnOrigin};
+use crate::crew::{CrewError, CrewMember, CrewState, CrewStore, CrewView};
+use crate::web::prompt_turn::TurnOrigin;
 use crate::web::WsRelaySink;
 
 /// The least time between two deltas of all groups.
@@ -75,7 +75,7 @@ struct Active {
 enum Outcome {
     Ended(End),
     /// The chat never got it.
-    Wait(Waiting),
+    Wait(Wait),
 }
 
 /// A try that is over.
@@ -96,6 +96,8 @@ pub struct RoomsEngine {
     resolve: OwnedResolver,
     /// Held to read what a chat waits on and store it.
     questions: Mutex<()>,
+    /// Held to give late work its entry.
+    showing: Mutex<()>,
     prompts: Mutex<in_chat::Prompts>,
     /// The turns a stopped host left running have ended.
     open: AtomicBool,
@@ -136,6 +138,7 @@ impl RoomsEngine {
             sink,
             resolve,
             questions: Mutex::default(),
+            showing: Mutex::default(),
             prompts: Mutex::default(),
             open: AtomicBool::new(false),
             due: Arc::default(),
@@ -414,6 +417,7 @@ impl RoomsEngine {
         // First: a turn that is over because of the crew keeps that reason.
         let is_clean = self.clean_up();
         self.save_again();
+        self.end_late();
         let followed = self.follow_up(&self.crew.state());
         let queued = match self.store.queued() {
             Ok(queued) => queued,
@@ -462,7 +466,7 @@ impl RoomsEngine {
         if turn.cause.origin() == TurnOrigin::Host && is_paused(crew, &member.id) {
             return self.store.set_waiting(&turn.id, Waiting::Paused);
         }
-        let chat = member.chat_id.as_deref();
+        let chat = crew.chat_in(member, &turn.place());
         if chat.is_some_and(|chat| self.sink.is_busy(chat)) {
             return self.store.set_waiting(&turn.id, Waiting::Busy);
         }
@@ -515,8 +519,10 @@ impl RoomsEngine {
         let look_again = match &outcome {
             Outcome::Ended(_) => true,
             // The chat got free while this tried, and that wake is spent.
-            Outcome::Wait(Waiting::Busy) => self.sink.times_freed() != freed,
-            Outcome::Wait(Waiting::Paused) => !is_paused(&self.crew.state(), &turn.member_id),
+            Outcome::Wait(wait) => match wait.waiting {
+                Waiting::Busy => self.sink.times_freed() != freed,
+                Waiting::Paused => !is_paused(&self.crew.state(), &turn.member_id),
+            },
         };
         let (tried, saved) = {
             let mut active = self.active.lock();
@@ -545,7 +551,7 @@ impl RoomsEngine {
                 self.store
                     .finish(&tried.turn, TurnState::Running, end, tried.at)
             }
-            Outcome::Wait(waiting) => self.store.requeue(&tried.turn, waiting, tried.at),
+            Outcome::Wait(wait) => self.store.requeue(&tried.turn, wait, tried.at),
         }
     }
 
@@ -589,168 +595,6 @@ impl RoomsEngine {
         for tried in unsaved {
             let saved = self.save(&tried);
             self.settle(tried, saved);
-        }
-    }
-
-    async fn deliver(&self, turn: &Turn, cancel: &CancellationToken) -> Outcome {
-        let started = match self.post(turn, cancel).await {
-            Ok(started) => started,
-            Err(outcome) => return outcome,
-        };
-        let Some(running) = started.running else {
-            log::warn!("[crew-rooms] the chat already had turn {}", turn.id);
-            return Outcome::Ended(End::Failed("turn_failed"));
-        };
-        let chat = &started.chat.0;
-        match self.store.accepted(&turn.id, chat) {
-            Ok(Some(turn)) => {
-                log_turn("started", &turn);
-                self.send_changes(&[turn]);
-            }
-            Ok(None) => {}
-            Err(error) => {
-                log::warn!(
-                    "[crew-rooms] the chat of turn {} was not saved: {error}",
-                    turn.id
-                );
-                // Saved with the end instead.
-                if let Some(active) = self.active.lock().get_mut(&turn.member_id) {
-                    active.unsaved_chat = Some(chat.clone());
-                }
-            }
-        }
-        let end = self.sink.end_of(chat, &chat_turn_id(&turn.id));
-        // Detached: a turn that outlives the wait still ends and frees the
-        // chat.
-        let acp = Arc::clone(&self.acp);
-        let mut ending = tokio::spawn(async move { complete_prompt_turn(&acp, running).await });
-        let time_limit = tokio::time::sleep(MAX_RUN);
-        tokio::pin!(time_limit);
-        let mut asked_to_stop = false;
-        let ended = loop {
-            tokio::select! {
-                // A turn that ended is not cancelled: the chat may already
-                // run the next one.
-                biased;
-                ended = &mut ending => break ended,
-                () = cancel.cancelled(), if !asked_to_stop => {
-                    asked_to_stop = true;
-                    self.stop_chat(turn, &started.agent, &started.chat).await;
-                }
-                () = &mut time_limit => return Outcome::Ended(End::Failed("still_working")),
-            }
-        };
-        let cut_off = !matches!(&ended, Ok(Ok(reason)) if *reason != StopReason::Cancelled);
-        if cut_off && !self.is_shutting_down() {
-            let moved = tokio::select! {
-                moved = self.after_move(turn, chat, end, cancel) => moved,
-                () = &mut time_limit => Some(End::Failed("still_working")),
-            };
-            if let Some(end) = moved {
-                return Outcome::Ended(end);
-            }
-        }
-        Outcome::Ended(match ended {
-            Ok(Ok(reason)) if reason != StopReason::Cancelled => {
-                End::Done(self.reply(turn, chat, chat_turn_id(&turn.id)).await)
-            }
-            _ if self.is_shutting_down() => End::Failed("host_stopped"),
-            // Someone stopped it, here or in the chat itself.
-            Ok(Ok(_)) => End::Stopped,
-            Ok(Err(_)) | Err(_) => End::Failed("turn_failed"),
-        })
-    }
-
-    /// Hands the turn to the member's chat, with one try at a busy one.
-    async fn post(&self, turn: &Turn, cancel: &CancellationToken) -> Result<Started, Outcome> {
-        let failed = |reason| Outcome::Ended(End::Failed(reason));
-        let member = MemberId::parse(&turn.member_id).map_err(|_| failed("member_gone"))?;
-        let refused = |error| self.not_started(error);
-        // First, because the text depends on what the chat holds.
-        let opened = post::open(
-            &self.acp,
-            &self.crew,
-            &member,
-            // Until each group has its own chats.
-            &Place::Personal,
-            self.resolve.as_ref(),
-            turn.cause.origin(),
-        )
-        .await
-        .map_err(refused)?;
-        if opened.is_new {
-            log::info!("[crew-rooms] turn {} begins a new chat", turn.id);
-        }
-        let (content, record) = self.texts(turn, &opened.chat.0).map_err(failed)?;
-        let request = post::Turn {
-            content,
-            record,
-            turn_id: chat_turn_id(&turn.id),
-            origin: turn.cause.origin(),
-            sent_for: Some(turn.sent_for()),
-            max_wait: Duration::ZERO,
-            still_wanted: None,
-        };
-        post::send(
-            &self.acp,
-            &self.relay,
-            &self.crew,
-            &member,
-            opened,
-            request,
-            cancel,
-        )
-        .await
-        .map_err(refused)
-    }
-
-    /// What becomes of a turn that did not start.
-    fn not_started(&self, error: StartError) -> Outcome {
-        let failed = |reason| Outcome::Ended(End::Failed(reason));
-        match error {
-            StartError::Busy => Outcome::Wait(Waiting::Busy),
-            StartError::Paused => Outcome::Wait(Waiting::Paused),
-            StartError::Cancelled => Outcome::Ended(End::Stopped),
-            StartError::MemberGone => failed("member_gone"),
-            // The agent went down with the host.
-            StartError::Unavailable(_) | StartError::CannotAsk(_) if self.is_shutting_down() => {
-                failed("host_stopped")
-            }
-            StartError::CannotAsk(_) => failed(CannotAsk::REASON),
-            StartError::Unavailable(reason) => failed(reason),
-        }
-    }
-
-    /// Cancels the turn in its chat, when that is what the chat runs. The
-    /// chat's driver compares the turn again as it cancels.
-    async fn stop_chat(
-        &self,
-        turn: &Turn,
-        agent: &crate::acp::AgentId,
-        chat: &crate::acp::SessionId,
-    ) {
-        if self.sink.running_turn(&chat.0) != Some(chat_turn_id(&turn.id)) {
-            return;
-        }
-        let turn_id = chat_turn_id(&turn.id);
-        let cancelled = self.acp.cancel_turn(agent, chat.clone(), turn_id).await;
-        if cancelled.is_err() {
-            log::warn!("[crew-rooms] turn {} did not take the cancel", turn.id);
-        }
-    }
-
-    /// What this turn said in the chat's turn `chat_turn`, not an earlier one.
-    async fn reply(&self, turn: &Turn, chat: &str, chat_turn: String) -> Option<String> {
-        let persistence = self.acp.persistence()?;
-        match turn_reply(&persistence, chat, chat_turn).await {
-            Ok(reply) => reply.filter(|text| !text.trim().is_empty()),
-            Err(_) => {
-                log::warn!(
-                    "[crew-rooms] the reply of turn {} could not be read",
-                    turn.id
-                );
-                None
-            }
         }
     }
 

@@ -25,9 +25,11 @@ pub use elsewhere::{AskedBy, Did, Elsewhere, MAX_QUOTED};
 mod hand_offs;
 pub use hand_offs::Ask;
 use hand_offs::UNREPORTED;
+mod late;
+pub use late::Late;
 
 use super::model::{
-    chat_turn_id, Cause, End, Entry, Message, NewTurn, Target, Turn, TurnState, Waiting,
+    chat_turn_id, Cause, End, Entry, Message, NewTurn, Target, Turn, TurnState, Wait,
     MAX_REPLY_BYTES,
 };
 use crate::automation::model::wire_name;
@@ -128,6 +130,14 @@ CREATE TABLE chat_mark (
     told_rev INTEGER NOT NULL
 );
 CREATE INDEX idx_entry_member_posted ON entry(member_id, posted_rev);
+"#,
+    // `follows` marks late work with the turn it goes on after; empty when that
+    // is not known. `waits_for` says what a busy turn waits for when that is
+    // not its member. Both are columns and no new words: an older host cannot
+    // read a row with a `cause` or a `waiting` it does not know.
+    r#"
+ALTER TABLE entry ADD COLUMN follows TEXT;
+ALTER TABLE entry ADD COLUMN waits_for TEXT;
 "#,
 ];
 
@@ -369,7 +379,7 @@ impl RoomStore {
     pub fn claim(&self, id: &str, now: i64) -> Result<Option<Turn>> {
         self.change_and(
             id,
-            "state = 'running', waiting = NULL, started_at = ?3, start_rev = ?2",
+            "state = 'running', waiting = NULL, waits_for = NULL, started_at = ?3, start_rev = ?2",
             "state = 'queued'",
             &[&now],
             hand_offs::begin_report,
@@ -388,22 +398,30 @@ impl RoomStore {
 
     /// Puts a running turn that never reached the chat back. When its request
     /// reached a limit meanwhile, it ends as the queued ones did.
-    pub fn requeue(&self, id: &str, waiting: Waiting, now: i64) -> Result<Option<Turn>> {
+    pub fn requeue(&self, id: &str, wait: impl Into<Wait>, now: i64) -> Result<Option<Turn>> {
+        let wait = wait.into();
         self.change_and(
             id,
-            "state = 'queued', waiting = ?3, started_at = NULL",
+            "state = 'queued', waiting = ?3, waits_for = ?4, started_at = NULL",
             "state = 'running'",
-            &[&wire_name(&waiting)],
+            &[
+                &wire_name(&wait.waiting),
+                &wait.waits_for.as_ref().map(wire_name),
+            ],
             |tx, turn| hand_offs::give_back(tx, turn, now),
         )
     }
 
-    pub fn set_waiting(&self, id: &str, waiting: Waiting) -> Result<Option<Turn>> {
+    pub fn set_waiting(&self, id: &str, wait: impl Into<Wait>) -> Result<Option<Turn>> {
+        let wait = wait.into();
         self.change(
             id,
-            "waiting = ?3",
-            "state = 'queued' AND waiting IS NOT ?3",
-            &[&wire_name(&waiting)],
+            "waiting = ?3, waits_for = ?4",
+            "state = 'queued' AND (waiting IS NOT ?3 OR waits_for IS NOT ?4)",
+            &[
+                &wire_name(&wait.waiting),
+                &wait.waits_for.as_ref().map(wire_name),
+            ],
         )
     }
 
@@ -430,7 +448,7 @@ impl RoomStore {
         self.change_and(
             id,
             "state = ?3, text = ?4, truncated = ?5, reason = ?6, finished_at = ?7, waiting = NULL,
-             question_json = NULL, posted_rev = CASE ?3 WHEN 'done' THEN ?2 END",
+             waits_for = NULL, question_json = NULL, posted_rev = CASE ?3 WHEN 'done' THEN ?2 END",
             "state = ?8",
             &[
                 &wire_name(&state),
@@ -661,7 +679,7 @@ fn read_sent(db: &Connection, group: &str, command: &str) -> Result<Vec<Entry>> 
     let mut query = db.prepare_cached(
         "SELECT * FROM entry WHERE request_id = (
              SELECT id FROM entry WHERE command_id = ?1 AND kind = 'message' AND group_id = ?2)
-         AND (kind = 'message' OR (cause = 'message' AND retry_of IS NULL))
+         AND (kind = 'message' OR (cause = 'message' AND retry_of IS NULL AND follows IS NULL))
          ORDER BY seq",
     )?;
     let entries = query
@@ -725,10 +743,12 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         truncated: row.get("truncated")?,
         state: word(row, "state")?.unwrap_or(TurnState::Failed),
         waiting: word(row, "waiting")?,
+        waits_for: word(row, "waits_for")?,
         reason: row.get("reason")?,
         question: parse(row, "question_json")?,
         can_continue: row.get("can_continue")?,
         retry_of: row.get("retry_of")?,
+        follows: row.get("follows")?,
         chat_id: row.get("chat_id")?,
         chat_turn_id: row.get("chat_turn_id")?,
         from_chat_turn_id: row.get("from_chat_turn_id")?,

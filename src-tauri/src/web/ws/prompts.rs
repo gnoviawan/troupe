@@ -64,6 +64,13 @@ pub(super) async fn accept_send_prompt(
             format!("malformed send_prompt payload (want agentId, sessionId, text|content, turnId?): {error}"),
         )
     })?;
+    if crate::crew::is_place_chat(&parsed.session_id.0) {
+        return Err(WsReply::err_with_code(
+            id,
+            crate::crew::NOT_THE_PERSONAL_CHAT,
+            crate::crew::ONLY_THE_HOST_WRITES,
+        ));
+    }
     let content = match (parsed.content, parsed.text) {
         (Some(blocks), _) if !blocks.is_empty() => blocks,
         (_, Some(text)) if !text.trim().is_empty() => {

@@ -987,6 +987,11 @@ pub(super) async fn drive_connection(
                 // user. A turn that ended between registering and recording
                 // drained an id the ledger did not hold yet; expire it now.
                 if let Some(store) = &crew {
+                    // What a group's chat asks in late work shows there, not at
+                    // the turn that ended.
+                    if let Some(entry) = crate::crew::rooms::shown_in(&session_string) {
+                        store.requests.show_in(&request_id, entry);
+                    }
                     store.requests.record_delivery(crew_request, || perm_state.lock().has_pending_permission(&request_id));
                 }
                 let event = events::PermissionRequestEvent {

@@ -484,6 +484,13 @@ pub(super) async fn handle_record_agent_switch(
             "sessionId and toConfigId are required",
         );
     }
+    if crate::crew::is_place_chat(&parsed.session_id) {
+        return WsReply::err_with_code(
+            id,
+            crate::crew::NOT_THE_PERSONAL_CHAT,
+            crate::crew::ONLY_THE_HOST_WRITES,
+        );
+    }
     let Some(persistence) = relay.persistence() else {
         return WsReply::err(
             id,
