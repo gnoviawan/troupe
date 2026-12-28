@@ -27,14 +27,14 @@ pub enum Motion {
 
 /// `CharCategory`; a line break is a space.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Group {
+pub(crate) enum Group {
     Space,
     Word,
     Other,
 }
 
 /// What the character in `from..to` is, of which one part decides.
-fn group(text: &Rope, from: usize, to: usize) -> Group {
+pub(crate) fn group(text: &Rope, from: usize, to: usize) -> Group {
     let mut chars = text.slice(from..to).chars();
     if chars.clone().all(char::is_whitespace) {
         Group::Space

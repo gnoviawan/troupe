@@ -533,7 +533,13 @@ impl Editors {
         let has_folds = self.panes.get(path).is_some_and(|p| !p.closed.is_empty());
         let text_edit = !matches!(
             command,
-            Command::Move { .. } | Command::Select(_) | Command::SelectAll | Command::SelectLine | Command::MatchBracket(_)
+            Command::Move { .. }
+                | Command::Select(_)
+                | Command::Press { .. }
+                | Command::Drag(_)
+                | Command::SelectAll
+                | Command::SelectLine
+                | Command::MatchBracket(_)
         );
         let now = self.now / 1000.0;
         let (changed, fold_touch) = {
