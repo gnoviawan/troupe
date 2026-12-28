@@ -441,13 +441,13 @@ fn activity_lists_hand_offs_limits_and_failures() {
     for words in [
         "Nina handed 3 jobs to Bima, Raka and Mia",
         "Shop team · Weekend promo",
-        "Nina stopped a hand-off loop in Shop team after 3",
-        "The supplier's price list didn't finish",
+        "Nina stopped the back and forth in Shop team after 3 jobs",
+        "“The supplier's price list” didn't finish",
     ] {
         assert!(says(&rt, words), "{words}");
     }
     tap(&mut rt, "crew-activity-filter/3");
-    assert!(present(&rt, "crew-activity-t-stock") && !present(&rt, "crew-activity-t-bima"));
+    assert!(present(&rt, "crew-activity-t-stock-failed") && !present(&rt, "crew-activity-t-bima"));
     tap(&mut rt, "crew-activity-filter/0");
     tap(&mut rt, "crew-activity-open-t-bima");
     assert_eq!(rt.state.crew.crew_page, shop());

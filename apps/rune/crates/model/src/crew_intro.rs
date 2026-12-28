@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use crate::chat_activity::ChatActivity;
-use crate::crew::{CrewMemberView, State};
+use crate::crew::{CrewMemberView, State, needs_you_title};
 
 /// How long after the hire a member still counts as new.
 pub const NEW_FOR_MS: u64 = 24 * 60 * 60 * 1000;
@@ -83,6 +83,46 @@ pub fn is_idea(words: &str) -> bool {
 #[must_use]
 pub fn first_day(crew: &State, activity: &ChatActivity, now_ms: u64) -> bool {
     !crew.members.is_empty() && crew.members.iter().all(|m| is_new(m, activity, now_ms))
+}
+
+/// The largest words on Today. `hour` is the local one, 0 to 23.
+#[must_use]
+pub fn headline(things: usize, first_day: bool, hour: u8) -> String {
+    match hour {
+        _ if things > 0 => needs_you_title(things),
+        _ if first_day => "Your crew is settling in".to_owned(),
+        5..12 => "Good morning".to_owned(),
+        12..18 => "Good afternoon".to_owned(),
+        _ => "Good evening".to_owned(),
+    }
+}
+
+/// What the line under it says after the date.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub working: usize,
+    pub done: usize,
+    pub ideas: usize,
+}
+
+impl Counts {
+    #[must_use]
+    pub fn words(self, things: usize, first_day: bool) -> Vec<String> {
+        let mut out: Vec<String> = first_day.then(|| "first day".to_owned()).into_iter().collect();
+        if self.working > 0 {
+            out.push(format!("{} working", self.working));
+        }
+        if self.done > 0 {
+            out.push(format!("{} done today", self.done));
+        }
+        if self.ideas > 0 {
+            out.push(if self.ideas == 1 { "1 idea".to_owned() } else { format!("{} ideas", self.ideas) });
+        }
+        if out.is_empty() && things == 0 {
+            out.push("nobody needs you".to_owned());
+        }
+        out
+    }
 }
 
 /// Who gets what is typed on Today: the chief of staff, else the member last used here.

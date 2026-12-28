@@ -282,13 +282,25 @@ pub fn routines_unsupported_scene(s: &mut State) {
     );
 }
 
-/// "Set it up yourself", with the When row unfolded.
+/// "Set it up yourself": the questions, with nothing filled in.
 pub fn dialog_new_scene(s: &mut State) {
     routines_empty_scene(s);
     s.new_routine("mia");
+}
+
+/// An edit with its title turned into a field.
+pub fn dialog_rename_scene(s: &mut State) {
+    routines_scene(s);
+    s.edit_routine("sweep");
     if let Some(draft) = &mut s.crew_ui.routines.dialog {
-        draft.when_open = true;
+        draft.naming = true;
     }
+}
+
+/// "Delete routine…" pressed in the panel.
+pub fn routine_delete_scene(s: &mut State) {
+    panel_scene(s);
+    s.crew_ui.routines.delete = Some("sweep".into());
 }
 
 pub fn dialog_proposal_scene(s: &mut State) {
@@ -311,7 +323,8 @@ pub fn panel_scene(s: &mut State) {
     failed["stopReason"] = json!("app_unavailable: Gmail");
     let done = run("p1", sweep, "mia", "succeeded", today(-DAY), json!("42 emails, 1 needs you"));
     s.crew_ui.routines.panel = Some("sweep".into());
-    s.crew_ui.routines.fill(RunsOf::Routine("sweep".into()), &json!({ "runs": [running, done, late, failed] }));
+    let stopped = run("p4", sweep, "mia", "cancelled", today(-4 * DAY), Value::Null);
+    s.crew_ui.routines.fill(RunsOf::Routine("sweep".into()), &json!({ "runs": [running, done, late, failed, stopped] }));
 }
 
 /// The Job tab, which on a phone ends in the routines and their switches.
@@ -320,14 +333,17 @@ pub fn about_phone_scene(s: &mut State) {
     show(s, rows());
 }
 
-/// "Done today" with every run shown: longer than the window.
+/// "Done today" after thirty runs of a few routines.
 pub fn today_all_scene(s: &mut State) {
     today_columns_scene(s);
+    let names = ["Morning inbox sweep", "Match payments to invoices", "Answer new questions", "Order check", "Weekly sales"];
     let done: Vec<Value> = (0..30)
-        .map(|n| run(&format!("d{n}"), ("sweep", "Morning inbox sweep"), "mia", "succeeded", today(0), json!("Mia sorted 42 emails")))
+        .map(|n| {
+            let name = names[n % names.len()];
+            run(&format!("d{n}"), (name, name), "mia", "succeeded", today(0), json!("Mia sorted 42 emails"))
+        })
         .collect();
     s.crew_ui.routines.fill(RunsOf::Today, &json!({ "runs": done }));
-    s.crew_ui.routines.done_all = true;
 }
 
 /// A few routines on the host, for a scene of another page.

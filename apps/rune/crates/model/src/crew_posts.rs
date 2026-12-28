@@ -71,8 +71,9 @@ impl<'a> HandOff<'a> {
         match *self {
             HandOff::From { name, .. } => format!("From {name}"),
             HandOff::Replies { count, .. } => format!("{me} got {}", many(count, "reply", "replies")),
-            HandOff::Limit { count, .. } => format!("Stopped after {}", many(count, "hand-off", "hand-offs")),
-            HandOff::More { count, .. } => format!("You let them try {}", many(count, "more hand-off", "more hand-offs")),
+            HandOff::Limit { count: 1, .. } => "They asked each other once and stopped".to_owned(),
+            HandOff::Limit { count, .. } => format!("They asked each other {count} times and stopped"),
+            HandOff::More { count, .. } => format!("You let them try {}", many(count, "more time", "more times")),
         }
     }
 }

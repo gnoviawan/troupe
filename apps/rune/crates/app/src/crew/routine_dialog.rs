@@ -1,21 +1,24 @@
-//! The routine dialog (mockup 34): check what a member set up, write a new routine, or edit
-//! one. A centred dialog on a desktop window and a bottom sheet on a phone.
+//! The routine dialog: check what a member set up, write a new routine, or edit one. It asks when,
+//! what, and for an app how often to look. The name is its title, and everything else is folded
+//! under More. A centred dialog on a desktop window and a bottom sheet on a phone.
 
 use model::crew::{CrewMemberView, CrewPage};
+use model::crew_app_source::{plain, readable};
 use model::crew_routine_when::{Repeat, WEEK, WEEKDAYS};
-use model::crew_routines::{MAX_MESSAGE_BYTES, MAX_NAME_CHARS, Missed};
-use rune::{El, ScrollSpec, TextEdit, col, el, row, text};
+use model::crew_routines::{MAX_MESSAGE_BYTES, Missed};
+use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use theme::Tokens;
+use theme::icons as i;
 use ui::ThinBar as _;
-use ui::base::panel_styles::{panel_field_h, panel_field_state, pressed_toggle};
+use ui::base::panel_styles::{panel_field_disabled, panel_field_h, panel_field_state, pressed_toggle};
 use ui::overlay::{DateTimeField, Dialog, FieldMenu, Minute, MobileSheet};
 use ui::settings::card;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Segmented, Textarea};
 
-use super::form_rows::{error, line, note, under, value};
+use super::form_rows::{choices_for, error, line, more, note, ringed, small_button, under, value};
 use super::routine_draft::{Draft, Field};
-use super::routine_parts::{FADE, MISSED_LABELS, choices, device_zone, missed_at, picker};
+use super::routine_parts::{ASLEEP, MISSED_LABELS, device_zone, missed_at, picker};
 use super::routines::Then;
 use super::{app_source_view, local_time, routine_event_view};
 use crate::State;
@@ -26,11 +29,11 @@ const REPEAT: &str = "crew-routine-repeat";
 const UNIT: &str = "crew-routine-unit";
 const MISSED: &str = "crew-routine-missed";
 const DATE: &str = "crew-routine-date";
-/// The message counter shows once the text is this near the cap.
-const NEAR_CAP: usize = MAX_MESSAGE_BYTES - 1024;
+/// How much room is left is said from here on.
+const NEAR_CAP: usize = 200;
 
 /// What of the window's height is not the form's: the margins, the header, the buttons and the gaps.
-const AROUND: f32 = 32.0 + 50.0 + 24.0 + 36.0 + 32.0;
+const AROUND: f32 = 32.0 + 50.0 + 50.0 + 36.0 + 32.0;
 
 /// Close the dialog and every menu it can open. A save on the wire still lands.
 pub(super) fn close(s: &mut State) {
@@ -47,6 +50,7 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
     let Some(member) = s.crew.members.iter().find(|m| m.id == draft.member) else { return };
     let touch = phone.is_some();
     let title = if draft.fresh { "New routine" } else { "Routine" };
+    let head = header(s, t, draft, member, touch, menus);
     let body = body(s, t, draft, member, touch, menus);
     let [try_it, cancel, save] = buttons(s, t, draft, touch);
     match phone {
@@ -61,48 +65,35 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                 .pt(4.0)
                 .pb(16.0)
                 .scroll(ScrollSpec { stick_bottom: false })
-                // The sheet's own title already says "New routine", and Who names the member.
-                .children((!draft.fresh).then(|| header(s, t, draft, member, true)))
+                .child(head)
                 .children(body)
                 .thin_bar(t);
-            // Under the form, not in it: a long one scrolls and these stay in reach.
+            // Under the form, not in it: a long one scrolls and these stay in reach. The sheet's
+            // own ✕ is the way out.
             let foot = col()
                 .w_full()
                 .px(28.0)
                 .pt(12.0)
                 .gap(8.0)
                 .children(try_note(t, draft, true))
-                // On a narrow phone the three do not fit in one row: the last two take the next.
-                .child(
-                    row()
-                        .w_full()
-                        .flex_wrap()
-                        .gap(8.0)
-                        .items_center()
-                        .child(try_it)
-                        .child(row().grow(1.0).gap(8.0).items_center().justify_end().child(cancel).child(save)),
-                );
+                .child(row().w_full().gap(8.0).items_center().child(try_it).child(save.grow(1.0)));
             let rule = el().h(0.5).w_full().fill(t.colors.border).a11y_hidden();
             MobileSheet::new("crew-routine", title)
                 .open(true)
                 .fill()
+                .close_button()
                 .child(col().w_full().shrink().min_h(0.0).child(form).child(rule).child(foot))
                 .on_close(close)
                 .build(t, window, layer);
         }
         None => {
-            let mut dialog = Dialog::new("crew-routine", title).width(560.0).header(header(s, t, draft, member, false));
-            if draft.from_app && draft.when_open {
-                // Taller than most windows: it scrolls between the title and the buttons.
-                let window = rune::memo::layout_size("overlay-root").map_or(900.0, |[_, h]| h);
-                let form = col().key("crew-routine-form").w_full().max_h((window - AROUND).max(240.0)).gap(16.0);
-                dialog = dialog.child(form.scroll(ScrollSpec { stick_bottom: false }).children(body).thin_bar(t));
-            } else {
-                for part in body {
-                    dialog = dialog.child(part);
-                }
-            }
-            dialog
+            // It may be taller than the window: it scrolls between the title and the buttons.
+            let window = rune::memo::layout_size("overlay-root").map_or(900.0, |[_, h]| h);
+            let form = col().key("crew-routine-form").w_full().max_h((window - AROUND).max(240.0)).gap(16.0);
+            Dialog::new("crew-routine", title)
+                .width(560.0)
+                .header(head)
+                .child(form.scroll(ScrollSpec { stick_bottom: false }).children(body).thin_bar(t))
                 .footer(row().grow(1.0).min_w(0.0).gap(8.0).items_center().child(try_it).children(try_note(t, draft, false)))
                 .footer(cancel)
                 .footer(save)
@@ -115,38 +106,149 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
 
 /// A run nobody waited for has nothing from the app in it.
 fn try_note(t: &Tokens, draft: &Draft, touch: bool) -> Option<El> {
-    draft.from_app.then(|| note(t, "Runs once without an item.", touch).key("crew-routine-try-note").shrink().min_w(0.0))
+    let words = "Runs once, with nothing from the app.";
+    draft.from_app.then(|| note(t, words, touch).key("crew-routine-try-note").shrink().min_w(0.0))
 }
 
-fn header(s: &State, t: &Tokens, draft: &Draft, m: &CrewMemberView, touch: bool) -> El {
-    let c = &t.colors;
-    let size = if touch { 15.0 } else { 12.0 };
-    let stored = draft.routine.as_ref().and_then(|id| s.crew_ui.routines.list.get(id));
-    let (lead, rest) = match stored {
-        _ if draft.replaces().is_some() => ("New routine".to_owned(), format!("for {}", m.name)),
-        // Only a routine that answers this person's own sentence is from what they wrote.
-        _ if draft.proposed && draft.sentence.is_some() => {
-            (m.name.clone(), "set this up from what you wrote".to_owned())
-        }
-        _ if draft.proposed => (m.name.clone(), "suggests this routine".to_owned()),
-        Some(routine) if !draft.fresh => (routine.name.clone(), format!("· {}", m.name)),
-        _ => ("New routine".to_owned(), format!("for {}", m.name)),
+/// The name, which is the title, and under it who the routine is for or who suggests it.
+fn header(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch: bool, menus: &mut Vec<El>) -> El {
+    let locked = s.routines_locked() || draft.saving.is_some() || draft.looking();
+    let failed = match &draft.error {
+        Some((Field::Name, why)) => Some(error(t, why, touch)),
+        _ => None,
     };
+    let title = if draft.naming { name_field(t, draft, locked, touch) } else { name_line(t, draft, locked, touch) };
     row()
         .key("crew-routine-head")
         .w_full()
         .gap(12.0)
         .items_center()
-        .child(super::member_view::avatar(s, m, 24.0, ui::crew_face::Motion::Still))
+        .child(super::member_view::avatar(s, m, if touch { 40.0 } else { 32.0 }, ui::crew_face::Motion::Still))
         .child(
-            row()
+            col()
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(6.0)
-                .items_center()
-                .child(text(lead).font(sans(size, 500.0, 16.0)).color(c.foreground).single_line().truncate_fade_width(FADE).shrink().min_w(0.0))
-                .child(text(rest).font(sans(size, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate_fade_width(FADE).shrink().min_w(0.0)),
+                .gap(2.0)
+                .child(title)
+                .children(failed)
+                .child(who_line(s, t, draft, m, locked, touch, menus)),
         )
+}
+
+/// The name as the title. A new routine takes its name from what it has to do, until a person
+/// gives it another one.
+fn name_line(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El {
+    let c = &t.colors;
+    let name = draft.name.text.trim();
+    let (words, ink) = match name {
+        // The sheet's own title already says "New routine".
+        "" if touch => ("Named after what you write", c.muted_foreground),
+        "" => ("New routine", c.foreground),
+        name => (name, c.foreground),
+    };
+    let size = if touch { ButtonSize::IconLg } else { ButtonSize::IconXs };
+    let rename = Button::icon_only(&i::EDIT, "Rename", size).variant(ButtonVariant::Ghost).disabled(locked).build(t);
+    let rename = rename.key("crew-routine-rename");
+    let rename = if locked {
+        rename
+    } else {
+        rename.on_press(|s: &mut State, tx: &mut Tx| {
+            if let Some(draft) = &mut s.crew_ui.routines.dialog {
+                draft.naming = true;
+                tx.focus_when_shown("crew-routine-name", false);
+            }
+        })
+    };
+    row()
+        .key("crew-routine-name-row")
+        .w_full()
+        .min_h(if touch { 44.0 } else { 28.0 })
+        .gap(6.0)
+        .items_center()
+        .child(
+            text(words.to_owned())
+                .key("crew-routine-title")
+                .role("heading")
+                .font(sans(if touch { 16.0 } else { 14.0 }, 500.0, 20.0))
+                .color(ink)
+                .wrap_anywhere()
+                .max_lines(3)
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(rename)
+}
+
+/// The title while it is changed. The member reads the name with every run.
+fn name_field(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El {
+    let field = panel_field_state(t, &draft.name, "What to call it", touch, locked);
+    let field = if locked { field } else { ringed(t, field) };
+    row().key("crew-routine-name-row").w_full().min_h(if touch { 44.0 } else { 28.0 }).child(
+        field
+            .key("crew-routine-name")
+            .label("Name")
+            .grow(1.0)
+            .min_w(0.0)
+            .on_edit_menu(edit_name)
+            .on_input_change(|s: &mut State, _| {
+                if let Some(draft) = &mut s.crew_ui.routines.dialog {
+                    draft.name_changed();
+                }
+            })
+            .on_input_key(|s: &mut State, key, tx| {
+                let done = key.key == rune::Key::Enter;
+                if let Some(draft) = s.crew_ui.routines.dialog.as_mut().filter(|_| done) {
+                    draft.naming = draft.name.text.trim().is_empty();
+                    if !draft.naming {
+                        tx.focus_when_shown("crew-routine-rename", true);
+                    }
+                }
+                done
+            }),
+    )
+}
+
+/// "for Mia", or how the routine came about. Schedule and Today are everyone's, so there another
+/// member can be picked until the routine is turned on; a member's own tab is about them.
+#[allow(clippy::too_many_arguments)]
+fn who_line(
+    s: &State,
+    t: &'static Tokens,
+    draft: &Draft,
+    m: &CrewMemberView,
+    locked: bool,
+    touch: bool,
+    menus: &mut Vec<El>,
+) -> El {
+    let name = &m.name;
+    // Only a routine that answers this person's own sentence is from what they wrote.
+    let from = match draft.proposed && draft.replaces().is_none() {
+        true if draft.sentence.is_some() => Some(format!("{name} set this up from what you wrote")),
+        true => Some(format!("{name} suggests this routine")),
+        false => None,
+    };
+    let words = |words: String| {
+        text(words)
+            .font(sans(if touch { 15.0 } else { 12.0 }, 400.0, if touch { 20.0 } else { 16.0 }))
+            .color(t.colors.muted_foreground)
+            .wrap()
+            .shrink()
+            .min_w(0.0)
+    };
+    let out = row().key("crew-routine-for").w_full().gap(6.0).items_center().flex_wrap();
+    if !matches!(s.crew.crew_page, CrewPage::Schedule | CrewPage::Today) || !draft.can_move() || s.crew.members.len() < 2 {
+        return out.child(words(from.unwrap_or_else(|| format!("for {name}"))));
+    }
+    let ids: Vec<String> = s.crew.members.iter().map(|m| m.id.clone()).collect();
+    let names: Vec<&str> = s.crew.members.iter().map(|m| m.name.as_str()).collect();
+    let picked = ids.iter().position(|id| *id == m.id);
+    choices_for(s, t, WHO, "crew-routine-who-pick", "Who", &names, picked, touch, menus, move |s, n| {
+        if let Some(draft) = &mut s.crew_ui.routines.dialog {
+            draft.set_member(&ids[n]);
+        }
+    });
+    let pick = picker(t, "crew-routine-who-pick", "Who", name, s.overlays.is_open(WHO), locked, touch, |s| s.overlays.open(WHO));
+    out.child(words(from.map_or_else(|| "for".to_owned(), |from| format!("{from}, for")))).child(pick)
 }
 
 fn body(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch: bool, menus: &mut Vec<El>) -> Vec<El> {
@@ -160,61 +262,39 @@ fn body(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch:
             ),
         );
     }
-    let locked = s.routines_locked() || draft.saving.is_some();
-    let who = who_row(s, t, draft, m, locked, touch, menus);
-    let then = line(t, "Then", touch).child(value(t, &format!("Posts in {}'s chat", m.name), touch));
-    let missed = line(t, "If this computer is asleep", touch).child(
-        picker(
-            t,
-            "crew-routine-missed-pick",
-            "If this computer is asleep",
-            draft.missed.label(),
-            s.overlays.is_open(MISSED),
-            locked,
-            touch,
-            |s| s.overlays.open(MISSED),
-        ),
-    );
-    choices(
-        s,
-        t,
-        MISSED,
-        "crew-routine-missed-pick",
-        "If this computer is asleep",
-        &MISSED_LABELS,
-        missed_at(draft.missed),
-        menus,
-        |s, n| {
-            if let Some(draft) = &mut s.crew_ui.routines.dialog {
-                draft.missed = Missed::ALL[n];
-            }
-        },
-    );
-    let mut rows = vec![who, name_row(t, draft, locked, touch), when_row(s, t, draft, m, locked, touch, menus)];
-    if draft.from_app && draft.when_open {
-        rows.extend(routine_event_view::rows(s, t, draft, m, locked, touch, menus));
+    let locked = s.routines_locked() || draft.saving.is_some() || draft.looking();
+    let (when, folded) = when_part(s, t, draft, m, locked, touch, menus);
+    let mut rows = vec![when, what_row(t, draft, locked, touch)];
+    if draft.from_app {
+        rows.push(routine_event_view::how_often(s, t, draft, locked, touch, menus));
     }
-    rows.extend([what_row(t, draft, locked, touch), then, missed]);
+    let open = draft.event.picker.more;
+    rows.push(more(t, "crew-routine-rest", open, Some(more_words(draft)), touch, |s| {
+        if let Some(draft) = &mut s.crew_ui.routines.dialog {
+            draft.event.picker.more = !draft.event.picker.more;
+        }
+    }));
+    if open {
+        rows.extend(folded);
+        rows.push(asleep_row(s, t, draft, locked, touch, menus));
+        rows.push(line(t, "Where the answer goes", touch).child(value(t, &format!("{}'s chat", m.name), touch)));
+    }
     out.push(card(t, "crew-routine-card", rows));
+    let say = |key: &str, words: String| {
+        text(words).key(key.to_owned()).role("status").font(sans(size, 400.0, 20.0)).color(c.muted_foreground).wrap()
+    };
     if draft.off() {
         let words = if draft.turns_on {
             "This routine is off until you turn it on."
         } else {
             "This routine is off. Saving doesn't turn it on."
         };
-        out.push(
-            text(words)
-                .key("crew-routine-off")
-                .role("status")
-                .font(sans(size, 400.0, 20.0))
-                .color(c.muted_foreground)
-                .wrap(),
-        );
+        out.push(say("crew-routine-off", words.to_owned()));
     }
     if draft.brings_back() {
         out.push(note(t, "Your earlier changes are here.", touch).key("crew-routine-resumed").role("status"));
     }
-    if draft.from_app && draft.saving.is_some() {
+    if draft.from_app && (draft.saving.is_some() || draft.looking()) {
         let app = draft.event.picker.app_name().unwrap_or("the app");
         let words = format!("Checking with {app}. This can take a few seconds.");
         out.push(note(t, &words, touch).key("crew-routine-saving").role("status"));
@@ -222,35 +302,40 @@ fn body(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch:
     if let Some((Field::Form, why)) = &draft.error {
         out.push(error(t, why, touch).key("crew-routine-error"));
     } else if draft.tried {
-        out.push(
-            text(format!("Running now. It posts in {}'s chat.", m.name))
-                .key("crew-routine-tried")
-                .role("status")
-                .font(sans(size, 400.0, 20.0))
-                .color(c.muted_foreground)
-                .wrap(),
-        );
+        out.push(say("crew-routine-tried", format!("Running now. It posts in {}'s chat.", m.name)));
     }
     out
 }
 
-/// Who it is for. Schedule is everyone's page, so there another member can be picked until the
-/// routine is turned on; a member's own tab is about them.
-fn who_row(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, locked: bool, touch: bool, menus: &mut Vec<El>) -> El {
-    let out = line(t, "Who", touch).child(super::member_view::avatar(s, m, 20.0, ui::crew_face::Motion::Still));
-    if s.crew.crew_page != CrewPage::Schedule || !draft.can_move() || s.crew.members.len() < 2 {
-        return out.child(value(t, &m.name, touch));
-    }
-    let ids: Vec<String> = s.crew.members.iter().map(|m| m.id.clone()).collect();
-    let names: Vec<&str> = s.crew.members.iter().map(|m| m.name.as_str()).collect();
-    let picked = ids.iter().position(|id| *id == m.id);
-    choices(s, t, WHO, "crew-routine-who-pick", "Who", &names, picked, menus, move |s, n| {
-        if let Some(draft) = &mut s.crew_ui.routines.dialog {
-            draft.set_member(&ids[n]);
-        }
-    });
-    out.child(
-        picker(t, "crew-routine-who-pick", "Who", &m.name, s.overlays.is_open(WHO), locked, touch, |s| s.overlays.open(WHO)),
+/// How what is under More stands: "Limit: 20 · Run when it wakes".
+fn more_words(draft: &Draft) -> String {
+    let given = if draft.from_app { draft.event.picker.other_details() } else { Vec::new() };
+    let given = given.iter().map(|given| format!("{}: {}", readable(&given.name), plain(&given.value)));
+    let asleep = missed_at(draft.missed).map(|at| format!("If asleep: {}", MISSED_LABELS[at].to_lowercase()));
+    given.chain(asleep).collect::<Vec<_>>().join(" · ")
+}
+
+/// What happens to a run that came due while the computer slept.
+fn asleep_row(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch: bool, menus: &mut Vec<El>) -> El {
+    choices_for(
+        s,
+        t,
+        MISSED,
+        "crew-routine-missed-pick",
+        ASLEEP,
+        &MISSED_LABELS,
+        missed_at(draft.missed),
+        touch,
+        menus,
+        |s, n| {
+            if let Some(draft) = &mut s.crew_ui.routines.dialog {
+                draft.missed = Missed::ALL[n];
+            }
+        },
+    );
+    let open = s.overlays.is_open(MISSED);
+    line(t, ASLEEP, touch).child(
+        picker(t, "crew-routine-missed-pick", ASLEEP, draft.missed.label(), open, locked, touch, |s| s.overlays.open(MISSED)),
     )
 }
 
@@ -307,48 +392,6 @@ fn next_words(draft: &Draft) -> Option<String> {
     Some(format!("{lead}: {}", slots.join(", then ")))
 }
 
-/// The routine's name, which the member reads with every run. A long one is spelled out under
-/// its field.
-fn name_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El {
-    let size = if touch { 15.0 } else { 12.0 };
-    let field = panel_field_state(t, &draft.name, "What to call it", touch, locked)
-        .key("crew-routine-name")
-        .label("Name")
-        .grow(1.0)
-        .min_w(0.0)
-        .on_edit_menu(edit_name)
-        .on_input_change(|s: &mut State, _| {
-            if let Some(draft) = &mut s.crew_ui.routines.dialog {
-                draft.name_changed();
-            }
-        });
-    let mut out = col().key("crew-routine-name-row").w_full().child(
-        row()
-            .w_full()
-            .min_h(52.0)
-            .px(14.0)
-            .py(8.0)
-            .gap(24.0)
-            .items_center()
-            .child(text("Name").font(sans(size, 500.0, 16.0)).color(t.colors.foreground).single_line())
-            .child(field),
-    );
-    let fits = if touch { MAX_NAME_CHARS / 3 } else { MAX_NAME_CHARS * 3 / 4 };
-    if draft.name.text.chars().count() > fits {
-        out = out.child(under(
-            text(draft.name.text.clone())
-                .key("crew-routine-name-whole")
-                .font(sans(size, 400.0, 18.0))
-                .color(t.colors.muted_foreground)
-                .wrap_anywhere(),
-        ));
-    }
-    if let Some((Field::Name, why)) = &draft.error {
-        out = out.child(under(error(t, why, touch)));
-    }
-    out
-}
-
 /// "At a time" or "From an app". Each side keeps what was typed until the dialog closes.
 fn start_switch(t: &'static Tokens, draft: &Draft, touch: bool) -> El {
     let mut switch = Segmented::new("What starts it", &["At a time", "From an app"], usize::from(draft.from_app)).page(&[]);
@@ -362,8 +405,10 @@ fn start_switch(t: &'static Tokens, draft: &Draft, touch: bool) -> El {
     })
 }
 
+/// What starts it, whole: the question, and for an app what is checked there. Second, what of that
+/// is for More.
 #[allow(clippy::too_many_arguments)]
-fn when_row(
+fn when_part(
     s: &State,
     t: &'static Tokens,
     draft: &Draft,
@@ -371,62 +416,52 @@ fn when_row(
     locked: bool,
     touch: bool,
     menus: &mut Vec<El>,
-) -> El {
-    let head = line(t, "When", touch);
+) -> (El, Vec<El>) {
     let words = when_words(draft);
     let fixed = !draft.from_app && draft.when.repeat == Repeat::Custom;
-    let mut out = col().key("crew-routine-when-row").w_full();
+    let mut head = line(t, "When", touch);
     if fixed {
-        out = out.child(head.child(value(t, &words, touch).key("crew-routine-when-fixed")));
-    } else {
-        out = out.child(
-            // What an app is checked for can be looked at from a device that can't change it.
-            head.child(picker(
-                t,
-                "crew-routine-when",
-                "When",
-                &words,
-                draft.when_open,
-                locked && !draft.from_app,
-                touch,
-                |s: &mut State| {
-                    if let Some(draft) = &mut s.crew_ui.routines.dialog {
-                        draft.toggle_when();
-                    }
-                },
-            )),
-        );
+        head = head.child(value(t, &words, touch).key("crew-routine-when-fixed"));
+    } else if !draft.fresh {
+        // What an app is checked for can be looked at from a device that can't change it.
+        let still = locked && !draft.from_app;
+        head = head.child(picker(t, "crew-routine-when", "When", &words, draft.when_open, still, touch, |s: &mut State| {
+            if let Some(draft) = &mut s.crew_ui.routines.dialog {
+                draft.toggle_when();
+            }
+        }));
     }
-    if let Some(sentence) = draft.event.sentence(&m.name, &device_zone()).filter(|_| draft.from_app) {
-        out = out.child(under(note(t, &sentence, touch).key("crew-routine-sentence-when")));
-        // Unfolded, they are fields further down.
-        if let Some(details) = draft.event.details(draft.proposed).filter(|_| !draft.when_open) {
-            out = out.child(under(note(t, &details, touch).key("crew-routine-details-when")));
-        }
-    }
+    let mut out = col().key("crew-routine-when-row").w_full().child(head);
+    let mut folded = Vec::new();
     if draft.when_open && !fixed {
         if !s.routines_locked() {
             out = out.child(row().w_full().px(14.0).pb(10.0).child(start_switch(t, draft, touch)));
         }
-        if !draft.from_app {
+        if draft.from_app {
+            let rows = routine_event_view::source_rows(s, t, draft, m, locked, touch, menus);
+            out = out.children(rows.first);
+            folded = rows.more;
+        } else {
             out = out.child(when_picker(s, t, draft, locked, touch, menus));
         }
+    } else if draft.from_app {
+        let event = &draft.event;
+        let looks = app_source_view::looks_for_words(&event.picker);
+        out = out.children(looks.map(|words| under(note(t, &words, touch).key("crew-routine-sentence-when"))));
+        // Whoever approves it sees all that the app is asked with, and under More by which name.
+        out = out.children(event.details().map(|words| under(note(t, &words, touch).key("crew-routine-details-when"))));
+    }
+    if draft.from_app && draft.proposed {
+        folded.extend(draft.event.raw_name().map(|words| under(note(t, &words, touch).key("crew-routine-raw-name")).pt(10.0)));
     }
     if let Some(next) = next_words(draft) {
-        out = out.child(under(
-            text(next)
-                .key("crew-routine-next")
-                .font(sans(if touch { 13.0 } else { 12.0 }, 400.0, 16.0))
-                .color(t.colors.muted_foreground)
-                .wrap(),
-        ));
+        out = out.child(under(note(t, &next, touch).key("crew-routine-next")));
     }
-    // With its rows unfolded, the cadence or the hours it is about are further down.
-    let below = draft.from_app && draft.when_open;
-    if let Some((Field::When, why)) = draft.error.as_ref().filter(|_| !below) {
+    // For an app, When is wrong only about its hours, further down.
+    if let Some((Field::When, why)) = draft.error.as_ref().filter(|_| !draft.from_app) {
         out = out.child(under(error(t, why, touch)));
     }
-    out
+    (out, folded)
 }
 
 /// The picker that folds out under When: how often, then the fields that mode needs.
@@ -434,11 +469,8 @@ fn when_picker(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch
     let repeat = draft.when.repeat;
     let height = if touch { 44.0 } else { 28.0 };
     let field = |edit: &TextEdit, label: &str, hint: &str, width: f32| {
-        let mut field = panel_field_h(t, edit, hint, touch, height).label(label.to_owned()).w(width);
-        if locked {
-            field = field.disabled(true).opacity(0.6);
-        }
-        field
+        let field = panel_field_h(t, edit, hint, touch, height).label(label.to_owned()).w(width);
+        if locked { panel_field_disabled(t, field) } else { ringed(t, field) }
     };
     let word = |words: &str| {
         text(words.to_owned())
@@ -446,7 +478,7 @@ fn when_picker(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch
             .color(t.colors.muted_foreground)
     };
     let labels: Vec<&str> = Repeat::PICKS.iter().map(|r| r.label()).collect();
-    choices(
+    choices_for(
         s,
         t,
         REPEAT,
@@ -454,6 +486,7 @@ fn when_picker(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch
         "How often",
         &labels,
         Repeat::PICKS.iter().position(|r| *r == repeat),
+        touch,
         menus,
         |s, n| {
             if let Some(draft) = &mut s.crew_ui.routines.dialog {
@@ -487,7 +520,7 @@ fn when_picker(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch
         }
         Repeat::Every => {
             let unit = if draft.when.every_hours { "hours" } else { "minutes" };
-            choices(
+            choices_for(
                 s,
                 t,
                 UNIT,
@@ -495,6 +528,7 @@ fn when_picker(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch
                 "Minutes or hours",
                 &["minutes", "hours"],
                 Some(usize::from(draft.when.every_hours)),
+                touch,
                 menus,
                 |s, n| {
                     if let Some(draft) = &mut s.crew_ui.routines.dialog {
@@ -542,15 +576,11 @@ fn when_picker(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch
     }
     let device = device_zone();
     if !device.is_empty() && draft.when.other_zone(&device).is_some() {
+        let here = Button::new("Use this device's time zone").variant(ButtonVariant::Ghost).disabled(locked);
         out = out.child(
-            Button::new("Use this device's time zone")
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
-                .disabled(locked)
-                .build(t)
+            small_button(t, here, touch)
                 .key("crew-routine-zone")
                 .self_start()
-                .min_h(height)
                 .on_press(move |s: &mut State| {
                     if let Some(draft) = &mut s.crew_ui.routines.dialog {
                         draft.when.use_zone(&device);
@@ -583,7 +613,15 @@ fn when_picker(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch
 fn what_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El {
     let c = &t.colors;
     let small = if touch { 15.0 } else { 12.0 };
-    let bytes = draft.message.text.len();
+    let left = MAX_MESSAGE_BYTES.saturating_sub(draft.message.text.len());
+    let area = Textarea::new(&draft.message)
+        .label("What to do")
+        .placeholder("Total this week's sales and list the unpaid invoices")
+        .rows(3)
+        .coarse(touch)
+        .disabled(locked)
+        .build(t);
+    let area = if locked { area } else { ringed(t, area) };
     let mut out = col()
         .key("crew-routine-what-row")
         .w_full()
@@ -592,14 +630,7 @@ fn what_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El 
         .gap(8.0)
         .child(text("What").font(sans(small, 500.0, 16.0)).color(c.foreground))
         .child(
-            Textarea::new(&draft.message)
-                .label("What to do")
-                .placeholder("Total this week's sales and list the unpaid invoices")
-                .rows(3)
-                .coarse(touch)
-                .disabled(locked)
-                .build(t)
-                .key("crew-routine-message")
+            area.key("crew-routine-message")
                 .w_full()
                 .max_len(MAX_MESSAGE_BYTES)
                 .on_edit_menu(edit_message)
@@ -616,12 +647,12 @@ fn what_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El 
                     send
                 }),
         );
-    if bytes >= NEAR_CAP {
+    if left <= NEAR_CAP {
         out = out.child(
-            text(format!("{bytes} of {MAX_MESSAGE_BYTES} bytes"))
+            text(if left == 0 { "It can't be longer".to_owned() } else { format!("{left} characters left") })
                 .key("crew-routine-message-count")
-                .font(sans(if touch { 13.0 } else { 11.0 }, 400.0, 16.0))
-                .color(if bytes >= MAX_MESSAGE_BYTES { c.warning } else { c.muted_foreground })
+                .font(sans(if touch { 13.0 } else { 12.0 }, 400.0, 16.0))
+                .color(if left == 0 { c.warning } else { c.muted_foreground })
                 .self_end(),
         );
     }
@@ -631,43 +662,40 @@ fn what_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El 
     out
 }
 
-/// Try it now, Cancel, and the button that finishes.
+/// Try it now, Cancel, and the button that finishes. On a phone the sheet's ✕ is the Cancel.
 fn buttons(s: &State, t: &'static Tokens, draft: &Draft, touch: bool) -> [El; 3] {
-    let locked = s.routines_locked() || draft.saving.is_some();
-    let height = if touch { 44.0 } else { 36.0 };
-    let save = match draft.saving {
-        Some(Then::Close) => "Saving…",
+    let looking = draft.waits.filter(|_| draft.looking());
+    let locked = s.routines_locked() || draft.saving.is_some() || looking.is_some();
+    let save = match (draft.saving, looking) {
+        (Some(Then::Close), _) => "Saving…",
+        (_, Some(Then::Close)) => "Checking…",
         _ if draft.turns_on => "Turn it on",
         _ => "Save",
     };
     let edited = !draft.turns_on && !draft.untouched();
-    let try_it = match draft.saving {
-        Some(Then::Try) => "Starting…",
+    let try_it = match (draft.saving, looking) {
+        (Some(Then::Try), _) => "Starting…",
+        (_, Some(Then::Try)) => "Checking…",
         // Trying an edit stores it first, on a routine that may be on.
         _ if edited => "Save and try",
         _ => "Try it now",
     };
     // What is on its way to the host, or stored there already, is not taken back.
     let leave = if draft.saving.is_some() || draft.stored { "Close" } else { "Cancel" };
+    let button = |label: &str, variant: ButtonVariant| {
+        Button::new(label).variant(variant).size(if touch { ButtonSize::Touch } else { ButtonSize::Sm })
+    };
     [
-        Button::new(try_it)
-            .variant(ButtonVariant::Ghost)
+        button(try_it, ButtonVariant::Ghost)
             .disabled(locked)
             .build(t)
             .key("crew-routine-try")
-            .min_h(height)
             .on_press(|s: &mut State| s.submit_routine(Then::Try)),
-        Button::new(leave)
-            .variant(ButtonVariant::Secondary)
-            .build(t)
-            .key("crew-routine-cancel")
-            .min_h(height)
-            .on_press(close),
-        Button::new(save)
+        button(leave, ButtonVariant::Secondary).build(t).key("crew-routine-cancel").on_press(close),
+        button(save, ButtonVariant::Default)
             .disabled(locked)
             .build(t)
             .key("crew-routine-save")
-            .min_h(height)
             .on_press(|s: &mut State| s.submit_routine(Then::Close)),
     ]
 }

@@ -630,7 +630,6 @@ impl State {
             intro,
             approvals,
             approval,
-            more_open: hiring.is_some() && self.crew_ui.more_open,
             editor: hiring,
             code_page,
             from_code: self.crew_ui.from_code.take().filter(|_| kept),
@@ -1093,6 +1092,7 @@ impl State {
                     self.folder_picker_listed(session, &path, result)
                 }
                 crate::host::Fetch::FileLink(request) => self.file_link_answered(request, result),
+                crate::host::Fetch::CrewFolder(path) => self.crew_folder_read(&path, result),
                 crate::host::Fetch::FolderEmpty(path) => self.folder_emptiness(path, result),
                 crate::host::Fetch::NewProject(run) => self.new_project_answered(run, result),
                 crate::host::Fetch::HtmlPreview(tag) => self.html_preview_replied(tag, result),

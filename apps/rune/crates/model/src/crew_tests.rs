@@ -68,6 +68,7 @@ fn hydrate_restores_mode_and_place() {
         last_code_tab: Some("edit-1".into()),
         detailed: false,
         code_rail_collapsed: false,
+        group_panel_closed: false,
         last_member: None,
         group_tabs: BTreeMap::new(),
     });
@@ -93,28 +94,30 @@ fn the_group_tabs_are_part_of_the_place_and_older_places_have_none() {
 }
 
 #[test]
-fn today_rows_come_from_needs_you_then_working_flags() {
+fn today_lists_the_chats_of_the_crew_and_no_other() {
+    let mut crew = State::default();
+    crew.apply_watch(json!({"members": [
+        {"id": "mia", "name": "Mia", "chatId": "home-mia"},
+        {"id": "raka", "name": "Raka", "chatId": "home-raka", "chats": [
+            {"chatId": "home-raka", "place": {"kind": "personal"}, "ended": false},
+            {"chatId": "shop-raka", "place": {"kind": "group", "id": "shop"}, "ended": false}
+        ]}
+    ]}))
+    .expect("a crew");
     let activity = activity(json!({
-        "idle": { "busy": false, "needsYou": false, "unread": true },
-        "needs": { "busy": true, "needsYou": true, "unread": false },
-        "work": { "busy": true, "needsYou": false, "unread": false },
-        "also": { "busy": false, "needsYou": true, "unread": false }
+        "home-mia": { "busy": true, "needsYou": true },
+        "home-raka": { "busy": true },
+        "shop-raka": { "needsYou": true },
+        "project-waits": { "needsYou": true },
+        "project-works": { "busy": true }
     }));
-    let board = today_board(&activity, |id| format!("Chat {id}"));
-    let needs: Vec<_> = board
-        .needs_you
-        .iter()
-        .map(|r| r.session_id.as_str())
-        .collect();
-    let working: Vec<_> = board
-        .working
-        .iter()
-        .map(|r| r.session_id.as_str())
-        .collect();
-    assert_eq!(needs, ["also", "needs"]);
-    assert_eq!(working, ["work"]);
-    assert_eq!(board.needs_you[0].title, "Chat also");
-    assert!(board.needs_you.iter().all(|r| r.session_id != "work"));
+    let board = today_board(&crew, &activity);
+    let who = |rows: &[TodayRow<'_>]| {
+        rows.iter().map(|row| (row.chat.member.name.clone(), row.chat.group.map(str::to_owned))).collect::<Vec<_>>()
+    };
+    assert_eq!(who(&board.needs_you), [("Mia".to_owned(), None), ("Raka".to_owned(), Some("shop".to_owned()))]);
+    assert_eq!(who(&board.working), [("Raka".to_owned(), None)], "a chat that waits is not at work too");
+    assert!(crew.crew_chat("project-waits").is_none());
 }
 
 #[test]
@@ -286,7 +289,7 @@ fn a_failed_watch_makes_crew_unavailable_until_a_view_arrives() {
     state.watch_failed("Unknown watch: crew");
     assert_eq!(
         state.hire_blocked().as_deref(),
-        Some("Crew isn't available on this host: Unknown watch: crew")
+        Some("Crew isn't available on your computer: Unknown watch: crew")
     );
     state.apply_watch(json!({"members":[]})).expect("view");
     assert_eq!(state.unavailable, None);
@@ -334,6 +337,22 @@ fn code_rail_collapse_round_trips_and_survives_same_host_relink() {
     assert!(!s.code_rail_collapsed);
     let legacy: Record = serde_json::from_value(json!({"mode":"code"})).unwrap();
     assert!(!legacy.code_rail_collapsed);
+}
+
+#[test]
+fn a_closed_group_panel_stays_closed_on_this_device() {
+    let mut s = State::default();
+    s.relink("host-a");
+    assert!(serde_json::to_value(s.record()).unwrap().get("groupPanelClosed").is_none());
+    s.group_panel_closed = true;
+    let saved = serde_json::to_value(s.record()).unwrap();
+    let mut restored = State::default();
+    restored.hydrate(serde_json::from_value(saved).unwrap());
+    assert!(restored.group_panel_closed);
+    s.relink("host-a");
+    assert!(s.group_panel_closed);
+    let older: Record = serde_json::from_value(json!({"mode": "crew"})).unwrap();
+    assert!(!older.group_panel_closed);
 }
 
 #[test]

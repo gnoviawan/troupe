@@ -30,7 +30,9 @@ impl State {
             open.report_seq = self.book.report_seq;
         }
         let meta = &open.payload["metadata"];
+        // An idle chat of Code asks nobody: opening it again puts it back on its own model.
         if !open.options.force_new_agent
+            && (open.turn_live || open.owner_refused || meta["crew"] == json!(true))
             && text(meta, "agentConfigId").is_some()
             && text(meta, "cwd").is_some_and(|cwd| !cwd.trim().is_empty())
         {
@@ -176,13 +178,15 @@ impl State {
             return;
         };
         let meta = &open.payload["metadata"];
-        let agent_id = if adopted {
+        // After a refusal it is the agent this open started, which a chat holds and no start reuses.
+        let agent_id = if adopted || open.owner_refused {
             open.live_agent.clone()
         } else {
             js::string_of(meta.get("agentId"))
         };
         let owner_connected = adopted
             || (!open.options.force_new_agent
+                && !open.owner_refused
                 && (!trusted || self.book.desktop)
                 && open.turn_live
                 && !open.disconnected.contains(&agent_id)
@@ -208,7 +212,7 @@ impl State {
             text(meta, "agentConfigId"),
             text(meta, "cwd"),
         ) {
-            (false, Some(config_id), Some(cwd)) => {
+            (false, Some(config_id), Some(cwd)) if !open.owner_refused => {
                 let options = EnsureOptions {
                     silent: true,
                     surface_definite: true,

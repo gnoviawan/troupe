@@ -1,0 +1,591 @@
+//! The words on an approval card: who wants to do what, what is in it, what follows from a yes, and
+//! what "without asking" covers. A title is written by the member, so everything that says how much
+//! a yes allows (the buttons, the consequence, the rule) comes from what the host tells instead.
+
+use serde_json::{Map, Value};
+
+use crate::crew_activity::act;
+use crate::crew_offers::{file_work, plain_label, plain_tool, runs_commands};
+use crate::crew_requests::{ApprovalRequest, MAX_EDIT_BYTES, RequestState, humanize};
+
+/// What the buttons say, and what they allow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verb {
+    Send,
+    Post,
+    Pay,
+    /// Everything else, and everything that is not surely one of the others.
+    Allow,
+}
+
+impl Verb {
+    #[must_use]
+    pub const fn yes(self) -> &'static str {
+        match self {
+            Self::Send => "Send",
+            Self::Post => "Post",
+            Self::Pay => "Pay",
+            Self::Allow => "Allow",
+        }
+    }
+
+    #[must_use]
+    pub const fn no(self) -> &'static str {
+        match self {
+            Self::Send => "Don't send",
+            Self::Post => "Don't post",
+            Self::Pay => "Don't pay",
+            Self::Allow => "Don't allow",
+        }
+    }
+
+    /// After a yes. The host knows the answer, not whether the app then did it.
+    #[must_use]
+    pub const fn allowed(self) -> &'static str {
+        match self {
+            Self::Send => "Allowed to send",
+            Self::Post => "Allowed to post",
+            Self::Pay => "Allowed to pay",
+            Self::Allow => "Allowed",
+        }
+    }
+
+    #[must_use]
+    pub const fn refused(self) -> &'static str {
+        match self {
+            Self::Send => "Not sent",
+            Self::Post => "Not posted",
+            Self::Pay => "Not paid",
+            Self::Allow => "Not allowed",
+        }
+    }
+}
+
+/// The parts of a tool's own name, in lower case: `chat.postMessage` is chat, post, message.
+fn parts(tool: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let mut lower = false;
+    for c in tool.rsplit("__").next().unwrap_or(tool).chars() {
+        if !c.is_alphanumeric() || (c.is_uppercase() && lower) {
+            out.push(String::new());
+        }
+        if c.is_alphanumeric() {
+            out.last_mut()
+                .expect("never empty")
+                .extend(c.to_lowercase());
+        }
+        lower = c.is_lowercase();
+    }
+    out.retain(|part| !part.is_empty());
+    out
+}
+
+/// What a tool name may start with before its verb: `email_send`, `chat_post_message`.
+const THINGS: [&str; 12] = [
+    "channel",
+    "chat",
+    "dm",
+    "email",
+    "emails",
+    "gmail",
+    "instagram",
+    "mail",
+    "message",
+    "messages",
+    "slack",
+    "whatsapp",
+];
+const POSTS: [&str; 6] = ["post", "posts", "reel", "story", "tweet", "tweets"];
+const PUBLISHED: [&str; 3] = ["media", "photo", "video"];
+const MONEY: [&str; 7] = [
+    "crypto",
+    "funds",
+    "money",
+    "payment",
+    "payout",
+    "refund",
+    "transaction",
+];
+/// A second thing the same call does, or something that is no message: then no single verb is the
+/// whole truth.
+const MORE: [&str; 20] = [
+    "and", "archive", "command", "delete", "destroy", "draft", "drafts", "get", "input", "key",
+    "keys", "list", "or", "query", "read", "remove", "request", "schedule", "signal", "webhook",
+];
+
+fn verb_of(tool: &str) -> Verb {
+    let parts = parts(tool);
+    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    let start = parts
+        .iter()
+        .position(|part| !THINGS.contains(part))
+        .unwrap_or(parts.len());
+    let Some((verb, rest)) = parts[start..].split_first() else {
+        return Verb::Allow;
+    };
+    if rest.iter().any(|part| MORE.contains(part)) {
+        return Verb::Allow;
+    }
+    let has = |list: &[&str]| rest.iter().any(|part| list.contains(part));
+    match *verb {
+        "send" if has(&MONEY) => Verb::Pay,
+        "send" | "reply" | "forward" => Verb::Send,
+        "post" if has(&["message"]) => Verb::Send,
+        "tweet" => Verb::Post,
+        "post" if rest.is_empty() || has(&POSTS) || has(&["comment", "reply", "to"]) => Verb::Post,
+        "publish" if has(&POSTS) || has(&PUBLISHED) => Verb::Post,
+        "create" | "make" | "share" if rest.last().is_some_and(|last| POSTS.contains(last)) => {
+            Verb::Post
+        }
+        "pay" => Verb::Pay,
+        _ => Verb::Allow,
+    }
+}
+
+/// What `r` says in the member's own chat, where the call is at hand in full, and elsewhere, where
+/// only the ledger's copy is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Words {
+    /// "Raka wants to post on Instagram". Always starts with the name.
+    pub title: String,
+    /// The tool and its app, when the title, which the member wrote, does not name them.
+    pub uses: Option<String>,
+    /// The command it would run, exactly as it is.
+    pub command: Option<String>,
+    /// "To", "Subject" and the rest of what the call carries.
+    pub facts: Vec<(String, String)>,
+    /// The words that would go out.
+    pub text: Option<String>,
+    pub missing: Missing,
+}
+
+impl Words {
+    /// What was asked, for the line after the answer: "Send the reply to Pak Budi".
+    #[must_use]
+    pub fn asked(&self, name: &str) -> String {
+        if let Some(command) = &self.command {
+            return format!("Run {command}");
+        }
+        let words = self.title.strip_prefix(name).unwrap_or(&self.title);
+        let words = words
+            .strip_prefix(" wants to ")
+            .or_else(|| words.strip_prefix(" asks: "))
+            .unwrap_or(words)
+            .trim();
+        let mut letters = words.chars();
+        letters
+            .next()
+            .map(|first| first.to_uppercase().chain(letters).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// How much of what a yes allows the card can't show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Missing {
+    #[default]
+    Nothing,
+    /// The text is there; who gets it, and the like, is not.
+    Rest,
+    All,
+}
+
+/// The fields a message's words come in.
+const TEXT_FIELDS: [&str; 6] = ["body", "text", "message", "content", "caption", "html"];
+
+/// How many fields the ledger says the call has. It never says what they are. None when it does not
+/// say how many, as an older host's.
+fn field_count(preview: &str) -> Option<usize> {
+    let shape = serde_json::from_str::<Value>(preview).ok()?;
+    // The host folds the fields that did not fit into one "3 more fields".
+    let folded = |field: &Value| {
+        let words = field.get("…").and_then(Value::as_str);
+        words
+            .and_then(|words| words.split(' ').next()?.parse::<usize>().ok())
+            .unwrap_or(1)
+    };
+    Some(shape.as_array()?.iter().map(folded).sum())
+}
+
+fn secret(key: &str) -> bool {
+    let parts = parts(key);
+    parts.iter().any(|part| {
+        matches!(
+            part.as_str(),
+            "token"
+                | "password"
+                | "passwd"
+                | "secret"
+                | "authorization"
+                | "credential"
+                | "credentials"
+                | "apikey"
+                | "cookie"
+        )
+    }) || parts
+        .windows(2)
+        .any(|pair| pair[1] == "key" && matches!(pair[0].as_str(), "api" | "access" | "private"))
+}
+
+fn plain(value: &Value) -> String {
+    match value {
+        Value::Null => "nothing".to_owned(),
+        Value::Bool(on) => if *on { "yes" } else { "no" }.to_owned(),
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => s.trim().to_owned(),
+        Value::Array(list) => list.iter().map(plain).collect::<Vec<_>>().join(", "),
+        Value::Object(map) => map
+            .iter()
+            .map(|(k, v)| format!("{}: {}", humanize(k), shown(k, v)))
+            .collect::<Vec<_>>()
+            .join("; "),
+    }
+}
+
+fn shown(key: &str, value: &Value) -> String {
+    if secret(key) {
+        "not shown, it is secret".to_owned()
+    } else {
+        plain(value)
+    }
+}
+
+fn fact(key: &str, value: &Value) -> (String, String) {
+    let label = humanize(&parts(key).join(" "));
+    let label = match value {
+        Value::Array(list) if list.len() > 1 => format!("{label} ({})", list.len()),
+        _ => label,
+    };
+    (label, shown(key, value))
+}
+
+fn known(name: Option<&String>) -> Option<&str> {
+    name.map(|name| name.trim()).filter(|name| !name.is_empty())
+}
+
+/// A command as it reads in a title: without the quotes an agent puts around it, and None when it
+/// only says that there is one.
+fn command_in(title: &str) -> Option<&str> {
+    let title = title.trim().trim_matches('`').trim();
+    let vague = runs_commands(title)
+        || matches!(
+            title.to_lowercase().as_str(),
+            "" | "run a command" | "run command" | "command"
+        );
+    (!vague).then_some(title)
+}
+
+impl ApprovalRequest {
+    fn app(&self) -> Option<String> {
+        known(self.mcp_server.as_ref()).map(humanize)
+    }
+
+    /// The Always-asks category the host named.
+    fn guard(&self) -> Option<&str> {
+        self.always_asks_id
+            .as_ref()?
+            .as_deref()
+            .filter(|id| !id.is_empty())
+    }
+
+    /// It runs a command, with the AI's own tool.
+    #[must_use]
+    pub fn is_command(&self) -> bool {
+        self.app().is_none()
+            && (self.kind.as_deref() == Some("execute")
+                || known(self.tool_name.as_ref()).is_some_and(runs_commands))
+    }
+
+    /// The verb of the buttons, from the tool's name and never from the title, which the member
+    /// wrote: a tool that deletes must not have a button that says "Send".
+    #[must_use]
+    pub fn verb(&self) -> Verb {
+        let deletes = self.kind.as_deref() == Some("delete") || self.guard() == Some("delete");
+        match known(self.tool_name.as_ref()) {
+            Some(tool) if !deletes && !self.is_command() => verb_of(tool),
+            _ => Verb::Allow,
+        }
+    }
+
+    /// "\"Send reply\" in Gmail", or what the AI's own tool does.
+    #[must_use]
+    pub fn uses(&self) -> Option<String> {
+        let tool = known(self.tool_name.as_ref())?;
+        Some(match self.app() {
+            Some(app) => format!("\"{}\" in {app}", plain_tool(tool)),
+            None if file_work(tool).is_some() => plain_label(tool),
+            None => format!("\"{}\"", plain_tool(tool)),
+        })
+    }
+
+    /// The words of the card. `call` is the member's chat's own copy of the tool call, which has
+    /// everything; without it the card says what it can't show.
+    #[must_use]
+    pub fn words(&self, name: &str, call: Option<&Map<String, Value>>) -> Words {
+        let raw = call
+            .and_then(|c| c.get("rawInput"))
+            .and_then(Value::as_object)
+            .filter(|raw| !raw.is_empty());
+        let live = call
+            .and_then(|c| c.get("title"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        let cut = self.title.trim_end().ends_with('…');
+        let title = if (cut || self.is_command()) && !live.is_empty() {
+            live
+        } else {
+            self.title.trim()
+        };
+
+        let mut words = Words::default();
+        let mut taken: Option<&str> = None;
+        if self.is_command() {
+            let exact = raw
+                .and_then(|raw| raw.get("command"))
+                .map(|command| match command {
+                    Value::Array(list) => list.iter().map(plain).collect::<Vec<_>>().join(" "),
+                    other => plain(other),
+                });
+            words.title = format!("{name} wants to run a command on your computer");
+            taken = exact.is_some().then_some("command");
+            words.command = exact.or_else(|| command_in(title).map(str::to_owned));
+            words.missing = match &words.command {
+                None => Missing::All,
+                Some(command) if raw.is_none() && command.ends_with('…') => Missing::Rest,
+                Some(_) => Missing::Nothing,
+            };
+        } else {
+            let own = self.sentence(name, title);
+            words.uses = self.uses().filter(|_| own.is_some());
+            words.title = own.unwrap_or_else(|| self.nameless(name));
+        }
+
+        words.text = self
+            .draft
+            .as_deref()
+            .map(str::trim)
+            .filter(|draft| !draft.is_empty())
+            .map(str::to_owned);
+        if let Some(raw) = raw {
+            let is_text = |key: &&str| {
+                raw.get(*key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| words.text.as_deref().is_none_or(|text| text == s.trim()))
+            };
+            if taken.is_none()
+                && let Some(key) = TEXT_FIELDS.iter().copied().find(is_text)
+            {
+                words.text = raw[key]
+                    .as_str()
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty());
+                taken = Some(key);
+            }
+            words.facts = raw
+                .iter()
+                .filter(|(key, _)| taken != Some(key.as_str()))
+                .map(|(key, value)| fact(key, value))
+                .collect();
+            // The chat drops a field too big to hold, so the ledger can know of more.
+            if field_count(&self.preview).is_some_and(|fields| raw.len() < fields) {
+                words.missing = Missing::Rest;
+            }
+        } else if !self.is_command() {
+            words.missing = self.unseen(&mut words.text);
+        }
+        words
+    }
+
+    /// How much the ledger's copy leaves out, with the older hosts' plain preview as the text.
+    fn unseen(&self, text: &mut Option<String>) -> Missing {
+        let preview = self.preview.trim();
+        if text.is_none()
+            && !preview.is_empty()
+            && serde_json::from_str::<Value>(preview).is_err()
+            && !preview.starts_with(['[', '{', '"'])
+        {
+            *text = Some(preview.to_owned());
+        }
+        if text.is_some() {
+            return if field_count(preview) == Some(1) {
+                Missing::Nothing
+            } else {
+                Missing::Rest
+            };
+        }
+        // An empty list is a tool that was asked for with nothing else.
+        if matches!(preview, "[]" | "{}") {
+            Missing::Nothing
+        } else {
+            Missing::All
+        }
+    }
+
+    /// The member's own words for it. None when they are only the tool's name, or none.
+    fn sentence(&self, name: &str, title: &str) -> Option<String> {
+        let same = |tool: &str| title == tool || humanize(title) == plain_tool(tool);
+        if title.is_empty()
+            || title.contains("__")
+            || known(self.tool_name.as_ref()).is_some_and(same)
+        {
+            return None;
+        }
+        Some(match act(title) {
+            Some(act) => format!("{name} wants to {act}"),
+            None => format!("{name} asks: {title}"),
+        })
+    }
+
+    fn nameless(&self, name: &str) -> String {
+        match (
+            known(self.tool_name.as_ref()).filter(|_| self.app().is_none()),
+            self.uses(),
+        ) {
+            (Some("Read"), _) => format!("{name} wants to read a file"),
+            (Some("Edit"), _) => format!("{name} wants to change a file"),
+            (Some("Write"), _) => format!("{name} wants to write a file"),
+            (_, Some(uses)) => format!("{name} wants to use {uses}"),
+            (_, None) => format!("{name} wants to do something Troupe can't name"),
+        }
+    }
+
+    /// What can follow from a yes, for the kinds the host always asks about. The host's guards look
+    /// at names and not at what the app does, so these say what can happen, never that it will.
+    #[must_use]
+    pub fn consequence(&self, name: &str) -> Option<String> {
+        const LASTING: &str = "Troupe can't undo it.";
+        let id = self
+            .guard()
+            .or_else(|| (self.kind.as_deref() == Some("delete")).then_some("delete"))?;
+        Some(match id {
+            "payments" => format!("This can move money. {LASTING}"),
+            "mass_messaging" => format!("This can reach more than 10 people at once. {LASTING}"),
+            "delete" => format!("This can delete things. {LASTING}"),
+            "public_posting" => format!("Anyone may be able to see this. {LASTING}"),
+            "unassigned_app" => match self.app() {
+                Some(app) => format!("{app} is not one of the apps you gave {name}."),
+                None => format!("This is not one of the apps you gave {name}."),
+            },
+            _ => "Troupe can't tell what this does, so it always asks.".to_owned(),
+        })
+    }
+
+    /// The outcome in one line, for the member `name`: "Allowed to send", "Not sent · from Chrome
+    /// on Windows". `this` is this device, whose own answers do not say where they came from.
+    #[must_use]
+    pub fn outcome(&self, name: &str, this: Option<&str>) -> String {
+        let answer = self.answer.as_ref();
+        let base = match self.state {
+            RequestState::AutoAllowed => "Allowed without asking".to_owned(),
+            RequestState::Expired => "No longer waiting".to_owned(),
+            _ if answer.is_some_and(|a| a.edited) => {
+                match answer.and_then(|a| a.follow_up.as_deref()) {
+                    Some("queued") => format!(
+                        "{}. Your version goes to {name} next",
+                        self.verb().refused()
+                    ),
+                    _ => format!("{}. Your version went to {name}", self.verb().refused()),
+                }
+            }
+            _ if self.allowed() => self.verb().allowed().to_owned(),
+            _ => self.verb().refused().to_owned(),
+        };
+        match answer
+            .and_then(|a| answered_on(a.device_id.as_deref(), a.device_name.as_deref(), this))
+        {
+            Some(device) => format!("{base} · from {device}"),
+            None => base,
+        }
+    }
+
+    /// The words by the "without asking" switch: what it does, then all it covers. The rule matches
+    /// the tool, whatever is in the call, so it never says "like this".
+    #[must_use]
+    pub fn rule_words(&self, name: &str) -> Option<(String, String)> {
+        let tool = known(self.tool_name.as_ref())?;
+        let change = format!("You can change this in About {name}.");
+        if self.is_command() {
+            return Some((
+                format!("Let {name} run any command without asking"),
+                format!("Covers every command {name} runs. {change}"),
+            ));
+        }
+        let uses = self.uses()?;
+        let Some(app) = self.app() else {
+            let (what, covers) = match tool {
+                "Read" => ("read any file", "every file, in any folder"),
+                "Edit" => ("change any file", "every file, in any folder"),
+                "Write" => ("write any file", "every file, in any folder"),
+                _ => {
+                    return Some((
+                        format!("Let {name} use {uses} without asking"),
+                        format!("Covers every {uses}, whatever is in it. {change}"),
+                    ));
+                }
+            };
+            return Some((
+                format!("Let {name} {what} without asking"),
+                format!("Covers {covers}. {change}"),
+            ));
+        };
+        Some(match self.verb() {
+            Verb::Send => (
+                format!("Let {name} send with {app} without asking"),
+                format!("Covers every {uses}, whoever gets it and whatever it says. {change}"),
+            ),
+            Verb::Post => (
+                format!("Let {name} post with {app} without asking"),
+                format!("Covers every {uses}, whatever it says. {change}"),
+            ),
+            Verb::Pay | Verb::Allow => (
+                format!("Let {name} use {uses} without asking"),
+                format!("Covers every {uses}, whatever is in it. {change}"),
+            ),
+        })
+    }
+}
+
+/// How much room an edit has left, from nine tenths of what the host takes on: the words, and
+/// whether it is too long to go.
+#[must_use]
+pub fn room_words(text: &str) -> Option<(String, bool)> {
+    let letters = |n: usize| format!("{n} character{}", if n == 1 { "" } else { "s" });
+    if text.len() > MAX_EDIT_BYTES {
+        let over = text
+            .char_indices()
+            .filter(|(at, c)| at + c.len_utf8() > MAX_EDIT_BYTES)
+            .count();
+        return Some((format!("{} too long", letters(over)), true));
+    }
+    let left = MAX_EDIT_BYTES - text.len();
+    // The host counts bytes; the letters still to come are taken to be like the ones that are there.
+    (left * 10 <= MAX_EDIT_BYTES).then(|| {
+        (
+            format!("{} left", letters(left * text.chars().count() / text.len())),
+            false,
+        )
+    })
+}
+
+/// Where an answer came from, to follow "from". None when it came from this device or nobody knows.
+#[must_use]
+pub fn answered_on(device: Option<&str>, name: Option<&str>, this: Option<&str>) -> Option<String> {
+    let name = name.map(str::trim).filter(|name| !name.is_empty())?;
+    if device.is_some() && device == this {
+        return None;
+    }
+    // Names an app gives itself: "Chrome on Android", "Rune on Linux".
+    let Some((app, system)) = name.split_once(" on ") else {
+        return Some(name.to_owned());
+    };
+    if matches!(system, "Android" | "iPhone" | "iOS") {
+        return Some("your phone".to_owned());
+    }
+    let app = if app == "Rune" { "Troupe" } else { app };
+    Some(format!("{app} on {system}"))
+}
+
+#[cfg(test)]
+#[path = "crew_request_words_tests.rs"]
+mod tests;

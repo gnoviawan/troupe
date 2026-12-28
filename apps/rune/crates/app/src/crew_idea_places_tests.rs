@@ -6,9 +6,12 @@ use serde_json::{Value, json};
 use crate::State;
 use crate::crew::idea_places::IdeaPlaces;
 use crate::crew::initiative::{Answer, Said};
-use crate::crew_initiative_tests::{DESKTOP, PHONE, frame, idea, in_state, open, rect, starts, text_of, update, wait, with};
+use crate::crew_initiative_tests::{DESKTOP, frame, idea, in_state, open, rect, starts, text_of, update, wait, with};
 use crate::crew_routines_tests::answer;
 use crate::tests::present;
+
+/// Tall enough for the ideas, which are the last thing on a phone's page.
+const PHONE: (f32, f32) = (390.0, 1800.0);
 
 fn of(id: &str, member: &str) -> Value {
     let mut value = idea(id);

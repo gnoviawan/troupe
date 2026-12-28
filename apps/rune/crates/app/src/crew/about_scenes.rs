@@ -1,0 +1,178 @@
+//! Snapshot scenes of About a teammate: each tab with what it says when there is much to say, and
+//! when there is nothing.
+
+use model::crew::{CrewPage, MAX_ROLE_BYTES, MemberChat, MemoryNote, MemoryView};
+use serde_json::{Value, json};
+
+use super::about_state::{AboutTab, MemoryStatus};
+use super::apps::SettingsPage;
+use super::routine_scenes::{routine, run, show, today};
+use super::routines::RunsOf;
+use crate::State;
+
+const HOME: &str = "/data/crew/mia";
+const DAY: f64 = 86_400_000.0;
+const MINUTE: i64 = 60_000;
+
+/// Mia, whose chat was opened before, on `tab` of her page.
+fn mia(s: &mut State, tab: AboutTab) {
+    super::apps_scene(s);
+    s.crew_apps.page = SettingsPage::Approvals;
+    s.session.composer.agents = ["Assistant", "Second assistant"]
+        .map(|name| crate::composer::AgentConfig {
+            id: name.to_lowercase().replace(' ', "-"),
+            name: name.into(),
+            raw: json!({"id": name.to_lowercase().replace(' ', "-"), "name": name}),
+        })
+        .into();
+    s.session.composer.agents_read = true;
+    s.crew.roles.insert("mia".into(), "Answers customers on WhatsApp. Asks before a refund, and never promises a delivery day.".into());
+    let chat = json!({"sessionId": "crew-mia", "projectId": "__unassigned__", "title": "Mia", "lastActivityAt": 0.0, "cwd": HOME});
+    s.session.chats.replace(vec![serde_json::from_value(chat).expect("scene chat")]);
+    s.crew.open_page(CrewPage::Member { id: "mia".into() });
+    s.crew.member_chat = MemberChat::Open { member_id: "mia".into(), chat_id: "crew-mia".into() };
+    s.open_crew_about("mia");
+    s.select_about_tab(tab);
+    s.show_folder(HOME, &files());
+}
+
+fn files() -> Value {
+    let now = crate::ids::now_ms();
+    let file = |name: &str, ago: f64| {
+        json!({"name": name, "path": format!("{HOME}/{name}"), "type": "file", "size": 2_048, "modifiedAt": now - ago * DAY})
+    };
+    json!([
+        file("ROLE.md", 9.0),
+        file("MEMORY.md", 0.0),
+        file("Customers who asked for wholesale prices in December.csv", 0.0),
+        file("Reply templates.md", 1.0),
+        {"name": "Photos", "path": format!("{HOME}/Photos"), "type": "directory", "modifiedAt": now - 12.0 * DAY},
+    ])
+}
+
+/// The model Mia's chat is on, and what else her AI offers.
+fn brain(s: &mut State) {
+    let models = json!({"currentModelId": "large", "availableModels": [
+        {"modelId": "large", "name": "Large"}, {"modelId": "small", "name": "Small"},
+    ]});
+    let levels = json!([{"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "medium",
+        "options": [{"value": "low", "name": "Low"}, {"value": "medium", "name": "Medium"}, {"value": "high", "name": "High"}]}]);
+    s.session.chat.acp.agent_options_cache.insert("assistant".into(), json!({"models": models, "configOptions": levels}));
+    let session = json!({"id": "crew-mia", "agentId": "assistant", "status": "active", "title": null, "activeTurn": false,
+        "openTurnId": null, "models": models, "configOptions": levels});
+    s.session.chat.acp.sessions.insert("crew-mia".into(), serde_json::from_value(session).expect("scene session"));
+    s.session.composer.namespaces.insert("crew-mia".into(), "config:assistant".into());
+}
+
+/// `--scene crew-about-brain`: the AI at its usual model, and one who does not wait for a yes.
+pub fn brain_scene(s: &mut State) {
+    mia(s, AboutTab::Brain);
+    brain(s);
+    if let Some(mia) = s.crew.members.iter_mut().find(|m| m.id == "mia") {
+        mia.rest.insert("approvals".into(), json!("allowAll"));
+    }
+    super::about_saved::saved_for_scene(s, "mia", false);
+}
+
+/// `--scene crew-about-brain-none`: no AI on this computer yet.
+pub fn brain_none_scene(s: &mut State) {
+    mia(s, AboutTab::Brain);
+    s.session.composer.agents.clear();
+}
+
+/// `--scene crew-about-abilities`: apps in every state, one with a long name, and the teammates.
+pub fn abilities_scene(s: &mut State) {
+    mia(s, AboutTab::Abilities);
+    let long = json!({"id": "long", "name": "Warehouse stock and wholesale price lists", "enabled": true,
+        "description": "What is on the shelves of every shop, and what each customer pays for it", "transport": "http", "url": "https://stock.example.com/mcp"});
+    s.session.chat.acp.mcp_servers.push(long.as_object().expect("scene app").clone());
+}
+
+/// `--scene crew-about-abilities-empty`: no apps on the computer, and nobody else works here.
+pub fn abilities_empty_scene(s: &mut State) {
+    mia(s, AboutTab::Abilities);
+    s.session.chat.acp.mcp_servers.clear();
+    s.crew.members.retain(|m| m.id == "mia");
+}
+
+/// `--scene crew-about-job-full`: a job as long as it can be, which was just saved.
+pub fn job_full_scene(s: &mut State) {
+    mia(s, AboutTab::Job);
+    let line = "Answers customers on WhatsApp, and asks before a refund. ";
+    let mut job = line.repeat(MAX_ROLE_BYTES / line.len() + 1);
+    job.truncate(MAX_ROLE_BYTES);
+    s.crew.roles.insert("mia".into(), job.clone());
+    s.crew_ui.role.opened.clone_from(&job);
+    s.crew_ui.role.edit = rune::TextEdit::new(&job);
+    super::about_saved::saved_for_scene(s, "mia", true);
+}
+
+fn remembers(s: &mut State, notes: &[(&str, f64)]) {
+    let now = crate::ids::now_ms();
+    let notes = notes.iter().enumerate().map(|(n, (text, ago))| MemoryNote {
+        id: format!("note-{n}"),
+        text: (*text).to_owned(),
+        added_at: Some(now - ago * DAY),
+    });
+    let memory = &mut s.crew_ui.memory;
+    memory.member = Some("mia".into());
+    memory.status = MemoryStatus::Ready(MemoryView { notes: notes.collect(), file: "MEMORY.md".into(), truncated: false });
+    memory.stale = false;
+}
+
+/// `--scene crew-about-memory`: three notes and three things Mia made.
+pub fn memory_scene(s: &mut State) {
+    mia(s, AboutTab::Memory);
+    remembers(
+        s,
+        &[
+            ("The shop closes at 17:00 on Friday.", 0.0),
+            ("Bu Sari orders two kilos of the light roast every other Monday and wants the invoice in her own name, not the cafe's.", 1.0),
+            ("Refunds over 200 thousand rupiah are for you to decide.", 20.0),
+        ],
+    );
+}
+
+/// `--scene crew-about-memory-detailed`: the same with the names of the files.
+pub fn memory_detailed_scene(s: &mut State) {
+    memory_scene(s);
+    s.crew.detailed = true;
+}
+
+/// `--scene crew-about-memory-empty`: a first day.
+pub fn memory_empty_scene(s: &mut State) {
+    mia(s, AboutTab::Memory);
+    remembers(s, &[]);
+    s.show_folder(HOME, &json!([]));
+}
+
+/// `--scene crew-about-older`: a computer whose Troupe has no notes yet.
+pub fn older_scene(s: &mut State) {
+    mia(s, AboutTab::Memory);
+    s.crew_ui.memory.member = Some("mia".into());
+    s.crew_ui.memory.status = MemoryStatus::Unsupported;
+    s.crew_ui.memory.stale = false;
+}
+
+/// `--scene crew-routines-runs`: a failure its routine's row says, one the person stopped, and one
+/// still going.
+pub fn runs_scene(s: &mut State) {
+    mia(s, AboutTab::Routines);
+    let (sweep, orders) = (("sweep", "Morning inbox sweep"), ("orders", "Check the shop inbox for wholesale orders"));
+    let mut first = routine(sweep.0, "mia", sweep.1, "0 8 * * *", today(32 * 60 * MINUTE));
+    first["lastRun"] = json!({"runId": "failed", "status": "failed", "finishedAt": today(5 * MINUTE)});
+    first["unseenFailures"] = json!(1);
+    let second = routine(orders.0, "mia", orders.1, "0 9 * * *", today(33 * 60 * MINUTE));
+    show(s, vec![first, second]);
+    let mut failed = run("failed", sweep, "mia", "failed", today(0), Value::Null);
+    failed["stopReason"] = json!("turn_failed");
+    s.crew_ui.routines.fill(
+        RunsOf::Member("mia".into()),
+        &json!({"runs": [
+            run("going", orders, "mia", "running", today(MINUTE), Value::Null),
+            failed,
+            run("stopped", orders, "mia", "cancelled", today(-900 * MINUTE), Value::Null),
+            run("done", sweep, "mia", "succeeded", today(-1_380 * MINUTE), json!("42 emails, 1 needs you")),
+        ]}),
+    );
+}

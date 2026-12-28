@@ -67,7 +67,7 @@ fn requested(s: &mut State) {
     let post = "Sabtu ini aja: Gayo Wine diskon 20%. Fruity, winey, roasted Kamis kemarin. Cuma 80 bag, siapa cepat dia dapat. Order lewat link di bio.";
     let title = "wants to post the weekend promo on Instagram";
     let request =
-        super::approval_scenes::request("perm-raka", "raka", "crew-raka", 3, title, "mcp__instagram__publish_post", "instagram", Some(post), None);
+        super::approval_scenes::request("perm-raka", "raka", "crew-raka", 3, title, "mcp__instagram__publish_post", "instagram", Some(post), Some("public_posting"));
     let request = with(request, &json!({"turnId": "crew-t-raka"}));
     s.crew_ui.approvals.apply(&json!({"requests": [request]})).expect("scene request");
 }
@@ -131,7 +131,7 @@ pub fn group_limit_scene(s: &mut State) {
         asked(5, "t-raka-2", ("t-bima", "Bima"), "Raka", "Which price did you post?", &json!({"hop": 3})),
         turn(6, "t-cap", "Nina", &json!({
             "cause": "cap", "canContinue": true, "state": "running", "finishedAt": null,
-            "text": "I stopped them after 3 hand-offs. They kept passing the price around: Raka's post says **Rp 116.000**, Bima's sheet says Gayo Wine is **Rp 125.000**.",
+            "text": "They asked each other 3 times and got no further. They kept passing the price around: Raka's post says **Rp 116.000**, Bima's sheet says Gayo Wine is **Rp 125.000**.",
             "question": {
                 "questionId": "q1", "agentId": "assistant", "text": "Which price is right for 150 g?", "multiSelect": false, "allowFreeText": false,
                 "options": [{"label": "Rp 145.000, so Rp 116.000 on promo"}, {"label": "Rp 125.000, so Rp 100.000 on promo"}],

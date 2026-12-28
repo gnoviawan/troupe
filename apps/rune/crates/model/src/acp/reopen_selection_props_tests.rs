@@ -233,8 +233,6 @@ impl World {
                 payload["toolCalls"] = json!([]);
                 Event::SessionPayloadRead(effect, Ok(Some(payload)))
             }
-            // The host names no owner, so the chat is loaded.
-            Effect::ListHostAgents { .. } => Event::AgentCommandDone(effect, json!([])),
             Effect::LoadSession { .. } if self.case.running => {
                 Event::AgentCommandFailed(effect, "ACP_REOPEN_TURN_ACTIVE: running".into(), None)
             }
