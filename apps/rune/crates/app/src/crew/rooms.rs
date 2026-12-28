@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsWatchName};
 
 use super::group_files::Opened;
-use super::group_outbox::Outbox;
+use super::group_outbox::{NotSent, Outbox};
 use super::members::Call;
 use super::routine_commands::{RETRY_MS, fingerprint};
 use super::take_back::{Kept, Taking};
@@ -211,6 +211,8 @@ pub(crate) struct RoomsUi {
     pub(super) commands: BTreeMap<u64, (String, f64)>,
     /// The last question answered here, by turn: its id and the answer in words.
     pub(super) answered: BTreeMap<String, (String, String)>,
+    /// What the notices about messages that did not go are for (`group_outbox`).
+    pub(super) not_sent: Vec<NotSent>,
     /// The element that holds its place while an older page goes in above it.
     keep: Option<String>,
     /// The teammate's chat open over a group's conversation (`work_view`).
@@ -220,9 +222,10 @@ pub(crate) struct RoomsUi {
 }
 
 impl RoomsUi {
-    /// A group message is typed that this device's store does not have yet.
+    /// A group message is on its way, or typed and not in this device's store yet.
     pub fn unsaved(&self) -> bool {
-        self.groups.values().any(|group| group.saved.add.is_some() || group.has_words() && !group.draft_is_saved())
+        let waits = |group: &GroupRoom| group.saved.add.is_some() || group.has_words() && !group.draft_is_saved();
+        self.groups.values().any(|group| group.is_sending() || waits(group))
     }
 
     /// The link was replaced. A read on the old one never answers.
@@ -575,6 +578,7 @@ impl State {
         room.sending = Some(room.draft.text.clone());
         room.error = None;
         room.note = None;
+        self.forget_group_not_sent(|group| group == id);
         self.send_with_files(id, text, mentions);
         true
     }
@@ -744,8 +748,8 @@ impl State {
                 if e.code == "CREW_FILE_NOT_FOUND" {
                     group.outbox.start_over();
                 }
-                group.error = Some(words_or(&e, "Your message was not sent. Try again."));
                 rooms.unsupported |= unknown(&e);
+                self.group_send_failed(id, words_or(&e, "Your message was not sent. Try again."));
                 self.note_view_only(&e);
             }
         }

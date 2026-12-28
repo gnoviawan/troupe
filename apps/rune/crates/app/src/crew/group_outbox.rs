@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::WsError;
 use ui::composer::Attachment;
 use ui::composer::attach::base64_bytes;
+use ui::overlay::ToastKind;
 
 use super::members::Call;
 use super::rooms::{GroupRoom, NOT_ANSWERED, RoomCall, send_payload, unknown, words_or};
@@ -129,6 +130,12 @@ impl Outbox {
     }
 }
 
+/// A notice that a message did not go, while its group was not on screen.
+pub(super) struct NotSent {
+    toast: u64,
+    group: String,
+}
+
 impl GroupRoom {
     pub(super) fn stop_sending(&mut self, why: String) {
         self.sending = None;
@@ -225,7 +232,7 @@ impl State {
         let found = self.group_attachments(id).iter().find(|a| a.id() == staged);
         let Some(part) = found.and_then(|staged| part(staged, from)) else {
             log::warn!("[crew.rooms] a file for group {id} is not in the box any more");
-            self.crew_ui.rooms.group_mut(id).stop_sending(NOT_SENT.to_owned());
+            self.group_send_failed(id, NOT_SENT.to_owned());
             return;
         };
         log::info!("[crew.rooms] file {file} goes to group {id} from byte {from} of {}", part.size);
@@ -252,13 +259,12 @@ impl State {
         let payload = send_payload(id, &going.text, &going.mentions, &there);
         let rooms = &mut self.crew_ui.rooms;
         let resent = rooms.sent_as(fingerprint("crew_group_send", &payload), now_ms()).is_some();
-        let room = rooms.group_mut(id);
         // The host may have forgotten the command by now, and would post the message twice.
         if was_lost && !resent {
-            room.stop_sending(NOT_ANSWERED.to_owned());
+            self.group_send_failed(id, NOT_ANSWERED.to_owned());
             return;
         }
-        room.resent = resent;
+        rooms.group_mut(id).resent = resent;
         self.room_command("crew_group_send", payload, RoomCall::Send(id.to_owned()));
     }
 
@@ -274,7 +280,7 @@ impl State {
                     self.send_next(id);
                 } else {
                     log::warn!("[crew.rooms] a file for group {id} comes no further");
-                    room.stop_sending(NOT_SENT.to_owned());
+                    self.group_send_failed(id, NOT_SENT.to_owned());
                 }
             }
             Err(e) if e.code == CLOSED => {
@@ -286,14 +292,58 @@ impl State {
                 if e.code == "CREW_FILE_NOT_FOUND" {
                     room.outbox.start_over();
                 }
-                room.stop_sending(if is_older { ONLY_WORDS.to_owned() } else { words_or(&e, NOT_SENT) });
+                self.group_send_failed(id, if is_older { ONLY_WORDS.to_owned() } else { words_or(&e, NOT_SENT) });
                 self.note_view_only(&e);
             }
         }
     }
 
+    /// A message did not go, and stays in the box. The box says why, and a notice does when the
+    /// group is not on screen.
+    pub(super) fn group_send_failed(&mut self, id: &str, why: String) {
+        self.crew_ui.rooms.group_mut(id).stop_sending(why.clone());
+        if self.groups_on_screen().iter().any(|shown| shown == id) {
+            return;
+        }
+        let Some(group) = self.shown_group(id) else { return };
+        let title = format!("Your message to {} was not sent", group.name);
+        let toast = self.toasts.push(self.now, ToastKind::Error, title, Some(&why));
+        self.toasts.stick(toast);
+        self.toasts.action(toast, "Open");
+        self.crew_ui.rooms.not_sent.push(NotSent { toast, group: id.to_owned() });
+    }
+
+    /// A notice's button was pressed. It opens the group when the notice is one of these.
+    pub(crate) fn run_group_not_sent(&mut self, toast: u64) {
+        let notices = &self.crew_ui.rooms.not_sent;
+        let Some(id) = notices.iter().find(|notice| notice.toast == toast).map(|notice| notice.group.clone()) else { return };
+        self.route = crate::Route::Workspace;
+        self.open_group_here(&id);
+        self.forget_group_not_sent(|group| group == id);
+    }
+
+    /// The notices about these groups go.
+    pub(super) fn forget_group_not_sent(&mut self, of: impl Fn(&str) -> bool) {
+        let notices = std::mem::take(&mut self.crew_ui.rooms.not_sent);
+        let (gone, stay): (Vec<_>, Vec<_>) = notices.into_iter().partition(|notice| of(&notice.group));
+        self.crew_ui.rooms.not_sent = stay;
+        for notice in gone {
+            self.toasts.dismiss(notice.toast);
+        }
+    }
+
+    /// Files wait in the box of a group. They are on this device only, for as long as the app runs.
+    pub(super) fn group_files_wait(&self) -> bool {
+        let here = |host: &Host| matches!(host, Host::Group(id) if self.shown_group(id).is_some());
+        self.session.composer.drafts.iter().any(|(host, draft)| !draft.attachments.is_empty() && here(host))
+    }
+
     /// Go on with what the last link dropped, each send once.
     pub(crate) fn crew_outbox_tick(&mut self) -> bool {
+        if !self.crew_ui.rooms.not_sent.is_empty() {
+            let shown = self.groups_on_screen();
+            self.forget_group_not_sent(|group| shown.iter().any(|id| id == group));
+        }
         if self.session.status != client::link::Status::Live || !self.crew.loaded {
             return false;
         }

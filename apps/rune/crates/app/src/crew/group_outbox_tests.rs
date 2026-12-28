@@ -1,4 +1,5 @@
 use client::link::Status;
+use model::crew::CrewPage;
 use serde_json::{Value, json};
 
 use super::*;
@@ -203,4 +204,64 @@ fn a_file_that_was_refused_keeps_the_box_as_it_was() {
     let ids = given(&s);
     assert!(ids.len() == 2 && ids[0] == ids[1], "one file, however often it goes");
     assert!(calls(&s, SEND).is_empty());
+}
+
+fn notices(s: &State) -> Vec<(u64, String, Option<String>)> {
+    s.toasts.visible().iter().map(|t| (t.id, t.title.clone(), t.description.clone())).collect()
+}
+
+#[test]
+fn a_send_that_fails_is_told_where_the_person_is() {
+    let mut s = live();
+    s.attach_files(&host(), vec![picture("a.png")]);
+    s.send_group_message(GROUP);
+    answer(&mut s, FILE, Err(("CREW_WRITE_FAILED", "disk")));
+    assert!(notices(&s).is_empty(), "the box says it");
+
+    s.send_group_message(GROUP);
+    s.open_crew_page(CrewPage::Today);
+    answer(&mut s, FILE, Err(("CREW_WRITE_FAILED", "disk")));
+    let told = notices(&s);
+    let why = "Your computer couldn't save it. Its disk may be full.";
+    assert_eq!(told.len(), 1);
+    assert_eq!((told[0].1.as_str(), told[0].2.as_deref()), ("Your message to Shop team was not sent", Some(why)));
+
+    s.run_group_not_sent(told[0].0);
+    assert_eq!(s.groups_on_screen(), [GROUP]);
+    assert!(notices(&s).is_empty() && staged(&s) == ["a.png"]);
+}
+
+#[test]
+fn the_notice_goes_when_the_person_comes_to_the_group() {
+    let mut s = live();
+    s.crew_ui.rooms.group_mut(GROUP).draft.insert("Look");
+    s.send_group_message(GROUP);
+    s.open_crew_page(CrewPage::Today);
+    answer(&mut s, SEND, Err(("CREW_WRITE_FAILED", "disk")));
+    assert_eq!(notices(&s).len(), 1, "words alone are told too");
+    s.crew_outbox_tick();
+    assert_eq!(notices(&s).len(), 1);
+    s.open_crew_page(CrewPage::Group { id: GROUP.into() });
+    s.crew_outbox_tick();
+    assert!(notices(&s).is_empty());
+}
+
+#[test]
+fn another_computer_warns_while_files_wait_or_go() {
+    let warns = |s: &mut State| {
+        s.leave_crew();
+        notices(s).iter().any(|(_, title, _)| title == "Some crew changes may not be saved")
+    };
+    assert!(!warns(&mut live()));
+    let mut s = live();
+    s.attach_files(&host(), vec![picture("a.png")]);
+    assert!(warns(&mut s), "a file is only on this device");
+    let mut s = with_a_big_picture();
+    s.send_group_message(GROUP);
+    assert!(warns(&mut s));
+    assert!(!room_is_there(&s), "nothing goes on at the other one");
+}
+
+fn room_is_there(s: &State) -> bool {
+    s.crew_ui.rooms.group(GROUP).is_some()
 }
