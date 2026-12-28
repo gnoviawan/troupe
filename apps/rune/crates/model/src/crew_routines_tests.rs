@@ -150,7 +150,7 @@ fn every_stop_reason_has_plain_words() {
     for (reason, words) in [
         ("paused", "Paused, didn't run"),
         ("member_busy", "Mia was busy"),
-        ("missed", "Skipped, the computer was asleep"),
+        ("missed", "Skipped, your computer was asleep"),
         ("still_working", "Still working after 2 hours"),
         ("member_gone", "Mia isn't on the crew any more"),
         ("host_stopped", "Troupe stopped mid-run"),
@@ -168,7 +168,7 @@ fn every_stop_reason_has_plain_words() {
         assert_eq!(reason_words(reason, "Mia"), words);
     }
     assert_eq!(run("failed", json!({})).line("Mia", |_| String::new()), "Didn't finish");
-    assert_eq!(run("cancelled", json!({})).line("Mia", |_| String::new()), "You stopped it");
+    assert_eq!(run("cancelled", json!({})).line("Mia", |_| String::new()), "Stopped by you");
 }
 
 #[test]

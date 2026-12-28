@@ -8,7 +8,7 @@ use rune::El;
 use theme::Tokens;
 
 use super::local_time;
-use super::schedule::{cut, dot, end, fix_button, line, pressable, run_words, who, word};
+use super::schedule::{cut, dot, ended, fix_button, line, pressable, run_words, who, word};
 use crate::State;
 
 pub(super) fn daily_row(s: &State, t: &'static Tokens, daily: &Daily, now: i64, phone: bool) -> Option<El> {
@@ -26,10 +26,9 @@ pub(super) fn daily_row(s: &State, t: &'static Tokens, daily: &Daily, now: i64, 
     let fix = fix.and_then(|run| fix_button(s, t, run, &routine.name, phone));
     let label = format!("Every day, next at {at}, {}, {}, {words}", routine.name, m.name);
     let id = routine.id.clone();
-    let out = line(s, t, m, &routine.name, at, by, false, phone)
+    let out = ended(line(s, t, m, &routine.name, at, by, false, phone), [word(t, words, mark, phone)], fix, phone)
         .key(format!("crew-schedule-daily-{id}"))
-        .label(label)
-        .child(end(std::iter::once(word(t, words, mark, phone)).chain(fix), phone));
+        .label(label);
     Some(pressable(out, t).on_press(move |s: &mut State| s.open_routine(&id)))
 }
 

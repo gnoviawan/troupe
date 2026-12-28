@@ -361,11 +361,28 @@ fn let_go_offers_a_pause_instead() {
     crew::let_go_scene(&mut s);
     let mut rt = runtime_with(s, (1440.0, 900.0));
     assert!(present(&rt, "crew-let-go-list"));
+    for told in [
+        "Mia leaves your crew. Tasks from groups and teammates stop, also what is under way.",
+        "What Mia may do without asking is forgotten.",
+        "Your chat with Mia is kept.",
+        "Mia's folder is archived, not deleted.",
+    ] {
+        assert!(shows_text(&rt, told), "{told}");
+    }
     tap(&mut rt, "crew-let-go-pause");
     assert_eq!(rt.state.crew_ui.let_go, None);
     let sent = last_upsert(&rt.state);
     assert_eq!(sent["member"]["id"], json!("mia"));
     assert_eq!(sent["member"]["paused"], json!(true));
+}
+
+#[test]
+fn the_pause_switch_says_that_your_own_messages_are_answered() {
+    let mut s = State::default();
+    crew::about_scene(&mut s);
+    let rt = runtime_with(s, (1440.0, 900.0));
+    let said = "Turn off to pause Mia's routines and tasks from others. Mia still answers what you write.";
+    assert!(shows_text(&rt, said));
 }
 
 #[test]
@@ -506,7 +523,7 @@ fn about_splits_its_sections_only_where_both_columns_fit() {
         (x - strip[0], y - strip[1] - strip[3])
     };
     let (indent, below) = card((1440.0, 900.0));
-    assert!((indent - 272.0).abs() < 1.0, "beside its heading: {indent}");
+    assert!((indent - 264.0).abs() < 1.0, "beside its heading, as in Crew Settings: {indent}");
     assert!((below - 24.0).abs() < 1.0, "24 px under the tabs: {below}");
     let (indent, below) = card((1024.0, 768.0));
     assert!(indent.abs() < 1.0, "under its heading: {indent}");

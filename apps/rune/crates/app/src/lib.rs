@@ -1781,6 +1781,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-activity-search", crew::activity_search_scene),
             ("crew-activity-times", crew::activity_times_scene),
             ("crew-activity-unread", crew::activity_unread_scene),
+            ("crew-activity-requests-refused", crew::activity_requests_refused_scene),
             ("crew-today-waiting", crew::today_waiting_scene),
             ("crew-approval-chat", crew::approval_chat_scene),
             ("crew-approval-command", crew::approval_command_scene),

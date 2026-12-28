@@ -80,15 +80,16 @@ fn question(s: &State, t: &'static Tokens, id: &str, name: &str, phone: bool, la
     let mut who: Vec<&str> = s.app_users(id).iter().map(|m| m.name.as_str()).collect();
     who.push("your chats in Code");
     let who = name_list(&who);
+    let stops = super::routine_app::stops_without(s, id);
     let (title, message, yes) = match asking {
         Asking::Remove => (
             format!("Remove {name}?"),
-            format!("This takes it away from {who}. A chat that is open now may still use it for a while."),
+            format!("This takes it away from {who}. A chat that is open now may still use it for a while.{stops}"),
             "Remove app",
         ),
         Asking::SignOut => (
             format!("Sign out of {name}?"),
-            format!("This sign-in is for everybody. It ends for {who}, until you sign in again."),
+            format!("This sign-in is for everybody. It ends for {who}, until you sign in again. A chat that is open now keeps it until it starts again.{stops}"),
             "Sign out",
         ),
     };

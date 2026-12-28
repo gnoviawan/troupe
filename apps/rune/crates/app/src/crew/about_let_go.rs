@@ -50,8 +50,9 @@ pub(in crate::crew) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer:
                 )
                 .child(line(
                     &i::PAUSE,
-                    format!("{name} leaves your crew and takes no new work."),
+                    format!("{name} leaves your crew. Tasks from groups and teammates stop, also what is under way."),
                 ))
+                .child(line(&i::SHIELD_CHECK, format!("What {name} may do without asking is forgotten.")))
                 .child(line(&i::CHAT, format!("Your chat with {name} is kept.")))
                 .child(line(
                     &i::ARCHIVE,

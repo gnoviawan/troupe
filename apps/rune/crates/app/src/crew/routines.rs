@@ -64,9 +64,14 @@ impl Runs {
         self.loaded && !self.failed && self.call.is_none() && !self.stale
     }
 
-    /// Read over the link that is live, so they can be counted.
+    /// Read over the link that is live.
     pub(super) fn known(&self) -> bool {
-        self.loaded && !self.failed && !self.old
+        self.counted() && !self.old
+    }
+
+    /// Read, over a link that dropped since too, so the rows can be counted.
+    pub(super) fn counted(&self) -> bool {
+        self.loaded && !self.failed
     }
 }
 

@@ -171,7 +171,7 @@ pub(super) fn page(
 ) -> Page {
     let pane = s.crew_ui.pane_width.get();
     let width = if phone { 390.0 } else { column_width(pane) };
-    let sections = settings::page(width, || {
+    let sections = settings::crew_page(width, || {
         match s.crew_ui.about_tab {
             AboutTab::Job => {
                 let mut out = job::sections(s, t, m, phone, layer);
