@@ -392,7 +392,7 @@ class AgentPagesTest {
     @Test
     fun aSuggestedNameCanBeWrittenOn() {
         var sheet by mutableStateOf(AccountSheet.Add(AccountProvider.entries, AccountProvider.Claude))
-        draw {
+        draw(dark = true, textScale = 1f) {
             AccountsScreen(AccountsUiState(studio, accounts, sheet), onBack = {}, onAskForAccess = {}, onOpenUrl = {}, secrets = secrets) {
                 if (it is AccountsEvent.NameChange) sheet = sheet.copy(name = it.name)
             }

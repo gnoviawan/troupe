@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +45,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -225,9 +227,11 @@ class PartsTest {
         assertEquals(320f, width("first") + 8f + width("second"), 1f)
     }
 
-    private fun textOf(words: String): TextLayoutResult {
+    private fun textOf(words: String) = layoutOf(composeRule.onNodeWithText(words, useUnmergedTree = true))
+
+    private fun layoutOf(text: SemanticsNodeInteraction): TextLayoutResult {
         val found = mutableListOf<TextLayoutResult>()
-        val node = composeRule.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode()
+        val node = text.fetchSemanticsNode()
         composeRule.runOnIdle { node.config[SemanticsActions.GetTextLayoutResult].action!!(found) }
         return found.single()
     }
@@ -440,10 +444,20 @@ class PartsTest {
     @Test
     fun theWordsOfASegmentHaveOneSize() {
         val words = listOf("Pull requests", "Issues", "Checks")
-        show(fontScale = 1.5f) { Segment(words.map { SegmentOption(it, it) }, "Issues", {}, "List", Modifier.width(320.dp)) }
-        val drawn = words.map(::textOf)
-        assertEquals(1, drawn.map { it.layoutInput.style.fontSize }.distinct().size)
-        drawn.forEach { assertFalse(it.hasVisualOverflow) }
+        show(fontScale = 1.5f) {
+            Column {
+                Segment(words.map { SegmentOption(it, it) }, "Issues", {}, "List", Modifier.width(320.dp))
+                words.forEach { Text(it, style = TroupeTheme.typography.control) }
+            }
+        }
+        // A text that shrinks by itself still names the size it was given, so this looks at the drawn width.
+        val shares = words.map { word ->
+            val (drawn, full) = List(2) { layoutOf(composeRule.onAllNodesWithText(word, useUnmergedTree = true)[it]) }
+            assertFalse(word, drawn.hasVisualOverflow)
+            drawn.getLineRight(0).minus(drawn.getLineLeft(0)) / full.getLineRight(0)
+        }
+        assertTrue("smaller than asked for: $shares", shares.max() < 0.95f)
+        assertTrue("all by the same: $shares", shares.max() - shares.min() < 0.03f)
     }
 
     @Test
