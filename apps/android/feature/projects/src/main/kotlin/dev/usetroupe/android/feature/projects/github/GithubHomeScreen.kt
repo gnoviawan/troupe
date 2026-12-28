@@ -58,6 +58,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.HeaderAction
 import dev.usetroupe.android.core.design.ListRow
+import dev.usetroupe.android.core.design.PageLoading
+import dev.usetroupe.android.core.design.PageNote
 import dev.usetroupe.android.core.design.RowMark
 import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.RowWeight
@@ -73,7 +75,6 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.feature.projects.shell.ScopeHeader
 import dev.usetroupe.android.feature.projects.shell.ScopeUi
-import dev.usetroupe.android.feature.projects.shell.TabNote
 
 /**
  * The GitHub tab: the header with search and the dots, the segment, then flat rows. What narrows the
@@ -202,16 +203,10 @@ private fun SearchField(value: String, onValueChange: (String) -> Unit, modifier
 @Composable
 private fun HomeBody(state: GithubHomeUiState, onEvent: (GithubHomeEvent) -> Unit) {
     when (val body = state.body) {
-        GithubHomeBody.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            TroupeSpinner(
-                size = 20.dp,
-                tint = TroupeTheme.colors.mutedForeground,
-                modifier = Modifier.semantics { contentDescription = "Loading" },
-            )
-        }
+        GithubHomeBody.Loading -> PageLoading("Loading")
         is GithubHomeBody.Note -> Column(Modifier.fillMaxSize()) {
             OverTheList(state, onEvent)
-            TabNote(
+            PageNote(
                 text = body.text,
                 command = body.command,
                 action = body.help?.label,

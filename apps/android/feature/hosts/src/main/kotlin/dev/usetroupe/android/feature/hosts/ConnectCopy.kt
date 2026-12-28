@@ -1,5 +1,7 @@
 package dev.usetroupe.android.feature.hosts
 
+
+
 /**
  * Every user-visible string of the get-connected flow (mockup flow A,
  * `ux-mobile-android/mockup/parts/a-onboarding.html`).
@@ -28,6 +30,7 @@ object ConnectCopy {
     fun watching(login: String?): String = "Watching ${handle(login)} for a new computer…"
 
     // --- Welcome (a-welcome) --------------------------------------------------
+    const val TROUPE = "Troupe"
     const val OWN_SERVER = "I run my own server"
     const val WELCOME_HERO = "Your coding agents,\nin your pocket."
     const val WELCOME_BODY =
@@ -97,8 +100,7 @@ object ConnectCopy {
 
     // --- Scan (a-scan) --------------------------------------------------------
     const val SCAN_HINT = "Point at the QR code on your computer"
-    const val TORCH_ON = "Turn on flashlight"
-    const val TORCH_OFF = "Turn off flashlight"
+    const val FLASHLIGHT = "Flashlight"
     const val WHERE_TITLE = "Where's the code?"
     const val WHERE_BODY = "On your computer, open Troupe, then Remote access › Connect a device."
     const val ENTER_CODE_INSTEAD = "Enter a code instead"
@@ -181,7 +183,6 @@ object ConnectCopy {
         }
 
     // --- Computer offline (a-offline) -----------------------------------------
-    const val RETRY = "Retry"
     const val PAIR_AGAIN = "Pair again"
     const val SAVED_ON_PHONE = "Saved on this phone"
     const val READ_ONLY = "Read only"

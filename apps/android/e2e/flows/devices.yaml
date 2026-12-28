@@ -65,11 +65,9 @@ appId: ${APP_ID}
     timeout: 10000
 - waitForAnimationToEnd
 - takeScreenshot: devices-raise
-# The page behind the question says the same words above it and under it.
 - tapOn:
     text: "Make changes"
     below: "(?s)It can then prompt agents.*"
-    above: "Cancel"
 # The sheet closes once the computer took it.
 - extendedWaitUntil:
     notVisible: "What it may do"
@@ -90,6 +88,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Remove Firefox on Linux\\?"
     timeout: 10000
+- waitForAnimationToEnd
 - tapOn: "Remove"
 - extendedWaitUntil:
     notVisible: "(?s).*Firefox on Linux.*"

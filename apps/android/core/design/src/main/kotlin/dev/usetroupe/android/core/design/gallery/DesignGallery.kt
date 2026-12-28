@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.SectionLabel
 import dev.usetroupe.android.core.design.ShimmerText
 import dev.usetroupe.android.core.design.StreamingCaret
 import dev.usetroupe.android.core.design.TroupeButton
@@ -46,7 +47,6 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TypingDots
 import dev.usetroupe.android.core.design.hairlineTop
 import dev.usetroupe.android.core.design.keycap
-import dev.usetroupe.android.core.design.sheet.SheetGroup
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.SheetSearchField
 import dev.usetroupe.android.core.design.troupeShadow
@@ -303,15 +303,13 @@ private fun SheetPage() {
         Modifier.fillMaxWidth().background(colors.popover, TroupeRadii.SheetShape).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        SheetGroup(label = "Agent") {
-            SheetRow(title = "Claude Code", subtitle = "Anthropic · signed in", icon = TroupeIcons.Bot, selected = true, onClick = {})
-            SheetRow(title = "Codex", icon = TroupeIcons.Bot, value = "gpt-5", chevron = true, onClick = {})
-            SheetRow(title = "A very long agent name that runs past the end of the row", icon = TroupeIcons.Bot, onClick = {})
-        }
-        SheetGroup(label = "Settings") {
-            SheetRow(title = "Permission mode", value = "Ask before edits, then a long tail", chevron = true, onClick = {})
-            SheetRow(title = "Disabled row", enabled = false, onClick = {})
-        }
+        SectionLabel("Agent")
+        SheetRow(title = "Claude Code", subtitle = "Anthropic · signed in", icon = TroupeIcons.Bot, selected = true, onClick = {})
+        SheetRow(title = "Codex", icon = TroupeIcons.Bot, value = "gpt-5", chevron = true, onClick = {})
+        SheetRow(title = "A very long agent name that runs past the end of the row", icon = TroupeIcons.Bot, onClick = {})
+        SectionLabel("Settings")
+        SheetRow(title = "Permission mode", value = "Ask before edits, then a long tail", chevron = true, onClick = {})
+        SheetRow(title = "Disabled row", enabled = false, onClick = {})
         SheetSearchField(value = "", onValueChange = {}, placeholder = "Search models...", label = "Search models")
     }
 }

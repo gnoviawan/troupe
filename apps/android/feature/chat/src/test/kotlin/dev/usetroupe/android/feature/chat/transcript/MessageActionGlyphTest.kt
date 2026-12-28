@@ -67,7 +67,7 @@ class MessageActionGlyphTest {
             }
         }
         composeRule.waitForIdle()
-        val ink = inkSize("Retry")
+        val ink = inkSize("Try again")
         assertTrue("Retry glyph is $ink, over 14dp", ink <= 14.dp)
     }
 }

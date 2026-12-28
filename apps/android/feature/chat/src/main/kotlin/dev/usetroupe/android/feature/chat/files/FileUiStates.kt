@@ -16,7 +16,7 @@ sealed interface FileBody {
     data class Text(val text: String, val language: String?, val markdown: Boolean) : FileBody
 
     /** Binary, too large, missing or unreadable: the PWA's `UnsupportedFileView` headlines. */
-    data class Unsupported(val headline: String, val detail: String?) : FileBody
+    data class Unsupported(val headline: String, val detail: String?, val canRetry: Boolean = false) : FileBody
 }
 
 enum class MarkdownMode { Preview, Source }
@@ -91,7 +91,7 @@ sealed interface FileViewEvent {
 
     data object Save : FileViewEvent
 
-    /** Back from the editor: leaves at once when clean, else asks ([EditorUi.confirmLeave]). */
+    /** Back from the editor: leaves at once when clean, after the save while one runs, else asks ([EditorUi.confirmLeave]). */
     data object CloseEditor : FileViewEvent
 
     data object SaveAndClose : FileViewEvent

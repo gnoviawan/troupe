@@ -31,6 +31,7 @@ import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.AssistEvent
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
+import dev.usetroupe.android.feature.chat.composer.BannerAction
 import dev.usetroupe.android.feature.chat.composer.ComposerAssist
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.LauncherBanner
@@ -523,10 +524,9 @@ class LauncherViewModel(
                     is ComposeResult.Ready -> launch(composed.prompt, current, restore = current.draft)
                 }
             }
-            // A chat that did not start left its message in the field, so that is what Retry sends.
+            // A chat that did not start left its message in the field, so that is what Try again sends.
             is LauncherEvent.BannerActionTapped -> when {
-                event.label == OPEN_AGENTS -> _nav.tryEmit(LauncherNav.Agents)
-                event.label != "Retry" -> Unit
+                event.action == BannerAction.OpenAgents -> _nav.tryEmit(LauncherNav.Agents)
                 local.value.error != null && current.canLaunch -> onEvent(LauncherEvent.Launch)
                 else -> viewModelScope.launch { sessions.workspace.value?.refresh() }
             }

@@ -26,30 +26,6 @@ object HostsLogic {
         HostStatusWord.Off -> HostsCopy.STATUS_OFF
     }
 
-    /** `status.ts:65-69`. */
-    fun lamp(status: HostStatusWord): HostLamp = when (status) {
-        HostStatusWord.Online -> HostLamp.Connection
-        HostStatusWord.Connecting -> HostLamp.Spinner
-        HostStatusWord.Offline -> HostLamp.Muted
-        HostStatusWord.NeedsYou, HostStatusWord.LinkLost -> HostLamp.Warning
-        HostStatusWord.NotSetUp -> HostLamp.None
-        HostStatusWord.Off -> HostLamp.Muted
-    }
-
-    /**
-     * The row's status label (`HostSwitcherRow.tsx:66-82`): the word, plus `· Last seen {rel}` when
-     * an offline or unknown host has a last-seen time, or `Saved` when it never had one.
-     */
-    fun statusLabel(row: HostRowUi): String {
-        val word = statusWord(row.status)
-        return when {
-            row.status == HostStatusWord.Offline && row.lastSeenLabel != null ->
-                "$word · ${HostsCopy.fill(HostsCopy.LAST_SEEN, mapOf("rel" to row.lastSeenLabel))}"
-            row.status == HostStatusWord.NotSetUp && row.lastSeenLabel == null -> HostsCopy.HOST_SAVED
-            else -> word
-        }
-    }
-
     /** A computer's second line: "In use, connected", "Last seen today, 09:12", "Needs you". */
     fun computerLine(row: HostRowUi): String {
         val state = when (row.status) {
@@ -125,20 +101,6 @@ object HostsLogic {
             row.status == HostStatusWord.LinkLost -> 1
         else -> 2
     }
-
-    fun agentStatusWord(status: AgentStatus): String = when (status) {
-        AgentStatus.Ready -> HostsCopy.AGENT_READY
-        AgentStatus.Checking -> HostsCopy.AGENTS_CHECKING
-        AgentStatus.NeedsSignIn -> HostsCopy.AGENT_NEEDS_SIGN_IN
-        AgentStatus.NotInstalled -> HostsCopy.AGENT_NOT_INSTALLED
-        AgentStatus.NeedsUv -> HostsCopy.AGENT_NEEDS_UV
-        AgentStatus.NeedsNode -> HostsCopy.AGENT_NEEDS_NODE
-        AgentStatus.NotAvailable -> HostsCopy.AGENT_NOT_AVAILABLE
-    }
-
-    /** `OnboardingFrame.tsx:70`. */
-    fun stepLine(step: FirstRunStep): String =
-        HostsCopy.fill(HostsCopy.STEP_LINE, mapOf("n" to (step.ordinal + 1).toString()))
 
     // -----------------------------------------------------------------------------------------
     // Add host input

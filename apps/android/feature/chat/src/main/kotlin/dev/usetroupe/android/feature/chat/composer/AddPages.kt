@@ -44,7 +44,7 @@ internal fun MentionPage(assist: ComposerAssist, enabled: Boolean, onAssist: (As
         is FileSearch.Loading -> RowNote("Searching…", Modifier.semantics { contentDescription = "Searching files" })
         is FileSearch.Failed -> when (files.failure) {
             AssistFailure.HostTooOld -> RowNote("Update Troupe on this computer to search files here")
-            AssistFailure.Failed -> NoteWithAction("Couldn't search files", "Retry") { onAssist(AssistEvent.RetrySearch) }
+            AssistFailure.Failed -> NoteWithAction("Couldn't search files", "Try again") { onAssist(AssistEvent.RetrySearch) }
         }
         is FileSearch.Done -> {
             FileRows("Files", files.files, enabled, onAssist)
@@ -118,7 +118,7 @@ internal fun SkillsPage(assist: ComposerAssist, enabled: Boolean, onAssist: (Ass
     when (assist.skillsFailure) {
         null -> Unit
         AssistFailure.HostTooOld -> RowNote("Update Troupe on this computer to see skills here", Modifier.testTag("skills-error"))
-        AssistFailure.Failed -> NoteWithAction("Couldn't load skills", "Retry", Modifier.testTag("skills-error")) { onAssist(AssistEvent.RetrySkills) }
+        AssistFailure.Failed -> NoteWithAction("Couldn't load skills", "Try again", Modifier.testTag("skills-error")) { onAssist(AssistEvent.RetrySkills) }
     }
 }
 

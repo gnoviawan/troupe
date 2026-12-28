@@ -1,9 +1,13 @@
 package dev.usetroupe.android.feature.chat.files
 
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.chat.work.ChangedFileStatus
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,9 +30,23 @@ class FileViewScreenshotTest {
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/files/$name.png")
     }
 
-    @Test fun viewer() = capture("f_viewer_dark", FileViewSamples.viewer)
+    @Test fun viewer() {
+        capture("f_viewer_dark", FileViewSamples.viewer)
+        composeRule.onNodeWithContentDescription("See changes, Modified, 18 added, 4 removed").assertHasClickAction()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h740dp-xxhdpi")
+    fun viewerNarrow() = capture(
+        "f_viewer_320_dark",
+        FileViewSamples.viewer.copy(git = FileGitStrip(ChangedFileStatus.Modified, added = 1284, removed = 976, staged = true)),
+    )
+
+    @Test fun viewerLight() = capture("f_viewer_light", FileViewSamples.viewer, dark = false)
 
     @Test fun viewerNoWrap() = capture("f_viewer_nowrap_dark", FileViewSamples.viewerNoWrap)
+
+    @Test fun readOnly() = capture("f_viewer_read_only_dark", FileViewSamples.viewer.copy(readOnlyReason = "This phone can only watch. Ask for full access on Studio."))
 
     @Test fun markdown() = capture("f_markdown_dark", FileViewSamples.markdownPreview)
 
@@ -38,9 +56,18 @@ class FileViewScreenshotTest {
 
     @Test fun editor() = capture("f_editor_dark", FileViewSamples.editor)
 
+    @Test fun editorLight() = capture("f_editor_light", FileViewSamples.editor, dark = false)
+
     @Test fun conflict() = capture("f_conflict_dark", FileViewSamples.conflict)
+
+    @Test fun conflictLight() = capture("f_conflict_light", FileViewSamples.conflict, dark = false)
 
     @Test fun leaveConfirm() = capture("f_leave_confirm_dark", FileViewSamples.leaveConfirm)
 
-    @Test fun unsupported() = capture("f_unsupported_dark", FileViewSamples.unsupported)
+    @Test fun leaveConfirmLight() = capture("f_leave_confirm_light", FileViewSamples.leaveConfirm, dark = false)
+
+    @Test fun unsupported() {
+        capture("f_unsupported_dark", FileViewSamples.unsupported)
+        composeRule.onNodeWithText("Try again").assertDoesNotExist()
+    }
 }

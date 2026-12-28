@@ -8,45 +8,20 @@ import java.util.Locale
 data class LauncherBanner(
     val title: String,
     val body: String? = null,
-    val actions: List<BannerAction> = emptyList(),
-    /** Auth banners stack their buttons under the text; the rest sit beside it. */
-    val stacked: Boolean = false,
+    val action: BannerAction? = null,
 ) {
     companion object {
-        /** `Install required` (`banners.tsx:205-247`). */
-        fun installRequired(agentName: String, npmPackage: String? = null, installing: Boolean = false) = LauncherBanner(
-            title = "Install required",
-            body = if (npmPackage != null) {
-                "Troupe will install the pinned $npmPackage package in its host cache."
-            } else {
-                "$agentName needs a local ACP binary before it can start chats."
-            },
-            actions = listOf(BannerAction(if (installing) "Installing…" else "Install", primary = true, busy = installing, icon = BannerIcon.Download)),
-        )
+        /** The agent has to be installed first, which the page Agents does. */
+        fun installRequired(agentName: String) =
+            LauncherBanner("Install required", "$agentName is not on this computer yet.", BannerAction.OpenAgents)
 
-        /** `Runtime required` with `Install uv` or `Install Node.js` (`banners.tsx:251-274`). */
-        fun runtimeRequired(reason: String, uv: Boolean) =
-            LauncherBanner("Runtime required", reason, listOf(BannerAction(if (uv) "Install uv" else "Install Node.js")))
+        fun runtimeRequired(reason: String) = LauncherBanner("Runtime required", reason)
 
-        /** The single unavailable line (`status-banners.tsx`). */
-        fun unavailable(reason: String?) =
-            LauncherBanner(reason ?: "This ACP agent is not available on this platform.")
+        fun unavailable(reason: String?) = LauncherBanner(reason ?: "This agent does not run on this computer.")
 
-        /** `Authenticate to {agent}` with one button per sign-in method, the last one filled. */
-        fun authRequired(agentName: String, detail: String?, methods: List<String>, signingIn: String? = null) = LauncherBanner(
-            title = if (signingIn != null) "Authenticating to $agentName…" else "Authenticate to $agentName",
-            body = detail,
-            actions = if (signingIn != null) {
-                listOf(BannerAction("Signing in with $signingIn…", primary = true, busy = true, enabled = false))
-            } else {
-                methods.mapIndexed { i, m -> BannerAction(m, primary = i == methods.lastIndex) }
-            } + BannerAction("Retry"),
-            stacked = true,
-        )
-
-        /** `{agent}: {label}` with Retry (`banners.tsx:175-200`). */
+        /** `{agent}: {label}` and Try again (`banners.tsx:175-200`). */
         fun setupFailed(agentName: String, label: String, detail: String?) =
-            LauncherBanner("$agentName: $label", detail, listOf(BannerAction("Retry")))
+            LauncherBanner("$agentName: $label", detail, BannerAction.TryAgain)
 
         /** New chats of other [places] did not start. There is nothing to try again here. */
         fun savedIn(places: List<String>) = places.singleOrNull()
@@ -58,16 +33,7 @@ data class LauncherBanner(
     }
 }
 
-@Immutable
-data class BannerAction(
-    val label: String,
-    val primary: Boolean = false,
-    val busy: Boolean = false,
-    val enabled: Boolean = !busy,
-    val icon: BannerIcon? = null,
-)
-
-enum class BannerIcon { Download }
+enum class BannerAction(val label: String) { TryAgain("Try again"), OpenAgents("Open Agents") }
 
 @Immutable
 data class LauncherProject(
@@ -189,7 +155,7 @@ sealed interface LauncherEvent {
 
     /** The new worktree's branch, as typed; blank goes back to the proposed one. The sheet stays. */
     data class NameNewWorktree(val text: String) : LauncherEvent
-    data class BannerActionTapped(val label: String) : LauncherEvent
+    data class BannerActionTapped(val action: BannerAction) : LauncherEvent
     data class Picker(val event: ModelPickerEvent) : LauncherEvent
 }
 

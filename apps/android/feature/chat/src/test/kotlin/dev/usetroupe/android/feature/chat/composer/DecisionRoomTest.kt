@@ -36,10 +36,10 @@ import androidx.compose.ui.unit.toSize
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import dev.usetroupe.android.core.design.PageHeader
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.chat.transcript.TranscriptFakes
-import dev.usetroupe.android.feature.chat.work.BackTopBar
 import dev.usetroupe.android.feature.chat.work.ChatWorkScreen
 import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
 import dev.usetroupe.android.feature.chat.work.PlanItem
@@ -104,7 +104,7 @@ class DecisionRoomTest {
             TroupeTheme(dark = true, reducedMotion = true) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
                     Column(Modifier.requiredSize(room.width.dp, (room.height + if (room.keyboard) KEYBOARD else 0).dp)) {
-                        BackTopBar(title = "Fix footer overlap on login", subtitle = "troupe-web · main", onBack = {})
+                        PageHeader(title = "Fix footer overlap on login", line = "troupe-web · main", onBack = {})
                         ChatWorkScreen(ask.work.copy(stripHidden = room.keyboard), onEvent = {}, modifier = Modifier.weight(1f)) { strip ->
                             ChatTranscriptScreen(
                                 state = TranscriptFakes.LoginTestReply,
@@ -218,8 +218,8 @@ class DecisionRoomTest {
 
     @Test
     fun aBrowser() = check(
-        Ask("a browser", ComposerFakes.browserConsent, listOf("Allow", "Not now"), question = "Open a browser on this computer?"),
-        Ask("words under a browser", ComposerFakes.browserConsent.copy(draft = typed), listOf("Allow", "Not now"), others = send, question = "Open a browser on this computer?"),
+        Ask("a browser", ComposerFakes.browserConsent, listOf("Allow", "Reject"), question = "Open a browser on this computer?"),
+        Ask("words under a browser", ComposerFakes.browserConsent.copy(draft = typed), listOf("Allow", "Reject"), others = send, question = "Open a browser on this computer?"),
     )
 
     @Test

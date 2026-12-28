@@ -127,7 +127,7 @@ sealed interface WorkEvent {
     /** A changed-file row or an edit step: open that file's full-screen diff. */
     data class OpenChangedFile(val path: String) : WorkEvent
 
-    /** "Retry" on a failed step: send the turn's prompt again. */
+    /** "Try again" on a failed step: send the turn's prompt again. */
     data object RetryTurn : WorkEvent
 
     /** "Ask <agent> to fix" on a failed step: send [text] as a follow-up. */
@@ -136,7 +136,7 @@ sealed interface WorkEvent {
     /** A subagent row: open its panel (the full-screen subagent sheet). */
     data class OpenSubagent(val toolCallId: String, val siblings: List<String>) : WorkEvent
 
-    /** Confirmed "Stop agent?". */
+    /** The reader said yes to the question. */
     data class StopSubagent(val toolCallId: String) : WorkEvent
 
     /** The "Worked" line or a step: open the Work sheet on [tab]. The screen handles it. */

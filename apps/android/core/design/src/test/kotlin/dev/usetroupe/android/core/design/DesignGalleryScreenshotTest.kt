@@ -22,7 +22,6 @@ import androidx.compose.ui.unit.sp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.gallery.DesignGallery
 import dev.usetroupe.android.core.design.gallery.GalleryPage
-import dev.usetroupe.android.core.design.sheet.SheetGroup
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.SheetSearchField
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
@@ -78,16 +77,13 @@ class DesignGalleryScreenshotTest {
     fun modelSheetDark() = capture("sheet_model_picker_dark", dark = true) {
         Backdrop()
         TroupeMobileSheet(visible = true, onDismissRequest = {}, title = "Select model") {
-            SheetGroup {
-                SheetRow(
-                    title = "Fake Longrun",
-                    overline = "Provider",
-                    leading = { LetterAvatar("F") },
-                    value = "48 available",
-                    chevron = true,
-                    onClick = {},
-                )
-            }
+            SheetRow(
+                title = "Fake Longrun",
+                leading = { LetterAvatar("F") },
+                value = "48 available",
+                chevron = true,
+                onClick = {},
+            )
             SheetSearchField(value = "", onValueChange = {}, placeholder = "Search models...", label = "Search models")
             Text(
                 "This agent gives no model choice.",
@@ -103,9 +99,7 @@ class DesignGalleryScreenshotTest {
     fun modelSheetLight() = capture("sheet_model_picker_light", dark = false) {
         Backdrop()
         TroupeMobileSheet(visible = true, onDismissRequest = {}, title = "Select model") {
-            SheetGroup {
-                SheetRow(title = "Fake Longrun", overline = "Provider", leading = { LetterAvatar("F") }, value = "48 available", chevron = true, onClick = {})
-            }
+            SheetRow(title = "Fake Longrun", leading = { LetterAvatar("F") }, value = "48 available", chevron = true, onClick = {})
             SheetSearchField(value = "", onValueChange = {}, placeholder = "Search models...", label = "Search models")
         }
     }
@@ -120,15 +114,13 @@ class DesignGalleryScreenshotTest {
             title = "Subagents",
             path = listOf("subagents"),
         ) {
-            SheetGroup(label = "2 working") {
-                SheetRow(title = "Review the store", subtitle = "Read chat.ts · 4 tools", icon = TroupeIcons.Bot, value = "10s", chevron = true, onClick = {})
-                SheetRow(title = "Review the host", subtitle = "Read client.rs · 3 tools", icon = TroupeIcons.Bot, value = "10s", chevron = true, onClick = {})
-            }
-            SheetGroup(label = "Mode") {
-                SheetRow(title = "Ask before edits", selected = true, onClick = {})
-                SheetRow(title = "Edit automatically", onClick = {})
-                SheetRow(title = "Plan only, a long label that has to fade out at the end", onClick = {})
-            }
+            SectionLabel("2 working")
+            SheetRow(title = "Review the store", subtitle = "Read chat.ts · 4 tools", icon = TroupeIcons.Bot, value = "10s", chevron = true, onClick = {})
+            SheetRow(title = "Review the host", subtitle = "Read client.rs · 3 tools", icon = TroupeIcons.Bot, value = "10s", chevron = true, onClick = {})
+            SectionLabel("Mode")
+            SheetRow(title = "Ask before edits", selected = true, onClick = {})
+            SheetRow(title = "Edit automatically", onClick = {})
+            SheetRow(title = "Plan only, a long label that has to fade out at the end", onClick = {})
         }
     }
 
