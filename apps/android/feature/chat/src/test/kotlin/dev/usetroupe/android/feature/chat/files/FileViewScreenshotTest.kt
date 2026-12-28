@@ -1,6 +1,8 @@
 package dev.usetroupe.android.feature.chat.files
 
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -26,7 +28,10 @@ class FileViewScreenshotTest {
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/files/$name.png")
     }
 
-    @Test fun viewer() = capture("f_viewer_dark", FileViewSamples.viewer)
+    @Test fun viewer() {
+        capture("f_viewer_dark", FileViewSamples.viewer)
+        composeRule.onNodeWithContentDescription("See changes, Modified, 18 added, 4 removed").assertHasClickAction()
+    }
 
     @Test fun viewerLight() = capture("f_viewer_light", FileViewSamples.viewer, dark = false)
 

@@ -7,6 +7,8 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Delete .*\\?"
     timeout: 5000
+# Its buttons take no tap while the sheet comes up.
+- waitForAnimationToEnd
 - tapOn: "Delete chat"
 - extendedWaitUntil:
     notVisible: "(?s).*${MATCH}, .*"

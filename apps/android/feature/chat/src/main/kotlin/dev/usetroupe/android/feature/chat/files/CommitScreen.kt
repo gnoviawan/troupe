@@ -121,6 +121,11 @@ private fun HashRow(state: CommitUiState, onEvent: (CommitEvent) -> Unit) {
     val parent = state.parent
     SheetRow(
         title = "Commit ${state.shortHash}",
+        modifier = if (parent == null) {
+            Modifier
+        } else {
+            Modifier.semantics { contentDescription = "Commit ${state.shortHash}, parent ${parent.take(7)}. Opens the parent commit" }
+        },
         subtitle = parent?.let { "Parent ${it.take(7)}" },
         icon = TroupeIcons.GitCommitHorizontal,
         end = {

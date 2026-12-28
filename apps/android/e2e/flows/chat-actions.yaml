@@ -176,6 +176,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Delete .*\\?"
     timeout: 5000
+- waitForAnimationToEnd
 - takeScreenshot: undo
 - tapOn: "Delete chat"
 - extendedWaitUntil:

@@ -175,6 +175,7 @@ onFlowComplete:
 - extendedWaitUntil:
     visible: "Delete .*\\?"
     timeout: 5000
+- waitForAnimationToEnd
 - takeScreenshot: delete-confirm
 - tapOn: "Cancel"
 - extendedWaitUntil:

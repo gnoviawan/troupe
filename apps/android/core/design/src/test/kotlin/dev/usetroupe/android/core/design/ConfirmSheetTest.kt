@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -73,6 +75,13 @@ class ConfirmSheetTest {
         open.value = false
         frames(3)
         composeRule.onNodeWithText("Delete").assertDoesNotExist()
+    }
+
+    @Test
+    fun aScreenReaderHearsTheQuestionWhenItOpens() {
+        ask()
+        frames(TroupeDurations.SHEET_OPEN / FRAME + 8)
+        composeRule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Delete notes.md?")).assertExists()
     }
 
     private companion object {

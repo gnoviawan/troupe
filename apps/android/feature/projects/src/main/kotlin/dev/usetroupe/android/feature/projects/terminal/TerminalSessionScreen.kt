@@ -285,6 +285,7 @@ private fun SessionTopBar(state: TerminalSessionUiState, onEvent: (TerminalSessi
             StatusTone.Destructive -> colors.destructive
             StatusTone.Muted, null -> Color.Unspecified
         },
+        lineBusy = label?.spinner == true,
     ) {
         HeaderAction(TroupeIcons.MoreHorizontal, TerminalLabels.ACTIONS, { onEvent(TerminalSessionEvent.OpenActions) })
     }

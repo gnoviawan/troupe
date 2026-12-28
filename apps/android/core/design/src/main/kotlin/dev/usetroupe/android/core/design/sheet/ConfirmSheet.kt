@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.ButtonRow
@@ -53,7 +54,7 @@ fun ConfirmSheet(
         visible = visible,
         onDismissRequest = onDismissRequest,
         title = "",
-        modifier = modifier,
+        modifier = modifier.semantics { paneTitle = question },
         bodyPadding = PaddingValues(bottom = 6.dp),
         bodySpacing = 0.dp,
         footer = {

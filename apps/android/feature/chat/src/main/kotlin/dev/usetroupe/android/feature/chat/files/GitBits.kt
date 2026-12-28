@@ -19,7 +19,6 @@ import dev.usetroupe.android.feature.chat.work.ChangedFileStatus
  */
 internal object GitText {
     private val base = TroupeTypography.Default
-    val rowTitle: TextStyle = base.row.copy(fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium)
     val meta: TextStyle = base.row.copy(fontSize = 13.sp, lineHeight = 18.sp)
     val pill: TextStyle = base.row.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
     val codeRow: TextStyle = base.code.copy(fontSize = 13.sp, lineHeight = 20.sp)

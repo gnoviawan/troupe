@@ -91,7 +91,7 @@ sealed interface FileViewEvent {
 
     data object Save : FileViewEvent
 
-    /** Back from the editor: leaves at once when clean, else asks ([EditorUi.confirmLeave]). */
+    /** Back from the editor: leaves at once when clean, after the save while one runs, else asks ([EditorUi.confirmLeave]). */
     data object CloseEditor : FileViewEvent
 
     data object SaveAndClose : FileViewEvent

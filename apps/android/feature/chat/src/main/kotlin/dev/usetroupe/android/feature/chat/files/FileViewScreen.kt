@@ -29,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -121,7 +123,9 @@ private fun ColumnScope.FileViewerPane(state: FileViewUiState, onEvent: (FileVie
         }
         if (body !is FileBody.Loading) HeaderAction(TroupeIcons.MoreHorizontal, "More actions", onMore)
     }
-    state.git?.let { SheetRow("See changes", value = gitWords(it), chevron = true) { onEvent(FileViewEvent.SeeChanges) } }
+    state.git?.let { git ->
+        SheetRow("See changes", Modifier.semantics { contentDescription = "See changes, ${gitSpoken(git)}" }, value = gitWords(git), chevron = true) { onEvent(FileViewEvent.SeeChanges) }
+    }
     if (markdown) {
         Segment(
             options = listOf(SegmentOption(MarkdownMode.Preview, "Preview"), SegmentOption(MarkdownMode.Source, "Source")),
@@ -170,6 +174,13 @@ private fun gitWords(git: FileGitStrip): AnnotatedString {
         if (git.staged && git.status != ChangedFileStatus.Staged) append(" · Staged")
     }
 }
+
+/** [gitWords] for a screen reader: "Modified, 18 added, 4 removed". */
+private fun gitSpoken(git: FileGitStrip): String = listOfNotNull(
+    git.status.label,
+    "${git.added} added, ${git.removed} removed".takeIf { git.added > 0 || git.removed > 0 },
+    "Staged".takeIf { git.staged && git.status != ChangedFileStatus.Staged },
+).joinToString(", ")
 
 /** The chat's reply renderer, so a README reads the same here as in a chat. */
 @Composable

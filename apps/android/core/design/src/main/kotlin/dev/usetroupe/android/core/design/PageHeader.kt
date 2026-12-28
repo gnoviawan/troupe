@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
  * [line] under the title. No line under the header. The caller pads the status bar.
  *
  * @param onBack leave it out on the root of a tab; the title then is larger and starts at the text edge
+ * @param lineBusy a spinner in the place of the lamp: the state in [line] is on its way to another
  * @param lineDot the 7dp lamp in front of [line]: `connection` when the computer is there. A screen reader
  *   does not see it, so [line] says the state in words ("Studio, offline")
  */
@@ -42,6 +43,7 @@ fun PageHeader(
     onBack: (() -> Unit)? = null,
     line: CharSequence? = null,
     lineDot: Color = Color.Unspecified,
+    lineBusy: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = TroupeTheme.colors
@@ -60,7 +62,10 @@ fun PageHeader(
             NameLine(title, if (onBack == null) type.pageTitle else type.headerTitle, colors.foreground, Modifier.semantics { heading() })
             if (line != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (lineDot.isSpecified) Box(Modifier.size(7.dp).background(lineDot, TroupeRadii.Full))
+                    when {
+                        lineBusy -> TroupeSpinner(size = 11.dp, tint = colors.mutedForeground)
+                        lineDot.isSpecified -> Box(Modifier.size(7.dp).background(lineDot, TroupeRadii.Full))
+                    }
                     Text(line.annotated(), style = type.meta, color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
