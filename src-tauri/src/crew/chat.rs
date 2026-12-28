@@ -100,7 +100,7 @@ pub async fn open_member_chat(
 /// it is live or used, and on the member's agent unless it is the personal
 /// one, else a new chat that the record has for the place. Refused for a group
 /// the member is not in.
-pub(super) async fn open_place_chat(
+pub(crate) async fn open_place_chat(
     acp: &AcpManager,
     store: &CrewStore,
     member_id: &str,

@@ -6,7 +6,6 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use super::*;
-use crate::acp::work_turn::WorkTurn;
 use crate::crew::rooms::model::{chat_turn_id, Entry, Target};
 use crate::crew::rooms::store::{RoomStore, DB_FILE_NAME};
 use crate::crew::rooms::{test_install, wakes_for, RoomsEngine, RoomsSink};
@@ -215,30 +214,8 @@ impl Room {
         self.next(&agent).await
     }
 
-    /// A sub-agent the member's chat starts now, on a connection of its own.
     async fn helper(&self, name: &str) -> (AgentId, SessionId) {
-        let (acp, chat) = (&self.member.acp, &self.member.chat.0);
-        let agent = spawn(acp, self.member.dir.path()).await;
-        let home = self.member.dir.path().join(name);
-        std::fs::create_dir(&home).expect("home");
-        let origin = ChildOrigin {
-            root_session_id: chat.clone(),
-            parent_session_id: chat.clone(),
-            parent_dispatch_id: None,
-            dispatch_id: format!("termul-subagent:{name}"),
-            depth: 1,
-            auto_approve: true,
-            work: WorkTurn::of_chat(chat),
-        };
-        let context = SessionCreationContext {
-            ephemeral: true,
-            child_origin: Some(origin),
-            ..SessionCreationContext::default()
-        };
-        let home = home.to_string_lossy().into_owned();
-        let created = acp.new_session_with_context(&agent, home, vec![], context);
-        let session = created.await.expect("helper session").session_id;
-        (agent, session)
+        self.member.helper(name).await
     }
 
     async fn helper_acts(&mut self, helper: &(AgentId, SessionId)) -> Request {
