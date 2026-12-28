@@ -300,11 +300,13 @@ impl Editor {
         self.commit(&edits, Selection::caret(end), false, now);
     }
 
-    /// Swaps the whole text for `text` (a reload from disk) as one undo step, keeping the
+    /// Swaps the whole text for `text` (a reload from disk) as an undo step of its own, keeping the
     /// caret's offset where it still fits.
     pub fn reset(&mut self, text: &str, now: f64) {
         let head = self.sel.head;
         self.commit(&[(0..self.text.len_chars(), normalize(text))], Selection::caret(head), false, now);
+        // One undo must not take a restored draft with what was typed after it.
+        self.history.end_step();
     }
 
     /// The char offset of `line` and `column` (both from 1), each clamped into the text.

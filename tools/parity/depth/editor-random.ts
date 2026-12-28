@@ -124,7 +124,8 @@ const TOKENS = ['// ', '# ', '/* ', ' */', '/*', '*/', '//', '#']
 const INSERTS = ['x', ' ', '中', 'pasted', '1\n  2']
 
 /** The time in CodeMirror's transactions, which joins edits to one undo step. */
-let clock = 0
+// Not from 0: CodeMirror takes no clicks for two seconds after a touch, and its last touch is at 0.
+let clock = 1_000_000
 Date.now = () => clock
 
 function characterStarts(text: string): number[] {
@@ -146,7 +147,7 @@ function differs(key: string, state: InstanceType<typeof EditorState>, lang?: La
   if (lang && (key === 'Newline' || key === 'InsertBlankLine')) return true
   const { from, to } = state.selection.main
   const [first, last] = [state.doc.lineAt(from), state.doc.lineAt(to)]
-  if (key === 'Outdent') return state.doc.toString().includes('\t')
+  if (key === 'Outdent') return state.doc.sliceString(first.from, last.to).includes('\t')
   if (key === 'InsertBlankLine')
     return /\t|[{([]\s*$/.test(last.text) || first.number !== last.number
   // Ctrl+End at the end moves nothing, but ends the undo step in CodeMirror.
@@ -202,19 +203,18 @@ function randomCase(): string {
       extensions: [EditorView.lineWrapping, commands.history(), lang ? LANGUAGES[lang] : []]
     })
   })
-  const steps: object[] = []
+  const steps: { key: string; [field: string]: unknown }[] = []
   for (let left = 1 + below(7); left > 0; left--) {
     clock += pick([10, 200, 499, 500, 2000])
-    const insert = below(4) === 0 ? pick(INSERTS) : undefined
+    const redo = steps[steps.length - 1]?.key === 'Undo' && below(2) === 0
+    const insert = !redo && below(4) === 0 ? pick(INSERTS) : undefined
     const all = lang ? { ...KEYS, ...COMMENTS } : KEYS
-    const mouse = !insert && below(5) === 0
-    const key = insert
-      ? 'Insert'
-      : mouse
-        ? 'Pointer'
-        : lang && below(4) === 0
-          ? pick(Object.keys(COMMENTS))
-          : pick(Object.keys(all))
+    const mouse = !redo && !insert && below(5) === 0
+    const comment = lang && below(4) === 0
+    let key = pick(Object.keys(comment ? COMMENTS : all))
+    if (redo) key = 'Redo'
+    else if (insert) key = 'Insert'
+    else if (mouse) key = 'Pointer'
     if (differs(key, view.state, lang)) continue
     let spots: Pointer[] | undefined
     if (insert) {

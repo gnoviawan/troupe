@@ -58,7 +58,7 @@ fn the_keys_do_what_codemirror_did() {
     let path = std::env::var("CODEMIRROR_CASES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/codemirror.jsonl").into());
     let cases = std::fs::read_to_string(path).expect("cases");
     let mut failures = Vec::new();
-    assert!(cases.lines().count() >= 300, "the recordings are cut off");
+    assert!(cases.lines().count() >= 800, "the recordings are cut off");
     for case in cases.lines() {
         let case: Value = serde_json::from_str(case).expect("json");
         let mut editor = Editor::new(case["doc"].as_str().expect("a text"));
