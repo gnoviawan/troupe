@@ -192,6 +192,13 @@ impl CrewStore {
         self.chat_index().seat(chat).map(|seat| seat.member.clone())
     }
 
+    /// Whether `chat` was a member's and takes no new turn any more.
+    #[must_use]
+    pub(super) fn is_over(&self, chat: &str) -> bool {
+        self.seat(chat)
+            .is_some_and(|seat| seat.stand != Stand::Open)
+    }
+
     /// What `chat` is for; `None` when it is no member's.
     #[must_use]
     pub fn place_of(&self, chat: &str) -> Option<Place> {
@@ -319,12 +326,10 @@ pub(super) fn ended_chats(state: &CrewState) -> HashSet<String> {
     ChatIndex::of(state).ended()
 }
 
-/// Whether `chat` was a member's and takes no new turn any more.
+/// [`CrewStore::is_over`] on this host.
 #[must_use]
 pub(crate) fn is_over(chat: &str) -> bool {
-    super::installed()
-        .and_then(|store| store.seat(chat))
-        .is_some_and(|seat| seat.stand != Stand::Open)
+    super::installed().is_some_and(|store| store.is_over(chat))
 }
 
 /// What a member's agent is told when it wants to read a chat of the crew.

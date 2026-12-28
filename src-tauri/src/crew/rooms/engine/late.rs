@@ -30,7 +30,7 @@ impl RoomsEngine {
     }
 
     /// The entry that shows the late work of `chat`. `None` when it does none,
-    /// and when the group or its member is gone.
+    /// and when the chat is over or its member is gone.
     pub(in crate::crew::rooms) fn late_entry(&self, chat: &str) -> Option<String> {
         let _one_at_a_time = self.showing.lock();
         let late = self.sink.late(chat)?;
@@ -46,8 +46,13 @@ impl RoomsEngine {
         Some(entry)
     }
 
-    /// Makes the entry of `late`.
+    /// Makes the entry of `late`. Not for a chat that is over: its group may
+    /// have been made anew under the same id, and what its agent still says
+    /// until it is stopped belongs to nobody.
     fn show(&self, late: &LateWork) -> Option<String> {
+        if self.crew.is_over(&late.chat) {
+            return None;
+        }
         let place = self.crew.place_of(&late.chat)?;
         let group = place.group()?;
         let member = self.crew.member_working_in(&late.chat)?;
@@ -89,7 +94,10 @@ impl RoomsEngine {
     }
 
     async fn save_late(self: Arc<Self>, ended: EndedLate) {
-        let EndedLate { work, how } = ended;
+        let EndedLate { work, mut how } = ended;
+        if self.crew.is_over(&work.chat) {
+            how = How::Cancelled;
+        }
         let said = match how {
             How::Done => self.said_late(&work).await,
             _ => None,
