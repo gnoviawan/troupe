@@ -76,6 +76,7 @@ impl State {
         self.crew_ui.code_open = None;
         self.leave_ssh_workspace_if_open();
         self.route = Route::Workspace;
+        self.crew_ui.code_tabs.chat_over(chat, self.new_chat.quick.as_ref());
         self.new_chat.quick = Some(QuickView::Chat(chat.to_owned()));
         self.close_drawer_raw();
     }

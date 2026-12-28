@@ -14,6 +14,9 @@ pub use address_scenes::{
 };
 mod apart;
 pub(crate) use apart::dock as apart_dock;
+mod apart_bar;
+pub(crate) use apart_bar::top as apart_top;
+mod apart_row;
 mod apart_scenes;
 pub use apart_scenes::{apart_code_scene, apart_ideas_scene, apart_open_code_scene, apart_open_scene, apart_scene, apart_waiting_scene};
 pub(crate) mod apps;

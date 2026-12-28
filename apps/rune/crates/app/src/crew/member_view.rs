@@ -284,14 +284,17 @@ pub(super) fn chat_header(s: &State, t: &'static Tokens, chat: &str, phone: bool
     let from = routine.map(|routine| {
         bar_line(format!("From the routine “{routine}”"), 400.0, c.muted_foreground, phone).key("crew-chat-from")
     });
+    let back = super::apart_bar::way_back(s, t, chat, phone);
     let out = bar(t, "crew-chat-head", phone);
     if phone {
         return out
             .child(back_button(s, t, "crew-phone-back"))
             .child(face)
-            .child(col().grow(1.0).min_w(0.0).pl(4.0).child(name).children(from));
+            // Beside a button a title like "Bima's work for teammates" takes two lines.
+            .child(col().grow(1.0).min_w(0.0).pl(4.0).child(if back.is_some() { name.wrap().max_lines(2) } else { name }).children(from))
+            .children(back);
     }
-    out.child(face).child(name).children(from).child(el().grow(1.0).h_full().window_drag())
+    out.child(face).child(name).children(from).child(el().grow(1.0).h_full().window_drag()).children(back)
 }
 
 /// A chat's way to its settings: words where the bar has room for them, else an icon that says
@@ -367,7 +370,7 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
         return super::about::page(s, t, m, phone, layer);
     }
     let bar = if phone { phone_header(s, t, m, layer) } else { header(s, t, m) };
-    out = out.strip().bar(bar).children(super::apart::strips(s, t, m, phone));
+    out = out.strip().bar(bar).children(super::apart_row::under_bar(s, t, m, phone));
     if let Some(chat) = shown_chat(s, id) {
         let tab = super::today::chat_tab(chat);
         let place = if phone { ui::composer::view::Place::Phone } else { ui::composer::view::Place::Chat };
