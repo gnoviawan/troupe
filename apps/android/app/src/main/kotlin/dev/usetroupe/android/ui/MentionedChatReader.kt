@@ -38,7 +38,7 @@ internal suspend fun HostWorkspace.withMentionedChats(prompt: OutgoingPrompt, co
  * sessions for the computer, each counting its events from 1, so each one's go after those before it.
  */
 private suspend fun HostWorkspace.read(chat: PromptToken.Conversation, compute: CoroutineDispatcher): MentionedChat? {
-    val row = chats.value.firstOrNull { it.id.value == chat.sessionId }
+    val row = chats.value.firstOrNull { row -> row.id.value == chat.sessionId || row.chainIds.any { it.value == chat.sessionId } }
     val sessions = row?.chainIds?.ifEmpty { null } ?: listOf(SessionId(chat.sessionId))
     val parts = coroutineScope { sessions.map { async { chatTail(it, TAIL) } }.awaitAll() }
     if (parts.all { it == null }) return null

@@ -15,6 +15,7 @@ import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.OlderResult
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
@@ -214,6 +215,8 @@ private data class ChatInputs(
     val switch: SwitchState = SwitchState.Idle,
     /** The chat's message that the host has not echoed yet. */
     val pending: PendingSend? = null,
+    /** Its messages that wait for the chats they name to be read, behind the queue of [prompt]. */
+    val reading: List<QueuedPrompt> = emptyList(),
     /** Set while the chat is a new one from this phone: until the host lists it, this is all there is of it. */
     val start: ChatStart? = null,
 )
@@ -290,6 +293,8 @@ class ChatViewModel(
     /** The message on its way in each chat, at most one: it outlives a visit to another chat. */
     private val pendings = MutableStateFlow<Map<String, PendingSend>>(emptyMap())
 
+    private val reads = NamedChatReads(viewModelScope, compute)
+
     /** The [starts] whose message already moved to the host's chat. */
     private val takenOver = HashSet<String>()
 
@@ -317,6 +322,7 @@ class ChatViewModel(
                     .combine(ws.switchState(sid)) { i, switch -> i.copy(switch = switch) }
                     .combine(starts.map { it.startOf(id) }.distinctUntilChanged()) { i, start -> if (start == null) i else i.startedFrom(start, sid) }
                     .combine(pendings.map { it[id] }.distinctUntilChanged()) { i, pending -> i.copy(pending = pending ?: i.start?.send?.takeIf { i.start.id == id }) }
+                    .combine(reads.rows.map { it[id].orEmpty() }.distinctUntilChanged()) { i, reading -> i.copy(reading = reading) }
             }
         }
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
@@ -921,9 +927,9 @@ class ChatViewModel(
                 }
             }
             is ComposerEvent.MoveQueued -> ws.prompt(id).value.queued.getOrNull(event.from)?.let { ws.moveQueued(id, it.id, event.to) }
-            is ComposerEvent.EditQueued -> ws.cancelQueued(id, event.id)
-            is ComposerEvent.RemoveQueued -> ws.cancelQueued(id, event.id)
-            ComposerEvent.ClearQueue -> ws.prompt(id).value.queued.forEach { ws.cancelQueued(id, it.id) }
+            is ComposerEvent.EditQueued -> unqueue(ws, id, event.id)
+            is ComposerEvent.RemoveQueued -> unqueue(ws, id, event.id)
+            ComposerEvent.ClearQueue -> current.queue.forEach { unqueue(ws, id, it.id) }
             is ComposerEvent.RespondPermission -> viewModelScope.launch {
                 val card = transcriptModel()?.pendingPermissions?.firstOrNull { it.requestId == event.requestId }
                 ws.answerPermission(event.requestId, card?.agentId ?: ws.agentFor(id), event.optionId)
@@ -1045,7 +1051,7 @@ class ChatViewModel(
         return SwitchGateInputs(
             turnRunning = prompt.running || chat?.busy == true || model?.busy == true || model?.openTurn != null,
             restoring = model == null || model.fromCache || opening.value != ChatMapping.Opening.Open,
-            queued = prompt.queued.isNotEmpty(),
+            queued = prompt.queued.isNotEmpty() || id.value in reads.rows.value,
             permission = model?.pendingPermissions?.isNotEmpty() == true,
             question = model?.pendingQuestions?.isNotEmpty() == true,
             backgroundSubagents = subagents?.any { it.status == SubagentStatus.Running } == true,
@@ -1101,18 +1107,18 @@ class ChatViewModel(
     }
 
     /**
-     * Sends [prompt]; when it does not go out, [restore] comes back into the composer. Its bubble
-     * shows from here on ([PendingSend]), except in a busy chat, where it joins the queue instead.
-     * An armed switch takes the send, and a running one or a message still on its way ignores it. The
-     * chats it names are read before it goes.
+     * Sends [prompt]; when it does not go out, [restore] comes back into the composer. It shows from
+     * here on: as its bubble ([PendingSend]), or in a busy chat as the last row of the queue. An armed
+     * switch takes the send, and a running one or a message still on its way ignores it. The chats it
+     * names are read before it goes.
      */
     private fun send(ws: HostWorkspace, id: SessionId, prompt: OutgoingPrompt, restore: ComposerDraft) {
         val switch = ws.switchState(id).value
-        val busy = ws.prompt(id).value.running || chatOf(ws, id)?.busy == true
+        val busy = isBusy(ws, id)
         if (switch is SwitchState.Running || (pendings.value[id.value] != null && (!busy || switch != SwitchState.Idle))) return
         refused.remove(id.value)
-        val turnId = PendingSend.newTurn()
-        fun pending(stage: PendingSend.Stage) = pendings.update { it + (id.value to prompt.pending(turnId, restore, stage)) }
+        val gate = switch.armedTarget?.let { gateInputs(ws, id) }
+        val message = Message(PendingSend.newTurn(), prompt, restore, gate)
         local.update {
             it.copy(
                 // A resend leaves the draft being typed alone.
@@ -1123,40 +1129,60 @@ class ChatViewModel(
                 localErrorTitle = SEND_FAILED,
             )
         }
-        val target = switch.armedTarget
-        if (target != null) {
+        if (prompt.chatsToRead.isEmpty()) return handOver(ws, id, message)
+        val queued = busy && gate == null
+        if (!queued) showPending(id, message, PendingSend.Stage.Reading)
+        reads.start(ws, id, message.turnId, prompt, queued) { handOver(ws, id, message.copy(prompt = it)) }
+    }
+
+    /** A message from Send on. [gate] is set when a switch was to take it: what its chat did then. */
+    private data class Message(val turnId: TurnId, val prompt: OutgoingPrompt, val restore: ComposerDraft, val gate: SwitchGateInputs?)
+
+    /**
+     * [message], complete, leaves this phone. A read can come before, so who gets it is decided here:
+     * the switch when it is still armed, else the agent the chat has now, started when there is none.
+     */
+    private fun handOver(ws: HostWorkspace, id: SessionId, message: Message) {
+        val gate = message.gate
+        val target = ws.switchState(id).value.armedTarget
+        if (gate != null && target != null) {
             // The new agent starts, not the chat's own: reopening that one would be for nothing
             // (`slices/prompt.ts` `sendPrompt` intercepting a send while `switching`).
-            pending(PendingSend.Stage.Starting(transcriptAgent(ws, target.configId)))
-            whenRead(ws, prompt) { ws.runSwitch(id, it, gateInputs(ws, id), turnId) }
-            return
+            showPending(id, message, PendingSend.Stage.Starting(transcriptAgent(ws, target.configId)))
+            return ws.runSwitch(id, message.prompt, gateAtHandOver(ws, id, gate), message.turnId)
         }
-        val live = ws.agentFor(id)
-        if (live != null) {
-            if (!busy && prompt.chatsToRead.isNotEmpty()) pending(PendingSend.Stage.Reading)
-            return whenRead(ws, prompt) { submit(ws, id, live, it, restore, turnId) }
-        }
-        if (!busy) pending(PendingSend.Stage.Starting(transcriptAgent(ws, chatOf(ws, id)?.agentConfigId)))
+        ws.agentFor(id)?.let { return submit(ws, id, it, message) }
+        showPending(id, message, PendingSend.Stage.Starting(transcriptAgent(ws, chatOf(ws, id)?.agentConfigId)))
         viewModelScope.launch {
-            val agent = ensureAgent(ws, id, turnId, restore) ?: return@launch
-            submit(ws, id, agent, ws.withMentionedChats(prompt, compute), restore, turnId)
+            val agent = ensureAgent(ws, id, message.turnId, message.restore) ?: return@launch
+            submit(ws, id, agent, message)
         }
     }
 
-    /** The last message that waits for the chats it names. */
-    private var reading: Job? = null
-
-    /** Hands [prompt] to [send] with what was said in the chats it names. One without any goes at once, unless an earlier one still waits. */
-    private fun whenRead(ws: HostWorkspace, prompt: OutgoingPrompt, send: (OutgoingPrompt) -> Unit) {
-        val ahead = reading?.takeIf { it.isActive }
-        if (ahead == null && prompt.chatsToRead.isEmpty()) return send(prompt)
-        reading = viewModelScope.launch {
-            ahead?.join()
-            send(ws.withMentionedChats(prompt, compute))
+    /** [sent], as far as it still holds: the rest of it can only be read while the chat is on screen. */
+    private fun gateAtHandOver(ws: HostWorkspace, id: SessionId, sent: SwitchGateInputs): SwitchGateInputs =
+        if (id.value == chatId.value && opening.value == ChatMapping.Opening.Open) {
+            gateInputs(ws, id)
+        } else {
+            sent.copy(turnRunning = isBusy(ws, id), queued = ws.prompt(id).value.queued.isNotEmpty() || id.value in reads.rows.value)
         }
+
+    private fun isBusy(ws: HostWorkspace, id: SessionId): Boolean = ws.prompt(id).value.running || chatOf(ws, id)?.busy == true
+
+    /** The bubble of [message] in [stage]; another message's, already on its way, stays. */
+    private fun showPending(id: SessionId, message: Message, stage: PendingSend.Stage) = pendings.update {
+        val there = it[id.value]
+        if (there != null && there.turnId != message.turnId) it else it + (id.value to message.prompt.pending(message.turnId, message.restore, stage))
     }
 
-    private fun submit(ws: HostWorkspace, id: SessionId, agent: AgentId, prompt: OutgoingPrompt, restore: ComposerDraft, turnId: TurnId) {
+    /** The user took the queued [queuedId] back, also one that is not in the computer's queue yet. */
+    private fun unqueue(ws: HostWorkspace, id: SessionId, queuedId: String) {
+        reads.cancel(id, queuedId)
+        ws.cancelQueued(id, queuedId)
+    }
+
+    private fun submit(ws: HostWorkspace, id: SessionId, agent: AgentId, message: Message) {
+        val (turnId, prompt, restore) = message
         when (val result = ws.submit(id, agent, prompt.text, prompt.blocks, turnId)) {
             is SubmitResult.Sent -> pendings.update { it + (id.value to prompt.pending(turnId, restore, PendingSend.Stage.Sent(clock()))) }
             is SubmitResult.Queued -> dropPending(id, turnId)
@@ -1293,7 +1319,7 @@ class ChatViewModel(
             disabledPlaceholder = if (viewOnly) VIEW_ONLY else "Composer unavailable",
             busy = busy,
             sending = i.pending != null || i.switch is SwitchState.Running,
-            queue = ChatMapping.queue(i.prompt),
+            queue = ChatMapping.queue(i.prompt, i.reading),
             permission = i.model?.pendingPermissions?.firstOrNull()?.let { ChatMapping.permission(it, agentName) },
             question = i.model?.pendingQuestions?.firstOrNull()?.let { card ->
                 l.question?.takeIf { it.requestId == card.questionId } ?: ChatMapping.question(card)
