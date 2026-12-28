@@ -135,7 +135,7 @@ impl Chat {
         match step {
             Step::Burst(count, tools) => {
                 for _ in 0..*count {
-                    self.send(self.seq % tools == 0);
+                    self.send(self.seq.is_multiple_of(*tools));
                 }
             }
             Step::Hold => {
