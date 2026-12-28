@@ -25,7 +25,7 @@ use troupe_protocol::ws::{
 };
 
 use super::home::CrewHomes;
-use super::model::{CrewError, CrewState, MemberId};
+use super::model::{CrewError, CrewGroup, CrewState, MemberId};
 use super::remembered::plain;
 use super::store::{io_error, now_ms, CrewStore};
 use crate::acp::atomic_file::{self, NewerSchema};
@@ -149,6 +149,8 @@ type Listener = Box<dyn Fn(&Value) + Send + Sync>;
 pub struct Skills {
     dir: PathBuf,
     books: Mutex<BTreeMap<String, Kept>>,
+    /// The groups that the books were last judged by.
+    groups: Mutex<Vec<CrewGroup>>,
     listeners: Mutex<Vec<Listener>>,
     /// What the user wrote for the turns that run.
     answers: proof::Answers,
@@ -168,6 +170,7 @@ impl Skills {
         let skills = Self {
             dir: data_dir.join(DIR_NAME),
             books: Mutex::default(),
+            groups: Mutex::new(crew.groups.clone()),
             listeners: Mutex::default(),
             answers: proof::Answers::default(),
         };
@@ -181,7 +184,7 @@ impl Skills {
             if !read_only && kept.read_only.is_none() {
                 let before = kept.book.clone();
                 kept.book.judge(crew, whole);
-                homes.settle_skills(&id, &before, &mut kept.book);
+                homes.settle_skills(&id, &mut kept.book);
                 if kept.book != before || !skills.path(&id).exists() {
                     if let Err(error) = skills.save(&id, &kept.book) {
                         log::warn!("[crew] the skills of {id} were not saved: {error}");
@@ -293,8 +296,11 @@ impl Skills {
             members: Vec::new(),
             changes: Vec::new(),
         };
-        for (member, Kept { book, .. }) in self.books.lock().iter() {
-            all.members.push(book.view(member));
+        for (member, Kept { book, read_only }) in self.books.lock().iter() {
+            all.members.push(CrewMemberSkills {
+                read_only: read_only.is_some().then_some(true),
+                ..book.view(member)
+            });
             let changes = book.changes.iter();
             all.changes
                 .extend(changes.map(|change| book.change_view(member, change)));
@@ -396,7 +402,14 @@ impl CrewStore {
                 book.count_on()
             );
         }
-        self.homes().settle_skills(id, before, book);
+        let saved = book.clone();
+        self.homes().settle_skills(id, book);
+        if *book != saved {
+            // Which files are ours. The next start finds out when this fails.
+            if let Err(error) = self.skills.save(id, book) {
+                log::warn!("[crew] the skill files of {id} were not noted: {error}");
+            }
+        }
         if *book != *before {
             self.skills.keep(id.as_str(), book.clone());
             self.skills.publish();
@@ -414,6 +427,7 @@ impl CrewStore {
                 .map(|(member, kept)| (member.clone(), kept.book.hire));
             hires.collect()
         };
+        let was = std::mem::replace(&mut *self.skills.groups.lock(), crew.groups.clone());
         let mut left = false;
         for (member, hire) in members {
             let is_there = crew.member(&member);
@@ -421,6 +435,9 @@ impl CrewStore {
                 self.skills.books.lock().remove(&member);
                 self.skills.remove(&member);
                 left = true;
+                continue;
+            }
+            if was == crew.groups {
                 continue;
             }
             let before = self.skills.book(&member, hire);
@@ -480,15 +497,18 @@ impl CrewStore {
     ) -> Result<CrewSkillDetail, SkillError> {
         let skill = book.skill(id)?;
         let member = MemberId::parse(member)?;
-        let file_text = skill
-            .file_changed
-            .then(|| self.homes().skill_file_text(&member, &skill.slug));
+        let file = if skill.file_changed {
+            self.homes().skill_on_disk(&member, &skill.slug)
+        } else {
+            OnDisk::Missing
+        };
         Ok(CrewSkillDetail {
             skill: skill.view(),
             text: skill.text.clone(),
             because: skill.because.clone(),
             earlier: skill.earlier.clone(),
-            file_text: file_text.flatten(),
+            file_hash: file.hash(),
+            file_text: file.text(),
         })
     }
 
@@ -620,6 +640,8 @@ impl CrewStore {
     }
 
     /// Takes the words of a file that was changed outside, or writes ours back.
+    /// A yes counts only for the file the person saw: the member can write there
+    /// too.
     pub fn answer_skill_file(
         &self,
         asked: &CrewSkillFilePayload,
@@ -628,6 +650,7 @@ impl CrewStore {
             member_id: member,
             skill_id,
             take,
+            seen,
         } = asked;
         let id = MemberId::parse(member)?;
         let ((), book) = self.change_skills(member, |book| {
@@ -635,9 +658,16 @@ impl CrewStore {
             if !skill.file_changed {
                 return Ok(());
             }
+            let on_disk = self.homes().skill_on_disk(&id, &skill.slug);
+            if on_disk.hash() != *seen {
+                return Err(SkillError::from(CrewSkillRefused {
+                    current: Some(self.skill_detail(member, book, skill_id)?),
+                    ..refusal(CrewSkillRefusal::ChangedSince)
+                }));
+            }
             if *take {
-                let fields = match self.homes().skill_on_disk(&id, &skill.slug) {
-                    OnDisk::Holds(bytes) => file::read(&bytes),
+                let fields = match &on_disk {
+                    OnDisk::Holds(bytes) => file::read(bytes),
                     OnDisk::Missing | OnDisk::Odd(_) => None,
                 };
                 let unreadable = || SkillError::refused(CrewSkillRefusal::UnreadableFile);
@@ -651,11 +681,15 @@ impl CrewStore {
                 };
                 book.put(draft, by)?;
             }
-            self.homes()
-                .give_up_file(&id, book.skill_mut(skill_id)?)
-                .map_err(|error| {
-                    SkillError::from(io_error("writing over a changed skill file", &error))
-                })
+            let skill = book.skill_mut(skill_id)?;
+            if matches!(on_disk, OnDisk::Odd(_)) {
+                // Nothing there is ours to remove: it gets another folder.
+                skill.slug.clear();
+            } else {
+                // What the person saw may be written over, and nothing newer.
+                skill.file_hash.clone_from(seen);
+            }
+            Ok(())
         })?;
         self.skill_detail(member, &book, skill_id)
     }

@@ -43,7 +43,8 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     let owner = |r: &ApprovalRequest| s.crew_approval_member(r).map(|m| m.id.as_str());
     let now = crate::ids::now_ms() as i64;
     let hand_offs = s.crew_hand_offs();
-    let mut rows = activity::feed(requests, runs, &hand_offs, now, whose, owner);
+    let rows = activity::feed(requests, runs, &hand_offs, now, whose, owner);
+    let mut rows = s.activity_with_jobs(rows, now, whose);
     let query = s.crew_ui.feeds.activity.search.text.trim();
     if !query.is_empty() {
         rows.retain(|entry| activity_rows::matches(s, entry, query));

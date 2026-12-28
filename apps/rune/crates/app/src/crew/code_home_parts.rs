@@ -1,7 +1,7 @@
 //! Under the table on Crew's page in Code: the groups, the latest of what the crew did, and the ⋯
 //! of the page.
 
-use model::crew_activity::{self as activity, Row, What};
+use model::crew_activity::{self as activity, Filter, Row};
 use model::crew_requests::ApprovalRequest;
 use model::crew_routines::RoutineRun;
 use model::workspace::CrewTab;
@@ -52,7 +52,7 @@ pub(super) fn groups(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     }
     let rows = groups.into_iter().map(|group| {
         let about = group.summary(&s.crew.members);
-        let working = s.crew_ui.rooms.running(&group.id) > 0;
+        let working = s.group_works(&group.id);
         let id = group.id.clone();
         row()
             .key(format!("code-crew-group-{}", group.id))
@@ -115,7 +115,7 @@ pub(super) fn groups(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     )
 }
 
-/// The last things the crew did. What waits for the user is above it, as cards.
+/// The last things the crew did. What waits for the user is above it.
 pub(super) fn latest(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     let runs = s.crew_ui.routines.runs(&RunsOf::Week);
     let runs: &[RoutineRun] = runs.map_or(&[][..], |runs| runs.rows.as_slice());
@@ -128,8 +128,9 @@ pub(super) fn latest(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     let hand_offs = s.crew_hand_offs();
     let owner = |r: &ApprovalRequest| s.crew_approval_member(r).map(|m| m.id.as_str());
     let now = crate::ids::now_ms() as i64;
-    let mut rows: Vec<Row> = activity::feed(asked, runs, &hand_offs, now, None, owner);
-    rows.retain(|row| !matches!(row.what, What::Waiting(_)));
+    let rows: Vec<Row> = activity::feed(asked, runs, &hand_offs, now, None, owner);
+    let mut rows = s.activity_with_jobs(rows, now, None);
+    rows.retain(|row| !Filter::NeedsYou.takes(row));
     if rows.is_empty() {
         return None;
     }

@@ -5,6 +5,7 @@
 use model::chat_activity::{chat_needs_you, needs_you_label, LiveState};
 use model::crew::CrewMemberView;
 use model::crew_groups::CrewGroupView;
+use model::crew_works_told::how_far;
 use rune::{el, icon, row, text, Color, El};
 use theme::icons as i;
 use theme::Tokens;
@@ -13,6 +14,7 @@ use ui::type_::sans;
 
 use super::local_time::{clock, day_date, days_from, weekday};
 use super::rail::count_pill;
+use super::works_today::Whose;
 use crate::State;
 
 /// The ring that keeps a dot apart from what it lies on.
@@ -25,6 +27,8 @@ pub(super) struct Marks {
     name: String,
     waiting: usize,
     working: bool,
+    /// The job they go on with, and how far it is: "Five suppliers, 2 of 5".
+    job: Option<String>,
     unread: bool,
     paused: bool,
     fresh: bool,
@@ -41,7 +45,8 @@ impl Marks {
             key: format!("crew-member-{}", member.id),
             name: member.name.clone(),
             waiting: member_waiting(s, member),
-            working: record.is_some_and(|r| r.busy) || s.works_apart(&member.id),
+            working: s.member_works(member),
+            job: s.job_running(Whose::Member(&member.id)).map(how_far),
             unread: record.is_some_and(|r| r.unread)
                 && chat.is_some_and(|chat| !s.viewing().contains(chat)),
             paused: is_paused(s, member),
@@ -58,7 +63,8 @@ impl Marks {
             key: format!("crew-rail-group-{}", group.id),
             name: group.name.clone(),
             waiting: s.group_waiting(&group.id),
-            working: rooms.running(&group.id) > 0,
+            working: s.group_works(&group.id),
+            job: s.job_running(Whose::Group(&group.id)).map(how_far),
             unread: s.group_unread(&group.id),
             paused: false,
             fresh: false,
@@ -85,6 +91,14 @@ impl Marks {
         self.said(" · ")
     }
 
+    /// An open row, whose hover help says what the spinner on it stands for.
+    pub fn explained(&self, row: El) -> El {
+        match &self.job {
+            Some(job) => row.help(job.clone()).help_side(rune::Side::Right),
+            None => row,
+        }
+    }
+
     fn said(&self, between: &str) -> String {
         let mut parts = vec![self.name.clone()];
         if self.paused {
@@ -93,8 +107,10 @@ impl Marks {
         if self.waiting > 0 {
             parts.push(needs_you_label(self.waiting));
         }
-        if self.working {
-            parts.push("working".into());
+        match &self.job {
+            Some(job) => parts.push(format!("working on {job}")),
+            None if self.working => parts.push("working".into()),
+            None => {}
         }
         if self.unread {
             parts.push("unread".into());
@@ -224,9 +240,9 @@ fn moved(at: i64, now: i64) -> String {
     }
 }
 
-/// This member's share of [`super::today::things_waiting`]: their requests, plus their home
-/// chat when it needs the user for something else. The same for their chats that no list has: the
-/// home chat says where those are.
+/// This member's share of [`super::today::things_waiting`]: their requests, the jobs that stand
+/// still, plus their home chat when it needs the user for something else. The same for their chats
+/// that no list has: the home chat says where those are.
 pub(super) fn member_waiting(s: &State, member: &CrewMemberView) -> usize {
     let approvals = &s.crew_ui.approvals;
     let asked = approvals
@@ -241,5 +257,5 @@ pub(super) fn member_waiting(s: &State, member: &CrewMemberView) -> usize {
                 .get(chat)
                 .is_some_and(|record| chat_needs_you(Some(record), None))
     });
-    asked + usize::from(chat) + s.waiting_apart(&member.id)
+    asked + usize::from(chat) + s.waiting_apart(&member.id) + s.jobs_waiting(Some(Whose::Member(&member.id)))
 }
