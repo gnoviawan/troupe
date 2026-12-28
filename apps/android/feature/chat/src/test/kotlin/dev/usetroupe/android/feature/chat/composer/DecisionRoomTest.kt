@@ -320,7 +320,7 @@ class DecisionRoomTest {
             assertEquals("at $height", emptyList<String>(), problems())
             nodes.single { SemanticsActions.OnClick in it.config && "Show all 37 lines" in it.words() }.words()
         }
-        assertEquals("$RUN Show all 37 lines: echo \"line 1 of a script\"", rows.last())
+        assertEquals("$RUN Show all 37 lines: ${lines(37).lines().first()}", rows.last())
     }
 
     @Test
