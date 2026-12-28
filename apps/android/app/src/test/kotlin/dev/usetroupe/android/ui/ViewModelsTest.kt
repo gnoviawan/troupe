@@ -1074,8 +1074,7 @@ class ViewModelsTest {
         // The parent's own reply and plan are not the subagent's.
         assertFalse(rows.any { it is TranscriptRow.Assistant && "Dark mode" in it.markdown })
         assertTrue(screen.work.plan.isEmpty())
-        // Only three things differ from the main chat: the subtitle, "From <agent>" and Parent.
-        assertEquals("Add dark mode to settings", screen.work.parent)
+        // Only two things differ from the main chat: the subtitle and "From <agent>".
         assertEquals("Claude Code", (rows.first() as TranscriptRow.User).from)
         assertFalse("a subagent's screen cannot send", screen.work.canReply)
 

@@ -240,6 +240,7 @@ object ChatMapping {
         options = card.options.map { PermissionChoice(it.optionId, it.name, permissionKind(it.kind)) },
         tool = if (card.isHostTicket) DecisionTool.Browser else decisionTool(card.kind),
         agentName = agentName,
+        plan = card.plan,
     )
 
     /**

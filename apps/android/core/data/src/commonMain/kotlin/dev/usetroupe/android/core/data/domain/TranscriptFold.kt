@@ -406,7 +406,15 @@ object TranscriptFold {
         options = event.options,
         turnId = event.turnId,
         seq = seq,
+        plan = planToStart(event.toolCall),
     )
+
+    /** A request to leave plan mode carries the plan as its input. One to enter it has none. */
+    private fun planToStart(call: ToolCallUpdate): String? {
+        if (call.kind != ToolKind.SwitchMode) return null
+        val plan = (call.rawInput as? JsonObject)?.get("plan") as? JsonPrimitive ?: return null
+        return plan.content.takeIf { plan.isString && it.isNotBlank() }
+    }
 
     /** This device's answer landed: the elicitation leaves the model. */
     fun settleElicitation(model: TranscriptModel, requestId: String): TranscriptModel =
