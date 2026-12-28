@@ -328,6 +328,9 @@ async fn a_run_that_still_works_for_someone_takes_no_work_for_someone_else() {
         let Some(test) = harness_with_modes("default;default") else {
             return;
         };
+        // The chat heard how the run before ended. That counts up to the end of the next turn.
+        takes("own-before-1");
+        takes("own-before-2");
         takes(began);
         let run = test.starts("gated").await;
         let mut works_for = began;

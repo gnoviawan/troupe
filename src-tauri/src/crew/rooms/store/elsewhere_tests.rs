@@ -48,6 +48,31 @@ fn answer(store: &RoomStore, turn: &Turn, at: i64) {
     end(store, turn, End::Done(Some("Yes.".to_string())), at);
 }
 
+/// A turn that the user began in the chat of cleo.
+fn own_of_cleo(store: &RoomStore, chat_turn: &str) -> Turn {
+    let own = store.open_own_turn(target("cleo"), "cleo-home", chat_turn, 3, NOW);
+    own.unwrap()
+}
+
+fn hand_off(store: &RoomStore, asker: &Turn, to: &str, title: &str) -> Turn {
+    let ask = Ask {
+        target: target(to),
+        title,
+        message: "Please",
+        chat_turn: "in-chat",
+        barred: None,
+    };
+    let handed = store.hand_off(asker, ask, 3, NOW).unwrap();
+    handed.turn.unwrap()
+}
+
+/// The turn ends before the host has a chat for it.
+fn fails_without_a_chat(store: &RoomStore, id: &str) {
+    store.claim(id, NOW).unwrap().unwrap();
+    let lost = store.finish(id, TurnState::Running, End::Failed("chat"), NOW);
+    assert!(lost.unwrap().unwrap().chat_id.is_none());
+}
+
 fn news(store: &RoomStore) -> Elsewhere {
     store.elsewhere("ana", 1, HOME, NOW, |_| true).unwrap()
 }
@@ -100,12 +125,10 @@ fn work_that_is_not_the_members_or_not_elsewhere_is_no_news() {
     let stopped = asked(&store, "Never mind", "ana", ROOM);
     end(&store, &stopped, End::Stopped, NOW);
     asked(&store, "Here, now", "ana", HOME);
-    let entries = store.post(GROUP, "Later", &[], vec![target("ana")], None, NOW);
-    let queued = entries.unwrap()[1].id().to_string();
     // It never reached a chat, so nobody can say that it was another one.
-    store.claim(&queued, NOW).unwrap().unwrap();
-    let lost = store.finish(&queued, TurnState::Running, End::Failed("chat"), NOW);
-    assert!(lost.unwrap().unwrap().chat_id.is_none());
+    let cleo = own_of_cleo(&store, "typed-by-the-user");
+    let errand = hand_off(&store, &cleo, "ana", "Count the stock");
+    fails_without_a_chat(&store, &errand.id);
     // The row of the user's own turn in a chat the member no longer has.
     let own = store.open_own_turn(target("ana"), "ana-old-home", "typed", 3, NOW);
     assert_eq!(own.unwrap().state, TurnState::Running);
@@ -116,6 +139,19 @@ fn work_that_is_not_the_members_or_not_elsewhere_is_no_news() {
     assert_eq!(ids(&news(&store).done), [room.id.as_str()]);
     let next_hire = store.elsewhere("ana", 2, HOME, NOW, |_| true).unwrap();
     assert_eq!(next_hire, Elsewhere::default());
+}
+
+/// What a group asks never goes to the chat of the member itself.
+#[test]
+fn a_groups_turn_that_never_reached_a_chat_was_elsewhere() {
+    let (store, _dir) = store();
+    let entries = store.post(GROUP, "Later", &[], vec![target("ana")], None, NOW);
+    let queued = entries.unwrap()[1].id().to_string();
+    fails_without_a_chat(&store, &queued);
+    let news = news(&store);
+    assert_eq!(ids(&news.now), [queued.as_str()]);
+    assert_eq!(news.now[0].asked, user("Later"));
+    assert!(news.done.is_empty());
 }
 
 #[test]
@@ -165,23 +201,8 @@ fn a_turn_without_a_place_for_its_agent_does_not_go_on_yet() {
 fn work_says_who_asked_for_it() {
     let (store, _dir) = store();
     // Nobody asks ana, who has ben count.
-    let own = |chat_turn: &str| {
-        let own = store.open_own_turn(target("cleo"), "cleo-home", chat_turn, 3, NOW);
-        own.unwrap()
-    };
-    let hand_off = |asker: &Turn, to: &str, title: &str| {
-        let ask = Ask {
-            target: target(to),
-            title,
-            message: "Please",
-            chat_turn: "in-chat",
-            barred: None,
-        };
-        let handed = store.hand_off(asker, ask, 3, NOW).unwrap();
-        handed.turn.unwrap()
-    };
-    let cleo = own("typed-by-the-user");
-    let handed = hand_off(&cleo, "ana", "Count the stock");
+    let cleo = own_of_cleo(&store, "typed-by-the-user");
+    let handed = hand_off(&store, &cleo, "ana", "Count the stock");
     let handed = run(&store, &handed.id, "ana-errand");
     let by_cleo = AskedBy::Teammate {
         name: Some("CLEO".to_string()),
@@ -190,7 +211,7 @@ fn work_says_who_asked_for_it() {
     assert_eq!(news(&store).now[0].asked, by_cleo);
 
     // Ana asks ben in turn; the turn with his answer is still cleo's work.
-    let ben = hand_off(&handed, "ben", "Look in the back room");
+    let ben = hand_off(&store, &handed, "ben", "Look in the back room");
     let ben = run(&store, &ben.id, "ben-errand");
     answer(&store, &ben, NOW);
     answer(&store, &handed, NOW);
@@ -211,7 +232,7 @@ fn work_says_who_asked_for_it() {
     ] {
         let own = store.open_own_turn(target("ana"), "ana-old-home", chat_turn, 3, NOW);
         let own = own.unwrap();
-        let ben = hand_off(&own, "ben", "Look");
+        let ben = hand_off(&store, &own, "ben", "Look");
         let ben = run(&store, &ben.id, "ben-errand");
         answer(&store, &ben, NOW);
         answer(&store, &own, NOW);

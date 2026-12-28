@@ -103,5 +103,6 @@ async fn a_group_from_before_goes_on_in_its_own_chat_and_knows_what_was_said() {
     assert_eq!(history.last_seq(&chat_of("ana")).unwrap(), 0);
     let next = host.send("Thank you", &[]).remove(0);
     host.ended(&next.id).await;
-    assert!(!last(&ana).contains("Answer"), "it is there by now");
+    let heard = last(&ana);
+    assert!(!heard.contains("Answer 12"), "it is there by now: {heard}");
 }

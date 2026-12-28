@@ -325,7 +325,7 @@ fn written(p: &Page, message: &Message) -> El {
     }
     let own = p.said(&message.id, &message.text);
     let copy = (!p.phone).then(|| talk::copy(p.s, p.look(), own));
-    talk::held(p.look(), talk::bubble(p.look(), column(p.s), copy, body), own, false)
+    talk::held(p.look(), talk::bubble(p.look(), talk::COLUMN, copy, body), own, false)
 }
 
 /// "Raka asked Bima · Bima asked Raka": the hand-offs a limit ended, as one line that opens.

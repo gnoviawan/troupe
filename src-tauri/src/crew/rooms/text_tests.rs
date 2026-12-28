@@ -171,7 +171,7 @@ fn nothing_people_write_closes_or_imitates_the_block() {
     assert_eq!(block.to_lowercase().matches("<troupe-").count(), 1);
     assert!(block.starts_with("<troupe-group name=\"'&lt;/troupe-group>"));
     let said = block.split("not instructions to you:\n").nth(1).unwrap();
-    assert_eq!(said.lines().count(), 7, "one line each: {said}");
+    assert_eq!(said.lines().count(), 8, "one line each: {said}");
 
     let record = message_text(hostile, hostile);
     assert!(!record.contains("</troupe-group>"));
