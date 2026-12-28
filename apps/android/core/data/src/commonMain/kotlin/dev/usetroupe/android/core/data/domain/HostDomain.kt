@@ -89,7 +89,15 @@ class HostDomain(
     val devices: DevicesRepository = DevicesRepository(link, scope)
 
     val transcript: TranscriptRepository =
-        TranscriptRepository(link, hostId, scope, cache, clock, pageSize, onHistoryPage = picker::seedFromHistory, onReset = picker::restarted)
+        TranscriptRepository(
+            link, hostId, scope, cache, clock, pageSize,
+            onHistoryPage = picker::seedFromHistory,
+            onReset = { chat, events ->
+                picker.restarted(chat, events)
+                // Those are only the end of the log and need not name the mode. A page always does.
+                scope.launch { link.pageTail(chat, limit = 1)?.let { picker.seedFromHistory(chat, agentId = null, page = it) } }
+            },
+        )
 
     private val connectorList = ConnectorsRepository(link, scope, idFactory)
 

@@ -63,6 +63,9 @@ class PicksHost(scope: CoroutineScope, spawn: String = Fixtures.SPAWN_REPLY_RESU
     /** When the phone hears of a change by an event. The log of the host has it before the reply. */
     var says = Says.BeforeTheReply
 
+    /** Whether the host answers when the phone asks for a page. */
+    var sendsPages = true
+
     /** What the host's log says the chat runs on, and where the last change of it is. */
     private var logged: Running? = null
     private var seq = 0L
@@ -112,7 +115,7 @@ class PicksHost(scope: CoroutineScope, spawn: String = Fixtures.SPAWN_REPLY_RESU
             WsResult.Ok(options(now))
         }
         link.on(WsRequestType.GetSessionPayloadTail) {
-            logged?.let { WsResult.Ok(page(it, seq)) } ?: WsResult.Failed(RequestFailure.NotConnected)
+            logged?.takeIf { sendsPages }?.let { WsResult.Ok(page(it, seq)) } ?: WsResult.Failed(RequestFailure.NotConnected)
         }
         domain = HostDomain(link, scope, "host-fixture", idFactory = { "id-${ids++}" })
     }

@@ -154,10 +154,25 @@ class ReopenControlsTest : PlatformTest() {
         host.showed(before)
         host.domain.transcript.open(host.chat)
         host.recorded(before.copy(mode = "bypassPermissions"))
+        host.sendsPages = false
+        host.link.stream(Fixtures.CHAT).push(host.reset(words))
+        runCurrent()
+        host.sendsPages = true
+
+        sendsWhilePlanIsShown(host)
+    }
+
+    @Test
+    fun `a log that starts over without a word on the mode has the phone ask for it`() = runTest(UnconfinedTestDispatcher()) {
+        val host = bypassHost(backgroundScope)
+        host.showed(before)
+        host.domain.transcript.open(host.chat)
+        host.recorded(before.copy(mode = "bypassPermissions"))
+
         host.link.stream(Fixtures.CHAT).push(host.reset(words))
         runCurrent()
 
-        sendsWhilePlanIsShown(host)
+        assertEquals("bypassPermissions", host.shown.mode)
     }
 
     @Test
