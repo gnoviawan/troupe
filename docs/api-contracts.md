@@ -596,7 +596,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `delete_agent_session` | idempotent | Asks the agent to delete one of its sessions. Refused with `not_the_personal_chat` for a crew member's chat that is not its personal one, before the agent hears of it. |
 | `dispose_ephemeral_session` | command | Disposes a backend-ephemeral session, such as a warm-pool or utility session. |
 | `promote_session` | command | Turns an ephemeral session into a durable one, so its first real prompt persists. |
-| `send_prompt` | command | Starts a prompt turn. `turnId` is the `command_id`. The reply is the stop reason or a receipt. `CREW_CANNOT_ASK_FIRST` when a crew member that has to ask first, by its own setting or by that of a group it still works for, cannot be put in a mode that asks (see [Members that ask first](#members-that-ask-first)). `TURN_STOPPED_BEFORE_SENT` when `cancel_prompt` came while the host was still getting the chat ready: the agent never got the prompt and nothing is recorded. A resend of a `turnId` in that time waits, and gets the same refusal when the first try is refused. A stopped `turnId` is never sent: a later resend gets `TURN_STOPPED_BEFORE_SENT` too (the host remembers the last 64 until it restarts). |
+| `send_prompt` | command | Starts a prompt turn. `turnId` is the `command_id`. The reply is the stop reason or a receipt. `CREW_CANNOT_ASK_FIRST` when a crew member that has to ask first, by its own setting or by that of a group it still works for, cannot be put in a mode that asks (see [Members that ask first](#members-that-ask-first)). `not_the_personal_chat` for a crew member's chat that is not its personal one. `TURN_STOPPED_BEFORE_SENT` when `cancel_prompt` came while the host was still getting the chat ready: the agent never got the prompt and nothing is recorded. A resend of a `turnId` in that time waits, and gets the same refusal when the first try is refused. A stopped `turnId` is never sent: a later resend gets `TURN_STOPPED_BEFORE_SENT` too (the host remembers the last 64 until it restarts). |
 | `cancel_prompt` | idempotent | Cancels the running turn of a session, or the one that is about to start: a `send_prompt` the host is still getting ready is then not sent. |
 | `steer_prompt` | command | Sends user input into the session's running turn (`_session/steering`) without opening a turn. Payload `{agentId, sessionId, text \| content, steerId?}`. Replies `{outcome: "injected"}`, or `{outcome: "promptRequired", reason}` when no turn runs (the client sends it as a prompt). `unsupported` for an agent that does not advertise `_meta.steering.supported`. On `injected` the host records `user_steer` before the agent's next event of the session. A crew member's chat that is not its personal one refuses with `not_the_personal_chat`. |
 | `stop_subagent` | idempotent | Stops one subagent of a chat: `session/cancel` for its child session when the agent offers a stop. Replies `{ outcome: "sent" \| "already_ended" }`; `not_found` or `unsupported` otherwise. |
@@ -668,7 +668,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `get_session_payload_before` | read | Returns one older page ending at `beforeSeq`: that message and at most `limit` messages before it, with `exhausted` once the page reaches the first stored message. Same reply as `acp_history_get_before`. |
 | `delete_session` | idempotent | Deletes a persisted session. Replies `true` when it deleted and `false` when it was already absent. A quick chat also deletes its folder. A crew member's chat that is not its personal one is refused with `not_the_personal_chat`: only the host deletes it. |
 | `rename_session` | idempotent | Sets a chat's user-chosen title (`LocalAlias`), for project and quick chats. Later agent and background titles do not replace it. A blank title or unknown session is refused. |
-| `record_agent_switch` | command | Appends a durable `agent_switch` record to a session and delivers it live under the same seq. |
+| `record_agent_switch` | command | Appends a durable `agent_switch` record to a session and delivers it live under the same seq. Refused with `not_the_personal_chat` for a crew member's chat that is not its personal one. |
 | `mark_chat_read` | idempotent | Moves the host's shared last-read marker of a chat forward. An older seq is a no-op. |
 | `list_acp_catalog` | read | Returns the host's agent catalog with per-agent availability. Takes an optional `refresh`. |
 | `set_catalog_opt_in` | idempotent | Sets the host-persisted opt-in for registry augmentation of the catalog. |
@@ -1066,9 +1066,9 @@ A crew member's own chat (`chatId` in the crew view) does not hold what the memb
 - What may hold a password or a token, in the request or the reply, is counted and not quoted.
 - **Once:** the host keeps a mark for each chat and moves it when the turn ends with a stop reason, before the next one can start. A turn that the agent did not accept, that failed, or that a host restart cut off leaves the news for the next one, so after such a turn the same work can be told again. Work that ended more than 14 days ago is not told.
 - **What goes on:** up to 3 turns that run, wait for the user or failed in the last day and were not tried again get a line that says so on every turn, with the first 60 characters of the request. That does not move the mark, so their end is still told. When there is not room for all, the 3 newest finished pieces of work go first, then these lines, then older finished work.
-- **Left out:** what ran in this very chat, what an earlier hire of the member did, turns that were stopped or never reached a chat, and groups with `keepsToItself`. That switch counts when the member's chat is told, not when the work was done: once it is off, earlier work can be told too.
+- **Left out:** what ran in this very chat, what an earlier hire of the member did, turns that were stopped, and groups with `keepsToItself`. That switch counts when the member's chat is told, not when the work was done: once it is off, earlier work can be told too.
 
-`knows` is left out when there is nothing to tell, in other chats, and by older hosts. Today every group turn and hand-off runs in the member's own chat, so there is news only after that chat was replaced. A client cannot set it. One a host cannot read is left out of the user message.
+`knows` is left out when there is nothing to tell, in other chats, and by older hosts. A group's turn runs in the member's chat for that group, so it is news here; a hand-off outside a group still runs in the member's own chat. A client cannot set it. One a host cannot read is left out of the user message.
 
 ### One seq authority per session log
 
@@ -1898,7 +1898,7 @@ An entry is a message or a turn. `seq` orders a conversation and never changes.
   is `done`, or `null` when the member said nothing. It is at most 64 KiB;
   `truncated` says it was cut.
 - `reason` of a failed turn: `member_gone`, `group_deleted`, `not_in_group`,
-  `waited_too_long`, `still_working`, `turn_failed`, `host_stopped`, `account_move_failed`
+  `waited_too_long`, `no_free_place`, `still_working`, `turn_failed`, `host_stopped`, `account_move_failed`
   (the host cut the turn off to change the account and could not go on), `agent_not_installed`,
   `agent_did_not_start`, `chat_did_not_open`, `chat_unavailable`,
   `chat_refused_the_turn`, `cannot_ask_first` (see
@@ -1915,6 +1915,16 @@ An entry is a message or a turn. `seq` orders a conversation and never changes.
   `hopCap` is their limit; both are 0 for a `message` turn of a group.
 - `canContinue` is true on a `cap` turn until somebody continues.
 - `groupId` is `null` for work handed over outside a group.
+- `chatId` is the member's chat for this group (see [A member's chats](#a-members-chats)). A
+  turn from before the host had such chats keeps the member's own chat there.
+- `waitsFor` is `"host"` on a `queued` turn with `waiting: "busy"` when the member is free and
+  the turn waits for a free place on the host. It is left out otherwise, and by older hosts.
+- `follows` is set on **late work**: what a member goes on to say or ask in the group's chat
+  when no turn is waiting for it, after a sub-agent reported, after the 2 hours of a turn, or
+  for an edited draft. Such an entry is a turn of its own, at the end of the conversation, with
+  `cause: "message"`. `follows` is the id of the turn it goes on after, and `""` when the host
+  does not know that one. It is left out on every other turn, and by older hosts. It cannot be
+  retried, but it can be stopped.
 
 While a `running` turn waits for an answer, `question` is the oldest question of its work
 that nobody answered yet (one left in the chat from other work is not shown):
@@ -1936,12 +1946,13 @@ that nobody answered yet (one left in the chat from other work is not shown):
   waiting question then takes its place. Each change is a delta of the group's watch.
 - A form or a link an agent asks for and the MCP install card are not shown here. The
   `needsYou` flag of the turn's `chatId` in `chat_activity` says that its chat waits.
-  Use the flag as well for a question a member asks after its turn is `done`, when a
-  sub-agent reported and it went on.
+- A question a member asks after its turn has ended is the `question` of the entry of its late
+  work.
 - An approval is not part of the turn either: it is the entry of `crew_requests` whose
-  `turnId` is the turn's `chatTurnId`.
+  `entryId` is the turn's `id`, or, without an `entryId`, whose `turnId` is the turn's
+  `chatTurnId`.
 
-`crew_turn_steps` reads the tool calls of a turn from the member's chat:
+`crew_turn_steps` reads the tool calls of a turn from the chat it ran in:
 
 ```json
 {
@@ -1960,7 +1971,7 @@ that nobody answered yet (one left in the chat from other work is not shown):
 - `status` is `pending`, `in_progress`, `completed` or `failed`. `kind` and `finishedAt` are
   left out when they are not known. A call the turn left open keeps its last status.
 - What a sub-agent did and writes of the plan are left out. The steps after an account move
-  and after a sub-agent reported belong to the turn too.
+  and after a sub-agent reported belong to the turn too. A late entry has only its own.
 - A running turn has the steps saved so far; read it again to follow them. The list is empty
   when the chat never got the turn or is gone. An unknown turn is `not_found`.
 
@@ -1970,10 +1981,19 @@ How it runs:
   the group (`VALIDATION_ERROR` otherwise). With no mention and no lead it is
   `CREW_GROUP_NEEDS_MENTION`. It is sent while the member or the crew is paused too.
 - **Order:** a member works on one turn at a time, oldest first; different members work
-  at the same time. While the member's chat is busy the turn stays `queued` with
+  at the same time. While the group's chat is busy the turn stays `queued` with
   `waiting: "busy"` and starts when the chat gets free. After 24 hours it fails with
-  `waited_too_long`.
-- **In the member's chat** the turn has the id `crew-<turn id>` (`chatTurnId`) and shows
+  `waited_too_long`. What the member does in its own chat, or late in the chat of another
+  group, does not hold it up.
+- **Free places:** every group's chat has an agent of its own, and the host keeps only some of
+  them open: 3 with up to 8 GB of memory, 5 with up to 16 GB, else 8. An idle one is closed for
+  a turn that needs the place. When all of them work, the turn waits with `waitsFor: "host"`,
+  and after 24 hours it fails with `no_free_place`. An agent at work is never closed. One that
+  works but has given no sign of life for 10 minutes lends its place, up to twice the number.
+- **In the member's chat for the group** (never in its own chat, which gets nothing of a
+  group's turn but [what the member knows](#what-a-member-knows-from-its-other-chats)). The
+  host opens it at the first turn, for a group from before the update too. That turn tells the
+  agent the newest 20 messages of the group, with its own marked `You`. The turn has the id `crew-<turn id>` (`chatTurnId`) and shows
   the line `Group · <group name>`, a blank line and the message. The agent also gets a
   hidden `<troupe-group>` block: the brief, the members, what was posted since its last
   turn in the group (at most 20 messages and 8 KiB, and how many earlier ones are left
@@ -1981,24 +2001,31 @@ How it runs:
   turn started, and that everyone reads what the others post, so it adds to that and does
   not repeat it. A post is told as new once: continuing after a limit does not tell the
   `cap` turn's message again.
-- **Long work:** after 2 hours the turn fails with `still_working`. The chat goes on, but
-  its reply no longer reaches the group.
-- **Stop** ends the turn at once and cancels it in the member's chat; `turnId` also stops
-  every turn it led to. Cancelling in the member's own chat stops the turn in the group.
+- **Long work:** after 2 hours the turn fails with `still_working`. The chat goes on, and
+  what it says then comes as a late entry.
+- **Late work** gets its entry with its first words, approval or question; when nothing comes
+  of it there is none. It holds up the next turn in that chat only. What the group has read
+  already is not said again.
+- **Stop** ends the turn at once and cancels it in its chat; `turnId` also stops every turn it
+  led to. `cancel_prompt` for that chat stops the turn too.
 - **Retry** makes a new turn with `retryOf`. The member must still be in the group. The
   agent gets the whole request again, after a hidden line that it is a second try. When the
   first try was in the same chat, the chat shows `Tried again` in place of the request,
-  under the `Group · <group name>` line for a turn of a group.
+  under the `Group · <group name>` line for a turn of a group. In a new chat, because the
+  first one was replaced, the request stands there in full.
 - **Restart:** a turn that ran when the host stopped is `failed` with `host_stopped` and
   is not sent again by itself. So is one whose agent was still starting. Queued turns
   go on.
 - **Account change:** when the host cuts a turn off to move the chat to another account, the
   turn stays `running` while the chat goes on in a new turn. That turn's end and reply count.
-  A turn that had already ended with the account's limit error stays ended, and what the
-  chat says after the change does not reach the group; it can be retried.
+  A turn that had already ended with the account's limit error stays ended and can be retried;
+  what the chat says after the change comes as a late entry.
 - **Taking a member out of the group** fails its queued turns with `not_in_group`. A turn
-  that already runs goes on, and its reply is posted.
-- **Letting a member go** fails its open turns with `member_gone`. **Deleting the group**
+  that already runs goes on, and its reply is posted. Then everything that still works for
+  that chat stops, late work and sub-agents too, because nobody could answer what they ask or
+  read what they report. The same goes for a chat that another one replaced.
+- **Letting a member go** fails its open turns with `member_gone` and stops what works for its
+  groups. **Deleting the group**
   stops its turns and deletes its entries. An **archived** group refuses messages and
   retries; open turns go on.
 - A group keeps its newest 5000 entries, and a message for as long as one of its turns.
@@ -2047,7 +2074,8 @@ Members hand work to each other:
   refused with `group_work` when the turn is for a group and that newest work is not in the
   same group:
   - the host started the turn after a group's sub-agent reported, and the chat has done work
-    outside that group since. After another turn of the same group the hand-off is allowed
+    outside that group since. This happens only in a member's own chat, with work a group
+    began there before the host had chats for groups. After another turn of the same group the hand-off is allowed
     and counts for that newer turn;
   - the turn hands over an edited draft of a group's turn. When the host cannot tell whose
     draft it was, the code is `no_turn`.
@@ -2090,7 +2118,8 @@ Members hand work to each other:
 
 Errors: `VALIDATION_ERROR`, `not_found` (group, turn or request),
 `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`, `CREW_TURN_STATE` (a retry of a turn
-that is not `failed` or `stopped`, of one from a member's own chat, or at a limit as above;
+that is not `failed` or `stopped`, of one with `follows`, of one from a member's own chat, or
+at a limit as above;
 a continue of a turn without `canContinue`), `CREW_READ_ONLY`, `CREW_WRITE_FAILED` and
 `CREW_ROOMS_UNAVAILABLE` (the host could not open its conversations, or, for a message, a
 retry or a continue, it could not yet save the end of the turns that a restart cut off; it
@@ -2190,7 +2219,9 @@ A member can have several chats. Each is for one place, and the place of a chat 
 - A `chats` list or a `place` that is not there means an older host. Its members have only the personal chat.
 - The host owns all of this. A `chats` in a `crew_member_upsert` is ignored.
 - No chat list has a chat that is not the personal one, also after a restart and after the member was let go. Opened by its id it says `metadata.crew: true`. It is never `unread`, and no push says that it finished. A push for an approval or a question in it is titled with who works where, as in "Raka in Shop team".
-- An ended chat refuses every `send_prompt` with `CREW_CHAT_ENDED`, and the host starts no turn in it either. What its sub-agents still report is dropped.
+- Only the host writes in a chat that is not the personal one. `send_prompt`, `steer_prompt`, `record_agent_switch`, `delete_session` and `delete_agent_session` are refused with `not_the_personal_chat`, and the thread tools other chats use do not reach it. Its approvals and questions can be answered, and `cancel_prompt` works.
+- An ended chat takes no turn, the host's own included (`CREW_CHAT_ENDED`). When the last turn the group waits for has ended, what still works for the chat is stopped, its sub-agents included.
+- A chat for a place opens with the account that was picked for the member's own chat, and with the model, thinking and mode the member has then. A later change reaches the chats that are opened after it.
 - When the group of a chat is deleted, the reply does not wait for the chat. The host stops its agent, or ends only this chat on an agent that has others too, and deletes it in the background. It goes on with that after a restart. Until then the chat is in no `chats` or `retainedChats` list, and what its agent still asks for goes to the user. A group made later with the same id starts with new chats.
 - While a chat is opened, moved, ended or deleted the host knows it as the member's, so the member's approval policy holds from its first tool call. In a chat of a member who was let go every request goes to the user, also one of a sub-agent whose own profile approves by itself. That does not end with later turns in the member's old personal chat: the host cannot tell there whether a sub-agent is for a new message or goes on with the member's work, so it rather asks too often. A new quick chat follows the profile.
 - An older host does not know these chats. When it writes `crew.json` it drops `placeChats` and what `retainedChats` says beyond the folder, so such a chat stands among the quick chats from then on, also after the host is updated again, and the member gets a new chat for the place.
@@ -2486,6 +2517,11 @@ chat works in one, whatever its own work is. Work begun alone is judged as such 
 the work began, `turnId` names the turn that goes on with it, which is no group's.
 It is left out when the host knows of no turn, and by older hosts.
 
+`entryId` is the id of the group's entry that shows the request, when that is not the one of
+`turnId`: what a member asks in late work (`follows`) stands at the entry of that work. It is
+left out otherwise, after a restart, for what was resolved a while ago, and by older hosts. Go
+by `turnId` then.
+
 `draft` is the exact message a member's tool is about to send, or `null`. It is
 never redacted and never cut, so a client may seed an editor with it as it is.
 It is set only when all of these hold; when the host is unsure it is `null`:
@@ -2542,7 +2578,8 @@ follow-up through shared prompt admission on the same chat with the exact prefix
 `Use this version instead of what you drafted:\n\n`, with `followUp:"queued"`.
 The host keeps trying for 24 hours after the answer while the chat is busy, has no
 running agent, moves to another account or refuses the turn, and sends the edits of one chat in the order they
-were answered. A turn that a group or a routine starts in the same chat waits for
+were answered. The edit of a group's draft goes to the chat that wrote the draft, and what
+comes of it is a late entry in the group. A turn that a group or a routine starts in the same chat waits for
 the edit, unless the chat refused it. The outcome is recorded as
 `followUp:"delivered"` once the chat took the message, or `"not_delivered"` when the
 24 hours are over or the chat was deleted. It gives an edit up at once, and says so in the
