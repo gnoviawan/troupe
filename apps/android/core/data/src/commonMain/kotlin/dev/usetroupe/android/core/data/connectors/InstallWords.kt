@@ -20,11 +20,12 @@ fun InstallReview.target(): String = url ?: line().joinToString(" ")
 /** The command with its arguments. The computer puts the command first in [InstallReview.argv]. */
 private fun InstallReview.line(): List<String> = argv.ifEmpty { listOfNotNull(command) }
 
-/** Everything the review holds: what runs or where it connects, who can use it, and what it is given. */
-fun InstallReview.facts(computer: String): List<InstallFact> = buildList {
+/** Everything the review holds: what runs or where it connects, who can use it, what it [does] when somebody says so, and what it is given. */
+fun InstallReview.facts(computer: String, does: String? = null): List<InstallFact> = buildList {
     url?.let { add(InstallFact("Connects to", it, code = true)) }
     if (command != null) add(InstallFact("Runs on $computer", line().joinToString("\n") { part -> part.ifEmpty { EMPTY } }, code = true))
     add(InstallFact("Who can use it", "Every agent on $computer, from the next chat on"))
+    does?.takeIf { it.isNotBlank() }?.let { add(InstallFact("What it can do", it)) }
     if (hostMounts.isNotEmpty()) {
         add(InstallFact("Folders it can change", hostMounts.joinToString("\n") { it.hostPath.replace("\n", "\\n") }, code = true))
     }
@@ -58,6 +59,7 @@ fun InstallReview.warningWords(computer: String): List<InstallWarning> = warning
         "mounts-host-path" -> InstallWarning("It can read and change the folders of $computer listed here.")
         "mounts-sensitive-path" ->
             InstallWarning("It gets the root folder, a home folder or Docker's own socket. That gives it control of $computer.", danger = true)
+        "not-encrypted" -> InstallWarning("This address has no https. Others on the way can read what is sent, the key too.")
         "sends-data-remote" -> InstallWarning("This sends data from your chats to another server.")
         "mutable-tag" -> InstallWarning("Its image can change later without notice.")
         "deprecated" -> InstallWarning("The registry says to stop using it.")

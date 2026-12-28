@@ -27,6 +27,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.ButtonRow
+import dev.usetroupe.android.core.design.ConnectorLogo
 import dev.usetroupe.android.core.design.LocalRowEnd
 import dev.usetroupe.android.core.design.LocalTextEdge
 import dev.usetroupe.android.core.design.RowNote

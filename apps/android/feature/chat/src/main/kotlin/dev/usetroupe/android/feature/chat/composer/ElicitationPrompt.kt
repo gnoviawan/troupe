@@ -33,7 +33,7 @@ import dev.usetroupe.android.core.design.ButtonRow
 import dev.usetroupe.android.core.design.ScrollBox
 import dev.usetroupe.android.core.design.SwitchTrack
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.feature.chat.transcript.cards.visible
+import dev.usetroupe.android.core.design.visible
 
 /** What a form field takes (`acp/events.rs` `ElicitationField.kind`). */
 enum class FieldKind { Text, Number, Integer, Bool, Choice, MultiChoice }

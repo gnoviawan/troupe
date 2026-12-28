@@ -50,7 +50,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.fadeEnd
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
-import dev.usetroupe.android.feature.chat.transcript.cards.visible
+import dev.usetroupe.android.core.design.visible
 
 /** The reject button: an option's id, or null to cancel the request when the agent offered no reject. */
 @Immutable
