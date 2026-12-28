@@ -26,7 +26,7 @@ const ALL_OF_TROUPE: [(&str, &str, &str); 3] = [
 
 /// The bar over each of Crew's own pages on a wide window. The page under it has its own name.
 pub(super) fn top_bar(t: &'static Tokens) -> El {
-    super::today::top_bar(t, "Crew settings", None)
+    super::today::top_bar(t, "Crew settings")
 }
 
 fn row_key(label: &str) -> String {

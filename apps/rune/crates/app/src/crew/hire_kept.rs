@@ -2,13 +2,14 @@
 //! someone" goes on with it. Its arrow, Back, Escape and Cancel close it, after a question.
 
 use model::crew::WorkspaceMode;
-use model::workspace::CrewTab;
+use model::workspace::{CrewTab, find_pane_containing_tab};
 use ui::overlay::ToastKind;
 
 use super::hire_form::Editor;
 use super::keep_draft::{Form, NEW, closed, leave};
 use super::{editor, shell};
 use crate::State;
+use crate::new_chat::QuickView;
 
 /// The form as something that is not lost by one wrong press.
 pub(super) static FORM: Form = Form {
@@ -92,9 +93,110 @@ impl State {
         self.crew_ui.code_tabs.left = Some(left);
         // The menus and the question that were over it.
         editor::close_editor(self);
+        self.say_hire_kept();
+        true
+    }
+
+    fn say_hire_kept(&mut self) {
         let how = "Press Hire someone to go on where you were.";
         self.toasts.push(self.now, ToastKind::Info, "Your changes are kept", Some(how));
-        true
+    }
+
+    /// Tell the panes whether the hire's tab holds words, so that nothing closes it without a
+    /// question.
+    pub(crate) fn crew_hire_asks(&mut self) {
+        let ui = &self.crew_ui;
+        let filled = ui.editor.iter().chain(&ui.code_tabs.aside).any(|e| e.in_code && e.filled());
+        self.session.workspace.asks = filled.then(|| CrewTab::Hire.tab_id().to_owned());
+    }
+
+    /// The ✕ of the hire's tab, or "Close tab" on it: it comes to the front and asks.
+    pub(crate) fn ask_to_close_tab(&mut self, tab: &str) {
+        let pane = find_pane_containing_tab(self.session.workspace.root(), tab).map(|leaf| leaf.id.clone());
+        if let Some(pane) = pane {
+            self.session.workspace.select(&pane, tab);
+        }
+        if self.code_hire_form() {
+            self.leave_hire();
+        }
+    }
+
+    /// "Close tab" with the hire over Code's panes. Whether it asks first.
+    pub(crate) fn ask_to_close_hire_page(&mut self) -> bool {
+        let asks = self.new_chat.quick == Some(QuickView::Crew(CrewTab::Hire)) && self.hire_filled();
+        if asks {
+            self.leave_hire();
+        }
+        asks
+    }
+
+    /// The hire and its page close together, whichever goes first. A hire on its way to the host
+    /// keeps its form until the answer. One that is filled in and lost its page in another way than
+    /// by its own ✕ (a quick chat over it, its project taken off the list) waits for "Hire someone".
+    pub(super) fn keep_hire_and_tab(&mut self) -> bool {
+        let (hiring, page) = (self.code_hiring(), self.hire_tab_open());
+        let ui = &self.crew_ui;
+        let filled = ui.editor.iter().chain(&ui.code_tabs.aside).any(|e| e.in_code && e.filled());
+        let loose = filled && !page;
+        let was = std::mem::replace(&mut self.crew_ui.code_tabs.loose, loose);
+        match (hiring, page) {
+            _ if loose => {
+                if !was {
+                    log::info!("[crew] keeping the hire whose page closed");
+                    self.say_hire_kept();
+                }
+                !was
+            }
+            (true, false) => self.close_code_hire(),
+            (false, true) => self.drop_hire_tab(),
+            _ => false,
+        }
+    }
+
+    /// Close Code's hire for good. Whether there was one to close.
+    pub(super) fn close_code_hire(&mut self) -> bool {
+        let aside = &mut self.crew_ui.code_tabs.aside;
+        let before = aside.len();
+        aside.retain(|e| !e.in_code);
+        let waited = aside.len() < before;
+        let open = self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none() && e.in_code && !e.saving);
+        if open {
+            log::info!("[crew] the hire closed with its tab");
+            editor::close_editor(self);
+        }
+        waited || open
+    }
+
+    /// Code and Crew each keep a half-filled hire of their own, and the one of the workspace that
+    /// is on screen now takes the form. An edit, and a hire on its way to the host, keep it.
+    pub(super) fn sort_hires(&mut self) {
+        let code = self.crew.mode == WorkspaceMode::Code;
+        self.hire_aside(|e| e.in_code != code);
+        self.take_hire_back();
+    }
+
+    /// An edit of a teammate opens over Code's hire page: what is typed there waits.
+    pub(super) fn put_hire_aside(&mut self) {
+        self.hire_aside(|e| e.in_code);
+    }
+
+    fn hire_aside(&mut self, which: impl Fn(&Editor) -> bool) {
+        let ui = &mut self.crew_ui;
+        if let Some(hire) = ui.editor.take_if(|e| e.id.is_none() && !e.saving && which(e)) {
+            ui.code_tabs.aside.retain(|e| e.in_code != hire.in_code);
+            ui.code_tabs.aside.push(hire);
+        }
+    }
+
+    /// The hire of the workspace on screen is back once nothing is over it.
+    pub(super) fn take_hire_back(&mut self) {
+        let code = self.crew.mode == WorkspaceMode::Code;
+        let ui = &mut self.crew_ui;
+        if ui.editor.is_none()
+            && let Some(at) = ui.code_tabs.aside.iter().position(|e| e.in_code == code)
+        {
+            ui.editor = Some(ui.code_tabs.aside.remove(at));
+        }
     }
 
     /// "Hire someone" in Crew goes on with the form that was filled in, on screen or left for

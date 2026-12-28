@@ -120,6 +120,8 @@ pub fn view(
         if folded.is_some() {
             continue;
         }
+        // Under the message it came with, so over the answer.
+        let knows = super::knows::line(s, look, member, message).map(|line| line.pl(if phone { 0.0 } else { FACE + 12.0 }));
         let mut words = group_runs::words(message);
         if message.role == Role::User
             && let Some(update) = model::acp::subagent_update::parse(&message.blocks)
@@ -127,7 +129,7 @@ pub fn view(
             let name = ui::chat::subagent_update::label(update.items.len());
             let body = ui::chat::subagent_update::plain(&update.items);
             let post = Post { kind: Kind::SubAgents, name: &name, body: &body };
-            content = content.child(post_marker(s, t, &post, &message.id, &clock(message.timestamp), phone));
+            content = content.child(post_marker(s, t, &post, &message.id, &clock(message.timestamp), phone)).children(knows);
             continue;
         }
         if message.role == Role::User
@@ -135,12 +137,13 @@ pub fn view(
         {
             let time = clock(message.timestamp);
             let Some(marker) = handed.marker(&post, &message.id, &time) else {
-                content = content.child(post_marker(s, t, &post, &message.id, &time, phone));
+                content = content.child(post_marker(s, t, &post, &message.id, &time, phone)).children(knows);
                 continue;
             };
             content = content.child(marker);
             // What a person wrote in a group is their message here too.
             if post.kind != Kind::Group || post.hand_off(|_| true).is_some() || post.body.is_empty() {
+                content = content.children(knows);
                 continue;
             }
             words = post.body.to_owned();
@@ -180,7 +183,7 @@ pub fn view(
         let can_copy = !message.streaming && !words.trim().is_empty();
         let copy = (can_copy && !phone).then(|| talk::copy(s, look, own));
         if message.role == Role::User {
-            content = content.child(talk::held(look, talk::bubble(look, COLUMN, copy, prose).key(key), own, false));
+            content = content.child(talk::held(look, talk::bubble(look, COLUMN, copy, prose).key(key), own, false)).children(knows);
             continue;
         }
         let took = with.first().map(|first| (message.timestamp - tool_at(first)) as i64);
@@ -325,7 +328,7 @@ pub(crate) fn hired_words(at: f64) -> String {
 }
 
 /// A work row that stands in for a message nobody typed. `whole` breaks its words over lines.
-fn marker_row(look: Look, glyph: &'static rune::Icon, words: String, whole: bool) -> El {
+pub(super) fn marker_row(look: Look, glyph: &'static rune::Icon, words: String, whole: bool) -> El {
     let c = &look.t.colors;
     let words = text(words).font(look.small(400.0)).color(c.muted_foreground).shrink().min_w(0.0);
     let words = if whole { words.wrap_anywhere() } else { words.single_line().truncate() };

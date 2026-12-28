@@ -294,6 +294,19 @@ fn every_page_draws_on_a_desktop_and_a_phone() {
     }
 }
 
+/// Under the time it made its row uneven with the ones around it.
+#[test]
+fn on_a_phone_the_button_of_a_failed_run_stands_under_the_words() {
+    let mut s = State::default();
+    crew::schedule_failed_scene(&mut s);
+    let rt = runtime_with(s, PHONE);
+    let drawn = rt.elements();
+    let name = drawn.iter().find(|e| !e.exiting && e.text.as_deref() == Some("Morning inbox sweep")).expect("its name").rect;
+    let fix = drawn.iter().find(|e| !e.exiting && e.key.as_deref() == Some("crew-schedule-do-r1")).expect("its button").rect;
+    assert!((fix[0] - name[0]).abs() < 0.5, "{fix:?} starts where {name:?} does");
+    assert!(fix[1] >= name[1] + name[3] + 16.0 && fix[3] >= 44.0, "{fix:?} is under both lines of {name:?}");
+}
+
 #[test]
 fn a_phone_page_sits_under_the_shells_header_and_the_banner() {
     let scenes: [(fn(&mut State), &str); 2] = [

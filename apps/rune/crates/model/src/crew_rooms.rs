@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
+use troupe_protocol::ws::CrewPlace;
 
 use crate::crew_live::Live;
 use crate::crew_requests::ApprovalRequest;
@@ -215,6 +216,14 @@ pub struct Turn {
     pub started_at: Option<i64>,
     #[serde(default)]
     pub finished_at: Option<i64>,
+    /// The member's other places it looked in, without those this app does not know.
+    #[serde(default, deserialize_with = "known_places")]
+    pub looked_in: Vec<CrewPlace>,
+}
+
+fn known_places<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<CrewPlace>, D::Error> {
+    let Value::Array(places) = Value::deserialize(from)? else { return Ok(Vec::new()) };
+    Ok(places.into_iter().filter_map(|place| serde_json::from_value(place).ok()).collect())
 }
 
 /// What this app cannot read is not there: the turn still shows.

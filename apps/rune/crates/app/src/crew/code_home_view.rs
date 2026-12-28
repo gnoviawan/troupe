@@ -264,13 +264,13 @@ fn doing(s: &State, m: &CrewMemberView) -> Doing {
 
 fn members(s: &State, t: &'static Tokens, width: f32, phone: bool) -> El {
     let working = s.crew.members.iter().filter(|m| doing(s, m) == Doing::Working).count();
-    let waiting = today::known_waiting(s).unwrap_or(0);
+    let waiting = today::counted_waiting(s).unwrap_or(0);
     let count = s.crew.members.len();
     let mut words = vec![format!("{count} teammate{}", if count == 1 { "" } else { "s" })];
     if waiting > 0 {
         words.push(format!("{waiting} need{} you", if waiting == 1 { "s" } else { "" }));
     }
-    if working > 0 && today::work_known(s) {
+    if working > 0 {
         words.push(format!("{working} working"));
     }
     let head = row()

@@ -282,16 +282,25 @@ pub(super) fn send_payload(group: &str, text: &str, mentions: &[String]) -> Valu
     json!({"groupId": group, "text": text, "mentions": mentions})
 }
 
+/// Under a title that says what did not happen.
 pub(super) fn words(error: &WsError) -> String {
+    words_or(error, "Try again.")
+}
+
+/// `else_` for an error this client has no words for. What the host says of that one is for the log.
+pub(super) fn words_or(error: &WsError, else_: &str) -> String {
     match error.code.as_str() {
         CLOSED => NOT_ANSWERED.to_owned(),
         "forbidden" => "This device can only look.".to_owned(),
         "CREW_GROUP_NEEDS_MENTION" => format!("Nobody got this. {NAME_SOMEBODY}"),
         "CREW_GROUP_ARCHIVED" => "This group is archived. Bring it back to write here.".to_owned(),
         "CREW_ROOMS_UNAVAILABLE" => "Group messages can't be read or written on this computer right now.".to_owned(),
+        "CREW_WRITE_FAILED" => "Your computer couldn't save it. Its disk may be full.".to_owned(),
         "CREW_TURN_STATE" => "It has changed since. Look at it again.".to_owned(),
-        _ if error.message.is_empty() => "It did not work. Try again.".to_owned(),
-        _ => error.message.clone(),
+        _ => {
+            log::warn!("[crew.rooms] {}: {}", error.code, error.message);
+            else_.to_owned()
+        }
     }
 }
 
@@ -429,7 +438,7 @@ impl State {
         let group = self.crew_ui.rooms.group_mut(id);
         // What is on screen stays; the client asks again by itself.
         if group.status != Status::Ready {
-            group.status = Status::Error(words(error));
+            group.status = Status::Error(words_or(error, "Something went wrong on your computer."));
         }
     }
 
@@ -686,7 +695,7 @@ impl State {
                 group.room.changed(&value);
             }
             Err(e) => {
-                group.error = Some(words(&e));
+                group.error = Some(words_or(&e, "Your message was not sent. Try again."));
                 rooms.unsupported |= unknown(&e);
                 self.note_view_only(&e);
             }

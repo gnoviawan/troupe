@@ -241,6 +241,10 @@ impl State {
         if self.address_is_crews() {
             return;
         }
+        // The tab that comes back on the way out of Crew was not asked for.
+        if !self.crew_address.settle {
+            self.session.chat_route.code.drop_link();
+        }
         let write = match chat_route::navigate(&self.target_hash(), session_id, replace_if_on) {
             // Back left Crew for an entry of Code's: the tab that comes back adds none.
             Some(Write::Push(hash)) if self.crew_address.settle => Some(Write::Replace(hash)),
@@ -267,6 +271,7 @@ impl State {
         if self.session.chat_route.pending.take().is_some() {
             log::info!("[route] a project switch cancelled the routed chat");
         }
+        self.session.chat_route.code.drop_link();
         if self.session.chat_route.quiet.is_some() && self.session.chat.open_when_shown.as_ref().map(|(_, id)| id) == self.session.chat_route.quiet.as_ref() {
             return;
         }
@@ -443,7 +448,10 @@ impl State {
         if quick != self.session.chat_route.quick {
             let left = std::mem::replace(&mut self.session.chat_route.quick, quick.clone());
             let write = match (quick, left) {
-                (Some(id), _) => self.after_hire(chat_route::navigate(&self.target_hash(), &id, None)),
+                (Some(id), _) => {
+                    self.session.chat_route.code.drop_link();
+                    self.after_hire(chat_route::navigate(&self.target_hash(), &id, None))
+                }
                 (None, Some(old)) => chat_route::clear(&self.target_hash(), Some(&old)),
                 (None, None) => None,
             };

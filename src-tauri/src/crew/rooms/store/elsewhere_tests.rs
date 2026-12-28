@@ -253,6 +253,30 @@ fn work_says_who_asked_for_it() {
     assert_eq!(news(&store).now[0].asked, AskedBy::Unknown(request));
 }
 
+/// It stands for a turn the member began, not for one the user typed.
+#[test]
+fn an_idea_of_its_own_is_told_with_what_came_of_it() {
+    let (store, _dir) = store();
+    let begin = |chat_turn: &str| {
+        let own = store.open_own_turn(target("ana"), "ana-ideas", chat_turn, 3, NOW);
+        own.unwrap()
+    };
+    let idea = begin("idea-1-self");
+    let theirs = begin("idea-1");
+    assert_eq!(ids(&news(&store).now), [idea.id.as_str()]);
+    // The queue ends it first, without the words.
+    end(&store, &idea, End::Done(None), NOW);
+    answer(&store, &theirs, NOW);
+    let told = store.add_text(&idea.id, "The lamp is broken").unwrap();
+    assert_eq!(told.unwrap().text.as_deref(), Some("The lamp is broken"));
+    let done = news(&store).done;
+    assert_eq!(ids(&done), [idea.id.as_str()]);
+    assert_eq!(done[0].asked, AskedBy::Nobody);
+    assert_eq!(done[0].text.as_deref(), Some("The lamp is broken"));
+    // Words that are there stay.
+    assert_eq!(store.add_text(&idea.id, "Else").unwrap(), None);
+}
+
 #[test]
 fn what_is_kept_back_is_passed_over_once_the_chat_was_told() {
     let (store, _dir) = store();
@@ -342,7 +366,14 @@ fn a_store_from_before_the_mark_opens_and_an_older_host_reads_it_after() {
         .iter()
         .filter(|column| !known.contains(*column))
         .collect();
-    assert_eq!(later, ["entry.follows TEXT 0", "entry.waits_for TEXT 0"]);
+    assert_eq!(
+        later,
+        [
+            "entry.follows TEXT 0",
+            "entry.looked_json TEXT 0",
+            "entry.waits_for TEXT 0"
+        ]
+    );
     drop(db);
     assert!(news(&open(&dir)).done.is_empty(), "the mark is on disk");
 }

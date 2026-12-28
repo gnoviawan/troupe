@@ -243,6 +243,46 @@ fn a_change_made_elsewhere_wins_and_says_so_at_its_field() {
     assert!(says(&rt, CHANGED));
 }
 
+/// What the toasts say was not saved, and why.
+fn not_saved(s: &State) -> Vec<&str> {
+    let of_leo = s.toasts.visible().iter().filter(|t| t.title == "Could not save how Leo looks around");
+    of_leo.filter_map(|t| t.description.as_deref()).collect()
+}
+
+#[test]
+fn a_refused_change_whose_field_left_the_tab_is_said_in_a_toast() {
+    // The other device made him quiet: the limits leave the tab with the view that comes after the
+    // refusal.
+    let mut s = looking();
+    s.set_initiative("leo", Setting::StopAt(70));
+    answer(&mut s, SET, Err(("REVISION_CONFLICT", "it is at revision 9")));
+    assert!(not_saved(&s).is_empty(), "the field is there to say it");
+    let now = member("leo", &json!({"stopAtPercent": 60}));
+    answer(&mut s, "crew_initiative", Ok(json!({"members": [now], "ideas": []})));
+    assert_eq!(not_saved(&s), [CHANGED]);
+    frame(&mut s, &[member("leo", &json!({"stopAtPercent": 60}))]);
+    assert_eq!(not_saved(&s), [CHANGED], "it is said once");
+
+    // The field is gone before the refusal comes.
+    let mut s = looking();
+    s.set_initiative("leo", Setting::StopAt(70));
+    frame(&mut s, &[member("leo", &json!({"stopAtPercent": 80}))]);
+    answer(&mut s, SET, Err(("CREW_WRITE", "The disk is full.")));
+    assert_eq!(not_saved(&s), ["The disk is full."]);
+}
+
+#[test]
+fn a_fault_somebody_read_is_not_said_again_when_they_turn_looking_off() {
+    let mut s = looking();
+    s.set_initiative("leo", Setting::StopAt(70));
+    answer(&mut s, SET, Err(("CREW_WRITE", "The disk is full.")));
+    assert!(fault(&s, &Spot::Field(Field::StopAt)).is_some());
+    s.set_initiative("leo", Setting::Level(Level::Quiet));
+    saved(&mut s, 4, &json!({"level": "quiet"}));
+    frame(&mut s, &[member("leo", &json!({"revision": 4}))]);
+    assert!(not_saved(&s).is_empty());
+}
+
 #[test]
 fn a_change_the_link_lost_is_tried_again_as_the_same_one_or_seen_to_have_landed() {
     let mut s = looking();
@@ -293,7 +333,7 @@ fn what_waited_never_goes_over_a_change_nobody_here_saw() {
             let mut s = looking();
             s.set_initiative("leo", Setting::StopAt(70));
             s.set_initiative("leo", waits);
-            frame(&mut s, &[member("leo", &json!({"revision": 5, "maxLooksPerDay": 30}))]);
+            frame(&mut s, &[member("leo", &json!({"revision": 5, "level": "suggest", "maxLooksPerDay": 30}))]);
             answered(&mut s);
             assert_eq!(sent(&s, SET).len(), 1, "{field:?}");
             assert_eq!(fault(&s, &Spot::Field(field)).as_deref(), Some(CHANGED));
@@ -324,7 +364,7 @@ fn a_value_picked_while_ones_own_hides_another_devices_gives_way_to_it() {
     s.set_initiative("leo", Setting::LooksPerDay(13));
     answer(&mut s, SET, Err((CLOSED, "")));
     s.set_initiative("leo", Setting::LooksPerDay(13));
-    frame(&mut s, &[member("leo", &json!({"revision": 5, "maxLooksPerDay": 30}))]);
+    frame(&mut s, &[member("leo", &json!({"revision": 5, "level": "suggest", "maxLooksPerDay": 30}))]);
     let looks = |s: &State| s.member_initiative("leo").expect("Leo").max_looks_per_day;
     assert_eq!(looks(&s), 13, "30 is not on the page");
     s.set_initiative("leo", Setting::LooksPerDay(14));

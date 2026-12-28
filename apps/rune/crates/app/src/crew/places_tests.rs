@@ -167,15 +167,26 @@ fn a_request_is_drawn_once_wherever_the_group_is() {
     update(&mut rt, |s| s.open_crew_page(CrewPage::Today));
     assert!(present(&rt, CARD), "and on Today");
 
-    // The group is gone too.
+    // The group is deleted too: the host names its chats no more, also not among those it keeps.
+    // The request came from a teammate, so it waits on Today until the host has ended the chat.
     update(&mut rt, |s| {
-        view(s, |view| {
-            without(&mut view["groups"], GROUP);
-            left_behind(view);
+        view(s, |view| without(&mut view["groups"], GROUP))
+    });
+    assert_eq!(rt.state.crew.seat(CHAT), None, "in no list");
+    assert_eq!(rt.state.way_to_chat(CHAT), None, "no page to read it on");
+    assert!(present(&rt, CARD), "Today still has it, with its answers");
+    assert!(
+        says(&rt, "Your crew wants to post"),
+        "nobody is left to name"
+    );
+    assert_eq!(things_waiting(&rt.state), 1);
+    update(&mut rt, |s| {
+        asked_again(s, |r| {
+            r["state"] = json!("expired");
+            r["resolvedAt"] = r["createdAt"].clone();
         })
     });
-    assert!(present(&rt, CARD), "Today still has it");
-    assert_eq!(rt.state.way_to_chat(CHAT), Some(Way::Alone(CHAT.into())));
+    assert_eq!(things_waiting(&rt.state), 0, "it ends with its chat");
 }
 
 /// Raka's turn ended, then his sub-agent reported and he asks from a new entry.

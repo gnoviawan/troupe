@@ -752,7 +752,7 @@ fn signing_out_says_first_that_it_is_for_everybody() {
     let ended = |rt: &Runtime<State>| posted(&rt.state, "/mcp-servers/oauth/disconnect").len();
     tap_settled(&mut rt, "crew-app-sign-out");
     assert!(shows(&rt, "Sign out of Gmail?") && ended(&rt) == 0);
-    assert!(shows(&rt, "This sign-in is for everybody. It ends for Leo, Mia and your chats in Code, until you sign in again."));
+    assert!(shows(&rt, "This sign-in is for everybody. It ends for Leo, Mia and your chats in Code, until you sign in again. A chat that is open now keeps it until it starts again. A routine that looks into it can't run without it."));
     tap_settled(&mut rt, "confirm");
     assert!(ended(&rt) == 1 && present(&rt, "crew-app-sheet-dialog"), "the app stays");
 }
@@ -766,10 +766,38 @@ fn an_app_nobody_uses_does_not_say_that_the_crew_can_do_things_with_it() {
     assert_eq!(line.expect("the line beside On").text.as_deref(), Some("Nobody uses it yet"));
 }
 
+/// The host keeps a routine whose app is gone, and every check of it fails.
+#[test]
+fn both_questions_name_the_routines_that_look_into_the_app() {
+    let asked = |build: fn(&mut State), names: &[&str]| {
+        let mut s = scene(build);
+        crew::checks_gmail(&mut s, names);
+        texts(&runtime_with(s, PHONE)).into_iter().find(|t| t.starts_with("This ") && t.contains("your chats in Code")).expect("the question")
+    };
+    let remove = |names: &[&str]| asked(crew::apps_remove_scene, names);
+    assert!(remove(&[]).ends_with("may still use it for a while."), "a routine without an app is not named");
+    assert!(remove(&["Orders"]).ends_with(" “Orders” looks into it and can't run without it."));
+    assert!(remove(&["Orders", "Mail"]).ends_with(" “Orders” and “Mail” look into it and can't run without it."));
+    assert!(remove(&["A", "B", "C", "D", "E"]).ends_with(" “A”, “B”, “C” and 2 more look into it and can't run without it."));
+    let out = asked(crew::apps_sign_out_scene, &["Orders"]);
+    assert!(out.ends_with("A chat that is open now keeps it until it starts again. “Orders” looks into it and can't run without it."), "{out}");
+}
+
 /// The phone's own Back closes the question, then the sheet.
 #[test]
 fn back_closes_the_question_before_the_sheet() {
     let mut s = scene(crew::apps_remove_scene);
     assert!(s.close_crew_sheet() && s.crew_apps.asking.is_none() && s.crew_apps.sheet.is_some());
     assert!(s.close_crew_sheet() && s.crew_apps.sheet.is_none());
+}
+
+/// Gmail goes on another device while "Remove Gmail?" is open.
+#[test]
+fn a_question_about_an_app_that_went_does_not_open_over_another() {
+    let mut rt = runtime_with(scene(crew::apps_remove_scene), DESKTOP);
+    assert!(shows(&rt, "Remove Gmail?"));
+    edit(&mut rt, |s| s.session.chat.acp.mcp_servers.retain(|o| crate::settings_mcp::id_of(o) != "gmail"));
+    rt.settle_all();
+    tap_settled(&mut rt, "crew-app-whatsapp");
+    assert!(present(&rt, "crew-app-sheet-dialog") && !shows(&rt, "Remove WhatsApp Business?"));
 }

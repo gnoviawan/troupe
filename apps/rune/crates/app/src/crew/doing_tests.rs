@@ -16,6 +16,7 @@ fn a_call_that_runs_reads_as_a_colleague_would_say_it() {
         (json!({"title": "Skill · tone-of-voice", "kind": "other"}), "working"),
         (json!({"title": "git push --force", "kind": "execute"}), "running a command"),
         (json!({"title": "Something new", "kind": "of a newer host"}), "working"),
+        (json!({"title": "mcp__troupe__crew_look_back", "kind": "other"}), "looking through earlier work"),
         (json!({}), "working"),
     ] {
         assert_eq!(call_words(&tool(call.clone())), words, "{call}");

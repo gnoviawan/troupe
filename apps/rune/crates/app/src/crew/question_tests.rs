@@ -8,6 +8,9 @@ use troupe_protocol::ws::WsRequestType;
 
 use crate::State;
 use crate::crew;
+use crate::crew::ask_scenes::questioned;
+use crate::crew_approval_guard_tests::{look, wait};
+use crate::crew_approvals_tests::{ledger, requests_frame};
 use crate::tests::{present, runtime_with, tap};
 
 const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (390.0, 844.0)];
@@ -187,4 +190,34 @@ fn in_code_the_sheet_names_the_teammate() {
     assert!(present(&rt, "question-q-sari"));
     assert!(says(&rt, "Sari asks") && says(&rt, "Answer"));
     assert!(!says(&rt, "Agent question") && !says(&rt, "Submit"));
+}
+
+/// Mia's card goes with its yes, and her question comes to stand where it was.
+#[test]
+fn a_double_click_on_a_request_never_answers_the_question_after_it() {
+    for size in SIZES {
+        let mut s = scene(crew::approval_chat_scene);
+        questioned(&mut s, "crew-mia");
+        let mut rt = runtime_with(s, size);
+        wait(&mut rt);
+        tap(&mut rt, "crew-approval-send-perm-mia");
+        let mut list = ledger(&rt.state);
+        list[0]["state"] = json!("answered");
+        list[0]["answer"] = json!({"optionId": "allow", "at": 1, "edited": false});
+        rt.update(|s, _| s.apply(requests_frame(list)));
+        rt.settle_all();
+        rt.frame(0.016);
+        look(&mut rt);
+        tap(&mut rt, "crew-chat-choice-q-asked-0");
+        assert!(
+            sent(&rt, WsRequestType::AnswerQuestion).is_empty(),
+            "nobody read it yet: {size:?}"
+        );
+        wait(&mut rt);
+        tap(&mut rt, "crew-chat-choice-q-asked-0");
+        assert_eq!(
+            sent(&rt, WsRequestType::AnswerQuestion)[0]["values"],
+            json!(["bag"])
+        );
+    }
 }

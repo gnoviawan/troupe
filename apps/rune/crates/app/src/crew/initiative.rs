@@ -377,7 +377,9 @@ impl State {
         self.done_alone_tick();
         if !wanted {
             self.crew_ui.initiative.settings.leave();
-            return changed;
+            if !self.counts_own_ideas() {
+                return changed;
+            }
         }
         let wall = now_ms() as i64;
         let ui = &mut self.crew_ui.initiative;
@@ -725,10 +727,14 @@ impl State {
 
     /// Go to the chat a started idea runs in.
     pub(crate) fn open_idea_chat(&mut self, id: &str) {
-        let member = self.crew_ui.initiative.list.idea(id).map(|idea| idea.member_id.clone());
-        if let Some(member) = member {
-            self.open_member_here(&member);
+        let idea = self.crew_ui.initiative.list.idea(id).map(|idea| (idea.member_id.clone(), idea.chat_id.clone()));
+        let Some((member, chat)) = idea else { return };
+        // The member had begun it before the person did.
+        if let Some(chat) = chat.filter(|chat| self.apart(chat).is_some()) {
+            self.open_chat_in_place(&chat);
+            return;
         }
+        self.open_member_here(&member);
     }
 
     /// Where a member's looks are set.

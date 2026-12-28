@@ -44,14 +44,20 @@ async fn only_a_start_by_the_member_itself_counts_as_begun_alone() {
 
 #[tokio::test]
 async fn what_was_handed_off_from_such_work_asks_first_too() {
-    for (began, alone) in [("own-1", false), (ALONE, true)] {
+    // Ana asks first herself, so what she hands over does too.
+    for (began, ana, asks, alone) in [
+        ("own-1", SubagentApprovals::AllowAll, false, false),
+        ("own-1", SubagentApprovals::Ask, true, false),
+        (ALONE, SubagentApprovals::AllowAll, true, true),
+    ] {
         let (host, _ends) = ana_asks_ben();
+        host.set_approvals("ana", ana);
         let _installed = test_install::install(Arc::clone(&host.engine));
         host.ana_runs(began).await;
         let handed = host.may_ana_ask_ben().unwrap();
         assert_eq!((handed.group_id.as_ref(), handed.hop), (None, 1));
         let of_ben = chat_turn_id(&handed.id);
-        assert_eq!(asks_first(&of_ben), alone, "{began}");
+        assert_eq!(asks_first(&of_ben), asks, "{began}");
         assert_eq!(began_alone(&of_ben), alone, "{began}");
 
         // Without its first turn nobody can tell.
@@ -100,7 +106,7 @@ async fn an_account_move_is_no_stop() {
     let chat = chat_of("ana");
 
     host.goes_on("ana", ALONE).await;
-    let over = was_stopped(&chat, ALONE);
+    let over = own_work_in(&chat, ALONE);
     let moving = host.begin_move("ana").await;
     host.goes_on("ana", "claude-limit-1").await;
     drop(moving);
@@ -110,9 +116,9 @@ async fn an_account_move_is_no_stop() {
     assert_eq!(ended(over).await, Some(false));
 
     host.goes_on("ana", "idea-2-self").await;
-    let over = was_stopped(&chat, "idea-2-self");
+    let over = own_work_in(&chat, "idea-2-self");
     // The chat is on other work.
-    assert_eq!(was_stopped(&chat, ALONE).await, None);
+    assert_eq!(own_work_in(&chat, ALONE).await, None);
     host.acp
         .cancel_prompt(&agent_of("ana"), SessionId(chat.clone()))
         .await

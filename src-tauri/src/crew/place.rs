@@ -325,12 +325,17 @@ impl CrewStore {
 impl CrewStore {
     /// Has `member` work in `chat` for the group `group`, which has it.
     pub(crate) fn chat_in_group(&self, member: &str, group: &str, chat: &str) {
-        let hire = self.state().member(member).expect("a member").created_at;
-        let id = MemberId::parse(member).expect("a member id");
         let place = Place::Group {
             id: group.to_string(),
         };
-        self.record_place_chat(&id, hire, &place, chat, Replaced::Keep)
+        self.chat_in_place(member, &place, chat);
+    }
+
+    /// Has `member` work in `chat` for `place`, which is not personal.
+    pub(crate) fn chat_in_place(&self, member: &str, place: &Place, chat: &str) {
+        let hire = self.state().member(member).expect("a member").created_at;
+        let id = MemberId::parse(member).expect("a member id");
+        self.record_place_chat(&id, hire, place, chat, Replaced::Keep)
             .expect("the chat is recorded");
     }
 }

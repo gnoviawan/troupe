@@ -204,7 +204,7 @@ fn undo_goes_when_there_is_nothing_to_take_back() {
     s.remove_from_group("shop-team", "mia");
     answer(&mut s, UPSERT, Err(("STORE_FAILED", "Disk full")));
     assert!(!undo_offered(&s), "the host refused it, so Mia is still in the group");
-    assert_eq!(notice(&s).0, "Could not change the group");
+    assert_eq!(notice(&s).0, "Could not change Shop team");
 
     let mut s = about();
     s.remove_from_group("shop-team", "mia");
@@ -232,7 +232,7 @@ fn the_last_teammate_stays_and_nothing_is_said() {
 fn archiving_says_what_goes_on_and_undo_brings_the_group_back() {
     let mut rt = runtime_with(about(), DESKTOP);
     tap(&mut rt, "crew-group-archive");
-    let more = Some("Work under way still finishes.".to_owned());
+    let more = Some("Work under way still finishes, but nobody can pass it on.".to_owned());
     assert_eq!(notice(&rt.state), ("Shop team is archived".to_owned(), more, Some("Undo".to_owned())));
     let archived = view(&rt.state, &json!([shop(json!({"archived": true}))]));
     update(&mut rt, |s| answer(s, UPSERT, Ok(archived)));

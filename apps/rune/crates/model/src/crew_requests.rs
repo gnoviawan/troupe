@@ -365,8 +365,8 @@ pub enum Heard {
     Refused,
     #[default]
     Nothing,
-    /// It sent its state over a link that dropped since. The rows of then may stay, but no number
-    /// and no "nobody" comes from them.
+    /// It sent its state over a link that dropped since. The rows of then may stay, and their
+    /// number with them, but no "nobody" comes from them.
     Old,
     /// It sent its state over the link that is live, or it is too old to have any.
     Answer,

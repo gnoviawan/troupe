@@ -39,7 +39,7 @@ impl State {
     pub(super) fn say_group_archived(&mut self, id: &str) {
         let Some(group) = self.shown_group(id) else { return };
         let title = format!("{} is archived", group.name);
-        self.offer_group_undo(id, Change::Archived(false), &title, Some("Work under way still finishes."));
+        self.offer_group_undo(id, Change::Archived(false), &title, Some("Work under way still finishes, but nobody can pass it on."));
     }
 
     /// Says what was done, unless nothing came of the press.
@@ -88,10 +88,15 @@ impl State {
     }
 
     /// The link dropped with a pressed Undo. Its notice comes back at once where the group still
-    /// shows the change it takes back, and else once the crew is read.
+    /// shows the change it takes back, and else once the crew is read. One that waits for another
+    /// group still goes out by itself.
     pub(super) fn group_undos_lost(&mut self) {
-        let sent = std::mem::take(&mut self.crew_ui.groups.pressed.sent);
-        for undo in sent {
+        let ui = &mut self.crew_ui.groups;
+        let waits = |undo: &Undo| ui.waiting.iter().any(|(id, change)| *id == undo.group && *change == undo.back);
+        let pressed = std::mem::take(&mut ui.pressed.sent);
+        let (waiting, lost): (Vec<Undo>, Vec<Undo>) = pressed.into_iter().partition(waits);
+        ui.pressed.sent = waiting;
+        for undo in lost {
             if self.can_undo(&undo.group, &undo.back) {
                 self.offer_group_undo(&undo.group, undo.back, &undo.title, undo.more);
             } else {

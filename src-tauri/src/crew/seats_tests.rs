@@ -137,6 +137,37 @@ fn a_chat_is_known_from_when_it_is_opened_until_the_record_has_it() {
     assert_eq!(store.member_of_chat("refused"), None);
 }
 
+/// Nobody reads along in either, so each asks before the host knows what for.
+#[test]
+fn a_chat_for_teammates_or_for_ideas_is_strict_from_when_it_is_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, hire) = raka(&dir);
+    let strict = |chat: &str| {
+        let asks = store.asks_for_its_place(chat);
+        (
+            asks,
+            store.is_for_own_ideas(chat),
+            store.asks_without_a_turn(chat),
+        )
+    };
+    for (place, wanted) in [
+        (Place::Teammates, (false, false, true)),
+        (Place::Initiative, (true, true, false)),
+    ] {
+        let seat = store.seat_opening("new", &id("raka"), hire, &place);
+        assert_eq!(strict("new"), wanted, "{place:?}");
+        drop(seat);
+    }
+    assert_eq!(strict("own"), (false, false, false));
+    store.chat_in_place("raka", &Place::Teammates, "for-others");
+    store.chat_in_place("raka", &Place::Initiative, "for-ideas");
+    for _ in ["on the crew", "let go"] {
+        assert_eq!(strict("for-others"), (false, false, true));
+        assert_eq!(strict("for-ideas"), (true, true, false));
+        let _ = store.let_go("raka");
+    }
+}
+
 /// A host from before the rule let an id be hired again while the chat of its
 /// earlier hire stayed.
 #[test]
@@ -182,8 +213,43 @@ fn a_notice_says_who_works_where() {
     assert_eq!(title("own"), None);
     assert_eq!(title("a stranger's"), None);
     assert_eq!(title("for-shop").as_deref(), Some("Raka in Shop team"));
+    store.chat_in_place("raka", &Place::Teammates, "for-others");
+    store.chat_in_place("raka", &Place::Initiative, "for-ideas");
+    let apart = ["for-others", "for-ideas"];
+    let titles = ["Raka for teammates", "Raka on ideas"].map(|title| Some(title.to_string()));
+    assert_eq!(apart.map(title), titles);
     store.let_go("raka").unwrap();
+    assert_eq!(apart.map(title), titles);
     assert_eq!(title("for-shop").as_deref(), Some("Raka in Shop team"));
     store.delete_group(SHOP).unwrap();
     assert_eq!(title("for-shop").as_deref(), Some("Raka"));
+}
+
+#[test]
+fn a_member_reads_no_other_chat_of_the_crew() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = raka(&dir);
+    store.upsert_member(test_member("bima"), None).unwrap();
+    let hire = store.state().member("bima").unwrap().created_at;
+    store
+        .set_member_chat(&id("bima"), hire, Some("bima-chat"))
+        .unwrap();
+    let chats: Vec<String> = {
+        let state = store.state();
+        let raka = state.member("raka").unwrap();
+        let chats = state.chats_of(raka).into_iter();
+        chats.map(|chat| chat.chat_id).collect()
+    };
+    assert_eq!(chats.len(), 2);
+    for own in &chats {
+        assert!(store.may_read(own, own));
+        assert!(store.may_read(own, "a-chat-of-the-user"));
+        assert!(!store.may_read(own, "bima-chat"));
+        assert!(!store.may_read("bima-chat", own));
+        assert!(store.may_read("a-chat-of-the-user", own));
+    }
+    // Its other places have rules of their own, which `crew_look_back` knows.
+    assert!(!store.may_read(&chats[0], &chats[1]));
+    store.let_go("bima").unwrap();
+    assert!(!store.may_read(&chats[0], "bima-chat"));
 }

@@ -4,9 +4,12 @@
 code-crew-about
 code-crew-about-initiative 1440x1200 390x844
 code-crew-activity
+code-crew-apart
+code-crew-apart-open
 code-crew-approval
 code-crew-approval-own-answers
 code-crew-chat-group
+code-crew-chat-knows
 code-crew-collapsed
 code-crew-expanded
 code-crew-first-chat
@@ -44,9 +47,14 @@ crew-activity-failed
 crew-activity-handoffs
 crew-activity-needs-you
 crew-activity-no-match
+crew-activity-requests-refused
 crew-activity-search
 crew-activity-times
 crew-activity-unread
+crew-apart
+crew-apart-ideas
+crew-apart-open
+crew-apart-waiting
 crew-approval-chat
 crew-approval-command
 crew-approval-command-today
@@ -86,6 +94,8 @@ crew-chat-group-gone
 crew-chat-handoff
 crew-chat-handoff-detailed
 crew-chat-hired
+crew-chat-knows
+crew-chat-knows-text
 crew-chat-opening
 crew-chat-paused
 crew-chat-routine
@@ -125,10 +135,12 @@ crew-group-draft
 crew-group-empty
 crew-group-empty-rail
 crew-group-failed
+crew-group-kept
 crew-group-lead-removed
 crew-group-left
 crew-group-limit
 crew-group-long-words
+crew-group-looked
 crew-group-mention
 crew-group-menu 390x844
 crew-group-new

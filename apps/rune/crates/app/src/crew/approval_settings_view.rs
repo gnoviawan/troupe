@@ -3,6 +3,7 @@
 
 use model::crew::CrewMemberView;
 use model::crew_asks::{Asks, member_says};
+use model::crew_groups::CrewGroupView;
 use model::crew_room_words::name_list;
 use model::crew_rules::{self, DeviceControl, DeviceFacts, Rule, Support};
 use model::device_trust::{DeviceDisplayState, device_display_state, is_compat_device};
@@ -22,6 +23,8 @@ use crate::State;
 
 const EMPTY: &str = "Nobody is set to act without asking. Turn it on in a request, or when Troupe offers it on Today.";
 const OLDER_HOST: &str = "Your computer has an older Troupe. Update it to see this here.";
+/// Between a row's 14 px icon and its words, so the words of both cards with icons start together.
+const ICON_GAP: f32 = 10.0;
 const FAILED: &str = "Could not load this.";
 const LOADING: &str = "Loading…";
 const OWN_DEVICE: &str = "This is the device you're on. Change it from another one.";
@@ -66,7 +69,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
     }
     let ui = &s.crew_ui.approval_settings;
     let free = free_rows(s, t, phone);
-    let count = (ui.rules_support == Support::Yes && s.crew.loaded).then(|| free.len() + ui.shown_rules().count());
+    let count = (ui.rules_support == Support::Yes && s.crew.loaded).then(|| free.len() + ui.shown_rules().count()).filter(|n| *n > 0);
     page = page
         .child(section(
             t,
@@ -236,14 +239,20 @@ fn free_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
         let brain = open(format!("crew-free-open-{id}"), "Open Brain", &m.name).on_press(move |s: &mut State| s.open_member_brain(&id));
         free_row(format!("crew-free-{}", m.id), face, &m.name, "Acts without asking, except in groups that ask first", brain)
     });
-    let groups = s.crew.groups.iter().filter(|group| !group.archived && group.just_do_it()).map(|group| {
+    // Archive takes no new messages, and what runs there by then goes on as it was set.
+    let works = |group: &CrewGroupView| s.crew_ui.rooms.running(&group.id) > 0;
+    let groups = s.crew.groups.iter().filter(|group| group.just_do_it() && (!group.archived || works(group))).map(|group| {
         let id = group.id.clone();
         let face = super::group_faces::faces(s, group, 24.0, t.colors.card);
         let about = open(format!("crew-free-group-open-{id}"), "Open group", &group.name).on_press(move |s: &mut State| {
             s.open_group_here(&id);
             s.open_group_about(&id);
         });
-        let detail = "A group on \"Without asking\". A teammate set to \"Ask me first\" still asks in it";
+        let detail = if group.archived {
+            "Archived. Its work under way still acts without asking, until it's done"
+        } else {
+            "A group on \"Without asking\". A teammate set to \"Ask me first\" still asks in it"
+        };
         free_row(format!("crew-free-group-{}", group.id), face, &group.name, detail, about)
     });
     members.chain(groups).collect()
@@ -390,7 +399,7 @@ fn always_card(s: &State, t: &'static Tokens, phone: bool) -> El {
                     .min_h(if phone { 44.0 } else { 40.0 })
                     .px(14.0)
                     .py(8.0)
-                    .gap(10.0)
+                    .gap(ICON_GAP)
                     .items_center()
                     .child(icon(super::rail::glyph(crew_rules::always_icon(&a.id)), 14.0).color(c.muted_foreground).a11y_hidden())
                     .child(
@@ -456,7 +465,7 @@ fn device_shell(t: &Tokens, phone: bool, key: &str, glyph: &str, name: &str, det
         .min_h(52.0)
         .px(14.0)
         .py(8.0)
-        .gap(12.0)
+        .gap(ICON_GAP)
         .items_center()
         .child(icon(super::rail::glyph(glyph), 14.0).color(t.colors.muted_foreground).a11y_hidden())
         .child(label(t, phone, 500.0, name, detail, error))
@@ -515,7 +524,7 @@ fn device_row(s: &State, t: &'static Tokens, phone: bool, device: &DevicePublic)
     let choice = if fixed { choice.opacity(0.5) } else { choice };
     if phone {
         // Beside the choice a name has 80 px left, so the choice goes under it, past the icon.
-        let under = row().w_full().pl(40.0).pr(14.0).pb(12.0).child(choice.grow(1.0));
+        let under = row().w_full().pl(14.0 + 14.0 + ICON_GAP).pr(14.0).pb(12.0).child(choice.grow(1.0));
         return col().w_full().child(shell).child(under);
     }
     shell.child(choice)

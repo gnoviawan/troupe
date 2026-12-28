@@ -25,8 +25,12 @@ fn chat_of(member: &str) -> String {
     format!("{member}-chat")
 }
 
-/// A member with an idea, whose saved home chat is in `mode` and offers
-/// `modes`.
+fn ideas_of(member: &str) -> String {
+    format!("{member}-ideas")
+}
+
+/// A member with an idea, whose saved personal chat and saved chat for its own
+/// ideas are in `mode` and offer `modes`.
 async fn asking(
     dir: &std::path::Path,
     member: &str,
@@ -36,13 +40,16 @@ async fn asking(
     let history = SessionPersistence::open(dir.join("sessions"))
         .await
         .unwrap();
-    let chat = SessionRegistration {
-        session_id: chat_of(member),
-        runtime_agent_id: Some(agent_of(member).0),
-        cwd: dir.to_path_buf(),
-        ..Default::default()
-    };
-    history.register_session(chat).await.unwrap();
+    let chats = [chat_of(member), ideas_of(member)];
+    for chat in &chats {
+        let chat = SessionRegistration {
+            session_id: chat.clone(),
+            runtime_agent_id: Some(agent_of(member).0),
+            cwd: dir.to_path_buf(),
+            ..Default::default()
+        };
+        history.register_session(chat).await.unwrap();
+    }
     let relay = Arc::new(WsRelaySink::with_persistence(64, history.clone()));
     let acp = Arc::new(AcpManager::with_persistence(
         vec![relay.clone()],
@@ -51,21 +58,19 @@ async fn asking(
     let host = host_on(member, &acp, &relay);
     let idea = host.idea(member).await;
     host.home_chat(member, &chat_of(member));
-    let event = ModeUpdateEvent {
-        agent_id: agent_of(member),
-        session_id: SessionId(chat_of(member)),
-        current_mode_id: SessionModeId::new(mode),
-        available_modes: modes
-            .iter()
-            .map(|id| SessionMode::new(id.to_string(), id.to_string()))
-            .collect(),
-    };
-    fan_out(
-        acp.sinks(),
-        Some(&chat_of(member)),
-        EVENT_MODE_UPDATE,
-        &event,
-    );
+    assert_eq!(host.ideas_chat(member), ideas_of(member));
+    for chat in &chats {
+        let event = ModeUpdateEvent {
+            agent_id: agent_of(member),
+            session_id: SessionId(chat.clone()),
+            current_mode_id: SessionModeId::new(mode),
+            available_modes: modes
+                .iter()
+                .map(|id| SessionMode::new(id.to_string(), id.to_string()))
+                .collect(),
+        };
+        fan_out(acp.sinks(), Some(chat), EVENT_MODE_UPDATE, &event);
+    }
     (host, idea, history)
 }
 
@@ -293,14 +298,14 @@ async fn an_idea_a_member_starts_runs_in_a_turn_that_says_so() {
     let dir = tempfile::tempdir().unwrap();
     let (host, idea, history) = asking(dir.path(), "in-act", "default", &["default"]).await;
     let acp = &host.env.acp;
-    let prompts = acp.install_approval_test_agent(agent_of("in-act"), &chat_of("in-act"));
+    let prompts = acp.install_approval_test_agent(agent_of("in-act"), &ideas_of("in-act"));
     host.acts_on("in-act", &idea).await;
     assert_eq!(host.state(&idea), IdeaState::Started);
     assert_eq!(prompts.lock().len(), 1);
-    let chat = Some(chat_of("in-act"));
+    let chat = Some(ideas_of("in-act"));
     assert_eq!(
         find_turn(Some(history), chat, format!("idea-{idea}-self")).await,
-        StartOutcome::Found(chat_of("in-act"))
+        StartOutcome::Found(ideas_of("in-act"))
     );
 }
 
@@ -312,11 +317,11 @@ async fn a_member_that_is_stopped_or_cannot_ask_leaves_its_idea_to_the_person() 
     let (host, idea, _history) = asking(dir.path(), member, "bypassPermissions", &modes).await;
     let acp = &host.env.acp;
     let (mut asked, prompts) =
-        acp.install_agent_that_never_switches(agent_of(member), &chat_of(member));
+        acp.install_agent_that_never_switches(agent_of(member), &ideas_of(member));
     tokio::join!(host.acts_on(member, &idea), async {
         let mode = tokio::time::timeout(Duration::from_secs(5), asked.recv()).await;
         assert!(mode.expect("the host sets the mode").is_some());
-        assert!(acp.starting_turns().stop(&chat_of(member), None));
+        assert!(acp.starting_turns().stop(&ideas_of(member), None));
     });
     assert_eq!((host.state(&idea), *prompts.lock()), (IdeaState::New, 0));
     let shown = &host.view(member).await["ideas"][0];
@@ -327,7 +332,7 @@ async fn a_member_that_is_stopped_or_cannot_ask_leaves_its_idea_to_the_person() 
     let (member, modes) = ("in-act-cannot", ["bypassPermissions"]);
     let (host, idea, _history) = asking(dir.path(), member, "bypassPermissions", &modes).await;
     let acp = &host.env.acp;
-    let prompts = acp.install_approval_test_agent(agent_of(member), &chat_of(member));
+    let prompts = acp.install_approval_test_agent(agent_of(member), &ideas_of(member));
     host.acts_on(member, &idea).await;
     assert!(prompts.lock().is_empty());
     assert_eq!(host.state(&idea), IdeaState::New);
@@ -341,7 +346,7 @@ async fn a_member_that_may_not_act_any_more_leaves_the_idea_it_claimed() {
     let member = "in-act-late";
     let (host, idea, _history) = asking(dir.path(), member, "default", &["default"]).await;
     let acp = &host.env.acp;
-    let prompts = acp.install_approval_test_agent(agent_of(member), &chat_of(member));
+    let prompts = acp.install_approval_test_agent(agent_of(member), &ideas_of(member));
     host.set_level(member, "act").await;
     let claimed = host.service.claim_act(&idea).unwrap().unwrap();
     host.set_level(member, "suggest").await;
@@ -395,7 +400,7 @@ async fn a_change_while_the_chat_gets_ready_takes_the_start_back() {
             Ok(Vec::new())
         };
         let acp = &host.env.acp;
-        let (agent, chat) = (agent_of(member), chat_of(member));
+        let (agent, chat) = (agent_of(member), ideas_of(member));
         let prompts = acp.install_agent_that_tells_of_switches(agent, &chat, on_switch);
         host.acts_on(member, &idea).await;
         let (sent, state) = match change {
@@ -411,7 +416,13 @@ async fn a_change_while_the_chat_gets_ready_takes_the_start_back() {
 /// The host stopped between the claim and the end of the member's own start.
 #[tokio::test]
 async fn a_person_finds_the_turn_a_member_began_or_starts_one_of_their_own() {
-    for (member, ran) in [("in-act-ran", true), ("in-act-lost", false)] {
+    // Before the update such a turn ran in the personal chat.
+    for (member, ran_in) in [
+        ("in-act-ran", Some(ideas_of("in-act-ran"))),
+        ("in-act-ran-once", Some(chat_of("in-act-ran-once"))),
+        ("in-act-lost", None),
+    ] {
+        let ran = ran_in.is_some();
         let dir = tempfile::tempdir().unwrap();
         let (host, idea, history) = asking(dir.path(), member, "default", &["default"]).await;
         let (acp, relay) = (&host.env.acp, &host.env.relay);
@@ -419,17 +430,17 @@ async fn a_person_finds_the_turn_a_member_began_or_starts_one_of_their_own() {
         host.set_level(member, "act").await;
         assert!(host.service.claim_act(&idea).unwrap().is_some());
         let own_turn = format!("idea-{idea}-self");
-        if ran {
+        if let Some(chat) = &ran_in {
             relay.record_user_prompt(
-                &chat_of(member),
+                chat,
                 json!({
                     "agentId": agent_of(member),
-                    "sessionId": chat_of(member),
+                    "sessionId": chat,
                     "turnId": own_turn,
                     "content": [{ "type": "text", "text": "Idea · Answer Sam" }],
                 }),
             );
-            relay.flush_prompt_record(&chat_of(member)).await.unwrap();
+            relay.flush_prompt_record(chat).await.unwrap();
         }
         host.service
             .end_start(&idea, StartOutcome::Unknown)
@@ -438,11 +449,15 @@ async fn a_person_finds_the_turn_a_member_began_or_starts_one_of_their_own() {
         let start = json!({ "ideaId": idea });
         let reply = host.send("crew_idea_start", Some(member), start).await;
         assert!(reply.ok, "{reply:?}");
+        // A new turn goes where the person can answer.
+        let chat = ran_in.clone().unwrap_or_else(|| chat_of(member));
+        assert_eq!(reply.payload.unwrap()["chatId"], chat, "{member}");
         assert_eq!(prompts.lock().len(), usize::from(!ran), "{member}");
         let shown = &host.view(member).await["ideas"][0];
         assert_eq!(shown["state"], "started");
         assert_eq!(shown["byMember"] == true, ran, "{member}");
-        let theirs = find_turn(Some(history), Some(chat_of(member)), format!("idea-{idea}"));
+        let chats = [chat_of(member), ideas_of(member)];
+        let theirs = find_turn(Some(history), chats, format!("idea-{idea}"));
         assert_eq!(theirs.await == StartOutcome::NotSent, ran, "{member}");
     }
 }

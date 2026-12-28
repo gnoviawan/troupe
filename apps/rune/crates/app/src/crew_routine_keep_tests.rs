@@ -258,6 +258,57 @@ fn a_form_whose_routine_was_saved_after_all_goes_with_the_next_list() {
     }
 }
 
+/// The crew without Mia, as a frame of the host has it.
+fn without_mia(s: &mut State) {
+    let members: Vec<_> = s.crew.members.iter().filter(|m| m.id != "mia").cloned().collect();
+    s.crew_watched(json!({ "members": members }));
+}
+
+fn last_toast(s: &State) -> (String, Option<String>) {
+    let toast = s.toasts.visible().last().expect("a notice");
+    (toast.title.clone(), toast.description.clone())
+}
+
+#[test]
+fn what_was_written_for_somebody_who_left_goes_on_for_another() {
+    let kept = "What you wrote is kept. Start a new routine for someone else to go on where you were.";
+    for aside in [false, true] {
+        let mut s = filled();
+        if aside {
+            s.crew.mode = WorkspaceMode::Code;
+            s.switch_workspace(WorkspaceMode::Crew);
+        }
+        without_mia(&mut s);
+        assert!(s.crew_ui.routines.dialog.is_none(), "aside: {aside}");
+        assert_eq!(last_toast(&s), ("Mia isn't on the crew any more".to_owned(), Some(kept.to_owned())));
+        let said = s.toasts.visible().len();
+        without_mia(&mut s);
+        assert_eq!(s.toasts.visible().len(), said, "it is said once");
+        s.new_routine("leo");
+        assert_eq!((dialog(&s).message.text.as_str(), dialog(&s).member.as_str()), (WORDS, "leo"));
+        s.crew_ui.routines.dialog = None;
+        s.new_routine("leo");
+        assert!(dialog(&s).message.text.is_empty(), "thrown away is thrown away");
+    }
+}
+
+#[test]
+fn a_form_that_waits_outlives_its_deleted_routine() {
+    let mut s = with(&[routine("a")]);
+    s.crew.mode = WorkspaceMode::Code;
+    s.edit_routine("a");
+    set_message(&mut s, WORDS);
+    s.switch_workspace(WorkspaceMode::Crew);
+    frame(&mut s, &[routine("a")]);
+    frame(&mut s, &[]);
+    let how = "Start a new routine for Mia to go on where you were.";
+    assert_eq!(last_toast(&s), ("The routine was deleted. What you wrote is kept".to_owned(), Some(how.to_owned())));
+    s.new_routine("mia");
+    assert_eq!(dialog(&s).message.text, WORDS);
+    s.submit_routine(Then::Close);
+    assert!(calls(&s, "crew_routine_save")[0].1.get("routineId").is_none(), "it is a new one");
+}
+
 #[test]
 fn a_form_that_did_not_reach_the_host_or_says_something_else_waits() {
     let mut s = unanswered(true);

@@ -401,9 +401,11 @@ impl State {
         if !closed {
             ui.unanswered.retain(|(sent, ..)| *sent != call);
         }
+        let mut of = None;
         if call == GroupCall::Change {
             let mut sent = std::mem::take(&mut ui.sending);
-            if let (Some(over), Some((id, _))) = (over, sent.first().cloned()) {
+            of = sent.first().map(|(id, _)| id.clone());
+            if let (Some(over), Some(id)) = (over, of.clone()) {
                 log::info!("[crew.groups] another device changed the group first; the edit goes over the newer one");
                 sent.append(&mut ui.waiting);
                 ui.waiting = sent;
@@ -414,6 +416,7 @@ impl State {
         }
         if let GroupCall::Delete(id) = &call {
             ui.deleting.remove(id);
+            of = Some(id.clone());
         }
         match result {
             Ok(view) => {
@@ -433,19 +436,21 @@ impl State {
             Err(e) => {
                 log::warn!("[crew.groups] refused: {}", e.code);
                 ui.view_only |= e.code == "forbidden";
-                self.group_refused(&call, &e);
+                self.group_refused(&call, of.as_deref(), &e);
             }
         }
         self.send_group_changes();
     }
 
-    /// Say why a command failed: in the form it came from, or as a notice.
-    fn group_refused(&mut self, call: &GroupCall, error: &WsError) {
+    /// Say why a command failed: in the form it came from, or as a notice. `of` is the group that
+    /// was changed or deleted.
+    fn group_refused(&mut self, call: &GroupCall, of: Option<&str>, error: &WsError) {
         let ui = &mut self.crew_ui.groups;
-        // What was pressed after it was built on a change that did not land.
+        // What was pressed after it on this group was built on a change that did not land. What
+        // waits for another group still goes.
         if *call == GroupCall::Change {
-            ui.waiting.clear();
-            ui.behind = None;
+            ui.waiting.retain(|(id, _)| Some(id.as_str()) != of);
+            ui.behind.take_if(|(id, _)| Some(id.as_str()) == of);
         }
         if let GroupCall::Create(id) = call
             && let Some(draft) = ui.draft.as_mut().filter(|draft| draft.id.as_ref() == Some(id))
@@ -457,13 +462,14 @@ impl State {
             }
             return;
         }
+        let name = of.and_then(|id| self.group_named(id)).map_or("the group", |group| group.name.as_str());
         let title = match call {
-            GroupCall::Create(_) => "Could not create the group",
-            GroupCall::Change => "Could not change the group",
-            GroupCall::Delete(_) => "Could not delete the group",
+            GroupCall::Create(_) => "Could not create the group".to_owned(),
+            GroupCall::Change => format!("Could not change {name}"),
+            GroupCall::Delete(_) => format!("Could not delete {name}"),
         };
         self.drop_stale_group_undos();
-        self.toast_error(title, &words(error));
+        self.toast_error(&title, &words(error));
         if *call == GroupCall::Change {
             if error.code == CLOSED {
                 self.group_undos_lost();

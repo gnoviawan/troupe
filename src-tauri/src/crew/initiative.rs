@@ -13,7 +13,8 @@ use troupe_protocol::ws::{PromptOrigin, PromptOriginKind};
 
 use super::model::{CrewMember, CrewState, MemberId};
 use super::offers::{rule_offers, RuleOffer};
-use super::post::{host_agent, start, StartError, Turn};
+use super::place::Place;
+use super::post::{host_agent, open, send, StartError, Turn};
 use super::store::{now_ms, CrewStore};
 use super::turns::escape_troupe_tags;
 use crate::acp::antigravity_accounts::GEMINI_HOME_ENV;
@@ -50,12 +51,18 @@ pub fn hire(member: &CrewMember) -> Option<Hire> {
     })
 }
 
-/// The home chat of the member `hire`; `None` without one, or when a later
-/// hire has the id.
-pub(super) fn home_chat(crew: &CrewState, whose: &Hire) -> Option<String> {
-    crew.member(whose.member.as_str())
-        .filter(|member| hire(member).as_ref() == Some(whose))
-        .and_then(|member| member.chat_id.clone())
+/// Every chat an idea of `whose` may have started in: its personal one, where
+/// a person starts them and where all of them ran before ideas had a chat, and
+/// those for what it begins by itself, also one that takes no new turn. None
+/// when a later hire has the id.
+pub(super) fn idea_chats(crew: &CrewState, whose: &Hire) -> Vec<String> {
+    let member = crew.member(whose.member.as_str());
+    let member = member.filter(|member| hire(member).as_ref() == Some(whose));
+    let chats = member.map_or_else(Vec::new, |member| crew.chats_of(member));
+    let ideas = chats
+        .into_iter()
+        .filter(|chat| matches!(chat.place, Place::Personal | Place::Initiative));
+    ideas.map(|chat| chat.chat_id).collect()
 }
 
 /// Whether the host starts nothing for `member` now, and until when.
@@ -142,21 +149,35 @@ pub(super) fn stop_paused(service: &AutomationService, crew: &CrewState) {
     }
 }
 
-/// Whether `chat` holds the turn `turn_id`. The host records a turn when the
-/// agent accepts it, so one that a crash cut short is found too.
+/// Which of `chats` holds the turn `turn_id`. The host records a turn when the
+/// agent accepts it, so one that a crash cut short is found too. While one of
+/// them cannot be read and no other has the turn, nobody can tell.
 pub(crate) async fn find_turn(
     history: Option<Arc<SessionPersistence>>,
-    chat: Option<String>,
+    chats: impl IntoIterator<Item = String>,
     turn_id: String,
 ) -> StartOutcome {
-    let (Some(history), Some(chat)) = (history, chat) else {
+    let Some(history) = history else {
         return StartOutcome::NotSent;
     };
+    let chats: Vec<String> = chats.into_iter().collect();
+    let mut outcome = StartOutcome::NotSent;
+    for chat in chats {
+        match turn_in(&history, chat, &turn_id).await {
+            found @ StartOutcome::Found(_) => return found,
+            StartOutcome::Unknown => outcome = StartOutcome::Unknown,
+            _ => {}
+        }
+    }
+    outcome
+}
+
+async fn turn_in(history: &Arc<SessionPersistence>, chat: String, turn_id: &str) -> StartOutcome {
     match history.replay_after_async(chat.clone(), 0).await {
         Ok(records) => {
-            let held = records.iter().any(|record| {
-                record.type_ == "user_prompt" && record.payload["turnId"] == turn_id.as_str()
-            });
+            let held = records
+                .iter()
+                .any(|record| record.type_ == "user_prompt" && record.payload["turnId"] == turn_id);
             if held {
                 StartOutcome::Found(chat)
             } else {
@@ -202,17 +223,17 @@ pub struct IdeaHost {
 }
 
 /// Whether an earlier start of `idea`, whose end nobody knows, got its turn
-/// into the chat. A turn that was cut short is in the log without its end, and
-/// the chat would take it again.
+/// into one of the member's chats. A turn that was cut short is in the log
+/// without its end, and the chat would take it again.
 async fn earlier_start(host: &IdeaHost, idea: &Idea) -> StartOutcome {
     if idea.body.maybe_sent.is_none() {
         return StartOutcome::NotSent;
     }
-    let chat = home_chat(&host.crew.state(), &idea.hire);
-    find_turn(host.acp.persistence(), chat, idea.turn_id()).await
+    let chats = idea_chats(&host.crew.state(), &idea.hire);
+    find_turn(host.acp.persistence(), chats, idea.turn_id()).await
 }
 
-/// Sends the claimed `idea` to its member's home chat and ends its start:
+/// Sends the claimed `idea` to its member and ends its start:
 /// answers the chat and, unless that held the turn already, the turn that runs.
 /// The turn id is the idea's, so a start that is repeated after a crash finds
 /// the turn that already ran (see [`Idea::turn_id`]).
@@ -277,6 +298,11 @@ async fn reach_chat(
             StartError::Unavailable("start_failed")
         })?;
     }
+    // What a person starts or takes over goes on where that person can answer.
+    let place = match origin {
+        TurnOrigin::User => Place::Personal,
+        TurnOrigin::Host => Place::Initiative,
+    };
     let text = idea_text(&idea.body.title, &idea.body.text);
     let turn = Turn {
         content: text.clone(),
@@ -291,12 +317,14 @@ async fn reach_chat(
         still_wanted: idea.body.by_member.then(|| still_acts(host, idea)),
     };
     let never = CancellationToken::new();
-    let started = start(
+    let member = &idea.hire.member;
+    let opened = open(&host.acp, &host.crew, member, &place, &host_agent, origin).await?;
+    let started = send(
         &host.acp,
         &host.relay,
         &host.crew,
-        &idea.hire.member,
-        &host_agent,
+        member,
+        opened,
         turn,
         &never,
     )
@@ -304,7 +332,7 @@ async fn reach_chat(
     Ok((started.chat.0, started.running))
 }
 
-/// Sends the idea `id` to its member's home chat for a person, with `text`
+/// Sends the idea `id` to its member's personal chat for a person, with `text`
 /// when the person edited it, and answers the chat once the member's agent
 /// accepted it. Goes on when the caller stops waiting.
 pub async fn start_idea(

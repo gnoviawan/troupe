@@ -298,8 +298,27 @@ fn a_refused_change_goes_back_and_says_why() {
     assert!(s.open_group().is_some_and(|g| !g.just_do_it()));
     let toasts = s.toasts.visible();
     let toast = toasts.last().expect("a notice");
-    assert_eq!(toast.title, "Could not change the group");
+    assert_eq!(toast.title, "Could not change Shop team");
     assert_eq!(toast.description.as_deref(), Some("This device can't turn that on"));
+}
+
+#[test]
+fn a_refused_change_of_one_group_leaves_the_change_of_another() {
+    let mut s = about();
+    let events = json!({"id": "events", "name": "Events", "members": ["raka", "mia"], "brief": "", "hopCap": 3});
+    frame(&mut s, &json!([shop(json!({})), events]));
+    s.change_group("shop-team", Change::JustDoIt(true));
+    s.change_group("events", Change::Archived(true));
+    s.change_group("shop-team", Change::Archived(true));
+    assert_eq!(calls(&s, UPSERT).len(), 1, "one save at a time");
+    answer(&mut s, UPSERT, Err(("APPROVE_NOT_ALLOWED", "raw words")));
+    assert_eq!(s.toasts.visible().last().expect("a notice").title, "Could not change Shop team");
+    let sent = calls(&s, UPSERT);
+    assert_eq!(sent.len(), 2, "what was picked over the refused change does not go");
+    assert_eq!(sent[1].1["group"]["id"], "events");
+    assert_eq!(sent[1].1["group"]["archived"], true);
+    answer(&mut s, UPSERT, Err(("STORE_FAILED", "Disk full")));
+    assert_eq!(s.toasts.visible().last().expect("a notice").title, "Could not change Events");
 }
 
 #[test]

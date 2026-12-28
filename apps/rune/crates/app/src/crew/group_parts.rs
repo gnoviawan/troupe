@@ -23,6 +23,10 @@ const ONLY_MENTIONED: &str = "Only who I @mention";
 pub(super) const HOPS: &str = "Ask me after they pass work on";
 pub(super) const HOPS_NOTE: &str = "Then it waits until you say go on.";
 
+pub(super) const TOLD: &str = "Teammates may bring this up in their own chat";
+pub(super) const TOLD_NOTE: &str =
+    "Troupe tells them there what they did here. Off, it doesn't, and they can't look it up there. On again, earlier work counts too.";
+
 /// Who can answer a message that mentions nobody: each teammate, then nobody.
 pub(super) struct Answerers {
     pub ids: Vec<Option<String>>,

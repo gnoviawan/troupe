@@ -651,6 +651,10 @@ impl State {
             MemoryPending::Remove,
             Some(command_id),
         );
+        if let Some((_, _, call)) = &self.crew_ui.memory.pending {
+            let call = *call;
+            self.memory_note_leaves(id, note_id, call);
+        }
     }
 
     fn memory_call(

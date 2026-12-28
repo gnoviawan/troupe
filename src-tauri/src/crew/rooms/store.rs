@@ -27,6 +27,9 @@ pub use hand_offs::Ask;
 use hand_offs::UNREPORTED;
 mod late;
 pub use late::Late;
+mod look_back;
+pub use look_back::{By, Look, Piece, PieceId};
+mod outside;
 mod take_back;
 pub use take_back::TakeBack;
 
@@ -140,6 +143,10 @@ CREATE INDEX idx_entry_member_posted ON entry(member_id, posted_rev);
     r#"
 ALTER TABLE entry ADD COLUMN follows TEXT;
 ALTER TABLE entry ADD COLUMN waits_for TEXT;
+"#,
+    // The other places of its member that a group's turn looked in.
+    r#"
+ALTER TABLE entry ADD COLUMN looked_json TEXT;
 "#,
 ];
 
@@ -779,6 +786,7 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         can_continue: row.get("can_continue")?,
         retry_of: row.get("retry_of")?,
         follows: row.get("follows")?,
+        looked_in: look_back::looked_in(row)?,
         chat_id: row.get("chat_id")?,
         chat_turn_id: row.get("chat_turn_id")?,
         from_chat_turn_id: row.get("from_chat_turn_id")?,

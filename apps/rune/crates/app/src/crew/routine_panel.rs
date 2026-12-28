@@ -13,7 +13,7 @@ use ui::{Button, ButtonVariant, Switch, SwitchSize};
 
 use super::form_rows::{FADE, choices_for, small_button};
 use super::local_time;
-use super::routine_app::{count_today, failing_line, offers_edit};
+use super::routine_app::{count_today, failing_line, failing_reason, offers_edit};
 use super::routine_commands::run_now;
 use super::routine_parts::{
     ASLEEP, MISSED_LABELS, last_failure, missed_at, paused_note, picker, runs_failed, time, when_words,
@@ -258,7 +258,8 @@ fn last_runs(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMembe
     match runs {
         // Older rows stay under the refusal.
         Some(runs) if runs.failed || !runs.rows.is_empty() => {
-            out.children(runs.rows.iter().map(|run| run_row(s, t, m, run, touch)))
+            let told = failing_reason(s, &m.name, routine);
+            out.children(runs.rows.iter().map(|run| run_row(s, t, m, run, told.as_deref(), touch)))
         }
         Some(runs) if runs.loaded => out.child(heading(t, "It hasn't run yet.", touch)),
         _ => out.child(heading(t, "Loading…", touch)),
@@ -266,8 +267,9 @@ fn last_runs(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMembe
 }
 
 /// One line, "Done · 19:25" and what came of it, which opens the teammate's chat. Why a run came
-/// to nothing takes a line of its own: a person has to read it whole.
-fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, touch: bool) -> El {
+/// to nothing takes a line of its own: a person has to read it whole. `told` is what the panel says
+/// over its buttons already.
+fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, told: Option<&str>, touch: bool) -> El {
     if run.status == RunStatus::Running {
         return running_row(s, t, m, run, touch);
     }
@@ -285,7 +287,7 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
         RunStatus::Succeeded if !run.late() => (Some(words), None),
         // The word says it all.
         RunStatus::Cancelled => (None, None),
-        _ => (None, Some(words)),
+        _ => (None, Some(words).filter(|words| told != Some(words.as_str()))),
     };
     let font = sans(if touch { 15.0 } else { 12.0 }, 400.0, if touch { 20.0 } else { 16.0 });
     let mark = el().size(6.0, 6.0).radius(3.0).fill(dot).shrink_by(0.0).a11y_hidden();

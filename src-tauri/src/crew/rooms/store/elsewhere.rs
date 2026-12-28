@@ -16,13 +16,14 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const MAX_AGE_MS: i64 = 14 * DAY_MS;
 /// The turns of the member `?1`, hired at `?2`, that are not of the chat `?3`:
 /// another one took them, or they are a group's and failed before a chat did. A
-/// row that only stands for the user's own turn in a chat is none.
+/// row that only stands for the user's own turn in a chat is none, unless it is
+/// that of an idea the member began by itself (`is_begun_alone`).
 const ELSEWHERE: &str = "member_id = ?1 AND hire = ?2
      AND (chat_id <> ?3 OR (chat_id IS NULL AND group_id IS NOT NULL))
-     AND NOT (group_id IS NULL AND cause = 'message')";
+     AND NOT (group_id IS NULL AND cause = 'message' AND chat_turn_id NOT LIKE 'idea-%-self')";
 
 /// What [`did`] reads. The text is not in it: it can be long.
-const COLUMNS: &str = "id, group_id, request_id, cause, state, reason, posted_rev,
+const COLUMNS: &str = "id, seq, group_id, request_id, cause, state, reason, posted_rev,
      question_json IS NOT NULL AS asks_user, COALESCE(finished_at, created_at) AS at";
 
 /// What a member did, and does, in its other chats.
@@ -41,6 +42,8 @@ pub struct Elsewhere {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Did {
     pub id: String,
+    /// What a look back asks for it by.
+    pub seq: i64,
     /// `None` outside a group.
     pub group_id: Option<String>,
     pub state: TurnState,
@@ -173,6 +176,7 @@ fn did(db: &Connection, row: &Row<'_>, is_quoted: bool) -> Result<Did> {
     };
     Ok(Did {
         id,
+        seq: row.get("seq")?,
         group_id,
         state: word(row, "state")?.unwrap_or(TurnState::Failed),
         asks_user: row.get("asks_user")?,
@@ -185,7 +189,7 @@ fn did(db: &Connection, row: &Row<'_>, is_quoted: bool) -> Result<Did> {
 
 /// Who asked for the turn `id`. The answers to a member's own hand-offs come
 /// in a turn that goes on with what the member itself was asked.
-fn asked_by(db: &Connection, id: &str, row: &Row<'_>) -> Result<AskedBy> {
+pub(super) fn asked_by(db: &Connection, id: &str, row: &Row<'_>) -> Result<AskedBy> {
     let teammate = db
         .prepare_cached(
             "WITH RECURSIVE up(id) AS (

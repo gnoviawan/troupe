@@ -12,7 +12,7 @@ use troupe_protocol::ws::{WsError, WsRequestType};
 use super::members::Call;
 use super::rooms::{GroupRoom, RoomCall};
 use crate::composer_drafts::{add_below, step, track, Step, READ_RETRY};
-use crate::sync::Pending;
+use crate::sync::{Pending, CLOSED};
 use crate::State;
 
 fn store_key(group: &str) -> String {
@@ -121,6 +121,7 @@ impl GroupRoom {
         if std::mem::take(&mut saved.in_flight) {
             saved.stored = None;
         }
+        self.relink_take_back();
     }
 }
 
@@ -239,7 +240,9 @@ impl State {
         seq: u64,
         result: Result<Option<Value>, WsError>,
     ) {
+        let closed = matches!(&result, Err(e) if e.code == CLOSED);
         self.group_draft_fill(id, seq, result);
+        self.ask_held_take_back(id, closed);
         let room = self.crew_ui.rooms.groups.get_mut(id);
         let Some(room) = room.filter(|room| room.draft_is_read()) else {
             return;

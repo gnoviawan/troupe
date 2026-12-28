@@ -1,7 +1,8 @@
 //! A press on a request's card counts once the card has stood there for a moment. The card of the
 //! next request comes to stand where the last one's buttons were, so the second click of a double
 //! click would answer it unread. The chats' own prompt has the same pause on a phone
-//! (`ui::chat::approvals`), and in a chat of the crew everywhere.
+//! (`ui::chat::approvals`), and in a chat of the crew everywhere. A teammate's question has it too:
+//! it can come to stand where the buttons of a request were, or of the question before it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -48,7 +49,32 @@ impl State {
                     .map(|r| &r.request_id),
             )
             .map(|id| self.crew_card_seen(id))
+            .chain(self.crew_questions().iter().map(|id| self.crew_card_seen(id)))
             .collect()
+    }
+
+    /// The questions that stand as cards, in the teammates' own chats and in the groups on screen.
+    fn crew_questions(&self) -> Vec<String> {
+        let acp = &self.session.chat.acp;
+        let chats: BTreeSet<&String> = acp
+            .pending_questions
+            .values()
+            .map(|q| &q.session_id)
+            .chain(acp.pending_elicitations.values().map(|e| &e.session_id))
+            .collect();
+        let in_chats = chats
+            .into_iter()
+            .filter_map(|chat| self.crew_question(chat))
+            .map(|asked| asked.id().to_owned());
+        let groups = self.groups_on_screen();
+        let rooms = groups
+            .iter()
+            .filter_map(|id| self.crew_ui.rooms.group(id));
+        let in_groups = rooms
+            .flat_map(|room| room.room.turns())
+            .filter_map(|turn| self.turn_question(turn))
+            .map(|asks| asks.question_id.clone());
+        in_chats.chain(in_groups).collect()
     }
 
     /// Note when each card came to stand where it is. One that goes moves the others.
@@ -73,13 +99,17 @@ impl State {
 
     /// Whether the chat's own prompt for `id` came to stand here just now.
     pub(super) fn crew_prompt_too_early(&self, id: &str) -> bool {
+        self.crew_card_too_early(id, self.now)
+    }
+
+    fn crew_card_too_early(&self, id: &str, now: f64) -> bool {
         let since = self
             .crew_ui
             .approval
             .stood
             .since
             .get(&self.crew_card_seen(id));
-        since.is_some_and(|at| (0.0..SETTLE_SECS).contains(&(self.now - at)))
+        since.is_some_and(|at| (0.0..SETTLE_SECS).contains(&(now - at)))
     }
 
     fn crew_card_settled(&self, id: &str, now: f64) -> bool {
@@ -99,6 +129,20 @@ pub(super) fn aimed(
             press(s);
         } else {
             log::info!("[crew.approvals] a press came before the card had stood long enough");
+        }
+    }
+}
+
+/// A press on the card of question `id`.
+pub(super) fn aimed_at_question(
+    id: String,
+    press: impl Fn(&mut State) + 'static,
+) -> impl Fn(&mut State, &mut rune::Tx) + 'static {
+    move |s: &mut State, tx: &mut rune::Tx| {
+        if s.crew_card_too_early(&id, tx.clock()) {
+            log::info!("[crew.approvals] a press came before the question had stood long enough");
+        } else {
+            press(s);
         }
     }
 }

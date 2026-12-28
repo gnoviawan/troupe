@@ -26,7 +26,7 @@ use crate::acp::limit_runtime::{relaunch, Relaunch};
 use crate::acp::manager::{
     AskRules, BackgroundWork, ChildOrigin, ConfigOptionValue, NoAskRules, SessionCreationContext,
 };
-use crate::acp::orchestrator::SubagentApprovals::{AllowAll, Ask};
+use crate::acp::orchestrator::SubagentApprovals::{self, AllowAll, Ask};
 use crate::acp::session_persistence::PersistedSessionStatus;
 use crate::acp::work_turn::WorkTurn;
 use crate::automation::agents::{AgentRegistry, FILE_NAME};
@@ -885,4 +885,20 @@ fn a_chat_is_opened_to_ask_about_what_its_member_asks_about() {
     };
     assert_eq!(in_group("ask"), AskRules::All);
     assert_eq!(in_group("allowAll"), AskRules::NoTimers);
+
+    // Work of its own always asks, and work of others while one of them does.
+    let outside = |place: Place, others: SubagentApprovals| {
+        let mut ana = test_member("ana");
+        ana.approvals = AllowAll;
+        let mut ben = test_member("ben");
+        ben.approvals = others;
+        let crew = CrewState {
+            members: vec![ana.clone(), ben],
+            ..CrewState::default()
+        };
+        opening_ask_rules(&crew, &ana, &place)
+    };
+    assert_eq!(outside(Place::Teammates, Ask), AskRules::All);
+    assert_eq!(outside(Place::Teammates, AllowAll), AskRules::NoTimers);
+    assert_eq!(outside(Place::Initiative, AllowAll), AskRules::All);
 }

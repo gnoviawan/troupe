@@ -32,14 +32,14 @@ pub mod watch;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-pub use engine::{HandOffError, RoomsEngine};
+pub use engine::{HandOffError, LookBack, LookBackError, RoomsEngine};
 pub(crate) use sink::goes_on;
 pub use sink::RoomsSink;
 
 pub(crate) use engine::{
     asks_first, at_work_in, began_alone, cannot_tell_work, chat_turn_of, helper_works,
-    installed_work_for, is_for_a_group, member_turn_of, news_for, open_work_asks_for, reported_in,
-    reports_to, shown_in, turn_asks_for, wakes_for, was_stopped, work_turn, AsksFor, News, WorkFor,
+    installed_work_for, is_for_a_group, member_turn_of, news_for, open_work_asks_for, own_work_in,
+    reported_in, reports_to, shown_in, turn_asks_for, wakes_for, work_turn, AsksFor, News, WorkFor,
 };
 
 use crate::acp::AcpManager;

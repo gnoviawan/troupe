@@ -479,6 +479,25 @@ impl CrewStore {
         self.save_rule(request, label.unwrap_or(&request.title), device, false)
     }
 
+    /// The answer that came with [`Self::rule_from_request`] did not count, so
+    /// neither does its rule: `made` goes, or is again as it was `before`. A
+    /// rule that somebody changed or deleted since stays as they left it.
+    pub fn take_rule_back(&self, made: &ApprovalRule, before: Option<&ApprovalRule>) -> Result<(), CrewError> {
+        let _writer = self.writer.lock();
+        let mut next = self.prepare()?;
+        let made_so = |r: &ApprovalRule| r.id == made.id && r.enabled == made.enabled && r.offered == made.offered;
+        let Some(at) = next.rules.iter().position(made_so) else { return Ok(()); };
+        if let Some(before) = before {
+            next.rules[at].enabled = before.enabled;
+            next.rules[at].offered = before.offered;
+        } else {
+            next.rules.remove(at);
+        }
+        self.finish(next)?;
+        log::info!("[crew-approvals] rule taken back: its request was not answered");
+        Ok(())
+    }
+
     /// Makes the rule from `request`, or turns it on. Call with the writer
     /// lock held.
     pub(super) fn save_rule(&self, request: &ApprovalRequest, label: &str, device: Option<String>, offered: bool) -> Result<ApprovalRule, CrewError> {

@@ -234,6 +234,26 @@ fn hire_someone_pressed_on_the_page_wipes_nothing() {
 }
 
 #[test]
+fn a_job_on_the_empty_today_opens_a_kept_hire_as_it_was() {
+    let job = |s: &State| s.crew_ui.editor.as_ref().and_then(|e| e.job);
+    let mut s = filled();
+    s.crew.members.clear();
+    s.open_crew_page(CrewPage::Today);
+    let mut rt = runtime_with(s, DESKTOP);
+    settle(&mut rt);
+    tap_settled(&mut rt, "crew-zero-job-Orders");
+    assert_eq!((written(&rt.state), job(&rt.state)), (Some(("Sari", ROLE, 1)), Some("Writer")));
+
+    let mut s = empty();
+    s.crew.members.clear();
+    s.open_crew_page(CrewPage::Today);
+    let mut rt = runtime_with(s, DESKTOP);
+    settle(&mut rt);
+    tap_settled(&mut rt, "crew-zero-job-Orders");
+    assert_eq!(job(&rt.state), Some("Orders"), "nothing was kept, so the press picks it");
+}
+
+#[test]
 fn a_look_at_code_and_back_leaves_the_hire_over_a_teammates_page() {
     let mut s = filled();
     s.crew.crew_page = CrewPage::Member { id: "leo".into() };

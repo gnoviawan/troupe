@@ -28,7 +28,8 @@ pub enum HandOffError {
     LostTurn,
     /// It is, or may be, for a group that the new turn would not be in.
     GroupWork,
-    /// A sub-agent that works for such a group runs in the chat's agent and
+    /// A sub-agent that works for such a group, or for others who ask more
+    /// strictly than the new turn would, runs in the chat's agent and
     /// may be who asks.
     GroupHelper,
     Room(RoomError),
@@ -66,7 +67,7 @@ impl std::fmt::Display for HandOffError {
                  group",
             ),
             Self::GroupHelper => f.write_str(
-                "a sub-agent in this chat still does work of a group, and Troupe cannot tell \
+                "a sub-agent in this chat still does other work, and Troupe cannot tell \
                  whether it or you asked, so nothing was handed off; this works again once that \
                  sub-agent has ended, so try again then, do it yourself, or tell the user",
             ),
@@ -525,10 +526,7 @@ impl RoomsEngine {
                     .recent(turn, chat, text::MAX_RECENT)
                     .map_err(unreadable)?;
                 let also_asked = self.store.also_asked(turn, chat).map_err(unreadable)?;
-                format!(
-                    "{}\n",
-                    text::group_block(group, &crew, &missed, &also_asked)
-                )
+                format!("{}\n", text::group_block(group, &missed, &also_asked))
             }
             None => String::new(),
         };

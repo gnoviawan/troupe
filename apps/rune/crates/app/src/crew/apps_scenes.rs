@@ -10,6 +10,7 @@ use rune::TextEdit;
 use serde_json::{Value, json};
 
 use super::apps::{Asking, SettingsPage, Tab};
+use super::routine_scenes::{routine, show};
 use crate::State;
 use crate::mcp_install::{For, INSTALL};
 
@@ -147,14 +148,27 @@ pub fn sheet_scene(s: &mut State) {
     s.crew_apps.sheet = Some("gmail".into());
 }
 
+/// Routines of Mia that check Gmail, and one that checks no app.
+pub(crate) fn checks_gmail(s: &mut State, names: &[&str]) {
+    let mut routines = vec![routine("sweep", "mia", "Morning inbox sweep", "0 8 * * *", 1)];
+    for name in names {
+        let mut checks = routine(name, "mia", name, "", 1);
+        checks["when"] = json!({"kind": "app_items", "server_id": "gmail", "tool": "search", "arguments": [], "items": "{{result.items}}", "key": "{{item.id}}"});
+        routines.push(checks);
+    }
+    show(s, routines);
+}
+
 /// What Remove asks, and what Sign out asks: both name who loses the app.
 pub fn remove_scene(s: &mut State) {
     sheet_scene(s);
+    checks_gmail(s, &["When a customer writes"]);
     s.crew_apps.asking = Some(Asking::Remove);
 }
 
 pub fn sign_out_scene(s: &mut State) {
     sheet_scene(s);
+    checks_gmail(s, &["When a customer writes", "New orders"]);
     s.crew_apps.asking = Some(Asking::SignOut);
 }
 

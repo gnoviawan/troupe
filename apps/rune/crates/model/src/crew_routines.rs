@@ -242,7 +242,7 @@ impl RoutineRun {
     pub fn line(&self, member: &str, clock: impl Fn(i64) -> String) -> String {
         match self.status {
             RunStatus::Running => "Working on it".to_owned(),
-            RunStatus::Cancelled => "You stopped it".to_owned(),
+            RunStatus::Cancelled => "Stopped by you".to_owned(),
             RunStatus::Succeeded if self.late() => {
                 format!("Ran at {} when the computer woke", clock(self.started_at))
             }
@@ -350,7 +350,7 @@ pub fn reason_words(reason: &str, member: &str) -> String {
     match reason {
         "paused" => "Paused, didn't run".to_owned(),
         "member_busy" => format!("{member} was busy"),
-        "missed" => "Skipped, the computer was asleep".to_owned(),
+        "missed" => "Skipped, your computer was asleep".to_owned(),
         "still_working" => "Still working after 2 hours".to_owned(),
         "member_gone" => format!("{member} isn't on the crew any more"),
         "host_stopped" | "stranded" => "Troupe stopped mid-run".to_owned(),

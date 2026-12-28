@@ -256,6 +256,8 @@ mod crew_initiative_tests;
 #[cfg(test)]
 mod crew_member_initiative_tests;
 #[cfg(test)]
+mod crew_knows_tests;
+#[cfg(test)]
 mod crew_look_hours_tests;
 #[cfg(test)]
 mod crew_offers_tests;
@@ -1780,6 +1782,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-activity-search", crew::activity_search_scene),
             ("crew-activity-times", crew::activity_times_scene),
             ("crew-activity-unread", crew::activity_unread_scene),
+            ("crew-activity-requests-refused", crew::activity_requests_refused_scene),
             ("crew-today-waiting", crew::today_waiting_scene),
             ("crew-approval-chat", crew::approval_chat_scene),
             ("crew-approval-command", crew::approval_command_scene),
@@ -1877,6 +1880,12 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-empty", crew::group_empty_scene),
             ("crew-group-unsupported", crew::group_unsupported_scene),
             ("crew-group-stray", crew::group_stray_scene),
+            ("crew-apart", crew::apart_scene),
+            ("crew-apart-waiting", crew::apart_waiting_scene),
+            ("crew-apart-open", crew::apart_open_scene),
+            ("crew-apart-ideas", crew::apart_ideas_scene),
+            ("code-crew-apart", crew::apart_code_scene),
+            ("code-crew-apart-open", crew::apart_open_code_scene),
             ("crew-work", crew::work_scene),
             ("crew-work-waiting", crew::work_waiting_scene),
             ("crew-work-asked", crew::work_asked_scene),
@@ -1887,6 +1896,11 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-long-words", crew::group_long_words_scene),
             ("crew-group-left", crew::group_left_scene),
             ("crew-chat-group-gone", crew::chat_group_gone_scene),
+            ("crew-chat-knows", crew::chat_knows_scene),
+            ("crew-chat-knows-text", crew::chat_knows_text_scene),
+            ("code-crew-chat-knows", crew::code_chat_knows_scene),
+            ("crew-group-kept", crew::group_kept_scene),
+            ("crew-group-looked", crew::group_looked_scene),
             ("crew-chat-handoff", crew::chat_hand_offs_scene),
             ("crew-chat-handoff-phone", crew::chat_hand_offs_phone_scene),
             ("crew-chat-handoff-detailed", crew::chat_hand_offs_detailed_scene),

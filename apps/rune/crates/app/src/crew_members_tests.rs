@@ -337,6 +337,34 @@ fn a_half_filled_hire_in_crew_outlives_a_reconnect() {
 }
 
 #[test]
+fn a_form_that_changes_a_teammate_outlives_a_reconnect() {
+    for brain in [false, true] {
+        let mut s = connected();
+        crate::crew::members_scene(&mut s);
+        if brain {
+            s.edit_crew_brain("mia");
+        } else {
+            s.edit_crew_member(Some("mia"));
+        }
+        let e = s.crew_ui.editor.as_mut().expect("the form");
+        e.name = rune::TextEdit::new("Mia Chen");
+        e.model = "opus".into();
+        s.begin();
+        s.apply(Output::Status(client::link::Status::Live));
+        let mia = json!({"id": "mia", "name": "Mia", "brain": {"agentId": "assistant"}});
+        s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: String::new(), state: json!({ "members": [mia] }) });
+        let e = s.crew_ui.editor.as_ref().expect("the form is still open");
+        assert_eq!((e.id.as_deref(), e.brain), (Some("mia"), brain));
+        assert_eq!((e.name.text.as_str(), e.model.as_str()), ("Mia Chen", "opus"));
+        assert!(e.error.is_none());
+        s.save_crew_member(false);
+        let saved = last_upsert(&s);
+        let brains = if brain { json!("opus") } else { Value::Null };
+        assert_eq!((&saved["member"]["name"], &saved["member"]["brain"]["model"]), (&json!(if brain { "Mia" } else { "Mia Chen" }), &brains));
+    }
+}
+
+#[test]
 fn an_unanswered_let_go_after_a_host_replacement_says_it_may_not_have_finished() {
     let mut s = connected();
     s.session.host = Some(crate::host::Host::quiet());

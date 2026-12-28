@@ -125,10 +125,19 @@ impl HandOffsUi {
         }
     }
 
-    /// Whether `of` can be counted: read over the link that is live, or known to be empty.
+    /// Whether `of` is the whole truth: read over the link that is live, or known to be empty.
     pub(super) fn known(&self, of: &Of) -> bool {
-        let read = || self.lists.get(of).is_some_and(|list| list.read_at.is_some() && !list.old);
-        self.heard.known() && (self.rev.is_none() || self.unsupported || read() && !self.failed(of))
+        self.heard.known() && self.read(of, |list| !list.old)
+    }
+
+    /// Whether `of` can be counted: read, over a link that dropped since too, or known to be empty.
+    pub(super) fn counted(&self, of: &Of) -> bool {
+        self.heard >= Heard::Old && self.read(of, |_| true)
+    }
+
+    fn read(&self, of: &Of, holds: impl Fn(&List) -> bool) -> bool {
+        let read = || self.lists.get(of).is_some_and(|list| list.read_at.is_some() && holds(list));
+        self.rev.is_none() || self.unsupported || read() && !self.failed(of)
     }
 
     pub fn rows(&self, of: &Of) -> &[Turn] {
@@ -221,7 +230,8 @@ impl State {
         }
         let shown = self.in_crew() && matches!(self.crew.crew_page, CrewPage::Today | CrewPage::Activity)
             || self.code_home_on()
-            || self.code_activity_on();
+            || self.code_activity_on()
+            || self.counts_apart();
         // Code says on a group's row that something in it waits. Only this list knows the group of a
         // request from a conversation that is not open, unless the chat it is from says it.
         let asked = || {

@@ -578,6 +578,8 @@ impl State {
             }
         }
         memory.stale = kept;
+        // The answers that the old link owes come as `closed` after this.
+        let memory_undo = if kept { std::mem::take(&mut self.crew_ui.memory_undo) } else { Default::default() };
         let mut routines = if kept {
             std::mem::take(&mut self.crew_ui.routines)
         } else {
@@ -605,10 +607,11 @@ impl State {
         };
         approvals.relink();
         approval.relink();
-        // A half-filled hire waits for the new link too, in Code and in Crew.
+        // A half-filled hire waits for the new link too, in Code and in Crew, and so does a form
+        // that changes a teammate.
         let code_tabs = if kept { std::mem::take(&mut self.crew_ui.code_tabs) } else { Default::default() };
-        let mut hiring = self.crew_ui.editor.take().filter(|e| kept && e.id.is_none());
-        if let Some(e) = &mut hiring {
+        let mut editor = self.crew_ui.editor.take().filter(|_| kept);
+        if let Some(e) = &mut editor {
             e.link_lost();
         }
         let mut profiles = if kept { std::mem::take(&mut self.crew_ui.profiles) } else { Default::default() };
@@ -619,6 +622,7 @@ impl State {
             about_tab,
             role,
             memory,
+            memory_undo,
             routines,
             initiative,
             offers,
@@ -630,7 +634,7 @@ impl State {
             intro,
             approvals,
             approval,
-            editor: hiring,
+            editor,
             code_tabs,
             from_code: self.crew_ui.from_code.take().filter(|_| kept),
             phone_list: self.crew_ui.phone_list.filter(|_| kept),
@@ -1959,6 +1963,7 @@ impl State {
                 ui::workspace::Request::SaveAndCloseBulk { token, tabs } => {
                     self.save_and_close_bulk(token, tabs)
                 }
+                ui::workspace::Request::AskToClose { tab } => self.ask_to_close_tab(&tab),
             }
         }
         asked

@@ -64,9 +64,14 @@ impl Runs {
         self.loaded && !self.failed && self.call.is_none() && !self.stale
     }
 
-    /// Read over the link that is live, so they can be counted.
+    /// Read over the link that is live.
     pub(super) fn known(&self) -> bool {
-        self.loaded && !self.failed && !self.old
+        self.counted() && !self.old
+    }
+
+    /// Read, over a link that dropped since too, so the rows can be counted.
+    pub(super) fn counted(&self) -> bool {
+        self.loaded && !self.failed
     }
 }
 
@@ -380,36 +385,59 @@ impl State {
         self.crew_routines_tick();
     }
 
-    /// A member left while their routine was open here: close it and say why. `before` is the
-    /// crew as it was, for the name.
+    /// A member left while their routine was open here or waited: close it and say why. What was
+    /// written waits for the next new routine. `before` is the crew as it was, for the name.
     pub(crate) fn drop_gone_routines(&mut self, before: &[CrewMemberView]) {
         if !self.crew.loaded {
             return;
         }
-        let ui = &self.crew_ui.routines;
-        let dialog = ui.dialog.as_ref().map(|draft| draft.member.clone());
-        let panel = ui.panel.as_ref().and_then(|id| ui.list.get(id)).map(|r| r.member_id.clone());
-        let gone = |id: &String| !self.crew.members.iter().any(|m| m.id == *id);
-        let parked: Vec<String> = ui.parked.iter().map(|draft| draft.member.clone()).filter(gone).collect();
-        let (dialog, panel) = (dialog.filter(gone), panel.filter(gone));
-        self.crew_ui.routines.parked.retain(|draft| !parked.contains(&draft.member));
-        let Some(id) = dialog.as_ref().or(panel.as_ref()) else { return };
+        let gone = |id: &String| !id.is_empty() && !self.crew.members.iter().any(|m| m.id == *id);
+        let ui = &mut self.crew_ui.routines;
+        let panel = ui.panel.as_ref().and_then(|id| ui.list.get(id)).map(|r| r.member_id.clone()).filter(gone);
+        let dialog = ui.dialog.as_ref().map(|draft| draft.member.clone()).filter(gone);
+        let open = ui.dialog.take_if(|draft| gone(&draft.member)).filter(Draft::filled);
+        ui.parked.extend(open);
+        // The answer to a save that is on its way settles its own form.
+        let waiting = ui.parked.iter_mut().filter(|draft| gone(&draft.member) && draft.saving.is_none());
+        let parked: Vec<String> = waiting.map(Draft::leave_member).collect();
+        let Some(id) = dialog.as_ref().or(panel.as_ref()).or(parked.first()) else { return };
         let name = before.iter().find(|m| m.id == *id).map_or("This teammate", |m| m.name.as_str());
         let words = format!("{name} isn't on the crew any more");
-        log::info!("[crew.routines] the open routine's member left; closing it");
+        log::info!("[crew.routines] the member of a routine left; closing it");
         if dialog.is_some() {
             super::routine_dialog::close(self);
         }
         if panel.is_some() {
             super::routine_panel::close(self);
         }
-        self.toasts.push(self.now, ToastKind::Info, words, None);
+        let kept = "What you wrote is kept. Start a new routine for someone else to go on where you were.";
+        self.toasts.push(self.now, ToastKind::Info, words, (!parked.is_empty()).then_some(kept));
+    }
+
+    /// A routine whose form waits was deleted: the words are a new one's now.
+    fn keep_deleted_routines(&mut self) {
+        let ui = &mut self.crew_ui.routines;
+        let mut members = Vec::new();
+        for draft in ui.parked.iter_mut().filter(|draft| draft.deleted()) {
+            if draft.routine.as_ref().is_some_and(|id| ui.list.get(id).is_none()) {
+                draft.start_over();
+                members.push(draft.member.clone());
+            }
+        }
+        for member in members {
+            log::info!("[crew.routines] a routine whose form waits was deleted; keeping it as a new one");
+            let name = self.crew.members.iter().find(|m| m.id == member).map_or("someone", |m| m.name.as_str());
+            let how = format!("Start a new routine for {name} to go on where you were.");
+            let title = "The routine was deleted. What you wrote is kept";
+            self.toasts.push(self.now, ToastKind::Info, title, Some(how.as_str()));
+        }
     }
 
     pub(crate) fn crew_routines_watched(&mut self, value: &Value) {
         match self.crew_ui.routines.list.replace(value) {
             Ok(proposals) => {
                 self.drop_landed_routines();
+                self.keep_deleted_routines();
                 self.routines_changed(proposals);
                 for (old, revision) in std::mem::take(&mut self.crew_ui.routines.unanswered) {
                     self.drop_replaced(old, revision, true);
@@ -490,8 +518,14 @@ impl State {
 
     /// "Use a form": the dialog with nothing in it.
     pub(crate) fn new_routine(&mut self, member: &str) {
-        if !self.unpark_routine(|draft| draft.routine.is_none() && draft.member == member) {
-            self.crew_ui.routines.dialog = Some(Draft::new(member, now_ms() as i64));
+        if self.unpark_routine(|draft| draft.routine.is_none() && draft.member == member) {
+            return;
+        }
+        // What was written for somebody who left goes on for whoever is picked next.
+        let nobodys = self.unpark_routine(|draft| draft.routine.is_none() && draft.member.is_empty());
+        match &mut self.crew_ui.routines.dialog {
+            Some(draft) if nobodys => draft.take_member(member),
+            dialog => *dialog = Some(Draft::new(member, now_ms() as i64)),
         }
     }
 

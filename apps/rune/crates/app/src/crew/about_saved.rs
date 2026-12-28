@@ -8,6 +8,7 @@ use ui::type_::sans;
 
 use super::about_state::AboutTab;
 use super::approval_settings::SettingsCall;
+use super::initiative_settings::MemberCall;
 use super::members::Call;
 use crate::State;
 
@@ -29,10 +30,24 @@ impl State {
         let (member, job) = match call {
             Call::Role { id, .. } => (Some(id.clone()), true),
             Call::Save { id, .. } | Call::MemoryAdd(id, _) | Call::MemoryRemove(id, _) => (Some(id.clone()), false),
-            Call::Member(_) | Call::Settings(SettingsCall::Rule(..)) => (self.about_member_id(), false),
+            Call::Member(call) => (self.initiative_member(call), false),
+            Call::Settings(SettingsCall::Rule(id, _)) => {
+                (self.crew_ui.approval_settings.rules.iter().find(|rule| rule.id == *id).map(|rule| rule.member_id.clone()), false)
+            }
             _ => return,
         };
-        self.crew_ui.saved = member.map(|member| Saved { member, job, until: self.now + SHOWN });
+        // A change of nobody known takes no other member's "Saved" away.
+        if let Some(member) = member {
+            self.crew_ui.saved = Some(Saved { member, job, until: self.now + SHOWN });
+        }
+    }
+
+    /// Whose Initiative `call` changed. A look that is gone from the list by now is nobody's.
+    fn initiative_member(&self, call: &MemberCall) -> Option<String> {
+        match call {
+            MemberCall::Set(member) | MemberCall::Save { member, .. } | MemberCall::Unmute { member, .. } => Some(member.clone()),
+            MemberCall::Look(id) => self.crew_ui.initiative.list.look(id).map(|look| look.member_id.clone()),
+        }
     }
 
     /// The change on screen that was saved a moment ago, by whether it is the job's text.

@@ -285,28 +285,27 @@ async fn give_sign_in(
     if !may_move {
         return Ok(());
     }
-    let is_set = set_sign_in(acp, chat, &picked).await;
-    // One that is not there any more is not tried at every turn.
-    given.sign_in = picked.number;
-    store.given.put(&chat.0, given);
-    if let Err(why) = is_set {
+    let mut moved = Ok(());
+    if let Err(why) = set_sign_in(acp, chat, &picked).await {
+        // One that is not there any more is not tried at every turn.
         log::warn!(
             "[crew-picks] chat {} of member {} keeps its sign-in: {}",
             redact_session_id(&chat.0),
             member.id,
             scrub(&why, chat)
         );
-        return Ok(());
+    } else if !is_there {
+        log::info!(
+            "[crew-picks] chat {} of member {} goes to the sign-in picked for the member",
+            redact_session_id(&chat.0),
+            member.id
+        );
+        moved = Err(close(acp, agent, chat).await);
     }
-    if is_there {
-        return Ok(());
-    }
-    log::info!(
-        "[crew-picks] chat {} of member {} goes to the sign-in picked for the member",
-        redact_session_id(&chat.0),
-        member.id
-    );
-    Err(close(acp, agent, chat).await)
+    // Last: a turn that is stopped halfway tries again.
+    given.sign_in = picked.number;
+    store.given.put(&chat.0, given);
+    moved
 }
 
 async fn set_sign_in(acp: &AcpManager, chat: &SessionId, picked: &SignIn) -> Result<(), String> {
