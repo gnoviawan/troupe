@@ -97,8 +97,9 @@ fn a_filled_routine_asks_before_any_way_out_throws_it_away() {
 
 #[test]
 fn a_dialog_with_nothing_new_in_it_closes_at_once() {
+    let opens: [fn(&mut State); 2] = [|s| s.new_routine("mia"), |s| s.edit_routine("a")];
     for (way, leave, size) in WAYS {
-        for open in [|s: &mut State| s.new_routine("mia"), |s: &mut State| s.edit_routine("a")] {
+        for open in opens {
             let mut s = with(&[routine("a")]);
             open(&mut s);
             let mut rt = runtime_with(s, size);
