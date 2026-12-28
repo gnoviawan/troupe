@@ -2,7 +2,7 @@
 //! What a member's own chat is still to be told, and stores of other versions.
 
 use super::*;
-use crate::crew::rooms::model::{End, NewTurn, Target, TurnState};
+use crate::crew::rooms::model::{End, NewTurn, Target, Turn};
 use crate::crew::rooms::store::{Ask, DB_FILE_NAME, MIGRATIONS};
 
 const GROUP: &str = "launch";
@@ -53,11 +53,11 @@ fn news(store: &RoomStore) -> Elsewhere {
 }
 
 fn ids(told: &[Did]) -> Vec<&str> {
-    told.iter().map(|did| did.turn.id.as_str()).collect()
+    told.iter().map(|did| did.id.as_str()).collect()
 }
 
 fn user(message: &str) -> AskedBy {
-    AskedBy::User(Some(message.to_string()))
+    AskedBy::User(message.to_string())
 }
 
 #[test]
@@ -72,13 +72,13 @@ fn work_of_other_chats_is_new_until_the_chat_was_told() {
     let told = news(&store);
     assert_eq!(ids(&told.done), [first.id.as_str(), second.id.as_str()]);
     assert_eq!(told.done[0].asked, user("Is it paid?"));
-    assert_eq!(told.done[0].turn.text.as_deref(), Some("Yes."));
+    assert_eq!(told.done[0].text.as_deref(), Some("Yes."));
     assert_eq!(news(&store), told, "to read is not to tell");
 
-    store.set_told(HOME, told.until).unwrap();
+    store.set_told(HOME, told.until.unwrap()).unwrap();
     let after = news(&store);
     assert!(after.done.is_empty());
-    assert_eq!((after.from, after.until), (told.until, told.until));
+    assert_eq!(after.until, None);
     // A later change of the row does not make it new.
     let later = asked(&store, "Anything else?", "ana", ROOM);
     answer(&store, &later, NOW);
@@ -138,7 +138,7 @@ fn what_runs_or_failed_within_a_day_goes_on_and_leaves_the_mark() {
     assert_eq!(ids(&going_on.now), [again.id.as_str(), lately.id.as_str()]);
     assert_eq!(going_on.now[0].asked, user("Again, please"));
     assert!(going_on.done.is_empty());
-    assert_eq!(going_on.from, going_on.until);
+    assert_eq!(going_on.until, None);
 
     answer(&store, &again, NOW);
     let ended = news(&store);
@@ -191,11 +191,12 @@ fn work_says_who_asked_for_it() {
     assert!(both.iter().all(|did| did.asked == by_cleo));
     assert_eq!(both.len(), 2);
 
-    // What the member had others do, on its own idea and for the user.
-    store.set_told(HOME, news(&store).until).unwrap();
+    // What the member had others do, on its own idea and for a routine.
+    let until = news(&store).until.unwrap();
+    store.set_told(HOME, until).unwrap();
     for (chat_turn, asked) in [
         ("idea-1-self", AskedBy::Nobody),
-        ("typed", AskedBy::User(None)),
+        ("routine-1", AskedBy::Unknown(None)),
     ] {
         let own = store.open_own_turn(target("ana"), "ana-old-home", chat_turn, 3, NOW);
         let own = own.unwrap();
@@ -207,10 +208,21 @@ fn work_says_who_asked_for_it() {
         run(&store, &replies.unwrap().id, "ana-old-home");
         assert_eq!(news(&store).now[0].asked, asked, "{chat_turn}");
     }
+
+    // The user asked ben, and ana only reports that the limit was reached.
+    let ben = asked(&store, "Is it paid?", "ben", "ben-launch");
+    let report = NewTurn {
+        cause: Cause::Cap,
+        ..NewTurn::on_message(GROUP, &ben.request_id, target("ana"))
+    };
+    let report = store.queue(&report, NOW).unwrap();
+    run(&store, &report.id, ROOM);
+    let request = Some("Is it paid?".to_string());
+    assert_eq!(news(&store).now[0].asked, AskedBy::Unknown(request));
 }
 
 #[test]
-fn what_is_kept_back_is_passed_over_for_good() {
+fn what_is_kept_back_is_passed_over_once_the_chat_was_told() {
     let (store, _dir) = store();
     let kept = asked(&store, "Between us", "ana", ROOM);
     answer(&store, &kept, NOW);
@@ -218,8 +230,10 @@ fn what_is_kept_back_is_passed_over_for_good() {
     let news_of = |is_told: bool| store.elsewhere("ana", 1, HOME, NOW, |_| is_told);
     let nothing = news_of(false).unwrap();
     assert!(nothing.done.is_empty() && nothing.now.is_empty());
-    assert!(nothing.until > nothing.from);
-    store.set_told(HOME, nothing.until).unwrap();
+    let before_a_turn = news_of(true).unwrap();
+    assert_eq!(ids(&before_a_turn.done), [kept.id.as_str()]);
+    assert_eq!(nothing.until, before_a_turn.until);
+    store.set_told(HOME, nothing.until.unwrap()).unwrap();
     let open = news_of(true).unwrap();
     assert!(open.done.is_empty());
     assert_eq!(open.now.len(), 1, "the switch is off again while it runs");
@@ -234,7 +248,7 @@ fn only_the_newest_answers_are_read() {
     }
     let done = news(&store).done;
     assert_eq!(done.len(), MAX_QUOTED + 2);
-    let read = done.iter().take_while(|did| did.turn.text.is_some());
+    let read = done.iter().take_while(|did| did.text.is_some());
     assert_eq!(read.count(), MAX_QUOTED);
 }
 
@@ -281,10 +295,10 @@ fn a_store_from_before_the_mark_opens_and_an_older_host_reads_it_after() {
     assert_eq!(ids(&told.done), ["old"]);
     assert_eq!(
         told.done[0].asked,
-        AskedBy::User(None),
+        AskedBy::Unknown(None),
         "its message is gone"
     );
-    store.set_told(HOME, told.until).unwrap();
+    store.set_told(HOME, told.until.unwrap()).unwrap();
     drop(store);
 
     // An older host knows these columns and skips the upgrades it lacks.

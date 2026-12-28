@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 
 mod clean_up;
 mod elsewhere;
-pub(crate) use elsewhere::news_for;
+pub(crate) use elsewhere::{news_for, News};
 mod hand_offs;
 pub use hand_offs::HandOffError;
 mod in_chat;
