@@ -43,7 +43,8 @@ import kotlinx.serialization.json.longOrNull
  * - `tool_call` creates a card keyed by `toolCallId`; `tool_call_update` merges into it and keeps
  *   its first seq; `content` replaces the whole list (`ACP/tool_call.rs:184-275`). A live diff
  *   carries no stat, so the line counts are computed from `oldText`/`newText`.
- * - `plan_update` newest wins, empty entries remove the card.
+ * - `plan_update` newest wins, empty entries remove the card. A history page carries the newest
+ *   plan and usage too ([withReports]).
  * - `prompt_complete` ends the turn, is idempotent by `turnId`, and its `error` is the turn's error
  *   (`src-tauri/src/acp/events.rs:816-849`).
  * - `session_info_update`'s title is tri-state; `local_title_generated` is the durable title.
@@ -132,9 +133,7 @@ object TranscriptFold {
                 next = next.copy(agentId = next.agentId ?: event.agentId)
             }
 
-            is SessionEvent.UsageUpdated -> if (event.used > 0 && event.size > 0) {
-                next = next.copy(usage = ContextUsage(event.used, event.size, event.cost?.takeIf { it.amount > 0 && it.currency.isNotEmpty() }))
-            }
+            is SessionEvent.UsageUpdated -> next = next.withUsage(seq, event.used, event.size, event.cost)
 
             is SessionEvent.MessageChunk -> next = applyChunk(next, items, seq, event, atMs)
 
@@ -155,16 +154,10 @@ object TranscriptFold {
                 }
             }
 
-            is SessionEvent.PlanUpdated -> {
+            is SessionEvent.PlanUpdated -> if (!isOlderReport(seq, next.planSeq)) {
                 closeStreams(items)
-                val index = items.indexOfFirst { it is TranscriptItem.Plan }
-                if (event.plan.entries.isEmpty()) {
-                    if (index >= 0) items.removeAt(index)
-                } else if (index >= 0) {
-                    items[index] = TranscriptItem.Plan(seq = seq, entries = event.plan.entries)
-                } else {
-                    items.add(TranscriptItem.Plan(seq = seq, entries = event.plan.entries))
-                }
+                items.putPlan(seq, event.plan.entries)
+                next = next.copy(planSeq = maxOf(next.planSeq, seq))
             }
 
             is SessionEvent.PromptCompleted -> {
@@ -494,6 +487,8 @@ object TranscriptFold {
             lastError = null,
             notices = emptyList(),
             lastSeq = 0,
+            usageSeq = 0,
+            planSeq = 0,
             logEpoch = logEpoch,
             gone = false,
             fromCache = false,

@@ -91,6 +91,10 @@ data class TranscriptModel(
     val commands: List<AvailableCommand>? = null,
     /** The agent's context window as it last reported it; null until it does. */
     val usage: ContextUsage? = null,
+    /** Where in the log [usage] was reported; an older report never replaces it. `0` when unknown. */
+    val usageSeq: Long = 0,
+    /** Where in the log the agent last wrote its plan ([TranscriptItem.Plan]) or took it back; as [usageSeq]. */
+    val planSeq: Long = 0,
     /** The session this chat continues after an in-chat agent switch (`SessionPayloadMetadata.continuedFrom`). */
     val continuedFrom: SessionId? = null,
     /** Agent-switch markers: this chat's own, then those of the earlier sessions it shows ([earlier]). */
