@@ -10,12 +10,10 @@ use std::sync::{Arc, Weak};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-pub use troupe_protocol::ws::CrewPlace as Place;
 use troupe_protocol::ws::CrewMemberChat;
+pub use troupe_protocol::ws::CrewPlace as Place;
 
-use super::model::{
-    CrewError, CrewMember, CrewState, MemberId, RetainedChat, MAX_RETAINED_CHATS,
-};
+use super::model::{CrewError, CrewMember, CrewState, MemberId, RetainedChat, MAX_RETAINED_CHATS};
 use super::store::{now_ms, CrewStore, CrewView};
 
 /// One chat of a member that is not its personal one. A member has at most one
@@ -74,9 +72,7 @@ impl CrewState {
         self.place_chats
             .iter()
             .find(|chat| {
-                chat.is_open()
-                    && chat.place == *place
-                    && chat.is_of(&member.id, member.created_at)
+                chat.is_open() && chat.place == *place && chat.is_of(&member.id, member.created_at)
             })
             .map(|chat| chat.chat_id.as_str())
     }
@@ -140,7 +136,11 @@ impl CrewState {
                 chat.end(now);
             }
         }
-        for joined in group.members.iter().filter(|member| !before.contains(member)) {
+        for joined in group
+            .members
+            .iter()
+            .filter(|member| !before.contains(member))
+        {
             let Some(member) = self.members.iter().find(|member| member.id == *joined) else {
                 continue;
             };
@@ -331,6 +331,20 @@ impl CrewStore {
         self.finish(next)?;
         self.asking.forget(chat);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+impl CrewStore {
+    /// Has `member` work in `chat` for the group `group`, which has it.
+    pub(crate) fn chat_in_group(&self, member: &str, group: &str, chat: &str) {
+        let hire = self.state().member(member).expect("a member").created_at;
+        let id = MemberId::parse(member).expect("a member id");
+        let place = Place::Group {
+            id: group.to_string(),
+        };
+        self.record_place_chat(&id, hire, &place, chat, Replaced::Keep)
+            .expect("the chat is recorded");
     }
 }
 

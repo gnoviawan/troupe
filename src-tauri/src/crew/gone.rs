@@ -54,7 +54,3 @@ pub(super) async fn delete_gone_chats(
         log::info!("[crew] deleted chat {name} of a deleted group");
     }
 }
-
-#[cfg(test)]
-#[path = "gone_tests.rs"]
-mod gone_tests;
