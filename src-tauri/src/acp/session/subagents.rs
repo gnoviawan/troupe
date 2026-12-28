@@ -30,7 +30,7 @@ pub(crate) struct ChildRoute {
     /// The child reported an end state, or can no longer be observed.
     pub ended: bool,
     /// It was done when it was last observed. So when it runs again, it got
-    /// more to do.
+    /// more to do. Otherwise the host cannot tell whether it did.
     pub done: bool,
     /// The chat turn the child works for. A child of another child shares it
     /// with that one.
@@ -164,30 +164,43 @@ impl SubagentRoutes {
     /// child). Returns the route when the child was known and had ended.
     pub(super) fn mark_running(&mut self, child: &str) -> Option<ChildRoute> {
         let route = self.children.get(child).filter(|route| route.ended)?;
-        let more = route.done.then(|| self.more_work(route)).flatten();
-        let work = more.map(|more| route.work.then(&more));
+        let work = self.work_again(route);
         let route = self.children.get_mut(child)?;
         route.ended = false;
         route.done = false;
-        if let Some(work) = work {
-            route.work = work;
-        }
+        route.work = work;
         let route = route.clone();
         self.note_at_work(child, &route);
         Some(route)
     }
 
-    /// What the parent of `route` works for now, which gave it more to do.
-    /// `None` when that is not known: the route of the parent is gone, or it is
-    /// an orchestrated run, which gets more by `subagent_send` only.
-    fn more_work(&self, route: &ChildRoute) -> Option<WorkTurn> {
-        if route.parent_session_id != route.root_session_id {
-            let parent = self.children.get(&route.parent_session_id)?;
-            return Some(parent.work.clone());
+    /// What the child of `route` works for once it runs again.
+    ///
+    /// Inside the chat's own agent the chat can give work to every sub-agent,
+    /// also to one that another sub-agent started, and the host does not see
+    /// who did. Then the stricter work counts: a question too many is better
+    /// than one too few. A sub-agent of a `subagent_start` run is out of the
+    /// chat's reach.
+    fn work_again(&self, route: &ChildRoute) -> WorkTurn {
+        let own = &route.work;
+        let is_nested = route.parent_session_id != route.root_session_id;
+        let parent = self.children.get(&route.parent_session_id);
+        let parent = parent.map(|parent| &parent.work);
+        if !route.in_chat {
+            let given = parent.filter(|_| route.done);
+            return given.map_or_else(|| own.clone(), |given| own.then(given));
         }
-        route
-            .in_chat
-            .then(|| WorkTurn::of_chat(&route.root_session_id))
+        let chat = WorkTurn::of_chat(&route.root_session_id);
+        if !route.done {
+            // It may still do what it did, or have got more unseen.
+            let seen = parent.map_or(own, |parent| own.stricter(parent));
+            return seen.stricter(&chat).clone();
+        }
+        if is_nested {
+            own.then(parent.unwrap_or(own).or_of(&chat))
+        } else {
+            own.then(&chat)
+        }
     }
 
     /// Children that have not reported an end.

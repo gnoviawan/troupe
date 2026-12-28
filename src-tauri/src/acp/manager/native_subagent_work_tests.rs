@@ -159,20 +159,77 @@ async fn a_nested_sub_agent_that_still_runs_keeps_its_work_when_its_parent_gets_
     }
 }
 
-/// One without a state, or that got lost, was not done. So nobody gave it more
-/// when it is seen to run.
+/// The chat's agent can give more to a sub-agent that another one started, and
+/// the host does not see which of the two did. So the stricter work counts.
 #[tokio::test]
-async fn a_sub_agent_that_was_not_done_keeps_its_work_when_it_is_seen_again() {
+async fn a_nested_sub_agent_that_gets_more_counts_for_the_stricter_work() {
     let member = Member::new();
     let [one, two, free] = member.turns();
-    for (began, by_then) in [(free, one), (one, two), ("own-1", free)] {
+    for (of_parent, of_chat, then) in [
+        (free, one, one),
+        ("own-1", one, one),
+        ("own-1", ALONE, ALONE),
+        (free, ALONE, ALONE),
+        (one, ALONE, ALONE),
+        (ALONE, one, ALONE),
+        (one, free, one),
+        (one, two, one),
+        ("own-1", free, free),
+        (free, "own-1", free),
+    ] {
+        for parent_is in ["idle", "running", "gone"] {
+            member.takes(of_parent);
+            let driver = Mutex::new(DriverState::new());
+            tells(&driver, CHAT, CHILD, Some("running"));
+            tells(&driver, CHILD, NESTED, Some("running"));
+            if parent_is != "running" {
+                tells(&driver, CHAT, CHILD, Some("idle"));
+            }
+            if parent_is == "gone" {
+                // The oldest route that ended makes room.
+                for i in 0..1024 {
+                    let mut driver = driver.lock();
+                    if driver.subagent_route(CHILD).is_none() {
+                        break;
+                    }
+                    driver.register_subagent(CHAT, &format!("more-{i}"));
+                }
+                assert!(driver.lock().subagent_route(CHILD).is_none());
+            }
+            tells(&driver, CHILD, NESTED, Some("idle"));
+            member.takes(of_chat);
+            tells(&driver, CHILD, NESTED, Some("running"));
+            let said = format!("{of_parent}, then {of_chat}, the parent is {parent_is}");
+            assert_eq!(work_of(&driver, NESTED), then, "{said}");
+            if parent_is != "gone" {
+                assert_eq!(work_of(&driver, CHILD), of_parent, "{said}");
+            }
+        }
+    }
+}
+
+/// One without a state, or that got lost, was not done. The host cannot tell
+/// whether it got more, so other work counts only when that is stricter.
+#[tokio::test]
+async fn a_sub_agent_that_was_not_done_counts_for_the_stricter_work_when_seen_again() {
+    let member = Member::new();
+    let [one, two, free] = member.turns();
+    for (began, by_then, seen) in [
+        (free, one, one),
+        ("own-1", ALONE, ALONE),
+        (one, ALONE, ALONE),
+        (ALONE, one, ALONE),
+        (one, two, one),
+        ("own-1", free, "own-1"),
+    ] {
         member.takes(began);
         let driver = Mutex::new(DriverState::new());
         tells(&driver, CHAT, CHILD, None);
         member.takes(by_then);
         for state in ["running", "unknown", "running"] {
             tells(&driver, CHAT, CHILD, Some(state));
-            assert_eq!(work_of(&driver, CHILD), began, "{state}, then {by_then}");
+            let said = format!("{began}, then {by_then}: {state}");
+            assert_eq!(work_of(&driver, CHILD), seen, "{said}");
         }
         // Done first and lost after that, it did get more.
         for state in ["idle", "unknown", "running"] {
@@ -180,4 +237,18 @@ async fn a_sub_agent_that_was_not_done_keeps_its_work_when_it_is_seen_again() {
         }
         assert_eq!(work_of(&driver, CHILD), by_then);
     }
+
+    // Its parent may have given it more too, and the chat went on since.
+    member.takes(free);
+    let driver = Mutex::new(DriverState::new());
+    tells(&driver, CHAT, CHILD, Some("running"));
+    tells(&driver, CHILD, NESTED, Some("running"));
+    tells(&driver, CHAT, CHILD, Some("idle"));
+    member.takes(one);
+    tells(&driver, CHAT, CHILD, Some("running"));
+    member.takes("own-1");
+    for state in ["unknown", "running"] {
+        tells(&driver, CHILD, NESTED, Some(state));
+    }
+    assert_eq!(work_of(&driver, NESTED), one);
 }

@@ -2407,8 +2407,13 @@ in the group. It stays that turn:
   - A `subagent_start` one that still works for one of them takes nothing that is for another
     (`busy`).
   - A native one that runs again after it was done takes any work, and counts for it unless it
-    would then no longer ask. One that another sub-agent started counts for what that one works
-    for, not for what the chat does by then, and never changes what that one works for.
+    would then no longer ask. When another sub-agent of the member's own agent started it, that
+    one or the chat may have given it the work, and the host cannot tell which. Then the stricter
+    of the two counts: work begun alone or that the host cannot place, then a group that asks,
+    then the rest. The same goes for one the host lost sight of while it worked, together with
+    what it did until then. So it may ask once too often. A native one that a `subagent_start` one
+    started counts for the work of that one. None of this changes whom the other sub-agent works
+    for.
   - A `subagent_start` one that was done counts for the turn that gives it more, whatever that
     is for;
 - in the turn that delivers an edited draft (`crew_request_edit`).

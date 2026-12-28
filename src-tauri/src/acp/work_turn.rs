@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use crate::crew::rooms::{asks_first, installed_work_for, member_turn_of, WorkFor};
+use crate::crew::rooms::{asks_first, began_alone, installed_work_for, member_turn_of, WorkFor};
 
 /// The chat turn a sub-agent works for. Its run and the route of its session
 /// share it. Empty in a chat that is no crew member's.
@@ -52,6 +52,32 @@ impl WorkTurn {
         };
         let work = if takes { more } else { self };
         work.clone()
+    }
+
+    /// The one of the two that is judged more strictly: work begun alone, or
+    /// that the host cannot place, then work of a group that asks, then any
+    /// other. This one when both are judged alike.
+    pub(crate) fn stricter<'a>(&'a self, other: &'a Self) -> &'a Self {
+        let judged = |work: &Self| {
+            let turn = work.get();
+            let turn = turn.as_deref();
+            (turn.is_some_and(began_alone), turn.is_some_and(asks_first))
+        };
+        if judged(other) > judged(self) {
+            other
+        } else {
+            self
+        }
+    }
+
+    /// What a sub-agent got more to do for, when either this or `chat` gave it
+    /// and the host cannot tell which.
+    pub(crate) fn or_of<'a>(&'a self, chat: &'a Self) -> &'a Self {
+        match More::of(self.get().as_deref(), chat.get().as_deref()) {
+            More::Same => self,
+            More::Replaces => chat,
+            More::Apart => self.stricter(chat),
+        }
     }
 }
 
