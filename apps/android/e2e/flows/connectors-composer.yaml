@@ -9,6 +9,17 @@ onFlowComplete:
       env:
         PATH_AND_QUERY: /connectors/seed
 ---
+# The phone knows that the agent cannot use Docs only while one runs, and the flow before may have
+# restarted the server. Without that the row says "2 on".
+- runFlow: common/workspace.yaml
+- runFlow: common/open-seeded-chat.yaml
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[CONNECTORS] V15 start the agent"
+- extendedWaitUntil:
+    visible: "(?s).*Connectors here: .*"
+    timeout: 60000
 - runScript:
     file: scripts/control.js
     env:

@@ -75,7 +75,8 @@ sealed interface ChatConnectorsUi {
 
 @Immutable
 sealed interface RestartUi {
-    data class Ready(val stopsBackgroundWork: Boolean = false) : RestartUi
+    /** [asks]: a restart was refused because of work that had just started, so the question is open. */
+    data class Ready(val stopsBackgroundWork: Boolean = false, val asks: Boolean = false) : RestartUi
 
     data class Blocked(val reason: String) : RestartUi
 
@@ -89,6 +90,9 @@ sealed interface ConnectorEvent {
 
     /** Give the open chat the connectors of now. With [mayStopWork] the user said yes to ending what it does in the background. */
     data class RestartChat(val mayStopWork: Boolean = false) : ConnectorEvent
+
+    /** No to ending that work. */
+    data object KeepChat : ConnectorEvent
 
     /** The connectors' own page in Settings. */
     data object Manage : ConnectorEvent
