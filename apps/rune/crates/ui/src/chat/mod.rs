@@ -37,7 +37,7 @@ pub mod lifecycle;
 pub mod lightbox;
 pub mod notice;
 pub mod plan;
-mod older_status;
+pub mod older_status;
 mod past_agents;
 mod reveal;
 mod rows;
