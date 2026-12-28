@@ -151,7 +151,7 @@ internal fun ConnectBody(text: String, modifier: Modifier = Modifier, textAlign:
 internal fun ConnectLabel(text: String, modifier: Modifier = Modifier, heading: Boolean = false) {
     Text(
         text = text,
-        style = TroupeTheme.typography.caption.copy(fontWeight = FontWeight.Medium),
+        style = TroupeTheme.typography.sectionLabel,
         color = TroupeTheme.colors.mutedForeground,
         modifier = if (heading) modifier.semantics { heading() } else modifier,
     )
@@ -323,29 +323,6 @@ internal fun ConnectStrip(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content,
     )
-}
-
-/** The account avatar: the login's initials on a round keycap, or a person glyph when unknown. */
-@Composable
-internal fun Avatar(login: String?, size: Dp, modifier: Modifier = Modifier) {
-    val colors = TroupeTheme.colors
-    val initials = ConnectCopy.initials(login)
-    Box(modifier.size(size).keycap(TroupeRadii.Full), contentAlignment = Alignment.Center) {
-        if (initials.isEmpty()) {
-            Icon(TroupeIcons.User, contentDescription = null, tint = colors.secondaryForeground, modifier = Modifier.size(size / 2))
-        } else {
-            Text(
-                text = initials,
-                style = TroupeTheme.typography.caption.copy(
-                    fontSize = if (size < 32.dp) 11.sp else 13.sp,
-                    lineHeight = if (size < 32.dp) 11.sp else 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                color = colors.foreground,
-                maxLines = 1,
-            )
-        }
-    }
 }
 
 /** The Troupe mark (`components/TermulMark.tsx`), drawn in [tint]. */
