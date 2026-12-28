@@ -327,7 +327,7 @@ fn truncated_memory_says_the_newest_end_is_shown_and_disables_writes() {
     });
     s.crew_ui.memory.stale = false;
     let rt = runtime_with(s, (1440.0, 900.0));
-    assert!(shows_text(&rt, "Showing the newest part of MEMORY.md. Open it in Code to trim it."));
+    assert!(shows_text(&rt, "The list is too long, so only the newest notes are here. Make it shorter to add or remove any."));
     let elements = rt.elements();
     for key in ["crew-memory-add", "crew-memory-remove-note-1"] {
         let element = elements
@@ -469,9 +469,9 @@ fn rect_of(rt: &Runtime<State>, key: &str) -> [f32; 4] {
         .rect
 }
 
-/// Mockups 26 and 29 at 1440 px: the column starts 56 px from the rail and is 900 px wide.
+/// Mockups 26 and 29 at 1440 px: a column of 900 px, in the middle of a pane this wide.
 #[test]
-fn about_sits_at_the_left_in_the_designs_column() {
+fn about_sits_in_the_middle_in_the_designs_column() {
     for tab in [
         crew::about_state::AboutTab::Job,
         crew::about_state::AboutTab::Brain,
@@ -483,11 +483,11 @@ fn about_sits_at_the_left_in_the_designs_column() {
         let rt = runtime_with(s, (1440.0, 900.0));
         let rail = rect_of(&rt, "crew-rail");
         let [x, y, w, h] = rect_of(&rt, "crew-about-head");
-        // The main pane keeps 1 px for the rail's edge.
-        assert!((x - rail[0] - rail[2] - 57.0).abs() < 1.0, "{tab:?}: starts at {x}");
+        let pane = rail[0] + rail[2];
+        assert!((x + w / 2.0 - (pane + 1440.0) / 2.0).abs() < 1.5, "{tab:?}: starts at {x}");
         assert!((w - 900.0).abs() < 1.0, "{tab:?}: {w} wide");
         assert!((h - 56.0).abs() < 1.0, "{tab:?}: the face is 56 px, the head is {h}");
-        let strip = rect_of(&rt, "crew-about-tabs");
+        let strip = rect_of(&rt, "crew-about-tabs-line");
         assert!((strip[1] - y - h - 18.0).abs() < 1.0, "{tab:?}: the tabs start at {}", strip[1]);
         assert!((strip[2] - 900.0).abs() < 1.0, "{tab:?}: the tabs are {} wide", strip[2]);
     }
@@ -501,7 +501,7 @@ fn about_splits_its_sections_only_where_both_columns_fit() {
         crew::routines_scene(&mut s);
         let rt = runtime_with(s, size);
         let [x, y, _, _] = rect_of(&rt, "crew-routines-card");
-        let strip = rect_of(&rt, "crew-about-tabs");
+        let strip = rect_of(&rt, "crew-about-tabs-line");
         (x - strip[0], y - strip[1] - strip[3])
     };
     let (indent, below) = card((1440.0, 900.0));

@@ -33,6 +33,15 @@ pub use approval_scenes::{
     many_scene as approval_many_scene, payment_scene as approval_payment_scene, question_scene, shape_scene as approval_shape_scene,
     today_waiting_scene, unseen_scene as approval_unseen_scene,
 };
+mod about_folder;
+mod about_saved;
+mod about_scenes;
+pub use about_scenes::{
+    abilities_empty_scene as about_abilities_empty_scene, abilities_scene as about_abilities_scene,
+    brain_none_scene as about_brain_none_scene, brain_scene as about_brain_scene, job_full_scene as about_job_full_scene,
+    memory_detailed_scene as about_memory_detailed_scene, memory_empty_scene as about_memory_empty_scene,
+    memory_scene as about_memory_scene, older_scene as about_older_scene, runs_scene as routines_runs_scene,
+};
 pub(crate) mod about_state;
 mod about_tab;
 pub(crate) mod approval_settings;
@@ -64,11 +73,12 @@ mod editor;
 mod face_picker;
 mod form_rows;
 pub(crate) mod first_run;
+mod first_run_ai;
 mod first_run_apps;
 mod first_run_scenes;
 pub use first_run_scenes::{
-    ai_failed_scene, ai_installing_scene, ai_ready_scene, first_apps_empty_scene, apps_step_scene, hiring_scene, meet_scene,
-    suggested_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
+    ai_failed_scene, ai_installing_scene, ai_other_scene, ai_ready_scene, first_apps_empty_scene, apps_step_scene, hiring_scene, meet_scene,
+    refused_scene, suggested_scene, unavailable_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
 };
 pub(crate) mod first_run_view;
 mod group_composer;
@@ -106,6 +116,7 @@ mod initiative_page;
 mod initiative_scenes;
 pub use initiative_scenes::{
     failing_scene as initiative_failing_scene, hours_scene as initiative_hours_scene, limit_scene as initiative_limit_scene,
+    limits_scene as initiative_limits_scene,
     look_scene as initiative_look_scene, muted_scene as initiative_muted_scene, quiet_scene as initiative_quiet_scene,
     settings_scene as initiative_settings_scene, suggest_scene as initiative_scene, unknown_scene as initiative_unknown_scene,
 };
@@ -113,8 +124,8 @@ pub(crate) mod initiative_settings;
 pub(crate) mod intro;
 mod intro_scenes;
 pub use intro_scenes::{
-    first_chat_scene, hire_apps_scene, hire_no_agent_scene, hire_no_apps_scene, today_first_day_scene,
-    today_ideas_scene,
+    first_chat_scene, hire_apps_scene, hire_no_agent_scene, hire_no_apps_scene, today_ask_scene, today_first_day_scene,
+    today_hello_scene, today_ideas_scene,
 };
 mod local_time;
 pub(crate) mod look_dialog;

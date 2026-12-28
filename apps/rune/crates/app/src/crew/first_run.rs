@@ -3,6 +3,8 @@
 //! same suggestions from its own field. The state lives in `FirstRun`, not `crew_ui`, which is
 //! rebuilt on every link and would lose the answers.
 
+use std::collections::BTreeSet;
+
 use client::http::HttpRequest;
 use client::link::Status;
 use model::crew::{CrewPage, WorkspaceMode, clip_role_bytes, suggested_id};
@@ -59,6 +61,7 @@ pub enum Hire {
     Waiting,
     Hiring,
     Hired,
+    /// With the line their row shows.
     Failed(String),
 }
 
@@ -122,6 +125,8 @@ pub struct CrewRun {
     pub running: bool,
     /// The link dropped a hire: the crew here is older than that, so the line waits for a new one.
     pub(super) stale: bool,
+    /// The AIs "Set up" was pressed for, by catalog id, until each is installed and signed in to.
+    pub(super) setting_up: BTreeSet<String>,
     /// The app whose "who may use it" menu is open.
     pub app: Option<String>,
     /// The computer these people are for: another one never gets their hires.
@@ -153,6 +158,10 @@ impl CrewRun {
         self.people.iter().filter(|p| p.hire == Hire::Hired).count()
     }
 
+    pub fn refused(&self) -> usize {
+        self.people.iter().filter(|p| matches!(p.hire, Hire::Failed(_))).count()
+    }
+
     /// Someone picked has no name yet.
     pub fn unnamed(&self) -> bool {
         self.people.iter().any(|p| p.to_hire() && p.name.text.trim().is_empty())
@@ -166,6 +175,14 @@ impl CrewRun {
     /// Someone is hired or on the way, so the answer behind the suggestions is settled.
     pub fn started(&self) -> bool {
         self.running || self.hired() > 0
+    }
+}
+
+/// What a refused hire says. The code is in the log.
+fn refusal(name: &str, code: &str) -> String {
+    match code {
+        "CONFLICT" | "REVISION_CONFLICT" => "Someone else changed your crew. Look again.".to_owned(),
+        _ => format!("{name} could not join. Try again."),
     }
 }
 
@@ -370,8 +387,12 @@ impl State {
         self.crew_hire_next();
     }
 
-    /// The link was replaced and took a hire's answer with it: that person is back in line.
+    /// The link was replaced and took a hire's answer with it: that person is back in line. An
+    /// install's answer went with it too, so its row can be pressed again.
     pub(crate) fn crew_hires_relinked(&mut self) {
+        for id in std::mem::take(&mut self.first_run.crew.setting_up) {
+            self.first_run.agents_step.busy.remove(&id);
+        }
         for p in self.first_run.crew.people.iter_mut().filter(|p| p.hire == Hire::Hiring) {
             log::warn!("[crew] a hire went unanswered: the link was replaced");
             p.hire = Hire::Waiting;
@@ -513,7 +534,7 @@ impl State {
                 if let Some(at) = at {
                     let p = &mut self.first_run.crew.people[at];
                     let other = (e.code == "VALIDATION_ERROR" && !p.suggested).then(|| suggested_id(&e.message)).flatten();
-                    p.hire = if other.is_some() { Hire::Waiting } else { Hire::Failed(e.message) };
+                    p.hire = if other.is_some() { Hire::Waiting } else { Hire::Failed(refusal(p.name.text.trim(), &e.code)) };
                     p.suggested |= other.is_some();
                     // Refused is not hired, so a retry may take another id.
                     p.id = other;
@@ -543,7 +564,7 @@ impl State {
     fn crew_hires_settled(&mut self) {
         let run = &mut self.first_run.crew;
         run.running = false;
-        let failed = run.people.iter().filter(|p| matches!(p.hire, Hire::Failed(_))).count();
+        let failed = run.refused();
         log::info!("[crew] hires settled: {} hired, {failed} refused", run.hired());
         if failed == 0 {
             self.leave_meet();
@@ -563,7 +584,7 @@ impl State {
         }
     }
 
-    /// "Open Crew", "Skip for now" and "Set up later": first run ends in Crew's Today.
+    /// "Open Crew" and "Set up later": first run ends in Crew's Today.
     pub(crate) fn finish_crew_first_run(&mut self) {
         if !self.onboarding_shown() || self.first_run.crew.running {
             return;

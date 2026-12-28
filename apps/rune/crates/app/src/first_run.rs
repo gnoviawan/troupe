@@ -282,6 +282,7 @@ impl State {
         changed |= self.onboarding_latch();
         changed |= self.onboarding_pick_created();
         changed |= self.crew_hire_next();
+        changed |= self.crew_ai_goes_on();
         let next = [self.first_run.retry_at, self.first_run.wizard.poll_at].into_iter().flatten().reduce(f64::min);
         (changed, next)
     }

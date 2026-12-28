@@ -55,6 +55,10 @@ pub struct Ui {
     pub(crate) tab_seen: Option<(String, super::about_state::AboutTab)>,
     pub role: super::about_state::RoleEdit,
     pub memory: super::about_state::MemoryUi,
+    /// The member change the host took a moment ago, while About says so.
+    pub(crate) saved: Option<super::about_saved::Saved>,
+    /// What is in the folder of the member whose About page is open.
+    pub(crate) folder: super::about_folder::Folder,
     /// Whether Abilities has asked for the MCP registry on this link.
     pub abilities_requested: bool,
     pub pause_all: bool,
@@ -188,7 +192,7 @@ impl State {
         if let Err(e) = self.crew.apply_watch(value) {
             log::warn!("[crew] invalid host view: {e}");
             self.crew
-                .watch_failed("The host sent a crew this app cannot read.");
+                .watch_failed(model::crew::UNAVAILABLE);
             self.toast_error("Could not read the crew", "Reconnect to try again.");
             return;
         }
@@ -232,12 +236,9 @@ impl State {
 
     pub(crate) fn crew_watch_failed(&mut self, error: &WsError) {
         log::warn!("[crew] crew watch refused: {}", error.code);
-        let reason = if error.message.is_empty() {
-            &error.code
-        } else {
-            &error.message
-        };
-        self.crew.watch_failed(reason);
+        // A Troupe from before Crew does not know this watch.
+        let outdated = error.code == "unsupported";
+        self.crew.watch_failed(if outdated { model::crew::OUTDATED } else { model::crew::UNAVAILABLE });
     }
 
     pub fn open_crew_member(&mut self, id: &str) {
@@ -538,6 +539,9 @@ impl State {
     }
 
     pub(crate) fn crew_reply(&mut self, call: Call, result: Result<Option<Value>, WsError>) {
+        if result.is_ok() {
+            self.note_about_saved(&call);
+        }
         match &call {
             Call::Routine(act, tag) => {
                 self.crew_routine_reply(act.clone(), *tag, result);

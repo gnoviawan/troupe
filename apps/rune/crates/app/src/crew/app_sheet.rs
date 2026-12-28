@@ -57,7 +57,7 @@ fn sheet(s: &State, t: &'static Tokens, server: &Object, phone: Option<f32>, lay
         .child(who_can_use(s, t, id, &name, touch));
     let more = button(t, "crew-app-sheet-settings", "More in Troupe's settings", ButtonVariant::Ghost, false, touch)
         .on_press(|s: &mut State| s.open_settings(Some(crate::settings_mcp::PAGE)));
-    Sheet::new("crew-app-sheet", name)
+    Sheet::new("crew-app-sheet", name.clone())
         .pane(phone.unwrap_or(SHEET))
         .page(if touch { 0.0 } else { rail }, ui::shell::TOP_ROW)
         .child(sheet_section(t, "crew-app-sheet-about").child(head).child(status_line(s, t, server, touch)).children(trouble(s, t, server, &name, touch)))

@@ -1,4 +1,4 @@
-//! "Done on their own" on Today (mockup 73), its page on a phone (77) and the menu of a row.
+//! "Done without asking" on Today (mockup 73), its page on a phone (77) and the menu of a row.
 //! There is no Undo: Troupe cannot take back what an app did. State is in `done_alone`.
 
 use model::crew::CrewMemberView;
@@ -20,7 +20,7 @@ use super::{local_time, member_view};
 use crate::State;
 
 const MENU: &str = "crew-done-menu";
-pub(super) const TITLE: &str = "Done on their own";
+pub(super) const TITLE: &str = "Done without asking";
 const ROWS: usize = 4;
 
 /// What the crew did, without those who left since.
@@ -58,7 +58,7 @@ pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
     }
     let out = block(t, "crew-today-alone", TITLE, total(&groups), phone);
     if s.crew_ui.done.failed {
-        let words = "Could not read what was done alone.";
+        let words = "Could not read what was done without asking.";
         return Some(out.child(read_failed(t, "crew-done-failed", words, phone, State::retry_done_alone)));
     }
     let rows = groups.iter().take(ROWS).map(|(group, m)| {
@@ -108,7 +108,7 @@ fn page_row(s: &State, t: &'static Tokens, group: &DoneAlone, m: &CrewMemberView
         .grow(1.0)
         .min_w(0.0)
         .child(text(group.title()).font(sans(15.0, 400.0, 20.0)).color(c.foreground).wrap_anywhere())
-        .child(text(under.clone()).font(sans(13.0, 400.0, 18.0)).color(c.muted_foreground).wrap_anywhere());
+        .child(text(under.clone()).font(sans(15.0, 400.0, 20.0)).color(c.muted_foreground).wrap_anywhere());
     let open = row()
         .key(format!("crew-done-{}", group.key()))
         .role("button")
@@ -149,7 +149,7 @@ pub(super) fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<
     let covers = || settings.rules.iter().find(|rule| Some(&rule.id) == group.rule_id.as_ref())?.covers();
     let note = match (&group.rule_id, &stops) {
         (Some(_), None) if m.just_does_it() => {
-            Some(format!("Stopped. With \"Just do it\" on, {} asks only in groups that ask first.", m.name))
+            Some(format!("Stopped. {} asks only in groups that ask first.", m.name))
         }
         (Some(_), None) => Some(format!("Stopped. {} asks again.", m.name)),
         _ => covers(),
@@ -159,7 +159,7 @@ pub(super) fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<
     }
     menu = menu.item(MenuItem::new("Open the chat").on_select(move |s: &mut State| s.open_crew_member(&member)));
     if let Some(rule) = stops.filter(|_| !s.ideas_locked()) {
-        menu = menu.item(MenuItem::new("Stop allowing this").on_select(move |s: &mut State| s.stop_allowing(&rule)));
+        menu = menu.item(MenuItem::new("Ask me again").on_select(move |s: &mut State| s.stop_allowing(&rule)));
     }
     if m.just_does_it() {
         let member = m.id.clone();

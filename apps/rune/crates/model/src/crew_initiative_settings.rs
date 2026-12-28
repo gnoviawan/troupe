@@ -215,10 +215,10 @@ impl LookRun {
 
 fn failed_words(reason: &str, name: &str) -> String {
     match reason {
-        "agent_sign_in_needed" => format!("{name}'s agent needs you to sign in"),
-        "model_unavailable" => format!("{name}'s agent doesn't offer the model picked here"),
+        "agent_sign_in_needed" => format!("{name}'s AI needs you to sign in"),
+        "model_unavailable" => format!("{name}'s AI doesn't offer the model picked here"),
         "agent_timeout" => "Took too long".to_owned(),
-        "agent_used_tool" => format!("{name}'s agent tried to do more than look, so Troupe stopped it"),
+        "agent_used_tool" => format!("{name}'s AI tried to do more than look, so Troupe stopped it"),
         "agent_not_installed" | "agent_did_not_start" | "host_stopped" | "stranded" | "member_gone" => {
             reason_words(reason, name)
         }

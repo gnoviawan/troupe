@@ -574,7 +574,7 @@ fn a_group_needs_two_teammates_to_start() {
     assert!(s.crew_ui.groups.draft.is_none());
     s.crew.read_only = true;
     s.crew.read_only_reason = Some("From a newer Troupe.".into());
-    assert_eq!(s.new_group_blocked().as_deref(), Some("From a newer Troupe."));
+    assert_eq!(s.new_group_blocked().as_deref(), Some(model::crew::OUTDATED));
 }
 
 #[test]

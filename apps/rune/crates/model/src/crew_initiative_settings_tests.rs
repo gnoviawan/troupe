@@ -105,7 +105,7 @@ fn a_look_says_how_it_ended() {
         ("no_ideas", None, 0, "Nothing new"),
         ("skipped", Some("paused"), 0, "Stopped, it was paused"),
         ("skipped", Some("cancelled"), 0, "Stopped, something was changed here"),
-        ("failed", Some("agent_sign_in_needed"), 0, "Leo's agent needs you to sign in"),
+        ("failed", Some("agent_sign_in_needed"), 0, "Leo's AI needs you to sign in"),
         ("failed", Some("agent_did_not_start"), 0, "Leo's agent didn't start"),
         ("failed", Some("app_unavailable: Mail"), 0, "Mail didn't answer"),
         ("failed", Some("something_new"), 0, "Couldn't look"),
