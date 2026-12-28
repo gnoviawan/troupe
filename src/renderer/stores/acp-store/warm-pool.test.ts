@@ -694,6 +694,57 @@ describe('warm session pool', () => {
     expect(useAcpStore.getState().sessions['sess-2']?.agentId).toBe('agent-10')
   })
 
+  /** A warm session on `agent-9`, whose stop the host answers on `answer`. */
+  async function stoppingWarmAgent(): Promise<{
+    key: string
+    stopped: Promise<void>
+    answer: (error?: Error) => void
+  }> {
+    await seedConnectedAgent('cfg-1', 'agent-9')
+    let answer = (_error?: Error): void => {}
+    const stop = new Promise<void>((resolve, reject) => {
+      answer = (error) => (error ? reject(error) : resolve())
+    })
+    let sessions = 0
+    let agents = 9
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === 'acp_spawn_agent') {
+        return { agentId: `agent-${++agents}`, capabilities: {}, authMethods: [] }
+      }
+      if (command === 'acp_new_session') return { sessionId: `sess-${++sessions}` }
+      if (command === 'acp_kill_agent') return stop
+      return undefined
+    })
+    useAcpStore.getState().prepareChat('cfg-1', '/work', undefined, 'p1')
+    const key = prepareChatKey('cfg-1', '/work', undefined)
+    await vi.waitFor(() => expect(useAcpStore.getState().preparedSessions[key]).toBe('sess-1'))
+    return { key, stopped: useAcpStore.getState().killAgent('agent-9'), answer }
+  }
+
+  it('gives out no warm session of an agent that is being stopped (#3721)', async () => {
+    const { key, stopped, answer } = await stoppingWarmAgent()
+    expect(useAcpStore.getState().claimPreparedChat(key, 'p1')).toBeNull()
+    answer()
+    await stopped
+  })
+
+  it('warms a new agent while the old one is being stopped (#3721)', async () => {
+    const { key, stopped, answer } = await stoppingWarmAgent()
+    useAcpStore.getState().prepareChat('cfg-1', '/work', undefined, 'p1')
+    await vi.waitFor(() => expect(useAcpStore.getState().preparedSessions[key]).toBe('sess-2'))
+    expect(useAcpStore.getState().sessions['sess-2']?.agentId).toBe('agent-10')
+    answer()
+    await stopped
+    expect(useAcpStore.getState().preparedSessions[key]).toBe('sess-2')
+  })
+
+  it('uses an agent again that could not be stopped (#3721)', async () => {
+    const { key, stopped, answer } = await stoppingWarmAgent()
+    answer(new Error('it runs on'))
+    await expect(stopped).rejects.toThrow('it runs on')
+    expect(useAcpStore.getState().claimPreparedChat(key, 'p1')).toBe('sess-1')
+  })
+
   it('closeSession drops the warm-pool slot pointing at the closed session', async () => {
     await seedConnectedAgent('cfg-1', 'agent-9')
     vi.mocked(invoke).mockImplementation(async (command: string) =>

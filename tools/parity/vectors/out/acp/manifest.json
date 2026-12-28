@@ -3,8 +3,8 @@
     "acp": {
       "sources": {
         "src/renderer/stores/acp-store/slices/transcript.ts": "2165cba3157c9f120137d4f4601c6c84d6adba47",
-        "src/renderer/stores/acp-store/helpers.ts": "3500c8d6da83e3db7751ce6214cbb4047f087183",
-        "src/renderer/stores/acp-store/shared-state.ts": "52093b587935aa0859696b869b79f307bbfd4b77",
+        "src/renderer/stores/acp-store/helpers.ts": "2892f54f81e66cc9bff293d29b0c180533d0ce5e",
+        "src/renderer/stores/acp-store/shared-state.ts": "1d825bb56cdb49b2ce7968365a04a45a40662cef",
         "src/renderer/stores/acp-store/rate-limit.ts": "29fce98761782e12f4d2ac499bb3788453d50124",
         "src/renderer/stores/prompt-queue-orchestration.ts": "d186f309a8c1bcb68d89f21c4cd2ebb6fd296e3d",
         "src/renderer/lib/plan-session.ts": "dfb90b25a7e8e3003da4775afec16f84293619f6",
@@ -28,7 +28,7 @@
         "src/renderer/stores/acp-reuse-keys.ts": "c1a2366a2d0a8bb686a4f3f937af608265c68d3f",
         "src/renderer/lib/command-engine.ts": "5d24fa3171ec8494bb1c48193f2d87568b13bf29",
         "src/renderer/stores/acp-store/slices/session.ts": "ed8db7be2b09449c27f9ae4dd309d0ff3b42bb94",
-        "src/renderer/stores/acp-store/slices/import-sessions.ts": "154ca3fb722c5a7edd86d883b335f2d530e963c7",
+        "src/renderer/stores/acp-store/slices/import-sessions.ts": "46897cf159d706de7b37d84c0bad8bc0b2a115d8",
         "src/renderer/components/chat/subagent-strip.ts": "b841236df77afe4387652e95df35d84eec3e7238",
         "src/renderer/components/chat/tool-call-summary.ts": "285bb168f1d46d156b165a69e77e1c8e767b35a2",
         "src/renderer/lib/agents/acp-spawn-errors.ts": "2be11badb570f9d4d3e106fe8a391e937d37845f",
@@ -54,7 +54,7 @@
         "src/renderer/stores/acp-store/slices/misc.ts": "6dfd2232c8de812b253b6dbc2785d632c36d607d",
         "src/renderer/stores/acp-store/slices/switch.ts": "291d4a6cff36a02d39d93f4d53d592c6a52d661b",
         "src/renderer/stores/acp-store/registry-mcp-fingerprints.ts": "7626335c928a55bab4e0a460f23a8ceaa837a434",
-        "src/renderer/stores/acp-store/ephemeral-ids.ts": "60d8281e7c6d76945ba08760580aa441605644f7",
+        "src/renderer/stores/acp-store/ephemeral-ids.ts": "dce1b139346a8d86c2538a0a272c64730ef56c2e",
         "src/renderer/stores/acp-store/slices/prompt-reconcile.ts": "30de4b5ce5b622695b7ccc8f002309f77ff81f80"
       },
       "vectors": [
