@@ -10,15 +10,27 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -26,6 +38,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.cards.CardCall
 import dev.usetroupe.android.core.cards.CardHeld
@@ -37,6 +50,7 @@ import dev.usetroupe.android.core.design.visible
 import dev.usetroupe.android.feature.chat.composer.ComposerButton
 import dev.usetroupe.android.feature.chat.composer.ComposerButtonStyle
 import dev.usetroupe.android.feature.chat.composer.permissionTapAllowed
+import dev.usetroupe.android.feature.chat.transcript.EdgeFadeHeight
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -44,13 +58,15 @@ import kotlinx.serialization.json.JsonPrimitive
 /**
  * Under a card, where no program can draw: the tool calls that wait for the reader, those that did
  * not finish, and those that run. [needed] are the reads the card is waiting for, and [running] is
- * how many calls that a press asked for are out.
+ * how many calls that a press asked for are out. [waits] says whether the reader still waits for what
+ * their last press in this card does.
  */
 @Composable
 internal fun CardToolRows(
     held: List<CardHeld>,
     needed: List<CardCall>,
     running: Int,
+    waits: () -> Boolean,
     onAgain: (CardCall) -> Unit,
     onDecide: (CardCall, allow: Boolean) -> Unit,
 ) {
@@ -59,7 +75,7 @@ internal fun CardToolRows(
     held.filter { it !is CardHeld.Asks || it === asked }.forEach { one ->
         key(one.call.statement) {
             when (one) {
-                is CardHeld.Asks -> ToolApproval(one.call, onDecide)
+                is CardHeld.Asks -> ToolApproval(one.call, waits, onDecide)
                 is CardHeld.Declined -> CallLine { CallText("${one.call.spoken} did not run. You did not allow it.") }
                 is CardHeld.Failed -> CallFailed(one, onAgain = { onAgain(one.call) })
             }
@@ -99,19 +115,37 @@ private fun CallLine(content: @Composable () -> Unit) {
 @Composable
 private fun CallText(words: String) = Text(words, style = TroupeTheme.typography.caption, color = TroupeTheme.colors.mutedForeground)
 
-/** The app's permission question for a tool that a card asks for: what runs, with what, and once. */
+/**
+ * The app's permission question for a tool that a card asks for: what runs, with what, and once. It
+ * comes below the card, so it is brought into view for a reader who [waits] for it.
+ */
 @Composable
-private fun ToolApproval(call: CardCall, onDecide: (CardCall, allow: Boolean) -> Unit) {
+private fun ToolApproval(call: CardCall, waits: () -> Boolean, onDecide: (CardCall, allow: Boolean) -> Unit) {
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
     val args = remember(call) { argsToCheck(call) }
-    val shownAt = remember(call) { SystemClock.uptimeMillis() }
+    var shownAt by remember(call) { mutableLongStateOf(SystemClock.uptimeMillis()) }
+    val here = remember { BringIntoViewRequester() }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val fade = with(LocalDensity.current) { EdgeFadeHeight.toPx() }
+    LaunchedEffect(call) {
+        // Laid out only after this frame.
+        withFrameNanos {}
+        if (!waits()) return@LaunchedEffect
+        try {
+            here.bringIntoView(Rect(Offset.Zero, Size(size.width.toFloat(), size.height + fade)))
+        } finally {
+            shownAt = SystemClock.uptimeMillis()
+        }
+    }
     fun decide(allow: Boolean) {
         if (permissionTapAllowed(shownAt, SystemClock.uptimeMillis())) onDecide(call, allow)
     }
     Column(
         Modifier
             .fillMaxWidth()
+            .bringIntoViewRequester(here)
+            .onSizeChanged { size = it }
             .testTag("card-tool-approval")
             .background(colors.card, ApprovalShape)
             .border(TroupeHairline.Regular, colors.border, ApprovalShape)

@@ -52,11 +52,13 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.DarkenBars
 import dev.usetroupe.android.core.design.MenuMotion
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.rememberMenuMotion
+import dev.usetroupe.android.core.design.sheet.OverPage
 import dev.usetroupe.android.core.design.troupeShadow
 import dev.usetroupe.android.feature.chat.transcript.markdown.markdownPlainText
 import kotlinx.coroutines.delay
@@ -123,7 +125,7 @@ internal data class MenuTarget(val row: TranscriptRow, val bounds: Rect?)
 /**
  * The long-press menu (v2 G1): the scrim dims everything but the message, which reads as lifted
  * above it, and a 240dp menu opens next to it, above when there is room, else below, on the
- * message's side. It draws in the chat's [TranscriptOverlayBox] so the scrim covers the header.
+ * message's side. It draws over the whole page, so the scrim covers the header.
  * A tap on the scrim or system back closes it; Copy swaps its icon for a check, then closes.
  */
 @Composable
@@ -159,7 +161,8 @@ internal fun MessageActionsSheet(
     BackHandler(enabled = visible, onBack = onDismiss)
     val motion = rememberMenuMotion(visible)
     if (shown == null || !motion.rendered) return
-    AboveHeader {
+    DarkenBars(up = visible, navigation = true)
+    OverPage {
         MenuLayer(
             target = shown,
             motion = motion,
