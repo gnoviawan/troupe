@@ -13,6 +13,7 @@ import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.drafts.DraftKeeper
+import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.TargetDrafts
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
 import dev.usetroupe.android.feature.chat.composer.ComposerAssist
@@ -33,6 +34,7 @@ import dev.usetroupe.android.feature.chat.composer.RecentStatus
 import dev.usetroupe.android.feature.chat.composer.reduce
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.projects.shell.RowStatus
+import dev.usetroupe.android.feature.projects.shell.ShellTitles
 import dev.usetroupe.android.feature.projects.shell.rowTime
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.SessionPort
@@ -86,6 +88,8 @@ private data class LauncherLocal(
     val pickerPath: List<ModelSheetRoute> = emptyList(),
     val pickerQuery: String = "",
     val error: String? = null,
+    /** Where a new chat that did not start left its message, when that is not the composer on screen. */
+    val savedIn: String? = null,
     val assist: AssistLocal = AssistLocal(),
 ) {
     /** The picks made on [agentId]. A computer without that agent shows another one, which takes none of them. */
@@ -140,7 +144,7 @@ class LauncherViewModel(
     /** The shown computer's name, for the hero line and the strip. */
     computerName: Flow<String?> = flowOf(null),
     /** Keeps the unsent message of each project, and of none, while the app is closed. */
-    drafts: DraftKeeper? = null,
+    private val drafts: DraftKeeper? = null,
 ) : ViewModel() {
     private val local = MutableStateFlow(LauncherLocal())
     private val targets = drafts?.let {
@@ -256,11 +260,6 @@ class LauncherViewModel(
 
     private var opened = false
 
-    /** [draft] was typed in the composer of a chat that did not start: it joins the launcher's. */
-    fun keep(draft: ComposerDraft) {
-        if (!draft.isBlank) local.update { it.showing(it.draft.backBefore(draft)) }
-    }
-
     fun onEvent(event: LauncherEvent) {
         // The first tap took the draft; the state behind a second one can still show it.
         if (event == LauncherEvent.Launch && local.value.draft.isBlank) return
@@ -281,7 +280,7 @@ class LauncherViewModel(
             LauncherEvent.Close -> _nav.tryEmit(LauncherNav.Close)
             is LauncherEvent.PickProject -> {
                 targets?.picked(event.projectId)
-                local.update { it.copy(projectId = event.projectId, error = null) }
+                local.update { it.copy(projectId = event.projectId, error = null, savedIn = null) }
             }
             is LauncherEvent.Picker -> when (val e = event.event) {
                 is ModelPickerEvent.PickAgent -> local.update { it.copy(agentKey = e.agentId, picks = null, error = null) }
@@ -310,7 +309,7 @@ class LauncherViewModel(
 
     /**
      * Starts the chat on exactly what the pill shows ([picker]). The chat shows at once, with
-     * [prompt] in it; [restore] comes back here when it does not start.
+     * [prompt] in it; [restore] comes back to its project when it does not start.
      */
     private fun launch(prompt: OutgoingPrompt, picker: ModelPickerState, restore: ComposerDraft) {
         val ws = sessions.workspace.value ?: return
@@ -321,8 +320,8 @@ class LauncherViewModel(
         val effort = picker.options.filterIsInstance<AgentOption.Choice>().firstOrNull()?.let { it.id to JsonPrimitive(it.value) }
         val controls = controlsOf(lastUsed.value?.takeIf { it.host === ws }, ws.chats.value, entry, l)
         val stage = PendingSend.Stage.Starting(TranscriptAgent(entry.name, ChatMapping.logo(entry)))
-        val start = ChatStart.of(prompt.pending(PendingSend.newTurn(), restore, stage), project, entry, controls, clock())
-        local.update { it.copy(draft = ComposerDraft(), error = null) }
+        val start = ChatStart.of(prompt.pending(PendingSend.newTurn(), restore, stage), project, entry, controls, ws.hostId, clock())
+        local.update { it.copy(draft = ComposerDraft(), error = null, savedIn = null) }
         _starts.update { it + (start.id to start) }
         _nav.tryEmit(LauncherNav.Starting(start.id))
         viewModelScope.launch {
@@ -332,12 +331,24 @@ class LauncherViewModel(
                     local.update { if (it.picks == l.picks) it.copy(picks = null) else it }
                     _starts.update { all -> all.filterValues { it.startedAs == null } + (start.id to start.copy(startedAs = result.chatId)) }
                 }
-                is NewChatResult.Failed -> {
-                    local.update { it.showing(restore.backBefore(it.draft)).copy(error = result.message ?: "The agent did not start.") }
-                    _starts.update { it - start.id }
-                }
+                is NewChatResult.Failed -> failed(start, l.projectId, project?.name, result.message ?: "The agent did not start.")
             }
         }
+    }
+
+    /**
+     * [start] did not start for [reason]: its message, and what was typed in it since, go back to the
+     * composer of [projectId], where it was sent. Only when that one is on screen is there something to try again.
+     */
+    private suspend fun failed(start: ChatStart, projectId: String?, projectName: String?, reason: String) {
+        val back = start.send.restore.backBefore(drafts?.take(start.draftKey) ?: ComposerDraft())
+        if (drafts == null || local.value.projectId == projectId) {
+            local.update { it.showing(back.backBefore(it.draft)).copy(error = reason, savedIn = null) }
+        } else {
+            drafts.giveBack(DraftKey.of(projectId), back, start.hostId)
+            local.update { if (it.projectId == projectId) it else it.copy(error = null, savedIn = projectName ?: ShellTitles.QUICK_CHAT) }
+        }
+        _starts.update { it - start.id }
     }
 
     /** What a new chat on [entry] runs with. Until the newest chat's own controls arrive, [last] can be an older chat's. */
@@ -366,6 +377,7 @@ class LauncherViewModel(
             )
         }
         val banner = l.error?.let { LauncherBanner.setupFailed(entry?.name ?: "Agent", "Could not start", it) }
+            ?: l.savedIn?.let { LauncherBanner.savedIn(it) }
             ?: ChatMapping.banner(entry)
         return LauncherUiState(
             projectName = project?.name,

@@ -47,6 +47,9 @@ data class LauncherBanner(
         /** `{agent}: {label}` with Retry (`banners.tsx:175-200`). */
         fun setupFailed(agentName: String, label: String, detail: String?) =
             LauncherBanner("$agentName: $label", detail, listOf(BannerAction("Retry")))
+
+        /** A new chat of another [place] did not start. There is nothing to try again here. */
+        fun savedIn(place: String) = LauncherBanner("$place: the chat did not start", "Your message is saved there.")
     }
 }
 

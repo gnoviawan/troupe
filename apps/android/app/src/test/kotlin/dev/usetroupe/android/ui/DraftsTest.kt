@@ -551,10 +551,11 @@ class DraftsTest {
         before.open("c1")
         assertEquals("", before.field.text)
         before.then { up.complete(Unit) }
+        before.then { before.ws.chats.value += Fixtures.chat("c-new", "Write the release notes") }
         before.passes()
         before.kill()
 
-        val after = App(this)
+        val after = App(this, FakeWorkspace(chats = before.ws.chats.value))
         after.home("p-web")
         assertEquals("they are the chat's", "", after.homeField)
         after.open("c-new")

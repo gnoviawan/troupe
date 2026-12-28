@@ -199,16 +199,20 @@ private data class ComposerLocal(
     /** The field holds [draft], which nobody typed there just now. */
     fun showing(draft: ComposerDraft): ComposerLocal = copy(draft = draft, assist = assist.copy(untouched = true))
 
-    fun withOwn(own: ComposerDraft): ComposerLocal = if (editing) copy(setAside = own) else showing(own)
+    fun withOwn(own: ComposerDraft): ComposerLocal = when {
+        own == this.own -> this
+        editing -> copy(setAside = own)
+        else -> showing(own)
+    }
 
     fun edit(sent: ComposerDraft): ComposerLocal = showing(sent).copy(setAside = own)
 
     /** The chat's own draft is back, ahead of what the edit left in the field. */
     fun editEnded(): ComposerLocal = setAside?.let { showing(it.backBefore(draft)).copy(setAside = null) } ?: this
 
-    /** A message that did not go out is back, ahead of what was typed since. */
+    /** A message that did not go out is back, ahead of what was typed since. A sent one being edited stays in the field. */
     fun with(back: Returned): ComposerLocal =
-        (back.draft?.let { showing(it.backBefore(draft)) } ?: this).copy(localError = back.message, localErrorTitle = back.title)
+        (back.draft?.let { withOwn(it.backBefore(own)) } ?: this).copy(localError = back.message, localErrorTitle = back.title)
 }
 
 /** The work surface state this device owns: which diffs the user opened, stops in flight. */
@@ -671,8 +675,10 @@ class ChatViewModel(
 
     /** The chat behind [start] exists now: its message moves there, and so does the screen that shows it. */
     private fun takeOver(start: ChatStart, chatId: SessionId) {
-        if (takenOver.add(start.id)) pendings.update { it + (chatId.value to start.send.sentAt(clock())) }
-        if (this.chatId.value == start.id) follow(chatId)
+        val first = takenOver.add(start.id)
+        if (first) pendings.update { it + (chatId.value to start.send.sentAt(clock())) }
+        if (this.chatId.value == start.id) return follow(chatId)
+        if (first && drafts != null) viewModelScope.launch { drafts.move(listOf(start.draftKey), DraftKey.Chat(start.hostId, chatId.value)) }
     }
 
     /**
@@ -722,9 +728,7 @@ class ChatViewModel(
         if (previous != null && previous != id) sessions.workspace.value?.closeTranscript(SessionId(previous))
         chatId.value = id
         val back = id?.let { returned.remove(it) }
-        // The new session takes the draft along.
-        if (continuing) local.value.draftOf?.let { drafts?.changed(it, ComposerDraft()) }
-        val kept = if (continuing) local.value.copy(draftOf = null) else ComposerLocal(dismissedError = id?.let(refused::get))
+        val kept = if (continuing) local.value else ComposerLocal(dismissedError = id?.let(refused::get))
         local.value = if (back == null) kept else kept.with(back)
         workLocal.update { it.copy(stopping = emptySet()) }
         older.value = OlderHistoryPhase.Idle
@@ -735,19 +739,14 @@ class ChatViewModel(
             // The host has no such chat yet: nothing to load, remember or resubscribe.
             modelSource.value = MutableStateFlow(TranscriptModel(SessionId(id), hasOlder = false))
             opening.value = ChatMapping.Opening.Open
+            starts.value[id]?.let { start -> openJob = viewModelScope.launch { holdDraft(start.draftKey, flowOf(emptyList())) } }
             return
         }
         if (!continuing || modelSource.value == null) opening.value = ChatMapping.Opening.Loading
         openJob = viewModelScope.launch {
             val ws = sessions.workspace.filterNotNull().first()
             sessions.setVisibleChats(ws.hostId, listOf(SessionId(id)))
-            if (drafts != null) {
-                launch {
-                    val key = DraftKey.Chat(ws.hostId, id)
-                    val own = drafts.load(key)
-                    local.update { (if (own == null) it else it.withOwn(own.backBefore(it.own))).copy(draftOf = key) }
-                }
-            }
+            launch { holdDraft(DraftKey.Chat(ws.hostId, id), earlierNames(ws, id)) }
             // Beside the open, not before it: a chat closed lately opens without waiting for the disk.
             launch {
                 try {
@@ -779,11 +778,29 @@ class ChatViewModel(
         open(forward.value, continuing = true)
     }
 
-    /** The composer's draft of the chat on screen, taken: a new chat that did not start leaves the screen with it. */
-    fun takeDraft(): ComposerDraft {
-        val draft = local.value.draft
-        local.update { it.copy(draft = ComposerDraft()) }
-        return draft
+    /**
+     * Shows the unsent message of [key], the chat on screen, and keeps it from here on. What waits
+     * under the names the chat had before ([earlier]) moves there, also when one turns up later.
+     */
+    private suspend fun holdDraft(key: DraftKey, earlier: Flow<List<DraftKey>>) {
+        if (drafts == null) return
+        earlier.distinctUntilChanged().collect { names ->
+            // A chat that goes on under a new id kept what is on screen under the old one until now.
+            val own = drafts.move((names + listOfNotNull(local.value.draftOf)).distinct() - key, key)
+            local.update { l ->
+                when {
+                    own.isBlank -> l
+                    l.draftOf == null -> l.withOwn(own.backBefore(l.own))
+                    else -> l.withOwn(own)
+                }.copy(draftOf = key)
+            }
+        }
+    }
+
+    /** What the drafts of the chat [id] were kept under before: the sessions it goes on from, and its start. */
+    private fun earlierNames(ws: HostWorkspace, id: String): Flow<List<DraftKey>> = ws.chats.map { chats ->
+        val sessions = chats.firstOrNull { it.id.value == id }?.chainIds.orEmpty()
+        listOfNotNull(starts.value.startOf(id)?.draftKey) + sessions.map { DraftKey.Chat(ws.hostId, it.value) }
     }
 
     /** Reload: drop the transcript and open it from the host again. */

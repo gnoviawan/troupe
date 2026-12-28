@@ -40,6 +40,7 @@ class DraftKeeper(
     private val waiting = LinkedHashMap<DraftKey, Kept>()
     private val saves = HashMap<DraftKey, Job>()
     private val lock = Mutex()
+    private val moves = Mutex()
 
     /** Each host's chats, once it listed them, and the ones it had and deleted. */
     private val listed = HashMap<String, Set<String>>()
@@ -57,18 +58,44 @@ class DraftKeeper(
         save(key, if (draft.isBlank) 0 else saveAfterMs)
     }
 
-    /** Puts [message], which did not reach its chat, back before what is typed there now. */
-    suspend fun giveBack(key: DraftKey.Chat, message: ComposerDraft) {
-        val stored = load(key)
-        val typed = waiting[key]?.draft ?: stored ?: ComposerDraft()
-        changed(key, message.backBefore(typed))
+    /** Puts [message], which did not go out, back before what is typed there now. [host] as in [changed]. */
+    suspend fun giveBack(key: DraftKey, message: ComposerDraft, host: String? = null) {
+        val typed = load(key) ?: ComposerDraft()
+        changed(key, message.backBefore(typed), host)
         _rewritten.emit(key)
     }
 
-    /** The unsent message of [key], as it was last typed. */
+    /** The unsent message of [key], which leaves it. */
+    suspend fun take(key: DraftKey): ComposerDraft {
+        val draft = load(key) ?: return ComposerDraft()
+        changed(key, ComposerDraft())
+        _rewritten.emit(key)
+        return draft
+    }
+
+    /**
+     * Puts what waits under [from], the oldest first, before the unsent message of [to], and returns
+     * what is there then. [to] is written before [from] goes, so the words outlive the app at any moment.
+     */
+    suspend fun move(from: Collection<DraftKey>, to: DraftKey): ComposerDraft = moves.withLock {
+        val stored = (from + to).associateWith { load(it) }
+        // Typed or sent while the disk was read: that counts.
+        fun now(key: DraftKey) = waiting[key]?.draft ?: stored[key] ?: ComposerDraft()
+        val moved = from.filterNot { now(it).isBlank }
+        if (moved.isEmpty()) return@withLock now(to)
+        val all = (moved + to).map(::now).reduce(ComposerDraft::backBefore)
+        changed(to, all, moved.firstNotNullOfOrNull { it.hostId })
+        save(to, 0)
+        moved.forEach { changed(it, ComposerDraft()) }
+        // Not waited for: the caller goes on with [all] before anything else is typed.
+        scope.launch { _rewritten.emit(to) }
+        all
+    }
+
+    /** The unsent message of [key], as it is now. */
     suspend fun load(key: DraftKey): ComposerDraft? {
-        waiting[key]?.let { return it.draft.takeUnless(ComposerDraft::isBlank) }
-        return lock.withLock { orNull { store.read(key) } }
+        val stored = if (key in waiting) null else lock.withLock { orNull { store.read(key) } }
+        return (waiting[key]?.draft ?: stored)?.takeUnless(ComposerDraft::isBlank)
     }
 
     /** The app leaves the screen, so it can be killed from now on. */
@@ -89,10 +116,12 @@ class DraftKeeper(
 
     /**
      * Drops the drafts typed for computers that are not in [saved] any more, and every draft when none
-     * is left. The first list comes at the start of the app, and the old drafts go then too.
+     * is left. The first list comes at the start of the app, and the old drafts go then too. What was
+     * typed in a new chat that was still starting when the app died goes to its project before that.
      */
     fun followComputers(saved: Flow<Set<String>>) {
         scope.launch {
+            stored().keys.filterIsInstance<DraftKey.Start>().filter { it !in waiting }.forEach { move(listOf(it), it.target) }
             saved.distinctUntilChanged().collect { hosts ->
                 val typedFor = stored() + waiting.mapValues { it.value.host }
                 for ((key, host) in typedFor) {
