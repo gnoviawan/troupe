@@ -67,8 +67,18 @@ fn push_files(block: &mut String, files: &[Given]) {
         let name = one_line(&file.name);
         let size = size_text(file.size);
         match path {
-            // The name was cleaned when it came, so the path is as on disk.
-            Some(path) => block.push_str(&format!("- `{path}` ({}, {size})\n", file.mime_type)),
+            Some(path) => {
+                // The user may speak of it by the name it had.
+                let sent_as = if file.has_plain_name() {
+                    String::new()
+                } else {
+                    format!("{name}, ")
+                };
+                block.push_str(&format!(
+                    "- `{path}` ({sent_as}{}, {size})\n",
+                    file.mime_type
+                ));
+            }
             None => block.push_str(&format!(
                 "- {name} ({size}): it could not be put in your folder. Say so to the user.\n"
             )),

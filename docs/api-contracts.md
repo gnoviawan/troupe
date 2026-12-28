@@ -2352,8 +2352,9 @@ for one window as in `GET /fs/raw`, behind the same sign-in. Only a file that a 
 group has is found. A picture has its own type; everything else is `application/octet-stream`
 with `Content-Disposition: attachment`.
 
-Every member that is asked gets a copy in its home folder, `groups/<groupId>/files/`, and an agent
-that takes pictures gets those of the message with its prompt. A member that is asked later is told
+Every member that is asked gets a copy in its home folder, `groups/<groupId>/files/`. Its name
+there has only letters, digits, `.`, `-` and `_`, because an agent puts it into a shell; the
+member is told the name the person gave it too. An agent that takes pictures gets those of the message with its prompt. A member that is asked later is told
 of the files of the messages it missed and gets copies of the newest 8. A hand-off brings the files
 of the message it is about. A copy the member changed is its own and is never deleted.
 

@@ -63,7 +63,13 @@ impl RoomFile {
     /// The name of its copies. The id keeps two files of one name apart.
     #[must_use]
     pub fn copy_name(&self) -> String {
-        format!("{}-{}", cut(&self.id, 8), self.name)
+        format!("{}-{}", cut(&self.id, 8), plain_name(&self.name))
+    }
+
+    /// Whether its copies are called as the person called it.
+    #[must_use]
+    pub fn has_plain_name(&self) -> bool {
+        plain_name(&self.name) == self.name
     }
 }
 
@@ -99,11 +105,39 @@ pub fn clean_name(raw: &str) -> String {
     }
 }
 
-/// Marks that change how a name reads without being seen.
+/// `name` as a file is called in a member's home. An agent puts the path into a
+/// shell, and whoever made the file chose its name, so only letters of every
+/// script, digits, `.`, `-` and `_` stay.
+fn plain_name(name: &str) -> String {
+    let mut plain = String::with_capacity(name.len());
+    for c in name.chars() {
+        // An accent may be a character of its own, behind its letter.
+        let is_accent = matches!(c, '\u{300}'..='\u{36f}') && !plain.is_empty();
+        if c.is_alphanumeric() || c == '_' || is_accent {
+            plain.push(c);
+        } else if c == '.' {
+            plain.truncate(plain.trim_end_matches('-').len());
+            if plain.is_empty() {
+                plain.push_str("file");
+            }
+            plain.push('.');
+        } else if !plain.is_empty() && !plain.ends_with(['-', '.']) {
+            plain.push('-');
+        }
+    }
+    plain.truncate(plain.trim_end_matches(['-', '.']).len());
+    if plain.is_empty() {
+        return "file".to_string();
+    }
+    plain
+}
+
+/// Marks that change how a name reads without being seen. A model reads the tag
+/// characters, from U+E0000 on.
 fn is_unseen(c: char) -> bool {
     matches!(
         c,
-        '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}'
+        '\u{ad}' | '\u{61c}' | '\u{e0000}'..='\u{e007f}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}'
             | '\u{feff}'
     )
 }
