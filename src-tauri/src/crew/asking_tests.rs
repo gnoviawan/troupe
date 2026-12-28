@@ -666,7 +666,9 @@ fn what_a_member_does_for_a_group_does_not_change_what_its_own_chat_says() {
     saw("own", false, "own-turn");
     saw("own", true, "group-turn");
     let seen = |own: &str, group: &str| (own.to_string(), group.to_string());
-    assert_eq!(modes(&state), seen("own-turn", "group-turn"));
+    let before = modes(&state);
+    assert_eq!(before.0, "own-turn");
+    assert_ne!(before.1, "group-turn", "its own chat is not the group's");
 
     state.place_chats.push(crate::crew::place::PlaceChat {
         chat_id: "for-shop".into(),
@@ -680,7 +682,7 @@ fn what_a_member_does_for_a_group_does_not_change_what_its_own_chat_says() {
     saw("for-shop", true, "shop-turn");
     assert_eq!(modes(&state), seen("own-turn", "shop-turn"));
     asking.forget("for-shop");
-    assert_ne!(modes(&state).1, "group-turn", "that was another chat");
+    assert_eq!(modes(&state), before);
 
     state.members[0].approvals = SubagentApprovals::AllowAll;
     let not_set = |mode: &str| NotSet {

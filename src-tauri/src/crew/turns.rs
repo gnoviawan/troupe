@@ -229,11 +229,17 @@ impl CrewStore {
             return None;
         };
         let notes = memory.ok().map(|memory| {
-            let escaped = escape_troupe_tags(&memory.text);
+            let hire = (admitted.member.to_string(), admitted.hire);
+            let (told, left_out) = self.tellable(&hire, &seat.place, &memory);
+            let escaped = escape_troupe_tags(&told);
             let (text, is_cut) = tail_within_cap(&escaped, super::memory::MAX_MEMORY_BYTES);
             Notes {
                 text: text.to_string(),
                 truncated: memory.truncated || is_cut,
+                left_out: left_out
+                    .iter()
+                    .map(|line| escape_troupe_tags(line))
+                    .collect(),
             }
         });
         let place = seat.place.group().and_then(|id| {

@@ -628,6 +628,41 @@
       "required": ["chatId", "place", "ended"],
       "type": "object"
     },
+    "CrewMemberSkills": {
+      "description": "The skills of one member: an entry of [`CrewSkills`], and the reply to\n`crew_skill_set`.",
+      "properties": {
+        "lastUses": {
+          "description": "At most the newest 50, the oldest of them first.",
+          "items": {
+            "$ref": "#/$defs/CrewSkillUse"
+          },
+          "type": "array"
+        },
+        "learns": {
+          "description": "The member may write down by itself how the user wants work done.",
+          "type": "boolean"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "offers": {
+          "description": "The open ones, and those that were closed in the last 30 days. The\noldest first.",
+          "items": {
+            "$ref": "#/$defs/CrewSkillOffer"
+          },
+          "type": "array"
+        },
+        "skills": {
+          "description": "The oldest first.",
+          "items": {
+            "$ref": "#/$defs/CrewSkill"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["memberId", "learns", "skills", "offers", "lastUses"],
+      "type": "object"
+    },
     "CrewNoteBy": {
       "description": "Who changed a note, as far as the host can tell: the member, in the chat\nthat is named beside it, or a person on the page with the notes. `unclear`\nwhen two chats of the member worked in the same moment; only the time is\nknown then.",
       "enum": ["member", "user", "unclear"],
@@ -740,6 +775,13 @@
         "memberId": {
           "type": "string"
         },
+        "onlyIn": {
+          "description": "The groups that keep the note to themselves, as it stands after the\nchange: it is told only in the one that is there, and nowhere when that\none is gone or there are two. Absent for a note that counts everywhere,\nand from older hosts.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "rev": {
           "description": "Higher for each later change of any entry. Of two with one `id` the\nhigher one counts.",
           "format": "uint64",
@@ -814,6 +856,504 @@
         }
       },
       "required": ["chatId", "memberId", "home"],
+      "type": "object"
+    },
+    "CrewSkill": {
+      "description": "One skill in the list of a member, without its steps.",
+      "properties": {
+        "fileChanged": {
+          "description": "Its file is not as the host wrote it. The words here still count until\n`crew_skill_file` says which ones do.",
+          "type": "boolean"
+        },
+        "from": {
+          "$ref": "#/$defs/CrewNoteFrom",
+          "description": "Where it was learned, or that a person wrote it."
+        },
+        "givenBy": {
+          "description": "The member it is a copy from.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastUsedAt": {
+          "description": "Epoch ms.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "on": {
+          "description": "The member follows it.",
+          "type": "boolean"
+        },
+        "onlyIn": {
+          "description": "The group it is used in and nowhere else: it was learned there, and the\ngroup keeps to itself or was deleted. A deleted one is no longer in the\nCrew view, and the skill is off.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The folder of its SKILL.md, below the home of the member.",
+          "type": "string"
+        },
+        "rev": {
+          "description": "Higher after each change of its words: the `base` of the next one.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "uses": {
+          "description": "How often the member opened it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "when": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "rev", "name", "when", "on", "from", "uses", "fileChanged", "path"],
+      "type": "object"
+    },
+    "CrewSkillAnswerPayload": {
+      "description": "Payload of `crew_skill_answer`: what a person says to an offer.",
+      "properties": {
+        "fields": {
+          "$ref": "#/$defs/CrewSkillFields",
+          "description": "The words as the person changed them before keeping it."
+        },
+        "keep": {
+          "type": "boolean"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "offerId": {
+          "type": "string"
+        }
+      },
+      "required": ["memberId", "offerId", "keep"],
+      "type": "object"
+    },
+    "CrewSkillChange": {
+      "description": "One change of one skill: an entry of `changes` in [`CrewSkills`], and the\nreply to `crew_skill_undo` and `crew_skill_delete`.",
+      "properties": {
+        "added": {
+          "description": "The lines that are new: all of them on a `learned` one. Empty on a\n`deleted` one, when only the order changed, and on all but the newest 20\nchanges of a member.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "because": {
+          "description": "What the user wrote that led to it, word for word.",
+          "type": "string"
+        },
+        "canUndo": {
+          "description": "`undone` can be set to the other value: the skill is as this change left\nit, and there is room for it.",
+          "type": "boolean"
+        },
+        "from": {
+          "$ref": "#/$defs/CrewNoteFrom",
+          "description": "`by` is `user` when a person wrote, kept or deleted it."
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/CrewSkillChangeKind"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "name": {
+          "description": "What the skill was called after the change.",
+          "type": "string"
+        },
+        "removed": {
+          "description": "The lines that went. Empty like `added`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rev": {
+          "description": "Higher after each undo. Of two with one `id` the higher one counts.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "skillId": {
+          "type": "string"
+        },
+        "undone": {
+          "description": "Somebody took the change back.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "rev",
+        "memberId",
+        "skillId",
+        "name",
+        "kind",
+        "added",
+        "removed",
+        "from",
+        "undone",
+        "canUndo"
+      ],
+      "type": "object"
+    },
+    "CrewSkillChangeKind": {
+      "description": "What a change did.",
+      "enum": ["learned", "changed", "deleted", "unknown"],
+      "type": "string"
+    },
+    "CrewSkillDetail": {
+      "description": "All of one skill: the reply to `crew_skill_get`, `crew_skill_write` and\n`crew_skill_file`.",
+      "properties": {
+        "because": {
+          "description": "What the user wrote when the member learned it, word for word.",
+          "type": "string"
+        },
+        "earlier": {
+          "description": "At most 5, the newest first.",
+          "items": {
+            "$ref": "#/$defs/CrewSkillVersion"
+          },
+          "type": "array"
+        },
+        "fileText": {
+          "description": "What its file says. Only with `fileChanged`, and only when it can be\nread as text.",
+          "type": "string"
+        },
+        "skill": {
+          "$ref": "#/$defs/CrewSkill"
+        },
+        "text": {
+          "$ref": "#/$defs/CrewSkillText"
+        }
+      },
+      "required": ["skill", "text", "earlier"],
+      "type": "object"
+    },
+    "CrewSkillFields": {
+      "description": "The words of a skill as a person sends them. The host knows whose each line\nis: one that stays as it was keeps its owner, any other is the person's.\nEmpty lines are left out.",
+      "properties": {
+        "lookOut": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "when": {
+          "type": "string"
+        }
+      },
+      "required": ["name", "when", "steps", "lookOut"],
+      "type": "object"
+    },
+    "CrewSkillFilePayload": {
+      "description": "Payload of `crew_skill_file`: which words count after the file was changed\noutside.",
+      "properties": {
+        "memberId": {
+          "type": "string"
+        },
+        "skillId": {
+          "type": "string"
+        },
+        "take": {
+          "description": "`true` takes the words of the file, `false` writes ours back.",
+          "type": "boolean"
+        }
+      },
+      "required": ["memberId", "skillId", "take"],
+      "type": "object"
+    },
+    "CrewSkillLine": {
+      "description": "One line of a skill: a step, or something to look out for.",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/CrewSkillLineBy"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": ["text", "by"],
+      "type": "object"
+    },
+    "CrewSkillLineBy": {
+      "description": "Whose words a line of a skill are. A member never changes one of the user's\nwithout asking.",
+      "enum": ["member", "user"],
+      "type": "string"
+    },
+    "CrewSkillOffer": {
+      "description": "A skill, or a change of one, that a member suggests: an entry of `offers`,\nand the reply to `crew_skill_answer`.",
+      "properties": {
+        "added": {
+          "description": "The lines that are not in the skill it changes.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "because": {
+          "description": "What the user wrote, word for word, when that is what it goes back to.",
+          "type": "string"
+        },
+        "closedAt": {
+          "description": "When it was closed (epoch ms).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "$ref": "#/$defs/CrewNoteFrom"
+        },
+        "id": {
+          "type": "string"
+        },
+        "removed": {
+          "description": "The lines of that skill that would go.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skillId": {
+          "description": "The skill it changes. On a new one absent until it is kept.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/CrewSkillOfferState"
+        },
+        "text": {
+          "$ref": "#/$defs/CrewSkillText"
+        },
+        "why": {
+          "$ref": "#/$defs/CrewSkillWhy"
+        }
+      },
+      "required": ["id", "text", "added", "removed", "why", "from", "state"],
+      "type": "object"
+    },
+    "CrewSkillOfferState": {
+      "description": "What became of an offer. Only an `open` one can be answered. `gone` when the\nskill it is about was changed or deleted meanwhile.",
+      "enum": ["open", "kept", "refused", "gone"],
+      "type": "string"
+    },
+    "CrewSkillPayload": {
+      "description": "Payload of `crew_skill_get` and `crew_skill_delete`.",
+      "properties": {
+        "memberId": {
+          "type": "string"
+        },
+        "skillId": {
+          "type": "string"
+        }
+      },
+      "required": ["memberId", "skillId"],
+      "type": "object"
+    },
+    "CrewSkillRefusal": {
+      "description": "Why a change of a skill was refused.",
+      "enum": [
+        "missing",
+        "tooLong",
+        "tooMany",
+        "notOneLine",
+        "mayHoldSecret",
+        "nameTaken",
+        "tooManyOn",
+        "full",
+        "groupIsGone",
+        "changedSince",
+        "offerClosed",
+        "unreadableFile",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "CrewSkillRefused": {
+      "description": "The `details` of a refused skill command, with `VALIDATION_ERROR` or\n`REVISION_CONFLICT`.",
+      "properties": {
+        "current": {
+          "$ref": "#/$defs/CrewSkillDetail",
+          "description": "The skill as it is now, with `changedSince` on `crew_skill_write`."
+        },
+        "field": {
+          "description": "The field of [`CrewSkillFields`] it is about.",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/CrewSkillRefusal"
+        },
+        "skillId": {
+          "description": "The skill that has the name, with `nameTaken`.",
+          "type": "string"
+        }
+      },
+      "required": ["reason"],
+      "type": "object"
+    },
+    "CrewSkillSetPayload": {
+      "description": "Payload of `crew_skill_set`: exactly one of `on` and `everywhere`, with\n`skillId`, or `learns` without it.",
+      "properties": {
+        "everywhere": {
+          "description": "Use it also outside the group in `onlyIn`.",
+          "type": "boolean"
+        },
+        "learns": {
+          "type": "boolean"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "skillId": {
+          "type": "string"
+        }
+      },
+      "required": ["memberId"],
+      "type": "object"
+    },
+    "CrewSkillText": {
+      "description": "The words of a skill.",
+      "properties": {
+        "lookOut": {
+          "description": "At most 6, each of 1 to 240 characters.",
+          "items": {
+            "$ref": "#/$defs/CrewSkillLine"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "What the work is called, 1 to 60 characters.",
+          "type": "string"
+        },
+        "steps": {
+          "description": "1 to 12, each of 1 to 240 characters.",
+          "items": {
+            "$ref": "#/$defs/CrewSkillLine"
+          },
+          "type": "array"
+        },
+        "when": {
+          "description": "When the member uses it, 1 to 120 characters.",
+          "type": "string"
+        }
+      },
+      "required": ["name", "when", "steps", "lookOut"],
+      "type": "object"
+    },
+    "CrewSkillUndoPayload": {
+      "description": "Payload of `crew_skill_undo`: take a change back, or put it in place again.",
+      "properties": {
+        "changeId": {
+          "description": "The `id` of a [`CrewSkillChange`].",
+          "type": "string"
+        },
+        "undone": {
+          "type": "boolean"
+        }
+      },
+      "required": ["changeId", "undone"],
+      "type": "object"
+    },
+    "CrewSkillUse": {
+      "description": "One time a member opened a skill for its work.",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/CrewNoteFrom"
+        },
+        "name": {
+          "description": "What it was called then.",
+          "type": "string"
+        },
+        "skillId": {
+          "type": "string"
+        }
+      },
+      "required": ["skillId", "name", "from"],
+      "type": "object"
+    },
+    "CrewSkillVersion": {
+      "description": "The words of a skill before one of its changes.",
+      "properties": {
+        "text": {
+          "$ref": "#/$defs/CrewSkillText"
+        },
+        "until": {
+          "description": "When other words took their place (epoch ms).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["until", "text"],
+      "type": "object"
+    },
+    "CrewSkillWhy": {
+      "description": "Why the host asks before it saves what a member wants to keep.",
+      "enum": ["ownIdea", "yourLine", "newAddress", "afterUndo", "privateGroup", "unknown"],
+      "type": "string"
+    },
+    "CrewSkillWritePayload": {
+      "description": "Payload of `crew_skill_write`: a person writes a new skill, or changes one.",
+      "properties": {
+        "base": {
+          "description": "The `rev` the change was made over. Goes with `skillId`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fields": {
+          "$ref": "#/$defs/CrewSkillFields"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "skillId": {
+          "description": "Absent for a new one.",
+          "type": "string"
+        }
+      },
+      "required": ["memberId", "fields"],
+      "type": "object"
+    },
+    "CrewSkills": {
+      "description": "The `skills` scope of the `crew` watch: the state, and every delta whole. A\nmember who is not named has no skills, and learns.",
+      "properties": {
+        "changes": {
+          "description": "The newest 100 of each member, the oldest first.",
+          "items": {
+            "$ref": "#/$defs/CrewSkillChange"
+          },
+          "type": "array"
+        },
+        "members": {
+          "items": {
+            "$ref": "#/$defs/CrewMemberSkills"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["members", "changes"],
       "type": "object"
     },
     "CrewWork": {
@@ -4115,6 +4655,13 @@
         "crew_rule_offers",
         "crew_rule_offer_answer",
         "crew_done_alone",
+        "crew_skill_get",
+        "crew_skill_write",
+        "crew_skill_set",
+        "crew_skill_answer",
+        "crew_skill_undo",
+        "crew_skill_file",
+        "crew_skill_delete",
         "crew_member_upsert",
         "crew_member_let_go",
         "crew_group_upsert",
@@ -4134,6 +4681,7 @@
         "crew_member_open_chat",
         "crew_member_memory",
         "crew_member_memory_add",
+        "crew_member_memory_everywhere",
         "crew_member_memory_remove",
         "crew_remembered_set",
         "list_claude_accounts",

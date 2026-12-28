@@ -177,6 +177,15 @@ pub fn protocol_schema() -> Value {
     add::<ws::BackgroundCommandList>(g);
     add::<ws::CrewMemberChat>(g);
     add::<ws::CrewRetainedChat>(g);
+    add::<ws::CrewSkills>(g);
+    add::<ws::CrewSkillDetail>(g);
+    add::<ws::CrewSkillRefused>(g);
+    add::<ws::CrewSkillPayload>(g);
+    add::<ws::CrewSkillWritePayload>(g);
+    add::<ws::CrewSkillSetPayload>(g);
+    add::<ws::CrewSkillAnswerPayload>(g);
+    add::<ws::CrewSkillUndoPayload>(g);
+    add::<ws::CrewSkillFilePayload>(g);
     add::<ws::CrewRemembered>(g);
     add::<ws::CrewRememberedSetPayload>(g);
     add::<ws::CrewWorksWatchState>(g);

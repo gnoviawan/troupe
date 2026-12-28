@@ -2973,6 +2973,41 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_member_memory_everywhere",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew_member_memory_everywhere",
+      "type": "crew_member_memory_everywhere",
+      "payload": {
+        "memberId": "ana",
+        "noteId": "note-1"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_member_memory_everywhere",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew_member_memory_everywhere",
+      "ok": true,
+      "payload": {
+        "notes": [
+          {
+            "id": "note-1",
+            "text": "Remember this",
+            "addedAt": 1766106000
+          }
+        ],
+        "file": "MEMORY.md",
+        "truncated": false
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_member_memory_remove",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew.rs",
@@ -5196,6 +5231,126 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_skill_get",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_get",
+      "type": "crew_skill_get",
+      "payload": {
+        "memberId": "ana",
+        "skillId": "skill-1"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_skill_write",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_write",
+      "type": "crew_skill_write",
+      "payload": {
+        "memberId": "ana",
+        "skillId": "skill-1",
+        "base": 1,
+        "fields": {
+          "name": "Monthly invoices",
+          "when": "The month ends and the invoices go out",
+          "steps": [
+            "Take the list from the sheet Orders, this month only.",
+            "Put the total on top."
+          ],
+          "lookOut": ["Send nothing on a Sunday."]
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_skill_set",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_set",
+      "type": "crew_skill_set",
+      "payload": {
+        "memberId": "ana",
+        "skillId": "skill-1",
+        "on": true
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_skill_answer",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_answer",
+      "type": "crew_skill_answer",
+      "payload": {
+        "memberId": "ana",
+        "offerId": "offer-1",
+        "keep": true,
+        "fields": {
+          "name": "Monthly invoices",
+          "when": "The month ends and the invoices go out",
+          "steps": [
+            "Take the list from the sheet Orders, this month only.",
+            "Put the total on top."
+          ],
+          "lookOut": ["Send nothing on a Sunday."]
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_skill_undo",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_undo",
+      "type": "crew_skill_undo",
+      "payload": {
+        "changeId": "change-2",
+        "undone": true
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_skill_file",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_file",
+      "type": "crew_skill_file",
+      "payload": {
+        "memberId": "ana",
+        "skillId": "skill-1",
+        "take": true
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_skill_delete",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_delete",
+      "type": "crew_skill_delete",
+      "payload": {
+        "memberId": "ana",
+        "skillId": "skill-1"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_done_alone",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_offers.rs",
@@ -5560,6 +5715,559 @@
   },
   {
     "file": "ws-reply.json",
+    "name": "crew_skill_get",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_get",
+      "ok": true,
+      "payload": {
+        "skill": {
+          "id": "skill-1",
+          "rev": 2,
+          "name": "Monthly invoices",
+          "when": "The month ends and the invoices go out",
+          "on": true,
+          "from": {
+            "by": "member",
+            "at": 1766106003000,
+            "chatId": "chat-ana",
+            "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+            "place": {
+              "kind": "personal"
+            }
+          },
+          "uses": 4,
+          "lastUsedAt": 1766192003000,
+          "fileChanged": false,
+          "path": "skills/monthly-invoices"
+        },
+        "text": {
+          "name": "Monthly invoices",
+          "when": "The month ends and the invoices go out",
+          "steps": [
+            {
+              "text": "Take the list from the sheet Orders, this month only.",
+              "by": "member"
+            },
+            {
+              "text": "Put the total on top.",
+              "by": "user"
+            }
+          ],
+          "lookOut": [
+            {
+              "text": "Send nothing on a Sunday.",
+              "by": "member"
+            }
+          ]
+        },
+        "because": "the total has to be on top",
+        "earlier": [
+          {
+            "until": 1766192403000,
+            "text": {
+              "name": "Monthly invoices",
+              "when": "The month ends and the invoices go out",
+              "steps": [
+                {
+                  "text": "Take the list from the sheet Orders, this month only.",
+                  "by": "member"
+                },
+                {
+                  "text": "Put the total at the end.",
+                  "by": "member"
+                }
+              ],
+              "lookOut": [
+                {
+                  "text": "Send nothing on a Sunday.",
+                  "by": "member"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_skill_write",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_write",
+      "ok": true,
+      "payload": {
+        "skill": {
+          "id": "skill-1",
+          "rev": 2,
+          "name": "Monthly invoices",
+          "when": "The month ends and the invoices go out",
+          "on": true,
+          "from": {
+            "by": "member",
+            "at": 1766106003000,
+            "chatId": "chat-ana",
+            "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+            "place": {
+              "kind": "personal"
+            }
+          },
+          "uses": 4,
+          "lastUsedAt": 1766192003000,
+          "fileChanged": false,
+          "path": "skills/monthly-invoices"
+        },
+        "text": {
+          "name": "Monthly invoices",
+          "when": "The month ends and the invoices go out",
+          "steps": [
+            {
+              "text": "Take the list from the sheet Orders, this month only.",
+              "by": "member"
+            },
+            {
+              "text": "Put the total on top.",
+              "by": "user"
+            }
+          ],
+          "lookOut": [
+            {
+              "text": "Send nothing on a Sunday.",
+              "by": "member"
+            }
+          ]
+        },
+        "because": "the total has to be on top",
+        "earlier": [
+          {
+            "until": 1766192403000,
+            "text": {
+              "name": "Monthly invoices",
+              "when": "The month ends and the invoices go out",
+              "steps": [
+                {
+                  "text": "Take the list from the sheet Orders, this month only.",
+                  "by": "member"
+                },
+                {
+                  "text": "Put the total at the end.",
+                  "by": "member"
+                }
+              ],
+              "lookOut": [
+                {
+                  "text": "Send nothing on a Sunday.",
+                  "by": "member"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_skill_set",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_set",
+      "ok": true,
+      "payload": {
+        "memberId": "ana",
+        "learns": true,
+        "skills": [
+          {
+            "id": "skill-1",
+            "rev": 2,
+            "name": "Monthly invoices",
+            "when": "The month ends and the invoices go out",
+            "on": true,
+            "from": {
+              "by": "member",
+              "at": 1766106003000,
+              "chatId": "chat-ana",
+              "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+              "place": {
+                "kind": "personal"
+              }
+            },
+            "uses": 4,
+            "lastUsedAt": 1766192003000,
+            "fileChanged": false,
+            "path": "skills/monthly-invoices"
+          },
+          {
+            "id": "skill-2",
+            "rev": 1,
+            "name": "Shop window",
+            "when": "The shop gets a new window",
+            "on": true,
+            "onlyIn": "shop",
+            "from": {
+              "by": "member",
+              "at": 1766109003000,
+              "chatId": "chat-ana-shop",
+              "turnId": "crew-77aa7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+              "place": {
+                "kind": "group",
+                "id": "shop"
+              }
+            },
+            "givenBy": "ben",
+            "uses": 0,
+            "fileChanged": true,
+            "path": "skills/shop-window"
+          }
+        ],
+        "offers": [],
+        "lastUses": []
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_skill_answer",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_answer",
+      "ok": true,
+      "payload": {
+        "id": "offer-1",
+        "skillId": "skill-1",
+        "text": {
+          "name": "Monthly invoices",
+          "when": "The month ends and the invoices go out",
+          "steps": [
+            {
+              "text": "Take the list from the sheet Orders, this month only.",
+              "by": "member"
+            },
+            {
+              "text": "Put the total on page 2.",
+              "by": "member"
+            }
+          ],
+          "lookOut": [
+            {
+              "text": "Send nothing on a Sunday.",
+              "by": "member"
+            }
+          ]
+        },
+        "added": ["Put the total on page 2."],
+        "removed": ["Put the total on top."],
+        "because": "put it on page 2",
+        "why": "yourLine",
+        "from": {
+          "by": "member",
+          "at": 1766109003000,
+          "chatId": "chat-ana-shop",
+          "turnId": "crew-77aa7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+          "place": {
+            "kind": "group",
+            "id": "shop"
+          }
+        },
+        "state": "kept",
+        "closedAt": 1766192403000
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_skill_undo",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_undo",
+      "ok": true,
+      "payload": {
+        "id": "change-2",
+        "rev": 3,
+        "memberId": "ana",
+        "skillId": "skill-1",
+        "name": "Monthly invoices",
+        "kind": "changed",
+        "added": ["Put the total on top."],
+        "removed": ["Put the total at the end."],
+        "because": "the total has to be on top",
+        "from": {
+          "by": "member",
+          "at": 1766106003000,
+          "chatId": "chat-ana",
+          "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+          "place": {
+            "kind": "personal"
+          }
+        },
+        "undone": true,
+        "canUndo": true
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_skill_file",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_file",
+      "ok": true,
+      "payload": {
+        "skill": {
+          "id": "skill-1",
+          "rev": 2,
+          "name": "Monthly invoices",
+          "when": "The month ends and the invoices go out",
+          "on": true,
+          "from": {
+            "by": "member",
+            "at": 1766106003000,
+            "chatId": "chat-ana",
+            "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+            "place": {
+              "kind": "personal"
+            }
+          },
+          "uses": 4,
+          "lastUsedAt": 1766192003000,
+          "fileChanged": false,
+          "path": "skills/monthly-invoices"
+        },
+        "text": {
+          "name": "Monthly invoices",
+          "when": "The month ends and the invoices go out",
+          "steps": [
+            {
+              "text": "Take the list from the sheet Orders, this month only.",
+              "by": "member"
+            },
+            {
+              "text": "Put the total on top.",
+              "by": "user"
+            }
+          ],
+          "lookOut": [
+            {
+              "text": "Send nothing on a Sunday.",
+              "by": "member"
+            }
+          ]
+        },
+        "because": "the total has to be on top",
+        "earlier": [
+          {
+            "until": 1766192403000,
+            "text": {
+              "name": "Monthly invoices",
+              "when": "The month ends and the invoices go out",
+              "steps": [
+                {
+                  "text": "Take the list from the sheet Orders, this month only.",
+                  "by": "member"
+                },
+                {
+                  "text": "Put the total at the end.",
+                  "by": "member"
+                }
+              ],
+              "lookOut": [
+                {
+                  "text": "Send nothing on a Sunday.",
+                  "by": "member"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_skill_delete",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_delete",
+      "ok": true,
+      "payload": {
+        "id": "change-3",
+        "rev": 3,
+        "memberId": "ana",
+        "skillId": "skill-1",
+        "name": "Monthly invoices",
+        "kind": "deleted",
+        "added": [],
+        "removed": [],
+        "from": {
+          "by": "user",
+          "at": 1766192403000
+        },
+        "undone": false,
+        "canUndo": true
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_skill_get.file_changed",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_get",
+      "ok": true,
+      "payload": {
+        "skill": {
+          "id": "skill-2",
+          "rev": 1,
+          "name": "Shop window",
+          "when": "The shop gets a new window",
+          "on": true,
+          "onlyIn": "shop",
+          "from": {
+            "by": "member",
+            "at": 1766109003000,
+            "chatId": "chat-ana-shop",
+            "turnId": "crew-77aa7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+            "place": {
+              "kind": "group",
+              "id": "shop"
+            }
+          },
+          "givenBy": "ben",
+          "uses": 0,
+          "fileChanged": true,
+          "path": "skills/shop-window"
+        },
+        "text": {
+          "name": "Shop window",
+          "when": "The shop gets a new window",
+          "steps": [
+            {
+              "text": "Clean the glass.",
+              "by": "member"
+            }
+          ],
+          "lookOut": []
+        },
+        "earlier": [],
+        "fileText": "# Shop window\n\n## Steps\n1. Clean the glass twice.\n"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_skill_write.changed_since",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_write",
+      "ok": false,
+      "err": {
+        "code": "REVISION_CONFLICT",
+        "message": "the skill was not saved: ChangedSince",
+        "details": {
+          "reason": "changedSince",
+          "current": {
+            "skill": {
+              "id": "skill-1",
+              "rev": 2,
+              "name": "Monthly invoices",
+              "when": "The month ends and the invoices go out",
+              "on": true,
+              "from": {
+                "by": "member",
+                "at": 1766106003000,
+                "chatId": "chat-ana",
+                "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+                "place": {
+                  "kind": "personal"
+                }
+              },
+              "uses": 4,
+              "lastUsedAt": 1766192003000,
+              "fileChanged": false,
+              "path": "skills/monthly-invoices"
+            },
+            "text": {
+              "name": "Monthly invoices",
+              "when": "The month ends and the invoices go out",
+              "steps": [
+                {
+                  "text": "Take the list from the sheet Orders, this month only.",
+                  "by": "member"
+                },
+                {
+                  "text": "Put the total on top.",
+                  "by": "user"
+                }
+              ],
+              "lookOut": [
+                {
+                  "text": "Send nothing on a Sunday.",
+                  "by": "member"
+                }
+              ]
+            },
+            "because": "the total has to be on top",
+            "earlier": [
+              {
+                "until": 1766192403000,
+                "text": {
+                  "name": "Monthly invoices",
+                  "when": "The month ends and the invoices go out",
+                  "steps": [
+                    {
+                      "text": "Take the list from the sheet Orders, this month only.",
+                      "by": "member"
+                    },
+                    {
+                      "text": "Put the total at the end.",
+                      "by": "member"
+                    }
+                  ],
+                  "lookOut": [
+                    {
+                      "text": "Send nothing on a Sunday.",
+                      "by": "member"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_skill_write.name_taken",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_skills.rs",
+    "frame": {
+      "id": "req-crew_skill_write",
+      "ok": false,
+      "err": {
+        "code": "VALIDATION_ERROR",
+        "message": "the skill was not saved: NameTaken (name)",
+        "details": {
+          "reason": "nameTaken",
+          "field": "name",
+          "skillId": "skill-1"
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
     "name": "crew_done_alone",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_offers.rs",
@@ -5600,6 +6308,380 @@
         "details": {
           "state": "started"
         }
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.skills.state",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/skills/mod.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "skills",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 1
+      },
+      "reset": true,
+      "state": {
+        "members": [
+          {
+            "memberId": "ana",
+            "learns": true,
+            "skills": [
+              {
+                "id": "skill-1",
+                "rev": 2,
+                "name": "Monthly invoices",
+                "when": "The month ends and the invoices go out",
+                "on": true,
+                "from": {
+                  "by": "member",
+                  "at": 1766106003000,
+                  "chatId": "chat-ana",
+                  "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+                  "place": {
+                    "kind": "personal"
+                  }
+                },
+                "uses": 4,
+                "lastUsedAt": 1766192003000,
+                "fileChanged": false,
+                "path": "skills/monthly-invoices"
+              },
+              {
+                "id": "skill-2",
+                "rev": 1,
+                "name": "Shop window",
+                "when": "The shop gets a new window",
+                "on": true,
+                "onlyIn": "shop",
+                "from": {
+                  "by": "member",
+                  "at": 1766109003000,
+                  "chatId": "chat-ana-shop",
+                  "turnId": "crew-77aa7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+                  "place": {
+                    "kind": "group",
+                    "id": "shop"
+                  }
+                },
+                "givenBy": "ben",
+                "uses": 0,
+                "fileChanged": true,
+                "path": "skills/shop-window"
+              }
+            ],
+            "offers": [
+              {
+                "id": "offer-0",
+                "text": {
+                  "name": "Late payers",
+                  "when": "An invoice is a week late",
+                  "steps": [
+                    {
+                      "text": "Write a short mail.",
+                      "by": "member"
+                    }
+                  ],
+                  "lookOut": []
+                },
+                "added": ["Write a short mail."],
+                "removed": [],
+                "why": "ownIdea",
+                "from": {
+                  "by": "member",
+                  "at": 1766106003000,
+                  "chatId": "chat-ana",
+                  "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+                  "place": {
+                    "kind": "personal"
+                  }
+                },
+                "state": "refused",
+                "closedAt": 1766106903000
+              },
+              {
+                "id": "offer-1",
+                "skillId": "skill-1",
+                "text": {
+                  "name": "Monthly invoices",
+                  "when": "The month ends and the invoices go out",
+                  "steps": [
+                    {
+                      "text": "Take the list from the sheet Orders, this month only.",
+                      "by": "member"
+                    },
+                    {
+                      "text": "Put the total on page 2.",
+                      "by": "member"
+                    }
+                  ],
+                  "lookOut": [
+                    {
+                      "text": "Send nothing on a Sunday.",
+                      "by": "member"
+                    }
+                  ]
+                },
+                "added": ["Put the total on page 2."],
+                "removed": ["Put the total on top."],
+                "because": "put it on page 2",
+                "why": "yourLine",
+                "from": {
+                  "by": "member",
+                  "at": 1766109003000,
+                  "chatId": "chat-ana-shop",
+                  "turnId": "crew-77aa7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+                  "place": {
+                    "kind": "group",
+                    "id": "shop"
+                  }
+                },
+                "state": "open"
+              }
+            ],
+            "lastUses": [
+              {
+                "skillId": "skill-1",
+                "name": "Monthly invoices",
+                "from": {
+                  "by": "member",
+                  "at": 1766106003000,
+                  "chatId": "chat-ana",
+                  "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+                  "place": {
+                    "kind": "personal"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "id": "change-1",
+            "rev": 1,
+            "memberId": "ana",
+            "skillId": "skill-1",
+            "name": "Monthly invoices",
+            "kind": "learned",
+            "added": [
+              "Take the list from the sheet Orders, this month only.",
+              "Put the total at the end.",
+              "Send nothing on a Sunday."
+            ],
+            "removed": [],
+            "from": {
+              "by": "member",
+              "at": 1766106003000,
+              "chatId": "chat-ana",
+              "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+              "place": {
+                "kind": "personal"
+              }
+            },
+            "undone": false,
+            "canUndo": false
+          },
+          {
+            "id": "change-2",
+            "rev": 2,
+            "memberId": "ana",
+            "skillId": "skill-1",
+            "name": "Monthly invoices",
+            "kind": "changed",
+            "added": ["Put the total on top."],
+            "removed": ["Put the total at the end."],
+            "because": "the total has to be on top",
+            "from": {
+              "by": "member",
+              "at": 1766106003000,
+              "chatId": "chat-ana",
+              "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+              "place": {
+                "kind": "personal"
+              }
+            },
+            "undone": false,
+            "canUndo": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.skills.delta",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/skills/mod.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "skills",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 2
+      },
+      "delta": {
+        "members": [
+          {
+            "memberId": "ana",
+            "learns": false,
+            "skills": [],
+            "offers": [
+              {
+                "id": "offer-0",
+                "text": {
+                  "name": "Late payers",
+                  "when": "An invoice is a week late",
+                  "steps": [
+                    {
+                      "text": "Write a short mail.",
+                      "by": "member"
+                    }
+                  ],
+                  "lookOut": []
+                },
+                "added": ["Write a short mail."],
+                "removed": [],
+                "why": "ownIdea",
+                "from": {
+                  "by": "member",
+                  "at": 1766106003000,
+                  "chatId": "chat-ana",
+                  "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+                  "place": {
+                    "kind": "personal"
+                  }
+                },
+                "state": "refused",
+                "closedAt": 1766106903000
+              },
+              {
+                "id": "offer-1",
+                "skillId": "skill-1",
+                "text": {
+                  "name": "Monthly invoices",
+                  "when": "The month ends and the invoices go out",
+                  "steps": [
+                    {
+                      "text": "Take the list from the sheet Orders, this month only.",
+                      "by": "member"
+                    },
+                    {
+                      "text": "Put the total on page 2.",
+                      "by": "member"
+                    }
+                  ],
+                  "lookOut": [
+                    {
+                      "text": "Send nothing on a Sunday.",
+                      "by": "member"
+                    }
+                  ]
+                },
+                "added": ["Put the total on page 2."],
+                "removed": ["Put the total on top."],
+                "because": "put it on page 2",
+                "why": "yourLine",
+                "from": {
+                  "by": "member",
+                  "at": 1766109003000,
+                  "chatId": "chat-ana-shop",
+                  "turnId": "crew-77aa7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+                  "place": {
+                    "kind": "group",
+                    "id": "shop"
+                  }
+                },
+                "state": "open"
+              }
+            ],
+            "lastUses": [
+              {
+                "skillId": "skill-1",
+                "name": "Monthly invoices",
+                "from": {
+                  "by": "member",
+                  "at": 1766106003000,
+                  "chatId": "chat-ana",
+                  "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+                  "place": {
+                    "kind": "personal"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "id": "change-1",
+            "rev": 1,
+            "memberId": "ana",
+            "skillId": "skill-1",
+            "name": "Monthly invoices",
+            "kind": "learned",
+            "added": [
+              "Take the list from the sheet Orders, this month only.",
+              "Put the total at the end.",
+              "Send nothing on a Sunday."
+            ],
+            "removed": [],
+            "from": {
+              "by": "member",
+              "at": 1766106003000,
+              "chatId": "chat-ana",
+              "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+              "place": {
+                "kind": "personal"
+              }
+            },
+            "undone": false,
+            "canUndo": false
+          },
+          {
+            "id": "change-2",
+            "rev": 2,
+            "memberId": "ana",
+            "skillId": "skill-1",
+            "name": "Monthly invoices",
+            "kind": "changed",
+            "added": ["Put the total on top."],
+            "removed": ["Put the total at the end."],
+            "because": "the total has to be on top",
+            "from": {
+              "by": "member",
+              "at": 1766106003000,
+              "chatId": "chat-ana",
+              "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+              "place": {
+                "kind": "personal"
+              }
+            },
+            "undone": false,
+            "canUndo": true
+          },
+          {
+            "id": "change-3",
+            "rev": 3,
+            "memberId": "ana",
+            "skillId": "skill-1",
+            "name": "Monthly invoices",
+            "kind": "deleted",
+            "added": [],
+            "removed": [],
+            "from": {
+              "by": "user",
+              "at": 1766192403000
+            },
+            "undone": false,
+            "canUndo": true
+          }
+        ]
       }
     }
   },
@@ -5649,6 +6731,7 @@
                 "id": "shop"
               }
             },
+            "onlyIn": ["shop"],
             "undone": false,
             "canUndo": true
           }

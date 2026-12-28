@@ -48,6 +48,7 @@ crew-about-memory-detailed
 crew-about-memory-empty
 crew-about-memory-alike
 crew-about-memory-from
+crew-about-memory-kept
 crew-about-memory-light
 crew-about-older
 crew-about-routines 390x844
@@ -194,6 +195,7 @@ crew-group-pictures-mixed-light
 crew-group-pictures-shapes
 crew-group-read-already
 crew-group-remembered
+crew-group-remembered-kept
 crew-group-routine
 crew-group-send-failed
 crew-group-stray

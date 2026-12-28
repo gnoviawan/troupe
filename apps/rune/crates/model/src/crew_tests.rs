@@ -482,10 +482,12 @@ fn memory_responses_parse_notes_and_the_collapsed_count() {
     assert_eq!(shown.len(), 6);
     assert_eq!(hidden, 0);
 
-    let told = json!({"notes":[{"id":"a","text":"First","from":{"by":"user","at":5}}],"file":"MEMORY.md","changeId":"c1"});
+    let told = json!({"notes":[{"id":"a","text":"First","from":{"by":"user","at":5},"onlyIn":["board"]}],"file":"MEMORY.md","changeId":"c1"});
     let told = parse_memory(&told).unwrap();
     assert_eq!(told.notes[0].from.as_ref().map(|from| from.at), Some(5));
+    assert_eq!(told.notes[0].only_in, ["board"]);
     assert_eq!(told.change_id.as_deref(), Some("c1"));
+    assert!(view.notes[0].only_in.is_empty(), "an older host says nothing of it");
     assert!(view.notes[0].from.is_none() && view.change_id.is_none(), "an older host says neither");
 
     let enveloped = parse_memory(&json!({"memory":{"notes":[],"file":"MEMORY.md"}})).unwrap();
