@@ -353,9 +353,10 @@ class ShellViewModel(
         }
     }
 
+    /** The page first: the rows of what is asked can be there before [asked] returns, and stay. */
     private fun ask(change: (SearchUi) -> SearchUi) {
-        asked.update(change)
         found.update(change)
+        asked.update(change)
     }
 
     private fun select(projectId: String) {
