@@ -7,9 +7,11 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -20,10 +22,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.data.connectors.ConnectorStatus
@@ -179,6 +183,18 @@ class ConnectorPagesTest {
         list(ui(broken))
         composeRule.onNodeWithContentDescription("Try Supabase again").assertDoesNotExist()
         says("Needs sign-in", "Unreachable")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun anAddressGoesOnBehindADotAtALargeTextSize() {
+        list(textScale = 1.5f)
+        val found = mutableListOf<TextLayoutResult>()
+        val node = composeRule.onNodeWithText("githubcopilot", substring = true, useUnmergedTree = true).fetchSemanticsNode()
+        composeRule.runOnIdle { node.config[SemanticsActions.GetTextLayoutResult].action!!(found) }
+        val drawn = found.single()
+        val lines = List(drawn.lineCount) { drawn.layoutInput.text.text.substring(drawn.getLineStart(it), drawn.getLineEnd(it)).filterNot { c -> c == '\u200B' } }
+        assertEquals(listOf("api.githubcopilot.", "com"), lines)
     }
 
     @Test
@@ -515,6 +531,16 @@ class ConnectorPagesTest {
         composeRule.onNodeWithText("Remove the key").performClick()
         assertEquals(listOf<FormEvent>(FormEvent.DropKey(true)), formEvents)
         shot("s-connedit_dark")
+    }
+
+    @Test
+    fun nextOnTheKeyboardGoesBehindTheSavedAddress() {
+        draw {
+            EditConnectorScreen(studio, ConnectorForm("id-linear", "Linear", "https://mcp.linear.app/mcp"), onBack = {}, onAskForAccess = {}) { formEvents += it }
+        }
+        composeRule.onNodeWithContentDescription("Name").performClick().performImeAction()
+        composeRule.onNodeWithContentDescription("Address").assertIsFocused().performTextInput("/v2")
+        assertEquals("https://mcp.linear.app/mcp/v2", (formEvents.single() as FormEvent.Address).text)
     }
 
     private fun drawnAddress(): String =

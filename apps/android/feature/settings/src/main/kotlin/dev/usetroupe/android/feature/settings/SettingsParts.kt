@@ -25,7 +25,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -70,6 +69,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.WordsField
 import dev.usetroupe.android.core.design.sheet.SheetSwitchRow
 import dev.usetroupe.android.core.design.troupeShadow
 
@@ -249,7 +249,7 @@ internal fun SettingsField(
 ) {
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
-    BasicTextField(
+    WordsField(
         value = value,
         onValueChange = onValueChange,
         enabled = enabled,

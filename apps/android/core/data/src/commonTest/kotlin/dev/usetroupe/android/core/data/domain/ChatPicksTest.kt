@@ -4,6 +4,8 @@ import dev.usetroupe.android.core.data.testing.PlatformTest
 import dev.usetroupe.android.core.model.SendPromptReply
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.SteerOutcome
+import dev.usetroupe.android.core.model.SteerPromptReply
 import dev.usetroupe.android.core.model.StopReason
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsRequestType
@@ -325,6 +327,43 @@ class ChatPicksTest : PlatformTest() {
         assertEquals(ControlResult.Ok, picked.await())
         runCurrent()
         assertEquals(listOf("say one", "model sonnet-5-5", "say two"), host.told)
+    }
+
+    @Test
+    fun `a waiting message that is sent into the turn waits for a pick`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope)
+        queued(host)
+        host.link.respond(WsRequestType.SteerPrompt, SteerPromptReply(outcome = SteerOutcome.Injected))
+        val answered = host.link.hold(WsRequestType.SetModel)
+        val picked = async { host.actions.pick(host.chat, sonnet) }
+
+        host.actions.steerQueued(host.chat, host.actions.prompt(host.chat).value.queued.single().id)
+        runCurrent()
+        assertEquals(listOf("say one", "model sonnet-5-5"), host.told)
+
+        answered.complete(Unit)
+        assertEquals(ControlResult.Ok, picked.await())
+        runCurrent()
+        assertEquals(listOf("say one", "model sonnet-5-5", "steer two"), host.told)
+    }
+
+    @Test
+    fun `a waiting message stays in the queue when the pick before it was refused`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope)
+        queued(host)
+        host.link.refuse(WsRequestType.SetModel, "acp_error", "Not on this plan.")
+        val answered = host.link.hold(WsRequestType.SetModel)
+        val picked = async { host.actions.pick(host.chat, sonnet) }
+        host.actions.steerQueued(host.chat, host.actions.prompt(host.chat).value.queued.single().id)
+
+        answered.complete(Unit)
+        assertIs<ControlResult.Failed>(picked.await())
+        runCurrent()
+
+        val state = host.actions.prompt(host.chat).value
+        assertEquals(listOf("two"), state.queued.map { it.text })
+        assertEquals("Fake Longrun did not switch to the model you picked. Not on this plan.", state.lastError?.message)
+        assertEquals(listOf("say one", "model sonnet-5-5"), host.told)
     }
 
     @Test

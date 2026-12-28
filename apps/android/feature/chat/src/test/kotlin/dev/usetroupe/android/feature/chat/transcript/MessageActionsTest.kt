@@ -111,6 +111,7 @@ class MessageActionsTest {
         val thinking = Thinking(startedAtMs = 10_000)
         assertEquals("Claude Code is thinking", thinkingLabel(TranscriptFakes.ClaudeCode))
         assertEquals("The agent is thinking", thinkingLabel(null))
+        assertEquals("Waiting for the list of connectors…", thinkingLabel(null, ThinkingStep.ReadingConnectors))
         assertEquals("3s", thinkingElapsed(thinking, nowMs = 13_000))
         assertEquals("1m 12s", thinkingElapsed(thinking, nowMs = 82_000))
         assertNull("no clock yet", thinkingElapsed(thinking, nowMs = 0))

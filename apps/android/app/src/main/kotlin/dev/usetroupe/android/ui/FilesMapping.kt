@@ -119,9 +119,10 @@ object FilesMapping {
         return CommitTicks.ticks(git.changes, chosen) { it.path.startsWith(prefix) }
     }
 
+    /** What a folder shows. Git's own `.git` is left out, a folder or in a worktree a file: a write in it harms the repository. */
     fun rows(checkout: Checkout, entries: List<FsEntry>, git: GitSnapshot, nowMs: Long): List<FileRowUi> {
         val repo = repoRoot(checkout, git)
-        return entries.map { entry ->
+        return entries.filter { it.name != ".git" }.map { entry ->
             val rel = relative(checkout.root, entry.path)
             FileRowUi(
                 path = entry.path,
@@ -330,7 +331,7 @@ object FilesMapping {
         else -> String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0)).replace(".0 ", " ")
     }
 
-    /** Git's strict ISO 8601 date as the rows of Home say a time; empty when it cannot be read. */
+    /** Git's strict ISO 8601 date as every list says a time; empty when it cannot be read. */
     fun gitTime(isoDate: String, nowMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
         runCatching { OffsetDateTime.parse(isoDate).toInstant().toEpochMilli() }.getOrNull()?.let { rowTime(it, nowMs, zone, locale) }.orEmpty()
 

@@ -42,7 +42,7 @@ object FilesSamples {
             folder("src"),
             folder("tests"),
             file("README.md", "2.1 KB · 12 Dec"),
-            file("package.json", "1.4 KB · 18:40"),
+            file("package.json", "1.4 KB · Yesterday"),
             file("tsconfig.json", "860 B · Fri"),
         ),
     )
@@ -54,7 +54,7 @@ object FilesSamples {
         crumbs = pagesCrumbs,
         rows = listOf(
             FileRowUi("src/pages/account", "account", "src/pages", isDirectory = true),
-            file("home.tsx", "1.2 KB · 18:40", dir = "src/pages"),
+            file("home.tsx", "1.2 KB · Yesterday", dir = "src/pages"),
             settingsPage,
         ),
     )

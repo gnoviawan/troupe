@@ -5,15 +5,18 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -25,6 +28,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
@@ -32,6 +37,7 @@ import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeTouch
 import dev.usetroupe.android.core.design.keycap
+import dev.usetroupe.android.core.design.oneSizeFor
 
 /** Each tab's glyph, shared by the tab bar and the stub tabs' empty states. */
 internal val Tab.icon: ImageVector
@@ -61,27 +67,33 @@ fun TroupeTabBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = TroupeTheme.colors
-    Row(
+    BoxWithConstraints(
         modifier
             .fillMaxWidth()
             .background(colors.background)
             .navigationBarsPadding()
             .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
     ) {
-        Tab.entries.forEach { tab ->
-            TabItem(
-                tab = tab,
-                selected = tab == current,
-                count = if (tab == Tab.Chats) attentionCount else 0,
-                onClick = { onSelect(tab) },
-                modifier = Modifier.weight(1f),
-            )
+        val size = oneSizeFor(LABELS, ShellText.tab, maxWidth / Tab.entries.size - 4.dp)
+        Row {
+            Tab.entries.forEach { tab ->
+                TabItem(
+                    tab = tab,
+                    selected = tab == current,
+                    count = if (tab == Tab.Chats) attentionCount else 0,
+                    words = ShellText.tab.copy(fontSize = size),
+                    onClick = { onSelect(tab) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
 
+private val LABELS = Tab.entries.map { AnnotatedString(it.label) }
+
 @Composable
-private fun TabItem(tab: Tab, selected: Boolean, count: Int, onClick: () -> Unit, modifier: Modifier) {
+private fun TabItem(tab: Tab, selected: Boolean, count: Int, words: TextStyle, onClick: () -> Unit, modifier: Modifier) {
     val colors = TroupeTheme.colors
     val pill = RoundedCornerShape(15.dp)
     val label = tabLabel(tab, count)
@@ -96,7 +108,7 @@ private fun TabItem(tab: Tab, selected: Boolean, count: Int, onClick: () -> Unit
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(Modifier.height(30.dp), contentAlignment = Alignment.Center) {
             Box(
                 Modifier
                     .size(width = 56.dp, height = 30.dp)
@@ -115,13 +127,15 @@ private fun TabItem(tab: Tab, selected: Boolean, count: Int, onClick: () -> Unit
                     count = count,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
+                        // Large text makes it higher than the pill. The label stays where the others are.
+                        .wrapContentHeight(Alignment.Top, unbounded = true)
                         .offset(x = 16.dp, y = (-4).dp),
                 )
             }
         }
         Text(
             text = tab.label,
-            style = ShellText.tab,
+            style = words,
             color = if (selected) colors.foreground else colors.mutedForeground,
             maxLines = 1,
         )

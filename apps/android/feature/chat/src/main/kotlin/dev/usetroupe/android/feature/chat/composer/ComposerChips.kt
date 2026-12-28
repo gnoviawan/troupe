@@ -87,15 +87,32 @@ private fun RowScope.ChipWord(text: String, color: Color = TroupeTheme.colors.se
 
 /**
  * The tools of an open composer after `+`: the model with its effort, then the mode in a word. The row
- * scrolls sideways when the words are long or large, so Send keeps its place.
+ * scrolls sideways when the words are long or large, so Send keeps its place. The model has at most the
+ * width of the line, so its words end where a reader sees it.
  */
 @Composable
 internal fun ModelAndMode(picker: ModelPickerState, context: ContextMeter?, onPicker: (ModelPickerEvent) -> Unit) {
     val scroll = rememberScrollState()
-    Row(Modifier.fadeEnd(scroll).horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-        ModelChip(picker, context, onClick = { onPicker(ModelPickerEvent.Open) })
-        val mode = picker.launcherModes.firstOrNull { it.id == picker.modeId }
-        if (mode != null) ModeChip(mode, picker.modeAgent, picker.enabled, onClick = { onPicker(ModelPickerEvent.OpenMode) })
+    Layout(
+        content = {
+            ModelChip(picker, context, onClick = { onPicker(ModelPickerEvent.Open) })
+            val mode = picker.launcherModes.firstOrNull { it.id == picker.modeId }
+            if (mode != null) ModeChip(mode, picker.modeAgent, picker.enabled, onClick = { onPicker(ModelPickerEvent.OpenMode) })
+        },
+        modifier = Modifier.fillMaxWidth().fadeEnd(scroll).horizontalScroll(scroll),
+    ) { chips, constraints ->
+        // Inside the scroll only the least width still says how wide the line is. A parent that asks for a size gives none.
+        val line = if (constraints.minWidth > 0) constraints.minWidth else Constraints.Infinity
+        val gap = 2.dp.roundToPx()
+        val placed = chips.mapIndexed { i, chip -> chip.measure(if (i == 0) Constraints(maxWidth = line) else Constraints()) }
+        val height = placed.maxOf { it.height }
+        layout(maxOf(constraints.minWidth, placed.sumOf { it.width } + gap * (placed.size - 1)), height) {
+            var x = 0
+            placed.forEach {
+                it.placeRelative(x, (height - it.height) / 2)
+                x += it.width + gap
+            }
+        }
     }
 }
 
@@ -117,9 +134,28 @@ private fun ModelChip(picker: ModelPickerState, context: ContextMeter?, onClick:
             context != null -> ContextRing(context) { AgentGlyph(picker.logo, size = 11.dp, tint = tint) }
             else -> AgentGlyph(picker.logo, size = 15.dp, tint = tint)
         }
-        ChipWord(picker.label, if (picker.enabled) colors.secondaryForeground else colors.disabledForeground, most = 200.dp)
-        pillTail(picker)?.let {
-            Text(it, style = TroupeTheme.typography.control, fontWeight = FontWeight.Normal, color = quiet, maxLines = 1)
+        NameAndTail(
+            name = { ChipWord(picker.label, if (picker.enabled) colors.secondaryForeground else colors.disabledForeground, most = 200.dp) },
+            tail = {
+                pillTail(picker)?.let {
+                    Text(it, style = TroupeTheme.typography.control, fontWeight = FontWeight.Normal, color = quiet, maxLines = 1)
+                }
+            },
+        )
+    }
+}
+
+/** [tail] stands behind [name] only while both have room. The sheet behind the chip shows it too. */
+@Composable
+private fun NameAndTail(name: @Composable () -> Unit, tail: @Composable () -> Unit) {
+    Layout(contents = listOf(name, tail)) { (names, tails), constraints ->
+        val gap = 6.dp.roundToPx()
+        val first = names.single().measure(Constraints(maxWidth = constraints.maxWidth))
+        val rest = tails.firstOrNull()?.measure(Constraints())?.takeIf { first.width + gap + it.width <= constraints.maxWidth }
+        val height = maxOf(first.height, rest?.height ?: 0)
+        layout(first.width + if (rest == null) 0 else gap + rest.width, height) {
+            first.placeRelative(0, (height - first.height) / 2)
+            rest?.placeRelative(first.width + gap, (height - rest.height) / 2)
         }
     }
 }

@@ -1,10 +1,14 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import android.os.SystemClock
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -12,6 +16,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -21,7 +27,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.work.WorkDock
 import dev.usetroupe.android.feature.chat.work.WorkLine
@@ -29,6 +39,7 @@ import dev.usetroupe.android.feature.chat.work.WorkTab
 import dev.usetroupe.android.feature.chat.work.WorkTone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -37,6 +48,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.ceil
 
 /** One thing at a time stands over the input, and what is behind it is one tap away (mockups `c-queue`, `d-plan`, `d-long`). */
 @RunWith(RobolectricTestRunner::class)
@@ -79,6 +91,27 @@ class ComposerTrayTest {
     }
 
     private val failure = ComposerFakes.turnFailed.notice
+
+    /** "3 queued" is read to its last letter in a row that is just wide enough. */
+    @Test
+    fun aRowFadesOnlyWordsThatDoNotFit() {
+        var width by mutableStateOf(300)
+        composeRule.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) { RowOver("3 queued", Modifier.width(width.dp)) {} }
+        }
+        val words = composeRule.onNodeWithText("3 queued", useUnmergedTree = true)
+        val drawn = mutableListOf<TextLayoutResult>()
+        words.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(drawn) }
+        val letters = ceil(drawn.single().getLineRight(0)).toInt()
+        fun seen(): List<Color> = words.captureToImage().toPixelMap().let { map -> (0 until minOf(letters, map.width)).flatMap { x -> List(map.height) { y -> map[x, y] } } }
+        val whole = seen()
+        val rest = composeRule.runOnIdle { width } - words.getUnclippedBoundsInRoot().width.value.toInt()
+
+        composeRule.runOnIdle { width = rest + letters + 1 }
+        assertEquals("whole where it just fits", whole, seen())
+        composeRule.runOnIdle { width = rest + letters - 8 }
+        assertNotEquals("faded where it does not", whole.take(seen().size), seen())
+    }
 
     @Test
     fun theRequestStandsBeforeTheFailureTheQueueAndTheLine() {

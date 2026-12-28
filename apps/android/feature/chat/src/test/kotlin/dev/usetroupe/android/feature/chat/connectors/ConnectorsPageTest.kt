@@ -3,6 +3,9 @@ package dev.usetroupe.android.feature.chat.connectors
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -195,6 +198,29 @@ class ConnectorsPageTest {
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/connectors/restart-confirm.png")
         composeRule.onNodeWithTag("connectors-restart-confirm").performClick()
         assertEquals(listOf<ConnectorEvent>(ConnectorEvent.RestartChat(mayStopWork = true)), sent())
+    }
+
+    @Test
+    fun aRestartThatMetNewWorkAsksUntilTheAnswer() {
+        sheet(ConnectorFakes.page(ConnectorFakes.state(chat = ChatConnectorsUi.Previous(RestartUi.Ready(stopsBackgroundWork = true, asks = true)))))
+        says("A restart stops the work this chat still does in the background.")
+        composeRule.onNodeWithText("Cancel").performClick()
+        assertEquals(listOf<ConnectorEvent>(ConnectorEvent.KeepChat), sent())
+    }
+
+    @Test
+    fun theQuestionDoesNotComeBackForWorkThatStartsLater() {
+        var restart by mutableStateOf<RestartUi>(RestartUi.Ready(stopsBackgroundWork = true))
+        composeRule.setContent { TroupeTheme(dark = true, reducedMotion = true) { RestartFooter(restart) {} } }
+        composeRule.onNodeWithTag("connectors-restart").performClick()
+        composeRule.onNodeWithTag("connectors-restart-confirm").assertExists()
+
+        restart = RestartUi.Blocked("Wait until this reply finishes.")
+        composeRule.waitForIdle()
+        restart = RestartUi.Ready(stopsBackgroundWork = true)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("connectors-restart-confirm").assertDoesNotExist()
+        composeRule.onNodeWithTag("connectors-restart").assertExists()
     }
 
     @Test

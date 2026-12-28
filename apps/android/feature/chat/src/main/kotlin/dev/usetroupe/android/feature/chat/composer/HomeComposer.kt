@@ -42,6 +42,7 @@ fun HomeComposer(
     placeholder: String = state.placeholder,
 ) {
     val toLauncher = launcherEvents(onEvent)
+    ClosesOnBack(opening)
     Composer(
         state = state.card(placeholder),
         onEvent = { event ->
@@ -71,6 +72,8 @@ private fun LauncherUiState.card(placeholder: String) = ComposerCardState(
     sendMode = sendMode,
     sendLabel = if (sendMode == SendMode.Sending) sendMode.label else "Start chat",
     enabled = enabled,
+    // Of "New task in troupe-web" the project is the part that matters.
+    shortPlaceholder = projectName.takeIf { enabled && placeholder == this.placeholder },
 )
 
 /**

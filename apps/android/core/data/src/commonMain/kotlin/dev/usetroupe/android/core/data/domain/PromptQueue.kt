@@ -23,6 +23,8 @@ import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -127,9 +129,10 @@ data class PromptState(
 
 /**
  * A refused prompt: the wire code (`rate_limited`, `agent_auth_required`, ...) and its message. [unsure]: nobody
- * refused it. The connection gave up on it, and the computer can have it all the same.
+ * refused it. The connection gave up on it, and the computer can have it all the same. [queued]: the message
+ * waits in the queue, so there is nothing to send again.
  */
-data class PromptError(val code: String?, val message: String, val unsure: Boolean = false)
+data class PromptError(val code: String?, val message: String, val unsure: Boolean = false, val queued: Boolean = false)
 
 /** The result of [ChatActions.submit]. */
 sealed interface SubmitResult {
@@ -311,9 +314,14 @@ internal class PromptQueue(
         if (agentId == null) {
             return if (current.running || hostBusy(chatId)) StopResult.Failed(null, "No agent on the computer has this chat.") else StopResult.Idle
         }
-        val reply = link.request(WsMethods.CancelPrompt, AgentSessionPayload(agentId, chatId))
-        if (reply.okOrNull() != null) return StopResult.Stopped
-        return StopResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
+        // An agent with nothing to stop answers ok too. So when it is not certain which one works, all that list the chat stop.
+        val others = if (current.running) emptyList() else agents.agentsWith(chatId).map { it.id } - agentId
+        // At once: a cancel that comes after the turn ended would hit the next message on its way (`cancel_prompt`, `conn.rs`).
+        val replies = coroutineScope {
+            (listOf(agentId) + others).map { async { link.request(WsMethods.CancelPrompt, AgentSessionPayload(it, chatId)) } }.awaitAll()
+        }
+        val refused = replies.firstOrNull { it.okOrNull() == null } ?: return StopResult.Stopped
+        return StopResult.Failed(refused.errOrNull()?.code?.value, refused.failureText())
     }
 
     /** Drops what waits and what is on its way, because the chat goes on with another agent. */
@@ -333,6 +341,9 @@ internal class PromptQueue(
 
         /** The turn ended while a steer's answer was out; the queue goes on once that settles. */
         private var flushWaits = false
+
+        /** The messages [refuse] put first in the queue, in the order they were sent. */
+        private var sentBack = emptyList<String>()
 
         /** The last turn that was tried once more by itself ([requeue]). */
         private var retried: TurnId? = null
@@ -473,12 +484,20 @@ internal class PromptQueue(
                 route = current.routeWith(agentId),
                 lastError = null,
             )
-            scope.launch { sendSteer(agentId, item) }
+            scope.launch {
+                // A model or a mode picked just now counts for this message too.
+                val refusal = if (picksPending(id)) pickRefusal(id) else null
+                if (refusal == null) sendSteer(agentId, item) else refuse(item, PromptError(null, refusal, queued = true))
+            }
         }
 
-        private suspend fun sendSteer(agentId: AgentId, item: QueuedPrompt) {
+        /** [tapped]: the agent when the message was sent. The chat can have moved while a pick was on its way. */
+        private suspend fun sendSteer(tapped: AgentId, item: QueuedPrompt) {
+            if (!steers(item.id)) return
+            val current = state.value
+            if (current.route == PromptRoute.Held) return settle(item.id, SteerStage.Returned)
             val payload = SteerPromptPayload(
-                agentId = agentId,
+                agentId = current.agentId?.takeIf { current.running } ?: agents.agentFor(id)?.id ?: tapped,
                 sessionId = id,
                 text = item.text.takeIf { item.blocks == null },
                 content = item.blocks?.wire,
@@ -496,12 +515,19 @@ internal class PromptQueue(
                 }
                 error != null && error.code.value == UNSUPPORTED -> {
                     settle(item.id, SteerStage.Returned)
+                    // The turn was over, so the message is a turn of its own now, or next in the queue. A stop would hit that turn.
+                    if (!steers(item.id)) return
                     // The move that holds the chat ends the turn itself, and may have started the next one by the time of a stop.
-                    if (state.value.route == PromptRoute.Held || stop(id) == StopResult.Idle || !busy) flush()
+                    val stopped = if (state.value.route == PromptRoute.Held) StopResult.Idle else stop(id)
+                    if (stopped == StopResult.Idle || !busy) {
+                        flush()
+                    } else if (stopped is StopResult.Failed && steers(item.id)) {
+                        state.update { it.copy(lastError = PromptError(null, "$NOT_STEERED ${stopped.message.orEmpty()}".trim(), queued = true)) }
+                    }
                 }
                 error == null || error.code.value in UNCERTAIN -> settle(item.id, SteerStage.Unconfirmed)
                 TranscriptFold.steerKey(item.id) in steerLanded(id, item.id)?.keys.orEmpty() -> settle(item.id, null)
-                else -> refuse(item, PromptError(error.code.value, error.message))
+                else -> refuse(item, PromptError(error.code.value, error.message, queued = true))
             }
         }
 
@@ -526,7 +552,7 @@ internal class PromptQueue(
             val refusal = pickRefusal(id) ?: return flushIfItWaits()
             flushWaits = false
             state.update {
-                it.copy(route = if (it.route is PromptRoute.Open) PromptRoute.Paused else it.route, lastError = PromptError(null, refusal))
+                it.copy(route = if (it.route is PromptRoute.Open) PromptRoute.Paused else it.route, lastError = PromptError(null, refusal, queued = true))
             }
         }
 
@@ -558,13 +584,15 @@ internal class PromptQueue(
             return SteerStage.Returned
         }
 
-        /** The host refused the steer: the message waits first in the queue, and nothing goes out by itself. */
+        /** The host refused the steer: the message waits first in the queue, after those refused before it, and nothing goes out by itself. */
         private fun refuse(item: QueuedPrompt, error: PromptError) {
             if (!steers(item.id)) return
             val current = state.value
+            val before = current.queued.takeWhile { it.id in sentBack }
+            sentBack = before.map { it.id } + item.id
             state.value = current.copy(
                 steering = current.steering.filterNot { it.prompt.id == item.id },
-                queued = listOf(item) + current.queued,
+                queued = before + item + current.queued.drop(before.size),
                 lastError = error,
             )
             // Unless another steer of the ended turn still has to go out.
@@ -582,6 +610,8 @@ internal class PromptQueue(
         const val ACP_TURN_IN_PROGRESS = "ACP_TURN_IN_PROGRESS"
 
         const val UNSUPPORTED = "unsupported"
+
+        const val NOT_STEERED = "This agent takes no message while it works, and it could not be stopped. The message goes out when the agent is done."
 
         const val ASK_AGAIN_MS = 3_000L
 

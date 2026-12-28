@@ -38,6 +38,7 @@ import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.domain.SignInState
 import dev.usetroupe.android.core.data.domain.SteeringPrompt
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.SubmitResult
@@ -64,6 +65,7 @@ import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.drafts.Outbox
 import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.sameAs
+import dev.usetroupe.android.feature.chat.composer.AddPage
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
 import dev.usetroupe.android.feature.chat.composer.AssistEvent
@@ -77,6 +79,7 @@ import dev.usetroupe.android.feature.chat.composer.ComposerUiState
 import dev.usetroupe.android.feature.chat.composer.ElicitationEvent
 import dev.usetroupe.android.feature.chat.composer.ElicitationForm
 import dev.usetroupe.android.feature.chat.composer.InstallAsk
+import dev.usetroupe.android.feature.chat.composer.LimitWay
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
@@ -128,6 +131,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -136,6 +140,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
@@ -553,9 +558,10 @@ class ChatViewModel(
         hosted,
         inputs.map { Outgoing(it.id, it.pending, it.start?.send?.key, it.prompt.steering) }.distinctUntilChanged(),
         link.map { it is LinkState.Connected }.distinctUntilChanged(),
-    ) { (id, state), out, linked ->
+        sessions.workspace.flatMapLatest { it?.composerConnectors?.holdsStart ?: flowOf(false) }.distinctUntilChanged(),
+    ) { (id, state), out, linked, connectorsLate ->
         // Between two chats, or two sessions of one, the last frame stays until both are of the new one.
-        if (id == out.chatId) ChatMapping.sending(state, out.pending, linked, out.startKey).withSteering(out.steering) else null
+        if (id == out.chatId) ChatMapping.sending(state, out.pending, linked, out.startKey, connectorsLate).withSteering(out.steering) else null
     }.filterNotNull().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = ChatPhase.Restoring))
 
     private val assistSource = ComposerAssistSource(viewModelScope, inputs.map(::assistTarget), local.map { AssistLook(it.draft, it.assist) }, computerName, connectors)
@@ -740,6 +746,28 @@ class ChatViewModel(
             }
             viewModelScope.launch {
                 outbox.back.collect { id -> pendings.update { sent -> sent.filterValues { it.turnId.value != id } } }
+            }
+        }
+        // A list can be behind the refusal, so only what comes back after it was gone counts.
+        viewModelScope.launch {
+            local.map { it.limitAnswer }.distinctUntilChanged().collectLatest { answer ->
+                val back = when (val need = answer?.needs) {
+                    null -> return@collectLatest
+                    LimitAnswer.Need.Rights -> link.map { (it as? LinkState.Connected)?.write == true }
+                    is LimitAnswer.Need.SignIn -> inputs.map { i -> (i.usage.accounts as? AccountsState.Loaded)?.value?.find(need.account)?.signIn == SignInState.SignedIn }
+                }
+                back.dropWhile { it }.first { it }
+                local.update { if (it.limitAnswer == answer) it.copy(limitAnswer = null) else it }
+            }
+        }
+        // The question of a restart is about the work of that moment, on the page that asked it.
+        viewModelScope.launch {
+            local.map { it.restartAsks }.distinctUntilChanged().collectLatest { asks ->
+                if (!asks) return@collectLatest
+                val left = local.map { it.assist.page != AddPage.Connectors }
+                val ended = inputs.map { i -> i.workspace == null || i.chat == null || (restartCheck(i.workspace, i.chat) as? RestartCheck.Ready)?.stopsBackgroundWork != true }.dropWhile { it }
+                merge(left, ended).first { it }
+                local.update { it.copy(restartAsks = false) }
             }
         }
         // A chat that turns unread while it is on screen is read.
@@ -1437,6 +1465,7 @@ class ChatViewModel(
     }
 
     private fun onConnectors(event: ConnectorEvent) {
+        if (event == ConnectorEvent.KeepChat) return local.update { it.copy(restartAsks = false) }
         if (event !is ConnectorEvent.RestartChat) return connectors?.onEvent(event) ?: Unit
         val ws = sessions.workspace.value ?: return
         val chat = chatId.value?.let { chatOf(ws, SessionId(it)) } ?: return
@@ -1699,10 +1728,16 @@ class ChatViewModel(
         return null
     }
 
-    /** Brings the chat's agent back with nothing to send. */
+    /** Brings the chat's agent back with nothing to send. On the card of a limit the message that ran into it can then go again. */
     private fun resume(ws: HostWorkspace, id: SessionId) {
-        local.update { it.copy(localError = null, dismissedError = refused[id.value], limitAnswer = null) }
-        viewModelScope.launch { ensureAgent(ws, id, turnId = null, restore = null) }
+        val asked = local.value.limitAnswer?.takeIf { it.way == LimitWay.Reopen }
+        val opening = asked?.copy(text = "Opening the chat…")
+        local.update { it.copy(localError = null, dismissedError = refused[id.value], limitAnswer = opening) }
+        viewModelScope.launch {
+            val opened = ensureAgent(ws, id, turnId = null, restore = null) != null
+            val answer = if (opened) asked?.copy(text = "The chat is open. Try again to go on.", way = LimitWay.Retry) else asked
+            local.update { if (it.limitAnswer == opening) it.copy(limitAnswer = answer) else it }
+        }
     }
 
     private fun chatOf(ws: HostWorkspace, id: SessionId): ChatSummary? = ws.chats.value.firstOrNull { it.id == id }
@@ -1843,22 +1878,21 @@ class ChatViewModel(
             viewOnly = if (viewOnly) ChatMapping.viewOnly(view.changes, VIEW_ONLY_HOST) else null,
             editing = l.editing && !viewOnly,
             canSteer = i.canSteer && busy && i.switch == SwitchState.Idle,
-            context = contextMeter(i.model),
+            // How full this chat is and what its agent offers say nothing about the agent the next message goes to.
+            context = if (armed == null) contextMeter(i.model) else null,
             assist = ComposerAssist(
                 projectName = projectOf(i)?.name ?: chat?.cwd?.trimEnd('/')?.substringAfterLast('/')?.takeIf { it.isNotBlank() },
                 canMention = assistTarget(i).searchRoot != null,
-                commands = i.model?.commands.orEmpty(),
+                commands = i.model?.commands?.takeIf { armed == null }.orEmpty(),
                 local = l.assist,
             ).with(menus).let { assist ->
-                if (chat == null || i.workspace == null) assist else assist.copy(connectors = assist.connectors?.restartable { restartCheck(i.workspace, chat, l.restartAsks) })
+                if (chat == null || i.workspace == null) assist else assist.copy(connectors = assist.connectors?.restartable(l.restartAsks) { restartCheck(i.workspace, chat) })
             },
         )
     }
 
-    private fun restartCheck(ws: HostWorkspace, chat: ChatSummary, asks: Boolean): RestartCheck {
-        val now = ws.composerConnectors?.check(chat, gateInputs(ws, chat.id)) ?: RestartCheck.Blocked(RestartBlock.NotOpen)
-        return if (asks && now is RestartCheck.Ready) RestartCheck.Ready(stopsBackgroundWork = true) else now
-    }
+    private fun restartCheck(ws: HostWorkspace, chat: ChatSummary): RestartCheck =
+        ws.composerConnectors?.check(chat, gateInputs(ws, chat.id)) ?: RestartCheck.Blocked(RestartBlock.NotOpen)
 
     /** Says in the chat what its agent started without. */
     private fun startedWith(ws: HostWorkspace, configId: String?, launch: LaunchConnectors) {

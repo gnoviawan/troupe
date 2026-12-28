@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -200,18 +201,22 @@ private fun WatchingNote(card: ViewOnlyCard, computer: String, onEvent: (Connect
 @Composable
 internal fun RestartFooter(restart: RestartUi, onEvent: (ConnectorEvent) -> Unit) {
     var asking by rememberSaveable { mutableStateOf(false) }
-    val stops = (restart as? RestartUi.Ready)?.stopsBackgroundWork == true
-    if (asking && stops) {
+    val ready = restart as? RestartUi.Ready
+    val stops = ready?.stopsBackgroundWork == true
+    // Work that starts later is another question.
+    LaunchedEffect(stops) { if (!stops) asking = false }
+    if (stops && (asking || ready?.asks == true)) {
+        val close = { event: ConnectorEvent ->
+            asking = false
+            onEvent(event)
+        }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             FooterText("A restart stops the work this chat still does in the background.")
             ButtonRow {
-                TroupeButton("Cancel", { asking = false }, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.Phone)
+                TroupeButton("Cancel", { close(ConnectorEvent.KeepChat) }, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.Phone)
                 TroupeButton(
                     text = "Restart chat",
-                    onClick = {
-                        asking = false
-                        onEvent(ConnectorEvent.RestartChat(mayStopWork = true))
-                    },
+                    onClick = { close(ConnectorEvent.RestartChat(mayStopWork = true)) },
                     size = TroupeButtonSize.Phone,
                     modifier = Modifier.testTag("connectors-restart-confirm"),
                 )
@@ -229,11 +234,7 @@ internal fun RestartFooter(restart: RestartUi, onEvent: (ConnectorEvent) -> Unit
         if (restart is RestartUi.Ready) {
             TroupeButton(
                 text = "Restart chat",
-                onClick = {
-                    // Work can start in this very moment: the restart then does nothing, and the question comes up here.
-                    asking = true
-                    if (!stops) onEvent(ConnectorEvent.RestartChat())
-                },
+                onClick = { if (stops) asking = true else onEvent(ConnectorEvent.RestartChat()) },
                 variant = TroupeButtonVariant.Secondary,
                 size = TroupeButtonSize.PhoneSmall,
                 modifier = Modifier.testTag("connectors-restart"),
