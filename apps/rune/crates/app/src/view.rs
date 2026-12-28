@@ -562,12 +562,14 @@ pub(crate) fn tab_title(s: &State, tab: &model::workspace::Tab) -> Option<String
     crate::terminal_view::tab_title(s, tab)
         .or_else(|| crate::chat_view::tab_title(s, tab))
         .or_else(|| s.browser_tab_title(tab))
+        .or_else(|| crate::crew::group_tab::title(s, tab))
 }
 
-/// The mark before a chat's tab: the crew member it belongs to, else its agent.
+/// The mark before a chat's tab: the crew member it belongs to, else its agent. A Crew group's
+/// tab has its faces.
 pub(crate) fn tab_glyph(s: &State, t: &'static Tokens, tab: &model::workspace::Tab) -> Option<El> {
     let model::workspace::Tab::AgentChat { session_id, .. } = tab else {
-        return None;
+        return crate::crew::group_tab::glyph(s, t, tab);
     };
     if let Some(face) = crate::crew::member_face(s, session_id, 16.0) {
         return Some(face);
@@ -631,7 +633,7 @@ fn main_area(
     if s.new_chat.quick.is_some() {
         return main
             .child(shell::top_row(t, start, shell::controls_inset(caption).into_iter().collect()))
-            .child(quick_main(s, t, false));
+            .child(crate::crew::group_tab::over_panes(s, t, width, layer).unwrap_or_else(|| quick_main(s, t, false)));
     }
     let shown = s.active_project().filter(|p| s.session.workspace.project() == Some(p.id.as_str()));
     if let Some(project) = shown {
@@ -655,6 +657,7 @@ fn main_area(
                 .or_else(|| crate::automations_view::tab_body(s, t, tab, false, &mut menus.borrow_mut()))
                 .or_else(|| s.canvas_tab_body(t, tab, false))
                 .or_else(|| s.browser_tab_body(t, tab, false, &mut menus.borrow_mut()))
+                .or_else(|| crate::crew::group_tab::body(s, t, cx, tab, width, &mut menus.borrow_mut()))
         };
         let slots = ui::workspace::Slots {
             leading,
@@ -670,7 +673,7 @@ fn main_area(
             glyph: &|tab: &model::workspace::Tab| tab_glyph(s, t, tab),
             chat_tab: &|tab: &model::workspace::Tab| match tab {
                 model::workspace::Tab::AgentChat { session_id, .. } => workspace_chat_tab(s, session_id),
-                _ => ui::workspace::ChatTab::default(),
+                _ => crate::crew::group_tab::marks(s, tab),
             },
             browser_tab: &|tab: &model::workspace::Tab| s.browser_tab_mark(tab),
             editor_busy: &|path: &str| {
@@ -897,6 +900,9 @@ pub(crate) fn active_phone_tab(s: &State) -> Option<&model::workspace::Tab> {
 
 fn workspace_main(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
     if let Some(page) = crate::crew::code_page_phone(s, t) {
+        return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(page);
+    }
+    if let Some(page) = crate::crew::group_tab::phone(s, t, layer) {
         return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(page);
     }
     if s.new_chat.quick.is_some() {

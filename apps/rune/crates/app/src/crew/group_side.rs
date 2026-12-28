@@ -25,11 +25,12 @@ const WIDE: f32 = 1100.0;
 const HOPS_NAME: &str = "Hand-offs before asking you";
 
 /// Whether the panel shows. The rail and the page share the window. Detailed takes the whole
-/// page, as the design does.
+/// page, as the design does. Its menus are one of each, so two groups side by side in Code have
+/// none.
 pub(super) fn fits(s: &State, phone: bool) -> bool {
     let record = &s.layout.record;
     let rail = if record.rail_expanded { record.rail_width as f32 } else { ui::shell::COLLAPSED_RAIL };
-    !phone && !s.crew.detailed && s.crew_ui.pane_width.get() + rail >= WIDE
+    !phone && !s.crew.detailed && s.groups_on_screen().len() < 2 && s.crew_ui.pane_width.get() + rail >= WIDE
 }
 
 pub(super) fn panel(s: &State, t: &'static Tokens, group: &CrewGroupView, layer: &mut Vec<El>) -> El {
@@ -196,5 +197,5 @@ fn member(s: &State, t: &'static Tokens, group: &CrewGroupView, m: &CrewMemberVi
                 .children((!under.is_empty()).then(|| line(under, c.muted_foreground))),
         )
         .children(badge)
-        .on_press(move |s: &mut State| s.open_crew_member(&id))
+        .on_press(move |s: &mut State| s.open_member_here(&id))
 }

@@ -279,6 +279,7 @@ fn opens(event: &Event) -> bool {
             | Event::AddCommitDiffTab(..)
             | Event::AddCanvasTab(..)
             | Event::AddAutomationsTab(..)
+            | Event::AddCrewGroupTab(..)
     )
 }
 

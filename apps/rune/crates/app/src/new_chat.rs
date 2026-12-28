@@ -23,6 +23,8 @@ pub enum QuickView {
     Starting,
     /// A quick chat the launcher started, by session.
     Chat(String),
+    /// A Crew group's conversation, by its id: with no project there are no panes for its tab.
+    Group(String),
 }
 
 #[derive(Default)]
@@ -154,7 +156,7 @@ impl State {
                 self.leave_quick_view("agentLauncher.dismiss");
                 return true;
             }
-            Some(QuickView::Chat(_)) => return false,
+            Some(QuickView::Chat(_) | QuickView::Group(_)) => return false,
             None => {}
         }
         if self.session.workspace.launcher_pane().is_none() {
@@ -185,6 +187,10 @@ impl State {
     pub(crate) fn close_active_tab(&mut self) {
         if self.code_page_on().is_some() {
             self.close_code_page();
+            return;
+        }
+        if matches!(self.new_chat.quick, Some(QuickView::Group(_))) {
+            self.leave_quick_view("close-tab");
             return;
         }
         if self.session.workspace.tree().agent_launcher_pane_id.is_some() {

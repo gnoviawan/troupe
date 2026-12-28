@@ -167,7 +167,9 @@ fn top(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: b
                 s.crew_ui.groups.name = Some(edit);
             }),
     );
-    bar.child(el().grow(1.0).h_full().window_drag())
+    let rest = el().grow(1.0).h_full();
+    // Under a tab this row is no longer the window's top.
+    bar.child(if s.group_has_tab() { rest } else { rest.window_drag() })
 }
 
 fn members(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: bool, layer: &mut Vec<El>) -> El {
@@ -293,7 +295,7 @@ fn row_menu(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, pho
                 s.change_group(&led, Change::Lead(Some(lead.clone())));
             },
         ))
-        .item(MenuItem::new("Open chat").on_select(move |s: &mut State| s.open_crew_member(&chat)))
+        .item(MenuItem::new("Open chat").on_select(move |s: &mut State| s.open_member_here(&chat)))
         .separator()
         .item(if last { remove.help("A group keeps at least one member.") } else { remove })
         .overlay(t, layer, &format!("crew-group-more-{id}"));
@@ -375,7 +377,7 @@ fn brief(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone:
     let mut body = Vec::new();
     if let Some(brief) = s.crew_ui.groups.brief(&group.id) {
         let saving = s.crew_ui.groups.saving_brief(&group.id);
-        let (typed, sent) = (group.id.clone(), group.id.clone());
+        let (edited, typed, sent) = (group.id.clone(), group.id.clone(), group.id.clone());
         body.push(
             Textarea::new(&brief.edit)
                 .label("What everyone here knows")
@@ -387,7 +389,7 @@ fn brief(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone:
                 .key("crew-group-brief")
                 .w_full()
                 .max_len(MAX_BRIEF_BYTES)
-                .on_edit_menu(|s: &mut State| s.group_brief_edit())
+                .on_edit_menu(move |s: &mut State| s.group_brief_edit(&edited))
                 .on_input_change(move |s: &mut State, _| s.clip_group_brief(&typed))
                 .on_input_key(move |s: &mut State, key, _| {
                     let send = key.key == Key::Enter && (key.mods.ctrl || key.mods.cmd);

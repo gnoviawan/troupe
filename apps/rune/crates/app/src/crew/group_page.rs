@@ -14,7 +14,7 @@ use crate::State;
 const UNSUPPORTED: &str = "Group chats need a newer Troupe server";
 
 pub(super) fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Vec<El>) -> El {
-    let about = s.crew_ui.groups.about;
+    let about = s.crew_ui.groups.about.as_deref() == Some(id);
     let out = col().key("crew-group-page").grow(1.0).w_full().min_h(0.0);
     let Some(group) = s.shown_group(id) else {
         if let Some(reason) = &s.crew.unavailable {
@@ -118,7 +118,8 @@ fn quiet(t: &Tokens, words: &str, phone: bool) -> El {
 }
 
 /// Faces, name and "4 members · Nina leads" on the left, Simple or Detailed on the right. The way
-/// to the settings is here only where the panel beside the conversation has no room.
+/// to the settings is here only where the panel beside the conversation has no room. In Code the
+/// tab over the page has the faces and the name.
 fn header(s: &State, t: &'static Tokens, group: &CrewGroupView, side: bool, phone: bool) -> El {
     let c = &t.colors;
     let (size, line) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
@@ -142,6 +143,7 @@ fn header(s: &State, t: &'static Tokens, group: &CrewGroupView, side: bool, phon
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border);
     if phone {
+        let back = group.id.clone();
         return head
             .child(
                 Button::icon_only(&i::CHEVRON_LEFT, s.leave_crew_page_words(), ButtonSize::IconXs)
@@ -150,7 +152,7 @@ fn header(s: &State, t: &'static Tokens, group: &CrewGroupView, side: bool, phon
                     .min_w(44.0)
                     .min_h(44.0)
                     .key("crew-group-back")
-                    .on_press(|s: &mut State| s.leave_crew_page()),
+                    .on_press(move |s: &mut State| s.leave_group_page(&back)),
             )
             .child(faces)
             .child(name.grow(1.0))
@@ -171,10 +173,11 @@ fn header(s: &State, t: &'static Tokens, group: &CrewGroupView, side: bool, phon
             s.persist_crew();
         },
     );
-    head.child(faces)
-        .child(name)
+    let rest = el().grow(1.0).h_full();
+    let (named, rest) = if s.group_has_tab() { (Vec::new(), rest) } else { (vec![faces, name], rest.window_drag()) };
+    head.children(named)
         .child(who)
-        .child(el().grow(1.0).h_full().window_drag())
+        .child(rest)
         .children((!side).then_some(about))
         .child(modes)
 }

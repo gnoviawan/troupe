@@ -37,8 +37,8 @@ mod code_rail;
 pub use code_rail::section as code_rail_section;
 mod code_scenes;
 pub use code_scenes::{
-    code_first_chat_scene, code_groups_scene, code_hire_profile_scene, code_home_empty_scene, code_home_scene,
-    code_menu_scene,
+    code_first_chat_scene, code_group_scene, code_group_settings_scene, code_groups_scene, code_hire_profile_scene,
+    code_home_empty_scene, code_home_scene, code_menu_scene, code_new_group_scene,
 };
 pub(crate) mod done_alone;
 mod done_alone_view;
@@ -66,6 +66,7 @@ pub use group_scenes::{
 };
 mod group_settings;
 mod group_side;
+pub(crate) mod group_tab;
 mod group_transcript;
 mod group_turn;
 pub(crate) mod groups;
