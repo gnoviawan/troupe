@@ -41,15 +41,12 @@ pub struct Ui {
     pub(crate) memory_undo: super::memory_undo::MemoryUndo,
     /// What the members wrote into their notes.
     pub(crate) remembered: super::remembered::RememberedUi,
-<<<<<<< HEAD
     /// What the members know how to do.
     pub(crate) skills: super::skills::SkillsUi,
     /// What a person changes about it.
     pub(crate) skill_work: super::skill_calls::SkillWork,
-=======
     /// The jobs they go on with until they are done.
     pub(crate) works: super::works::WorksUi,
->>>>>>> origin/crew/c10-all
     /// The member change the host took a moment ago, while About says so.
     pub(crate) saved: Option<super::about_saved::Saved>,
     /// What is in the folder of the member whose About page is open.
@@ -132,13 +129,10 @@ pub(crate) enum Call {
     Memory(MemoryPending, String, u64),
     /// A change of the notes that is taken back or put in place again, by its id.
     Remembered(String),
-<<<<<<< HEAD
     /// A teammate's skills.
     Skill(super::skill_calls::SkillCall),
-=======
     /// A press on the card of a job, by its id.
     Work(String),
->>>>>>> origin/crew/c10-all
     /// The sub-agent profiles, for a hire that copies one.
     Profiles,
     /// A routine request, with a read's call id or a command's fingerprint.
@@ -583,13 +577,12 @@ impl State {
                 self.crew_remembered_reply(id, result);
                 return;
             }
-<<<<<<< HEAD
             Call::Skill(call) => {
                 self.crew_skill_reply(call.clone(), result);
-=======
+                return;
+            }
             Call::Work(id) => {
                 self.crew_work_reply(id, result);
->>>>>>> origin/crew/c10-all
                 return;
             }
             Call::Approval(approval) => {

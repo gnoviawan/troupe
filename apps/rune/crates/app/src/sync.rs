@@ -602,15 +602,12 @@ impl State {
         hand_offs.relink();
         let mut remembered = if kept { std::mem::take(&mut self.crew_ui.remembered) } else { Default::default() };
         remembered.relink();
-<<<<<<< HEAD
         let mut skills = if kept { std::mem::take(&mut self.crew_ui.skills) } else { Default::default() };
         skills.relink();
         let mut skill_work = if kept { std::mem::take(&mut self.crew_ui.skill_work) } else { Default::default() };
         skill_work.relink();
-=======
         let mut works = if kept { std::mem::take(&mut self.crew_ui.works) } else { Default::default() };
         works.relink();
->>>>>>> origin/crew/c10-all
         let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
         let intro = std::mem::take(&mut self.crew_ui.intro);
         // Half-typed edits, switches and the last ledger stay while the link comes back.
@@ -638,12 +635,9 @@ impl State {
             memory,
             memory_undo,
             remembered,
-<<<<<<< HEAD
             skills,
             skill_work,
-=======
             works,
->>>>>>> origin/crew/c10-all
             routines,
             initiative,
             offers,
