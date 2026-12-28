@@ -86,6 +86,8 @@ impl Steps {
 pub(crate) struct GroupRoom {
     pub room: Room,
     pub status: Status,
+    /// The newest page came over this link, so what is not here is not in the group.
+    fresh: bool,
     /// The `before` of the older page on the wire.
     older: Option<i64>,
     pub older_failed: bool,
@@ -123,6 +125,7 @@ impl Default for GroupRoom {
         Self {
             room: Room::default(),
             status: Status::Loading,
+            fresh: false,
             older: None,
             older_failed: false,
             draft: TextEdit::new("").rich(),
@@ -209,6 +212,7 @@ impl RoomsUi {
         self.ask_afresh();
         for group in self.groups.values_mut() {
             group.older = None;
+            group.fresh = false;
             group.relink_draft();
             if group.status != Status::Ready {
                 group.status = Status::Loading;
@@ -401,6 +405,7 @@ impl State {
             group.room.changed(value)
         } else {
             group.status = Status::Ready;
+            group.fresh = true;
             group.room.newest(value)
         };
         self.messages_gone(id, gone);
@@ -657,10 +662,13 @@ impl State {
         match result {
             Ok(value) => {
                 let value = value.unwrap_or_default();
-                // The watch tells of a message before the answer does. One that went out twice and is
-                // not here was taken back in between.
-                let is_here = value["entries"][0]["id"].as_str().is_some_and(|id| group.room.message(id).is_some());
-                if resent && group.status == Status::Ready && !is_here {
+                // The host has no message for a command whose message was taken back. An answer it kept
+                // may still have it, but the watch tells of a message before the answer does.
+                let taken_back = match value["entries"][0]["id"].as_str() {
+                    Some(id) => group.fresh && group.room.message(id).is_none(),
+                    None => true,
+                };
+                if resent && taken_back {
                     group.error = Some(TAKEN_ELSEWHERE.to_owned());
                     return;
                 }

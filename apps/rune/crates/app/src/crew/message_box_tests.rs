@@ -373,6 +373,25 @@ fn a_message_that_was_taken_back_before_its_answer_came_stays_in_the_field() {
     ));
 }
 
+/// The answer to the second try can come before the conversation is read again.
+#[test]
+fn a_message_that_is_not_read_yet_was_not_taken_back() {
+    let mut s = scene(crew::group_empty_scene);
+    s.crew_ui
+        .rooms
+        .group_mut(GROUP)
+        .draft
+        .insert("Order the beans");
+    assert!(s.send_group_message(GROUP));
+    answer(&mut s, SEND, Err((crate::sync::CLOSED, "")));
+    s.crew_ui.rooms.relink();
+    assert!(s.send_group_message(GROUP));
+    let message = json!({"kind": "message", "id": "m9", "seq": 40, "rev": 40, "at": 2, "text": "Order the beans", "mentions": []});
+    answer(&mut s, SEND, Ok(json!({"entries": [message]})));
+    assert_eq!(draft(&s), "");
+    assert!(!says(&runtime_with(s, DESKTOP), "This was taken back"));
+}
+
 #[test]
 fn words_that_come_back_over_others_are_offered() {
     for size in [DESKTOP, PHONE] {
