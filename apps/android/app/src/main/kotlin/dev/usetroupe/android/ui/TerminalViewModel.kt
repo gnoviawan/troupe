@@ -75,7 +75,7 @@ sealed interface TerminalNav {
 
     data class Copy(val text: String) : TerminalNav
 
-    /** New chat on [projectId] with [draft] in its composer (Send output to a chat). */
+    /** Home's composer in [projectId] with [draft] in it (Send output to a chat). */
     data class NewChat(val projectId: String?, val draft: String) : TerminalNav
 }
 

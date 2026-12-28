@@ -276,7 +276,7 @@ class ConnectorsViewModel internal constructor(
             ConnectorEvent.AskForAccess -> sessions.askToMakeChanges(host.hostId)
             ConnectorEvent.Manage, ConnectorEvent.Add -> _pages.trySend(event)
             // Only the model of the chat knows what the chat is doing.
-            ConnectorEvent.RestartChat -> Unit
+            is ConnectorEvent.RestartChat -> Unit
         }
     }
 
@@ -398,16 +398,17 @@ class ConnectorsViewModel internal constructor(
         return connectors.finishSignIn(address) is ConnectorAnswer.Ok
     }
 
-    /** Gives [chat] the connectors of now. */
-    internal fun restart(host: HostWorkspace, chat: ChatSummary, gate: SwitchGateInputs, agentName: String) {
+    /** Gives [chat] the connectors of now, or calls [onAsk]: it works in the background and [mayStopWork] is not said yet. */
+    internal fun restart(host: HostWorkspace, chat: ChatSummary, gate: SwitchGateInputs, agentName: String, mayStopWork: Boolean, onAsk: () -> Unit) {
         val connectors = host.composerConnectors ?: return
         viewModelScope.launch {
-            when (val result = connectors.restart(chat, gate)) {
+            when (val result = connectors.restart(chat, gate, mayStopWork)) {
                 is RestartResult.Restarted -> {
                     say(host, "Chat restarted")
                     started(host, agentName, result.connectors)
                 }
                 is RestartResult.Blocked -> say(host, result.block.reason)
+                RestartResult.StopsWork -> onAsk()
                 is RestartResult.Failed -> say(
                     host,
                     if (result.closed) "The chat closed and did not open again. Send a message to open it." else "Couldn't restart the chat. Try again.",

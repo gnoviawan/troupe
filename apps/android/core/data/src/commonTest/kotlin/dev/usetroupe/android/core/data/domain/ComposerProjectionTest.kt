@@ -6,6 +6,8 @@ import dev.usetroupe.android.core.model.AgentOverlayPresentation
 import dev.usetroupe.android.core.model.AgentOverride
 import dev.usetroupe.android.core.model.OverlaySource
 import dev.usetroupe.android.core.model.TroupeJson
+import dev.usetroupe.android.core.model.WsRequestType
+import dev.usetroupe.android.core.net.ws.RequestFailure
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -151,6 +153,20 @@ class ComposerProjectionTest : PlatformTest() {
         assertTrue(entries[0].ready)
         assertEquals(AgentStatus.InstallRequired, entries[1].status)
         assertEquals("fake-longrun", picker.entryForConfig("fake-longrun")?.configId)
+    }
+
+    @Test
+    fun `the agents are listed once the host answered for the store and the catalog`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.refuse(WsRequestType.StoreRead, "not_found")
+        link.failWith(WsRequestType.ListAcpCatalog, RequestFailure.Closed)
+        val picker = PickerRepository(link, backgroundScope)
+        runCurrent()
+        assertFalse(picker.loaded.value, "the connection went away before the catalog came")
+
+        link.respond(WsRequestType.ListAcpCatalog, TroupeJson.decodeFromJsonElement(AcpCatalog.serializer(), Fixtures.json(Fixtures.CATALOG)))
+        picker.refresh()
+        assertTrue(picker.loaded.value)
     }
 
     @Test

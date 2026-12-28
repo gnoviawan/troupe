@@ -6,9 +6,16 @@ import dev.usetroupe.android.core.data.connectors.InstallAnswer
 import dev.usetroupe.android.core.data.connectors.InstallAnswerResult
 import dev.usetroupe.android.core.data.domain.AccountMoves
 import dev.usetroupe.android.core.data.domain.AccountsRepository
+import dev.usetroupe.android.core.data.domain.AccountsState
 import dev.usetroupe.android.core.data.domain.AgentSetup
-import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ChatLimit
+import dev.usetroupe.android.core.data.domain.MoveResult
+import dev.usetroupe.android.core.data.domain.SwitchBlock
+import dev.usetroupe.android.core.data.domain.SwitchGateInputs
+import dev.usetroupe.android.core.data.domain.SwitchOutcome
+import dev.usetroupe.android.core.data.domain.SwitchState
+import dev.usetroupe.android.core.data.domain.SwitchTarget
+import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
@@ -40,11 +47,6 @@ import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.SubagentSettingsRepository
 import dev.usetroupe.android.core.data.domain.SubmitResult
-import dev.usetroupe.android.core.data.domain.SwitchBlock
-import dev.usetroupe.android.core.data.domain.SwitchGateInputs
-import dev.usetroupe.android.core.data.domain.SwitchOutcome
-import dev.usetroupe.android.core.data.domain.SwitchState
-import dev.usetroupe.android.core.data.domain.SwitchTarget
 import dev.usetroupe.android.core.data.domain.TranscriptFold
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.pageTail
@@ -58,6 +60,7 @@ import dev.usetroupe.android.core.data.workspace.LinkPreviewApi
 import dev.usetroupe.android.core.data.workspace.WorkspaceApi
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
 import dev.usetroupe.android.core.model.AccountId
+import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ChatAsk
 import dev.usetroupe.android.core.model.ChatDetail
@@ -94,6 +97,9 @@ interface HostWorkspace {
     /** The chat index arrived once; until then an empty [chats] is not a first day. */
     val chatsLoaded: StateFlow<Boolean>
     val agentEntries: StateFlow<List<ComposerAgentEntry>>
+
+    /** The computer listed its agents; until then one that is missing from [agentEntries] may still come. */
+    val agentsLoaded: StateFlow<Boolean> get() = Known
 
     /** The host's files, search and git routes, over `http.invoke` on this host's `/ws`. */
     val files: WorkspaceApi
@@ -307,11 +313,25 @@ interface HostWorkspace {
     /** Goes on with another account after a limit. */
     val accountMoves: AccountMoves? get() = null
 
+    /** What this phone knows of [provider]'s accounts; [loadAccounts] reads them. */
+    fun accountsOf(provider: AccountProvider): Flow<AccountsState> = accounts?.state(provider) ?: flowOf(AccountsState.Unsupported)
+
+    /** The account [chatId]'s agent runs on, null when this phone does not know it. */
+    fun accountOn(chatId: SessionId): Flow<AccountId?> = flowOf(null)
+
+    suspend fun loadAccounts(provider: AccountProvider) {
+        accounts?.load(provider)
+    }
+
     /** The chats on their way to another account, and which one. */
-    val movingChats: Flow<Map<SessionId, AccountId>> get() = accountMoves?.moving ?: flowOf(emptyMap())
+    val movingChats: StateFlow<Map<SessionId, AccountId>> get() = accountMoves?.moving ?: NO_MOVES
 
     /** The chats that restart for new connectors. One of these cannot move, and one that moves cannot restart. */
-    val restartingChats: Flow<Set<SessionId>> get() = connectors?.chats?.restarting ?: flowOf(emptySet())
+    val restartingChats: StateFlow<Set<SessionId>> get() = connectors?.chats?.restarting ?: NO_RESTARTS
+
+    /** Puts [chatId] on [to], one of the [ChatLimit.alternatives] of [limit], and has its agent go on. */
+    suspend fun goOn(chatId: SessionId, limit: ChatLimit, to: AccountId): MoveResult =
+        accountMoves?.goOn(chatId, limit, to) ?: MoveResult.Failed(null, started = false)
 
     /** Installs agents and signs them in; null in a fake that has none. */
     val agentSetup: AgentSetup? get() = null
@@ -325,6 +345,8 @@ interface HostWorkspace {
 
 private val NO_CATALOGS: StateFlow<Map<String, SessionControls>> = MutableStateFlow(emptyMap())
 private val Known: StateFlow<Boolean> = MutableStateFlow(true)
+private val NO_MOVES: StateFlow<Map<SessionId, AccountId>> = MutableStateFlow(emptyMap())
+private val NO_RESTARTS: StateFlow<Set<SessionId>> = MutableStateFlow(emptySet())
 
 /** What `stop_subagent` answered. */
 sealed interface SubagentStopResult {
@@ -346,6 +368,7 @@ class DomainWorkspace(
     override val chats: StateFlow<List<ChatSummary>> get() = domain.chats.chats
     override val chatsLoaded: StateFlow<Boolean> get() = domain.chats.loaded
     override val agentEntries: StateFlow<List<ComposerAgentEntry>> get() = domain.picker.entries
+    override val agentsLoaded: StateFlow<Boolean> get() = domain.picker.loaded
     private val http = WorkspaceHttp { link.request(WsMethods.HttpInvoke, it) }
     override val files: WorkspaceApi = HttpWorkspaceApi(http)
     override val bugReports: BugReportApi = BugReportApi(http)
@@ -362,6 +385,7 @@ class DomainWorkspace(
     override suspend fun refreshAgents() = domain.picker.refresh()
 
     override fun limit(chatId: SessionId): Flow<ChatLimit?> = domain.limits.of(chatId)
+    override fun accountOn(chatId: SessionId): Flow<AccountId?> = domain.agents.accountOn(chatId)
 
     override val worktrees: WorktreeApi = WorktreeApi(http)
     override val agentCatalogs: StateFlow<Map<String, SessionControls>> get() = domain.catalogs.catalogs

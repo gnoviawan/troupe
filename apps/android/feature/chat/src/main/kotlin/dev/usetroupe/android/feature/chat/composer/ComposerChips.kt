@@ -1,6 +1,5 @@
 package dev.usetroupe.android.feature.chat.composer
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -38,12 +37,11 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.ConnectorLogo
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.feature.chat.transcript.media.MediaImageState
-import dev.usetroupe.android.feature.chat.transcript.media.rememberMediaImage
 
 /** A quiet chip of the open composer: words and a glyph on the card itself, a fill only while pressed. */
 @Composable
@@ -95,7 +93,7 @@ internal fun ModelAndMode(picker: ModelPickerState, context: ContextMeter?, onPi
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
         ModelChip(picker, context, onClick = { onPicker(ModelPickerEvent.Open) })
         val mode = picker.launcherModes.firstOrNull { it.id == picker.modeId }
-        if (mode != null) ModeChip(mode, picker.agentId, picker.enabled, onClick = { onPicker(ModelPickerEvent.OpenMode) })
+        if (mode != null) ModeChip(mode, picker.modeAgent, picker.enabled, onClick = { onPicker(ModelPickerEvent.OpenMode) })
     }
 }
 
@@ -210,7 +208,7 @@ private fun ConnectorsChip(connectors: List<LauncherConnector>, onClick: () -> U
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy((-3).dp)) {
             val shown = if (connectors.size <= LOGOS) connectors else connectors.take(LOGOS - 1)
-            shown.forEach { connector -> ConnectorTile { ConnectorLogo(connector) } }
+            shown.forEach { connector -> ConnectorTile { ConnectorLogo(connector.logoUrl, 14.dp) } }
             if (shown.size < connectors.size) ConnectorTile { TileWord("+${connectors.size - shown.size}", colors.mutedForeground) }
         }
     }
@@ -223,20 +221,8 @@ private fun ConnectorTile(content: @Composable () -> Unit) {
     Box(Modifier.size(22.dp).background(TroupeTheme.colors.muted, TroupeRadii.LgShape), contentAlignment = Alignment.Center) { content() }
 }
 
-@Composable
-private fun ConnectorLogo(connector: LauncherConnector) {
-    val logo = connector.logoUrl?.let { rememberMediaImage(it, LOGO_PX) }
-    if (logo is MediaImageState.Ready) {
-        Image(logo.bitmap, contentDescription = null, modifier = Modifier.size(14.dp))
-    } else {
-        TileWord(connector.name.trim().take(1).uppercase(), TroupeTheme.colors.secondaryForeground)
-    }
-}
-
-/** A letter or a count in a tile that does not grow with the text size, so the words are cut to it. */
+/** A count in a tile that does not grow with the text size, so the words are cut to it. */
 @Composable
 private fun TileWord(text: String, color: Color) {
     Text(text, style = TroupeTheme.typography.caption.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold), color = color, maxLines = 1)
 }
-
-private const val LOGO_PX = 64

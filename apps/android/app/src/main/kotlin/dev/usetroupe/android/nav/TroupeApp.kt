@@ -38,9 +38,9 @@ import kotlinx.coroutines.flow.filterNotNull
 /**
  * The single-activity navigation. The gate picks the root (sign in, no hosts, or the shell). The
  * shell is four tabs (Chats, Terminal, Files, GitHub), each with its own back stack ([TabStacks]);
- * a pushed screen (a chat, New chat, search, settings, the add-computer flow) covers the tab bar.
+ * a pushed screen (a chat, search, settings, the add-computer flow) covers the tab bar.
  * System and predictive back pop the tab on screen, a tab's root goes back to Chats, and back on
- * Home leaves the app. Sheets take back first because they register their handlers later in
+ * Home leaves the app, or returns to the tab that sent the reader there to start a chat. Sheets take back first because they register their handlers later in
  * composition. One sheet is open at a time: the shell's reducer keeps a single one.
  *
  * Each feature's screens, their saved form and what its view model opens are in its own
@@ -63,9 +63,8 @@ fun TroupeApp(
     val context = LocalContext.current
     val nav = rememberAppNav(vms.hosts.gate)
     val openUrl by rememberUpdatedState(onOpenUrl)
-    val exit by rememberUpdatedState(onExit)
     val app = remember(vms, nav, context, scanPreview) {
-        NavScope(vms, nav, context, openUrl = { openUrl(it) }, exit = { exit() }, scanPreview = scanPreview)
+        NavScope(vms, nav, context, openUrl = { openUrl(it) }, scanPreview = scanPreview)
     }
     val gate by vms.hosts.gate.collectAsStateWithLifecycle()
 
@@ -112,10 +111,8 @@ fun TroupeApp(
         Blank()
         return
     }
-    // A tab's root other than Home: back goes to Chats. NavDisplay owns back above a root.
-    BackHandler(enabled = gate == Gate.Shell && nav.tabs.current != Tab.Chats && nav.tabs.visible.size == 1) {
-        nav.showTab(Tab.Chats)
-    }
+    // NavDisplay owns back above a root.
+    BackHandler(enabled = gate == Gate.Shell && nav.tabs.rootGoesBack && nav.tabs.visible.size == 1) { nav.back(gate) }
     CompositionLocalProvider(LocalToastFloor provides remember { ToastFloor() }) {
         Box(Modifier.fillMaxSize()) {
             val motion = rememberNavMotion()

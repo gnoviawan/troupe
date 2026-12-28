@@ -143,7 +143,8 @@ data class ComposerAssist(
      * tools, which the desktop keeps in its `+` menu. A filter ranks
      * the rows of a section, then the sections by their best row, so a weak hit on a skill never
      * sits above the exact name of a model. A risky mode is left out: it asks first, which only the
-     * agent sheet does. Empty sections are dropped.
+     * agent sheet does. Empty sections are dropped. While another agent takes over next, the settings of
+     * this one are left out: they would not reach that message.
      */
     fun slashSections(filter: String, picker: ModelPickerState): List<SlashSection> {
         val models = (picker.models as? ModelListState.Loaded)?.let { loaded ->
@@ -160,19 +161,20 @@ data class ComposerAssist(
             }
         }
         val options = picker.options.filterIsInstance<AgentOption.Choice>().map { option ->
-            val choices = option.choices.filter { !it.unavailable && !(option.isMode && isRiskyMode(picker.agentId, it.value)) }
+            val choices = option.choices.filter { !it.unavailable && !(option.isMode && isRiskyMode(picker.modeAgent, it.value)) }
             section(option.label, rankByFields(choices, filter, names = { listOf(it.name, option.label) })) { choice ->
                 SlashRow.Control(
                     key = "option:${option.id}=${choice.value}",
                     label = if (option.isMode) modeChipLabel(choice.value, choice.name) else choice.name,
-                    hint = if (option.isMode) modeDetail(picker.agentId, choice.value, choice.description) else choice.description,
+                    hint = if (option.isMode) modeDetail(picker.modeAgent, choice.value, choice.description) else choice.description,
                     selected = choice.value == option.value,
                     icon = if (option.isMode) ControlIcon.Mode(choice.value) else ControlIcon.Option,
-                    event = optionPick(option, choice.value, picker.agentId),
+                    event = optionPick(option, choice.value, picker.modeAgent),
                 )
             }
         }
-        return bestFirst(itemSections(filter) + models + options + section(AddPage.Tools.title, toolItems(filter), SlashRow::Tool))
+        val settings = (listOf(models) + options).takeIf { picker.armedId == null }.orEmpty()
+        return bestFirst(itemSections(filter) + settings + section(AddPage.Tools.title, toolItems(filter), SlashRow::Tool))
     }
 
     private fun itemSections(filter: String): List<Scored<SlashSection>?> = listOf(

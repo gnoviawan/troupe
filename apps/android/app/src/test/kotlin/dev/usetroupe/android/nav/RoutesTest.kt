@@ -25,11 +25,7 @@ class RoutesTest {
         Pin(ChatsRoute.Search, "search", "Search", covered = true),
         Pin(ChatsRoute.Chat("c|1"), "chat:c|1", "Chat(chatId=c|1, screen=null)", covered = true, chat = "c|1"),
         Pin(ChatsRoute.Chat("c1", screen = "new:t|1"), "chat-on:c1|new%3At%7C1", "new:t|1", covered = true, chat = "c1"),
-        Pin(ChatsRoute.Starting("new:t1", from = null), "starting:new%3At1|", "new:t1", covered = true, chat = "new:t1"),
-        Pin(ChatsRoute.Starting("new:t1", ChatsRoute.Launcher("p|1")), "starting:new%3At1|launcher%3Ap%7C1", "new:t1", covered = true, chat = "new:t1"),
-        Pin(ChatsRoute.Starting("new:t1", ChatsRoute.Launcher(null)), "starting:new%3At1|launcher%3A", "new:t1", covered = true, chat = "new:t1"),
-        Pin(ChatsRoute.Launcher("p1"), "launcher:p1", "Launcher(projectId=p1)", covered = true),
-        Pin(ChatsRoute.Launcher(null), "launcher:", "Launcher(projectId=null)", covered = true),
+        Pin(ChatsRoute.Starting("new:t1"), "starting:new:t1", "new:t1", covered = true, chat = "new:t1"),
         Pin(HostsRoute.AddHost, "add-host", "AddHost"),
         Pin(HostsRoute.ScanQr, "scan-qr", "ScanQr"),
         Pin(HostsRoute.PairingCode, "pairing-code", "PairingCode"),
@@ -101,7 +97,7 @@ class RoutesTest {
 
     @Test
     fun savedTextThatNamesNoScreenIsDropped() {
-        listOf("", "nope", "nope:1", "settings:x", "search:", "chat", "chat:", "chat-on:c1", "launcher", "terminal:", "commit:", "tab:Nope", "diff:c1|a", "github-item:pr|x", "github-checks:")
+        listOf("", "nope", "nope:1", "settings:x", "search:", "chat", "chat:", "chat-on:c1", "starting:", "launcher:", "launcher:p1", "terminal:", "commit:", "tab:Nope", "diff:c1|a", "github-item:pr|x", "github-checks:")
             .forEach { assertNull(it, Route.decode(it)) }
     }
 
@@ -142,20 +138,15 @@ class RoutesTest {
     }
 
     @Test
-    fun openingAChatReplacesTheChatOrLauncherOnTop() {
+    fun openingAChatReplacesTheChatOnTop() {
         assertEquals(listOf(Home, ChatsRoute.Chat("c2")), BackStack.openChat(listOf(Home, ChatsRoute.Chat("c1")), "c2"))
-        assertEquals(
-            listOf(Home, ChatsRoute.Chat("c-new")),
-            BackStack.openChat(listOf(Home, ChatsRoute.Chat("c1"), ChatsRoute.Launcher("p1")), "c-new"),
-        )
         assertEquals(listOf(Home, ChatsRoute.Chat("c1")), BackStack.openChat(listOf(Home), "c1"))
     }
 
     @Test
-    fun aSentNewChatTakesTheLaunchersPlaceAndBecomesItsChatOnTheSameScreen() {
-        val launcher = ChatsRoute.Launcher("p1")
-        val starting = BackStack.openStart(listOf(Home, launcher), "new:t1")
-        assertEquals("Back goes Home, not to an empty composer", listOf(Home, ChatsRoute.Starting("new:t1", launcher)), starting)
+    fun aSentMessageShowsOverHomeAndBecomesItsChatOnTheSameScreen() {
+        val starting = BackStack.openStart(listOf(Home), "new:t1")
+        assertEquals("Back goes Home", listOf(Home, ChatsRoute.Starting("new:t1")), starting)
         assertEquals("nothing to settle yet", starting, BackStack.settleStarts(starting, mapOf("new:t1" to null)))
 
         val started = BackStack.settleStarts(starting, mapOf("new:t1" to "c-new"))
@@ -164,12 +155,10 @@ class RoutesTest {
     }
 
     @Test
-    fun aNewChatThatDidNotStartGivesWayToTheComposerItCameFrom() {
-        val launcher = ChatsRoute.Launcher("p1")
-        assertEquals(listOf(Home, launcher), BackStack.settleStarts(BackStack.openStart(listOf(Home, launcher), "new:t1"), emptyMap()))
-        assertEquals(listOf(Home), BackStack.settleStarts(BackStack.openStart(listOf(Home), "new:t1"), emptyMap()))
-        val covered = BackStack.openStart(listOf(Home, launcher), "new:t1") + ChatsRoute.Launcher("p2")
-        assertEquals("what is open over it stays", listOf(Home, ChatsRoute.Launcher("p2")), BackStack.settleStarts(covered, emptyMap()))
+    fun aNewChatThatDidNotStartGivesWayToHome() {
+        val starting = BackStack.openStart(listOf(Home), "new:t1")
+        assertEquals(listOf(Home), BackStack.settleStarts(starting, emptyMap()))
+        assertEquals("what is open over it stays", listOf(Home, SettingsRoute.Settings), BackStack.settleStarts(starting + SettingsRoute.Settings, emptyMap()))
     }
 
     @Test
@@ -248,6 +237,58 @@ class RoutesTest {
     }
 
     @Test
+    fun aChatStartedFromAnotherTabGoesBackToThatTab() {
+        val item = GithubRoute.GithubItem("pr", 128)
+        val onItem = TabStacks.Initial.openChat("c1").select(Tab.GitHub).edit { BackStack.push(it, item) }
+        val composing = onItem.compose()
+        assertEquals("Home itself, not the chat that was open on it", listOf(Home), composing.visible)
+        assertTrue(composing.rootGoesBack)
+        assertEquals("asking again keeps the way back", composing, composing.compose())
+        val back = composing.back()!!
+        assertEquals(listOf(Route.TabRoot(Tab.GitHub), item), back.visible)
+        assertNull("the way back is used once", back.returnTo)
+    }
+
+    @Test
+    fun aComposerOpenedOverAChatGoesBackToWhatWasReadThere() {
+        val chat = ChatsRoute.Chat("c1")
+        for (open in listOf(listOf(chat), listOf(chat, FilesRoute.FileView("/w/a.kt", 3)))) {
+            val composing = TabStacks.Initial.edit { it + open }.compose()
+            assertEquals(listOf(Home), composing.visible)
+            assertEquals("after the app was closed too", composing, TabStacks.decode(TabStacks.encode(composing)))
+            val back = composing.back()!!
+            assertEquals(listOf(Home) + open, back.visible)
+            assertNull("the way back is used once", back.returnTo)
+        }
+    }
+
+    @Test
+    fun backToAnotherTabKeepsTheChatThatWasOpenBeside() {
+        val inChat = TabStacks.Initial.openChat("c1")
+        assertEquals(inChat.select(Tab.Files), inChat.select(Tab.Files).compose().back())
+    }
+
+    /** The way back was put aside while a chat in it moved on. */
+    @Test
+    fun aChatThatStartedOrClosedMeanwhileIsSoOnTheWayBack() {
+        val composing = TabStacks.Initial.edit { BackStack.openStart(it, "new:t1") }.compose()
+        val started = composing.edit(Tab.Chats) { BackStack.settleStarts(it, mapOf("new:t1" to "c9")) }
+        assertEquals("c9", started.back()!!.visible.last().chatOnScreen)
+        assertNull("nothing left to go back to", composing.edit(Tab.Chats, BackStack::toRoot).back())
+    }
+
+    @Test
+    fun goingOnFromTheComposerForgetsTheTabItWasOpenedFrom() {
+        assertFalse("Home's own composer has nowhere to go back to", TabStacks.Initial.compose().rootGoesBack)
+        val composing = TabStacks.Initial.select(Tab.Files).compose()
+        assertNull("the message was sent", composing.edit { BackStack.openStart(it, "new:t1") }.returnTo)
+        assertNull("another chat was opened", composing.openChat("c1").returnTo)
+        assertNull("another tab was tapped", composing.select(Tab.Terminal).returnTo)
+        assertNull("Chats was tapped", composing.select(Tab.Chats).returnTo)
+        assertEquals("another project keeps it", Tab.Files, composing.startProjectOver().returnTo?.tab)
+    }
+
+    @Test
     fun openingAChatFromAnyTabShowsItOnChatsAboveSearch() {
         val searching = TabStacks.Initial.edit { BackStack.push(it, ChatsRoute.Search) }.select(Tab.GitHub)
         val opened = searching.openChat("c2")
@@ -261,5 +302,7 @@ class RoutesTest {
             .select(Tab.Files).edit { BackStack.push(it, SettingsRoute.Settings) }
         assertEquals(nav, TabStacks.decode(TabStacks.encode(nav)))
         assertEquals(TabStacks.Initial, TabStacks.decode(listOf("Nope")))
+        val composing = nav.compose()
+        assertEquals("with the tab that asked for the composer", composing, TabStacks.decode(TabStacks.encode(composing)))
     }
 }

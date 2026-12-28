@@ -398,6 +398,19 @@ class AgentSwitchesTest : PlatformTest() {
     }
 
     @Test
+    fun `a chat on its way to another account or restarting keeps the pick and holds the send`() = runTest(UnconfinedTestDispatcher()) {
+        val h = host()
+        for ((inputs, block) in listOf(SwitchGateInputs(moving = true, queued = true) to SwitchBlock.Moving, SwitchGateInputs(restarting = true) to SwitchBlock.Restarting)) {
+            assertNull(h.switches.arm(chat, second, inputs))
+            h.switches.send(chat, OutgoingPrompt("go on"), inputs)
+            runCurrent()
+            assertEquals(SwitchOutcome.Refused(chat, block), h.outcomes.last())
+            assertEquals(SwitchState.Armed(second), h.switches.state(chat).value)
+        }
+        assertTrue(h.frames().isEmpty())
+    }
+
+    @Test
     fun `a second send while the switch runs is ignored`() = runTest(UnconfinedTestDispatcher()) {
         lateinit var h: Host
         h = host {

@@ -139,7 +139,36 @@ class AccountsRepositoryTest : PlatformTest() {
         h.accounts.load(claude)
 
         assertEquals(listOf("Personal", "Work", "Spare"), h.loaded().accounts.map { it.name })
-        assertEquals(AccountUsageStatus.NotChecked, h.loaded().accounts.first().usage)
+        assertEquals(AccountUsageStatus.Error, h.loaded().accounts.first().usage, "it says so, and not that nobody asked")
+    }
+
+    @Test
+    fun `usage of an earlier read says that it is old until the next one arrives`() = runTest(UnconfinedTestDispatcher()) {
+        val h = accountHost()
+        h.accounts.load(claude)
+        val windows = h.loaded().accounts.first().windows
+        assertFalse(h.loaded().accounts.first().usageIsOld)
+
+        h.link.failWith(claude.methods.listUsage.type, RequestFailure.Timeout)
+        h.accounts.load(claude, fresh = true)
+        assertTrue(h.loaded().accounts.first().usageIsOld)
+        assertEquals(windows, h.loaded().accounts.first().windows)
+
+        h.link.answer(claude.methods.listUsage, AccountFrames.CLAUDE_USAGE)
+        h.accounts.load(claude, fresh = true)
+        assertFalse(h.loaded().accounts.first().usageIsOld)
+    }
+
+    @Test
+    fun `a sign-in to the account in use keeps new chats off the agents with the old login`() = runTest(UnconfinedTestDispatcher()) {
+        val h = accountHost()
+        h.accounts.load(claude)
+        assertEquals(Fixtures.AGENT, h.agents.agentForConfig(claude.configId)?.id?.value)
+
+        h.accounts.signedIn(claude)
+
+        assertNull(h.agents.agentForConfig(claude.configId))
+        assertEquals(2, h.link.callsOf(claude.methods.listAccounts.type).size)
     }
 
     @Test

@@ -33,7 +33,14 @@ appId: ${APP_ID}
       TILE: Fake Second
 - tapOn: "Fake Second"
 - extendedWaitUntil:
-    visible: "→ Fake Second"
+    visible: "Fake Second takes over with your next message.*"
+    timeout: 10000
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "Fake Second takes over with your next message.*"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "(?s)→ Fake Second.*"
     timeout: 10000
 - takeScreenshot: switch-busy-armed
 - tapOn: "Message"
@@ -43,7 +50,7 @@ appId: ${APP_ID}
     visible: "(?s).*Could not switch agent: the agent is still working on a turn.*"
     timeout: 10000
 - assertVisible: "\\[REPLY:40\\] S2 after busy"
-- assertVisible: "→ Fake Second"
+- assertVisible: "(?s)→ Fake Second.*"
 - takeScreenshot: switch-busy-refused
 - tapOn: "Cancel turn"
 - extendedWaitUntil:

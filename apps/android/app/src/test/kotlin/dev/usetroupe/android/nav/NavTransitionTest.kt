@@ -216,25 +216,9 @@ class NavTransitionTest {
     }
 
     @Test
-    fun newChatRisesOverHomeAndTurnsIntoItsChatWithoutMoving() {
-        show()
-        val launcher = ChatsRoute.Launcher("p1")
-        go(home, launcher)
-        play(60)
-        assertTrue("from the bottom, was ${y(launcher)}", y(launcher) > 100f)
-        assertEquals(0f, x(launcher), 0f)
-        assertEquals("home stays where it is", 0f, x(home), 0f)
-        settle()
-        go(home, chat)
-        assertEquals(Offset.Zero, position(chat))
-        play(3 * FRAME_MS)
-        composeRule.onAllNodesWithTag(tag(launcher)).assertCountEquals(0)
-    }
-
-    @Test
     fun aStartingChatBecomesItsChatInTheSamePage() {
         show()
-        val starting = ChatsRoute.Starting("new:t1", from = null)
+        val starting = ChatsRoute.Starting("new:t1")
         val started = ChatsRoute.Chat("c1", screen = "new:t1")
         go(home, starting)
         play(60)

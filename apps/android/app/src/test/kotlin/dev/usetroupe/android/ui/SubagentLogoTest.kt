@@ -54,7 +54,7 @@ class SubagentLogoTest {
         val work = work(turn(agent("Codex", configId = "acp-registry:codex-acp", agentId = "agent-7")))
         assertEquals("codex-acp", work.subagents.single().agentLogo?.templateId)
         assertEquals("the transcript's card reads the same logo", "codex-acp", work.subagentLogos[WorkFixtures.DISPATCH]?.templateId)
-        assertEquals("the Work sheet row carries it", "codex-acp", SubagentRows.row(work.subagents.single()).agentLogo?.templateId)
+        assertEquals("the Work sheet row carries it", "codex-acp", work.subagents.single().agentLogo?.templateId)
     }
 
     @Test

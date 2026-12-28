@@ -39,8 +39,8 @@ import dev.usetroupe.android.core.data.composer.editableAttachments
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.feature.chat.composer.ComposerScreen
+import dev.usetroupe.android.feature.chat.composer.HomePage
 import dev.usetroupe.android.feature.chat.composer.MenuFakes
-import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
 import dev.usetroupe.android.feature.chat.composer.reduce
 import dev.usetroupe.android.feature.chat.composer.rememberComposerOpening
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
@@ -264,12 +264,12 @@ class SentAttachmentsTest {
     }
 
     @Test
-    fun newChatOpensItsPhotoToo() {
+    fun homeOpensItsPhotoToo() {
         val state = mutableStateOf(MenuFakes.a5Ready)
         composeRule.setContent {
             TroupeTheme(dark = true, reducedMotion = true) {
                 CompositionLocalProvider(LocalMediaLoader provides loader) {
-                    NewChatLauncherScreen(state.value, onEvent = { event -> state.value = state.value.reduce(event) }, autoFocus = false)
+                    HomePage(state.value, onEvent = { event -> state.value = state.value.reduce(event) })
                 }
             }
         }

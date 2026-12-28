@@ -206,7 +206,7 @@ class DecisionRoomTest {
     private val oneLine = listOf("decision-command", "decision-brief", "decision-least")
     private val send = listOf("Send message")
     private val queue = listOf("Queue message", "Cancel turn")
-    private val failed = listOf("Retry", "Details", "Dismiss error", "Cancel turn")
+    private val failed = listOf("Try again", "Details", "Dismiss error", "Cancel turn")
     private val typed = ComposerDraft("Only check the pages I changed")
 
     @Test
@@ -286,6 +286,34 @@ class DecisionRoomTest {
             Ask("a form and a long failure", form(9).copy(notice = failure), listOf("Save", "Skip")),
             Ask("a long failure over a queue", ComposerFakes.working.copy(notice = failure, queue = queue), emptyList(), plan(30), others = failed),
         )
+    }
+
+    @Test
+    fun aUsageLimit() {
+        fun ask(name: String, state: ComposerUiState, way: String) = Ask(name, state.copy(busy = true), listOf(way, "Other agent"))
+        val files = ComposerDraft(attachments = MenuFakes.attachments.draft.attachments)
+        check(
+            ask("a limit", ComposerFakes.limitReached, "Go on with Personal"),
+            ask("a limit with an email for a name", ComposerFakes.limitLongName, "Go on with a.very"),
+            ask("a limit over files", ComposerFakes.limitReached.copy(draft = files), "Go on with Personal"),
+        )
+    }
+
+    @Test
+    fun wordsThatChangeWhereThereIsNoRoomForThem() {
+        room = Room(360, 300, 1f, keyboard = false)
+        ask = Ask("a limit", ComposerFakes.limitReached.copy(busy = true), emptyList())
+        chat()
+        val long = command("no room", lines(37))
+        listOf(
+            ComposerFakes.limitLongName.copy(busy = true),
+            long.copy(notice = failure),
+            long.copy(notice = failure.copy(message = "Another error. ".repeat(40))),
+        ).forEach {
+            ask = Ask("no room", it, emptyList())
+            composeRule.waitForIdle()
+            assertEquals(emptyList<String>(), problems())
+        }
     }
 
     @Test

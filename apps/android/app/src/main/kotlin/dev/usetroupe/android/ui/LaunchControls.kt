@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.askingMode
 import dev.usetroupe.android.core.data.session.LaunchPicks
@@ -15,11 +16,11 @@ internal val SessionControls.known: Boolean get() = modelChoices.isNotEmpty() ||
  * What a new chat is offered: the models and efforts of the agent's last chat ([ran]), and what
  * the phone has in the agent's [catalog] for the rest. The modes start on the agent's own one. The
  * last chat's mode is no guide to it, so Bypass is never carried over unseen; without a catalog the
- * chat is put on a mode of [agentId] that is known to ask, and on [NO_MODE] when there is none.
+ * chat is put on a mode of [agent] that is known to ask, and on [NO_MODE] when there is none.
  */
-internal fun offered(agentId: String?, ran: SessionControls?, catalog: SessionControls?): SessionControls {
+internal fun offered(agent: String?, ran: SessionControls?, catalog: SessionControls?): SessionControls {
     if (ran == null) return catalog ?: SessionControls()
-    val modes = catalog?.modes ?: ran.modes?.let { it.copy(currentModeId = askingMode(agentId, it.availableModes)?.id ?: NO_MODE) }
+    val modes = catalog?.modes ?: ran.modes?.let { it.copy(currentModeId = askingMode(agent, it.availableModes)?.id ?: NO_MODE) }
     return SessionControls(
         models = if (ran.modelChoices.isEmpty()) catalog?.models else ran.models,
         modes = modes,
@@ -46,8 +47,11 @@ internal fun SessionControls.with(picks: LaunchPicks): SessionControls {
     )
 }
 
-/** A mode that never asks is picked anew for every chat. */
-internal fun LaunchPicks.withoutRisk(): LaunchPicks = if (isRiskyMode(agentId, modeId)) copy(modeId = null) else this
+/** A mode that never asks is picked anew for every chat. [entries] say which agent a config the reader made stands for. */
+internal fun LaunchPicks.withoutRisk(entries: List<ComposerAgentEntry>): LaunchPicks {
+    val agent = entries.firstOrNull { it.configId == agentId }?.templateId ?: agentId
+    return if (isRiskyMode(agent, modeId)) copy(modeId = null) else this
+}
 
 /** What the agent said when it was asked what it offers. */
 internal sealed interface Ask {
@@ -56,9 +60,12 @@ internal sealed interface Ask {
     data class Failed(val message: String?) : Ask
 }
 
+/** An agent that does not start often waits for a sign-in, and that is on the Agents page. */
+internal const val OPEN_AGENTS = "Open Agents"
+
 /** The model list while the agent is asked for it, and when it did not answer. */
 internal fun ModelPickerState.asking(ask: Ask?): ModelPickerState = when {
     ask == null || models is ModelListState.Loaded -> this
-    ask is Ask.Failed -> copy(models = ModelListState.Failed("$agentName did not list its models", ask.message))
+    ask is Ask.Failed -> copy(models = ModelListState.Failed("$agentName did not list its models", ask.message, listOf("Try again", OPEN_AGENTS)))
     else -> copy(models = ModelListState.Loading())
 }

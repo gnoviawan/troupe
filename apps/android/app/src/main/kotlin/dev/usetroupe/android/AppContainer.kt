@@ -194,7 +194,12 @@ class AppContainer(context: Context) : AppGraph {
     )
 
     init {
-        appScope.launch { hosts.hosts.filterNotNull().map { saved -> saved.map { it.hostId } }.distinctUntilChanged().collect(snapshots::keepOnly) }
+        appScope.launch {
+            hosts.hosts.filterNotNull().map { saved -> saved.map { it.hostId } }.distinctUntilChanged().collect {
+                snapshots.keepOnly(it)
+                launchPicks.keepOnly(it)
+            }
+        }
         appScope.launch { hostRepository.followLastSeen(sessions.links.map { links -> links.filterValues { it is LinkState.Connected }.keys }) }
         drafts.followComputers(hosts.hosts.filterNotNull().map { saved -> saved.mapTo(HashSet()) { it.hostId } })
         appScope.launch {

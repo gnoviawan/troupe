@@ -364,6 +364,8 @@ data class PermissionCard(
     val options: List<PermissionOption>,
     val turnId: TurnId? = null,
     val seq: Long = 0,
+    /** The plan the agent asks to start with, in its Markdown; null for every other request. */
+    val plan: String? = null,
 ) {
     /** A host browser-consent ticket (`requestId` starts `host:`): no agent, no tool call id. */
     val isHostTicket: Boolean get() = requestId.startsWith("host:")

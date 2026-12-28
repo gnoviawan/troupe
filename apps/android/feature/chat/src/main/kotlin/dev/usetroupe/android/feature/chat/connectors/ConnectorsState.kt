@@ -87,8 +87,8 @@ sealed interface ConnectorEvent {
     data class SignIn(val id: String) : ConnectorEvent
     data class TryAgain(val id: String) : ConnectorEvent
 
-    /** Give the open chat the connectors of now. */
-    data object RestartChat : ConnectorEvent
+    /** Give the open chat the connectors of now. With [mayStopWork] the user said yes to ending what it does in the background. */
+    data class RestartChat(val mayStopWork: Boolean = false) : ConnectorEvent
 
     /** The connectors' own page in Settings. */
     data object Manage : ConnectorEvent

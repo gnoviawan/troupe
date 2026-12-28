@@ -204,6 +204,7 @@ private fun rowSizes(inGroup: Boolean): RowSizes {
  * @param leading an avatar, a logo or a `RowTile` in place of [icon]
  * @param value 14sp muted at the end; under the words when the text is large
  * @param danger the row deletes: words and icon in `destructive`
+ * @param warning the pick is a risk: words and icon in `warning`, and [subtitle] says why
  * @param reason why the row is not [enabled], in place of [subtitle]. A row that is off says why
  * @param end a control of its own after the value: a `TroupeSwitch`, a small button
  * @param onLongClickLabel what a long press does, for a screen reader ("Project actions")
@@ -221,6 +222,7 @@ fun SheetRow(
     selected: Boolean? = null,
     enabled: Boolean = true,
     danger: Boolean = false,
+    warning: Boolean = false,
     reason: String? = null,
     end: (@Composable () -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
@@ -260,6 +262,7 @@ fun SheetRow(
         chevron = chevron,
         enabled = enabled,
         danger = danger,
+        warning = warning,
         end = end,
     )
 }
@@ -322,6 +325,7 @@ private fun RowBody(
     chevron: Boolean = false,
     enabled: Boolean = true,
     danger: Boolean = false,
+    warning: Boolean = false,
     action: (@Composable () -> Unit)? = null,
     end: (@Composable () -> Unit)? = null,
 ) {
@@ -336,11 +340,12 @@ private fun RowBody(
     val ink = when {
         !enabled -> colors.disabledForeground
         danger -> colors.destructive
+        warning -> colors.warning
         else -> colors.foreground
     }
     val iconTint = when {
         inGroup -> colors.mutedForeground
-        !enabled || danger -> ink
+        !enabled || danger || warning -> ink
         else -> colors.secondaryForeground
     }
     val hasLeading = leading != null || icon != null
