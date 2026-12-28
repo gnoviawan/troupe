@@ -1,4 +1,5 @@
-//! The Abilities tab: the apps of this computer and the teammates a member may use.
+//! The Abilities tab: the apps of this computer a member may use, what they know how to do
+//! (`about_skills`), and the teammates they may ask.
 
 use model::crew::{self, CrewMemberView};
 use model::settings::mcp as rules;
@@ -16,7 +17,7 @@ use crate::crew::form_rows::pressed;
 use super::rows::{button, detail, leads, part, says, shell, title, words};
 
 pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> Vec<El> {
-    let mut sections = vec![apps_section(s, t, m, phone), teammates_section(s, t, m, phone)];
+    let mut sections = vec![apps_section(s, t, m, phone), super::skills::section(s, t, m, phone), teammates_section(s, t, m, phone)];
     // A host that does not have the setting could not keep it.
     sections.extend(m.one_at_a_time().map(|on| one_thing_section(s, t, m, on, phone)));
     sections

@@ -12,6 +12,9 @@ mod brain;
 pub(super) use brain::{brain_agent, cached_options, level_name, levels, model_label, runs_on};
 #[path = "about_abilities.rs"]
 mod abilities;
+#[path = "about_skills.rs"]
+mod skills;
+pub(super) use skills::when_line;
 #[path = "about_initiative.rs"]
 pub(super) mod initiative;
 #[path = "about_memory.rs"]
