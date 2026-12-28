@@ -370,6 +370,21 @@ impl Draft {
         self.tried = false;
     }
 
+    /// Its member is not on the crew any more. What it holds waits as a new routine of nobody.
+    /// Answers who it was for.
+    pub(super) fn leave_member(&mut self) -> String {
+        self.start_over();
+        self.unanswered = false;
+        self.home.clear();
+        std::mem::take(&mut self.member)
+    }
+
+    /// Go on with what waited for nobody.
+    pub(super) fn take_member(&mut self, member: &str) {
+        member.clone_into(&mut self.home);
+        self.set_member(member);
+    }
+
     /// Say what is wrong where it is.
     pub fn refuse(&mut self, field: Field, why: String) {
         self.when_open |= matches!(field, Field::Source(_));
