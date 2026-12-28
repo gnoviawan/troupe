@@ -50,10 +50,12 @@ data class WsTiming(
     val subscribeMaxMs: Long = 300_000,
     /** `get_auth_status` cadence while pending approval (Rune `ws.rs:170`, connect-relay §1.3). */
     val approvalPollMs: Long = 1_000,
-    /** How long a command stays in the journal (`command-journal.ts:31-35`). */
+    /** How long a command stays in the journal (`command-journal.ts:31-35`), see [retentionMs]. */
     val journalRetentionMs: Long = 600_000,
     /** Resend ladder for an uncertain command answer (`command-engine.ts:77-80`). */
     val commandRetryMs: List<Long> = listOf(1_000, 2_000, 4_000),
+    /** Pause before asking again about a command that still runs. The host itself holds each answer up to 25 s (`command_ledger/admission.rs`). */
+    val receiptRetryMs: Long = 2_000,
     /** Per-session subscribe retry: 1 s doubling to 30 s (`ws-session-retry.ts:12-15`). */
     val sessionRetryBaseMs: Long = 1_000,
     val sessionRetryMaxMs: Long = 30_000,
@@ -61,18 +63,23 @@ data class WsTiming(
     /**
      * The reply budget for one request type: at least the host's own bound
      * (`ws-transport-timing.ts:66-95`). `null` = no timer: `send_prompt` answers when the turn
-     * ends and `prompt_complete` stays authoritative (protocol.md §3.7).
+     * ends and `prompt_complete` stays authoritative (protocol.md §3.7), and `authenticate_agent`
+     * when the person has signed in.
      */
     fun replyBudgetMs(type: WsRequestType): Long? = when (type.value) {
-        "send_prompt" -> null
+        "send_prompt", "authenticate_agent" -> null
         "authenticate" -> handshakeMs
         "watch", "unwatch" -> watchMs
         "create_session", "load_session", "resume_session", "list_acp_catalog" -> 90_000
         "spawn_agent", "import_agent_session", "start_antigravity_account_login" -> 150_000
         "check_antigravity_usage" -> 210_000
+        "install_acp_agent" -> 330_000
         "http.invoke" -> 200_000
         else -> requestMs
     }
+
+    /** How long a command may stay unanswered; `null` = as long as it takes, for the one that waits for a person. */
+    fun retentionMs(type: WsRequestType): Long? = if (type.value == "authenticate_agent") null else journalRetentionMs
 
     /** `min(base * 2^attempt, max) * (1 ± jitter)` (`ws-transport-timing.ts:54-63`). */
     fun backoffMs(attempt: Int, random: Random): Long {
