@@ -42,7 +42,7 @@ appId: ${APP_ID}
 - takeScreenshot: menus-attach
 - tapOn: "Skills and commands.*"
 - scrollUntilVisible:
-    element: "/review, Review the changes so far"
+    element: "/review"
     direction: DOWN
 - back
 - back
