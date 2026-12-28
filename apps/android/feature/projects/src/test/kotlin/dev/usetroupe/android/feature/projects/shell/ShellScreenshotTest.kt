@@ -88,20 +88,4 @@ class ShellScreenshotTest {
             }
         }
     }
-
-    @Test
-    fun stubTerminalDark() {
-        val state = ShellSamples.stubTab()
-        capture("stub_terminal_dark") {
-            Box(Modifier.fillMaxSize()) {
-                StubTabScreen(
-                    tab = Tab.Terminal,
-                    state = state,
-                    onEvent = {},
-                    tabBar = { TroupeTabBar(current = Tab.Terminal, attentionCount = state.attentionCount, onSelect = {}) },
-                )
-                ShellOverlays(state = state, onEvent = {})
-            }
-        }
-    }
 }

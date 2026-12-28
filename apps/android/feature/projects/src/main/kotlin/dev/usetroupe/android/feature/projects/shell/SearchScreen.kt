@@ -130,7 +130,7 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, modifier: Modi
                 .weight(1f)
                 .padding(vertical = 10.dp)
                 .focusRequester(focus)
-                .semantics { contentDescription = "Search chats" },
+                .semantics { contentDescription = "Search" },
             decorationBox = { inner ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (query.isEmpty()) {

@@ -215,7 +215,7 @@ object ShellTitles {
     const val QUICK_CHAT = "Quick chat"
     const val NEW_CHAT = "New chat"
     const val AGENT_CHAT = "Agent Chat"
-    const val CHATS = "Chats"
+    const val ALL_CHATS = "All chats"
 }
 
 /** The sheet in front of the shell, if any. One at a time. */
@@ -263,6 +263,10 @@ data class ShellConfirm(
     val confirmLabel: String = "Delete chat",
 )
 
+/** The link to the active computer as the headers say it; [since] is when it went offline. */
+@Immutable
+data class HostLink(val state: ScopeLink = ScopeLink.Online, val since: String? = null)
+
 /** Everything the shell draws. [nowMs] fixes the relative times for previews and screenshots. */
 @Immutable
 data class ShellUiState(
@@ -279,7 +283,10 @@ data class ShellUiState(
     val chatOnScreen: String? = null,
     /** The active project: Terminal, Files and GitHub show it. */
     val project: ProjectEntry? = null,
+    /** The active project's branch; null without one, or while it is not known. */
+    val branch: String? = null,
     val host: HostEntry? = null,
+    val link: HostLink = HostLink(),
     val projects: List<ProjectEntry> = emptyList(),
     val hosts: List<HostEntry> = emptyList(),
     val chats: List<HomeChat> = emptyList(),

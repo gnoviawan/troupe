@@ -67,10 +67,9 @@ import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
 import dev.usetroupe.android.feature.chat.work.FileDiffUiState
 import dev.usetroupe.android.feature.chat.work.SubagentStatus
 import dev.usetroupe.android.feature.chat.work.WorkEvent
-import dev.usetroupe.android.feature.hosts.ConnectionBannerUiState
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
-import dev.usetroupe.android.feature.hosts.TransportState
+import dev.usetroupe.android.feature.hosts.ReconnectEscalation
 import dev.usetroupe.android.nav.LastPlaceStore
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
@@ -267,7 +266,6 @@ internal class ProjectionMemo(private val project: (TranscriptModel) -> WorkProj
 class ChatViewModel(
     private val sessions: SessionPort,
     private val lastPlace: LastPlaceStore,
-    private val reconnectGraceMs: Long = RECONNECT_GRACE_MS,
     private val clock: () -> Long = System::currentTimeMillis,
     private val compute: CoroutineDispatcher = Dispatchers.Default,
     /** The new chats on their way ([LauncherViewModel.starts]); each shows here under its own id. */
@@ -479,24 +477,14 @@ class ChatViewModel(
         ).copy(canReply = (link as? LinkState.Connected)?.write != false)
     }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatWorkUiState(canOpenFiles = false))
 
-    /** `AgentChatPanel.tsx:293-302`: the pill shows after 1 s of reconnecting; never a button. */
-    val banner: StateFlow<ConnectionBannerUiState> = link
-        .map { it is LinkState.Reconnecting }
-        .distinctUntilChanged()
-        .transformLatest { reconnecting ->
-            if (!reconnecting) {
-                emit(ConnectionBannerUiState())
-            } else {
-                emit(ConnectionBannerUiState(resuming = true))
-                delay(reconnectGraceMs)
-                emit(ConnectionBannerUiState(transport = TransportState.Reconnecting, resuming = true))
-            }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ConnectionBannerUiState())
+    /** How far a dropped link has come, from the moment the header says it; null while there is nothing to say. */
+    val drop: StateFlow<ReconnectEscalation.Stage?> = sessions.shownLink
+        .map { shown -> shown.stage?.takeIf { it != ReconnectEscalation.Stage.Quiet } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** The top bar's status after the place; the reconnect word waits out the banner's grace. */
-    val status: StateFlow<ChatHeaderStatus?> = combine(transcript, composer, banner) { t, c, b ->
-        headerStatus(t.phase, c, reconnecting = b.transport != null)
+    /** The top bar's status after the place. */
+    val status: StateFlow<ChatHeaderStatus?> = combine(transcript, composer, drop) { t, c, d ->
+        headerStatus(t.phase, c, d)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /**
@@ -1316,8 +1304,9 @@ class ChatViewModel(
          * comes first; a decision waiting on the user beats a running turn, as on Home's rows. A
          * view-only device cannot answer, so it never says Needs you.
          */
-        fun headerStatus(phase: ChatPhase, composer: ComposerUiState, reconnecting: Boolean = false): ChatHeaderStatus? = when {
-            reconnecting -> ChatHeaderStatus.Reconnecting
+        fun headerStatus(phase: ChatPhase, composer: ComposerUiState, drop: ReconnectEscalation.Stage? = null): ChatHeaderStatus? = when {
+            drop == ReconnectEscalation.Stage.Offline -> ChatHeaderStatus.Offline
+            drop != null -> ChatHeaderStatus.Reconnecting
             phase is ChatPhase.RestoreFailed || phase == ChatPhase.SessionGone -> ChatHeaderStatus.Failed
             composer.viewOnly == null && (composer.permission != null || composer.question != null || composer.elicitation != null) -> ChatHeaderStatus.NeedsYou
             composer.busy || composer.sending -> ChatHeaderStatus.Working
@@ -1347,7 +1336,6 @@ class ChatViewModel(
 
         const val DETACHED_HEAD = "Detached HEAD"
 
-        const val RECONNECT_GRACE_MS = 1_000L
         const val VIEW_ONLY = "Messages are off on this phone"
         const val VIEW_ONLY_HOST = "this computer"
         const val READ_ONLY = "This agent cannot resume chats, so this chat is read only."

@@ -16,8 +16,6 @@ import dev.usetroupe.android.feature.hosts.OfflineWhy
 import dev.usetroupe.android.feature.hosts.PairedEvent
 import dev.usetroupe.android.feature.hosts.PairedUiState
 import dev.usetroupe.android.feature.hosts.PairingCodeEvent
-import dev.usetroupe.android.feature.hosts.ReconnectStripEvent
-import dev.usetroupe.android.feature.hosts.ReconnectStripUi
 import dev.usetroupe.android.feature.hosts.ScanQrEvent
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.LinkState
@@ -52,53 +50,25 @@ class ConnectFlowTest {
             InMemoryLastPlaceStore(),
             clock = { Fixtures.NOW },
             deviceName = "Pixel 8",
-            timeLabel = { "9:40" },
         )
         return Triple(vm, hosts, sessions)
     }
 
     @Test
-    fun aDropIsQuietFor10sThenTheStripCountsUntil30sThenTheSavedChatsShow() = runTest(main.dispatcher) {
-        val (vm, hosts, sessions) = studio()
-        backgroundScope.launch { vm.strip.collect {} }
+    fun aDropShowsTheSavedChatsAfter30sAndTheShellAgainWhenItHeals() = runTest(main.dispatcher) {
+        val (vm, _, sessions) = studio()
         backgroundScope.launch { vm.cover.collect {} }
         sessions.setLink(LinkState.Reconnecting(attempt = 1, detail = "Relay refused (503)"))
-        runCurrent()
-
-        advanceTimeBy(9_500)
-        assertNull("quiet for the first 10 s", vm.strip.value)
-        assertEquals(HostCover.None, vm.cover.value)
+        advanceTimeBy(29_500)
+        assertEquals("the header says it until then", HostCover.None, vm.cover.value)
 
         advanceTimeBy(1_000)
-        assertEquals(ReconnectStripUi("Studio", seconds = 10, staleSince = "9:40"), vm.strip.value)
-        advanceTimeBy(5_000)
-        assertEquals(15, vm.strip.value?.seconds)
-
-        vm.onStrip(ReconnectStripEvent.RetryNow)
-        runCurrent()
-        assertTrue("retry cuts the backoff short", Fixtures.HOST_A in hosts.opened)
-
-        advanceTimeBy(15_000)
-        assertNull("the strip hands over at 30 s", vm.strip.value)
         val offline = vm.cover.value as HostCover.Offline
         assertEquals(OfflineWhy.CantReach("Relay refused (503)"), offline.state.why)
 
         sessions.setLink(LinkState.Connected(write = true))
         runCurrent()
-        assertNull(vm.strip.value)
         assertEquals("recovered", HostCover.None, vm.cover.value)
-    }
-
-    @Test
-    fun aDropThatHealsInsideTheQuietWindowShowsNothing() = runTest(main.dispatcher) {
-        val (vm, _, sessions) = studio()
-        val strips = mutableListOf<ReconnectStripUi?>()
-        backgroundScope.launch { vm.strip.collect { strips += it } }
-        sessions.setLink(LinkState.Reconnecting(attempt = 1))
-        advanceTimeBy(6_000)
-        sessions.setLink(LinkState.Connected(write = true))
-        advanceTimeBy(20_000)
-        assertEquals(listOf<ReconnectStripUi?>(null), strips.distinct())
     }
 
     @Test
@@ -261,7 +231,7 @@ class ConnectFlowTest {
 
         sessions.setLink(LinkState.Reconnecting(attempt = 1))
         runCurrent()
-        vm.onStrip(ReconnectStripEvent.SwitchComputer)
+        vm.onOffline(OfflineHostEvent.SwitchComputer)
         runCurrent()
         assertFalse(vm.coverPicker.value)
         assertEquals(listOf(HostsNav.SwitchComputer), navs)
