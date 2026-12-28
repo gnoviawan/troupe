@@ -24,6 +24,7 @@ use super::model::{
 };
 use super::open_agents::OpenAgents;
 use super::place::OpenLocks;
+use super::remembered::Remembered;
 use super::seats::ChatIndex;
 use super::told::Told;
 use crate::acp::atomic_file;
@@ -76,6 +77,8 @@ pub struct CrewStore {
     pub(super) open_agents: OpenAgents,
     pub(super) failed_opens: FailedOpens,
     pub(super) told: Told,
+    /// What the members wrote into their notes, and the way back.
+    pub remembered: Remembered,
     /// The newest `createdAt` handed out, so a member re-hired in the same
     /// millisecond it was let go still gets a new one: an open bound to the
     /// old hire can never commit to the new one.
@@ -155,6 +158,7 @@ impl CrewStore {
             open_agents: OpenAgents::here(),
             failed_opens: FailedOpens::default(),
             told: Told::default(),
+            remembered: Remembered::open(data_dir),
             last_hire: Mutex::new(
                 state
                     .members
@@ -275,6 +279,9 @@ impl CrewStore {
     pub(super) fn announce(&self) -> CrewView {
         self.refresh_view();
         let view = self.view();
+        if self.read_only.is_none() {
+            self.remembered.follow(&view.state);
+        }
         for listener in self.listeners.lock().iter() {
             listener(&view);
         }

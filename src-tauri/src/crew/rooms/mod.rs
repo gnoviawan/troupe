@@ -44,6 +44,7 @@ pub(crate) use engine::{
 
 use crate::acp::AcpManager;
 use crate::automation::service::AutomationService;
+use crate::web::prompt_turn::TurnOrigin;
 use crate::web::WsRelaySink;
 
 static INSTALLED: OnceLock<Arc<RoomsEngine>> = OnceLock::new();
@@ -108,6 +109,13 @@ pub fn installed() -> Option<Arc<RoomsEngine>> {
         return Some(engine);
     }
     INSTALLED.get().cloned()
+}
+
+/// The earlier turn that the turn `turn`, about to start in the member's chat
+/// `chat`, goes on with.
+pub(crate) fn goes_on_with(chat: &str, turn: &str, origin: TurnOrigin) -> Option<String> {
+    let began = installed()?.sink.will_work_for(chat, turn, origin);
+    (began != turn).then_some(began)
 }
 
 /// An installed engine for one test, seen only on the test's own thread. Use

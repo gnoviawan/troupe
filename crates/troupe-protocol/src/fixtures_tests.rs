@@ -596,6 +596,24 @@ fn the_crew_view_names_every_chat_with_its_place() {
     }
 }
 
+#[test]
+fn the_changes_of_notes_keep_every_field() {
+    let watch = fixtures("ws-watch.json");
+    let state = &watch["crew.remembered.state"]["state"]["changes"];
+    let delta = &watch["crew.remembered.delta"]["delta"]["changes"];
+    let mut changes = Vec::new();
+    for of in [state, delta] {
+        for change in of.as_array().expect("a list") {
+            changes.push(round_trip::<CrewRemembered>("a change of a note", change));
+        }
+    }
+    assert_eq!(changes[0].from.by, CrewNoteBy::Unclear);
+    assert_eq!(changes[0].text, None);
+    assert!(changes[2].undone && changes[2].rev > changes[1].rev);
+    let set = &fixtures("ws-request.json")["crew_remembered_set"]["payload"];
+    round_trip::<CrewRememberedSetPayload>("take a change back", set);
+}
+
 /// What a host from before the places wrote still reads.
 #[test]
 fn a_retained_chat_without_a_place_still_parses() {

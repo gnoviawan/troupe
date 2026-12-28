@@ -90,6 +90,32 @@ fn memory_commands_round_trip_and_refuse_unknown_notes() {
 }
 
 #[tokio::test]
+async fn a_change_of_the_notes_is_taken_back_and_put_in_place_over_the_socket() {
+    let store = crate::crew::installed_for_test();
+    store.upsert_member(crate::crew::test_member("ws-remembered"), None).unwrap();
+    let ask = |request: &str, payload: Value| handle_crew_member_memory("m".into(), request, &payload);
+    let added = ask("crew_member_memory_add", json!({"memberId": "ws-remembered", "text": "Hello"}));
+    let note = added.payload.unwrap()["notes"][0].clone();
+    assert_eq!(note["from"]["by"], "user");
+    let removed = ask("crew_member_memory_remove", json!({"memberId": "ws-remembered", "noteId": note["id"]}));
+    let change = removed.payload.unwrap()["changeId"].clone();
+    let set = |undone: bool| {
+        let payload = json!({"changeId": change, "undone": undone});
+        async move { handle_crew_remembered_set("set".into(), &payload).await }
+    };
+    let back = set(true).await;
+    assert_eq!(back.payload.unwrap()["undone"], true);
+    let read = ask("crew_member_memory", json!({"memberId": "ws-remembered"}));
+    assert_eq!(read.payload.unwrap()["notes"], json!([note]), "with its id and date");
+    // It was changed since.
+    let file = store.homes().home_dir(&crate::crew::MemberId::parse("ws-remembered").unwrap()).join("MEMORY.md");
+    std::fs::write(file, "- Other\n").unwrap();
+    assert_eq!(code(&set(false).await), "CREW_NOTE_CHANGED");
+    let bad = handle_crew_remembered_set("bad".into(), &json!({"undone": true})).await;
+    assert_eq!(code(&bad), "VALIDATION_ERROR");
+}
+
+#[tokio::test]
 async fn upsert_succeeds_when_the_member_chat_has_no_history() {
     let store = crate::crew::installed_for_test();
     let member = crate::crew::test_member("ws-apps-no-history");

@@ -26,7 +26,8 @@
 //! it went. Then the session is told what it does not hold yet of the member's
 //! role, notes and place (see [`crate::crew::told`]). Last, a turn in a
 //! member's own chat gets what the member did in its other chats (see
-//! [`crate::crew::rooms`]).
+//! [`crate::crew::rooms`]). From there to its end the notes of the member are
+//! watched (see [`crate::crew::remembered`]).
 
 use std::sync::Arc;
 
@@ -41,7 +42,8 @@ use super::starting_turns::StartingTurn;
 use crate::acp::events::{self, AcpErrorDetail};
 use crate::acp::manager::{PromptAcceptHook, StartedPrompt};
 use crate::acp::{AcpManager, AgentId, SessionId};
-use crate::crew::rooms::{news_for, News};
+use crate::crew::remembered::Remembering;
+use crate::crew::rooms::{goes_on_with, news_for, News};
 use crate::crew::told::{AgentSession, Telling};
 use crate::web::permissions::TurnClaim;
 use crate::web::WsRelaySink;
@@ -251,6 +253,8 @@ pub struct RunningPrompt {
     telling: Option<Telling>,
     /// What the turn tells a crew member of its other chats.
     news: Option<News>,
+    /// Finds what a crew member wrote into its notes.
+    remembering: Option<Remembering>,
 }
 
 pub enum PromptAdmission {
@@ -493,13 +497,18 @@ async fn start_claimed_prompt(
     let _asks = ready?;
     // Again: the chat may just have been reopened, and a person may have paused
     // the member or lowered its level meanwhile.
-    let telling = match crate::crew::installed() {
-        None => None,
+    let (telling, remembering) = match crate::crew::installed() {
+        None => (None, None),
         Some(crew) => match crew.admit_turn_at(&session_id.0, origin, super::store::unix_ms())? {
-            None => None,
+            None => (None, None),
             Some(admitted) => {
                 let session = AgentSession::of(acp, &agent_id);
-                crew.tell(admitted, session, is_command(&content)).await
+                let earlier = turn_id.as_deref();
+                let earlier = earlier.and_then(|turn| goes_on_with(&session_id.0, turn, origin));
+                let remembering = crew.remembers(admitted.clone(), turn_id.clone(), earlier);
+                let remembering = remembering.await;
+                let telling = crew.tell(admitted, session, is_command(&content)).await;
+                (telling, remembering)
             }
         },
     };
@@ -592,6 +601,7 @@ async fn start_claimed_prompt(
         claim,
         telling,
         news,
+        remembering,
     })
 }
 
@@ -614,6 +624,7 @@ pub async fn complete_prompt_turn(
         claim,
         telling,
         news,
+        remembering,
     } = running;
     let release_session = claim.turn_id.is_none().then(|| claim.session_id.clone());
     let result = acp.wait_prompt(started).await;
@@ -624,6 +635,11 @@ pub async fn complete_prompt_turn(
     // Every other end leaves open what the session kept of the prompt.
     if let (Ok(StopReason::EndTurn), Some(telling)) = (&result, telling) {
         telling.told();
+    }
+    // However it ended: what was written stays written. Before the claim goes,
+    // so the next turn of the chat gets none of it.
+    if let Some(remembering) = remembering {
+        remembering.end().await;
     }
     claim.complete();
     if let Some(sid) = release_session {

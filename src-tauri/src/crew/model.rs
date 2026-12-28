@@ -386,6 +386,9 @@ pub enum CrewError {
     Io(String),
     /// The change lets a member ask less, from a device that may not approve.
     ApproveNotAllowed,
+    /// A note is gone or was changed since, so a change of it was not taken
+    /// back.
+    NoteChanged,
 }
 
 impl std::fmt::Display for CrewError {
@@ -401,6 +404,7 @@ impl std::fmt::Display for CrewError {
             ),
             Self::ReadOnly { reason } => write!(f, "the crew is read-only: {reason}"),
             Self::ApproveNotAllowed => f.write_str(APPROVE_NOT_ALLOWED_MESSAGE),
+            Self::NoteChanged => f.write_str("the note is gone or was changed since"),
         }
     }
 }
@@ -418,6 +422,7 @@ impl CrewError {
             Self::ReadOnly { .. } => "CREW_READ_ONLY",
             Self::Io(_) => "CREW_WRITE_FAILED",
             Self::ApproveNotAllowed => APPROVE_NOT_ALLOWED_CODE,
+            Self::NoteChanged => "CREW_NOTE_CHANGED",
         }
     }
 

@@ -6,6 +6,7 @@
 //! first when there is none.
 
 use super::*;
+use troupe_protocol::ws::CrewRememberedSetPayload;
 use crate::crew::{CrewError, CrewGroupEdit, CrewMember, CrewStore, CrewView};
 
 fn no_crew(id: String) -> WsReply {
@@ -284,6 +285,26 @@ pub(super) fn handle_crew_member_memory(id: String, request: &str, payload: &Val
         Ok(view) => WsReply::ok(id, Some(json!(view))),
         Err(error) => {
             info!("[crew] memory request refused ({})", error.code());
+            WsReply::err_with_code(id, error.code(), error.to_string())
+        }
+    }
+}
+
+/// `crew_remembered_set`: take back a change of a member's notes, or put it in
+/// place again.
+pub(super) async fn handle_crew_remembered_set(id: String, payload: &Value) -> WsReply {
+    let parsed: CrewRememberedSetPayload =
+        match parse(&id, payload, "crew_remembered_set", "changeId, undone") {
+            Ok(parsed) => parsed,
+            Err(reply) => return *reply,
+        };
+    let Some(store) = crate::crew::installed() else { return no_crew(id); };
+    let CrewRememberedSetPayload { change_id, undone } = parsed;
+    let set = tokio::task::spawn_blocking(move || store.set_remembered(&change_id, undone)).await;
+    match set.unwrap_or_else(|_| Err(CrewError::Io("the change did not finish".into()))) {
+        Ok(change) => WsReply::ok(id, Some(json!(change))),
+        Err(error) => {
+            info!("[crew] a change of the notes was not taken back ({})", error.code());
             WsReply::err_with_code(id, error.code(), error.to_string())
         }
     }
