@@ -483,14 +483,15 @@ class HostSessionManager(
     }
 
     private fun onForeground() {
-        hosts.values.filter { it.running }.forEach { host ->
+        hosts.values.forEach { host ->
+            // Also one that is stopped just now: its next start goes on with what it was told last.
             host.connection.foreground()
-            if (host.connection.state.value !is ConnectionState.Connected) wake(host)
+            if (host.running && host.connection.state.value !is ConnectionState.Connected) wake(host)
         }
     }
 
     private suspend fun onBackground() {
-        hosts.values.filter { it.running }.forEach { it.connection.background() }
+        hosts.values.forEach { it.connection.background() }
         flushCursors()
     }
 
