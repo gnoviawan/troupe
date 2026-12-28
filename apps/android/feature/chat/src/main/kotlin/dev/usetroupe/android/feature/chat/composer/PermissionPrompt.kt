@@ -252,7 +252,7 @@ internal fun showAllLabel(command: String): String {
 
 /**
  * The primary, Always and Reject, then any other option on a line of its own. The others scroll when the
- * screen has no room for all of them. With [typing] none of them is blue: Send is. Once one is chosen
+ * screen has no room for all of them. With [typing] none of them is blue, Send is, and they are equally wide. Once one is chosen
  * ([PermissionRequest.sent]) it says so, and none can be tapped until the computer has the answer.
  */
 @Composable
@@ -270,7 +270,7 @@ internal fun PermissionButtons(request: PermissionRequest, onEvent: (ComposerEve
     // Consent to a browser is Allow or Not now; the standing grant is the quieter line.
     val quiet = if (browser) listOfNotNull(layout.always) + layout.quiet else layout.quiet
     Column {
-        ButtonRow(Modifier.semantics { contentDescription = "Permission options" }) {
+        ButtonRow(Modifier.semantics { contentDescription = "Permission options" }, equal = typing) {
             layout.primary?.let { DecisionButton(label(it.optionId, if (browser) BROWSER_ALLOW else it.name), primary = !typing, enabled = sent == null) { pick(it) } }
             layout.always?.takeIf { !browser }?.let { DecisionButton(label(it.optionId, ALWAYS_LABEL), enabled = sent == null) { pick(it) } }
             DecisionButton(label(layout.reject.optionId, if (browser) BROWSER_DENY else layout.reject.label), enabled = sent == null) {

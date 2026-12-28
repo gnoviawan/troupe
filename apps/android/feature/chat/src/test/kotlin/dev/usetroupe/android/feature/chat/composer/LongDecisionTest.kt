@@ -439,6 +439,16 @@ class LongDecisionTest {
     private fun SemanticsNodeInteraction.scrolled() = fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
 
     @Test
+    fun theThreeAnswersAreEquallyWideWhileWordsStandUnderThem() {
+        show(ComposerFakes.approval)
+        fun widths() = listOf("Allow once", "Always", "Reject").map { label -> composeRule.onNodeWithText(label).getUnclippedBoundsInRoot().let { it.right - it.left }.value }
+        assertTrue("the primary is the widest: ${widths()}", widths()[0] > widths()[1])
+        composer = composer.copy(draft = ComposerDraft("Only the build folder"))
+        composeRule.waitForIdle()
+        widths().forEach { assertEquals("${widths()}", widths()[0], it, 0.5f) }
+    }
+
+    @Test
     fun theNextCommandOpensAtItsFirstLine() {
         show(command(LONG))
         scrollIn("decision-command").toTheEnd()
