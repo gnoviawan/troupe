@@ -162,14 +162,17 @@ object PickerFakes {
     private fun choice(id: String, label: String, value: String, vararg names: String) =
         AgentOption.Choice(id, label, value, names.map { OptionChoice(it.lowercase(), it) })
 
-    private fun models(vararg names: String) = ModelListState.Loaded(names.map { ModelChoice(it.lowercase().replace(' ', '-'), it) }, names.first().lowercase().replace(' ', '-'))
+    private fun models(vararg names: String, levels: List<String> = emptyList(), lastEffort: String? = null) = ModelListState.Loaded(
+        names.zip(drawnModelNames(names.toList(), levels)) { name, drawn -> ModelChoice(name.lowercase().replace(' ', '-'), name, drawn = drawn, lastEffort = lastEffort) },
+        names.first().lowercase().replace(' ', '-'),
+    )
 
     /** What the agents say of their models, as measured on 2026-12-28. */
     object Settings {
         /** Six levels, a switch and one more choice. */
         val claude = chat.copy(
             label = "Opus 5.6",
-            models = models("Opus 5.6", "Sonnet 5.6", "Haiku 5.5"),
+            models = models("Opus 5.6", "Sonnet 5.6", "Haiku 5.5", lastEffort = "High"),
             settings = ModelSettings.Offered(
                 effort = choice("effort", "Effort", "default", "Default", "Low", "Medium", "High", "Xhigh", "Max"),
                 others = listOf(AgentOption.Toggle("ultracode", "Ultracode", checked = false), choice("agent", "Agent", "default", "Default", "Reviewer", "Scout")),
@@ -181,9 +184,9 @@ object PickerFakes {
             agentId = "devin",
             agentName = "Devin",
             agentLogo = AgentLogoSpec(templateId = "devin"),
-            label = "SWE-2 High",
+            label = "SWE-2",
             agents = agents.map { if (it.id == "devin") it.copy(group = AgentGroup.Ready, pickable = true) else it },
-            models = models("SWE-2 High", "SWE-2.1 Medium", "Opus 5.6 Medium"),
+            models = models("SWE-2 High", "SWE-2.1 Medium", "GLM-5.2 High 1M", "Opus 5.6 Medium", levels = listOf("Low", "Medium", "High", "Max")),
             settings = ModelSettings.Offered(
                 effort = choice("thought_level", "Effort", "max", "Medium", "High", "Max"),
                 others = listOf(choice("speed", "Speed", "standard", "Standard", "Ultrafast")),
@@ -194,7 +197,7 @@ object PickerFakes {
 
         /** The next model of [devin]: five levels, and another speed. */
         val devinNextModel = devin.copy(
-            label = "Opus 5.6 Medium",
+            label = "Opus 5.6",
             models = devin.models.let { (it as ModelListState.Loaded).copy(currentModelId = "opus-5.6-medium") },
             settings = ModelSettings.Offered(
                 effort = choice("thought_level", "Effort", "medium", "Low", "Medium", "High", "XHigh", "Max"),

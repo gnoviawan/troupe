@@ -1,0 +1,311 @@
+package dev.usetroupe.android.core.data.domain
+
+import dev.usetroupe.android.core.data.testing.PlatformTest
+import dev.usetroupe.android.core.model.CreateSessionPayload
+import dev.usetroupe.android.core.model.Empty
+import dev.usetroupe.android.core.model.ProjectId
+import dev.usetroupe.android.core.model.SendPromptPayload
+import dev.usetroupe.android.core.model.SessionConfigOption
+import dev.usetroupe.android.core.model.SessionEvent
+import dev.usetroupe.android.core.model.SetConfigOptionPayload
+import dev.usetroupe.android.core.model.SetModePayload
+import dev.usetroupe.android.core.model.SetModelPayload
+import dev.usetroupe.android.core.model.StoreReadReply
+import dev.usetroupe.android.core.model.StoreWritePayload
+import dev.usetroupe.android.core.model.StoreWriteReply
+import dev.usetroupe.android.core.model.WsAgentSummary
+import dev.usetroupe.android.core.model.WsRequestType
+import dev.usetroupe.android.core.net.ws.WsResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** What a model can be set to belongs to the model: how the phone asks for it, what it keeps, and what a new chat is set to. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class ModelSettingsTest : PlatformTest() {
+    private val project = Project(ProjectId("p-web"), "web", "blue", "/src/web")
+    private val entry = ComposerAgentEntry(
+        id = "fake",
+        configId = "fake",
+        name = "Fake",
+        config = StoredAgentConfig(id = "fake", configId = "fake", name = "Fake", command = "fake-agent"),
+        status = AgentStatus.Ready,
+    )
+
+    private fun select(id: String, category: String?, current: String, vararg values: String): String =
+        """{"id":"$id","name":"${id.replaceFirstChar(Char::uppercase)}",${category?.let { "\"category\":\"$it\"," }.orEmpty()}"type":"select","currentValue":"$current","options":[${values.joinToString(",") { """{"value":"$it","name":"$it"}""" }}]}"""
+
+    /** Like OpenCode: the mode is an option, and only some of the models have an effort. */
+    private fun optionsOn(model: String): String = listOfNotNull(
+        select("model", "model", model, "plain", "deep", "quick"),
+        select("mode", "mode", "build", "build", "plan"),
+        when (model) {
+            "deep" -> select("effort", "thought_level", "medium", "low", "medium", "high", "max")
+            "quick" -> select("effort", "thought_level", "low", "low", "medium")
+            else -> null
+        },
+        if (model == "deep") select("speed", null, "standard", "standard", "fast") else null,
+    ).joinToString(",", "[", "]")
+
+    /** A computer with this agent; each session it starts is on "plain". */
+    private inner class Computer(scope: CoroutineScope) {
+        val link = FakeHostLink()
+        private var sessions = 0
+        private var on = "plain"
+
+        init {
+            link.respond(WsRequestType.ListAgents, emptyList<WsAgentSummary>())
+            link.respond(WsRequestType.SpawnAgent, Fixtures.spawn(Fixtures.SPAWN_REPLY))
+            link.on(WsRequestType.CreateSession) {
+                on = "plain"
+                WsResult.Ok(Fixtures.create("""{"sessionId":"s${++sessions}","configOptions":${optionsOn(on)}}"""))
+            }
+            link.on(WsRequestType.SetConfigOption) {
+                val set = it as SetConfigOptionPayload
+                if (set.configId == "model") on = set.valueId.content
+                val now = Fixtures.configOptions(optionsOn(on))
+                WsResult.Ok(now.map { option -> if (option.id == set.configId) option.copy(currentValue = set.valueId) else option })
+            }
+            link.on(WsRequestType.SetModel) {
+                on = (it as SetModelPayload).modelId
+                WsResult.Ok(Empty)
+            }
+            link.on(WsRequestType.GetSessionPayloadTail) {
+                WsResult.Ok(Fixtures.history(Fixtures.HISTORY_TAIL).copy(configOptions = Fixtures.configOptions(optionsOn(on)), modes = null, models = null, controlsSeq = 9))
+            }
+            link.respond(WsRequestType.DisposeEphemeralSession, Empty)
+            link.respond(WsRequestType.StoreWrite, StoreWriteReply(revision = 1))
+        }
+
+        val domain = HostDomain(link, scope, "host-1", clock = { 1_700_000_000_000 }, deviceId = { "phone-1" })
+
+        fun known(model: String): List<String>? =
+            domain.catalogs.catalogs.value["fake"]?.settingsOf(model)?.options?.map { "${it.id}=${(it.currentValue as JsonPrimitive).content} of ${it.flatOptions.joinToString("/") { value -> value.value }}" }
+
+        /** What went over the socket, in order, without what only reads. */
+        val sent: List<String>
+            get() = link.calls.mapNotNull {
+                when (val payload = it.payload) {
+                    is CreateSessionPayload -> if (payload.ephemeral) "open to ask" else "create"
+                    is SetConfigOptionPayload -> "${payload.sessionId.value} ${payload.configId}=${payload.valueId.content}"
+                    is SetModelPayload -> "${payload.sessionId.value} set_model ${payload.modelId}"
+                    is SetModePayload -> "${payload.sessionId.value} set_mode ${payload.modeId}"
+                    is SendPromptPayload -> "say ${payload.text}"
+                    else -> "end".takeIf { _ -> it.type == "dispose_ephemeral_session" }
+                }
+            }
+    }
+
+    @Test
+    fun `a model nobody was on yet is asked and its settings are kept as its own`() = runTest(UnconfinedTestDispatcher()) {
+        val computer = Computer(backgroundScope)
+
+        val answer = assertIs<AskResult.Offered>(computer.domain.asker.ask(project, entry, "deep"))
+
+        assertEquals(listOf("open to ask", "s1 model=deep", "end"), computer.sent)
+        assertEquals("deep", answer.controls.currentModelId)
+        assertEquals(listOf("effort=medium of low/medium/high/max", "speed=standard of standard/fast"), computer.known("deep"))
+        assertEquals(emptyList(), computer.known("plain"), "the one it starts on has nothing to set, and that is known too")
+        assertNull(computer.known("quick"), "nobody was on this one")
+    }
+
+    @Test
+    fun `one session answers for every model while the sheet is open`() = runTest(UnconfinedTestDispatcher()) {
+        val computer = Computer(backgroundScope)
+        val asker = computer.domain.asker
+        asker.keepOpen(true)
+
+        asker.ask(project, entry, "deep")
+        asker.ask(project, entry, "quick")
+        assertEquals(listOf("open to ask", "s1 model=deep", "s1 model=quick"), computer.sent)
+        assertEquals(listOf("effort=low of low/medium"), computer.known("quick"))
+
+        asker.keepOpen(false)
+        assertEquals("end", computer.sent.last())
+        asker.keepOpen(false)
+        assertEquals(1, computer.sent.count { it == "end" })
+    }
+
+    @Test
+    fun `of quick taps the last model wins and no answer lands on another`() = runTest(UnconfinedTestDispatcher()) {
+        val computer = Computer(backgroundScope)
+        val asker = computer.domain.asker
+        asker.keepOpen(true)
+        asker.ask(project, entry, null)
+        val answered = computer.link.hold(WsRequestType.SetConfigOption)
+
+        val first = async { asker.ask(project, entry, "deep") }
+        val second = async { asker.ask(project, entry, "plain") }
+        val third = async { asker.ask(project, entry, "quick") }
+        answered.complete(Unit)
+
+        assertIs<AskResult.Offered>(first.await())
+        assertEquals(AskResult.Overtaken, second.await())
+        assertEquals("quick", assertIs<AskResult.Offered>(third.await()).controls.currentModelId)
+        assertEquals(listOf("open to ask", "s1 model=deep", "s1 model=quick"), computer.sent)
+        assertEquals(listOf("effort=low of low/medium"), computer.known("quick"))
+        assertEquals(listOf("effort=medium of low/medium/high/max", "speed=standard of standard/fast"), computer.known("deep"))
+    }
+
+    @Test
+    fun `a sheet that closes while the agent still starts leaves no session`() = runTest(UnconfinedTestDispatcher()) {
+        val computer = Computer(backgroundScope)
+        val asker = computer.domain.asker
+        asker.keepOpen(true)
+        val spawned = computer.link.hold(WsRequestType.SpawnAgent)
+        val asked = async { asker.ask(project, entry, "deep") }
+        asker.keepOpen(false)
+
+        spawned.complete(Unit)
+
+        assertIs<AskResult.Offered>(asked.await())
+        assertEquals(listOf("open to ask", "s1 model=deep", "end"), computer.sent)
+    }
+
+    @Test
+    fun `a session nobody uses goes after a while and the next question opens another`() = runTest(UnconfinedTestDispatcher()) {
+        val computer = Computer(backgroundScope)
+        val asker = computer.domain.asker
+        asker.keepOpen(true)
+        asker.ask(project, entry, "deep")
+
+        advanceTimeBy(ModelAsker.IDLE_MS / 2)
+        asker.ask(project, entry, "quick")
+        advanceTimeBy(ModelAsker.IDLE_MS / 2 + 1)
+        assertEquals("s1 model=quick", computer.sent.last(), "the time starts over with each question")
+        advanceTimeBy(ModelAsker.IDLE_MS)
+        assertEquals("end", computer.sent.last())
+
+        asker.ask(project, entry, "deep")
+        assertEquals(listOf("open to ask", "s2 model=deep"), computer.sent.takeLast(2))
+    }
+
+    @Test
+    fun `a session that is gone is opened once more`() = runTest(UnconfinedTestDispatcher()) {
+        val computer = Computer(backgroundScope)
+        val asker = computer.domain.asker
+        asker.keepOpen(true)
+        asker.ask(project, entry, null)
+        computer.link.refuse(WsRequestType.SetConfigOption, "acp_error", "Unknown session.")
+
+        assertEquals(AskResult.Failed("acp_error", "Unknown session."), asker.ask(project, entry, "deep"))
+
+        assertEquals(listOf("open to ask", "s1 model=deep", "end", "open to ask", "s2 model=deep"), computer.sent)
+    }
+
+    @Test
+    fun `a new chat gets the model and then its settings and the mode before the message`() = runTest(UnconfinedTestDispatcher()) {
+        val computer = Computer(backgroundScope)
+
+        val started = computer.domain.actions.newChat(
+            project,
+            entry,
+            draft = "go",
+            modelId = "deep",
+            settings = listOf("effort" to JsonPrimitive("high"), "speed" to JsonPrimitive("fast")),
+            modeId = "plan",
+        )
+        runCurrent()
+
+        assertIs<NewChatResult.Started>(started)
+        assertEquals(listOf("create", "s1 set_model deep", "s1 effort=high", "s1 speed=fast", "s1 mode=plan", "say go"), computer.sent)
+    }
+
+    @Test
+    fun `a setting the model does not have is left out and the chat starts`() = runTest(UnconfinedTestDispatcher()) {
+        val computer = Computer(backgroundScope)
+
+        val started = computer.domain.actions.newChat(
+            project,
+            entry,
+            draft = "go",
+            modelId = "quick",
+            settings = listOf("effort" to JsonPrimitive("max"), "speed" to JsonPrimitive("fast")),
+        )
+        runCurrent()
+
+        assertIs<NewChatResult.Started>(started)
+        assertEquals(listOf("create", "s1 set_model quick", "say go"), computer.sent)
+    }
+
+    @Test
+    fun `what was kept is read back for each model`() = runTest(UnconfinedTestDispatcher()) {
+        val computer = Computer(backgroundScope)
+        computer.domain.asker.ask(project, entry, "deep")
+        runCurrent()
+        val written = (computer.link.callsOf(WsRequestType.StoreWrite).last().payload as StoreWritePayload)
+        assertEquals("device/phone-1/agents/model-catalog/fake", written.key)
+
+        val later = FakeHostLink().apply { respond(WsRequestType.StoreRead, StoreReadReply(written.value, revision = 1)) }
+        val catalogs = AgentCatalogs(later, deviceId = { "phone-1" }).also { it.load("fake") }
+
+        assertEquals(computer.domain.catalogs.catalogs.value, catalogs.catalogs.value)
+        assertEquals("build", catalogs.catalogs.value["fake"]?.controls?.currentModeId, "its mode is an option")
+        assertEquals(setOf("low", "medium", "high", "max"), catalogs.catalogs.value["fake"]?.effortNames)
+    }
+
+    @Test
+    fun `a running chat that changes its model tells what that one can be set to`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope)
+        host.efforts = mapOf("sonnet-5-5" to listOf("low", "medium"))
+        host.showed(Running())
+        host.runs()
+        host.agents.refresh()
+
+        host.actions.pick(host.chat, ControlPick.Model("sonnet-5-5"))
+        host.picker.apply(SessionEvent.ConfigOptionsUpdated(host.agent, host.chat, host.options(Running("sonnet-5-5", "low"))), seq = 90)
+        runCurrent()
+
+        assertEquals(Running("sonnet-5-5", "low"), host.shown)
+        val known = host.domain.catalogs.catalogs.value.values.single().settingsOf("sonnet-5-5")?.options?.single()
+        assertEquals(listOf("low", "medium"), known?.flatOptions?.map { it.value })
+        assertEquals(JsonPrimitive("medium"), known?.currentValue, "the model's own value, not what was picked later")
+    }
+
+    @Test
+    fun `a resting chat shows the settings of the model that is picked`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope)
+        host.efforts = mapOf("sonnet-5-5" to listOf("low", "medium"))
+        host.showed(Running())
+        val sonnets: List<SessionConfigOption> = host.options(Running("sonnet-5-5", "medium")).filter { it.id == "thought_level" }
+
+        host.actions.pick(host.chat, ControlPick.Model("sonnet-5-5"))
+        assertTrue(host.picker.controlsFor(host.chat).value.settingsUnknown)
+        assertEquals("", host.shown.effort, "never the one of the model before")
+
+        host.picker.offer(host.chat, "sonnet-5-5", sonnets)
+        assertEquals(Running("sonnet-5-5", "medium"), host.shown)
+        host.actions.pick(host.chat, ControlPick.Option("thought_level", JsonPrimitive("low")))
+        assertEquals(Running("sonnet-5-5", "low"), host.shown)
+
+        host.type("go on")
+        runCurrent()
+        assertEquals(listOf("model sonnet-5-5", "thought_level low", "say go on"), host.told)
+    }
+
+    @Test
+    fun `a model comes with what it was last set to as far as it still has that`() = runTest(UnconfinedTestDispatcher()) {
+        for ((remembered, told) in listOf("low" to listOf("model sonnet-5-5", "thought_level low"), "high" to listOf("model sonnet-5-5"))) {
+            val host = PicksHost(backgroundScope)
+            host.efforts = mapOf("sonnet-5-5" to listOf("low", "medium"))
+            host.showed(Running())
+            host.runs()
+            host.agents.refresh()
+
+            val result = host.actions.pick(host.chat, ControlPick.Model("sonnet-5-5"), listOf(ControlPick.Option("thought_level", JsonPrimitive(remembered))))
+
+            assertEquals(ControlResult.Ok, result)
+            assertEquals(told, host.told)
+        }
+    }
+}

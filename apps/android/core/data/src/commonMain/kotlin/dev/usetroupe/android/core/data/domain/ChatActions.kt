@@ -59,12 +59,22 @@ sealed interface NewChatResult {
     data class Failed(val code: String?, val message: String?) : NewChatResult
 }
 
-/** The result of [ChatActions.askControls]. */
+/** The result of [ModelAsker.ask]. */
 sealed interface AskResult {
-    /** What a new session of the agent starts with. */
+    /** [controls] are what the session that was asked runs on, with the settings of that model. */
     data class Offered(val controls: SessionControls) : AskResult
 
     data class Failed(val code: String?, val message: String?) : AskResult
+
+    /** Another model was asked for before it was this one's turn. */
+    data object Overtaken : AskResult
+}
+
+/** A session that only answers what a model can be set to ([ChatActions.openToAsk]). */
+internal sealed interface AskedSession {
+    class Open(val agent: AgentId, val id: SessionId, val controls: SessionControls) : AskedSession
+
+    class Failed(val code: String?, val message: String?) : AskedSession
 }
 
 /** The result of [ChatActions.openChat]. */
@@ -491,9 +501,11 @@ class ChatActions(
      *
      * A project chat runs in [cwd], a worktree of the project, or in the project's own
      * [Project.path]; the host tells a worktree chat by its folder (`web/ws/projects.rs`). A quick
-     * chat ([project] null) omits `cwd` and lets the host pick a folder. A pre-picked [modelId],
-     * [modeId] or [configOption] is applied after `create_session`, because all three are per
-     * session, and before the prompt. A mode that is only the shown default ([modePicked] false)
+     * chat ([project] null) omits `cwd` and lets the host pick a folder. A pre-picked [modelId], its
+     * [settings] by option id and [modeId] are applied after `create_session`, because all three are
+     * per session, and before the prompt. The settings come after the model, which decides which there
+     * are; one that it does not have is left out, so the model keeps its own value. The mode comes
+     * last, so that nothing after it can change what the chat may do unasked. A mode that is only the shown default ([modePicked] false)
      * comes from what this phone knew last, so it is set only when the agent starts in one that
      * [goesPast] it. When the agent refuses the mode nothing is sent and the chat goes again: it
      * could otherwise do more, or less, than the user allowed.
@@ -507,7 +519,7 @@ class ChatActions(
         modelId: String? = null,
         blocks: PromptBlocks? = null,
         modeId: String? = null,
-        configOption: Pair<String, JsonPrimitive>? = null,
+        settings: List<Pair<String, JsonPrimitive>> = emptyList(),
         turnId: TurnId? = null,
         cwd: String? = null,
         modePicked: Boolean = true,
@@ -540,24 +552,21 @@ class ChatActions(
             ?: return NewChatResult.Failed(createReply.failureCode(), createReply.failureMessage())
         connectors?.gave(created.sessionId, agentId, launch)
         val offered = SessionControls(models = created.models, modes = created.modes, configOptions = created.configOptions.orEmpty())
-        scope.launch { onAgentControls(entry.configId, offered) }
+        started(entry.configId, offered)
         picker.seed(created.sessionId, agentId, created.models, created.modes, created.configOptions)
-        // One by one: these come from what the phone knew, and only the mode has to be right.
-        suspend fun set(pick: ControlPick?, picked: Boolean): PickProblem? {
-            if (pick == null) return null
-            if (picked) picker.pick(created.sessionId, pick) else picker.show(created.sessionId, pick)
-            return settler.settle(created.sessionId, agentId, entry.name, entry.templateId).firstOrNull()
-        }
-        set(modelId?.let(ControlPick::Model), picked = false)
+        suspend fun settle(): PickProblem? = settler.settle(created.sessionId, agentId, entry.name, entry.templateId).firstOrNull()
+        // These come from what the phone knew, and only the mode has to be right.
+        modelId?.let { picker.show(created.sessionId, ControlPick.Model(it)) }
+        settings.forEach { (id, value) -> picker.show(created.sessionId, ControlPick.Option(id, value)) }
+        settle()
         val real = picker.reported(created.sessionId).currentModeId
-        val mode = modeId?.takeIf { modePicked || (!real.isNullOrEmpty() && goesPast(entry.templateId, real, shown = it)) }
-        val refusal = set(mode?.let(ControlPick::Mode), picked = modePicked)
+        val mode = modeId?.takeIf { modePicked || (!real.isNullOrEmpty() && goesPast(entry.templateId, real, shown = it)) }?.let(ControlPick::Mode)
+        if (mode != null) if (modePicked) picker.pick(created.sessionId, mode) else picker.show(created.sessionId, mode)
+        val refusal = if (mode == null) null else settle()
         if (refusal != null) {
             val left = if (delete(created.sessionId) is DeleteResult.Failed) " An empty chat stayed on the computer." else ""
             return NewChatResult.Failed("mode_refused", refusal.nothingSent + left)
         }
-        // After the model, which can change the options the session has.
-        set(configOption?.let { (id, value) -> ControlPick.Option(id, value) }, picked = false)
         val hasPrompt = !draft.isNullOrBlank() || blocks?.wire?.isNotEmpty() == true
         if (hasPrompt) onCreated(created.sessionId)
         val prompt = if (hasPrompt) submit(created.sessionId, agentId, draft.orEmpty(), blocks, turnId) else null
@@ -565,13 +574,13 @@ class ChatActions(
     }
 
     /**
-     * Asks [entry]'s agent what a new chat could run with, as the desktop does for an agent it has
-     * no catalog of (`slices/launch.ts` `prepareChat`): a session the host keeps out of history,
-     * dropped once it has answered. The agent keeps running, so the chat that follows starts sooner.
+     * Opens a session to ask [entry]'s agent what a new chat could run with, as the desktop does for an
+     * agent it has no catalog of (`slices/launch.ts` `prepareChat`). The host keeps it out of history, and
+     * [dropAsked] has to end it. The agent keeps running, so the chat that follows starts sooner.
      */
-    suspend fun askControls(project: Project, entry: ComposerAgentEntry): AskResult {
+    internal suspend fun openToAsk(project: Project, entry: ComposerAgentEntry): AskedSession {
         val agent = agentOf(entry, project.id)
-        val agentId = agent.valueOrNull()?.id ?: return AskResult.Failed(agent.failureCode(), agent.failureMessage())
+        val agentId = agent.valueOrNull()?.id ?: return AskedSession.Failed(agent.failureCode(), agent.failureMessage())
         val reply = joining(agentId) {
             attempt(
                 WsMethods.CreateSession,
@@ -579,12 +588,19 @@ class ChatActions(
                 commandId = CommandId(idFactory()),
             )
         }
-        val session = reply.valueOrNull() ?: return AskResult.Failed(reply.failureCode(), reply.failureMessage())
+        val session = reply.valueOrNull() ?: return AskedSession.Failed(reply.failureCode(), reply.failureMessage())
         val controls = SessionControls(models = session.models, modes = session.modes, configOptions = session.configOptions.orEmpty())
-        // On the host's own scope: the session goes also when the launcher is left before this is done.
-        scope.launch { attempt(WsMethods.DisposeEphemeralSession, AgentSessionPayload(agentId, session.sessionId), CommandId(idFactory())) }
-        onAgentControls(entry.configId, controls)
-        return AskResult.Offered(controls)
+        return AskedSession.Open(agentId, session.sessionId, controls.onItsModelOption())
+    }
+
+    /** On the host's own scope: it goes also when the launcher is left before this is done, or once the connection is back. */
+    internal fun dropAsked(session: AskedSession.Open) {
+        scope.launch { attempt(WsMethods.DisposeEphemeralSession, AgentSessionPayload(session.agent, session.id), CommandId(idFactory())) }
+    }
+
+    /** A session of the agent [configId] just started with [controls], before any pick. */
+    internal fun started(configId: String, controls: SessionControls) {
+        scope.launch { onAgentControls(configId, controls) }
     }
 
     /** Runs [create], which makes a chat on [agent]: the agent list does not show that one yet, so [isJoined] does. */
@@ -682,13 +698,15 @@ class ChatActions(
      * The reader picked a model, a mode or an option for [chat]. It shows at once. The agent the chat has
      * gets it now, or once it is certain which one that is; a chat without one keeps it for the next.
      * A failure says why the agent did not take it, and then the chat shows again what it runs on. When
-     * the pick went along with a start, who asked for the start hears that.
+     * the pick went along with a start, who asked for the start hears that. A model comes with the
+     * [settings] it was last used with; one that it does not have any more is left out.
      */
-    suspend fun pick(chat: SessionId, pick: ControlPick): ControlResult {
+    suspend fun pick(chat: SessionId, pick: ControlPick, settings: List<ControlPick.Option> = emptyList()): ControlResult {
         // Before the wait: whoever has the right now sets this one along with their own.
         val known = refusals[chat]
         fun refusal() = refusals[chat]?.takeIf { it !== known }?.problems?.firstOrNull { it.pick === pick }
         picker.pick(chat, pick)
+        settings.forEach { picker.pickAlong(chat, it) }
         return scope.async {
             holdingRight(chat) {
                 val refused = refusal() ?: run {

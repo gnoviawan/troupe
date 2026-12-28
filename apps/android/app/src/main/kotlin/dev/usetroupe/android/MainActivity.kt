@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
                         c.sessions,
                         computerName = computerName,
                         lastPicks = c.launchPicks,
+                        modelUses = c.modelUses,
                         drafts = c.drafts,
                         connectors = connectorsVm,
                     )
@@ -118,6 +119,7 @@ class MainActivity : ComponentActivity() {
                             drafts = c.drafts,
                             computerName = computerName,
                             connectors = connectorsVm,
+                            modelUses = c.modelUses,
                         )
                     },
                     launcher = launcherVm,

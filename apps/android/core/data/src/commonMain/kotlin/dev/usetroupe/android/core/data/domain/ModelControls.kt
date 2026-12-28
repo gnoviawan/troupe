@@ -32,6 +32,13 @@ val SessionControls.modelSettings: List<SessionConfigOption>
     get() = listOfNotNull(thoughtLevelOption?.takeIf { it.usable }) +
         configOptions.filter { it.category != ConfigOptionCategory.Model && it.category != ConfigOptionCategory.ThoughtLevel && !it.isMode && !decidesApproval(it.id) && it.usable }
 
+/** What [modelId] can be set to; null when a session with these controls does not say. An agent without a model option has the same settings on every model. */
+fun SessionControls.settingsOf(modelId: String?): List<SessionConfigOption>? =
+    modelSettings.takeIf { configOptions.isNotEmpty() && (modelOption == null || currentModelId == modelId) }
+
+/** The names of the efforts this agent has on its current model. */
+val SessionControls.effortNames: List<String> get() = thoughtLevelOption?.flatOptions.orEmpty().map { it.name }
+
 private val ON = setOf("on", "true", "enabled", "1")
 private val OFF = setOf("off", "false", "disabled", "0")
 

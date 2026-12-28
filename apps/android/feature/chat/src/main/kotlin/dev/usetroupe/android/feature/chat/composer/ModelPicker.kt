@@ -12,7 +12,11 @@ fun filterModels(models: List<ModelChoice>, query: String): List<ModelChoice> {
  * model is not known the model part says "Default model" rather than the agent's name twice.
  */
 fun pillDescription(picker: ModelPickerState): String = listOfNotNull(
-    if (picker.models == ModelListState.UntilStart) DEFAULT_MODEL else picker.label,
+    when {
+        picker.models == ModelListState.UntilStart -> DEFAULT_MODEL
+        picker.label == picker.model?.drawn -> picker.modelName
+        else -> picker.label
+    },
     picker.note ?: picker.effortLabel,
     picker.agentName,
 ).joinToString(". ")

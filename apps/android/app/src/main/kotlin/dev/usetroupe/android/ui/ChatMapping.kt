@@ -16,6 +16,7 @@ import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.isUsageLimit
+import dev.usetroupe.android.core.data.domain.effortNames
 import dev.usetroupe.android.core.data.domain.modeState
 import dev.usetroupe.android.core.data.domain.modelSettings
 import dev.usetroupe.android.core.data.domain.spliced
@@ -53,6 +54,7 @@ import dev.usetroupe.android.feature.chat.composer.PermissionKind
 import dev.usetroupe.android.feature.chat.composer.PermissionRequest
 import dev.usetroupe.android.feature.chat.composer.QuestionOption as UiQuestionOption
 import dev.usetroupe.android.feature.chat.composer.QuestionStep
+import dev.usetroupe.android.feature.chat.composer.drawnModelNames
 import dev.usetroupe.android.feature.chat.composer.preselect
 import dev.usetroupe.android.feature.chat.composer.QueuedPrompt as UiQueuedPrompt
 import dev.usetroupe.android.feature.chat.composer.ViewOnlyCard
@@ -435,17 +437,23 @@ object ChatMapping {
         entries: List<ComposerAgentEntry>,
         enabled: Boolean,
         emptyChat: Boolean,
+        /** The names of the efforts the agent has on any of its models. */
+        efforts: Collection<String> = controls.effortNames,
+        /** The effort each model last ran with from this phone, by model id. */
+        lastEfforts: Map<String, String> = emptyMap(),
     ): ModelPickerState {
         val choices = controls.modelChoices
+        val drawn = drawnModelNames(choices.map { it.second }, efforts)
         val current = controls.currentModelId
         val models = if (choices.isEmpty()) {
             ModelListState.NoChoice
         } else {
             val about = controls.models?.availableModels?.associate { it.modelId to it.description }
                 ?: controls.modelOption?.flatOptions.orEmpty().associate { it.value to it.description }
-            ModelListState.Loaded(choices.map { (id, name) -> ModelChoice(id, name, about[id]?.trim()?.ifEmpty { null }) }, current)
+            val rows = choices.zip(drawn) { (id, name), short -> ModelChoice(id, name, about[id]?.trim()?.ifEmpty { null }, short, lastEfforts[id]) }
+            ModelListState.Loaded(rows, current)
         }
-        val label = choices.firstOrNull { it.first == current }?.second ?: agentName
+        val label = drawn.getOrNull(choices.indexOfFirst { it.first == current }) ?: agentName
         return ModelPickerState(
             agentId = agentKey,
             agentName = agentName,
@@ -454,7 +462,7 @@ object ChatMapping {
             enabled = enabled,
             agents = agents(entries, agentKey),
             models = models,
-            settings = settings(controls.modelSettings),
+            settings = if (controls.settingsUnknown) ModelSettings.Unknown() else settings(controls.modelSettings),
             mode = controls.modeState?.let(::mode),
             emptyChat = emptyChat,
         )

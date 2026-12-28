@@ -39,7 +39,7 @@ class ChatPicksTest : PlatformTest() {
 
         listOf(low, plan, sonnet).forEach { assertEquals(ControlResult.Ok, host.actions.pick(host.chat, it)) }
 
-        assertEquals(Running("sonnet-5-5", "low", "plan"), host.shown)
+        assertEquals(Running("sonnet-5-5", effort = "", "plan"), host.shown, "nobody knows yet what this model can be set to")
         assertEquals(emptyList(), host.told)
 
         host.type("go on")

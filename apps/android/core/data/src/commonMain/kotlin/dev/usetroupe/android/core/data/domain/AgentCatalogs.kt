@@ -20,11 +20,55 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
+/** What a model can be set to, as a session on it said at [at]; nothing at all is an answer too. */
+@Serializable
+data class KnownSettings(val options: List<SessionConfigOption>, val at: Long)
+
+/** What an agent offers a new chat. */
+data class AgentCatalog(
+    /** Its models and modes, set as the agent sets them itself. */
+    val controls: SessionControls = SessionControls(),
+    /** By model id, for each model a session was on; under [ANY_MODEL] for an agent whose settings do not depend on it. */
+    val settings: Map<String, KnownSettings> = emptyMap(),
+) {
+    /** What [modelId] can be set to; null when no session said. A null [modelId] is an agent without models. */
+    fun settingsOf(modelId: String?): KnownSettings? = settings[modelId.orEmpty()] ?: settings[ANY_MODEL]
+
+    /** The names of the efforts of all its models. */
+    val effortNames: Set<String>
+        get() = settings.values.flatMapTo(LinkedHashSet()) { known -> SessionControls(configOptions = known.options).effortNames }
+
+    /** With what a session that just started, on the agent's own values, says. */
+    fun startedWith(started: SessionControls, at: Long): AgentCatalog {
+        val controls = started.onItsModelOption()
+        val model = if (controls.modelOption == null) ANY_MODEL else controls.currentModelId.orEmpty()
+        return AgentCatalog(
+            SessionControls(models = controls.models, modes = controls.modes, configOptions = listOfNotNull(controls.modelOption, controls.modeOption)),
+            // Its models can have settings of their own now.
+            if (model == ANY_MODEL) settings else settings - ANY_MODEL,
+        ).learned(model, controls.modelSettings, at)
+    }
+
+    fun learned(modelId: String, options: List<SessionConfigOption>, at: Long): AgentCatalog =
+        copy(settings = (settings - modelId + (modelId to KnownSettings(options, at))).entries.sortedByDescending { it.value.at }.take(MAX_MODELS).associate { it.key to it.value })
+
+    /** This without the times: what is worth a write to the store. */
+    internal val content: Pair<SessionControls, Map<String, List<SessionConfigOption>>> get() = controls to settings.mapValues { it.value.options }
+
+    private companion object {
+        const val ANY_MODEL = ""
+
+        /** An agent can have hundreds of models, and few of them are ever picked. */
+        const val MAX_MODELS = 60
+    }
+}
+
 /**
- * What each agent offers a new chat, by config id: its models, efforts and modes, set as the agent
- * sets them itself. An agent tells this only to a running session, so the desktop keeps the last
- * answer in the host's store (`stores/acp-store/model-catalog.ts`), and so does this phone. The
- * host gives every device its own copy and refuses it the others' (`web/store/scope.rs`).
+ * What each agent offers a new chat, by config id: its models and modes, and what each model can be set
+ * to. An agent tells this only to a running session, and the settings only of the model that session is
+ * on, so the desktop keeps the last answer in the host's store (`stores/acp-store/model-catalog.ts`),
+ * and so does this phone. The host gives every device its own copy and refuses it the others'
+ * (`web/store/scope.rs`).
  */
 class AgentCatalogs(
     private val link: HostLink,
@@ -32,64 +76,97 @@ class AgentCatalogs(
     private val deviceId: () -> String?,
     private val clock: () -> Long = ::epochMillis,
 ) {
-    private val known = MutableStateFlow<Map<String, SessionControls>>(emptyMap())
-    val catalogs: StateFlow<Map<String, SessionControls>> = known.asStateFlow()
+    private val known = MutableStateFlow<Map<String, AgentCatalog>>(emptyMap())
+    val catalogs: StateFlow<Map<String, AgentCatalog>> = known.asStateFlow()
 
     /** The config ids whose catalog in [known] the host has not stored. */
     private val unsaved = MutableStateFlow<Set<String>>(emptySet())
 
-    /** Reads [configId]'s stored catalog, unless this phone has a newer one already. */
+    /** The config ids the host was asked for: what it stored comes first, and what sessions say goes on top. */
+    private val read = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Reads [configId]'s stored catalog, unless this phone has it already. */
     suspend fun load(configId: String) {
-        val key = key(configId)?.takeUnless { configId in known.value } ?: return
+        val key = key(configId)?.takeUnless { configId in read.value || configId in known.value } ?: return
         val reply = link.request(WsMethods.StoreRead, StoreReadPayload(key))
+        if (reply.okOrNull() != null || reply.errOrNull() != null) read.update { it + configId }
         val stored = reply.okOrNull()?.value?.let(::decode) ?: return
-        known.update { mapOf(configId to stored) + it }
+        known.update { all ->
+            // A session can have said something meanwhile.
+            val newer = all[configId] ?: return@update all + (configId to stored)
+            all + (configId to newer.copy(settings = stored.settings + newer.settings))
+        }
     }
 
     /** [controls] are what a session of [configId] just started with, before any pick. */
     suspend fun keep(configId: String, controls: SessionControls) {
-        val offered = SessionControls(
-            models = controls.models,
-            modes = controls.modes,
-            configOptions = listOfNotNull(controls.modelOption, controls.thoughtLevelOption),
-        )
-        if (offered == SessionControls() || (known.value[configId] == offered && configId !in unsaved.value)) return
-        known.update { it + (configId to offered) }
+        if (controls.copy(agentId = null) != SessionControls()) change(configId) { it.startedWith(controls, clock()) }
+    }
+
+    /** A session of [configId] just came to [modelId], which can be set to [options]. */
+    suspend fun learn(configId: String, modelId: String, options: List<SessionConfigOption>) =
+        change(configId) { it.learned(modelId, options, clock()) }
+
+    private suspend fun change(configId: String, change: (AgentCatalog) -> AgentCatalog) {
+        load(configId)
+        var had: AgentCatalog? = null
+        known.update { all ->
+            had = all[configId]
+            all + (configId to change(all[configId] ?: AgentCatalog()))
+        }
+        if (had?.content == known.value[configId]?.content && configId !in unsaved.value) return
         unsaved.update { it + configId }
         val key = key(configId) ?: return
-        val reply = link.request(WsMethods.StoreWrite, StoreWritePayload(key, encode(offered)))
+        val reply = link.request(WsMethods.StoreWrite, StoreWritePayload(key, encode(known.value[configId] ?: return)))
         if (reply.okOrNull() == null) DataLog.warn("store_write of a model catalog failed: ${reply.failureLabel()}") else unsaved.update { it - configId }
     }
 
     private fun key(configId: String): String? = deviceId()?.let { "device/$it/agents/model-catalog/$configId" }
 
-    private fun encode(controls: SessionControls): JsonElement = JsonObject(
+    private fun encode(catalog: AgentCatalog): JsonElement = JsonObject(
         mapOf(
             "_version" to JsonPrimitive(1),
             "data" to JSON.encodeToJsonElement(
                 Stored.serializer(),
-                Stored(controls.models, controls.modelOption?.stored(), controls.modes, controls.thoughtLevelOption?.stored(), clock()),
+                Stored(
+                    models = catalog.controls.models,
+                    modelOption = catalog.controls.modelOption?.stored(),
+                    modes = catalog.controls.modes,
+                    effortOption = catalog.settingsOf(catalog.controls.currentModelId)?.options?.firstOrNull { it.category == ConfigOptionCategory.ThoughtLevel }?.stored(),
+                    modeOption = catalog.controls.modeOption?.stored(),
+                    settings = catalog.settings,
+                    updatedAt = clock(),
+                ),
             ),
         ),
     )
 
-    private fun decode(value: JsonElement): SessionControls? {
+    private fun decode(value: JsonElement): AgentCatalog? {
         val data = (value as? JsonObject)?.get("data") as? JsonObject ?: return null
         val stored = runCatching { JSON.decodeFromJsonElement(Stored.serializer(), data) }.getOrNull() ?: return null
-        return SessionControls(
+        val controls = SessionControls(
             models = stored.models,
             modes = stored.modes,
-            configOptions = listOfNotNull(stored.modelOption?.option("model"), stored.effortOption?.option("thought_level")),
-        ).takeIf { it != SessionControls() }
+            configOptions = listOfNotNull(stored.modelOption?.option("model"), stored.modeOption?.option("mode")),
+        )
+        // An app that did not ask each model kept one effort: that of the model the agent starts on, and only a part of its settings.
+        val settings = stored.settings
+            ?: stored.effortOption?.let { mapOf(controls.currentModelId.orEmpty() to KnownSettings(listOf(it.option("thought_level")), at = 0)) }.orEmpty()
+        return AgentCatalog(controls, settings).takeIf { it != AgentCatalog() }
     }
 
-    /** `PersistedModelCatalog` (`src/shared/types/persistence.types.ts`), and the effort next to it. */
+    /**
+     * `PersistedModelCatalog` (`src/shared/types/persistence.types.ts`), and what this phone needs next to it. An
+     * older app reads [effortOption] and passes over what it does not know.
+     */
     @Serializable
     private data class Stored(
         val models: SessionModelState? = null,
         val modelOption: StoredOption? = null,
         val modes: SessionModeState? = null,
         val effortOption: StoredOption? = null,
+        val modeOption: StoredOption? = null,
+        val settings: Map<String, KnownSettings>? = null,
         val updatedAt: Long = 0,
     )
 

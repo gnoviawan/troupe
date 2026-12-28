@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -64,6 +65,8 @@ data class SessionControls(
     val models: SessionModelState? = null,
     val modes: SessionModeState? = null,
     val configOptions: List<SessionConfigOption> = emptyList(),
+    /** Another model was picked, and nobody said yet what that one can be set to: the settings of the one before are not here. */
+    val settingsUnknown: Boolean = false,
 ) {
     /** The `category: "model"` option when the agent expresses its model that way. */
     val modelOption: SessionConfigOption?
@@ -82,7 +85,8 @@ data class SessionControls(
     val currentModelId: String?
         get() = models?.currentModelId ?: modelOption?.currentValue?.asString()
 
-    val currentModeId: String? get() = modes?.currentModeId
+    /** Also that of an agent that has its mode only as an option. */
+    val currentModeId: String? get() = modeState?.currentModeId
 
     /** Folds one picker event; other events return this unchanged. */
     fun withEvent(event: SessionEvent): SessionControls = when (event) {
@@ -151,6 +155,8 @@ internal fun JsonElement.asString(): String? = (this as? JsonPrimitive)?.takeIf 
 class PickerRepository(
     private val link: HostLink,
     scope: CoroutineScope,
+    /** The agent of a chat said what a model can be set to that it was just put on ([AgentCatalogs.learn]). */
+    private val onModelSettings: (chatId: SessionId, modelId: String, options: List<SessionConfigOption>) -> Unit = { _, _, _ -> },
 ) {
     private val stored = MutableStateFlow<List<StoredAgentConfig>>(emptyList())
     private val catalog = MutableStateFlow<AcpCatalog?>(null)
@@ -302,7 +308,16 @@ class PickerRepository(
     /** Applies a live session event (from [TranscriptRepository.liveEvents]) to its chat's controls. */
     fun apply(event: SessionEvent, seq: Long? = null) {
         val chat = controlsChat(event) ?: return
+        val had = reported(chat)
         held(chat).update { it.copy(reported = it.reported.withEvent(event), seq = seq?.takeIf { at -> at > 0 } ?: it.seq) }
+        val now = reported(chat)
+        val model = now.currentModelId ?: return
+        // Another value in the same list is only what somebody picked.
+        fun SessionControls.lists() = modelSettings.map { it.copy(currentValue = JsonNull) }
+        val news = model != had.currentModelId || now.lists() != had.lists()
+        if (event is SessionEvent.ConfigOptionsUpdated && news && now.modelOption != null && had.configOptions.isNotEmpty()) {
+            onModelSettings(chat, model, now.modelSettings)
+        }
     }
 
     /**
@@ -319,6 +334,13 @@ class PickerRepository(
 
     /** The reader picked [pick]: it shows at once, and waits until the agent has it ([PickSettler]). */
     internal fun pick(chatId: SessionId, pick: ControlPick) = held(chatId).update { it.wanting(PendingPick(pick, own = true)) }
+
+    /** A setting that goes with the model the reader just picked. That model may not have it any more. */
+    internal fun pickAlong(chatId: SessionId, pick: ControlPick.Option) =
+        held(chatId).update { it.wanting(PendingPick(pick, own = true, optional = true)) }
+
+    /** What [modelId] can be set to, for as long as [chatId] waits to run on it. */
+    fun offer(chatId: SessionId, modelId: String, options: List<SessionConfigOption>) = held(chatId).update { it.copy(offered = modelId to options) }
 
     /** [pick] is what the reader sees, without having picked it. */
     internal fun show(chatId: SessionId, pick: ControlPick) = held(chatId).update { it.wanting(PendingPick(pick, own = false)) }
@@ -347,10 +369,12 @@ class PickerRepository(
      */
     internal fun reopening(chatId: SessionId, page: MaterializedSessionPayload?, seen: String?, configId: String?) = held(chatId).update { held ->
         val had = if (page == null) held.reported else held.reported.reportedBy(null, page.models, page.modes, page.offeredOptions)
-        val shown = had.picks().map {
+        // The settings of another model are not those of the one the reader picked since.
+        val changesModel = held.pending.any { it.own && it.pick is ControlPick.Model && !had.runs(it.pick) }
+        val shown = had.picks().filterNot { changesModel && it is ControlPick.Option }.map {
             PendingPick(it, own = false, unseen = it is ControlPick.Mode && seen != null && goesPast(configId, it.id, shown = seen))
         }
-        (shown + held.pending.filter { it.own }).fold(ChatControls(had, seq = page?.controlsSeq ?: held.seq), ChatControls::wanting)
+        (shown + held.pending.filter { it.own }).fold(ChatControls(had, seq = page?.controlsSeq ?: held.seq, offered = held.offered), ChatControls::with)
     }
 
     /** Whether [chatId] is about to go on in a mode the reader did not see. */
@@ -364,7 +388,7 @@ class PickerRepository(
             pending = held.pending.map {
                 val unreported = when (it.pick) {
                     is ControlPick.Model -> outcome.models == null && options == null
-                    is ControlPick.Mode -> outcome.modes == null
+                    is ControlPick.Mode -> outcome.modes == null && options?.none { option -> option.isMode } != false
                     is ControlPick.Option -> options == null
                 }
                 if (unreported) it.copy(unreported = true) else it
@@ -383,18 +407,21 @@ class PickerRepository(
      */
     internal suspend fun set(chatId: SessionId, agentId: AgentId, pick: ControlPick): ControlResult {
         val had = reported(chatId)
+        val modeOption = had.modeOption
         var listed = false
-        val reply: WsResult<*> = when (pick) {
-            is ControlPick.Model -> link.request(WsMethods.SetModel, SetModelPayload(agentId, chatId, pick.id))
-            is ControlPick.Mode -> link.request(WsMethods.SetMode, SetModePayload(agentId, chatId, pick.id))
-            is ControlPick.Option -> link.request(WsMethods.SetConfigOption, SetConfigOptionPayload(agentId, chatId, pick.id, pick.value)).also { options ->
-                options.okOrNull()?.let { list ->
-                    listed = true
-                    held(chatId).update { it.copy(reported = it.reported.copy(configOptions = list).onItsModelOption()) }
-                }
+        suspend fun option(id: String, value: JsonPrimitive) = link.request(WsMethods.SetConfigOption, SetConfigOptionPayload(agentId, chatId, id, value)).also { options ->
+            options.okOrNull()?.let { list ->
+                listed = true
+                held(chatId).update { it.copy(reported = it.reported.copy(configOptions = list).onItsModelOption()) }
             }
         }
-        val withoutList = pick is ControlPick.Option && reply.requestFailureOrNull() == RequestFailure.Malformed
+        val reply: WsResult<*> = when {
+            pick is ControlPick.Model -> link.request(WsMethods.SetModel, SetModelPayload(agentId, chatId, pick.id))
+            pick is ControlPick.Option -> option(pick.id, pick.value)
+            pick is ControlPick.Mode && modeOption != null -> option(modeOption.id, JsonPrimitive(pick.id))
+            else -> link.request(WsMethods.SetMode, SetModePayload(agentId, chatId, (pick as ControlPick.Mode).id))
+        }
+        val withoutList = (pick is ControlPick.Option || modeOption != null && pick is ControlPick.Mode) && reply.requestFailureOrNull() == RequestFailure.Malformed
         if (reply.okOrNull() == null && !withoutList) {
             val silent = reply.requestFailureOrNull() == RequestFailure.Timeout
             return ControlResult.Failed(if (silent) ControlResult.NO_REPLY else reply.errOrNull()?.code?.value, reply.failureText())
@@ -402,22 +429,29 @@ class PickerRepository(
         if (!listed) {
             held(chatId).update { held ->
                 // An event brings a new object, whatever it says.
-                val told = if (pick is ControlPick.Mode) held.reported.modes !== had.modes else held.reported.valueFor(pick) != had.valueFor(pick)
+                val told = if (pick is ControlPick.Mode && modeOption == null) held.reported.modes !== had.modes else held.reported.valueFor(pick) != had.valueFor(pick)
                 if (told) held else held.copy(reported = held.reported.with(pick))
             }
         }
         // The event can also come after the reply. The host logs it before, so a page has it.
-        val decidesMore = pick is ControlPick.Mode || (pick is ControlPick.Model && pending(chatId).any { it.pick is ControlPick.Option })
-        if (decidesMore) link.pageTail(chatId, limit = 1)?.let { recorded(chatId, pick, it) }
+        val decidesMore = pick is ControlPick.Mode || (pick is ControlPick.Model && (had.modelOption != null || pending(chatId).any { it.pick is ControlPick.Option }))
+        if (decidesMore && !listed) link.pageTail(chatId, limit = 1)?.let { recorded(chatId, pick, it) }
         return ControlResult.Ok
     }
 
     /** What the host logged for [pick] in [page], when that is newer than what this phone has: the mode the agent is in, or the options of the new model. */
-    private fun recorded(chatId: SessionId, pick: ControlPick, page: MaterializedSessionPayload) = held(chatId).update { held ->
+    private fun recorded(chatId: SessionId, pick: ControlPick, page: MaterializedSessionPayload) {
+        held(chatId).update { it.after(pick, page) }
+        val now = reported(chatId)
+        if (pick is ControlPick.Model && page.offeredOptions != null && now.configOptions === page.offeredOptions) onModelSettings(chatId, pick.id, now.modelSettings)
+    }
+
+    private fun ChatControls.after(pick: ControlPick, page: MaterializedSessionPayload): ChatControls {
+        val held = this
         val at = page.controlsSeq
         val modes = page.modes
         val options = page.offeredOptions
-        when {
+        return when {
             at == null || at <= (held.seq ?: 0L) -> held
             pick is ControlPick.Mode && modes != null -> held.copy(
                 reported = held.reported.copy(modes = modes.copy(availableModes = modes.availableModes.ifEmpty { held.reported.modes?.availableModes.orEmpty() })),

@@ -76,7 +76,7 @@ class LauncherPicksTest {
         runCurrent()
         vm.onEvent(LauncherEvent.Launch)
         runCurrent()
-        assertEquals("opus" to ("thought_level" to JsonPrimitive("low")), ws.newChatPicks.single())
+        assertEquals("opus" to listOf("thought_level" to JsonPrimitive("low")), ws.newChatPicks.single())
     }
 
     @Test
@@ -164,7 +164,7 @@ class LauncherPicksTest {
         ws.newChatResult = started
         vm.onEvent(LauncherEvent.Launch)
         runCurrent()
-        val picks = "opus" to ("thought_level" to JsonPrimitive("low"))
+        val picks = "opus" to listOf("thought_level" to JsonPrimitive("low"))
         assertEquals(listOf(picks, picks), ws.newChatPicks)
         assertEquals("the next chat is offered them again", "Opus 5.5. Low. Claude Code | Always ask", vm.chips())
     }

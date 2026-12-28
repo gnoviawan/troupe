@@ -441,6 +441,7 @@ class AgentSwitches(
 
         step(SwitchStep.Configured)
         picker.seed(next, agentId, created.models, created.modes, created.configOptions)
+        actions.started(target.configId, SessionControls(models = created.models, modes = created.modes, configOptions = created.configOptions.orEmpty()))
 
         step(SwitchStep.Recorded)
         val record = link.command(

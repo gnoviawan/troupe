@@ -12,12 +12,11 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
-/** What the user picked for the last chat in one project; a null follows the agent. */
+/** What the user picked for the last chat in one project; a null follows the agent. What a model was set to goes with the model ([ModelUse]). */
 @Serializable
 data class LaunchPicks(
     val agentId: String,
     val modelId: String? = null,
-    val effort: String? = null,
     val modeId: String? = null,
 )
 

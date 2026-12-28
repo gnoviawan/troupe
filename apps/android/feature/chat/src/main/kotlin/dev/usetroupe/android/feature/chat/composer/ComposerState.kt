@@ -28,8 +28,13 @@ enum class AgentGroup {
 @Immutable
 data class ModelChoice(
     val id: String,
+    /** The agent's own name: what a screen reader says and the search looks in. */
     val name: String,
     val description: String? = null,
+    /** The name on screen ([drawnModelNames]). */
+    val drawn: String = name,
+    /** The name of the effort it last ran with from this phone; null when nothing is remembered. */
+    val lastEffort: String? = null,
 )
 
 /** A choice between values (Effort, Mode, Speed, ...), or a switch: a boolean option, or a choice between On and Off. */
@@ -166,9 +171,12 @@ data class ModelPickerState(
     /** The current permission mode id. */
     val modeId: String? get() = mode?.value
 
+    /** The current model, or null while no model is known. */
+    val model: ModelChoice?
+        get() = (models as? ModelListState.Loaded)?.let { list -> list.models.firstOrNull { it.id == list.currentModelId } }
+
     /** The current model's name, or null while no model is known. */
-    val modelName: String?
-        get() = (models as? ModelListState.Loaded)?.let { list -> list.models.firstOrNull { it.id == list.currentModelId }?.name }
+    val modelName: String? get() = model?.name
 }
 
 /** One queued prompt (`QueuedPrompt`). */

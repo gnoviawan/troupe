@@ -197,12 +197,14 @@ private fun Models(picker: ModelPickerState, onEvent: (ModelPickerEvent) -> Unit
             if (shown.isEmpty()) RowNote("No model has that name.")
             shown.forEach { model ->
                 SheetRow(
-                    title = model.name,
+                    title = model.drawn,
                     subtitle = model.description,
                     selected = model.id == list.currentModelId,
                     enabled = picker.enabled,
                     onClick = { onEvent(ModelPickerEvent.SelectModel(model.id)) },
-                    modifier = Modifier.testTag("picker-model-${model.id}"),
+                    modifier = Modifier.testTag("picker-model-${model.id}").then(
+                        if (model.drawn == model.name) Modifier else Modifier.semantics { contentDescription = listOfNotNull(model.name, model.description).joinToString(". ") },
+                    ),
                 )
             }
             if (short) SheetRow(title = "All ${list.models.size} models", chevron = true, onClick = { all = true }, modifier = Modifier.testTag("picker-all-models"))
