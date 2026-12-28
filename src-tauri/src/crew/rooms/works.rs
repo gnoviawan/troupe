@@ -149,6 +149,18 @@ impl Work {
         self.state == CrewWorkState::Halted && self.why == Some(CrewWorkWhy::Asks)
     }
 
+    /// It stands still until the members may hand off again.
+    #[must_use]
+    pub fn halted_by_hand_offs(&self) -> bool {
+        self.state == CrewWorkState::Halted && self.why == Some(CrewWorkWhy::HandOffs)
+    }
+
+    /// The last round of it, or the turn that told of it when there is none.
+    #[must_use]
+    pub fn last_turn(&self) -> &str {
+        self.round_turns.last().unwrap_or(&self.turn_id)
+    }
+
     /// Time at work until `now`.
     #[must_use]
     pub fn worked(&self, now: u64) -> u64 {
@@ -197,12 +209,14 @@ impl Work {
     }
 
     /// The chat goes on with `turn`, the last one that was told to be over. A
-    /// round is that same round again and is not counted twice.
+    /// round is that same round again and is not counted twice. What it said
+    /// about being done it has to say again.
     pub fn goes_on_with(&mut self, turn: &str) {
         self.ended_turn = None;
-        let is_round = self.round_turns.last().is_some_and(|last| last == turn);
+        let is_round = self.last_turn() == turn && self.turn_id != turn;
         if is_round {
             self.open_round = Some(turn.to_string());
+            self.last_look = LastLook::No;
         }
         if is_round || self.why == Some(CrewWorkWhy::AiLimit) {
             (self.state, self.why) = (CrewWorkState::Working, None);

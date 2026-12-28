@@ -14,6 +14,9 @@
 //! 6. A member that does one thing at a time runs one turn. Its own chat counts
 //!    then, and so does a turn that waits for the person. What a person writes
 //!    in the own chat still never waits.
+//! 7. A round of a job that goes on by itself (`super::works`) takes a place in
+//!    every chat, also in the member's own one: rule 1 is for what a person
+//!    writes, not for ten jobs at night.
 //!
 //! Nothing here ends anything. The engine asks for each turn that waits, in
 //! this order, and again when a place gets free (`super::engine`, `places`).
@@ -45,6 +48,8 @@ pub(crate) struct Ask<'a> {
     pub(crate) by_person: bool,
     /// Its member does one thing at a time.
     pub(crate) one_at_a_time: bool,
+    /// It is a round of a job that goes on by itself.
+    pub(crate) is_round: bool,
 }
 
 /// A chat that runs a turn.
@@ -54,12 +59,14 @@ pub(crate) struct AtWork {
     pub(crate) place: Place,
     /// It asked the person something, and cannot go on before the answer.
     pub(crate) waits_for_person: bool,
+    /// See [`Ask::is_round`].
+    pub(crate) is_round: bool,
 }
 
 impl AtWork {
     /// Whether it takes one of the host's places.
     pub(crate) fn takes_a_place(&self) -> bool {
-        !self.waits_for_person && !self.place.is_personal()
+        !self.waits_for_person && (self.is_round || !self.place.is_personal())
     }
 }
 
@@ -88,7 +95,7 @@ pub(crate) fn may_start(ask: &Ask<'_>, at_work: &[AtWork], most: usize) -> Resul
     if its.iter().any(|work| work.place == *ask.place) {
         return Err(Blocked::Member(ask.place.clone()));
     }
-    let is_own_chat = ask.place.is_personal();
+    let is_own_chat = ask.place.is_personal() && !ask.is_round;
     if is_own_chat && (ask.by_person || !ask.one_at_a_time) {
         return Ok(());
     }

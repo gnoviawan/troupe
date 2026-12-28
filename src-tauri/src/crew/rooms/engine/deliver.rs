@@ -39,7 +39,7 @@ use crate::crew::MemberId;
 use crate::web::prompt_turn::complete_prompt_turn;
 
 /// Why a turn failed whose member is not done after [`MAX_RUN`].
-const STILL_WORKING: &str = "still_working";
+pub(super) const STILL_WORKING: &str = "still_working";
 
 impl RoomsEngine {
     pub(super) async fn deliver(
