@@ -534,6 +534,12 @@ impl State {
         }
     }
 
+    /// The way back on a group's settings, to its conversation.
+    pub(super) fn leave_group_about(&mut self) {
+        self.crew_address.up = true;
+        self.close_group_about();
+    }
+
     /// Show or hide "About this group" beside the conversation. It stays so on this device.
     pub(crate) fn show_group_panel(&mut self, open: bool) {
         self.close(ANSWERS);

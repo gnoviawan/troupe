@@ -4,6 +4,8 @@
 //! session id is percent-encoded in the hash, so an id holding `?`, `#`, `/` or `%` reads back
 //! whole.
 
+use crate::code_route::GroupAt;
+
 /// The path part of a URL hash: `#/c/a?x#y` reads `/c/a`.
 #[must_use]
 pub fn hash_path(hash: &str) -> &str {
@@ -57,7 +59,7 @@ pub enum Write {
     Push(String),
     /// The current entry, changed in place.
     Replace(String),
-    /// The browser's own Back, to the entry before this one, which is at this address.
+    /// The browser's own Back, to the newest entry before this one that is at this address.
     Back(String),
 }
 
@@ -86,10 +88,13 @@ pub fn navigate(current: &str, session_id: &str, replace_if_on: Option<&str>) ->
     })
 }
 
-/// `clearChatRoute`: leave a chat route for the workspace root. With `session_id`, only when
-/// the URL still names that chat.
+/// `clearChatRoute`: leave a chat route, or a group's, for the workspace root. With `session_id`,
+/// only when the URL still names that chat.
 #[must_use]
 pub fn clear(current: &str, session_id: Option<&str>) -> Option<Write> {
+    if session_id.is_none() && GroupAt::of(current).is_some() {
+        return Some(Write::Push("#/".into()));
+    }
     let on = session_of(current)?;
     (session_id.is_none_or(|id| id == on)).then(|| Write::Push("#/".into()))
 }

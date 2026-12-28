@@ -761,8 +761,9 @@ impl Route {
             path if path.starts_with("/c/") && model::chat_route::session_of(&cleaned).is_some() => {
                 Route::Workspace
             }
-            // So does a page of Crew; `chat_route` opens it.
+            // So does a page of Crew, and a group in Code; `chat_route` opens it.
             _ if model::crew_route::Place::of(&cleaned).is_some() => Route::Workspace,
+            _ if model::code_route::GroupAt::of(&cleaned).is_some() => Route::Workspace,
             path if path.starts_with("token=") => Route::Workspace,
             path => Route::NotFound(path.to_owned()),
         }
@@ -1221,8 +1222,12 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     // First run's `#setup=remote-access` landing opens "Set up remote access" once live.
     let cleaned_hash = state.remote_access_setup_boot(&cleaned_hash);
     if let Some(launch) = LAUNCH.get() {
+        let load = chat_route::load_type();
+        if let Some(load) = &load {
+            state.crew_address.reopened(load, chat_route::entry_state().as_deref());
+        }
         state.chat_route_start(&cleaned_hash);
-        if let Some(load) = chat_route::load_type() {
+        if let Some(load) = load {
             state.chat_route_linked(&load);
         }
         state.push_start(&launch.search);

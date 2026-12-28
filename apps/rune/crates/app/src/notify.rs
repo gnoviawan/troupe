@@ -382,6 +382,8 @@ impl State {
                 }
                 log::info!("[notify] a click opens its chat");
                 self.route = crate::Route::Workspace;
+                // Crew covers Code's tabs.
+                self.leave_crew_for_code();
                 self.open_chat(&session_id);
             }
             Some(Target::Terminal(terminal_id)) => {
@@ -390,6 +392,7 @@ impl State {
                 };
                 log::info!("[notify] a click shows its terminal");
                 self.route = crate::Route::Workspace;
+                self.leave_crew_for_code();
                 if self.session.workspace.project() != Some(project.as_str()) {
                     self.select_project(&project);
                 } else {

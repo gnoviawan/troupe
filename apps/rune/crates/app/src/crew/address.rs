@@ -5,6 +5,7 @@
 
 use model::chat_route::{self, Write};
 use model::crew::{CrewPage, WorkspaceMode};
+use model::code_route::GroupAt;
 use model::crew_route::{self, Place};
 
 use super::apps::SettingsPage;
@@ -36,9 +37,46 @@ pub(crate) struct Address {
     pub up: bool,
     /// The browser is on its way back, for this long at most.
     leaving: Option<f64>,
+    /// The app was opened on an address of Code, so this device's place in Crew waits.
+    code: bool,
+    /// The page was read again, and the browser did not keep what was behind it.
+    lost: bool,
 }
 
+/// What a history entry of this app keeps about the ones before it. The overlays' own entries
+/// start with other words (`ui::overlay::history`).
+const KEPT: &str = "troupe-behind:";
+
 impl Address {
+    /// What the browser keeps with the current entry, for a reload.
+    pub fn kept(&self) -> String {
+        format!("{KEPT}{}", serde_json::json!(self.behind))
+    }
+
+    /// The page was opened as `load` says (`PerformanceNavigationTiming.type`), on an entry with
+    /// this state. After a reload Back would else look like a step to a new page.
+    pub fn reopened(&mut self, load: &str, state: Option<&str>) {
+        let behind: Option<Vec<String>> = state.and_then(|state| serde_json::from_str(state.strip_prefix(KEPT)?).ok());
+        self.lost = behind.is_none() && load != "navigate";
+        self.behind = behind.unwrap_or_default();
+    }
+
+    /// The app was opened on `hash`.
+    pub fn launched(&mut self, hash: &str) {
+        self.launch = Place::of(hash);
+        self.code = chat_route::session_of(hash).is_some() || GroupAt::of(hash).is_some();
+    }
+
+    /// Whether the address the app was opened on keeps it in Code. True once.
+    pub fn opened_in_code(&mut self) -> bool {
+        std::mem::take(&mut self.code)
+    }
+
+    /// The address of the entry before the current one.
+    pub fn last(&self) -> Option<&str> {
+        self.behind.last().map(String::as_str)
+    }
+
     pub fn leaving(&self, now: f64) -> bool {
         self.leaving.is_some_and(|until| now < until)
     }
@@ -48,22 +86,28 @@ impl Address {
         self.leaving = None;
     }
 
-    /// This app changed the URL, which was at `left`.
-    pub fn wrote(&mut self, write: &Write, left: String, now: f64) {
+    /// This app changed the URL, which was at `left`. How many entries a Back goes over.
+    pub fn wrote(&mut self, write: &Write, left: String, now: f64) -> usize {
         match write {
             Write::Push(_) => self.add(left),
             Write::Replace(_) => {}
-            Write::Back(_) => {
-                self.behind.pop();
+            Write::Back(to) => {
+                let entries = self.behind.len();
+                let at = self.behind.iter().rposition(|entry| crew_route::same(entry, to));
+                self.behind.truncate(at.unwrap_or(entries.saturating_sub(1)));
                 self.leaving = cfg!(target_arch = "wasm32").then_some(now + LEAVING);
+                return (entries - self.behind.len()).max(1);
             }
         }
+        0
     }
 
     /// The user moved from `left` to `to`, back over these entries or forward to a later one.
     pub fn followed(&mut self, left: &str, to: &str) {
         match self.behind.iter().rposition(|entry| entry == to) {
             Some(at) => self.behind.truncate(at),
+            // Back or forward, nobody knows. The arrow goes to the page this one belongs to.
+            None if self.lost => self.behind.clear(),
             None => self.add(left.to_owned()),
         }
     }
@@ -198,7 +242,10 @@ impl State {
 
     /// What the back arrow says.
     pub(super) fn leave_crew_page_words(&self) -> &'static str {
-        if self.crew.mode == WorkspaceMode::Code || self.page_from_code().is_some() {
+        if self.crew.mode == WorkspaceMode::Code {
+            return self.leave_code_words();
+        }
+        if self.page_from_code().is_some() {
             return "Back to Code";
         }
         match self.crew_back_place() {
@@ -240,10 +287,20 @@ impl State {
         true
     }
 
-    /// Brings the URL in line with the page of Crew on screen, or with the chat on screen after
-    /// Crew was left for Code.
+    /// Brings the URL in line with the page of Crew on screen, or with what Code has in front
+    /// after Crew was left for it.
     pub(crate) fn crew_address_sync(&mut self) {
         if self.crew_address.launch.is_some() || self.address_held() {
+            return;
+        }
+        let waits = if self.in_crew() {
+            // The address of a link to Code stays until it opens.
+            self.code_link_waits() && Place::of(&self.session.chat_route.hash).is_none()
+        } else {
+            // What Code will show is on its way.
+            self.session.chat.open_when_shown.is_some() || !self.workspace_settled()
+        };
+        if waits {
             return;
         }
         let up = std::mem::take(&mut self.crew_address.up);
@@ -255,10 +312,9 @@ impl State {
         }
         let to = match place {
             Some(place) => place.hash(),
-            None => self.routed_chat().map_or_else(|| "#/".to_owned(), |id| chat_route::chat_hash(&id)),
+            None => self.code_address(),
         };
-        let last = self.crew_address.behind.last().map(String::as_str);
-        let write = if settle { Write::Replace(to) } else { crew_route::step(&here, &to, last, up) };
+        let write = if settle { Write::Replace(to) } else { crew_route::step(&here, &to, &self.crew_address.behind, up) };
         self.url_write(write);
     }
 

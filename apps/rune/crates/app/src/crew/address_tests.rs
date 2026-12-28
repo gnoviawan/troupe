@@ -147,3 +147,47 @@ fn a_page_opened_from_the_crew_tabs_menu_leads_back_there() {
     tap(&mut rt, "crew-phone-back");
     assert_eq!(rt.state.crew_ui.phone_list, Some(PhoneList::Settings));
 }
+
+#[test]
+fn after_a_reload_back_is_no_step_forward() {
+    let mut rt = on_today(PHONE);
+    set(&mut rt, |s| s.open_crew_page(CrewPage::Activity));
+    set(&mut rt, |s| s.open_crew_member("mia"));
+    let kept = rt.state.crew_address.kept();
+    // The browser keeps what this app wrote with the entry, or it has nothing of it.
+    for (state, goes) in [(Some(kept.as_str()), Write::Back("#/crew".into())), (None, Write::Replace("#/crew".into()))] {
+        let mut rt = on_today(PHONE);
+        set(&mut rt, |s| s.open_crew_member("mia"));
+        set(&mut rt, |s| s.crew_address.reopened("reload", state));
+        set(&mut rt, |s| moved(s, "#/crew/activity"));
+        assert_eq!(label(&rt, "crew-phone-back"), "Back to Today", "not on to Mia's chat again, {state:?}");
+        tap(&mut rt, "crew-phone-back");
+        set(&mut rt, |_| {});
+        assert_eq!(rt.state.crew.crew_page, CrewPage::Today);
+        assert_eq!(last(&rt), Some(&goes), "{state:?}");
+    }
+}
+
+#[test]
+fn a_page_that_was_closed_is_not_the_one_back_leads_to() {
+    // About, opened from a link.
+    let mut rt = on_today(DESKTOP);
+    set(&mut rt, |s| moved(s, "#/crew/m/mia/about"));
+    tap(&mut rt, "crew-about-back");
+    set(&mut rt, |_| {});
+    assert_eq!(last(&rt), Some(&Write::Replace("#/crew/m/mia".into())));
+
+    // Two pages of Settings.
+    let mut rt = on_today(DESKTOP);
+    set(&mut rt, State::open_crew_approvals);
+    set(&mut rt, State::open_crew_initiative);
+    tap(&mut rt, "crew-settings-back");
+    set(&mut rt, |_| {});
+    assert_eq!(last(&rt), Some(&Write::Back("#/crew".into())));
+
+    // Another page of the rail is no way back.
+    set(&mut rt, |s| s.open_crew_member("mia"));
+    set(&mut rt, |s| s.open_crew_about("mia"));
+    set(&mut rt, |s| s.open_crew_page(CrewPage::Schedule));
+    assert_eq!(last(&rt), Some(&Write::Push("#/crew/schedule".into())));
+}

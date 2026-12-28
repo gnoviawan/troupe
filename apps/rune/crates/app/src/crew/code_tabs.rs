@@ -73,11 +73,15 @@ fn view_shown(view: &QuickView) -> Option<Shown<'_>> {
     }
 }
 
-fn view_id(view: &QuickView) -> Option<String> {
-    Some(match view_shown(view)? {
+pub(super) fn view_id(view: &QuickView) -> Option<String> {
+    view_shown(view).map(shown_id)
+}
+
+fn shown_id(shown: Shown<'_>) -> String {
+    match shown {
         Shown::Group(id) => group_tab::tab(id).id().to_owned(),
         Shown::Page(page) => page.tab_id().to_owned(),
-    })
+    }
 }
 
 fn page_tab(page: CrewTab) -> Tab {
@@ -241,6 +245,7 @@ impl State {
 
     /// Close one of Crew's tabs, or its view, and show what it was opened over.
     pub(crate) fn leave_code_tab(&mut self, id: &str) {
+        self.crew_address.up = true;
         let from = self.crew_ui.code_tabs.from.remove(id);
         if self.new_chat.quick.as_ref().and_then(view_id).as_deref() == Some(id) {
             self.leave_quick_view("close-crew");
@@ -260,6 +265,34 @@ impl State {
         }
         // A hire closes with its page.
         self.keep_hire_and_tab();
+    }
+
+    /// What the arrow of a group's page on a phone says: where [`State::leave_code_tab`] goes.
+    pub(super) fn leave_code_words(&self) -> &'static str {
+        let id = self.code_crew_on_phone().map(shown_id);
+        let from = id.and_then(|id| self.crew_ui.code_tabs.from.get(&id));
+        let under = match from {
+            Some(Under::View(QuickView::Chat(_))) => return "Back to the chat",
+            Some(Under::View(view)) => view_shown(view),
+            Some(Under::Tab(id)) => {
+                let mut tabs = leaves(self.session.workspace.root())
+                    .into_iter()
+                    .flat_map(|leaf| &leaf.tabs);
+                let tab = tabs.find(|tab| tab.id() == id);
+                if matches!(tab, Some(Tab::AgentChat { .. })) {
+                    return "Back to the chat";
+                }
+                tab.and_then(shown)
+            }
+            None => None,
+        };
+        match under {
+            Some(Shown::Group(_)) => "Back to the group",
+            Some(Shown::Page(CrewTab::Home)) => "Back to Crew",
+            Some(Shown::Page(CrewTab::Activity)) => "Back to Activity",
+            Some(Shown::Page(CrewTab::About { .. })) => "Back to About",
+            Some(Shown::Page(CrewTab::Hire)) | None => "Back to Code",
+        }
     }
 
     /// Take every tab that `gone` picks out of the panes, in projects off screen too, and out of

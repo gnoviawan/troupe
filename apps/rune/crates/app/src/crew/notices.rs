@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 
 use model::crew::{CrewPage, WorkspaceMode};
+use model::crew_requests::ApprovalRequest;
 use model::notify::chat::Event as ChatEvent;
 use serde_json::Value;
 
@@ -25,7 +26,7 @@ impl State {
             .crew_ui
             .approvals
             .pending()
-            .filter(|r| (r.member_id.is_some() || self.crew.only_to_read(&r.session_id)) && !before.contains(&r.request_id) && !self.crew_request_covered(&r.session_id))
+            .filter(|r| (r.member_id.is_some() || self.crew.only_to_read(&r.session_id)) && !before.contains(&r.request_id) && !self.crew_request_covered(r))
             .map(|r| {
                 let event = ChatEvent::NeedsApproval { session_id: r.session_id.clone(), request_id: r.request_id.clone() };
                 (event, self.crew_chat_name(&r.session_id).unwrap_or_else(|| self.crew_approval_name(r)))
@@ -51,7 +52,8 @@ impl State {
     }
 
     /// The chat notifier pings for this chat, or the user is looking at the request.
-    fn crew_request_covered(&self, session: &str) -> bool {
+    fn crew_request_covered(&self, request: &ApprovalRequest) -> bool {
+        let session = request.session_id.as_str();
         let loaded = self.session.chat.acp.sessions.get(session);
         if loaded.and_then(|s| s.rest.get("projectId")).and_then(Value::as_str).is_some_and(|project| !project.is_empty()) {
             return true;
@@ -61,7 +63,12 @@ impl State {
         if crate::thread_window::native::watched(self).as_deref() == Some(session) {
             return true;
         }
-        self.crew_lists_requests() || (self.window_watched() && (self.crew_viewed_chat().as_deref() == Some(session) || self.asks_on_screen(session)))
+        let on_screen = || {
+            self.crew_viewed_chat().as_deref() == Some(session)
+                || self.asks_on_screen(session)
+                || self.asked_in_group_on_screen(session, &request.request_id)
+        };
+        self.crew_lists_requests() || (self.window_watched() && on_screen())
     }
 
     /// The user is looking at the list of waiting requests: Today, or Crew's page in Code. That
@@ -83,13 +90,16 @@ impl State {
 
     /// Whether the chat notifier says nothing of this. A teammate's work for a group ends in the
     /// group, which is never unread, and what it asks there needs no ping while it is on screen.
+    /// The same holds for a turn in a group that ran in the teammate's own chat.
     pub(crate) fn crew_keeps_quiet(&self, event: &ChatEvent) -> bool {
         let chat = event.session_id();
-        self.crew.only_to_read(chat)
-            && match event {
-                ChatEvent::TurnFinished { .. } | ChatEvent::TurnFinishDeferred { .. } => true,
-                ChatEvent::NeedsApproval { .. } | ChatEvent::HasQuestion { .. } => self.window_watched() && self.asks_on_screen(chat),
+        let theirs = self.crew.only_to_read(chat);
+        match event {
+            ChatEvent::TurnFinished { .. } | ChatEvent::TurnFinishDeferred { .. } => theirs,
+            ChatEvent::NeedsApproval { request_id: asked, .. } | ChatEvent::HasQuestion { question_id: asked, .. } => {
+                self.window_watched() && (theirs && self.asks_on_screen(chat) || self.asked_in_group_on_screen(chat, asked))
             }
+        }
     }
 
     /// The list on screen has this request, or gets it with the next ledger: a loaded chat can
@@ -120,7 +130,15 @@ impl State {
         let approvals = &self.crew_ui.approvals;
         let asked: Vec<_> = approvals.pending().filter(|r| r.member_id.is_some() && r.session_id == session).collect();
         if member.is_none() && asked.is_empty() {
-            return false;
+            // Code has no tab for a chat of the crew that is nobody's own, as a routine's.
+            let crews = self.session.chats.get(session).is_some_and(model::chats::Chat::is_crew);
+            if !crews || self.crew.mode == WorkspaceMode::Code {
+                return false;
+            }
+            log::info!("[crew] a notification click opens its chat");
+            self.route = crate::Route::Workspace;
+            self.open_crew_chat(session);
+            return true;
         }
         let group = asked.into_iter().find_map(|r| self.request_group(r)).filter(|id| self.group_named(id).is_some());
         self.route = crate::Route::Workspace;

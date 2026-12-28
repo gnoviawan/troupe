@@ -9,7 +9,7 @@ use model::crew_activity::PAST;
 use model::crew_groups::CrewGroupView;
 use model::crew_places::{Place, Seat};
 use model::crew_requests::ApprovalRequest;
-use model::crew_rooms::{Room, Turn};
+use model::crew_rooms::{Room, Turn, TurnState};
 
 use crate::new_chat::QuickView;
 use crate::{Route, State};
@@ -198,6 +198,19 @@ impl State {
             || self
                 .chat_group(chat)
                 .is_some_and(|group| self.group_talk_on_screen(&group.id))
+    }
+
+    /// Whether a turn of a group's conversation on screen asked this. The chat can be the
+    /// teammate's own, so the turn says which group it is. The chat can hear of its request before
+    /// the ledger does: then it is the turn that works there now.
+    pub(super) fn asked_in_group_on_screen(&self, chat: &str, asked: &str) -> bool {
+        let listed = self.crew_ui.approvals.requests.iter().find(|r| r.request_id == asked);
+        self.groups_on_screen().iter().filter(|id| self.group_talk_on_screen(id)).any(|id| match listed {
+            Some(request) => self.request_group(request).as_ref() == Some(id),
+            None => self.crew_ui.rooms.group(id).is_some_and(|room| {
+                room.room.turns().any(|turn| turn.state == TurnState::Running && turn.chat_id.as_deref() == Some(chat))
+            }),
+        })
     }
 }
 

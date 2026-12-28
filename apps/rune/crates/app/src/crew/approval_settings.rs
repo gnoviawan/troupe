@@ -166,6 +166,7 @@ impl State {
             self.leave_crew_page();
             return;
         }
+        self.crew_address.up = true;
         match self.crew_ui.approval_settings.back.take() {
             Some(CrewPage::Member { id }) => self.show_crew_member(&id),
             Some(page) => self.open_crew_page(page),

@@ -520,7 +520,8 @@ fn a_phones_group_goes_back_to_where_it_was_opened_in_code() {
             present(&rt, "crew-group-head") && !present(&rt, "phone-header"),
             "one header"
         );
-        assert_eq!(label(&rt, "crew-group-back"), "Back to Code");
+        let goes = if home { "Back to Crew" } else { "Back to the chat" };
+        assert_eq!(label(&rt, "crew-group-back"), goes, "it says where it goes");
         tap(&mut rt, "crew-group-back");
         assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
         assert_eq!(

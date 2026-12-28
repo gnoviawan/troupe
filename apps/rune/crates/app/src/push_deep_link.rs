@@ -291,7 +291,8 @@ impl State {
             self.session.chat_route.pending = Some(chat_id.to_owned());
         } else {
             // Cold offline boot without a live workspace: open the hydrated cached chat directly
-            // in the quick-chat view so the user can read it immediately.
+            // in the quick-chat view so the user can read it immediately. Crew would cover it.
+            self.leave_crew_for_code();
             self.session.chat_route.pending = None;
             self.new_chat.quick = Some(crate::new_chat::QuickView::Chat(chat_id.to_owned()));
         }

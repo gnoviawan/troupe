@@ -63,6 +63,7 @@ pub(crate) use chat_wait::instead_of_chat;
 mod code_chat;
 pub(crate) use code_chat::{member_card, member_face, member_speaker};
 pub(crate) mod computer;
+pub(crate) mod code_address;
 pub(crate) mod code_hire;
 mod code_hire_brain;
 mod code_hire_page;
@@ -449,6 +450,7 @@ impl State {
         &mut self,
         result: Result<Option<Value>, troupe_protocol::ws::WsError>,
     ) {
+        let opened_in_code = self.crew_address.opened_in_code();
         match result {
             Ok(reply) => {
                 if let Some(value) = reply
@@ -464,6 +466,10 @@ impl State {
                                 record.crew_page
                             );
                             self.crew.hydrate(record);
+                            // Crew keeps its page for later: the address asked for Code.
+                            if opened_in_code {
+                                self.crew.mode = WorkspaceMode::Code;
+                            }
                             // The user did not open this page now, so Back must not lead before it.
                             self.crew_address.settle = true;
                         }
