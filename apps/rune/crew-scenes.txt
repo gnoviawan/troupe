@@ -36,6 +36,8 @@ crew-chat-handoff-detailed
 crew-done-alone
 crew-done-alone-menu
 crew-done-alone-page
+crew-edit-brain
+crew-edit-name
 crew-faces-done
 crew-faces-idle
 crew-faces-working
@@ -64,8 +66,11 @@ crew-group-waiting
 crew-group-window-buttons 1440x900 390x844 1024x768
 crew-hire
 crew-hire-apps
+crew-hire-form
+crew-hire-jobs
 crew-hire-no-agent
 crew-hire-no-apps
+crew-hire-refused
 crew-idea-marker
 crew-ideas
 crew-ideas-edit

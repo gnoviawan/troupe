@@ -1,8 +1,11 @@
 //! What the hire and edit form holds until it is saved.
 
+use model::crew::suggested_id;
 use rune::TextEdit;
+use troupe_protocol::ws::WsError;
 
 use super::members::{UNFINISHED, UNFINISHED_DETAIL};
+use crate::State;
 
 /// What the host takes for a name or a job.
 pub(super) const MAX_NAME: usize = 80;
@@ -97,5 +100,23 @@ impl Editor {
         if let Some(clipped) = clipped {
             self.role.amend_text(clipped);
         }
+    }
+}
+
+impl State {
+    /// Somebody who left had this name, and their id is still taken: the hire goes out again
+    /// under the id the host offers, once. True when it did.
+    pub(super) fn hire_again(&mut self, refused: &WsError) -> bool {
+        let Some(e) = self.crew_ui.editor.as_mut().filter(|e| e.id.is_none() && e.suggestion.is_none()) else {
+            return false;
+        };
+        let Some(id) = suggested_id(&refused.message).filter(|_| refused.code == "VALIDATION_ERROR") else {
+            return false;
+        };
+        log::info!("[crew] hiring again under the id the host offers");
+        e.suggestion = Some(id);
+        e.saving = false;
+        self.save_crew_member(true);
+        self.crew_ui.editor.as_ref().is_some_and(|e| e.saving)
     }
 }

@@ -151,7 +151,8 @@ pub use schedule_scenes::{
 mod scenes;
 pub use scenes::{
     about_scene, approval_settings_scene, code_collapsed_scene, code_expanded_scene, detailed_scene, faces_done_scene,
-    faces_idle_scene, faces_working_scene, first_scene, hire_scene, let_go_scene, member_window_buttons_scene, members_scene,
+    edit_brain_scene, edit_name_scene, faces_idle_scene, faces_working_scene, first_scene, hire_form_scene, hire_jobs_scene,
+    hire_refused_scene, hire_scene, let_go_scene, member_window_buttons_scene, members_scene,
     pause_scene, paused_scene, phone_scene, simple_scene, stopped_scene, switch_scene,
     working_scene,
 };

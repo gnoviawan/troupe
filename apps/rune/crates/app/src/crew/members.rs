@@ -3,7 +3,7 @@ use crate::{
     State,
     sync::{CLOSED, Pending},
 };
-use model::crew::{CrewPage, MemberChat, suggested_id};
+use model::crew::{CrewPage, MemberChat};
 use model::crew_requests::APPROVE_NOT_ALLOWED;
 use rune::TextEdit;
 use serde_json::{Value, json};
@@ -687,7 +687,12 @@ impl State {
         // Only a form save reports into the form; everything else is a toast. A hire whose page
         // was left while it saved has no form on screen to report into: it closes.
         let mut form = matches!(call, Call::Save { editor: true, .. });
+        if form && result.as_ref().is_err_and(|e| self.hire_again(e)) {
+            return;
+        }
+        let mut hired = None;
         if form && result.is_err() && self.left_code_hire() {
+            hired = self.crew_ui.editor.as_ref().map(|e| e.name.text.trim().to_owned());
             super::editor::close_editor(self);
             form = false;
         }
@@ -743,22 +748,12 @@ impl State {
             Err(e) => {
                 log::warn!("[crew] member change refused: {}", e.code);
                 let Some(editor) = self.crew_ui.editor.as_mut().filter(|_| form) else {
-                    self.crew_change_refused(&call);
+                    self.crew_change_refused(&call, hired);
                     self.flush_queued_about_role();
                     return;
                 };
                 editor.saving = false;
                 editor.sent = None;
-                // Somebody who left had this name, and their id is still taken: the one the host
-                // offers goes out by itself, once.
-                let offered = (e.code == "VALIDATION_ERROR" && editor.id.is_none() && editor.suggestion.is_none())
-                    .then(|| suggested_id(&e.message))
-                    .flatten();
-                if offered.is_some() {
-                    editor.suggestion = offered;
-                    self.save_crew_member(true);
-                    return;
-                }
                 let name = editor.name.text.trim();
                 let refused = (e.code == APPROVE_NOT_ALLOWED).then(|| editor.hire_refused()).flatten();
                 editor.error = Some(match refused {
@@ -771,8 +766,9 @@ impl State {
         self.flush_queued_about_role();
     }
 
-    /// A change that no form is open for was refused: a toast names who it was about.
-    fn crew_change_refused(&mut self, call: &Call) {
+    /// A change that no form is open for was refused: a toast names who it was about. `hired` is
+    /// the name on a hire whose page was left.
+    fn crew_change_refused(&mut self, call: &Call, hired: Option<String>) {
         let name = |id: &str| {
             let member = self.crew.members.iter().find(|m| m.id == id);
             member.map_or_else(|| "Your teammate".to_owned(), |m| m.name.clone())
@@ -780,7 +776,10 @@ impl State {
         let title = match call {
             Call::Pause(true) => PAUSE_REFUSED.to_owned(),
             Call::Pause(false) => RESUME_REFUSED.to_owned(),
-            Call::Save { id, .. } => format!("{} wasn't changed", name(id)),
+            Call::Save { id, .. } => match hired {
+                Some(name) => format!("{name} couldn't be hired"),
+                None => format!("{} wasn't changed", name(id)),
+            },
             Call::LetGo(id) => format!("{} wasn't let go", name(id)),
             _ => "That didn't work".to_owned(),
         };

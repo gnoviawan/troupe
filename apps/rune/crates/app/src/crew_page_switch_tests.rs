@@ -199,6 +199,14 @@ fn the_hire_page_opens_in_one_frame() {
         lands(rt, |s| s.edit_crew_member(None), "crew-hire-dialog", "crew-today");
         lands(rt, |s| s.crew_ui.editor = None, "crew-today", "crew-hire-dialog");
     });
+    // A phone's hire is two steps.
+    let mut s = showing_alpha();
+    on_today(&mut s);
+    let mut rt = runtime_with(s, PHONE);
+    rt.update(|s, _| s.edit_crew_member(None));
+    rt.settle_all();
+    rt.frame(0.016);
+    lands(&mut rt, |s| s.crew_job("Writer"), "crew-hire-name", "crew-job-Writer");
 }
 
 #[test]

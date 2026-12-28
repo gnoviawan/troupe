@@ -172,3 +172,11 @@ fn the_crews_default_is_an_agent_known_to_be_signed_in() {
     assert_eq!(crew_heading(false, 0, 0), "Found 0 ready on this computer");
     assert_eq!(crew_heading(true, 0, 0), "Looking for agents…");
 }
+
+#[test]
+fn crew_calls_an_ai_by_the_name_people_know() {
+    assert_eq!(crew_name("acp-registry:claude-acp", "Claude Agent"), "Claude");
+    assert_eq!(crew_name("codex-acp", "Codex CLI"), "ChatGPT");
+    assert_eq!(crew_name("acp-registry:gemini", "Gemini CLI"), "Gemini");
+    assert_eq!(crew_name("custom:mine", "Fake Longrun"), "Fake Longrun");
+}
