@@ -161,6 +161,25 @@ class ToolSummaryTest {
     }
 
     @Test
+    fun oneFileAloneHasItsName() {
+        val edit = call(ToolKind.Edit, content = listOf(ToolCallContent.Diff(path = "tests/e2e/login.spec.ts", oldText = "1\n", newText = "2\n")))
+        val made = call(ToolKind.Edit, content = listOf(ToolCallContent.Diff(path = "src/new.ts", oldText = null, newText = "2\n")))
+        val read = call(ToolKind.Read, input = mapOf("path" to "src/App.tsx"))
+        val summary = summarizeToolActivity(listOf(edit))!!
+        assertEquals("Edited login.spec.ts", summary.label)
+        assertEquals("where the name does not fit", "Edited 1 file", summary.short)
+        assertEquals(1 to 1, summary.added to summary.removed)
+        assertEquals("Editing login.spec.ts", summarizeToolActivity(listOf(edit), running = { true })!!.label)
+        assertEquals("Created new.ts", summarizeToolActivity(listOf(made))!!.label)
+        assertEquals("Read App.tsx", summarizeToolActivity(listOf(read))!!.label)
+
+        assertEquals("Read 1 file, edited 1 file", summarizeToolActivity(listOf(read, edit))!!.label)
+        assertEquals("Thought, edited 1 file", summarizeToolActivity(listOf(edit), thoughts = 1)!!.label)
+        assertEquals("no name to say", "Read 1 file", summarizeToolActivity(listOf(call(ToolKind.Read, title = "Read file")))!!.label)
+        assertEquals("Ran 1 command", summarizeToolActivity(listOf(call(ToolKind.Execute)))!!.label)
+    }
+
+    @Test
     fun callsThatStillRunCountApart() {
         val calls = listOf(call(ToolKind.Execute), call(ToolKind.Read), call(ToolKind.Execute), call(ToolKind.Execute), call(ToolKind.SwitchMode))
         val running = setOf(calls[3], calls[4])

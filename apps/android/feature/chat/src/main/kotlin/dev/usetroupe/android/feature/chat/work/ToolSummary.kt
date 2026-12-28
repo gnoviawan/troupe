@@ -264,20 +264,34 @@ private const val MAX_ACTIVITY_PHRASES = 4
  * Roll calls into one categorized line, "Ran 2 commands, created 1 file", plus summed diff counts.
  * A thought count leads; phrases keep first-occurrence order; past four the label ends
  * ", and N more" where N counts the hidden calls. The calls that are still [running] count apart, in
- * the present: "ran 2 commands, running 1 command". Null with neither calls nor thoughts
+ * the present: "ran 2 commands, running 1 command". One file alone has its name, "Edited login.spec.ts",
+ * and is counted only where the name does not fit. Null with neither calls nor thoughts
  * (`summarizeToolActivity`, `tool-call-summary.ts:502-531`; `summarize`, Rune `tool_call.rs`).
  */
 fun summarizeToolActivity(calls: List<WorkToolCall>, thoughts: Int = 0, running: (WorkToolCall) -> Boolean = { false }): ToolActivitySummary? {
     if (calls.isEmpty() && thoughts == 0) return null
     val stats = calls.mapNotNull { describeToolCall(it).diffStat }
-    val label = activityLabel(calls.groupBy { activityCategory(it) to running(it) }.mapValues { it.value.size to it.value.size }, thoughts)
+    val counted = activityLabel(calls.groupBy { activityCategory(it) to running(it) }.mapValues { it.value.size to it.value.size }, thoughts)
     val summed = calls.groupBy { (if (activityCategory(it) in FILE_CHANGES) ActivityCategory.FileEdited else activityCategory(it)) to running(it) }
         .mapValues { (key, same) -> (if (key.first == ActivityCategory.FileEdited) changedFiles(same) else same.size) to same.size }
     val oneKind = calls.map(::activityCategory).filter { it in FILE_CHANGES }.distinct().size < 2
-    return ToolActivitySummary(label, stats.sumOf { it.added }, stats.sumOf { it.removed }, short = if (oneKind) label else activityLabel(summed, thoughts))
+    val named = calls.singleOrNull()?.takeIf { thoughts == 0 }?.let { fileLabel(it, running(it)) }
+    return ToolActivitySummary(
+        label = named ?: counted,
+        added = stats.sumOf { it.added },
+        removed = stats.sumOf { it.removed },
+        short = if (oneKind) counted else activityLabel(summed, thoughts),
+    )
 }
 
 private val FILE_CHANGES = setOf(ActivityCategory.FileCreated, ActivityCategory.FileEdited, ActivityCategory.FileDeleted, ActivityCategory.FileMoved)
+
+/** "Edited login.spec.ts"; null for a call that is not about one file, or that does not name it. */
+private fun fileLabel(call: WorkToolCall, running: Boolean): String? {
+    val category = activityCategory(call).takeIf { it in FILE_CHANGES || it == ActivityCategory.FileRead } ?: return null
+    val name = toolCallPath(call)?.let(::baseName)?.trim()?.ifEmpty { null } ?: return null
+    return "${if (running) category.running else category.settled} $name".replaceFirstChar { it.uppercaseChar() }
+}
 
 /** A file that was created and then edited is one. */
 private fun changedFiles(calls: List<WorkToolCall>): Int = calls.mapNotNull(::toolCallPath).distinct().size + calls.count { toolCallPath(it) == null }
