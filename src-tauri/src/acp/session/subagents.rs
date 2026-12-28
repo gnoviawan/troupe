@@ -534,10 +534,18 @@ impl super::DriverState {
         self.subagents.one_hears_from(sender);
     }
 
-    /// See [`SubagentRoutes::works_beside`].
+    /// See [`SubagentRoutes::works_beside`]. The chat, and a sub-agent it may
+    /// have told, can also go on with what a background command brings.
     pub(crate) fn works_beside(&self, session_id: &str) -> Vec<String> {
-        self.subagents
-            .works_beside(session_id, |chat| self.unprompted.is_working(chat))
+        let mut turns = self
+            .subagents
+            .works_beside(session_id, |chat| self.unprompted.is_working(chat));
+        let route = self.subagents.route(session_id);
+        if route.is_none_or(|route| route.in_chat) {
+            let chat = self.subagents.root_of(session_id);
+            turns.extend(self.background_commands.works_of(chat));
+        }
+        turns
     }
 
     /// The subagent records of every chat on this connection.
