@@ -107,6 +107,21 @@ pub fn group_files_box_scene(s: &mut State) {
     s.crew_ui.rooms.group_mut(GROUP).draft = TextEdit::new("These go to the printer today.").rich();
 }
 
+/// `--scene crew-group-files-box-many`: eight files with long names, one row on a phone.
+pub fn group_files_box_many_scene(s: &mut State) {
+    conversation(s);
+    let names = ["september-wholesale-orders.csv", "price-list-for-cafes-2026.csv", "delivery-route-monday-morning.csv", "stock-count-of-the-warehouse.csv"];
+    let sheet = |n: usize| Attachment::FileEmbed {
+        id: format!("scene-{n}"),
+        name: names[n % names.len()].into(),
+        mime_type: "text/csv".into(),
+        text: ORDERS.into(),
+        size: ORDERS.len() * (n + 1),
+    };
+    s.restage(&Host::Group(GROUP.into()), (0..files::MAX_FILES).map(sheet).collect());
+    s.crew_ui.rooms.group_mut(GROUP).draft = TextEdit::new("Please check these.").rich();
+}
+
 /// `--scene crew-group-files-sending`: Send was pressed a moment ago. The first file is there and
 /// the second is on its way.
 pub fn group_files_sending_scene(s: &mut State) {

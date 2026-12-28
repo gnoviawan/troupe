@@ -147,6 +147,7 @@ crew-group-empty-rail
 crew-group-failed
 crew-group-files
 crew-group-files-box
+crew-group-files-box-many
 crew-group-files-missing
 crew-group-files-sending
 crew-group-kept

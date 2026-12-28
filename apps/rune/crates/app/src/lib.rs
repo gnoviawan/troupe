@@ -1381,6 +1381,9 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.selector_setup_tick();
     changed |= state.selector_search_tick();
     changed |= state.drain_attachments();
+    if let Some((row, tile)) = state.take_added_tile() {
+        tx.scroll_into_view_in(row, tile);
+    }
     // A web picker answered this poll: the prompt takes focus back now that the browser has
     // closed it, as React's add menu does when it closes.
     if let Some(host) = state.take_pick_refocus() {
@@ -1882,6 +1885,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-send-failed", crew::group_send_failed_scene),
             ("crew-group-files", crew::group_files_scene),
             ("crew-group-files-box", crew::group_files_box_scene),
+            ("crew-group-files-box-many", crew::group_files_box_many_scene),
             ("crew-group-files-missing", crew::group_files_missing_scene),
             ("crew-group-files-sending", crew::group_files_sending_scene),
             ("crew-group-picture", crew::group_picture_scene),

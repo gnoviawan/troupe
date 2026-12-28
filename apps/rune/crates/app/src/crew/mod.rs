@@ -135,7 +135,7 @@ mod group_composer;
 mod group_drafts;
 mod group_faces;
 mod group_file_scenes;
-pub use group_file_scenes::{group_files_box_scene, group_files_missing_scene, group_files_scene, group_files_sending_scene};
+pub use group_file_scenes::{group_files_box_many_scene, group_files_box_scene, group_files_missing_scene, group_files_scene, group_files_sending_scene};
 mod group_file_view;
 mod group_files;
 mod group_history;

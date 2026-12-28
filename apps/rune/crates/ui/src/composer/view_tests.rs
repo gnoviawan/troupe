@@ -287,6 +287,26 @@ fn a_file_tile_shows_its_size_and_goes_when_removed() {
     assert_eq!(rt.state.removed, vec![1]);
 }
 
+/// Six files with long names were six rows on a phone, and the talk was gone behind them.
+#[test]
+fn many_files_are_one_row_on_a_phone_and_lines_on_a_desktop() {
+    let file = |n: usize| Attachment::FileEmbed {
+        id: format!("f{n}"),
+        name: format!("wholesale-orders-of-september-{n}.csv"),
+        mime_type: "text/csv".into(),
+        text: String::new(),
+        size: 14 * 1024,
+    };
+    let files = || (0..6).map(file).collect::<Vec<_>>();
+    let phone = draw(App { attachments: files(), place: Place::Phone, narrow: true, ..App::default() });
+    let [_, top, _, height] = rect(&phone, "c-attachment-0");
+    assert_eq!(rect(&phone, "c-attachment-5")[1], top, "one row");
+    assert!(rect(&phone, "c-attachment-5")[2] > 150.0, "as wide as its name");
+    assert!(rect(&phone, "c-attachments")[3] < height + 12.0);
+    let desktop = draw(App { attachments: files(), ..App::default() });
+    assert!(rect(&desktop, "c-attachment-5")[1] > rect(&desktop, "c-attachment-0")[1]);
+}
+
 #[test]
 fn a_notice_docks_at_the_top_of_the_card() {
     let rt = draw(App { prompt: true, ..App::default() });

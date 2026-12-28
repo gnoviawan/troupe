@@ -142,6 +142,23 @@ fn eight_files_go_with_a_message_and_the_ninth_is_told() {
 }
 
 #[test]
+fn on_a_phone_the_file_that_was_just_added_is_in_view() {
+    let mut s = open();
+    let sheets = (0..6).map(|n| sheet(&format!("wholesale-orders-of-september-{n}.csv"))).collect();
+    s.attach_files(&host(), sheets);
+    let mut rt = runtime_with(s, PHONE);
+    rt.update(|s, tx| {
+        let (row, tile) = s.take_added_tile().expect("something was added");
+        tx.scroll_into_view_in(row, tile);
+    });
+    rt.settle_all();
+    rt.frame(0.1);
+    let [x, _, w, _] = rect(&rt, "crew-group-box-shop-team-attachment-5");
+    assert!(x > 0.0 && x + w <= PHONE.0, "{x} {w}");
+    assert_eq!(rt.state.take_added_tile(), None, "once");
+}
+
+#[test]
 fn an_older_computer_is_given_words_only() {
     let mut s = open();
     s.attach_files(&host(), vec![picture("a.png")]);

@@ -40,7 +40,8 @@ pub struct Chips<'a> {
 
 /// `AttachmentPreviewGroup`: a tile per staged attachment, over the prompt. A picture shows
 /// itself; it opens in a hover card on the desktop and in the full-screen viewer on a phone tap.
-/// Any other file shows its name and size.
+/// Any other file shows its name and size. On a phone the tiles are one row to swipe: under each
+/// other, a few long names would cover the talk while the keyboard is open.
 pub fn attachments<S: 'static>(t: &'static Tokens, chips: &Chips<'_>, act: &OnAttachment<S>, layer: &mut Vec<El>) -> Option<El> {
     if chips.attachments.is_empty() {
         return None;
@@ -51,12 +52,27 @@ pub fn attachments<S: 'static>(t: &'static Tokens, chips: &Chips<'_>, act: &OnAt
         .enumerate()
         .map(|(n, a)| if a.has_preview() { image_tile(t, chips, act, n, a, layer) } else { file_tile(t, chips, act, n, a) })
         .collect();
-    Some(row().key(format!("{}-attachments", chips.key)).w_full().gap(8.0).pt(8.0).px(8.0).flex_wrap().children(tiles))
+    let line = row().key(row_key(chips.key)).w_full().gap(8.0).pt(8.0).px(8.0);
+    if !chips.phone {
+        return Some(line.flex_wrap().children(tiles));
+    }
+    // The point under the tiles keeps their edge inside what the scroller cuts.
+    Some(line.min_w(0.0).pb(1.0).scroll_x().scroll_x_wheel(true).scroll_edge_fade(16.0).children(tiles.into_iter().map(|tile| tile.shrink_by(0.0))))
+}
+
+/// The key of the row of tiles in the box `key`.
+pub fn row_key(key: &str) -> String {
+    format!("{key}-attachments")
+}
+
+/// The key of the tile `n` in the box `key`.
+pub fn tile_key(key: &str, n: usize) -> String {
+    format!("{key}-attachment-{n}")
 }
 
 fn tile(t: &Tokens, chips: &Chips<'_>, n: usize, a: &Attachment) -> El {
     row()
-        .key(format!("{}-attachment-{n}", chips.key))
+        .key(tile_key(chips.key, n))
         .h(TILE)
         .radius(8.0)
         .fill(t.colors.muted)

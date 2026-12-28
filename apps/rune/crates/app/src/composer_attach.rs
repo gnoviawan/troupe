@@ -16,6 +16,7 @@ use rune::{El, Tx};
 use theme::Tokens;
 use ui::composer::Attachment;
 use ui::composer::attach::{self, Caps, Incoming, PathPlan, Plan};
+use ui::composer::attachments::{row_key, tile_key};
 use ui::composer::view::AttachAct;
 use ui::composer::viewer::{VIEWER, ViewerItem};
 
@@ -116,6 +117,9 @@ pub struct AttachUi {
     pub inbox: Rc<RefCell<Vec<Arrival>>>,
     /// A picker answered: the prompt takes focus on the next poll (`refocus_field`).
     pub pick_refocus: Option<Host>,
+    /// The box that just got something: the next poll brings it into view, for a phone's row that
+    /// scrolls.
+    pub added: Option<Host>,
     /// Desktop drops read off the UI thread land here. The next poll stages them.
     reads: Arc<Mutex<Vec<DroppedRead>>>,
 }
@@ -189,6 +193,9 @@ impl State {
         };
         log::info!("[composer] staged {} attachment(s) in {}", staged.len(), host.key());
         self.session.composer.attach.last_host = Some(host.clone());
+        if !staged.is_empty() {
+            self.session.composer.attach.added = Some(host.clone());
+        }
         self.draft_mut(host).attachments.extend(staged);
     }
 
@@ -532,6 +539,14 @@ impl State {
     /// A web picker answered: the composer whose prompt takes focus back.
     pub(crate) fn take_pick_refocus(&mut self) -> Option<Host> {
         self.session.composer.attach.pick_refocus.take()
+    }
+
+    /// The row of tiles that just got one, and the tile at its end.
+    pub(crate) fn take_added_tile(&mut self) -> Option<(String, String)> {
+        let host = self.session.composer.attach.added.take()?;
+        let last = self.draft(&host)?.attachments.len().checked_sub(1)?;
+        let key = host.key();
+        Some((row_key(&key), tile_key(&key, last)))
     }
 
     /// Files pasted on the web go to the composer whose field had focus when the paste fired
