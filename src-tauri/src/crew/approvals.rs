@@ -295,8 +295,8 @@ fn is_assignment(word: &str) -> bool {
     word.split_once('=').is_some_and(|(name, _)| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
 }
 
-/// `git push origin main` → `git push …`; arguments, flags and leading
-/// `NAME=value` assignments are dropped.
+/// `git push origin main` → `git push …`; arguments, flags, leading
+/// `NAME=value` assignments and the program's folder are dropped.
 fn command_words(command: &str) -> String {
     let command = command.trim_matches('`').trim();
     let mut cut = command.split_whitespace().next().is_some_and(is_assignment);
@@ -309,8 +309,9 @@ fn command_words(command: &str) -> String {
                 && word.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         };
         if !keep { cut = true; break; }
-        let word = if kept.is_empty() { word.rsplit('/').next().unwrap_or(word) } else { word };
-        kept.push(word);
+        let name = if kept.is_empty() { word.rsplit('/').next().unwrap_or(word) } else { word };
+        cut |= name.len() < word.len();
+        kept.push(name);
     }
     if kept.is_empty() { return "Run a command".into(); }
     let mut text = kept.join(" ");

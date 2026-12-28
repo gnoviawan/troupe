@@ -192,7 +192,10 @@ pub struct AlwaysAsk {
 /// What the user does with a pending request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
+    /// This one, once.
     Allow,
+    /// This one, and the rule that the card's switch names. Only for a card that shows it.
+    AllowAndRule,
     Reject,
 }
 
@@ -353,7 +356,7 @@ pub(crate) fn humanize(name: &str) -> String {
 /// The client's approvals: the ledger, which commands this host has, and per-card UI.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Approvals {
-    /// Pending first (newest first), then resolved (newest first).
+    /// Pending first (oldest first), then resolved (newest first).
     pub requests: Vec<ApprovalRequest>,
     /// The `requests` watch answered with a ledger.
     pub loaded: bool,
@@ -372,8 +375,9 @@ pub struct Approvals {
 impl Approvals {
     /// Replace the ledger from a watch frame or a command reply (`{requests: [...]}`).
     /// Entries that cannot be read are skipped; a frame without `requests` is an error.
-    /// Returns the requests that resolved since the last ledger: answered ones, and ones a
-    /// rule allowed. The first ledger returns none, as nothing was seen to change.
+    /// Returns the requests that resolved since the last ledger: answered ones, ones that no
+    /// longer wait, and ones a rule allowed. The first ledger returns none, as nothing was seen
+    /// to change.
     pub fn apply(&mut self, value: &Value) -> Result<Vec<Resolved>, &'static str> {
         let list = value
             .get("requests")
@@ -392,7 +396,7 @@ impl Approvals {
                 let before = self.get(&r.request_id);
                 let was_pending = before.is_some_and(ApprovalRequest::is_pending);
                 let seen = match r.state {
-                    RequestState::Answered => was_pending,
+                    RequestState::Answered | RequestState::Expired => was_pending,
                     RequestState::AutoAllowed => was_pending || before.is_none(),
                     _ => false,
                 };
@@ -406,7 +410,7 @@ impl Approvals {
         Ok(resolved)
     }
 
-    /// Pending requests, newest first.
+    /// Pending requests, oldest first, which is the order they are answered in.
     pub fn pending(&self) -> impl Iterator<Item = &ApprovalRequest> {
         self.requests.iter().filter(|r| r.is_pending())
     }
@@ -419,15 +423,6 @@ impl Approvals {
     #[must_use]
     pub fn get(&self, id: &str) -> Option<&ApprovalRequest> {
         self.requests.iter().find(|r| r.request_id == id)
-    }
-
-    /// The pending request behind a chat's permission card.
-    #[must_use]
-    pub fn for_permission(&self, session_id: &str, request_id: &str, tool_call_id: Option<&str>) -> Option<&ApprovalRequest> {
-        self.pending().find(|r| {
-            r.request_id == request_id
-                || (r.session_id == session_id && tool_call_id.is_some_and(|t| t == r.tool_call_id))
-        })
     }
 
     /// Why an answered request's outcome did not reach the member: its edit was never
@@ -492,19 +487,14 @@ pub fn not_delivered_copy(name: &str) -> String {
     format!("Not sent, and {name} didn't get your version. Write to {name} in the chat")
 }
 
-/// Pending first, newest first; then resolved, newest first by when they resolved.
+/// Pending first, oldest first, so that a new one never takes the place of the one being read;
+/// then resolved, newest first by when they resolved.
 fn sort(requests: &mut [ApprovalRequest]) {
-    requests.sort_by(|a, b| {
-        b.is_pending().cmp(&a.is_pending()).then_with(|| {
-            let at = |r: &ApprovalRequest| {
-                if r.is_pending() {
-                    r.created_at
-                } else {
-                    r.resolved_at.or(r.answer.as_ref().map(|x| x.at)).unwrap_or(r.created_at)
-                }
-            };
-            at(b).cmp(&at(a))
-        })
+    let resolved = |r: &ApprovalRequest| r.resolved_at.or(r.answer.as_ref().map(|x| x.at)).unwrap_or(r.created_at);
+    requests.sort_by(|a, b| match (a.is_pending(), b.is_pending()) {
+        (true, true) => a.created_at.cmp(&b.created_at).then_with(|| a.request_id.cmp(&b.request_id)),
+        (false, false) => resolved(b).cmp(&resolved(a)),
+        (a, b) => b.cmp(&a),
     });
 }
 

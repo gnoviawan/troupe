@@ -147,6 +147,13 @@ fn a_command_is_a_plain_title_and_the_whole_command() {
         (Some("npm test -- auth && rm -rf dist"), Missing::Nothing)
     );
     assert_eq!(words.facts, [("Timeout".to_owned(), "60".to_owned())]);
+    let title_only = call("`npm test`", Value::Null);
+    let words = r.words("Ana", Some(&title_only));
+    assert_eq!(
+        (words.command.as_deref(), words.missing),
+        (Some("npm test"), Missing::Maybe),
+        "the chat's title is not the command itself"
+    );
     let nothing = request("Run a command", "Bash", None, "execute").words("Ana", None);
     assert_eq!((nothing.command, nothing.missing), (None, Missing::All));
 }
@@ -190,7 +197,22 @@ fn the_chats_own_copy_shows_who_gets_it_and_hides_what_is_secret() {
 
     // The ledger knows of a field that the chat had to drop.
     let words = r.words("Mia", Some(&call("", json!({"to": "a@toko.id"}))));
-    assert_eq!(words.missing, Missing::Rest);
+    assert_eq!(words.missing, Missing::More(1));
+    // Also when one with a secret name is there, which the ledger has no word of or counts apart.
+    let raw = json!({"to": "a@toko.id", "apiKey": "abc"});
+    let older = r.words("Mia", Some(&call("", raw.clone())));
+    assert_eq!(older.missing, Missing::More(1));
+    r.preview = r#"[{"fieldBytes":2,"value":"[text: 9 bytes]"},{"fieldBytes":4,"value":"[text: 9000 bytes]"},{"hidden":1}]"#.into();
+    assert_eq!(
+        r.words("Mia", Some(&call("", raw))).missing,
+        Missing::More(1)
+    );
+    // And when the call came with nothing at all.
+    r.draft = None;
+    assert_eq!(
+        r.words("Mia", Some(&call("", json!({})))).missing,
+        Missing::All
+    );
 }
 
 #[test]
@@ -201,23 +223,88 @@ fn the_ledgers_copy_says_what_it_leaves_out() {
         Some("gmail"),
         "other",
     );
-    assert_eq!(r.words("Mia", None).missing, Missing::All);
-    r.draft = Some("Halo".into());
-    assert_eq!(r.words("Mia", None).missing, Missing::Rest, "who gets it");
-    r.preview = r#"[{"fieldBytes":4,"value":"[text: 4 bytes]"}]"#.into();
+    let mut missing = |draft: Option<&str>, preview: &str| {
+        r.draft = draft.map(str::to_owned);
+        r.preview = preview.into();
+        r.words("Mia", None).missing
+    };
+    const TO: &str = r#"{"fieldBytes":2,"value":"[text: 18 bytes]"}"#;
+    const HALO: &str = r#"{"fieldBytes":4,"value":"[text: 4 bytes]"}"#;
+    let both = format!("[{TO},{HALO}]");
+    assert_eq!(missing(None, &both), Missing::All);
+    assert_eq!(missing(Some("Halo"), &both), Missing::Rest, "who gets it");
+
+    // An older host leaves fields out for their names and does not say so.
+    assert_eq!(missing(Some("Halo"), &format!("[{HALO}]")), Missing::Maybe);
+    assert_eq!(missing(None, "[]"), Missing::All);
+
+    // A newer one counts them.
+    let told = |fields: &str, hidden: usize| format!(r#"[{fields}{{"hidden":{hidden}}}]"#);
+    let alone = format!("{HALO},");
     assert_eq!(
-        r.words("Mia", None).missing,
+        missing(Some("Halo"), &told(&alone, 0)),
         Missing::Nothing,
         "the text is all there is"
     );
-    r.preview = r#"[{"fieldBytes":4,"value":"[text: 4 bytes]"},{"…":"3 more fields"}]"#.into();
-    assert_eq!(r.words("Mia", None).missing, Missing::Rest);
-    r.draft = None;
-    r.preview = "[]".into();
+    assert_eq!(missing(Some("Halo"), &told(&alone, 1)), Missing::More(1));
+    let more = format!(r#"{HALO},{{"…":"3 more fields"}},"#);
+    assert_eq!(missing(Some("Halo"), &told(&more, 1)), Missing::More(4));
+    assert_eq!(missing(None, &told("", 0)), Missing::Nothing, "no input");
     assert_eq!(
-        r.words("Mia", None).missing,
-        Missing::Nothing,
-        "it was asked for with nothing else"
+        missing(None, &told("", 1)),
+        Missing::All,
+        "a key and no more"
+    );
+    // The words come from one level down, where there can be more.
+    let inside = r#"{"fieldBytes":7,"value":[{"fieldBytes":4,"value":"[text: 4 bytes]"},{"fieldBytes":2,"value":"[scalar]"}]},"#;
+    assert_eq!(missing(Some("Halo"), &told(inside, 0)), Missing::Maybe);
+}
+
+#[test]
+fn a_command_is_only_whole_when_the_host_says_so() {
+    let said = |title: &str, bytes: usize, end: &str| {
+        let mut r = request(title, "Bash", None, "execute");
+        r.preview = format!(r#"[{{"fieldBytes":7,"value":"[text: {bytes} bytes]"}}{end}]"#);
+        r.words("Ana", None).missing
+    };
+    assert_eq!(said("npm test", 8, r#",{"hidden":0}"#), Missing::Nothing);
+    // `/tmp/x/deploy now`, whose folder is gone without a word.
+    assert_eq!(said("deploy now", 17, ""), Missing::Maybe, "an older host");
+    assert_eq!(said("deploy now", 17, r#",{"hidden":0}"#), Missing::Maybe);
+    assert_eq!(said("deploy now …", 17, r#",{"hidden":0}"#), Missing::Rest);
+    let why = r#",{"fieldBytes":11,"value":"[text: 9 bytes]"},{"hidden":0}"#;
+    assert_eq!(said("npm test", 8, why), Missing::More(1));
+}
+
+#[test]
+fn the_text_stands_once_wherever_the_host_took_it_from() {
+    let mut r = request(
+        "Comment on the order",
+        "mcp__shop__add_comment",
+        Some("shop"),
+        "other",
+    );
+    r.draft = Some("Sudah dikirim.".into());
+    let facts = |raw: Value| {
+        let words = r.words("Mia", Some(&call("", raw)));
+        assert_eq!(words.text.as_deref(), Some("Sudah dikirim."));
+        words.facts
+    };
+    let fact = |label: &str, value: &str| (label.to_owned(), value.to_owned());
+    for key in ["comment", "reply", "body"] {
+        assert_eq!(
+            facts(json!({"order": 1204, key: "Sudah dikirim."})),
+            [fact("Order", "1204")],
+            "{key}"
+        );
+    }
+    assert_eq!(
+        facts(json!({"order": 1204, "note": {"text": "Sudah dikirim.\n"}})),
+        [fact("Order", "1204")]
+    );
+    assert_eq!(
+        facts(json!({"note": {"text": "Sudah dikirim.", "for": "Pak Budi"}})),
+        [fact("Note", "For: Pak Budi")]
     );
 }
 

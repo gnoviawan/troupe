@@ -388,7 +388,9 @@ fn titles_are_redacted_and_capped() {
     assert_eq!(bash(r#"curl -H "Authorization: Bearer sk-live-abcdef0123456789" https://api.example.com"#), "curl …");
     assert_eq!(bash("git push origin main"), "git push …");
     assert_eq!(bash("API_TOKEN=hunter2secret npm run deploy"), "npm run …");
-    assert_eq!(bash("/usr/bin/ls"), "ls");
+    assert_eq!(bash("/usr/bin/ls"), "ls …", "a program of another folder is another program");
+    assert_eq!(bash("/tmp/x/deploy now"), "deploy now …");
+    assert_eq!(bash("npm test"), "npm test");
     assert_eq!(redact_title("rm -rf build", None, Some("execute")), "rm …");
     let other = |t: &str| redact_title(t, Some("WebFetch"), Some("fetch"));
     let url = other("Fetch https://user:pa55word@api.example.com/v1/items?token=abc123&x=1");
@@ -543,18 +545,30 @@ fn preview_is_always_valid_json() {
     }
     assert_eq!(preview(None), "");
     let listed: Value = serde_json::from_str(&preview(Some(&wide(500)))).unwrap();
-    assert_eq!(listed.as_array().unwrap().len(), 13);
+    assert_eq!(listed.as_array().unwrap().len(), 14);
     assert_eq!(listed[12], json!({"…": "488 more fields"}));
     let listed: Value = serde_json::from_str(&preview(Some(&wide(13)))).unwrap();
     assert_eq!(listed[12], json!({"…": "1 more field"}));
     // The first field alone is over the cap: only the marker is left.
     let cut: Value = serde_json::from_str(&preview(Some(&deep))).unwrap();
-    assert_eq!(cut, json!([{"…": "2 more fields"}]));
+    assert_eq!(cut, json!([{"…": "2 more fields"}, {"hidden": 0}]));
     let cut: Value = serde_json::from_str(&preview(Some(&many))).unwrap();
     let cut = cut.as_array().unwrap();
-    let kept = cut.len() - 1;
+    let kept = cut.len() - 2;
     assert!(kept > 0);
     assert_eq!(cut[kept], json!({"…": format!("{} more fields", 20 - kept)}));
+}
+
+#[test]
+fn preview_counts_the_fields_it_hides_for_their_names() {
+    let listed = |raw: Value| serde_json::from_str::<Value>(&preview(Some(&raw))).unwrap();
+    let last = |raw: Value| listed(raw).as_array().unwrap().last().unwrap().clone();
+    assert_eq!(listed(json!({"key": "k"})), json!([{"hidden": 1}]));
+    assert_eq!(listed(json!({})), json!([{"hidden": 0}]));
+    assert_eq!(last(json!({"text": "Halo", "apiKey": "k", "token": "t"})), json!({"hidden": 2}));
+    let mut wide: Value = (0..40).map(|i| (format!("field{i:03}"), json!(["x"]))).collect::<serde_json::Map<_, _>>().into();
+    wide["secret"] = json!("s");
+    assert_eq!(last(wide), json!({"hidden": 1}));
 }
 
 #[test]
