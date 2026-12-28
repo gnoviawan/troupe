@@ -356,6 +356,14 @@ class Outbox internal constructor(
                 failed[id] = error.message
                 lookAgain(id)
             }
+            // The screen may show another chat, or not see the refusal before the next message goes out.
+            else -> {
+                failed[id] = error.message
+                scope.launch {
+                    delay(SCREEN_MS)
+                    if (id in onScreen) lookAgain(id)
+                }
+            }
         }
     }
 
@@ -532,6 +540,8 @@ class Outbox internal constructor(
 
         private const val CLOSED = "The app was closed before it went out."
         private const val UNSURE = "The app was closed while your answer was on its way. The computer may have it already."
+        /** So long a screen has for a message that was refused. */
+        private const val SCREEN_MS = 2_000L
         private const val ASK_AGAIN_MS = 3_000L
         private const val ASK_SELDOM_MS = 30_000L
 

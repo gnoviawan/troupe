@@ -633,6 +633,23 @@ class NothingLostTest {
     }
 
     @Test
+    fun aRefusalThatNoScreenSeesBringsTheWordsBack() = runTest(main.dispatcher) {
+        val app = App(this, computer("c1", "c2"))
+        app.open("c2")
+        app.send("run the tests")
+        app.open("c1")
+        val flow = app.ws.promptFlow("c2")
+        app.then { flow.value = flow.value.copy(running = false, turnId = null, lastError = PromptError("agent_gone", "The agent is gone.")) }
+        // The next message of the queue goes out, and with it the reason is gone.
+        app.then { flow.value = flow.value.copy(running = true, turnId = TurnId("t-next"), lastError = null) }
+        app.passes(5_000)
+        app.open("c2")
+        app.passes()
+        assertEquals("run the tests", app.field.text)
+        assertEquals("The agent is gone.", app.notice?.message)
+    }
+
+    @Test
     fun aMessageWhoseAgentStillStartsIsADraftAgain() = runTest(main.dispatcher) {
         val before = App(this, computer().apply { agentStart = { awaitCancellation() } })
         before.open("c2")
