@@ -14,7 +14,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -36,6 +35,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeSwitch
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.largeText
+import dev.usetroupe.android.core.design.narrowPhone
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.visible
 import dev.usetroupe.android.feature.settings.ComputerLead
@@ -102,10 +102,10 @@ private fun AddMark() = Box(Modifier.size(32.dp), contentAlignment = Alignment.C
 private fun ConnectorRow(row: SettingsConnector, canChange: Boolean, onOpen: () -> Unit, onEvent: (ConnectorsEvent) -> Unit) {
     val colors = TroupeTheme.colors
     // The page has the button too, and there it has the room that large text and a narrow phone need.
-    val repair = canChange && !largeText() && LocalConfiguration.current.screenWidthDp >= 360
+    val repair = canChange && !largeText() && !narrowPhone()
     SheetRow(
         title = visible(row.name),
-        subtitle = statusLine(row, colors) ?: visible(row.address),
+        subtitle = statusLine(row, colors) ?: visible(row.address).let { if (largeText()) breaksAtDots(it) else it },
         leading = { RowTile { ConnectorLogo(row.logo, 17.dp) } },
         end = {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -117,6 +117,9 @@ private fun ConnectorRow(row: SettingsConnector, canChange: Boolean, onOpen: () 
         modifier = Modifier.heightIn(min = 56.dp).testTag("connector-${row.name}"),
     )
 }
+
+/** An address is one long word. It may go on in the next line behind a dot, and not in the middle of a name. */
+private fun breaksAtDots(address: String): String = address.replace(".", ".\u200B")
 
 /** What is wrong with a connector that is on; null when there is nothing to say. */
 private fun statusLine(row: SettingsConnector, colors: TroupeColors): CharSequence? = when (row.status) {
