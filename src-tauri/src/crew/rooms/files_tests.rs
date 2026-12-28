@@ -83,10 +83,21 @@ fn a_picture_is_one_by_its_bytes_and_not_by_what_a_client_says() {
     assert_eq!(type_of(b"<svg xmlns='x'/>", ""), "image/svg+xml");
     assert_eq!(type_of(b"<script>", "image/png"), ANY_TYPE);
     assert_eq!(type_of(b"%PDF-1.7", "application/pdf"), "application/pdf");
+    assert_eq!(type_of(b"BM\x46\0\0\0\0\0\0\0\x36\0", ""), "image/bmp");
+    assert_eq!(type_of(b"\0\0\0\x20ftypavif", ""), "image/avif");
     assert_eq!(type_of(b"hi", "Text/Plain; charset=utf-8"), "text/plain");
     for claimed in ["", "text", "a/b/c", "text/\r\nx: y", "te xt/plain"] {
         assert_eq!(type_of(b"hi", claimed), ANY_TYPE, "{claimed:?}");
     }
+}
+
+#[test]
+fn a_text_that_begins_like_a_picture_is_a_text() {
+    assert_eq!(type_of(b"BMW;3", "text/csv"), "text/csv");
+    // As an older program writes it.
+    assert_eq!(type_of(b"BMW;Stra\xdfe", "text/csv"), "text/csv");
+    let note = "Mon avis sur le plan";
+    assert_eq!(type_of(note.as_bytes(), "text/plain"), "text/plain");
 }
 
 #[test]

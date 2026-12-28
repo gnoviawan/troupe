@@ -171,7 +171,13 @@ fn shorten(name: &str) -> String {
 /// rest what the client `claimed` is kept as a label.
 #[must_use]
 pub fn type_of(bytes: &[u8], claimed: &str) -> String {
-    if let Some(picture) = crate::chat_image::mime_of(bytes, None) {
+    let picture = crate::chat_image::mime_of(bytes, None);
+    // Two letters or a word make these, and a text may begin with them. What they
+    // are has zeros near its start, and no text has one.
+    let may_be_text = |picture: &String| {
+        matches!(picture.as_str(), "image/bmp" | "image/avif") && !bytes.contains(&0)
+    };
+    if let Some(picture) = picture.filter(|picture| !may_be_text(picture)) {
         return picture;
     }
     let claimed = claimed.split(';').next().unwrap_or_default().trim();
