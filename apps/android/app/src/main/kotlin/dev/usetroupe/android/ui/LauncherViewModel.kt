@@ -451,10 +451,18 @@ class LauncherViewModel(
             val worktree = when (val made = worktreeFor(ws, project, l.place, shown.workspace)) {
                 is WorkspaceResult.Ok -> made.value
                 is WorkspaceResult.Failed -> {
-                    val place = if (made.code == WorkspaceCodes.UNREACHABLE) l.place else l.place.copy(createId = WorktreeApi.newCommandId())
+                    // The computer may have made it: Retry has to ask for the same one, also when the default base has changed since.
+                    val place = if (made.code == WorkspaceCodes.UNREACHABLE) {
+                        l.place.copy(base = shown.workspace?.baseBranch)
+                    } else {
+                        l.place.copy(createId = WorktreeApi.newCommandId())
+                    }
                     return@launch failed(start, restore, made.worktreeError(), ws, l.copy(place = place))
                 }
             }
+            // A name that was taken got another one.
+            val placed = if (worktree == null) start else start.copy(chat = start.chat.copy(cwd = worktree.path, worktreeBranch = worktree.branch))
+            _starts.update { it + (start.id to placed) }
             val result = ws.newChat(
                 project,
                 entry,
@@ -469,7 +477,7 @@ class LauncherViewModel(
             )
             when (result) {
                 is NewChatResult.Started -> {
-                    _starts.update { all -> all.filterValues { it.startedAs == null } + (start.id to start.copy(startedAs = result.chatId)) }
+                    _starts.update { all -> all.filterValues { it.startedAs == null } + (start.id to placed.copy(startedAs = result.chatId)) }
                     lastPicks.save(ws.hostId, l.projectId, picks.withoutRisk())
                 }
                 is NewChatResult.Failed -> {
