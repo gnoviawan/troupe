@@ -5,14 +5,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -22,6 +19,7 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -36,7 +34,7 @@ import dev.usetroupe.android.core.design.TroupeTouch
 
 /**
  * The Chats tab: the header that picks what it shows, the list, the composer and the tab bar. The
- * keyboard lifts the composer and hides the tab bar.
+ * keyboard lifts the composer and covers the tab bar.
  *
  * [composer] is a slot: the shared composer lives in `feature/chat`, which this module does not
  * depend on, so the app fills it. With [canArchive] a row can be swiped away.
@@ -75,22 +73,29 @@ fun HomeScreen(
                     .background(Brush.verticalGradient(listOf(colors.background.copy(alpha = 0f), colors.background))),
             )
         }
-        composer(
-            Modifier
-                .imePadding()
-                .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp)
-                .toastFloor(),
-        )
-        HiddenWhileTyping(tabBar)
+        AboveTheKeyboard(composer, tabBar)
     }
 }
 
-/** Reads the keyboard in its own scope, so Home does not recompose when it opens. */
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * [composer] over the tab bar, or over the keyboard once that is the taller of the two: the keyboard
+ * comes up over the tab bar and takes the composer with it, without a jump. The keyboard is read
+ * while measuring, so its frames compose nothing.
+ */
 @Composable
-private fun HiddenWhileTyping(content: @Composable () -> Unit) {
-    // 8dp more under the composer makes the 16dp it keeps above the keyboard in a chat.
-    if (WindowInsets.isImeVisible) Spacer(Modifier.height(8.dp)) else content()
+private fun AboveTheKeyboard(composer: @Composable (Modifier) -> Unit, tabBar: @Composable () -> Unit) {
+    val keyboard = WindowInsets.ime
+    Layout(contents = listOf({ composer(Modifier.padding(bottom = 8.dp).toastFloor()) }, tabBar)) { (composers, bars), constraints ->
+        val loose = constraints.copy(minHeight = 0)
+        val bar = bars.map { it.measure(loose) }
+        val under = maxOf(keyboard.getBottom(this), bar.maxOfOrNull { it.height } ?: 0).coerceAtMost(constraints.maxHeight)
+        val placed = composers.map { it.measure(loose.copy(maxHeight = constraints.maxHeight - under)) }
+        val height = (placed.maxOfOrNull { it.height } ?: 0) + under
+        layout(constraints.maxWidth, height) {
+            placed.forEach { it.placeRelative(0, 0) }
+            bar.forEach { it.placeRelative(0, height - it.height) }
+        }
+    }
 }
 
 /** `.avatar`: the account's initials in a 30dp circle, or the User glyph. Opens Settings. */

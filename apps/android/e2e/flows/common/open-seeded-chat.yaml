@@ -11,7 +11,7 @@ appId: ${APP_ID}
 - tapOn: "(?s).*Seeded chat from the fixture, .*"
 - waitForAnimationToEnd
 - extendedWaitUntil:
-    visible: "(?s).*Replied to:.*Seeded chat from the fixture.*|Cancel turn|Send message"
+    visible: "(?s).*Replied to:.*Seeded chat from the fixture.*|Cancel turn|Chat menu"
     timeout: 30000
 - assertVisible: "Chat menu"
 - runFlow:

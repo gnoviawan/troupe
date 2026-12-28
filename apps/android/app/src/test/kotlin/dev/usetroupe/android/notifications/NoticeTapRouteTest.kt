@@ -19,6 +19,7 @@ import dev.usetroupe.android.terminal.InMemoryTerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
 import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
+import dev.usetroupe.android.ui.ConnectorsViewModel
 import dev.usetroupe.android.ui.FilesViewModel
 import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.HomeViewModel
@@ -66,9 +67,10 @@ class NoticeTapRouteTest {
         val vms = AppViewModels(
             hosts = hostsVm,
             shell = shell,
-            home = HomeViewModel(sessions, shell.state, shell.failures, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
+            home = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
             chat = ChatViewModel(sessions, lastPlace, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate, starts = launcher.starts),
             launcher = launcher,
+            connectors = ConnectorsViewModel(sessions),
             settings = SettingsViewModel(InMemoryConnectionSettings(), hosts, sessions, InMemoryAppearanceSettings(), AboutThisPhone("Pixel 9", "0.1.0")) { "" },
             files = FilesViewModel(sessions, clock = { Fixtures.NOW }),
             github = GithubViewModel(sessions, clock = { Fixtures.NOW }),

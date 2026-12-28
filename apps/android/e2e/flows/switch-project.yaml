@@ -15,7 +15,7 @@ appId: ${APP_ID}
     visible: "(?s)beta-service\\. .*\\. Change"
     timeout: 15000
 - extendedWaitUntil:
-    visible: "Start a task in beta-service.*"
+    visible: "New task in beta-service.*"
     timeout: 15000
 - assertNotVisible: "(?s).*Seeded chat from the fixture.*"
 - takeScreenshot: switch-project-beta
@@ -36,7 +36,7 @@ appId: ${APP_ID}
     timeout: 15000
 - tapOn: "Chats.*"
 - extendedWaitUntil:
-    visible: "Start a task in alpha-app.*"
+    visible: "New task in alpha-app.*"
     timeout: 15000
 - extendedWaitUntil:
     visible: "(?s).*Seeded chat from the fixture, .*"

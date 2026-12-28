@@ -8,7 +8,7 @@ appId: ${APP_ID}
     env:
       WHAT: alpha-app
 - extendedWaitUntil:
-    visible: "Start a task in alpha-app.*"
+    visible: "New task in alpha-app.*"
     timeout: 15000
 - tapOn: "Files"
 # With changes in the project the tab opens on them. A second visit finds the file still open.
@@ -45,5 +45,5 @@ appId: ${APP_ID}
 - takeScreenshot: new-chat-from-files
 - eraseText: 30
 - extendedWaitUntil:
-    visible: "Ask anything…"
+    visible: "New task in alpha-app"
     timeout: 5000

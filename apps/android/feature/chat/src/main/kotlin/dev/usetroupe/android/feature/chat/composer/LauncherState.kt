@@ -119,7 +119,7 @@ data class LauncherUiState(
     val recent: List<LauncherRecentChat> = emptyList(),
     /** What the `+` sheet and the `@` and `/` menus offer; before Send there is no session, so skills only. */
     val assist: ComposerAssist = ComposerAssist(beforeSession = true, canPickProject = true),
-    /** The computer the chat will run on, for the hero line and the strip; null while unknown. */
+    /** The computer the chat will run on, for the hero line and the workspace sheet; null while unknown. */
     val computerName: String? = null,
     /** The project's current branch (`/git/commit-context`); null when not a repository or unknown. */
     val branch: String? = null,
@@ -152,7 +152,11 @@ data class LauncherUiState(
         else -> null
     }
     val recentTitle: String get() = if (projectName != null) "Recent in $projectName" else "Recent quick chats"
-    val placeholder: String get() = if (enabled) ComposerUiState.PLACEHOLDER else "Composer unavailable"
+    val placeholder: String get() = when {
+        !enabled -> "Composer unavailable"
+        projectName != null -> "New task in $projectName"
+        else -> "Ask anything"
+    }
     val canLaunch: Boolean get() = canLaunch(this)
 
     /** Send spins in the emptied card until the chat it sent is up; the next message brings the arrow back. */

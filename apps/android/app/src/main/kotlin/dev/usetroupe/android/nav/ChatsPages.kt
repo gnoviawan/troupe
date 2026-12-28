@@ -7,7 +7,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -21,6 +20,8 @@ import dev.usetroupe.android.feature.chat.composer.HomeComposer
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherOverlays
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
+import dev.usetroupe.android.feature.chat.composer.closesComposer
+import dev.usetroupe.android.feature.chat.composer.rememberComposerOpening
 import dev.usetroupe.android.feature.chat.work.FileDiffEvent
 import dev.usetroupe.android.feature.projects.files.FilesSegment
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
@@ -251,8 +252,10 @@ internal fun HomeTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () 
         }
     }
     val awayComputer = shell.host?.name?.takeIf { shell.link.state == ScopeLink.Offline }
+    val opening = rememberComposerOpening()
     Box(Modifier.fillMaxSize()) {
         HomeScreen(
+            modifier = Modifier.closesComposer(opening, take = true),
             scope = shell.scope(Tab.Chats),
             home = home,
             onEvent = app.onShell,
@@ -260,11 +263,11 @@ internal fun HomeTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () 
             composer = { modifier ->
                 val launcher by app.vms.launcher.state.collectAsStateWithLifecycle()
                 val placeholder = when {
-                    awayComputer == null -> target.placeholder
+                    awayComputer == null -> launcher.placeholder
                     launcher.agentReady -> "Sends when $awayComputer is back"
                     else -> "$awayComputer is offline"
                 }
-                HomeComposer(launcher, onLauncher, placeholder = placeholder, modifier = modifier)
+                HomeComposer(launcher, onLauncher, modifier, placeholder = placeholder, opening = opening)
             },
             accountInitials = initials(settings.connectLogin),
             tabBar = tabBar,

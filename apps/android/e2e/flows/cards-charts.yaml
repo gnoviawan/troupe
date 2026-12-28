@@ -62,6 +62,12 @@ appId: ${APP_ID}
     element: "\\[REPLY:40\\] Fix the login test"
     direction: DOWN
 - tapOn: "\\[REPLY:40\\] Fix the login test"
+# A list that is not at its end stays where it is and says that something came.
+- runFlow:
+    when:
+      visible: "(?s).*1 new message.*"
+    commands:
+      - tapOn: "(?s).*1 new message.*"
 - extendedWaitUntil:
     visible: "(?s).*Replied to:.*Fix the login test.*"
     timeout: 60000
