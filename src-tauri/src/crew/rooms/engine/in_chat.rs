@@ -153,6 +153,14 @@ pub fn turn_asks_for(chat: &str, turn: Option<&str>, origin: TurnOrigin) -> Opti
         .or_else(|| helper_asks_for(&rooms.sink.helpers_of(chat)))
 }
 
+/// The earlier turn that the turn `turn`, about to start in the member's chat
+/// `chat`, goes on with.
+#[must_use]
+pub fn goes_on_with(chat: &str, turn: &str, origin: TurnOrigin) -> Option<String> {
+    let began = installed()?.sink.will_work_for(chat, turn, origin);
+    (began != turn).then_some(began)
+}
+
 /// Who has `chat` of a member ask first in what it does now. Without the store
 /// of the groups nobody knows what that is, so it counts as unknown for every
 /// member's chat, also one that only did the member's own work.

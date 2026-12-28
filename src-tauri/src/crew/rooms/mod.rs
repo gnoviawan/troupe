@@ -39,15 +39,14 @@ pub(crate) use sink::goes_on;
 pub use sink::RoomsSink;
 
 pub(crate) use engine::{
-    asks_first, at_work_in, began_alone, cannot_tell_work, chat_turn_of, helper_works,
-    installed_work_for, is_for_a_group, member_turn_of, news_for, open_work_asks_for, own_work_in,
-    place_for, place_for_turn_in, reported_in, reports_to, shown_in, turn_asks_for, wakes_for,
-    work_turn, AsksFor, News, Taken, WorkFor,
+    asks_first, at_work_in, began_alone, cannot_tell_work, chat_turn_of, goes_on_with,
+    helper_works, installed_work_for, is_for_a_group, member_turn_of, news_for, open_work_asks_for,
+    own_work_in, place_for, place_for_turn_in, reported_in, reports_to, shown_in, turn_asks_for,
+    wakes_for, work_turn, AsksFor, News, Taken, WorkFor,
 };
 
 use crate::acp::AcpManager;
 use crate::automation::service::AutomationService;
-use crate::web::prompt_turn::TurnOrigin;
 use crate::web::WsRelaySink;
 
 static INSTALLED: OnceLock<Arc<RoomsEngine>> = OnceLock::new();
@@ -112,13 +111,6 @@ pub fn installed() -> Option<Arc<RoomsEngine>> {
         return Some(engine);
     }
     INSTALLED.get().cloned()
-}
-
-/// The earlier turn that the turn `turn`, about to start in the member's chat
-/// `chat`, goes on with.
-pub(crate) fn goes_on_with(chat: &str, turn: &str, origin: TurnOrigin) -> Option<String> {
-    let began = installed()?.sink.will_work_for(chat, turn, origin);
-    (began != turn).then_some(began)
 }
 
 /// An installed engine for one test, seen only on the test's own thread. Use

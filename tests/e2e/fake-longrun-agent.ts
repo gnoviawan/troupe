@@ -135,8 +135,7 @@
  * `HANDOFF_RESULT=<tool result JSON>` into an `agent_message_chunk`, and ends
  * the turn. Several markers in one prompt are called in order. `<message>`
  * may carry markers of its own, also another HANDOFF: the member that gets it
- * runs them. Text inside `<troupe-…>…</troupe-…>` blocks is skipped, because
- * a turn with the answers of other members quotes what they wrote.
+ * runs them.
  *
  * `[NEXT:<markers>]`: HANDOFF markers that run in the session's next prompt,
  * whatever that one says. So a member can hand off once more in the turn in
@@ -144,7 +143,7 @@
  *
  * `[ELSEWHERE]`: answers with the lines the host told a crew member of what it
  * did in its other chats (`<troupe-elsewhere>`), or `Nothing elsewhere.`, and
- * ends the turn at once. What those lines quote never counts as a marker.
+ * ends the turn at once.
  *
  * `[LOOK_BACK:<where>]` (only in a crew member's chat): calls the host's
  * `crew_look_back` with `{where}` and answers `Looked back: <n> found.`, not
@@ -152,6 +151,9 @@
  *
  * `[REMEMBER:<words>]`: appends `<words>` as a note to `MEMORY.md` in the
  * session's folder, as a crew member's own tools would, and ends the turn.
+ *
+ * No marker counts inside a `<troupe-…>…</troupe-…>` block. The host writes
+ * those, and they quote what others wrote, with the markers of earlier prompts.
  */
 
 import { spawn } from 'node:child_process'
@@ -220,14 +222,17 @@ interface InFlight {
   scripted?: boolean
 }
 
-/** What a crew member did in its other chats. Its lines quote other prompts, markers included. */
+/** What the host adds for the agent only. */
+const HOST_BLOCK = /<(troupe-[a-z-]+)\b[^>]*>[\s\S]*?<\/\1>/gi
+/** What a crew member did in its other chats. */
 const ELSEWHERE_BLOCK = /<troupe-elsewhere>([\s\S]*?)<\/troupe-elsewhere>/g
 
+/** The prompt without what the host added. */
 function promptText(prompt: JsonValue | undefined): string {
-  return wholePromptText(prompt).replace(ELSEWHERE_BLOCK, '')
+  return wholePromptText(prompt).replace(HOST_BLOCK, '')
 }
 
-/** The lines of the block above, as the host wrote them. */
+/** The lines of the block about other chats, as the host wrote them. */
 function toldOfElsewhere(prompt: JsonValue | undefined): string {
   const blocks = [...wholePromptText(prompt).matchAll(ELSEWHERE_BLOCK)]
   const lines = blocks.flatMap((block) => block[1].split('\n'))
@@ -1005,10 +1010,6 @@ function parseSpawn(text: string): SpawnMarker | null {
   return found && { agentId: found.name, task: found.body, parentText: found.rest }
 }
 
-function outsideHostBlocks(prompt: string): string {
-  return prompt.replace(/<(troupe-[a-z-]+)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-}
-
 const LOOK_BACK_MARKER = /\[LOOK_BACK:([^\]]+)\]/
 
 /** Looks back at `where`, says how much was found, and ends the turn. */
@@ -1056,11 +1057,10 @@ const NEXT_HEAD = /\[(NEXT):/
 const nextMarkersBySession = new Map<string, string>()
 
 /**
- * Every `[HANDOFF:<memberId>:<message>]` that `prompt` has outside the host's
- * hidden blocks, or that the prompt before it kept for this one.
+ * Every `[HANDOFF:<memberId>:<message>]` in `text`, or that the prompt before
+ * it kept for this one.
  */
-function takeHandOffs(sessionId: string, prompt: string): HandOffMarker[] {
-  const text = outsideHostBlocks(prompt)
+function takeHandOffs(sessionId: string, text: string): HandOffMarker[] {
   const kept = nextMarkersBySession.get(sessionId) ?? ''
   nextMarkersBySession.delete(sessionId)
   const next = parseBalanced(text, NEXT_HEAD)
@@ -1488,12 +1488,12 @@ function handle(msg: JsonRpcMessage): void {
         void runHandOffs(id, sessionId, handOffs)
         return
       }
-      const lookBack = LOOK_BACK_MARKER.exec(outsideHostBlocks(promptText(p.prompt)))
+      const lookBack = LOOK_BACK_MARKER.exec(promptText(p.prompt))
       if (lookBack && id !== undefined) {
         void runLookBack(id, sessionId, lookBack[1])
         return
       }
-      const remember = REMEMBER_MARKER.exec(outsideHostBlocks(promptText(p.prompt)))
+      const remember = REMEMBER_MARKER.exec(promptText(p.prompt))
       if (remember && cwdBySession.has(sessionId)) {
         replyRemember(id, sessionId, remember[1])
         return

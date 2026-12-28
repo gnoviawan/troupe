@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use troupe_protocol::ws::CrewNoteFrom;
 
 use crate::chat_activity::{ChatActivity, chat_needs_you};
 use crate::crew_asks::AsksView;
