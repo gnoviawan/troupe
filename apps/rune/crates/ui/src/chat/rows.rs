@@ -95,8 +95,8 @@ fn answers_first(rows: &[Row], n: usize, complete: impl FnOnce() -> bool) -> boo
 
 /// The id of the message on the user's side that row `n` answers.
 fn answered<'a, S>(ctx: &Ctx<S>, s: &'a S, n: usize) -> Option<&'a str> {
-    let before = ctx.rows.get(..n)?.iter().rev();
-    let index = before.filter_map(|r| if let RowKind::User(index) = r.kind { Some(index) } else { None }).next()?;
+    let mut before = ctx.rows.get(..n)?.iter().rev();
+    let index = before.find_map(|r| if let RowKind::User(index) = r.kind { Some(index) } else { None })?;
     ctx.messages(s).get(index).map(|m| m.id.as_str())
 }
 
