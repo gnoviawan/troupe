@@ -1,6 +1,7 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.runtime.Immutable
+import dev.usetroupe.android.core.data.connectors.InstallOutcome
 import dev.usetroupe.android.core.design.AgentLogoSpec
 
 /** One agent row of the sheet (B1). */
@@ -168,6 +169,8 @@ data class QueuedPrompt(
     val textOnly: Boolean = true,
     /** The whole prompt in display form, pill tokens included: what Edit puts back into the draft. */
     val editText: String = summary,
+    /** Not in the queue yet: the chats it names are being read. It joins behind the others, so it cannot move or go first. */
+    val reading: Boolean = false,
 )
 
 /** A tool approval waiting on the user (`PermissionPrompt`), drawn as the decision card. */
@@ -183,7 +186,13 @@ data class PermissionRequest(
     val tool: DecisionTool = DecisionTool.Other,
     /** Who is paused: the chat's agent name. */
     val agentName: String = "The agent",
+    /** The answer that is on its way. Without a connection it waits, for minutes if it must. */
+    val sent: PermissionAnswer? = null,
 )
+
+/** What a request was answered with: one of its options, or null, which cancels it. */
+@Immutable
+data class PermissionAnswer(val optionId: String?)
 
 /** The decision card's question per ACP `ToolKind` (`crates/troupe-protocol` `ToolKind`). */
 enum class DecisionTool(val question: String) {
@@ -219,6 +228,8 @@ sealed interface ComposerNotice {
         val data: String? = null,
         val retryLabel: String = "Retry",
         val detailsOpen: Boolean = false,
+        /** Off when the thing to do again is on the card of the request itself. */
+        val canRetry: Boolean = true,
     ) : ComposerNotice {
         val hasDetails: Boolean get() = code != null || data != null
     }
@@ -305,6 +316,10 @@ sealed interface ComposerSheet {
     /** "Always allow" asks first: it names the scope the agent will stop asking about. */
     @Immutable
     data class ConfirmAlways(val requestId: String, val optionId: String, val label: String, val scope: String) : ComposerSheet
+
+    /** All of the install request [requestId], while it waits. */
+    @Immutable
+    data class Install(val requestId: String) : ComposerSheet
 }
 
 /**
@@ -346,12 +361,18 @@ data class ComposerUiState(
     val busy: Boolean = false,
     /** A message is on its way and no turn runs yet: Send spins, and the field stays open for the next one. */
     val sending: Boolean = false,
+    /** An answer to a request is on its way: words typed now wait for it, in the field. */
+    val answering: Boolean = false,
     val queue: List<QueuedPrompt> = emptyList(),
     val permission: PermissionRequest? = null,
     val notice: ComposerNotice? = null,
     val question: AgentQuestion? = null,
     /** An MCP form the agent waits on (v2 `D3`). */
     val elicitation: ElicitationForm? = null,
+    /** A connector an agent asks to install. */
+    val install: InstallAsk? = null,
+    /** How the last install request ended, until it is put away. */
+    val installOutcome: InstallOutcome? = null,
     val sheet: ComposerSheet? = null,
     /** The chat's agent, named by the Always allow confirm. */
     val agentName: String = "Agent",
@@ -359,25 +380,35 @@ data class ComposerUiState(
     val viewOnly: ViewOnlyCard? = null,
     /** What the `+` sheet and the `@` and `/` menus offer. */
     val assist: ComposerAssist = ComposerAssist(),
-    /** The link is reconnecting: the connection banner shows and sends wait for it (v2 `I2`). */
-    val reconnecting: Boolean = false,
     /** A sent message is back in the draft for Edit and resend (v2 G2): the card says so. */
     val editing: Boolean = false,
+    /** The folder the agent works in, for the whole command. */
+    val folder: String? = null,
+    /** The project on the decision card; null in a quick chat. */
+    val project: String? = null,
     /** A turn runs and the agent takes a message into it: [ComposerEvent.Steer] sends the draft there. */
     val canSteer: Boolean = false,
     /** The agent's context window; null until it reports one. */
     val context: ContextMeter? = null,
 ) {
+    /** The agent waits for an answer, and Send gives one. */
+    val asks: Boolean get() = permission != null || question != null || elicitation != null || install != null
+
+    /** Steer stands beside Queue. Under a request there is only Send, which answers it. */
+    val offersSteer: Boolean get() = canSteer && !asks && !answering
     val placeholder: String get() = when {
         !enabled -> disabledPlaceholder
-        reconnecting -> RECONNECTING_PLACEHOLDER
-        permission != null || elicitation != null -> DECIDING_PLACEHOLDER
+        permission != null || elicitation != null || install != null -> DECIDING_PLACEHOLDER
         // Files cannot be an answer, so a draft with files is sent as a message.
         question?.steps?.getOrNull(question.index)?.allowFreeText == true && draft.attachments.isEmpty() -> OWN_ANSWER_PLACEHOLDER
         busy -> QUEUE_PLACEHOLDER
         else -> "Message $agentName"
     }
-    val sendMode: SendMode get() = sendMode(busy = busy, hasDraft = !draft.isBlank, enabled = enabled, sending = sending)
+    val sendMode: SendMode get() {
+        val typed = !draft.isBlank
+        // Words under a request go out now, as the answer to it. An empty field still offers Stop.
+        return sendMode(busy = busy && !((asks || answering) && typed), hasDraft = typed, enabled = enabled, sending = sending || answering)
+    }
 
     /** The `@` or `/` menu open above the composer, if any. */
     val menu: InlineMenu? get() = if (enabled) assist.inlineMenu(draft, picker) else null
@@ -386,7 +417,6 @@ data class ComposerUiState(
         const val QUEUE_PLACEHOLDER = "Queue a message"
         const val DECIDING_PLACEHOLDER = "Or tell it what to do instead"
         const val OWN_ANSWER_PLACEHOLDER = "Or type your own answer"
-        const val RECONNECTING_PLACEHOLDER = "Messages send when back online"
     }
 }
 

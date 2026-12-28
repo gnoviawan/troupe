@@ -1,181 +1,115 @@
 package dev.usetroupe.android.feature.projects.shell
 
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.AgentLogo
 import dev.usetroupe.android.core.design.AgentLogoSpec
+import dev.usetroupe.android.core.design.ListRow
+import dev.usetroupe.android.core.design.RowMark
+import dev.usetroupe.android.core.design.RowWeight
 import dev.usetroupe.android.core.design.TroupeIcons
-import dev.usetroupe.android.core.design.TroupeRadii
-import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import java.util.Locale
 
-/** TalkBack's name for a row's long press, also offered as a custom action. */
-const val MORE_ACTIONS_LABEL: String = "More actions"
-
 /**
- * One chat (`.list .row`): a 32dp agent tile, the title with a blue unread dot, a meta line that
- * starts with the status (the needs-you word, a muted spinner and "Working", or the destructive
- * "Failed") and then [ChatRowUi.meta] split by dimmed dots, and the time and diff at the end.
- * TalkBack reads one sentence ([ChatRowUi.label]); a long press, or the custom action, is
- * [onLongClick].
+ * One chat. Its state hangs in the gutter, where it runs and what happens stand under the title. A row
+ * without a note says the state in a word. TalkBack reads one sentence ([ChatRowUi.label]).
+ *
+ * @param look how much of it shows
+ * @param raised it is the chat on the card
+ * @param onArchive where it is given the row can be swiped away
+ * @param showAgent puts the agent's mark in front of the second line, for a list that mixes them
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatRow(
     row: ChatRowUi,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    look: ChatRowLook = ChatRowLook.Full,
+    raised: Boolean = false,
+    showAgent: Boolean = false,
+    onArchive: (() -> Unit)? = null,
 ) {
     val colors = TroupeTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    Row(
-        modifier
-            .fillMaxWidth()
-            .background(pressedRowFill(interaction))
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onLongClickLabel = if (onLongClick != null) MORE_ACTIONS_LABEL else null,
-                onLongClick = onLongClick,
-                onClick = onClick,
-            )
-            .semantics {
-                contentDescription = row.label
-                if (onLongClick != null) {
-                    customActions = listOf(
-                        CustomAccessibilityAction(MORE_ACTIONS_LABEL) {
-                            onLongClick()
-                            true
-                        },
-                    )
-                }
-            }
-            .heightIn(min = 60.dp)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AgentTile(logo = row.agentLogo, name = row.agentName, tile = 32.dp, glyph = 18.dp)
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = row.title,
-                    style = ShellText.rowTitle,
-                    color = colors.foreground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (row.unread) {
-                    Box(
-                        Modifier
-                            .padding(start = 8.dp)
-                            .size(7.dp)
-                            .background(colors.primary, TroupeRadii.Full),
-                    )
-                }
-            }
-            MetaLine(row)
-        }
-        if (row.trailing != null || row.diff != null) {
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                row.trailing?.let { Text(text = it, style = ShellText.time, color = colors.mutedForeground, maxLines = 1) }
-                row.diff?.let { DiffText(it) }
-            }
-        }
-    }
+    val note = row.note.takeIf { look == ChatRowLook.Full }
+    ListRow(
+        title = row.title,
+        onClick = onClick,
+        modifier = modifier.semantics { contentDescription = row.label }.chatRowActions(onLongClick, onArchive),
+        mark = if (look == ChatRowLook.InWords) null else mark(row),
+        weight = when {
+            raised || (row.unread && row.status == RowStatus.Idle) -> RowWeight.Unread
+            row.status == RowStatus.Idle -> RowWeight.Old
+            else -> RowWeight.Live
+        },
+        meta = row.time,
+        strong = if (look == ChatRowLook.OneLine) null else row.place,
+        quiet = if (look == ChatRowLook.OneLine) null else note ?: stateWords(row),
+        quietColor = if (note != null && row.status == RowStatus.Failed) colors.destructive else Color.Unspecified,
+        glyph = if (showAgent) ({ AgentGlyph(row.agentLogo, row.agentName, size = 13.dp) }) else null,
+        onLongClick = onLongClick,
+        onLongClickLabel = if (onLongClick != null) MORE_ACTIONS_LABEL else null,
+    )
 }
 
+enum class ChatRowLook {
+    /** The mark, and what happens. */
+    Full,
+
+    /** The mark and the title. */
+    OneLine,
+
+    /** The state in a word, for a card that says what happens itself. */
+    InWords,
+}
+
+/** The word for the state in its colour, then the branch. */
 @Composable
-private fun MetaLine(row: ChatRowUi) {
+private fun stateWords(row: ChatRowUi): CharSequence? {
+    val word = statusWord(row.status)
     val colors = TroupeTheme.colors
-    if (row.status == RowStatus.Idle && row.meta.isEmpty()) return
-    Row(
-        Modifier.padding(top = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        when (row.status) {
-            RowStatus.NeedsYou -> NeedsYouPill(statusWord(RowStatus.NeedsYou).orEmpty())
-            RowStatus.Working -> {
-                TroupeSpinner(size = 13.dp, tint = colors.mutedForeground)
-                Text(text = statusWord(RowStatus.Working).orEmpty(), style = ShellText.meta, color = colors.mutedForeground, maxLines = 1)
-            }
-            RowStatus.Failed -> {
-                Box(Modifier.size(6.dp).background(colors.destructive, TroupeRadii.Full))
-                Text(text = statusWord(RowStatus.Failed).orEmpty(), style = ShellText.meta, color = colors.destructive, maxLines = 1)
-            }
-            RowStatus.Idle -> Unit
-        }
-        row.meta.forEachIndexed { index, segment ->
-            if (index > 0 || row.status != RowStatus.Idle) MetaDot()
-            Text(
-                text = segment,
-                style = ShellText.meta,
-                color = colors.mutedForeground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-        }
+    val tint = when (row.status) {
+        RowStatus.NeedsYou -> colors.warning
+        RowStatus.Failed -> colors.destructive
+        else -> colors.mutedForeground
+    }
+    if (word == null) return row.branch
+    return buildAnnotatedString {
+        withStyle(SpanStyle(color = tint)) { append(word) }
+        row.branch?.let { append("  $it") }
     }
 }
 
 @Composable
-private fun DiffText(diff: DiffStat) {
+private fun mark(row: ChatRowUi): RowMark? {
     val colors = TroupeTheme.colors
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(text = "+${diff.added}", style = ShellText.time, color = colors.diffAddedForeground, maxLines = 1)
-        Text(text = "−${diff.removed}", style = ShellText.time, color = colors.destructive, maxLines = 1)
+    return when (row.status) {
+        RowStatus.NeedsYou -> RowMark.Dot(colors.warning)
+        RowStatus.Working -> RowMark.Spinner()
+        RowStatus.Failed -> RowMark.Glyph(TroupeIcons.AlertCircle, colors.destructive)
+        RowStatus.Idle -> when {
+            row.unread -> RowMark.Dot(colors.primary)
+            row.pinned -> RowMark.Glyph(TroupeIcons.Pin, size = 12.dp)
+            else -> null
+        }
     }
 }
 
-/**
- * `.lead`: the agent's logo on a `secondary` tile with the card shadow. Without a logo the agent's
- * initial shows, or the Bot glyph when the agent is unknown.
- */
-@Composable
-internal fun AgentTile(logo: AgentLogoSpec?, name: String?, tile: Dp, glyph: Dp) {
-    val shape = RoundedCornerShape(tile * 0.28f)
-    Box(
-        Modifier.size(tile).shellCard(shape, TroupeTheme.colors.secondary),
-        contentAlignment = Alignment.Center,
-    ) {
-        AgentGlyph(logo = logo, name = name, size = glyph)
-    }
-}
-
-/** The agent's logo at [size], or its placeholder. */
+/** The agent's logo at [size], or its initial, or the Bot glyph when the agent is unknown. */
 @Composable
 internal fun AgentGlyph(logo: AgentLogoSpec?, name: String?, size: Dp) {
     if (logo == null) {
@@ -194,32 +128,6 @@ private fun AgentPlaceholder(name: String?, size: Dp) {
     } else {
         Box(Modifier.size(size), contentAlignment = Alignment.Center) {
             Text(text = letter, style = ShellText.pill, color = colors.secondaryForeground, maxLines = 1)
-        }
-    }
-}
-
-/**
- * `.list`: a card of [rows] split by hairlines at the text column. A tap opens the chat, a long
- * press its actions. Home's sections and the search groups share it.
- */
-@Composable
-internal fun ChatRowCard(rows: List<ChatRowUi>, onEvent: (ShellEvent) -> Unit, modifier: Modifier = Modifier) {
-    Column(
-        modifier
-            .padding(horizontal = 12.dp)
-            .fillMaxWidth()
-            .shellCard()
-            .clip(ShellCardShape),
-    ) {
-        rows.forEachIndexed { index, row ->
-            key(row.id) {
-                if (index > 0) ShellHairline(start = 58.dp)
-                ChatRow(
-                    row = row,
-                    onClick = { onEvent(ShellEvent.SelectChat(row.id)) },
-                    onLongClick = { onEvent(ShellEvent.OpenChatActions(row.id)) },
-                )
-            }
         }
     }
 }

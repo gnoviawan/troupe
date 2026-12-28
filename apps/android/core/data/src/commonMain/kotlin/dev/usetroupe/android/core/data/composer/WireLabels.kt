@@ -63,11 +63,7 @@ internal val WIRE_LABELS = listOf(
     WireLabel(
         kind = "conversation",
         idTag = "termul-chat:",
-        gaps = listOf(
-            ", transcript unavailable",
-            ", transcript omitted: context limit",
-            ", transcript partial: earlier history unavailable",
-        ),
+        gaps = ChatGap.entries.map { it.note },
         isIdChar = { it != ']' && !it.isJsWhitespace() },
         token = PromptToken::Conversation,
     ),

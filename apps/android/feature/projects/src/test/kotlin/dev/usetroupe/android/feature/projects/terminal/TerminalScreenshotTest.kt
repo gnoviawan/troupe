@@ -1,12 +1,20 @@
 package dev.usetroupe.android.feature.projects.terminal
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.projects.shell.ScopeLink
+import dev.usetroupe.android.feature.projects.shell.ShellSamples
 import dev.usetroupe.android.feature.projects.shell.Tab
 import dev.usetroupe.android.feature.projects.shell.TroupeTabBar
+import dev.usetroupe.android.feature.projects.shell.scope
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,18 +35,25 @@ class TerminalScreenshotTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private fun capture(name: String, dark: Boolean = true, screen: @Composable () -> Unit) {
+    private fun capture(name: String, dark: Boolean = true, fontScale: Float = 1f, screen: @Composable () -> Unit) {
         composeRule.setContent {
-            TroupeTheme(dark = dark, reducedMotion = true) {
-                screen()
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                TroupeTheme(dark = dark, reducedMotion = true) { screen() }
             }
         }
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
     }
 
-    private fun list(name: String, state: TerminalListUiState, dark: Boolean = true) = capture(name, dark) {
+    private fun list(
+        name: String,
+        state: TerminalListUiState,
+        dark: Boolean = true,
+        link: ScopeLink = ScopeLink.Online,
+        fontScale: Float = 1f,
+    ) = capture(name, dark, fontScale) {
         TerminalsScreen(
             state = state,
+            scope = ShellSamples.home().scope(Tab.Terminal).copy(link = link),
             onEvent = {},
             tabBar = { TroupeTabBar(current = Tab.Terminal, attentionCount = 1, onSelect = {}) },
         )
@@ -54,19 +69,59 @@ class TerminalScreenshotTest {
     }
 
     @Test
-    fun terminalsDark() = list("e_terminals_dark", TerminalSamples.list())
+    fun terminalsDark() = list("t_term_dark", TerminalSamples.list())
 
     @Test
-    fun terminalsLight() = list("e_terminals_light", TerminalSamples.list(), dark = false)
+    fun terminalsLight() = list("t_term_light", TerminalSamples.list(), dark = false)
 
     @Test
-    fun terminalsEmptyDark() = list("e_terminals_empty_dark", TerminalSamples.listEmpty())
+    fun terminalsAwayDark() = list("t_term_away_dark", TerminalSamples.listAway(), link = ScopeLink.Offline)
 
     @Test
-    fun terminalsUnavailableDark() = list("e_terminals_unavailable_dark", TerminalSamples.listUnavailable())
+    fun terminalsAwayLight() = list("t_term_away_light", TerminalSamples.listAway(), dark = false, link = ScopeLink.Offline)
 
     @Test
-    fun newTerminalDark() = list("e_new_dark", TerminalSamples.newTerminal())
+    fun terminalsStatesDark() = list("t_term_states_dark", TerminalSamples.listStates())
+
+    @Test
+    fun terminalsStatesLight() = list("t_term_states_light", TerminalSamples.listStates(), dark = false)
+
+    @Test
+    fun terminalsViewOnlyDark() = list("t_term_viewonly_dark", TerminalSamples.list().copy(readOnly = true))
+
+    /** The computer keeps the output from such a phone, so there is nothing it could save. */
+    @Test
+    fun aPhoneThatOnlyLooksIsNotAskedToSave() {
+        val shown = mutableStateOf(TerminalSamples.listStates())
+        composeRule.setContent {
+            TroupeTheme(reducedMotion = true) {
+                TerminalsScreen(state = shown.value, scope = ShellSamples.home().scope(Tab.Terminal), onEvent = {}, tabBar = {})
+            }
+        }
+        composeRule.onNodeWithText("Save open terminals").assertExists()
+        shown.value = shown.value.copy(readOnly = true)
+        composeRule.onNodeWithText("Save open terminals").assertDoesNotExist()
+    }
+
+    @Test
+    fun terminalsNoProjectDark() = list("t_term_noproject_dark", TerminalSamples.listNoProject())
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xxhdpi")
+    fun terminalsBigTextDark() = list("t_term_bigtext_dark", TerminalSamples.listStates(), fontScale = 2f)
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xxhdpi")
+    fun newTerminalBigTextDark() = list("t_term_new_bigtext_dark", TerminalSamples.newTerminal(), fontScale = 2f)
+
+    @Test
+    fun terminalsEmptyDark() = list("t_term_empty_dark", TerminalSamples.listEmpty())
+
+    @Test
+    fun terminalsUnavailableDark() = list("t_term_unavailable_dark", TerminalSamples.listUnavailable(), link = ScopeLink.Offline)
+
+    @Test
+    fun newTerminalDark() = list("t_term_new_dark", TerminalSamples.newTerminal())
 
     @Test
     fun sessionDark() = session("e_session_dark", TerminalSamples.session(), keysShown = true)
@@ -91,12 +146,22 @@ class TerminalScreenshotTest {
     fun exitedDark() = session("e_exited_dark", TerminalSamples.exited())
 
     @Test
-    fun snapshotsDark() = capture("e_snapshots_dark") {
+    fun snapshotsDark() = capture("t_term_saved_dark") {
         SnapshotsScreen(state = TerminalSamples.snapshots(), onEvent = {})
     }
 
     @Test
-    fun snapshotsEmptyDark() = capture("e_snapshots_empty_dark") {
+    fun snapshotsLight() = capture("t_term_saved_light", dark = false) {
+        SnapshotsScreen(state = TerminalSamples.snapshots(), onEvent = {})
+    }
+
+    @Test
+    fun snapshotsAwayDark() = capture("t_term_saved_away_dark") {
+        SnapshotsScreen(state = TerminalSamples.snapshotsAway(), onEvent = {})
+    }
+
+    @Test
+    fun snapshotsEmptyDark() = capture("t_term_saved_empty_dark") {
         SnapshotsScreen(state = TerminalSamples.snapshotsEmpty(), onEvent = {})
     }
 }

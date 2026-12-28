@@ -98,7 +98,7 @@ sealed interface StopResult {
 sealed interface PermissionResult {
     data object Answered : PermissionResult
 
-    /** Another device answered first; the card is already gone for everyone. */
+    /** The host no longer holds the request: another device answered first, or its turn ended. The card is gone. */
     data object AlreadyResolved : PermissionResult
 
     data class Failed(val code: String?, val message: String?) : PermissionResult
@@ -202,8 +202,9 @@ internal suspend fun <T : Any> Deferred<T>.awaitOrNull(): T? = try {
  * - **Reopen** spawns the chat's stored config with `sessionId`, then `resume_session` or
  *   `load_session` per the agent's capabilities (`acp-resume-policy.ts:24-30`). An agent that can
  *   do neither leaves the chat read-only over its history.
- * - **Permissions** are answered by ticket, so this device need not be subscribed; the card is
- *   removed by `permission_resolved`, never by our own reply (protocol.md §3.8).
+ * - **Permissions** are answered by ticket, so this device need not be subscribed; an answer the
+ *   host takes removes the card by `permission_resolved`, never by our own reply (protocol.md §3.8).
+ *   A request the host no longer holds leaves through [onPermissionSettled]: it may have sent no event.
  * - **Questions** are answered by ticket too, but the host sends no event for an answer, so the
  *   question leaves the transcript through [onQuestionSettled] once the host takes it or no longer
  *   holds it. **Elicitations** follow the same path through [onElicitationSettled].
@@ -221,11 +222,13 @@ class ChatActions(
     private val idFactory: () -> String = ::randomUuid,
     turnEnds: Flow<TurnEnded>? = null,
     /** The host's busy flag for a chat (`chat_activity.busy`); a busy chat queues instead of sending. */
-    hostBusy: (SessionId) -> Boolean = { false },
+    private val hostBusy: (SessionId) -> Boolean = { false },
     /** Whether the host recorded a steer as part of the chat ([PromptQueue]). */
     steerLanded: suspend (chatId: SessionId, steerId: String) -> Boolean? = { _, _ -> false },
     /** The chat list a rename or delete shows at once; null leaves the list to the host's watch. */
     private val chats: ChatsRepository? = null,
+    /** Takes a permission request the host no longer holds off the transcript that shows it ([TranscriptRepository.settlePermission]). */
+    private val onPermissionSettled: (requestId: String) -> Unit = {},
     /** Takes an answered question off the transcript that shows it ([TranscriptRepository.settleQuestion]). */
     private val onQuestionSettled: (questionId: String) -> Unit = {},
     /** Takes an answered elicitation off the transcript that shows it ([TranscriptRepository.settleElicitation]). */
@@ -255,6 +258,9 @@ class ChatActions(
     /** One chat's prompt state; the flow is stable per chat. */
     fun prompt(chatId: SessionId): StateFlow<PromptState> = queue.state(chatId)
 
+    /** Whether a turn runs in [chatId], of this phone or of anyone else. */
+    internal fun busy(chatId: SessionId): Boolean = prompt(chatId).value.busy(hostBusy(chatId))
+
     /** [PromptQueue.submit]. */
     fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null, turnId: TurnId? = null): SubmitResult =
         queue.submit(chatId, agentId, text, blocks, turnId)
@@ -273,8 +279,8 @@ class ChatActions(
     internal fun sendFirst(chatId: SessionId, agentId: AgentId, text: String, turnId: TurnId): Deferred<WsResult<SendPromptReply>> =
         queue.sendFirst(chatId, agentId, text, turnId)
 
-    /** [PromptQueue.unhold]. */
-    internal fun release(chatId: SessionId) = queue.unhold(chatId)
+    /** [PromptQueue.release]. */
+    internal fun release(chatId: SessionId) = queue.release(chatId)
 
     /** [PromptQueue.pause]. */
     internal fun pause(chatId: SessionId) = queue.pause(chatId)
@@ -305,11 +311,9 @@ class ChatActions(
         )
         if (reply.okOrNull() != null) return PermissionResult.Answered
         val error = reply.errOrNull() ?: return PermissionResult.Failed(null, reply.failureText())
-        return if (error.code.value == "already_resolved") {
-            PermissionResult.AlreadyResolved
-        } else {
-            PermissionResult.Failed(error.code.value, error.message)
-        }
+        if (error.code.value !in UNANSWERABLE) return PermissionResult.Failed(error.code.value, error.message)
+        onPermissionSettled(requestId)
+        return PermissionResult.AlreadyResolved
     }
 
     /**
@@ -408,9 +412,13 @@ class ChatActions(
      * `delete_session`: removes the chat from the host's history (`sessions.rs`
      * `handle_delete_session`). An already-absent chat answers `deleted: false`, which is the same
      * end state. The row leaves [chats] once the host confirms, never before, so a refused delete
-     * cannot hide a chat that still exists (`deleteHistorySession`).
+     * cannot hide a chat that still exists (`deleteHistorySession`). It takes the chat's right, as
+     * [close] does.
      */
-    suspend fun delete(chatId: SessionId): DeleteResult {
+    suspend fun delete(chatId: SessionId): DeleteResult =
+        holdingRight(chatId) { deleteHeld(chatId) }.awaitOrNull() ?: DeleteResult.Failed(null, NO_ANSWER)
+
+    private suspend fun deleteHeld(chatId: SessionId): DeleteResult {
         val reply = link.command(WsMethods.DeleteSession, DeleteSessionPayload(chatId), CommandId(idFactory()))
         if (reply.okOrNull() == null) {
             DataLog.warn("delete_session failed: ${reply.failureLabel()}")
@@ -428,9 +436,16 @@ class ChatActions(
      * `session/close` answers `unsupported`; either way the chat closes here, as `closeSession`
      * does, and its queued prompts go. Then `list_agents` is read again, so a later tap reopens
      * the chat instead of reusing a session the agent has ended.
+     *
+     * It takes the chat's right ([decideAgent]). An agent that is starting for the chat, or a move to
+     * another account, ends first and is what closes; without that it would go on for a closed chat.
      */
     suspend fun close(chatId: SessionId): CloseResult {
         queue.clear(chatId)
+        return holdingRight(chatId) { closeHeld(chatId) }.awaitOrNull() ?: CloseResult.Failed(null, NO_ANSWER)
+    }
+
+    private suspend fun closeHeld(chatId: SessionId): CloseResult {
         val agentId = agents.agentFor(chatId)?.id ?: return CloseResult.NotLive
         val reply = link.command(WsMethods.CloseSession, AgentSessionPayload(agentId, chatId), CommandId(idFactory()))
         if (reply.okOrNull() == null) {
@@ -487,10 +502,14 @@ class ChatActions(
         )
         val created = createReply.valueOrNull()
             ?: return NewChatResult.Failed(createReply.failureCode(), createReply.failureMessage())
+        agents.opened(created.sessionId, agentId)
+        connectors?.gave(created.sessionId, agentId, launch)
+        // The host told of the agent before the chat was on it, and does not tell when the chat arrives.
+        // The first prompt knows its agent and does not wait for the list; every later caller does.
+        holdingRight(created.sessionId) { agents.refresh() }
         val offered = SessionControls(models = created.models, modes = created.modes, configOptions = created.configOptions.orEmpty())
         scope.launch { onAgentControls(entry.configId, offered) }
         picker.seed(created.sessionId, agentId, created.models, created.modes, created.configOptions)
-        ownerChanged()
         val refusal = applyPicks(created.sessionId, agentId, modelId, configOption) { real ->
             modeId?.takeIf { modePicked || (!real.isNullOrEmpty() && goesPast(entry.configId, real, shown = it)) }
         }
@@ -550,7 +569,7 @@ class ChatActions(
         } catch (e: CancellationException) {
             // The spawn ended with its computer; a caller that still waits gets its message back.
             currentCoroutineContext().ensureActive()
-            Attempt.Failed(null, "The computer did not answer.")
+            Attempt.Failed(null, NO_ANSWER)
         }
     }
 
@@ -563,8 +582,16 @@ class ChatActions(
      */
     suspend fun openChat(chat: ChatSummary, entry: ComposerAgentEntry? = null): ReopenResult =
         decideAgent(chat, entry) { start ->
-            agents.agentFor(chat.id)?.let { ReopenResult.AlreadyLive(it.id) } ?: start()
-        } ?: ReopenResult.Failed(null, "The computer did not answer.")
+            fun live() = agents.agentFor(chat.id)?.let { ReopenResult.AlreadyLive(it.id) }
+            live() ?: when {
+                !agents.hasOpened(chat.id) -> start()
+                // This phone put the chat on an agent, so the list may only not show it yet.
+                agents.refresh() == null -> noAnswer
+                else -> live() ?: start()
+            }
+        } ?: noAnswer
+
+    private val noAnswer = ReopenResult.Failed(null, NO_ANSWER)
 
     /**
      * Runs [decide] with the right to say which agent [chat] runs on. One caller per chat has the right,
@@ -579,13 +606,16 @@ class ChatActions(
         chat: ChatSummary,
         entry: ComposerAgentEntry? = null,
         decide: suspend (start: suspend () -> ReopenResult) -> T,
-    ): T? {
-        val right = agentRights.computeIfAbsent(chat.id) { Mutex() }
+    ): T? = holdingRight(chat.id) { decide { startAgentFor(chat, entry) } }.awaitOrNull()
+
+    /** Waits for the right to say which agent [chat] runs on, then starts [work] with it, as [decideAgent] says. */
+    private suspend fun <T> holdingRight(chat: SessionId, work: suspend () -> T): Deferred<T> {
+        val right = agentRights.computeIfAbsent(chat) { Mutex() }
         right.lock()
-        val work = scope.async { decide { startAgentFor(chat, entry) } }
+        val running = scope.async { work() }
         // Not in the coroutine: one that never ran, because the computer is gone, has to give it back too.
-        work.invokeOnCompletion { right.unlock() }
-        return work.awaitOrNull()
+        running.invokeOnCompletion { right.unlock() }
+        return running
     }
 
     private suspend fun startAgentFor(chat: ChatSummary, entry: ComposerAgentEntry?): ReopenResult {
@@ -616,18 +646,11 @@ class ChatActions(
         val outcome = reply.valueOrNull()
             ?: return ReopenResult.Failed(reply.failureCode(), reply.failureMessage(), spawned = agentId)
         agents.opened(payload.sessionId, agentId)
+        if (payload.mcpServers != null) connectors?.gave(payload.sessionId, agentId, launch)
         picker.seed(payload.sessionId, agentId, outcome.models, outcome.modes, outcome.configOptions)
         // Read before the right to this chat goes back, so the next caller finds the agent.
         agents.refresh()
         return ReopenResult.Reopened(agentId, method, launch)
-    }
-
-    /**
-     * The host tells of a new agent before it owns its chat and says nothing when it does. Without the
-     * chat's owner, a message typed during the turn would start a second agent for it.
-     */
-    private fun ownerChanged() {
-        scope.launch { agents.refresh() }
     }
 
     /**
@@ -712,7 +735,9 @@ class ChatActions(
         /** `create_session.kind` for a chat with no project. */
         const val KIND_QUICK: String = "quick"
 
-        /** `answer_question` refusals that mean the host no longer holds the question (`QuestionRespondError::wire_code`). */
+        private const val NO_ANSWER = "The computer did not answer."
+
+        /** Refusals that mean the host no longer holds the request (`RespondError` and `QuestionRespondError` `wire_code`). */
         private val UNANSWERABLE: Set<String> = setOf("already_resolved", "stale", "duplicate")
     }
 }

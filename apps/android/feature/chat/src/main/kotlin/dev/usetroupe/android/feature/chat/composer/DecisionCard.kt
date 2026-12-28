@@ -1,19 +1,25 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import android.os.SystemClock
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.layout.IntrinsicMeasurable
 import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.Layout
@@ -22,6 +28,8 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.MultiContentMeasurePolicy
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -32,7 +40,21 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.CardTitle
+import dev.usetroupe.android.core.design.LocalRowEnd
+import dev.usetroupe.android.core.design.LocalTextEdge
+import dev.usetroupe.android.core.design.RowMark
+import dev.usetroupe.android.core.design.TroupeButton
+import dev.usetroupe.android.core.design.TroupeButtonSize
+import dev.usetroupe.android.core.design.TroupeButtonVariant
+import dev.usetroupe.android.core.design.TroupeLayout
+import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.answer
+import dev.usetroupe.android.core.design.hairlineBottom
+import dev.usetroupe.android.core.design.softEnd
+import dev.usetroupe.android.feature.chat.transcript.cards.visible
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /** The most a card over the input shows of the part that scrolls. */
 internal val CardBodyMax = 264.dp
@@ -41,132 +63,212 @@ internal val CardBodyMax = 264.dp
 internal const val MAX_ROOM = 1 shl 15
 
 /**
- * The one build of a card over the input: [title], [note], [body], which is the only part that
- * scrolls, [more] when the body does not fit, then [buttons]. When height is short the body shrinks,
- * then the note is left out, then the body, the title and [more], in that order. The buttons stay.
+ * What the agent waits on, over the composer and on its surface: [title], [note], [body], which is the only
+ * part that scrolls, [more] when the body does not fit, then [buttons].
+ *
+ * [brief] says the body in one row. It takes the place of note, body and more while the card is [folded],
+ * and when there is no room for two lines of the body. With still less room [least] stands alone over the
+ * buttons: the title and the brief in one row. A card without these two has what it asks at the top of its
+ * [body], and lets its title go. [body] has the full width and sets its own sides; the other parts start at
+ * the text edge.
  */
 @Composable
 internal fun DecisionCard(
     tag: String,
     buttons: @Composable () -> Unit,
     bodyMax: Dp = CardBodyMax,
+    folded: Boolean = false,
     title: @Composable () -> Unit = {},
     note: @Composable () -> Unit = {},
     more: @Composable () -> Unit = {},
+    brief: @Composable () -> Unit = {},
+    least: @Composable () -> Unit = {},
     body: @Composable () -> Unit,
 ) {
-    Layout(
-        contents = listOf(title, note, body, more, buttons),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag(tag)
-            .decisionChrome()
-            .semantics { liveRegion = LiveRegionMode.Polite }
-            .padding(14.dp),
-        measurePolicy = remember(bodyMax) { DecisionCardPolicy(bodyMax) },
-    )
+    val motion = TroupeTheme.motion
+    val fold = animateFloatAsState(if (folded) 1f else 0f, motion.card(taller = !folded), label = "decision-fold")
+    val shown = remember { Animatable(if (motion.reduced) 1f else 0f) }
+    LaunchedEffect(Unit) { shown.animateTo(1f, motion.part(appearing = true)) }
+    val clock = LocalButtonsClock.current
+    CompositionLocalProvider(LocalTextEdge provides TroupeLayout.RaisedInset, LocalRowEnd provides TroupeLayout.RaisedEnd) {
+        Layout(
+            contents = listOf(title, note, body, more, brief, least, buttons),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(tag)
+                .hairlineBottom(TroupeTheme.colors.border)
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .graphicsLayer { alpha = shown.value },
+            measurePolicy = remember(bodyMax, clock, fold) { DecisionCardPolicy(bodyMax, clock) { fold.value } },
+        )
+    }
 }
 
-private class DecisionCardPolicy(private val bodyMax: Dp) : MultiContentMeasurePolicy {
-    private val Density.titleGap get() = 10.dp.roundToPx()
+/** The sides of the words in a [DecisionCard], for its body. */
+internal val DecisionSides = PaddingValues(start = TroupeLayout.RaisedInset, end = TroupeLayout.RaisedEnd)
+
+private class DecisionCardPolicy(private val bodyMax: Dp, private val clock: ButtonsClock?, private val fold: () -> Float) : MultiContentMeasurePolicy {
+    private val Density.top get() = 14.dp.roundToPx()
+    private val Density.bottom get() = 12.dp.roundToPx()
+    private val Density.titleGap get() = 9.dp.roundToPx()
     private val Density.buttonGap get() = 12.dp.roundToPx()
 
-    /** A line of text in its well. */
-    private val Density.leastBody get() = lineOf(TextStyle(fontSize = 14.sp, lineHeight = 20.sp)) + 20.dp.roundToPx()
+    /** Over a brief row. Under one, and under "Show all", there is no gap: a row tall enough to tap has air of its own. */
+    private val Density.briefTop get() = 2.dp.roundToPx()
+    private val Density.leastBody get() = lineOf(TextStyle(fontSize = 16.sp, lineHeight = 22.sp))
+    private val Density.start get() = TroupeLayout.RaisedInset.roundToPx()
+    private val Density.end get() = TroupeLayout.RaisedEnd.roundToPx()
+
+    /** The body [text] high, with "Show all" under it when that is not all of it. */
+    private class Open(val note: Placeable?, val text: Int, val more: Placeable?, val height: Int)
 
     override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
-        val width = constraints.maxWidth
-        fun Measurable.upTo(height: Int) = measure(Constraints(maxWidth = width, maxHeight = height.coerceAtLeast(0)))
-        val (titles, notes, bodies, mores, buttons) = measurables
-        val body = bodies.single()
+        val wide = constraints.maxWidth
+        val (titles, notes, bodies, mores, briefs) = measurables
+        fun Measurable.inText() = measure(Constraints(maxWidth = (wide - start - end).coerceAtLeast(0), maxHeight = MAX_ROOM))
         val room = constraints.maxHeight.coerceAtMost(MAX_ROOM)
-        val answers = buttons.single().upTo(room)
-        var left = room - answers.height - buttonGap
+        if (room == 0) clock?.stop()
+        val brief = briefs.firstOrNull()?.inText()
+        val alone = measurables[5].firstOrNull()?.inText()
+        val under = (wide - 2 * end).coerceAtLeast(0)
+        val asks = titles.firstOrNull()?.inText()
+        val over = if (asks == null) top else top + asks.height + if (brief == null) titleGap else 0
+        val least = over + if (brief == null) leastBody + buttonGap else briefTop + brief.height
+        val answers = measurables.last().single().let {
+            it.measure(Constraints(maxWidth = under, maxHeight = maxOf(room - bottom - least, it.minIntrinsicHeight(under))))
+        }
+        val free = room - bottom - answers.height
+        val title = asks?.takeIf { least <= free }
+        val head = if (title == null) 0 else top + title.height
 
-        val title = titles.firstOrNull()?.upTo(MAX_ROOM)?.takeIf { it.height + titleGap + leastBody <= left }
-        val top = if (title == null) 0 else titleGap
-        left -= (title?.height ?: 0) + top
-        val cut = mores.isNotEmpty() && body.maxIntrinsicHeight(width) > minOf(bodyMax.roundToPx(), left)
-        // Tall enough to tap, so it needs no gap of its own above the buttons.
-        val more = if (cut) mores.single().upTo(MAX_ROOM).takeIf { it.height - buttonGap <= left } else null
-        if (more != null) left -= more.height - buttonGap
-        val note = if (title == null) null else notes.firstOrNull()?.upTo(MAX_ROOM)?.takeIf { it.height + leastBody <= left }
-        left -= note?.height ?: 0
-        // Less than a line says nothing: [more] opens all of it.
-        val text = body.upTo(if (more != null && left < leastBody) 0 else minOf(bodyMax.roundToPx(), left))
+        val body = bodies.single()
+        val all = body.maxIntrinsicHeight(wide)
+        val more = mores.firstOrNull()?.inText()
+        fun open(note: Placeable?): Open {
+            val above = (note?.height ?: 0) + if (title == null) top else titleGap
+            val left = free - head - above
+            val most = minOf(bodyMax.roundToPx(), left - buttonGap)
+            if (all <= most || more == null) {
+                val text = minOf(all, most).coerceAtLeast(0)
+                return Open(note, text, null, above + text + buttonGap)
+            }
+            val text = minOf(bodyMax.roundToPx(), left - more.height).coerceAtLeast(0)
+            return Open(note, text, more, above + text + more.height)
+        }
+        val enough = minOf(all, 2 * leastBody)
+        val note = if (title == null) null else notes.firstOrNull()?.inText()
+        val open = note?.let { open(it) }?.takeIf { it.text >= enough } ?: open(null)
+        val folded = when {
+            brief == null -> 0f
+            title == null || open.text < enough -> 1f
+            else -> fold()
+        }
 
-        val bottom = more?.height ?: buttonGap
-        val height = (title?.height ?: 0) + (note?.height ?: 0) + top + text.height + bottom + answers.height
-        return layout(width, height) {
-            var y = 0
-            title?.placeRelative(0, y)
-            y += title?.height ?: 0
-            note?.placeRelative(0, y)
-            y += (note?.height ?: 0) + top
-            text.placeRelative(0, y)
-            y += text.height
-            more?.placeRelative(0, y)
-            answers.placeRelative(0, y + bottom)
+        val row = if (title == null) alone else brief
+        val short = if (row == null) 0 else briefTop + row.height
+        val middle = (open.height + (short - open.height) * folded).roundToInt().coerceIn(0, (free - head).coerceAtLeast(0))
+        // Measured also when it is folded: the layout may never settle over a part that is asked for its height and then left alone.
+        val text = body.measure(Constraints(maxWidth = wide, maxHeight = (open.text + middle - open.height).coerceAtLeast(0)))
+        return layout(wide, head + middle + answers.height + bottom) {
+            clock?.start()
+            title?.placeRelative(start, top)
+            if (folded < 1f) {
+                val seen: GraphicsLayerScope.() -> Unit = { alpha = 1f - folded }
+                open.note?.placeRelativeWithLayer(start, head, layerBlock = seen)
+                val y = head + if (title == null) top else titleGap + (open.note?.height ?: 0)
+                text.placeRelativeWithLayer(0, y, layerBlock = seen)
+                open.more?.placeRelativeWithLayer(start, y + text.height, layerBlock = seen)
+            }
+            if (folded > 0f) row?.placeRelativeWithLayer(start, head + minOf(briefTop, middle - row.height)) { alpha = folded }
+            answers.placeRelative(end, head + middle)
         }
     }
 
-    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<List<IntrinsicMeasurable>>, width: Int): Int =
-        measurables.last().single().minIntrinsicHeight(width) + buttonGap + leastBody
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<List<IntrinsicMeasurable>>, width: Int): Int {
+        val answers = measurables.last().single().minIntrinsicHeight((width - 2 * end).coerceAtLeast(0))
+        val alone = measurables[5].firstOrNull()?.minIntrinsicHeight((width - start - end).coerceAtLeast(0))
+        return answers + bottom + if (alone == null) top + leastBody + buttonGap else briefTop + alone
+    }
 }
 
 /**
- * The buttons of a card, on one row while every label fits whole, the first one a little wider;
- * else they wrap.
+ * Since when the buttons of a card are there to tap. A card without room is composed, measured with no height
+ * and not placed, so what counts is its place: from the first time, and again from when it comes back.
  */
-@Composable
-internal fun DecisionButtons(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Layout(content, modifier.fillMaxWidth()) { buttons, constraints ->
-        val gap = 8.dp.roundToPx()
-        val wide = constraints.maxWidth
-        val needs = buttons.map { it.maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(wide) }
-        val rows = mutableListOf<MutableList<Int>>()
-        needs.indices.forEach { i ->
-            val row = rows.lastOrNull()
-            if (row != null && row.sumOf { needs[it] + gap } + needs[i] <= wide) row += i else rows += mutableListOf(i)
-        }
-        val placed = rows.map { row ->
-            val room = wide - gap * (row.size - 1)
-            val shares = row.map { if (it == 0) 1.3f else 1f }
-            val even = shares.map { (room * it / shares.sum()).toInt() }
-            val spare = (room - row.sumOf { needs[it] }) / row.size
-            val fits = row.indices.all { even[it] >= needs[row[it]] }
-            row.mapIndexed { n, i -> buttons[i].measure(Constraints.fixedWidth(if (fits) even[n] else needs[i] + spare)) }
-        }
-        val heights = placed.map { row -> row.maxOf { it.height } }
-        layout(wide, heights.sum() + gap * (rows.size - 1).coerceAtLeast(0)) {
-            var y = 0
-            placed.forEachIndexed { r, row ->
-                var x = 0
-                row.forEach {
-                    it.placeRelative(x, y)
-                    x += it.width + gap
-                }
-                y += heights[r] + gap
-            }
-        }
+internal class ButtonsClock {
+    private var placed = false
+    var since = 0L
+        private set
+
+    fun start() {
+        if (!placed) since = SystemClock.uptimeMillis()
+        placed = true
     }
+
+    fun stop() {
+        placed = false
+    }
+}
+
+/** The clock of the request over the composer. A sheet has none: it is there as soon as it is composed. */
+internal val LocalButtonsClock = staticCompositionLocalOf<ButtonsClock?> { null }
+
+/**
+ * Lets an answer through once what it answers has been there for a moment, so a tap meant for what was under
+ * the finger before never answers it. The phone ticks on an answer.
+ */
+@Stable
+internal class AnswerGate(private val guardMs: Long, private val haptics: HapticFeedback, private val clock: ButtonsClock?) {
+    private val made = SystemClock.uptimeMillis()
+
+    fun open(action: () -> Unit) {
+        if (permissionTapAllowed(maxOf(made, clock?.since ?: 0L), SystemClock.uptimeMillis(), guardMs)) action()
+    }
+
+    fun answer(action: () -> Unit) = open {
+        haptics.answer()
+        action()
+    }
+}
+
+/** The [AnswerGate] of [request], in a [DecisionCard] from the moment its buttons are on the screen. */
+@Composable
+internal fun rememberAnswerGate(
+    request: Any,
+    guardMs: Long = PERMISSION_ACTIVATION_GUARD_MS,
+    clock: ButtonsClock? = LocalButtonsClock.current,
+): AnswerGate {
+    val haptics = LocalHapticFeedback.current
+    return remember(request, clock) { AnswerGate(guardMs, haptics, clock) }
+}
+
+/** The title of a [DecisionCard]: the question, with the amber dot of a chat that needs you. */
+@Composable
+internal fun DecisionTitle(text: String, modifier: Modifier = Modifier) =
+    CardTitle(visible(text), modifier, mark = RowMark.Dot(TroupeTheme.colors.warning, "Needs you"))
+
+/** The muted words under a title: who asks and where. */
+@Composable
+internal fun DecisionNote(text: String, modifier: Modifier = Modifier) {
+    Text(visible(text), style = TroupeTheme.typography.listSecond, color = TroupeTheme.colors.mutedForeground, modifier = modifier.padding(top = 1.dp))
+}
+
+/** A button of a [DecisionCard]. The one [primary] is blue, unless the words typed under the card are what goes out. */
+@Composable
+internal fun DecisionButton(label: String, modifier: Modifier = Modifier, primary: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    TroupeButton(
+        text = visible(label),
+        onClick = onClick,
+        modifier = modifier,
+        variant = if (primary) TroupeButtonVariant.Primary else TroupeButtonVariant.Secondary,
+        size = TroupeButtonSize.Phone,
+        enabled = enabled,
+    )
 }
 
 /** The part of a card that scrolls, with a soft lower edge while there is more below. */
 @Composable
-internal fun Modifier.cardScroll(state: ScrollState = rememberScrollState()): Modifier =
-    graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-        .drawWithContent {
-            drawContent()
-            if (state.canScrollForward) {
-                val fade = minOf(34.dp.toPx(), size.height / 2)
-                drawRect(
-                    Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = size.height - fade, endY = size.height),
-                    blendMode = BlendMode.DstIn,
-                )
-            }
-        }
-        .verticalScroll(state)
+internal fun Modifier.cardScroll(state: ScrollState = rememberScrollState()): Modifier = softEnd(state).verticalScroll(state)
 
 /**
  * How low this part can go when a column asks its children for their least height ([dp] plus one

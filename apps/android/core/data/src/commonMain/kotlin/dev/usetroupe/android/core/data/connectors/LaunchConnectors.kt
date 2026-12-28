@@ -27,20 +27,20 @@ data class LaunchConnectors(
     }
 }
 
+/** Whether an agent with these capabilities can use [connector]. One whose capabilities are not known gets them all. */
+fun AgentCapabilities?.reaches(connector: Connector): Boolean = this == null || when (connector.transport) {
+    ConnectorTransport.Stdio -> true
+    ConnectorTransport.Http -> mcpCapabilities?.http == true
+    ConnectorTransport.Sse -> mcpCapabilities?.sse == true
+}
+
 /**
  * The connectors of [list] that are on and that the agent can use. One it cannot reach must stay
- * out: the host refuses the whole start for it (`src-tauri/src/acp/manager/gates.rs`). An agent
- * whose [capabilities] are not known gets them all, as on the web (`selectMcpServersForAgent`).
+ * out: the host refuses the whole start for it (`src-tauri/src/acp/manager/gates.rs`). As on the
+ * web (`selectMcpServersForAgent`).
  */
 internal fun selectConnectors(list: List<Connector>, capabilities: AgentCapabilities?): LaunchConnectors {
-    val reach = capabilities?.mcpCapabilities
-    val (sent, skipped) = list.filter { it.enabled }.partition {
-        capabilities == null || when (it.transport) {
-            ConnectorTransport.Stdio -> true
-            ConnectorTransport.Http -> reach?.http == true
-            ConnectorTransport.Sse -> reach?.sse == true
-        }
-    }
+    val (sent, skipped) = list.filter { it.enabled }.partition(capabilities::reaches)
     return LaunchConnectors(
         servers = sent.map { it.wire() },
         ids = sent.map { it.id },

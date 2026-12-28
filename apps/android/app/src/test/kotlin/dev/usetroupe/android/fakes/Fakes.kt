@@ -3,12 +3,17 @@ package dev.usetroupe.android.fakes
 import dev.usetroupe.android.connect.SignInPort
 import dev.usetroupe.android.connect.SignInState
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
+import dev.usetroupe.android.core.data.connectors.InstallAnswer
+import dev.usetroupe.android.core.data.connectors.InstallAnswerResult
 import dev.usetroupe.android.core.data.domain.AccountsState
 import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.MoveResult
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
 import dev.usetroupe.android.core.data.domain.AgentStatus
 import dev.usetroupe.android.core.data.domain.AskResult
+import dev.usetroupe.android.core.data.domain.ListAnswer
+import dev.usetroupe.android.core.data.domain.MarkAllReadResult
+import dev.usetroupe.android.core.data.domain.PlaceResult
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SwitchBlock
@@ -17,9 +22,6 @@ import dev.usetroupe.android.core.data.domain.SwitchOutcome
 import dev.usetroupe.android.core.data.domain.SwitchState
 import dev.usetroupe.android.core.data.domain.SwitchTarget
 import dev.usetroupe.android.core.data.domain.switchGate
-import dev.usetroupe.android.core.data.domain.ListAnswer
-import dev.usetroupe.android.core.data.domain.MarkAllReadResult
-import dev.usetroupe.android.core.data.domain.PlaceResult
 import dev.usetroupe.android.core.data.workspace.GitDiffStat
 import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AccountProvider
@@ -28,60 +30,64 @@ import dev.usetroupe.android.core.model.ChatDetail
 import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.CloseResult
-import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.DeleteResult
+import dev.usetroupe.android.core.data.domain.DevicesApi
 import dev.usetroupe.android.core.data.domain.ElicitationReply
 import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
+import dev.usetroupe.android.core.data.domain.HostSnapshot
+import dev.usetroupe.android.core.data.domain.HostSnapshots
+import dev.usetroupe.android.core.data.domain.InstallCard
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.OlderResult
 import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
+import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.PromptRoute
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionResult
+import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
-import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
-import dev.usetroupe.android.core.data.workspace.BugReportApi
-import dev.usetroupe.android.core.model.HttpInvokeReply
-import dev.usetroupe.android.core.net.ws.RequestFailure
-import dev.usetroupe.android.core.net.ws.WorkspaceHttp
-import dev.usetroupe.android.core.net.ws.WsResult
+import dev.usetroupe.android.core.data.domain.SteeringPrompt
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.StoredAgentConfig
-import dev.usetroupe.android.core.data.domain.SteeringPrompt
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.data.host.SavedHost
+import dev.usetroupe.android.core.data.host.StoredRoute
+import dev.usetroupe.android.core.data.workspace.BugReportApi
+import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.ConfigOptionCategory
+import dev.usetroupe.android.core.model.ConfigSelectEntry
+import dev.usetroupe.android.core.model.ContentBlock
+import dev.usetroupe.android.core.model.HttpInvokeReply
+import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.PlanEntry
 import dev.usetroupe.android.core.model.PlanEntryPriority
 import dev.usetroupe.android.core.model.PlanEntryStatus
+import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.ToolCallContent
 import dev.usetroupe.android.core.model.ToolCallLocation
 import dev.usetroupe.android.core.model.ToolCallStatus
 import dev.usetroupe.android.core.model.ToolKind
-import dev.usetroupe.android.core.data.host.SavedHost
-import dev.usetroupe.android.core.data.host.StoredRoute
-import dev.usetroupe.android.core.model.AgentId
-import dev.usetroupe.android.core.model.ConfigOptionCategory
-import dev.usetroupe.android.core.model.ConfigSelectEntry
 import dev.usetroupe.android.core.model.SessionConfigOption
+import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionMode
 import dev.usetroupe.android.core.model.SessionModeState
 import dev.usetroupe.android.core.model.SessionModel
 import dev.usetroupe.android.core.model.SessionModelState
-import dev.usetroupe.android.core.model.ContentBlock
-import dev.usetroupe.android.core.model.PersistedSessionStatus
-import dev.usetroupe.android.core.model.ProjectId
-import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
+import dev.usetroupe.android.core.net.ws.RequestFailure
+import dev.usetroupe.android.core.net.ws.WorkspaceHttp
+import dev.usetroupe.android.core.net.ws.WsResult
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.feature.hosts.HostsLogic.AddHostInput
 import dev.usetroupe.android.hosts.Account
@@ -92,10 +98,13 @@ import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import dev.usetroupe.android.session.SubagentStopResult
+import dev.usetroupe.android.ui.followLink
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonElement
@@ -388,10 +397,14 @@ class FakeHostsPort(
     val paired = mutableListOf<AddHostInput.PairingLink>()
     var openResult: OpenHostResult = OpenHostResult.Started
 
+    /** Runs while a computer is opened, as the grant request does. */
+    var opening: suspend (hostId: String) -> Unit = {}
+
     override suspend fun refreshFleet() = Unit
 
     override suspend fun open(hostId: String): OpenHostResult {
         opened += hostId
+        opening(hostId)
         return openResult
     }
 
@@ -417,6 +430,13 @@ class FakeHostsPort(
     override suspend fun remove(hostId: String): Boolean {
         hosts.value = hosts.value?.filterNot { it.hostId == hostId }
         return true
+    }
+
+    /** Computers this phone was removed on. */
+    val left = mutableListOf<String>()
+
+    override suspend fun leave(hostId: String) {
+        left += hostId
     }
 
     override suspend fun signOut() {
@@ -449,9 +469,17 @@ class FakeSignIn : SignInPort {
     }
 }
 
+/** A phone that keeps no chat list. */
+object NoSnapshots : HostSnapshots {
+    override suspend fun load(hostId: String): HostSnapshot? = null
+
+    override suspend fun save(hostId: String, snapshot: HostSnapshot) = Unit
+}
+
 class FakeSessions(workspace: HostWorkspace? = null, link: LinkState = LinkState.Connected(write = true)) : SessionPort {
     override val links = MutableStateFlow(if (workspace != null) mapOf(workspace.hostId to link) else emptyMap())
     override val activeHostId = MutableStateFlow(workspace?.hostId)
+    override val shownLink = followLink(links, activeHostId, onScreen = flowOf(true)) { Fixtures.NOW }
     override val workspace = MutableStateFlow(workspace)
     val visible = mutableListOf<Pair<String, List<SessionId>>>()
 
@@ -496,6 +524,9 @@ class FakeWorkspace(
     override val chatsLoaded = MutableStateFlow(true)
     override val agentEntries = MutableStateFlow(entries)
     override val cards = MutableStateFlow(false)
+    override var composerConnectors: FakeConnectors? = null
+    override var devices: DevicesApi? = null
+    override val cardsKnown = MutableStateFlow(true)
 
     /** Set to have the computer refuse the cards setting. */
     var refusesCards = false
@@ -509,11 +540,14 @@ class FakeWorkspace(
     override fun changesIn(folder: String): StateFlow<GitDiffStat?> = changes.getOrPut(folder) { MutableStateFlow(null) }
 
     override val noLayoutYet = MutableStateFlow(false)
+    override val movingChats = MutableStateFlow<Map<SessionId, AccountId>>(emptyMap())
+    override val restartingChats = MutableStateFlow<Set<SessionId>>(emptySet())
 
     /** `setPinned` and `setArchived` calls, and what the computer says to them. */
     val pins = mutableListOf<Pair<String, Boolean>>()
     val archives = mutableListOf<Pair<String, Boolean>>()
     var placeResult: PlaceResult = PlaceResult.Saved
+    var archiveGate: CompletableDeferred<Unit>? = null
 
     override suspend fun setPinned(chatId: SessionId, pinned: Boolean): PlaceResult {
         pins += chatId.value to pinned
@@ -523,6 +557,7 @@ class FakeWorkspace(
 
     override suspend fun setArchived(chatId: SessionId, archived: Boolean): PlaceResult {
         archives += chatId.value to archived
+        archiveGate?.await()
         if (placeResult == PlaceResult.Saved) place(chatId) { it.copy(archivedAt = if (archived) Fixtures.NOW else null) }
         return placeResult
     }
@@ -559,6 +594,21 @@ class FakeWorkspace(
     val newChats = mutableListOf<Pair<Project?, String>>()
     val stops = mutableListOf<String>()
     val answers = mutableListOf<Pair<String, String?>>()
+    var permissionResult: PermissionResult = PermissionResult.Answered
+
+    /** Set: the answers of this phone reach the computer, and its reply waits for this. */
+    var replies: CompletableDeferred<Unit>? = null
+
+    /** `answerInstall` calls as (request id, answer). */
+    val installAnswers = mutableListOf<Pair<String, InstallAnswer>>()
+    var installResult: InstallAnswerResult = InstallAnswerResult.Sent
+
+    override suspend fun answerInstall(card: InstallCard, answer: InstallAnswer): InstallAnswerResult {
+        installAnswers += card.requestId to answer
+        replies?.await()
+        return installResult
+    }
+
     /** `answerQuestion` calls as (question id, values); null values is a cancel. */
     val questionAnswers = mutableListOf<Pair<String, List<String>?>>()
     var questionResult: QuestionResult = QuestionResult.Answered
@@ -597,7 +647,7 @@ class FakeWorkspace(
         refreshes++
     }
 
-    override suspend fun openTranscript(chatId: SessionId): StateFlow<TranscriptModel> = transcriptOf(chatId.value)
+    override suspend fun openTranscript(chatId: SessionId, hostAway: Boolean): StateFlow<TranscriptModel> = transcriptOf(chatId.value)
 
     override fun closeTranscript(chatId: SessionId, keep: Boolean) = Unit
 
@@ -615,6 +665,19 @@ class FakeWorkspace(
 
     /** Holds the answer to a [storedControls] read back. */
     var beforeStoredControls: suspend () -> Unit = {}
+
+    override val movingChats = MutableStateFlow<Map<SessionId, AccountId>>(emptyMap())
+
+    /** What the computer has of a chat that is not open, by session; one that is not here cannot be read. */
+    val tails = mutableMapOf<String, TranscriptModel>()
+
+    /** Runs before a [chatTail] is answered. */
+    var beforeTail: suspend (String) -> Unit = {}
+
+    override suspend fun chatTail(chatId: SessionId, messages: Int): TranscriptModel? {
+        beforeTail(chatId.value)
+        return tails[chatId.value]
+    }
 
     override suspend fun storedControls(chatId: SessionId): SessionControls? {
         beforeStoredControls()
@@ -796,16 +859,19 @@ class FakeWorkspace(
 
     override suspend fun answerPermission(requestId: String, agentId: AgentId?, optionId: String?): PermissionResult {
         answers += requestId to optionId
-        return PermissionResult.Answered
+        replies?.await()
+        return permissionResult
     }
 
     override suspend fun answerQuestion(questionId: String, agentId: AgentId?, values: List<String>?): QuestionResult {
         questionAnswers += questionId to values
+        replies?.await()
         return questionResult
     }
 
     override suspend fun respondElicitation(requestId: String, agentId: AgentId, reply: ElicitationReply): ElicitationResult {
         elicitationReplies += requestId to reply
+        replies?.await()
         return elicitationResult
     }
 
@@ -897,9 +963,11 @@ class FakeWorkspace(
         return deleteResult
     }
 
+    var closeResult: CloseResult = CloseResult.Closed
+
     override suspend fun closeChat(chatId: SessionId): CloseResult {
         closes += chatId.value
-        return CloseResult.Closed
+        return closeResult
     }
 
     override suspend fun setDefaultProject(projectId: ProjectId): SetDefaultResult {
@@ -910,8 +978,12 @@ class FakeWorkspace(
     val projectRenames = mutableListOf<Pair<String, String>>()
     var projectRenameResult: RenameProjectResult = RenameProjectResult.Renamed
 
+    /** Holds the answer of a project rename back. */
+    var projectRenameGate: CompletableDeferred<Unit>? = null
+
     override suspend fun renameProject(projectId: ProjectId, name: String): RenameProjectResult {
         projectRenames += projectId.value to name
+        projectRenameGate?.await()
         return projectRenameResult
     }
 

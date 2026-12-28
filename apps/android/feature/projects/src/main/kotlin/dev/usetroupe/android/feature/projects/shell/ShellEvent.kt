@@ -3,31 +3,35 @@ package dev.usetroupe.android.feature.projects.shell
 /**
  * What the shell's controls report. The screens are stateless: every tap becomes one of these and
  * a caller decides what happens to the data (open the chat, pick the project, store a rename).
- * Presentation state (which sheet is open, the search text, the rename draft) is applied by
+ * Presentation state (which sheet is open, the filter, the rename draft) is applied by
  * [ShellReducer] so the module is testable on its own. Tab switching and back belong to the app's
  * navigation, not to these events.
  */
 sealed interface ShellEvent {
-    /** A chip, or a row of the projects sheet. A project also becomes the active project. */
+    /** A pick in the sheet behind the header. A project also becomes the one every other tab shows. */
     data class SetFilter(val filter: ChatFilter) : ShellEvent
 
-    /** A long press on a project chip, or the project chip on Terminal, Files and GitHub. */
-    data object OpenProjects : ShellEvent
+    /** The app goes on in this project (the composer's pick, the files of a chat); "All chats" stays all chats. */
+    data class UseProject(val projectId: String) : ShellEvent
 
-    /** A long press on a row of the projects sheet: its actions view. */
+    /** The header of [tab]: what the app shows, which project and which computer. */
+    data class OpenScope(val tab: Tab = Tab.Chats) : ShellEvent
+
+    /** A long press on a project in the sheet: its actions view. */
     data class OpenProjectActions(val projectId: String) : ShellEvent
 
-    /** The Add project row: a note, since the phone cannot browse the computer's folders. */
-    data object OpenAddProjectNote : ShellEvent
-
-    /** The actions view's back, or the note's. */
-    data object ProjectsBack : ShellEvent
+    /** One view back in the sheet. */
+    data object ScopeBack : ShellEvent
 
     data class SetProjectDefault(val projectId: String) : ShellEvent
 
-    /** The computer chip. */
-    data object OpenComputers : ShellEvent
+    data object StartRenameProject : ShellEvent
 
+    data object CommitRenameProject : ShellEvent
+
+    data class SetHomeView(val view: HomeView) : ShellEvent
+
+    /** The sheet's gear: the computers in Settings. */
     data object OpenManageComputers : ShellEvent
 
     data class SelectHost(val hostId: String) : ShellEvent
@@ -42,16 +46,29 @@ sealed interface ShellEvent {
 
     data class SetSearch(val query: String) : ShellEvent
 
+    /** Null shows every chat but the archived ones. */
+    data class SetSearchFilter(val filter: SearchFilter?) : ShellEvent
+
     /** Scrim, drag, handle or system back on a sheet. */
     data object CloseSheet : ShellEvent
 
     data class SelectChat(val chatId: String) : ShellEvent
 
-    /** A long press on a chat row. */
-    data class OpenChatActions(val chatId: String) : ShellEvent
+    /** A long press on a chat row, or the dots in the chat on screen when [chatId] is null. */
+    data class OpenChatMenu(val chatId: String? = null) : ShellEvent
 
-    /** The chat top bar's ⋮: the actions of the chat on screen. */
-    data object OpenChatMenu : ShellEvent
+    /** The menu's More: the rarer rows in its place. */
+    data object MoreOfChatMenu : ShellEvent
+
+    data class SetPinned(val chatId: String, val pinned: Boolean) : ShellEvent
+
+    /** The menu's Archive and Unarchive, and a row swiped away. */
+    data class SetArchived(val chatId: String, val archived: Boolean) : ShellEvent
+
+    /** The toast's Undo; it does nothing once another computer than [hostId] shows. */
+    data class UndoArchive(val chatId: String, val hostId: String) : ShellEvent
+
+    data class MarkChatRead(val chatId: String) : ShellEvent
 
     data object StartRenameChat : ShellEvent
 
@@ -82,6 +99,12 @@ sealed interface ShellEvent {
     /** A first-day starter: New chat with [text] filled in, nothing sent. */
     data class StartFromStarter(val text: String) : ShellEvent
 
+    /** Opens New chat on [projectId], or for a quick chat when null. */
+    data class NewTask(val projectId: String?) : ShellEvent
+
+    /** Reach the computer now, not at the app's next own try. */
+    data object TryAgain : ShellEvent
+
     /** The toast's close button, or its timer. */
     data object DismissToast : ShellEvent
 }
@@ -93,47 +116,49 @@ sealed interface ShellEvent {
  */
 object ShellReducer {
     fun reduce(state: ShellUiState, event: ShellEvent): ShellUiState {
-        val actions = state.sheet as? ShellSheet.ChatActions
         val menu = state.sheet as? ShellSheet.ChatMenu
-        val projects = state.sheet as? ShellSheet.Projects
+        val scope = state.sheet as? ShellSheet.Scope
         return when (event) {
             is ShellEvent.SetFilter -> state.copy(filter = event.filter, sheet = null)
-            ShellEvent.OpenProjects -> state.copy(sheet = ShellSheet.Projects())
-            is ShellEvent.OpenProjectActions -> state.copy(sheet = ShellSheet.Projects(actionsFor = event.projectId))
-            ShellEvent.OpenAddProjectNote -> state.copy(sheet = ShellSheet.Projects(addNote = true))
-            ShellEvent.ProjectsBack -> if (projects == null) state else state.copy(sheet = ShellSheet.Projects())
+            is ShellEvent.UseProject -> if (state.filter == ChatFilter.All) state else state.copy(filter = ChatFilter.Project(event.projectId))
+            is ShellEvent.OpenScope -> state.copy(sheet = ShellSheet.Scope(event.tab))
+            is ShellEvent.OpenProjectActions -> if (scope == null || !state.canWrite) state else state.copy(sheet = scope.copy(actionsFor = event.projectId))
+            ShellEvent.ScopeBack -> when {
+                scope == null -> state
+                scope.renameDraft != null -> state.copy(sheet = scope.copy(renameDraft = null))
+                else -> state.copy(sheet = scope.copy(actionsFor = null))
+            }
+            ShellEvent.StartRenameProject -> {
+                val project = state.projects.firstOrNull { it.id == scope?.actionsFor } ?: return state
+                state.copy(sheet = scope?.copy(renameDraft = project.name))
+            }
             is ShellEvent.SetProjectDefault -> state
-            ShellEvent.OpenComputers -> state.copy(sheet = ShellSheet.Computers)
-            // The app opens Settings › Computers; the switch sheet closes under it.
-            ShellEvent.OpenManageComputers -> state.copy(sheet = null)
-            is ShellEvent.SelectHost, ShellEvent.AddHost, ShellEvent.OpenSettings -> state.copy(sheet = null)
-            ShellEvent.OpenSearch -> state.copy(sheet = null, search = "")
-            is ShellEvent.SetSearch -> state.copy(search = event.query)
+            is ShellEvent.SetHomeView -> state.copy(homeView = event.view)
+            ShellEvent.CommitRenameProject,
+            ShellEvent.OpenManageComputers,
+            is ShellEvent.SelectHost,
+            ShellEvent.AddHost,
+            ShellEvent.OpenSettings,
+            ShellEvent.OpenSearch,
+            -> state.copy(sheet = null)
+            // The search page keeps its own state, so typing in it leaves the shell alone.
+            is ShellEvent.SetSearch, is ShellEvent.SetSearchFilter -> state
             ShellEvent.CloseSheet -> state.copy(sheet = null)
             is ShellEvent.SelectChat -> state.copy(
                 sheet = null,
                 announcement = state.chats.firstOrNull { it.id == event.chatId }?.titleOrFallback,
             )
-            is ShellEvent.OpenChatActions -> state.copy(sheet = chatActions(state, event.chatId, onScreen = false))
-            ShellEvent.OpenChatMenu -> state.chatOnScreen?.let { state.copy(sheet = chatMenu(state, it)) } ?: state
-            ShellEvent.StartRenameChat -> when {
-                actions != null -> state.copy(sheet = actions.copy(renaming = true, renameDraft = actions.title))
-                // The menu's Rename opens the chat's actions sheet straight on its rename field.
-                menu != null -> state.copy(
-                    sheet = chatActions(state, menu.chatId, onScreen = true).copy(renaming = true, renameDraft = menu.title),
-                )
+            is ShellEvent.OpenChatMenu -> (event.chatId ?: state.chatOnScreen)?.let { state.copy(sheet = chatMenu(state, it)) } ?: state
+            ShellEvent.MoreOfChatMenu -> if (menu == null) state else state.copy(sheet = menu.copy(more = true))
+            ShellEvent.StartRenameChat -> if (menu == null) state else state.copy(sheet = menu.copy(renameDraft = menu.title))
+            is ShellEvent.ChangeRenameDraft -> when {
+                menu?.renameDraft != null -> state.copy(sheet = menu.copy(renameDraft = event.text))
+                scope?.renameDraft != null -> state.copy(sheet = scope.copy(renameDraft = event.text))
                 else -> state
             }
-            is ShellEvent.ChangeRenameDraft -> if (actions == null) {
-                state
-            } else {
-                state.copy(sheet = actions.copy(renameDraft = event.text))
-            }
-            ShellEvent.CommitRenameChat, ShellEvent.CancelRenameChat -> if (actions == null) {
-                state
-            } else {
-                state.copy(sheet = actions.copy(renaming = false, renameDraft = ""))
-            }
+            ShellEvent.CommitRenameChat, ShellEvent.CancelRenameChat,
+            is ShellEvent.SetPinned, is ShellEvent.SetArchived, is ShellEvent.UndoArchive, is ShellEvent.MarkChatRead,
+            -> state.copy(sheet = null)
             is ShellEvent.RequestDeleteChat -> {
                 val copy = deleteConfirmCopy(state.host?.name)
                 state.copy(
@@ -142,34 +167,21 @@ object ShellReducer {
                 )
             }
             ShellEvent.ConfirmDeleteChat, ShellEvent.CancelDeleteChat -> state.copy(confirm = null)
-            ShellEvent.CopyChatReference, ShellEvent.ReloadChat, ShellEvent.OpenTerminalHere, ShellEvent.OpenFiles -> state.copy(sheet = null)
-            ShellEvent.CloseChat -> state.copy(sheet = null, announcement = "Chat closed")
-            is ShellEvent.StartFromStarter -> state.copy(sheet = null)
+            ShellEvent.CopyChatReference, ShellEvent.ReloadChat, ShellEvent.OpenTerminalHere, ShellEvent.OpenFiles,
+            ShellEvent.CloseChat,
+            -> state.copy(sheet = null)
+            is ShellEvent.StartFromStarter, is ShellEvent.NewTask -> state.copy(sheet = null)
+            ShellEvent.TryAgain -> state
             ShellEvent.DismissToast -> state.copy(toast = null)
         }
     }
 
     private fun chatMenu(state: ShellUiState, chatId: String): ShellSheet.ChatMenu {
-        val chat = state.chats.firstOrNull { it.id == chatId }
+        val chat = state.chat(chatId)
         return ShellSheet.ChatMenu(
-            chatId = chatId,
+            chatId = chat?.id ?: chatId,
             title = chat?.titleOrFallback ?: state.title,
-            canRename = chat?.canRename ?: true,
-            canDelete = chat?.canDelete ?: true,
-            isOpen = chat?.open ?: true,
-            hasProject = chat?.projectId != null,
-        )
-    }
-
-    private fun chatActions(state: ShellUiState, chatId: String, onScreen: Boolean): ShellSheet.ChatActions {
-        val chat = state.chats.firstOrNull { it.id == chatId }
-        return ShellSheet.ChatActions(
-            chatId = chatId,
-            title = chat?.titleOrFallback ?: state.title,
-            canRename = chat?.canRename ?: true,
-            canDelete = chat?.canDelete ?: true,
-            isOpen = chat?.open ?: onScreen,
-            onScreen = onScreen,
+            live = chat == null || chat.open || chat.status == RowStatus.Working || chat.status == RowStatus.NeedsYou,
         )
     }
 }

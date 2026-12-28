@@ -23,7 +23,9 @@ wiring unit maps the session layer onto them and executes the events.
 | `RemotePolicyOffScreen` | `RemotePolicyOffUiState` | `RemotePolicyOffEvent` |
 | `OfflineHostScreen` | `OfflineHostUiState` | `OfflineHostEvent` |
 | `ConnectionBanner` | `ConnectionBannerUiState` | — (display only) |
-| `DeviceChangesBanner` | `DeviceChangesBannerUi` | `DeviceChangesEvent` |
+| `ComputersScreen`, `ComputerScreen` | `HostPickerUiState` | `HostPickerEvent` |
+| `DevicesScreen` | `DevicesUiState` | `DevicesEvent` |
+| `AddDeviceScreen` | `AddDeviceUiState` | `AddDeviceEvent` |
 | `BootLoadingScreen` | — | — |
 
 ## Rules

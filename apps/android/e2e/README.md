@@ -27,8 +27,15 @@ uses the fake ACP agent and a seeded project. Each user journey is a Maestro flo
      | `POST /chats/create?prompt=P&project=ID&subdir=D` | Makes a chat in project ID (alpha-app without one) whose first prompt is P; `subdir=composer-row-e2e` gives it the fake's modes, model and effort options. A turn still running after 5 s, such as one waiting on a permission, keeps running |
      | `GET /chats`, `POST /chats/rename`    | Lists the host's chats, or renames one as another device would    |
      | `POST /chats/archive?sessionId=S&archived=1` | Archives a chat as the desktop does; `archived=0` brings it back |
+     | `GET /chats/places`                   | The pins and the archive the host holds, and whether it has a layout for them |
      | `POST /server/restart?downMs=N`       | Kills the server, waits N ms, then starts it on the same state    |
      | `POST /server/stop`, `/server/start`  | Stops or starts the server                                        |
+     | `POST /devices/ask?name=N`            | Another device pairs and waits: `{name, code}` with the digits it shows |
+     | `POST /devices/standing?name=N`       | That device connects again: `{approval, access, refused}`         |
+     | `POST /repo/write?path=P`             | Adds a line to that file of alpha-app, as an agent would          |
+    | `POST /repo/check?title=T&committed=F&left=G` | Compares alpha-app's last commit (title, files) and its changed files on disk; a difference fails the flow |
+     | `POST /skills`                        | Whether the server lists skills over the socket (`{listed}`). The `settings` flow then expects the Skills row, or expects none |
+     | `POST /subagents?enabled=1&maxRunning=N` | The server's own subagent settings, `{enabled, maxRunning, maxDepth}`: once they are as asked, or after 5 s as they are then |
      | `POST /wait?ms=N`                     | Sleeps (Maestro has no sleep command)                             |
      | `POST /mark?flow=F&name=N`            | Adds a timestamp to `marks.jsonl` for the suite timers            |
      | `POST /gfx?action=reset`              | Runs `adb shell dumpsys gfxinfo <APP_ID> reset` on the runner, so frame stats start now |
@@ -67,9 +74,8 @@ The flows run on four emulators at once, so each job stays under its 20 minute b
 `shards.txt` says which job runs each flow, one line per flow: `<flow> <shard> <seconds>`.
 The `plan` job turns it into the job matrix (`shards.py plan`). Each shard has its own
 emulator, server fixture and fresh app install, so a flow should not depend on another
-flow having run first. Two exceptions live in `shards.py`, and `balance` keeps them:
-dead-ui runs right after chat-actions on the same fixture (`RUNS_AFTER`), and chat-open runs
-first on its shard, before any flow sends into the seeded chat (`RUNS_FIRST`). The
+flow having run first. One exception lives in `shards.py`, and `balance` keeps it: chat-open
+runs first on its shard, before any flow sends into the seeded chat (`RUNS_FIRST`). The
 `Maestro flows summary` job merges every shard into one table and fails when any shard
 failed or left no results.
 
@@ -78,6 +84,11 @@ failed or left no results.
 - To rebalance after adding flows, download the logs artifact of a green run and run
   `python3 -I apps/android/e2e/shards.py balance shard-*/results.tsv > apps/android/e2e/shards.txt`.
 - A dispatch with `-f flows=<names>` runs only those flows, in one job.
+- `notifications` sends a real push, so it needs the internet and Google's push service. It has
+  an emulator of its own that may fail without failing the round (`OUTSIDE` in `shards.py`,
+  `continue-on-error` in the workflow). A failure is a red job, a note in the summary and a
+  warning on the run; without results the round fails, as for any shard. Look at it before a release. Run by name, `-f flows=notifications`, it
+  counts like any other flow.
 
 Each lane screenshot in `android-e2e-screenshots`:
 
@@ -97,10 +108,10 @@ Each lane screenshot in `android-e2e-screenshots`:
 Every flow that pairs also saves `<flow>/settings-cleartext-on.png`.
 
 The `shell` flow runs right after `pair`. It covers the U02 shell: the tab bar, Settings
-from the avatar, a chat that needs you, the project chips, the one-line composer and back.
+from the avatar, a chat that needs you, the header's picks, the one-line composer and back.
 Its screenshots are `shell-home`, `composer-agent`, `tab-terminal`, `tab-files`,
 `tab-github`, `tab-chats`, `settings-avatar`, `needs-you`, `needs-you-open`,
-`needs-you-answered`, `chip-beta`, `chip-alpha`, `chip-all`, `composer-typed`,
+`needs-you-answered`, `show-beta`, `show-alpha`, `show-all`, `view-focus`, `view-projects`, `composer-typed`,
 `composer-reply`, `back-chat`, `back-tab`, `back-exit` and `back-relaunch`. Its review video
 is `shell/U02-review.mp4` in the logs artifact.
 
@@ -108,16 +119,22 @@ Flows after the lanes:
 
 | Flow           | Covers                                                    | Screenshots                                                                                     |
 | -------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `chat-actions` | A chat row's Rename, Close and Delete; host default (M4)  | see the flow's header comment                                                                   |
+| `chat-actions` | A chat's menu: Rename, Pin, Close and Delete; the default project (M4)  | see the flow's header comment                                                                   |
+| `swipe-archive` | V22: a row swiped away on Home, Undo, the same from the chat's menu, and Unarchive from search; the host has each | `swiped`, `undone`, `menu-archived`, `search-archived` |
 | `dead-ui`      | U01: a changed file opens its diff, a subagent opens as a chat, no row that does nothing | `diff`, `diff-next`, `subagent`, `subagent-back`, `more-sheet`, `switcher`, `drawer`; video `U01-review.mp4` in the logs artifact |
 | `terminal`     | U07b: the Terminal tab opens a real shell in alpha-app's folder, takes keys, Ctrl-C, an output flood and the exit | `terminal-list`, `terminal-snapshots`, `terminal-new`, `terminal-hello`, `terminal-ctrl-c`, `terminal-flood`, `terminal-exited`, `terminal-actions`, `terminal-list-after`; videos `U07b-review.mp4` and `U07b-review-exit.mp4` and `terminal/gfxinfo-flood.txt` in the logs artifact |
 | `chat-states`  | C1: a chat made on another device: its models in the chip and the Agent sheet, a markdown reply with a long URL, thinking, a failed turn, the idle strip, typing, and a JPEG attached from the photo picker | `states-markdown`, `states-markdown-2`, `states-agent-sheet`, `states-thinking`, `states-failed`, `states-strip-idle`, `states-composer-typing`, `states-attach`, `states-attach-sent`; video `C1-review.mp4` in the logs artifact |
 | `sent-attachments` | R7: a photo sent with a prompt shows as a tile, is still there after leaving and reopening the chat, opens full screen and closes; one picked in the composer opens before it is sent; one sent without words | `sent-photo`, `sent-photo-reopened`, `sent-photo-open`, `sent-preview`, `sent-photo-alone` |
 | `drafts`       | V08: a chat's words and photo and a project's words on Home come back after the app was killed; a sent message leaves none | `drafts-typed`, `drafts-back`, `drafts-sent`, `drafts-home`, `drafts-home-back` |
 | `steer`        | V08: "Send now" puts a queued message into the running turn, which goes on | `steer-queued`, `steer-sent`, `steer-reopened` |
-| `connect`      | U05: Welcome, pairing by link, the connected screen, a forced disconnect (strip after 10 s, recovered), 30 s out of reach (saved chats), back online | `connect-welcome`, `connect-pair-code`, `connect-paired`, `connect-reconnecting`, `connect-recovered`, `connect-offline`, `connect-back`; video `U05-review.mp4` in the logs artifact |
+| `connect`      | U05: Welcome, pairing by link, the connected screen, a forced disconnect (strip after 10 s, recovered), 30 s out of reach (Home keeps its list), back online | `connect-welcome`, `connect-pair-code`, `connect-paired`, `connect-reconnecting`, `connect-recovered`, `connect-offline`, `connect-back`; video `U05-review.mp4` in the logs artifact |
+| `devices`      | V33: a second device asks, the phone compares the code and approves it as View only, lets it make changes, removes it, rejects another, and makes a code for a new one | `devices-settings`, `devices-ask`, `devices-confirm`, `devices-in`, `devices-raise`, `devices-add` |
+| `notifications` | V16: the Notifications page asks Android when a switch goes on; with the app's process gone and the screen off, a real push shows on the lock screen without the command; a tap opens its chat; with the lock screen switches on, the banner and the shade offer Review and Reject and nothing that allows, and Reject answers the agent; a phone with a PIN that hides content shows neither title nor command | `notif-page`, `notif-permission`, `notif-on`, `lock-screen`, `shade`, `opened`, `banner`, `shade-buttons`, `answered`, `lock-hidden` |
 | `connectors-chat` | V04: a chat started on Home gets the host's connector that is on and that its agent can use, and opens again with the list as it is then | `connectors-chat`, `connectors-chat-reopened` |
+| `connectors-composer` | V15: a connector turned off behind the composer's + does not reach the chat that starts next; turned on again in that chat, Restart chat gives it to it | `connectors-page`, `connectors-off`, `connectors-old-list`, `connectors-restarted` |
+| `install-request` | V17: an agent asks to install a connector: declined, answered in your own words, and read and installed | `install-asked`, `install-typed`, `install-review`, `install-done` |
 | `launch-worktree` | V07: a chat starts in a new worktree from main, names its branch in the header, and the next New chat lists that worktree with the chat that uses it | `launch-work-on`, `launch-new-worktree`, `launch-worktree-chat`, `launch-worktree-listed` |
+| `agents-accounts` | V32: Settings opens Agents (the fake agents are ready), Accounts and usage with the first step of adding one, and Subagents, where one more may work at once. The server is asked after each change, and it goes back to what it was | `agents-list`, `agents-accounts`, `agents-add-account`, `subagents`, `subagents-five`, `subagents-off`, `subagents-row` |
 
 ### Terminal flow
 
@@ -179,18 +196,16 @@ not a gate:
 Selector notes:
 - Maestro text selectors are regular expressions. They match an element's whole text
   or content description, so use `(?s).*word.*` for "contains".
-- Use the accessibility labels from the Compose screens. Home: the computer chip
-  "Computer <name>, <status>, switch computer" (the ready marker, matched as
-  `(?s).*switch computer.*`), "Search chats", "Settings" (the avatar), the chips "All" and
-  "<project>, <n> chats", the tabs "Chats", "Terminal", "Files" and "GitHub", and the
+- Use the accessibility labels from the Compose screens. Home: "Search chats"
+  (the ready marker), the header "<title>. <computer>, branch <branch>. Change" (it opens the
+  sheet "Show": computers and projects; `common/show.yaml` picks there), "Settings" (the avatar), the tabs "Chats", "Terminal", "Files" and "GitHub", and the
   composer's "Start a task", its agent pill ("<model>. <effort>. <agent>", or "Default model.
   <agent>" while the model is not known) and "Start chat". A chat row
-  reads "<title>, <status>, <project>, <time>": a tap opens it, a long press
-  (`longPressOn`) opens its actions. A long press on a project chip opens the Projects
-  sheet. In a chat: "Back", "More options" (the chat's actions), "Message",
+  reads "<title>, <status>, <project>, <what it does>, <time>": a tap opens it, a long press
+  (`longPressOn`) opens its actions. In a chat: "Back", "Chat menu" (the chat's actions), "Message",
   "Send message" and "Cancel turn".
 - Sheets draw in the app's window, so the screen under a sheet stays in the hierarchy.
   Pick a sheet row with `below: "<sheet title>"` when the screen behind shows the same
-  label (a project chip and its Projects row both read "<project>, <n> chats").
+  label (a project is on Home's rows and in the sheet "Show").
 - A `runScript` path is relative to the flow file. That is `scripts/…` in a lane flow
   and `../scripts/…` in a file under `common/`.

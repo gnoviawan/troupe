@@ -5,13 +5,20 @@ appId: ${APP_ID}
 - runFlow: common/workspace.yaml
 - runFlow: common/open-settings.yaml
 - scrollUntilVisible:
-    element: "Copy connection log"
+    element: "About.*"
     direction: DOWN
-- tapOn: "Copy connection log"
+- tapOn: "About.*"
+- extendedWaitUntil:
+    visible: "Copy connection log.*"
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn: "Copy connection log.*"
 - extendedWaitUntil:
     visible: "Copied"
     timeout: 5000
 - takeScreenshot: copylog-copied
+- back
+- waitForAnimationToEnd
 - back
 - runFlow: common/open-seeded-chat.yaml
 - tapOn: "Message"

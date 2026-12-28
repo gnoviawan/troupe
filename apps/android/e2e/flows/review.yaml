@@ -22,26 +22,25 @@ onFlowComplete:
 - back
 - runFlow: common/open-settings.yaml
 - scrollUntilVisible:
-    element: "Copy connection log"
+    element: "About.*"
     direction: DOWN
-- scrollUntilVisible:
-    element: "Light"
-    direction: UP
-- tapOn: "Light"
-- waitForAnimationToEnd
-- tapOn: "Dark"
-- waitForAnimationToEnd
+- runFlow:
+    file: common/pick-theme.yaml
+    env:
+      THEME: "Light"
+- runFlow:
+    file: common/pick-theme.yaml
+    env:
+      THEME: "Dark"
 - back
 - waitForAnimationToEnd
 - runScript:
     file: scripts/control.js
     env:
       PATH_AND_QUERY: /server/stop
-- extendedWaitUntil:
-    visible: "Saved on this phone"
-    timeout: 60000
-- tapOn: "(?s).*Seeded chat from the fixture.*"
-# The reader opens oldest first; the review turn's reply ("[DONE after N chunks over 6-7s]")
+- runFlow: common/home-offline.yaml
+- tapOn: "(?s).*Seeded chat from the fixture, .*"
+# The chat opens at its end; the review turn's reply ("[DONE after N chunks over 6-7s]")
 # is the newest cached message. Its prompt can be missing: the cache keeps only the frames
 # the host streamed live, and the phone's own prompt is not always among them (M5 report,
 # follow-ups).

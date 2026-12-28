@@ -367,7 +367,8 @@ class AgentSwitches(
         val config = picker.entryForConfig(target.configId)?.config
             ?: return rollBack(chat.id, attempt, SwitchStep.Spawning, SwitchBlock.UnknownAgent(target.configId).reason, flow)
         val summary = handoff.build(
-            transcripts.observe(chat.id)?.value ?: TranscriptModel(chat.id),
+            // The user can have left the chat while the message waited for the chats it names.
+            transcripts.lastSeen(chat.id) ?: TranscriptModel(chat.id),
             chat.agentConfigId?.let(picker::entryForConfig)?.name,
             draft,
         )
@@ -407,6 +408,7 @@ class AgentSwitches(
         )
         val created = createReply.okOrNull() ?: return fail(chat.id, target, attempt, SwitchStep.Session, createReply, flow)
         val next = created.sessionId
+        connectors?.gave(next, agentId, launch)
 
         step(SwitchStep.Configured)
         picker.seed(next, agentId, created.models, created.modes, created.configOptions)

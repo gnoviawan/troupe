@@ -1,5 +1,5 @@
-# M5 lane 7: open a cached chat while the server is down. Pass: it renders read-only in the
-# offline screen's reader, with no composer (offline-chat.png).
+# M5 lane 7: open a chat while the server is down. Pass: it shows the messages this phone kept
+# and its composer says it cannot send (offline-chat.png).
 appId: ${APP_ID}
 onFlowComplete:
   # The server comes back even when a step fails, so later lanes find it up.
@@ -9,12 +9,18 @@ onFlowComplete:
         PATH_AND_QUERY: /server/start
 ---
 - runFlow: common/offline-with-cache.yaml
-- tapOn: "(?s).*Seeded chat from the fixture.*"
-# The reader lists the cached messages oldest first; the newest is at its end.
-- scrollUntilVisible:
-    element: "(?s).*cached before the server stops.*"
-    direction: DOWN
+# After a restart nothing of the chat is in memory: what it shows comes from the phone's cache.
+- launchApp:
+    appId: ${APP_ID}
+    stopApp: true
+- runFlow: common/home.yaml
+- runFlow: common/home-offline.yaml
+- tapOn: "(?s).*Seeded chat from the fixture, .*"
+- extendedWaitUntil:
+    visible: "(?s).*cached before the server stops.*"
     timeout: 20000
-- assertVisible: "You"
+- extendedWaitUntil:
+    visible: "Can't send while offline"
+    timeout: 60000
 - takeScreenshot: offline-chat
 - tapOn: "Back"

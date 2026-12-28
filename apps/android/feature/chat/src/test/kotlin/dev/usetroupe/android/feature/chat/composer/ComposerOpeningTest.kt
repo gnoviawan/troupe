@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -36,6 +38,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
@@ -43,6 +46,7 @@ import androidx.compose.ui.unit.height
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.design.TroupeMotion
 import dev.usetroupe.android.core.design.TroupeTheme
 import org.junit.Assert.assertEquals
@@ -185,10 +189,37 @@ class ComposerOpeningTest {
         composeRule.runOnIdle { state = state.copy(busy = true, canSteer = true) }
         composeRule.onNodeWithContentDescription("Queue message").assertIsEnabled()
         composeRule.onNodeWithText("Steer").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Cancel turn").assertDoesNotExist()
+        composeRule.runOnIdle { back() }
+        composeRule.onNodeWithText("Steer").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Cancel turn").assertIsDisplayed()
+        field().performClick()
+        composeRule.runOnIdle { state = state.copy(canSteer = false) }
         composeRule.onNodeWithContentDescription("Cancel turn").assertIsDisplayed()
         composeRule.runOnIdle { state = state.copy(draft = ComposerDraft()) }
         composeRule.onNodeWithTag("composer-send").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("Cancel turn").assertIsDisplayed()
+    }
+
+    @Test
+    fun underARequestThereIsOnlySend() {
+        state = ComposerFakes.question.copy(busy = true, canSteer = true, draft = ComposerDraft("Keep both"))
+        chat()
+        field().performClick()
+        assertTrue(isOpen())
+        composeRule.onNodeWithContentDescription("Send message").assertIsEnabled()
+        composeRule.onNodeWithText("Steer").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Cancel turn").assertDoesNotExist()
+    }
+
+    /** Its answers are read and tapped while words are typed. */
+    @Test
+    fun aTapOnTheRequestLeavesTheCardOpen() {
+        state = ComposerFakes.question.copy(busy = true)
+        chat()
+        field().performClick()
+        composeRule.onNodeWithTag("question-card").performTouchInput { click(Offset(width / 2f, 4f)) }
+        assertTrue(isOpen())
     }
 
     private fun opensThenCloses(close: () -> Unit) {
@@ -269,6 +300,34 @@ class ComposerOpeningTest {
         assertTrue(!isOpen())
         composeRule.runOnIdle { state = state.reduce(ComposerEvent.Assist(AssistEvent.Attach(files.last()))) }
         assertTrue(isOpen())
+    }
+
+    @Test
+    fun aPickFromTheSheetGoesOnInTheOpenCard() {
+        state = state.copy(assist = state.assist.copy(local = AssistLocal(untouched = true)))
+        chat()
+        assertTrue(!isOpen())
+        composeRule.runOnIdle { state = state.reduce(ComposerEvent.Assist(AssistEvent.PickFile(FileMention("docs/guide.md", "/work/docs/guide.md")))) }
+        assertTrue(isOpen())
+    }
+
+    @Test
+    fun aTapOnTheLineGoesOnAtTheEndOfTheDraft() {
+        val words = List(12) { "line $it" }.joinToString("\n")
+        state = state.copy(draft = ComposerDraft(words, selectionStart = 0, selectionEnd = 0))
+        chat()
+        field().performClick()
+        composeRule.waitForIdle()
+        assertEquals(words.length, state.draft.caret)
+        val scroll = composeRule.onNodeWithTag("composer-input").fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue("its last line shows", scroll.value() > 0f && scroll.value() == scroll.maxValue())
+        field().performTextInput(" and on")
+        assertEquals("$words and on", state.draft.text)
+        // In the open card a tap puts the caret under the finger, as in any field.
+        composeRule.runOnIdle { state = state.copy(draft = ComposerDraft("Fix the footer")) }
+        field().performTouchInput { click(Offset(1f, centerY)) }
+        composeRule.waitForIdle()
+        assertEquals(0, state.draft.caret)
     }
 
     @Test

@@ -1,12 +1,15 @@
 # U04: decisions and the composer. Against the fake agent (tests/e2e/fake-longrun-agent.ts):
 # - `[ASK:permission]` asks for a tool permission; the decision card answers it with Allow once
 #   and the agent writes `[ANSWERED permission allow-once]`;
+# - own words under a decision answer it with no: the agent writes `[ANSWERED permission reject-once]`
+#   and the words go out as a message when that turn ends. The turn outlives the typing: its end takes
+#   the request along;
 # - `[ASK:question]` sends `_session/question` ("Which test suite should run?"); the question card
 #   answers "Unit tests" and the agent writes `[ANSWERED question unit]`;
 # - a message typed while that turn runs goes to the queue (Stop stays beside it);
 # - Stop ends the turn, then the queued prompt runs and is stopped too;
 # - a long press on the newest (stopped) reply opens the message actions.
-# Pass screenshots: approval, approval-answered, question, question-answered, queue-typing,
+# Pass screenshots: approval, approval-answered, approval-typed, question, question-answered, queue-typing,
 # queued, stopped, actions.
 appId: ${APP_ID}
 ---
@@ -34,6 +37,31 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     notVisible: "Cancel turn"
     timeout: 30000
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[ASK:permission][DURATION:75] U04 own words"
+- extendedWaitUntil:
+    visible: "Allow once"
+    timeout: 30000
+- tapOn: "Message"
+- inputText: "[REPLY:40] U04 run the unit tests instead"
+- assertVisible: "Allow once"
+- assertVisible: "Send message"
+- takeScreenshot: approval-typed
+- tapOn: "Send message"
+- extendedWaitUntil:
+    notVisible: "Allow once"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "(?s).*ANSWERED permission reject-once.*"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "(?s).*Replied to: .*U04 run the unit tests instead.*"
+    timeout: 120000
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 60000
 - runFlow:
     file: common/send.yaml
     env:

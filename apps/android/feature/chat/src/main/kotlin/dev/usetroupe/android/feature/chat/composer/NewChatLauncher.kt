@@ -126,10 +126,11 @@ fun HomeComposer(
     editor: ComposerEditor = PlainTextComposerEditor,
     voice: VoiceInput = rememberVoiceInput(state::dictationVocabulary),
     opening: ComposerOpening = rememberComposerOpening(),
+    placeholder: String = state.placeholder,
 ) {
     val toLauncher = launcherEvents(onEvent)
     Composer(
-        state = state.card(inputLabel = "Start a task"),
+        state = state.card(inputLabel = "Start a task").copy(placeholder = if (state.enabled) placeholder else state.placeholder),
         onEvent = { event ->
             if (event == ComposerCardEvent.Submit) opening.close()
             toLauncher(event)

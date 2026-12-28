@@ -7,15 +7,18 @@ import dev.usetroupe.android.core.data.workspace.GitFileStatus
 import dev.usetroupe.android.core.data.workspace.GitStatusEntry
 import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
+import dev.usetroupe.android.core.data.workspace.isTooOld
 import dev.usetroupe.android.feature.chat.files.FileBody
 import dev.usetroupe.android.feature.chat.work.ChangedFileStatus
 import dev.usetroupe.android.feature.projects.files.ChangeRowUi
-import dev.usetroupe.android.feature.projects.files.CommitButton
 import dev.usetroupe.android.feature.projects.files.Crumb
 import dev.usetroupe.android.feature.projects.files.FileRowUi
+import dev.usetroupe.android.feature.projects.files.GitAction
+import dev.usetroupe.android.feature.projects.files.GitHelp
 import dev.usetroupe.android.feature.projects.files.GitMark
+import dev.usetroupe.android.feature.projects.files.GitTrouble
 import dev.usetroupe.android.feature.projects.files.GitWord
-import dev.usetroupe.android.feature.projects.files.PushButton
+import dev.usetroupe.android.feature.projects.files.Tick
 import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -32,11 +35,14 @@ data class GitSnapshot(
     val entries: List<GitStatusEntry> = emptyList(),
     val stat: GitDiffStat? = null,
     val context: GitCommitContext? = null,
-)
+) {
+    val changes: List<FileChange> by lazy { CommitTicks.changes(entries) }
+}
 
 /** Pure mapping from the routes' answers to the Files screens' rows and words. */
 object FilesMapping {
     const val READ_ONLY = "This computer lets this phone read files but not change them."
+    const val NO_NAME = "the computer"
     const val NOT_A_REPO = "This folder is not a git repository."
 
     /** [path] relative to [root], "" for the root itself. */
@@ -105,7 +111,13 @@ object FilesMapping {
         return GitMark(word(entry.status), counts?.added ?: 0, counts?.removed ?: 0)
     }
 
-    fun changeCount(git: GitSnapshot): Int = git.entries.map { it.path }.distinct().size
+    /** Where the project's folder lies in its repository: "" at the top, else "apps/web/". */
+    fun prefix(checkout: Checkout, git: GitSnapshot): String = gitPath(repoRoot(checkout, git), checkout.root)?.let { "$it/" }.orEmpty()
+
+    fun ticks(checkout: Checkout, git: GitSnapshot, chosen: Map<String, ChosenTick>): Map<String, Tick> {
+        val prefix = prefix(checkout, git)
+        return CommitTicks.ticks(git.changes, chosen) { it.path.startsWith(prefix) }
+    }
 
     fun rows(checkout: Checkout, entries: List<FsEntry>, git: GitSnapshot, nowMs: Long): List<FileRowUi> {
         val repo = repoRoot(checkout, git)
@@ -123,20 +135,60 @@ object FilesMapping {
         }
     }
 
-    fun changeRows(git: GitSnapshot, staged: Boolean): List<ChangeRowUi> =
-        git.entries.filter { it.staged == staged }.map { entry ->
-            // diff-stat counts the working tree against HEAD, so both rows of a file share them.
-            val counts = git.stat?.files?.get(entry.path)
+    fun changeRows(checkout: Checkout, git: GitSnapshot, chosen: Map<String, ChosenTick>): List<ChangeRowUi> {
+        val prefix = prefix(checkout, git)
+        val ticks = ticks(checkout, git, chosen)
+        return git.changes.map { change ->
+            val inFolder = change.path.startsWith(prefix)
+            val choices = CommitTicks.choices(change, inFolder)
+            val tick = ticks.getValue(change.path)
+            val counts = git.stat?.files?.get(change.path)
+            val path = change.path.trimEnd('/')
             ChangeRowUi(
-                path = entry.path,
-                name = name(entry.path),
-                dir = parent(entry.path),
-                word = word(entry.status),
+                path = change.path,
+                name = name(path),
+                dir = parent(path),
+                word = word(change),
                 added = counts?.added ?: 0,
                 removed = counts?.removed ?: 0,
-                staged = staged,
+                tick = tick,
+                canTick = choices.size > 1,
+                canLeaveOut = Tick.Out in choices && Tick.In in choices,
+                note = when {
+                    change.isRepository -> "its own repository"
+                    tick == Tick.Part -> "staged in part"
+                    change.staged != null && change.unstaged != null -> "the whole file"
+                    change.staged == GitFileStatus.Renamed -> "old and new name go in together"
+                    !inFolder -> "outside this project"
+                    else -> null
+                },
             )
         }
+    }
+
+    /** What happened to the file as a whole: a new file someone also edited is still new. */
+    private fun word(change: FileChange): GitWord = when {
+        change.staged == null -> word(change.unstaged ?: GitFileStatus.Modified)
+        change.staged == GitFileStatus.Modified && change.unstaged == GitFileStatus.Deleted -> GitWord.Deleted
+        else -> word(change.staged)
+    }
+
+    /** Which side of a changed file its diff shows: what the commit takes, else what the folder has. */
+    fun diffsStaged(row: ChangeRowUi, git: GitSnapshot): Boolean =
+        row.tick == Tick.Part || git.entries.none { it.path == row.path && !it.staged }
+
+    /** What the header says after the computer: "main", "main, 1 ahead". */
+    fun branchLine(context: GitCommitContext?): String? {
+        val ctx = context ?: return null
+        val branch = ctx.branch ?: return "detached HEAD"
+        return listOfNotNull(branch, "${ctx.ahead} ahead".takeIf { ctx.ahead > 0 }, "${ctx.behind} behind".takeIf { ctx.behind > 0 }).joinToString(", ")
+    }
+
+    /** The first line that says something is the commit's title, the rest its description. */
+    fun splitMessage(message: String): Pair<String, String> {
+        val text = message.trim()
+        return text.substringBefore('\n').trim() to text.substringAfter('\n', "").trim()
+    }
 
     fun upstream(context: GitCommitContext?): String? = when {
         context == null -> null
@@ -148,32 +200,83 @@ object FilesMapping {
         else -> "Up to date with origin"
     }
 
-    fun commitButton(context: GitCommitContext?, stagedCount: Int, summary: String, busy: Boolean, readOnly: Boolean): CommitButton {
-        val label = context?.branch?.let { "Commit to $it" } ?: "Commit"
-        return CommitButton(label, enabled = stagedCount > 0 && summary.isNotBlank() && !busy && !readOnly)
+    /**
+     * The one button. It commits; with nothing written and something to push it pushes. A branch the
+     * remote does not have yet has no count, only "Publish"; next to changed files that is offered once
+     * the repository is known to have a remote ([hasRemote]).
+     */
+    fun action(context: GitCommitContext?, rows: List<ChangeRowUi>, message: String, hasRemote: Boolean): GitAction? {
+        val push = context?.takeIf { it.branch != null && it.hasHead }?.let { ctx ->
+            when {
+                ctx.hasUpstream && ctx.ahead > 0 ->
+                    GitAction.Push("Push ${ctx.ahead}", if (ctx.ahead == 1) "Push 1 commit" else "Push ${ctx.ahead} commits", enabled = true)
+                !ctx.hasUpstream && (rows.isEmpty() || hasRemote) -> GitAction.Push("Publish", "Publish ${ctx.branch}", enabled = true)
+                else -> null
+            }
+        }
+        if (rows.isEmpty()) return push
+        if (message.isBlank() && push != null) return push
+        return GitAction.Commit(enabled = message.isNotBlank() && rows.any { it.tick != Tick.Out })
     }
 
-    /** Push with its count, Publish branch for a branch with no upstream, nothing on a detached HEAD (`commands.rs:903-928`). */
-    fun pushButton(context: GitCommitContext?, busy: Boolean, readOnly: Boolean): PushButton? {
-        val ctx = context ?: return null
-        if (ctx.branch == null || !ctx.hasHead) return null
-        if (!ctx.hasUpstream) return PushButton("Publish branch", enabled = !busy && !readOnly)
-        return if (ctx.ahead > 0) PushButton("Push ${ctx.ahead}", enabled = !busy && !readOnly) else PushButton("Up to date", enabled = false)
-    }
-
-    /** A failed push in words with the next step (mockup `f-changes`); the host has no pull route, so "pull" is on the computer. */
-    fun pushFailure(message: String): String {
-        val m = message.lowercase(Locale.ROOT)
-        return when {
-            "authentication" in m || "could not read username" in m || "permission denied" in m || "403" in m ->
-                "Push failed: the computer is not signed in to the remote. Sign in on the computer, then push again."
-            "rejected" in m || "non-fast-forward" in m || "fetch first" in m ->
-                "Push failed: the remote has commits this branch doesn't. Pull on the computer first, then push."
-            "no configured push destination" in m || "does not appear to be a git repository" in m || "no such remote" in m ->
-                "Push failed: this repository has no remote to push to."
-            else -> "Push failed: ${message.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: message}. Try again."
+    /** Why a commit did not happen, null when it did. Every one of these leaves the files as they were. */
+    fun commitTrouble(result: CommitResult, computer: String): GitTrouble? = when (result) {
+        CommitResult.Done -> null
+        CommitResult.Moved -> GitTrouble("Files changed on $computer in the meantime. Check the ticks, then commit again.")
+        is CommitResult.OtherBranch -> otherBranch(result.now, computer, "committed")
+        CommitResult.NoRoot -> GitTrouble("${first(computer)} did not say where this repository starts, so nothing was committed.")
+        is CommitResult.Conflict -> GitTrouble("${name(result.path)} has a merge conflict. Solve it on $computer first.", GitHelp.Terminal)
+        is CommitResult.NotAdded -> GitTrouble("${name(result.path)} could not be added. Leave it out, then commit again.")
+        is CommitResult.Failed -> {
+            val text = result.failure.message
+            when {
+                result.failure.code == WorkspaceCodes.UNREACHABLE && result.path == null ->
+                    GitTrouble("${first(computer)} did not answer. Look at Git history before you commit again.")
+                result.failure.code == WorkspaceCodes.UNREACHABLE -> GitTrouble("${first(computer)} did not answer. Nothing was committed.")
+                "unmerged files" in text || "unresolved conflict" in text ->
+                    GitTrouble("Some files have merge conflicts. Solve them on $computer first.", GitHelp.Terminal)
+                "tell me who you are" in text || "unable to auto-detect email" in text ->
+                    GitTrouble("Git on $computer does not know who you are. Set your name and email there, then commit again.", GitHelp.Terminal)
+                result.path != null -> GitTrouble("Couldn't add ${name(result.path)}. Nothing was committed.\n${firstLines(text)}")
+                else -> GitTrouble("Couldn't commit.\n${firstLines(text)}")
+            }
         }
     }
+
+    /** The header shows [now] by then. */
+    fun otherBranch(now: String?, computer: String, done: String): GitTrouble =
+        GitTrouble("${first(computer)} is on ${now ?: "no branch"} now, so nothing was $done.")
+
+    /** Why a push did not arrive, with the next step. The computer has no pull route, so "pull" happens in its terminal. */
+    fun pushTrouble(failure: WorkspaceResult.Failed, branch: String, computer: String): GitTrouble {
+        val m = failure.message.lowercase(Locale.ROOT)
+        return when {
+            failure.code == WorkspaceCodes.UNREACHABLE -> GitTrouble("${first(computer)} did not answer. Push again when it does.")
+            "could not read username" in m || "authentication failed" in m || "permission denied" in m || "403" in m ->
+                GitTrouble("${first(computer)} is not signed in to the remote. Sign in there, then push again.", GitHelp.Terminal)
+            "non-fast-forward" in m || "fetch first" in m ->
+                GitTrouble("Origin has commits that $branch does not have. Pull them on $computer, then push again.", GitHelp.Terminal)
+            "no configured push destination" in m || "does not appear to be a git repository" in m || "no such remote" in m ->
+                GitTrouble("This repository has no remote to push to. Add one on $computer.", GitHelp.Terminal)
+            else -> GitTrouble("Couldn't push.\n${firstLines(failure.message)}", GitHelp.Terminal)
+        }
+    }
+
+    /** Why the folder or Git could not be read. */
+    fun unread(failure: WorkspaceResult.Failed, computer: String): String = when {
+        failure.isTooOld() -> "${first(computer)} runs an older Troupe. Update it to see its files here."
+        failure.code == WorkspaceCodes.UNREACHABLE -> "${first(computer)} did not answer."
+        failure.message.contains("not a git repository", ignoreCase = true) -> NOT_A_REPO
+        else -> failure.message
+    }
+
+    /** Beside what was read before, when a new read got no answer although the computer is connected. */
+    fun stale(computer: String): String = "${first(computer)} did not answer. This list may be old."
+
+    /** A computer without a known name is "the computer", which starts a sentence with a capital. */
+    private fun first(computer: String): String = if (computer == NO_NAME) "The computer" else computer
+
+    private fun firstLines(message: String): String = message.lineSequence().filter { it.isNotBlank() }.take(6).joinToString("\n") { it.trimEnd() }
 
     /**
      * Local branches and how many remote ones `git branch -a --format=%(refname:short)` listed

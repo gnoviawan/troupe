@@ -2,9 +2,12 @@ package dev.usetroupe.android.session
 
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
 import dev.usetroupe.android.core.data.connectors.HostConnectors
+import dev.usetroupe.android.core.data.connectors.InstallAnswer
+import dev.usetroupe.android.core.data.connectors.InstallAnswerResult
 import dev.usetroupe.android.core.data.domain.AccountMoves
 import dev.usetroupe.android.core.data.domain.AccountsRepository
 import dev.usetroupe.android.core.data.domain.AccountsState
+import dev.usetroupe.android.core.data.domain.AgentSetup
 import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.MoveResult
 import dev.usetroupe.android.core.data.domain.SwitchBlock
@@ -16,12 +19,13 @@ import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
-import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.DeleteResult
+import dev.usetroupe.android.core.data.domain.DevicesApi
 import dev.usetroupe.android.core.data.domain.ElicitationReply
 import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
+import dev.usetroupe.android.core.data.domain.InstallCard
 import dev.usetroupe.android.core.data.domain.HostDomain
 import dev.usetroupe.android.core.data.domain.HostLink
 import dev.usetroupe.android.core.data.domain.ListAnswer
@@ -32,20 +36,23 @@ import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.PlaceResult
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
+import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionResult
+import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
-import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.domain.StopResult
+import dev.usetroupe.android.core.data.domain.SubagentSettingsRepository
 import dev.usetroupe.android.core.data.domain.SubmitResult
+import dev.usetroupe.android.core.data.domain.TranscriptFold
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.pageTail
-import dev.usetroupe.android.core.data.workspace.BugReportApi
 import dev.usetroupe.android.core.data.github.GithubApi
 import dev.usetroupe.android.core.data.github.HttpGithubApi
+import dev.usetroupe.android.core.data.workspace.BugReportApi
 import dev.usetroupe.android.core.data.workspace.CardToolsApi
 import dev.usetroupe.android.core.data.workspace.GitDiffStat
 import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
@@ -60,11 +67,12 @@ import dev.usetroupe.android.core.model.ChatDetail
 import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
-import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.StopSubagentPayload
+import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -72,6 +80,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
@@ -104,6 +113,9 @@ interface HostWorkspace {
     /** The computer's connectors: list, catalog, installs, sign-in and restarts; null where there is no computer to ask. */
     val connectors: HostConnectors? get() = null
 
+    /** The same, as the composer uses them. */
+    val composerConnectors: ComposerConnectors? get() = null
+
     /** The project's branches and worktrees (`/worktree/`); null where no host answers them. */
     val worktrees: WorktreeApi? get() = null
 
@@ -119,8 +131,14 @@ interface HostWorkspace {
     /** Whether replies draw their `openui` blocks as cards: one setting for every device of this computer. */
     val cards: StateFlow<Boolean>
 
+    /** The computer has said how [cards] is set; until then it is only the default. */
+    val cardsKnown: StateFlow<Boolean> get() = Known
+
     /** False when the computer did not save it. */
     suspend fun setCards(on: Boolean): Boolean
+
+    /** Who may open this computer; null where no host answers it. */
+    val devices: DevicesApi? get() = null
 
     /** What each chat asks, does and last said, while someone collects it; empty on an older computer. */
     val chatDetails: StateFlow<Map<SessionId, ChatDetail>> get() = MutableStateFlow(emptyMap())
@@ -151,7 +169,8 @@ interface HostWorkspace {
     /** Re-reads what has no watch: the chat index, live agents and the agent catalog. */
     suspend fun refresh()
 
-    suspend fun openTranscript(chatId: SessionId): StateFlow<TranscriptModel>
+    /** With [hostAway] a chat this phone kept shows at once, and catches up when the computer is back. */
+    suspend fun openTranscript(chatId: SessionId, hostAway: Boolean = false): StateFlow<TranscriptModel>
 
     /** [keep] leaves the messages in memory, so the next [openTranscript] shows them at once. */
     fun closeTranscript(chatId: SessionId, keep: Boolean = true)
@@ -219,6 +238,10 @@ interface HostWorkspace {
      */
     suspend fun respondElicitation(requestId: String, agentId: AgentId, reply: ElicitationReply): ElicitationResult
 
+    /** Answers an agent that asks to install a connector (`answer_mcp_install`). */
+    suspend fun answerInstall(card: InstallCard, answer: InstallAnswer): InstallAnswerResult =
+        connectors?.requests?.answer(card, answer) ?: InstallAnswerResult.Failed(null, null)
+
     /**
      * [effort] is the agent's thought-level option id and the picked value. The host echoes the first
      * prompt under [turnId]. [cwd] is the worktree the chat runs in, null for the project's folder.
@@ -243,6 +266,9 @@ interface HostWorkspace {
      * [controls] has them only for a chat this phone opened; null when the host kept none.
      */
     suspend fun storedControls(chatId: SessionId): SessionControls? = null
+
+    /** The last [messages] messages of [chatId] without opening it; null when the computer has none to give. */
+    suspend fun chatTail(chatId: SessionId, messages: Int): TranscriptModel? = null
 
     suspend fun reopen(chat: ChatSummary): ReopenResult
 
@@ -300,9 +326,19 @@ interface HostWorkspace {
     /** Puts [chatId] on [to], one of the [ChatLimit.alternatives] of [limit], and has its agent go on. */
     suspend fun goOn(chatId: SessionId, limit: ChatLimit, to: AccountId): MoveResult =
         accountMoves?.goOn(chatId, limit, to) ?: MoveResult.Failed(null)
+
+    /** Installs agents and signs them in; null in a fake that has none. */
+    val agentSetup: AgentSetup? get() = null
+
+    /** What agents may start themselves; null in a fake that has none. */
+    val subagentSettings: SubagentSettingsRepository? get() = null
+
+    /** Reads the agents of the computer again, after one was added there. */
+    suspend fun refreshAgents() = Unit
 }
 
 private val NO_CATALOGS: StateFlow<Map<String, SessionControls>> = MutableStateFlow(emptyMap())
+private val Known: StateFlow<Boolean> = MutableStateFlow(true)
 
 /** What `stop_subagent` answered. */
 sealed interface SubagentStopResult {
@@ -331,8 +367,13 @@ class DomainWorkspace(
     override val linkPreviews: LinkPreviewApi = LinkPreviewApi(http)
     override val cardTools: CardToolsApi = CardToolsApi(http)
     override val connectors: HostConnectors get() = domain.connectors
+    override val composerConnectors: ComposerConnectors by lazy { HostComposerConnectors(domain.connectors, domain.agents) }
     override val accounts: AccountsRepository get() = domain.accounts
     override val accountMoves: AccountMoves get() = domain.moves
+    override val agentSetup: AgentSetup get() = domain.setup
+    override val subagentSettings: SubagentSettingsRepository get() = domain.subagents
+
+    override suspend fun refreshAgents() = domain.picker.refresh()
 
     override fun limit(chatId: SessionId): Flow<ChatLimit?> = domain.limits.of(chatId)
 
@@ -344,8 +385,11 @@ class DomainWorkspace(
     override suspend fun askAgent(project: Project, entry: ComposerAgentEntry): AskResult = domain.actions.askControls(project, entry)
 
     override val cards: StateFlow<Boolean> get() = domain.settings.cards
+    override val cardsKnown: StateFlow<Boolean> get() = domain.settings.loaded
 
     override suspend fun setCards(on: Boolean): Boolean = domain.settings.setCards(on)
+
+    override val devices: DevicesApi get() = domain.devices
 
     override val chatDetails: StateFlow<Map<SessionId, ChatDetail>> get() = domain.chatDetails.details
 
@@ -369,10 +413,12 @@ class DomainWorkspace(
         domain.chats.refresh()
         domain.agents.refresh()
         domain.picker.refresh()
+        domain.devices.refresh()
+        domain.setup.endLeftovers()
     }
 
-    override suspend fun openTranscript(chatId: SessionId): StateFlow<TranscriptModel> =
-        domain.transcript.open(chatId, domain.agents.agentFor(chatId)?.id)
+    override suspend fun openTranscript(chatId: SessionId, hostAway: Boolean): StateFlow<TranscriptModel> =
+        domain.transcript.open(chatId, domain.agents.agentFor(chatId)?.id, hostAway)
 
     override fun closeTranscript(chatId: SessionId, keep: Boolean) = domain.transcript.close(chatId, keep)
 
@@ -451,6 +497,9 @@ class DomainWorkspace(
     // Not seeded into the picker: held controls win over a page, so a stale one would stick.
     override suspend fun storedControls(chatId: SessionId): SessionControls? =
         link.pageTail(chatId, limit = 1)?.let { SessionControls(models = it.models, modes = it.modes, configOptions = it.configOptions.orEmpty()) }
+
+    override suspend fun chatTail(chatId: SessionId, messages: Int): TranscriptModel? =
+        link.pageTail(chatId, limit = messages)?.let { withContext(Dispatchers.Default) { TranscriptFold.fromHistory(chatId, it) } }
 
     override suspend fun reopen(chat: ChatSummary): ReopenResult = domain.actions.openChat(chat)
 

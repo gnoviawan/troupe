@@ -13,6 +13,7 @@ import dev.usetroupe.android.core.data.session.LaunchPicksStore
 import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.hosts.HostsPort
 import dev.usetroupe.android.nav.LastPlaceStore
+import dev.usetroupe.android.notifications.Notifications
 import dev.usetroupe.android.session.SessionPort
 import dev.usetroupe.android.terminal.InMemoryTerminalNotes
 import dev.usetroupe.android.terminal.TerminalNotes
@@ -51,6 +52,9 @@ interface AppGraph {
 
     /** The language the user dictates in. */
     val dictation: DictationSettings get() = DefaultDictation
+
+    /** Messages from the computers while the app is closed; the benchmark graphs have none. */
+    val notifications: Notifications get() = Notifications.None
 
     /** The agent, model, effort and mode last picked in each project. */
     val launchPicks: LaunchPicksStore get() = InMemoryLaunchPicksStore()

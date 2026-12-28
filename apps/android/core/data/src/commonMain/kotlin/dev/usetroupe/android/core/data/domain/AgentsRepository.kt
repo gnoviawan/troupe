@@ -43,6 +43,8 @@ data class LiveAgent(
         backgroundCommands?.let { HeldBackgroundCommands(id, it.revision, it.sessions[chat.value].orEmpty()) }
 }
 
+private fun LiveAgent.runs(config: String): Boolean = configId == config || namespace == CONFIG_NAMESPACE_PREFIX + config
+
 /** How a chat with no live agent is reopened (`acp-resume-policy.ts:24-30`). */
 enum class ReopenMethod { Resume, Load, Local }
 
@@ -70,6 +72,13 @@ class AgentsRepository(
 
     /** By config: which agents, also those still to come, no new chat joins. */
     private val apart = MutableStateFlow<Map<String, (LiveAgent) -> Boolean>>(emptyMap())
+
+    /** By its command: a sign-in agent whose start is not answered, and the agents its config had before. */
+    private val signIns = MutableStateFlow<Map<String, SignInStart>>(emptyMap())
+
+    private class SignInStart(val configId: String, val before: Set<AgentId>) {
+        fun mayBe(agent: LiveAgent): Boolean = agent.runs(configId) && agent.id !in before
+    }
 
     /** The host does not say which account an agent runs on; this is what an account change on this phone found out. */
     private val accounts = MutableStateFlow<Map<AgentId, AccountId>>(emptyMap())
@@ -128,6 +137,9 @@ class AgentsRepository(
         openedOn[chat] = agent
     }
 
+    /** Whether this phone started or opened [chat] on an agent, which may be gone by now. */
+    internal fun hasOpened(chat: SessionId): Boolean = chat in openedOn
+
     /** The account [agent] runs on, when this phone knows it. It never changes while the agent lives. */
     internal fun accountOf(agent: AgentId): AccountId? = accounts.value[agent]
 
@@ -135,7 +147,25 @@ class AgentsRepository(
     internal fun noteAccount(agent: AgentId, account: AccountId) = accounts.update { if (agent in it) it else it + (agent to account) }
 
     /** The live agent started from a stored config, if any: reuse it instead of spawning. */
-    fun agentForConfig(configId: String): LiveAgent? = _agents.value.firstOrNull { it.runs(configId) && it.id !in retired.value }
+    fun agentForConfig(configId: String): LiveAgent? = _agents.value.firstOrNull { agent ->
+        agent.runs(configId) && agent.id !in retired.value && signIns.value.values.none { it.mayBe(agent) }
+    }
+
+    /**
+     * [start] starts an agent of [configId] for a sign-in, which ends it again: no new chat joins it. It
+     * can be in the list before the start is answered, so until [signInAnswered] none joins any agent
+     * that comes up from now on.
+     */
+    internal fun signInStarts(start: String, configId: String) {
+        val before = _agents.value.filter { it.runs(configId) }.map { it.id }.toSet()
+        signIns.update { it + (start to SignInStart(configId, before)) }
+    }
+
+    /** @param agent null when [start] started none */
+    internal fun signInAnswered(start: String, agent: AgentId?) {
+        if (agent != null) retired.update { it + agent }
+        signIns.update { it - start }
+    }
 
     /** Keeps [configId]'s live agents that match [which] for the chats they have: no new chat joins them. */
     fun retire(configId: String, which: (LiveAgent) -> Boolean) {
@@ -148,8 +178,6 @@ class AgentsRepository(
         apart.update { it + (configId to which) }
         setApart(_agents.value)
     }
-
-    private fun LiveAgent.runs(config: String): Boolean = configId == config || namespace == CONFIG_NAMESPACE_PREFIX + config
 
     /** The request that reopens [chat] with [agentId], or null when the agent cannot replay history. */
     fun reopenRequest(agent: LiveAgent): WsRequestType? = when (reopenMethod(agent.capabilities)) {

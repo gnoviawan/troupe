@@ -1,6 +1,8 @@
 package dev.usetroupe.android.session
 
 import dev.usetroupe.android.core.data.domain.HostDomain
+import dev.usetroupe.android.core.data.domain.HostSnapshots
+import dev.usetroupe.android.core.data.session.SignInAgents
 import dev.usetroupe.android.core.data.domain.TranscriptCache
 import dev.usetroupe.android.core.data.session.HostSessionManager
 import dev.usetroupe.android.core.data.session.HostStatus
@@ -8,9 +10,12 @@ import dev.usetroupe.android.core.data.session.requestChanges
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.ui.HandoffMapping
+import dev.usetroupe.android.ui.ShownLink
+import dev.usetroupe.android.ui.followLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -24,6 +29,9 @@ interface SessionPort {
     /** One [LinkState] per started host. */
     val links: StateFlow<Map<String, LinkState>>
     val activeHostId: StateFlow<String?>
+
+    /** The link to the shown host and how far its drop has come: one count for every header and the offline page. */
+    val shownLink: Flow<ShownLink>
 
     /** The shown host's repositories, once its connection object exists. */
     val workspace: StateFlow<HostWorkspace?>
@@ -56,7 +64,10 @@ interface SessionPort {
 class AppSessions(
     private val manager: HostSessionManager,
     private val cacheFor: (String) -> TranscriptCache?,
+    private val snapshots: HostSnapshots,
+    private val signIns: SignInAgents = SignInAgents(),
     private val scope: CoroutineScope,
+    clock: () -> Long = System::currentTimeMillis,
 ) : SessionPort {
     private val workspaces = LinkedHashMap<String, Pair<DomainWorkspace, CoroutineScope>>()
 
@@ -65,6 +76,9 @@ class AppSessions(
         .stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     override val activeHostId: StateFlow<String?> get() = manager.activeHostId
+
+    override val shownLink: StateFlow<ShownLink> =
+        followLink(links, manager.activeHostId, manager.onScreen, clock).stateIn(scope, SharingStarted.Eagerly, ShownLink(link = null))
 
     private val changes = DeviceChangesStore(manager.states, manager::requestChanges, scope)
 
@@ -104,7 +118,16 @@ class AppSessions(
         workspaces[hostId]?.let { return it.first }
         val child = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[kotlinx.coroutines.Job]))
         val link = ManagerHostLink(manager, hostId)
-        val domain = HostDomain(link, child, hostId, cacheFor(hostId), handoff = HandoffMapping, deviceId = { deviceIdOn(hostId) })
+        val domain = HostDomain(
+            link,
+            child,
+            hostId,
+            cacheFor(hostId),
+            handoff = HandoffMapping,
+            snapshots = snapshots,
+            signIns = signIns,
+            deviceId = { deviceIdOn(hostId) },
+        )
         val workspace = DomainWorkspace(hostId, domain, link)
         workspaces[hostId] = workspace to child
         if (links.value[hostId] is LinkState.Connected) child.launch { workspace.refresh() }

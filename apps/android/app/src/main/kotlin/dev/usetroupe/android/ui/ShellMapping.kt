@@ -6,12 +6,15 @@ import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.host.SavedHost
+import dev.usetroupe.android.core.model.ChatTurnEnd
 import dev.usetroupe.android.core.model.PersistedSessionStatus
+import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
 import dev.usetroupe.android.feature.hosts.HostRowUi
 import dev.usetroupe.android.feature.hosts.HostStatusWord
 import dev.usetroupe.android.feature.hosts.HostsLogic
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
+import dev.usetroupe.android.feature.projects.shell.ChatHold
 import dev.usetroupe.android.feature.projects.shell.ComposerTarget
 import dev.usetroupe.android.feature.projects.shell.HomeChat
 import dev.usetroupe.android.feature.projects.shell.HostEntry
@@ -23,6 +26,9 @@ import dev.usetroupe.android.feature.settings.ComputerStatus
 import dev.usetroupe.android.feature.settings.SettingsComputer
 import dev.usetroupe.android.hosts.FleetSnapshot
 import dev.usetroupe.android.session.LinkState
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import dev.usetroupe.android.feature.projects.shell.HostStatus as ShellHostStatus
 
@@ -35,35 +41,31 @@ object ShellMapping {
     fun color(token: String): ProjectColor =
         ProjectColor.entries.firstOrNull { it.name.equals(token.trim(), ignoreCase = true) } ?: ProjectColor.Blue
 
-    fun project(project: Project, activeId: String?, chats: List<ChatSummary> = emptyList()): ProjectEntry {
-        val own = chats.filter { !it.archived && !it.quick && !it.legacy && it.projectId == project.id }
-        return ProjectEntry(
+    fun projects(state: ProjectsState): List<ProjectEntry> = state.projects.map { project ->
+        ProjectEntry(
             id = project.id.value,
             name = project.name,
             color = color(project.color),
-            isCurrent = project.id.value == activeId,
+            isCurrent = project.id == state.activeProjectId,
             isDefault = project.isDefault,
             archived = project.archived,
             hasPath = project.path != null,
-            chatCount = own.size,
-            workingCount = own.count { status(it) == RowStatus.Working },
-            needsYouCount = own.count { it.needsYou },
         )
     }
 
-    fun projects(state: ProjectsState, chats: List<ChatSummary> = emptyList()): List<ProjectEntry> =
-        state.projects.map { project(it, state.activeProjectId?.value, chats) }
-
     /**
      * A row's one status (`chat_activity`, `watch.rs` `ChatActivityRecord`): needs you beats busy,
-     * and a chat the host closed with an error is failed. Unread is a separate dot.
+     * and a chat the host closed with an error, or whose last turn is one of [failures], is failed.
+     * Unread is a separate dot.
      */
-    fun status(chat: ChatSummary): RowStatus = when (chat.activity) {
+    fun status(chat: ChatSummary, failures: Map<SessionId, ChatTurnEnd?> = emptyMap()): RowStatus = when (chat.activity) {
         ChatActivity.NeedsYou -> RowStatus.NeedsYou
         ChatActivity.Running -> RowStatus.Working
         ChatActivity.Failed -> RowStatus.Failed
-        ChatActivity.Idle, ChatActivity.Unread ->
-            if (chat.status == PersistedSessionStatus.Error) RowStatus.Failed else RowStatus.Idle
+        ChatActivity.Idle, ChatActivity.Unread -> {
+            val turnFailed = chat.id in failures && failures[chat.id] == chat.turnEnd
+            if (turnFailed || chat.status == PersistedSessionStatus.Error) RowStatus.Failed else RowStatus.Idle
+        }
     }
 
     /**
@@ -80,6 +82,8 @@ object ShellMapping {
         entries: List<ComposerAgentEntry>,
         onScreenChatId: String?,
         canWrite: Boolean,
+        failures: Map<SessionId, ChatTurnEnd?> = emptyMap(),
+        holds: Map<SessionId, ChatHold> = emptyMap(),
     ): List<HomeChat> {
         val names = projects.projects.associate { it.id to it.name }
         val agents = entries.associateBy { it.configId }
@@ -92,18 +96,36 @@ object ShellMapping {
                 projectName = chat.projectId?.let(names::get),
                 quick = chat.quick,
                 legacy = chat.legacy,
-                status = status(chat),
+                status = status(chat, failures),
                 unread = chat.unread,
                 updatedAt = chat.updatedAt.takeIf { it > 0L } ?: chat.createdAt,
                 agentName = agent?.name,
                 agentLogo = agent?.let(ChatMapping::logo),
-                open = chat.id.value == onScreenChatId,
+                pinned = chat.pinned,
+                open = chat.isOrWas(onScreenChatId),
+                branch = chat.worktreeBranch,
+                model = chat.modelName ?: chat.modelId,
                 archived = chat.archived,
                 canRename = canWrite && !chat.legacy,
                 canDelete = canWrite,
+                hold = holds[chat.id] ?: chat.chainIds.firstNotNullOfOrNull(holds::get),
             )
         }
     }
+
+    /** The chat [id], also by the id it had before it switched agents. */
+    fun chatOf(id: String?, all: List<ChatSummary>): ChatSummary? =
+        all.firstOrNull { it.id.value == id } ?: all.firstOrNull { it.isOrWas(id) }
+
+    private fun ChatSummary.isOrWas(id: String?): Boolean = this.id.value == id || chainIds.any { it.value == id }
+
+    /** What each chat is in the middle of that its next agent has to survive. */
+    fun holds(moving: Set<SessionId>, restarting: Set<SessionId>): Map<SessionId, ChatHold> =
+        restarting.associateWith { ChatHold.Restarting } + moving.associateWith { ChatHold.Moving }
+
+    /** The project whose Terminal and Files [chat] can go on in: an archived one is not shown anywhere. */
+    fun projectOf(chat: ChatSummary?, all: ProjectsState): Project? =
+        chat?.projectId?.let { id -> all.projects.firstOrNull { it.id == id && !it.archived } }
 
     /**
      * Whether the shown host takes this device's writes: false only once a connection said
@@ -111,9 +133,16 @@ object ShellMapping {
      */
     fun canWrite(link: LinkState?): Boolean = (link as? LinkState.Connected)?.write != false
 
-    /** Chats on the host that need the user, other than the one on screen: the amber count on Chats. */
-    fun attention(all: List<ChatSummary>, onScreenChatId: String?): Int =
-        all.count { it.needsYou && !it.archived && it.id.value != onScreenChatId }
+    /** Chats that wait for the user, other than the one on screen: the amber count on Chats. */
+    fun attention(chats: List<HomeChat>): Int = chats.count { it.waits && !it.archived && !it.open }
+
+    /** The waiting chat after the one on screen, in Home's order: who asks, then what failed, the pinned first, then the newest. */
+    fun nextWaiting(chats: List<HomeChat>): String? {
+        val order = compareBy<HomeChat> { it.status != RowStatus.NeedsYou }.thenByDescending { it.pinned }.thenByDescending { it.updatedAt }
+        val waiting = chats.filter { it.waits && !it.archived }.sortedWith(order)
+        val here = waiting.indexOfFirst { it.open }
+        return (waiting.drop(here + 1) + waiting).firstOrNull { !it.open }?.id
+    }
 
     fun title(onScreen: ChatSummary?): String = when {
         onScreen == null -> ShellTitles.NO_TAB
@@ -135,7 +164,7 @@ object ShellMapping {
     fun agent(onScreen: ChatSummary?, entries: List<ComposerAgentEntry>): ComposerAgentEntry? =
         onScreen?.agentConfigId?.let { id -> entries.firstOrNull { it.configId == id } }
 
-    /** Where Home's composer starts a chat: the picked project, a quick chat, or the active project. */
+    /** Where Home's composer starts a chat: the picked project, a quick chat, or on all chats the active project. */
     fun composerTarget(filter: ChatFilter, state: ProjectsState): ComposerTarget {
         val startable = state.projects.filter { it.canStartChats }
         val project = when (filter) {
@@ -190,13 +219,13 @@ object ShellMapping {
             needsPairing = link is LinkState.NeedsPairing,
             statusDetail = statusDetail(link),
             routeDetail = routeDetail(host, online = word == HostStatusWord.Online),
-            lastSeenDetail = if (word == HostStatusWord.Online) "Now" else lastSeenLong(host.lastSeenAt, nowMs),
+            lastSeenDetail = lastSeenLong(host.lastSeenAt, nowMs),
             pairedLabel = host.addedAt.takeIf { it > 0 }?.let { shortDate(it, nowMs) },
         )
     }
 
     /**
-     * The Computers card's Route line: the kind of the route that last signed in on any network
+     * A computer page's Route line: the kind of the route that last signed in on any network
      * (`SavedHost.lastRouteByNetwork`), else the first stored route; `(last time)` while offline.
      */
     fun routeDetail(host: SavedHost, online: Boolean): String? {
@@ -212,27 +241,30 @@ object ShellMapping {
         return if (online) label else "$label (last time)"
     }
 
-    /** `Now`, `2 minutes ago`, `3 hours ago`, `Yesterday`, then a short date. */
-    fun lastSeenLong(atMs: Long, nowMs: Long): String? {
+    /** When a computer was last there, after "last seen": `today, 09:12`, `yesterday, 18:40`, `3 Dec`. */
+    fun lastSeenLong(atMs: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String? {
         if (atMs <= 0L) return null
-        val minutes = (nowMs - atMs).coerceAtLeast(0L) / 60_000L
-        return when {
-            minutes < 1 -> "Now"
-            minutes == 1L -> "1 minute ago"
-            minutes < 60 -> "$minutes minutes ago"
-            minutes < 120 -> "1 hour ago"
-            minutes < 24 * 60 -> "${minutes / 60} hours ago"
-            minutes < 48 * 60 -> "Yesterday"
-            else -> shortDate(atMs, nowMs)
+        val at = Instant.ofEpochMilli(atMs).atZone(zone)
+        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        val day = when (at.toLocalDate()) {
+            today -> "today"
+            today.minusDays(1) -> "yesterday"
+            else -> return shortDate(atMs, nowMs, zone)
         }
+        return "$day, ${DateTimeFormatter.ofPattern("HH:mm", Locale.US).format(at)}"
     }
 
-    /** `Dec 2`, with the year when it is not this year. */
-    fun shortDate(atMs: Long, nowMs: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
-        val date = java.time.Instant.ofEpochMilli(atMs).atZone(zone).toLocalDate()
-        val sameYear = date.year == java.time.Instant.ofEpochMilli(nowMs).atZone(zone).year
-        val pattern = if (sameYear) "MMM d" else "MMM d, yyyy"
-        return java.time.format.DateTimeFormatter.ofPattern(pattern, Locale.US).format(date)
+    /** When a device was last there, at the end of its row: `now`, `5m`, `2h`, then `3 Dec`. */
+    fun lastSeenShort(atMs: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+        if (atMs > 0 && nowMs - atMs >= DAY_MS) shortDate(atMs, nowMs, zone) else HostsLogic.relativeAge(atMs, nowMs)
+
+    private const val DAY_MS = 86_400_000L
+
+    /** `3 Dec`, with the year when it is not this year. */
+    fun shortDate(atMs: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+        val date = Instant.ofEpochMilli(atMs).atZone(zone).toLocalDate()
+        val sameYear = date.year == Instant.ofEpochMilli(nowMs).atZone(zone).year
+        return DateTimeFormatter.ofPattern(if (sameYear) "d MMM" else "d MMM yyyy", Locale.US).format(date)
     }
 
     /** Why the host is not up, after the status word: the last failed attempt, or the refusal. */

@@ -7,6 +7,7 @@ import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsError
+import dev.usetroupe.android.core.model.WsEvent
 import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.HostConnection
@@ -17,6 +18,7 @@ import dev.usetroupe.android.core.net.ws.SessionUpdate
 import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 
 /**
  * The slice of one host's `/ws` connection the domain layer needs
@@ -42,6 +44,21 @@ interface HostLink {
 
     /** Live-only or cursor resume of one chat's log (protocol.md §4.2). One collector per stream. */
     suspend fun subscribe(sessionId: SessionId, cursor: SessionCursor? = null): SessionStream
+
+    /** False once the connection is closed for good, as after the computer was removed. */
+    val isOpen: Boolean get() = true
+
+    /** A live subscription to [sessionId] of its own, or null when the chat is subscribed already or the link is not [isOpen]. */
+    suspend fun subscribeIfFree(sessionId: SessionId): SessionStream? = subscribe(sessionId)
+
+    /**
+     * The requests waiting in a chat that is subscribed already, or null when it is not. Waits until
+     * the host said which.
+     */
+    suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested>? = null
+
+    /** Events of the computer itself, outside any chat, as they come: one missed offline is gone. */
+    val hostEvents: Flow<WsEvent> get() = emptyFlow()
 }
 
 /**
@@ -78,6 +95,14 @@ class HostConnectionLink(private val connection: HostConnection) : HostLink {
 
     override suspend fun subscribe(sessionId: SessionId, cursor: SessionCursor?): SessionStream =
         SubscriptionStream(connection.subscribe(sessionId, cursor))
+
+    override suspend fun subscribeIfFree(sessionId: SessionId): SessionStream? =
+        connection.subscribeIfFree(sessionId)?.let(::SubscriptionStream)
+
+    override suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested>? =
+        connection.waitingPermissions(sessionId)
+
+    override val hostEvents: Flow<WsEvent> get() = connection.hostEvents
 }
 
 private class SubscriptionStream(private val subscription: SessionSubscription) : SessionStream {
@@ -109,11 +134,11 @@ internal fun WsResult<*>.failureText(): String? {
     errOrNull()?.let { return it.message.ifBlank { it.code.value } }
     return when (requestFailureOrNull()) {
         null -> null
-        RequestFailure.Timeout -> "The host did not answer in time."
+        RequestFailure.Timeout -> "The computer did not answer in time."
         RequestFailure.Closed -> "The connection dropped."
-        RequestFailure.Malformed -> "The host sent a reply this app could not read."
-        RequestFailure.Expired -> "The host never confirmed the request."
-        RequestFailure.NotConnected -> "Not connected to the host."
+        RequestFailure.Malformed -> "The computer sent a reply this app could not read."
+        RequestFailure.Expired -> "The computer never confirmed the request."
+        RequestFailure.NotConnected -> "Not connected to the computer."
     }
 }
 

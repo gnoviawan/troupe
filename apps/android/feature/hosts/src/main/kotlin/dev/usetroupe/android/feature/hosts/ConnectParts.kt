@@ -3,8 +3,8 @@ package dev.usetroupe.android.feature.hosts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -46,14 +46,15 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.PageHeader
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -62,16 +63,20 @@ import dev.usetroupe.android.core.design.troupeShadow
 import kotlinx.coroutines.delay
 
 /**
- * A get-connected screen: an optional 56dp top bar, a scrolling body at least as tall as the space
- * left (so `Modifier.weight` spacers in [content] centre or push its parts), and a footer pinned
- * under it. The safe-drawing insets include the keyboard, so the footer rides above the IME.
+ * A get-connected screen: the header with [title] (or a [topBar] without one), a scrolling body at
+ * least as tall as the space left (so `Modifier.weight` spacers in [content] centre or push its
+ * parts), and a footer pinned under it. The safe-drawing insets include the keyboard, so the footer
+ * rides above the IME.
  */
 @Composable
 internal fun ConnectScaffold(
     modifier: Modifier = Modifier,
+    title: String? = null,
+    onBack: (() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {},
     topBar: (@Composable RowScope.() -> Unit)? = null,
     footer: (@Composable ColumnScope.() -> Unit)? = null,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = TroupeLayout.TextEdge),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
@@ -80,6 +85,7 @@ internal fun ConnectScaffold(
             .background(TroupeTheme.colors.background)
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
+        if (title != null) PageHeader(title, onBack = onBack, actions = actions)
         if (topBar != null) {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
@@ -98,7 +104,7 @@ internal fun ConnectScaffold(
         }
         if (footer != null) {
             Column(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 16.dp),
+                Modifier.fillMaxWidth().padding(start = FormEdge, end = FormEdge, top = 10.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 content = footer,
             )
@@ -106,30 +112,8 @@ internal fun ConnectScaffold(
     }
 }
 
-/** The top bar's back arrow, a 48dp target. */
-@Composable
-internal fun ConnectBackButton(onClick: () -> Unit) {
-    TroupeIconButton(
-        icon = TroupeIcons.ArrowLeft,
-        contentDescription = ConnectCopy.BACK,
-        onClick = onClick,
-        size = 48.dp,
-        iconSize = 20.dp,
-    )
-}
-
-/** The top bar's title after the back arrow (16/24 medium). */
-@Composable
-internal fun RowScope.ConnectTopBarTitle(text: String) {
-    Text(
-        text = text,
-        style = TroupeTheme.typography.sheetTitle,
-        color = TroupeTheme.colors.foreground,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.weight(1f).padding(start = 8.dp).semantics { heading() },
-    )
-}
+/** Fields and full-width buttons start here; the words over them on the text edge, 8dp further in. */
+internal val FormEdge = 20.dp
 
 /** The flow's three title sizes: the welcome hero, the page title, and a screen title. */
 internal enum class TitleSize { Hero, Page, Screen }
@@ -319,11 +303,8 @@ internal fun IconTile(icon: ImageVector, modifier: Modifier = Modifier, check: B
     }
 }
 
-/**
- * The strip tones: [Muted] for offline and waiting, [Connection] for the remote link while it
- * reconnects, [Warning] only when the user has to act (pairing again).
- */
-internal enum class StripTone { Muted, Connection, Warning }
+/** The strip tones: [Muted] for offline and waiting, [Warning] only when the user has to act (pairing again). */
+internal enum class StripTone { Muted, Warning }
 
 /** A rounded banner in one status tone: tint fill and a soft edge, never a coloured side bar. */
 @Composable
@@ -336,7 +317,6 @@ internal fun ConnectStrip(
     val shape = TroupeRadii.XxlShape
     val (fill, edge) = when (tone) {
         StripTone.Muted -> colors.card to colors.border
-        StripTone.Connection -> colors.connection.copy(alpha = 0.15f) to colors.connection.copy(alpha = 0.3f)
         StripTone.Warning -> colors.warning.copy(alpha = 0.1f) to colors.warning.copy(alpha = 0.3f)
     }
     Column(

@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.model.SendPromptReply
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WatchUpdate
+import dev.usetroupe.android.core.model.WsEvent
 import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.HostConnection
@@ -37,6 +38,8 @@ class ManagerHostLink(
 ) : HostLink {
     private fun connection(): HostConnection? = manager.connection(hostId)
 
+    override val isOpen: Boolean get() = connection() != null
+
     override fun watch(name: WsWatchName, scope: String): Flow<WatchUpdate> =
         connection()?.watch(name, scope) ?: emptyFlow()
 
@@ -53,6 +56,14 @@ class ManagerHostLink(
         val connection = checkNotNull(connection()) { "host $hostId is not started" }
         return SubscriptionStream(connection.subscribe(sessionId, cursor))
     }
+
+    override suspend fun subscribeIfFree(sessionId: SessionId): SessionStream? =
+        connection()?.subscribeIfFree(sessionId)?.let(::SubscriptionStream)
+
+    override suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested>? =
+        connection()?.waitingPermissions(sessionId)
+
+    override val hostEvents: Flow<WsEvent> get() = connection()?.hostEvents ?: emptyFlow()
 }
 
 private class SubscriptionStream(private val subscription: SessionSubscription) : SessionStream {

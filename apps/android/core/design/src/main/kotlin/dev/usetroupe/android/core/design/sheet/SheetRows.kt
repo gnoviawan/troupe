@@ -3,7 +3,7 @@ package dev.usetroupe.android.core.design.sheet
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -207,6 +207,7 @@ private fun rowSizes(inGroup: Boolean): RowSizes {
  * @param warning the pick is a risk: words and icon in `warning`, and [subtitle] says why
  * @param reason why the row is not [enabled], in place of [subtitle]. A row that is off says why
  * @param end a control of its own after the value: a `TroupeSwitch`, a small button
+ * @param onLongClickLabel what a long press does, for a screen reader ("Project actions")
  */
 @Composable
 fun SheetRow(
@@ -224,19 +225,24 @@ fun SheetRow(
     warning: Boolean = false,
     reason: String? = null,
     end: (@Composable () -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val inGroup = LocalInSheetGroup.current
     val interaction = remember { MutableInteractionSource() }
     val touch = if (onClick == null) {
-        Modifier
+        // The branch that is on has nothing to tap, and still says that it is the one.
+        if (selected == true) Modifier.semantics(mergeDescendants = true) { this.selected = true } else Modifier
     } else {
         Modifier
-            .clickable(
+            .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
                 enabled = enabled,
                 role = Role.Button,
+                onLongClick = onLongClick,
+                onLongClickLabel = onLongClickLabel,
                 onClick = onClick,
             )
             .then(if (selected == null) Modifier else Modifier.semantics { this.selected = selected })
@@ -264,6 +270,9 @@ fun SheetRow(
 /**
  * A [SheetRow] that is one switch: a tap anywhere on it turns it over, and a screen reader reads the
  * words with On or Off. [reason] says why it does not move ("This phone can only watch").
+ *
+ * @param dimmed what it switches does nothing here; [subtitle] says why, and the switch still moves
+ * @param action a small button that repairs what is wrong ("Sign in"): before the switch, or under the words when the text is large
  */
 @Composable
 fun SheetSwitchRow(
@@ -276,6 +285,8 @@ fun SheetSwitchRow(
     leading: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
     reason: String? = null,
+    dimmed: Boolean = false,
+    action: (@Composable () -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     RowBody(
@@ -294,7 +305,8 @@ fun SheetSwitchRow(
         subtitle = if (enabled || reason == null) subtitle else reason,
         icon = icon,
         leading = leading,
-        enabled = enabled,
+        enabled = enabled && !dimmed,
+        action = action,
         end = { SwitchTrack(checked, enabled, interaction) },
     )
 }
@@ -314,6 +326,7 @@ private fun RowBody(
     enabled: Boolean = true,
     danger: Boolean = false,
     warning: Boolean = false,
+    action: (@Composable () -> Unit)? = null,
     end: (@Composable () -> Unit)? = null,
 ) {
     val colors = TroupeTheme.colors
@@ -336,13 +349,15 @@ private fun RowBody(
         else -> colors.secondaryForeground
     }
     val hasLeading = leading != null || icon != null
-    val valueUnder = !inGroup && value != null && largeText()
+    val under = !inGroup && largeText()
+    val valueUnder = under && value != null
     BoxWithConstraints(
         modifier
             .layoutId(if (hasLeading) DividerAfterIcon else DividerPlain)
             .fillMaxWidth()
             .background(fill)
             .then(touch),
+        contentAlignment = Alignment.CenterStart,
     ) {
         val valueMax = maxWidth * 0.45f
         Row(
@@ -368,6 +383,7 @@ private fun RowBody(
                     }
                 }
                 if (valueUnder && value != null) Text(value.annotated(), style = sizes.value, color = colors.mutedForeground)
+                if (under && action != null) Box(Modifier.padding(top = 8.dp)) { action() }
             }
             if (value != null && !valueUnder) {
                 Text(
@@ -379,6 +395,7 @@ private fun RowBody(
                     modifier = Modifier.widthIn(max = valueMax),
                 )
             }
+            if (!under) action?.invoke()
             end?.invoke()
             if (chevron) {
                 Icon(
@@ -424,7 +441,7 @@ fun SheetSearchField(
         modifier
             .fillMaxWidth()
             .height(44.dp)
-            .background(colors.background, TroupeRadii.XlShape)
+            .background(colors.muted, TroupeRadii.XlShape)
             .padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,

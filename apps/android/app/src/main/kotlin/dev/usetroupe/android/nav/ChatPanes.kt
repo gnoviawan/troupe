@@ -50,16 +50,18 @@ import dev.usetroupe.android.feature.chat.work.agentText
 import dev.usetroupe.android.feature.hosts.OfflineHostEvent
 import dev.usetroupe.android.feature.hosts.OfflineHostUiState
 import dev.usetroupe.android.feature.hosts.OfflineWhy
-import dev.usetroupe.android.feature.hosts.ResumingChatRow
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderBar
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.feature.projects.shell.ChatRow
 import dev.usetroupe.android.feature.projects.shell.ChatTopBar
+import dev.usetroupe.android.feature.projects.shell.toastFloor
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.HostCover
 import dev.usetroupe.android.ui.SubagentRows
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
-/** A chat full screen: its top bar (back, title, `logo · project · branch · status`, ⋮) over the chat. */
+/** A chat full screen: its top bar (back, who else waits, title, `logo · project · branch · status`, the menu) over the chat. */
 @Composable
 internal fun ChatScreenPane(app: NavScope) {
     val shell by app.vms.shell.state.collectAsStateWithLifecycle()
@@ -70,24 +72,27 @@ internal fun ChatScreenPane(app: NavScope) {
     TranscriptOverlayBox {
         Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
             ChatTopBar(state = shell, onBack = app.nav::pop, onEvent = app.onShell, status = status, branch = branch)
-            LinkStrip(app)
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                val offline = cover.chatOffline()
-                if (offline != null) {
-                    OfflineChatPane(app.vms.chat, offline.hostName) { app.vms.hosts.onOffline(OfflineHostEvent.Retry) }
+                val chat = app.vms.chat
+                val atFirst = remember(chat) { chat.transcript.value.rows.isNotEmpty() }
+                val hasMessages by remember(chat) { chat.transcript.map { it.rows.isNotEmpty() }.distinctUntilChanged() }
+                    .collectAsStateWithLifecycle(atFirst)
+                val offline = cover.unreachable()
+                if (offline != null && !hasMessages) {
+                    OfflineChatPane(chat, offline.hostName) { app.vms.hosts.onOffline(OfflineHostEvent.Retry) }
                 } else {
-                    ChatPane(app.vms.chat)
+                    ChatPane(chat, offline = offline != null)
                 }
             }
         }
     }
 }
 
-/** An unreachable computer the open chat explains itself (v2 `I6`); pairing and refusals keep the cover. */
-internal fun HostCover.chatOffline(): OfflineHostUiState? =
+/** A computer that is only offline: the pages stay, with what this phone kept. Pairing and refusals keep the cover. */
+internal fun HostCover.unreachable(): OfflineHostUiState? =
     (this as? HostCover.Offline)?.state?.takeIf { it.why is OfflineWhy.Offline || it.why is OfflineWhy.CantReach }
 
-/** The chat's computer is offline (v2 `I6`): the empty state with Try again over a composer that cannot send. */
+/** A chat this phone kept nothing of, while its computer is offline (v2 `I6`): the empty state with Try again over a composer that cannot send. */
 @Composable
 private fun OfflineChatPane(chat: ChatViewModel, hostName: String, onRetry: () -> Unit) {
     val composer by chat.composer.collectAsStateWithLifecycle()
@@ -113,23 +118,22 @@ private val MarkdownNarration: NarrationContent = { message, isLast ->
 
 /** A subagent in the Work sheet is Home's chat row (U02 `ChatRow`). */
 private val SubagentChatRow: SubagentRowContent = { row, onOpen, onLongPress ->
-    ChatRow(SubagentRows.row(row), onClick = onOpen, onLongClick = onLongPress)
+    ChatRow(SubagentRows.row(row), onClick = onOpen, onLongClick = onLongPress, showAgent = true)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ChatPane(chat: ChatViewModel) {
-    val banner by chat.banner.collectAsStateWithLifecycle()
+private fun ChatPane(chat: ChatViewModel, offline: Boolean) {
+    val drop by chat.drop.collectAsStateWithLifecycle()
     val transcript by chat.transcript.collectAsStateWithLifecycle()
     val composer by chat.composer.collectAsStateWithLifecycle()
     val work by chat.work.collectAsStateWithLifecycle()
     val cards by chat.cards.collectAsStateWithLifecycle()
-    // The strip steps aside while the keyboard is up or the link is reconnecting (`ChatStatusChips.tsx`).
-    // The reconnect strip above the pane says why; nothing is drawn over the transcript.
-    val stripHidden = WindowInsets.isImeVisible || banner.transport != null
     val opening = rememberComposerOpening()
+    // The strip steps aside while the keyboard is up or the link is reconnecting (`ChatStatusChips.tsx`).
+    // The header says why.
+    val stripHidden = WindowInsets.isImeVisible || drop != null
     Column(Modifier.fillMaxSize()) {
-        if (banner.resuming) ResumingChatRow()
         Box(Modifier.fillMaxWidth().weight(1f)) {
             ChatWorkScreen(
                 state = work.copy(stripHidden = stripHidden),
@@ -145,7 +149,8 @@ private fun ChatPane(chat: ChatViewModel) {
                     modifier = Modifier.consumeWindowInsets(WindowInsets.ime).closesComposer(opening, take = false),
                     agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
                     composer = {
-                        ChatComposer(composer.copy(reconnecting = banner.transport != null), chat::onComposer, opening = opening, dock = strip)
+                        val field = if (offline) composer.copy(enabled = false, disabledPlaceholder = OFFLINE_PLACEHOLDER) else composer
+                        ChatComposer(field, chat::onComposer, modifier = Modifier.toastFloor(), opening = opening, dock = strip)
                     },
                 )
                 }

@@ -41,7 +41,10 @@ appId: ${APP_ID}
 - hideKeyboard
 
 - runFlow: common/home.yaml
-- tapOn: "alpha-app, \\d+ chats?"
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
 - extendedWaitUntil:
     visible: "New task in alpha-app.*"
     timeout: 15000
@@ -54,7 +57,10 @@ appId: ${APP_ID}
 - takeScreenshot: drafts-home
 - stopApp
 - runFlow: common/workspace.yaml
-- tapOn: "alpha-app, \\d+ chats?"
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
 - extendedWaitUntil:
     visible: "V08 later in alpha"
     timeout: 15000
@@ -62,4 +68,10 @@ appId: ${APP_ID}
 - tapOn: "Start a task"
 - eraseText: 30
 - hideKeyboard
-- tapOn: "All"
+- extendedWaitUntil:
+    visible: "New task in alpha-app"
+    timeout: 5000
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: All chats

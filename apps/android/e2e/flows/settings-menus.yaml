@@ -1,8 +1,9 @@
 # U06: Settings, Computers and the composer menus. Pass: the theme switches to Light and back
-# (menus-theme-light.png), a computer row opens the Computers page (menus-computers.png), the
-# attach sheet opens over the chat (menus-attach.png), the `/` menu lists the agent's commands
-# (menus-slash.png), the `@` menu finds a project file (menus-mention.png), and the prompt goes
-# out with the command first and the file cited (menus-sent.png).
+# (menus-theme-light.png), the computer over its rows opens the Computers page (menus-computers.png)
+# and a tap on it opens its own page (menus-computer.png), the attach sheet opens over the chat
+# (menus-attach.png), the `/` menu lists the agent's commands (menus-slash.png), the `@` menu
+# finds a project file (menus-mention.png), and the prompt goes out with the command first and the
+# file cited (menus-sent.png).
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
@@ -10,20 +11,38 @@ appId: ${APP_ID}
     file: scripts/state.js
 - runFlow: common/open-settings.yaml
 - startRecording: U06-review
-- tapOn: "Light"
-- waitForAnimationToEnd
+- runFlow:
+    file: common/pick-theme.yaml
+    env:
+      THEME: "Light"
 - takeScreenshot: menus-theme-light
-- tapOn: "Dark"
-- waitForAnimationToEnd
+- runFlow:
+    file: common/pick-theme.yaml
+    env:
+      THEME: "Dark"
 - tapOn: "(?s).*${output.state.hostName}.*"
 - extendedWaitUntil:
     visible: "Add a computer"
     timeout: 10000
-- assertVisible: "In use"
+- assertVisible: "(?s).*In use, connected.*"
+- scrollUntilVisible:
+    element: "Allow plain LAN connections"
+    direction: DOWN
 - takeScreenshot: menus-computers
+- tapOn: "(?s).*In use, connected.*"
+- extendedWaitUntil:
+    visible: "(?s)Copy connection log.*"
+    timeout: 10000
+- assertVisible: "Remove this computer"
+- waitForAnimationToEnd
+- takeScreenshot: menus-computer
 - tapOn: "Back"
 - extendedWaitUntil:
-    visible: "Account"
+    visible: "Add a computer"
+    timeout: 10000
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "This phone"
     timeout: 10000
 - back
 - runFlow: common/open-seeded-chat.yaml
@@ -37,17 +56,17 @@ appId: ${APP_ID}
     timeout: 30000
 - tapOn: "Add to chat"
 - extendedWaitUntil:
-    visible: "Mention a repo file"
+    visible: "(?s)Files and chats on .*"
     timeout: 10000
 - takeScreenshot: menus-attach
 - tapOn: "Skills and commands.*"
 - scrollUntilVisible:
-    element: "/review, Review the changes so far"
+    element: "/review"
     direction: DOWN
 - back
 - back
 - extendedWaitUntil:
-    notVisible: "Mention a repo file"
+    notVisible: "(?s)Files and chats on .*"
     timeout: 10000
 - tapOn: "Message"
 - inputText: "/rev"

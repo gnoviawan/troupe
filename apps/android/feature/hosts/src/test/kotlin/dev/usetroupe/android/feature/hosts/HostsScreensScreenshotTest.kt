@@ -2,20 +2,20 @@ package dev.usetroupe.android.feature.hosts
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
-import dev.usetroupe.android.core.design.PopoverAnchor
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.core.design.popoverAnchor
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,28 +49,6 @@ class HostsScreensScreenshotTest {
     @Test
     fun bootLoading() = capture("01_boot_loading_dark") { BootLoadingScreen() }
 
-    // --- host picker -----------------------------------------------------------
-    @Test
-    fun hostPicker() = capture("host_picker_dark") { HostPickerScreen(HostsFakes.picker) {} }
-
-    @Test
-    fun hostPickerLight() = capture("host_picker_light", dark = false) { HostPickerScreen(HostsFakes.picker) {} }
-
-    @Test
-    fun hostPickerLoading() = capture("host_picker_loading_dark") { HostPickerScreen(HostsFakes.pickerLoading) {} }
-
-    @Test
-    fun hostPickerOfflinePanel() = capture("host_picker_offline_dark") { HostPickerScreen(HostsFakes.pickerOffline) {} }
-
-    @Test
-    fun hostPickerRename() = capture("host_picker_rename_dark") { HostPickerScreen(HostsFakes.pickerRename) {} }
-
-    @Test
-    fun hostPickerRemove() = capture("host_picker_remove_dark") { HostPickerScreen(HostsFakes.pickerRemove) {} }
-
-    @Test
-    fun hostPickerDiagnostics() = capture("host_picker_failure_reason_dark") { HostPickerScreen(HostsFakes.pickerDiagnostics) {} }
-
     // --- Getting connected (mockup flow A) -------------------------------------
     @Test
     fun aWelcome() = capture("a_welcome_dark") { WelcomeScreen(HostsFakes.signIn) {} }
@@ -86,6 +64,9 @@ class HostsScreensScreenshotTest {
 
     @Test
     fun aNoComputers() = capture("a_no_computers_dark") { NoComputersScreen(HostsFakes.noComputers) {} }
+
+    @Test
+    fun aNoComputersArchived() = capture("a_no_computers_archived_light", dark = false) { NoComputersScreen(HostsFakes.noComputersArchived) {} }
 
     @Test
     fun aAddComputer() = capture("a_add_computer_dark") {
@@ -137,71 +118,43 @@ class HostsScreensScreenshotTest {
     fun aPairedConnecting() = capture("a_paired_connecting_dark") { PairedScreen(HostsFakes.pairedConnecting) {} }
 
     @Test
-    fun aReconnectingStrip() = capture("a_reconnecting_strip_dark") {
-        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            ReconnectStrip(HostsFakes.reconnectStrip, {})
-        }
-    }
-
-    @Test
     fun aOffline() = capture("a_offline_dark") { OfflineHostScreen(HostsFakes.offlineScreen) {} }
 
     @Test
     fun aOfflineCantReach() = capture("a_offline_cant_reach_dark") { OfflineHostScreen(HostsFakes.offlineCantReach) {} }
 
     @Test
+    fun aOfflineNeedsPairing() = capture("a_offline_needs_pairing_light", dark = false) { OfflineHostScreen(HostsFakes.offlineNeedsPairing) {} }
+
+    @Test
+    fun aOfflineSavedChat() = capture("a_offline_saved_chat_dark") { OfflineHostScreen(HostsFakes.offlineReading) {} }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xxhdpi", fontScale = 2f)
+    fun aOfflineLargeText() = capture("a_offline_text200_360_dark") { OfflineHostScreen(HostsFakes.offlineCantReach) {} }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xxhdpi", fontScale = 2f)
+    fun aAddComputerLargeText() {
+        capture("a_add_computer_link_text200_360_dark") { AddHostScreen(HostsFakes.addComputerLink, HostsFakes.pairingEntryError, {}, {}) }
+        for (tab in listOf("It has a screen", "It's a server", "I have a link")) {
+            val drawn = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(tab, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(drawn) }
+            assertFalse("$tab is cut", drawn.single().hasVisualOverflow)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xxhdpi", fontScale = 2f)
+    fun aDeviceWaitLargeText() = capture("a_device_wait_text200_360_dark") { DevicePendingScreen(HostsFakes.pendingWaiting) {} }
+
+    @Test
+    fun aAddComputerLight() = capture("a_add_computer_light", dark = false) {
+        AddHostScreen(HostsFakes.addComputer, HostsFakes.pairingEntry, {}, {})
+    }
+
+    @Test
     fun aPolicyOff() = capture("a_policy_off_dark") { RemotePolicyOffScreen(HostsFakes.policyOff) {} }
-
-    // --- Host picker popover (the drawer's) -----------------------------------
-    @Composable
-    private fun PopoverUnderRow(state: HostPickerUiState) {
-        val anchor = remember { PopoverAnchor() }
-        Box(Modifier.fillMaxSize()) {
-            HostSwitcherButton(label = "Studio", onClick = {}, modifier = Modifier.padding(8.dp).popoverAnchor(anchor))
-            HostPickerPopover(visible = true, anchor = anchor, state = state) {}
-        }
-    }
-
-    @Test
-    fun hostPickerPopover() = capture("host_picker_popover_dark") { PopoverUnderRow(HostsFakes.picker) }
-
-    @Test
-    fun hostPickerPopoverLight() = capture("host_picker_popover_light", dark = false) { PopoverUnderRow(HostsFakes.picker) }
-
-    @Test
-    fun hostPickerPopoverRename() = capture("host_picker_popover_rename_dark") { PopoverUnderRow(HostsFakes.pickerRename) }
-
-    @Test
-    fun hostPickerPopoverOffline() = capture("host_picker_popover_offline_dark") { PopoverUnderRow(HostsFakes.pickerOffline) }
-
-    // --- Device changes banner -------------------------------------------------
-    @Test
-    fun changesAvailable() = capture("device_changes_available_dark") {
-        Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.BottomCenter) {
-            DeviceChangesBanner(HostsFakes.changesAvailable, {})
-        }
-    }
-
-    @Test
-    fun changesRequested() = capture("device_changes_requested_dark") {
-        Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.BottomCenter) {
-            DeviceChangesBanner(HostsFakes.changesRequested, {})
-        }
-    }
-
-    @Test
-    fun changesAsking() = capture("device_changes_asking_dark") {
-        Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.BottomCenter) {
-            DeviceChangesBanner(HostsFakes.changesAsking, {})
-        }
-    }
-
-    @Test
-    fun changesRefused() = capture("device_changes_refused_dark") {
-        Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.BottomCenter) {
-            DeviceChangesBanner(HostsFakes.changesRefused, {})
-        }
-    }
 
     // --- First run -------------------------------------------------------------
     @Test

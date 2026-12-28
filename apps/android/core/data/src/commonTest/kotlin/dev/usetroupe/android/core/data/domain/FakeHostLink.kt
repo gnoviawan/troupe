@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsError
 import dev.usetroupe.android.core.model.WsErrorCode
+import dev.usetroupe.android.core.model.WsEvent
 import dev.usetroupe.android.core.model.WsEventType
 import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsRequestType
@@ -26,6 +27,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.takeWhile
 
 /**
  * An in-memory host: scripted replies per request type, watch flows the test drives, and one
@@ -79,6 +82,8 @@ class FakeHostLink : HostLink {
 
     fun callsOf(type: WsRequestType): List<Call> = calls.filter { it.type == type.value }
 
+    override val hostEvents = MutableSharedFlow<WsEvent>(extraBufferCapacity = 32)
+
     override fun watch(name: WsWatchName, scope: String): Flow<WatchUpdate> = watchFlow(name, scope).asSharedFlow()
 
     override suspend fun <P, R> request(method: WsMethod<P, R>, payload: P): WsResult<R> {
@@ -115,12 +120,12 @@ class FakeHostLink : HostLink {
 
 /** One chat's stream in a [FakeHostLink]; the test pushes events into it. */
 class FakeSessionStream(val sessionId: SessionId) : SessionStream {
-    private val updatesFlow = MutableSharedFlow<SessionUpdate>(
+    private val updatesFlow = MutableSharedFlow<SessionUpdate?>(
         replay = 0,
         extraBufferCapacity = 128,
         onBufferOverflow = BufferOverflow.SUSPEND,
     )
-    override val updates: Flow<SessionUpdate> = updatesFlow.asSharedFlow()
+    override val updates: Flow<SessionUpdate> = updatesFlow.takeWhile { it != null }.filterNotNull()
 
     /** The host's pending permissions for the chat, as the registry holds them; a test sets it. */
     val pending = MutableStateFlow<List<SessionEvent.PermissionRequested>>(emptyList())
@@ -135,6 +140,9 @@ class FakeSessionStream(val sessionId: SessionId) : SessionStream {
     suspend fun push(update: SessionUpdate) {
         updatesFlow.emit(update)
     }
+
+    /** Another subscription to the chat took this one's place. */
+    suspend fun end() = updatesFlow.emit(null)
 
     suspend fun event(seq: Long, event: SessionEvent) = push(SessionUpdate.Event(seq, event))
 

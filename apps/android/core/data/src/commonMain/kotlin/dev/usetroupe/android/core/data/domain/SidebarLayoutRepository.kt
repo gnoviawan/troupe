@@ -63,10 +63,11 @@ class SidebarLayoutRepository(
     /** Changes shown but not confirmed, oldest first. */
     private val pending = MutableStateFlow<List<SidebarOp>>(emptyList())
     private val writes = Mutex()
+    private val kept = MutableStateFlow(SidebarLayout())
 
     /** The layout with this device's unconfirmed changes on top. */
-    val layout: StateFlow<SidebarLayout> = combine(stored, pending) { value, ops ->
-        val record = StoredLayout.record(value ?: JsonNull) ?: return@combine SidebarLayout()
+    val layout: StateFlow<SidebarLayout> = combine(stored, pending, kept) { value, ops, kept ->
+        val record = (if (value == null) kept.toRecord() else StoredLayout.record(value)) ?: return@combine SidebarLayout()
         SidebarLayout.read(ops.fold(record) { acc, op -> op.applyTo(acc) })
     }.stateIn(scope, SharingStarted.Eagerly, SidebarLayout())
 
@@ -75,6 +76,11 @@ class SidebarLayoutRepository(
      * [PlaceResult.NoLayoutYet]. The watch says the same of a store it could not read; the call decides.
      */
     val noLayoutYet: StateFlow<Boolean> = stored.map { it is JsonNull }.stateIn(scope, SharingStarted.Eagerly, false)
+
+    /** Shows the pins and the archive this phone kept until the host answers. */
+    internal fun seed(layout: SidebarLayout) {
+        kept.value = layout
+    }
 
     init {
         scope.launch {
@@ -130,10 +136,16 @@ class SidebarLayoutRepository(
 
     /** What the host holds now; `JsonNull` when it has no layout. */
     private suspend fun read(): WsResult<StoreReadReply> {
+        val seen = stored.value
         val reply = link.request(WsMethods.StoreRead, StoreReadPayload(SIDEBAR_LAYOUT_STORE_KEY))
-        val value = reply.okOrNull()?.value
-        if (value != null) stored.value = value else DataLog.warn("store_read $SIDEBAR_LAYOUT_STORE_KEY failed: ${reply.failureLabel()}")
-        return reply
+        val read = reply.okOrNull()
+        if (read == null) {
+            DataLog.warn("store_read $SIDEBAR_LAYOUT_STORE_KEY failed: ${reply.failureLabel()}")
+            return reply
+        }
+        // A watch frame that came meanwhile stays: the host may have made the layout after it answered this.
+        if (stored.compareAndSet(seen, read.value) || read.value !is JsonNull) return reply
+        return WsResult.Ok(read.copy(value = stored.value ?: JsonNull))
     }
 
     private fun WsResult<StoreReadReply>.unread() = PlaceResult.Failed(errOrNull()?.code?.value, failureText())

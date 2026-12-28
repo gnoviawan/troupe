@@ -42,11 +42,11 @@ data class HostRowUi(
     val isActive: Boolean = false,
     val needsPairing: Boolean = false,
     val statusDetail: String? = null,
-    /** The Computers card's Route line: `Relay`, `Same Wi-Fi`, with ` (last time)` while offline. */
+    /** A computer page's Route line: `Relay`, `Same Wi-Fi`, with ` (last time)` while offline. */
     val routeDetail: String? = null,
-    /** The Computers card's Last seen line, long form: `Now`, `2 minutes ago`. */
+    /** When it was last there, after "last seen": `today, 09:12`. */
     val lastSeenDetail: String? = null,
-    /** When this phone paired with it: `Dec 2`. */
+    /** When this phone paired with it: `3 Nov`. */
     val pairedLabel: String? = null,
 )
 
@@ -382,55 +382,16 @@ sealed interface OfflineHostEvent {
     data class Chats(val event: OfflineHostChatsEvent) : OfflineHostEvent
 }
 
-// ---------------------------------------------------------------------------------------------
-// Reconnecting (a-reconnecting)
-// ---------------------------------------------------------------------------------------------
-
 /**
- * The strip under the header while the shown host has been reconnecting for 10 to 30 s
- * (`ReconnectEscalation`). Source: `LinkState.Reconnecting` and the reconnect clock.
- *
- * @param seconds how long it has been reconnecting
- * @param staleSince the clock time the shown chats are from ("9:40")
- */
-@Immutable
-data class ReconnectStripUi(val hostName: String, val seconds: Int, val staleSince: String)
-
-sealed interface ReconnectStripEvent {
-    data object RetryNow : ReconnectStripEvent
-    data object SwitchComputer : ReconnectStripEvent
-}
-
-/**
- * Timings of the reconnect escalation (a-reconnecting notes): quiet for the first 10 s, the strip
- * from 10 s, and the offline screen with the saved chats from 30 s.
+ * How a dropped link is told, in one word by the header: nothing for the first second, then
+ * Reconnecting, and from 30 s Offline with the saved chats.
  */
 object ReconnectEscalation {
-    const val STRIP_AFTER_MS = 10_000L
+    const val SAID_AFTER_MS = 1_000L
     const val OFFLINE_AFTER_MS = 30_000L
 
-    enum class Stage { Quiet, Strip, Offline }
-
-    fun stage(reconnectingForMs: Long): Stage = when {
-        reconnectingForMs >= OFFLINE_AFTER_MS -> Stage.Offline
-        reconnectingForMs >= STRIP_AFTER_MS -> Stage.Strip
-        else -> Stage.Quiet
-    }
+    enum class Stage { Quiet, Reconnecting, Offline }
 }
-
-// ---------------------------------------------------------------------------------------------
-// Chat connection state (`components/chat/AgentChatPanel.tsx:960-1003`)
-// ---------------------------------------------------------------------------------------------
-
-enum class TransportState { Reconnecting, HostOffline }
-
-@Immutable
-data class ConnectionBannerUiState(
-    /** Null hides the pill. The PWA shows it after 1s of reconnecting, at once when offline. */
-    val transport: TransportState? = null,
-    /** The "Resuming chat…" row above the transcript. */
-    val resuming: Boolean = false,
-)
 
 /** THIS device's side of a request to make changes (`components/DeviceChangesBanner.tsx`). */
 enum class ChangesRequestStatus { None, Available, Asking, Requested, Refused, Approved }
@@ -455,10 +416,6 @@ data class DeviceChangesBannerUi(
     /** [code] is a comparison code the owner checks; it stays out of logs. */
     override fun toString(): String =
         "DeviceChangesBannerUi(status=$status, code=${code?.let { "<redacted>" }}, hostName=$hostName, refusal=$refusal)"
-}
-
-sealed interface DeviceChangesEvent {
-    data object Ask : DeviceChangesEvent
 }
 
 // ---------------------------------------------------------------------------------------------

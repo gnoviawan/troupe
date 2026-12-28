@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -61,9 +63,19 @@ class HostsController(
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
     private val keyProbe: HostKeyProbe = HostKeyProbe(http),
+    /** Ends what this phone keeps on a computer (push messages) while the connection still stands. */
+    private val beforeRemove: suspend (hostId: String) -> Unit = {},
+    /** The same for every computer, while the account still opens the way to them. */
+    private val beforeSignOut: suspend () -> Unit = {},
 ) : HostsPort, SignInSink {
     override val hosts: StateFlow<List<SavedHost>?> =
         repository.observeHosts().stateIn(scope, SharingStarted.Eagerly, null)
+
+    /**
+     * Held while a pairing saves a computer and starts it. Saving wakes the app's start, which
+     * opens the first saved computer: that has to find the pairing under way, not a second one to begin.
+     */
+    private val pairing = Mutex()
 
     private val _fleet = MutableStateFlow(FleetSnapshot())
     override val fleet: StateFlow<FleetSnapshot> = _fleet.asStateFlow()
@@ -74,10 +86,16 @@ class HostsController(
 
     init {
         // The answer to a one-time secret spends it; a host that names itself replaces a placeholder name.
+        // Only a new status is an answer: the others come along with every change of any computer, and one
+        // that is paired again still has its old refusal until it stops.
         scope.launch {
+            var before = emptyMap<String, HostStatus>()
             manager.states.collect { states ->
-                for ((hostId, state) in states) {
-                    when (val status = state.status) {
+                val now = states.mapValues { it.value.status }
+                val changed = now.filter { (hostId, status) -> before[hostId] != status }
+                before = now
+                for ((hostId, status) in changed) {
+                    when (status) {
                         is HostStatus.Connected -> {
                             enrollments.clear(hostId)
                             adoptHostName(hostId, status.session.host.displayName)
@@ -124,24 +142,26 @@ class HostsController(
     }
 
     override suspend fun open(hostId: String): OpenHostResult {
-        val saved = repository.findHost(hostId) ?: return OpenHostResult.Failed("This computer is no longer saved.")
-        val enrolled = credentials.isEnrolled(hostId)
-        ConnectionLog.record(
-            hostId,
-            "open: credential=${if (enrolled) "stored" else "none"} grant=${if (enrollments.has(hostId)) "held" else "none"} " +
-                "routes=${saved.routes.joinToString { "${it.kind.wire} ${it.url}" }.ifEmpty { "none" }}",
-        )
-        if (!enrolled && !enrollments.has(hostId)) {
-            when (val grant = grantFor(saved)) {
-                is OpenHostResult.Started -> Unit
-                else -> {
-                    manager.selectHost(hostId)
-                    return grant
-                }
+        val saved = pairing.withLock {
+            val saved = repository.findHost(hostId) ?: return OpenHostResult.Failed("This computer is no longer saved.")
+            val enrolled = credentials.isEnrolled(hostId)
+            ConnectionLog.record(
+                hostId,
+                "open: credential=${if (enrolled) "stored" else "none"} grant=${if (enrollments.has(hostId)) "held" else "none"} " +
+                    "routes=${saved.routes.joinToString { "${it.kind.wire} ${it.url}" }.ifEmpty { "none" }}",
+            )
+            if (enrolled || enrollments.has(hostId)) {
+                manager.selectHost(hostId)
+                return OpenHostResult.Started
             }
-            restart(hostId, preferredRouteUrl = null)
-        } else {
-            manager.selectHost(hostId)
+            saved
+        }
+        when (val grant = grantFor(saved)) {
+            is OpenHostResult.Started -> restart(hostId, preferredRouteUrl = null)
+            else -> {
+                manager.selectHost(hostId)
+                return grant
+            }
         }
         return OpenHostResult.Started
     }
@@ -162,15 +182,17 @@ class HostsController(
                 val keep = existing?.routes.orEmpty()
                     .filterNot { it.url == plan.routeUrl }
                     .map { ConnectRoute(it.url, it.kind, it.source) }
-                repository.saveHost(
-                    hostId = plan.hostId,
-                    name = plan.name ?: PLACEHOLDER_NAME,
-                    pinnedPublicSpki = plan.spki,
-                    e2eeOnly = existing?.e2eeOnly ?: false,
-                    routes = keep + route,
-                )
-                enrollments.offerPairingCode(plan.hostId, plan.code)
-                restart(plan.hostId, preferredRouteUrl = plan.routeUrl)
+                pairing.withLock {
+                    repository.saveHost(
+                        hostId = plan.hostId,
+                        name = plan.name ?: PLACEHOLDER_NAME,
+                        pinnedPublicSpki = plan.spki,
+                        e2eeOnly = existing?.e2eeOnly ?: false,
+                        routes = keep + route,
+                    )
+                    enrollments.offerPairingCode(plan.hostId, plan.code)
+                    restart(plan.hostId, preferredRouteUrl = plan.routeUrl)
+                }
                 OpenHostResult.Started
             }
         }
@@ -209,13 +231,17 @@ class HostsController(
     }
 
     override suspend fun remove(hostId: String): Boolean = guard {
+        leave(hostId)
         manager.forget(hostId)
         enrollments.clear(hostId)
         repository.removeHost(hostId)
         true
     }
 
+    override suspend fun leave(hostId: String) = courtesy(BEFORE_REMOVE_MS) { beforeRemove(hostId) }
+
     override suspend fun signOut() {
+        courtesy(BEFORE_REMOVE_MS) { beforeSignOut() }
         val session = sessions.load()
         if (session != null) runCatching { gateway.logout(session.sessionToken) }
         sessions.clear()
@@ -293,10 +319,11 @@ class HostsController(
 
     companion object {
         /** Until the host names itself in its `authenticate` reply. */
-        const val PLACEHOLDER_NAME = "Troupe host"
+        const val PLACEHOLDER_NAME = "Troupe computer"
+        private const val BEFORE_REMOVE_MS = 3_000L
         const val FLEET_ERROR = "Could not reach Troupe Connect. Try again."
-        const val ERROR_NEEDS_PAIRING = "Pair this phone with a QR code from the host, or sign in with GitHub."
+        const val ERROR_NEEDS_PAIRING = "Pair this phone with a QR code from the computer, or sign in with GitHub."
         const val ERROR_ADDRESS_UNREACHABLE = "Could not reach the server. Try again."
-        const val ERROR_ADDRESS_NEEDS_QR = "Open Remote access on the host and scan its pairing QR code."
+        const val ERROR_ADDRESS_NEEDS_QR = "Open Remote access on the computer and scan its pairing QR code."
     }
 }

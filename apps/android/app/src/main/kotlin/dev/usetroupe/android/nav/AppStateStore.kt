@@ -16,6 +16,11 @@ interface LastPlaceStore {
     suspend fun load(): LastPlace
 
     suspend fun save(place: LastPlace)
+
+    /** How Home was laid out last, the same on every computer. */
+    suspend fun homeView(): String?
+
+    suspend fun saveHomeView(view: String)
 }
 
 class InMemoryLastPlaceStore(private var place: LastPlace = LastPlace()) : LastPlaceStore {
@@ -23,6 +28,14 @@ class InMemoryLastPlaceStore(private var place: LastPlace = LastPlace()) : LastP
 
     override suspend fun save(place: LastPlace) {
         this.place = place
+    }
+
+    private var homeView: String? = null
+
+    override suspend fun homeView(): String? = homeView
+
+    override suspend fun saveHomeView(view: String) {
+        homeView = view
     }
 }
 
@@ -44,10 +57,17 @@ class AppStateStore(private val dataStore: DataStore<Preferences>) : LastPlaceSt
         }
     }
 
+    override suspend fun homeView(): String? = dataStore.data.first()[HOME_VIEW]
+
+    override suspend fun saveHomeView(view: String) {
+        dataStore.edit { it[HOME_VIEW] = view }
+    }
+
     companion object {
         private val HOST = stringPreferencesKey("host_id")
         private val PROJECT = stringPreferencesKey("project_id")
         private val CHAT = stringPreferencesKey("chat_id")
+        private val HOME_VIEW = stringPreferencesKey("home_view")
 
         fun create(context: Context): AppStateStore =
             AppStateStore(TroupeDataStores.preferences(context, "app_state"))

@@ -4,6 +4,7 @@ import dev.usetroupe.android.core.terminal.vt.Cell
 import dev.usetroupe.android.core.terminal.vt.Cursor
 import dev.usetroupe.android.core.terminal.vt.Line
 import dev.usetroupe.android.core.terminal.vt.Term
+import kotlin.time.Clock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,6 +54,8 @@ data class TerminalScreen(
     val droppedLines: Int = 0,
     /** The shell the host runs, from the attach reply (`TerminalAttachResult.shell`); null before it. */
     val shell: String? = null,
+    /** When the last output came in while this phone followed the terminal; null before any. Replayed output has no time. */
+    val lastOutputAtMs: Long? = null,
 ) {
     val text: String get() = lines.joinToString("\n") { it.text }
 }
@@ -78,6 +81,7 @@ class TerminalSession internal constructor(
     private var status: TerminalStatus = TerminalStatus.Connecting
     private var cwd: String? = null
     private var shell: String? = null
+    private var lastOutputAtMs: Long? = null
     private var publishQueued = false
     private var closed = false
 
@@ -185,6 +189,7 @@ class TerminalSession internal constructor(
     }
 
     override fun data(bytes: ByteArray) {
+        lastOutputAtMs = Clock.System.now().toEpochMilliseconds()
         term.advance(bytes)
         val replies = term.takeReplies()
         if (replies.isNotEmpty()) send(replies.decodeToString())
@@ -251,6 +256,7 @@ class TerminalSession internal constructor(
             readOnly = readOnly(),
             droppedLines = term.dropped,
             shell = shell,
+            lastOutputAtMs = lastOutputAtMs,
         )
     }
 

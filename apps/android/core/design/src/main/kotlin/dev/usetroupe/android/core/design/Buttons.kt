@@ -31,14 +31,20 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutModifier
 import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.ParentDataModifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 
 /** `ui/button.tsx` variants that phones use. */
 enum class TroupeButtonVariant {
@@ -150,7 +156,7 @@ fun TroupeButton(
             // A minimum, so a label at a large font size, or on two lines, is not cut.
             .heightIn(min = size.height)
             .then(if (size == TroupeButtonSize.Icon) Modifier.size(size.height) else Modifier)
-            .padding(horizontal = size.horizontalPadding),
+            .then(if (size == TroupeButtonSize.Phone) PhoneSides else Modifier.padding(horizontal = size.horizontalPadding)),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -255,23 +261,47 @@ fun Modifier.keycap(shape: Shape = TroupeRadii.MdShape, raised: Boolean = false)
  */
 internal val LocalButtonOutset = compositionLocalOf { 0.dp }
 
+/** The sides of a [TroupeButtonSize.Phone] button: 14dp, down to 8dp so that a line of large words stays one line. */
+private object PhoneSides : LayoutModifier {
+    val Tight = 8.dp
+
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val wide = TroupeButtonSize.Phone.horizontalPadding.roundToPx()
+        val spare = if (constraints.hasBoundedWidth) (constraints.maxWidth - measurable.maxIntrinsicWidth(Constraints.Infinity)) / 2 else wide
+        val side = spare.coerceIn(Tight.roundToPx(), wide)
+        val label = measurable.measure(constraints.offset(horizontal = -2 * side))
+        return layout(label.width + 2 * side, label.height) { label.placeRelative(side, 0) }
+    }
+}
+
+/** A button of a [ButtonRow] that is no wider than its words; the others share the room. */
+fun Modifier.ownWidth(): Modifier = this then OwnWidth
+
+private object OwnWidth : ParentDataModifier {
+    override fun Density.modifyParentData(parentData: Any?): Any = OwnWidth
+}
+
 /**
- * The buttons of a card, 8dp apart. They share the width. One that does not fit beside the others goes
- * to the next line, and a label longer than a whole line wraps in its button, so no option loses its
- * words. Use [TroupeButtonSize.Phone] in it. In a [RaisedCard] it starts at the right place by itself.
+ * The buttons of a card, 8dp apart. They share the width, but for one with [ownWidth]. When they do not fit
+ * their sides get smaller first. Then one that does not fit beside the others goes to the next line, and a
+ * label longer than a whole line wraps in its button, so no option loses its words. Use [TroupeButtonSize.Phone] in it. In a [RaisedCard] it starts at the right place by itself.
+ *
+ * @param equal the buttons of a line are equally wide, as long as every label fits; else the longer label has the wider one
  */
 @Composable
-fun ButtonRow(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun ButtonRow(modifier: Modifier = Modifier, equal: Boolean = false, content: @Composable () -> Unit) {
     val outset = LocalButtonOutset.current
     Layout(content, modifier.fillMaxWidth()) { measurables, constraints ->
         val gap = 8.dp.roundToPx()
         val out = outset.roundToPx()
         val width = constraints.maxWidth + out
+        val tighter = 2 * (TroupeButtonSize.Phone.horizontalPadding - PhoneSides.Tight).roundToPx()
+        val oneLine = measurables.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) - tighter + gap } - gap <= width
         val lines = mutableListOf<MutableList<Pair<Measurable, Int>>>()
         var used = 0
         measurables.forEach { button ->
             val natural = button.maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(width)
-            if (lines.isEmpty() || used + gap + natural > width) {
+            if (lines.isEmpty() || !oneLine && used + gap + natural > width) {
                 lines += mutableListOf(button to natural)
                 used = natural
             } else {
@@ -280,8 +310,13 @@ fun ButtonRow(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
             }
         }
         val placed = lines.map { line ->
-            val spare = (width - gap * (line.size - 1) - line.sumOf { it.second }) / line.size
-            line.map { (button, natural) -> button.measure(Constraints.fixedWidth(natural + spare)) }
+            val shared = width - gap * (line.size - 1)
+            val each = shared / line.size
+            if (equal && line.all { it.second <= each }) return@map line.map { it.first.measure(Constraints.fixedWidth(each)) }
+            val over = shared - line.sumOf { it.second }
+            val growing = line.filter { over < 0 || it.first.parentData !== OwnWidth }.ifEmpty { line }
+            val spare = Math.floorDiv(over, growing.size)
+            line.map { it.first.measure(Constraints.fixedWidth(it.second + if (it in growing) spare else 0)) }
         }
         val heights = placed.map { line -> line.maxOf { it.height } }
         layout(constraints.maxWidth, heights.sum() + gap * (heights.size - 1).coerceAtLeast(0)) {

@@ -32,6 +32,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -517,6 +518,84 @@ class ChatActionsTest : PlatformTest() {
         assertTrue(link.callsOf(WsRequestType.ResumeSession).isEmpty())
     }
 
+    /**
+     * A host that starts a new chat. It tells of the agent before the chat is on it and says nothing
+     * when the chat arrives; [thenList] is how it answers `list_agents` from there on.
+     */
+    private fun newChatHost(thenList: FakeHostLink.() -> Unit) = FakeHostLink().apply {
+        respond(WsRequestType.ListAgents, emptyList<dev.usetroupe.android.core.model.WsAgentSummary>())
+        respond(WsRequestType.SpawnAgent, Fixtures.spawn(Fixtures.SPAWN_REPLY))
+        on(WsRequestType.CreateSession) {
+            thenList()
+            WsResult.Ok(Fixtures.create(Fixtures.CREATE_REPLY))
+        }
+    }
+
+    @Test
+    fun `a second message waits for the list that shows the new chat on its agent`() = runTest(UnconfinedTestDispatcher()) {
+        lateinit var listed: CompletableDeferred<Unit>
+        val link = newChatHost {
+            respond(WsRequestType.ListAgents, Fixtures.agents(ownedAgents()))
+            listed = hold(WsRequestType.ListAgents)
+        }
+        val actions = actions(link)
+
+        assertTrue(actions.newChat(project, entry, draft = "first") is NewChatResult.Started)
+        assertEquals("first", link.sentPrompts.single().text, "the first message does not wait")
+        val second = async { actions.openChat(chatRow(), entry) }
+        listed.complete(Unit)
+
+        assertEquals(ReopenResult.AlreadyLive(agent), second.await())
+        assertEquals(1, link.callsOf(WsRequestType.SpawnAgent).size)
+    }
+
+    @Test
+    fun `a second message starts no agent when the list of a new chat could not be read`() = runTest(UnconfinedTestDispatcher()) {
+        val link = newChatHost { failWith(WsRequestType.ListAgents, RequestFailure.Timeout) }
+        val actions = actions(link)
+        assertTrue(actions.newChat(project, entry, draft = "first") is NewChatResult.Started)
+
+        assertEquals(ReopenResult.Failed(null, "The computer did not answer."), actions.openChat(chatRow(), entry))
+
+        link.respond(WsRequestType.ListAgents, Fixtures.agents(ownedAgents()))
+        assertEquals(ReopenResult.AlreadyLive(agent), actions.openChat(chatRow(), entry), "sent again")
+        assertEquals(1, link.callsOf(WsRequestType.SpawnAgent).size)
+    }
+
+    @Test
+    fun `a second message waits for the list also when the one who started the chat has left`() = runTest(UnconfinedTestDispatcher()) {
+        lateinit var listed: CompletableDeferred<Unit>
+        val link = newChatHost {
+            respond(WsRequestType.ListAgents, Fixtures.agents(ownedAgents()))
+            listed = hold(WsRequestType.ListAgents)
+        }
+        link.hold(WsRequestType.SetModel)
+        val actions = actions(link)
+
+        val launcher = async { actions.newChat(project, entry, modelId = "opus-5-5") }
+        assertEquals(1, link.callsOf(WsRequestType.SetModel).size)
+        launcher.cancel()
+        val second = async { actions.openChat(chatRow(), entry) }
+        listed.complete(Unit)
+
+        assertEquals(ReopenResult.AlreadyLive(agent), second.await())
+        assertEquals(1, link.callsOf(WsRequestType.SpawnAgent).size)
+    }
+
+    @Test
+    fun `a new chat whose agent is gone gets a new one`() = runTest(UnconfinedTestDispatcher()) {
+        val link = newChatHost { respond(WsRequestType.ListAgents, Fixtures.agents(ownedAgents())) }
+        val actions = actions(link)
+        assertTrue(actions.newChat(project, entry) is NewChatResult.Started)
+
+        link.respond(WsRequestType.ListAgents, emptyList<dev.usetroupe.android.core.model.WsAgentSummary>())
+        link.respond(WsRequestType.LoadSession, SessionReopenOutcome())
+        link.watchFlow(WsWatchName.Agents).emit(WatchUpdate.AgentsState(emptyList()))
+
+        assertEquals(ReopenResult.Reopened(agent, ReopenMethod.Load), actions.openChat(chatRow(), entry))
+        assertEquals(2, link.callsOf(WsRequestType.SpawnAgent).size)
+    }
+
     @Test
     fun `a reopen that ends with its computer tells the one who waits`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
@@ -726,7 +805,7 @@ class ChatActionsTest : PlatformTest() {
         val result = actions.rename(chat, "Offline title") as RenameResult.Failed
 
         assertNull(result.code)
-        assertEquals("Not connected to the host.", result.message)
+        assertEquals("Not connected to the computer.", result.message)
         assertEquals("record fixtures", titleOf(chats, chat))
     }
 
@@ -846,6 +925,40 @@ class ChatActionsTest : PlatformTest() {
 
         assertEquals(CloseResult.NotLive, actions.close(chat))
         assertTrue(link.callsOf(WsRequestType.CloseSession).isEmpty())
+    }
+
+    @Test
+    fun `a chat closed while its agent starts closes on that agent`() = runTest(UnconfinedTestDispatcher()) {
+        val link = startingHost(startedAgent)
+        link.respond(WsRequestType.CloseSession, Empty)
+        val actions = actions(link)
+        val started = link.hold(WsRequestType.SpawnAgent)
+        val opened = async { actions.openChat(chatRow(), entry) }
+        val closed = async { actions.close(chat) }
+        runCurrent()
+        assertTrue(link.callsOf(WsRequestType.CloseSession).isEmpty(), "the start has the chat")
+        started.complete(Unit)
+
+        assertEquals(ReopenResult.Reopened(agent, ReopenMethod.Load), opened.await())
+        assertEquals(CloseResult.Closed, closed.await())
+        assertEquals(AgentSessionPayload(agent, chat), link.callsOf(WsRequestType.CloseSession).single().payload)
+    }
+
+    @Test
+    fun `a chat deleted while its agent starts is deleted after the start`() = runTest(UnconfinedTestDispatcher()) {
+        val link = startingHost(startedAgent)
+        link.respond(WsRequestType.DeleteSession, DeleteSessionReply(deleted = true))
+        val actions = actions(link)
+        val started = link.hold(WsRequestType.SpawnAgent)
+        val opened = async { actions.openChat(chatRow(), entry) }
+        val deleted = async { actions.delete(chat) }
+        runCurrent()
+        assertTrue(link.callsOf(WsRequestType.DeleteSession).isEmpty(), "the start has the chat")
+        started.complete(Unit)
+
+        opened.await()
+        assertEquals(DeleteResult.Deleted, deleted.await())
+        assertEquals(DeleteSessionPayload(chat), link.callsOf(WsRequestType.DeleteSession).single().payload)
     }
 
     @Test

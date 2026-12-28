@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.model.DeviceApproval
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SendPromptReply
+import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TroupeJson
 import dev.usetroupe.android.core.model.WatchPayload
@@ -55,6 +56,8 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
@@ -130,6 +133,9 @@ class HostConnection(
     private var attempt = 0
     private var runJob: Job? = null
     private var stopped = false
+
+    /** [halt] waits for the socket to close; the start or stop asked for next waits for [halt]. */
+    private val turn = Mutex()
     private var current: Link? = null
 
     /** The socket that authenticated approved; set before the priority resubscribe. */
@@ -144,21 +150,23 @@ class HostConnection(
     /** Starts connecting. Idempotent. */
     fun start() {
         scope.launch {
-            stopped = false
-            if (runJob?.isActive == true) return@launch
-            runJob = scope.launch { runLoop() }
+            turn.withLock {
+                stopped = false
+                if (runJob?.isActive != true) runJob = scope.launch { runLoop() }
+            }
         }
     }
 
-    /** Closes the socket and stays [ConnectionState.Offline]; open commands fail `NotConnected`. */
-    fun stop() {
-        scope.launch { halt() }
-    }
+    /**
+     * Closes the socket and stays [ConnectionState.Offline]; open commands fail `NotConnected`.
+     * Until the returned job is done, [state] can still be that of the closing socket.
+     */
+    fun stop(): Job = scope.launch { turn.withLock { halt() } }
 
     /** [stop], then releases the connection for good. */
     fun close() {
         scope.launch {
-            halt()
+            turn.withLock { halt() }
             scope.cancel()
         }
     }
@@ -307,9 +315,21 @@ class HostConnection(
      * `lastSeq`); `null` = live only. Replaces an earlier subscription to the same session.
      */
     suspend fun subscribe(sessionId: SessionId, cursor: SessionCursor? = null): SessionSubscription =
-        withContext(confined) {
-            sessions.subscribe(sessionId, cursor) { id, token -> scope.launch { sessions.close(id, token) } }
-        }
+        withContext(confined) { open(sessionId, cursor) }
+
+    private fun open(sessionId: SessionId, cursor: SessionCursor?): SessionSubscription =
+        sessions.subscribe(sessionId, cursor) { id, token -> scope.launch { sessions.close(id, token) } }
+
+    /** Like [subscribe], but null when somebody is subscribed to [sessionId] already: theirs goes on. */
+    suspend fun subscribeIfFree(sessionId: SessionId): SessionSubscription? =
+        withContext(confined) { if (sessions.isSubscribed(sessionId)) null else open(sessionId, cursor = null) }
+
+    /**
+     * The waiting permissions of the subscription [sessionId] already has, once the host said which;
+     * null without a subscription.
+     */
+    suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested>? =
+        withContext(confined) { sessions.waitingPermissions(sessionId) }
 
     // ---- run loop -------------------------------------------------------------------------
 

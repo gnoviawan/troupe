@@ -43,6 +43,9 @@ data class PendingSend(
         /** No agent has the message yet: [agent] is starting for it. */
         data class Starting(val agent: TranscriptAgent?) : Stage
 
+        /** The chats it names are being read for it. */
+        data object Reading : Stage
+
         /** On its way to the agent since [atMs]. */
         data class Sent(val atMs: Long) : Stage
     }
@@ -71,6 +74,9 @@ data class ChatStart(
 
     /** Where the words typed in it wait until it has started. */
     val draftKey: DraftKey.Start get() = DraftKey.Start(hostId, id, chat.projectId?.value)
+
+    /** Where its message waits while the computer is away. Not [draftKey], which the chat's own field shows. */
+    val sentKey: DraftKey.Start get() = draftKey.copy(startId = "$id#sent")
 
     companion object {
         private const val PREFIX = "new:"

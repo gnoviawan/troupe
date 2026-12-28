@@ -1,7 +1,5 @@
 package dev.usetroupe.android.feature.projects.terminal
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
@@ -25,14 +22,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,9 +35,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
@@ -54,19 +47,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.usetroupe.android.core.design.TroupeDurations
-import dev.usetroupe.android.core.design.TroupeEasing
+import dev.usetroupe.android.core.design.ToastMessage
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.TroupeToast
 import dev.usetroupe.android.core.design.TroupeTypography
-import dev.usetroupe.android.core.design.troupeShadow
 import dev.usetroupe.android.feature.projects.shell.ShellText
-import dev.usetroupe.android.feature.projects.shell.ShellToast
-import kotlinx.coroutines.delay
 
 /** How a status word and its mark are tinted: muted, the live connection blue, or failed red. */
 internal enum class StatusTone { Muted, Live, Destructive }
@@ -133,6 +123,9 @@ internal object TerminalText {
     val chipMono: TextStyle = base.code.copy(fontSize = 13.sp, lineHeight = 18.sp)
     val footMono: TextStyle = base.code.copy(fontSize = 12.sp, lineHeight = 18.sp)
     val boxMono: TextStyle = base.code.copy(fontSize = 12.5.sp, lineHeight = 18.sp)
+
+    /** The last output line in a row, on the row's own second line. */
+    val lastLine: TextStyle = base.command
     val intro: TextStyle = base.body.copy(fontSize = 14.sp, lineHeight = 20.sp)
     val panelBody: TextStyle = base.body.copy(fontSize = 15.sp, lineHeight = 22.sp)
     val menuItem: TextStyle = base.row.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
@@ -257,68 +250,16 @@ internal fun TerminalTextField(
     }
 }
 
-/** `.sw`: the 44x26 switch track and thumb. The row around it carries the toggle and its label. */
+/** The notice over the bottom of a pushed page. Undo comes back as [onAction]. */
 @Composable
-internal fun TerminalSwitch(checked: Boolean, modifier: Modifier = Modifier) {
-    val colors = TroupeTheme.colors
-    val x by animateDpAsState(
-        if (checked) 21.dp else 3.dp,
-        tween(if (TroupeTheme.reducedMotion) 0 else TroupeDurations.QUICK, easing = TroupeEasing.Out),
-        label = "switch-thumb",
-    )
-    Box(modifier.size(44.dp, 26.dp).background(if (checked) colors.switchTrackOn else colors.switchTrackOff, TroupeRadii.Full)) {
-        Box(
-            Modifier
-                .offset(x = x, y = 3.dp)
-                .size(20.dp)
-                .troupeShadow(
-                    TroupeTheme.shadows.control,
-                    TroupeRadii.Full,
-                    fill = if (checked) colors.switchThumbOn else colors.switchThumbOff,
-                ),
-        )
-    }
-}
-
-/**
- * A short notice at the bottom (the shell's toast card): it leaves after the shell's toast time
- * or on its close button, and then reports [onShown] so the owner clears it.
- */
-@Composable
-internal fun BoxScope.TerminalToast(message: String?, onShown: () -> Unit) {
-    message ?: return
-    val shown by rememberUpdatedState(onShown)
-    LaunchedEffect(message) {
-        delay(ShellToast.DURATION_MS)
-        shown()
-    }
-    val colors = TroupeTheme.colors
-    Row(
-        Modifier
+internal fun BoxScope.PageToast(toast: ToastMessage?, onShown: () -> Unit, onAction: () -> Unit = {}, over: Dp = 44.dp) {
+    TroupeToast(
+        toast = toast,
+        onGone = onShown,
+        onAction = onAction,
+        modifier = Modifier
             .align(Alignment.BottomCenter)
             .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .fillMaxWidth()
-            .background(colors.card, TroupeRadii.LgShape)
-            .border(TroupeHairline.Regular, colors.border, TroupeRadii.LgShape)
-            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
-            .padding(start = 16.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(TroupeIcons.CircleCheck, contentDescription = null, tint = colors.success, modifier = Modifier.size(16.dp))
-        Text(
-            text = message,
-            style = TroupeTheme.typography.row,
-            color = colors.foreground,
-            modifier = Modifier.weight(1f).padding(vertical = 12.dp),
-        )
-        TroupeIconButton(
-            icon = TroupeIcons.X,
-            contentDescription = "Close toast",
-            onClick = { shown() },
-            iconSize = 14.dp,
-            tint = colors.mutedForeground,
-        )
-    }
+            .padding(bottom = over),
+    )
 }

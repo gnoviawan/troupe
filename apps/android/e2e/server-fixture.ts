@@ -10,12 +10,18 @@
  *
  *   POST /pair?access=view-only   a fresh pairing link for the emulator: {link, code, hostId, key}
  *                          (access is full-control unless the query says view-only)
+ *   POST /devices/ask?name=N   another device pairs while the server asks first, so it waits for the
+ *                          phone: {name, code} with the six digits it shows, as "482 913"
+ *   POST /devices/standing?name=N   that device connects again: {approval, access}, and `refused`
+ *                          with the reason when it is not let in
  *   GET  /chats            the host's chat list: {chats: [{sessionId, title, projectId, ...}]}
  *   POST /chats/create?prompt=&project=&subdir=   one more chat, made as the seeded one, in the project with
  *                          that id (alpha-app without one): {sessionId, title}. A turn that
  *                          does not end within 5 s (a pending permission) keeps running.
  *   POST /chats/rename?sessionId=&title=   rename a chat as another device would
  *   POST /chats/archive?sessionId=&archived=1|0   archive a chat, or bring it back, as the desktop does
+ *   GET  /chats/places     what the computer holds of them: {layout, places: {<sessionId>: {pinKey?, archivedAt?}}},
+ *                          layout false while no desktop made one
  *   POST /chats/switch?sessionId=&draft=   switch that chat from Fake Longrun to Fake Second the way
  *                          the PWA does (spawn, create, record_agent_switch, handoff send_prompt);
  *                          waits up to 30 s for the handoff turn: {sessionId, sourceId, summaryText}
@@ -28,6 +34,10 @@
  *   POST /server/thaw      it goes on where it stopped (SIGCONT)
  *   POST /mark?flow=&name= record a timestamp in marks.jsonl (the suite's timers)
  *   GET  /state            {serverUp, port, hostId, hostName, projects, seededChat}
+ *   POST /skills           {listed}: whether this server lists skills over the socket, which the
+ *                          app needs for its Skills row. A server older than #3436 refuses it
+ *   POST /subagents?enabled=1&maxRunning=5   the server's own subagent settings, {enabled, maxRunning,
+ *                          maxDepth}: once they are as asked, or after 5 s as they are then
  *   POST /wait?ms=5000     answer after ms (at most 8000): the flows' clock for long waits
  *   POST /gfx?action=reset  `adb shell dumpsys gfxinfo <APP_ID> reset`: frame stats start now
  *   POST /gfx?action=dump&flow=F&name=N   `dumpsys gfxinfo <APP_ID>` into <F>/gfxinfo-<N>.txt and
@@ -40,12 +50,19 @@
  *                          <F>/<N>.png, then lets go or goes back to the edge
  *   POST /tap-back?x=50&y=28   a tap at that percent of the screen and the back key 0.4 s after it,
  *                          closer together than a flow can send them
+ *   POST /phone?do=kill|lock|lock-hidden|wake|unlock|shade|shade-close   `kill` ends the app's process and leaves
+ *                          the app installed and not stopped, as the system does when it needs memory:
+ *                          press Home first. `lock` turns the screen off, `wake` shows the lock screen.
+ *                          `lock-hidden` locks with a PIN and hides content; `unlock` undoes both
  *   POST /agent/start?delayMs=5000&fail=1   how the fake agents answer their next `initialize`:
  *                          after delayMs, and with an error when fail=1. No parameters: at once.
  *                          steer=1: they take a message into a running turn.
  *                          A running agent is not touched, so restart the server first.
  *   POST /touch?x=91&y=58.2   a finger on that percent of the screen for 60 ms, through the emulator's
  *                          touch screen, so `/device?touches=1` draws it in a recording
+ *   POST /repo/write?path=docs/guide.md   an agent's edit in alpha-app: one more line at the end of that file
+ *   POST /repo/check?committed=README.md&left=docs/guide.md&title=T   what is on disk in alpha-app: the files
+ *                          of the last commit, those still changed, and its title; 409 when they differ
  *   POST /github/mode?mode=connected|signed_out|cli_missing   what the server's `gh` reports:
  *                          signed in as gn, signed out, or not installed. Leaving `connected`
  *                          restarts the server first, since it trusts a signed-in answer for 60 s
@@ -101,6 +118,7 @@ import { promisify } from 'node:util'
 import { WS_PROTOCOL_VERSION } from '../../../src/shared/types/generated/protocol'
 import { seededServerArgs } from '../../../tests/e2e/seeded-server-args'
 import { freshState, type Mode } from './fake-gh/scenario'
+import { SecondDevice } from './second-device'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..')
 const SERVER_BIN = resolve(REPO_ROOT, required('TROUPE_SERVER_BIN'))
@@ -119,7 +137,7 @@ const run = promisify(execFile)
 
 /** The stored `shared/cas/sidebar/layout` value, as far as `/chats/archive` reads it. */
 interface SidebarRecord {
-  data: { chats: Record<string, { archivedAt?: number }>; [field: string]: unknown }
+  data: { chats: Record<string, { archivedAt?: number; pinKey?: string }>; [field: string]: unknown }
   [field: string]: unknown
 }
 
@@ -146,6 +164,25 @@ async function seedRepo(dir: string): Promise<void> {
   await git('add', '-A')
   await git('commit', '-q', '-m', 'Initial commit')
   await git('remote', 'add', 'origin', GITHUB_REMOTE)
+}
+
+/** What git on the server's disk says: the last commit's title and files, and what is still changed. */
+async function repoState(dir: string): Promise<{ title: string; committed: string; left: string }> {
+  const gitLines = async (...args: string[]) => {
+    const { stdout } = await run('git', args, { cwd: dir })
+    return stdout.split('\n').filter((line) => line.trim() !== '')
+  }
+  const [title = ''] = await gitLines('log', '-1', '--format=%s')
+  const committed = await gitLines('show', '--name-only', '--format=', 'HEAD')
+  const changed = await gitLines('status', '--porcelain', '--untracked-files=all')
+  return {
+    title,
+    committed: committed.sort().join(','),
+    left: changed
+      .map((line) => line.slice(3))
+      .sort()
+      .join(',')
+  }
 }
 
 type GithubMode = Mode | 'cli_missing'
@@ -264,6 +301,8 @@ type Frame = {
   payload?: Record<string, unknown>
   err?: { code?: string; message?: string }
 }
+
+type SubagentSettings = { enabled: boolean; maxRunning: number; maxDepth: number }
 
 /** One authenticated `/ws` connection with id-correlated requests. */
 class Ws {
@@ -571,6 +610,48 @@ class Fixture {
     }
   }
 
+  /** Asks the way the app asks. Any answer but the skills or the old refusal is an error. */
+  async listsSkills(): Promise<boolean> {
+    const ws = await Ws.open()
+    try {
+      const reply = await ws.request<{ status: number }>('http.invoke', {
+        method: 'GET',
+        path: '/skills'
+      })
+      if (reply.status !== 200) throw new Error(`GET /skills answered ${reply.status}`)
+      return true
+    } catch (error) {
+      if (String(error).includes('HTTP_INVOKE_ROUTE_REFUSED')) return false
+      throw error
+    } finally {
+      ws.close()
+    }
+  }
+
+  /**
+   * What the server keeps, asked on a connection of its own. The phone shows a change before the
+   * server has it, so this waits up to 5 s for `wanted`.
+   */
+  async subagentSettings(wanted: Partial<SubagentSettings>): Promise<SubagentSettings> {
+    const ws = await Ws.open()
+    try {
+      const until = Date.now() + 5_000
+      for (;;) {
+        const { enabled, maxRunning, maxDepth } = await ws.request<SubagentSettings>(
+          'subagent_settings_get',
+          {}
+        )
+        const asWanted =
+          (wanted.enabled ?? enabled) === enabled &&
+          (wanted.maxRunning ?? maxRunning) === maxRunning
+        if (asWanted || Date.now() > until) return { enabled, maxRunning, maxDepth }
+        await sleep(200)
+      }
+    } finally {
+      ws.close()
+    }
+  }
+
   /** A fresh single-use code, as a link on the emulator's LAN base. */
   async pairingLink(
     access: 'full-control' | 'view-only' = 'full-control'
@@ -600,6 +681,33 @@ class Fixture {
       ws.close()
     }
   }
+  private readonly devices = new Map<string, SecondDevice>()
+
+  /** The setting is on only while this device pairs, so the phone's own next pairing is not held. */
+  async deviceAsks(name: string): Promise<{ name: string; code: string }> {
+    const { code } = await this.pairingLink('view-only')
+    await this.askFirst(true)
+    try {
+      const paired = await SecondDevice.pair(`ws://127.0.0.1:${PORT}/ws`, name, code)
+      this.devices.set(name, paired.device)
+      note(`${name} waits for approval`)
+      const digits = paired.approvalCode
+      return { name, code: `${digits.slice(0, 3)} ${digits.slice(3)}` }
+    } finally {
+      await this.askFirst(false)
+    }
+  }
+
+  device(name: string): SecondDevice | undefined {
+    return this.devices.get(name)
+  }
+
+  /** `troupe-server devices approval on|off` (`src-tauri/src/server_devices.rs`), which the running server applies. */
+  private async askFirst(on: boolean): Promise<void> {
+    const setting = on ? 'on' : 'off'
+    await run(SERVER_BIN, ['devices', 'approval', setting, '--state-dir', this.stateDir])
+  }
+
   /**
    * One more chat, made the way `seed` makes the seeded one, in [projectId] (the first project
    * when absent or unknown). `send_prompt` answers only when the turn ends, so a turn still
@@ -749,6 +857,19 @@ class Fixture {
         commandId: randomUUID()
       })
       return { sessionId, archived }
+    } finally {
+      ws.close()
+    }
+  }
+
+  /** The pins and the archive every device of the host shares. */
+  async places(): Promise<Record<string, unknown>> {
+    const ws = await Ws.open()
+    try {
+      const { value } = await ws.request<{ value?: SidebarRecord | null }>('store_read', {
+        key: 'shared/cas/sidebar/layout'
+      })
+      return { layout: value != null, places: value?.data.chats ?? {} }
     } finally {
       ws.close()
     }
@@ -920,6 +1041,34 @@ async function setDevice(
   await run('adb', ['shell', commands.join('; ')], { timeout: 30_000 })
 }
 
+/** Android hides content on the lock screen only when a PIN guards it. */
+const PIN = '1234'
+
+/** The emulator boots without a lock screen; `lock` turns it on and `unlock` off again. */
+const PHONE: Record<string, string> = {
+  lock: 'locksettings set-disabled false; input keyevent SLEEP',
+  'lock-hidden': `settings put secure lock_screen_allow_private_notifications 0; locksettings set-disabled false; locksettings set-pin ${PIN}; input keyevent SLEEP`,
+  wake: 'input keyevent WAKEUP',
+  unlock: `settings put secure lock_screen_allow_private_notifications 1; locksettings clear --old ${PIN}; input keyevent WAKEUP; wm dismiss-keyguard; locksettings set-disabled true`,
+  shade: 'cmd statusbar expand-notifications',
+  'shade-close': 'cmd statusbar collapse'
+}
+
+/** The process as root, because `am kill` spares an app that was on screen a moment ago. */
+async function killApp(): Promise<void> {
+  const pid = () =>
+    run('adb', ['shell', 'pidof', APP_ID]).then(
+      ({ stdout }) => stdout.trim(),
+      () => ''
+    )
+  const before = await pid()
+  if (before) await run('adb', ['shell', 'su', '0', 'kill', '-9', before])
+  await sleep(1_000)
+  const after = await pid()
+  note(`killed ${APP_ID}: pid ${before || 'none'}, then ${after || 'none'}`)
+  if (after) throw new Error(`${APP_ID} still runs as ${after}`)
+}
+
 async function screenSize(): Promise<[width: number, height: number]> {
   const { stdout } = await run('adb', ['shell', 'wm', 'size'])
   const [, width, height] = /(\d+)x(\d+)/.exec(stdout)!.map(Number)
@@ -1010,6 +1159,16 @@ async function main(): Promise<void> {
                 url.searchParams.get('access') === 'view-only' ? 'view-only' : 'full-control'
               )
             )
+          case 'POST /devices/ask': {
+            const name = url.searchParams.get('name') ?? ''
+            if (!name) return json({ error: 'name is required' }, 400)
+            return json(await fixture.deviceAsks(name))
+          }
+          case 'POST /devices/standing': {
+            const device = fixture.device(url.searchParams.get('name') ?? '')
+            if (!device) return json({ error: 'no such device' }, 404)
+            return json(await device.standing())
+          }
           case 'POST /chats/create': {
             const prompt = url.searchParams.get('prompt') ?? ''
             if (!prompt) return json({ error: 'prompt is required' }, 400)
@@ -1023,6 +1182,8 @@ async function main(): Promise<void> {
           }
           case 'GET /chats':
             return json({ chats: await fixture.chats() })
+          case 'GET /chats/places':
+            return json(await fixture.places())
           case 'POST /chats/rename': {
             const sessionId = url.searchParams.get('sessionId') ?? ''
             const title = url.searchParams.get('title') ?? ''
@@ -1044,6 +1205,17 @@ async function main(): Promise<void> {
           }
           case 'POST /connectors/seed':
             return json(await fixture.seedConnectors(url.searchParams.get('servers') === '1'))
+          case 'POST /skills':
+            return json({ listed: await fixture.listsSkills() })
+          case 'POST /subagents':
+            return json(
+              await fixture.subagentSettings({
+                enabled: url.searchParams.has('enabled')
+                  ? url.searchParams.get('enabled') === '1'
+                  : undefined,
+                maxRunning: Number(url.searchParams.get('maxRunning')) || undefined
+              })
+            )
           case 'POST /server/stop':
             await fixture.stop()
             return json({ serverUp: fixture.up })
@@ -1126,6 +1298,13 @@ async function main(): Promise<void> {
             note(`touch ${x},${y}: ${stdout.trim()}`)
             return json({ x, y })
           }
+          case 'POST /phone': {
+            const what = url.searchParams.get('do') ?? ''
+            if (what === 'kill') await killApp()
+            else if (PHONE[what]) await run('adb', ['shell', PHONE[what]])
+            else return json({ error: `unknown do=${what}` }, 400)
+            return json({ did: what })
+          }
           case 'POST /agent/start': {
             const plan = {
               delayMs: Math.min(Number(url.searchParams.get('delayMs') ?? 0) || 0, 30_000),
@@ -1135,6 +1314,20 @@ async function main(): Promise<void> {
             await writeFile(START_PLAN, JSON.stringify(plan))
             note(`agent start ${JSON.stringify(plan)}`)
             return json(plan)
+          }
+          case 'POST /repo/write': {
+            const path = url.searchParams.get('path') ?? ''
+            if (!/^[\w-]+(\/[\w-]+)*\.\w+$/.test(path)) return json({ error: 'path is a file' }, 400)
+            const dir = join(fixture.workspace, SEED.projects[0].dir)
+            await appendFile(join(dir, path), '\nOne more line.\n')
+            return json(await repoState(dir))
+          }
+          case 'POST /repo/check': {
+            const state = await repoState(join(fixture.workspace, SEED.projects[0].dir))
+            const wrong = (['title', 'committed', 'left'] as const).filter(
+              (key) => url.searchParams.has(key) && url.searchParams.get(key) !== state[key]
+            )
+            return json({ ...state, wrong }, wrong.length === 0 ? 200 : 409)
           }
           case 'POST /github/mode': {
             const mode = url.searchParams.get('mode') ?? ''

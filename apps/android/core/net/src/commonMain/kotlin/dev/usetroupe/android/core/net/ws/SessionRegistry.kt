@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -124,6 +125,9 @@ internal class SessionRegistry(private val host: LinkHost) {
         val out = Channel<SessionUpdate>(Channel.UNLIMITED)
         val cursorState = MutableStateFlow(start ?: SessionCursor())
         val pending = MutableStateFlow<List<SessionEvent.PermissionRequested>>(emptyList())
+
+        /** The host said what waits, so an empty [pending] means nothing does. */
+        val listed = MutableStateFlow(false)
         var cursor: SessionCursor
             get() = cursorState.value
             set(value) {
@@ -158,6 +162,15 @@ internal class SessionRegistry(private val host: LinkHost) {
         ) { onClose(sessionId, entry) }
     }
 
+    fun isSubscribed(sessionId: SessionId): Boolean = sessionId in entries
+
+    /** The waiting permissions of an open subscription, once the host said which; null without one. */
+    suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested>? {
+        val entry = entries[sessionId] ?: return null
+        entry.listed.first { it }
+        return entry.pending.value
+    }
+
     /** Ends the subscription [token] created, unless a newer one replaced it. */
     fun close(sessionId: SessionId, token: Any) {
         if (entries[sessionId] === token) {
@@ -170,6 +183,7 @@ internal class SessionRegistry(private val host: LinkHost) {
         entries.values.forEach {
             it.sync = Sync.Idle
             it.failures = 0
+            it.listed.value = false
         }
     }
 
@@ -263,6 +277,10 @@ internal class SessionRegistry(private val host: LinkHost) {
                 entry.pending.value = entry.pending.value.filter { it.requestId != event.requestId } + event
             is SessionEvent.PermissionResolved ->
                 entry.pending.value = entry.pending.value.filter { it.requestId != event.requestId }
+            // The host releases a turn's requests when it ends. An end in the replay is older than the list.
+            is SessionEvent.PromptCompleted -> if (seq > entry.cursor.headSeq) {
+                entry.pending.value = entry.pending.value.filter { it.agentId != event.agentId }
+            }
             else -> Unit
         }
         entry.out.trySend(SessionUpdate.Event(seq, event))
@@ -351,6 +369,7 @@ internal class SessionRegistry(private val host: LinkHost) {
         )
         entry.liveOnly = false
         entry.pending.value = body.pendingPermissions.orEmpty()
+        entry.listed.value = true
         // The list is of the moment at `headSeq`: a turn that ended before it must not take a request
         // along, and what came after it must not be undone.
         val outcome = goLive(link, entry, syncing, body.headSeq) {
@@ -382,6 +401,7 @@ internal class SessionRegistry(private val host: LinkHost) {
                         if (event is SessionEvent.PromptCompleted) event.turnId?.let { entry.seenTurns += it.value }
                     }
                     entry.pending.value = snap.pendingPermissions.orEmpty()
+                    entry.listed.value = true
                     entry.out.trySend(SessionUpdate.Reset(snap, typed))
                     goLive(link, entry, syncing)
                 }

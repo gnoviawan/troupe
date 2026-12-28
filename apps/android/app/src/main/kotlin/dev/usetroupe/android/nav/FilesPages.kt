@@ -4,7 +4,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import dev.usetroupe.android.feature.chat.files.CommitScreen
 import dev.usetroupe.android.feature.chat.files.FileSearchScreen
 import dev.usetroupe.android.feature.chat.files.FileViewScreen
@@ -15,6 +18,7 @@ import dev.usetroupe.android.feature.projects.files.FilesScreen
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.projects.shell.ShellUiState
 import dev.usetroupe.android.feature.projects.shell.Tab
+import dev.usetroupe.android.feature.projects.shell.scope
 import dev.usetroupe.android.ui.FilesNav
 import dev.usetroupe.android.ui.FilesViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -72,7 +76,7 @@ internal fun FilesPage(app: NavScope, route: FilesRoute) {
         is FilesRoute.GitDiff -> GitDiffPane(files, route) { event ->
             when (event) {
                 FileDiffEvent.Back -> app.nav.pop()
-                is FileDiffEvent.Open -> app.nav.replaceTop(route.copy(path = event.path))
+                is FileDiffEvent.Open -> app.nav.replaceTop(FilesRoute.GitDiff(event.path, files.showsStaged(event.path)))
             }
         }
         is FilesRoute.CommitDiff -> CommitDiffPane(files, route) { event ->
@@ -87,8 +91,10 @@ internal fun FilesPage(app: NavScope, route: FilesRoute) {
 @Composable
 internal fun FilesTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () -> Unit) {
     LaunchedEffect(Unit) { app.vms.files.open() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { app.vms.files.follow() } }
     val files by app.vms.files.state.collectAsStateWithLifecycle()
-    FilesScreen(state = files, project = shell.project, onEvent = app.vms.files::onEvent, tabBar = tabBar)
+    FilesScreen(state = files, scope = shell.scope(Tab.Files), onEvent = app.vms.files::onEvent, tabBar = tabBar)
 }
 
 internal fun CoroutineScope.collectFiles(app: NavScope) {
@@ -101,7 +107,8 @@ internal fun CoroutineScope.collectFiles(app: NavScope) {
                 is FilesNav.OpenChange -> app.nav.openOn(Tab.Files, FilesRoute.GitDiff(nav.path, nav.staged))
                 is FilesNav.OpenCommit -> app.nav.openOn(Tab.Files, FilesRoute.Commit(nav.hash))
                 is FilesNav.OpenCommitDiff -> app.nav.openOn(Tab.Files, FilesRoute.CommitDiff(nav.hash, nav.path))
-                FilesNav.OpenProjects -> app.vms.shell.onEvent(ShellEvent.OpenProjects)
+                FilesNav.BranchChanged -> app.vms.shell.tick()
+                FilesNav.OpenProjects -> app.vms.shell.onEvent(ShellEvent.OpenScope(Tab.Files))
                 FilesNav.Back -> app.nav.editTab(Tab.Files, BackStack::pop)
                 is FilesNav.Mention -> {
                     app.vms.launcher.mention(nav.projectId, nav.file)
@@ -109,6 +116,10 @@ internal fun CoroutineScope.collectFiles(app: NavScope) {
                 }
                 is FilesNav.Copy -> app.copy(nav.text)
                 is FilesNav.OpenUrl -> app.openUrl(nav.url)
+                is FilesNav.OpenTerminal -> {
+                    app.nav.selectTab(Tab.Terminal)
+                    app.vms.terminal.openHere(nav.cwd)
+                }
             }
         }
     }

@@ -37,17 +37,17 @@ object Bench {
 }
 
 /**
- * The shell is drawn: Home's computer chip ("Computer <name>, <status>, switch computer"). The
- * perf gate runs this harness against the base commit's app too, which may still have the drawer
- * shell and its menu button, so either one counts until the base has Home.
+ * The shell is drawn: Home's "Search chats". The perf gate runs this harness against the base
+ * commit's app too, which may still have the drawer shell and its menu button, so either one
+ * counts until the base has Home.
  */
-private val HOME = Pattern.compile(".*switch computer")
+private val HOME = Pattern.compile("Search chats")
 private val MENU = Pattern.compile("Open menu.*")
 
 /** A chat on screen: a cold start puts the last chat back, and Home is one Back below it. */
-private const val CHAT_MORE = "More options"
+private const val CHAT_MORE = "Chat menu"
 private const val CHAT_BACK = "Back"
-private val DRAWN = Pattern.compile(".*switch computer|Open menu.*|$CHAT_MORE")
+private val DRAWN = Pattern.compile("Search chats|Open menu.*|$CHAT_MORE")
 
 /** A fresh process on the shell: home first, so the launch is a new task like a tap on the icon. */
 fun MacrobenchmarkScope.startFresh() {

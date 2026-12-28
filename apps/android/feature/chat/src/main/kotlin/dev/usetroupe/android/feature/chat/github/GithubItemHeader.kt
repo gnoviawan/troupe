@@ -5,7 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -32,16 +31,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.files.GitText
-import dev.usetroupe.android.feature.chat.files.cardSegment
 
 /** `.g-hd`: the solid pill and byline, the title, the refs, then labels and assignees. */
 @Composable
 internal fun ItemHeader(header: GithubHeaderUi, refs: Pair<String, String>?) {
     val colors = TroupeTheme.colors
-    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = TroupeLayout.TextEdge, end = TroupeLayout.RowEnd, top = 12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             StatePill(header.pill)
             Text(
@@ -188,16 +187,4 @@ internal fun Initials(text: String, size: Dp) {
             maxLines = 1,
         )
     }
-}
-
-/** One `.list` card holding [content]'s rows. */
-@Composable
-internal fun CardRows(content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        Modifier
-            .padding(horizontal = 12.dp)
-            .fillMaxWidth()
-            .cardSegment(),
-        content = content,
-    )
 }

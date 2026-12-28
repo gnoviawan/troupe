@@ -1,10 +1,10 @@
-# M4: a chat's Rename, Close and Delete, and "Set as host default" (plan-v2 M4 lanes).
+# M4: a chat's Rename, Close and Delete, and "Set as default project" (plan-v2 M4 lanes).
 # The flow makes a chat of its own, so the seeded chat the other flows open stays as it is.
 # Rename and Delete start from a long press on the chat's Home row; Close and the delete of
-# the chat on screen from the chat's More options. The host default is in the Projects
-# sheet: a long press on a project chip, then on the project's row.
+# the chat on screen from the chat's own menu, which is the same one. The default project is in the
+# sheet behind the header: a long press on the project.
 # Pass screenshots: rename (lane 1), delete and delete-open (lanes 2 and 7), close (lane 3),
-# default (lane 4), rename-empty (lane 5), rename-offline (lane 6), viewonly (lane 8),
+# menu and pinned (lane 12), default (lane 4), rename-empty (lane 5), rename-offline (lane 6), viewonly (lane 8),
 # remote-rename (lane 9), remote-archive (lane 11), undo (lane 10: the PWA offers no undo; its confirm says so).
 # Each host-side check reads the fixture's chat list (scripts/chats.js).
 appId: ${APP_ID}
@@ -31,7 +31,7 @@ appId: ${APP_ID}
       MATCH: M4 actions target
 - tapOn: "Back"
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 10000
 
 # The review video (M4-review.mp4) covers lanes 1, 5, 9 and 3.
@@ -40,7 +40,7 @@ appId: ${APP_ID}
 # Lane 1: rename from the row's actions. Enter stores it and closes the sheet; the row shows
 # it and the host stores it.
 - longPressOn: "(?s).*M4 actions target, .*"
-- tapOn: "Rename chat"
+- tapOn: "Rename"
 - eraseText: 80
 - inputText: "M4 renamed chat"
 - pressKey: Enter
@@ -58,7 +58,7 @@ appId: ${APP_ID}
 # Lane 5: an empty title is refused in place. Enter does nothing, Save stays off, the title
 # stays, and nothing reaches the host. Cancel ends the edit.
 - longPressOn: "M4 renamed chat, .*"
-- tapOn: "Rename chat"
+- tapOn: "Rename"
 - eraseText: 80
 - pressKey: Enter
 - extendedWaitUntil:
@@ -79,14 +79,11 @@ appId: ${APP_ID}
       visible: "Cancel"
     commands:
       - tapOn: "Cancel"
-- runFlow:
-    when:
-      visible: "Copy chat reference"
-    commands:
-      - pressKey: back
 - extendedWaitUntil:
-    notVisible: "Copy chat reference"
+    notVisible: "Rename chat"
     timeout: 5000
+# No menu is left behind it.
+- assertNotVisible: "Delete chat"
 - assertVisible: "M4 renamed chat, .*"
 
 # Lane 9: a rename on the host reaches the phone's list.
@@ -118,18 +115,51 @@ appId: ${APP_ID}
     visible: "M4 renamed on the host, .*"
     timeout: 10000
 
-# Lane 3: close the open chat from its More options. The app leaves it for Home, and a tap
-# on its row opens it again.
+# Lane 12: pinned from its row, and not pinned any more. The host has it both times.
+- longPressOn: "M4 renamed on the host, .*"
+- extendedWaitUntil:
+    visible: "Pin"
+    timeout: 5000
+- assertVisible: "Archive"
+- assertVisible: "Open terminal here"
+- takeScreenshot: menu
+- tapOn: "Pin"
+- extendedWaitUntil:
+    visible: "M4 renamed on the host, .*pinned.*"
+    timeout: 10000
+- runScript:
+    file: scripts/chats.js
+    env:
+      ACTION: expect-place
+      PLACE: pinned
+- takeScreenshot: pinned
+- longPressOn: "M4 renamed on the host, .*"
+- tapOn: "Unpin"
+- extendedWaitUntil:
+    notVisible: "M4 renamed on the host, .*pinned.*"
+    timeout: 10000
+- runScript:
+    file: scripts/chats.js
+    env:
+      ACTION: expect-place
+      PLACE: none
+
+# Lane 3: close the open chat from its menu. The app leaves it for Home, and a tap on its row
+# opens it again.
 - tapOn: "M4 renamed on the host, .*"
 - extendedWaitUntil:
     visible: "(?s).*Replied to:.*M4 actions target.*"
     timeout: 30000
-- tapOn: "More options"
-- tapOn: "Close chat"
+- tapOn: "Chat menu"
+- tapOn: "More"
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "(?s)Close chat.*"
+    timeout: 5000
+- tapOn: "(?s)Close chat.*"
+- extendedWaitUntil:
+    visible: "Search chats"
     timeout: 15000
-- assertNotVisible: "More options"
+- assertNotVisible: "Chat menu"
 - takeScreenshot: close-closed
 - tapOn: "M4 renamed on the host, .*"
 - extendedWaitUntil:
@@ -141,7 +171,7 @@ appId: ${APP_ID}
 # Lanes 7, 2 and 10: delete the chat on screen. The confirm sheet says what goes and what
 # stays (v2 J2), the app leaves the chat for Home, the row leaves, and the host lists the
 # chat no more.
-- tapOn: "More options"
+- tapOn: "Chat menu"
 - tapOn: "Delete chat"
 - extendedWaitUntil:
     visible: "Delete this chat?"
@@ -149,9 +179,9 @@ appId: ${APP_ID}
 - takeScreenshot: undo
 - tapOn: "Delete chat"
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 15000
-- assertNotVisible: "More options"
+- assertNotVisible: "Chat menu"
 - takeScreenshot: delete-open
 - extendedWaitUntil:
     notVisible: "M4 renamed on the host, .*"
@@ -166,7 +196,7 @@ appId: ${APP_ID}
 # The server stops once the new title is typed (typing can take 25 s on CI), so Enter always
 # lands inside the outage. It comes back on its own after 30 s.
 - longPressOn: "(?s).*Seeded chat from the fixture, .*"
-- tapOn: "Rename chat"
+- tapOn: "Rename"
 - eraseText: 80
 - inputText: "M4 offline title"
 - runScript:
@@ -194,21 +224,18 @@ appId: ${APP_ID}
     stopApp: true
 - runFlow: common/home.yaml
 
-# Lane 4: make beta-service the host default from the Projects sheet. A fresh install pairs
+# Lane 4: make beta-service the default project from the sheet behind the header. A fresh install pairs
 # into it.
+- tapOn: "(?s).*\\. Change"
 - extendedWaitUntil:
-    visible: "alpha-app, \\d+ chats?"
-    timeout: 30000
-- longPressOn: "alpha-app, \\d+ chats?"
-- extendedWaitUntil:
-    visible: "Projects"
+    visible: "Show"
     timeout: 10000
 - longPressOn:
-    text: "beta-service.*"
-    below: "Projects"
-- tapOn: 'Set "beta-service" as host default'
+    text: "(?s)beta-service.*"
+    below: "Show"
+- tapOn: "Set as default project"
 - extendedWaitUntil:
-    visible: "(?s).*beta-service.* is now the host default.*"
+    visible: "(?s).*beta-service.* is now the default project.*"
     timeout: 10000
 - takeScreenshot: default-set
 
@@ -233,11 +260,11 @@ appId: ${APP_ID}
 - takeScreenshot: viewonly-connected
 - tapOn: "Open chats"
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 60000
 - tapOn: "Terminal"
 - extendedWaitUntil:
-    visible: "Project beta-service, switch project"
+    visible: "(?s)beta-service\\. .*\\. Change"
     timeout: 15000
 - takeScreenshot: default
 - tapOn: "Chats.*"
@@ -246,27 +273,26 @@ appId: ${APP_ID}
     timeout: 30000
 - longPressOn: "(?s).*Seeded chat from the fixture, .*"
 - extendedWaitUntil:
-    visible: "Copy chat reference"
+    visible: "More"
     timeout: 5000
-- assertNotVisible: "Rename chat"
+- assertNotVisible: "Rename"
+- assertNotVisible: "Pin"
+- assertNotVisible: "Archive"
 - assertNotVisible: "Delete chat"
 - takeScreenshot: viewonly
 - pressKey: back
 
 # Pair with full control again for the flows after this one, and give alpha-app back its
-# host default.
+# default project.
 - runFlow: common/paired.yaml
+- tapOn: "(?s).*\\. Change"
 - extendedWaitUntil:
-    visible: "alpha-app, \\d+ chats?"
-    timeout: 30000
-- longPressOn: "alpha-app, \\d+ chats?"
-- extendedWaitUntil:
-    visible: "Projects"
+    visible: "Show"
     timeout: 10000
 - longPressOn:
-    text: "alpha-app.*"
-    below: "Projects"
-- tapOn: 'Set "alpha-app" as host default'
+    text: "(?s)alpha-app.*"
+    below: "Show"
+- tapOn: "Set as default project"
 - extendedWaitUntil:
-    visible: "(?s).*alpha-app.* is now the host default.*"
+    visible: "(?s).*alpha-app.* is now the default project.*"
     timeout: 10000

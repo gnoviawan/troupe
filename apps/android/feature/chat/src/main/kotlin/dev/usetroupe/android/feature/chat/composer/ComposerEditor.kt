@@ -1,5 +1,8 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -12,12 +15,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -26,6 +33,8 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -54,6 +63,9 @@ class ComposerEditorParams(
     val onSubmitShortcut: () -> Unit,
     /** The composer is its one line: the field shows how the draft starts. */
     val resting: Boolean = false,
+    /** The composer is closed. A tap goes on with the draft then: the caret goes to its end. */
+    val isClosed: () -> Boolean = { false },
+    val onFocusChange: (Boolean) -> Unit = {},
 )
 
 /** The text field inside the composer and the launcher. */
@@ -93,13 +105,23 @@ object PlainTextComposerEditor : ComposerEditor {
         var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
         val scroll = rememberScrollState()
         LaunchedEffect(params.resting) { if (params.resting) scroll.scrollTo(0) }
+        var wakes by remember { mutableIntStateOf(0) }
+        LaunchedEffect(wakes) { if (wakes > 0) scroll.scrollTo(scroll.maxValue) }
+        val edit = { value: TextFieldValue -> editing.edit(value)?.let { params.onDraftChange(it.over(params.draft)) } }
         val more = params.resting && (layout?.lineCount ?: 0) > 1
         val line = with(LocalDensity.current) { lineOf(style).toDp() }
         // The field scrolls from outside, so the glyphs drawn behind it move with the text.
-        Box(modifier.fillMaxWidth().then(if (more) Modifier.fadeEnd() else Modifier).heightIn(min = line, max = line * DRAFT_LINES).verticalScroll(scroll)) {
+        Box(
+            modifier
+                .fillMaxWidth()
+                .wakes(params.isClosed, params.focusRequester)
+                .then(if (more) Modifier.fadeEnd() else Modifier)
+                .heightIn(min = line, max = line * DRAFT_LINES)
+                .verticalScroll(scroll),
+        ) {
             BasicTextField(
                 value = editing.value,
-                onValueChange = { value -> editing.edit(value)?.let { params.onDraftChange(it.over(params.draft)) } },
+                onValueChange = { edit(it) },
                 enabled = params.enabled,
                 textStyle = style,
                 cursorBrush = SolidColor(colors.foreground),
@@ -114,6 +136,13 @@ object PlainTextComposerEditor : ComposerEditor {
                     .fillMaxWidth()
                     .tokenGlyphs(styled) { layout }
                     .focusRequester(params.focusRequester)
+                    .onFocusChanged {
+                        if (it.hasFocus && params.isClosed()) {
+                            edit(TextFieldValue(editing.draft.text, TextRange(editing.draft.text.length)))
+                            wakes++
+                        }
+                        params.onFocusChange(it.hasFocus)
+                    }
                     .onPreviewKeyEvent { event ->
                         val submit = event.type == KeyEventType.KeyDown && event.key == Key.Enter &&
                             (event.isCtrlPressed || event.isMetaPressed)
@@ -135,6 +164,22 @@ object PlainTextComposerEditor : ComposerEditor {
                     }
                 },
             )
+        }
+    }
+}
+
+/** Takes a tap on the closed line from the field, which would put the caret under the finger. A long press still selects. */
+private fun Modifier.wakes(isClosed: () -> Boolean, field: FocusRequester): Modifier = composed {
+    val closed by rememberUpdatedState(isClosed)
+    pointerInput(field) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (!closed()) return@awaitEachGesture
+            val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation(PointerEventPass.Initial) }
+            if (up != null) {
+                up.consume()
+                field.requestFocus()
+            }
         }
     }
 }

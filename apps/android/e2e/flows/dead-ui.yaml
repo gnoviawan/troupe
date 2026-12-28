@@ -3,8 +3,8 @@
 # - diff (a changed-file row opens the file's diff), diff-next (Next opens the next file),
 # - subagent (a subagent row opens it as a chat, "Subagent of <chat>"), subagent-back
 #   (back returns to the parent chat),
-# - more-sheet (the chat's header menu holds only rows that work), switcher (the
-#   Projects sheet has no settings gear, and its Add project opens a note), drawer (Home
+# - more-sheet (the chat's header menu holds only rows that work), switcher (the sheet
+#   behind the header has no gear on a project), drawer (Home
 #   has no Sections track; the name is kept from the drawer it replaced).
 # The turn is sent from the composer so the edits' diffs stream live: the fake agent's
 # `[DOCK]` sends three edit tool calls with `diff` content (tests/e2e/fake-longrun-agent.ts
@@ -14,8 +14,6 @@
 # (runSubagentTurn), which the host marks with `_meta["termul/subagent"]`.
 appId: ${APP_ID}
 ---
-# A fresh pairing: chat-actions, the flow before this one, ends paired, but a fresh pairing
-# keeps this flow independent of it.
 - runFlow: common/paired.yaml
 - runFlow: common/open-seeded-chat.yaml
 - startRecording: U01-review
@@ -82,8 +80,9 @@ appId: ${APP_ID}
     visible: "(?s)Subagent of .*"
     timeout: 10000
 - assertVisible: "(?s).*Read src/store\\.ts and src/slices/chat\\.ts.*"
-# Its row in the parent reads stopped once the turn ended, so its screen is not working.
-- assertNotVisible: "Working.*"
+# Nothing reports the end of a background subagent of this form, so it reads Working until the
+# next message in the chat, as in the web app (`isSubagentRunning`, tool-call-summary.ts).
+- assertVisible: "Working.*"
 - takeScreenshot: subagent
 # Back lands on the parent's Work sheet, still on Subagents; a second back closes it.
 - pressKey: back
@@ -101,14 +100,17 @@ appId: ${APP_ID}
 - takeScreenshot: subagent-back
 - stopRecording
 
-# The chat's header menu (v2 J1): only rows that do something.
-- tapOn: "More options"
+# The chat's menu: only rows that do something. Whether Pin and Archive are there depends on the
+# flows before this one: they need the layout a desktop makes (chat-actions and swipe-archive use them).
+- tapOn: "Chat menu"
+- extendedWaitUntil:
+    visible: "More"
+    timeout: 5000
+- tapOn: "More"
 - extendedWaitUntil:
     visible: "Reload chat"
     timeout: 5000
-- assertVisible: "Close chat"
-- assertNotVisible: "Pin"
-- assertNotVisible: "Archive"
+- assertVisible: "(?s)Close chat.*"
 - assertNotVisible: "Project settings"
 - assertNotVisible: "Report a bug"
 - takeScreenshot: more-sheet
@@ -117,28 +119,22 @@ appId: ${APP_ID}
     notVisible: "Reload chat"
     timeout: 5000
 
-# Home, then the Projects sheet (a long press on a project chip): no settings gear, and Add
-# project opens a note instead of doing nothing.
+# Home, then the sheet behind the header: no gear on a project.
 - tapOn: "Back"
 - extendedWaitUntil:
-    visible: "alpha-app, \\d+ chats?"
+    visible: "Search chats"
     timeout: 10000
-- longPressOn: "alpha-app, \\d+ chats?"
+- tapOn: "(?s).*\\. Change"
 - extendedWaitUntil:
     visible:
       text: "(?s).*beta-service.*"
-      below: "Projects"
+      below: "Show"
     timeout: 5000
 - assertNotVisible: "(?s).*project settings"
-- tapOn: "Add project"
-- extendedWaitUntil:
-    visible: "Add projects from Troupe on .*"
-    timeout: 5000
 - takeScreenshot: switcher
 - pressKey: back
-- pressKey: back
 - extendedWaitUntil:
-    notVisible: "Projects"
+    notVisible: "Show"
     timeout: 5000
 
 # Home: no Sections track.

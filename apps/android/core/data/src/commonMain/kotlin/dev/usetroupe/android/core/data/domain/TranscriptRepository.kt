@@ -158,6 +158,9 @@ class TranscriptRepository(
     /** The open model of [chatId], or null when it is not open. */
     fun observe(chatId: SessionId): StateFlow<TranscriptModel>? = opened[chatId.value]?.view
 
+    /** What this phone last saw of [chatId], open or closed lately. */
+    fun lastSeen(chatId: SessionId): TranscriptModel? = opened[chatId.value]?.view?.value ?: recent[chatId.value]
+
     /** The host's activity watch ([ChatsRepository.busyChats]) moved: open chats take their part of it. */
     fun onHostActivity(busy: Set<String>?) {
         busyChats = busy
@@ -177,9 +180,10 @@ class TranscriptRepository(
     /**
      * Opens [chatId]: cache, tail, then the live stream. Reopening an open chat returns its
      * existing model without a second subscribe (the socket allows one per session), and one of the
-     * [recent] chats returns without suspending.
+     * [recent] chats returns without suspending. With [hostAway] a chat this phone cached does not wait
+     * for the host either: it shows, and catches up when the host is back.
      */
-    suspend fun open(chatId: SessionId, agentId: AgentId? = null): StateFlow<TranscriptModel> {
+    suspend fun open(chatId: SessionId, agentId: AgentId? = null, hostAway: Boolean = false): StateFlow<TranscriptModel> {
         opened[chatId.value]?.let { return it.view }
         recent.remove(chatId.value)?.let { return reopen(chatId, it, agentId) }
 
@@ -202,6 +206,13 @@ class TranscriptRepository(
         entry.cachedCount = cached.size
         opened[chatId.value] = entry
 
+        if (hostAway && cached.isNotEmpty()) {
+            entry.job = scope.launch {
+                refresh(chatId, agentId)
+                subscribe(chatId, entry)
+            }
+            return entry.view
+        }
         refresh(chatId, agentId)
         subscribe(chatId, entry)
         return entry.view
@@ -282,15 +293,17 @@ class TranscriptRepository(
     }
 
     /**
-     * Loads the page above the oldest user message (`get_session_payload_before`, anchor
-     * included). Once the host reports `exhausted`, a chat that continues an earlier session after
+     * Loads the page above the oldest loaded message (`get_session_payload_before`, anchor
+     * included). A tail also carries the file changes made before it, so its oldest item is not
+     * where the loaded history starts. Once the host reports `exhausted`, a chat that continues an earlier session after
      * an agent switch goes on into that session ([SwitchChain.nextEarlierStep]). Returns
      * [OlderResult.NoMore] at the start of the conversation.
      */
     suspend fun older(chatId: SessionId, limit: Int = pageSize): OlderResult {
         val entry = opened[chatId.value] ?: return OlderResult.Failed(null, "The chat is not open.")
         val current = entry.state.value
-        val oldest = current.items.firstOrNull { !it.spliced }?.seq
+        val own = current.items.filter { !it.spliced }
+        val oldest = (own.firstOrNull { it.isMessage } ?: own.firstOrNull())?.seq
         if (!current.hasOlder || oldest == null) return earlierPage(chatId, entry, limit)
         val reply = link.request(
             WsMethods.GetSessionPayloadBefore,
@@ -303,17 +316,17 @@ class TranscriptRepository(
         // Prepend to the model as it is now, not as it was before the round trip: live events that
         // arrived while the page loaded stay. The page goes under the earlier session's band.
         val latest = entry.state.value
-        val known = latest.items.mapTo(HashSet()) { it.key }
-        val added = page.items.filter { it.key !in known }
-        val (band, own) = latest.items.partition { it.spliced }
+        val (band, held) = latest.items.partition { it.spliced }
+        val items = band + TranscriptFold.prependPage(held, page.items)
+        val added = items.size - latest.items.size
         val exhausted = payload.exhausted == true
         entry.state.value = latest.copy(
-            items = band + added + own,
+            items = items,
             hasOlder = !exhausted,
             switches = SwitchChain.merge(latest.switches, page.switches),
         )
-        if (added.isEmpty() && exhausted) return earlierPage(chatId, entry, limit)
-        return OlderResult.Loaded(added.size)
+        if (added == 0 && exhausted) return earlierPage(chatId, entry, limit)
+        return OlderResult.Loaded(added)
     }
 
     /** Draws the next page of the session this chat continues ([SwitchChain.splice]). */
@@ -372,6 +385,18 @@ class TranscriptRepository(
                 val model = entry.state.value
                 if (model.pendingElicitations.any { it.requestId == requestId }) {
                     entry.state.value = TranscriptFold.settleElicitation(model, requestId)
+                }
+            }
+        }
+    }
+
+    /** Drops the permission request [requestId] from whichever open chat holds it: the host no longer does, and may have sent no event. */
+    fun settlePermission(requestId: String) {
+        scope.launch {
+            for (entry in opened.values) {
+                val model = entry.state.value
+                if (model.pendingPermissions.any { it.requestId == requestId }) {
+                    entry.state.value = TranscriptFold.settlePermission(model, requestId)
                 }
             }
         }
@@ -469,7 +494,10 @@ class TranscriptRepository(
                 entry.state.value = TranscriptFold.restoreInstalls(entry.state.value, update.installs)
             is SessionUpdate.CaughtUp -> {
                 val current = entry.state.value.copy(catchingUp = false)
-                entry.state.value = update.permissions?.let { TranscriptFold.dropSettledPermissions(current, it) } ?: current
+                // A turn end in the replay took the restored cards along, also one a later turn asked for.
+                entry.state.value = update.permissions
+                    ?.let { TranscriptFold.restorePermissions(TranscriptFold.dropSettledPermissions(current, it), it) }
+                    ?: current
             }
             SessionUpdate.Gone -> {
                 entry.state.value = entry.state.value.copy(gone = true, catchingUp = false, runState = RunState.Idle, openTurn = null)

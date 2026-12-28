@@ -144,7 +144,7 @@ private fun TurnErrorCard(notice: ComposerNotice.TurnError, onEvent: (ComposerEv
                 .cardScroll(),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CardButton(notice.retryLabel, ComposerButtonStyle.Primary) { onEvent(ComposerEvent.RetryTurn) }
+            if (notice.canRetry) CardButton(notice.retryLabel, ComposerButtonStyle.Primary) { onEvent(ComposerEvent.RetryTurn) }
             if (notice.hasDetails) {
                 CardButton(if (notice.detailsOpen) "Hide details" else "Details", ComposerButtonStyle.Secondary) { onEvent(ComposerEvent.ToggleErrorDetails) }
             }
@@ -162,32 +162,6 @@ private fun CardButton(label: String, style: ComposerButtonStyle, onClick: () ->
         ButtonLabel(label)
     }
 }
-
-/**
- * The connection banner above the composer while the link reconnects (v2 `I2`): `connection` at
- * 15% with a 30% edge, the wifi-off glyph and what still happens. Sends wait in the command
- * journal and go out when the link is back (`CommandJournal.kt`).
- */
-@Composable
-internal fun ReconnectingBanner(modifier: Modifier = Modifier) {
-    val colors = TroupeTheme.colors
-    Row(
-        modifier
-            .fillMaxWidth()
-            .testTag("reconnecting-banner")
-            .background(colors.connection.copy(alpha = 0.15f), NoticeCardShape)
-            .border(0.5.dp, colors.connection.copy(alpha = 0.30f), NoticeCardShape)
-            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(TroupeIcons.WifiOff, contentDescription = null, tint = colors.connection, modifier = Modifier.size(18.dp))
-        Text(RECONNECTING_COPY, style = TroupeTheme.typography.row.copy(fontSize = 14.sp, lineHeight = 19.sp), color = colors.foreground)
-    }
-}
-
-internal const val RECONNECTING_COPY = "Reconnecting to your computer… The agent keeps working."
 
 /** The 7dp status dot, then the title in `foreground` medium and the body in `muted-foreground`, 15/20. */
 @Composable

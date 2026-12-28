@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.composer.PromptToken
@@ -22,6 +23,7 @@ import dev.usetroupe.android.feature.chat.composer.InlineMenu
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
+import dev.usetroupe.android.session.LinkState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -53,9 +55,13 @@ class DraftsTest {
     private val picture = PendingAttachment.Image("a1", "login-error.png", "image/png", "aGVsbG8=")
 
     /** One run of the app over the phone's files. [kill] ends it with no goodbye. */
-    private inner class App(private val test: TestScope, val ws: FakeWorkspace = FakeWorkspace().apply { live("c1"); live("c2") }) {
+    private inner class App(
+        private val test: TestScope,
+        val ws: FakeWorkspace = FakeWorkspace().apply { live("c1"); live("c2") },
+        link: LinkState = LinkState.Connected(write = true),
+    ) {
         private val process = CoroutineScope(test.backgroundScope.coroutineContext + Job(test.backgroundScope.coroutineContext[Job]))
-        val sessions = FakeSessions(ws)
+        val sessions = FakeSessions(ws, link)
         val computers = MutableStateFlow(setOf(Fixtures.HOST_A, Fixtures.HOST_B))
         val keeper = DraftKeeper(FileDraftStore(temp.root, clock = { Fixtures.NOW }, io = main.dispatcher), process)
         val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW }, drafts = keeper)
@@ -539,6 +545,27 @@ class DraftsTest {
     }
 
     @Test
+    fun aQuickChatThatDoesNotStartIsNotTriedAgainOnAnotherComputer() = runTest(main.dispatcher) {
+        val app = App(this)
+        val other = FakeWorkspace(hostId = Fixtures.HOST_B)
+        val up = CompletableDeferred<Unit>()
+        app.ws.newChatResult = NewChatResult.Failed("spawn_failed", "npx not found")
+        app.startChat(null, "a quick one", up)
+        app.then {
+            app.sessions.activeHostId.value = Fixtures.HOST_B
+            app.sessions.workspace.value = other
+        }
+        app.then { up.complete(Unit) }
+
+        assertEquals("a quick one", app.homeField)
+        val notice = app.launcher.state.value.banner
+        assertEquals("Quick chat: the chat did not start", notice?.title)
+        assertEquals(emptyList<Any>(), notice?.actions)
+        app.then { app.launcher.onEvent(LauncherEvent.BannerActionTapped("Retry")) }
+        assertEquals(emptyList<Any>(), other.newChats)
+    }
+
+    @Test
     fun wordsTypedWhileAChatStartsWaitInItForAReaderWhoLeft() = runTest(main.dispatcher) {
         val before = App(this)
         val up = CompletableDeferred<Unit>()
@@ -604,6 +631,78 @@ class DraftsTest {
         after.home("p-api")
         assertEquals("and tag it", after.homeField)
         assertEquals(1, after.keptFiles)
+    }
+
+    @Test
+    fun aMessageSentWhileTheComputerIsAwayIsThereOnceAfterTheAppWasKilled() = runTest(main.dispatcher) {
+        val before = App(this, link = LinkState.Offline)
+        before.home("p-web")
+        before.typeHome("write the release notes")
+        before.passes()
+        before.then { before.launcher.onEvent(LauncherEvent.Launch) }
+        assertEquals("", before.homeField)
+        before.kill()
+
+        val after = App(this, link = LinkState.Offline)
+        after.home("p-api")
+        assertEquals("", after.homeField)
+        after.home("p-web")
+        assertEquals("write the release notes", after.homeField)
+        after.passes()
+        assertEquals(1, after.keptFiles)
+        after.then { after.sessions.setLink(LinkState.Connected(write = true)) }
+        assertEquals("the user sends it, not the app", emptyList<Any>(), after.ws.newChats)
+        after.kill()
+
+        val again = App(this)
+        again.home("p-web")
+        assertEquals("write the release notes", again.homeField)
+    }
+
+    @Test
+    fun aMessageThatWentOutWhenTheComputerCameBackIsNoDraft() = runTest(main.dispatcher) {
+        val before = App(this, link = LinkState.Offline)
+        before.home("p-web")
+        before.typeHome("write the release notes")
+        before.then { before.launcher.onEvent(LauncherEvent.Launch) }
+        before.passes()
+        before.then { before.sessions.setLink(LinkState.Connected(write = true)) }
+        assertEquals(listOf("write the release notes"), before.ws.newChats.map { it.second })
+        assertEquals(0, before.keptFiles)
+        before.kill()
+
+        val after = App(this)
+        after.home("p-web")
+        assertEquals("", after.homeField)
+    }
+
+    @Test
+    fun aMessageSentWhileTheComputerIsAwayComesBackWhenOnlyTheWindowWasClosed() = runTest(main.dispatcher) {
+        val app = App(this, link = LinkState.Offline)
+        app.home("p-web")
+        app.typeHome("write the release notes")
+        app.then { app.launcher.onEvent(LauncherEvent.Launch) }
+        app.passes()
+        app.then { app.launcher.viewModelScope.cancel() }
+
+        val reopened = LauncherViewModel(app.sessions, clock = { Fixtures.NOW }, drafts = app.keeper)
+        backgroundScope.launch { reopened.state.collect {} }
+        app.then { reopened.open("p-web") }
+        assertEquals("write the release notes", reopened.state.value.draft.text)
+        app.then { app.sessions.setLink(LinkState.Connected(write = true)) }
+        assertEquals(emptyList<Any>(), app.ws.newChats)
+    }
+
+    @Test
+    fun aMessageSentWhileTheComputerIsAwayComesBackBeforeWhatWasTypedAfterIt() = runTest(main.dispatcher) {
+        val sent = DraftKey.Start(Fixtures.HOST_A, "new:1#sent", "p-web")
+        val typed = DraftKey.Start(Fixtures.HOST_A, "new:1", "p-web")
+        FileDraftStore(temp.root, clock = { Fixtures.NOW - 1 }, io = main.dispatcher).write(typed, ComposerDraft("and tag it"))
+        FileDraftStore(temp.root, clock = { Fixtures.NOW - 2 }, io = main.dispatcher).write(sent, ComposerDraft("write the release notes"))
+
+        val after = App(this)
+        after.home("p-web")
+        assertEquals("write the release notes\nand tag it", after.homeField)
     }
 
     @Test

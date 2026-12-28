@@ -20,10 +20,10 @@ UNMEASURED_S = 60
 DEFAULT_SHARDS = 3
 # Lanes the workflow runs outside the emulator jobs.
 NOT_FLOWS = {"terminal-live"}
-# <flow>: <flow it must follow on the same shard>. dead-ui expects the seeded chat's agent to be
-# gone once its turn ends ("stopped" subagents), which holds only after chat-actions ran on the
-# same fixture; first on a fresh fixture its subagents still read working.
-RUNS_AFTER = {"dead-ui": "chat-actions"}
+# Flows that need a service outside the repository, and whose. Each runs on an emulator of its own
+# that may fail: the job goes red, the round does not, and the summary says why. Named in a
+# dispatch (`-f flows=notifications`), such a flow counts like any other.
+OUTSIDE = {"notifications": "the internet and Google's push service"}
 # Flows that run first on their shard: chat-open reads the seeded chat's own reply, which a
 # flow that sends into that chat (send, stop, review, ...) replaces.
 RUNS_FIRST = {"chat-open"}
@@ -32,8 +32,7 @@ HEADER = """\
 # Which emulator job of android-e2e.yml runs each Maestro flow: <flow> <shard> <seconds>.
 # Seconds are the flow's last measured CI time. A shard runs its flows in this order.
 # A flow missing here still runs, on the shard with the fewest listed seconds.
-# Keep dead-ui right after chat-actions on one shard, and chat-open first on its shard
-# (RUNS_AFTER and RUNS_FIRST in shards.py say why).
+# Keep chat-open first on its shard (RUNS_FIRST in shards.py says why).
 # Rebalance from the results.tsv of a green run (the logs artifacts):
 #   python3 -I apps/android/e2e/shards.py balance results.tsv... > apps/android/e2e/shards.txt
 """
@@ -47,6 +46,8 @@ def read_shards() -> list[tuple[str, int, int]]:
         if not line:
             continue
         flow, shard, seconds = line.split()
+        if flow in OUTSIDE:
+            continue
         rows.append((flow, int(shard), int(seconds)))
     return rows
 
@@ -64,7 +65,7 @@ def assign() -> dict[int, list[str]]:
         load[shard] = load.get(shard, 0) + seconds
     listed = {flow for flow, _, _ in rows}
     for flow in all_flows():
-        if flow in listed:
+        if flow in listed or flow in OUTSIDE:
             continue
         lightest = min(load, key=lambda s: (load[s], s))
         print(f"::warning::{flow} is not in shards.txt; it runs on shard {lightest}", file=sys.stderr)
@@ -80,12 +81,15 @@ def plan(requested: list[str]) -> dict:
     if requested:
         return {"include": []}
     shards = assign()
-    return {
-        "include": [
-            {"shard": str(n), "name": f"shard {n} of {len(shards)}", "flows": " ".join(flows)}
-            for n, flows in shards.items()
-        ]
-    }
+    rounds = [
+        {"shard": str(n), "name": f"shard {n} of {len(shards)}", "flows": " ".join(flows)}
+        for n, flows in shards.items()
+    ]
+    outside = [
+        {"shard": flow, "name": f"{flow}, may fail", "flows": flow, "service": service}
+        for flow, service in OUTSIDE.items()
+    ]
+    return {"include": rounds + outside}
 
 
 def balance(paths: list[str], count: int) -> str:
@@ -93,25 +97,20 @@ def balance(paths: list[str], count: int) -> str:
     for path in paths:
         for line in Path(path).read_text().splitlines()[1:]:
             parts = line.split("\t")
-            if len(parts) >= 3 and parts[2].isdigit():
+            if len(parts) >= 3 and parts[2].isdigit() and parts[0] not in OUTSIDE:
                 seconds[parts[0]] = int(parts[2])
     for flow, _, old in read_shards():
         seconds.setdefault(flow, old)
     for flow in all_flows():
-        seconds.setdefault(flow, UNMEASURED_S)
-    # A flow and the flows that must follow it are placed as one unit, in that order.
-    units: dict[str, list[str]] = {f: [f] for f in seconds if RUNS_AFTER.get(f) not in seconds}
-    for follower, leader in RUNS_AFTER.items():
-        if follower in seconds and leader in units:
-            units[leader].append(follower)
-    cost = {lead: sum(seconds[f] for f in unit) for lead, unit in units.items()}
+        if flow not in OUTSIDE:
+            seconds.setdefault(flow, UNMEASURED_S)
     # Longest first onto the lightest shard: within 4/3 of the best split.
     load = {n: 0 for n in range(1, count + 1)}
     placed: dict[int, list[str]] = {n: [] for n in load}
-    for lead in sorted(units, key=lambda f: (-cost[f], f)):
+    for flow in sorted(seconds, key=lambda f: (-seconds[f], f)):
         n = min(load, key=lambda s: (load[s], s))
-        placed[n] += units[lead]
-        load[n] += cost[lead]
+        placed[n].append(flow)
+        load[n] += seconds[flow]
     for n in placed:
         placed[n].sort(key=lambda f: f not in RUNS_FIRST)
     lines = [HEADER]

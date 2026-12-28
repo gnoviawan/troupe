@@ -1,13 +1,13 @@
 # C5: the "needs you" cards, the chat menu with its delete confirm, and the offline chat.
 # Against the fake agent (tests/e2e/fake-longrun-agent.ts):
-# - `[ASK:permission]` asks for a tool permission (D1). Allow once is the primary, Always
-#   the secondary and Reject the ghost; the composer offers "Or tell it what to do instead".
+# - `[ASK:permission]` asks for a tool permission (D1). Allow once is the wide
+#   primary, with Always and Reject beside it; the field says "Or tell it what to do instead".
 #   The agent writes `[ANSWERED permission allow-once]`.
 # - `[ASK:question]` asks "Which test suite should run?" (D2); Answer is the one primary, and
 #   with no free text allowed the card has no "Answer in my own words" row.
 # - `[ASK:elicitation]` sends a form, "Name the branch to test" (D3); Save accepts it and the
 #   agent writes `[ANSWERED elicitation accept]`.
-# - More options opens the chat menu (J1); Delete chat asks "Delete this chat?" in a sheet (J2),
+# - Chat menu opens the chat menu (J1); Delete chat asks "Delete this chat?" in a sheet (J2),
 #   and Cancel keeps the chat.
 # - The server stops: after the reconnect escalation the open chat says its computer is
 #   offline (I6). The server starts again and Try again brings the chat back.
@@ -112,10 +112,11 @@ onFlowComplete:
     timeout: 10000
 
 # J1 and J2: the chat menu lists only items with a host route; delete asks first.
-- tapOn: "More options"
+- tapOn: "Chat menu"
 - extendedWaitUntil:
     visible: "Rename"
     timeout: 5000
+- tapOn: "More"
 - assertVisible: "Reload chat"
 - assertVisible: "Copy chat ID"
 - assertVisible: "Delete chat"
@@ -129,26 +130,24 @@ onFlowComplete:
 - extendedWaitUntil:
     notVisible: "Delete this chat?"
     timeout: 5000
-- assertVisible: "More options"
+- assertVisible: "Chat menu"
 
-# I6: the computer goes offline under the open chat, then comes back.
+# The computer goes offline under the open chat, which keeps its messages, then comes back.
 - runScript:
     file: scripts/control.js
     env:
       PATH_AND_QUERY: /server/stop
 - extendedWaitUntil:
-    visible: "(?s).* is offline"
+    visible: "Can't send while offline"
     timeout: 60000
-- assertVisible: "Try again"
 - takeScreenshot: offline
 - runScript:
     file: scripts/control.js
     env:
       PATH_AND_QUERY: /server/start
-- tapOn: "Try again"
 - extendedWaitUntil:
-    notVisible: "(?s).* is offline"
-    timeout: 60000
-- assertVisible: "More options"
+    notVisible: "Can't send while offline"
+    timeout: 90000
+- assertVisible: "Chat menu"
 - takeScreenshot: back-online
 - stopRecording

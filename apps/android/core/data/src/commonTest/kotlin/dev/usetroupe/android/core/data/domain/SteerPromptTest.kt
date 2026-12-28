@@ -40,13 +40,15 @@ class SteerPromptTest : PlatformTest() {
         link.respond(WsRequestType.SteerPrompt, TroupeJson.decodeFromString(SteerPromptReply.serializer(), json))
 
     /** A chat whose first prompt runs until [endTurn]. */
-    private fun TestScope.running(link: FakeHostLink): ChatActions {
-        link.respond(WsRequestType.ListAgents, Fixtures.agents(Fixtures.LIST_AGENTS))
+    private suspend fun TestScope.running(link: FakeHostLink, listed: String = Fixtures.LIST_AGENTS): ChatActions {
+        link.respond(WsRequestType.ListAgents, Fixtures.agents(listed))
         link.respond(WsRequestType.CancelPrompt, Empty)
         link.promptReply = { turn.await() }
+        val agents = AgentsRepository(link, backgroundScope)
+        agents.refresh()
         val actions = ChatActions(
             link = link,
-            agents = AgentsRepository(link, backgroundScope),
+            agents = agents,
             picker = PickerRepository(link, backgroundScope),
             scope = backgroundScope,
             turnEnds = ends,
@@ -273,5 +275,37 @@ class SteerPromptTest : PlatformTest() {
         runCurrent()
 
         assertEquals(listOf<String?>("long turn"), link.sent())
+    }
+
+    @Test
+    fun `nothing leaves a held chat until it is released and a steer that comes back goes first`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        // A released queue goes to the agent the host lists for the chat.
+        val actions = running(link, Fixtures.LIST_AGENTS.replace("\"ownsSession\":[]", "\"ownsSession\":[\"${Fixtures.CHAT}\"]"))
+        endTurn()
+        hostBusy = true
+        val gate = link.hold(WsRequestType.SteerPrompt)
+        answer(link, """{"outcome":"promptRequired","reason":"noRunningTurn"}""")
+        actions.steer(chat, agent, "on its way")
+        actions.submit(chat, agent, "before")
+
+        actions.hold(chat)
+        gate.complete(Unit)
+        runCurrent()
+        val during = actions.submit(chat, agent, "during") as SubmitResult.Queued
+        assertNull(actions.steer(chat, agent, "steered"))
+        actions.steerQueued(chat, during.id)
+        runCurrent()
+        assertEquals(1, link.callsOf(WsRequestType.SteerPrompt).size)
+
+        hostBusy = false
+        endTurn()
+        assertEquals(listOf<String?>("long turn"), link.sent())
+        assertEquals(listOf("on its way", "before", "during"), actions.queue())
+
+        actions.release(chat)
+        runCurrent()
+        assertEquals(listOf<String?>("long turn", "on its way"), link.sent())
+        assertEquals(listOf("before", "during"), actions.queue())
     }
 }

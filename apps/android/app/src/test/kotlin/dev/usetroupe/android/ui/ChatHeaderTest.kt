@@ -11,6 +11,7 @@ import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.ComposerUiState
 import dev.usetroupe.android.feature.chat.composer.ViewOnlyCard
 import dev.usetroupe.android.feature.chat.transcript.ChatPhase
+import dev.usetroupe.android.feature.hosts.ReconnectEscalation.Stage
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.feature.projects.shell.chatPlace
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
@@ -37,8 +38,8 @@ class ChatHeaderTest {
     private fun status(
         composer: ComposerUiState = idle,
         phase: ChatPhase = ChatPhase.Ready,
-        reconnecting: Boolean = false,
-    ) = ChatViewModel.headerStatus(phase, composer, reconnecting)
+        drop: Stage? = null,
+    ) = ChatViewModel.headerStatus(phase, composer, drop)
 
     @Test
     fun anIdleChatShowsNoStatus() {
@@ -54,14 +55,15 @@ class ChatHeaderTest {
         assertEquals(ChatHeaderStatus.Failed, status(idle.copy(notice = ComposerNotice.Limit("Claude limit reached", "Resets at 18:40."))))
         assertEquals("a chat that could not be restored failed", ChatHeaderStatus.Failed, status(phase = ChatPhase.RestoreFailed("gone")))
         assertEquals(ChatHeaderStatus.Failed, status(phase = ChatPhase.SessionGone))
-        assertEquals(ChatHeaderStatus.Reconnecting, status(reconnecting = true))
+        assertEquals(ChatHeaderStatus.Reconnecting, status(drop = Stage.Reconnecting))
+        assertEquals(ChatHeaderStatus.Offline, status(drop = Stage.Offline))
     }
 
     @Test
     fun theStrongerStateWins() {
         assertEquals("needs you beats a running turn", ChatHeaderStatus.NeedsYou, status(idle.copy(busy = true, question = question)))
         assertEquals("a running turn hides the last turn's error", ChatHeaderStatus.Working, status(idle.copy(busy = true, notice = error)))
-        assertEquals("a dropped link makes the rest stale", ChatHeaderStatus.Reconnecting, status(idle.copy(question = question), reconnecting = true))
+        assertEquals("a dropped link makes the rest stale", ChatHeaderStatus.Reconnecting, status(idle.copy(question = question), drop = Stage.Reconnecting))
         val viewOnly = idle.copy(question = question, viewOnly = ViewOnlyCard(hostName = "Studio"))
         assertNull("a view-only phone cannot answer, so nothing waits on it", status(viewOnly))
     }

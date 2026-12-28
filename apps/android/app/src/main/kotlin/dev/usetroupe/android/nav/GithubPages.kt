@@ -8,11 +8,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.usetroupe.android.core.data.github.GithubItemKind
 import dev.usetroupe.android.feature.chat.github.GithubChecksScreen
 import dev.usetroupe.android.feature.chat.github.GithubItemScreen
-import dev.usetroupe.android.feature.projects.github.GithubHomeBody
 import dev.usetroupe.android.feature.projects.github.GithubHomeScreen
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.projects.shell.ShellUiState
 import dev.usetroupe.android.feature.projects.shell.Tab
+import dev.usetroupe.android.feature.projects.shell.scope
 import dev.usetroupe.android.ui.GithubNav
 import dev.usetroupe.android.ui.GithubViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -51,32 +51,32 @@ internal fun CoroutineScope.collectGithub(app: NavScope) {
             when (nav) {
                 is GithubNav.OpenItem -> app.nav.openOn(Tab.GitHub, GithubRoute.GithubItem(nav.kind.wire, nav.number))
                 is GithubNav.OpenChecks -> app.nav.openOn(Tab.GitHub, GithubRoute.GithubChecks(nav.number))
-                GithubNav.OpenProjects -> app.vms.shell.onEvent(ShellEvent.OpenProjects)
+                GithubNav.OpenProjects -> app.vms.shell.onEvent(ShellEvent.OpenScope(Tab.GitHub))
                 GithubNav.Back -> app.nav.editTab(Tab.GitHub, BackStack::pop)
                 is GithubNav.Copy -> app.copy(nav.text)
                 is GithubNav.OpenUrl -> app.openUrl(nav.url)
-                is GithubNav.HandOff -> {
-                    app.vms.launcher.open(nav.projectId, nav.draft)
-                    app.nav.openLauncher(nav.projectId)
+                is GithubNav.SignIn -> {
+                    app.nav.selectTab(Tab.Terminal)
+                    app.vms.terminal.openHere(cwd = null, run = nav.command)
                 }
+                is GithubNav.HandOff -> app.newChatWith(nav.projectId, nav.draft)
             }
         }
     }
 }
 
-/** The GitHub tab root; the setup card checks the login again every 15 s while it shows. */
+/** The GitHub tab root; while the computer cannot list, it checks again every 15 s. */
 @Composable
 internal fun GithubTab(github: GithubViewModel, shell: ShellUiState, tabBar: @Composable () -> Unit) {
     LaunchedEffect(Unit) { github.open() }
     val state by github.state.collectAsStateWithLifecycle()
-    val setup = state.body is GithubHomeBody.Setup
-    LaunchedEffect(setup) {
-        while (setup) {
+    LaunchedEffect(state.setup) {
+        while (state.setup) {
             delay(GITHUB_SETUP_POLL_MS)
             github.poll()
         }
     }
-    GithubHomeScreen(state = state, project = shell.project, onEvent = github::onEvent, tabBar = tabBar)
+    GithubHomeScreen(state = state, scope = shell.scope(Tab.GitHub), onEvent = github::onEvent, tabBar = tabBar)
 }
 
 private const val GITHUB_SETUP_POLL_MS = 15_000L

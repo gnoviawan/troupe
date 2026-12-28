@@ -1,147 +1,145 @@
 package dev.usetroupe.android.feature.projects.github
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.sheet.SheetGroup
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
-import dev.usetroupe.android.feature.projects.shell.pressedRowFill
 
 /**
- * A filter chip's sheet. State and assignee are pick-one: the picked row has the 10% fill and a
- * tap picks and closes. Labels is the one multi-select: rows toggle with a tick and the sheet stays.
+ * The dots of the GitHub tab: the filters, each with its choices one page further, then Refresh and the
+ * repository's page. A single choice goes back by itself; labels are several, so that page stays.
  */
 @Composable
-internal fun GithubFilterSheetView(sheet: GithubFilterSheet, onEvent: (GithubHomeEvent) -> Unit) {
-    val close = { onEvent(GithubHomeEvent.CloseSheet) }
-    when (sheet) {
-        is GithubFilterSheet.PickOne ->
-            TroupeMobileSheet(visible = true, onDismissRequest = close, title = sheet.title, bodySpacing = 10.dp) {
-                SheetGroup {
-                    sheet.options.forEach { option ->
-                        key(option.id) {
-                            SheetRow(
-                                title = option.label,
-                                selected = option.selected,
-                                onClick = { onEvent(GithubHomeEvent.Pick(sheet.kind, option.id)) },
-                            )
-                        }
-                    }
-                }
-            }
-        is GithubFilterSheet.Labels -> LabelsSheet(sheet = sheet, onEvent = onEvent, onDismiss = close)
+internal fun GithubMenuSheet(state: GithubHomeUiState, onDismiss: () -> Unit, onEvent: (GithubHomeEvent) -> Unit, startOn: GithubFilterKind? = null) {
+    var page by remember { mutableStateOf(startOn) }
+    TroupeMobileSheet(
+        visible = true,
+        onDismissRequest = onDismiss,
+        title = page?.title ?: state.repo ?: "GitHub",
+        path = listOfNotNull(page?.name),
+        onBack = { page = null },
+    ) { route ->
+        val filters = state.filters
+        val kind = GithubFilterKind.entries.firstOrNull { it.name == route }
+        if (kind == null || filters == null) {
+            MenuRows(
+                state = state,
+                onPage = {
+                    page = it
+                    if (it == GithubFilterKind.Label) onEvent(GithubHomeEvent.LoadLabels)
+                },
+                onDismiss = onDismiss,
+                onEvent = onEvent,
+            )
+        } else {
+            FilterPage(kind, filters, onEvent, onPicked = { page = null })
+        }
     }
 }
 
 @Composable
-private fun LabelsSheet(sheet: GithubFilterSheet.Labels, onEvent: (GithubHomeEvent) -> Unit, onDismiss: () -> Unit) {
-    val colors = TroupeTheme.colors
-    TroupeMobileSheet(visible = true, onDismissRequest = onDismiss, title = "Labels", bodySpacing = 10.dp) {
-        if (sheet.loading && sheet.options.isEmpty()) {
-            Box(Modifier.fillMaxWidth().heightIn(min = 96.dp), contentAlignment = Alignment.Center) {
+private fun MenuRows(
+    state: GithubHomeUiState,
+    onPage: (GithubFilterKind) -> Unit,
+    onDismiss: () -> Unit,
+    onEvent: (GithubHomeEvent) -> Unit,
+) {
+    val here = state.away == null
+    state.away?.let { RowNote(it) }
+    state.filters?.let { filters ->
+        SheetGroup {
+            filters.state?.let { FilterRow(GithubFilterKind.State, it, here, onPage) }
+            FilterRow(GithubFilterKind.Assignee, filters.assignee, here, onPage)
+            FilterRow(GithubFilterKind.Label, filters.labels, here, onPage)
+            if (state.filterLine != null) {
+                SheetRow(title = "Clear filters", icon = TroupeIcons.X, enabled = here, onClick = {
+                    onDismiss()
+                    onEvent(GithubHomeEvent.ClearFilters)
+                })
+            }
+        }
+    }
+    SheetGroup {
+        SheetRow(title = "Refresh", icon = TroupeIcons.RefreshCw, enabled = here, onClick = {
+            onDismiss()
+            onEvent(GithubHomeEvent.Refresh)
+        })
+        if (state.repo != null) {
+            SheetRow(title = "Open on GitHub", icon = TroupeIcons.ExternalLink, onClick = {
+                onDismiss()
+                onEvent(GithubHomeEvent.OpenOnGithub)
+            })
+        }
+    }
+}
+
+@Composable
+private fun FilterRow(kind: GithubFilterKind, filter: GithubFilterUi, enabled: Boolean, onPage: (GithubFilterKind) -> Unit) {
+    SheetRow(title = kind.title, value = filter.value, chevron = true, enabled = enabled, onClick = { onPage(kind) })
+}
+
+@Composable
+private fun FilterPage(kind: GithubFilterKind, filters: GithubFiltersUi, onEvent: (GithubHomeEvent) -> Unit, onPicked: () -> Unit) {
+    val filter = when (kind) {
+        GithubFilterKind.State -> filters.state ?: return
+        GithubFilterKind.Assignee -> filters.assignee
+        GithubFilterKind.Label -> filters.labels
+    }
+    if (filter.options.isEmpty()) {
+        when {
+            filter.loading -> Box(Modifier.fillMaxWidth().heightIn(min = 96.dp), contentAlignment = Alignment.Center) {
                 TroupeSpinner(
                     size = 20.dp,
-                    tint = colors.mutedForeground,
+                    tint = TroupeTheme.colors.mutedForeground,
                     modifier = Modifier.semantics { contentDescription = "Loading labels" },
                 )
             }
+            else -> RowNote(filter.error ?: "This repository has no labels.")
         }
-        sheet.error?.let { error ->
-            Text(
-                text = error,
-                style = TroupeTheme.typography.body,
-                color = colors.destructive,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-            )
-        }
-        if (!sheet.loading && sheet.error == null && sheet.options.isEmpty()) {
-            Text(
-                text = "This repository has no labels.",
-                style = TroupeTheme.typography.body,
-                color = colors.mutedForeground,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 12.dp),
-            )
-        }
-        if (sheet.options.isNotEmpty()) {
-            SheetGroup {
-                sheet.options.forEach { option ->
-                    key(option.id) {
-                        LabelRow(option = option, onToggle = { onEvent(GithubHomeEvent.ToggleLabel(option.id)) })
-                    }
-                }
-            }
-            SheetGroup {
+        return
+    }
+    SheetGroup {
+        filter.options.forEach { option ->
+            key(option.id) {
                 SheetRow(
-                    title = "Clear labels",
-                    icon = TroupeIcons.X,
-                    enabled = sheet.options.any { it.selected },
-                    onClick = { onEvent(GithubHomeEvent.ClearLabels) },
+                    title = option.label,
+                    selected = option.selected,
+                    // Only the page that takes several shows a tick.
+                    end = if (option.selected && kind == GithubFilterKind.Label) ({ Tick() }) else null,
+                    onClick = {
+                        if (kind == GithubFilterKind.Label) {
+                            onEvent(GithubHomeEvent.ToggleLabel(option.id))
+                        } else {
+                            onEvent(GithubHomeEvent.Pick(kind, option.id))
+                            onPicked()
+                        }
+                    },
                 )
             }
         }
     }
 }
 
-/** A multi-select row: the label, and a tick while it is on. */
 @Composable
-private fun LabelRow(option: GithubPick, onToggle: () -> Unit) {
-    val colors = TroupeTheme.colors
-    val type = TroupeTheme.typography
-    val interaction = remember { MutableInteractionSource() }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(pressedRowFill(interaction))
-            .toggleable(
-                value = option.selected,
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Checkbox,
-                onValueChange = { onToggle() },
-            )
-            .heightIn(min = 48.dp)
-            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = option.label,
-            style = type.sheetRowTitle,
-            color = colors.foreground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (option.selected) {
-            Icon(TroupeIcons.Check, contentDescription = null, tint = colors.foreground, modifier = Modifier.size(18.dp))
-        }
-    }
+private fun Tick() {
+    Icon(TroupeIcons.Check, contentDescription = null, tint = TroupeTheme.colors.foreground, modifier = Modifier.size(18.dp))
 }

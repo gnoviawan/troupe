@@ -5,7 +5,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
+import dev.usetroupe.android.feature.projects.shell.ShellUiState
 import dev.usetroupe.android.feature.projects.shell.Tab
+import dev.usetroupe.android.feature.projects.shell.scope
 import dev.usetroupe.android.feature.projects.terminal.SnapshotsScreen
 import dev.usetroupe.android.feature.projects.terminal.TerminalSessionScreen
 import dev.usetroupe.android.feature.projects.terminal.TerminalsScreen
@@ -40,9 +42,9 @@ internal fun TerminalPage(app: NavScope, route: TerminalRoute) {
 }
 
 @Composable
-internal fun TerminalTab(app: NavScope, tabBar: @Composable () -> Unit) {
+internal fun TerminalTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () -> Unit) {
     val state by app.vms.terminal.list.collectAsStateWithLifecycle()
-    TerminalsScreen(state, app.vms.terminal::onList, tabBar)
+    TerminalsScreen(state, shell.scope(Tab.Terminal), app.vms.terminal::onList, tabBar)
 }
 
 internal fun CoroutineScope.collectTerminal(app: NavScope) {
@@ -55,12 +57,9 @@ internal fun CoroutineScope.collectTerminal(app: NavScope) {
                 }
                 TerminalNav.Back -> app.nav.editTab(Tab.Terminal, BackStack::pop)
                 TerminalNav.OpenSnapshots -> app.nav.pushOn(Tab.Terminal, TerminalRoute.TerminalSnapshots)
-                TerminalNav.OpenProjects -> app.vms.shell.onEvent(ShellEvent.OpenProjects)
+                TerminalNav.OpenProjects -> app.vms.shell.onEvent(ShellEvent.OpenScope(Tab.Terminal))
                 is TerminalNav.Copy -> app.copy(nav.text)
-                is TerminalNav.NewChat -> {
-                    app.vms.launcher.open(nav.projectId, nav.draft)
-                    app.nav.openLauncher(nav.projectId)
-                }
+                is TerminalNav.NewChat -> app.newChatWith(nav.projectId, nav.draft)
             }
         }
     }

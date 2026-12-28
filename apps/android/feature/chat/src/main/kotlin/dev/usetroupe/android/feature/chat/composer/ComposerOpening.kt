@@ -21,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -31,7 +30,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import dev.usetroupe.android.core.design.TroupeMotion
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -190,12 +188,10 @@ fun rememberComposerOpening(open: Boolean = false): ComposerOpening {
 fun Modifier.closesComposer(opening: ComposerOpening, take: Boolean): Modifier = with(opening) { closes(take) }
 
 /**
- * The page over Home's composer: it fades into [ground] over the last 32dp, and leaves 32% of itself
- * while the composer is open. Drawn from the composer, which is over the page and under its own card.
+ * The page over Home's composer leaves 32% of itself while the composer is open: the rest is [ground].
+ * Drawn from the composer, which is over the page and under its own card.
  */
 internal fun Modifier.dimsThePage(opening: ComposerOpening, ground: Color): Modifier = drawBehind {
-    val fade = 32.dp.toPx()
-    drawRect(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground), startY = -fade, endY = 0f), Offset(0f, -fade), Size(size.width, fade))
     val open = opening.progress
     if (open > 0f) drawRect(ground, Offset(0f, -OVER_ANY_PAGE), Size(size.width, OVER_ANY_PAGE + size.height), alpha = open * (1f - DIMMED))
 }

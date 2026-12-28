@@ -2,26 +2,25 @@ package dev.usetroupe.android.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import dev.usetroupe.android.core.data.domain.ProjectsState
-import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.session.AppearanceMode
 import dev.usetroupe.android.core.data.session.AppearanceSettings
 import dev.usetroupe.android.core.data.session.ConnectionSettings
 import dev.usetroupe.android.core.data.workspace.BugReportOutcome
 import dev.usetroupe.android.core.data.workspace.BugReportText
 import dev.usetroupe.android.core.data.workspace.PhoneDiagnostics
-import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.feature.settings.BugReportStage
 import dev.usetroupe.android.feature.settings.BugReportUi
-import dev.usetroupe.android.feature.settings.ProjectRename
 import dev.usetroupe.android.feature.settings.SettingsComputer
 import dev.usetroupe.android.feature.settings.SettingsCopy
 import dev.usetroupe.android.feature.settings.SettingsEvent
-import dev.usetroupe.android.feature.settings.SettingsProject
+import dev.usetroupe.android.feature.settings.SettingsLink
+import dev.usetroupe.android.feature.settings.SettingsRow
 import dev.usetroupe.android.feature.settings.SettingsUiState
 import dev.usetroupe.android.feature.settings.ThemeChoice
 import dev.usetroupe.android.hosts.HostsPort
 import dev.usetroupe.android.session.HostWorkspace
+import dev.usetroupe.android.session.LinkState
+import dev.usetroupe.android.session.SessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
@@ -47,6 +46,13 @@ sealed interface SettingsNav {
 
     data object Computers : SettingsNav
 
+    data object Account : SettingsNav
+
+    data object About : SettingsNav
+
+    /** The page behind a row. */
+    data class Open(val link: SettingsLink) : SettingsNav
+
     data class OpenUrl(val url: String) : SettingsNav
 }
 
@@ -54,37 +60,57 @@ sealed interface SettingsNav {
 data class AboutThisPhone(val deviceName: String, val version: String, val build: String = "", val os: String = "Android")
 
 /**
- * Settings (mockup `b-settings`): the Connect account and sign out, the computers, the shown
- * project's name, the theme, the plain LAN switch, the version, the connection log and Report a
- * bug. [computers] is the hosts model's own list, mapped by the caller; [workspace] is the shown
- * computer, which renames the project and files bug reports.
+ * Settings and the parts every page of it shares: who is signed in, the computer in use and whether
+ * this phone may change it, and what this phone keeps for itself. A page with its own data has its
+ * own model.
+ *
+ * @param computers the hosts model's own list, mapped by the caller
+ * @param rows the rows of the computer that open a page, each with the source of its value
+ * @param phoneRows the same for this phone
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsViewModel(
     private val settings: ConnectionSettings,
     private val hosts: HostsPort,
+    private val sessions: SessionPort,
     private val appearance: AppearanceSettings,
     private val about: AboutThisPhone,
-    private val computers: Flow<List<SettingsComputer>> = flowOf(emptyList()),
-    private val workspace: StateFlow<HostWorkspace?> = MutableStateFlow(null),
+    computers: Flow<List<SettingsComputer>> = flowOf(emptyList()),
+    rows: Map<SettingsLink, ComputerRowSource> = emptyMap(),
+    phoneRows: Map<SettingsLink, Flow<SettingsRow?>> = emptyMap(),
     /** The dictation language by name; null when the phone has no recognizer. */
     dictationLanguage: Flow<String?> = flowOf(null),
     private val connectionReport: () -> String,
 ) : ViewModel() {
+    /** The computer in use, which every page of the first part is about. */
+    val workspace: StateFlow<HostWorkspace?> get() = sessions.workspace
+
+    /** Its name and state, and why this phone cannot change it. Null with no computer in use. */
+    val computer: StateFlow<SettingsComputer?> =
+        combine(computers, sessions.links, sessions.deviceChanges) { list, links, changes ->
+            list.firstOrNull { it.inUse }?.let { shown ->
+                val watching = (links[shown.id] as? LinkState.Connected)?.write == false
+                shown.copy(watch = if (watching) SettingsMapping.watchOnly(changes[shown.id], shown.name) else null)
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** The rows that open a page, by link. Read only while a screen shows them. */
+    val rows: StateFlow<Map<SettingsLink, SettingsRow>> =
+        combine(ComputerRows(sessions, rows).values, phoneRows(phoneRows)) { ofComputer, ofPhone -> ofComputer + ofPhone }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), (rows.keys + phoneRows.keys).associateWith { SettingsRow() })
+
     private val local = MutableStateFlow(Local())
 
-    private val project: Flow<SettingsProject?> = workspace.flatMapLatest { ws ->
-        ws?.projects?.map(::shownProject) ?: flowOf(null)
+    private val cards: Flow<Boolean?> = workspace.flatMapLatest { ws ->
+        ws?.let { combine(it.cards, it.cardsKnown) { on, known -> on.takeIf { known } } } ?: flowOf(null)
     }
 
-    private val cards: Flow<Boolean?> = workspace.flatMapLatest { ws -> ws?.cards ?: flowOf(null) }
-
-    private val base = combine(settings.allowCleartextDirect, appearance.mode, hosts.account, computers, project) { cleartext, mode, account, list, shown ->
+    private val base = combine(settings.allowCleartextDirect, appearance.mode, hosts.account, hosts.hosts, computer) { cleartext, mode, account, saved, shown ->
         SettingsUiState(
             signedIn = account.signedIn,
             connectLogin = account.login.takeIf { account.signedIn },
-            computers = list,
-            project = shown,
+            hasComputers = !saved.isNullOrEmpty(),
+            computer = shown,
             theme = mode.choice,
             allowCleartextDirect = cleartext,
             version = about.version,
@@ -95,12 +121,11 @@ class SettingsViewModel(
     val state: StateFlow<SettingsUiState> = combine(base, local, dictationLanguage, cards) { s, l, language, cards ->
         s.copy(
             cards = cards,
-            cardsNotSaved = l.cardsNotSaved,
+            cardsNotSaved = l.cardsNotSavedOn != null && l.cardsNotSavedOn == workspace.value?.hostId,
             dictationLanguage = language,
             choosingDictationLanguage = l.choosingDictationLanguage,
             logCopied = l.logCopied,
             signingOut = l.signingOut,
-            projectRename = l.projectRename,
             bugReport = l.bugReport,
         )
     }.stateIn(
@@ -122,13 +147,20 @@ class SettingsViewModel(
     /** Text the screen puts on the clipboard. */
     val clipboard: SharedFlow<String> = _clipboard.asSharedFlow()
 
+    /** The user came to Settings: what went wrong on an earlier visit is over. */
+    fun onOpened() = local.update { it.copy(cardsNotSavedOn = null) }
+
     fun onEvent(event: SettingsEvent) {
         when (event) {
-            SettingsEvent.Back -> {
-                local.update { it.copy(logCopied = false, projectRename = null, cardsNotSaved = false) }
-                _nav.tryEmit(SettingsNav.Back)
-            }
+            SettingsEvent.Back -> _nav.tryEmit(SettingsNav.Back)
+            is SettingsEvent.Open -> _nav.tryEmit(SettingsNav.Open(event.link))
+            SettingsEvent.OpenAccount -> _nav.tryEmit(SettingsNav.Account)
             SettingsEvent.OpenComputers -> _nav.tryEmit(SettingsNav.Computers)
+            SettingsEvent.OpenAbout -> {
+                local.update { it.copy(logCopied = false) }
+                _nav.tryEmit(SettingsNav.About)
+            }
+            SettingsEvent.AskForAccess -> computer.value?.let { sessions.askToMakeChanges(it.id) }
             is SettingsEvent.AllowCleartextDirect -> viewModelScope.launch { settings.setAllowCleartextDirect(event.allowed) }
             is SettingsEvent.SetCards -> setCards(event.on)
             is SettingsEvent.SetTheme -> viewModelScope.launch { appearance.setMode(event.theme.mode) }
@@ -139,16 +171,12 @@ class SettingsViewModel(
                 local.update { it.copy(logCopied = true) }
             }
             SettingsEvent.SignOut -> signOut()
-            SettingsEvent.StartProjectRename -> state.value.project?.let { p -> local.update { it.copy(projectRename = ProjectRename(p.name)) } }
-            is SettingsEvent.ProjectNameChange -> local.update { l -> l.copy(projectRename = l.projectRename?.copy(value = event.value, error = null)) }
-            SettingsEvent.CancelProjectRename -> local.update { it.copy(projectRename = null) }
-            SettingsEvent.SaveProjectRename -> saveProjectRename()
-            SettingsEvent.OpenBugReport -> local.update { it.copy(bugReport = BugReportUi()) }
+            SettingsEvent.OpenBugReport -> local.update { it.copy(bugReport = it.unsentReport ?: BugReportUi(), unsentReport = null) }
             is SettingsEvent.BugTitleChange -> editReport { it.copy(title = event.value, error = null) }
             is SettingsEvent.BugDescriptionChange -> editReport { it.copy(description = event.value) }
             SettingsEvent.SubmitBugReport -> submitReport()
             SettingsEvent.OpenFiledIssue -> (local.value.bugReport?.stage as? BugReportStage.Filed)?.let { _nav.tryEmit(SettingsNav.OpenUrl(it.issueUrl)) }
-            SettingsEvent.CloseBugReport -> if (local.value.bugReport?.stage != BugReportStage.Sending) local.update { it.copy(bugReport = null) }
+            SettingsEvent.CloseBugReport -> closeReport()
         }
     }
 
@@ -169,29 +197,14 @@ class SettingsViewModel(
 
     private fun setCards(on: Boolean) {
         val ws = workspace.value ?: return
-        local.update { it.copy(cardsNotSaved = false) }
+        local.update { it.copy(cardsNotSavedOn = null) }
         viewModelScope.launch {
             val saved = ws.setCards(on)
-            local.update { it.copy(cardsNotSaved = !saved) }
-        }
-    }
-
-    private fun saveProjectRename() {
-        val rename = local.value.projectRename ?: return
-        if (rename.saving) return
-        val project = state.value.project ?: return
-        val name = rename.value.trim()
-        if (name.isEmpty()) {
-            local.update { it.copy(projectRename = rename.copy(error = SettingsCopy.PROJECT_NAME_EMPTY)) }
-            return
-        }
-        val ws = workspace.value ?: return
-        local.update { it.copy(projectRename = rename.copy(saving = true, error = null)) }
-        viewModelScope.launch {
-            when (val result = ws.renameProject(ProjectId(project.id), name)) {
-                RenameProjectResult.Renamed -> local.update { it.copy(projectRename = null) }
-                is RenameProjectResult.Failed -> local.update { l ->
-                    l.copy(projectRename = l.projectRename?.copy(saving = false, error = result.message ?: "The computer did not rename it."))
+            local.update {
+                when {
+                    !saved -> it.copy(cardsNotSavedOn = ws.hostId)
+                    it.cardsNotSavedOn == ws.hostId -> it.copy(cardsNotSavedOn = null)
+                    else -> it
                 }
             }
         }
@@ -199,6 +212,15 @@ class SettingsViewModel(
 
     private fun editReport(change: (BugReportUi) -> BugReportUi) {
         local.update { l -> l.copy(bugReport = l.bugReport?.takeIf { it.stage == BugReportStage.Editing }?.let(change) ?: l.bugReport) }
+    }
+
+    private fun closeReport() = local.update { l ->
+        val report = l.bugReport ?: return@update l
+        when (report.stage) {
+            BugReportStage.Sending -> l
+            BugReportStage.Editing -> l.copy(bugReport = null, unsentReport = report.copy(error = null))
+            is BugReportStage.Filed, is BugReportStage.CopiedInstead -> l.copy(bugReport = null)
+        }
     }
 
     /**
@@ -235,15 +257,14 @@ class SettingsViewModel(
         val choosingDictationLanguage: Boolean = false,
         val logCopied: Boolean = false,
         val signingOut: Boolean = false,
-        val cardsNotSaved: Boolean = false,
-        val projectRename: ProjectRename? = null,
+        /** The computer that refused the last change of the cards setting. */
+        val cardsNotSavedOn: String? = null,
         val bugReport: BugReportUi? = null,
+        /** What was typed in a report that was closed and not sent, for the next time. */
+        val unsentReport: BugReportUi? = null,
     )
 
     private companion object {
-        fun shownProject(state: ProjectsState): SettingsProject? =
-            state.activeProject?.let { SettingsProject(it.id.value, it.name, it.path) }
-
         val AppearanceMode.choice: ThemeChoice
             get() = when (this) {
                 AppearanceMode.System -> ThemeChoice.System

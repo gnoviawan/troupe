@@ -29,8 +29,8 @@ sealed interface LinkState {
      */
     data class Reconnecting(val attempt: Int, val detail: String? = null, val plainRoutesOff: List<String> = emptyList()) : LinkState
 
-    /** Signed in. [write] is the host's `capabilities.write`. */
-    data class Connected(val write: Boolean) : LinkState
+    /** Signed in. [write] is the host's `capabilities.write`; [deviceId] is this phone in the host's devices. */
+    data class Connected(val write: Boolean, val deviceId: String? = null) : LinkState
 
     /** Waiting for the host owner to approve this device. */
     data class Pending(val approvalCode: String?) : LinkState
@@ -56,7 +56,7 @@ sealed interface LinkState {
                 detail = status.reason?.let { ConnectionText.reason(it, via = state.route?.let(::routeName)) },
                 plainRoutesOff = state.plainRoutesOff.map(::routeName).distinct(),
             )
-            is HostStatus.Connected -> Connected(state.write)
+            is HostStatus.Connected -> Connected(state.write, status.session.device.id.value)
             is HostStatus.PendingApproval -> Pending(status.approvalCode ?: state.approvalCode)
             is HostStatus.NeedsPairing -> NeedsPairing(rejected = status.reason is RefusalReason.Rejected)
             is HostStatus.Refused -> refused(status.reason)
@@ -82,7 +82,7 @@ sealed interface LinkState {
             is RefusalReason.HostIdMismatch -> Refused("This address answered as a different computer.")
             is RefusalReason.ProtocolMismatch -> Refused("This computer runs a Troupe version this app cannot talk to.")
             RefusalReason.InsecureRoute ->
-                Refused("This computer is only reachable over plain http. Turn on Allow plain LAN connections in Settings to use it.")
+                Refused("This computer is only reachable over plain http. Turn on Allow plain LAN connections in Settings, under Computers, to use it.")
             is RefusalReason.InvalidRoute -> Refused("This computer has no address this phone can reach.")
             is RefusalReason.Unauthorized -> Refused(reason.message.ifBlank { "This computer refused the sign-in." })
         }

@@ -2,9 +2,11 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.github.GithubAssignee
 import dev.usetroupe.android.core.data.github.GithubAuth
+import dev.usetroupe.android.core.data.github.GithubCheckRollup
 import dev.usetroupe.android.core.data.github.GithubCheckStatus
 import dev.usetroupe.android.core.data.github.GithubCloseReason
 import dev.usetroupe.android.core.data.github.GithubItemKind
+import dev.usetroupe.android.core.data.github.GithubListFilter
 import dev.usetroupe.android.core.data.github.GithubMergeAction
 import dev.usetroupe.android.core.data.github.GithubMergeMethod
 import dev.usetroupe.android.core.data.github.GithubRepo
@@ -21,25 +23,28 @@ import dev.usetroupe.android.feature.chat.github.GithubChecksUiState
 import dev.usetroupe.android.feature.chat.github.GithubHandOff
 import dev.usetroupe.android.feature.chat.github.GithubItemBody
 import dev.usetroupe.android.feature.chat.github.GithubItemEvent
-import dev.usetroupe.android.feature.chat.github.GithubItemUiState
 import dev.usetroupe.android.feature.chat.github.GithubLogUi
 import dev.usetroupe.android.feature.chat.github.LogTone
 import dev.usetroupe.android.feature.projects.github.ChecksTone
 import dev.usetroupe.android.feature.projects.github.GithubFilterKind
-import dev.usetroupe.android.feature.projects.github.GithubFilterSheet
+import dev.usetroupe.android.feature.projects.github.GithubHelp
 import dev.usetroupe.android.feature.projects.github.GithubHomeBody
 import dev.usetroupe.android.feature.projects.github.GithubHomeEvent
+import dev.usetroupe.android.feature.projects.github.GithubRowUi
+import dev.usetroupe.android.feature.projects.github.GithubSectionUi
 import dev.usetroupe.android.feature.projects.github.GithubSegment
-import dev.usetroupe.android.feature.projects.github.GithubSetup
 import dev.usetroupe.android.session.LinkState
+import java.time.ZoneOffset
+import java.util.Locale
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -50,16 +55,16 @@ class GithubViewModelTest {
     @get:Rule
     val main = MainDispatcherRule()
 
-    private class Harness(val vm: GithubViewModel, val gh: FakeGithubApi, val navs: MutableList<GithubNav>)
+    private class Harness(val vm: GithubViewModel, val gh: FakeGithubApi, val sessions: FakeSessions, val navs: MutableList<GithubNav>)
 
     private fun TestScope.harness(link: LinkState = LinkState.Connected(write = true), gh: FakeGithubApi = FakeGithubApi()): Harness {
         val sessions = FakeSessions(FakeWorkspace(github = gh), link)
-        val vm = GithubViewModel(sessions, computerName = { "Studio" }, clock = { Fixtures.NOW })
+        val vm = GithubViewModel(sessions, computerName = { "Studio" }, clock = { Fixtures.NOW }, zone = ZoneOffset.UTC, locale = Locale.UK)
         val navs = mutableListOf<GithubNav>()
         backgroundScope.launch { vm.state.collect {} }
         backgroundScope.launch { vm.nav.collect { navs += it } }
         vm.open()
-        return Harness(vm, gh, navs)
+        return Harness(vm, gh, sessions, navs)
     }
 
     private fun <T> TestScope.watch(flow: Flow<T>): () -> T {
@@ -68,100 +73,132 @@ class GithubViewModelTest {
         return { checkNotNull(last) }
     }
 
-    private fun Harness.items(): GithubHomeBody.Items = vm.state.value.body as GithubHomeBody.Items
+    private fun Harness.sections(): List<GithubSectionUi> = (vm.state.value.body as GithubHomeBody.Items).sections
+
+    private fun Harness.numbers(): List<Long> = sections().flatMap { s -> s.rows.map { it.number } }
+
+    private fun Harness.go(link: LinkState) = sessions.setLink(link)
 
     @Test
-    fun pullRequestsGroupReviewFirstThenOpenThenMergedThisWeek() = runTest(main.dispatcher) {
+    fun aPullRequestSaysItsStateInWordsAndTheAskedReviewComesFirst() = runTest(main.dispatcher) {
         val h = harness()
-        val state = h.vm.state.value
-        assertEquals("gn/troupe-web", state.repo)
-        assertEquals(3, state.pullCount)
-        assertEquals(2, state.issueCount)
-        val sections = h.items().sections
-        assertEquals(listOf("Needs your review", "Open", "Merged this week"), sections.map { it.title })
-        assertEquals(listOf(125L), sections[0].rows.map { it.number })
-        assertEquals(listOf(128L, 127L), sections[1].rows.map { it.number })
-        val merged = sections[2].rows.single()
-        assertTrue(merged.dim)
-        assertEquals(listOf("#126", "gn", "merged 2d"), merged.meta)
-        val running = sections[1].rows.first()
-        assertEquals(ChecksTone.Running, running.checks?.tone)
-        assertEquals(listOf("#128", "gn", "4m"), running.meta)
-        assertEquals(listOf("#127", "gn", "Draft", "1d"), sections[1].rows[1].meta)
-        assertEquals("Updated just now · pull down to refresh", state.footer)
+        assertEquals("gn/troupe-web", h.vm.state.value.repo)
+        val (open, merged) = h.sections()
+        assertNull(open.title)
+        assertEquals("Merged", merged.title)
+        assertEquals(
+            listOf(
+                GithubRowUi(GithubItemKind.Pr, 125, "Rate limit the upload route", "Review asked", ChecksTone.Passed, "1h"),
+                GithubRowUi(GithubItemKind.Pr, 128, "Fix the flaky login test", null, ChecksTone.Running, "4m"),
+                GithubRowUi(GithubItemKind.Pr, 127, "Add dark mode to settings", "Draft", null, "19:33"),
+            ),
+            open.rows,
+        )
+        assertEquals(listOf(GithubRowUi(GithubItemKind.Pr, 126, "Write the release notes", null, null, "Mon", old = true)), merged.rows)
     }
 
     @Test
-    fun issuesShowOpenThenRecentlyClosedWithLabelsAndAssignees() = runTest(main.dispatcher) {
+    fun anIssueSaysItsLabelsAndTheClosedOnesStepBack() = runTest(main.dispatcher) {
         val h = harness()
         h.vm.onEvent(GithubHomeEvent.Segment(GithubSegment.Issues))
-        val sections = h.items().sections
-        assertEquals(listOf(131L, 129L), sections[0].rows.map { it.number })
-        assertEquals(listOf("enhancement", "ui"), sections[0].rows[1].labels)
-        assertEquals(listOf("GN", "DK"), sections[0].rows[1].assignees)
-        val closed = sections[1].rows.single()
-        assertEquals(120L, closed.number)
-        assertEquals(listOf("#120", "Closed 3d ago"), closed.meta)
+        val (open, closed) = h.sections()
+        assertEquals(listOf(131L to "bug", 129L to "enhancement, ui"), open.rows.map { it.number to it.words })
+        assertEquals("Closed", closed.title)
+        assertEquals(GithubRowUi(GithubItemKind.Issue, 120, "Upload button stays disabled", null, null, "Sun", old = true), closed.rows.single())
     }
 
     @Test
-    fun theChecksSegmentGroupsOpenPrsByTheirChecksAndOpensTheChecksScreen() = runTest(main.dispatcher) {
-        val h = harness()
+    fun theChecksSegmentHasTheFailedOnesFirstAndOpensTheChecksScreen() = runTest(main.dispatcher) {
+        val gh = FakeGithubApi()
+        gh.items[1] = gh.items[1].copy(checks = GithubCheckRollup.Failure)
+        val h = harness(gh = gh)
         h.vm.onEvent(GithubHomeEvent.Segment(GithubSegment.Checks))
-        val state = h.vm.state.value
-        assertNull(state.filters)
-        // The segments stay, so the user can switch back to Pull requests or Issues.
-        assertTrue(state.listing)
-        val sections = h.items().sections
-        assertEquals(listOf("Running", "Passed"), sections.map { it.title })
-        h.vm.onEvent(GithubHomeEvent.Open(sections[0].rows.single()))
-        assertEquals(GithubNav.OpenChecks(128), h.navs.last())
+        assertNull(h.vm.state.value.filters?.state)
+        assertTrue(h.vm.state.value.listing)
+        val rows = h.sections().single().rows
+        assertEquals(listOf(125L to "Checks failed", 128L to "Checks running"), rows.map { it.number to it.checks?.words })
+        h.vm.onEvent(GithubHomeEvent.Open(rows.first()))
+        assertEquals(GithubNav.OpenChecks(125), h.navs.last())
     }
 
     @Test
-    fun chipsNarrowTheListsAndSayWhenNothingMatches() = runTest(main.dispatcher) {
+    fun aTitleCannotTurnTheRowAround() = runTest(main.dispatcher) {
+        val gh = FakeGithubApi()
+        gh.items[0] = gh.items[0].copy(title = "Fix \u202Egnp.exe\u0007 the\nlogin")
+        val h = harness(gh = gh)
+        assertEquals("Fix gnp.exe the login", h.sections().first().rows.first { it.number == 128L }.title)
+    }
+
+    @Test
+    fun theFiltersBehindTheDotsNarrowTheListAndOneLineSaysSo() = runTest(main.dispatcher) {
         val h = harness()
-        h.vm.onEvent(GithubHomeEvent.OpenSheet(GithubFilterKind.Assignee))
-        val sheet = h.vm.state.value.sheet as GithubFilterSheet.PickOne
-        assertTrue(sheet.options.single { it.id == "anyone" }.selected)
+        assertNull(h.vm.state.value.filterLine)
+        assertEquals("Anyone", h.vm.state.value.filters?.assignee?.value)
         h.vm.onEvent(GithubHomeEvent.Pick(GithubFilterKind.Assignee, "me"))
-        assertNull(h.vm.state.value.sheet)
-        assertEquals("Assigned to me", h.vm.state.value.filters?.assignee?.label)
+        assertEquals("Assigned to me", h.vm.state.value.filterLine)
         assertEquals(GithubAssignee.Me, h.gh.filters.last().assignee)
-        assertEquals(listOf(128L), h.items().sections.flatMap { s -> s.rows.map { it.number } })
+        assertEquals(listOf(128L), h.numbers())
+
+        h.vm.onEvent(GithubHomeEvent.Pick(GithubFilterKind.State, "merged"))
+        assertEquals("Merged, assigned to me", h.vm.state.value.filterLine)
+        assertEquals(GithubHomeBody.Note("Nothing matches these filters.", GithubHelp.ClearFilters), h.vm.state.value.body)
+
+        h.vm.onEvent(GithubHomeEvent.Help(GithubHelp.ClearFilters))
+        assertNull(h.vm.state.value.filterLine)
+        assertEquals(listOf(125L, 128L, 127L, 126L), h.numbers())
+    }
+
+    @Test
+    fun theLabelPageReadsTheRepositoryLabelsAndTogglesSeveral() = runTest(main.dispatcher) {
+        val h = harness()
+        h.vm.onEvent(GithubHomeEvent.Segment(GithubSegment.Issues))
+        h.vm.onEvent(GithubHomeEvent.LoadLabels)
+        assertEquals(listOf("bug", "enhancement", "ui"), h.vm.state.value.filters?.labels?.options?.map { it.label })
+        h.vm.onEvent(GithubHomeEvent.ToggleLabel("ui"))
+        h.vm.onEvent(GithubHomeEvent.ToggleLabel("bug"))
+        assertEquals("bug, ui", h.vm.state.value.filterLine)
+        assertEquals(listOf(131L, 129L), h.numbers())
+        h.vm.onEvent(GithubHomeEvent.ToggleLabel("bug"))
+        assertEquals(listOf(129L), h.numbers())
+    }
+
+    @Test
+    fun aWordInTheSearchIsOneQuestionToGithub() = runTest(main.dispatcher) {
+        val h = harness()
+        h.gh.filters.clear()
+        h.vm.onEvent(GithubHomeEvent.SearchOpen(true))
+        "login".indices.forEach { i ->
+            h.vm.onEvent(GithubHomeEvent.Search("login".take(i + 1)))
+            advanceTimeBy(50)
+        }
+        assertEquals("login", h.vm.state.value.search)
+        assertEquals(emptyList<GithubListFilter>(), h.gh.filters)
+
+        advanceTimeBy(400)
+        assertEquals(setOf("login"), h.gh.filters.map { it.search }.toSet())
+        assertEquals(listOf(128L), h.numbers())
 
         h.vm.onEvent(GithubHomeEvent.Search("nothing like this"))
-        assertEquals("Nothing matches these filters.", h.items().empty)
+        advanceTimeBy(400)
+        assertEquals(GithubHomeBody.Note("Nothing matches this search.", GithubHelp.ClearFilters), h.vm.state.value.body)
+
+        h.vm.onEvent(GithubHomeEvent.SearchOpen(false))
+        runCurrent()
+        assertEquals("", h.vm.state.value.search)
+        assertEquals(4, h.numbers().size)
     }
 
     @Test
-    fun theLabelSheetReadsTheRepositoryLabelsAndTogglesSeveral() = runTest(main.dispatcher) {
-        val h = harness()
-        h.vm.onEvent(GithubHomeEvent.Segment(GithubSegment.Issues))
-        h.vm.onEvent(GithubHomeEvent.OpenSheet(GithubFilterKind.Label))
-        val labels = h.vm.state.value.sheet as GithubFilterSheet.Labels
-        assertEquals(listOf("bug", "enhancement", "ui"), labels.options.map { it.label })
-        h.vm.onEvent(GithubHomeEvent.ToggleLabel("ui"))
-        assertEquals("ui", h.vm.state.value.filters?.label?.label)
-        assertEquals(listOf(129L), h.items().sections.first().rows.map { it.number })
-        h.vm.onEvent(GithubHomeEvent.ClearLabels)
-        assertEquals("Label", h.vm.state.value.filters?.label?.label)
-    }
-
-    @Test
-    fun aSignedOutComputerShowsTheSetupCardAndChecksAgain() = runTest(main.dispatcher) {
+    fun aSignedOutComputerOffersATerminalToSignInAndIsReadAgain() = runTest(main.dispatcher) {
         val gh = FakeGithubApi().apply { auth = GithubAuth.SignedOut("github.com", "gh auth login --hostname github.com --web") }
         val h = harness(gh = gh)
-        val setup = (h.vm.state.value.body as GithubHomeBody.Setup).card
-        assertEquals(GithubSetup.SignedOut, setup.setup)
-        assertEquals("Sign in to GitHub on Studio", setup.title)
-        assertEquals("gh auth login --hostname github.com --web", setup.command)
-        assertTrue(h.vm.state.value.signedOut)
+        assertEquals(GithubHomeBody.Note("Sign in to GitHub on Studio to see its pull requests and issues here.", GithubHelp.SignIn), h.vm.state.value.body)
+        assertTrue(h.vm.state.value.setup)
         assertFalse(h.vm.state.value.listing)
         assertFalse(gh.calls.contains("items"))
 
-        h.vm.onEvent(GithubHomeEvent.CopyCommand(setup.command!!))
-        assertEquals(GithubNav.Copy("gh auth login --hostname github.com --web"), h.navs.last())
+        h.vm.onEvent(GithubHomeEvent.Help(GithubHelp.SignIn))
+        assertEquals(GithubNav.SignIn("gh auth login --hostname github.com --web"), h.navs.last())
 
         gh.auth = GithubAuth.Connected("github.com", "gn", emptyList(), emptyList(), tokenFromEnv = false)
         h.vm.poll()
@@ -170,10 +207,22 @@ class GithubViewModelTest {
     }
 
     @Test
-    fun aProjectWithoutAGithubRemoteSaysSo() = runTest(main.dispatcher) {
-        val gh = FakeGithubApi().apply { resolution = GithubRepo.NotGithub }
-        val h = harness(gh = gh)
-        assertEquals(GithubSetup.NotGithub, (h.vm.state.value.body as GithubHomeBody.Setup).card.setup)
+    fun aMissingToolAndAnotherKindOfProjectSaySoWithOneButton() = runTest(main.dispatcher) {
+        val missing = harness(gh = FakeGithubApi().apply { auth = GithubAuth.CliMissing })
+        assertEquals(
+            GithubHomeBody.Note("Studio needs the GitHub command line tool, gh, for this tab.", GithubHelp.HowToInstall),
+            missing.vm.state.value.body,
+        )
+        val other = harness(gh = FakeGithubApi().apply { resolution = GithubRepo.NotGithub })
+        assertEquals(GithubHomeBody.Note("This project is not on GitHub.", GithubHelp.OtherProject), other.vm.state.value.body)
+    }
+
+    @Test
+    fun aComputerOlderThanTheAppSaysSoAndOffersNothingThatCannotHelp() = runTest(main.dispatcher) {
+        val tooOld = GithubHomeBody.Note("The version of Troupe on Studio is too old for this tab.")
+        listOf("not_implemented", "HTTP_INVOKE_ROUTE_REFUSED").forEach { code ->
+            assertEquals(tooOld, harness(gh = FakeGithubApi().apply { failContext = code }).vm.state.value.body)
+        }
     }
 
     @Test
@@ -182,14 +231,44 @@ class GithubViewModelTest {
         val h = harness(gh = gh)
         gh.failLists = "GH_RATE_LIMITED"
         h.vm.onEvent(GithubHomeEvent.Refresh)
-        assertTrue(h.items().sections.isNotEmpty())
-        assertEquals("GitHub rate limit reached. Showing the list from just now.", h.vm.state.value.notice)
+        assertEquals(4, h.numbers().size)
+        assertEquals("GitHub rate limit reached. This one is from just now.", h.vm.state.value.notice)
+    }
+
+    @Test
+    fun awayWhatWasReadStaysAndNothingCanBeChanged() = runTest(main.dispatcher) {
+        val h = harness()
+        val issue = watch(h.vm.item(GithubItemKind.Issue, 131))
+        h.go(LinkState.Offline)
+
+        val away = "This is what the phone read before Studio went offline."
+        assertEquals(away, h.vm.state.value.away)
+        assertEquals(4, h.numbers().size)
+        assertEquals(away, issue().blocked)
+        assertFalse(issue().canHandOff)
+        assertTrue(issue().body is GithubItemBody.Issue)
+
+        val unread = watch(h.vm.item(GithubItemKind.Issue, 129))
+        h.go(LinkState.Connected(write = true))
+        assertNull(h.vm.state.value.away)
+        assertNull(issue().blocked)
+        assertTrue(unread().body is GithubItemBody.Issue)
+    }
+
+    @Test
+    fun awayBeforeAnythingWasReadOneSentenceSaysSoAndTheListComesWithTheComputer() = runTest(main.dispatcher) {
+        val h = harness(link = LinkState.Offline, gh = FakeGithubApi().apply { failContext = "UNREACHABLE" })
+        assertEquals(GithubHomeBody.Note("Pull requests and issues show here once Studio is connected."), h.vm.state.value.body)
+
+        h.gh.failContext = null
+        h.go(LinkState.Connected(write = true))
+        assertEquals(4, h.numbers().size)
     }
 
     @Test
     fun aRowOpensItsPrOrIssue() = runTest(main.dispatcher) {
         val h = harness()
-        h.vm.onEvent(GithubHomeEvent.Open(h.items().sections[1].rows.first()))
+        h.vm.onEvent(GithubHomeEvent.Open(h.sections().first().rows[1]))
         assertEquals(GithubNav.OpenItem(GithubItemKind.Pr, 128), h.navs.last())
     }
 
@@ -242,7 +321,8 @@ class GithubViewModelTest {
     fun aViewOnlyPhoneReadsButCannotMergeOrComment() = runTest(main.dispatcher) {
         val h = harness(link = LinkState.Connected(write = false))
         val pr = watch(h.vm.item(GithubItemKind.Pr, 128))
-        assertEquals(GithubMapping.READ_ONLY, pr().readOnlyReason)
+        assertEquals("This computer lets this phone read GitHub but not change it.", pr().blocked)
+        assertFalse(pr().canHandOff)
         assertFalse((pr().body as GithubItemBody.Pr).pr.merge!!.enabled)
     }
 
@@ -253,7 +333,8 @@ class GithubViewModelTest {
         val issue = watch(h.vm.item(GithubItemKind.Issue, 131))
         h.vm.onItem(GithubItemKind.Issue, 131, GithubItemEvent.ToggleState)
         assertEquals(GithubMapping.READ_ONLY, issue().toast?.text)
-        assertEquals(GithubMapping.READ_ONLY, issue().readOnlyReason)
+        assertEquals(GithubMapping.READ_ONLY, issue().blocked)
+        assertTrue("a chat is no write on GitHub", issue().canHandOff)
     }
 
     @Test
@@ -276,8 +357,10 @@ class GithubViewModelTest {
         h.vm.onItem(GithubItemKind.Issue, 131, GithubItemEvent.ToggleState)
         assertEquals(GithubStateAction.Close(GithubCloseReason.Completed), h.gh.states.last())
         assertEquals("Issue closed", issue().toast?.text)
-        assertTrue(issue().toast!!.undo)
+        assertEquals("Undo", issue().toast?.action)
         assertEquals("Reopen issue", (issue().body as GithubItemBody.Issue).issue.stateAction)
+        // The toast is gone before its action comes.
+        h.vm.onItem(GithubItemKind.Issue, 131, GithubItemEvent.DismissToast)
         h.vm.onItem(GithubItemKind.Issue, 131, GithubItemEvent.Undo)
         assertEquals(GithubStateAction.Reopen, h.gh.states.last())
         assertEquals("Close issue", (issue().body as GithubItemBody.Issue).issue.stateAction)
@@ -332,18 +415,16 @@ class GithubViewModelTest {
         val h = harness(gh = gh)
         val checks = watch(h.vm.checks(128))
         assertEquals("This pull request has no checks.", (checks().body as GithubChecksBody.Ready).empty)
-        assertFalse(checks().canAskToFix)
+        assertFalse(checks().canHandOff)
     }
 
     @Test
-    fun anotherProjectStartsOver() = runTest(main.dispatcher) {
+    fun withoutAProjectOneSentenceAndTheWayToChooseOne() = runTest(main.dispatcher) {
         val h = harness()
-        assertNotNull(h.vm.state.value.repo)
-        val sessions = FakeSessions(FakeWorkspace(github = h.gh))
-        val vm = GithubViewModel(sessions, clock = { Fixtures.NOW })
-        backgroundScope.launch { vm.state.collect {} }
-        val workspace = sessions.workspace.value as FakeWorkspace
+        val workspace = h.sessions.workspace.value as FakeWorkspace
         workspace.projects.value = workspace.projects.value.copy(activeProjectId = null)
-        assertEquals(GithubHomeBody.NoProject, vm.state.value.body)
+        assertEquals(GithubHomeBody.Note("Choose a project to see its pull requests and issues.", GithubHelp.ChooseProject), h.vm.state.value.body)
+        h.vm.onEvent(GithubHomeEvent.Help(GithubHelp.ChooseProject))
+        assertEquals(GithubNav.OpenProjects, h.navs.last())
     }
 }

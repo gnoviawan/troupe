@@ -111,7 +111,7 @@ internal class AgentLogoCatalog(
     }
 }
 
-private const val CURRENT_COLOR = "currentColor"
+internal const val CURRENT_COLOR = "currentColor"
 private val HEX = Regex("^#[0-9A-Fa-f]{6}$")
 
 /**
@@ -164,7 +164,12 @@ private fun paint(svg: String, brand: AgentBrand?, dark: Boolean, tint: Color): 
     return coloured.substring(0, end) + defs + coloured.substring(end)
 }
 
-private fun hex(color: Color): String = "#%06X".format(color.toArgb() and 0xFFFFFF)
+/** Without a view box it draws at its own size, whatever room it gets. */
+internal fun SVG.scalable(): SVG = apply {
+    if (documentViewBox == null && documentWidth > 0f && documentHeight > 0f) setDocumentViewBox(0f, 0f, documentWidth, documentHeight)
+}
+
+internal fun hex(color: Color): String = "#%06X".format(color.toArgb() and 0xFFFFFF)
 
 /**
  * An agent's logo at [size] (`AgentGlyph.tsx`, `EntryGlyph`). A single-colour logo without a
@@ -185,11 +190,7 @@ fun AgentLogo(
     val svg = remember(resolved, dark, tint) {
         resolved?.let { (text, brand) ->
             runCatching {
-                SVG.getFromString(paint(text, brand, dark, tint.copy(alpha = 1f))).apply {
-                    if (documentViewBox == null && documentWidth > 0f && documentHeight > 0f) {
-                        setDocumentViewBox(0f, 0f, documentWidth, documentHeight)
-                    }
-                }
+                SVG.getFromString(paint(text, brand, dark, tint.copy(alpha = 1f))).scalable()
             }.getOrNull()
         }
     }

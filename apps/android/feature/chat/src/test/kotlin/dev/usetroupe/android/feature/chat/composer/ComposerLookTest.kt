@@ -63,7 +63,7 @@ class ComposerLookTest {
     private val photo = MenuFakes.attachments.draft.attachments.filterIsInstance<PendingAttachment.Image>()
     private val levels = List(VOICE_BARS) { i -> listOf(0.2f, 0.5f, 0.9f, 0.35f, 0.7f)[i % 5] }
 
-    /** The words of Home behind the composer, so the dim and the fade show. */
+    /** The words of Home behind the composer, so the dim shows. */
     @Composable
     private fun Home(state: LauncherUiState, open: Boolean, voice: VoicePhase = VoicePhase.Idle) {
         Column(Modifier.fillMaxSize()) {
@@ -101,6 +101,8 @@ class ComposerLookTest {
     @Test fun workingRest() = chat("c-work", chat.copy(busy = true), open = false)
     @Test fun workingSteer() = chat("c-steer", chat.copy(busy = true, canSteer = true, draft = ComposerDraft("Use 429, not 503")), open = true)
     @Test fun workingSteerLight() = chat("c-steer-light", chat.copy(busy = true, canSteer = true, draft = ComposerDraft("Use 429, not 503")), open = true, dark = false)
+    @Test fun wordsUnderARequest() =
+        chat("d-type-open", ComposerFakes.approval.copy(picker = picker, context = chat.context, draft = ComposerDraft("Only check the pages I changed")), open = true)
     @Test fun nearlyFull() =
         chat("chat-context-full", chat.copy(picker = PickerFakes.bypass, context = ContextMeter(used = 184_000, size = 200_000)), open = true)
 

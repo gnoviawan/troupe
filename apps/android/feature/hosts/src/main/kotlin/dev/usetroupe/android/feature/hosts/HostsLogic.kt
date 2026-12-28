@@ -50,15 +50,16 @@ object HostsLogic {
         }
     }
 
-    /**
-     * Status word first, then the route in muted type; the route is never the status word. A host
-     * that is retrying or failed shows why ([HostRowUi.statusDetail]) in the route's place.
-     */
-    fun statusLine(row: HostRowUi): String {
-        val label = statusLabel(row)
-        row.statusDetail?.takeIf { it.isNotBlank() }?.let { return "$label · $it" }
-        val route = row.routeLabel?.takeIf { it.isNotBlank() } ?: return label
-        return "$label · $route"
+    /** A computer's second line: "In use, connected", "Last seen today, 09:12", "Needs you". */
+    fun computerLine(row: HostRowUi): String {
+        val state = when (row.status) {
+            HostStatusWord.Online -> if (row.isActive) "connected" else "online"
+            HostStatusWord.Offline -> row.lastSeenDetail?.let { "last seen $it" } ?: "offline"
+            HostStatusWord.NeedsYou -> if (row.needsPairing) "needs pairing again" else "needs you"
+            else -> statusWord(row.status).lowercase(Locale.US)
+        }
+        val line = listOfNotNull("in use".takeIf { row.isActive }, state, row.statusDetail).joinToString(", ")
+        return line.replaceFirstChar { it.titlecase(Locale.US) }
     }
 
     /** `lib/device-changes-request.ts:141`: a six-digit code reads as `482 913`. */

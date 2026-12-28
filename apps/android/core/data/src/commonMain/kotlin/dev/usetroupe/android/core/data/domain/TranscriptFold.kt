@@ -48,7 +48,8 @@ import kotlinx.serialization.json.longOrNull
  *   (`src-tauri/src/acp/events.rs:816-849`).
  * - `session_info_update`'s title is tri-state; `local_title_generated` is the durable title.
  * - `permission_request` adds a card, `permission_resolved` closes it everywhere
- *   (`src-tauri/src/web/sink/tickets.rs:23-34`).
+ *   (`src-tauri/src/web/sink/tickets.rs:23-34`), and `prompt_complete` drops the waiting ones of
+ *   the agent whose turn ended.
  * - `question_request` adds a question, `question_cancelled` withdraws it, and `prompt_complete`
  *   drops the questions of the agent whose turn ended. A question answered on another device sends
  *   no event: the next pending list drops it ([restoreQuestions]).
@@ -168,6 +169,8 @@ object TranscriptFold {
 
             is SessionEvent.PromptCompleted -> {
                 closeStreams(items)
+                // The host releases a turn's tickets when it ends, without a word (`web/sink/tickets.rs` `release_turn_tickets`).
+                items.removeAll { it is TranscriptItem.Permission && it.answeredBy == null && it.card.agentId == event.agentId }
                 val ended = event.turnId
                 next = next.copy(
                     openTurn = if (ended == null || next.openTurn == ended) null else next.openTurn,
@@ -177,7 +180,6 @@ object TranscriptFold {
                     pendingQuestions = next.pendingQuestions.filter { it.agentId != event.agentId },
                     pendingElicitations = next.pendingElicitations.filter { it.agentId != event.agentId },
                     pendingInstalls = next.pendingInstalls.filter { it.agentId != event.agentId },
-                    // The host releases a turn's tickets when it ends (`web/sink/tickets.rs` `release_turn_tickets`).
                     restoredPermissions = next.restoredPermissions.filter { it.agentId != event.agentId },
                 )
             }
@@ -388,6 +390,12 @@ object TranscriptFold {
         return if (kept.size == model.items.size) model else model.copy(items = kept).recompute()
     }
 
+    /** The host no longer holds the permission request: its card leaves the model. */
+    fun settlePermission(model: TranscriptModel, requestId: String): TranscriptModel = model.copy(
+        items = model.items.filterNot { it is TranscriptItem.Permission && it.answeredBy == null && it.card.requestId == requestId },
+        restoredPermissions = model.restoredPermissions.filter { it.requestId != requestId },
+    ).recompute()
+
     private fun permissionCard(event: SessionEvent.PermissionRequested, seq: Long) = PermissionCard(
         requestId = event.requestId,
         sessionId = event.sessionId,
@@ -587,6 +595,21 @@ object TranscriptFold {
             continuedFrom = meta.continuedFrom,
             switches = payload.switches.orEmpty().map(SwitchChain::marker),
         ).recompute()
+    }
+
+    /**
+     * [items] with an older [page] in front. A tail carries the file changes made before its first
+     * message as bare summaries. They are placed by seq among the page's rows, and the page's own
+     * card for the same call replaces the summary. A repeated page adds nothing.
+     */
+    fun prependPage(items: List<TranscriptItem>, page: List<TranscriptItem>): List<TranscriptItem> {
+        val pageKeys = page.mapTo(HashSet()) { it.key }
+        val early = items.takeWhile { !it.isMessage }
+        val keptEarly = early.filterNot { it is TranscriptItem.ToolCall && it.restored && it.key in pageKeys }
+        val rest = items.drop(early.size)
+        val known = HashSet<String>()
+        (keptEarly + rest).mapTo(known) { it.key }
+        return (page.filter { it.key !in known } + keptEarly).sortedBy { it.seq } + rest
     }
 
     /**

@@ -111,6 +111,13 @@ data class PromptState(
     /** The agent that took the last prompt. */
     val agentId: AgentId? get() = (route as? PromptRoute.Open)?.agentId
 
+    /**
+     * The way on from a message for [agentId] that did not start a turn of its own. When another device's
+     * turn runs, the queue still needs an agent to go to. It never ends a hold or a pause.
+     */
+    internal fun routeWith(agentId: AgentId): PromptRoute =
+        if (!running && route is PromptRoute.Open) PromptRoute.Open(agentId) else route
+
     /** The state's own "running" or the host's busy flag, for a Stop button that is always honest. */
     fun busy(hostBusy: Boolean): Boolean = running || hostBusy
 }
@@ -143,6 +150,7 @@ sealed interface SubmitResult {
  *   `src/renderer/stores/acp-store/slices/prompt-steer.ts`. A lost answer shows no failure: a steer
  *   the host recorded is done, any other goes out when the turn ends. The queue waits while a
  *   steer's answer is out, so an older message never overtakes it.
+ * - **Hold** keeps everything in the queue while the chat goes to another agent ([AccountMoves]).
  */
 internal class PromptQueue(
     private val link: HostLink,
@@ -184,11 +192,7 @@ internal class PromptQueue(
         val current = chat.state.value
         if (chat.busy || current.route == PromptRoute.Held) {
             val queued = QueuedPrompt(idFactory(), body, clock(), wire)
-            chat.state.value = current.copy(
-                queued = current.queued + queued,
-                // Another device's turn may be the running one; the queue still needs an agent to go to.
-                route = chat.routeTo(agentId),
-            )
+            chat.state.value = current.copy(queued = current.queued + queued, route = current.routeWith(agentId))
             return SubmitResult.Queued(queued.id, current.queued.size)
         }
         val turn = turnId ?: TurnId(idFactory())
@@ -199,8 +203,7 @@ internal class PromptQueue(
 
     /**
      * Sends a message into the running turn (`steer_prompt`), so the agent reads it without the turn
-     * ending. Null when nothing runs, or the chat is on its way to another agent: the message is then
-     * a normal prompt.
+     * ending. Null when nothing runs, or the chat is held: the message is then a normal prompt.
      */
     fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null): SubmitResult? {
         val body = text.trim()
@@ -224,8 +227,10 @@ internal class PromptQueue(
         chat.steer(agentId, item)
     }
 
-    /** Keeps [chatId]'s prompts in the queue while the chat goes to another agent, until [sendFirst], [unhold] or [pause]. */
-    fun hold(chatId: SessionId) = entry(chatId).state.update { it.copy(route = PromptRoute.Held) }
+    /** Keeps [chatId]'s prompts in the queue while the chat goes to another agent, until [sendFirst], [release] or [pause]. */
+    fun hold(chatId: SessionId) {
+        entry(chatId).state.update { it.copy(route = PromptRoute.Held) }
+    }
 
     /**
      * The first prompt on the agent [chatId] came to: ahead of the queue, which follows when its turn
@@ -240,11 +245,17 @@ internal class PromptQueue(
     }
 
     /** The chat stays with the agent it has: a held queue goes on. */
-    fun unhold(chatId: SessionId) = entry(chatId).unhold()
+    fun release(chatId: SessionId) {
+        val chat = entry(chatId)
+        if (chat.state.value.route != PromptRoute.Held) return
+        chat.state.update { it.copy(route = PromptRoute.Open()) }
+        if (!hostBusy(chatId)) chat.flush()
+    }
 
     /** The chat got stuck between two agents: a held queue waits. */
-    fun pause(chatId: SessionId) =
+    fun pause(chatId: SessionId) {
         entry(chatId).state.update { if (it.route == PromptRoute.Held) it.copy(route = PromptRoute.Paused) else it }
+    }
 
     /** Removes a queued prompt the user took back. */
     fun cancel(chatId: SessionId, queuedId: String) {
@@ -293,24 +304,12 @@ internal class PromptQueue(
         val state = MutableStateFlow(PromptState())
 
         /** The turn ended while a steer's answer was out; the queue goes on once that settles. */
-        private var held = false
+        private var flushWaits = false
 
         val busy: Boolean get() = state.value.running || hostBusy(id)
 
-        /** The route once a message for [agentId] waits behind the running turn. */
-        fun routeTo(agentId: AgentId): PromptRoute {
-            val current = state.value
-            return if (current.running || current.route !is PromptRoute.Open) current.route else PromptRoute.Open(agentId)
-        }
-
-        fun unhold() {
-            if (state.value.route != PromptRoute.Held) return
-            state.update { it.copy(route = PromptRoute.Open()) }
-            if (!hostBusy(id)) flush()
-        }
-
         fun clear() {
-            held = false
+            flushWaits = false
             state.value = PromptState()
         }
 
@@ -338,6 +337,7 @@ internal class PromptQueue(
             if (error != null && isTurnBusy(error)) requeue(turn, text, blocks) else answered(turn, reply)
         }
 
+        /** What the host said to the prompt of [turn], other than that it is busy. */
         fun answered(turn: TurnId, reply: WsResult<SendPromptReply>) {
             if (reply.okOrNull() != null) {
                 // The reply arrives when the turn ends, or as a receipt for a resend.
@@ -388,32 +388,37 @@ internal class PromptQueue(
             flush()
         }
 
-        private fun flush() {
+        fun flush() {
             val current = state.value
             if (current.running) return
-            val route = current.route as? PromptRoute.Open ?: return
             if (current.steering.any { it.stage == SteerStage.Sending }) {
-                held = true
+                flushWaits = true
                 return
             }
             val lost = current.steering.filter { it.stage == SteerStage.Unconfirmed }
             if (lost.isNotEmpty()) {
-                if (!held) scope.launch { settleLost(lost) }
-                held = true
+                if (!flushWaits) scope.launch { settleLost(lost) }
+                flushWaits = true
                 return
             }
-            held = false
+            flushWaits = false
             val waiting = current.steering.filter { it.stage == SteerStage.Returned }.map { it.prompt } + current.queued
             val rested = current.copy(queued = waiting, steering = emptyList())
             val next = waiting.firstOrNull()
             // Who has the chat now, not who had it when the prompt was queued.
-            val agentId = agents.agentFor(id)?.id ?: route.agentId
+            val agentId = (current.route as? PromptRoute.Open)?.let { agents.agentFor(id)?.id ?: it.agentId }
             if (next == null || agentId == null) {
                 state.value = rested
                 return
             }
             val turn = TurnId(idFactory())
-            state.value = rested.copy(running = true, turnId = turn, route = PromptRoute.Open(agentId), queued = waiting.drop(1), lastError = null)
+            state.value = rested.copy(
+                running = true,
+                turnId = turn,
+                route = PromptRoute.Open(agentId),
+                queued = waiting.drop(1),
+                lastError = null,
+            )
             scope.launch { dispatch(agentId, next.text, next.blocks, turn) }
         }
 
@@ -421,7 +426,7 @@ internal class PromptQueue(
             val current = state.value
             state.value = current.copy(
                 steering = current.steering + SteeringPrompt(item),
-                route = routeTo(agentId),
+                route = current.routeWith(agentId),
                 lastError = null,
             )
             scope.launch { sendSteer(agentId, item) }
@@ -447,7 +452,8 @@ internal class PromptQueue(
                 }
                 error != null && error.code.value == UNSUPPORTED -> {
                     settle(item.id, SteerStage.Returned)
-                    if (stop(id) == StopResult.Idle || !busy) flush()
+                    // The move that holds the chat ends the turn itself, and may have started the next one by the time of a stop.
+                    if (state.value.route == PromptRoute.Held || stop(id) == StopResult.Idle || !busy) flush()
                 }
                 error == null || error.code.value in UNCERTAIN -> settle(item.id, SteerStage.Unconfirmed)
                 steerLanded(id, item.id) == true -> settle(item.id, null)
@@ -457,18 +463,18 @@ internal class PromptQueue(
 
         private fun steers(steerId: String): Boolean = state.value.steering.any { it.prompt.id == steerId }
 
-        /** Moves a steer to [stage], or takes it off when that is null, and lets a held queue go on. */
+        /** Moves a steer to [stage], or takes it off when that is null, and lets a queue that waited for it go on. */
         private fun settle(steerId: String, stage: SteerStage?) {
             val current = state.value
             state.value = current.copy(
                 steering = current.steering.mapNotNull { if (it.prompt.id == steerId) stage?.let { to -> it.copy(stage = to) } else it },
             )
-            release()
+            flushIfItWaits()
         }
 
-        private fun release() {
-            if (!held || state.value.steering.any { it.stage == SteerStage.Sending }) return
-            held = false
+        private fun flushIfItWaits() {
+            if (!flushWaits || state.value.steering.any { it.stage == SteerStage.Sending }) return
+            flushWaits = false
             flush()
         }
 
@@ -486,7 +492,7 @@ internal class PromptQueue(
                     }
                 },
             )
-            release()
+            flushIfItWaits()
         }
 
         /** Asks until the host answers: a steer that is taken for lost by mistake would reach the agent twice. */
@@ -508,7 +514,7 @@ internal class PromptQueue(
                 lastError = error,
             )
             // Unless another steer of the ended turn still has to go out.
-            if (state.value.steering.any { it.stage != SteerStage.Taken }) release() else held = false
+            if (state.value.steering.any { it.stage != SteerStage.Taken }) flushIfItWaits() else flushWaits = false
         }
     }
 

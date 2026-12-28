@@ -231,6 +231,7 @@ sealed interface LauncherEvent {
 fun LauncherUiState.reduce(event: LauncherEvent): LauncherUiState = when (event) {
     is LauncherEvent.DraftChanged -> copy(draft = event.draft, assist = assist.copy(local = assist.afterEdit(event.draft)))
     LauncherEvent.OpenAddSheet -> copy(sheet = LauncherSheet.Add, assist = assist.copy(local = assist.local.copy(sheetQuery = "")))
+    LauncherEvent.OpenConnectors -> copy(sheet = LauncherSheet.Add, assist = assist.copy(local = assist.local.copy(page = AddPage.Connectors, sheetQuery = "")))
     LauncherEvent.OpenProjects -> copy(sheet = LauncherSheet.Projects)
     LauncherEvent.OpenWorkspace -> copy(sheet = LauncherSheet.Workspace)
     LauncherEvent.CloseSheet -> copy(sheet = null)
