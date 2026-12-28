@@ -16,6 +16,7 @@ import dev.usetroupe.android.core.data.domain.SwitchGateInputs
 import dev.usetroupe.android.core.data.domain.SwitchOutcome
 import dev.usetroupe.android.core.data.domain.SwitchState
 import dev.usetroupe.android.core.data.domain.SwitchTarget
+import dev.usetroupe.android.core.data.domain.AgentCatalog
 import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.CloseResult
@@ -135,13 +136,22 @@ interface HostWorkspace {
     val worktrees: WorktreeApi? get() = null
 
     /** What each agent offers a new chat, by config id, for the agents [loadCatalog] or [askAgent] found one of. */
-    val agentCatalogs: StateFlow<Map<String, SessionControls>> get() = NO_CATALOGS
+    val agentCatalogs: StateFlow<Map<String, AgentCatalog>> get() = NO_CATALOGS
 
     /** Reads what this phone last knew [configId]'s agent offers. */
     suspend fun loadCatalog(configId: String) = Unit
 
-    /** Has [entry]'s agent say what it offers, without a chat; null where no host answers that. */
-    suspend fun askAgent(project: Project, entry: ComposerAgentEntry): AskResult? = null
+    /**
+     * Has [entry]'s agent say what it offers and what [modelId] can be set to, without a chat; a null
+     * [modelId] is the one it starts on. The answer is in [agentCatalogs]. Null where no host answers that.
+     */
+    suspend fun askAgent(project: Project, entry: ComposerAgentEntry, modelId: String? = null): AskResult? = null
+
+    /** Whether more questions for [askAgent] may follow soon, as while the list of models is open. */
+    fun keepAsking(open: Boolean) = Unit
+
+    /** [askAgent] for the model picked in [chat], which has no agent now; then [controls] shows its settings. */
+    suspend fun askSettings(chat: ChatSummary, modelId: String): AskResult? = null
 
     /** Whether replies draw their `openui` blocks as cards: one setting for every device of this computer. */
     val cards: StateFlow<Boolean>
@@ -276,7 +286,7 @@ interface HostWorkspace {
         draft: String,
         modelId: String?,
         blocks: PromptBlocks?,
-        effort: Pair<String, JsonPrimitive>?,
+        settings: List<Pair<String, JsonPrimitive>>,
         turnId: TurnId,
         cwd: String? = null,
         modeId: String? = null,
@@ -302,9 +312,10 @@ interface HostWorkspace {
 
     /**
      * A model, a mode or an option for [chatId]. [controls] shows it at once. A chat without an agent
-     * keeps it for the next one. A failure says why the agent did not take it.
+     * keeps it for the next one. A failure says why the agent did not take it. A model comes with the
+     * [settings] it was last used with, as far as it still has them.
      */
-    suspend fun pick(chatId: SessionId, pick: ControlPick): ControlResult
+    suspend fun pick(chatId: SessionId, pick: ControlPick, settings: List<ControlPick.Option> = emptyList()): ControlResult
 
     /** Stops one subagent of [chatId] by its record id (`stop_subagent`). */
     suspend fun stopSubagent(chatId: SessionId, agentId: AgentId, subagentId: String): SubagentStopResult
@@ -366,7 +377,7 @@ interface HostWorkspace {
     suspend fun refreshAgents() = Unit
 }
 
-private val NO_CATALOGS: StateFlow<Map<String, SessionControls>> = MutableStateFlow(emptyMap())
+private val NO_CATALOGS: StateFlow<Map<String, AgentCatalog>> = MutableStateFlow(emptyMap())
 private val Known: StateFlow<Boolean> = MutableStateFlow(true)
 private val Never: StateFlow<Boolean> = MutableStateFlow(false)
 private val NO_MOVES: StateFlow<Map<SessionId, AccountId>> = MutableStateFlow(emptyMap())
@@ -415,11 +426,23 @@ class DomainWorkspace(
     override fun accountOn(chatId: SessionId): Flow<AccountId?> = domain.agents.accountOn(chatId)
 
     override val worktrees: WorktreeApi = WorktreeApi(http)
-    override val agentCatalogs: StateFlow<Map<String, SessionControls>> get() = domain.catalogs.catalogs
+    override val agentCatalogs: StateFlow<Map<String, AgentCatalog>> get() = domain.catalogs.catalogs
 
     override suspend fun loadCatalog(configId: String) = domain.catalogs.load(configId)
 
-    override suspend fun askAgent(project: Project, entry: ComposerAgentEntry): AskResult = domain.actions.askControls(project, entry)
+    override suspend fun askAgent(project: Project, entry: ComposerAgentEntry, modelId: String?): AskResult = domain.asker.ask(project, entry, modelId)
+
+    override fun keepAsking(open: Boolean) = domain.asker.keepOpen(open)
+
+    override suspend fun askSettings(chat: ChatSummary, modelId: String): AskResult? {
+        val entry = domain.picker.entryForConfig(chat.agentConfigId)?.takeIf { it.ready } ?: return null
+        val project = projects.value.projects.firstOrNull { it.id == chat.projectId }?.takeIf { it.path != null } ?: return null
+        return domain.asker.ask(project, entry, modelId).also { offerKnown(chat.id, entry.configId, modelId) }
+    }
+
+    private fun offerKnown(chatId: SessionId, configId: String, modelId: String) {
+        agentCatalogs.value[configId]?.settingsOf(modelId)?.let { domain.picker.offer(chatId, modelId, it.options) }
+    }
 
     override val cards: StateFlow<Boolean> get() = domain.settings.cards
     override val cardsKnown: StateFlow<Boolean> get() = domain.settings.loaded
@@ -516,7 +539,7 @@ class DomainWorkspace(
         draft: String,
         modelId: String?,
         blocks: PromptBlocks?,
-        effort: Pair<String, JsonPrimitive>?,
+        settings: List<Pair<String, JsonPrimitive>>,
         turnId: TurnId,
         cwd: String?,
         modeId: String?,
@@ -529,7 +552,7 @@ class DomainWorkspace(
         modelId = modelId,
         blocks = blocks,
         modeId = modeId,
-        configOption = effort,
+        settings = settings,
         turnId = turnId,
         cwd = cwd,
         modePicked = modePicked,
@@ -551,7 +574,11 @@ class DomainWorkspace(
         domain.chats.markRead(chatId)
     }
 
-    override suspend fun pick(chatId: SessionId, pick: ControlPick): ControlResult = domain.actions.pick(chatId, pick)
+    override suspend fun pick(chatId: SessionId, pick: ControlPick, settings: List<ControlPick.Option>): ControlResult {
+        val agent = domain.picker.entryForConfig(chats.value.firstOrNull { it.id == chatId }?.agentConfigId)
+        if (pick is ControlPick.Model && agent != null) offerKnown(chatId, agent.configId, pick.id)
+        return domain.actions.pick(chatId, pick, settings)
+    }
 
     override suspend fun stopSubagent(chatId: SessionId, agentId: AgentId, subagentId: String): SubagentStopResult =
         when (val reply = link.request(WsMethods.StopSubagent, StopSubagentPayload(agentId, chatId, subagentId))) {

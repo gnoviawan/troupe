@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.domain.AgentCatalog
 import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.NewChatResult
@@ -342,13 +343,6 @@ class LauncherChoicesTest {
         assertFalse(vm.state.value.picker.sheetOpen)
     }
 
-    @Test
-    fun anAgentWithAChatIsNotAsked() = runTest(main.dispatcher) {
-        ws.historyControls["c1"] = Fixtures.controls
-        on(launcher(), pick(ModelPickerEvent.Open))
-        assertFalse(Fixtures.claude.configId in ws.asked)
-    }
-
     private val bypass = pick(ModelPickerEvent.SetOption("mode", "bypassPermissions"))
     private val elsewhere = "/src/troupe-web/.termul/worktrees/rate-limit"
 
@@ -381,7 +375,7 @@ class LauncherChoicesTest {
     fun aChatStartsWithTheModeShownAndWhetherItWasPicked() = runTest(main.dispatcher) {
         val modes = SessionModeState("auto", listOf(SessionMode("default", "Default"), SessionMode("auto", "Auto"), SessionMode("bypassPermissions", "Bypass")))
         for (own in listOf("auto", "bypassPermissions")) {
-            ws.agentCatalogs.value = mapOf(Fixtures.claude.configId to Fixtures.controls.copy(modes = modes.copy(currentModeId = own)))
+            ws.agentCatalogs.value = mapOf(Fixtures.claude.configId to AgentCatalog().startedWith(Fixtures.controls.copy(modes = modes.copy(currentModeId = own)), Fixtures.NOW))
             val vm = launcher()
             assertEquals(own, vm.state.value.mode?.id)
             on(vm, type, LauncherEvent.Launch)

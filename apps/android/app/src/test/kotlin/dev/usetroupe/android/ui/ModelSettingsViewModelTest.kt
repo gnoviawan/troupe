@@ -1,0 +1,363 @@
+package dev.usetroupe.android.ui
+
+import dev.usetroupe.android.core.data.domain.AgentCatalog
+import dev.usetroupe.android.core.data.domain.AskResult
+import dev.usetroupe.android.core.data.domain.ControlPick
+import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.session.InMemoryModelUsesStore
+import dev.usetroupe.android.core.data.session.ModelUse
+import dev.usetroupe.android.core.model.ConfigOptionCategory
+import dev.usetroupe.android.core.model.ConfigSelectEntry
+import dev.usetroupe.android.core.model.SessionConfigOption
+import dev.usetroupe.android.core.model.SessionModel
+import dev.usetroupe.android.core.model.SessionModelState
+import dev.usetroupe.android.fakes.FakeSessions
+import dev.usetroupe.android.fakes.FakeWorkspace
+import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.feature.chat.composer.AgentOption
+import dev.usetroupe.android.feature.chat.composer.AgentSettings
+import dev.usetroupe.android.feature.chat.composer.ComposerDraft
+import dev.usetroupe.android.feature.chat.composer.ComposerEvent
+import dev.usetroupe.android.feature.chat.composer.LauncherEvent
+import dev.usetroupe.android.feature.chat.composer.ModelListState
+import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
+import dev.usetroupe.android.feature.chat.composer.ModelPickerState
+import dev.usetroupe.android.feature.chat.composer.ModelSettings
+import dev.usetroupe.android.feature.chat.composer.pillDescription
+import dev.usetroupe.android.nav.InMemoryLastPlaceStore
+import dev.usetroupe.android.session.LinkState
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+/** The effort and the other settings are those of the model that is picked, before a chat starts and in one. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class ModelSettingsViewModelTest {
+    @get:Rule
+    val main = MainDispatcherRule()
+
+    private val agent = Fixtures.claude.configId
+    private val models = listOf("swe" to "SWE-2 High", "opus" to "Opus 5.6", "auto" to "Auto")
+    private var now = Fixtures.NOW
+
+    private fun select(id: String, name: String, category: String?, current: String, vararg values: String) = SessionConfigOption(
+        id = id,
+        name = name,
+        category = category?.let(::ConfigOptionCategory),
+        type = SessionConfigOption.TYPE_SELECT,
+        currentValue = JsonPrimitive(current),
+        options = values.map { ConfigSelectEntry.Option(it.lowercase(), it) },
+    )
+
+    private val byModel = mapOf(
+        "swe" to listOf(select("effort", "Thought level", "thought_level", "medium", "Medium", "High", "Max")),
+        "opus" to listOf(
+            select("effort", "Thought level", "thought_level", "low", "Low", "Medium"),
+            select("speed", "Speed", null, "standard", "Standard", "Fast"),
+            select("ultra", "Ultracode", null, "off", "On", "Off"),
+        ),
+        "auto" to emptyList(),
+    )
+
+    /** A session on [model]; without [settings] it is a chat the computer kept only the models of. */
+    private fun on(model: String, settings: Boolean = true) = SessionControls(
+        models = SessionModelState(model, models.map { (id, name) -> SessionModel(id, name) }),
+        configOptions = if (!settings) {
+            emptyList()
+        } else {
+            listOf(
+                SessionConfigOption(
+                    id = "model",
+                    name = "Model",
+                    category = ConfigOptionCategory.Model,
+                    type = SessionConfigOption.TYPE_SELECT,
+                    currentValue = JsonPrimitive(model),
+                    options = models.map { (id, name) -> ConfigSelectEntry.Option(id, name) },
+                ),
+            ) + byModel.getValue(model)
+        },
+    )
+
+    private val ws = FakeWorkspace().apply { byModel.keys.forEach { askResults[it] = AskResult.Offered(on(it)) } }
+    private val uses = InMemoryModelUsesStore()
+
+    private fun TestScope.launcher(sessions: FakeSessions = FakeSessions(ws), projectId: String? = "p-web"): LauncherViewModel {
+        val vm = LauncherViewModel(sessions, clock = { now }, modelUses = uses)
+        backgroundScope.launch { vm.state.collect {} }
+        vm.open(projectId)
+        runCurrent()
+        return vm
+    }
+
+    private fun TestScope.on(vm: LauncherViewModel, vararg events: ModelPickerEvent): ModelPickerState {
+        events.forEach {
+            vm.onEvent(LauncherEvent.Picker(it))
+            runCurrent()
+        }
+        return vm.state.value.picker
+    }
+
+    private fun TestScope.send(vm: LauncherViewModel) {
+        vm.onEvent(LauncherEvent.DraftChanged(ComposerDraft("Go")))
+        runCurrent()
+        vm.onEvent(LauncherEvent.Launch)
+        runCurrent()
+    }
+
+    private fun effort(vararg values: Pair<String, String>) = values.map { (id, value) -> id to JsonPrimitive(value) }
+
+    @Test
+    fun anAgentWhoseLastChatSaysNoEffortIsAskedForIt() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("swe", settings = false)
+        val answer = CompletableDeferred<Unit>()
+        ws.agentStart = { answer.await() }
+        val vm = launcher()
+        assertEquals("SWE-2 High. Claude Code", pillDescription(vm.state.value.picker))
+        assertTrue("nothing starts before somebody looks", ws.asked.isEmpty())
+
+        assertEquals(ModelSettings.Asking, on(vm, ModelPickerEvent.Open).settings)
+        assertEquals(listOf(agent to "swe"), ws.asked)
+        answer.complete(Unit)
+        runCurrent()
+
+        val picker = vm.state.value.picker
+        assertEquals(listOf("Effort"), picker.options.map { it.label })
+        assertEquals("the name is drawn without the effort, and said with it", "SWE-2", picker.label)
+        assertEquals("SWE-2 High. Medium. Claude Code", pillDescription(picker))
+    }
+
+    @Test
+    fun theSettingsFollowTheModelAndSendTakesThoseOfThePickedOne() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("swe")
+        val vm = launcher()
+        assertEquals("Max", on(vm, ModelPickerEvent.Open, ModelPickerEvent.SetOption("effort", "max")).effortLabel)
+
+        val opus = on(vm, ModelPickerEvent.SelectModel("opus"))
+        assertEquals("Max is not one of its efforts, so it stays on its own", "Low", opus.effortLabel)
+        assertEquals(listOf("Effort", "Speed", "Ultracode"), opus.options.map { it.label })
+        on(vm, ModelPickerEvent.SetOption("effort", "medium"), ModelPickerEvent.SetOption("speed", "fast"))
+        assertEquals("each model keeps its own", "Max", on(vm, ModelPickerEvent.SelectModel("swe")).effortLabel)
+        assertEquals("Medium", on(vm, ModelPickerEvent.SelectModel("opus")).effortLabel)
+
+        on(vm, ModelPickerEvent.ToggleOption("ultra", true))
+        assertEquals(true, (vm.state.value.picker.options.last() as AgentOption.Toggle).checked)
+        send(vm)
+        assertEquals("opus" to effort("effort" to "medium", "speed" to "fast", "ultra" to "on"), ws.newChatPicks.single())
+    }
+
+    @Test
+    fun aModelWithNothingToSetSaysSo() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("swe")
+        val vm = launcher()
+        val picker = on(vm, ModelPickerEvent.SelectModel("auto"))
+        assertEquals(ModelSettings.None, picker.settings)
+        assertEquals("Auto. Claude Code", pillDescription(picker))
+        send(vm)
+        assertEquals("auto" to emptyList<Pair<String, JsonPrimitive>>(), ws.newChatPicks.single())
+    }
+
+    @Test
+    fun theLastOfTwoQuickTapsIsWhatShows() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("swe")
+        val vm = launcher()
+        val answers = ArrayDeque(listOf(CompletableDeferred<Unit>(), CompletableDeferred()))
+        val (first, second) = answers.toList()
+        ws.agentStart = { answers.removeFirst().await() }
+        on(vm, ModelPickerEvent.SelectModel("opus"), ModelPickerEvent.SelectModel("auto"))
+        second.complete(Unit)
+        runCurrent()
+        assertEquals(ModelSettings.None, vm.state.value.picker.settings)
+        first.complete(Unit)
+        runCurrent()
+        assertEquals("a late answer is for its own model", ModelSettings.None, vm.state.value.picker.settings)
+        assertEquals("Low", on(vm, ModelPickerEvent.SelectModel("opus")).effortLabel)
+    }
+
+    @Test
+    fun whatIsKnownShowsAtOnceAndIsAskedAgainQuietly() = runTest(main.dispatcher) {
+        ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(on("swe"), now))
+        val vm = launcher()
+        on(vm, ModelPickerEvent.Open, ModelPickerEvent.Close)
+        assertTrue("it was heard just now", ws.asked.isEmpty())
+
+        now += LauncherViewModel.STALE_MS
+        val answer = CompletableDeferred<Unit>()
+        ws.agentStart = { answer.await() }
+        assertEquals("Medium", on(vm, ModelPickerEvent.Open).effortLabel)
+        assertEquals(listOf(agent to "swe"), ws.asked)
+        ws.askResults["swe"] = AskResult.Failed("acp_error", "No slot.")
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals("nobody needs to hear of that", "Medium", vm.state.value.picker.effortLabel)
+    }
+
+    @Test
+    fun anAgentThatDoesNotSayItCanBeAskedAgain() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("swe", settings = false)
+        ws.askResults["swe"] = AskResult.Failed("spawn_failed", "npx not found")
+        val vm = launcher()
+        assertEquals(ModelSettings.Unknown("npx not found", canRetry = true), on(vm, ModelPickerEvent.Open).settings)
+
+        ws.askResults["swe"] = AskResult.Offered(on("swe"))
+        assertEquals("Medium", on(vm, ModelPickerEvent.AskSettings).effortLabel)
+    }
+
+    @Test
+    fun aQuickChatAndAPhoneThatOnlyLooksDoNotAsk() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("swe", settings = false)
+        for (vm in listOf(launcher(projectId = null), launcher(FakeSessions(ws, link = LinkState.Connected(write = false))))) {
+            val picker = on(vm, ModelPickerEvent.Open)
+            assertEquals(ModelSettings.Unknown(), picker.settings)
+            assertTrue(picker.models is ModelListState.Loaded)
+        }
+        assertTrue(ws.asked.isEmpty())
+    }
+
+    @Test
+    fun theSessionForTheQuestionsStaysOnlyWhileTheSheetIsOpenAndTheComputerThere() = runTest(main.dispatcher) {
+        val sessions = FakeSessions(ws)
+        val vm = launcher(sessions)
+        on(vm, ModelPickerEvent.Open)
+        assertEquals(listOf(true), ws.keptAsking)
+        on(vm, ModelPickerEvent.Close)
+        assertEquals(listOf(true, false), ws.keptAsking)
+
+        on(vm, ModelPickerEvent.Open)
+        sessions.setLink(LinkState.Connecting)
+        runCurrent()
+        assertEquals(listOf(true, false, true, false), ws.keptAsking)
+        sessions.setLink(LinkState.Connected(write = true))
+        runCurrent()
+        assertEquals(true, ws.keptAsking.last())
+        sessions.workspace.value = FakeWorkspace()
+        runCurrent()
+        assertEquals("another computer is on screen", false, ws.keptAsking.last())
+    }
+
+    @Test
+    fun aModelIsOfferedWithWhatItWasLastSetTo() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("swe")
+        val vm = launcher()
+        on(vm, ModelPickerEvent.SelectModel("opus"), ModelPickerEvent.SetOption("effort", "medium"))
+        send(vm)
+
+        val later = launcher(projectId = "p-api")
+        val picker = on(later, ModelPickerEvent.SelectModel("opus"))
+        assertEquals("in every project", "Medium", picker.effortLabel)
+        val rows = (picker.models as ModelListState.Loaded).models
+        assertEquals(listOf(null, "Medium", null), rows.map { it.lastEffort })
+        assertEquals("opus Medium", uses.uses.value.take(5).joinToString { "${it.modelId} ${it.effort}" })
+    }
+
+    @Test
+    fun aRecentPickSetsTheAgentTheModelAndTheEffortAtOnce() = runTest(main.dispatcher) {
+        val other = Fixtures.gemini.configId
+        ws.agentEntries.value = listOf(Fixtures.claude, Fixtures.gemini)
+        uses.used(ModelUse(ws.hostId, other, "swe", "SWE-2", "High", "effort", mapOf("effort" to JsonPrimitive("high"))))
+        uses.used(ModelUse(ws.hostId, agent, "auto", "Auto"))
+        uses.used(ModelUse(ws.hostId, "gone", "x", "X"))
+        ws.historyControls["c1"] = on("opus")
+        ws.agentCatalogs.value = mapOf(other to AgentCatalog().startedWith(on("opus"), now))
+        val vm = launcher()
+        val recent = vm.state.value.picker.recent
+        assertEquals(listOf("Auto null", "SWE-2 High"), recent.map { "${it.model} ${it.effort?.name}" })
+
+        val answer = CompletableDeferred<Unit>()
+        ws.agentStart = { answer.await() }
+        on(vm, ModelPickerEvent.Open, ModelPickerEvent.PickRecent(recent.last()), ModelPickerEvent.Close)
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals("the answer came after the sheet closed", "SWE-2 High. High. Gemini CLI", pillDescription(vm.state.value.picker))
+        send(vm)
+        assertEquals("swe" to effort("effort" to "high"), ws.newChatPicks.single())
+    }
+
+    @Test
+    fun aRecentPickGoesOutBeforeItsAgentSaidWhatItHas() = runTest(main.dispatcher) {
+        val other = Fixtures.gemini.configId
+        ws.agentEntries.value = listOf(Fixtures.claude, Fixtures.gemini)
+        uses.used(ModelUse(ws.hostId, other, "swe", "SWE-2", "High", "effort", mapOf("effort" to JsonPrimitive("high"))))
+        val vm = launcher()
+        ws.agentStart = { CompletableDeferred<Unit>().await() }
+        on(vm, ModelPickerEvent.Open, ModelPickerEvent.PickRecent(vm.state.value.picker.recent.single()), ModelPickerEvent.Close)
+        send(vm)
+        assertEquals("swe" to effort("effort" to "high"), ws.newChatPicks.single())
+    }
+
+    @Test
+    fun theRowOfTheOtherSettingsIsKnownOnAModelWithout() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("opus")
+        ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(on("opus"), now).learned("auto", emptyList(), now))
+        val picker = on(launcher(), ModelPickerEvent.SelectModel("auto"))
+        assertEquals(ModelSettings.None, picker.settings)
+        assertEquals(AgentSettings(setsEffortItself = false, hasOthers = true), picker.agentSettings)
+    }
+
+    // In a chat.
+
+    @Test
+    fun aRecentPickInAChatIsTheModelThenItsEffort() = runTest(main.dispatcher) {
+        uses.used(ModelUse(ws.hostId, agent, "opus", "Opus 5.6", "Medium", "effort", mapOf("effort" to JsonPrimitive("medium"))))
+        uses.used(ModelUse(ws.hostId, Fixtures.gemini.configId, "opus", "Opus 5.6"))
+        ws.liveControls["c2"] = MutableStateFlow(on("swe"))
+        val vm = chat()
+        val recent = vm.composer.value.picker.recent
+        assertEquals("only those of the agent of the chat", listOf(agent), recent.map { it.agentId })
+        on(vm, ModelPickerEvent.PickRecent(recent.single()))
+        assertEquals(listOf("c2" to ControlPick.Model("opus")), ws.picks)
+        assertEquals(listOf(ControlPick.Option("effort", JsonPrimitive("medium"))), ws.pickedAlong.single())
+    }
+
+    private fun TestScope.chat(): ChatViewModel {
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { now }, compute = main.dispatcher, modelUses = uses)
+        backgroundScope.launch { vm.composer.collect {} }
+        vm.show("c2")
+        runCurrent()
+        return vm
+    }
+
+    private fun TestScope.on(vm: ChatViewModel, event: ModelPickerEvent): ModelPickerState {
+        vm.onComposer(ComposerEvent.Picker(event))
+        runCurrent()
+        return vm.composer.value.picker
+    }
+
+    @Test
+    fun aSwitchInAChatSendsTheAgentsOwnValue() = runTest(main.dispatcher) {
+        ws.liveControls["c2"] = MutableStateFlow(on("opus"))
+        on(chat(), ModelPickerEvent.ToggleOption("ultra", true))
+        assertEquals(listOf("c2" to ControlPick.Option("ultra", JsonPrimitive("on"))), ws.picks)
+    }
+
+    @Test
+    fun aModelPickedInAChatTakesAlongWhatItWasLastSetTo() = runTest(main.dispatcher) {
+        val live = MutableStateFlow(on("opus"))
+        ws.liveControls["c2"] = live
+        val vm = chat()
+        live.value = on("opus").let { it.copy(configOptions = it.configOptions.map { o -> if (o.id == "effort") o.copy(currentValue = JsonPrimitive("medium")) else o }) }
+        on(vm, ModelPickerEvent.SetOption("effort", "medium"))
+        assertEquals("Medium", uses.uses.value.single().effort)
+
+        live.value = on("swe")
+        on(vm, ModelPickerEvent.SelectModel("opus"))
+        assertEquals(ControlPick.Option("effort", JsonPrimitive("medium")), ws.pickedAlong.single().first())
+    }
+
+    @Test
+    fun aRestingChatSaysNothingOfAModelNobodyAskedYet() = runTest(main.dispatcher) {
+        ws.liveControls["c2"] = MutableStateFlow(on("opus").copy(configOptions = emptyList(), settingsUnknown = true))
+        val picker = chat().composer.value.picker
+        assertEquals(ModelSettings.Unknown(), picker.settings)
+        assertNull(picker.effortLabel)
+    }
+}

@@ -20,7 +20,7 @@ class LaunchPicksStoreTest {
     @Test
     fun eachProjectOfEachComputerKeepsItsLastPicks() = runTest {
         val disk = MemoryStore()
-        val web = LaunchPicks("claude", modelId = "opus", effort = "high", modeId = "plan")
+        val web = LaunchPicks("claude", modelId = "opus", modeId = "plan")
         val quick = LaunchPicks("codex")
         DataStoreLaunchPicksStore.load(disk).apply {
             save("host-1", "p-web", LaunchPicks("gemini"))

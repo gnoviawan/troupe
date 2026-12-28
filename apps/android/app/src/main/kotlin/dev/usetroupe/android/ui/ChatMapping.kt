@@ -2,6 +2,7 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.composer.promptCopyText
 import dev.usetroupe.android.core.data.composer.promptTitleText
+import dev.usetroupe.android.core.data.domain.AgentCatalog
 import dev.usetroupe.android.core.data.domain.AgentStatus
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ElicitationAsk
@@ -16,10 +17,14 @@ import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.isUsageLimit
+import dev.usetroupe.android.core.data.domain.effortNames
 import dev.usetroupe.android.core.data.domain.modeState
+import dev.usetroupe.android.core.data.domain.modelGroups
 import dev.usetroupe.android.core.data.domain.modelSettings
 import dev.usetroupe.android.core.data.domain.spliced
 import dev.usetroupe.android.core.data.domain.switchValues
+import dev.usetroupe.android.core.data.session.ModelUse
+import dev.usetroupe.android.core.data.session.lastEfforts
 import dev.usetroupe.android.core.design.AgentBrand
 import dev.usetroupe.android.core.design.AgentLogoOverride
 import dev.usetroupe.android.core.design.AgentLogoSpec
@@ -32,6 +37,7 @@ import dev.usetroupe.android.core.model.SessionModeState
 import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.drafts.Outbox
 import dev.usetroupe.android.feature.chat.composer.AgentChoice
+import dev.usetroupe.android.feature.chat.composer.AgentSettings
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
@@ -48,6 +54,7 @@ import dev.usetroupe.android.feature.chat.composer.ModelListState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSettings
 import dev.usetroupe.android.feature.chat.composer.OptionChoice
+import dev.usetroupe.android.feature.chat.composer.RecentPick
 import dev.usetroupe.android.feature.chat.composer.PermissionChoice
 import dev.usetroupe.android.feature.chat.composer.PermissionKind
 import dev.usetroupe.android.feature.chat.composer.PermissionRequest
@@ -435,30 +442,45 @@ object ChatMapping {
         entries: List<ComposerAgentEntry>,
         enabled: Boolean,
         emptyChat: Boolean,
+        /** What is known of all the models of the agent. */
+        catalog: AgentCatalog? = null,
+        /** What chats ran with on this computer, the newest first. */
+        uses: List<ModelUse> = emptyList(),
     ): ModelPickerState {
         val choices = controls.modelChoices
+        val drawn = controls.drawnNames(catalog?.effortNames.orEmpty())
+        val groups = controls.modelGroups
+        val lastEfforts = uses.lastEfforts(agentKey)
         val current = controls.currentModelId
         val models = if (choices.isEmpty()) {
             ModelListState.NoChoice
         } else {
             val about = controls.models?.availableModels?.associate { it.modelId to it.description }
                 ?: controls.modelOption?.flatOptions.orEmpty().associate { it.value to it.description }
-            ModelListState.Loaded(choices.map { (id, name) -> ModelChoice(id, name, about[id]?.trim()?.ifEmpty { null }) }, current)
+            val rows = choices.map { (id, name) -> ModelChoice(id, name, about[id]?.trim()?.ifEmpty { null }, drawn[id] ?: name, groups[id], lastEfforts[id]) }
+            ModelListState.Loaded(rows, current)
         }
-        val label = choices.firstOrNull { it.first == current }?.second ?: agentName
+        val own = if (controls.settingsUnknown) ModelSettings.Unknown() else settings(controls.modelSettings)
         return ModelPickerState(
             agentId = agentKey,
             agentName = agentName,
             agentLogo = entries.firstOrNull { it.configId == agentKey }?.let(::logo),
-            label = label,
+            label = drawn[current] ?: agentName,
             enabled = enabled,
             agents = agents(entries, agentKey),
             models = models,
-            settings = settings(controls.modelSettings),
+            settings = own,
             mode = controls.modeState?.let(::mode),
             emptyChat = emptyChat,
+            recent = uses.take(MAX_RECENT).map { use -> RecentPick(use.agentId, use.modelId, use.name, use.effortValue?.let { OptionChoice(it, use.effort ?: it) }) },
+            agentSettings = AgentSettings(
+                setsEffortItself = catalog?.setsEffortItself == true && controls.effortNames.isEmpty(),
+                hasOthers = catalog?.hasOthers == true || (own as? ModelSettings.Offered)?.others.orEmpty().isNotEmpty(),
+            ),
         )
     }
+
+    private const val MAX_RECENT = 5
 
     private fun mode(modes: SessionModeState) = AgentOption.Choice(
         id = MODE_OPTION_ID,
