@@ -147,7 +147,7 @@ private fun WorksWithRow(connector: SettingsConnector) {
     val second = when {
         works.not.isNotEmpty() -> "Not supported by ${works.not.joinToString()}"
         works.everyone -> "Every agent"
-        works.agents.isEmpty() -> "Agents say so when they start"
+        works.agents.isEmpty() -> ConnectorsCopy.WORKS_LATER
         else -> names
     }
     SheetRow(

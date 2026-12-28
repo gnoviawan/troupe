@@ -251,6 +251,7 @@ object ConnectorsCopy {
     const val USE = "Use in chats"
     const val USE_WHEN = "From the next chat on"
     const val WORKS_WITH = "Works with"
+    const val WORKS_LATER = "Known once an agent has started"
     const val ADDRESS = "Address and keys"
     const val TOOLS = "Tools"
     const val REMOVE = "Remove"
