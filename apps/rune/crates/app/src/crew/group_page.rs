@@ -9,43 +9,27 @@ use theme::icons as i;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
+use super::page::Page;
 use crate::State;
 
 const UNSUPPORTED: &str = "Group chats need a newer Troupe server";
 
-pub(super) fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Vec<El>) -> El {
-    let about = s.crew_ui.groups.about.as_deref() == Some(id);
-    let out = col().key("crew-group-page").grow(1.0).w_full().min_h(0.0);
+pub(super) fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Vec<El>) -> Page {
+    let out = Page::new("crew-group-page");
+    // In Code the row over the page moves the window, so a page that waits needs no empty bar.
+    let out = if phone || s.in_crew() { out } else { out.bar(el()) };
     let Some(group) = s.shown_group(id) else {
         if let Some(reason) = &s.crew.unavailable {
             return out.child(super::member_view::unavailable(t, reason, phone).px(16.0).py(16.0));
         }
         return out.child(quiet(t, "Loading crew…", phone));
     };
-    if about {
-        return out.child(super::group_settings::page(s, t, &group, phone, layer));
+    if s.crew_ui.groups.about.as_deref() == Some(id) {
+        return super::group_settings::page(s, t, &group, phone, layer);
     }
     let side = super::group_side::fits(s, phone);
-    let main = col()
-        .key("crew-group-main")
-        .grow(1.0)
-        .min_w(0.0)
-        .child(header(s, t, &group, side, phone))
-        .children(phone.then(|| super::member_view::banner(s, t, true)))
-        .child(conversation(s, t, &group, phone))
-        .children(foot(s, t, &group, phone));
-    if !side {
-        return out.child(main.w_full().min_h(0.0));
-    }
-    out.child(
-        row()
-            .key("crew-group-columns")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .child(main.h_full())
-            .child(super::group_side::panel(s, t, &group, layer)),
-    )
+    let out = out.bar(header(s, t, &group, side, phone)).child(conversation(s, t, &group, phone)).children(foot(s, t, &group, phone));
+    if side { super::group_side::beside(out, s, t, &group, layer) } else { out }
 }
 
 /// The transcript, or why there is none yet.
@@ -125,23 +109,19 @@ fn header(s: &State, t: &'static Tokens, group: &CrewGroupView, side: bool, phon
     let (size, line) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
     let name = text(group.name.clone()).font(sans(size, 500.0, line)).color(c.foreground).single_line().truncate().min_w(0.0);
     let id = group.id.clone();
-    let about = if phone {
-        Button::icon_only(&i::USERS, "About this group", ButtonSize::IconXs).variant(ButtonVariant::Ghost).build(t).min_w(44.0)
-    } else {
-        Button::new("About this group").variant(ButtonVariant::Ghost).size(ButtonSize::Xs).build(t)
-    }
-    .min_h(if phone { 44.0 } else { 28.0 })
-    .key("crew-group-about")
-    .on_press(move |s: &mut State| s.open_group_about(&id));
+    let about = super::member_view::about_button(s, t, &i::USERS, "About this group".to_owned(), phone)
+        .min_h(if phone { 44.0 } else { 28.0 })
+        .key("crew-group-about")
+        .on_press(move |s: &mut State| s.open_group_about(&id));
     let faces = super::group_faces::faces(s, group, 24.0, c.background);
     let head = row()
         .key("crew-group-head")
         .w_full()
-        .min_h(if phone { ui::mobile::HEADER } else { ui::shell::TOP_ROW })
         .px(if phone { 8.0 } else { 16.0 })
         .gap(8.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border);
+    let head = if phone { head.min_h(ui::mobile::HEADER) } else { head.h(ui::shell::TOP_ROW) };
     if phone {
         let back = group.id.clone();
         return head
@@ -174,10 +154,11 @@ fn header(s: &State, t: &'static Tokens, group: &CrewGroupView, side: bool, phon
         },
     );
     let rest = el().grow(1.0).h_full();
-    let (named, rest) = if s.group_has_tab() { (Vec::new(), rest) } else { (vec![faces, name], rest.window_drag()) };
+    let rest = if s.in_crew() { rest.window_drag() } else { rest };
+    let named = if s.group_has_tab() { Vec::new() } else { vec![faces.shrink_by(0.0), name] };
     head.children(named)
         .child(who)
         .child(rest)
         .children((!side).then_some(about))
-        .child(modes)
+        .child(modes.shrink_by(0.0))
 }

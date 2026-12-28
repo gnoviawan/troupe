@@ -27,6 +27,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::about_state::AboutTab;
+use super::page::Page;
 
 /// Build one split settings-style section: its title and note on the left at desktop width,
 /// its card or control on the right, stacked on the phone.
@@ -137,13 +138,13 @@ pub(super) fn column_width(pane: f32) -> f32 {
     if pane > 0.0 { (pane - 2.0 * PAD).clamp(0.0, COLUMN) } else { COLUMN }
 }
 
-pub fn page(
+pub(super) fn page(
     s: &State,
     t: &'static Tokens,
     m: &CrewMemberView,
     phone: bool,
     layer: &mut Vec<El>,
-) -> El {
+) -> Page {
     let locked = s.crew.read_only || s.crew_ui.mutation_pending;
     let role = s.crew.roles.get(&m.id).cloned().unwrap_or_default();
     let summary = role.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
@@ -171,12 +172,16 @@ pub fn page(
             .min_w(if phone { 44.0 } else { 28.0 })
             .min_h(if phone { 44.0 } else { 28.0 })
             .key("crew-about-back")
+            .shrink_by(0.0)
             .on_press(|s: &mut State| s.close_crew_about()),
         )
         .child(
             text(format!("About {}", m.name))
                 .font(if phone { sans(16.0, 500.0, 24.0) } else { sans(12.0, 500.0, 16.0) })
-                .color(t.colors.foreground),
+                .color(t.colors.foreground)
+                .single_line()
+                .truncate()
+                .min_w(0.0),
         )
         .child(el().grow(1.0).h_full().window_drag());
     let edit_id = m.id.clone();
@@ -253,24 +258,17 @@ pub fn page(
                 .child(tabs(s, t)),
         );
     content = content.children(sections);
-    col()
-        .key("crew-about-page")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(back)
-        .children(phone.then(|| super::member_view::banner(s, t, true)))
-        .child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(content)
-                .thin_bar(t),
-        )
+    Page::new("crew-about-page").bar(back).child(
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(content)
+            .thin_bar(t),
+    )
 }
 
 fn tabs(s: &State, t: &Tokens) -> El {

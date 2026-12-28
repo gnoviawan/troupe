@@ -664,3 +664,7 @@ where
 #[cfg(test)]
 #[path = "reopen_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "reopen_props_tests.rs"]
+mod props_tests;

@@ -268,3 +268,13 @@ fn the_callers_known_sessions_are_not_offered_and_the_index_is_left_alone() {
         vec![json!({ "status": "ready", "agentId": "agent-1", "sessions": [{ "sessionId": "new-1" }] })]
     );
 }
+
+/// The listing starts an agent of its own instead (#3721).
+#[test]
+fn a_listing_does_not_ask_an_agent_that_is_being_stopped() {
+    let mut state = listing_state();
+    apply(&mut state, event(json!({ "killAgent": "agent-1" })));
+    let effects = apply(&mut state, event(json!({ "listImportableSessions": ["claude", "/work", null, 3] })));
+    assert!(!effects.iter().any(|effect| matches!(effect, Effect::ListSessions { .. })), "{effects:?}");
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::SpawnAgent { .. })), "{effects:?}");
+}

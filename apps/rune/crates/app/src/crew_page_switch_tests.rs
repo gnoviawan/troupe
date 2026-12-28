@@ -295,8 +295,8 @@ fn simple_and_detailed_swap_in_one_frame() {
 #[test]
 fn about_a_group_opens_in_one_frame() {
     everywhere(crew::group_chat_scene, |rt| {
-        lands(rt, |s| s.open_group_about("shop-team"), "crew-group-about-page", "crew-group-main");
-        lands(rt, State::close_group_about, "crew-group-main", "crew-group-about-page");
+        lands(rt, |s| s.open_group_about("shop-team"), "crew-group-about-page", "crew-group-head");
+        lands(rt, State::close_group_about, "crew-group-head", "crew-group-about-page");
     });
 }
 

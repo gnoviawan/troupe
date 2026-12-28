@@ -1,4 +1,5 @@
 //! Member header and home chat, shared by desktop and phone.
+use super::page::Page;
 use crate::State;
 use model::crew::MemberChat;
 use rune::{El, col, el, icon, row, text};
@@ -131,15 +132,11 @@ fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, phone:
     let mut head = row()
         .key("crew-member-head")
         .w_full()
-        .min_h(if phone {
-            ui::mobile::HEADER
-        } else {
-            ui::shell::TOP_ROW
-        })
         .px(if phone { 8.0 } else { 16.0 })
         .gap(8.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border);
+    head = if phone { head.min_h(ui::mobile::HEADER) } else { head.h(ui::shell::TOP_ROW) };
     if phone {
         head = head.child(
             Button::icon_only(&i::CHEVRON_LEFT, s.leave_crew_page_words(), ui::ButtonSize::IconXs)
@@ -197,29 +194,24 @@ fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, phone:
         s.crew.detailed = i == 1;
         s.persist_crew();
     });
-    // A phone has no room for "About <name>" beside the modes, so it gets the icon.
     let about_id = m.id.clone();
-    let about = if phone {
-        Button::icon_only(
-            &i::INFO,
-            format!("About {}", m.name),
-            ui::ButtonSize::IconXs,
-        )
-        .variant(ButtonVariant::Ghost)
-        .build(t)
-        .min_w(44.0)
-    } else {
-        Button::new(format!("About {}", m.name))
-            .variant(ButtonVariant::Ghost)
-            .size(ui::ButtonSize::Xs)
-            .build(t)
-    };
-    head.child(modes).child(
+    let about = about_button(s, t, &i::INFO, format!("About {}", m.name), phone);
+    head.child(modes.shrink_by(0.0)).child(
         about
             .min_h(if phone { 44.0 } else { 28.0 })
             .key("crew-member-about")
             .on_press(move |s: &mut State| s.open_crew_about(&about_id)),
     )
+}
+
+/// A chat's way to its settings: words where the bar has room for them, else an icon that says
+/// them under the pointer.
+pub(super) fn about_button(s: &State, t: &'static Tokens, glyph: &'static rune::Icon, words: String, phone: bool) -> El {
+    if !phone && super::page::about_in_words(s, &words) {
+        return Button::new(words).variant(ButtonVariant::Ghost).size(ui::ButtonSize::Xs).build(t).shrink_by(0.0);
+    }
+    let icon = Button::icon_only(glyph, words.clone(), ui::ButtonSize::IconXs).variant(ButtonVariant::Ghost).build(t).shrink_by(0.0);
+    if phone { icon.min_w(44.0) } else { icon.min_w(28.0).help(words) }
 }
 
 /// The host gave no Crew view, with its reason.
@@ -261,8 +253,8 @@ pub(super) fn shown_chat<'a>(s: &'a State, id: &str) -> Option<&'a str> {
     }
 }
 
-pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Vec<El>) -> El {
-    let mut out = col().key("crew-member-chat").grow(1.0).w_full().min_h(0.0);
+pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Vec<El>) -> Page {
+    let mut out = Page::new("crew-member-chat");
     let Some(m) = s.crew.members.iter().find(|m| m.id == id) else {
         if let Some(reason) = &s.crew.unavailable {
             return out.child(unavailable(t, reason, phone).px(16.0).py(16.0));
@@ -277,7 +269,7 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
         );
     };
     if s.crew_ui.about {
-        return out.child(super::about::page(s, t, m, phone, layer));
+        return super::about::page(s, t, m, phone, layer);
     }
     let button = |label: &str| {
         Button::new(label)
@@ -285,10 +277,7 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
             .build(t)
             .min_h(if phone { 44.0 } else { 32.0 })
     };
-    out = out.child(header(s, t, m, phone));
-    if phone {
-        out = out.child(banner(s, t, true));
-    }
+    out = out.bar(header(s, t, m, phone));
     if let Some(chat) = shown_chat(s, id) {
         let tab = super::today::chat_tab(chat);
         let place = if phone { ui::composer::view::Place::Phone } else { ui::composer::view::Place::Chat };

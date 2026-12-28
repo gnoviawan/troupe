@@ -17,41 +17,13 @@ use ui::shell::{self, COLLAPSED_RAIL, PHONE_MAX_WIDTH, TOP_ROW};
 use ui::type_::{MONO_SM, TEXT_SM, mono, sans};
 
 use crate::explorer_host;
+use crate::window_caption::Caption;
 use crate::{Edge, Route, State};
 
 const ROOT: &str = "troupe-root";
 const RAIL_TOGGLE: &str = "Expand or collapse projects";
 /// The rail's divider width, in points.
 const DIVIDER: f32 = 1.0;
-
-/// What the window's own controls take of the view, from `Cx::chrome_insets`.
-#[derive(Clone, Copy)]
-pub(crate) struct Caption {
-    /// The view is the window's titlebar (Windows): the shell's top row, or a drag band over a
-    /// screen without one.
-    pub(crate) titlebar: bool,
-    /// The caption buttons' width from the window's right edge; 0 in full screen and where the
-    /// native titlebar stays.
-    pub(crate) width: f32,
-    /// How far the window's controls reach from its left edge: the macOS traffic lights, or
-    /// caption buttons mirrored to the left. 0 in full screen and while they are hidden. The
-    /// expanded rail's header steps aside for them.
-    pub(crate) lights: f32,
-}
-
-impl Caption {
-    fn of(insets: rune::ChromeInsets) -> Self {
-        Self::on(insets, cfg!(target_os = "macos"))
-    }
-
-    /// [`Self::of`] on macOS (`mac`) or elsewhere. macOS has a Rune titlebar too (`main.rs`),
-    /// only to place and hide the traffic lights: the shell's top row already sits under them,
-    /// so no screen needs a band there.
-    fn on(insets: rune::ChromeInsets, mac: bool) -> Self {
-        let titlebar = insets.height > 0.0 && !mac;
-        Self { titlebar, width: if titlebar { insets.trailing } else { 0.0 }, lights: insets.leading }
-    }
-}
 
 /// macOS: the traffic lights hide while the rail is collapsed, as React's `ShellRail` hides
 /// them (`setTrafficLightsHidden`), so the collapsed mark and the main area's expand toggle
@@ -72,7 +44,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // And the consent cards it draws; the modal surfaces it builds are counted afresh.
     s.consent_view_start();
     ui::overlay::take_modal_built();
-    let caption = Caption::of(cx.chrome_insets());
+    let caption = Caption::read(s, cx);
     if caption.titlebar {
         // Rune takes the height in window points and the top row lays out in zoomed ones.
         cx.titlebar_height(TOP_ROW * s.zoom.factor());
@@ -80,6 +52,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let mut layer = Vec::new();
     let root = screen(s, t, cx, caption, &mut layer);
+    if s.draws_caption {
+        layer.push(crate::window_caption::drawn(t));
+    }
     let root = crate::screen_swap::land(s, ui::overlay::root(root, layer));
     // Only while the command editor has focus: a window paste handler otherwise turns an
     // unclaimed Ctrl+V into a clipboard read (the browser's permission prompt).
@@ -243,7 +218,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
             if !s.layout.record.rail_expanded {
                 hide_traffic_lights(cx);
             }
-            root.children(crate::crew::desktop_frame(s, t, window.0, caption.lights, layer))
+            root.children(crate::crew::desktop_frame(s, t, window.0, caption, layer))
         }
     } else if phone {
         let main = if s.route == Route::Snapshots { crate::snapshots_view::page(s, t, true, 0.0) } else { crate::screen_swap::land_phone(s, workspace_main(s, t, layer)) };

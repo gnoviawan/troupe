@@ -424,9 +424,7 @@ pub(crate) fn body(
 ) -> Option<El> {
     let id = group_of(tab)?;
     let key = format!("crew-group-tab-{id}");
-    s.crew_ui
-        .pane_width
-        .set(cx.layout_size(&key).map_or(width, |[w, _]| w));
+    set_width(s, cx.layout_size(&key).map_or(width, |[w, _]| w));
     Some(
         col()
             .key(key)
@@ -435,7 +433,7 @@ pub(crate) fn body(
             .grow(1.0)
             .min_w(0.0)
             .min_h(0.0)
-            .child(super::group_page::pane(s, t, id, false, layer)),
+            .child(super::group_page::pane(s, t, id, false, layer).desktop(s, t, 0.0)),
     )
 }
 
@@ -449,12 +447,19 @@ pub(crate) fn over_panes(
     let Some(QuickView::Group(id)) = &s.new_chat.quick else {
         return None;
     };
+    set_width(s, width);
+    Some(super::group_page::pane(s, t, id, false, layer).desktop(s, t, 0.0))
+}
+
+/// What the page measures itself by. The window's buttons take none of it: Code has the row of
+/// tabs, or an empty one, between them and the page. So the page is laid out for no buttons.
+fn set_width(s: &State, width: f32) {
     s.crew_ui.pane_width.set(width);
-    Some(super::group_page::pane(s, t, id, false, layer))
+    s.crew_ui.bar_width.set(width);
 }
 
 /// A phone's screen of the group that Code shows.
 pub(crate) fn phone(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El> {
     let id = s.code_group_on_phone()?;
-    Some(super::group_page::pane(s, t, &id, true, layer))
+    Some(super::group_page::pane(s, t, &id, true, layer).phone(s, t))
 }

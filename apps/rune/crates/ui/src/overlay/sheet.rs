@@ -11,6 +11,7 @@ use theme::Tokens;
 use super::{Close, OverlayMotion, animate, scrim_animated};
 use crate::ThinBar as _;
 use crate::paint::shadows;
+use crate::shell::TOP_ROW;
 use crate::type_::{TEXT_SM, TEXT_XS_MEDIUM, TITLE_LG};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -117,18 +118,23 @@ impl Sheet {
     pub fn build(self, t: &Tokens, layer: &mut Vec<El>) {
         let (Some(close), true) = (self.close, self.open) else { return };
         let c = &t.colors;
+        // Where the window's caption buttons lie over the view, a sheet at the right edge starts
+        // under them: a pane's title bar ends before them, another sheet's words begin below.
+        let caption = crate::shell::caption_width();
+        let drag = || el().h(TOP_ROW).window_drag();
         if let Some(width) = self.pane {
             let bar = row()
                 .key("header")
                 .w_full()
-                .h(crate::shell::TOP_ROW)
+                .h(TOP_ROW)
                 .pl(17.0)
-                .pr(8.0)
+                .pr(if caption > 0.0 { 0.0 } else { 8.0 })
                 .items_center()
-                .justify_between()
                 .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-                .child(text(self.title.clone()).key("title").font(TEXT_XS_MEDIUM).color(c.foreground))
-                .child(close.press(super::close_button(t, "Close", 28.0)));
+                .child(text(self.title.clone()).key("title").font(TEXT_XS_MEDIUM).color(c.foreground).single_line().truncate().min_w(0.0))
+                .child(drag().grow(1.0))
+                .child(close.press(super::close_button(t, "Close", 28.0)).shrink_by(0.0))
+                .children((caption > 0.0).then(|| drag().ml(8.0).w(caption).min_w(caption)));
             let mut panel = col()
                 .key(format!("{}-dialog", self.key))
                 .role("dialog")
@@ -190,6 +196,9 @@ impl Sheet {
             SheetSide::Bottom => ([1.0, 0.0, 0.0, 0.0], [25.0, 24.0, 24.0, 24.0]),
             SheetSide::Left => ([0.0, 1.0, 0.0, 0.0], [24.0, 25.0, 24.0, 24.0]),
         };
+        let under = caption > 0.0 && matches!(self.side, SheetSide::Top | SheetSide::Right);
+        let drop = if under { TOP_ROW - 8.0 } else { 0.0 };
+        let pad = [pad[0] + drop, pad[1], pad[2], pad[3]];
         let mut panel = crate::paint::pad(col(), pad)
             .key(format!("{}-dialog", self.key))
             .role("dialog")
@@ -204,7 +213,10 @@ impl Sheet {
             panel = panel.child(row().key("footer").w_full().justify_end().gap(8.0).children(self.footer));
         }
         let button = close.press(super::close_button(t, "Close", 28.0));
-        panel = panel.child(row().key("corner").absolute(0.0, 10.0).w_full().pr(10.0).justify_end().child(button));
+        panel = panel.child(row().key("corner").absolute(0.0, 10.0 + drop).w_full().pr(10.0).justify_end().child(button));
+        if under {
+            panel = panel.child(drag().key("caption").pin(Some(0.0), Some(0.0), Some(0.0), None));
+        }
         // Pinned to its edge with no wrapper around it, so it slides out by its own size too.
         let panel = match self.side {
             SheetSide::Left => panel.pin(Some(0.0), Some(0.0), None, Some(0.0)).w_frac(0.75).max_w(384.0),

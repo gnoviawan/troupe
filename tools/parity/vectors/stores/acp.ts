@@ -417,7 +417,7 @@ import { reconcileScenarios } from './acp-scenarios-reconcile'
 import { reopenSwitchScenarios } from './acp-scenarios-reopen-switch'
 import { restoreScenarios } from './acp-scenarios-restore'
 import { rosterScenarios } from './acp-scenarios-roster'
-import { sessionScenarios } from './acp-scenarios-session'
+import { queuedFileScenarios, sessionScenarios } from './acp-scenarios-session'
 import { steerScenarios } from './acp-scenarios-steer'
 import { subagentScenarios } from './acp-scenarios-subagents'
 import { armScenarios, pendingPickScenarios, switchScenarios } from './acp-scenarios-switch'
@@ -460,5 +460,6 @@ export const acpScenarios = [
   ...switchRunScenarios,
   ...reopenSwitchScenarios,
   ...steerScenarios,
-  ...opencodeNoticeScenarios
+  ...opencodeNoticeScenarios,
+  ...queuedFileScenarios
 ]

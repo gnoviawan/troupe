@@ -488,7 +488,7 @@ fn under_caption(rt: &Runtime<State>) -> Vec<String> {
         .collect()
 }
 
-// Simulates Windows chrome; on macOS `Caption::of` ignores the titlebar height.
+// Simulates Windows chrome; on macOS `Caption::read` ignores the titlebar height.
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn windows_caption_buttons_sit_over_the_tool_strip_and_cover_no_control() {
@@ -504,7 +504,7 @@ fn windows_caption_buttons_sit_over_the_tool_strip_and_cover_no_control() {
     assert_eq!(under_caption(&rt), Vec::<String>::new(), "side panel header");
 }
 
-// Simulates Windows chrome; on macOS `Caption::of` ignores the titlebar height.
+// Simulates Windows chrome; on macOS `Caption::read` ignores the titlebar height.
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn a_screen_without_the_shell_keeps_a_drag_band_under_windows_caption_buttons() {

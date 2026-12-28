@@ -107,6 +107,33 @@ fn idle_host_session_attaches_without_spawn_resume_or_load() {
     );
 }
 #[test]
+fn an_adopted_idle_chat_does_not_take_the_model_picked_in_another_chat() {
+    let (mut state, id) = opening(false);
+    listed(&mut state, id, owners("config"));
+    let update = json!({ "_onConfigOptionsUpdate": { "agentId": "host", "sessionId": "s1", "configOptions": [{
+        "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "own",
+        "options": [{ "value": "own", "name": "Own" }, { "value": "other", "name": "Other" }]
+    }] } });
+    let read = run(&mut state, serde_json::from_value(update).unwrap())
+        .into_iter()
+        .find(|e| matches!(e, Effect::ReadComposerOptions { .. }))
+        .expect("the agent's saved picks are read");
+    let fx = run(
+        &mut state,
+        Event::ComposerOptionsRead(read, json!({ "modelId": "other" })),
+    );
+    assert!(!fx
+        .iter()
+        .any(|e| matches!(e, Effect::SetConfigOption { .. } | Effect::SetModel { .. })));
+}
+#[test]
+fn an_owner_that_is_being_stopped_is_not_adopted() {
+    let (mut state, id) = opening(false);
+    run(&mut state, Event::KillAgent("host".into()));
+    let fx = listed(&mut state, id, owners("config"));
+    finish_spawn_and_expect_resume(&mut state, fx);
+}
+#[test]
 fn live_turn_attaches_to_its_host_owner() {
     let (mut state, id) = opening(true);
     let fx = listed(&mut state, id, owners("config"));

@@ -9,7 +9,7 @@ use theme::Tokens;
 use ui::overlay::ToastKind;
 use ui::type_::{TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 
-use crate::view::Caption;
+use crate::window_caption::Caption;
 use crate::{Route, State};
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -84,7 +84,7 @@ impl State {
                 .is_some_and(|ids| ids.contains(&json!(open.session_id)))
                 && entry["id"]
                     .as_str()
-                    .is_some_and(|id| !open.disconnected.contains(id))
+                    .is_some_and(|id| !open.disconnected.contains(id) && !self.book.stopping_agents.contains(id))
         };
         let owner = summaries
             .iter()

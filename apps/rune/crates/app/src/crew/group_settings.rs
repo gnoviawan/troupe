@@ -16,6 +16,7 @@ use ui::{Button, ButtonSize, ButtonVariant, Textarea};
 use super::about::{COLUMN, PAD, column_width, section, section_meta};
 use super::group_parts::{ACTS, ANSWERS as WHO_ANSWERS, ANSWERS_NOTE, Answerers, asks_notes, before_acting, setting};
 use super::groups::{ADD, ANSWERS, name_ok};
+use super::page::Page;
 use super::routine_parts::{FADE, choices, picker};
 use crate::State;
 
@@ -29,7 +30,7 @@ fn font(phone: bool, weight: f32) -> rune::TextStyle {
     if phone { sans(15.0, weight, 20.0) } else { sans(12.0, weight, 16.0) }
 }
 
-pub(super) fn page(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: bool, layer: &mut Vec<El>) -> El {
+pub(super) fn page(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: bool, layer: &mut Vec<El>) -> Page {
     let c = &t.colors;
     let locked = s.groups_locked();
     let off = locked.is_some() || s.group_deleting(&group.id);
@@ -55,22 +56,15 @@ pub(super) fn page(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: 
         .gap(24.0)
         .children(note)
         .children(sections);
-    col()
-        .key("crew-group-about-page")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(top(s, t, group, off, phone))
-        .children(phone.then(|| super::member_view::banner(s, t, true)))
-        .child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(rune::ScrollSpec { stick_bottom: false })
-                .child(content)
-                .thin_bar(t),
-        )
+    Page::new("crew-group-about-page").bar(top(s, t, group, off, phone)).child(
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .child(content)
+            .thin_bar(t),
+    )
 }
 
 fn edit_name(s: &mut State) -> &mut TextEdit {
@@ -168,8 +162,8 @@ fn top(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: b
             }),
     );
     let rest = el().grow(1.0).h_full();
-    // Under a tab this row is no longer the window's top.
-    bar.child(if s.group_has_tab() { rest } else { rest.window_drag() })
+    // In Code this row is not the window's top.
+    bar.child(if s.in_crew() { rest.window_drag() } else { rest })
 }
 
 fn members(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: bool, layer: &mut Vec<El>) -> El {

@@ -12,6 +12,7 @@ use ui::settings::card;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
+use super::page::Page;
 use super::routine_parts::{read_failed, time};
 use super::schedule::quiet;
 use super::today_routines::{line, section as block};
@@ -78,7 +79,7 @@ pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
 }
 
 /// The phone's page, under the shell's header with the way back.
-pub(super) fn page(s: &State, t: &'static Tokens) -> El {
+pub(super) fn page(s: &State, t: &'static Tokens) -> Page {
     let groups = groups(s);
     let mut body = col().w_full().px(16.0).pt(16.0).pb(24.0).gap(12.0);
     if groups.is_empty() {
@@ -94,14 +95,9 @@ pub(super) fn page(s: &State, t: &'static Tokens) -> El {
         .key("crew-done-activity")
         .w_full()
         .on_press(|s: &mut State| s.open_done_in_activity());
-    col()
-        .key("crew-done-page")
-        .grow(1.0)
-        .w_full()
-        .min_h(0.0)
-        .scroll(rune::ScrollSpec { stick_bottom: false })
-        .child(body.child(each))
-        .thin_bar(t)
+    let scroller = col().key("crew-done-scroll").grow(1.0).w_full().min_h(0.0);
+    let scroller = scroller.scroll(rune::ScrollSpec { stick_bottom: false }).child(body.child(each)).thin_bar(t);
+    Page::new("crew-done-page").child(scroller)
 }
 
 fn page_row(s: &State, t: &'static Tokens, group: &DoneAlone, m: &CrewMemberView) -> El {

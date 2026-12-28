@@ -92,7 +92,7 @@ pub(crate) fn place(s: &State, drawer: bool) -> Place {
 /// The phone frame: header, main area, and the drawer when open.
 pub fn frame(s: &State, t: &'static Tokens, main: El, width: f32) -> El {
     // A Crew group's page has a header of its own, with its way back.
-    if s.code_group_on_phone().is_some() {
+    if s.code_group_on_phone().is_some_and(|id| s.shown_group(&id).is_some()) {
         let drawer = s.overlays.is_open(DRAWER).then(|| drawer(s, t));
         return col().w_full().h_full().child(main).children(drawer);
     }

@@ -91,6 +91,8 @@ pub(crate) struct Open {
     /// The session's controls before the reopen call.
     pub(super) baseline: Option<[Value; 3]>,
     pub(super) disconnected: std::collections::BTreeSet<String>,
+    /// The model and values the chat last ran on.
+    selection: Option<super::switch::LauncherPicks>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -279,6 +281,7 @@ impl State {
                 capabilities: Value::Null,
                 baseline: None,
                 disconnected: Default::default(),
+                selection: None,
             },
         );
         fx.push(Effect::ReadSessionPayload {
@@ -464,7 +467,9 @@ impl State {
             keep_error,
             band,
         } = installed;
+        let selection = self.reopened_selection(&session_id);
         if let Some(open) = self.book.history.opens.get_mut(&id) {
+            open.selection = selection;
             open.payload = payload;
             open.head_anchored = head_anchored;
             open.turn_live = turn_live;
@@ -523,7 +528,10 @@ impl State {
                     session.agent_id = live;
                     session.replaying = Some(None);
                 }
-                return self.end_reopen(id, open.keep_error, fx);
+                // It runs on its own model, which no heal may change.
+                self.book.reopened.keep(&session_id);
+                self.end_reopen(id, open.keep_error, fx);
+                return self.finish_open(id, None, fx);
             }
             fx.push(Effect::warn(
                 SOURCE,
@@ -692,7 +700,10 @@ impl State {
                 "Attaching to live turn for session {session_id} via subscribe/replay instead of resume/load (cursor {cursor}, history watermark {watermark})"
             ),
         ));
+        // It runs on its own model, which no heal may change under its turn.
+        self.book.reopened.keep(&session_id);
         self.end_reopen(id, false, fx);
+        self.finish_open(id, None, fx);
     }
 
     /// `withSessionActive`, then the replay window ends after the events
@@ -714,7 +725,6 @@ impl State {
             session_id,
             generation,
         });
-        self.finish_open(id, None, fx);
     }
 
     /// `session/load` or `session/resume` answered.
@@ -756,6 +766,10 @@ impl State {
             super::turn::finalize_streaming(self.messages.get_mut(&session_id));
         }
         self.end_reopen(*id, open.keep_error, fx);
+        match open.selection {
+            Some(picks) => self.restore_reopened(*id, session_id, picks, fx),
+            None => self.finish_open(*id, None, fx),
+        }
     }
 
     /// `session/load` or `session/resume` failed for good.

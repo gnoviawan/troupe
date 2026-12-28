@@ -12,9 +12,11 @@ use super::apps::SettingsPage;
 use super::rail;
 use super::today;
 use crate::State;
+use crate::window_caption::Caption;
 
-/// Desktop Crew: left rail and main pane. No Code side panel or tool strip.
-pub fn desktop_frame(s: &State, t: &'static Tokens, window: f32, lights: f32, layer: &mut Vec<El>) -> Vec<El> {
+/// Desktop Crew: left rail and main pane. No Code side panel or tool strip, so nothing but the
+/// page's own bar reaches the window's buttons (`Page::desktop`).
+pub(crate) fn desktop_frame(s: &State, t: &'static Tokens, window: f32, caption: Caption, layer: &mut Vec<El>) -> Vec<El> {
     super::editor::layer(s, t, false, layer);
     super::routine_panel::layer(s, t, None, layer);
     super::today_ideas::layer(s, t, None, layer);
@@ -24,7 +26,9 @@ pub fn desktop_frame(s: &State, t: &'static Tokens, window: f32, lights: f32, la
     let width = s.layout.record.rail_width as f32;
     let expanded = s.layout.record.rail_expanded;
     let rail_w = if expanded { width } else { COLLAPSED_RAIL };
-    s.crew_ui.pane_width.set((window - rail_w).max(0.0));
+    let pane_w = (window - rail_w).max(0.0);
+    s.crew_ui.pane_width.set(pane_w);
+    s.crew_ui.bar_width.set((pane_w - caption.width).max(0.0));
     let curve = ui::motion::panel_layout(t, true);
     let toggle = shell::rail_button(
         t,
@@ -56,7 +60,7 @@ pub fn desktop_frame(s: &State, t: &'static Tokens, window: f32, lights: f32, la
             s,
             t,
             !expanded,
-            lights,
+            caption.lights,
             Some(toggle),
             layer,
             false,
@@ -66,8 +70,7 @@ pub fn desktop_frame(s: &State, t: &'static Tokens, window: f32, lights: f32, la
         .grow(1.0)
         .h_full()
         .min_w(0.0)
-        .child(super::member_view::banner(s, t, false))
-        .child(today::main_pane(s, t, false, layer));
+        .child(today::main_pane(s, t, false, layer).desktop(s, t, caption.width));
     let shell_row = row()
         .key("crew-shell-row")
         .grow(1.0)
@@ -92,7 +95,7 @@ pub fn phone_frame(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
         .h_full()
         .children(header)
         .children(banner)
-        .child(today::main_pane(s, t, true, layer));
+        .child(today::main_pane(s, t, true, layer).phone(s, t));
     if !chat && !hiring(s) {
         frame = frame.child(phone_tabs(s, t));
     }

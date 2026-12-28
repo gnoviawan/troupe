@@ -11,7 +11,10 @@
 mod browser_mark;
 mod bulk_close;
 mod chat_drag;
+mod closing;
 mod chrome;
+#[cfg(test)]
+mod pane_close_props_tests;
 #[cfg(test)]
 mod context_menu_tests;
 mod dnd;
@@ -43,6 +46,7 @@ use rune::{PointerPress, TextEdit, Tx};
 pub use browser_mark::{BrowserTab, TabStop};
 pub use bulk_close::BulkClose;
 pub use chrome::tab_identity;
+use closing::ClosingTab;
 pub use chat_drag::ChatDrag;
 pub use dnd::{DropTarget, Geometry, Side, zone_at, zone_rect};
 pub use view::{ChatTab, ChatTabStatus, Slots, drop_geometry, resized, swapped, view};
@@ -236,6 +240,8 @@ pub struct Workspace {
     /// The file whose unsaved-changes dialog is open.
     pub confirm_close: Option<String>,
     confirm_close_pane: Option<String>,
+    /// Tabs that close once their file is saved. The user may close others meanwhile.
+    closing: Vec<ClosingTab>,
     /// `confirmTerminalClose`: a terminal tab's close asks first. The app keeps it in step
     /// with the setting (on by default).
     pub confirm_terminal_close: bool,
@@ -301,6 +307,7 @@ impl Workspace {
             spare_rename: TextEdit::new(""),
             confirm_close: None,
             confirm_close_pane: None,
+            closing: Vec::new(),
             confirm_terminal_close: true,
             confirm_terminal: None,
             requests: Vec::new(),
@@ -338,7 +345,17 @@ impl Workspace {
     /// Run one store action and follow it with the open-file list.
     pub fn step(&mut self, event: Event) -> store::Out {
         self.opened += u64::from(opens(&event));
+        let before = self.closing_panes();
+        let renamed = match &event {
+            Event::RenameEditorTab(from, to) if from != to => Some((from.clone(), to.clone())),
+            _ => None,
+        };
         let out = store::step(&mut self.store, event, self.ids.as_mut());
+        if let Some((from, to)) = renamed {
+            self.rename_closing(&from, &to);
+        } else {
+            self.follow_closing(&before);
+        }
         self.logs.extend(out.effects.iter().cloned());
         self.files.follow(&self.store.tree);
         self.revision += 1;
@@ -369,6 +386,8 @@ impl Workspace {
         self.confirm_close_pane = None;
         self.confirm_terminal = None;
         if switching {
+            // How a save ends isn't told once its project is left: its tab stays open.
+            self.closing.clear();
             self.bulk_close = None;
         }
         self.step(Event::ActivateProject(project_id.to_owned(), tree));
@@ -450,8 +469,9 @@ impl Workspace {
         if let Tab::Editor { file_path, .. } = &tab
             && self.files.get(file_path).is_some_and(|f| f.needs_attention())
         {
+            let first = || store::find_pane_containing_tab(&self.store.tree.root, tab_id).map(|leaf| leaf.id.clone());
+            self.confirm_close_pane = pane.map(str::to_owned).or_else(first);
             self.confirm_close = Some(file_path.clone());
-            self.confirm_close_pane = pane.map(str::to_owned);
             return;
         }
         self.close_now(pane, &tab);
@@ -546,25 +566,6 @@ impl Workspace {
         if let Some(path) = self.confirm_close.take() {
             self.close_editor(&path, pane.as_deref());
         }
-    }
-
-    /// The unsaved-changes dialog's Save: the app writes the draft, then [`Self::saved`].
-    pub fn save_and_close(&mut self) {
-        let Some(path) = self.confirm_close.take() else {
-            return;
-        };
-        let content = self
-            .files
-            .get(&path)
-            .and_then(|f| f.draft_content.clone())
-            .unwrap_or_default();
-        self.requests.push(Request::SaveAndClose { path, content });
-    }
-
-    /// The draft of `path` reached the disk: the file is clean and its tab closes.
-    pub fn saved(&mut self, path: &str) {
-        let pane = self.confirm_close_pane.take();
-        self.close_editor(path, pane.as_deref());
     }
 
     /// "Close Terminal"'s Close: the terminal tab goes (its PTY is released with it).

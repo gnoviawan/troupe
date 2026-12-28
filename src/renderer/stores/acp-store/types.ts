@@ -1151,7 +1151,8 @@ export interface AcpState {
     valueId: string | boolean,
     opts?: OptionSetOptions
   ) => Promise<void>
-  setMode: (sessionId: SessionId, modeId: string) => Promise<void>
+  /** `persist: false`: the agent's saved picks stay as they are. */
+  setMode: (sessionId: SessionId, modeId: string, opts?: { persist?: boolean }) => Promise<void>
   setModel: (sessionId: SessionId, modelId: string, opts?: OptionSetOptions) => Promise<void>
   /**
    * Pick a model in the composer, then restore its option values: `values`

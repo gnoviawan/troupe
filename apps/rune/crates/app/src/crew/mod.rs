@@ -106,6 +106,7 @@ pub use offer_scenes::{
 };
 pub(crate) mod offers;
 mod own_rules;
+mod page;
 pub(crate) mod page_swap;
 mod rail;
 mod room_scenes;
@@ -113,7 +114,7 @@ pub use room_scenes::{
     activity_hand_offs_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene, chat_hand_offs_scene,
     group_approval_scene, group_chat_phone_scene, group_chat_scene, group_detailed_scene, group_empty_scene,
     group_failed_scene, group_limit_phone_scene, group_limit_scene, group_mention_scene, group_unsupported_scene,
-    group_waiting_scene,
+    group_waiting_scene, group_window_buttons_scene,
 };
 pub(crate) mod rooms;
 mod routine_app;
@@ -149,7 +150,7 @@ pub use schedule_scenes::{
 mod scenes;
 pub use scenes::{
     about_scene, approval_settings_scene, code_collapsed_scene, code_expanded_scene, detailed_scene, faces_done_scene,
-    faces_idle_scene, faces_working_scene, first_scene, hire_scene, let_go_scene, members_scene,
+    faces_idle_scene, faces_working_scene, first_scene, hire_scene, let_go_scene, member_window_buttons_scene, members_scene,
     pause_scene, paused_scene, phone_scene, simple_scene, stopped_scene, switch_scene,
     working_scene,
 };
@@ -171,7 +172,8 @@ use crate::State;
 use crate::sync::Pending;
 
 pub use rail::code_rail_header;
-pub use shell::{desktop_frame, phone_code_switch_row, phone_frame};
+pub(crate) use shell::desktop_frame;
+pub use shell::{phone_code_switch_row, phone_frame};
 
 /// Every surface that picks something to check in an app. An answer goes to the one that waits.
 const SOURCE_HOSTS: [app_source::Host; 2] = [routine_event::HOST, look_dialog::HOST];
@@ -279,6 +281,8 @@ impl State {
     /// Open a chat inside the Crew shell, without adding a Code workspace tab.
     pub fn open_crew_chat(&mut self, session_id: &str) {
         self.chat_open_asked(session_id);
+        // A stopped chat reopens from its history, as a press on its row in Code does.
+        self.open_stopped_chat(session_id);
         self.open_crew_page(CrewPage::Chat {
             session_id: session_id.to_owned(),
         });
@@ -290,6 +294,13 @@ impl State {
         self.in_crew()
             .then(|| self.crew.open_chat().map(str::to_owned))
             .flatten()
+    }
+
+    /// Whether Crew comes back to this stopped chat without opening it again, so that its messages
+    /// stay: a member's page shows them at once, and Crew's own page waits while Code shows.
+    pub(crate) fn crew_keeps_chat(&self, session: &str) -> bool {
+        let page = matches!(&self.crew.crew_page, CrewPage::Chat { session_id } if session_id == session);
+        page || self.crew_home_member(session).is_some()
     }
 
     fn active_code_tab_id(&self) -> Option<String> {
