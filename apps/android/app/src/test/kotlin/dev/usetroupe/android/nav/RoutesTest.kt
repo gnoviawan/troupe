@@ -35,6 +35,7 @@ class RoutesTest {
         Pin(HostsRoute.PairingCode, "pairing-code", "PairingCode"),
         Pin(HostsRoute.Paired, "paired", "Paired"),
         Pin(SettingsRoute.Settings, "settings", "Settings"),
+        Pin(SettingsRoute.Notifications, "notifications", "Notifications"),
         Pin(SettingsRoute.Account, "settings-account", "Account"),
         Pin(SettingsRoute.About, "settings-about", "About"),
         Pin(SettingsRoute.Skills, "settings-skills", "Skills"),

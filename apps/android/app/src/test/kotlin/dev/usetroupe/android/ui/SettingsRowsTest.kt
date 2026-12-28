@@ -21,6 +21,8 @@ import dev.usetroupe.android.feature.settings.SettingsLink
 import dev.usetroupe.android.feature.settings.SettingsRow
 import dev.usetroupe.android.nav.computerRows
 import dev.usetroupe.android.nav.linkedPages
+import dev.usetroupe.android.nav.phoneRows
+import dev.usetroupe.android.notifications.NotificationsState
 import dev.usetroupe.android.session.LinkState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -60,8 +62,11 @@ class SettingsRowsTest {
     private fun skill(name: String, scope: String = "global") = AgentSkill(name, "", scope, "/skills/$name/SKILL.md")
 
     @Test
-    fun aRowOfTheComputerHasASourceAndARowOfThePhoneHasNone() {
+    fun everyRowHasASourceForWhatItSays() {
         linkedPages.forEach { (link, page) -> assertEquals(link.name, link.onThisPhone, page.row == null) }
+        val ofThisPhone = linkedPages.filterValues { it.row == null }.keys
+        assertEquals(setOf(SettingsLink.Notifications), ofThisPhone)
+        assertEquals(ofThisPhone, phoneRows(flowOf(NotificationsState())).keys)
     }
 
     @Test

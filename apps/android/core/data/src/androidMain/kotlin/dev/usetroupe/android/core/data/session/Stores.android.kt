@@ -3,6 +3,7 @@ package dev.usetroupe.android.core.data.session
 import android.content.Context
 import dev.usetroupe.android.core.data.crypto.AesGcmSecretCipher
 import dev.usetroupe.android.core.data.crypto.AndroidKeystoreSecretKeys
+import dev.usetroupe.android.core.data.push.DataStorePushSettings
 
 /** The app's store: `files/datastore/connect_session.preferences_pb`, Keystore-sealed. */
 fun ConnectSessionStore.Companion.create(context: Context): ConnectSessionStore =
@@ -25,6 +26,10 @@ suspend fun DataStoreDictationSettings.Companion.create(context: Context): DataS
 /** [SignInAgents] in `files/datastore/settings.preferences_pb`. */
 suspend fun SignInAgents.Companion.create(context: Context): SignInAgents =
     load(TroupeDataStores.preferences(context, TroupeDataStores.SETTINGS))
+
+/** `PushSettings` in `files/datastore/push.preferences_pb`. */
+suspend fun DataStorePushSettings.Companion.create(context: Context): DataStorePushSettings =
+    load(TroupeDataStores.preferences(context, TroupeDataStores.PUSH))
 
 /** [LaunchPicksStore] in `files/datastore/settings.preferences_pb`. */
 suspend fun DataStoreLaunchPicksStore.Companion.create(context: Context): DataStoreLaunchPicksStore =

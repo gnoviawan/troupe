@@ -43,13 +43,14 @@ class DevicesViewModelTest {
     private val devices = FakeDevices(phone, laptop, tablet, firefox)
     private val workspace = FakeWorkspace().also { it.devices = devices }
     private val sessions = FakeSessions(workspace, LinkState.Connected(write = true, deviceId = "phone"))
+    private val hosts = FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio")))
     private val nav = mutableListOf<DevicesNav>()
 
     private fun device(id: String, name: String, access: DeviceAccess) =
         ComputerDevice(DeviceId(id), name, "", lastSeen = Fixtures.NOW - 7_200_000, access = access)
 
     private fun TestScope.model(): DevicesViewModel {
-        val vm = DevicesViewModel(sessions, FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"))), clock = { Fixtures.NOW })
+        val vm = DevicesViewModel(sessions, hosts, clock = { Fixtures.NOW })
         backgroundScope.launch { vm.state.collect {} }
         backgroundScope.launch { vm.nav.collect { nav += it } }
         runCurrent()
@@ -168,6 +169,16 @@ class DevicesViewModelTest {
         send(vm, DevicesEvent.Confirm)
         assertEquals(listOf("remove phone"), devices.calls)
         assertEquals("the computer is closed to it", listOf(DevicesNav.Left), nav)
+        assertEquals("its notifications end", listOf(Fixtures.HOST_A), hosts.left)
+    }
+
+    @Test
+    fun aRemovalTheComputerRefusedKeepsItsNotifications() = runTest(main.dispatcher) {
+        val vm = model()
+        devices.result = DeviceResult.Failed(null)
+        send(vm, DevicesEvent.Open("phone"), DevicesEvent.Remove, DevicesEvent.Confirm)
+        assertEquals(emptyList<String>(), hosts.left)
+        assertEquals(emptyList<DevicesNav>(), nav)
     }
 
     @Test
@@ -175,6 +186,7 @@ class DevicesViewModelTest {
         val vm = model()
         send(vm, DevicesEvent.Open("tablet"), DevicesEvent.Remove, DevicesEvent.Confirm)
         assertEquals(listOf("remove tablet"), devices.calls)
+        assertEquals(emptyList<String>(), hosts.left)
         assertEquals(emptyList<DevicesNav>(), nav)
     }
 
@@ -227,6 +239,7 @@ class DevicesViewModelTest {
             runCurrent()
         }
         assertEquals("nobody is sent away from the other computer", emptyList<DevicesNav>(), nav)
+        assertEquals("only the one that took it goes quiet", listOf(Fixtures.HOST_A), hosts.left)
     }
 
     @Test

@@ -206,15 +206,26 @@ class HostSessionManager(
     fun forget(hostId: String) {
         _activeHostId.compareAndSet(hostId, null)
         scope.launch {
-            turn.withLock {
-                val host = hosts.remove(hostId) ?: return@withLock
-                stopHost(host)
-                host.stateJob?.cancel()
-                host.connection.close()
-                liveConnections.remove(hostId)
-                _states.update { it - hostId }
-            }
+            turn.withLock { dropHost(hostId) }
         }
+    }
+
+    /**
+     * Ends a connection that was started for one short errand, as if [start] was never called.
+     * Does nothing to the host on screen, which the user may have opened in the meantime. Returns
+     * when it is closed, also one that was only starting.
+     */
+    suspend fun release(hostId: String) {
+        scope.launch { turn.withLock { if (_activeHostId.value != hostId) dropHost(hostId) } }.join()
+    }
+
+    private suspend fun dropHost(hostId: String) {
+        val host = hosts.remove(hostId) ?: return
+        stopHost(host)
+        host.stateJob?.cancel()
+        host.connection.close()
+        liveConnections.remove(hostId)
+        _states.update { it - hostId }
     }
 
     /**

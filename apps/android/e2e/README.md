@@ -84,6 +84,11 @@ failed or left no results.
 - To rebalance after adding flows, download the logs artifact of a green run and run
   `python3 -I apps/android/e2e/shards.py balance shard-*/results.tsv > apps/android/e2e/shards.txt`.
 - A dispatch with `-f flows=<names>` runs only those flows, in one job.
+- `notifications` sends a real push, so it needs the internet and Google's push service. It has
+  an emulator of its own that may fail without failing the round (`OUTSIDE` in `shards.py`,
+  `continue-on-error` in the workflow). A failure is a red job, a note in the summary and a
+  warning on the run; without results the round fails, as for any shard. Look at it before a release. Run by name, `-f flows=notifications`, it
+  counts like any other flow.
 
 Each lane screenshot in `android-e2e-screenshots`:
 
@@ -124,6 +129,7 @@ Flows after the lanes:
 | `steer`        | V08: "Send now" puts a queued message into the running turn, which goes on | `steer-queued`, `steer-sent`, `steer-reopened` |
 | `connect`      | U05: Welcome, pairing by link, the connected screen, a forced disconnect (strip after 10 s, recovered), 30 s out of reach (Home keeps its list), back online | `connect-welcome`, `connect-pair-code`, `connect-paired`, `connect-reconnecting`, `connect-recovered`, `connect-offline`, `connect-back`; video `U05-review.mp4` in the logs artifact |
 | `devices`      | V33: a second device asks, the phone compares the code and approves it as View only, lets it make changes, removes it, rejects another, and makes a code for a new one | `devices-settings`, `devices-ask`, `devices-confirm`, `devices-in`, `devices-raise`, `devices-add` |
+| `notifications` | V16: the Notifications page asks Android when a switch goes on; with the app's process gone and the screen off, a real push shows on the lock screen without the command; a tap opens its chat; with the lock screen switches on, the banner and the shade offer Review and Reject and nothing that allows, and Reject answers the agent; a phone with a PIN that hides content shows neither title nor command | `notif-page`, `notif-permission`, `notif-on`, `lock-screen`, `shade`, `opened`, `banner`, `shade-buttons`, `answered`, `lock-hidden` |
 | `connectors-chat` | V04: a chat started on Home gets the host's connector that is on and that its agent can use, and opens again with the list as it is then | `connectors-chat`, `connectors-chat-reopened` |
 | `connectors-composer` | V15: a connector turned off behind the composer's + does not reach the chat that starts next; turned on again in that chat, Restart chat gives it to it | `connectors-page`, `connectors-off`, `connectors-old-list`, `connectors-restarted` |
 | `install-request` | V17: an agent asks to install a connector: declined, answered in your own words, and read and installed | `install-asked`, `install-typed`, `install-review`, `install-done` |

@@ -1,7 +1,7 @@
 # Lane 2: Settings from the avatar on Home, and each of its own pages. Pass: the computer with its
 # rows, this phone and help are on one page (settings.png, settings-bottom.png), and a row opens
-# its page (settings-account, settings-projects, settings-project, settings-skills, settings-about)
-# or its sheet (settings-dictation, settings-appearance).
+# its page (settings-account, settings-projects, settings-project, settings-skills,
+# settings-notifications, settings-about) or its sheet (settings-dictation, settings-appearance).
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
@@ -64,6 +64,20 @@ appId: ${APP_ID}
     visible: "Sign out"
     timeout: 10000
 - takeScreenshot: settings-account
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "This phone"
+    timeout: 10000
+
+- scrollUntilVisible:
+    element: "Notifications.*"
+    direction: DOWN
+- tapOn: "Notifications.*"
+- extendedWaitUntil:
+    visible: "On this phone, for every computer."
+    timeout: 10000
+- assertVisible: "Needs you"
+- takeScreenshot: settings-notifications
 - tapOn: "Back"
 - extendedWaitUntil:
     visible: "This phone"
