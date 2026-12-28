@@ -130,7 +130,7 @@ const points = (text: string, at: number): number => [...text.slice(0, at)].leng
 function differs(key: string, state: InstanceType<typeof EditorState>): boolean {
   const { from, to } = state.selection.main
   const [first, last] = [state.doc.lineAt(from), state.doc.lineAt(to)]
-  if (key === 'Outdent') return state.doc.toString().includes('\t')
+  if (key === 'Outdent') return state.doc.sliceString(first.from, last.to).includes('\t')
   if (key === 'InsertBlankLine')
     return /\t|[{([]\s*$/.test(last.text) || first.number !== last.number
   // Ctrl+End at the end moves nothing, but ends the undo step in CodeMirror.
@@ -154,11 +154,12 @@ function randomCase(): string {
       extensions: [EditorView.lineWrapping, commands.history()]
     })
   })
-  const steps: object[] = []
+  const steps: { key: string; [field: string]: unknown }[] = []
   for (let left = 1 + below(7); left > 0; left--) {
     clock += pick([10, 200, 499, 500, 2000])
-    const insert = below(4) === 0 ? pick(INSERTS) : undefined
-    const key = insert ? 'Insert' : pick(Object.keys(KEYS) as (keyof typeof KEYS)[])
+    const redo = steps[steps.length - 1]?.key === 'Undo' && below(2) === 0
+    const insert = !redo && below(4) === 0 ? pick(INSERTS) : undefined
+    const key = redo ? 'Redo' : insert ? 'Insert' : pick(Object.keys(KEYS) as (keyof typeof KEYS)[])
     if (differs(key, view.state)) continue
     if (insert) {
       const userEvent = insert.length === 1 ? 'input.type' : 'input.paste'
