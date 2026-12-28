@@ -838,31 +838,54 @@ fn one_press_on_set_up_installs_an_ai_and_opens_its_sign_in() {
     assert!(shows(&rt, "Sign in"));
 }
 
-#[test]
-fn an_install_that_ends_after_the_step_changes_no_pick_and_opens_no_sign_in() {
+/// Claude, ready, beside ChatGPT in this status.
+fn claude_and(codex: &str) -> Value {
+    json!({
+        "host": { "os": "linux", "arch": "x86_64", "runtimes": {} },
+        "agents": [
+            { "id": "claude-acp", "name": "Claude Agent", "status": "ready",
+              "distribution": { "npx": { "package": "@anthropic/claude-agent" } } },
+            { "id": "codex-acp", "name": "Codex", "status": codex,
+              "distribution": { "npx": { "package": "@zed-industries/codex-acp" } } },
+        ],
+    })
+}
+
+/// The AI step with Claude signed in and saved, and ChatGPT signed out and in this status.
+fn claude_ready_and(codex: &str) -> State {
     use model::settings::accounts::Provider;
-    let catalog = |codex: &str| {
-        json!({
-            "host": { "os": "linux", "arch": "x86_64", "runtimes": {} },
-            "agents": [
-                { "id": "claude-acp", "name": "Claude Agent", "status": "ready",
-                  "distribution": { "npx": { "package": "@anthropic/claude-agent" } } },
-                { "id": "codex-acp", "name": "Codex", "status": codex,
-                  "distribution": { "npx": { "package": "@zed-industries/codex-acp" } } },
-            ],
-        })
-    };
     let mut s = onboarding();
     crew_sent(&mut s, &[]);
     s.agents_loaded(Some(json!([{ "id": "acp-registry:claude-acp", "name": "Claude Agent", "command": "claude" }])));
     s.start_first_run();
-    s.acp_catalog_fetched(Ok(catalog("install-required")));
+    s.acp_catalog_fetched(Ok(claude_and(codex)));
     for (provider, signed_in) in [(Provider::Claude, true), (Provider::Codex, false)] {
         let group = s.account_group_mut(provider);
         group.loading = false;
         group.snapshot = Some(json!({ "defaultAccountId": "a1", "accounts": [{ "id": "a1", "name": "Home", "signedIn": signed_in }] }));
     }
+    s
+}
+
+#[test]
+fn a_sign_in_that_waits_for_its_save_does_not_open_after_continue() {
+    let mut s = claude_ready_and("ready");
+    // ChatGPT was just installed: its settings are on their way to the computer, and its sign-in
+    // opens when they are saved.
+    let codex = s.onboarding_account("codex-acp").expect("its account");
+    s.first_run.agents_step.sign_in_after_save = Some(codex);
     let mut rt = runtime_with(s, DESKTOP);
+    tap(&mut rt, "onboarding-continue");
+    assert_eq!(rt.state.first_run.crew.path, Path::Crew(Step::Meet));
+    edit(&mut rt, |s| s.onboarding_saved(&Ok(())));
+    assert!(rt.state.accounts_ui.sign_in.is_none() && rt.state.accounts_ui.add.is_none(), "they went on with Claude");
+    assert!(rt.state.first_run.agents_step.sign_in_after_save.is_none());
+    assert_eq!(rt.state.first_run.agent.as_deref(), Some("acp-registry:claude-acp"));
+}
+
+#[test]
+fn an_install_that_ends_after_the_step_changes_no_pick_and_opens_no_sign_in() {
+    let mut rt = runtime_with(claude_ready_and("install-required"), DESKTOP);
     tap(&mut rt, "onboarding-agent-action-codex-acp");
     assert!(shows(&rt, "Setting up…"));
     tap(&mut rt, "onboarding-continue");
@@ -876,12 +899,12 @@ fn an_install_that_ends_after_the_step_changes_no_pick_and_opens_no_sign_in() {
     edit(&mut rt, |s| {
         s.first_run_tick(1.0);
         s.onboarding_installed("codex-acp", Ok(None));
-        s.acp_catalog_fetched(Ok(catalog("ready")));
+        s.acp_catalog_fetched(Ok(claude_and("ready")));
         s.first_run_tick(2.0);
         calm(s);
         // Back on the step it waits with its button, and still nothing opens by itself.
         s.crew_step_back();
-        s.acp_catalog_fetched(Ok(catalog("ready")));
+        s.acp_catalog_fetched(Ok(claude_and("ready")));
         s.first_run_tick(3.0);
         calm(s);
     });
