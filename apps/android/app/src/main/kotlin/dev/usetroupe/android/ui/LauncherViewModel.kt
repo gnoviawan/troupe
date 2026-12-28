@@ -24,11 +24,13 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.TargetDrafts
+import dev.usetroupe.android.feature.chat.composer.AgentOption
+import dev.usetroupe.android.feature.chat.composer.AssistEvent
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
 import dev.usetroupe.android.feature.chat.composer.ComposerAssist
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
-import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.LauncherBanner
+import dev.usetroupe.android.feature.chat.composer.LauncherConnector
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherProject
 import dev.usetroupe.android.feature.chat.composer.LauncherRecentChat
@@ -37,7 +39,6 @@ import dev.usetroupe.android.feature.chat.composer.LauncherUiState
 import dev.usetroupe.android.feature.chat.composer.LauncherWorkspace
 import dev.usetroupe.android.feature.chat.composer.ModelListState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
-import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
 import dev.usetroupe.android.feature.chat.composer.RecentStatus
 import dev.usetroupe.android.feature.chat.composer.WorkspaceMode
@@ -62,11 +63,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -164,6 +165,7 @@ class LauncherViewModel(
     private val lastPicks: LaunchPicksStore = InMemoryLaunchPicksStore(),
     /** Where the chats a first message names are put into words. */
     private val compute: CoroutineDispatcher = Dispatchers.Default,
+    private val connectors: ConnectorsViewModel? = null,
 ) : ViewModel() {
     private val local = MutableStateFlow(LauncherLocal())
     private val targets = drafts?.let {
@@ -206,12 +208,13 @@ class LauncherViewModel(
     /** Before Send there is no chat, so `@` searches the picked project and skills are the project's. */
     private val assistSource = ComposerAssistSource(
         viewModelScope,
-        combine(sessions.workspace, data, local.map { it.projectId }) { ws, d, projectId ->
+        combine(sessions.workspace, data, local.map { it.projectId to it.agentKey }.distinctUntilChanged()) { ws, d, (projectId, agentKey) ->
             val path = projectId?.let { id -> d.projects.projects.firstOrNull { it.id.value == id } }?.path
-            AssistTarget(ws, searchRoot = path, skillsRoot = path)
+            AssistTarget(ws, searchRoot = path, skillsRoot = path, agent = selectedEntry(d.entries, agentKey))
         },
         local.map { AssistLook(it.draft, it.assist) },
         computerName,
+        connectors,
     )
 
     /** The picked project's current branch (`POST /git/commit-context`); null off a repository. */
@@ -343,7 +346,10 @@ class LauncherViewModel(
             )
         }
         when (event) {
-            is LauncherEvent.Assist -> assistSource.onEvent(event.event)
+            is LauncherEvent.Assist -> {
+                assistSource.onEvent(event.event)
+                (event.event as? AssistEvent.Connectors)?.let { connectors?.onEvent(it.event) }
+            }
             LauncherEvent.Close -> _nav.tryEmit(LauncherNav.Close)
             is LauncherEvent.PickProject -> {
                 targets?.picked(event.projectId)
@@ -493,6 +499,7 @@ class LauncherViewModel(
             when (result) {
                 is NewChatResult.Started -> {
                     _starts.update { all -> all.filterValues { it.startedAs == null } + (start.id to placed.copy(startedAs = result.chatId)) }
+                    connectors?.started(ws, entry.name, result.connectors)
                     lastPicks.save(ws.hostId, l.projectId, picks.withoutRisk())
                 }
                 is NewChatResult.Failed -> {
@@ -614,6 +621,7 @@ class LauncherViewModel(
             ).with(menus),
             computerName = facts.computer,
             branch = facts.branch,
+            connectors = menus.connectors?.inUse.orEmpty().map { LauncherConnector(it.id, it.name, it.logo) },
         )
     }
 

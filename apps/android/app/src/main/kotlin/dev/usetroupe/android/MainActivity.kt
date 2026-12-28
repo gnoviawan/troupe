@@ -30,6 +30,7 @@ import dev.usetroupe.android.nav.computerRows
 import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.ConnectionReport
+import dev.usetroupe.android.ui.ConnectorsViewModel
 import dev.usetroupe.android.ui.FilesViewModel
 import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.HomeViewModel
@@ -39,6 +40,7 @@ import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellMapping
 import dev.usetroupe.android.ui.ShellViewModel
 import dev.usetroupe.android.ui.TerminalViewModel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.combine
@@ -67,12 +69,16 @@ class MainActivity : ComponentActivity() {
             TroupeTheme(dark = dark) {
                 val hostsVm = viewModel { HostsViewModel(c.hosts, c.sessions, c.signIn, c.appState, offlineChats = c.offlineChats, deviceName = c.deviceName) }
                 val computerName = remember { combine(c.hosts.hosts, c.sessions.activeHostId) { hosts, id -> hosts?.firstOrNull { it.hostId == id }?.name } }
+                val connectorsVm = viewModel { ConnectorsViewModel(c.sessions) }
+                LaunchedEffect(connectorsVm, dark) { connectorsVm.follow(dark) }
+                LaunchedEffect(connectorsVm) { followSignIns(connectorsVm) }
                 val launcherVm = viewModel {
                     LauncherViewModel(
                         c.sessions,
                         computerName = computerName,
                         lastPicks = c.launchPicks,
                         drafts = c.drafts,
+                        connectors = connectorsVm,
                     )
                 }
                 val shellVm = viewModel { ShellViewModel(c.sessions, c.hosts, c.appState, starts = launcherVm.starts) }
@@ -81,9 +87,17 @@ class MainActivity : ComponentActivity() {
                     shell = shellVm,
                     home = viewModel { HomeViewModel(c.sessions, shellVm.state, shellVm.projectChanges, shellVm.failures) },
                     chat = viewModel {
-                        ChatViewModel(c.sessions, c.appState, starts = launcherVm.starts, drafts = c.drafts, computerName = computerName)
+                        ChatViewModel(
+                            c.sessions,
+                            c.appState,
+                            starts = launcherVm.starts,
+                            drafts = c.drafts,
+                            computerName = computerName,
+                            connectors = connectorsVm,
+                        )
                     },
                     launcher = launcherVm,
+                    connectors = connectorsVm,
                     settings = viewModel {
                         SettingsViewModel(
                             settings = c.settings,
@@ -119,6 +133,16 @@ class MainActivity : ComponentActivity() {
                         onExit = { moveTaskToBack(true) },
                     )
                 }
+            }
+        }
+    }
+
+    /** Opens the sign-in page of a connector, and comes back in front of the browser when it is done. */
+    private fun CoroutineScope.followSignIns(connectors: ConnectorsViewModel) {
+        launch { connectors.signInPages.collect(::openCustomTab) }
+        launch {
+            connectors.signedIn.collect {
+                startActivity(Intent(this@MainActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             }
         }
     }

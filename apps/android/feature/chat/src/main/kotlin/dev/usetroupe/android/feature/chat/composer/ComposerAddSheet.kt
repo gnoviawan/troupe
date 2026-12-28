@@ -17,6 +17,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +45,11 @@ import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
+import dev.usetroupe.android.feature.chat.connectors.ChatConnectorsUi
+import dev.usetroupe.android.feature.chat.connectors.ConnectorEvent
+import dev.usetroupe.android.feature.chat.connectors.ConnectorsPage
+import dev.usetroupe.android.feature.chat.connectors.ConnectorsRow
+import dev.usetroupe.android.feature.chat.connectors.RestartFooter
 
 /**
  * "Add": what a message can carry besides its words. The camera and the phone's latest photos are on
@@ -65,6 +72,10 @@ internal fun AddToChatSheet(
     val page = assist.local.page
     // A sheet that was pulled down opens on its first view again.
     LaunchedEffect(visible) { if (!visible && page != null) onAssist(AssistEvent.OpenPage(null)) }
+    // The page goes back to the first view as the sheet closes, and the footer must not leave before the sheet.
+    val shownPage = remember { mutableStateOf(page) }.apply { if (visible) value = page }.value
+    val restart = (assist.connectors?.takeIf { shownPage == AddPage.Connectors && it.viewOnly == null }?.chat as? ChatConnectorsUi.Previous)?.restart
+    val onConnectors: (ConnectorEvent) -> Unit = { onAssist(AssistEvent.Connectors(it)) }
     val picked = (recent.photos as? RecentPhotos.Shown)?.photos?.count { it.id in attached } ?: 0
     TroupeMobileSheet(
         visible = visible,
@@ -74,22 +85,27 @@ internal fun AddToChatSheet(
         onBack = { onAssist(AssistEvent.OpenPage(null)) },
         bodyPadding = PaddingValues(),
         bodySpacing = 0.dp,
-        footer = if (picked == 0 || page != null) {
-            null
-        } else {
-            {
-                TroupeButton(
-                    text = if (picked == 1) "Add 1 photo" else "Add $picked photos",
-                    onClick = onDismiss,
-                    size = TroupeButtonSize.Phone,
-                    modifier = Modifier.fillMaxWidth().testTag("attach-done"),
-                )
+        footer = when {
+            restart != null -> {
+                { RestartFooter(restart, onConnectors) }
+            }
+            picked == 0 || page != null -> null
+            else -> {
+                {
+                    TroupeButton(
+                        text = if (picked == 1) "Add 1 photo" else "Add $picked photos",
+                        onClick = onDismiss,
+                        size = TroupeButtonSize.Phone,
+                        modifier = Modifier.fillMaxWidth().testTag("attach-done"),
+                    )
+                }
             }
         },
     ) { route ->
         when (route?.let(AddPage::valueOf)) {
             null -> FirstView(recent, attached, enabled, assist, onPick, onAssist)
             AddPage.Mention -> MentionPage(assist, enabled, onAssist)
+            AddPage.Connectors -> assist.connectors?.let { ConnectorsPage(it, assist.computerName ?: "this computer", enabled, onConnectors) }
             AddPage.Skills -> SkillsPage(assist, enabled, onAssist)
             AddPage.Tools -> ToolsPage(enabled, onAssist)
         }
@@ -133,6 +149,7 @@ private fun FirstView(
         onClick = { open(AddPage.Mention) },
         modifier = Modifier.testTag("attach-mention"),
     )
+    assist.connectors?.let { ConnectorsRow(it, enabled) { open(AddPage.Connectors) } }
     SheetRow(
         title = AddPage.Skills.title,
         icon = TroupeIcons.Sparkles,

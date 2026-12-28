@@ -408,6 +408,7 @@ class AgentSwitches(
         )
         val created = createReply.okOrNull() ?: return fail(chat.id, target, attempt, SwitchStep.Session, createReply, flow)
         val next = created.sessionId
+        connectors?.gave(next, agentId, launch)
 
         step(SwitchStep.Configured)
         picker.seed(next, agentId, created.models, created.modes, created.configOptions)

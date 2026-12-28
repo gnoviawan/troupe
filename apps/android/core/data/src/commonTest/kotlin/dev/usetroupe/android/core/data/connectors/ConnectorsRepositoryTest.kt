@@ -276,6 +276,35 @@ class ConnectorsRepositoryTest : PlatformTest() {
         assertEquals(listOf("http"), launch.await().ids)
     }
 
+    @Test
+    fun `a computer that does not answer holds a start for five seconds when the list is known`() = runTest {
+        val store = StoreScript(link, list(FILES, API))
+        val repository = repository()
+        store.watch()
+        runCurrent()
+        link.hold(WsRequestType.StoreRead)
+        val before = testScheduler.currentTime
+
+        val launch = repository.forLaunch(null)
+
+        assertEquals(5_000, testScheduler.currentTime - before)
+        assertEquals(listOf("stdio", "http"), launch.ids)
+        assertFalse(launch.listUnread)
+    }
+
+    @Test
+    fun `a connector that was just turned off stays out while its change waits for the computer`() = runTest {
+        val store = StoreScript(link, list(FILES, API))
+        val repository = repository()
+        store.watch()
+        runCurrent()
+        link.hold(WsRequestType.StoreRead)
+        backgroundScope.launch { repository.setEnabled("stdio", false) }
+        runCurrent()
+
+        assertEquals(listOf("http"), repository.forLaunch(null).ids)
+    }
+
     /** `acp-mcp-persistence.test.ts` `selects enabled supported transports and reports unsupported servers`. */
     @Test
     fun `a chat gets what is on and its agent can use`() = runTest(UnconfinedTestDispatcher()) {
