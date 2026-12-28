@@ -180,6 +180,42 @@ async fn work_that_goes_on_is_named_each_time_and_its_end_once() {
     assert_eq!(times(&ana, "your work on \"Call them\" did not finish"), 2);
 }
 
+/// A person stops the turn, perhaps before the agent kept the prompt.
+#[tokio::test]
+async fn a_stopped_turn_leaves_the_news_for_the_next() {
+    let host = quiet();
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    let ana = host.agent("ana", vec![FakeTurn::Stop(StopReason::Cancelled)]);
+    host.did_elsewhere("Is it paid?");
+    for times_told in [1, 2, 2] {
+        assert!(host.asks_ana().await);
+        assert_eq!(times(&ana, BLOCK), times_told);
+    }
+}
+
+/// The host cuts the turn off and goes on with it on another account.
+#[tokio::test]
+async fn an_answer_that_goes_on_after_a_limit_is_not_told_the_news_twice() {
+    let host = quiet();
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    let ana = host.agent("ana", vec![FakeTurn::Stop(StopReason::Cancelled)]);
+    host.did_elsewhere("Is it paid?");
+    assert!(host.asks_ana().await);
+    let blocks = vec![ContentBlock::Text(TextContent::new("Go on"))];
+    let request = PromptTurnRequest {
+        agent_id: agent_of("ana"),
+        session_id: SessionId(chat_of("ana")),
+        content: blocks.clone(),
+        record_content: blocks,
+        turn_id: Some("claude-limit-1".to_string()),
+        origin: TurnOrigin::Host,
+    };
+    let went_on = run_prompt_turn(&host.acp, &host.relay, request).await;
+    assert!(went_on.is_ok());
+    assert_eq!(times(&ana, "Go on"), 1);
+    assert_eq!(times(&ana, BLOCK), 1);
+}
+
 /// The agent may not have what it was told: it did not take the turn, or the
 /// turn failed.
 #[tokio::test]

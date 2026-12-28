@@ -554,7 +554,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_group_delete" => handle_crew_group_delete(id, &req.payload),
         "crew_turn_steps" => super::crew_steps::handle_crew_turn_steps(id, &req.payload).await,
         "crew_group_messages" => super::crew_rooms::handle_crew_rooms(id, &req),
-        "crew_group_file" => super::crew_rooms::handle_crew_rooms(id, &req),
+        "crew_group_file" => super::crew_rooms::take_group_file(id, req.payload).await,
         "crew_group_send" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_group_mark_read" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_message_take_back" => super::crew_rooms::handle_crew_rooms(id, &req),

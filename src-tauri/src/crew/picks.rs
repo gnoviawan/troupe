@@ -10,7 +10,8 @@
 //!   answered [`PromptTurnError::NotOwned`], as for any chat whose agent
 //!   stopped, so that whoever sent it opens the chat again. While the agent
 //!   still works on something it is left alone. The turn then waits if an app
-//!   was taken away, and goes on if one was only added.
+//!   was taken away, and goes on if one was only added. In the personal chat it
+//!   is a person who waits, and is told why.
 //! - **Model and options.** Only what the member's record changed since the
 //!   chat was given it ([`super::given`]). What a person picked in the chat
 //!   stays until the member's own choice for that option changes afterwards.
@@ -247,11 +248,28 @@ async fn is_quiet(acp: &AcpManager, agent: &AgentId, chat: &SessionId) -> bool {
     !activity.has_evidence() && !acp.is_host_moving(&chat.0)
 }
 
+/// The turn is tried again later.
+fn busy(chat: &SessionId) -> PromptTurnError {
+    PromptTurnError::Busy {
+        session_id: chat.0.clone(),
+    }
+}
+
 /// Takes `chat` off its agent. Whoever sent the turn opens it again.
 async fn close(acp: &AcpManager, agent: &AgentId, chat: &SessionId) -> PromptTurnError {
-    match release(acp, agent, chat, "crew-picks").await {
-        Ok(()) => PromptTurnError::NotOwned,
-        Err(why) => PromptTurnError::Failed(why),
+    let Err(why) = release(acp, agent, chat, "crew-picks").await else {
+        return PromptTurnError::NotOwned;
+    };
+    log::warn!(
+        "[crew-picks] chat {} stays on its agent: {}",
+        redact_session_id(&chat.0),
+        scrub(&why, chat)
+    );
+    // Only the personal chat shows the reason to a person.
+    if super::is_place_chat(&chat.0) {
+        busy(chat)
+    } else {
+        PromptTurnError::Failed(why)
     }
 }
 
@@ -300,7 +318,12 @@ async fn give_sign_in(
             redact_session_id(&chat.0),
             member.id
         );
-        moved = Err(close(acp, agent, chat).await);
+        let closed = close(acp, agent, chat).await;
+        if !matches!(closed, PromptTurnError::NotOwned) {
+            // The agent on the old one still has it, so the next turn tries again.
+            return Err(closed);
+        }
+        moved = Err(closed);
     }
     // Last: a turn that is stopped halfway tries again.
     given.sign_in = picked.number;
@@ -335,11 +358,7 @@ async fn give_apps(
     if acp.is_claude(agent) {
         match acp.reopen_with_member_apps(agent, chat).await {
             Ok(()) => return Ok(()),
-            Err(NoAskRules::Reopening) => {
-                return Err(PromptTurnError::Busy {
-                    session_id: chat.0.clone(),
-                })
-            }
+            Err(NoAskRules::Reopening) => return Err(busy(chat)),
             Err(NoAskRules::Working(_)) => {}
             Err(NoAskRules::NotReopened(why)) => log::warn!(
                 "[crew-picks] chat {} did not open again for other apps: {}",
@@ -351,6 +370,9 @@ async fn give_apps(
     // Without an app that was added it can still answer.
     let is_taken = acp.apps_now(agent, chat) == AppsNow::Taken;
     let is_used = is_used(acp, &chat.0);
+    // Its turns are the queue's, which tries again, whoever wrote them.
+    let is_place_chat = super::is_place_chat(&chat.0);
+    let is_queued = origin == TurnOrigin::Host || is_place_chat;
     if (is_used || is_taken) && is_quiet(acp, agent, chat).await {
         log::info!(
             "[crew-picks] chat {} of member {} opens again for other apps",
@@ -358,32 +380,33 @@ async fn give_apps(
             member.id
         );
         let closed = close(acp, agent, chat).await;
-        return Err(match origin {
-            TurnOrigin::User if !is_used => PromptTurnError::Failed(format!(
+        return Err(match closed {
+            // The next try begins a new chat: this one is gone with its agent.
+            PromptTurnError::NotOwned if !is_used && is_place_chat => busy(chat),
+            closed if is_used || is_queued => closed,
+            _ => PromptTurnError::Failed(format!(
                 "The apps of {name} changed before the first message. Open {name} again, then \
                  send it.",
                 name = member.name
             )),
-            _ => closed,
         });
     }
     if !is_taken {
         return Ok(());
     }
     log::info!(
-        "[crew-picks] chat {} of member {} still works with an app that was taken away",
+        "[crew-picks] chat {} of member {} still works, so it keeps an app that was taken away",
         redact_session_id(&chat.0),
         member.id
     );
-    Err(match origin {
-        TurnOrigin::Host => PromptTurnError::Busy {
-            session_id: chat.0.clone(),
-        },
-        TurnOrigin::User => PromptTurnError::Failed(format!(
-            "{} still does something in the background with an app you took away. Stop that, or \
-             wait until it is done, then send again.",
+    Err(if is_queued {
+        busy(chat)
+    } else {
+        PromptTurnError::Failed(format!(
+            "{} still does something in the background, so its apps can't change yet. Stop that, \
+             or wait until it is done, then send again.",
             member.name
-        )),
+        ))
     })
 }
 

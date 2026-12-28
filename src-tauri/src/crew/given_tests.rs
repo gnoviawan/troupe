@@ -1,4 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+use serde_json::json;
+
 use super::*;
 use crate::crew::test_member;
 
@@ -56,6 +58,38 @@ fn a_new_host_knows_what_the_chats_were_given() {
     let mut hired_again = raka.clone();
     hired_again.created_at = 8;
     assert_eq!(second.sign_in(&hired_again), None);
+}
+
+/// A newer version may have written the file.
+#[test]
+fn an_entry_that_cannot_be_read_costs_only_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut known = state("own");
+    let mut mia = test_member("mia");
+    mia.chat_id = Some("hers".to_string());
+    mia.created_at = 7;
+    known.members.push(mia);
+    let file = json!({
+        "chats": { "own": { "model": 3 }, "hers": { "model": "big", "signIn": 2 } },
+        "signIns": {
+            "raka": { "number": 1, "hire": 7, "provider": "claude", "account": "work" },
+            "mia": { "number": 2, "hire": 7, "provider": "newer", "account": "work" },
+        },
+    });
+    std::fs::write(dir.path().join(FILE_NAME), file.to_string()).unwrap();
+
+    let chats = GivenChats::open(dir.path(), &known);
+    assert_eq!(chats.get("own"), None);
+    assert_eq!(chats.get("hers").unwrap().model.as_deref(), Some("big"));
+    let [raka, mia] = &known.members[..] else {
+        panic!("two members");
+    };
+    let picked = chats.sign_in(raka).unwrap();
+    assert_eq!(picked.account.as_deref(), Some("work"));
+    assert_eq!(chats.sign_in(mia), None);
+    // The next pick is newer than what her chat has.
+    chats.put_sign_in(mia, "elsewhere", Provider::Codex, None);
+    assert_eq!(chats.sign_in(mia).unwrap().number, 3);
 }
 
 #[test]

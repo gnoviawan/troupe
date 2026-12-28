@@ -8,7 +8,7 @@ use super::harmless::{is_plain_argument, known_tool, FileArguments, KnownTool};
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
 use super::tool_name::{bare_delete_verb, deletes, deletes_as, on_public_network, posts_as, posts_publicly, word_parts};
-use super::{CrewError, CrewMember, CrewStore};
+use super::{CrewError, CrewMember, CrewState, CrewStore};
 use crate::acp::approval_reach::{listed_asking_mode, setup_asks_less, unsets_a_known_mode, StartSetup};
 use crate::acp::orchestrator::SubagentApprovals;
 
@@ -440,6 +440,24 @@ pub(super) fn asks_less(stored: Option<&CrewMember>, member: &CrewMember, rules:
         && member.mcp_servers.iter().any(|app| stored.is_none_or(|stored| !stored.mcp_servers.contains(app)))
 }
 
+/// Where in `crew` the rule for `request` is. A new one is switched off.
+fn rule_for(crew: &mut CrewState, request: &ApprovalRequest, label: &str, device: Option<String>, offered: bool) -> Result<usize, CrewError> {
+    let member = request.member_id.as_ref().filter(|id| crew.member(id).is_some())
+        .cloned().ok_or_else(|| CrewError::Invalid("request has no current crew member".into()))?;
+    if request.tool_name.is_none() && request.mcp_server.is_none() {
+        return Err(CrewError::Invalid("request has no recognizable tool or MCP server".into()));
+    }
+    let label = label.trim();
+    if label.is_empty() || label.len() > 512 { return Err(CrewError::Invalid("label must contain 1 to 512 bytes".into())); }
+    let matcher = RuleMatch::of(request);
+    if let Some(at) = crew.rules.iter().position(|r| r.member_id == member && r.matcher == matcher) {
+        return Ok(at);
+    }
+    if crew.rules.len() >= 1000 { return Err(CrewError::Invalid("too many approval rules".into())); }
+    crew.rules.push(ApprovalRule { id: uuid::Uuid::new_v4().to_string(), member_id: member, label: label.into(), matcher, created_at: now_ms(), created_by_device: device, uses: 0, last_used_at: None, enabled: false, offered });
+    Ok(crew.rules.len() - 1)
+}
+
 impl CrewStore {
     /// The member on the crew the first of `chats` that is a member's chat
     /// belongs to. When that member left, nobody's policy counts: see
@@ -479,22 +497,28 @@ impl CrewStore {
         self.save_rule(request, label.unwrap_or(&request.title), device, false)
     }
 
-    /// The answer that came with [`Self::rule_from_request`] did not count, so
-    /// neither does its rule: `made` goes, or is again as it was `before`. A
-    /// rule that somebody changed or deleted since stays as they left it.
-    pub fn take_rule_back(&self, made: &ApprovalRule, before: Option<&ApprovalRule>) -> Result<(), CrewError> {
+    /// Saves the rule of an answer that is still to be given, switched off: a
+    /// rule that cannot be saved answers nothing, and one whose answer does not
+    /// count lets nothing through. [`Self::rule_from_request`] turns it on. One
+    /// that is there already stays as it is. Answers the id of a new one.
+    pub fn save_rule_off(&self, request: &ApprovalRequest, label: Option<&str>, device: Option<String>) -> Result<Option<String>, CrewError> {
         let _writer = self.writer.lock();
         let mut next = self.prepare()?;
-        let made_so = |r: &ApprovalRule| r.id == made.id && r.enabled == made.enabled && r.offered == made.offered;
-        let Some(at) = next.rules.iter().position(made_so) else { return Ok(()); };
-        if let Some(before) = before {
-            next.rules[at].enabled = before.enabled;
-            next.rules[at].offered = before.offered;
-        } else {
-            next.rules.remove(at);
-        }
+        let known = next.rules.len();
+        let at = rule_for(&mut next, request, label.unwrap_or(&request.title), device, false)?;
+        if at < known { return Ok(None); }
+        let id = next.rules[at].id.clone();
         self.finish(next)?;
-        log::info!("[crew-approvals] rule taken back: its request was not answered");
+        Ok(Some(id))
+    }
+
+    /// The answer of [`Self::save_rule_off`] did not count, so its new rule goes,
+    /// unless somebody turned it on since.
+    pub fn drop_rule_left_off(&self, id: &str) -> Result<(), CrewError> {
+        let _writer = self.writer.lock();
+        let mut next = self.prepare()?;
+        next.rules.retain(|r| r.id != id || r.enabled);
+        self.finish(next)?;
         Ok(())
     }
 
@@ -502,24 +526,11 @@ impl CrewStore {
     /// lock held.
     pub(super) fn save_rule(&self, request: &ApprovalRequest, label: &str, device: Option<String>, offered: bool) -> Result<ApprovalRule, CrewError> {
         let mut next = self.prepare()?;
-        let member = request.member_id.as_ref().filter(|id| next.member(id).is_some())
-            .cloned().ok_or_else(|| CrewError::Invalid("request has no current crew member".into()))?;
-        if request.tool_name.is_none() && request.mcp_server.is_none() {
-            return Err(CrewError::Invalid("request has no recognizable tool or MCP server".into()));
-        }
-        let label = label.trim();
-        if label.is_empty() || label.len() > 512 { return Err(CrewError::Invalid("label must contain 1 to 512 bytes".into())); }
-        let matcher = RuleMatch::of(request);
-        let rule = if let Some(rule) = next.rules.iter_mut().find(|r| r.member_id == member && r.matcher == matcher) {
-            rule.enabled = true;
-            rule.offered &= offered;
-            rule.clone()
-        } else {
-            if next.rules.len() >= 1000 { return Err(CrewError::Invalid("too many approval rules".into())); }
-            let rule = ApprovalRule { id: uuid::Uuid::new_v4().to_string(), member_id: member, label: label.into(), matcher, created_at: now_ms(), created_by_device: device, uses: 0, last_used_at: None, enabled: true, offered };
-            next.rules.push(rule.clone());
-            rule
-        };
+        let at = rule_for(&mut next, request, label, device, offered)?;
+        let rule = &mut next.rules[at];
+        rule.enabled = true;
+        rule.offered &= offered;
+        let rule = rule.clone();
         self.finish(next)?;
         log::info!("[crew-approvals] rule enabled from request");
         Ok(rule)

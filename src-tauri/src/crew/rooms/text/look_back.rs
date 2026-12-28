@@ -32,6 +32,8 @@ pub struct Listed<'a> {
     pub pieces: &'a [Piece],
     /// What may hold a secret, so nobody looked for the words in it.
     pub kept_back: usize,
+    /// Answers the host cannot say what they were for.
+    pub unknown: usize,
     /// Up to when the look got, `None` when nothing older is left.
     pub reached: Option<i64>,
     /// A chat of the member could not be read.
@@ -71,6 +73,13 @@ pub fn list_text(crew: &CrewState, here: &Place, found: &Listed<'_>, now: i64) -
         1 => body.push_str("1 is left out because it may hold a password or a key.\n"),
         n => body.push_str(&format!(
             "{n} are left out because they may hold a password or a key.\n"
+        )),
+    }
+    match found.unknown {
+        0 => {}
+        1 => body.push_str("1 answer is left out because Troupe cannot tell what it was for.\n"),
+        n => body.push_str(&format!(
+            "{n} answers are left out because Troupe cannot tell what they were for.\n"
         )),
     }
     if found.is_partial {

@@ -203,6 +203,17 @@ struct Found<'a> {
     /// When what may hold a secret was said. It counts whatever the words are,
     /// so nobody finds out by them what is in it.
     kept_back: Vec<i64>,
+    /// When an answer was given that nobody can say what it was for. It counts
+    /// whatever the words are too.
+    unknown: Vec<i64>,
+}
+
+/// Why something said in a chat of the member is no piece.
+enum NotTold {
+    /// The transcripts have it, it is a group's, or it is what looks.
+    NotHere,
+    /// The host cannot tell what the answer was for, so it may be a group's.
+    Unknown,
 }
 
 impl<'a> Found<'a> {
@@ -212,6 +223,7 @@ impl<'a> Found<'a> {
             words,
             pieces: Vec::new(),
             kept_back: Vec::new(),
+            unknown: Vec::new(),
         }
     }
 
@@ -323,30 +335,36 @@ impl RoomsEngine {
         saved
     }
 
-    /// `None` for a turn that is or may be a group's, or that the transcripts
-    /// have, and for the turn that looks.
-    fn piece_of(&self, looker: &Looker, chat: &str, place: Place, talk: Talk) -> Option<Piece> {
+    fn piece_of(
+        &self,
+        looker: &Looker,
+        chat: &str,
+        place: Place,
+        talk: Talk,
+    ) -> Result<Piece, NotTold> {
+        let at = said_at(&talk);
         let turn = talk.turn.as_deref();
         let is_running = turn.is_some() && self.sink.running_turn(chat).as_deref() == turn;
         let is_sent = matches!(talk.origin.as_deref(), Some("group" | "handoff"));
         let has_entry = is_sent || turn.is_some_and(|turn| self.has_entry(chat, turn));
         if has_entry || (is_running && chat == looker.chat) {
-            return None;
+            return Err(NotTold::NotHere);
         }
         let for_whom = turn.map_or(WorkFor::NoGroup, |turn| {
             work_for(Some(self), Some(self.crew.as_ref()), turn)
         });
         let asked = match for_whom {
-            WorkFor::Group(_) | WorkFor::Unknown => return None,
+            WorkFor::Unknown if talk.said.is_some() => return Err(NotTold::Unknown),
+            WorkFor::Group(_) | WorkFor::Unknown => return Err(NotTold::NotHere),
             WorkFor::Alone => AskedBy::Nobody,
             // The host went on with it, so what was asked is the host's.
             WorkFor::Teammates(_) => AskedBy::Unknown(Some(talk.asked)),
             WorkFor::NoGroup if talk.origin.is_some() => AskedBy::Unknown(Some(talk.asked)),
             WorkFor::NoGroup => AskedBy::User(talk.asked),
         };
-        Some(Piece {
-            id: PieceId::talk(&place, talk.seq)?,
-            at: i64::try_from(talk.at).unwrap_or(i64::MAX),
+        Ok(Piece {
+            id: PieceId::talk(&place, talk.seq).ok_or(NotTold::NotHere)?,
+            at,
             place,
             by: By::Itself,
             state: if is_running {
@@ -385,13 +403,20 @@ impl RoomsEngine {
         let mut talks = saved.talks;
         talks.sort_by_key(|(_, _, talk)| std::cmp::Reverse(talk.at));
         for (chat, place, talk) in talks {
-            let Some(piece) = self.piece_of(looker, &chat, place, talk) else {
+            let at = said_at(&talk);
+            if at >= before {
                 continue;
-            };
-            let at = piece.at;
-            if at < before && said.add(piece).is_break() {
-                reached = reached.max(Some(at));
-                break;
+            }
+            let is_wanted = wanted.has(&place);
+            match self.piece_of(looker, &chat, place, talk) {
+                Ok(piece) => {
+                    if said.add(piece).is_break() {
+                        reached = reached.max(Some(at));
+                        break;
+                    }
+                }
+                Err(NotTold::Unknown) if is_wanted => said.unknown.push(at),
+                Err(NotTold::Unknown | NotTold::NotHere) => {}
             }
         }
         // Both have all there is down to here.
@@ -405,6 +430,7 @@ impl RoomsEngine {
         let found = Listed {
             pieces: &pieces,
             kept_back: kept_back.filter(|at| **at >= since).count(),
+            unknown: said.unknown.iter().filter(|at| **at >= since).count(),
             reached,
             is_partial: saved.is_partial && wanted.may_have(None),
             words: &words,
@@ -431,7 +457,7 @@ impl RoomsEngine {
             }
             PieceId::Talk(..) => saved.talks.into_iter().find_map(|(chat, place, talk)| {
                 let is_it = PieceId::talk(&place, talk.seq) == Some(id);
-                is_it.then(|| self.piece_of(looker, &chat, place, talk))?
+                is_it.then(|| self.piece_of(looker, &chat, place, talk).ok())?
             }),
         };
         let piece = piece.ok_or(LookBackError::NoPiece)?;
@@ -469,6 +495,10 @@ impl RoomsEngine {
         }
         Ok(())
     }
+}
+
+fn said_at(talk: &Talk) -> i64 {
+    i64::try_from(talk.at).unwrap_or(i64::MAX)
 }
 
 /// The words to look for, in lower case.

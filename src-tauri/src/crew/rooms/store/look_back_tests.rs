@@ -2,7 +2,7 @@
 //! What of the transcripts a member finds, and where a turn says it looked.
 
 use super::*;
-use crate::crew::rooms::model::{End, Target};
+use crate::crew::rooms::model::{Cause, End, NewTurn, Target, Waiting};
 use crate::crew::rooms::store::{TakeBack, DB_FILE_NAME};
 
 const GROUP: &str = "launch";
@@ -120,6 +120,42 @@ fn a_message_this_chat_was_not_told_of_is_not_found() {
     assert!(matches!(kept, TakeBack::Read(_)), "{kept:?}");
 }
 
+/// The chat for the group is opened, which may take a while, and then turns out
+/// to be busy. A look from another chat must not have read the message out.
+#[test]
+fn a_turn_no_chat_has_taken_yet_is_not_found() {
+    let (store, _dir) = store();
+    let entries = store.post(GROUP, "Oops", &[], vec![target("ana")], None, 10);
+    let entries = entries.unwrap();
+    let turn = entries[1].id();
+    store.claim(turn, 11).unwrap().unwrap();
+    let home = ana("ana-home", None);
+    assert!(found(&store, home).is_empty());
+    let asked_for = store.piece(home, entries[1].seq(), |_| true);
+    assert_eq!(asked_for.unwrap(), None);
+    store.requeue(turn, Waiting::Busy, 12).unwrap().unwrap();
+    let gone = store.take_back(GROUP, entries[0].id(), 13).unwrap();
+    assert!(matches!(gone, TakeBack::Gone(_)), "{gone:?}");
+}
+
+/// Ana answers a message, and what she asked ben for it comes back meanwhile.
+#[test]
+fn a_message_that_was_read_is_found_while_another_turn_waits_on_it() {
+    let (store, _dir) = store();
+    let turn = runs(&store, "One?", "ana", "ana-launch", 10);
+    let here = ana("ana-launch", Some(GROUP));
+    let replies = NewTurn {
+        cause: Cause::Replies,
+        ..NewTurn::on_message(GROUP, &turn.request_id, target("ana"))
+    };
+    let again = NewTurn::again(&turn, target("ana"), None);
+    for waits in [replies, again] {
+        store.queue(&waits, 20).unwrap();
+        let said = found(&store, here);
+        assert!(said.iter().any(|piece| piece.by == By::User));
+    }
+}
+
 /// The host had no place for its agent, so the member never heard of it.
 #[test]
 fn a_turn_that_never_began_is_not_found() {
@@ -158,6 +194,28 @@ fn a_look_can_break_off_and_go_on_from_there() {
     assert_eq!(take_two(4), Some(2));
     assert_eq!(take_two(2), None);
     assert_eq!(seen, [5, 4, 3, 2, 1]);
+}
+
+/// The queue and every open group wait for the store. Whoever looks reads long
+/// texts for secrets meanwhile.
+#[test]
+fn a_look_through_many_entries_leaves_the_store_to_others_in_between() {
+    let (store, _dir) = store();
+    let many = i64::try_from(2 * BATCH).unwrap() + 1;
+    for at in 1..=many {
+        answered(&store, "Go", "ana", at);
+    }
+    let mut seen = Vec::new();
+    let look = |piece: Piece| {
+        assert!(!store.db.is_locked());
+        // Others go on meanwhile.
+        answered(&store, "New", "ana", many + 1);
+        seen.push(piece.at);
+        ControlFlow::Continue(())
+    };
+    let reached = store.look_back(ana("ana-home", None), many + 1, |_| true, look);
+    assert_eq!(reached.unwrap(), None);
+    assert_eq!(seen, (1..=many).rev().collect::<Vec<_>>());
 }
 
 #[test]

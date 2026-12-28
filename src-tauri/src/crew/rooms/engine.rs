@@ -138,6 +138,8 @@ pub struct RoomsEngine {
     uncleared: Mutex<HashSet<String>>,
     /// Deletes the chats of groups that are gone.
     deleting: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Removes the files whose message is gone.
+    removing: Mutex<files::Removing>,
 }
 
 impl RoomsEngine {
@@ -173,6 +175,7 @@ impl RoomsEngine {
             unsaved: Mutex::default(),
             uncleared: Mutex::default(),
             deleting: Mutex::default(),
+            removing: Mutex::default(),
         });
         engine.sink.attach(&engine);
         let weak = Arc::downgrade(&engine);
@@ -422,15 +425,6 @@ impl RoomsEngine {
             return Err(RoomError::TurnNotFound);
         }
         Ok(self.stop(Scope::Request(id))?)
-    }
-
-    /// What was just stored for a group that was deleted meanwhile goes.
-    fn keep_only_in_a_group(&self, group: &str) -> Result<(), RoomError> {
-        if self.crew.state().group(group).is_some() {
-            return Ok(());
-        }
-        self.clear_group(&mut self.uncleared.lock(), group);
-        Err(CrewError::UnknownGroup(group.to_string()).into())
     }
 
     /// Ends the open turns of `scope` that `end` has an end for, and stops

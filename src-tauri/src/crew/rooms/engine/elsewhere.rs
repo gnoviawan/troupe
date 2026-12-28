@@ -19,8 +19,8 @@ pub(crate) struct News {
 }
 
 impl News {
-    /// The turn is over and the agent had it. Until then nothing is noted, so
-    /// a turn that failed or was cut off is told again rather than not at all.
+    /// The turn is over and ended by itself, so the agent had it. After any other
+    /// end the next one is told again rather than not at all.
     pub(crate) fn told(self) {
         let Some(until) = self.until else {
             return;

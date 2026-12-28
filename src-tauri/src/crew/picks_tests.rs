@@ -13,7 +13,7 @@ use super::super::chat::{open_member_chat, open_place_chat};
 use super::super::model::MemberId;
 use super::super::{installed_for_test, post, CrewGroup};
 use super::*;
-use crate::acp::chat_turn::{live_owner, owner_for_send};
+use crate::acp::chat_turn::{live_owner, owner_for_send, start_text_turn};
 use crate::acp::claude_limit::real_loop_tests::Host;
 use crate::acp::config::AgentConfig;
 use crate::acp::manager::real_loop_tests::{find_python, MOCK_AGENT};
@@ -296,9 +296,10 @@ async fn a_chat_that_works_with_an_app_taken_away_gets_no_turn_until_it_is_done(
     save(&crew, id, |member| apps(member, &[])).await;
     match crew.turn(&chat, "mode").await {
         Err(PromptTurnError::Failed(why)) => {
-            assert!(
-                why.starts_with("Member picks-busy still does something"),
-                "{why}"
+            assert_eq!(
+                why,
+                "Member picks-busy still does something in the background, so its apps can't \
+                 change yet. Stop that, or wait until it is done, then send again."
             );
         }
         other => panic!("the turn was not refused: {other:?}"),
@@ -306,6 +307,65 @@ async fn a_chat_that_works_with_an_app_taken_away_gets_no_turn_until_it_is_done(
     assert_eq!(crew.agent(&chat).await, agent);
     assert_eq!(reopened_with(&crew, &chat), [[""; 0]; 0]);
     crew.stop_agents().await;
+}
+
+/// A person's message in a group is the queue's, which has it wait and tries it
+/// again. Failed, it would say nothing of the command that is in the way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_in_a_group_waits_while_the_chat_works_with_an_app_taken_away() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let _rooms = crew.install_rooms();
+    install_apps(&crew);
+    let id = "picks-busy-group";
+    let one = |member: &mut CrewMember| {
+        just_does_it(member);
+        apps(member, &["notes-id"]);
+    };
+    let own = crew.hire(id, &[], one).await;
+    let (place, config) = (group_of(id), config_of(&crew, &own));
+    let group = open_in(&crew, id, &place, &config).await;
+    crew.turn(&group, "leave-open").await.unwrap();
+    let agent = crew.agent(&group).await;
+    save(&crew, id, |member| apps(member, &[])).await;
+
+    let sent = send_as_the_queue(&crew, id, &place, &config).await;
+    assert_eq!(sent.err(), Some(post::StartError::Busy));
+    assert_eq!(crew.agent(&group).await, agent);
+    assert_eq!(reopened_with(&crew, &group), [[""; 0]; 0]);
+    crew.stop_agents().await;
+}
+
+/// Sends a person's message to the chat of `member` for `place`, with one try,
+/// and waits for its end.
+async fn send_as_the_queue(
+    crew: &Crew,
+    member: &str,
+    place: &Place,
+    config: &AgentConfig,
+) -> Result<(), post::StartError> {
+    let (acp, relay, store) = (&crew.host.acp, &crew.host.relay, installed_for_test());
+    let member = MemberId::parse(member).unwrap();
+    let config = config.clone();
+    let resolve = move |_: &str| Some(config.clone());
+    let origin = TurnOrigin::User;
+    let opened = post::open(acp, &store, &member, place, &resolve, origin).await?;
+    let turn = post::Turn {
+        content: "ok".into(),
+        pictures: Vec::new(),
+        record: "ok".into(),
+        turn_id: format!("client-turn-{}", uuid::Uuid::new_v4()),
+        origin,
+        sent_for: None,
+        max_wait: Duration::ZERO,
+        still_wanted: None,
+    };
+    let never = CancellationToken::new();
+    let started = post::send(acp, relay, &store, &member, opened, turn, &never).await?;
+    let ran = crate::web::prompt_turn::complete_prompt_turn(acp, started.running.unwrap());
+    ran.await.unwrap();
+    Ok(())
 }
 
 /// What an agent that is not Claude does with another list of apps is not
@@ -351,25 +411,18 @@ async fn an_agent_that_cannot_change_its_apps_is_closed_between_the_turns() {
     assert_eq!(reopened_with(&crew, &own), [["notes"]]);
 
     // A message in the group does not fail on it, also when it may not wait.
-    let member = MemberId::parse(id).unwrap();
-    let origin = TurnOrigin::User;
-    let opened = post::open(acp, &store, &member, &place, &resolve, origin).await;
-    let turn = post::Turn {
-        content: "ok".into(),
-        pictures: Vec::new(),
-        record: "ok".into(),
-        turn_id: format!("client-turn-{}", uuid::Uuid::new_v4()),
-        origin,
-        sent_for: None,
-        max_wait: Duration::ZERO,
-        still_wanted: None,
-    };
-    let (relay, never) = (&crew.host.relay, CancellationToken::new());
-    let sent = post::send(acp, relay, &store, &member, opened.unwrap(), turn, &never).await;
-    let running = sent.expect("the turn starts").running.unwrap();
-    let ran = crate::web::prompt_turn::complete_prompt_turn(acp, running);
-    ran.await.unwrap();
+    let sent = send_as_the_queue(&crew, id, &place, &config).await;
+    assert_eq!(sent, Ok(()));
     assert_eq!(reopened_with(&crew, &group), [["notes"]]);
+
+    // Nor does what another chat sends.
+    crew.set(id, |member| apps(member, &["tasks-id"]));
+    let agent = crew.agent(&own).await;
+    soon(async || !acp.agent_activity(&agent).await.unwrap().has_evidence()).await;
+    let relay = &crew.host.relay;
+    let sent = start_text_turn(acp, relay, &agent, &own, "ok".into(), "mcp", "test").await;
+    assert!(sent.is_ok(), "{sent:?}");
+    assert_eq!(reopened_with(&crew, &own), [["notes"], ["tasks"]]);
 
     // The page of the member does not wait for a turn.
     let agent = crew.agent(&own).await;
@@ -500,5 +553,55 @@ async fn a_sign_in_a_person_picks_goes_to_the_other_chats_and_a_move_of_the_host
     picked_sign_in(&group.0, Provider::Claude, Some("default"));
     crew.turn(&own, "mode").await.unwrap();
     assert_eq!(account_of(&crew, &own).await, spare);
+    crew.stop_agents().await;
+}
+
+/// The agent of the chat has another one, so it is asked to close this one and
+/// may refuse. The chat still goes to the sign-in at a later turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_counts_as_given_only_once_the_old_agent_let_go_of_the_chat() {
+    let usage = [("default", 10.0), ("Spare", 10.0)];
+    let Some(host) = Host::start(&usage, "default").await else {
+        return;
+    };
+    let crew = Crew::on(host);
+    let _rooms = crew.install_rooms();
+    let id = "picks-account-kept";
+    // It answers the first close late and refuses the second.
+    let own = crew
+        .hire(id, &[("MOCK_CLOSE_HOLD", "1")], just_does_it)
+        .await;
+    let group = open_in(&crew, id, &group_of(id), &config_of(&crew, &own)).await;
+    crew.turn(&group, "mode").await.unwrap();
+    let agent = crew.agent(&group).await;
+    let acp = &crew.host.acp;
+    let other = acp.new_session(&agent, crew.host.cwd(), vec![]).await;
+    let other = other.unwrap().session_id;
+    let first = {
+        let (acp, agent) = (Arc::clone(acp), agent.clone());
+        tokio::spawn(async move { acp.close_session(&agent, other).await })
+    };
+    let closes = || {
+        let requests = crew.requests().into_iter();
+        requests
+            .filter(|(method, _)| method == "session/close")
+            .count()
+    };
+    soon(async || closes() == 1).await;
+
+    let spare = crew.host.accounts["Spare"].clone();
+    picked_sign_in(&own.0, Provider::Claude, Some(&spare));
+    let refused = crew.turn(&group, "mode").await;
+    assert!(
+        matches!(refused, Err(PromptTurnError::Busy { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(crew.agent(&group).await, agent);
+
+    let moves = crew.turn(&group, "mode").await;
+    assert!(matches!(moves, Err(PromptTurnError::NotOwned)), "{moves:?}");
+    let _ = first.await.unwrap();
+    crew.turn(&group, "mode").await.unwrap();
+    assert_eq!(account_of(&crew, &group).await, spare);
     crew.stop_agents().await;
 }

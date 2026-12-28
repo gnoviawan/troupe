@@ -21,27 +21,45 @@ async fn working() -> (Host, Turn, oneshot::Sender<()>) {
 
 #[tokio::test(start_paused = true)]
 async fn a_deleted_group_is_stopped_at_once_and_cleared_once_that_can_be_saved() {
-    let (host, _turn, _never) = working().await;
+    let (host, turn, _never) = working().await;
     let disk = fill_disk(host.dir.path());
     host.crew.delete_group(GROUP).unwrap();
     tokio::time::sleep(A_MOMENT).await;
     assert!(host.is_free("ana"), "cancelled");
-    let entries = || host.engine.store.page(GROUP, None, 10).unwrap().entries;
-    assert_eq!(entries().len(), 2);
+    let is_left = || host.engine.store.turn(&turn.id).unwrap().is_some();
+    assert!(is_left());
 
-    // The same id again does not bring the old entries back to work.
+    // The same id again does not bring the old entries back to work, and nobody
+    // reads them.
     host.crew
         .upsert_group(group(&["ana"], Some("ana")))
         .unwrap();
     assert_eq!(host.refusal("Hi", &[]), "CREW_ROOMS_UNAVAILABLE");
+    let state = host.engine.group_state(GROUP);
+    assert_eq!(state["entries"], json!([]));
+    let list = watch::groups_value(&host.crew, &host.engine.store);
+    let listed = &list["groups"][0];
+    assert_eq!(listed["groupId"], GROUP);
+    assert_eq!(
+        (&listed["running"], &listed["lastAt"]),
+        (&json!(0), &json!(0))
+    );
+    assert_eq!(listed["saidRev"], 0);
+    let own = chat_of("ana");
+    let looks = Arc::clone(&host.engine).look_back(&own, LookBack::default());
+    let found = looks.await.unwrap();
+    assert!(found.contains("Nothing was found."), "{found}");
+
     free_disk(&disk);
     tokio::time::sleep(ROUND * 2).await;
-    assert!(entries().is_empty());
+    assert!(!is_left());
     // The one from before went with the group.
     let chat = chat_in("ana-group", "ana");
     host.crew.chat_in_group("ana", GROUP, &chat);
     let turn = host.send("Hi", &[]).remove(0);
     assert_eq!(host.ended(&turn.id).await.state, TurnState::Done);
+    let state = host.engine.group_state(GROUP);
+    assert_eq!(state["entries"].as_array().unwrap().len(), 2);
 }
 
 #[tokio::test(start_paused = true)]

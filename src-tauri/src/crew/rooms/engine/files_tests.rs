@@ -222,6 +222,28 @@ async fn a_message_taken_back_takes_its_files_with_it() {
     until_gone(&host, &photo).await;
 }
 
+/// The queue and every client of this host wait for that thread.
+#[tokio::test]
+async fn a_file_is_given_and_removed_away_from_the_thread_that_serves_everybody() {
+    let host = host(&["ana"], Some("ana"));
+    host.agent("ana", vec![]);
+    let photo = file(&host, "photo.png", PNG);
+    let used_on = || std::mem::take(&mut *host.engine.store.files().used_on.lock());
+    let here = std::thread::current().id();
+    assert_eq!(used_on(), [here], "the test itself sent it");
+
+    let (_, turns) = send(&host, "Go", &[&photo], &[]);
+    host.ended(&turns[0].id).await;
+    let given_on = used_on();
+    assert!(!given_on.is_empty() && !given_on.contains(&here));
+
+    host.engine.store.delete_group(GROUP).unwrap();
+    host.engine.wake();
+    until_gone(&host, &photo).await;
+    let removed_on = used_on();
+    assert!(!removed_on.is_empty() && !removed_on.contains(&here));
+}
+
 /// What the teammate made of a copy, and what it made itself, stays.
 #[tokio::test]
 async fn a_deleted_group_takes_its_files_and_leaves_what_a_teammate_made() {

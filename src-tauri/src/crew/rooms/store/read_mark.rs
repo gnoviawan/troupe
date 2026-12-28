@@ -34,6 +34,9 @@ impl ReadMark {
 
 impl RoomStore {
     pub fn read_mark(&self, group: &str) -> Result<ReadMark> {
+        if self.is_hidden(group) {
+            return Ok(ReadMark::default());
+        }
         let db = self.db.lock();
         let said_rev = db
             .prepare_cached(&format!(

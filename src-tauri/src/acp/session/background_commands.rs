@@ -27,6 +27,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::unprompted::is_subagent_update;
+use crate::acp::work_turn::WorkTurn;
+use crate::crew::rooms::reports_to;
 
 /// One command the agent left running, as clients see it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -107,6 +109,9 @@ enum EndSignal {
 struct Tracked {
     command: BackgroundCommand,
     end: EndSignal,
+    /// What a member's chat did when it left the command running. The agent
+    /// goes on with that once the command ends.
+    work: WorkTurn,
 }
 
 /// A tool call seen but not finished: what it has shown so far.
@@ -137,7 +142,7 @@ impl Seen {
         }
     }
 
-    fn into_running(self, tool_call_id: String, end: EndSignal) -> Tracked {
+    fn into_running(self, session_id: &str, tool_call_id: String, end: EndSignal) -> Tracked {
         Tracked {
             command: BackgroundCommand {
                 tool_call_id,
@@ -147,6 +152,7 @@ impl Seen {
                 state: CommandState::Running,
             },
             end,
+            work: WorkTurn::of_chat(session_id),
         }
     }
 }
@@ -270,7 +276,7 @@ impl BackgroundCommands {
             else {
                 return false;
             };
-            end(tracked, now_ms);
+            end(session_id, tracked, now_ms);
             return true;
         }
         let Some(facts) = tool_call_facts(update) else {
@@ -285,7 +291,7 @@ impl BackgroundCommands {
                 || (tracked.end == EndSignal::FinalStatus
                     && facts.status.is_some_and(|status| !is_open(status)));
             if ends {
-                end(tracked, now_ms);
+                end(session_id, tracked, now_ms);
             }
             return ends;
         }
@@ -330,9 +336,8 @@ impl BackgroundCommands {
             crate::logging::redact_session_id(session_id),
             facts.id
         );
-        session
-            .commands
-            .push(seen.into_running(facts.id, EndSignal::TerminalExit));
+        let running = seen.into_running(session_id, facts.id, EndSignal::TerminalExit);
+        session.commands.push(running);
         true
     }
 
@@ -363,9 +368,8 @@ impl BackgroundCommands {
                 crate::logging::redact_session_id(session_id),
                 id
             );
-            session
-                .commands
-                .push(seen.into_running(id, EndSignal::FinalStatus));
+            let running = seen.into_running(session_id, id, EndSignal::FinalStatus);
+            session.commands.push(running);
         }
         Some(self.changed(session_id))
     }
@@ -417,6 +421,13 @@ impl BackgroundCommands {
             .unwrap_or_default()
     }
 
+    /// The turns whose listed commands `session_id` may go on with.
+    pub(super) fn works_of(&self, session_id: &str) -> Vec<String> {
+        let commands = self.sessions.get(session_id);
+        let commands = commands.into_iter().flat_map(|session| &session.commands);
+        commands.filter_map(|tracked| tracked.work.get()).collect()
+    }
+
     /// Every session that lists a command, as of the current revision.
     pub(crate) fn snapshot(&self) -> BackgroundCommandsSnapshot {
         BackgroundCommandsSnapshot {
@@ -448,7 +459,7 @@ impl BackgroundCommands {
     }
 }
 
-fn end(tracked: &mut Tracked, now_ms: u64) {
+fn end(session_id: &str, tracked: &mut Tracked, now_ms: u64) {
     tracked.command.state = CommandState::Ended {
         ended_at_ms: now_ms,
     };
@@ -456,6 +467,10 @@ fn end(tracked: &mut Tracked, now_ms: u64) {
         "[acp] background command of tool call {} ended",
         tracked.command.tool_call_id
     );
+    // The agent may hear of it only in the next turn, which lists it no more.
+    if let Some(turn) = tracked.work.get() {
+        reports_to(session_id, &turn);
+    }
 }
 
 #[cfg(test)]

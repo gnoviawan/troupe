@@ -212,6 +212,22 @@ fn a_turn_without_a_place_for_its_agent_does_not_go_on_yet() {
     assert_eq!(ids(&news(&store).now), [turn.as_str()]);
 }
 
+/// While its chat is opened nobody has read the message. The chat may be busy
+/// after all, and then the message waits again and can be taken back.
+#[test]
+fn a_turn_no_chat_has_taken_yet_does_not_tell_what_was_asked() {
+    let (store, _dir) = store();
+    let entries = store.post(GROUP, "Oops", &[], vec![target("ana")], None, NOW);
+    let turn = entries.unwrap()[1].id().to_string();
+    store.claim(&turn, NOW).unwrap().unwrap();
+    let opens = news(&store).now;
+    assert_eq!(ids(&opens), [turn.as_str()]);
+    assert_eq!(opens[0].asked, AskedBy::Unknown(None));
+
+    store.accepted(&turn, ROOM).unwrap().unwrap();
+    assert_eq!(news(&store).now[0].asked, user("Oops"));
+}
+
 #[test]
 fn work_says_who_asked_for_it() {
     let (store, _dir) = store();

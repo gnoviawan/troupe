@@ -277,6 +277,14 @@ async fn a_groups_words_in_the_own_chat_are_not_told_as_the_users() {
     for hidden in ["From the group", "Sent by the group", "Woken for it"] {
         assert!(!own.contains(hidden), "{own}");
     }
+    // The member would else say that there is nothing. No word finds out more.
+    let left_out = "1 answer is left out because Troupe cannot tell what it was for.";
+    assert!(own.contains(left_out), "{own}");
+    let guessed = finds(&host, &chat_of("ana"), for_words("Prices")).await;
+    assert!(guessed.contains("Nothing was found."), "{guessed}");
+    assert!(guessed.contains(left_out), "{guessed}");
+    let elsewhere = finds(&host, &chat_of("ana"), at("ideas")).await;
+    assert!(!elsewhere.contains("left out"), "{elsewhere}");
     for hidden in ["c1", "c3", "c5"] {
         let refusal = refused(&host, &chat_of("ana"), in_full(hidden)).await;
         assert_eq!(refusal.0, "not_found", "{hidden}");
@@ -428,6 +436,15 @@ async fn a_groups_turn_says_where_else_its_member_looked() {
     assert!(
         host.turn(&turn.id).looked_in.is_empty(),
         "that is this group"
+    );
+    // Neither does a look everywhere that shows nothing, also when it counts
+    // what was left out.
+    let secret = said(&format!("It is {SECRET}"));
+    worked(&host, ADS, "ana", "Where is it?", secret, now());
+    let nothing = finds(&host, &chat, for_words("invoice")).await;
+    assert!(
+        nothing.contains("Nothing was found.\n1 is left out"),
+        "{nothing}"
     );
     let shown = serde_json::to_value(host.turn(&turn.id)).unwrap();
     assert!(shown.get("lookedIn").is_none());

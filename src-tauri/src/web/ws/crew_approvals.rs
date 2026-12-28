@@ -73,12 +73,14 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
         (Some(option), false)
     };
     let device = approval_device(env);
-    let rules_before = store.state().rules;
+    let label = parsed.label.as_deref();
+    let by = device.as_ref().map(|(id, _)| id.clone());
     // The rule must be saved before the tool is allowed: a rule that cannot
     // be saved (read-only crew.json, rule cap, write failure) answers nothing.
-    let rule = if edited { None } else {
-        match store.rule_from_request(&entry, parsed.label.as_deref(), device.as_ref().map(|(id, _)| id.clone())) {
-            Ok(rule) => Some(rule),
+    // It is on only once the answer counted.
+    let new_rule = if edited { None } else {
+        match store.save_rule_off(&entry, label, by.clone()) {
+            Ok(new_rule) => new_rule,
             Err(error) => return WsReply::err_with_code(id, error.code(), error.to_string()),
         }
     };
@@ -90,21 +92,24 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
         Some(invalid(id.clone(), "request expired before its response could be handed off"))
     } else { None };
     if let Some(missed) = missed {
-        let Some(rule) = rule else { return missed; };
-        // Nobody is told of a rule that this answer made, so none may stay.
-        let before = rules_before.iter().find(|r| r.id == rule.id);
-        return match store.take_rule_back(&rule, before) {
-            Ok(()) => missed,
-            Err(error) => {
-                log::error!("[crew-approvals] the rule of an answer that did not count is still there: {error}");
-                WsReply::err_with_code(id, error.code(), "the request was not answered, but its rule was saved: turn it off in Approvals")
-            }
-        };
+        // It lets nothing through, so one that stays only stands in the list.
+        if let Some(Err(error)) = new_rule.map(|rule| store.drop_rule_left_off(&rule)) {
+            log::warn!("[crew-approvals] the rule of an answer that did not count is still there, switched off: {error}");
+        }
+        return missed;
     }
+    let rule = (!edited).then(|| store.rule_from_request(&entry, label, by));
     if store.requests.answer(request_id, option, device, parsed.text.as_deref().filter(|_| edited)).is_err() {
         log::warn!("[crew-approvals] permission answered but attribution could not be saved");
     }
-    if let Some(rule) = rule { return WsReply::ok(id, Some(json!({"rule": rule}))); }
+    match rule {
+        Some(Ok(rule)) => return WsReply::ok(id, Some(json!({"rule": rule}))),
+        Some(Err(error)) => {
+            log::error!("[crew-approvals] the rule of an answer could not be turned on: {error}");
+            return WsReply::err_with_code(id, error.code(), "the request was allowed this once, but its rule could not be turned on: turn it on in Approvals");
+        }
+        None => {}
+    }
     crate::crew::follow_up::queue_edit(&env.acp, &env.relay, &store, &entry.session_id);
     WsReply::ok(id, Some(store.requests.view()))
 }

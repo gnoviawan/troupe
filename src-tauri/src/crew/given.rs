@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::model::{CrewMember, CrewState};
 use crate::acp::approval_reach::is_mode_id;
@@ -62,9 +63,33 @@ pub(super) struct SignIn {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct File {
+    #[serde(deserialize_with = "known_entries")]
     chats: BTreeMap<String, Given>,
     /// The last one of each member, by its id.
+    #[serde(deserialize_with = "known_entries")]
     sign_ins: BTreeMap<String, SignIn>,
+}
+
+/// The entries this version can read. A newer one may have saved others, such as
+/// a sign-in with a provider this one does not know.
+fn known_entries<'de, T, D>(from: D) -> Result<BTreeMap<String, T>, D::Error>
+where
+    T: DeserializeOwned,
+    D: Deserializer<'de>,
+{
+    let all = BTreeMap::<String, serde_json::Value>::deserialize(from)?;
+    let count = all.len();
+    let known: BTreeMap<String, T> = all
+        .into_iter()
+        .filter_map(|(id, entry)| Some((id, serde_json::from_value(entry).ok()?)))
+        .collect();
+    if known.len() < count {
+        log::warn!(
+            "[crew-picks] {} entries of what the chats were given could not be read",
+            count - known.len()
+        );
+    }
+    Ok(known)
 }
 
 /// [`Given`] by chat id. A file that cannot be read costs what was changed for
@@ -125,7 +150,10 @@ impl GivenChats {
         account: Option<String>,
     ) {
         self.change(|file| {
-            let last = file.sign_ins.values().map(|sign_in| sign_in.number).max();
+            let picked = file.sign_ins.values().map(|sign_in| sign_in.number);
+            // A chat can have one whose entry was not read.
+            let given = file.chats.values().map(|given| given.sign_in);
+            let last = picked.chain(given).max();
             let number = last.unwrap_or(0) + 1;
             let sign_in = SignIn {
                 number,
