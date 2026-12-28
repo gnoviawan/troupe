@@ -2,7 +2,9 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.FileMention
+import dev.usetroupe.android.core.data.composer.PromptToken
 import dev.usetroupe.android.core.data.domain.NewChatResult
+import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ContentBlock
@@ -20,6 +22,7 @@ import dev.usetroupe.android.feature.chat.composer.InlineMenu
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -78,6 +81,22 @@ class DraftsTest {
         fun home(project: String?) = then { launcher.open(project) }
 
         fun typeHome(text: String) = then { launcher.onEvent(LauncherEvent.DraftChanged(ComposerDraft(text))) }
+
+        /** Sends [text] as a new chat of [project] whose agent starts once [up] is done, and returns the chat's id until then. */
+        fun startChat(project: String?, text: String, up: CompletableDeferred<Unit>): String {
+            ws.agentStart = up::await
+            home(project)
+            typeHome(text)
+            then { launcher.onEvent(LauncherEvent.Launch) }
+            return launcher.starts.value.values.single { it.send.text == text }.id
+        }
+
+        /** The chat [from] went on as [to], as the computer's list says once it links the two. */
+        fun continues(from: String, to: String) = then {
+            ws.chats.value = ws.chats.value.map { if (it.id.value == from) it.copy(id = SessionId(to), chainIds = it.chainIds.ifEmpty { listOf(it.id) } + SessionId(to)) else it }
+        }
+
+        val keptFiles get() = temp.root.walk().count { it.isFile }
 
         val field get() = chat.composer.value.draft
         val homeField get() = launcher.state.value.draft.text
@@ -466,5 +485,216 @@ class DraftsTest {
         after.home("p-web")
         assertEquals("start me too", after.homeField)
         assertEquals(null, after.keeper.load(DraftKey.Chat(Fixtures.HOST_A, SessionId("c-new").value)))
+    }
+
+    @Test
+    fun aNewChatThatDoesNotStartGivesItsMessageBackToItsOwnProject() = runTest(main.dispatcher) {
+        val before = App(this)
+        val up = CompletableDeferred<Unit>()
+        before.ws.newChatResult = NewChatResult.Failed("spawn_failed", "npx not found")
+        before.startChat("p-web", "for the web app", up)
+        before.typeHome("typed there since")
+        before.home("p-api")
+        before.typeHome("for the server")
+        before.then { up.complete(Unit) }
+
+        assertEquals("for the server", before.homeField)
+        val notice = before.launcher.state.value.banner
+        assertEquals("troupe-web: the chat did not start", notice?.title)
+        assertEquals("Your message is saved there.", notice?.body)
+        assertEquals("nothing here to try again", emptyList<Any>(), notice?.actions)
+        before.then { before.launcher.onEvent(LauncherEvent.BannerActionTapped("Retry")) }
+        assertEquals(listOf("troupe-web"), before.ws.newChats.map { it.first?.name })
+
+        before.home("p-web")
+        assertEquals("for the web app\ntyped there since", before.homeField)
+        assertNull(before.launcher.state.value.banner)
+        before.passes()
+        before.kill()
+
+        val after = App(this)
+        after.home("p-api")
+        assertEquals("for the server", after.homeField)
+        after.home("p-web")
+        assertEquals("for the web app\ntyped there since", after.homeField)
+    }
+
+    @Test
+    fun aQuickChatThatDoesNotStartLeavesAProjectsComposerAlone() = runTest(main.dispatcher) {
+        val app = App(this)
+        val up = CompletableDeferred<Unit>()
+        app.ws.newChatResult = NewChatResult.Failed("spawn_failed", "npx not found")
+        app.startChat(null, "a quick one", up)
+        app.home("p-web")
+        app.then { up.complete(Unit) }
+        assertEquals("", app.homeField)
+        assertEquals("Quick chat: the chat did not start", app.launcher.state.value.banner?.title)
+
+        app.typeHome("for the web app")
+        app.then { app.launcher.onEvent(LauncherEvent.Launch) }
+        assertEquals("the web app's own failure is the web app's", "npx not found", app.launcher.state.value.banner?.body)
+        assertEquals("for the web app", app.homeField)
+        app.home(null)
+        assertEquals("a quick one", app.homeField)
+    }
+
+    @Test
+    fun wordsTypedWhileAChatStartsWaitInItForAReaderWhoLeft() = runTest(main.dispatcher) {
+        val before = App(this)
+        val up = CompletableDeferred<Unit>()
+        val start = before.startChat("p-web", "write the release notes", up)
+        before.open(start)
+        before.type(ComposerDraft("and tag it", attachments = listOf(picture)))
+        before.then { before.chat.show(null) }
+        before.open(start)
+        assertEquals("back in the chat that starts", "and tag it", before.field.text)
+        before.open("c1")
+        assertEquals("", before.field.text)
+        before.then { up.complete(Unit) }
+        before.passes()
+        before.kill()
+
+        val after = App(this)
+        after.home("p-web")
+        assertEquals("they are the chat's", "", after.homeField)
+        after.open("c-new")
+        assertEquals("and tag it", after.field.text)
+        assertEquals(listOf(picture), after.field.attachments)
+        after.open("c1")
+        after.passes()
+        after.open("c-new")
+        assertEquals("and tag it", after.field.text)
+        assertEquals("one draft and its picture", 2, after.keptFiles)
+    }
+
+    @Test
+    fun wordsTypedWhileAChatStartsGoOnWithItOnScreen() = runTest(main.dispatcher) {
+        val before = App(this)
+        val up = CompletableDeferred<Unit>()
+        val start = before.startChat("p-web", "write the release notes", up)
+        before.open(start)
+        before.type("and tag")
+        before.passes()
+        before.then { up.complete(Unit) }
+        assertEquals("and tag", before.field.text)
+        before.type("and tag it")
+        before.passes()
+        assertEquals("only the chat has them", 1, before.keptFiles)
+        before.kill()
+
+        val after = App(this)
+        after.open("c-new")
+        assertEquals("and tag it", after.field.text)
+    }
+
+    @Test
+    fun wordsTypedInAChatThatNeverStartedAreItsProjectsWhenTheAppComesBack() = runTest(main.dispatcher) {
+        val before = App(this)
+        val start = before.startChat("p-api", "write the release notes", CompletableDeferred())
+        before.open(start)
+        before.type("and tag it")
+        before.passes()
+        before.kill()
+
+        val after = App(this)
+        after.passes(2_000)
+        after.home("p-web")
+        assertEquals("", after.homeField)
+        after.home("p-api")
+        assertEquals("and tag it", after.homeField)
+        assertEquals(1, after.keptFiles)
+    }
+
+    @Test
+    fun wordsTypedInAChatThatDoesNotStartGoBackBehindItsMessage() = runTest(main.dispatcher) {
+        val app = App(this)
+        val up = CompletableDeferred<Unit>()
+        app.ws.newChatResult = NewChatResult.Failed("spawn_failed", "npx not found")
+        val start = app.startChat("p-web", "write the release notes", up)
+        app.open(start)
+        app.type("and tag it")
+        app.home("p-api")
+        app.then { up.complete(Unit) }
+        assertEquals("", app.homeField)
+        app.home("p-web")
+        assertEquals("write the release notes\nand tag it", app.homeField)
+        app.passes()
+        assertEquals("nothing is left of the chat", 1, app.keptFiles)
+    }
+
+    @Test
+    fun aChatThatGoesOnUnderANewIdTakesItsDraftOnce() = runTest(main.dispatcher) {
+        val before = App(this)
+        before.open("c2")
+        before.type(ComposerDraft("half a thought", attachments = listOf(picture)))
+        before.open("c1")
+        before.passes()
+        before.continues("c2", "c8")
+        before.continues("c8", "c9")
+        before.open("c9")
+        assertEquals("half a thought", before.field.text)
+        assertEquals(listOf(picture), before.field.attachments)
+        before.open("c1")
+        before.open("c9")
+        assertEquals("half a thought", before.field.text)
+        before.passes()
+        assertEquals("one draft and its picture", 2, before.keptFiles)
+        before.kill()
+
+        val after = App(this, FakeWorkspace(chats = before.ws.chats.value))
+        after.open("c9")
+        assertEquals("half a thought", after.field.text)
+        assertEquals(1, after.field.attachments.size)
+    }
+
+    @Test
+    fun aChatOpenedBeforeTheListLinksItTakesTheDraftWhenItDoes() = runTest(main.dispatcher) {
+        val app = App(this)
+        app.open("c2")
+        app.type("half a thought")
+        app.open("c9")
+        assertEquals("", app.field.text)
+        app.type("typed here")
+        app.continues("c2", "c9")
+        assertEquals("half a thought\ntyped here", app.field.text)
+        app.type("half a thought\ntyped here since")
+        app.passes()
+        app.open("c1")
+        app.open("c9")
+        assertEquals("half a thought\ntyped here since", app.field.text)
+        assertEquals(1, app.keptFiles)
+    }
+
+    @Test
+    fun aMessageThatFailsWhileAnotherIsEditedGoesToTheChatsDraft() = runTest(main.dispatcher) {
+        val up = CompletableDeferred<Unit>()
+        val ws = FakeWorkspace().apply {
+            agentStart = up::await
+            reopenFailure = ReopenResult.Failed("spawn_failed", "npx not found")
+        }
+        val app = App(this, ws)
+        app.open("c2")
+        app.type("are you there")
+        app.on(ComposerEvent.Send)
+        app.type("half a thought")
+        app.then { app.chat.onTranscript(TranscriptEvent.Edit("turn-x", "the sent one")) }
+        app.then { up.complete(Unit) }
+        assertEquals("the sent one", app.field.text)
+        app.open("c1")
+        app.open("c2")
+        assertEquals("are you there\nhalf a thought", app.field.text)
+    }
+
+    @Test
+    fun aSteerThatComesBackReadsAsItWasTyped() = runTest(main.dispatcher) {
+        val app = App(this)
+        app.open("c1")
+        val path = "/home/dev/.agents/skills/git-worktree/SKILL.md"
+        val wire = "# Agent Skills\n\ngit-worktree: $path\n\n---\n\nuse (git-worktree) for this"
+        val steer = SteerPromptPayload(AgentId("a1"), SessionId("c1"), content = listOf(ContentBlock.Text(wire)), steerId = "s1")
+        app.then { backgroundScope.launch { app.keeper.giveBack(DraftKey.Chat(Fixtures.HOST_A, "c1"), steer.draft()) } }
+        assertEquals("use git-worktree for this", app.field.text)
+        assertEquals(listOf(PromptToken.Skill("git-worktree")), app.field.tokens.map { it.token })
+        assertEquals(mapOf("git-worktree" to path), app.field.skillPaths)
     }
 }
