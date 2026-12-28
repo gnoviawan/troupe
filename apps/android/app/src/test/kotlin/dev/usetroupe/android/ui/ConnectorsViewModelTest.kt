@@ -3,6 +3,7 @@ package dev.usetroupe.android.ui
 import dev.usetroupe.android.core.data.connectors.ChatConnectorList
 import dev.usetroupe.android.core.data.connectors.ConnectorAnswer
 import dev.usetroupe.android.core.data.connectors.ConnectorSave
+import dev.usetroupe.android.core.data.connectors.ConnectorSignIn
 import dev.usetroupe.android.core.data.connectors.ConnectorStatus
 import dev.usetroupe.android.core.data.connectors.LaunchConnectors
 import dev.usetroupe.android.core.data.connectors.RestartBlock
@@ -203,6 +204,18 @@ class ConnectorsViewModelTest {
         runCurrent()
         assertEquals("The sign-in to Linear did not finish. Try again.", vm.toast.value?.text)
         assertEquals(emptyList<String>(), host.again)
+    }
+
+    @Test
+    fun aSignInAddressThatIsNoWebPageOpensNothing() = runTest(main.dispatcher) {
+        val pages = mutableListOf<String>()
+        backgroundScope.launch { vm.signInPages.collect { pages += it } }
+        host.signInStart = ConnectorAnswer.Ok(ConnectorSignIn("intent://pay?state=s-1#Intent;end", "http://127.0.0.1:41999/oauth/callback"))
+        watch()
+        vm.onEvent(ConnectorEvent.SignIn("id-linear"))
+        runCurrent()
+        assertEquals(emptyList<String>(), pages)
+        assertEquals("Couldn't start the sign-in to Linear. Try again.", vm.toast.value?.text)
     }
 
     /** A closed browser tab is a change of mind, not a failure. */

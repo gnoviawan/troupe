@@ -236,7 +236,9 @@ class ConnectorsViewModel internal constructor(
                 is ConnectorAnswer.Failed -> return@launch say("Couldn't start the sign-in to ${connector.name}. Try again.", error = true)
                 ConnectorAnswer.NotOffered -> return@launch say("Sign in to ${connector.name} on the computer.")
             }
-            val state = queryOf(page.authUrl.substringAfter('?', "").substringBefore('#'), "state")
+            // The connector's own server names this address, so it may only be a page on the web.
+            val state = page.authUrl.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }
+                ?.let { queryOf(it.substringAfter('?', "").substringBefore('#'), "state") }
             var opened = false
             val address = state?.let {
                 callback.receive(page.redirectUri, it) {
