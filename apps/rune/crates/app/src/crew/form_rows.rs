@@ -201,3 +201,24 @@ pub(super) fn more(t: &Tokens, key: &str, open: bool, summary: Option<String>, t
     }
     row().w_full().px(14.0).py(if touch { 4.0 } else { 10.0 }).child(head.on_press(move |s: &mut State| press(s)))
 }
+
+/// The chevron row that unfolds the rest of a part.
+pub(super) fn disclosure(t: &Tokens, key: &str, label: &str, open: bool, touch: bool) -> El {
+    let c = &t.colors;
+    let glyph = if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT };
+    row()
+        .key(key.to_owned())
+        .role("button")
+        .label(label.to_owned())
+        .expanded(open)
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .min_h(if touch { 44.0 } else { 32.0 })
+        .grow(1.0)
+        .gap(6.0)
+        .items_center()
+        .radius(6.0)
+        .hover(c.row_hover)
+        .child(icon(glyph, 14.0).color(c.muted_foreground).a11y_hidden())
+        .child(text(label.to_owned()).font(sans(if touch { 15.0 } else { 12.0 }, 400.0, 18.0)).color(c.secondary_foreground))
+}

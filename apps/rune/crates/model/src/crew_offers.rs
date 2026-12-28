@@ -114,7 +114,14 @@ impl Rule {
     /// The rule's name, in the words Today has for what was done under it.
     #[must_use]
     pub fn title(&self) -> String {
-        plain_label(&self.label)
+        // The label is the one command the rule came from, and the rule is for every command.
+        if self.for_commands() { "Running commands".to_owned() } else { plain_label(&self.label) }
+    }
+
+    fn for_commands(&self) -> bool {
+        said(self.matcher.mcp_server.as_ref()).is_none()
+            && said(self.matcher.tool_name.as_ref())
+                .is_some_and(|tool| self.matcher.kind.as_deref() == Some("execute") || runs_commands(tool))
     }
 
     /// What the rule lets through, whatever its label says: a label made by hand is the title of
@@ -129,7 +136,7 @@ impl Rule {
             });
         }
         let tool = tool?;
-        if self.matcher.kind.as_deref() == Some("execute") || runs_commands(tool) {
+        if self.for_commands() {
             return Some("Covers every command".to_owned());
         }
         Some(match file_work(tool) {

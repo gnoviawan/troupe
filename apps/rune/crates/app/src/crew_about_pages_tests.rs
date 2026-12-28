@@ -1,0 +1,217 @@
+//! About a teammate as a person meets it: what each tab says, where its controls are, and that a
+//! finger reaches them.
+
+use rune::{ElementInfo, Runtime};
+
+use crate::crew::about_state::AboutTab;
+use crate::crew_initiative_tests::{rect, text_of};
+use crate::tests::{present, runtime_with, tap, tap_settled};
+use crate::{State, crew};
+
+type Scene = fn(&mut State);
+
+const DESKTOP: (f32, f32) = (1440.0, 1600.0);
+const PHONE: (f32, f32) = (390.0, 1600.0);
+
+const PAGES: [(Scene, &str); 15] = [
+    (crew::about_scene, "job"),
+    (crew::about_job_full_scene, "a full job"),
+    (crew::about_brain_scene, "brain"),
+    (crew::about_brain_none_scene, "no AI"),
+    (crew::about_abilities_scene, "abilities"),
+    (crew::about_abilities_empty_scene, "no apps"),
+    (crew::about_memory_scene, "memory"),
+    (crew::about_memory_empty_scene, "no memory"),
+    (crew::about_older_scene, "an older computer"),
+    (crew::routines_runs_scene, "routines"),
+    (crew::routines_failing_scene, "failing routines"),
+    (crew::routines_unsupported_scene, "no routines"),
+    (crew::initiative_quiet_scene, "quiet"),
+    (crew::initiative_scene, "suggest"),
+    (crew::initiative_limits_scene, "limits"),
+];
+
+fn show(scene: Scene, size: (f32, f32)) -> Runtime<State> {
+    let mut s = State::default();
+    scene(&mut s);
+    runtime_with(s, size)
+}
+
+/// What is on the page itself, without the rail beside it.
+fn on_page(rt: &Runtime<State>) -> Vec<ElementInfo> {
+    let page = rect(rt, "crew-about-page");
+    let inside = |e: &ElementInfo| e.rect[0] >= page[0] - 0.5 && e.rect[1] >= page[1] - 0.5 && !e.exiting;
+    rt.elements().into_iter().filter(inside).collect()
+}
+
+fn says(rt: &Runtime<State>, words: &str) -> bool {
+    on_page(rt).iter().any(|e| e.text.as_deref() == Some(words))
+}
+
+#[test]
+fn no_page_guesses_a_pronoun_or_speaks_of_the_machine() {
+    let never = [
+        "they", "them", "their", "theirs", "agent", "server", "host", "bytes", "provider", "runtime", "registry",
+        "mcp", "coming later", "just do it", "its own", "role.md", "memory.md",
+    ];
+    for (scene, name) in PAGES {
+        for size in [DESKTOP, PHONE] {
+            let rt = show(scene, size);
+            for e in on_page(&rt) {
+                for said in [&e.text, &e.label].into_iter().flatten() {
+                    let plain: String = said.to_lowercase().chars().map(|c| if c.is_alphanumeric() || c == '.' { c } else { ' ' }).collect();
+                    let plain = format!(" {} ", plain.split_whitespace().collect::<Vec<_>>().join(" "));
+                    for word in never {
+                        assert!(!plain.contains(&format!(" {word} ")), "{name} at {size:?} says \"{word}\": {said}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_finger_reaches_every_control() {
+    for (scene, name) in PAGES {
+        let rt = show(scene, PHONE);
+        let foot = rect(&rt, "crew-about")[1] + rect(&rt, "crew-about")[3];
+        for e in on_page(&rt).iter().filter(|e| ["button", "tab", "combobox"].contains(&e.role) && e.rect[1] < foot) {
+            // The stepper and the arrow of the sentence box are not this page's own.
+            let key = e.key.as_deref().unwrap_or_default();
+            if key.starts_with("crew-initiative-per-day") || key == "crew-routine-ask-send" {
+                continue;
+            }
+            assert!(e.rect[3] >= 43.5, "{name}: {key} \"{:?}\" is {} tall", e.label, e.rect[3]);
+        }
+    }
+}
+
+#[test]
+fn the_brain_names_the_ai_its_model_and_the_sign_in() {
+    for size in [DESKTOP, PHONE] {
+        let rt = show(crew::about_brain_scene, size);
+        assert!(says(&rt, "Thinks with"));
+        assert!(says(&rt, "Assistant · its usual model (Large)"));
+        assert!(says(&rt, "Uses the Assistant sign-in on this computer"));
+    }
+}
+
+#[test]
+fn change_opens_the_sheet_that_picks_the_ai_and_its_model() {
+    let mut rt = show(crew::about_brain_scene, DESKTOP);
+    tap_settled(&mut rt, "crew-brain-change");
+    let editor = rt.state.crew_ui.editor.as_ref().expect("the sheet");
+    assert!(editor.brain && editor.agent == "assistant");
+    assert!(present(&rt, "crew-runs-on") && present(&rt, "crew-hire-model"));
+}
+
+#[test]
+fn a_computer_without_an_ai_says_what_to_do_first() {
+    for size in [DESKTOP, PHONE] {
+        let rt = show(crew::about_brain_none_scene, size);
+        assert!(says(&rt, "Connect an AI first"));
+        assert!(present(&rt, "crew-brain-connect") && !present(&rt, "crew-brain-runs-card"));
+    }
+}
+
+#[test]
+fn the_folder_speaks_of_the_job_and_names_files_only_in_detailed() {
+    let mut rt = show(crew::about_memory_scene, DESKTOP);
+    assert!(says(&rt, "The job") && says(&rt, "What Mia remembers: 3 notes"));
+    assert!(says(&rt, "Reply templates.md"), "a file Mia made has its own name");
+    assert!(!present(&rt, "crew-memory-open-in-code"));
+    tap(&mut rt, "crew-memory-file-role");
+    assert_eq!(rt.state.crew_ui.about_tab, AboutTab::Job);
+
+    let rt = show(crew::about_memory_detailed_scene, DESKTOP);
+    assert!(says(&rt, "ROLE.md") && says(&rt, "MEMORY.md") && present(&rt, "crew-memory-open-in-code"));
+
+    let rt = show(crew::about_memory_empty_scene, DESKTOP);
+    assert!(says(&rt, "What Mia remembers: 0 notes") && says(&rt, "Files Mia made: none yet"));
+}
+
+#[test]
+fn an_older_computer_is_told_from_one_that_does_not_answer() {
+    for (scene, again) in [
+        (crew::about_older_scene as Scene, "crew-memory-retry"),
+        (crew::routines_unsupported_scene, "crew-routines-retry"),
+    ] {
+        let rt = show(scene, PHONE);
+        assert!(says(&rt, "Your computer has an older Troupe") && present(&rt, again));
+    }
+}
+
+#[test]
+fn fix_stands_at_the_rows_end_before_its_switch() {
+    let rt = show(crew::routines_failing_scene, DESKTOP);
+    let (why, fix) = (rect(&rt, "crew-routine-failing-emails-why"), rect(&rt, "crew-routine-failing-emails-fix"));
+    let (switch, row) = (rect(&rt, "crew-routine-switch-emails"), rect(&rt, "crew-routine-emails"));
+    assert!(why[0] + why[2] <= fix[0], "after the words");
+    assert!(fix[0] + fix[2] <= switch[0], "before the switch");
+    let middle = |r: [f32; 4]| r[1] + r[3] / 2.0;
+    assert!((middle(fix) - middle(row)).abs() < 1.0, "in the middle of the row");
+}
+
+#[test]
+fn recent_runs_leave_out_what_the_row_says_and_call_a_stop_a_stop() {
+    for size in [DESKTOP, PHONE] {
+        let rt = show(crew::routines_runs_scene, size);
+        assert!(!present(&rt, "crew-routine-run-failed"), "the routine's row says it");
+        let stopped = text_of(&rt, "crew-routine-run-line-stopped").expect("the stopped run");
+        assert!(stopped.ends_with(" · Stopped by you"), "{stopped}");
+        let (first, runs) = (rect(&rt, "crew-routines-card"), rect(&rt, "crew-routine-runs-list"));
+        assert_eq!((first[0], first[2]), (runs[0], runs[2]), "both lists have the same edges");
+    }
+}
+
+#[test]
+fn a_quiet_teammate_has_two_cards_and_one_sentence() {
+    for size in [DESKTOP, PHONE] {
+        let rt = show(crew::initiative_quiet_scene, size);
+        assert_eq!(text_of(&rt, "crew-initiative-sentence").as_deref(), Some("Leo does only what you ask and Leo's routines."));
+        for part in ["crew-initiative-looks", "crew-initiative-when", "crew-initiative-limits", "crew-own"] {
+            assert!(!present(&rt, part), "{part} at {size:?}");
+        }
+        for level in ["quiet", "suggest"] {
+            let card = rect(&rt, &format!("crew-initiative-level-{level}"));
+            assert!((card[3] - 64.0).abs() < 1.0, "{level} is {} tall at {size:?}", card[3]);
+        }
+    }
+}
+
+#[test]
+fn one_who_looks_around_says_when_and_folds_the_limits() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = show(crew::initiative_scene, size);
+        let said = text_of(&rt, "crew-initiative-sentence");
+        assert_eq!(said.as_deref(), Some("Looks every 30 minutes, Mon to Sat, 08 to 20"));
+        assert!(!present(&rt, "crew-initiative-stop-pick"));
+        rt.update(|s, _| s.crew_ui.initiative.settings.limits = true);
+        rt.frame(0.016);
+        assert!(present(&rt, "crew-initiative-stop-pick") && present(&rt, "crew-initiative-per-day-inc"));
+        rt.update(|s, _| s.select_about_tab(AboutTab::Job));
+        assert!(!rt.state.crew_ui.initiative.settings.limits, "folded again for the next time");
+    }
+}
+
+#[test]
+fn a_phones_picked_tab_stands_in_the_middle() {
+    let mut rt = show(crew::routines_scene, (390.0, 844.0));
+    rt.update_if(|s, tx| {
+        s.about_tab_poll(tx);
+        true
+    });
+    rt.settle_all();
+    rt.frame(0.1);
+    let tab = rect(&rt, "crew-about-tab-routines");
+    let middle = tab[0] + tab[2] / 2.0;
+    assert!((middle - 195.0).abs() < 4.0, "its middle is at {middle}");
+}
+
+#[test]
+fn a_phone_stacks_the_ways_out_of_letting_go() {
+    let rt = show(crew::let_go_scene, (390.0, 844.0));
+    let (card, pause) = (rect(&rt, "crew-let-go-pause-card"), rect(&rt, "crew-let-go-pause"));
+    assert!(pause[2] >= card[2] - 30.0, "the pause is as wide as its card: {} of {}", pause[2], card[2]);
+    assert!(pause[3] >= 43.5 && rect(&rt, "crew-let-go-confirm")[3] >= 43.5);
+}

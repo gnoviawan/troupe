@@ -200,6 +200,8 @@ mod crew;
 #[cfg(test)]
 mod crew_about_tests;
 #[cfg(test)]
+mod crew_about_pages_tests;
+#[cfg(test)]
 mod crew_role_saves_tests;
 #[cfg(test)]
 mod crew_apps_tests;
@@ -1608,6 +1610,15 @@ fn window_spec() -> AppSpec<State> {
             ("crew-paused", crew::paused_scene),
             ("crew-let-go", crew::let_go_scene),
             ("crew-about", crew::about_scene),
+            ("crew-about-abilities", crew::about_abilities_scene),
+            ("crew-about-abilities-empty", crew::about_abilities_empty_scene),
+            ("crew-about-brain", crew::about_brain_scene),
+            ("crew-about-brain-none", crew::about_brain_none_scene),
+            ("crew-about-job-full", crew::about_job_full_scene),
+            ("crew-about-memory", crew::about_memory_scene),
+            ("crew-about-memory-detailed", crew::about_memory_detailed_scene),
+            ("crew-about-memory-empty", crew::about_memory_empty_scene),
+            ("crew-about-older", crew::about_older_scene),
             ("crew-member-working", crew::working_scene),
             ("crew-switch", crew::switch_scene),
             ("crew-rail", crew::rail_scene),
@@ -1650,6 +1661,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routines-unsupported", crew::routines_unsupported_scene),
             ("crew-routines-paused", crew::routines_paused_scene),
             ("crew-routines-failing", crew::routines_failing_scene),
+            ("crew-routines-runs", crew::routines_runs_scene),
             ("crew-routine-new", crew::dialog_new_scene),
             ("crew-routine-rename", crew::dialog_rename_scene),
             ("crew-routine-delete", crew::routine_delete_scene),
@@ -1695,6 +1707,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-initiative-quiet", crew::initiative_quiet_scene),
             ("crew-initiative-hours", crew::initiative_hours_scene),
             ("crew-initiative-limit", crew::initiative_limit_scene),
+            ("crew-initiative-limits", crew::initiative_limits_scene),
             ("crew-initiative-plan-unknown", crew::initiative_unknown_scene),
             ("crew-initiative-failing", crew::initiative_failing_scene),
             ("crew-initiative-muted", crew::initiative_muted_scene),
