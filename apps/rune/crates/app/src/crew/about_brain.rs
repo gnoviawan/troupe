@@ -137,7 +137,7 @@ fn runs_card(s: &State, t: &'static Tokens, m: &CrewMemberView) -> El {
                 .build(t)
                 .key("crew-brain-change")
                 .min_h(28.0)
-                .on_press(move |s: &mut State| s.edit_crew_member(Some(&edit_id))),
+                .on_press(move |s: &mut State| s.edit_crew_brain(&edit_id)),
         );
     let mut rows = vec![agent_row];
     if let Some(thinking) = thinking_row(s, t, m) {

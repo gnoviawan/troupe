@@ -103,7 +103,6 @@ impl State {
         self.edit_crew_member(None);
         let Some(e) = &mut self.crew_ui.editor else { return };
         e.in_code = true;
-        e.preview = true;
         self.show_code_page(Kind::Hire);
         self.hire_start(start);
     }
@@ -140,12 +139,9 @@ impl State {
     pub(crate) fn crew_code_tick(&mut self) -> bool {
         let covered = self.crew_ui.code_page.is_some() && self.code_page_on().is_none();
         let closed = covered && self.close_code_page();
-        let wanted = self.profiles_wanted();
-        if wanted {
-            self.read_profiles();
-        }
+        let read = self.hire_reads();
         let opened = self.open_waiting_group();
-        closed || wanted || opened
+        closed || read || opened
     }
 
     /// A member's home chat as Code opens any chat: a tab, or with no project the view a chat
@@ -208,10 +204,11 @@ pub fn code_page(s: &State, t: &'static Tokens, width: f32, caption: f32) -> Opt
 /// The same page under the phone header.
 pub fn code_page_phone(s: &State, t: &'static Tokens) -> Option<El> {
     let page = s.code_page_on()?;
-    let body = match page.kind {
-        Kind::Home => code_home_view::page(s, t, page, true),
-        Kind::Hire => hire::page(s, t, true).phone(s, t),
-    };
+    let out = col().key("code-crew-page").grow(1.0).w_full().min_h(0.0);
+    if page.kind == Kind::Hire {
+        // The hire has a way back in its own header.
+        return Some(out.child(hire::page(s, t, true).phone(s, t)));
+    }
     let back = row().w_full().h(48.0).px(4.0).items_center().child(
         Button::new("Back")
             .icon(&i::CHEVRON_LEFT)
@@ -224,7 +221,7 @@ pub fn code_page_phone(s: &State, t: &'static Tokens) -> Option<El> {
                 s.close_code_page();
             }),
     );
-    Some(col().key("code-crew-page").grow(1.0).w_full().min_h(0.0).child(back).child(body))
+    Some(out.child(back).child(code_home_view::page(s, t, page, true)))
 }
 
 /// What the page and the rail's Crew section hang over the shell.

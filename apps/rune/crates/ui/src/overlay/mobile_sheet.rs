@@ -27,7 +27,9 @@ pub fn sync_safe_area_bottom(inset: f32) {
     SAFE_BOTTOM.with(|c| c.set(inset.max(0.0)));
 }
 
-fn synced_safe_bottom() -> f32 {
+/// That inset, for what else stands at the window's bottom edge.
+#[must_use]
+pub fn safe_area_bottom() -> f32 {
     SAFE_BOTTOM.with(std::cell::Cell::get)
 }
 
@@ -139,7 +141,7 @@ impl MobileSheet {
             drag: SheetDrag::default(),
             fixed_height: None,
             fill_body: false,
-            safe_bottom: synced_safe_bottom(),
+            safe_bottom: safe_area_bottom(),
             close: None,
             back: None,
             on_drag: None,

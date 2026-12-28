@@ -24,6 +24,13 @@ fn member<'a>(s: &'a State, id: &str) -> Option<&'a CrewMemberView> {
     s.crew.members.iter().find(|m| m.id == id)
 }
 
+/// How many ideas wait for an answer, for Today's headline.
+pub(super) fn waiting(s: &State) -> usize {
+    let ui = &s.crew_ui.initiative;
+    let open = ui.rows().into_iter().filter(|(id, _)| ui.note(id).is_none()).filter_map(|(_, idea)| idea);
+    open.filter(|idea| idea.waits() && member(s, &idea.member_id).is_some()).count()
+}
+
 /// The group, or None while no idea waits.
 pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     let c = &t.colors;

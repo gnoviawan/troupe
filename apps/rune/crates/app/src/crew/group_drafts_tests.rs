@@ -1,0 +1,211 @@
+use client::ws::{Command, Output};
+use serde_json::{json, Value};
+use troupe_protocol::ws::{WsError, WsRequestType};
+
+use crate::composer_drafts::{DEBOUNCE, READ_RETRY};
+use crate::crew_routines_tests::answer;
+use crate::{crew, State};
+
+const GROUP: &str = "shop-team";
+
+/// A group's page on a live link, with nothing written in it.
+fn open() -> State {
+    let mut s = State::default();
+    crew::group_empty_scene(&mut s);
+    s.session.status = client::link::Status::Live;
+    s.session.sync.sent.clear();
+    s
+}
+
+/// The store requests about the group's draft: the call's number and its payload.
+fn sent(s: &State, want: WsRequestType) -> Vec<(u64, Value)> {
+    let calls = s.session.sync.sent.iter().filter_map(|c| match c {
+        Command::Call {
+            call,
+            kind,
+            payload,
+            ..
+        } if *kind == want => Some((*call, payload.clone())),
+        _ => None,
+    });
+    calls
+        .filter(|(_, payload)| {
+            payload["key"]
+                .as_str()
+                .is_some_and(|key| key.contains("crew/group-draft/shop-team"))
+        })
+        .collect()
+}
+
+/// Answer the last request of `kind`.
+fn reply(s: &mut State, kind: WsRequestType, result: Result<Option<Value>, WsError>) {
+    let (call, _) = sent(s, kind).pop().expect("a request on the wire");
+    s.apply(Output::Reply { call, result });
+}
+
+fn failed() -> WsError {
+    WsError {
+        code: "internal".into(),
+        message: "store down".into(),
+        details: None,
+    }
+}
+
+fn write(s: &mut State, words: &str) {
+    s.crew_ui.rooms.group_mut(GROUP).draft.insert(words);
+    s.group_draft_changed(GROUP);
+}
+
+fn draft(s: &State) -> &str {
+    &s.crew_ui.rooms.group(GROUP).expect("the room").draft.text
+}
+
+/// Long enough for what was written to be saved.
+fn pause(s: &mut State) {
+    s.group_drafts_tick();
+    s.now += DEBOUNCE + 0.1;
+    s.group_drafts_tick();
+}
+
+/// What the store keeps of "Ask Mia about the grinder".
+fn kept() -> Value {
+    let mut s = open();
+    s.group_drafts_tick();
+    reply(&mut s, WsRequestType::StoreRead, Ok(None));
+    write(&mut s, "Ask @");
+    s.pick_group_mention(GROUP, "mia");
+    write(&mut s, "about the grinder");
+    pause(&mut s);
+    let writes = sent(&s, WsRequestType::StoreWrite);
+    assert_eq!(writes.len(), 1, "one write after the pause");
+    assert!(
+        s.crew_ui.rooms.unsaved(),
+        "not saved before the store says so"
+    );
+    reply(&mut s, WsRequestType::StoreWrite, Ok(None));
+    assert!(!s.crew_ui.rooms.unsaved());
+    writes[0].1["value"].clone()
+}
+
+fn restarted(value: &Value) -> State {
+    let mut s = open();
+    s.group_drafts_tick();
+    s.group_drafts_tick();
+    assert_eq!(sent(&s, WsRequestType::StoreRead).len(), 1, "read once");
+    reply(
+        &mut s,
+        WsRequestType::StoreRead,
+        Ok(Some(json!({"revision": 3, "value": value}))),
+    );
+    s
+}
+
+#[test]
+fn a_draft_is_there_after_a_restart_with_the_names_in_it() {
+    let s = restarted(&kept());
+    assert_eq!(draft(&s), "Ask Mia about the grinder");
+    let group = s.shown_group(GROUP).expect("the group");
+    assert_eq!(
+        s.group_message(&group),
+        (
+            "Ask @Mia about the grinder".to_owned(),
+            vec!["mia".to_owned()]
+        )
+    );
+}
+
+#[test]
+fn what_was_typed_before_the_saved_draft_came_stays() {
+    let value = kept();
+    let mut s = open();
+    s.group_drafts_tick();
+    write(&mut s, "New words");
+    reply(
+        &mut s,
+        WsRequestType::StoreRead,
+        Ok(Some(json!({"revision": 3, "value": value}))),
+    );
+    assert_eq!(draft(&s), "New words");
+    pause(&mut s);
+    assert_eq!(
+        sent(&s, WsRequestType::StoreWrite).len(),
+        1,
+        "and is what is saved"
+    );
+}
+
+#[test]
+fn a_store_that_did_not_answer_is_asked_again_before_anything_is_written() {
+    let mut s = open();
+    s.group_drafts_tick();
+    reply(&mut s, WsRequestType::StoreRead, Err(failed()));
+    write(&mut s, "Words");
+    pause(&mut s);
+    assert!(
+        sent(&s, WsRequestType::StoreWrite).is_empty(),
+        "there may be a draft in there"
+    );
+    s.now += READ_RETRY;
+    s.group_drafts_tick();
+    assert_eq!(sent(&s, WsRequestType::StoreRead).len(), 2);
+}
+
+#[test]
+fn a_write_that_failed_is_tried_again() {
+    let mut s = open();
+    s.group_drafts_tick();
+    reply(&mut s, WsRequestType::StoreRead, Ok(None));
+    write(&mut s, "Words");
+    pause(&mut s);
+    reply(&mut s, WsRequestType::StoreWrite, Err(failed()));
+    pause(&mut s);
+    assert_eq!(sent(&s, WsRequestType::StoreWrite).len(), 2);
+}
+
+#[test]
+fn a_sent_message_and_a_deleted_group_leave_no_draft_behind() {
+    let mut s = restarted(&kept());
+    assert!(s.send_group_message(GROUP));
+    answer(&mut s, "crew_group_send", Ok(json!({"entries": []})));
+    pause(&mut s);
+    assert_eq!(sent(&s, WsRequestType::StoreDelete).len(), 1);
+
+    let mut s = restarted(&kept());
+    s.forget_group_draft(GROUP);
+    assert_eq!(sent(&s, WsRequestType::StoreDelete).len(), 1);
+}
+
+#[test]
+fn somebody_who_left_is_a_name_in_the_words_and_is_not_asked() {
+    let value = kept();
+    let mut s = open();
+    s.crew.groups[0].members.retain(|id| id != "mia");
+    s.group_drafts_tick();
+    reply(
+        &mut s,
+        WsRequestType::StoreRead,
+        Ok(Some(json!({"revision": 3, "value": value}))),
+    );
+    assert_eq!(draft(&s), "Ask Mia about the grinder");
+    let group = s.shown_group(GROUP).expect("the group");
+    assert_eq!(s.group_message(&group).1, Vec::<String>::new());
+}
+
+#[test]
+fn a_name_that_does_not_fit_the_words_is_dropped() {
+    let value = model::persistence::stored(json!(
+        r#"{"text":"Hé Mia","names":[[0,2,"nina"],[4,7,"mia"],[5,99,"raka"],[9,1,"bima"]]}"#
+    ));
+    let s = restarted(&value);
+    assert_eq!(draft(&s), "Hé Mia");
+    let pills: Vec<_> = s
+        .crew_ui
+        .rooms
+        .group(GROUP)
+        .expect("the room")
+        .draft
+        .pills()
+        .map(|(at, id)| (at, id.to_owned()))
+        .collect();
+    assert_eq!(pills, [(4..7, "mia".to_owned())]);
+}

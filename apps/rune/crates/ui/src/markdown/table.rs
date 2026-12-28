@@ -188,6 +188,7 @@ pub fn table_zoom<S: 'static>(
         .w_full()
         .h_full()
         .fill(c.background)
+        .children(crate::shell::caption_band())
         .child(row().w_full().justify_end().padding(16.0).child(icon_action_group(t, false, buttons)))
         .child(
             col()

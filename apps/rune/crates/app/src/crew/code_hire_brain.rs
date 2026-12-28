@@ -44,12 +44,12 @@ impl State {
     }
 }
 
-/// Ask me first, or Just do it. A device that may not approve cannot pick the second.
+/// Ask me first, or Without asking. A device that may not approve cannot pick the second.
 pub(super) fn acting(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     let e = s.crew_ui.editor.as_ref()?;
     let locked = locked(s);
     let pick = |key: &str, words: &str, allow: bool, locked: bool| {
-        choice(t, key.to_owned(), words, None, e.allow == allow, locked, phone)
+        choice(t, key.to_owned(), words, e.allow == allow, locked, phone)
             .on_press(move |s: &mut State| s.hire_acting(allow))
     };
     Some(choices(
@@ -58,28 +58,26 @@ pub(super) fn acting(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
         "Before acting",
         vec![
             pick("crew-hire-ask-first", "Ask me first", false, locked),
-            pick("crew-hire-just-do-it", "Just do it", true, locked || s.crew_ui.approvals.view_only),
+            pick("crew-hire-just-do-it", "Without asking", true, locked || s.crew_ui.approvals.view_only),
         ],
     ))
 }
 
-/// What Just do it means, or that the picked agent does not ask about everything.
+/// What Without asking means, or that the picked AI does not ask about everything.
 pub(super) fn acting_note(s: &State, t: &Tokens, phone: bool) -> Option<El> {
     let e = s.crew_ui.editor.as_ref()?;
     let agent = s.hire_agent_name(e);
     let words = match e.asks(s.crew.asks.as_ref()) {
-        _ if e.allow => "Troupe answers every permission prompt with Allow, except mode switches.".to_owned(),
-        Asks::Cannot => {
-            format!("{agent} has no mode that asks first, so nothing would be sent to them. Pick another agent, or Just do it.")
+        _ if e.allow => "Troupe says yes to what they ask, except when they want to change how much they may do.".to_owned(),
+        // Only Code's form can pick Without asking.
+        Asks::Cannot if e.in_code => {
+            format!("{agent} can't ask you first, so a message would never reach them. Pick another one, or Without asking.")
         }
-        Asks::OnlyAnswers => {
-            format!("{agent} only answers while it has to ask first. It changes nothing.")
-        }
+        Asks::Cannot => format!("{agent} can't ask you first, so a message would never reach them. Pick another AI."),
+        Asks::OnlyAnswers => format!("{agent} only answers while it has to ask first. It changes nothing."),
         Asks::Refuses | Asks::First | Asks::Unsaid => return None,
         // Only a mode that asks is copied, so this is how the agent itself starts.
-        Asks::SomeThings | Asks::Never => {
-            format!("A new {agent} chat starts in a mode that does some things without asking you.")
-        }
+        Asks::SomeThings | Asks::Never => format!("{agent} starts out doing some things without asking you."),
     };
     Some(note(t, words, phone).key("crew-hire-acting-note"))
 }
@@ -106,7 +104,7 @@ pub(super) fn thinking(s: &State, t: &'static Tokens, phone: bool) -> Option<El>
         .map(|v| {
             let (option, value) = (levels.option.clone(), v.value.clone());
             let on = picked.as_deref() == Some(v.value.as_str());
-            choice(t, format!("crew-hire-thinking-{}", v.value), &level_name(v), None, on, locked, phone)
+            choice(t, format!("crew-hire-thinking-{}", v.value), &level_name(v), on, locked, phone)
                 .on_press(move |s: &mut State| s.hire_thinking(&option, &value))
         })
         .collect();

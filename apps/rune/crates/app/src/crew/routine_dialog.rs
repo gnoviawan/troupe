@@ -234,11 +234,11 @@ fn body(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch:
     out
 }
 
-/// Who it is for. Schedule is everyone's page, so there another member can be picked until the
+/// Who it is for. Schedule and Today are everyone's, so there another member can be picked until the
 /// routine is turned on; a member's own tab is about them.
 fn who_row(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, locked: bool, touch: bool, menus: &mut Vec<El>) -> El {
     let out = line(t, "Who", touch).child(super::member_view::avatar(s, m, 20.0, ui::crew_face::Motion::Still));
-    if s.crew.crew_page != CrewPage::Schedule || !draft.can_move() || s.crew.members.len() < 2 {
+    if !matches!(s.crew.crew_page, CrewPage::Schedule | CrewPage::Today) || !draft.can_move() || s.crew.members.len() < 2 {
         return out.child(value(t, &m.name, touch));
     }
     let ids: Vec<String> = s.crew.members.iter().map(|m| m.id.clone()).collect();
