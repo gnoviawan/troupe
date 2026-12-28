@@ -62,11 +62,12 @@ class AgentPicturesTest {
 
         override fun shown(url: String, maxPx: Int): ImageBitmap? {
             asked += url
-            return if ("missing" in url || "big" in url || "loading" in url) null else gradient(url.hashCode())
+            return if ("missing" in url || "old" in url || "big" in url || "loading" in url) null else gradient(url.hashCode())
         }
 
         override fun follow(url: String, maxPx: Int, works: Boolean): Flow<MediaImageState> = when {
             "missing" in url -> flowOf(MediaImageState.Failed(MediaFailure.NotFound))
+            "old" in url -> flowOf(MediaImageState.Failed(MediaFailure.HostTooOld))
             "big" in url -> flowOf(MediaImageState.Failed(MediaFailure.TooLarge(30_000_000, 26_214_400)))
             else -> emptyFlow()
         }
@@ -161,6 +162,22 @@ class AgentPicturesTest {
     fun `a long name leaves room for why it is missing`() {
         composeRule.setContent { Reply("![Sales of every shop in the north and the south for the first quarter](missing.png)") }
         composeRule.onNodeWithText("Sales of every shop in the north and the south… was not found", useUnmergedTree = true).assertExists()
+    }
+
+    private val tooOld = "The chart is done.\n\n![Sales chart](old.png)\n\nBoth:\n\n![North](old1.png) ![South](old2.png)"
+
+    @Test
+    fun `an older computer says what to do`() {
+        composeRule.setContent { Reply(tooOld) }
+        composeRule.onNodeWithText("Update Troupe on this computer to see Sales chart", useUnmergedTree = true).assertIsDisplayed()
+        capture("V57-old-computer-dark")
+    }
+
+    @Test
+    fun `an older computer says what to do on a light screen`() {
+        composeRule.setContent { Page(dark = false) { AgentProse(tooOld, streaming = false) } }
+        composeRule.onNodeWithText("Update Troupe on this computer to see Sales chart", useUnmergedTree = true).assertIsDisplayed()
+        capture("V57-old-computer-light")
     }
 
     private val ways = "The chart is done.\n\n![Sales chart](charts/sales.png)\n\nIn a sentence: ![Costs](charts/costs.png)\n\n" +

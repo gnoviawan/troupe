@@ -20,6 +20,9 @@ sealed interface MediaRead {
     /** No picture or video, or the computer may not read it. Asking again gives the same answer. */
     data class Refused(val code: String) : MediaRead
 
+    /** The computer's Troupe is older than this way of reading a file. */
+    data object TooOld : MediaRead
+
     /** No answer. Asking again can help. */
     data object Unreachable : MediaRead
 }
@@ -35,7 +38,11 @@ class MediaApi(private val http: WorkspaceHttp) {
         val query = listOf("path" to path, "offset" to offset.toString(), "length" to length.toString())
         return when (val outcome = http.getBytes("/fs/raw", query)) {
             is BytesOutcome.Unreachable -> MediaRead.Unreachable
-            is BytesOutcome.Refused -> if (outcome.code in PASSING) MediaRead.Unreachable else MediaRead.Refused(outcome.code)
+            is BytesOutcome.Refused -> when {
+                outcome.code in PASSING -> MediaRead.Unreachable
+                isTooOld(outcome.code) || outcome.code == ANSWER_TOO_LARGE -> MediaRead.TooOld
+                else -> MediaRead.Refused(outcome.code)
+            }
             is BytesOutcome.Response -> read(outcome, offset)
         }
     }
@@ -67,6 +74,12 @@ class MediaApi(private val http: WorkspaceHttp) {
     private fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
 
     private companion object {
+        /**
+         * A window always fits an answer, so this is a computer that sent the whole file: it bridges
+         * requests (#2813) and does not know windows yet (#3068).
+         */
+        const val ANSWER_TOO_LARGE = "HTTP_INVOKE_TOO_LARGE"
+
         /** `src-tauri/src/web/router/http_bridge.rs`: the computer was busy or starting, not unwilling. */
         val PASSING = setOf("HTTP_INVOKE_TIMED_OUT", "HTTP_INVOKE_UNAVAILABLE", "HTTP_INVOKE_FAILED")
     }

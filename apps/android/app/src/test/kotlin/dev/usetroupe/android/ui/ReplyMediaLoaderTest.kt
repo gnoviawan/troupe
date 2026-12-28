@@ -66,6 +66,32 @@ class ReplyMediaLoaderTest {
     }
 
     @Test
+    fun `an older computer is asked once and again on its next connection`() = runTest {
+        listOf("not_implemented", "HTTP_INVOKE_TOO_LARGE").forEach { code ->
+            host.files[sales.path] = png(30, 40)
+            host.refusal = code
+            val before = host.refused.get()
+            val asked = mutableListOf<Int>()
+            val old = ReplyMediaLoader(ComputerFiles(File(disk.root, code)) { host.api }, reconnected = { id ->
+                assertEquals("host-a", id)
+                asked += host.refused.get() - before
+                host.refusal = null
+            })
+            val states = old.follow(sales.address, 1024, works = true).transformWhile { emit(it); it !is MediaImageState.Ready }.toList()
+            assertEquals(code, MediaImageState.Failed(MediaFailure.HostTooOld), states.first())
+            assertEquals(30 to 40, size(states.last()))
+            assertEquals("asked before the new connection", listOf(1), asked)
+        }
+    }
+
+    @Test
+    fun `without news of a connection an older computer is left alone`() = runTest {
+        host.refusal = "not_implemented"
+        assertEquals(listOf(MediaImageState.Failed(MediaFailure.HostTooOld)), loader.follow(sales.address, 1024, works = true).toList())
+        assertEquals(1, host.refused.get())
+    }
+
+    @Test
     fun `a half written picture is read again when it is whole`() = runTest {
         val whole = png(300, 100)
         host.files[sales.path] = whole.copyOf(20)

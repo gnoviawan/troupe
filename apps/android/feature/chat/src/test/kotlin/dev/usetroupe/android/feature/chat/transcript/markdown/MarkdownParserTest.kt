@@ -220,6 +220,27 @@ class MarkdownParserTest {
         )
     }
 
+    /** Strict markdown takes a backslash before punctuation away, and the file is not found. */
+    @Test
+    fun aWindowsPathKeepsItsBackslashes() {
+        listOf("""C:\proj\_out\a.png""", """C:\proj\.tmp\a.png""", """C:\proj\(new)\a.png""", """c:\proj\-old\a.png""", """C:\proj\_out\.tmp\my a.png""", """..\_out\a.png""")
+            .forEach { path ->
+                assertEquals(listOf(para(MdImage("Sales", path))), parseMarkdown("![Sales]($path)"))
+                assertEquals(listOf(para(MdImage("Sales", path))), parseMarkdown("![Sales](<$path>)"))
+                assertEquals(listOf(para(MdFilePath(path, null, "Sales", linked = true))), parseMarkdown("[Sales]($path)"))
+            }
+        listOf("""C:\proj\_out\a.png""", """C:\proj\.tmp\a.png""", """C:\proj\(new)\a.png""", """c:\proj\-old\a.png""").forEach { path ->
+            assertEquals(listOf(para(text("Saved to "), MdFilePath(path, null, path), text(" now"))), parseMarkdown("Saved to $path now"))
+            assertEquals(listOf(para(MdStrong(listOf(MdFilePath(path, null, path))), text("."))), parseMarkdown("**$path**."))
+        }
+    }
+
+    @Test
+    fun anEscapeElsewhereIsStillOne() {
+        assertEquals(listOf(para(MdImage("a", "docs/my_chart.png"))), parseMarkdown("""![a](docs/my\_chart.png)"""))
+        assertEquals(listOf(para(text("note:*x"))), parseMarkdown("""note:\*x"""))
+    }
+
     @Test
     fun filePathLinksCanBeTurnedOff() {
         val options = MarkdownOptions(filePathLinks = false)

@@ -505,6 +505,7 @@ class ChatViewModel(
             sessions.workspace.value?.takeIf { it.hostId == host }?.media
         },
         PictureShapes(File(System.getProperty("java.io.tmpdir").orEmpty(), "picture-shapes")),
+        reconnected = { host -> sessions.links.map { it[host] is LinkState.Connected }.dropWhile { it }.first { it } },
     )
 
     /** The tool calls of [cardStore]'s cards, which end with it. A card's chat is found again for each call. */

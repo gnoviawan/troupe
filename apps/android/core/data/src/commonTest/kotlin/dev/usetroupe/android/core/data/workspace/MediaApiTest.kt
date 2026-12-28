@@ -82,7 +82,16 @@ class MediaApiTest {
         reply = WsResult.Err(WsError(WsErrorCode("HTTP_INVOKE_TIMED_OUT"), "too slow"))
         assertEquals(MediaRead.Unreachable, api.window("/work/a.png", 0, 1))
 
-        reply = WsResult.Err(WsError(WsErrorCode("HTTP_INVOKE_ROUTE_REFUSED"), "not a route a phone may use"))
-        assertEquals(MediaRead.Refused("HTTP_INVOKE_ROUTE_REFUSED"), api.window("/work/a.png", 0, 1))
+        reply = WsResult.Err(WsError(WsErrorCode("HTTP_INVOKE_INVALID"), "not a request"))
+        assertEquals(MediaRead.Refused("HTTP_INVOKE_INVALID"), api.window("/work/a.png", 0, 1))
+    }
+
+    /** v0.7.0 has no `http.invoke` (`ws/dispatch.rs`), a later one refuses the route or sends the whole file at once. */
+    @Test
+    fun `a computer older than the phone is told apart`() = runTest {
+        listOf("not_implemented", "HTTP_INVOKE_ROUTE_REFUSED", "HTTP_INVOKE_TOO_LARGE").forEach { code ->
+            reply = WsResult.Err(WsError(WsErrorCode(code), "`http.invoke` is not implemented by this server"))
+            assertEquals(MediaRead.TooOld, api.window("/work/a.png", 0, 1), code)
+        }
     }
 }

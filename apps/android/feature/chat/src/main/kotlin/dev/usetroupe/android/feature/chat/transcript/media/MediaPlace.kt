@@ -63,6 +63,8 @@ internal fun localMediaPath(url: String, folder: String?): String? {
     if (url.isEmpty()) return null
     if (url.startsWith("file://", ignoreCase = true)) {
         val path = decoded(url.substring("file://".length))
+        // `file://C:/a.png`, a slash short.
+        if (WindowsDrive.containsMatchIn(path)) return canonicalPath(path)
         if (!path.startsWith("/")) return null
         return canonicalPath(if (WindowsDrive.containsMatchIn(path.drop(1))) path.drop(1) else path)
     }

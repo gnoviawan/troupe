@@ -23,6 +23,19 @@ class MediaPlaceTest {
     }
 
     @Test
+    fun `a path on a Windows computer is looked up as it is written there`() {
+        val windows = MediaPlace("host-a", "C:\\Users\\me\\video-suite")
+        listOf("out/a.png", "out\\a.png", ".\\out\\a.png", "./out/a.png", "..\\video-suite\\out\\a.png")
+            .forEach { assertEquals(it, "C:/Users/me/video-suite/out/a.png", path(it, windows)) }
+        assertEquals("C:/Users/me/other/a.png", path("..\\other\\a.png", windows))
+        listOf("C:/Users/me/my a.png", "C:\\Users\\me\\my a.png", "file:///C:/Users/me/my%20a.png", "file:///C%3A/Users/me/my%20a.png", "file://C:/Users/me/my%20a.png")
+            .forEach { assertEquals(it, "C:/Users/me/my a.png", path(it, windows)) }
+        assertEquals("d:/shots/a.png", path("d:\\shots\\a.png", windows))
+        assertEquals("C:/proj/_out/.tmp/a.png", path("C:\\proj\\_out\\.tmp\\a.png", windows))
+        assertEquals("C:/a.png", path("..\\..\\..\\..\\a.png", windows))
+    }
+
+    @Test
     fun `a name is read as the agent meant it`() {
         assertEquals("/work/alpha/my sales.png", path("my sales.png"))
         assertEquals("/work/alpha/penjualan é.png", path("penjualan%20%C3%A9.png"))
@@ -66,6 +79,8 @@ class MediaPlaceTest {
         assertEquals("Sales is too large to show inline (28.6 MB, limit 25.0 MB)", mediaFailureText("Sales", MediaFailure.TooLarge(30_000_000, 26_214_400)))
         assertEquals("Run is too large to play inline", mediaFailureText("Run", MediaFailure.TooLarge(null, null), plays = true))
         assertEquals("Sales couldn't be read", mediaFailureText("Sales", MediaFailure.NoAnswer))
+        assertEquals("Update Troupe on this computer to see Sales", mediaFailureText("Sales", MediaFailure.HostTooOld))
+        assertEquals("Update Troupe on this computer to play Run", mediaFailureText("Run", MediaFailure.HostTooOld, plays = true))
     }
 
     @Test
@@ -74,5 +89,6 @@ class MediaPlaceTest {
         assertEquals(listOf(1_000L, 3_000L, 8_000L, 15_000L, 30_000L, null), (0..5).map { retryPause(MediaFailure.NotFound, it, works = false) })
         assertEquals(15_000L, retryPause(MediaFailure.NoAnswer, 40, works = false))
         assertNull(retryPause(MediaFailure.TooLarge(2, 1), 0, works = true))
+        assertNull(retryPause(MediaFailure.HostTooOld, 0, works = true))
     }
 }

@@ -66,8 +66,13 @@ internal val replyMediaHttp: OkHttpClient by lazy {
  * computers through [files], video posters and durations (audio durations too) through
  * [MediaMetadataRetriever]. Decodes are kept in a memory LRU keyed by url and size, those of a
  * computer's file until its bytes change; failures are not cached, so a later attempt retries.
+ * [reconnected] returns when a computer has a new connection, on which an updated one can answer.
  */
-class ReplyMediaLoader(private val files: ComputerFiles, private val shapes: PictureShapes = PictureShapes()) : MediaLoader {
+class ReplyMediaLoader(
+    private val files: ComputerFiles,
+    private val shapes: PictureShapes = PictureShapes(),
+    private val reconnected: (suspend (hostId: String) -> Unit)? = null,
+) : MediaLoader {
     private data class Key(val url: String, val maxPx: Int)
 
     private class Decoded(val bitmap: ImageBitmap, val version: Long)
@@ -127,6 +132,10 @@ class ReplyMediaLoader(private val files: ComputerFiles, private val shapes: Pic
             }
             // A picture that was here stays, also when the agent has tidied its file away.
             if (drawn == null && (why != MediaFailure.NoAnswer || tries >= QUIET_TRIES)) send(MediaImageState.Failed(why))
+            if (why == MediaFailure.HostTooOld && reconnected != null) {
+                reconnected.invoke(file.hostId)
+                continue
+            }
             delay(retryPause(why, tries++, works) ?: return@channelFlow)
         }
     }

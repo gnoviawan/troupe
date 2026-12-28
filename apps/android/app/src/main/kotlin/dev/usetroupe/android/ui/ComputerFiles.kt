@@ -119,7 +119,8 @@ class ComputerFiles(
         val length = target.length()
         val tail = minOf(length, TAIL_BYTES.toLong()).toInt()
         return when (val now = window(file, length - tail, tail)) {
-            is MediaRead.Window -> if (now.size == length && now.bytes.contentEquals(target.tail(tail))) {
+            // A computer that knows no windows sends the whole file, which ends alike.
+            is MediaRead.Window -> if (now.size == length && now.bytes.takeLastBytes(tail).contentEquals(target.tail(tail))) {
                 kept[target.name] = Kept(known.version, nanos())
                 target.setLastModified(System.currentTimeMillis())
                 got
@@ -202,6 +203,8 @@ class ComputerFiles(
         file.delete()
     }
 
+    private fun ByteArray.takeLastBytes(count: Int): ByteArray = copyOfRange((size - count).coerceAtLeast(0), size)
+
     private fun File.tail(length: Int): ByteArray = RandomAccessFile(this, "r").use { open ->
         open.seek(open.length() - length)
         ByteArray(length).also(open::readFully)
@@ -218,6 +221,7 @@ class ComputerFiles(
     private fun failureOf(read: MediaRead): MediaFailure = when (read) {
         MediaRead.NotFound -> MediaFailure.NotFound
         is MediaRead.TooLarge -> MediaFailure.TooLarge(read.size, read.limit)
+        MediaRead.TooOld -> MediaFailure.HostTooOld
         MediaRead.Unreachable -> MediaFailure.NoAnswer
         is MediaRead.Refused, is MediaRead.Window -> MediaFailure.Unreadable
     }

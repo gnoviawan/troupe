@@ -3,6 +3,8 @@ package dev.usetroupe.android.fakes
 import dev.usetroupe.android.core.data.workspace.MediaApi
 import dev.usetroupe.android.core.model.HttpInvokeReply
 import dev.usetroupe.android.core.model.HttpInvokeRequest
+import dev.usetroupe.android.core.model.WsError
+import dev.usetroupe.android.core.model.WsErrorCode
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import dev.usetroupe.android.core.net.ws.WsResult
@@ -10,6 +12,7 @@ import java.net.URLDecoder
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 /** `GET /fs/raw` over [files] as `src-tauri/src/web/fs_api/media_raw.rs` answers it. */
 class FakeMediaHost {
@@ -21,7 +24,21 @@ class FakeMediaHost {
     @Volatile
     var away = false
 
-    val api = MediaApi(WorkspaceHttp { request -> if (away) WsResult.Failed(RequestFailure.NotConnected) else WsResult.Ok(answer(request)) })
+    /** The code an older computer refuses every request with. */
+    @Volatile
+    var refusal: String? = null
+    val refused = AtomicInteger()
+
+    val api = MediaApi(
+        WorkspaceHttp { request ->
+            val code = refusal
+            when {
+                away -> WsResult.Failed(RequestFailure.NotConnected)
+                code != null -> WsResult.Err(WsError(WsErrorCode(code), "refused")).also { refused.incrementAndGet() }
+                else -> WsResult.Ok(answer(request))
+            }
+        },
+    )
 
     private fun answer(request: HttpInvokeRequest): HttpInvokeReply {
         val query = request.path.substringAfter("/fs/raw?").split('&').associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8") }

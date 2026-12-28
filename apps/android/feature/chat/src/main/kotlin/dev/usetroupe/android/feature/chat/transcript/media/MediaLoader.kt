@@ -39,17 +39,24 @@ sealed interface MediaFailure {
 
     data object Unreadable : MediaFailure
 
+    /** The computer's Troupe is too old to send files to a phone. */
+    data object HostTooOld : MediaFailure
+
     /** The computer or the network did not answer. */
     data object NoAnswer : MediaFailure
 }
 
-/** Why [name] is not shown, or with [plays] not played, in the desktop's words (`readFailureText`, `ChatMedia.tsx`). */
+/**
+ * Why [name] is not shown, or with [plays] not played, in the desktop's words (`readFailureText`,
+ * `ChatMedia.tsx`). The desktop cannot be too old for itself, so those words are the phone's.
+ */
 fun mediaFailureText(name: String, why: MediaFailure, plays: Boolean = false): String = when (why) {
     MediaFailure.NotFound -> "$name was not found"
     is MediaFailure.TooLarge -> {
         val sizes = if (why.size != null && why.limit != null) " (${formatFileSize(why.size)}, limit ${formatFileSize(why.limit)})" else ""
         "$name is too large to ${if (plays) "play" else "show"} inline$sizes"
     }
+    MediaFailure.HostTooOld -> "Update Troupe on this computer to ${if (plays) "play" else "see"} $name"
     MediaFailure.Broken, MediaFailure.Unreadable, MediaFailure.NoAnswer -> "$name couldn't be read"
 }
 
@@ -66,7 +73,7 @@ fun retryPause(why: MediaFailure, tries: Int, works: Boolean): Long? = when (why
     MediaFailure.NotFound, MediaFailure.Broken ->
         if (works) WorkingPauses[tries.coerceAtMost(WorkingPauses.lastIndex)] else SettledPauses.getOrNull(tries)
     MediaFailure.NoAnswer -> OfflinePauses[tries.coerceAtMost(OfflinePauses.lastIndex)]
-    is MediaFailure.TooLarge, MediaFailure.Unreadable -> null
+    is MediaFailure.TooLarge, MediaFailure.Unreadable, MediaFailure.HostTooOld -> null
 }
 
 /** How far a video is on its way to the player. */

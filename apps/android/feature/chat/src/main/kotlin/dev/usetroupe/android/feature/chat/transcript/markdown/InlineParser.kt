@@ -26,6 +26,12 @@ internal class InlineParser(private val options: MarkdownOptions) {
         var i = from
         while (i < to) {
             val c = s[i]
+            val pathEnd = windowsPathEnd(s, i, to)
+            if (pathEnd > i) {
+                out.text(s.substring(i, pathEnd))
+                i = pathEnd
+                continue
+            }
             val formula = math(s, i, to)
             i = when {
                 formula != null -> {
@@ -158,8 +164,9 @@ internal class InlineParser(private val options: MarkdownOptions) {
         return unescape(if ('\n' in untitled) untitled.substringBefore('\n').trimEnd() else untitled)
     }
 
+    /** A Windows path keeps its backslashes: strict markdown makes `C:\proj_out` of `C:\proj\_out`. */
     private fun unescape(value: String): String {
-        if (!value.contains('\\')) return value
+        if (!value.contains('\\') || WINDOWS_PATH.matchesAt(value, 0)) return value
         val sb = StringBuilder()
         var k = 0
         while (k < value.length) {
@@ -437,6 +444,18 @@ internal class InlineParser(private val options: MarkdownOptions) {
         private val TITLE = Regex("""\s+(?:"[^"]*"|'[^']*'|\([^()]*\))$""")
         private val SCHEME = Regex("^[a-zA-Z][a-zA-Z0-9+.-]{1,31}:")
 
+        /** `C:\` or `..\`: what follows is a path of Windows, and its backslashes escape nothing. */
+        private val WINDOWS_PATH = Regex("""(?:[A-Za-z]:|\.{1,2})\\""")
+
+        /** The end of the path with a drive that starts at [i] in running text, or [i] when there is none. */
+        fun windowsPathEnd(s: String, i: Int, to: Int): Int {
+            if (i + 2 >= to || s[i + 1] != ':' || s[i + 2] != '\\' || !(s[i] in 'a'..'z' || s[i] in 'A'..'Z')) return i
+            if (i > 0 && s[i - 1].isLetterOrDigit()) return i
+            var end = i
+            while (end < to && !s[end].isWhitespace() && s[end] !in "*?\"<>|`") end++
+            return end
+        }
+
         fun isAsciiPunctuation(c: Char): Boolean = c in "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 
         /** End of the code span starting at [k], or the end of its backtick run when it never closes. */
@@ -498,11 +517,13 @@ internal class InlineParser(private val options: MarkdownOptions) {
         }
 
         fun findParenClose(s: String, open: Int, to: Int): Int {
+            val start = if (open + 1 < to && s[open + 1] == '<') open + 2 else open + 1
+            val escapes = start >= to || !WINDOWS_PATH.matchesAt(s, start)
             var depth = 0
             var k = open
             while (k < to) {
                 val ch = s[k]
-                if (ch == '\\') {
+                if (ch == '\\' && escapes) {
                     k += 2
                     continue
                 }
