@@ -100,6 +100,7 @@ onFlowComplete:
             - inputText: "Add dark mode to settings"
             - runFlow:
                 file: common/hide-keyboard.yaml
+      - assertVisible: "Add dark mode to settings"
       - tapOn: "Commit"
       - extendedWaitUntil:
           visible: "Committed to main"

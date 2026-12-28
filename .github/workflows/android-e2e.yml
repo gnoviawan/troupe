@@ -32,7 +32,7 @@ on:
   workflow_dispatch:
     inputs:
       flows:
-        description: 'Flow names in apps/android/e2e/flows, space separated, or terminal-live. Empty runs every flow and terminal-live.'
+        description: 'Flow names in apps/android/e2e/flows, space separated, or terminal-live. Empty runs every flow but the picture tour (tour-*), and terminal-live.'
         default: ''
         type: string
 

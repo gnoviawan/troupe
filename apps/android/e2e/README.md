@@ -62,11 +62,13 @@ gh run download <run-id> -n android-e2e-screenshots -D evidence/
 
 ### The picture tour
 
-The `tour-*` flows take the screens of the design in dark and light, each as `<screen>-dark.png` and `<screen>-light.png`, with data like the
-design's (`tour-world.ts`). They replace the data of the other flows, so a full round leaves them out. Run them alone and by name, in four runs: their emulator jobs took 10 to 25 minutes, and a job
-is cut after 40. `tour-chats` and `tour-tabs` never share a run.
-`tour-connectors` is the last of its run: it leaves the app without a computer. It also needs the internet, for the catalog.
-A server from before #3684 cannot sign a phone in to a connector: `s-conn2` and `s-signin` are missing then, and the flow still passes.
+The `tour-*` flows photograph 57 of the design's 65 screens in dark and light, each as `<screen>-dark.png` and `<screen>-light.png`, with
+data like the design's (`tour-world.ts`). They replace the data of the other flows, so a full round leaves them out. Run them by name and
+only with each other, in any order: each starts with a fresh app that pairs again. `tour-connectors` needs the internet, for the catalog.
+
+Keep a run under about 1350 s of flows. The job has 40 minutes, and before the first flow a slow package server can take 12 of them.
+Measured: `tour-home` 582 s, `tour-decisions` 615, `tour-composer` 524, `tour-settings` 319, `tour-connectors` 481, `tour-chats` 872 and
+`tour-tabs` 460. The last two together are at the limit, so each has its own run:
 
 ```sh
 gh workflow run android-e2e.yml --ref <branch> -f flows="tour-home tour-decisions"
@@ -74,6 +76,25 @@ gh workflow run android-e2e.yml --ref <branch> -f flows="tour-composer tour-sett
 gh workflow run android-e2e.yml --ref <branch> -f flows="tour-chats"
 gh workflow run android-e2e.yml --ref <branch> -f flows="tour-tabs"
 ```
+
+The eight screens without a picture:
+
+| Screen | Why |
+| --- | --- |
+| `home-a`, `home-long` | The question and the step in a row of Home need a server with #3682 |
+| `s-conn2`, `s-signin` | The flow takes them, but only from a server with #3684, which can sign a phone in to a connector |
+| `p-conns2` | The state of each connector in the composer needs a server with #3684 too |
+| `c-voice` | The emulator has no voice |
+| `s-lock` | The lock screen is not a screen of the app; `notifications` photographs it |
+| `d-bug` | It shows a fault of the old app |
+
+When #3684 is in:
+
+- Take away the condition around `s-conn2` and `s-signin` (`flows/common/tour-connectors-screens.yaml`). With it, an app that wrongly
+  calls the server too old stays green.
+- The pages with connectors then try each one that is on, and the tour's have the real addresses of their services, since the pages show
+  them (`CONNECTORS` in `tour-world.ts`). A loopback address would change the pictures. So the server has to answer for these services
+  itself, or CI calls them. `s-conns` and `s-conn` also have to wait for the answer.
 
 ## Artifacts
 

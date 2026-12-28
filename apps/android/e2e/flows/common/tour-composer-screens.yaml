@@ -87,7 +87,7 @@ appId: ${APP_ID}
       - tapOn: "Add to chat"
       - tapOn: "(?s)Files and chats on .*"
       - extendedWaitUntil:
-          visible: "(?s).*settings.*"
+          visible: "(?s).*settings\\.tsx.*"
           timeout: 15000
       - waitForAnimationToEnd:
           timeout: 3000

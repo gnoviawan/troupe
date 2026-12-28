@@ -1,4 +1,4 @@
-# Pictures of the connectors in Settings. Last, since the app has no computer after it. See tour-home.yaml.
+# Pictures of the connectors in Settings. See tour-home.yaml.
 appId: ${APP_ID}
 onFlowComplete:
   - runScript:

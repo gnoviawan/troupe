@@ -34,5 +34,8 @@ appId: ${APP_ID}
           notVisible: "More agents"
           timeout: 5000
 - extendedWaitUntil:
+    visible: "(?s).+\\. Claude Code"
+    timeout: 15000
+- extendedWaitUntil:
     visible: "Branch main, .*"
     timeout: 15000
