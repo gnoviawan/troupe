@@ -101,6 +101,42 @@ pub fn group_long_words_scene(s: &mut State) {
     s.crew_ui.rooms.group_mut("shop-team").toggle_row("t-bima");
 }
 
+/// Shop team's page where the person has read up to `read`, as the host says it.
+fn read_upto(s: &mut State, entries: &[Value], read: i64) {
+    show(s, entries, 0);
+    let said = entries.iter().filter_map(|entry| entry["saidRev"].as_i64()).max().unwrap_or(0);
+    s.crew_rooms_activity(&json!({"groups": [
+        {"groupId": "shop-team", "running": 0, "lastAt": 1, "unread": said > read, "readRev": read, "saidRev": said},
+        {"groupId": "month-end", "running": 0, "lastAt": 1, "unread": true, "readRev": 0, "saidRev": 9},
+    ], "handoffsRev": 1}));
+}
+
+const STALL: &str = "Who can take the market stall on Sunday, and what do we bring?";
+
+/// `--scene crew-group-unread`: two answers came since anybody looked, on any device.
+pub fn group_unread_scene(s: &mut State) {
+    let entries = [
+        message(STALL, &json!([])),
+        turn(2, "t-nina", "Nina", &json!({"text": "Raka is free on Sunday. I asked @Bima what we have in stock.", "saidRev": 2})),
+        turn(3, "t-bima", "Bima", &json!({"text": "14 kg of Gayo Wine and 6 kg of Toraja. That is enough for the stall.", "saidRev": 3})),
+        turn(4, "t-raka", "Raka", &json!({"text": "I have the key to the van. I leave at 06:00.", "saidRev": 4})),
+    ];
+    read_upto(s, &entries, 2);
+}
+
+/// `--scene crew-group-unread-long`: what came is taller than the window, so the talk opens where it
+/// begins.
+pub fn group_unread_long_scene(s: &mut State) {
+    let list = |what: &str| (1..=24).map(|n| format!("- {what} {n}")).collect::<Vec<_>>().join("\n");
+    let entries = [
+        message(STALL, &json!([])),
+        turn(2, "t-nina", "Nina", &json!({"text": format!("Here is the list for the van:\n\n{}", list("Box")), "saidRev": 2})),
+        turn(3, "t-bima", "Bima", &json!({"text": format!("And what I counted this morning:\n\n{}", list("Bag")), "saidRev": 3})),
+        turn(4, "t-raka", "Raka", &json!({"text": format!("I pack them in this order:\n\n{}", list("Shelf")), "saidRev": 4})),
+    ];
+    read_upto(s, &entries, 2);
+}
+
 /// `--scene crew-group-left`: Ana answered, and left the crew since.
 pub fn group_left_scene(s: &mut State) {
     let entries = [

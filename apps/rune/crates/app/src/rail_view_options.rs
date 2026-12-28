@@ -415,9 +415,10 @@ pub(crate) fn view_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) -> Option<El
             s.close(VIEW_MENU);
             s.set_focus_mode(!focus);
         }))
-        .item(MenuItem::new("Mark all as read").icon(glyph("CheckCircle2")).disabled(!s.any_unread_chat()).on_select(|s: &mut State| {
+        .item(MenuItem::new("Mark all as read").icon(glyph("CheckCircle2")).disabled(!(s.any_unread_chat() || s.any_unread_group())).on_select(|s: &mut State| {
             s.close(VIEW_MENU);
             s.mark_all_chats_read();
+            s.mark_all_groups_read();
         }))
         .separator()
         .item(MenuItem::new("Reset to defaults").icon(glyph("RotateCcw")).disabled(view.is_default()).on_select(|s: &mut State| {

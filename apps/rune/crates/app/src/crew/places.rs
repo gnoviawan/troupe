@@ -183,7 +183,7 @@ impl State {
     }
 
     /// Whether a group's conversation is what the user looks at, with nothing over it.
-    fn group_talk_on_screen(&self, group: &str) -> bool {
+    pub(super) fn group_talk_on_screen(&self, group: &str) -> bool {
         let ui = &self.crew_ui;
         self.groups_on_screen().iter().any(|id| id == group)
             && !(self.in_crew() && super::shell::hiring(self))

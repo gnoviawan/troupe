@@ -131,6 +131,7 @@ mod group_page;
 mod group_parts;
 mod group_plan;
 mod group_rail;
+mod group_read;
 mod group_runs;
 pub(crate) use group_runs::folds as group_folds;
 mod group_scenes;
@@ -269,7 +270,7 @@ mod talk;
 mod talk_scenes;
 pub use talk_scenes::{
     arrived_scene as member_arrived_scene, days_scene as member_days_scene, doing_scene as member_doing_scene, group_left_scene,
-    group_long_words_scene,
+    group_long_words_scene, group_unread_long_scene, group_unread_scene,
 };
 mod talk_seen;
 mod today;

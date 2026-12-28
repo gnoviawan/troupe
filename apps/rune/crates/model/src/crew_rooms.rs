@@ -219,6 +219,9 @@ pub struct Turn {
     /// The member's other places it looked in, without those this app does not know.
     #[serde(default, deserialize_with = "known_places")]
     pub looked_in: Vec<CrewPlace>,
+    /// From where on there is something of it to read (`crew_group_unread`).
+    #[serde(default)]
+    pub said_rev: Option<i64>,
 }
 
 fn known_places<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<CrewPlace>, D::Error> {
