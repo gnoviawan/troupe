@@ -68,9 +68,7 @@ jobs:
 
       - name: Install Linux dependencies
         if: steps.server-bin.outputs.cache-hit != 'true'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev patchelf
+        run: bash apps/android/e2e/packages.sh libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev patchelf
 
       - name: Setup Rust
         if: steps.server-bin.outputs.cache-hit != 'true'
@@ -112,9 +110,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Linux runtime libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev
+        run: bash apps/android/e2e/packages.sh libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -245,6 +241,9 @@ jobs:
       - name: Test the split
         run: python3 apps/android/e2e/shards_test.py
 
+      - name: Test how a round is judged
+        run: python3 -I apps/android/e2e/summarize_test.py
+
       - name: Plan the shards
         id: plan
         env:
@@ -270,7 +269,7 @@ jobs:
     continue-on-error: ${{ matrix.service != null }}
     # The server binary links the same WebKit libraries it was built against.
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -278,9 +277,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Linux runtime libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev
+        run: bash apps/android/e2e/packages.sh libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -335,14 +332,15 @@ jobs:
           # One line: the runner starts a new shell for each line of the script.
           script: chmod +x "$TROUPE_SERVER_BIN" && bash apps/android/e2e/run-suite.sh $FLOWS
 
+      # A job that ran out of its time is cancelled. Its pictures and logs say why it was slow.
       - name: Job summary
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         run: |
           summary="$RUNNER_TEMP/android-e2e-out/summary.md"
           if [ -f "$summary" ]; then cat "$summary" >> "$GITHUB_STEP_SUMMARY"; else echo "No summary: the suite did not finish." >> "$GITHUB_STEP_SUMMARY"; fi
 
       - name: Upload screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: android-e2e-screenshots-shard-${{ matrix.shard }}
@@ -350,7 +348,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload logs and reports
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: android-e2e-logs-shard-${{ matrix.shard }}
