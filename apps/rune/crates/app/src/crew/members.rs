@@ -16,8 +16,6 @@ pub(super) const UNFINISHED: &str = "The change may not have finished";
 pub(super) const UNFINISHED_DETAIL: &str = "It will show when the crew reloads.";
 pub(crate) const PAUSE_REFUSED: &str = "Could not pause the crew";
 pub(crate) const RESUME_REFUSED: &str = "Could not resume the crew";
-pub(crate) const ROLE_TOO_LONG: &str =
-    "Role is too long to edit here. The host only sent the start of ROLE.md.";
 
 #[derive(Default)]
 pub(crate) struct Feeds {

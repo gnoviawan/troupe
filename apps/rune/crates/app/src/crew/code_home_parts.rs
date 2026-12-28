@@ -5,7 +5,7 @@ use model::crew_activity::{self as activity, Row, What};
 use model::crew_requests::ApprovalRequest;
 use model::crew_routines::RoutineRun;
 use model::workspace::CrewTab;
-use rune::{col, icon, row, text, Color, El};
+use rune::{col, row, text, Color, El};
 use theme::icons as i;
 use theme::Tokens;
 use ui::overlay::{Menu, MenuItem, Placement};

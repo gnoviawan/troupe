@@ -571,6 +571,18 @@ fn the_page_says_why_nothing_looks_and_when_the_plan_cannot_be_read() {
 }
 
 #[test]
+fn an_ai_that_cannot_look_around_comes_with_the_way_to_another() {
+    let held = json!({"reason": "agent_not_supported"});
+    for size in [DESKTOP, PHONE] {
+        let leo = on_tab(&json!({"level": "suggest", "looks": [look("a")], "holding": held}));
+        let mut rt = runtime_with(leo, size);
+        assert_eq!(text_of(&rt, "crew-initiative-holding").as_deref(), Some("Can't look around with this AI"));
+        tap(&mut rt, "crew-initiative-brain");
+        assert_eq!(rt.state.crew_ui.about_tab, AboutTab::Brain);
+    }
+}
+
+#[test]
 fn settings_list_the_crew_and_send_a_member_without_a_look_to_their_page() {
     for size in [DESKTOP, PHONE] {
         let mut s = State::default();

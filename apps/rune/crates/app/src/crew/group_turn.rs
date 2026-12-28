@@ -20,7 +20,8 @@ const FACE: f32 = 28.0;
 pub(super) fn view(p: &Page, turn: &Turn) -> El {
     let mut parts: Vec<El> = Vec::new();
     let work = if p.detailed() { super::group_plan::work(p, turn) } else { None };
-    let said = turn.said().map(|said| p.markdown(turn, said));
+    let writing = p.room.room.writing(turn);
+    let said = turn.said().or(writing).map(|said| p.markdown(turn, said, writing.is_some()));
     let mut limit = turn.can_continue.then(|| limit(p, turn));
     let plan = if p.detailed() { None } else { super::group_plan::card(p, turn, &mut limit) };
     parts.extend(work.into_iter().chain(said).chain(turn.truncated.then(|| rest_of_it(p, turn))).chain(plan));
@@ -48,7 +49,8 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
         return waiting(p, turn);
     }
     match turn.state {
-        TurnState::Running if !needs => parts.push(works(p, turn)),
+        // The name line says it: a line under the words would go when they are all there.
+        TurnState::Running if !needs && writing.is_none() => parts.push(works(p, turn)),
         TurnState::Queued => parts.push(queued(p, turn)),
         TurnState::Failed => parts.push(ended(p, turn, p.s.failure_words(turn))),
         TurnState::Stopped => parts.push(ended(p, turn, format!("{} was stopped before the end.", turn.member_name))),
@@ -59,13 +61,28 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     parts.extend(limit);
     let copied = turn.said().filter(|_| !turn.open()).map(|said| p.said(&turn.id, said));
     let copy = copied.filter(|_| !p.phone).map(|said| talk::copy(p.s, p.look(), said));
-    parts.extend(copied.filter(|_| p.last.as_ref() == Some(&turn.id)).map(|said| talk::copy(p.s, p.look(), said)));
+    let is_last = p.last.as_ref() == Some(&turn.id);
+    parts.extend(copied.filter(|_| is_last).map(|said| talk::copy(p.s, p.look(), said)));
+    // Copy takes this place, so that the words do not move when it comes.
+    parts.extend(writing.filter(|_| is_last).map(|_| rune::el().key("copy-place").h(talk::COPY_PHONE)));
     let face = p.face(&turn.member_id, &turn.member_name, FACE);
-    let block = talk::said(p.look(), face, name(p, turn, copy), parts);
+    let mut line = name(p, turn, copy);
+    if writing.is_some() && !needs {
+        let after = [line.after.take(), Some(so_far(p).to_owned())];
+        line.after = Some(after.into_iter().flatten().collect::<Vec<_>>().join(" "));
+    }
+    let block = talk::said(p.look(), face, line, parts);
     match copied {
         Some(said) => talk::held(p.look(), block, said, true),
         None => block,
     }
+}
+
+/// What the name line says of words that are not all there. Without a link nobody knows whether
+/// more were written.
+fn so_far(p: &Page) -> &'static str {
+    let follows = p.s.session.status == client::link::Status::Live && p.room.fresh;
+    if follows { "· writing…" } else { "· the words so far" }
 }
 
 /// Name, time, then for whom; Detailed also says what the member runs on, when that is known.

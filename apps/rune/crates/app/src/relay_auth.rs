@@ -66,17 +66,10 @@ pub(crate) fn connect_bearer_for_relay(
 }
 
 impl State {
-    /// The window's HTTP goes through a Connect relay route of its saved host.
+    /// The window's HTTP goes through a Connect relay. The address alone says so: a computer
+    /// connected in the background has no `remote_host` before its link signs in.
     pub(crate) fn on_connect_relay(&self) -> bool {
-        let Some(saved) = &self.session.remote_host else {
-            return false;
-        };
-        let server = self.session.server.trim_end_matches('/');
-        saved.routes.iter().any(|r| {
-            r.kind == troupe_protocol::ws::RouteKind::Relay
-                && model::remote::route_endpoint_base(r, &saved.id)
-                    .is_some_and(|base| base.trim_end_matches('/') == server)
-        })
+        client::host_pin::relay_host_id(&self.session.server).is_some()
     }
 
     /// The Connect edge header this window's route sends, if any (relay routes only).

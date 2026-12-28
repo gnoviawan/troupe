@@ -69,7 +69,8 @@ impl RuleOffer {
     /// Exactly what a yes covers, for a member called `name`.
     #[must_use]
     pub fn covers(&self, name: &str) -> String {
-        let those = format!("not only the {} you said yes to", self.yeses);
+        // A rule counts wherever this member works, as the card of a request says too.
+        let those = format!("in your chat and in every group, not only the {} you said yes to", self.yeses);
         if self.all_files_in_folder {
             return format!(
                 "Covers every file in the folder of {name}'s chat, {those}. Protected files and files anywhere else still ask."

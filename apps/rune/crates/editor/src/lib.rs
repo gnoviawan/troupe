@@ -15,6 +15,8 @@
 
 #![forbid(unsafe_code)]
 
+mod clusters;
+mod extending_table;
 pub mod comment;
 pub mod find;
 pub mod fold;
@@ -29,6 +31,8 @@ pub mod wrap;
 
 #[cfg(test)]
 mod buffer_tests;
+#[cfg(test)]
+mod clusters_props_tests;
 #[cfg(test)]
 mod comment_tests;
 #[cfg(test)]
@@ -214,10 +218,10 @@ impl Editor {
                 self.replace_selection(&text, kind, now);
             }
             Command::Newline => self.newline(now),
-            Command::Backspace => self.delete_by(Motion::Left, Kind::DeleteBackward, now),
-            Command::Delete => self.delete_by(Motion::Right, Kind::DeleteForward, now),
-            Command::DeleteWordBackward => self.delete_by(Motion::WordLeft, Kind::DeleteBackward, now),
-            Command::DeleteWordForward => self.delete_by(Motion::WordRight, Kind::DeleteForward, now),
+            Command::Backspace => self.delete_to(motion::backspace, Kind::DeleteBackward, now),
+            Command::Delete => self.delete_to(motion::delete, Kind::DeleteForward, now),
+            Command::DeleteWordBackward => self.delete_to(|text, head| motion::delete_group(text, head, false), Kind::DeleteBackward, now),
+            Command::DeleteWordForward => self.delete_to(|text, head| motion::delete_group(text, head, true), Kind::DeleteForward, now),
             Command::Indent => self.indent(true, now),
             Command::Outdent => self.indent(false, now),
             Command::Move { motion, extend } => self.move_caret(motion, extend),
@@ -292,6 +296,25 @@ impl Editor {
         start + (column.max(1) - 1).min(line_len(&self.text, line))
     }
 
+    /// `at`, or the start of the character that it is inside of.
+    #[must_use]
+    pub fn whole_character(&self, at: usize) -> usize {
+        clusters::around(&self.text, at.min(self.text.len_chars())).start
+    }
+
+    /// How many columns `from..to` takes on its row, where a character is one column. `from`
+    /// starts a character.
+    #[must_use]
+    pub fn columns_between(&self, from: usize, to: usize) -> usize {
+        clusters::starts(&self.text, from, to.max(from)).count()
+    }
+
+    /// The offset `columns` after `from` on its row, which ends at `to`.
+    #[must_use]
+    pub fn at_column(&self, from: usize, columns: usize, to: usize) -> usize {
+        clusters::starts(&self.text, from, to.max(from)).nth(columns).unwrap_or(to.max(from))
+    }
+
     fn clamp(&self, sel: Selection) -> Selection {
         let len = self.text.len_chars();
         Selection { anchor: sel.anchor.min(len), head: sel.head.min(len) }
@@ -324,11 +347,12 @@ impl Editor {
         self.history.record(snapshot, kind, self.sel.head, now);
     }
 
-    fn delete_by(&mut self, motion: Motion, kind: Kind, now: f64) {
+    /// Deletes the selection, or from the caret to where `reach` says.
+    fn delete_to(&mut self, reach: impl Fn(&Rope, usize) -> usize, kind: Kind, now: f64) {
         let snapshot = (self.text.clone(), self.sel);
         let mut range = self.sel.range();
         if range.is_empty() {
-            let to = motion::target(self, motion);
+            let to = reach(&self.text, self.sel.head);
             if to == self.sel.head {
                 return;
             }
@@ -413,10 +437,19 @@ impl Editor {
     }
 
     fn move_caret(&mut self, motion: Motion, extend: bool) {
-        if !extend && !self.sel.is_empty() && matches!(motion, Motion::Left | Motion::Right) {
+        if !extend && !self.sel.is_empty() {
+            // The selection gives way to a caret at its side (`rangeEnd`).
             let range = self.sel.range();
-            self.sel = Selection::caret(if motion == Motion::Left { range.start } else { range.end });
-            return;
+            let side = match motion {
+                Motion::Left | Motion::WordLeft | Motion::Up | Motion::PageUp(_) => Some(range.start),
+                Motion::Right | Motion::WordRight | Motion::Down | Motion::PageDown(_) => Some(range.end),
+                Motion::LineStart | Motion::LineEnd | Motion::DocStart | Motion::DocEnd => None,
+            };
+            if let Some(at) = side {
+                self.sel = Selection::caret(at);
+                self.goal = None;
+                return;
+            }
         }
         let head = motion::target(self, motion);
         self.sel = if extend { Selection { anchor: self.sel.anchor, head } } else { Selection::caret(head) };

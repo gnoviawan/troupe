@@ -854,11 +854,13 @@ async function run() {
   })
 
   await step('send hello and see the lead reply', async () => {
-    await typeInto('crew-group-field', 'hello')
+    await typeInto('crew-group-field', '[DURATION:6] hello')
     await clickKey('crew-group-send')
     await poll("the lead's turn", { keyPrefix: 'crew-group-turn-' }, 30_000)
+    await poll('the first words before the end', { contains: '· writing…' }, 60_000)
     await poll("the lead's reply", { contains: '[DONE after' }, 90_000)
     await pollGone('the Stop button', { key: 'crew-group-stop-all' }, 15_000)
+    await pollGone('the word that more comes', { contains: '· writing…' }, 5_000)
     return await snapSettled('group-reply')
   })
 

@@ -208,7 +208,7 @@ pub use room_scenes::{
     activity_hand_offs_scene, chat_group_gone_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene,
     chat_hand_offs_scene, group_approval_scene, group_chat_phone_scene, group_chat_scene, group_detailed_scene, group_empty_scene,
     group_failed_scene, group_limit_phone_scene, group_limit_scene, group_mention_scene, group_unsupported_scene,
-    group_waiting_scene, group_window_buttons_scene, today_runs_failed_scene,
+    group_waiting_scene, group_window_buttons_scene, group_writing_scene, group_writing_two_scene, today_runs_failed_scene,
 };
 pub(crate) mod rooms;
 mod routine_app;
@@ -363,22 +363,23 @@ impl State {
         }
     }
 
-    /// The user opens a Crew page (Today, a chat, Settings): an open hire page closes, and one that
-    /// is filled in waits for "Hire someone". One that is saving stays, so a refusal still lands in
-    /// the form with its retry.
+    /// The user opens a Crew page: Today, a chat, Settings.
     pub fn open_crew_page(&mut self, page: CrewPage) {
-        if self
-            .crew_ui
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.id.is_none() && !e.saving)
-        {
-            log::info!("[crew] left the hire page");
-            if !self.keep_crew_hire() {
-                editor::close_editor(self);
-            }
-        }
+        self.leave_hire_page();
         self.show_crew_page(page);
+    }
+
+    /// Something else was opened in Crew: an open hire page closes, and one that is filled in waits
+    /// for "Hire someone". One that is saving stays, so a refusal still lands in the form with its
+    /// retry.
+    fn leave_hire_page(&mut self) {
+        if !self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none() && !e.saving) {
+            return;
+        }
+        log::info!("[crew] left the hire page");
+        if !self.keep_crew_hire() {
+            editor::close_editor(self);
+        }
     }
 
     /// Put a Crew page on screen without closing what the user has open.

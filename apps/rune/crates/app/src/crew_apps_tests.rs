@@ -14,7 +14,7 @@ use troupe_protocol::ws::{DeviceAccess, WsError, WsRequestType};
 
 use crate::crew::about_state::AboutTab;
 use crate::crew::apps::{AppState, Tab};
-use crate::mcp_catalog::CatalogFetch;
+use crate::mcp_catalog::{CatalogFetch, CatalogStatus};
 use crate::mcp_install::InstallFetch;
 use crate::tests::{connected, loaded, present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
@@ -592,6 +592,25 @@ fn a_search_with_no_hit_offers_the_link() {
     assert!(shows(&rt, "Nothing called \"kasir pintar\" yet."));
     tap(&mut rt, "crew-apps-nothing-link");
     assert!(rt.state.mcp_ui.dialog.is_some());
+}
+
+/// Only the sample that comes with Troupe is here, and the download of the rest is off.
+fn nothing_in_the_sample(s: &mut State) {
+    crew::apps_nothing_scene(s);
+    let catalog = json!({ "sample": true, "sync": { "state": "disabled" } });
+    s.mcp_ui.catalog.status = CatalogStatus::Ready { catalog, requested: None };
+}
+
+#[test]
+fn a_search_among_the_few_apps_of_the_sample_has_one_next_step() {
+    let mut rt = runtime_with(scene(nothing_in_the_sample), DESKTOP);
+    assert!(shows(&rt, "Nothing called \"kasir pintar\" yet. These are only a few apps."), "{:?}", texts(&rt));
+    for again in ["crew-apps-sync", "crew-apps-nothing-link"] {
+        assert!(!present(&rt, again), "{again} says it a second time");
+    }
+    assert!(present(&rt, "crew-apps-by-link"), "the way to add an app that is in no list stays");
+    tap(&mut rt, "crew-apps-full-list");
+    assert_eq!(posted(&rt.state, "/mcp-catalog/sync"), [json!({ "enabled": true })]);
 }
 
 #[test]

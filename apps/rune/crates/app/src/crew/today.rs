@@ -112,13 +112,18 @@ pub(super) fn work_known(s: &State) -> bool {
     link_live(s) && s.rail.live.heard.known()
 }
 
-/// Stands where what needs the user goes until that is known. None once it is.
+/// What is said of what needs the user until that is known. None once it is.
+pub(super) fn checking(s: &State) -> Option<&'static str> {
+    match heard(s) {
+        Heard::Answer | Heard::HasNone => None,
+        Heard::Nothing | Heard::Old => Some("Checking what needs you…"),
+        Heard::Refused => Some("Could not check what needs you. Troupe keeps trying."),
+    }
+}
+
+/// [`checking`] where what needs the user goes.
 pub(super) fn not_known(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
-    let words = match heard(s) {
-        Heard::Answer | Heard::HasNone => return None,
-        Heard::Nothing | Heard::Old => "Checking what needs you…",
-        Heard::Refused => "Could not check what needs you. Troupe keeps trying.",
-    };
+    let words = checking(s)?;
     Some(super::today_routines::quiet(t, words, phone).key("crew-today-not-known").role("status"))
 }
 

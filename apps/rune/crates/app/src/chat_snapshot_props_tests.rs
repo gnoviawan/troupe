@@ -306,3 +306,18 @@ proptest! {
         }
     }
 }
+
+/// The queue moves on in the middle of a snapshot, whose log doesn't have the refused message (found by
+/// the property above).
+#[test]
+fn a_refused_message_stays_above_the_one_the_queue_sends() {
+    let mut world = World::new();
+    for step in [Step::Send, Step::Send, Step::Refuse, Step::Miss, Step::OtherDevice, Step::Snapshot, Step::Miss, Step::Finish, Step::Snapshot] {
+        world.step(&step).expect("a step");
+    }
+    let shown: Vec<_> = world.order().iter().map(|id| {
+        let messages = &world.s.session.chat.acp.messages[CHAT];
+        messages.iter().find(|message| message.id == *id).expect("it is shown").blocks[0]["text"].clone()
+    }).collect();
+    assert_eq!(shown, ["message-0;", "message-1;"]);
+}
