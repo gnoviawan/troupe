@@ -98,7 +98,7 @@ impl<'a> Page<'a> {
             self.small_button(format!("Open {}'s chat", turn.member_name), ButtonVariant::Ghost)
                 .build(self.t)
                 .key(format!("crew-group-open-chat-{}", turn.id))
-                .on_press(move |s: &mut State| s.open_crew_member(&id)),
+                .on_press(move |s: &mut State| s.open_member_here(&id)),
         )
     }
 
@@ -140,7 +140,7 @@ fn hooks(s: &State, t: &'static Tokens, chat: &str, font: rune::TextStyle) -> Ho
         if let LinkTarget::Url(url) = &target
             && let Some(id) = url.strip_prefix(crew_mentions::SCHEME)
         {
-            s.open_crew_member(id);
+            s.open_member_here(id);
             return;
         }
         open(s, target, tx);

@@ -4,11 +4,14 @@
 code-crew-collapsed
 code-crew-expanded
 code-crew-first-chat
+code-crew-group
+code-crew-group-settings
 code-crew-groups
 code-crew-hire-profile
 code-crew-home
 code-crew-home-empty
 code-crew-menu
+code-crew-new-group
 crew-about
 crew-about-routines
 crew-activity
