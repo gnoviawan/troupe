@@ -30,7 +30,7 @@ class ComposerLogicTest {
         val state = ComposerFakes.composerEmpty.copy(draft = ComposerDraft("  \n "))
         assertEquals(SendMode.SendDisabled, state.sendMode)
         assertEquals("Composer unavailable", state.copy(enabled = false).placeholder)
-        assertEquals("Ask anything…", state.placeholder)
+        assertEquals("Message Claude Code", state.copy(agentName = "Claude Code").placeholder)
     }
 
     @Test
@@ -113,7 +113,7 @@ class ComposerLogicTest {
     fun modeLabelsAndPillDescription() {
         assertEquals("Ask first", modeChipLabel("default", "Default"))
         assertEquals("Plan", modeChipLabel("plan", "Plan"))
-        assertEquals("Opus 4.5. High. Ask first mode. Claude Agent", pillDescription(ComposerFakes.claude))
+        assertEquals("Opus 4.5. High. Claude Agent", pillDescription(ComposerFakes.claude))
     }
 
     @Test
@@ -136,6 +136,9 @@ class ComposerLogicTest {
         assertTrue((p.options[2] as AgentOption.Toggle).checked)
         p = p.reduce(ModelPickerEvent.SelectModel("sonnet"))
         assertFalse(p.sheetOpen)
+        p = p.reduce(ModelPickerEvent.OpenMode)
+        assertTrue(p.sheetOpen)
+        assertEquals(listOf<ModelSheetRoute>(ModelSheetRoute.Option("mode")), p.path)
         assertFalse(ComposerFakes.claude.copy(enabled = false).reduce(ModelPickerEvent.Open).sheetOpen)
     }
 

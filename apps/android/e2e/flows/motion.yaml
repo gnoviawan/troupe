@@ -25,6 +25,7 @@ appId: ${APP_ID}
 # More agents lists more than fits: its rows stop above the three buttons. Home and New chat share
 # the picked agent, so the Send below gets the fake agent's reply.
 - runFlow: common/home-agent.yaml
+- tapOn: "Start a task"
 - tapOn: "(?s).+\\. Fake Longrun"
 - waitForAnimationToEnd
 - tapOn: "More agents.*"
@@ -36,6 +37,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     notVisible: "More agents.*"
     timeout: 5000
+- pressKey: back
 
 # Five times slower. A back during the push of the first chat (19% down the page) turns round.
 - runScript:

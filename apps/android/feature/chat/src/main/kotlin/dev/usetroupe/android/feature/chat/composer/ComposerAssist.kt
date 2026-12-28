@@ -67,11 +67,13 @@ data class AssistLocal(
     val dismissedAt: Int? = null,
     /** Why the last pick was not attached, shown over the editor until the next edit. */
     val notice: String? = null,
+    /** How many picks were refused: the same words can come twice, and are said twice. */
+    val refusals: Int = 0,
     /** The id of the attachment open in its preview. */
     val openAttachment: String? = null,
     /**
      * The draft came by itself (a kept draft, a message that did not go out), so its `@` or `/` opens
-     * no menu until the user types in the field or moves the caret.
+     * no menu, and its files do not open the composer, until the user edits it or moves the caret.
      */
     val untouched: Boolean = false,
 )
@@ -308,12 +310,12 @@ sealed interface AssistEvent {
 data class AssistResult(val draft: ComposerDraft, val local: AssistLocal)
 
 fun ComposerAssist.reduce(draft: ComposerDraft, event: AssistEvent): AssistResult = after(draft, event).let {
-    if (event.closesSheet || event == AssistEvent.PickProject) it.copy(local = it.local.copy(page = null, sheetQuery = "")) else it
+    if (event.closesSheet || event == AssistEvent.PickProject) it.copy(local = it.local.copy(page = null, sheetQuery = "", untouched = false)) else it
 }
 
 private fun ComposerAssist.after(draft: ComposerDraft, event: AssistEvent): AssistResult = when (event) {
-    is AssistEvent.Attach -> AssistResult(draft.copy(attachments = draft.attachments + event.attachment), local.copy(notice = null))
-    is AssistEvent.Refused -> AssistResult(draft, local.copy(notice = event.message))
+    is AssistEvent.Attach -> AssistResult(draft.copy(attachments = draft.attachments + event.attachment), local.copy(notice = null, untouched = false))
+    is AssistEvent.Refused -> AssistResult(draft, local.copy(notice = event.message, refusals = local.refusals + 1))
     is AssistEvent.RemoveAttachment ->
         AssistResult(draft.copy(attachments = draft.attachments.filterNot { it.id == event.id }), local.copy(notice = null))
     is AssistEvent.OpenAttachment -> AssistResult(draft, local.copy(openAttachment = event.id))
@@ -362,7 +364,7 @@ private fun ComposerDraft.pickAtCaret(token: PromptToken): ComposerDraft {
  */
 private fun ComposerAssist.pickSlash(draft: ComposerDraft, item: SlashItem, trigger: SlashTrigger?): AssistResult {
     if (item is SlashItem.Command && draft.hasCommand) {
-        return AssistResult(draft, local.copy(dismissedAt = trigger?.start ?: local.dismissedAt, notice = ONE_COMMAND))
+        return AssistResult(draft, local.copy(dismissedAt = trigger?.start ?: local.dismissedAt, notice = ONE_COMMAND, refusals = local.refusals + 1))
     }
     val token = when (item) {
         is SlashItem.Skill -> PromptToken.Skill(item.name)

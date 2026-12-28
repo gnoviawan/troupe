@@ -14,6 +14,9 @@ sealed interface ModelPickerEvent {
     data object OpenModels : ModelPickerEvent
     data object OpenMoreAgents : ModelPickerEvent
     data class OpenOption(val optionId: String) : ModelPickerEvent
+
+    /** The mode chip: the sheet, on the list of modes. */
+    data object OpenMode : ModelPickerEvent
     data class QueryChanged(val query: String) : ModelPickerEvent
 
     /** Another agent's row. New chat starts on it; a running chat hands over on the next message. */
@@ -150,6 +153,10 @@ fun ModelPickerState.reduce(event: ModelPickerEvent): ModelPickerState = when (e
     ModelPickerEvent.OpenModels -> copy(path = path + ModelSheetRoute.Models, query = "")
     ModelPickerEvent.OpenMoreAgents -> copy(path = path + ModelSheetRoute.MoreAgents)
     is ModelPickerEvent.OpenOption -> copy(path = path + ModelSheetRoute.Option(event.optionId))
+    ModelPickerEvent.OpenMode -> {
+        val mode = options.firstOrNull { it is AgentOption.Choice && it.isMode }
+        if (enabled && mode != null) copy(sheetOpen = true, path = listOf(ModelSheetRoute.Option(mode.id)), query = "") else this
+    }
     is ModelPickerEvent.QueryChanged -> copy(query = event.query)
     is ModelPickerEvent.PickAgent -> copy(path = emptyList(), query = "")
     is ModelPickerEvent.SelectModel -> copy(sheetOpen = false, path = emptyList())

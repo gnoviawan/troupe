@@ -1,12 +1,6 @@
 package dev.usetroupe.android.feature.chat.composer
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.assertWidthIsAtLeast
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -14,6 +8,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import dev.usetroupe.android.core.design.TroupeTheme
 import org.junit.Assert.assertEquals
@@ -23,7 +18,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
 
 /** The agent sheet (chat spec v2 B1-B3) and dictation (H1-H3) as a user drives them. */
 @RunWith(RobolectricTestRunner::class)
@@ -36,7 +30,7 @@ class AgentSheetVoiceTest {
 
     private fun show(state: ComposerUiState, voice: VoicePhase = VoicePhase.Idle) = composeRule.setContent {
         TroupeTheme(dark = true, reducedMotion = true) {
-            ComposerScreen(state, onEvent = { events += it }, voice = StaticVoiceInput(voice))
+            ComposerScreen(state, onEvent = { events += it }, voice = StaticVoiceInput(voice), opening = rememberComposerOpening(open = true))
         }
     }
 
@@ -57,20 +51,8 @@ class AgentSheetVoiceTest {
     fun anArmedSwitchReadsArrowAgentThenNextMessageInPlaceOfTheEffort() {
         show(PickerFakes.armed)
         composeRule.onAllNodesWithText("\u2192 Codex", useUnmergedTree = true).assertCountEquals(1)
-        composeRule.onAllNodesWithText("\u00B7 next message", useUnmergedTree = true).assertCountEquals(1)
-        composeRule.onAllNodesWithText("\u00B7 High", useUnmergedTree = true).assertCountEquals(0)
-    }
-
-    /** Native graphics: the legacy mode measures text as one pixel per character. */
-    @Test
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun aNarrowPillKeepsTheArmedAgentAndCutsTheNote() {
-        composeRule.setContent {
-            TroupeTheme(dark = true, reducedMotion = true) {
-                Box(Modifier.width(150.dp)) { ModelPill(PickerFakes.armed.picker.copy(label = "\u2192 Fake Second"), onClick = {}) }
-            }
-        }
-        composeRule.onNodeWithText("\u2192 Fake Second", useUnmergedTree = true).assertWidthIsAtLeast(80.dp)
+        composeRule.onAllNodesWithText("next message", useUnmergedTree = true).assertCountEquals(1)
+        composeRule.onAllNodesWithText("High", useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test
@@ -132,7 +114,7 @@ class AgentSheetVoiceTest {
 
     @Test
     fun homeDictatesInTheSamePanel() = launcherDictates { voice, onEvent ->
-        HomeComposer(spoken, onEvent, placeholder = "Start a task", voice = voice)
+        HomeComposer(spoken, onEvent, voice = voice)
     }
 
     private val spoken = PickerFakes.newChat.copy(draft = ComposerDraft("Now"))
@@ -209,9 +191,9 @@ class AgentSheetVoiceTest {
     }
 
     @Test
-    fun theWorkingComposerShowsStopAndTheSteerPlaceholder() {
+    fun theWorkingComposerShowsStopAndSaysTheMessageWaits() {
         show(PickerFakes.working)
         composeRule.onNodeWithTag("composer-stop", useUnmergedTree = true).assertExists()
-        composeRule.onAllNodesWithText("Steer or queue a message", useUnmergedTree = true).assertCountEquals(1)
+        composeRule.onAllNodesWithText("Queue a message", useUnmergedTree = true).assertCountEquals(1)
     }
 }

@@ -22,6 +22,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "\\[REPLY:40\\] V08 half written"
     timeout: 10000
+- tapOn: "Message"
 - assertVisible: "Photo .*"
 - takeScreenshot: drafts-back
 - tapOn: "Send message"
@@ -31,11 +32,13 @@ appId: ${APP_ID}
 - stopApp
 - runFlow: common/workspace.yaml
 - runFlow: common/open-seeded-chat.yaml
+- tapOn: "Message"
 - assertVisible:
     text: "Send message"
     enabled: false
 - assertNotVisible: "Remove c1-photo.*"
 - takeScreenshot: drafts-sent
+- hideKeyboard
 
 - runFlow: common/home.yaml
 - runFlow:
@@ -43,7 +46,7 @@ appId: ${APP_ID}
     env:
       WHAT: alpha-app
 - extendedWaitUntil:
-    visible: "Start a task in alpha-app.*"
+    visible: "New task in alpha-app.*"
     timeout: 15000
 - tapOn: "Start a task"
 - inputText: "V08 later in alpha"
@@ -64,6 +67,10 @@ appId: ${APP_ID}
 - takeScreenshot: drafts-home-back
 - tapOn: "Start a task"
 - eraseText: 30
+- hideKeyboard
+- extendedWaitUntil:
+    visible: "New task in alpha-app"
+    timeout: 5000
 - runFlow:
     file: common/show.yaml
     env:

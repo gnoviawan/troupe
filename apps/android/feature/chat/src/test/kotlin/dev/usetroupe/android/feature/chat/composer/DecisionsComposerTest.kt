@@ -123,8 +123,8 @@ class DecisionsComposerTest {
 
     @Test
     fun placeholderSaysWhatASendWillDo() {
-        assertEquals("Ask anything…", ComposerFakes.working.copy(busy = false).placeholder)
-        assertEquals("Steer or queue a message", ComposerFakes.working.placeholder)
+        assertEquals("Message Claude Code", ComposerFakes.working.copy(busy = false).placeholder)
+        assertEquals("Queue a message", ComposerFakes.working.placeholder)
         assertEquals("Or tell it what to do instead", ComposerFakes.approval.placeholder)
     }
 
@@ -208,6 +208,23 @@ class DecisionsComposerTest {
     @Test
     fun thePlaceholderFollowsWhatWaits() {
         assertEquals("Or type your own answer", ComposerFakes.question.placeholder)
+        val files = MenuFakes.attachments.draft.attachments
+        assertEquals("files are sent, not answered", "Queue a message", ComposerFakes.question.copy(busy = true, draft = ComposerDraft(attachments = files)).placeholder)
+    }
+
+    @Test
+    fun whatCannotBeTheAnswerIsQueuedAndTheButtonSaysSo() {
+        val words = ComposerDraft("Keep both")
+        val files = MenuFakes.attachments.draft.attachments
+        val asks = ComposerFakes.question
+        assertEquals("words are the answer", SendMode.Send, asks.copy(draft = words).sendMode)
+        assertEquals("words with a file", SendMode.Queue, asks.copy(draft = words.copy(attachments = files)).sendMode)
+        val choices = asks.copy(question = asks.question!!.let { q -> q.copy(steps = q.steps.map { it.copy(allowFreeText = false) }) })
+        assertEquals("a question with choices only", SendMode.Queue, choices.copy(draft = words).sendMode)
+        assertEquals("Queue a message", choices.placeholder)
+        assertEquals("nothing runs, so it goes out now", SendMode.Send, choices.copy(busy = false, draft = words).sendMode)
+        assertEquals("a no and then the message", SendMode.Send, ComposerFakes.approval.copy(draft = words.copy(attachments = files)).sendMode)
+        assertFalse("the turn stands still", choices.copy(draft = words, canSteer = true).offersSteer)
     }
 
     @Test

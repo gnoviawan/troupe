@@ -41,6 +41,7 @@ import dev.usetroupe.android.fakes.WorkFixtures
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
+import dev.usetroupe.android.feature.chat.work.WorkEvent
 import dev.usetroupe.android.feature.hosts.ComputersCopy
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
@@ -53,6 +54,8 @@ import dev.usetroupe.android.nav.TroupeApp
 import dev.usetroupe.android.nav.computerRows
 import dev.usetroupe.android.nav.phoneRows
 import dev.usetroupe.android.session.LinkState
+import dev.usetroupe.android.terminal.InMemoryTerminalNotes
+import dev.usetroupe.android.terminal.TerminalPort
 import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.ConnectorsViewModel
@@ -64,18 +67,15 @@ import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellMapping
 import dev.usetroupe.android.ui.ShellViewModel
+import dev.usetroupe.android.ui.TerminalViewModel
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import dev.usetroupe.android.terminal.InMemoryTerminalNotes
-import dev.usetroupe.android.terminal.TerminalPort
 import dev.usetroupe.android.notifications.Notifications
 import dev.usetroupe.android.ui.NotificationsViewModel
-import dev.usetroupe.android.ui.TerminalViewModel
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
-import dev.usetroupe.android.feature.chat.work.WorkEvent
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -410,6 +410,8 @@ class AppRoutesScreenshotTest {
 
     /** Captures idle, typing, the `/` menu and a picked skill, and returns each control's left, top, right and bottom, from the input down. */
     private fun composerStates(screen: String, type: (String) -> Unit): Map<String, List<Int>> {
+        composeRule.onNode(hasSetTextAction()).performClick()
+        composeRule.waitForIdle()
         listOf("idle" to "", "typing" to "Fix the flaky login test", "slash" to "/").forEach { (name, text) ->
             type(text)
             composeRule.waitForIdle()

@@ -22,7 +22,7 @@ appId: ${APP_ID}
     env:
       WHAT: alpha-app
 - extendedWaitUntil:
-    visible: "Start a task in alpha-app.*"
+    visible: "New task in alpha-app.*"
     timeout: 15000
 
 - runScript:

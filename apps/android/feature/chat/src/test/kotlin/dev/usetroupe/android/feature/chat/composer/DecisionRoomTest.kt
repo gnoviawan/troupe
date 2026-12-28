@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -93,6 +94,7 @@ class DecisionRoomTest {
     private var room by mutableStateOf(rooms.first())
     private var ask by mutableStateOf(Ask("nothing", ComposerFakes.working, emptyList()))
     private val events = mutableListOf<ComposerEvent>()
+    private var opened = false
     private lateinit var view: View
 
     @OptIn(ExperimentalLayoutApi::class)
@@ -110,10 +112,15 @@ class DecisionRoomTest {
                                 modifier = Modifier.consumeWindowInsets(WindowInsets.ime),
                                 composer = {
                                     val listening = ask.listening
+                                    // Where a keyboard is up the card is open, and so it is while somebody dictates.
+                                    val opening = rememberComposerOpening()
+                                    val open = room.keyboard || listening != null
+                                    LaunchedEffect(open, opening.isOpen) { if (open) opening.open() else opening.close() }
+                                    opened = opening.isOpen
                                     if (listening == null) {
-                                        ChatComposer(ask.composer, onEvent = { events += it }, dock = strip)
+                                        ChatComposer(ask.composer, onEvent = { events += it }, opening = opening, dock = strip)
                                     } else {
-                                        ChatComposer(ask.composer, onEvent = {}, dock = strip, voice = StaticVoiceInput(listening))
+                                        ChatComposer(ask.composer, onEvent = {}, opening = opening, dock = strip, voice = StaticVoiceInput(listening))
                                     }
                                 },
                             )
@@ -141,6 +148,7 @@ class DecisionRoomTest {
             asks.flatMap { asked ->
                 ask = asked
                 composeRule.waitForIdle()
+                assertEquals("the card is open in $next", next.keyboard || asked.listening != null, opened)
                 problems().map { "${asked.name} in $next: $it" }
             }
         }
@@ -187,7 +195,7 @@ class DecisionRoomTest {
             seen.width >= place.width - 1 && seen.height >= place.height - 1
     }
 
-    private fun SemanticsNode.scrolls() = generateSequence(parent) { it.parent }.any { SemanticsProperties.VerticalScrollAxisRange in it.config }
+    private fun SemanticsNode.scrolls() = generateSequence(parent) { it.parent }.any { SemanticsProperties.VerticalScrollAxisRange in it.config || SemanticsProperties.HorizontalScrollAxisRange in it.config }
 
     private fun command(name: String, words: String) =
         ComposerFakes.approval.copy(permission = ComposerFakes.approval.permission!!.copy(requestId = name, toolTitle = words))
@@ -197,6 +205,7 @@ class DecisionRoomTest {
     private val answers = listOf("Allow once", "Always", "Reject")
     private val oneLine = listOf("decision-command", "decision-brief", "decision-least")
     private val send = listOf("Send message")
+    private val queue = listOf("Queue message", "Cancel turn")
     private val failed = listOf("Retry", "Details", "Dismiss error", "Cancel turn")
     private val typed = ComposerDraft("Only check the pages I changed")
 
@@ -221,14 +230,14 @@ class DecisionRoomTest {
         Ask("an install that ended", ComposerFakes.installDone.copy(busy = true), listOf("Done")),
     )
 
-    private fun question(options: Int) = ComposerFakes.working.copy(
+    private fun question(options: Int, ownWords: Boolean = true) = ComposerFakes.working.copy(
         question = AgentQuestion(
             requestId = "q$options",
             steps = listOf(
                 QuestionStep(
                     heading = "Which footer should signup use?",
                     options = List(options) { QuestionOption("o$it", "Footer number ${it + 1}", "Shared component, one place to change") },
-                    allowFreeText = true,
+                    allowFreeText = ownWords,
                     selected = setOf("o0"),
                 ),
             ),
@@ -239,6 +248,7 @@ class DecisionRoomTest {
     fun aQuestion() = check(
         *listOf(2, 12).map { Ask("$it options", question(it), listOf("Answer", "Skip")) }.toTypedArray(),
         Ask("words under a question", question(12).copy(draft = typed), listOf("Answer", "Skip"), others = send),
+        Ask("words under choices only", question(12, ownWords = false).copy(draft = typed), listOf("Answer", "Skip"), others = queue),
     )
 
     private fun form(fields: Int) = ComposerFakes.working.copy(
@@ -285,7 +295,9 @@ class DecisionRoomTest {
         val words = VoicePhase.Listening(text = "run the tests again and tell me which of them are slow, then fix the slowest one")
         check(
             Ask("a command over files", long.copy(draft = files), answers, others = send),
-            Ask("a question over files", question(12).copy(draft = files), listOf("Answer", "Skip"), others = send),
+            Ask("a question over files", question(12).copy(draft = files), listOf("Answer", "Skip"), others = queue),
+            Ask("a question over words and files", question(12).copy(draft = typed.copy(attachments = files.attachments)), listOf("Answer", "Skip"), others = queue),
+            Ask("a command over words and files", long.copy(draft = typed.copy(attachments = files.attachments)), answers, others = send),
             Ask("a long failure over files", ComposerFakes.working.copy(notice = failure, draft = files), emptyList(), others = failed),
             Ask("a command over an edited message", long.copy(draft = ComposerDraft("Fix it"), editing = true), answers, others = send),
             Ask("a command over an edited message with files", long.copy(draft = files, editing = true), answers, others = send),
@@ -294,13 +306,21 @@ class DecisionRoomTest {
         )
     }
 
+    /** Down to a room with no Allow. The lowest ones before it have one row for the question and the first line. */
     @Test
     fun aShortRoomShowsTheFirstLineAndOpensTheRest() {
+        ask = Ask("37 lines", command("short", lines(37)), answers, work = ChatWorkUiState(), shows = oneLine, question = RUN)
         room = Room(360, 300, 1f, keyboard = false)
-        val brief = "$RUN Show all 37 lines: echo \"line 1 of a script\""
-        ask = Ask("37 lines", command("short", lines(37)), answers + brief, shows = listOf("decision-least"), question = RUN)
         chat()
-        assertEquals(emptyList<String>(), problems())
+        val rows = (300 downTo 200 step 6).mapNotNull { height ->
+            room = room.copy(height = height)
+            composeRule.waitForIdle()
+            val nodes = composeRule.onAllNodes(SemanticsMatcher("any") { true }).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }
+            if (nodes.none { it.words().startsWith("Allow once") }) return@mapNotNull null
+            assertEquals("at $height", emptyList<String>(), problems())
+            nodes.single { SemanticsActions.OnClick in it.config && "Show all 37 lines" in it.words() }.words()
+        }
+        assertEquals("$RUN Show all 37 lines: ${lines(37).lines().first()}", rows.last())
     }
 
     @Test
