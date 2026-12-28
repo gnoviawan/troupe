@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -86,7 +90,7 @@ private fun BehindRow(waits: Int, work: WorkDock?, onEvent: (ComposerEvent) -> U
 private fun FailureRow(failure: ComposerNotice.TurnError, onOpen: () -> Unit) =
     RowOver(failure.title, Modifier.fillMaxWidth().hairlineBottom(TroupeTheme.colors.border).testTag("tray-failure"), dot = TroupeTheme.colors.destructive, onClick = onOpen)
 
-/** A row of the tray that opens what it names. */
+/** A row of the tray that opens what it names. Its words fade only when they do not fit. */
 @Composable
 internal fun RowOver(text: String, modifier: Modifier = Modifier, dot: Color? = null, onClick: () -> Unit) {
     val colors = TroupeTheme.colors
@@ -100,6 +104,7 @@ internal fun RowOver(text: String, modifier: Modifier = Modifier, dot: Color? = 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (dot != null) Box(Modifier.size(7.dp).background(dot, TroupeRadii.Full))
+        var cut by remember(text) { mutableStateOf(false) }
         Text(
             text,
             style = TroupeTheme.typography.control,
@@ -107,7 +112,8 @@ internal fun RowOver(text: String, modifier: Modifier = Modifier, dot: Color? = 
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Clip,
-            modifier = Modifier.weight(1f).fadeEnd(),
+            onTextLayout = { cut = it.hasVisualOverflow },
+            modifier = Modifier.weight(1f).then(if (cut) Modifier.fadeEnd() else Modifier),
         )
         Icon(TroupeIcons.ChevronUp, contentDescription = null, tint = colors.secondaryForeground, modifier = Modifier.size(16.dp))
     }

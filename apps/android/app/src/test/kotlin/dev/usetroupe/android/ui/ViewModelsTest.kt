@@ -1172,6 +1172,15 @@ class ViewModelsTest {
     }
 
     @Test
+    fun aRefusedMessageThatWaitsInTheQueueIsNotSentAgain() {
+        val refused = PromptState(lastError = PromptError(null, "Codex did not switch to the mode you picked.", queued = true))
+        val notice = ChatMapping.notice(null, refused) as ComposerNotice.TurnError
+        assertEquals("The message was not sent.", notice.title)
+        assertEquals("Codex did not switch to the mode you picked.", notice.message)
+        assertFalse("Try again would send the message before it a second time", notice.canRetry)
+    }
+
+    @Test
     fun anOpenChatListsEveryAgentOnTheHost() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { live("c1") }
         val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)

@@ -30,6 +30,7 @@ internal fun thinkingLabel(agent: TranscriptAgent?, step: ThinkingStep = Thinkin
     ThinkingStep.Connecting -> "Waiting for the connection…"
     is ThinkingStep.StartingAgent -> "Starting ${step.agent?.name ?: "the agent"}…"
     ThinkingStep.ReadingChats -> "Reading the chats you named…"
+    ThinkingStep.ReadingConnectors -> "Waiting for the list of connectors…"
     ThinkingStep.Replying -> "${agent?.name ?: "The agent"} is thinking"
 }
 

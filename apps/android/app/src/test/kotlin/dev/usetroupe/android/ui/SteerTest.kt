@@ -262,6 +262,16 @@ class SteerTest {
         chat.ws.promptFlow("c2").value = PromptState()
         runCurrent()
         assertEquals(true, chat.composer.context?.canCompact)
+        assertEquals(listOf("compact"), chat.composer.assist.commands.map { it.name })
+
+        chat.ws.switchFlow("c2").value = SwitchState.Armed(SwitchTarget("codex", "Codex"))
+        runCurrent()
+        assertNull("the next message goes to an agent with a window of its own", chat.composer.context)
+        assertEquals("and with its own commands", emptyList<String>(), chat.composer.assist.commands.map { it.name })
+        chat.ws.switchFlow("c2").value = SwitchState.Idle
+        runCurrent()
+        assertEquals(true, chat.composer.context?.canCompact)
+
         chat.type("half a thought")
         chat.on(ComposerEvent.Compact)
         assertEquals(listOf("/compact"), chat.ws.submitted.map { it.third })
