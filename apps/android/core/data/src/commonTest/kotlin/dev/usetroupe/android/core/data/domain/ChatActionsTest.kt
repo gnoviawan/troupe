@@ -41,6 +41,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
@@ -288,6 +289,28 @@ class ChatActionsTest : PlatformTest() {
         assertEquals(listOf("first", "first"), link.sentPrompts.map { it.text })
         assertFalse(actions.prompt(chat).value.running)
         assertTrue(actions.prompt(chat).value.queued.isEmpty())
+    }
+
+    @Test
+    fun `a refusal that is read after the last end of a turn is tried once more`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val refusal = WsResult.Err(WsError(WsErrorCode("rate_limited"), "a prompt turn is already in progress"))
+        val actions = actions(link)
+        runCurrent()
+
+        link.promptReply = { refusal }
+        actions.submit(chat, agent, "first")
+        runCurrent()
+        assertEquals(1, link.sentPrompts.size)
+        link.promptReply = { WsResult.Ok(SendPromptReply.Completed(dev.usetroupe.android.core.model.StopReason.EndTurn)) }
+        advanceTimeBy(1_100)
+        assertEquals(listOf<String?>("first", "first"), link.sentPrompts.map { it.text })
+        assertTrue(actions.prompt(chat).value.queued.isEmpty())
+
+        link.promptReply = { refusal }
+        actions.submit(chat, agent, "second")
+        advanceTimeBy(60_000)
+        assertEquals(4, link.sentPrompts.size, "a host that goes on refusing is not asked for good")
     }
 
     @Test

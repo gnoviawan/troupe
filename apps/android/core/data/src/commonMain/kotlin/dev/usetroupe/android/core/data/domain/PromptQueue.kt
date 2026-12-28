@@ -328,6 +328,9 @@ internal class PromptQueue(
         /** The turn ended while a steer's answer was out; the queue goes on once that settles. */
         private var flushWaits = false
 
+        /** The last turn that was tried once more by itself ([requeue]). */
+        private var retried: TurnId? = null
+
         val busy: Boolean get() = state.value.running || hostBusy(id)
 
         fun clear() {
@@ -391,6 +394,13 @@ internal class PromptQueue(
                 turnId = null,
                 queued = listOf(head) + current.queued,
             )
+            // That turn can have ended before this answer was read. Then no end comes any more, so it tries once by itself.
+            if (hostBusy(id) || retried == turn) return
+            retried = turn
+            scope.launch {
+                delay(RETRY_MS)
+                if (!busy) flush()
+            }
         }
 
         private fun fail(turn: TurnId, code: String?, message: String?, unsure: Boolean) {
@@ -566,6 +576,8 @@ internal class PromptQueue(
         const val UNSUPPORTED = "unsupported"
 
         const val ASK_AGAIN_MS = 3_000L
+
+        const val RETRY_MS = 1_000L
 
         /** Answers after which the message may still be in the chat (`isOutcomeUncertainError`, `lib/acp-transport/types.ts`). */
         val UNCERTAIN = setOf("timeout", "closed", "agent_crashed", "unauthorized", "outcome_unknown", "command_in_progress")

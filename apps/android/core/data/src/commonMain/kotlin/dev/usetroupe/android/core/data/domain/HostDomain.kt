@@ -169,7 +169,8 @@ class HostDomain(
         scope.launch {
             var working = emptySet<String>()
             chats.busyChats.filterNotNull().collect { busy ->
-                if (!working.containsAll(busy)) agents.refresh()
+                // Not waited for: a chat that stops working meanwhile would be missed.
+                if (!working.containsAll(busy)) scope.launch { agents.refresh() }
                 (working - busy).forEach { actions.idle(SessionId(it)) }
                 working = busy
             }
