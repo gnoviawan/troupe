@@ -16,6 +16,7 @@ import dev.usetroupe.android.feature.projects.files.Tick
 import java.time.ZoneOffset
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -213,6 +214,9 @@ class FilesMappingTest {
         assertTrue((FilesMapping.body("a.md", WorkspaceResult.Ok("# a")) as FileBody.Text).markdown)
         val big = FilesMapping.body("a.log", WorkspaceResult.Failed(WorkspaceCodes.FILE_TOO_LARGE, "too large"))
         assertEquals("This file is too large to preview", (big as FileBody.Unsupported).headline)
+        assertFalse("trying again does not make it smaller", big.canRetry)
+        val lost = FilesMapping.body("a.log", WorkspaceResult.Failed(WorkspaceCodes.UNREACHABLE, "The computer did not answer."))
+        assertTrue((lost as FileBody.Unsupported).canRetry)
         assertEquals("kotlin", FilesMapping.language("A.kt"))
     }
 

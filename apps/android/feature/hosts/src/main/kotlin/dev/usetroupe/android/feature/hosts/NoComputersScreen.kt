@@ -1,8 +1,6 @@
 package dev.usetroupe.android.feature.hosts
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,8 +13,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -24,12 +20,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.HeaderAccount
 import dev.usetroupe.android.core.design.SectionLabel
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeIcons
-import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.sheet.SheetRow
 
@@ -44,18 +40,7 @@ fun NoComputersScreen(state: NoComputersUiState, onEvent: (NoComputersEvent) -> 
     val type = TroupeTheme.typography
     ConnectScaffold(
         title = ConnectCopy.YOUR_COMPUTERS,
-        actions = {
-            Box(
-                Modifier
-                    .size(48.dp)
-                    .clip(TroupeRadii.Full)
-                    .clickable(role = Role.Button) { onEvent(NoComputersEvent.OpenSettings) }
-                    .semantics { contentDescription = ConnectCopy.ACCOUNT_AND_SETTINGS },
-                contentAlignment = Alignment.Center,
-            ) {
-                Avatar(state.login, size = 32.dp)
-            }
-        },
+        actions = { HeaderAccount(ConnectCopy.initials(state.login), ConnectCopy.ACCOUNT_AND_SETTINGS) { onEvent(NoComputersEvent.OpenSettings) } },
         footer = {
             Row(
                 Modifier.fillMaxWidth().padding(start = 8.dp),

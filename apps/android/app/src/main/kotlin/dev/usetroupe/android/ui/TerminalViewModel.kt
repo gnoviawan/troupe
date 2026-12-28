@@ -432,6 +432,8 @@ class TerminalViewModel(
         val back = frame.view.back.coerceIn(0, screen.scrollbackLines)
         val history = if (back > 0) t.handle.history(screen.scrollbackLines - back, minOf(back, screen.rows)) else emptyList()
         val usedRows = screen.lines.indexOfLast { it.text.isNotBlank() } + 1
+        // This can run before [onScreenUpdate] notes the end.
+        val ended = if (screen.status is TerminalStatus.Exited) exitedAt.getOrPut(t.id) { clock() } else null
         return TerminalSessionUiState(
             id = t.id,
             name = nameOf(t, frame.notes),
@@ -447,7 +449,7 @@ class TerminalViewModel(
             readOnly = screen.readOnly,
             fontSize = frame.fontSize,
             totalLines = screen.scrollbackLines + usedRows,
-            exited = TerminalMapping.exited(screen, exitedAt[t.id], clock(), zone, locale),
+            exited = TerminalMapping.exited(screen, ended, clock(), zone, locale),
             sheet = frame.view.sheet,
             toast = frame.view.toast,
         )

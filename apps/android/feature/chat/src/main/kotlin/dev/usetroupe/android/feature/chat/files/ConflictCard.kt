@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -28,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.ButtonRow
 import dev.usetroupe.android.core.design.CardTitle
 import dev.usetroupe.android.core.design.RaisedCard
-import dev.usetroupe.android.core.design.RowMark
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
@@ -54,7 +55,10 @@ internal fun ConflictCard(name: String, conflict: ConflictUi, onEvent: (FileView
             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            CardTitle("$name changed on $computer", mark = RowMark.Glyph(TroupeIcons.AlertTriangle, colors.warning))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(TroupeIcons.AlertTriangle, contentDescription = null, tint = colors.warning, modifier = Modifier.size(18.dp))
+                CardTitle("$name changed on $computer")
+            }
             Text(
                 "A newer version was saved on $computer while you were editing here. Your draft is safe until you choose. Keeping it replaces $computer's version.",
                 style = TroupeTheme.typography.listSecond,

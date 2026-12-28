@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
@@ -150,11 +151,28 @@ class HostsScreensScreenshotTest {
     @Config(qualifiers = "w360dp-h740dp-xxhdpi", fontScale = 2f)
     fun aAddComputerLargeText() {
         capture("a_add_computer_link_text200_360_dark") { AddHostScreen(HostsFakes.addComputerLink, HostsFakes.pairingEntryError, {}, {}) }
-        for (tab in listOf("It has a screen", "It's a server", "I have a link")) {
-            val drawn = mutableListOf<TextLayoutResult>()
-            composeRule.onNodeWithText(tab, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(drawn) }
-            assertFalse("$tab is cut", drawn.single().hasVisualOverflow)
-        }
+        listOf("It has a screen", "It's a server", "I have a link").forEach { assertFalse("$it is cut", drawn(it).hasVisualOverflow) }
+    }
+
+    private fun drawn(text: String): TextLayoutResult {
+        val drawn = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText(text, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(drawn) }
+        return drawn.single()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xxhdpi", fontScale = 2f)
+    fun aWelcomeLargeText() {
+        capture("a_welcome_text200_360_dark") { WelcomeScreen(HostsFakes.signIn) {} }
+        assertEquals("the title keeps its room", 1, drawn("Troupe").lineCount)
+        for (button in listOf("Continue with GitHub", "Pair with a code instead")) composeRule.onNodeWithText(button).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xxhdpi", fontScale = 2f)
+    fun aWelcomeWaitingLargeText() {
+        capture("a_welcome_waiting_text200_360_dark") { WelcomeScreen(HostsFakes.signInWaiting) {} }
+        for (button in listOf("Reopen", "Cancel")) assertEquals("$button is on one line", 1, drawn(button).lineCount)
     }
 
     @Test

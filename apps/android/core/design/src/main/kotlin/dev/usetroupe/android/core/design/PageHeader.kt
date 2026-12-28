@@ -1,6 +1,8 @@
 package dev.usetroupe.android.core.design
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,11 +21,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -89,6 +93,40 @@ fun HeaderAction(icon: ImageVector, label: String, onClick: () -> Unit, modifier
         iconSize = 22.dp,
         tint = TroupeTheme.colors.secondaryForeground,
     )
+}
+
+/** The account in a header: two letters of its name in a 30dp circle, a person before the name is known. */
+@Composable
+fun HeaderAccount(initials: String?, label: String, onClick: () -> Unit) {
+    if (initials.isNullOrBlank()) {
+        HeaderAction(TroupeIcons.User, label, onClick)
+        return
+    }
+    val colors = TroupeTheme.colors
+    Box(
+        Modifier
+            .size(TroupeTouch.Floor)
+            .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(30.dp)
+                .background(colors.muted, TroupeRadii.Full)
+                .border(TroupeHairline.Thin, colors.popoverEdge, TroupeRadii.Full),
+            contentAlignment = Alignment.Center,
+        ) {
+            // The circle does not grow with the text size, so its two letters must not either.
+            val size = with(LocalDensity.current) { 12.dp.toSp() }
+            Text(
+                text = initials.take(2),
+                style = TroupeTheme.typography.row.copy(fontSize = size, lineHeight = size, fontWeight = FontWeight.Medium),
+                color = colors.foreground,
+                maxLines = 1,
+            )
+        }
+    }
 }
 
 /** A header button that turns something on and off ("Wrap lines"): on the keycap while it is on. */

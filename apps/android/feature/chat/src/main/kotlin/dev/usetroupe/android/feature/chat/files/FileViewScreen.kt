@@ -124,7 +124,7 @@ private fun ColumnScope.FileViewerPane(state: FileViewUiState, onEvent: (FileVie
         if (body !is FileBody.Loading) HeaderAction(TroupeIcons.MoreHorizontal, "More actions", onMore)
     }
     state.git?.let { git ->
-        SheetRow("See changes", Modifier.semantics { contentDescription = "See changes, ${gitSpoken(git)}" }, value = gitWords(git), chevron = true) { onEvent(FileViewEvent.SeeChanges) }
+        SheetRow("See changes", Modifier.semantics { contentDescription = "See changes, ${gitSpoken(git)}" }, subtitle = gitWords(git), chevron = true) { onEvent(FileViewEvent.SeeChanges) }
     }
     if (markdown) {
         Segment(
@@ -148,7 +148,7 @@ private fun ColumnScope.FileViewerPane(state: FileViewUiState, onEvent: (FileVie
                     focusLine = state.focusLine,
                 )
             }
-            is FileBody.Unsupported -> PageNote(body.detail, title = body.headline, action = "Try again", live = true) { onEvent(FileViewEvent.Retry) }
+            is FileBody.Unsupported -> PageNote(body.detail, title = body.headline, action = "Try again".takeIf { body.canRetry }, live = true) { onEvent(FileViewEvent.Retry) }
         }
     }
     if (body !is FileBody.Loading) {
