@@ -173,7 +173,7 @@ fun ComposerOverlays(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit) {
     SheetHost(confirm.takeIf { state.permission?.plan == null }) { AlwaysAllowSheet(it, state.agentName, onEvent) }
     SheetHost(state.permission?.takeIf { it.plan != null }?.let { asked -> confirm?.let { asked to it } }) { (asked, answer) -> StartPlanSheet(asked, answer, state.picker.computer, onEvent) }
     val queueOpen = state.sheet == ComposerSheet.Queue
-    SheetHost(state.queue.takeIf { queueOpen && it.isNotEmpty() }) { QueueSheet(it, steer = state.canSteer, onEvent) }
+    SheetHost(state.queue.takeIf { queueOpen && it.isNotEmpty() }) { QueueSheet(it, steer = state.canSteer, enabled = state.enabled, onEvent) }
     // The last message went out: a later one does not bring the sheet back.
     LaunchedEffect(queueOpen, state.queue.isEmpty()) { if (queueOpen && state.queue.isEmpty()) onEvent(ComposerEvent.CloseSheet) }
     SheetHost((state.notice as? ComposerNotice.TurnError)?.takeIf { it.detailsOpen }) { FailureSheet(it, onEvent) }

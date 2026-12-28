@@ -69,6 +69,18 @@ fun queuedSummary(prompt: QueuedPrompt): String = prompt.summary.ifBlank { "Mess
 
 private const val READING = "Reading the chats you named…"
 
+/** Why the first messages of the queue are not on their way, or null when none waits since before the app was closed. */
+internal fun heldNote(queue: List<QueuedPrompt>, linked: Boolean): String? {
+    val held = queue.filter { it.held }
+    val one = held.size == 1
+    return when {
+        held.isEmpty() -> null
+        held.none { it.asking } -> if (one) "The app was closed before this was sent." else "The app was closed before these were sent."
+        linked -> if (one) "Checking whether it was sent…" else "Checking whether they were sent…"
+        else -> if (one) "This waits until your computer is back." else "These wait until your computer is back."
+    }
+}
+
 private const val REORDER = "Change the order"
 
 /** More rows than this are one tap away, so the queue never fills the screen. */
@@ -83,17 +95,18 @@ internal fun sendAtOnce(steer: Boolean): String = if (steer) "Steer" else "Send 
  * there is little room the rows scroll and the line stays.
  */
 @Composable
-internal fun QueueTray(queue: List<QueuedPrompt>, steer: Boolean, work: WorkDock?, onEvent: (ComposerEvent) -> Unit) {
+internal fun QueueTray(queue: List<QueuedPrompt>, steer: Boolean, enabled: Boolean, work: WorkDock?, onEvent: (ComposerEvent) -> Unit) {
     val all = { onEvent(ComposerEvent.ShowQueue) }
     Column(Modifier.fillMaxWidth().hairlineBottom(TroupeTheme.colors.border).testTag("queue-card")) {
         if (work != null) WorkLineRow(work.line, work.onOpen) else RowOver("${queue.size} queued", onClick = all)
         Column(Modifier.weight(1f, fill = false).leastHeight().cardScroll()) {
+            HeldRow(queue, enabled, onEvent, Modifier.padding(start = TroupeLayout.RaisedInset, end = 6.dp))
             queue.take(ROWS).forEachIndexed { i, prompt ->
                 key(prompt.id) {
                     QueueRow(
                         prompt = prompt,
                         index = i,
-                        movable = queue.count { !it.reading },
+                        places = queue.places(),
                         send = sendAtOnce(steer).takeIf { i == 0 },
                         onEvent = onEvent,
                         onHold = all.takeIf { queue.size > 1 },
@@ -122,6 +135,31 @@ internal fun QueueTray(queue: List<QueuedPrompt>, steer: Boolean, work: WorkDock
     }
 }
 
+/** The rows that can change places. */
+private fun List<QueuedPrompt>.places(): IntRange = indexOfFirst { it.waits }.let { first -> if (first < 0) IntRange.EMPTY else first..indexOfLast { it.waits } }
+
+/** One sentence and one button for what waits since the app was closed. */
+@Composable
+private fun HeldRow(queue: List<QueuedPrompt>, enabled: Boolean, onEvent: (ComposerEvent) -> Unit, modifier: Modifier = Modifier) {
+    val note = heldNote(queue, linked = enabled) ?: return
+    val gate = rememberAnswerGate(note)
+    Row(modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("queue-held"), verticalAlignment = Alignment.CenterVertically) {
+        Text(note, style = TroupeTheme.typography.listSecond, color = TroupeTheme.colors.mutedForeground, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
+        if (enabled && queue.none { it.asking }) {
+            Box(
+                Modifier
+                    .heightIn(min = 44.dp)
+                    .clickable(interactionSource = null, indication = null, role = Role.Button) { gate.open { onEvent(ComposerEvent.SendHeld) } }
+                    .semantics { contentDescription = "Send what waits" }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Send", style = TroupeTheme.typography.control, color = TroupeTheme.colors.foreground, maxLines = 1)
+            }
+        }
+    }
+}
+
 /**
  * One message: [lead], its words, which are the button that edits it, then what sends it at once and what removes it.
  * When the row takes the place of one that left, a tap meant for that one does nothing.
@@ -130,7 +168,7 @@ internal fun QueueTray(queue: List<QueuedPrompt>, steer: Boolean, work: WorkDock
 private fun QueueRow(
     prompt: QueuedPrompt,
     index: Int,
-    movable: Int,
+    places: IntRange,
     send: String?,
     onEvent: (ComposerEvent) -> Unit,
     lead: @Composable () -> Unit,
@@ -142,8 +180,9 @@ private fun QueueRow(
     val gate = rememberAnswerGate(index)
     val summary = queuedSummary(prompt)
     val moves = buildList {
-        if (index in 1 until movable) add(CustomAccessibilityAction("Move up") { onEvent(ComposerEvent.MoveQueued(index, index - 1)); true })
-        if (index < movable - 1) add(CustomAccessibilityAction("Move down") { onEvent(ComposerEvent.MoveQueued(index, index + 1)); true })
+        val place = index - places.first
+        if (index in places && index > places.first) add(CustomAccessibilityAction("Move up") { onEvent(ComposerEvent.MoveQueued(prompt.id, place - 1)); true })
+        if (index in places && index < places.last) add(CustomAccessibilityAction("Move down") { onEvent(ComposerEvent.MoveQueued(prompt.id, place + 1)); true })
     }
     val hold by rememberUpdatedState(onHold)
     val edit = when {
@@ -187,7 +226,7 @@ private fun QueueRow(
                 if (prompt.reading) Text(READING, style = TroupeTheme.typography.listSecond, color = colors.mutedForeground, modifier = Modifier.padding(bottom = 4.dp))
             }
         }
-        if (send != null && !prompt.reading) {
+        if (send != null && prompt.waits) {
             Box(
                 Modifier
                     .heightIn(min = 44.dp)
@@ -199,14 +238,17 @@ private fun QueueRow(
                 Text(send, style = TroupeTheme.typography.control, color = colors.secondaryForeground, maxLines = 1)
             }
         }
-        SmallIconAction(
-            TroupeIcons.X,
-            "Remove from queue: $summary",
-            onClick = { gate.open { onEvent(ComposerEvent.RemoveQueued(prompt.id)) } },
-            box = 44.dp,
-            iconSize = 18.dp,
-            tint = colors.secondaryForeground,
-        )
+        // While nobody knows whether it was sent, taking it away would say it was not.
+        if (!prompt.asking) {
+            SmallIconAction(
+                TroupeIcons.X,
+                "Remove from queue: $summary",
+                onClick = { gate.open { onEvent(ComposerEvent.RemoveQueued(prompt.id)) } },
+                box = 44.dp,
+                iconSize = 18.dp,
+                tint = colors.secondaryForeground,
+            )
+        }
     }
 }
 
@@ -219,11 +261,12 @@ private class QueueDrag {
     /** The order that was let go of, until the queue has it. */
     var dropped by mutableStateOf<List<String>?>(null)
 
-    fun target(from: Int, last: Int): Int = if (rowPx == 0) from else (from + (offset / rowPx).roundToInt()).coerceIn(0, last)
+    fun target(from: Int, places: IntRange): Int =
+        if (rowPx == 0 || from !in places) from else (from + (offset / rowPx).roundToInt()).coerceIn(places)
 
     /** How far row [index] makes way for the one that is dragged. */
-    fun shift(index: Int, from: Int, last: Int): Int {
-        val to = target(from, last)
+    fun shift(index: Int, from: Int, places: IntRange): Int {
+        val to = target(from, places)
         return when {
             from < 0 || index == from -> 0
             index in (from + 1)..to -> -rowPx
@@ -235,7 +278,7 @@ private class QueueDrag {
 
 /** All the messages that wait. Hold and drag one to change the order; a screen reader has Move up and Move down. */
 @Composable
-internal fun QueueSheet(queue: List<QueuedPrompt>, steer: Boolean, onEvent: (ComposerEvent) -> Unit) {
+internal fun QueueSheet(queue: List<QueuedPrompt>, steer: Boolean, enabled: Boolean, onEvent: (ComposerEvent) -> Unit) {
     val drag = remember { QueueDrag() }
     LaunchedEffect(queue, drag.dropped) {
         if (drag.dropped != null && queue.map { it.id } != drag.dropped) delay(DROP_WAITS_MS)
@@ -243,7 +286,7 @@ internal fun QueueSheet(queue: List<QueuedPrompt>, steer: Boolean, onEvent: (Com
     }
     val order = drag.dropped?.takeIf { it.toSet() == queue.mapTo(HashSet()) { row -> row.id } }
     val rows = if (order == null) queue else queue.sortedBy { order.indexOf(it.id) }
-    val movable = rows.count { !it.reading }
+    val places = rows.places()
     val haptics = LocalHapticFeedback.current
     TroupeMobileSheet(
         visible = true,
@@ -253,18 +296,19 @@ internal fun QueueSheet(queue: List<QueuedPrompt>, steer: Boolean, onEvent: (Com
         bodySpacing = 0.dp,
     ) {
         Column(Modifier.testTag("queue-sheet")) {
+            HeldRow(queue, enabled, onEvent, Modifier.padding(start = TroupeLayout.SheetInset, end = 8.dp))
             val from = rows.indexOfFirst { it.id == drag.id }
             rows.forEachIndexed { i, prompt ->
                 key(prompt.id) {
                     val ids by rememberUpdatedState(rows.map { it.id })
-                    val last by rememberUpdatedState(movable - 1)
+                    val now by rememberUpdatedState(places)
                     val held = drag.id == prompt.id
                     val makesWay = animateFloatAsState(
-                        if (drag.id == null) 0f else drag.shift(i, from, movable - 1).toFloat(),
+                        if (drag.id == null) 0f else drag.shift(i, from, places).toFloat(),
                         if (drag.id == null || TroupeTheme.reducedMotion) snap() else tween(TroupeDurations.QUICK, easing = TroupeEasing.Out),
                         label = "queue-row",
                     )
-                    val grip = if (prompt.reading) Modifier else {
+                    val grip = if (!prompt.waits) Modifier else {
                         Modifier.pointerInput(prompt.id) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = {
@@ -275,11 +319,11 @@ internal fun QueueSheet(queue: List<QueuedPrompt>, steer: Boolean, onEvent: (Com
                                 onDragCancel = { drag.id = null },
                                 onDragEnd = {
                                     val start = ids.indexOf(prompt.id)
-                                    val to = drag.target(start, last)
+                                    val to = drag.target(start, now)
                                     drag.id = null
                                     if (start >= 0 && to != start) {
                                         drag.dropped = ids.toMutableList().apply { add(to, removeAt(start)) }
-                                        onEvent(ComposerEvent.MoveQueued(start, to))
+                                        onEvent(ComposerEvent.MoveQueued(prompt.id, to - now.first))
                                     }
                                 },
                             ) { change, amount ->
@@ -291,7 +335,7 @@ internal fun QueueSheet(queue: List<QueuedPrompt>, steer: Boolean, onEvent: (Com
                     QueueRow(
                         prompt = prompt,
                         index = i,
-                        movable = movable,
+                        places = places,
                         send = sendAtOnce(steer).takeIf { i == 0 },
                         onEvent = onEvent,
                         lead = {
@@ -299,12 +343,12 @@ internal fun QueueSheet(queue: List<QueuedPrompt>, steer: Boolean, onEvent: (Com
                                 TroupeIcons.GripVertical,
                                 contentDescription = null,
                                 tint = TroupeTheme.colors.mutedForeground,
-                                modifier = Modifier.padding(end = 14.dp).size(18.dp).alpha(if (prompt.reading) 0f else 1f),
+                                modifier = Modifier.padding(end = 14.dp).size(18.dp).alpha(if (prompt.waits) 1f else 0f),
                             )
                         },
                         modifier = Modifier
                             .zIndex(if (held) 1f else 0f)
-                            .onSizeChanged { if (!prompt.reading) drag.rowPx = it.height }
+                            .onSizeChanged { if (prompt.waits) drag.rowPx = it.height }
                             .graphicsLayer {
                                 translationY = when {
                                     drag.id == null -> 0f
@@ -320,7 +364,7 @@ internal fun QueueSheet(queue: List<QueuedPrompt>, steer: Boolean, onEvent: (Com
                 }
             }
         }
-        RowNote("They go out one by one when the turn ends. Tap to edit, hold and drag to reorder.", Modifier.padding(top = 4.dp))
+        RowNote(if (queue.any { it.held }) "Tap a message to edit it." else "They go out one by one when the turn ends. Tap to edit, hold and drag to reorder.", Modifier.padding(top = 4.dp))
     }
 }
 

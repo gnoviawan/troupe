@@ -72,6 +72,9 @@ fun AgentQuestion.answerInOwnWords(text: String): OwnWordsAnswer? {
     return OwnWordsAnswer(if (last) typed else typed.reduce(QuestionEvent.Next), submit = last)
 }
 
+/** All that was typed into this question, step by step. */
+fun AgentQuestion.ownWords(): ComposerDraft = ComposerDraft(steps.map { it.otherText }.filter { it.isNotBlank() }.joinToString("\n\n"))
+
 /** What [answerInOwnWords] leaves: the question with the typed answer, and whether to submit it. */
 data class OwnWordsAnswer(val question: AgentQuestion, val submit: Boolean)
 

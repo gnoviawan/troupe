@@ -144,10 +144,15 @@ class Outbox internal constructor(
         drafts.changed(key, ComposerDraft())
     }
 
-    /** The message [id] did not go out: its [words] are the draft of [chat] again, before what is typed there now. */
-    fun giveBack(chat: DraftKey.Chat, id: String?, words: ComposerDraft) {
-        if (id != null) leave(id)
-        scope.launch { back(chat, listOfNotNull(id), words, why = null) }
+    /**
+     * The message [id] did not go out: its [words] are the draft of its chat again, which goes on as [chat],
+     * before what is typed there now. False when this is not a message on its way.
+     */
+    fun giveBack(chat: String, id: String, words: ComposerDraft): Boolean {
+        val key = keys[id] ?: return false
+        leave(id)
+        scope.launch { back(DraftKey.Chat(key.hostId, chat), listOf(id), words, why = null) }
+        return true
     }
 
     private suspend fun back(chat: DraftKey.Chat, ids: List<String>, words: ComposerDraft, why: String?) {
@@ -230,7 +235,7 @@ class Outbox internal constructor(
         line.now = now
         line.coming.removeAll { now.has(it) }
         // An empty state is a chat that was closed or goes on elsewhere, which says nothing about its messages.
-        if (now != PromptState()) line.ids.toList().forEach { settle(it, was, now) }
+        if (now != PromptState()) line.ids.toList().forEach { settle(line.workspace, it, was, now) }
         // In the queue a message is on its way on no screen.
         now.queued.forEach { onScreen -= it.id }
         now.turnId?.let { line.behind = it.value }
@@ -238,7 +243,7 @@ class Outbox internal constructor(
     }
 
     /** What the way from [was] to [now] says about the message [id]. */
-    private fun settle(id: String, was: PromptState, now: PromptState) {
+    private fun settle(workspace: HostWorkspace, id: String, was: PromptState, now: PromptState) {
         val key = keys[id] ?: return
         val steered = was.steering.any { it.prompt.id == id }
         when {
@@ -250,11 +255,21 @@ class Outbox internal constructor(
             now.lastError == null -> done(id)
             id !in onScreen -> {
                 leave(id)
-                scope.launch {
-                    val words = drafts.load(key) ?: return@launch
-                    back(DraftKey.Chat(key.hostId, key.chatId), listOf(id), words, now.lastError?.message ?: CLOSED)
-                }
+                scope.launch { refused(workspace, key, now.lastError?.message ?: CLOSED) }
             }
+        }
+    }
+
+    /** A turn that failed can have failed with its message or without: only the second one comes back. */
+    private suspend fun refused(ws: HostWorkspace, key: DraftKey.Sent, why: String) {
+        val words = drafts.load(key) ?: return
+        val message = Message(key.messageId, words, prompt = null)
+        val there = recorded(ws, sessionsFrom(rowOf(ws, key.chatId), key.chatId), listOf(message), (drafts.savedAt(key) ?: 0) - LOOK_BACK_MS)
+        when {
+            // Asked again until the computer says it.
+            there == null -> windows.value++
+            message.isIn(there) -> done(key.messageId)
+            else -> back(DraftKey.Chat(key.hostId, key.chatId), listOf(key.messageId), words, why)
         }
     }
 
@@ -304,7 +319,7 @@ class Outbox internal constructor(
     }
 
     private suspend fun lookUp(ws: HostWorkspace, chatId: String, sent: List<DraftKey.Sent>): Boolean {
-        val row = ws.chats.value.firstOrNull { row -> row.id.value == chatId || row.chainIds.any { it.value == chatId } }
+        val row = rowOf(ws, chatId)
         val chat = DraftKey.Chat(ws.hostId, row?.id?.value ?: chatId)
         val queue = DraftKey.Queue(ws.hostId, chatId)
         val note = before[queue] ?: QueueNote.of(drafts.load(queue)).also { before[queue] = it }
@@ -314,15 +329,15 @@ class Outbox internal constructor(
             drafts.load(key)?.let { Message(key.messageId, it, (it.prompt() as? ComposeResult.Ready)?.prompt) }
         }.sortedBy { note.ids.indexOf(it.id) }
         hold(chat, messages, asking = true)
-        if (sent.any { holds(ws.hostId, it.messageId) }) return false
+        if (sent.any { holds(ws.hostId, it.messageId.removePrefix(ANSWER)) }) return false
         val there = recorded(ws, sessionsFrom(row, chatId), messages, since - LOOK_BACK_MS) ?: return false
         before -= queue
         // The rest belongs together, whatever changes on the screen meanwhile.
         withContext(NonCancellable) {
-            val (got, missing) = messages.filter { it.id !in gone }.partition { "turn:${it.id}" in there.keys || "steer:${it.id}" in there.keys }
+            val (got, missing) = messages.filter { it.id !in gone }.partition { it.isIn(there) }
             got.forEach { landed(chat, it) }
             val (waited, others) = missing.partition { it.id in note.ids }
-            if (others.isNotEmpty()) back(chat, others.map { it.id }, others.map { it.draft }.reduce(ComposerDraft::backBefore), CLOSED)
+            if (others.isNotEmpty()) back(chat, others.map { it.id }, others.map { it.draft }.reduce(ComposerDraft::backBefore), if (others.any { it.id.startsWith(ANSWER) }) UNSURE else CLOSED)
             val turn = there.lastTurn?.value
             val runs = turn != null && (there.turnActive == true || row?.busy == true)
             if (runs && (turn == note.behind || got.any { it.id == turn })) goOn(ws, chat, waited, turn) else hold(chat, waited, asking = false)
@@ -365,15 +380,26 @@ class Outbox internal constructor(
         return all
     }
 
+    private fun rowOf(ws: HostWorkspace, chatId: String): ChatSummary? =
+        ws.chats.value.firstOrNull { row -> row.id.value == chatId || row.chainIds.any { it.value == chatId } }
+
     /** [chatId] and the sessions the chat went on in since: the message can be in any of them. */
     private fun sessionsFrom(row: ChatSummary?, chatId: String): List<SessionId> =
         (row?.chainIds.orEmpty() + listOfNotNull(row?.id)).distinct().dropWhile { it.value != chatId }.ifEmpty { listOf(SessionId(chatId)) }
 
-    private companion object {
-        const val CLOSED = "The app was closed before it went out."
-        const val ASK_AGAIN_MS = 3_000L
-        const val ASK_SELDOM_MS = 30_000L
+    companion object {
+        private const val ANSWER = "answer:"
 
-        fun PromptState.has(id: String): Boolean = turnId?.value == id || queued.any { it.id == id } || steering.any { it.prompt.id == id }
+        /** The message id of the words that answer the question [requestId]. No chat shows those under a name of their own. */
+        fun answerTo(requestId: String): String = ANSWER + requestId
+
+        private const val CLOSED = "The app was closed before it went out."
+        private const val UNSURE = "The app was closed while your answer was on its way. The computer may have it already."
+        private const val ASK_AGAIN_MS = 3_000L
+        private const val ASK_SELDOM_MS = 30_000L
+
+        private fun Message.isIn(there: Recorded): Boolean = "turn:$id" in there.keys || "steer:$id" in there.keys
+
+        private fun PromptState.has(id: String): Boolean = turnId?.value == id || queued.any { it.id == id } || steering.any { it.prompt.id == id }
     }
 }
