@@ -153,6 +153,7 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
         }),
         usage: Some(UsageView { used: 50.0, size: 100.0, baseline: 0.0, open: s.open == "context", compact: None, cost: None }),
         cta: None,
+        talk: None,
     };
     let pane = col()
         .w(width)

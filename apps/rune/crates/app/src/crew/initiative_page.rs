@@ -20,13 +20,16 @@ use crate::State;
 
 /// Overlay key of the level menu, for the member in `leveling`.
 const LEVEL: &str = "crew-initiative-level";
+const WHAT: &str = "How much your crew does before you ask.";
 const WEEK: i64 = 7 * 24 * 3_600_000;
 
 pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Page {
     let mut page = col().w_full().max_w(900.0);
-    if !phone {
+    if phone {
+        page = page.child(note(t, WHAT, true).pt(12.0));
+    } else {
         let title = text("Initiative").font(sans(22.0, 500.0, 28.0).tracking(-0.2)).color(t.colors.foreground);
-        page = page.child(title.role("heading").pb(12.0));
+        page = page.child(col().gap(4.0).pb(16.0).child(title.role("heading")).child(note(t, WHAT, false)));
     }
     let list = &s.crew_ui.initiative.list;
     let mut rows = Vec::new();
@@ -37,7 +40,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     }
     let body = match &list.status {
         Status::Ready if s.crew.loaded && rows.is_empty() => {
-            let words = row().w_full().px(14.0).py(12.0).child(note(t, "Nobody is on your crew yet.", phone));
+            let words = row().w_full().px(14.0).py(12.0).child(note(t, "Nobody works here yet. Hire someone first.", phone));
             card(t, "crew-initiative-nobody", vec![words])
         }
         Status::Ready if s.crew.loaded => card(t, "crew-initiative-members", rows),
@@ -50,11 +53,13 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         .w_full()
         .min_h(0.0)
         .px(if phone { 16.0 } else { 56.0 })
+        .pt(if phone { 0.0 } else { 24.0 })
         .pb(40.0)
         .child(page)
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .thin_bar(t);
-    Page::new("crew-initiative-page").child(scroller)
+    let page = Page::new("crew-initiative-page").child(scroller);
+    if phone { page } else { page.bar(super::settings_rail::top_bar(t)) }
 }
 
 fn member_row(

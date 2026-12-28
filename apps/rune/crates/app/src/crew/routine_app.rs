@@ -7,7 +7,9 @@ use rune::{El, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::type_::sans;
+use ui::{Button, ButtonVariant};
 
+use super::form_rows::small_button;
 use super::routine_panel;
 use super::routines::RunsOf;
 use crate::State;
@@ -133,10 +135,15 @@ fn runs_of<'a>(s: &'a State, routine: &'a CrewRoutine) -> impl Iterator<Item = &
         .filter(move |run| run.routine_id == routine.id)
 }
 
-/// The run that says why its app checks fail. The host records only the first failed check in a
-/// row, so the newest one is the reason.
-fn failing_run<'a>(s: &'a State, routine: &'a CrewRoutine) -> Option<&'a RoutineRun> {
+/// The host records only the first failed check in a row, so the newest one is the reason.
+fn failed_check<'a>(s: &'a State, routine: &'a CrewRoutine) -> Option<&'a RoutineRun> {
     runs_of(s, routine).filter(|run| run.app_problem().is_some()).max_by_key(|run| run.started_at)
+}
+
+/// Whether the line about its app has an Edit, so that its panel needs no second one.
+pub(super) fn offers_edit(s: &State, routine: &CrewRoutine) -> bool {
+    let fix = failed_check(s, routine).filter(|_| routine.is_failing()).and_then(|run| Fix::of(s, run));
+    matches!(fix, Some(Fix::Edit(_)))
 }
 
 /// Whether the row of its routine already says how `run` went.
@@ -145,7 +152,7 @@ pub(super) fn told_by_row(s: &State, run: &RoutineRun) -> bool {
         return false;
     };
     if routine.is_failing() {
-        return failing_run(s, routine).is_some_and(|told| told.run_id == run.run_id);
+        return failed_check(s, routine).is_some_and(|told| told.run_id == run.run_id);
     }
     // A routine that is off says that it is paused, and an app's count comes before a failure.
     let speaks = routine.enabled || routine.spent(crate::ids::now_ms() as i64);
@@ -158,7 +165,7 @@ pub(super) fn failing_words(s: &State, t: &'static Tokens, m: &CrewMemberView, r
         return None;
     }
     let c = &t.colors;
-    let problem = failing_run(s, routine).and_then(RoutineRun::app_problem);
+    let problem = failed_check(s, routine).and_then(RoutineRun::app_problem);
     let words = problem.map_or_else(|| NO_REASON.to_owned(), |problem| problem.words(&m.name));
     Some(
         row()
@@ -174,7 +181,8 @@ pub(super) fn failing_words(s: &State, t: &'static Tokens, m: &CrewMemberView, r
                     .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
                     .color(c.muted_foreground)
                     .wrap()
-                    .max_lines(2)
+                    .max_lines(if phone { 3 } else { 2 })
+                    .grow(1.0)
                     .shrink()
                     .min_w(0.0),
             ),
@@ -183,16 +191,21 @@ pub(super) fn failing_words(s: &State, t: &'static Tokens, m: &CrewMemberView, r
 
 /// The button that puts failing app checks right. None where nothing here helps.
 pub(super) fn failing_fix(s: &State, t: &'static Tokens, routine: &CrewRoutine, key: &str, phone: bool) -> Option<El> {
-    let fix = failing_run(s, routine).filter(|_| routine.is_failing()).and_then(|run| Fix::of(s, run))?;
+    let fix = failed_check(s, routine).filter(|_| routine.is_failing()).and_then(|run| Fix::of(s, run))?;
     let words = match fix {
         Fix::App { .. } => s.app_words(fix.label()),
         Fix::Edit(_) => fix.label().to_owned(),
     };
-    let out = super::about::button(t, format!("{key}-fix"), &words, phone, false, move |s| fix.run(s));
-    Some(out.label(format!("{words}: {}", routine.name)))
+    let button = small_button(t, Button::new(words.clone()).variant(ButtonVariant::Secondary), phone);
+    Some(
+        button
+            .label(format!("{words}: {}", routine.name))
+            .key(format!("{key}-fix"))
+            .on_press(move |s: &mut State| fix.run(s)),
+    )
 }
 
-/// Why its app checks fail, with the button for it after the words.
+/// Why its app checks fail, and at the right edge the button for it.
 pub(super) fn failing_line(
     s: &State,
     t: &'static Tokens,

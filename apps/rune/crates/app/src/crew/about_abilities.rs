@@ -71,7 +71,7 @@ fn app_row(s: &State, t: &'static Tokens, m: &CrewMemberView, server: &rules::Ob
     let probing = s.mcp_flag(&s.session.chat.acp.mcp_probing, &server_id);
     let probe = s.session.chat.acp.mcp_probe_status.get(&server_id).and_then(Value::as_str);
     let status = rules::status(registry_on, probing, probe);
-    let name = s.app_name(server).to_owned();
+    let name = s.app_title(server);
     // What an app does is worth reading; the address or command behind it is for Detailed.
     let about = server.get("description").and_then(Value::as_str).filter(|d| !d.is_empty()).map(str::to_owned);
     let about = about.or_else(|| s.crew.detailed.then(|| rules::target(server).to_owned())).unwrap_or_default();

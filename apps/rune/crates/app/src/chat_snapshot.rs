@@ -134,7 +134,7 @@ impl State {
 
         // A prompt the host hasn't got or refused is not in its log. Its message stays, and one that
         // waits keeps its turn open until the host answers.
-        let unheard = self.session.chat.acp.unheard_prompts(session_id, |turn_id| {
+        let mut unheard = self.session.chat.acp.unheard_prompts(session_id, |turn_id| {
             events.iter().any(|event| {
                 matches!(event.kind, WsEventType::UserPrompt | WsEventType::PromptComplete)
                     && event.payload.get("turnId").and_then(Value::as_str) == Some(turn_id)
@@ -228,6 +228,8 @@ impl State {
             session.active_turn = was_active;
             session.open_turn_id.clone_from(&open_turn_id);
         }
+        // The end of the turn sends the next message of the queue, which goes below these.
+        self.session.chat.acp.put_unheard_prompts_back(session_id, &mut unheard);
         if was_active && !unheard.waiting() && !open {
             self.acp_step(Event::TurnEnd(TurnEnd {
                 session_id: session_id.to_owned(),

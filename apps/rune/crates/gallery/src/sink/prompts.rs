@@ -170,7 +170,7 @@ fn question(s: &State, t: &'static Tokens, name: &str) -> El {
         "questionId": name, "agentId": "claude-acp", "sessionId": "chat", "question": words, "options": options, "allowFreeText": true, "multiSelect": multi,
     });
     let q: PendingQuestion = serde_json::from_value(q).expect("a question");
-    question_card(t, &q, picks.of(name), picks.other_of(name), picks.is_minimized(name), false, lenses())
+    question_card(t, &q, picks.of(name), picks.other_of(name), picks.is_minimized(name), false, lenses(), None)
 }
 
 /// An agent's request: a batch of questions, a form, or a link.
@@ -232,7 +232,7 @@ fn request(s: &State, t: &'static Tokens, name: &str, layer: &mut Vec<El>) -> El
     let p: PendingElicitation = serde_json::from_value(p).expect("an agent's request");
     let empty = Form::default();
     let hooks = Hooks { toast: |_: &mut State, _: &str| {}, request_link: |_: &mut State, _: &str| {}, form: |s: &mut State, id: &str| s.prompts.forms.entry(id.to_owned()).or_default() };
-    prompt(t, &p, s.prompts.forms.get(name).unwrap_or(&empty), name.ends_with("phone"), lenses(), hooks, layer)
+    prompt(t, &p, s.prompts.forms.get(name).unwrap_or(&empty), name.ends_with("phone"), lenses(), hooks, layer, None)
 }
 
 /// The card in one of [`STATES`]; an open list goes to `layer`.

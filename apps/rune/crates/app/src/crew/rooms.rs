@@ -8,6 +8,7 @@ use model::acp::Event;
 use model::acp::answer::Answer;
 use model::acp::approvals::PendingQuestion;
 use model::crew::CrewMemberView;
+use model::crew_box_words::NAME_SOMEBODY;
 use model::crew_groups::CrewGroupView;
 use model::crew_mentions;
 use model::crew_requests::{ApprovalRequest, unknown_command};
@@ -38,6 +39,9 @@ const NOT_ANSWERED: &str = "The connection dropped before this finished. Try aga
 pub(crate) enum RoomCall {
     Older { group: String, before: i64 },
     Steps { group: String, turn: String, rev: i64 },
+    /// The saved draft of a group's box, with the number of the read.
+    DraftRead(String, u64),
+    DraftWritten(String),
     Send(String),
     Act(String, Act),
 }
@@ -46,6 +50,8 @@ pub(crate) enum RoomCall {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Act {
     Stop,
+    /// Stop what nobody has read yet, and put the words back in the box.
+    TakeBack,
     Retry,
     Continue,
 }
@@ -83,12 +89,19 @@ pub(crate) struct GroupRoom {
     /// The `before` of the older page on the wire.
     older: Option<i64>,
     pub older_failed: bool,
-    /// Lives as long as this window, never stored.
     pub draft: TextEdit,
+    /// The draft as this device's store has it (`group_drafts`).
+    pub(super) saved: crate::composer_drafts::Saved,
+    /// The person's earlier messages, while Arrow Up walks them (`group_history`).
+    pub(super) browse: crate::composer_keys::Browse,
     /// The draft as it went to the host, until the host answers.
     sending: Option<String>,
+    /// The message that is taken back, until the host answers.
+    taking: Option<String>,
     /// Why the last message was not taken.
     pub error: Option<String>,
+    /// A file was offered, which a group does not take. Said until the draft changes.
+    pub only_words: bool,
     /// Hand-offs open in a plan card, by turn id.
     pub open_rows: BTreeSet<String>,
     /// Limit turns whose chain of hand-offs is open.
@@ -108,8 +121,12 @@ impl Default for GroupRoom {
             older: None,
             older_failed: false,
             draft: TextEdit::new("").rich(),
+            saved: Default::default(),
+            browse: Default::default(),
             sending: None,
+            taking: None,
             error: None,
+            only_words: false,
             open_rows: BTreeSet::new(),
             open_chains: BTreeSet::new(),
             steps: BTreeMap::new(),
@@ -147,7 +164,7 @@ impl GroupRoom {
 
 #[derive(Default)]
 pub(crate) struct RoomsUi {
-    groups: BTreeMap<String, GroupRoom>,
+    pub(super) groups: BTreeMap<String, GroupRoom>,
     /// The groups this link watches.
     watching: BTreeSet<String>,
     /// This link watches how busy the groups are.
@@ -172,9 +189,9 @@ pub(crate) struct RoomsUi {
 }
 
 impl RoomsUi {
-    /// A group message is typed.
+    /// A group message is typed that this device's store does not have yet.
     pub fn unsaved(&self) -> bool {
-        self.groups.values().any(|group| !group.draft.text.trim().is_empty())
+        self.groups.values().any(|group| !group.draft.text.trim().is_empty() && !group.draft_is_saved())
     }
 
     /// The link was replaced. A read on the old one never answers.
@@ -182,6 +199,7 @@ impl RoomsUi {
         self.ask_afresh();
         for group in self.groups.values_mut() {
             group.older = None;
+            group.relink_draft();
             if group.status != Status::Ready {
                 group.status = Status::Loading;
             }
@@ -244,11 +262,11 @@ fn words(error: &WsError) -> String {
     match error.code.as_str() {
         CLOSED => NOT_ANSWERED.to_owned(),
         "forbidden" => "This device can only look.".to_owned(),
-        "CREW_GROUP_NEEDS_MENTION" => "@mention who should answer.".to_owned(),
+        "CREW_GROUP_NEEDS_MENTION" => format!("Nobody got this. {NAME_SOMEBODY}"),
         "CREW_GROUP_ARCHIVED" => "This group is archived. Bring it back to write here.".to_owned(),
         "CREW_ROOMS_UNAVAILABLE" => "Group messages can't be read or written on this computer right now.".to_owned(),
         "CREW_TURN_STATE" => "It has changed since. Look at it again.".to_owned(),
-        code if error.message.is_empty() => code.to_owned(),
+        _ if error.message.is_empty() => "It did not work. Try again.".to_owned(),
         _ => error.message.clone(),
     }
 }
@@ -256,7 +274,7 @@ fn words(error: &WsError) -> String {
 impl Act {
     fn kind(self) -> &'static str {
         match self {
-            Act::Stop => "crew_turn_stop",
+            Act::Stop | Act::TakeBack => "crew_turn_stop",
             Act::Retry => "crew_turn_retry",
             Act::Continue => "crew_turn_continue",
         }
@@ -265,6 +283,7 @@ impl Act {
     fn refused(self) -> &'static str {
         match self {
             Act::Stop => "Could not stop it",
+            Act::TakeBack => "Could not take it back",
             Act::Retry => "Could not try again",
             Act::Continue => "Could not let them go on",
         }
@@ -353,7 +372,8 @@ impl State {
         }
         if value.get("deleted").and_then(Value::as_bool) == Some(true) {
             log::info!("[crew.rooms] group {id} is deleted");
-            rooms.groups.remove(id);
+            self.forget_group_draft(id);
+            self.crew_ui.rooms.groups.remove(id);
             return;
         }
         rooms.unsupported = false;
@@ -453,9 +473,9 @@ impl State {
             return Some(format!("Mention up to {MAX_MENTIONS} people in one message."));
         }
         if text.len() > MAX_TEXT_BYTES {
-            return Some(format!("Too long by {} bytes. Shorten it to send.", text.len() - MAX_TEXT_BYTES));
+            return Some(format!("Too long by about {} letters. Shorten it to send.", text.len() - MAX_TEXT_BYTES));
         }
-        (mentions.is_empty() && self.group_lead(group).is_none()).then(|| "@mention who should answer".to_owned())
+        (mentions.is_empty() && self.group_lead(group).is_none()).then(|| NAME_SOMEBODY.to_owned())
     }
 
     /// Send the draft. It stays in the field until the host took it. True when it went out.
@@ -471,6 +491,7 @@ impl State {
         }
         room.sending = Some(room.draft.text.clone());
         room.error = None;
+        room.only_words = false;
         let payload = json!({"groupId": id, "text": text, "mentions": mentions});
         self.room_command("crew_group_send", payload, RoomCall::Send(id.to_owned()));
         true
@@ -487,11 +508,15 @@ impl State {
         self.crew_ui.rooms.busy(act.kind(), &json!({"turnId": turn}))
     }
 
-    /// Stop everything the last message set off.
-    pub(crate) fn stop_group_request(&mut self, id: &str) {
+    /// Stop everything the last message set off. `act` is Stop, or TakeBack while nobody read it.
+    pub(crate) fn stop_group_request(&mut self, id: &str, act: Act) {
         let Some(request) = self.running_group_request(id) else { return };
         if self.groups_locked().is_none() {
-            self.room_command(Act::Stop.kind(), json!({"requestId": request}), RoomCall::Act(id.to_owned(), Act::Stop));
+            if act == Act::TakeBack {
+                let room = self.crew_ui.rooms.group_mut(id);
+                room.taking = room.room.unread_request().map(|message| message.text.clone());
+            }
+            self.room_command(act.kind(), json!({"requestId": request}), RoomCall::Act(id.to_owned(), act));
         }
     }
 
@@ -539,12 +564,19 @@ impl State {
         match call {
             RoomCall::Older { group, before } => self.older_read(&group, before, result, closed),
             RoomCall::Steps { group, turn, rev } => self.steps_read(&group, &turn, rev, result, closed),
+            RoomCall::DraftRead(group, seq) => self.group_draft_read(&group, seq, result),
+            RoomCall::DraftWritten(group) => self.group_draft_written(&group, &result),
             RoomCall::Send(group) => self.group_message_sent(&group, result),
             RoomCall::Act(group, act) => match result {
                 Ok(value) => {
                     // Stop answers with a count; the watch brings the stopped turns.
                     if let Some(turn) = value.as_ref().and_then(|v| v.get("turn")).filter(|turn| turn.is_object()) {
                         self.crew_ui.rooms.group_mut(&group).room.changed(&json!({"entries": [turn]}));
+                    }
+                    if act == Act::TakeBack
+                        && let Some(words) = self.crew_ui.rooms.group_mut(&group).taking.take()
+                    {
+                        self.put_group_words_back(&group, &words);
                     }
                 }
                 Err(e) => {

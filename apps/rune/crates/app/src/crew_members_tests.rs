@@ -329,7 +329,7 @@ fn a_host_without_crew_says_so_and_blocks_hire_with_the_reason() {
     });
     assert_eq!(
         s.crew.hire_blocked().as_deref(),
-        Some("Crew isn't available on this host: Unknown watch: crew")
+        Some("Crew isn't available on your computer: Unknown watch: crew")
     );
     let rt = runtime_with(s, (1280.0, 800.0));
     assert!(present(&rt, "crew-unavailable"), "Today names the reason");

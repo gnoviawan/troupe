@@ -117,8 +117,8 @@ fn limit(t: &Tokens, name: &str, phone: bool) -> Option<LimitDock> {
 /// One of [`STRIPS`].
 pub fn strip(t: &'static Tokens, name: &str) -> El {
     match name {
-        "reconcile" => reconcile_notice(t, "r".into(), false, true, false, |_: &mut State| {}),
-        "waiting" => reconcile_notice(t, "r".into(), false, false, false, |_: &mut State| {}),
+        "reconcile" => reconcile_notice(t, "r".into(), false, true, None, false, |_: &mut State| {}),
+        "waiting" => reconcile_notice(t, "r".into(), false, false, None, false, |_: &mut State| {}),
         "browser" => session_strip(t, Strip::Browser, "s", false, false, false, |_: &mut State, _| {}),
         "computer" => session_strip(t, Strip::Comu, "s", false, false, false, |_: &mut State, _| {}),
         "reconnecting" => transport_pill(t, "p".into(), false, false),

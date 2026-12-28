@@ -183,17 +183,20 @@ impl State {
         if self.session.host.is_none() || !self.session.chat.acp.mcp_servers_loaded {
             return;
         }
-        let next = fingerprint(&self.session.chat.acp.mcp_servers, &self.session.chat.acp.mcp_server_info, self.dark);
+        // The catalog listings on Crew's shelf are asked for beside the servers that are in.
+        let shelf = self.crew_shelf_icons();
+        let servers: Vec<Object> = self.session.chat.acp.mcp_servers.iter().cloned().chain(shelf).collect();
+        let next = fingerprint(&servers, &self.session.chat.acp.mcp_server_info, self.dark);
         if !self.mcp_icons.due(&next, self.now) {
             return;
         }
         self.mcp_icons.fingerprint = next.clone();
         self.mcp_icons.failed.clear();
-        if self.session.chat.acp.mcp_servers.is_empty() {
+        if servers.is_empty() {
             self.mcp_icons.by_id.clear();
             return;
         }
-        let body = request_body(&self.session.chat.acp.mcp_servers, &self.session.chat.acp.mcp_server_info, self.dark);
+        let body = request_body(&servers, &self.session.chat.acp.mcp_server_info, self.dark);
         let count = body.get("servers").and_then(Value::as_array).map_or(0, Vec::len);
         log::info!("[mcp_icons] resolving icons for {count} servers");
         let Some(host) = &mut self.session.host else { return };

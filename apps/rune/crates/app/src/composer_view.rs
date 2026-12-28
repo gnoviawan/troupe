@@ -84,8 +84,10 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         place,
         // A narrow pane also holds the mode chip in the card, a phone's suggestion its Use button
         // and its reopening chat when a queued prompt goes: none leaves the prompt a readable line.
+        // A teammate's box is two lines on a computer, as a group's and Today's are.
         one_row: match place {
             Place::Start => false,
+            Place::Chat if member.is_some() => false,
             Place::Chat => !narrow && !draft.has_content(),
             Place::Phone => suggestion.is_none() && !draft.has_content() && !(reopening && !queue.is_empty()),
         },
@@ -101,7 +103,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
                 // A clean stop keeps its field: the first keystroke resumes it.
                 // An empty chat starting again elsewhere keeps the draft it sent until the new chat
                 // takes its tab: edits made meanwhile would be lost.
-                Host::Chat(id) => !s.session.chat.loaded.contains(id) || older || s.chat_waits_for_resume(id) || s.restart_pending(id),
+                Host::Chat(id) => !s.session.chat.loaded.contains(id) || older || (s.chat_waits_for_resume(id) && (member.is_none() || codex)) || s.restart_pending(id),
             },
         placeholder: if suggestion.is_some() { String::new() } else { placeholder.to_owned() },
         agent: s.agent_label(host),
@@ -155,18 +157,24 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         mode: s.mode_view(host).map(|mode| ui::composer::controls::ModeView { disabled: older || starting, ..mode }),
         usage: s.usage_view(host),
         cta: s.launcher_update_cta(t, host, place == Place::Phone),
+        talk: match (member, host) {
+            (Some(member), Host::Chat(id)) => Some(s.crew_talk(member, id)),
+            _ => None,
+        },
     };
-    if let Some(member) = member {
-        spec.usage = None;
+    if member.is_some() {
+        spec.mode = None;
     }
     // A member's home chat names the member and their folder in Code too, where the composer
-    // keeps its other controls.
+    // keeps its mode and its context. What a member runs on and works with is in About them.
     let home = match host {
         Host::Chat(id) => member.or_else(|| s.crew_home_member(id)),
         Host::Launcher(_) => None,
     };
     if let Some(home) = home {
-        spec.foot = view::Foot::Member { name: home.name.clone(), connectors: member.is_none() };
+        spec.foot = view::Foot::Member { name: home.name.clone() };
+        (spec.agent, spec.agent_visual, spec.agents, spec.agent_open) = (None, None, Vec::new(), false);
+        (spec.switch, spec.selector) = (None, None);
         if ordinary && spec.suggestion.is_none() {
             let asks = member.is_some() && matches!(host, Host::Chat(id) if s.crew_chat_request(id).is_some());
             spec.placeholder = if asks {

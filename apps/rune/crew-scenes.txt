@@ -29,19 +29,31 @@ crew-activity
 crew-activity-failed
 crew-activity-handoffs
 crew-activity-needs-you
+crew-activity-no-match
+crew-activity-search
+crew-activity-times
 crew-approval-chat
+crew-approval-command
 crew-approval-edit
+crew-approval-many
 crew-approval-payment
 crew-approval-shape
+crew-approval-unseen
 crew-apps
 crew-apps-all
 crew-apps-connect
+crew-apps-connect-details
 crew-apps-empty
 crew-apps-failed
+crew-apps-found
+crew-apps-hidden
+crew-apps-nothing
 crew-apps-searching
 crew-apps-sheet
+crew-apps-sheet-refused
 crew-apps-sign-in
 crew-apps-who
+crew-apps-who-nobody
 crew-chat-group-gone
 crew-chat-handoff
 crew-chat-handoff-detailed
@@ -67,12 +79,22 @@ crew-group-about
 crew-group-about-asks
 crew-group-approval
 crew-group-detailed
+crew-group-draft
 crew-group-empty
 crew-group-empty-rail
 crew-group-failed
 crew-group-limit
 crew-group-mention
+crew-group-menu 390x844
 crew-group-new
+crew-group-new-early
+crew-group-new-many
+crew-group-nobody
+crew-group-only-words
+crew-group-panel-closed
+crew-group-paused
+crew-group-send-failed
+crew-group-take-back
 crew-group-unsupported
 crew-group-waiting
 crew-group-window-buttons 1440x900 390x844 1024x768
@@ -103,6 +125,7 @@ crew-initiative-quiet
 crew-let-go
 crew-looking-around
 crew-member-detailed
+crew-member-queued
 crew-member-simple
 crew-member-window-buttons 1440x900 390x844 1024x768
 crew-member-working
@@ -112,6 +135,7 @@ crew-offers-answered
 crew-offers-view-only
 crew-pause-all
 crew-paused
+crew-question
 crew-rail 1440x900
 crew-rail-folded 1440x900
 crew-rail-phone 390x844 320x640
@@ -123,6 +147,7 @@ crew-routine-app-none
 crew-routine-app-sign-in
 crew-routine-changed
 crew-routine-custom
+crew-routine-delete
 crew-routine-late
 crew-routine-marker-detailed
 crew-routine-marker-simple
@@ -131,6 +156,7 @@ crew-routine-off
 crew-routine-once-failed
 crew-routine-panel
 crew-routine-proposal
+crew-routine-rename
 crew-routine-sign-in
 crew-routines
 crew-routines-empty
@@ -142,10 +168,14 @@ crew-routines-unsupported
 crew-schedule
 crew-schedule-all
 crew-schedule-empty
+crew-schedule-failed
 crew-settings-approvals
+crew-settings-approvals-empty
+crew-settings-approvals-rule
 crew-settings-initiative
 crew-shell
 crew-stopped
+crew-stopped-failed
 crew-switch
 crew-today-busy 1440x900 390x844 1024x768
 crew-today-first

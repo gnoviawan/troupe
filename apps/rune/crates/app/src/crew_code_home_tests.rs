@@ -636,6 +636,9 @@ fn a_members_chat_in_code_names_them_and_lines_up_with_their_card() {
     s.session.chat.acp.pending_questions.clear();
     let rt = runtime_with(s, DESKTOP);
     assert!(says(&rt, "Sari's folder") && !says(&rt, "Current checkout"));
+    for part in ["agent", "connectors"] {
+        assert!(!present(&rt, &format!("composer-chat-crew-sari-{part}")), "what she runs on and works with is in About Sari: {part}");
+    }
     let rect = |key: &str| {
         let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting);
         found.unwrap_or_else(|| panic!("no element keyed {key}")).rect

@@ -316,9 +316,7 @@ pub fn panel_field_h(t: &Tokens, edit: &TextEdit, placeholder: &str, coarse: boo
 }
 
 /// [`panel_field`] that may be off: while `disabled` it takes the [`panel_field_disabled`] look
-/// and never the hover edge. Prefer this to `.disabled(..)` on a built field: Rune paints a hover
-/// border whether or not the element is disabled, so a field built live and then disabled would
-/// still light up under the pointer.
+/// from the start. Prefer this to `.disabled(..)` on a built field, which keeps the live edge.
 pub fn panel_field_state(t: &Tokens, edit: &TextEdit, placeholder: &str, coarse: bool, disabled: bool) -> El {
     field(t, edit, placeholder, coarse, if coarse { 44.0 } else { 32.0 }, disabled)
 }
@@ -339,26 +337,21 @@ fn field(t: &Tokens, edit: &TextEdit, placeholder: &str, coarse: bool, h: f32, d
     if disabled {
         return e.disabled(true).border(1.0, c.border).opacity(0.6);
     }
-    e.border(1.0, c.border.alpha(0.6))
-        // `not-disabled:not-focus-within:hover:border-field-border`: the focus ring draws over
-        // the edge while focused, so the hover edge only shows at rest.
-        .hover_border(c.field_border)
-        .focus_within_ring(1.0, -1.0, c.focus_ring)
+    field_edge(t, e)
 }
 
-/// The edge of a text field that stands on a card: 3:1 against it at rest, the focus ring over it
-/// while it is typed in.
+/// The edge of every text field: 3:1 against a card at rest, the focus ring over it while it is
+/// typed in (`docs/design/forms.md`).
 pub(crate) fn field_edge(t: &Tokens, field: El) -> El {
     field.border(1.0, t.colors.field_border).focus_within_ring(1.0, -1.0, t.colors.focus_ring)
 }
 
 /// A [`panel_field`] (or [`panel_field_h`]) that is disabled: `disabled:border-border
-/// disabled:opacity-60`, a full `border` edge under 60 % opacity so it still reads as a field,
-/// with no hover edge (the hover border is repainted in `border`, since the built field already
-/// carries one). [`panel_field_state`] builds it disabled from the start.
+/// disabled:opacity-60`, a full `border` edge under 60 % opacity so it still reads as a field.
+/// [`panel_field_state`] builds it disabled from the start.
 pub fn panel_field_disabled(t: &Tokens, field: El) -> El {
     let c = &t.colors;
-    field.disabled(true).border(1.0, c.border).hover_border(c.border).opacity(0.6)
+    field.disabled(true).border(1.0, c.border).opacity(0.6)
 }
 
 /// A quiet icon button: a muted glyph and a faint foreground wash on hover, a deeper one while
