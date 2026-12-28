@@ -740,6 +740,13 @@
         "memberId": {
           "type": "string"
         },
+        "onlyIn": {
+          "description": "The groups that keep the note to themselves, as it stands after the\nchange: it is told only in the one that is there, and nowhere when that\none is gone or there are two. Absent for a note that counts everywhere,\nand from older hosts.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "rev": {
           "description": "Higher for each later change of any entry. Of two with one `id` the\nhigher one counts.",
           "format": "uint64",
@@ -3825,6 +3832,7 @@
         "crew_member_open_chat",
         "crew_member_memory",
         "crew_member_memory_add",
+        "crew_member_memory_everywhere",
         "crew_member_memory_remove",
         "crew_remembered_set",
         "list_claude_accounts",
