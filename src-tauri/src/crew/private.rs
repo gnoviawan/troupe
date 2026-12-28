@@ -6,6 +6,8 @@
 //!
 //! A group that is deleted is in no record any more, so whether it was open is
 //! remembered here. One that nobody remembers counts as one that kept to itself.
+//! What a member hears of the work in a group stops when the group is deleted,
+//! open or not; only what it learned there stays.
 
 use std::collections::{BTreeSet, HashMap};
 
