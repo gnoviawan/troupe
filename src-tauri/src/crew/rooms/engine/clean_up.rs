@@ -1,13 +1,22 @@
 //! What a change of the crew ends: the work, entries and members' chats of a
-//! group that is gone, and the turns of a member who was let go. The change
-//! itself is saved already, so what could not be done here is done again every
-//! round.
+//! group that is gone, the turns of a member who was let go, and what still
+//! works for a chat that is over. The change itself is saved already, so what
+//! could not be done here is done again every round.
+//!
+//! A chat is over when its member left the group or was let go, or when a newer
+//! one took its place. Nobody can write there and no list shows it. So its
+//! sub-agents stop: they would work for a report that nobody reads, and what
+//! they ask could not be found. A turn that the group still waits for is not
+//! cut off when its member only left the group; it ends and is posted first.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use super::{hired, End, RoomsEngine, Scope};
 use crate::crew::gone::delete_gone_chats;
+use crate::crew::seats::ended_chats;
+use crate::crew::CrewState;
+use crate::logging::redact_session_id;
 
 impl RoomsEngine {
     /// Does again what a crew change could not. Answers whether nothing of it
@@ -22,7 +31,58 @@ impl RoomsEngine {
             uncleared.is_empty()
         };
         let no_chat_left = self.delete_gone_chats();
-        self.end_let_go() && all_cleared && no_chat_left
+        let nothing_left_to_stop = self.stop_ended_chats();
+        self.end_let_go() && all_cleared && no_chat_left && nothing_left_to_stop
+    }
+
+    /// Keeps the chats that ended with this change of the crew.
+    pub(super) fn note_ended_chats(&self, crew: &CrewState) {
+        let now = ended_chats(crew);
+        let before = std::mem::replace(&mut *self.ended.lock(), now.clone());
+        let mut to_stop = self.to_stop.lock();
+        // The member is back in the group.
+        to_stop.retain(|chat| now.contains(chat));
+        to_stop.extend(now.difference(&before).cloned());
+    }
+
+    /// Stops what still works for the chats that ended. Answers whether none is
+    /// left that a turn runs in.
+    fn stop_ended_chats(&self) -> bool {
+        let Some(runtime) = self.runtime.get() else {
+            return true;
+        };
+        let mut over = Vec::new();
+        let none_left = {
+            let mut to_stop = self.to_stop.lock();
+            to_stop.retain(|chat| {
+                let stays = self.sink.is_waited_for(chat);
+                if !stays {
+                    over.push(chat.clone());
+                }
+                stays
+            });
+            to_stop.is_empty()
+        };
+        for chat in over {
+            // The group shows late work as stopped and not as failed.
+            if let Some(entry) = self.sink.late(&chat).and_then(|late| late.entry) {
+                if let Err(error) = self.stop(Scope::Turn(&entry)) {
+                    log::warn!("[crew-rooms] late work of an ended chat is left: {error}");
+                }
+            }
+            let acp = Arc::clone(&self.acp);
+            runtime.spawn(async move {
+                if let Some(engine) = crate::acp::orchestrator::installed() {
+                    engine.chat_closed(&chat).await;
+                }
+                acp.end_chat(&chat).await;
+                log::info!(
+                    "[crew-rooms] stopped what worked for ended chat {}",
+                    redact_session_id(&chat)
+                );
+            });
+        }
+        none_left
     }
 
     /// Deletes the chats of groups that are gone in the background: stopping

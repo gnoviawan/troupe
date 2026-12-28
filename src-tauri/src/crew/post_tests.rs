@@ -162,7 +162,7 @@ async fn a_chat_closed_for_another_one_reopens_with_its_session() {
     assert!(first.is_new);
     // Until its turn begins nobody else gets the place.
     let waits = shop.open("ben", &place).await;
-    assert_eq!(waits.err(), Some(StartError::Busy));
+    assert_eq!(waits.err(), Some(StartError::NoRoom));
     let ana = shop.turn("ana", first).await;
 
     let ben = shop.open("ben", &place).await.unwrap();

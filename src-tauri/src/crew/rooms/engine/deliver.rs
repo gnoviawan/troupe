@@ -29,7 +29,7 @@ use crate::acp::host_mcp::chat_reader::turn_reply;
 use crate::acp::{AgentId, SessionId};
 use crate::crew::asking::CannotAsk;
 use crate::crew::post::{self, StartError, Started};
-use crate::crew::rooms::model::{chat_turn_id, End, Turn, Waiting};
+use crate::crew::rooms::model::{chat_turn_id, End, Turn, Wait, Waiting};
 use crate::crew::MemberId;
 use crate::web::prompt_turn::complete_prompt_turn;
 
@@ -161,6 +161,7 @@ impl RoomsEngine {
         let failed = |reason| Outcome::Ended(End::Failed(reason));
         match error {
             StartError::Busy => Outcome::Wait(Waiting::Busy.into()),
+            StartError::NoRoom => Outcome::Wait(Wait::FOR_THE_HOST),
             StartError::Paused => Outcome::Wait(Waiting::Paused.into()),
             StartError::Cancelled => Outcome::Ended(End::Stopped),
             StartError::MemberGone => failed("member_gone"),

@@ -129,6 +129,15 @@ impl ChatIndex {
         self.seats.get(chat).or_else(|| self.opening.get(chat))
     }
 
+    /// The chats that are not personal and are over, but kept.
+    fn ended(&self) -> HashSet<String> {
+        let ended = self
+            .seats
+            .iter()
+            .filter(|(_, seat)| seat.stand == Stand::Ended && !seat.place.is_personal());
+        ended.map(|(chat, _)| chat.clone()).collect()
+    }
+
     pub(super) fn is_paused(&self, member: &MemberId) -> bool {
         self.paused.contains(member)
     }
@@ -271,6 +280,12 @@ pub fn is_place_chat(chat: &str) -> bool {
 #[must_use]
 pub fn place_title(chat: &str) -> Option<String> {
     super::installed()?.place_title(chat)
+}
+
+/// The chats of `state` that a member no longer works in: it left the group, was
+/// let go, or has a newer chat for the same place. They stay to be read.
+pub(super) fn ended_chats(state: &CrewState) -> HashSet<String> {
+    ChatIndex::of(state).ended()
 }
 
 /// Whether `chat` was a member's and takes no new turn any more.

@@ -42,9 +42,10 @@ pub fn host_agent(agent: &str) -> Option<AgentConfig> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartError {
     Paused,
-    /// The chat was still busy when the wait ran out, or there was no free
-    /// place for its agent.
+    /// The chat was still busy when the wait ran out.
     Busy,
+    /// As many agents are open as this host may have, and all are at work.
+    NoRoom,
     MemberGone,
     /// The member must ask first and its agent cannot. Says what helps.
     CannotAsk(CannotAsk),
@@ -145,7 +146,7 @@ pub(super) async fn open(
     let room = store
         .room(acp, member, place)
         .await
-        .map_err(|NoRoom| StartError::Busy)?;
+        .map_err(|NoRoom| StartError::NoRoom)?;
     let open_chat = || async {
         open_place_chat(acp, store, member.as_str(), place, resolve)
             .await
@@ -179,7 +180,7 @@ pub(super) async fn open(
 /// Why no agent takes the turn. The chat is kept.
 fn no_agent(error: &RecoverError) -> StartError {
     match error {
-        RecoverError::NoRoom => StartError::Busy,
+        RecoverError::NoRoom => StartError::NoRoom,
         RecoverError::SessionGone | RecoverError::Failed(_) => {
             StartError::Unavailable("chat_unavailable")
         }

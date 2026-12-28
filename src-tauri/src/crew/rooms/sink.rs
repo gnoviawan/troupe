@@ -309,6 +309,13 @@ impl RoomsSink {
         Some(chats.works.get(chat)?.works_for().to_string())
     }
 
+    /// Whether the group waits for what `chat` does now.
+    pub(super) fn is_waited_for(&self, chat: &str) -> bool {
+        let chats = self.chats.lock();
+        let work = chats.works.get(chat);
+        work.is_some_and(|work| work.is_open() && work.late.is_none())
+    }
+
     /// The late work `chat` does now.
     pub(super) fn late(&self, chat: &str) -> Option<LateWork> {
         let chats = self.chats.lock();
@@ -596,8 +603,7 @@ impl RoomsSink {
     fn said(&self, chat: &str, event: &Value) {
         // What the agent says without a turn may be the end of what it said in
         // the turn before. That is seen once it is over.
-        let is_hidden =
-            |late: LateWork| late.entry.is_none() && !late.unprompted;
+        let is_hidden = |late: LateWork| late.entry.is_none() && !late.unprompted;
         if !self.late(chat).is_some_and(is_hidden) {
             return;
         }

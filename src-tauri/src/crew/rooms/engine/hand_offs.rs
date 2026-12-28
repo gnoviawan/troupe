@@ -9,8 +9,8 @@
 use super::moves::MOVE_FAILED;
 use super::{hired, log_turn, now, target, RoomsEngine};
 use crate::crew::rooms::model::{
-    is_engine_turn, turn_of_chat_turn, Cause, End, HandedOff, Refused, RoomError, Target, Turn, TurnState,
-    MAX_ASK_BYTES, MAX_TITLE_CHARS, OWN_HOP_CAP,
+    is_engine_turn, turn_of_chat_turn, Cause, End, HandedOff, Refused, RoomError, Target, Turn,
+    TurnState, MAX_ASK_BYTES, MAX_TITLE_CHARS, OWN_HOP_CAP,
 };
 use crate::crew::rooms::sink::{EndedWork, How};
 use crate::crew::rooms::store::{Ask, Scope};

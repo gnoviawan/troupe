@@ -38,14 +38,15 @@ pub(crate) use late::shown_in;
 mod moves;
 
 use super::model::{
-    End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Wait, Waiting, MAX_MENTIONS,
-    MAX_MESSAGE_BYTES,
+    End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Wait, Waiting, WaitsFor,
+    MAX_MENTIONS, MAX_MESSAGE_BYTES,
 };
 use super::sink::RoomsSink;
 use super::store::{RoomStore, Scope};
 use super::watch;
 use crate::acp::AcpManager;
 use crate::crew::post::{is_paused, OwnedResolver};
+use crate::crew::seats::ended_chats;
 use crate::crew::store::now_ms;
 use crate::crew::{CrewError, CrewMember, CrewState, CrewStore, CrewView};
 use crate::web::prompt_turn::TurnOrigin;
@@ -112,6 +113,11 @@ pub struct RoomsEngine {
     unsaved: Mutex<Vec<Tried>>,
     /// The groups of the last crew change, to see which ones went.
     groups: Mutex<HashSet<String>>,
+    /// The members' chats that were over at the last crew change, to see which
+    /// ones ended since.
+    ended: Mutex<HashSet<String>>,
+    /// The chats that ended, until what works for them was stopped.
+    to_stop: Mutex<HashSet<String>>,
     /// The groups that are gone but could not be cleared. Locked before
     /// `active`.
     uncleared: Mutex<HashSet<String>>,
@@ -131,6 +137,9 @@ impl RoomsEngine {
     ) -> Arc<Self> {
         let engine = Arc::new(Self {
             groups: Mutex::new(group_ids(&crew.state())),
+            // Nothing works for these: the host just started.
+            ended: Mutex::new(ended_chats(&crew.state())),
+            to_stop: Mutex::default(),
             acp,
             relay,
             crew,
@@ -402,6 +411,7 @@ impl RoomsEngine {
             }
         }
         self.end_let_go();
+        self.note_ended_chats(&view.state);
         if before != now_there {
             self.groups_changed();
         }
@@ -461,7 +471,13 @@ impl RoomsEngine {
             Err(reason) => return self.give_up(turn, reason),
         };
         if now().saturating_sub(turn.created_at) > MAX_WAIT_MS {
-            return self.give_up(turn, "waited_too_long");
+            return self.give_up(
+                turn,
+                match turn.waits_for {
+                    Some(WaitsFor::Host) => "no_free_place",
+                    None => "waited_too_long",
+                },
+            );
         }
         if turn.cause.origin() == TurnOrigin::Host && is_paused(crew, &member.id) {
             return self.store.set_waiting(&turn.id, Waiting::Paused);
