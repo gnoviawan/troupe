@@ -87,6 +87,13 @@ pub fn chat_scene(s: &mut State) {
     reply(s, "Send the reply to Pak Budi", Some(DRAFT), None, Some(raw));
 }
 
+/// `--scene crew-approval-sent`: the moment after Allow, before the host's list says so: the same
+/// card in the same place, and it takes no second answer.
+pub fn sent_scene(s: &mut State) {
+    chat_scene(s);
+    s.crew_approval_act("perm-mia", model::crew_requests::Act::Allow);
+}
+
 /// `--scene crew-approval-shape`: the same request from an AI that does not say what is in it.
 pub fn shape_scene(s: &mut State) {
     reply(s, "Send the reply to Pak Budi", None, None, None);

@@ -48,23 +48,25 @@ pub(super) struct ChatItem {
     pub id: String,
     /// [`shape`] of the request.
     pub shape: String,
-    /// Host time (ms) it belongs at; a waiting request is always the newest thing.
+    /// Host time (ms) it belongs at; a waiting request is always the newest thing, until it is
+    /// answered.
     pub at: f64,
     /// When the card needs its own message header.
     pub asked: Option<f64>,
     pub el: El,
 }
 
-/// The chat's waiting card, else its last result line. None when the host has no ledger entry
+/// The card that was just answered here, else the chat's waiting one, else its last result line. None when the host has no ledger entry
 /// (an older host): the chat keeps its usual prompt.
 pub(super) fn chat_item(s: &State, t: &'static Tokens, session: &str, phone: bool) -> Option<ChatItem> {
-    let (r, at, asked) = match s.crew_chat_request(session) {
-        Some(r) => (r, f64::INFINITY, Some(r.created_at as f64)),
-        None => {
-            let r = s.crew_chat_result(session)?;
-            let at = r.resolved_at.or(r.answer.as_ref().map(|a| a.at)).unwrap_or(r.created_at);
-            (r, at as f64, None)
-        }
+    let (r, at, asked) = if let Some((r, sent)) = s.crew_chat_answering(session) {
+        (r, sent.after, Some(r.created_at as f64))
+    } else if let Some(r) = s.crew_chat_request(session) {
+        (r, f64::INFINITY, Some(r.created_at as f64))
+    } else {
+        let r = s.crew_chat_result(session)?;
+        let at = r.resolved_at.or(r.answer.as_ref().map(|a| a.at)).unwrap_or(r.created_at);
+        (r, at as f64, None)
     };
     Some(ChatItem { id: r.request_id.clone(), shape: shape(s, r), at, asked, el: turn_card(s, t, r, phone) })
 }
@@ -80,7 +82,7 @@ pub(super) fn shape(s: &State, r: &ApprovalRequest) -> String {
         s.crew_ui.approvals.errors.contains_key(id),
         s.crew_ui.approvals.view_only,
         // The call shows who gets it, which the ledger does not have.
-        s.session.chat.acp.pending_permissions.contains_key(id),
+        prompt(s, id).is_some(),
     ];
     format!("{id} {parts:?}")
 }
@@ -123,10 +125,15 @@ pub(super) fn muted_line(s: &State, r: &ApprovalRequest) -> String {
     }
 }
 
+/// The chat's own prompt for a request, also while its answer is on the way.
+fn prompt<'s>(s: &'s State, id: &str) -> Option<&'s model::acp::approvals::PendingPermission> {
+    let waiting = s.session.chat.acp.pending_permissions.get(id);
+    waiting.or_else(|| s.crew_ui.approval.sent.get(id).map(|sent| &sent.prompt))
+}
+
 /// The card's words. The member's chat has the call itself while it waits there.
 fn words(s: &State, r: &ApprovalRequest) -> Words {
-    let mut waiting = s.session.chat.acp.pending_permissions.values();
-    let call = waiting.find(|p| p.request_id == r.request_id).and_then(|p| p.tool_call.as_ref());
+    let call = prompt(s, &r.request_id).and_then(|p| p.tool_call.as_ref());
     r.words(&s.crew_approval_name(r), call)
 }
 
@@ -284,7 +291,7 @@ fn always_chip(t: &Tokens, id: &str, label: &str, phone: bool) -> El {
 fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, place: Place) -> El {
     let a = &s.crew_ui.approvals;
     let id = r.request_id.clone();
-    let busy = s.crew_ui.approval.busy.contains(&id);
+    let busy = s.crew_answer_out(&id);
     let offer = r.offer(a.edit == Support::Yes);
     let size = if phone { ButtonSize::Touch } else { ButtonSize::Default };
     let unseen = words.missing == Missing::All;
@@ -331,7 +338,7 @@ fn rule_switch(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) 
     let c = &t.colors;
     let id = r.request_id.clone();
     let ui = &s.crew_ui.approval;
-    let busy = ui.busy.contains(&id);
+    let busy = s.crew_answer_out(&id);
     let (label, covers) = r.rule_words(&s.crew_approval_name(r))?;
     let (toggle_id, text_id) = (id.clone(), id.clone());
     let toggle = Switch::new(ui.rule_on.contains(&id))
@@ -348,7 +355,7 @@ fn rule_switch(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) 
         .child(text(label).font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0)).color(c.foreground).wrap())
         .child(muted(t, covers, phone).key(format!("crew-approval-rule-covers-{id}")))
         .on_press(move |s: &mut State| {
-            if !s.crew_ui.approval.busy.contains(&text_id) {
+            if !s.crew_answer_out(&text_id) {
                 s.crew_approval_rule_toggle(&text_id);
             }
         });
@@ -367,7 +374,7 @@ fn edit_field(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -
         .placeholder("Write it the way you want it")
         .rows(6)
         .coarse(phone)
-        .disabled(ui.busy.contains(&id))
+        .disabled(s.crew_answer_out(&id))
         .build(t)
         .key(format!("crew-approval-edit-field-{id}"))
         .w_full()
@@ -400,7 +407,7 @@ fn close_edit(s: &mut State, id: &str, tx: &mut rune::Tx) {
 fn edit_foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> El {
     let ui = &s.crew_ui.approval;
     let id = r.request_id.clone();
-    let busy = ui.busy.contains(&id);
+    let busy = s.crew_answer_out(&id);
     let size = if phone { ButtonSize::Touch } else { ButtonSize::Default };
     let (send_id, cancel_id) = (id.clone(), id.clone());
     let room = ui.edits.get(&id).and_then(|e| room_words(&e.text));

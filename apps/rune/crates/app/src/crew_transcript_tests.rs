@@ -1,10 +1,13 @@
 //! The Crew transcript while a reply streams: nothing below the words covers them, on any frame
 //! of the motion a new line sets off.
+use client::ws::Output;
 use rune::{Cx, El, Env, Runtime, col, text};
 use serde_json::json;
+use troupe_protocol::ws::WsError;
 
 use crate::crew_approvals_tests::{ledger, requests_frame};
-use crate::tests::{present, runtime_with};
+use crate::sync::Pending;
+use crate::tests::{present, runtime_with, tap};
 use crate::{State, crew};
 
 const SIZES: [(f32, f32); 3] = [(1440.0, 900.0), (820.0, 900.0), (390.0, 844.0)];
@@ -207,6 +210,82 @@ fn a_request_is_drawn_once_from_the_question_to_the_next_words() {
         });
         assert!(top(&rt, "crew-message-a3") > top(&rt, "crew-approval-result-perm-mia"));
     }
+}
+
+/// Mia's request while her turn runs, with her words over it.
+fn asking(size: (f32, f32)) -> Runtime<State> {
+    let mut s = State::default();
+    crew::approval_chat_scene(&mut s);
+    let mut at_work = State::default();
+    crew::working_scene(&mut at_work);
+    let session = at_work.session.chat.acp.sessions.remove("crew-mia").expect("a session at work");
+    s.session.chat.acp.sessions.insert("crew-mia".into(), session);
+    let mut rt = runtime_with(s, size);
+    rt.settle_all();
+    rt.frame(FRAME);
+    rt
+}
+
+fn says(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
+}
+
+/// The chat drops its prompt with the press, and the list that says "answered" comes later.
+#[test]
+fn a_request_stays_where_it_is_until_the_host_says_that_it_was_answered() {
+    for size in SIZES {
+        for press in ["send", "reject"] {
+            let mut rt = asking(size);
+            let mut answered = ledger(&rt.state);
+            let place = top(&rt, "crew-approval-place-perm-mia");
+            tap(&mut rt, &format!("crew-approval-{press}-perm-mia"));
+            assert!(rt.state.session.chat.acp.pending_permissions.is_empty(), "the answer left through the chat");
+            for n in 0..30 {
+                let when = format!("{press}, frame {n} at {size:?}");
+                one_card(&rt, "perm-mia", "md-a2", &when);
+                assert!((top(&rt, "crew-approval-place-perm-mia") - place).abs() < 0.5, "it moved: {when}");
+                assert!(says(&rt, "budi@tokorasa.example"), "who gets it is still there: {when}");
+                assert!(!present(&rt, "crew-working-crew-mia"), "nothing comes under it: {when}");
+                rt.frame(FRAME);
+            }
+            tap(&mut rt, &format!("crew-approval-{press}-perm-mia"));
+            assert_eq!(rt.state.session.sync.pending.values().filter(|p| matches!(p, Pending::Answer(_))).count(), 1, "one answer");
+
+            answered[0]["state"] = json!("answered");
+            let option = if press == "send" { "allow" } else { "reject" };
+            answered[0]["answer"] = json!({"optionId": option, "at": 6, "edited": false});
+            watched(&mut rt, "perm-mia", "md-a2", "the list comes", |s| s.apply(requests_frame(answered)));
+            assert!(present(&rt, "crew-approval-place-perm-mia") && present(&rt, "crew-approval-result-perm-mia"));
+            assert!(rt.state.crew_ui.approval.sent.is_empty(), "nothing of it is kept");
+        }
+    }
+}
+
+#[test]
+fn what_a_member_does_after_the_answer_goes_under_it() {
+    for size in SIZES {
+        let mut rt = asking(size);
+        tap(&mut rt, "crew-approval-send-perm-mia");
+        watched(&mut rt, "perm-mia", "md-a2", "a step before the list", |s| step(s, "after", 50.0));
+        assert!(top(&rt, "crew-steps-crew-mia-after") > top(&rt, "crew-approval-perm-mia"), "{size:?}");
+        assert!(present(&rt, "crew-working-crew-mia"), "the work goes on: {size:?}");
+    }
+}
+
+#[test]
+fn a_refused_answer_leaves_the_same_card_to_press_again() {
+    let mut rt = asking(SIZES[0]);
+    let answers = |s: &State| -> Vec<u64> {
+        s.session.sync.pending.iter().filter(|(_, p)| matches!(p, Pending::Answer(_))).map(|(call, _)| *call).collect()
+    };
+    tap(&mut rt, "crew-approval-send-perm-mia");
+    let call = answers(&rt.state)[0];
+    let error = WsError { code: "INTERNAL".into(), message: "the store is busy".into(), details: None };
+    watched(&mut rt, "perm-mia", "md-a2", "the answer is refused", |s| s.apply(Output::Reply { call, result: Err(error) }));
+    assert!(rt.state.crew_ui.approval.sent.is_empty());
+    assert!(present(&rt, "crew-approval-perm-mia"));
+    tap(&mut rt, "crew-approval-send-perm-mia");
+    assert_eq!(answers(&rt.state).len(), 1, "the second press is an answer too");
 }
 
 #[test]

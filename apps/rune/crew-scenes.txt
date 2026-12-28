@@ -45,6 +45,7 @@ crew-approval-command
 crew-approval-edit
 crew-approval-many
 crew-approval-payment
+crew-approval-sent
 crew-approval-shape
 crew-approval-unseen
 crew-apps

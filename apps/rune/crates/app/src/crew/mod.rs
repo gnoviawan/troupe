@@ -37,8 +37,8 @@ mod approval_contents;
 mod approval_scenes;
 pub use approval_scenes::{
     chat_scene as approval_chat_scene, command_scene as approval_command_scene, edit_scene as approval_edit_scene,
-    many_scene as approval_many_scene, payment_scene as approval_payment_scene, question_scene, shape_scene as approval_shape_scene,
-    today_waiting_scene, unseen_scene as approval_unseen_scene,
+    many_scene as approval_many_scene, payment_scene as approval_payment_scene, question_scene, sent_scene as approval_sent_scene,
+    shape_scene as approval_shape_scene, today_waiting_scene, unseen_scene as approval_unseen_scene,
 };
 mod about_folder;
 mod about_saved;

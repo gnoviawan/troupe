@@ -60,7 +60,6 @@ pub fn view(
     let mut hired = false;
     let shown: Vec<_> = messages.iter().filter(|m| model::crew::simple_message(&m.role)).collect();
     let mut item = super::approval_card::chat_item(s, t, session, phone);
-    let waiting = item.as_ref().is_some_and(|i| i.asked.is_some());
     let mut asks = item.as_ref().map_or_else(String::new, |i| i.shape.clone());
     // Whether the last row drawn is the member's own, so that a card under it needs no face.
     let mut theirs = false;
@@ -190,10 +189,14 @@ pub fn view(
         content = content.child(said(s, look, member, message.timestamp, copy, parts.collect()).key(format!("crew-said-{id}")));
     }
     let now_in = folded.and_then(|_| runs.values().next_back()).map(|run| run.group.name.as_str());
+    let mut later = Vec::new();
     if now_in.is_some() {
         handed.skip(None);
     } else {
-        let steps: Vec<&Object> = tools[next_tool..].iter().collect();
+        let mut steps: Vec<&Object> = tools[next_tool..].iter().collect();
+        // What they did since the answer goes under it.
+        let since = item.as_ref().map_or(steps.len(), |i| steps.partition_point(|tool| tool_at(tool) <= i.at));
+        later = steps.split_off(since);
         if let Some(first) = steps.first() {
             content = content.children(marks.before(tool_at(first), None)).child(steps_alone(s, look, member, session, &steps));
             theirs = true;
@@ -204,8 +207,14 @@ pub fn view(
     if item.is_some() {
         asks.push_str(if theirs { " under their words" } else { " under their name" });
     }
-    // The waiting card is the last row there is.
+    // The waiting card is the last row there is, and the one with an answer on its way until the
+    // teammate goes on.
+    let waiting = later.is_empty() && item.as_ref().is_some_and(|i| i.asked.is_some());
     content = content.children(item.map(|i| asked(s, t, member, phone, i, theirs)));
+    if let Some(first) = later.first() {
+        content = content.children(marks.before(tool_at(first), None)).child(steps_alone(s, look, member, session, &later));
+        theirs = true;
+    }
     let question = s.session.chat.acp.pending_questions.values().any(|q| q.session_id == session) || s.crew_question(session).is_some();
     // Nothing is being worked on while the card or a question waits for the user.
     if busy && !waiting && !question {

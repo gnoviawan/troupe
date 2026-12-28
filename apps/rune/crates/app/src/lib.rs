@@ -1754,6 +1754,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-approval-unseen", crew::approval_unseen_scene),
             ("crew-question", crew::question_scene),
             ("crew-approval-edit", crew::approval_edit_scene),
+            ("crew-approval-sent", crew::approval_sent_scene),
             ("crew-approval-shape", crew::approval_shape_scene),
             ("crew-approval-payment", crew::approval_payment_scene),
             ("crew-welcome", crew::welcome_scene),
