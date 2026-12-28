@@ -110,7 +110,18 @@ impl ProfileHarness {
             .unwrap()
     }
 
-    /// Wait for a reconcile the policy service started in the background.
+    /// Wait until `done`. The policy service starts a reconcile in the background, and that reads
+    /// the policy from disk first, so on a busy machine no fixed time is enough.
+    async fn settle_until(&self, what: &str, done: impl Fn(&Self) -> bool) {
+        let started = std::time::Instant::now();
+        while !done(self) {
+            assert!(started.elapsed() < std::time::Duration::from_secs(20), "never: {what}");
+            self.h.settle_events().await;
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
+    /// Give what should not happen the time to happen anyway.
     async fn settle(&self) {
         for _ in 0..8 {
             self.h.settle_events().await;
@@ -229,6 +240,8 @@ async fn opting_out_closes_that_project_s_global_tabs_and_its_next_tab_is_epheme
 
     p.project_op("projA", json!({ "op": "set_ephemeral", "ephemeral": true }))
         .await;
+    p.settle_until("the tab closes", |p| !p.h.pane.closes.lock().is_empty())
+        .await;
     p.settle().await;
     assert_eq!(*p.h.pane.closes.lock(), [format!("close {a} dir=false")]);
     assert!(
@@ -266,6 +279,10 @@ async fn opting_out_revokes_the_session_s_origin_grants_and_withdraws_its_ticket
 
     p.project_op("projA", json!({ "op": "set_ephemeral", "ephemeral": true }))
         .await;
+    p.settle_until("the tickets are withdrawn", |p| {
+        !p.permissions.cancelled_sessions.lock().is_empty()
+    })
+    .await;
     p.settle().await;
 
     assert!(matches!(
@@ -284,12 +301,19 @@ async fn turning_the_site_prompt_on_applies_to_page_started_hops_at_once() {
     let p = profile_harness(Support::Trusted);
     let (tab, _) = p.open("projA:1").await;
     p.h.pane.user_navigates(&tab, "https://first.example/");
-    p.settle().await;
     let url_of = |p: &ProfileHarness| p.h.host.registry.lock().get(&tab).map(|r| r.url.clone());
-    assert_eq!(url_of(&p).as_deref(), Some("https://first.example/"), "unasked while off");
+    // Unasked while off.
+    p.settle_until("the first site opens", |p| {
+        url_of(p).as_deref() == Some("https://first.example/")
+    })
+    .await;
 
     p.app_op(json!({ "op": "set_ask_before_opening_sites", "enabled": true })).await;
-    p.settle().await;
+    let second = Url::parse("https://second.example/").unwrap();
+    p.settle_until("the switch reaches the session", |p| {
+        matches!(p.h.host.gate.check_hop("projA:1", &second), HopVerdict::Ungranted(..))
+    })
+    .await;
     p.h.pane.user_navigates(&tab, "https://second.example/");
     p.settle().await;
     assert_eq!(
@@ -298,7 +322,7 @@ async fn turning_the_site_prompt_on_applies_to_page_started_hops_at_once() {
         "the unlisted site is denied without an agent call in between"
     );
     assert!(matches!(
-        p.h.host.gate.check_hop("projA:1", &Url::parse("https://second.example/").unwrap()),
+        p.h.host.gate.check_hop("projA:1", &second),
         HopVerdict::Ungranted(..)
     ));
 }

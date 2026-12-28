@@ -40,6 +40,7 @@ mod outside;
 pub(crate) use outside::own_work_in;
 mod take_back;
 
+use super::live::{self, Live};
 use super::model::{
     End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Wait, Waiting, WaitsFor,
     MAX_MENTIONS, MAX_MESSAGE_BYTES,
@@ -187,6 +188,10 @@ impl RoomsEngine {
                 Arc::downgrade(self),
                 Arc::clone(&self.groups_due),
             ));
+            runtime.spawn(live::keep_sending(
+                Arc::downgrade(self),
+                self.sink.live.due(),
+            ));
         }
     }
 
@@ -230,6 +235,14 @@ impl RoomsEngine {
     #[must_use]
     pub fn store(&self) -> &RoomStore {
         &self.store
+    }
+
+    pub(super) fn relay(&self) -> &WsRelaySink {
+        &self.relay
+    }
+
+    pub(super) fn live(&self) -> &Live {
+        &self.sink.live
     }
 
     pub(super) fn is_member_chat(&self, chat: &str) -> bool {
@@ -649,6 +662,9 @@ impl RoomsEngine {
         }
         let mut by_group: HashMap<&str, Vec<String>> = HashMap::new();
         for turn in turns {
+            if turn.state != TurnState::Running {
+                self.live().end(&turn.id);
+            }
             if let Some(group) = turn.group_id.as_deref() {
                 by_group.entry(group).or_default().push(turn.id.clone());
             }

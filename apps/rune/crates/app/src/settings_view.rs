@@ -227,6 +227,11 @@ impl State {
         // Directly, without `forget`: keep an open terminal rename as the drawer does on blur.
         self.drawer_end_rename(true);
         self.close_drawer_raw();
+        // Settings covers the composers. One that has the focus, or had it when its computer
+        // was left and is drawn again now, would take the keys from it.
+        for draft in self.session.composer.drafts.values_mut() {
+            draft.edit.focused = false;
+        }
         if !self.overlays.is_open(APP) {
             // A close that skipped `forget` (Troupe Connect's switch) can leave one behind.
             self.fleet.settings_return = None;

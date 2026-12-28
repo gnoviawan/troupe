@@ -219,3 +219,16 @@ fn altgr_text_types_and_mod_alt_chords_keep_their_bindings() {
     assert_eq!(e.key(PATH, &key(Key::Command('n'), Mods { shift: true, ..mod_alt })), Outcome::Ignored);
     assert_eq!(text(&e), "ab@ą");
 }
+
+#[test]
+fn a_press_inside_a_character_goes_to_its_start() {
+    // The middle of a skin-toned thumb and of a family.
+    let mut e = loaded("a👍🏽b👨\u{200d}👩\u{200d}👧", None, 1.0);
+    e.press(PATH, 2, false);
+    assert_eq!(e.docs.docs[PATH].editor.selection().range(), 1..1);
+    e.press(PATH, 7, true);
+    assert_eq!(e.docs.docs[PATH].editor.selection().range(), 1..4);
+    e.press(PATH, 3, false);
+    e.key(PATH, &key(Key::Delete, Mods::default()));
+    assert_eq!(text(&e), "a👍🏽👨\u{200d}👩\u{200d}👧");
+}

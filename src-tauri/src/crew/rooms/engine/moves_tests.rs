@@ -11,6 +11,8 @@ mod group_mode_tests;
 mod group_work_tests;
 #[path = "late_tests.rs"]
 mod late_tests;
+#[path = "live_tests.rs"]
+mod live_tests;
 #[path = "moved_work_tests.rs"]
 mod moved_work_tests;
 #[path = "outside_tests.rs"]

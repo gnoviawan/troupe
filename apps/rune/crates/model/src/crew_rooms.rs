@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
+use crate::crew_live::Live;
 use crate::crew_requests::ApprovalRequest;
 
 /// The watch scope with every group's activity.
@@ -397,6 +398,8 @@ pub struct Room {
     pub can_take_back: bool,
     /// Entries of messages that were taken back. A late reply does not bring them back.
     gone: BTreeSet<String>,
+    /// What the turns that run have said so far.
+    live: Live,
 }
 
 fn entries_of(value: &Value) -> Vec<Entry> {
@@ -441,6 +444,7 @@ impl Room {
             self.start_over(value);
         }
         self.loaded = true;
+        self.live.newest(value);
         self.join(first);
         self.merge(page);
         gone
@@ -473,6 +477,7 @@ impl Room {
         let removed = value.get("removed").and_then(Value::as_array).into_iter().flatten();
         let removed: Vec<String> = removed.filter_map(Value::as_str).map(str::to_owned).collect();
         let gone = self.forget(removed);
+        self.live.changed(value);
         self.merge(entries_of(value));
         gone
     }
@@ -520,6 +525,19 @@ impl Room {
                 self.entries.insert(entry.id().to_owned(), entry);
             }
         }
+        let (entries, gone) = (&self.entries, &self.gone);
+        self.live.keep(|id| match entries.get(id) {
+            Some(Entry::Turn(turn)) => turn.state == TurnState::Running,
+            Some(Entry::Message(_)) => false,
+            None => !gone.contains(id),
+        });
+    }
+
+    /// The words of an answer that is not finished, as far as they came.
+    #[must_use]
+    pub fn writing(&self, turn: &Turn) -> Option<&str> {
+        let runs = turn.state == TurnState::Running && turn.said().is_none();
+        self.live.of(&turn.id).filter(|_| runs)
     }
 
     #[must_use]
@@ -711,7 +729,7 @@ impl Room {
         if turn.state == TurnState::Refused {
             return false;
         }
-        if turn.said().is_some() || reading.plan(&turn.id).next().is_some() {
+        if turn.said().is_some() || self.live.spoke(&turn.id) || reading.plan(&turn.id).next().is_some() {
             return true;
         }
         if retried {

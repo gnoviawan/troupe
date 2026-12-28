@@ -11,6 +11,9 @@
 //! What a member did in other chats than its own one, its own chat is told with
 //! its next turn there, each piece of work once ([`engine`], `elsewhere`).
 //!
+//! While a turn runs, those who watch its group read the answer as it is
+//! written ([`live`]).
+//!
 //! Clients read and change it over `/ws` (`crew_group_messages`,
 //! `crew_group_send`, `crew_message_take_back`, `crew_turn_stop`,
 //! `crew_turn_retry`, `crew_turn_continue`, `crew_handoffs`; see
@@ -18,6 +21,7 @@
 //! scopes of the `crew` watch ([`watch`]).
 
 pub mod engine;
+mod live;
 pub mod model;
 pub mod sink;
 pub mod steps;
