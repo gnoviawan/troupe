@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -67,15 +68,16 @@ internal fun PlanSummary(entries: List<PlanItem>, onOpen: () -> Unit) {
     }
 }
 
-/** All of the plan, on a page of its own. It opens at the step in progress. */
+/** All of the plan, on a page of its own. It opens at the step in progress, with what comes next under it. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun PlanPage(entries: List<PlanItem>) {
     val here = remember { BringIntoViewRequester() }
     LaunchedEffect(Unit) { here.bringIntoView() }
     val active = entries.indexOfFirst { it.status == PlanStatus.InProgress }
+    val seen = if (active < 0) active else (active + 2).coerceAtMost(entries.lastIndex)
     Column(Modifier.fillMaxWidth().testTag("work-plan-page")) {
-        entries.forEachIndexed { i, entry -> PlanStep(entry, if (i == active) Modifier.bringIntoViewRequester(here) else Modifier) }
+        entries.forEachIndexed { i, entry -> PlanStep(entry, if (i == seen) Modifier.bringIntoViewRequester(here) else Modifier) }
     }
 }
 
@@ -99,7 +101,7 @@ private fun PlanStep(entry: PlanItem, modifier: Modifier = Modifier, maxLines: I
             .padding(horizontal = TroupeLayout.SheetInset, vertical = 7.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(Modifier.size(width = 20.dp, height = 21.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(width = 20.dp, height = with(LocalDensity.current) { type.listTitle.lineHeight.toDp() }), contentAlignment = Alignment.Center) {
             when (entry.status) {
                 PlanStatus.InProgress -> TroupeSpinner(size = 14.dp)
                 PlanStatus.Completed -> StepIcon(TroupeIcons.CircleCheck)

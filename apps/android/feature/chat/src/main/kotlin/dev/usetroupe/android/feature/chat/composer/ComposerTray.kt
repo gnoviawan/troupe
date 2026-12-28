@@ -75,7 +75,7 @@ private fun BehindRow(waits: Int, work: WorkDock?, onEvent: (ComposerEvent) -> U
     if (waits == 0 && rest == null) return
     Row(Modifier.fillMaxWidth().hairlineBottom(TroupeTheme.colors.border).testTag("tray-behind"), verticalAlignment = Alignment.CenterVertically) {
         if (waits > 0) RowOver("$waits queued", Modifier.weight(1f)) { onEvent(ComposerEvent.ShowQueue) }
-        if (work != null && rest != null) WorkLineRow(rest, work.onOpen, Modifier.weight(if (waits > 0) 1.3f else 1f))
+        if (work != null && rest != null) WorkLineRow(rest, work.onOpen, Modifier.weight(if (waits > 0) 1.15f else 1f))
     }
 }
 

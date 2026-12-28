@@ -34,6 +34,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.AgentLogo
@@ -154,7 +155,13 @@ private fun ChangesButtons(changes: ChangesUiState, canOpenGit: Boolean, onEvent
             enabled = enabled,
             modifier = Modifier.testTag("discard-all"),
         ) {
-            Text(if (changes.discarding) "Discarding…" else "Discard all", color = if (enabled) TroupeTheme.colors.destructive else Color.Unspecified, maxLines = 1)
+            Text(
+                if (changes.discarding) "Discarding…" else "Discard all",
+                color = if (enabled) TroupeTheme.colors.destructive else Color.Unspecified,
+                textAlign = TextAlign.Center,
+                maxLines = TroupeButtonSize.Phone.labelLines,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
         }
     }
 }

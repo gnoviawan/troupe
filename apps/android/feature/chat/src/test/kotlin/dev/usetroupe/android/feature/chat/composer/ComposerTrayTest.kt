@@ -180,6 +180,8 @@ class ComposerTrayTest {
         composeRule.onNodeWithText("Start with this plan?").assertIsDisplayed()
         composeRule.onNodeWithText("6 steps").assertIsDisplayed()
         composeRule.onNodeWithText("Add a token bucket per user").assertIsDisplayed()
+        composeRule.onNodeWithText("Cover the burst case in tests").assertIsDisplayed()
+        composeRule.onNodeWithText("Count requests without a user by address").assertDoesNotExist()
         composeRule.onNodeWithText("Or say what to change", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("Start").performClick()
         assertEquals("it came under a finger that was there already", emptyList<ComposerEvent>(), events)

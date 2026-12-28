@@ -203,16 +203,17 @@ private object WorkLinePolicy : MultiContentMeasurePolicy {
         val chevron = measurables[6].single().measure(loose)
         val gap = 8.dp.roundToPx()
         val near = 4.dp.roundToPx()
+        val wide = 16.dp.roundToPx()
         val start = TroupeLayout.RaisedInset.roundToPx()
         val chevronEnd = 14.dp.roundToPx()
         val textStart = if (mark == null) start else start + 12.dp.roundToPx() + gap
-        val free = width - textStart - chevronEnd - chevron.width - gap
+        val free = width - textStart - chevronEnd - chevron.width - wide
         val text = words.single()
         val natural = text.maxIntrinsicWidth(Constraints.Infinity)
         val least = natural.coerceAtMost(120.dp.roundToPx())
 
         val shown = mutableListOf<Placeable?>(time, agent, file, counts)
-        fun taken() = shown.sumOf { if (it == null) 0 else it.width + if (it === file && counts != null) near else gap }
+        fun taken() = shown.sumOf { if (it == null) 0 else it.width + if (it === file && counts != null) near else if (it === agent) wide else gap }
         // The word goes first and the counts last.
         for (i in listOf(2, 0, 1, 3)) if (free - taken() < least) shown[i] = null
         val room = (free - taken()).coerceAtLeast(0)
@@ -228,14 +229,14 @@ private object WorkLinePolicy : MultiContentMeasurePolicy {
             shown[0]?.let { it.placeRelative(textStart + said + gap, middle(it.height)) }
             var end = width - chevronEnd
             chevron.placeRelative(end - chevron.width, middle(chevron.height))
-            end -= chevron.width + gap
+            end -= chevron.width + wide
             shown[3]?.let {
                 it.placeRelative(end - it.width, middle(it.height))
-                end -= it.width + if (shown[2] != null) near else gap
+                end -= it.width + if (shown[2] != null) near else wide
             }
             shown[2]?.let {
                 it.placeRelative(end - it.width, middle(it.height))
-                end -= it.width + gap
+                end -= it.width + wide
             }
             shown[1]?.let { it.placeRelative(end - it.width, middle(it.height)) }
         }

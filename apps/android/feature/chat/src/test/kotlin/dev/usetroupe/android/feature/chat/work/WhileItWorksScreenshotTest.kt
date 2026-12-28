@@ -19,6 +19,7 @@ import dev.usetroupe.android.feature.chat.composer.ComposerFakes
 import dev.usetroupe.android.feature.chat.composer.ComposerScreen
 import dev.usetroupe.android.feature.chat.composer.ComposerSheet
 import dev.usetroupe.android.feature.chat.composer.ComposerUiState
+import dev.usetroupe.android.feature.chat.composer.rememberComposerOpening
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -63,13 +64,13 @@ abstract class WhileItWorksScreenshots(private val look: String, private val dar
 
     private val running = List(2) { SubagentRowState("s$it", if (it == 0) "Read the upload tests" else "Find who calls the route", SubagentStatus.Running, detail = "Reading upload.spec.ts", elapsedMs = 48_000, canStop = true) }
 
-    private fun show(name: String, work: ChatWorkUiState, composer: ComposerUiState = ComposerFakes.working, sheet: WorkTab? = null, before: () -> Unit = {}) {
+    private fun show(name: String, work: ChatWorkUiState, composer: ComposerUiState = ComposerFakes.working, sheet: WorkTab? = null, writing: Boolean = false, before: () -> Unit = {}) {
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
                 Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
                     BackTopBar(title = "Rate limit the upload route", subtitle = "api-server · rate-limit", onBack = {})
                     ChatWorkScreen(work, onEvent = { events += it }, modifier = Modifier.weight(1f), initialSheet = sheet) { dock ->
-                        ComposerScreen(composer, onEvent = {}, transcript = { Spacer(Modifier.weight(1f)) }, dock = dock)
+                        ComposerScreen(composer, onEvent = {}, opening = rememberComposerOpening(open = writing), transcript = { Spacer(Modifier.weight(1f)) }, dock = dock)
                     }
                 }
             }
@@ -86,7 +87,9 @@ abstract class WhileItWorksScreenshots(private val look: String, private val dar
 
     @Test fun workAfterTheTurn() = show("c-work_after", turn.copy(status = StripStatus.Idle, working = null), ComposerFakes.working.copy(busy = false))
 
-    @Test fun steer() = show("c-steer", turn, ComposerFakes.working.copy(draft = ComposerDraft("Use 429, not 503"), canSteer = true))
+    @Test fun steer() = show("c-steer", turn, ComposerFakes.working.copy(draft = ComposerDraft("Use 429, not 503"), canSteer = true), writing = true) {
+        composeRule.onNodeWithText("Steer").assertIsDisplayed()
+    }
 
     @Test fun oneWaits() = show("c-queue_1", turn, ComposerFakes.waiting(1, steer = true))
 

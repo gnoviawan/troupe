@@ -76,7 +76,7 @@ internal fun PlanPrompt(request: PermissionRequest, plan: String, onEvent: (Comp
         buttons = { PlanButtons(request, onEvent, typing) },
     ) {
         ScrollBox(Modifier.fillMaxWidth().padding(DecisionSides).testTag("plan-steps"), maxHeight = Dp.Unspecified) {
-            if (steps.isEmpty()) CardMarkdown(plan) else steps.forEachIndexed { i, step -> PlanStepRow(i + 1, step) }
+            if (steps.isEmpty()) CardMarkdown(plan) else steps.take(STEPS).forEachIndexed { i, step -> PlanStepRow(i + 1, step) }
             if (moreInBody) ShowAllRow(WHOLE, whole)
         }
     }
