@@ -150,6 +150,8 @@ pub struct Pane {
     pub fold_gen: u64,
     /// Fold ranges for the buffer version they were read at.
     fold_cache: RefCell<Option<(Version, Vec<troupe_editor::fold::Span>)>>,
+    /// How the file is read for them.
+    lex: troupe_editor::fold::Lex,
     /// The toolbar's word count and read time, for the buffer version counted.
     stats: RefCell<Option<(Version, model::editor::stats::Stats)>>,
 }
@@ -178,6 +180,7 @@ impl Pane {
             closed: BTreeSet::new(),
             fold_gen: 0,
             fold_cache: RefCell::new(None),
+            lex: troupe_editor::fold::Lex::for_path(path),
             stats: RefCell::new(None),
         }
     }
@@ -233,7 +236,7 @@ impl Pane {
     }
 
     fn fold_lex(&self) -> troupe_editor::fold::Lex {
-        troupe_editor::fold::Lex::for_language(self.highlights.borrow().language())
+        self.lex
     }
 
     /// `doc`'s Markdown blocks, split again only when the text changed.

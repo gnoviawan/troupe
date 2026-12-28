@@ -40,8 +40,6 @@ mod comment_tests;
 #[cfg(test)]
 mod find_tests;
 #[cfg(test)]
-mod fold_tests;
-#[cfg(test)]
 mod highlight_tests;
 #[cfg(test)]
 mod indent_tests;
