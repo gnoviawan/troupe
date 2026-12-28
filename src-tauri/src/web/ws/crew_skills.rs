@@ -24,8 +24,8 @@ pub(super) async fn handle_crew_skills(id: String, request: &str, payload: Value
     };
     let name = request.to_string();
     let answered = tokio::task::spawn_blocking(move || answer(&store, &name, payload)).await;
-    let answered = answered
-        .unwrap_or_else(|_| Err(CrewError::Io("the request did not finish".into()).into()));
+    let answered =
+        answered.unwrap_or_else(|_| Err(CrewError::Io("the request did not finish".into()).into()));
     match answered {
         Ok(payload) => WsReply::ok(id, Some(payload)),
         Err(error) => {

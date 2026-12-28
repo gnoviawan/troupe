@@ -169,7 +169,7 @@ impl Skills {
             let Ok(id) = MemberId::parse(&member.id) else {
                 continue;
             };
-            let Some(mut kept) = skills.load(&id, member.created_at, homes) else {
+            let Some(mut kept) = skills.load(&id, member.created_at, homes, read_only) else {
                 continue;
             };
             if !read_only && kept.read_only.is_none() {
@@ -191,7 +191,8 @@ impl Skills {
     }
 
     /// `None` when the member has no record, or only one of an earlier hire.
-    fn load(&self, id: &MemberId, hire: u64, homes: &CrewHomes) -> Option<Kept> {
+    /// `keep_file` says that nothing may be written.
+    fn load(&self, id: &MemberId, hire: u64, homes: &CrewHomes, keep_file: bool) -> Option<Kept> {
         let path = self.path(id);
         let read_only = |reason: String| {
             log::warn!("[crew] the skills of {id} are read-only");
@@ -221,6 +222,9 @@ impl Skills {
             error.line(),
             error.column()
         );
+        if keep_file {
+            return read_only("its skills cannot be read".to_string());
+        }
         if let Err(error) = atomic_file::backup_corrupt(&path, &bytes) {
             return read_only(format!("its skills could not be set aside: {error}"));
         }
