@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -63,7 +64,8 @@ fun HomeScreen(
             AvatarButton(initials = accountInitials, onClick = { onEvent(ShellEvent.OpenSettings) })
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            HomeBodyPane(home.body, onEvent, onAnswer)
+            // Another computer's list starts at its top.
+            key(scope.computer) { HomeBodyPane(home.body, onEvent, onAnswer) }
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)

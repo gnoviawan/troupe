@@ -14,7 +14,7 @@ import java.util.Locale
 
 /**
  * Lays out Home: who waits for the user, who works, then the rest by the day of their last
- * activity. Chats without a project that are not quick chats show only under All.
+ * activity or by project. Chats without a project that are not quick chats show only under All.
  */
 object HomeModel {
     /** [before] is the order of the last layout: the chat on the card stays there while it waits, and the working ones keep their places. */
@@ -44,18 +44,17 @@ object HomeModel {
 
         val today = localDate(input.nowMs, zone)
         val showPlace = input.filter !is ChatFilter.Project
-        fun group(kind: HomeGroupKind, of: List<Now>, count: Int? = null) = HomeGroup(
-            kind,
-            of.map { now ->
-                val ask = now.ask.takeIf { now === lead && !input.away }
-                HomeChatUi(
-                    row = chatRow(now.chat, showPlace, input.nowMs, zone, locale).copy(status = now.status, note = if (ask != null) wants(ask) else now.note()),
-                    card = ask?.let { card(it, now.answer, input) },
-                    answered = now.answer is HomeAnswer.Settled,
-                )
-            },
-            count,
-        ).takeIf { of.isNotEmpty() }
+        val focus = input.view == HomeView.Focus
+        fun row(now: Now) = chatRow(now.chat, showPlace, input.nowMs, zone, locale).copy(status = now.status, note = now.note())
+        fun chat(now: Now): HomeChatUi {
+            val ask = now.ask.takeIf { (now === lead || focus) && now.status == RowStatus.NeedsYou && !input.away }
+            return HomeChatUi(
+                row = if (ask != null) row(now).copy(note = wants(ask)) else row(now),
+                card = ask?.let { card(it, now.answer, input) },
+                answered = now.answer is HomeAnswer.Settled,
+            )
+        }
+        fun group(kind: HomeGroupKind, of: List<Now>, count: Int? = null) = HomeGroup(kind, of.map(::chat), count).takeIf { of.isNotEmpty() }
         val byDay = rest.groupBy { now ->
             val day = localDate(now.chat.updatedAt, zone)
             when {
@@ -65,14 +64,44 @@ object HomeModel {
                 else -> HomeGroupKind.Earlier
             }
         }
-        val groups = listOf(
-            group(HomeGroupKind.NeedsYou, waiting, waiting.size.takeIf { it > 1 }),
-            group(HomeGroupKind.Working, working),
-        ) + listOf(HomeGroupKind.Today, HomeGroupKind.Yesterday, HomeGroupKind.Earlier).map { group(it, byDay[it].orEmpty()) }
-        return HomeUi(
-            HomeBody.Inbox(input.filter, groups.filterNotNull()),
-            HomeOrder(lead?.chat?.id, working.map { it.chat.id }),
-        )
+        val days = listOf(HomeGroupKind.Today, HomeGroupKind.Yesterday, HomeGroupKind.Earlier).mapNotNull { group(it, byDay[it].orEmpty()) }
+        val body = when {
+            focus -> HomeBody.Focus(input.filter, (waiting + working).map(::chat), days)
+            // One project is a list by itself.
+            input.view == HomeView.ByProject && input.filter == ChatFilter.All ->
+                HomeBody.Projects(byProject(waiting + working + rest.sortedByDescending { it.chat.unread }, input, ::row))
+            else -> HomeBody.Inbox(
+                input.filter,
+                listOfNotNull(group(HomeGroupKind.NeedsYou, waiting, waiting.size.takeIf { it > 1 }), group(HomeGroupKind.Working, working)) + days,
+            )
+        }
+        return HomeUi(body, HomeOrder(lead?.chat?.id, working.map { it.chat.id }))
+    }
+
+    /** The projects in the order of the header's sheet, then the quick chats, then what has no project any more. */
+    private fun byProject(chats: List<Now>, input: HomeInput, row: (Now) -> ChatRowUi): List<ProjectGroup> {
+        val known = input.projects.associateBy { it.id }
+        val byPlace = chats.groupBy { now ->
+            val chat = now.chat
+            when {
+                chat.quick -> ChatFilter.Quick
+                !chat.legacy && chat.projectId in known -> ChatFilter.Project(chat.projectId!!)
+                else -> null
+            }
+        }
+        return (input.projects.map { ChatFilter.Project(it.id) } + listOf(ChatFilter.Quick, null)).mapNotNull { filter ->
+            val project = (filter as? ChatFilter.Project)?.let { known[it.id] }
+            byPlace[filter]?.let { of ->
+                ProjectGroup(
+                    key = project?.let { "project ${it.id}" } ?: "$filter",
+                    name = project?.name ?: if (filter == ChatFilter.Quick) ShellTitles.QUICK_CHATS else HomeChat.NO_PROJECT,
+                    filter = filter.takeUnless { project?.archived == true },
+                    chats = of.map(row),
+                    changes = project?.let { input.changes[it.id] },
+                    takesTasks = if (project != null) project.hasPath && !project.archived else filter == ChatFilter.Quick,
+                )
+            }
+        }
     }
 
     /** [chat] with what the computer said about it last and what the user just answered. */
