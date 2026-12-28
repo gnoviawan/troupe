@@ -1,11 +1,12 @@
-//! Runs the carets, moves and deletes in `fixtures/codemirror.jsonl` in [`Editor`] and checks the
+//! Runs the keys in `fixtures/codemirror.jsonl` in [`Editor`] and checks the
 //! text and the selection after each against what the real CodeMirror had
 //! (`tools/parity/depth/editor-random.ts`).
 
 use serde_json::Value;
 use troupe_editor::{Command, Editor, Motion, Selection};
 
-fn command(key: &str) -> Command {
+fn command(step: &Value) -> Command {
+    let key = step["key"].as_str().expect("a key");
     let motion = |motion| match key.strip_prefix("Select") {
         Some(_) => Command::Move { motion, extend: true },
         None => Command::Move { motion, extend: false },
@@ -19,6 +20,17 @@ fn command(key: &str) -> Command {
         "Right" | "SelectRight" => motion(Motion::Right),
         "WordLeft" | "SelectWordLeft" => motion(Motion::WordLeft),
         "WordRight" | "SelectWordRight" => motion(Motion::WordRight),
+        "DocEnd" => motion(Motion::DocEnd),
+        "Insert" => Command::Insert(step["insert"].as_str().expect("a text").into()),
+        "Newline" => Command::Newline,
+        "InsertBlankLine" => Command::InsertBlankLine,
+        "Indent" => Command::Indent,
+        "Outdent" => Command::Outdent,
+        "MoveLineUp" => Command::MoveLines { down: false },
+        "MoveLineDown" => Command::MoveLines { down: true },
+        "CopyLineDown" => Command::CopyLines { down: true },
+        "Undo" => Command::Undo,
+        "Redo" => Command::Redo,
         other => panic!("no such key: {other}"),
     }
 }
@@ -29,11 +41,11 @@ fn selection(value: &Value) -> Selection {
 }
 
 #[test]
-fn moves_and_deletes_match_codemirror() {
+fn the_keys_do_what_codemirror_did() {
     let path = std::env::var("CODEMIRROR_CASES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/codemirror.jsonl").into());
     let cases = std::fs::read_to_string(path).expect("cases");
     let mut failures = Vec::new();
-    assert!(cases.lines().count() >= 300, "the recordings are cut off");
+    assert!(cases.lines().count() >= 600, "the recordings are cut off");
     for case in cases.lines() {
         let case: Value = serde_json::from_str(case).expect("json");
         let mut editor = Editor::new(case["doc"].as_str().expect("a text"));
@@ -42,11 +54,11 @@ fn moves_and_deletes_match_codemirror() {
         assert!(!steps.is_empty(), "a case without steps");
         for step in steps {
             let before = (editor.text(), editor.selection());
-            let key = step["key"].as_str().expect("a key");
-            editor.apply(command(key), 0.0);
+            editor.apply(command(step), step["at"].as_f64().expect("a time"));
             let (got, want) = ((editor.text(), editor.selection()), (step["text"].as_str().expect("a text").to_owned(), selection(&step["selection"])));
-            if got != want {
-                failures.push(format!("{key} in {before:?}: {got:?}, want {want:?}"));
+            // The selection after a redo is CodeMirror's guess.
+            if got.0 != want.0 || (got.1 != want.1 && step["key"] != "Redo") {
+                failures.push(format!("{} in {before:?}: {got:?}, want {want:?}", step["key"]));
                 break;
             }
         }

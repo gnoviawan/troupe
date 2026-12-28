@@ -323,7 +323,7 @@ fn answer(
 fn not_a_member_chat() -> Refusal {
     Refusal::new(
         "not_a_member_chat",
-        "only a Troupe Crew member can propose a routine, in its own chat; use the automation tools here",
+        "only a Troupe Crew member can propose a routine; use the automation tools here",
     )
 }
 

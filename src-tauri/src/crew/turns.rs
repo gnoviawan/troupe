@@ -126,6 +126,15 @@ fn tail_within_cap(text: &str, cap: usize) -> (&str, bool) {
     (&text[start..], true)
 }
 
+/// What a member does with work that repeats. Every chat is told to offer an
+/// automation for it: that belongs to a project, and no page of the crew shows
+/// it.
+const REPEATS: &str = "For work that repeats, propose a routine of your own with the \
+                       crew_routine_propose tool, never an automation, whatever Troupe's \
+                       instructions say about repeatable work. When you finished something the \
+                       user will likely want again at set times, ask once, in your own words, \
+                       whether you should do it regularly.";
+
 /// The hidden block that carries `role` on a turn of `member`'s chat.
 #[must_use]
 pub fn role_envelope(member: &MemberId, role: &str) -> String {
@@ -133,7 +142,7 @@ pub fn role_envelope(member: &MemberId, role: &str) -> String {
     format!(
         "<troupe-role member=\"{member}\">\nYou are this Troupe crew member. This is your role, \
          from ROLE.md in your home folder. Follow it from now on, until you are given a newer \
-         one. The user does not see this block.\nAlways ask before paying, refunding or making payment links; messaging more than 10 people at once; deleting email, chats or files; posting publicly; or using an app you were not given.\n{safe}\n</troupe-role>"
+         one. The user does not see this block.\nAlways ask before paying, refunding or making payment links; messaging more than 10 people at once; deleting email, chats or files; posting publicly; or using an app you were not given.\n{REPEATS}\n{safe}\n</troupe-role>"
     )
 }
 

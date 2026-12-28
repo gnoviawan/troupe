@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::acp::host_mcp::automation_tools::AutomationTool;
 use crate::crew::home::ROLE_FILE;
 use crate::crew::model::CrewError;
 use crate::crew::store::now_ms;
@@ -211,6 +212,17 @@ fn a_crew_pause_refuses_host_turns_until_it_ends() {
     assert!(store
         .admit_turn_at("chat-ana", TurnOrigin::Host, 2_000)
         .is_ok_and(|role| role.is_some()));
+}
+
+/// Every chat is told to offer an automation for work that repeats.
+#[test]
+fn a_member_uses_its_routines_for_work_that_repeats() {
+    let block = role_envelope(&id("ana"), "Be kind.");
+    let tool = AutomationTool::ProposeRoutine.name();
+    assert!(
+        block.contains(&format!("the {tool} tool, never an automation")),
+        "{block}"
+    );
 }
 
 #[test]
