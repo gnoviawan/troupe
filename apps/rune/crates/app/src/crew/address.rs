@@ -328,7 +328,7 @@ impl State {
         }
         let crew = self.in_crew();
         let page = crew || self.code_crew_on_screen().iter().any(|shown| matches!(shown, Shown::Page(_)));
-        let hire = crew || self.code_hire_on();
+        let hiring = crew || self.code_hire_on();
         let today = self.on_today();
         let ui = &mut self.crew_ui;
         let ideas = &mut ui.initiative;
@@ -350,14 +350,14 @@ impl State {
             return true;
         }
         // On a phone a hire is two steps, and Back goes from the form to the jobs.
-        if let Some(hire) = ui.editor.as_mut().filter(|e| hire && e.id.is_none() && e.on_form && !e.saving)
+        if let Some(hire) = ui.editor.as_mut().filter(|e| hiring && e.id.is_none() && e.on_form && !e.saving)
             && !self.rail.drag.desktop.get()
         {
             hire.on_form = false;
         } else if page && ideas.settings.dialog.is_some() {
             super::look_dialog::close(self);
         } else if page && ui.routines.dialog.is_some() {
-            super::routine_dialog::close(self);
+            super::routine_dialog::leave(self);
         } else if page && ui.routines.panel.is_some() {
             super::routine_panel::close(self);
         } else if ui.groups.draft.is_some() {

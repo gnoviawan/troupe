@@ -75,7 +75,13 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     let waiting_for_runs = matches!(routines.list.status, Status::Loading)
         || (routines.list.status == Status::Ready && read.is_none_or(|runs| !runs.loaded && !runs.failed));
     let waiting = waiting_for_runs || listed.waiting(&Of::Everyone) || (!approvals.loaded && !approvals.unsupported);
-    if shown.is_empty() {
+    // What a list that could not be read leaves out is not known: only the error speaks then.
+    let failed = read.is_some_and(|runs| runs.failed)
+        || matches!(routines.list.status, Status::Error(_))
+        || listed.failed(&Of::Everyone);
+    if !shown.is_empty() {
+        body.push(activity_rows::list(s, t, &shown, phone));
+    } else if !failed {
         let words = match filter {
             _ if waiting => "Loading what your crew did…".to_owned(),
             _ if !query.is_empty() => format!("Nothing matches “{query}” in the last 7 days."),
@@ -95,8 +101,6 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
                 .on_press(State::show_all_activity)
         });
         body.push(nothing(t, "crew-activity-empty", "", &words, all.into_iter().collect(), phone));
-    } else {
-        body.push(activity_rows::list(s, t, &shown, phone));
     }
     // The host lists only so many of each, so a busy crew's week is cut.
     if cut && matches!(filter, Filter::All | Filter::Failed) {

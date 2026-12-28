@@ -1,0 +1,296 @@
+//! What a person wrote in the routine dialog or the sentence box outlives a wrong press and the page
+//! it was written on, and a schedule says when it runs, and when not, before it is saved.
+
+use model::crew::{CrewPage, WorkspaceMode};
+use rune::{Key, KeyEvent, Mods, Runtime, TextEdit};
+use serde_json::json;
+
+use crate::chat_strips::{device_timezone, user_timezone};
+use crate::crew::about_state::AboutTab;
+use crate::crew::routine_ask::AskNote;
+use crate::crew::routines::Then;
+use crate::crew_routines_tests::{answer, calls, dialog, routine, set_message, with};
+use crate::tests::{present, runtime_with, tap_settled};
+use crate::{State, crew};
+
+const DESKTOP: (f32, f32) = (1440.0, 900.0);
+const PHONE: (f32, f32) = (390.0, 844.0);
+const WORDS: &str = "Total this week's sales.";
+const QUESTION: &str = "crew-routine-throw-away-dialog";
+
+fn settle(rt: &mut Runtime<State>) {
+    rt.settle_all();
+    rt.frame(0.016);
+}
+
+fn escape(rt: &mut Runtime<State>) {
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+}
+
+fn beside(rt: &mut Runtime<State>) {
+    rt.pointer_down(8.0, 450.0);
+    rt.pointer_up(8.0, 450.0);
+}
+
+fn cross(rt: &mut Runtime<State>) {
+    tap_settled(rt, "close");
+}
+
+fn back(rt: &mut Runtime<State>) {
+    rt.update_if(|s, _| s.close_crew_sheet());
+}
+
+type Way = fn(&mut Runtime<State>);
+
+/// Every way out that a person can press by mistake, on the window that has it.
+const WAYS: [(&str, Way, (f32, f32)); 5] = [
+    ("Escape", escape, DESKTOP),
+    ("a press beside it", beside, DESKTOP),
+    ("Escape on a phone", escape, PHONE),
+    ("the ✕", cross, PHONE),
+    ("Back", back, PHONE),
+];
+
+fn says(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
+}
+
+fn line(rt: &Runtime<State>, key: &str) -> Option<String> {
+    rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).and_then(|e| e.text)
+}
+
+/// A new routine for Mia with something to do in it.
+fn filled() -> State {
+    let mut s = with(&[routine("a")]);
+    s.new_routine("mia");
+    set_message(&mut s, WORDS);
+    s
+}
+
+#[test]
+fn a_filled_routine_asks_before_a_wrong_press_throws_it_away() {
+    for (way, leave, size) in WAYS {
+        let mut rt = runtime_with(filled(), size);
+        settle(&mut rt);
+        leave(&mut rt);
+        settle(&mut rt);
+        assert!(present(&rt, QUESTION) && says(&rt, "Throw this away?"), "{way}");
+        assert_eq!(dialog(&rt.state).message.text, WORDS, "{way}");
+
+        tap_settled(&mut rt, "cancel");
+        assert!(!present(&rt, QUESTION) && present(&rt, "crew-routine-message"), "{way}: they keep writing");
+        assert_eq!(dialog(&rt.state).message.text, WORDS, "{way}");
+
+        leave(&mut rt);
+        settle(&mut rt);
+        tap_settled(&mut rt, "confirm");
+        assert!(rt.state.crew_ui.routines.dialog.is_none() && !present(&rt, QUESTION), "{way}");
+        rt.state.new_routine("mia");
+        assert!(dialog(&rt.state).message.text.is_empty(), "{way}: a yes means gone");
+    }
+}
+
+#[test]
+fn cancel_means_it_and_close_after_a_try_asks() {
+    let mut rt = runtime_with(filled(), DESKTOP);
+    settle(&mut rt);
+    tap_settled(&mut rt, "crew-routine-cancel");
+    assert!(rt.state.crew_ui.routines.dialog.is_none() && !present(&rt, QUESTION));
+
+    let mut s = filled();
+    s.submit_routine(Then::Try);
+    answer(&mut s, "crew_routine_save", Ok(json!({ "routine": routine("new") })));
+    answer(&mut s, "crew_routine_run_now", Ok(json!({})));
+    set_message(&mut s, "Words typed after the try.");
+    let mut rt = runtime_with(s, DESKTOP);
+    settle(&mut rt);
+    tap_settled(&mut rt, "crew-routine-cancel");
+    assert!(present(&rt, QUESTION), "it says Close, and the new words are not saved");
+}
+
+#[test]
+fn a_dialog_with_nothing_new_in_it_closes_at_once() {
+    let opens: [fn(&mut State); 2] = [|s| s.new_routine("mia"), |s| s.edit_routine("a")];
+    for (way, leave, size) in WAYS {
+        for open in opens {
+            let mut s = with(&[routine("a")]);
+            open(&mut s);
+            let mut rt = runtime_with(s, size);
+            settle(&mut rt);
+            leave(&mut rt);
+            settle(&mut rt);
+            assert!(rt.state.crew_ui.routines.dialog.is_none() && !present(&rt, QUESTION), "{way}");
+        }
+    }
+}
+
+#[test]
+fn back_closes_the_question_and_not_the_form() {
+    let mut rt = runtime_with(filled(), PHONE);
+    back(&mut rt);
+    settle(&mut rt);
+    assert!(present(&rt, QUESTION));
+    back(&mut rt);
+    settle(&mut rt);
+    assert!(!present(&rt, QUESTION));
+    assert_eq!(dialog(&rt.state).message.text, WORDS);
+}
+
+#[test]
+fn a_change_to_a_stored_routine_waits_while_the_other_workspace_is_open() {
+    let mut s = with(&[routine("a")]);
+    s.crew.mode = WorkspaceMode::Code;
+    s.edit_routine("a");
+    set_message(&mut s, WORDS);
+    s.switch_workspace(WorkspaceMode::Crew);
+    assert!(s.crew_ui.routines.dialog.is_none(), "its page is gone");
+    let toast = s.toasts.visible().last().and_then(|t| t.description.clone());
+    assert_eq!(toast.as_deref(), Some("Open the routine again to go on where you were."));
+    s.edit_routine("a");
+    assert_eq!(dialog(&s).message.text, WORDS);
+}
+
+#[test]
+fn a_refusal_after_the_dialog_was_closed_keeps_the_words() {
+    let closed = || {
+        let mut s = filled();
+        s.submit_routine(Then::Close);
+        let mut rt = runtime_with(s, DESKTOP);
+        settle(&mut rt);
+        tap_settled(&mut rt, "crew-routine-cancel");
+        assert!(!present(&rt, QUESTION) && rt.state.crew_ui.routines.dialog.is_none(), "the save is on its way");
+        rt.state
+    };
+    let mut s = closed();
+    answer(&mut s, "crew_routine_save", Err(("VALIDATION_ERROR", "a member can have at most 50 routines")));
+    let toast = s.toasts.visible().last().map(|t| t.title.clone());
+    assert_eq!(toast.as_deref(), Some("The routine isn't saved. What you wrote is kept"));
+    s.new_routine("mia");
+    assert_eq!(dialog(&s).message.text, WORDS);
+    assert!(dialog(&s).saving.is_none(), "and it can be sent again");
+
+    let mut s = closed();
+    answer(&mut s, "crew_routine_save", Ok(json!({ "routine": routine("new") })));
+    s.new_routine("mia");
+    assert!(dialog(&s).message.text.is_empty(), "a saved one is not brought back");
+}
+
+#[test]
+fn a_date_that_short_months_do_not_have_is_said_in_the_form_and_in_the_saved_routine() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = State::default();
+        crew::dialog_late_date_scene(&mut s);
+        let mut rt = runtime_with(s, size);
+        settle(&mut rt);
+        assert_eq!(line(&rt, "crew-routine-skipped").as_deref(), Some("Skipped in months without a 31st."), "{size:?}");
+        rt.state.crew_ui.routines.dialog.as_mut().expect("the dialog").dates = TextEdit::new("28");
+        let rt = runtime_with(rt.state, size);
+        assert!(!present(&rt, "crew-routine-skipped"), "every month has a 28th");
+
+        let mut s = State::default();
+        crew::panel_late_date_scene(&mut s);
+        let mut rt = runtime_with(s, size);
+        settle(&mut rt);
+        let saved = |words: &str| words.starts_with("The 31st at 08:00") && words.contains("Skipped in months without a 31st");
+        assert!(rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(saved)), "{size:?}");
+    }
+}
+
+#[test]
+fn a_schedule_says_its_next_runs_before_it_is_saved() {
+    const HOUR: i64 = 3_600_000;
+    let now = crate::ids::now_ms() as i64;
+    let tomorrow = now + 20 * HOUR;
+    let mut stored = routine("a");
+    stored["upcoming"] = json!([tomorrow]);
+    let mut s = with(&[stored]);
+    s.edit_routine("a");
+    assert_eq!(dialog(&s).next(now), Some(vec![tomorrow]), "the host's own, while nothing is changed");
+
+    s.crew_ui.routines.dialog.as_mut().expect("the dialog").time = TextEdit::new("09:30");
+    let changed = dialog(&s).next(now);
+    s.crew_ui.routines.dialog = None;
+    s.new_routine("mia");
+    let new = dialog(&s).next(now);
+    // Without a zone the host runs them in another one than this device's.
+    if device_timezone().is_none() {
+        assert_eq!((changed, new), (None, None));
+        return;
+    }
+    for (which, slots) in [("changed", changed), ("new", new)] {
+        let slots = slots.unwrap_or_else(|| panic!("{which}: no next run"));
+        assert_eq!(slots.len(), 2, "{which}");
+        assert!(slots[0] > now && slots[0] <= now + 25 * HOUR, "{which}: {slots:?} after {now}");
+        assert!((23 * HOUR..=25 * HOUR).contains(&(slots[1] - slots[0])), "{which}: a day apart");
+    }
+    let rt = runtime_with(s, DESKTOP);
+    assert!(line(&rt, "crew-routine-next").is_some_and(|words| words.starts_with("Next: ")));
+}
+
+#[test]
+fn a_time_in_another_zone_is_not_counted_on_this_devices_clock() {
+    let elsewhere = if user_timezone() == "Asia/Jakarta" { "Europe/Paris" } else { "Asia/Jakarta" };
+    let mut far = routine("a");
+    far["when"]["timezone"] = json!(elsewhere);
+    let mut s = with(&[far]);
+    s.edit_routine("a");
+    s.crew_ui.routines.dialog.as_mut().expect("the dialog").time = TextEdit::new("09:30");
+    assert_eq!(dialog(&s).next(crate::ids::now_ms() as i64), None);
+}
+
+/// Schedule, with a sentence in its box for the member who was not used last.
+fn sentence_for_mia() -> State {
+    let mut s = State::default();
+    crew::members_scene(&mut s);
+    s.session.status = client::link::Status::Live;
+    s.crew.last_member = Some("leo".into());
+    s.open_crew_page(CrewPage::Schedule);
+    s.ask_someone_else("mia");
+    s.crew_ui.routines.ask = TextEdit::new("Every Friday, send me the sales");
+    s
+}
+
+fn box_says(s: &State) -> (Option<&str>, &str) {
+    (s.schedule_ask_member().map(|m| m.id.as_str()), s.crew_ui.routines.ask.text.as_str())
+}
+
+#[test]
+fn schedules_sentence_is_there_after_other_pages() {
+    let mut s = sentence_for_mia();
+    s.open_crew_page(CrewPage::Today);
+    s.open_crew_page(CrewPage::Schedule);
+    assert_eq!(box_says(&s), (Some("mia"), "Every Friday, send me the sales"));
+
+    s.open_crew_about("leo");
+    s.select_about_tab(AboutTab::Routines);
+    assert_eq!(s.crew_ui.routines.ask.text, "", "a tab has a box of its own");
+    s.crew_ui.routines.ask = TextEdit::new("Every Monday, plan the week");
+    s.open_crew_page(CrewPage::Schedule);
+    assert_eq!(box_says(&s), (Some("mia"), "Every Friday, send me the sales"));
+    s.open_crew_about("leo");
+    s.select_about_tab(AboutTab::Routines);
+    assert_eq!(s.crew_ui.routines.ask.text, "Every Monday, plan the week");
+}
+
+#[test]
+fn an_answer_finds_the_sentence_it_is_about_when_another_page_is_open() {
+    let sent = || {
+        let mut s = sentence_for_mia();
+        s.ask_for_routine("mia");
+        s.open_crew_about("leo");
+        s.select_about_tab(AboutTab::Routines);
+        s
+    };
+    let mut s = sent();
+    answer(&mut s, "crew_routine_ask", Err(("CREW_MEMBER_BUSY", "busy")));
+    assert_eq!(s.crew_ui.routines.ask_note, None, "Leo's box has nothing to say about it");
+    s.open_crew_page(CrewPage::Schedule);
+    assert_eq!(box_says(&s), (Some("mia"), "Every Friday, send me the sales"));
+    assert_eq!(s.crew_ui.routines.ask_note, Some(AskNote::Failed("Mia is busy. Try again in a minute.".into())));
+
+    let mut s = sent();
+    answer(&mut s, "crew_routine_ask", Ok(json!({"chatId": "crew-mia"})));
+    s.open_crew_page(CrewPage::Schedule);
+    assert_eq!(s.crew_ui.routines.ask.text, "", "what was sent is not there to send twice");
+    assert_eq!(calls(&s, "crew_routine_ask").len(), 1);
+}

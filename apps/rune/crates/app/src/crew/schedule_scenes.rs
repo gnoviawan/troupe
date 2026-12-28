@@ -137,6 +137,12 @@ pub fn activity_failed_scene(s: &mut State) {
     s.crew_ui.feeds.filter = Filter::Failed;
 }
 
+/// The host would not list the runs: whether anything failed is not known.
+pub fn activity_unread_scene(s: &mut State) {
+    activity_failed_scene(s);
+    s.crew_ui.routines.fail(RunsOf::Week);
+}
+
 /// The line of six equal runs, open.
 pub fn activity_times_scene(s: &mut State) {
     activity_scene(s);

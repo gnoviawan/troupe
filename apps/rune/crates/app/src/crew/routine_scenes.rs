@@ -288,6 +288,33 @@ pub fn dialog_new_scene(s: &mut State) {
     s.new_routine("mia");
 }
 
+/// Mia's month end, saved: its panel says which months have no run.
+pub fn panel_late_date_scene(s: &mut State) {
+    tab(s);
+    let mut month = routine("month", "mia", "Month end", "0 8 31 * *", 0);
+    month["upcoming"] = json!([]);
+    show(s, vec![month]);
+    s.crew_ui.routines.fill(RunsOf::Routine("month".into()), &json!({ "runs": [] }));
+    s.crew_ui.routines.panel = Some("month".into());
+}
+
+/// The same one while it is written: when it runs next, and that short months are skipped.
+pub fn dialog_late_date_scene(s: &mut State) {
+    dialog_new_scene(s);
+    if let Some(draft) = &mut s.crew_ui.routines.dialog {
+        draft.when.repeat = model::crew_routine_when::Repeat::Month;
+        draft.dates = rune::TextEdit::new("31");
+        draft.message = rune::TextEdit::new("Total this month's sales and list the unpaid invoices.");
+        draft.message_changed();
+    }
+}
+
+/// Escape on a filled form: the question comes first.
+pub fn dialog_throw_away_scene(s: &mut State) {
+    dialog_late_date_scene(s);
+    super::routine_dialog::leave(s);
+}
+
 /// An edit with its title turned into a field.
 pub fn dialog_rename_scene(s: &mut State) {
     routines_scene(s);

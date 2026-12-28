@@ -114,6 +114,34 @@ pub fn work_waiting_scene(s: &mut State) {
     s.open_work(CHAT, Some(TURN));
 }
 
+/// Raka's chat brought the request itself, with the call and the AI's own answers. `asking` first.
+pub(super) fn brought(s: &mut State) {
+    let entry = s
+        .crew_ui
+        .approvals
+        .get("perm-raka")
+        .expect("the request");
+    let options = entry
+        .options
+        .iter()
+        .map(|o| json!({"optionId": o.option_id, "name": o.name, "kind": o.kind}));
+    let prompt = json!({
+        "requestId": "perm-raka", "agentId": "assistant", "sessionId": CHAT,
+        "options": options.collect::<Vec<_>>(),
+        "toolCall": {"toolCallId": "call-perm-raka", "title": entry.title, "rawInput": {"caption": entry.draft}}
+    });
+    let prompt = serde_json::from_value(prompt).expect("scene permission");
+    let prompts = &mut s.session.chat.acp.pending_permissions;
+    prompts.insert("perm-raka".into(), prompt);
+}
+
+/// `--scene crew-work-asked`: the same card when the chat brought the request itself. Its own
+/// prompt, with the AI's "Always allow", does not stand there.
+pub fn work_asked_scene(s: &mut State) {
+    work_waiting_scene(s);
+    brought(s);
+}
+
 /// Raka's chat waits, and no turn on the page says for what.
 pub(super) fn waiting(s: &mut State) {
     shop(s, &json!({"state": "stopped"}), 1);

@@ -32,6 +32,11 @@ impl State {
         self.crew.members.iter().find(|m| m.chat_id.as_deref() == Some(session) || open == Some(&m.id))
     }
 
+    /// The member whose chat `session` is, their own or one for a group.
+    pub(crate) fn crew_chat_member(&self, session: &str) -> Option<&CrewMemberView> {
+        self.crew_home_member(session).or_else(|| self.crew.crew_chat(session).map(|chat| chat.member))
+    }
+
     /// Leave Code for this member's page in the Crew workspace. Code's tab waits as it was.
     pub(crate) fn open_in_crew(&mut self, id: &str) {
         self.member_chat_asked(id);

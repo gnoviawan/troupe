@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use super::Way;
 use crate::crew::rail_marks::member_waiting;
 use crate::crew::today::things_waiting;
-use crate::crew::work_scenes::{asking, waiting};
+use crate::crew::work_scenes::{asking, brought, waiting};
 use crate::crew_approvals_tests::{ledger, requests_frame};
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{crew, State};
@@ -290,6 +290,54 @@ fn a_members_work_is_read_and_answered_and_leads_back_to_its_turn() {
         assert!(!present(&rt, "crew-work") && present(&rt, "crew-group-turn-t-raka"));
         assert_eq!(rt.state.work_chat(), None);
     }
+}
+
+/// The chat's own prompt, which offers the AI's own "Always allow".
+fn own_prompt(rt: &Runtime<State>) -> bool {
+    present(rt, "permission-dock-shop-raka") || says(rt, "Always allow")
+}
+
+#[test]
+fn a_request_in_a_members_work_has_the_crews_card_also_when_the_chat_brought_it() {
+    let places: [fn(&mut State); 2] = [crew::work_asked_scene, |s| {
+        crew::code_work_scene(s);
+        brought(s);
+    }];
+    for (place, size) in places
+        .into_iter()
+        .flat_map(|place| [(place, DESKTOP), (place, PHONE)])
+    {
+        let mut rt = runtime_with(scene(place), size);
+        assert_eq!(count(&rt, CARD), 1);
+        assert!(!own_prompt(&rt));
+        let prompts = &rt.state.session.chat.acp.pending_permissions;
+        let prompt = prompts.get("perm-raka").expect("the request").clone();
+        tap(&mut rt, "crew-approval-send-perm-raka");
+        assert!(rt.state.crew_answer_out("perm-raka"));
+        assert_eq!(count(&rt, CARD), 1, "until the host has the answer");
+
+        // The list says so, and the chat hears of it a moment later.
+        update(&mut rt, |s| {
+            let prompts = &mut s.session.chat.acp.pending_permissions;
+            prompts.insert("perm-raka".into(), prompt);
+            asked_again(s, |r| {
+                r["state"] = json!("answered");
+                r["answer"] = json!({"optionId": "allow", "at": 1});
+            });
+        });
+        assert_eq!(count(&rt, CARD), 0);
+        assert!(!own_prompt(&rt), "it asks nothing a second time");
+    }
+}
+
+/// An older host has no list of requests, so the chat's own prompt is all there is.
+#[test]
+fn a_members_work_without_the_crews_list_asks_by_the_chats_prompt_and_says_whose_always_it_is() {
+    let mut s = scene(crew::work_asked_scene);
+    s.crew_ui.approvals.requests.clear();
+    let rt = runtime_with(s, DESKTOP);
+    assert!(own_prompt(&rt) && count(&rt, CARD) == 0);
+    assert!(says(&rt, "is kept by Raka's AI, not by Troupe"));
 }
 
 #[test]

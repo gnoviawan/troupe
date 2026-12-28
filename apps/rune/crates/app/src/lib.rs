@@ -260,6 +260,8 @@ mod crew_offers_tests;
 #[cfg(test)]
 mod crew_idea_places_tests;
 #[cfg(test)]
+mod crew_routine_keep_tests;
+#[cfg(test)]
 mod crew_routines_tests;
 #[cfg(test)]
 mod crew_schedule_tests;
@@ -1704,6 +1706,9 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routines-failing", crew::routines_failing_scene),
             ("crew-routines-runs", crew::routines_runs_scene),
             ("crew-routine-new", crew::dialog_new_scene),
+            ("crew-routine-31st", crew::dialog_late_date_scene),
+            ("crew-routine-31st-saved", crew::panel_late_date_scene),
+            ("crew-routine-throw-away", crew::dialog_throw_away_scene),
             ("crew-routine-rename", crew::dialog_rename_scene),
             ("crew-routine-delete", crew::routine_delete_scene),
             ("crew-routine-proposal", crew::dialog_proposal_scene),
@@ -1769,6 +1774,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-activity-no-match", crew::activity_no_match_scene),
             ("crew-activity-search", crew::activity_search_scene),
             ("crew-activity-times", crew::activity_times_scene),
+            ("crew-activity-unread", crew::activity_unread_scene),
             ("crew-today-waiting", crew::today_waiting_scene),
             ("crew-approval-chat", crew::approval_chat_scene),
             ("crew-approval-command", crew::approval_command_scene),
@@ -1862,6 +1868,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-stray", crew::group_stray_scene),
             ("crew-work", crew::work_scene),
             ("crew-work-waiting", crew::work_waiting_scene),
+            ("crew-work-asked", crew::work_asked_scene),
             ("code-crew-work", crew::code_work_scene),
             ("crew-member-doing", crew::member_doing_scene),
             ("crew-member-days", crew::member_days_scene),

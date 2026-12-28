@@ -515,7 +515,7 @@ impl State {
                 .any(|shown| matches!(shown, Shown::Page(page) if **page != CrewTab::Hire))
         {
             routine_panel::close(self);
-            routine_dialog::close(self);
+            routine_dialog::put_aside(self);
             changed = true;
         }
         changed |= self.hire_reads();
