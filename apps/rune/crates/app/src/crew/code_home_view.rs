@@ -14,7 +14,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::code_hire::{Profiles, Start};
-use super::code_home::{CodePage, crew_shortcut};
+use super::code_home::crew_shortcut;
 use super::routines::RunsOf;
 use super::{approval_card, local_time, member_view, rail, today, today_routines};
 use crate::State;
@@ -28,7 +28,7 @@ const RUNS_ON: f32 = 150.0;
 const TODAY: f32 = 70.0;
 const STATUS: f32 = 110.0;
 
-pub(super) fn page(s: &State, t: &'static Tokens, page: &CodePage, phone: bool) -> El {
+pub(super) fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
     let width = s.crew_ui.pane_width.get();
     let (side, top, max) = match (phone, s.crew.members.is_empty()) {
         (true, _) => (16.0, 8.0, f32::MAX),
@@ -40,7 +40,7 @@ pub(super) fn page(s: &State, t: &'static Tokens, page: &CodePage, phone: bool) 
     } else if !s.crew.loaded {
         quiet(t, "Loading crew…", phone)
     } else if s.crew.members.is_empty() {
-        first_run(s, t, page.pick, phone || width < WIDE_ROWS, phone)
+        first_run(s, t, s.crew_ui.code_tabs.pick, phone || width < WIDE_ROWS, phone)
     } else {
         members(s, t, width, phone)
     };
@@ -178,11 +178,7 @@ fn first_run(s: &State, t: &'static Tokens, pick: Start, stacked: bool, phone: b
         .disabled(blocked.is_some() || s.crew_ui.mutation_pending)
         .build(t)
         .key("code-crew-continue")
-        .on_press(|s: &mut State| {
-            if let Some(pick) = s.code_page_on().map(|page| page.pick) {
-                s.open_code_hire(pick);
-            }
-        });
+        .on_press(|s: &mut State| s.open_code_hire(s.crew_ui.code_tabs.pick));
     let go = match blocked {
         Some(reason) => go.help(reason),
         None => go,
@@ -244,11 +240,7 @@ fn start_card(t: &'static Tokens, start: Start, pick: Start, mark: El, title: &s
                 )
                 .child(text(about).font(sans(small(phone), 400.0, 16.0)).color(c.muted_foreground).wrap()),
         )
-        .on_press(move |s: &mut State| {
-            if let Some(page) = &mut s.crew_ui.code_page {
-                page.pick = start;
-            }
-        })
+        .on_press(move |s: &mut State| s.crew_ui.code_tabs.pick = start)
 }
 
 /// What a member is doing, from what this client already knows.
@@ -291,16 +283,13 @@ fn members(s: &State, t: &'static Tokens, width: f32, phone: bool) -> El {
         .items_center()
         .child(heading(t, words.join(" · "), phone).grow(1.0).flex_basis(0.0).min_w(180.0))
         .child(workspace_button(s, t, phone));
-    let body = if phone { 15.0 } else { 14.0 };
     let asks = approval_card::today_group(s, t, phone);
-    let needs = today::board(s).needs_you;
-    let nothing = asks.is_none() && needs.is_empty();
+    let nothing = asks.is_none();
     let left = col()
         .min_w(0.0)
         .gap(20.0)
         .children(if phone { super::code_rail::opening(s, t, true) } else { Vec::new() })
         .children(asks)
-        .children((!needs.is_empty()).then(|| today::section(s, t, "Needs you", &needs, phone, body)))
         .children(nothing.then(|| quiet(t, "Nothing needs you right now.", phone)))
         .child(table(s, t, !phone && width >= WIDE_ROWS, phone))
         .children(groups(s, t, phone));

@@ -1,9 +1,12 @@
 //! Code's Crew section reuses the authoritative watch, member rows and open attempt.
 use super::code_hire::Start;
-use super::code_home::{ADD_MENU, Kind};
-use super::rail;
+use super::code_home::{ADD_MENU, toggle_add_menu};
+use super::code_tabs::Shown;
+use super::{rail, rail_marks, today};
 use crate::State;
+use crate::new_chat::QuickView;
 use model::crew::{CrewPage, MemberChat, WorkspaceMode};
+use model::workspace::CrewTab;
 use rune::{El, col, icon, row, text};
 use theme::{Tokens, icons as i};
 use ui::ThinBar as _;
@@ -13,8 +16,6 @@ use ui::type_::sans;
 pub(crate) struct FromCode {
     /// The page it opened. Another page on screen has no way back to Code.
     pub page: CrewPage,
-    /// Code had its Crew page open.
-    home: bool,
 }
 
 impl State {
@@ -60,7 +61,6 @@ impl State {
     /// a member's page would start their agent. Every control that comes here says that it goes to
     /// the Crew workspace.
     pub(crate) fn leave_code_for(&mut self, page: CrewPage) {
-        let home = self.code_page_on().is_some_and(|page| page.kind == Kind::Home);
         // Today is under Settings: its Back goes there.
         self.crew.last_crew_page = if page == CrewPage::Settings { CrewPage::Today } else { page.clone() };
         self.switch_workspace(WorkspaceMode::Crew);
@@ -68,12 +68,13 @@ impl State {
         if !matches!(page, CrewPage::Member { .. }) {
             self.open_crew_page(page.clone());
         }
-        self.crew_ui.from_code = Some(FromCode { page, home });
+        self.crew_ui.from_code = Some(FromCode { page });
     }
 
-    /// Whether the Crew page on screen was opened from Code.
-    fn page_from_code(&self) -> Option<&FromCode> {
-        self.crew_ui.from_code.as_ref().filter(|from| from.page == self.crew.crew_page)
+    /// Whether the Crew page on screen was opened from Code. Its header has "Back to Code" then.
+    pub(crate) fn page_from_code(&self) -> bool {
+        self.crew.mode == WorkspaceMode::Crew
+            && self.crew_ui.from_code.as_ref().is_some_and(|from| from.page == self.crew.crew_page)
     }
 
     /// A phone's way out of a group's page: in Code it closes, in Crew as a member's.
@@ -84,20 +85,17 @@ impl State {
         }
     }
 
-    /// A phone's way out of a member's or a group's page: to Code when it was opened there.
+    /// The way out of a page of Crew: to the tab it was opened from in Code, else to Today.
     pub(crate) fn leave_crew_page(&mut self) {
-        let Some(home) = self.page_from_code().map(|from| from.home) else {
+        if self.page_from_code() {
+            self.switch_workspace(WorkspaceMode::Code);
+        } else {
             self.open_crew_page(CrewPage::Today);
-            return;
-        };
-        self.switch_workspace(WorkspaceMode::Code);
-        if home {
-            self.open_crew_home();
         }
     }
 
     pub(super) fn leave_crew_page_words(&self) -> &'static str {
-        if self.crew.mode == WorkspaceMode::Code || self.page_from_code().is_some() { "Back to Code" } else { "Back to Today" }
+        if self.crew.mode == WorkspaceMode::Code || self.page_from_code() { "Back to Code" } else { "Back to Today" }
     }
 }
 
@@ -123,10 +121,13 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
     let head = if narrow {
         col().items_center().child(toggle(s, t, size)).child(home_button(s, t, true, phone)).child(add_button(s, t, size))
     } else {
+        // Its "+" stands over the ones of Projects and Quick chats.
         row()
             .items_center()
             .gap(2.0)
+            .pr(if phone { 0.0 } else { 8.0 })
             .child(home_button(s, t, false, phone))
+            .children(folded_mark(s, t, phone))
             .child(toggle(s, t, size))
             .child(add_button(s, t, size))
     };
@@ -142,7 +143,7 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
     if s.crew.members.is_empty() && !narrow {
         section = section.child(new_member_row(s, t, phone));
     }
-    let page = s.code_page_on().is_some();
+    let in_front = s.active_code_tab_id().filter(|_| s.new_chat.quick.is_none());
     let code = !narrow && !phone;
     // A long crew scrolls inside its own band, so Projects below always keeps its room.
     let mut rows = col()
@@ -155,9 +156,9 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
         });
     for member in &s.crew.members {
         let id = member.id.clone();
-        // The Crew page covers the chat that is open under it.
-        let selected = !page && member.chat_id.as_ref().is_some_and(|chat| {
-            s.active_code_tab_id().as_deref() == Some(format!("chat-{chat}").as_str())
+        let selected = member.chat_id.as_ref().is_some_and(|chat| match &s.new_chat.quick {
+            Some(QuickView::Chat(id)) => id == chat,
+            _ => in_front.as_deref() == Some(format!("chat-{chat}").as_str()),
         });
         let open = move |s: &mut State| s.open_code_crew_member(&id);
         rows = rows.child(if code {
@@ -168,9 +169,8 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
     }
     for group in super::group_rail::listed(s) {
         let id = group.id.clone();
-        let waiting = s.group_waiting(&group.id);
         rows = rows.child(
-            super::group_rail::group_row(s, t, &group, s.code_shows_group(&group.id), waiting, narrow, phone, code)
+            super::group_rail::group_row(s, t, &group, s.code_shows_group(&group.id), narrow, phone, code)
                 .on_press(move |s: &mut State| s.open_group_here(&id)),
         );
     }
@@ -202,12 +202,41 @@ fn toggle(s: &State, t: &'static Tokens, size: f32) -> El {
         .on_press(|s: &mut State| s.toggle_code_crew())
 }
 
-/// The section's title, which opens the Crew page over the panes.
+/// What the folded section says of the rows it hides: how many things need you, else that
+/// somebody works.
+fn folded_mark(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
+    if !s.crew.code_rail_collapsed {
+        return None;
+    }
+    let waiting = today::things_waiting(s);
+    if waiting > 0 {
+        return Some(rail::count_pill(t, waiting, "code-crew-count", phone).shrink_by(0.0));
+    }
+    let busy = |chat: &str| s.rail.live.activity.get(chat).is_some_and(|record| record.busy);
+    let works = s.crew.members.iter().any(|m| m.chat_id.as_deref().is_some_and(busy))
+        || super::group_rail::listed(s).iter().any(|group| s.crew_ui.rooms.running(&group.id) > 0);
+    works.then(|| {
+        ui::Spinner::new()
+            .size(12.0)
+            .label("Your crew is working")
+            .build(t.colors.muted_foreground, false)
+            .key("code-crew-working")
+            .shrink_by(0.0)
+    })
+}
+
+/// The section's title, which opens Crew's page in a tab.
 fn home_button(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> El {
     let size = if phone { 44.0 } else { 28.0 };
-    let open = s.code_page_on().is_some_and(|page| page.kind == Kind::Home);
+    let open = s.code_crew_in_front() == Some(Shown::Page(&CrewTab::Home));
     let out = if narrow {
-        ui::shell::rail_button(t, &i::USERS, "Crew", size, 14.0, open)
+        let waiting = if s.crew.code_rail_collapsed { today::things_waiting(s) } else { 0 };
+        let label = match waiting {
+            0 => "Crew".to_owned(),
+            count => format!("Crew, {}", model::crew::needs_you_title(count)),
+        };
+        ui::shell::rail_button(t, &i::USERS, &label, size, 14.0, open)
+            .children((waiting > 0).then(|| rail_marks::dot(t.colors.warning, t.colors.rail_ground, size)))
     } else {
         row()
             .role("button")
@@ -234,13 +263,7 @@ fn add_button(s: &State, t: &'static Tokens, size: f32) -> El {
     ui::shell::rail_button(t, &i::PLUS, "Add to your crew", size, 14.0, open)
         .key("code-crew-add")
         .expanded(open)
-        .on_press(|s: &mut State| {
-            if s.overlays.is_open(ADD_MENU) {
-                s.close(ADD_MENU);
-            } else {
-                s.overlays.open(ADD_MENU);
-            }
-        })
+        .on_press(toggle_add_menu)
 }
 
 /// The only row of an empty crew.
@@ -249,7 +272,7 @@ fn new_member_row(s: &State, t: &'static Tokens, phone: bool) -> El {
     let out = row()
         .key("code-crew-new")
         .role("button")
-        .label("New member")
+        .label("Hire someone")
         .w_full()
         .h(if phone { 44.0 } else { 32.0 })
         .px(10.0)
@@ -265,7 +288,7 @@ fn new_member_row(s: &State, t: &'static Tokens, phone: bool) -> El {
                 .a11y_hidden(),
         )
         .child(
-            text("New member")
+            text("Hire someone")
                 .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
                 .color(t.colors.muted_foreground),
         )
@@ -277,8 +300,11 @@ fn new_member_row(s: &State, t: &'static Tokens, phone: bool) -> El {
 pub(super) fn opening(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     let font = sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0);
     match &s.crew.member_chat {
-        MemberChat::Opening { .. } => vec![
-            text("Opening home chat…")
+        MemberChat::Opening { member_id, .. } => vec![
+            text(match s.crew.members.iter().find(|m| m.id == *member_id) {
+                Some(m) => format!("Opening {}'s chat…", m.name),
+                None => "Opening the chat…".to_owned(),
+            })
                 .key("code-crew-opening")
                 .role("status")
                 .font(font)

@@ -31,6 +31,8 @@ pub(crate) struct CodeTabs {
     waiting: Option<(String, Tab)>,
     /// What each tab was opened over, by its id: a phone's Back shows that again.
     from: BTreeMap<String, Under>,
+    /// Whose card over their chat has its ⋯ open.
+    pub card_menu: Option<String>,
     /// Whose About was on screen last. Leaving it saves the words typed there.
     about: Option<String>,
     /// The half-filled hire of the workspace that is not on screen, or the one under an edit of
@@ -388,10 +390,7 @@ impl State {
             routine_dialog::close(self);
             changed = true;
         }
-        if self.profiles_wanted() {
-            self.read_profiles();
-            changed = true;
-        }
+        changed |= self.hire_reads();
         changed
     }
 
@@ -514,8 +513,13 @@ pub(crate) fn phone(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Optio
         Shown::Group(_) => return group_tab::phone(s, t, layer),
         Shown::Page(page) => page,
     };
-    // About is Crew's own page, header and all.
-    if matches!(page, CrewTab::About { member } if s.crew.members.iter().any(|m| m.id == *member)) {
+    // About and the hire are Crew's own pages, header and all.
+    let whole = match page {
+        CrewTab::About { member } => s.crew.members.iter().any(|m| m.id == *member),
+        CrewTab::Hire => s.code_hire_form(),
+        _ => false,
+    };
+    if whole {
         return Some(page_body(s, t, page, true, layer));
     }
     Some(

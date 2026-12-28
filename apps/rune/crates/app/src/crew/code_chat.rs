@@ -12,6 +12,7 @@ use theme::Tokens;
 use theme::icons as i;
 use ui::crew_face::Motion;
 use ui::markdown::Speaker;
+use ui::overlay::{Menu, MenuItem, Placement};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
@@ -118,11 +119,10 @@ pub(super) fn apps_tag(t: &Tokens, apps: usize, phone: bool) -> El {
 /// Whether they ask before acting. An agent may act unasked whatever the teammate is set to.
 pub(super) fn asks_tag(t: &Tokens, allow: bool, asks: Asks, phone: bool) -> El {
     let (mark, words) = match asks {
-        _ if allow => (&i::ZAP, "Just do it"),
-        Asks::First => (&i::SHIELD_CHECK, "Ask first"),
+        _ if allow => (&i::ZAP, "Without asking"),
         Asks::OnlyAnswers => (&i::SHIELD_CHECK, "Only answers"),
-        // What Troupe is set to: how the agent acts is not known.
-        Asks::Refuses | Asks::Unsaid => (&i::SHIELD_CHECK, "Set to ask first"),
+        // For the last two it is what Troupe is set to: how the agent acts is not known.
+        Asks::First | Asks::Refuses | Asks::Unsaid => (&i::SHIELD_CHECK, "Ask me first"),
         Asks::SomeThings => (&i::SHIELD_ALERT, "Asks sometimes"),
         Asks::Never => (&i::ZAP, "Never asks"),
         Asks::Cannot => (&i::SHIELD_ALERT, "Can't ask first"),
@@ -176,7 +176,7 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
     let size = if phone { 15.0 } else { 12.0 };
     let hired = m.rest.get("createdAt").and_then(Value::as_u64).is_some_and(|at| now.saturating_sub(at) < JUST_NOW_MS);
     let about: Vec<&str> =
-        [m.job.as_str(), if hired { "hired just now" } else { "" }].into_iter().filter(|words| !words.is_empty()).collect();
+        [m.job.as_str(), if hired { "Just joined" } else { "" }].into_iter().filter(|words| !words.is_empty()).collect();
     let apps = m.rest.get("mcpServers").and_then(Value::as_array).map_or(0, Vec::len);
     let allow = m.rest.get("approvals").and_then(Value::as_str) == Some("allowAll");
     let asks = member_says(s.crew.asks.as_ref(), m);
@@ -197,7 +197,8 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
             .child(asks_tag(t, allow, asks, false))
             .children(held(false))
     });
-    let id = m.id.clone();
+    let (id, more) = (m.id.clone(), m.id.clone());
+    let menu_open = s.crew_ui.code_tabs.card_menu.as_ref() == Some(&m.id);
     let card = row()
         .key(format!("code-crew-card-{}", m.id))
         .role("region")
@@ -233,15 +234,49 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
         )
         .children(tags)
         .child(
-            Button::new("Open in Crew")
-                .variant(ButtonVariant::Ghost)
-                .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
-                .build(t)
-                .key("code-crew-card-open")
-                .on_press(move |s: &mut State| s.open_in_crew(&id)),
+            row()
+                .gap(4.0)
+                .items_center()
+                .child(
+                    Button::new(format!("About {}", m.name))
+                        .variant(ButtonVariant::Ghost)
+                        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+                        .build(t)
+                        .key("code-crew-card-about-button")
+                        .on_press(move |s: &mut State| s.open_about_here(&id)),
+                )
+                .child(
+                    Button::icon_only(
+                        &i::MORE_HORIZONTAL,
+                        format!("More for {}", m.name),
+                        if phone { ButtonSize::IconLg } else { ButtonSize::IconXs },
+                    )
+                    .variant(ButtonVariant::Ghost)
+                    .build(t)
+                    .key(format!("code-crew-card-more-{}", m.id))
+                    .expanded(menu_open)
+                    .on_press(move |s: &mut State| s.crew_ui.code_tabs.card_menu = Some(more.clone())),
+                ),
         );
     // As wide as the composer under it.
     let host = crate::composer::Host::Chat(session.to_owned());
     let gutter = if phone { 16.0 } else { crate::composer::chat_gutter(s.composer_narrow(&host)) };
     Some(col().w_full().items_center().px(gutter).pt(12.0).child(card.max_w(ui::chat::COLUMN_MAX_W)))
+}
+
+/// The ⋯ of a card: the way to the Crew workspace, by name.
+pub(super) fn card_menu(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
+    let Some(id) = s.crew_ui.code_tabs.card_menu.clone().filter(|_| s.crew.mode == WorkspaceMode::Code) else { return };
+    let anchor = format!("code-crew-card-more-{id}");
+    Menu::new("code-crew-card-menu")
+        .name("More")
+        .touch(phone)
+        .open(true)
+        .placement(Placement::BottomEnd)
+        .on_close(|s: &mut State| s.crew_ui.code_tabs.card_menu = None)
+        .item(MenuItem::new("Open in Crew").icon(&i::ARROW_RIGHT).on_select(move |s: &mut State| {
+            s.crew_ui.code_tabs.card_menu = None;
+            s.open_in_crew(&id);
+        }))
+        .overlay(t, layer, &anchor);
 }

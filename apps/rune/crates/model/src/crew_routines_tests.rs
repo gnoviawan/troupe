@@ -77,7 +77,7 @@ fn a_reply_never_undoes_a_newer_frame() {
 }
 
 #[test]
-fn coming_up_is_the_soonest_slots_of_what_is_on() {
+fn coming_up_has_each_routine_once_with_its_next_slot() {
     let with = |id: &str, slots: &[i64]| {
         let mut out = routine(id, "mia");
         out["upcoming"] = json!(slots);
@@ -91,7 +91,7 @@ fn coming_up_is_the_soonest_slots_of_what_is_on() {
     let next = |held: fn(&str, i64) -> bool| -> Vec<i64> {
         routines.coming_up(10, 3, held).into_iter().map(|(at, _)| at).collect()
     };
-    assert_eq!(next(|_, _| false), [20, 30, 40]);
+    assert_eq!(next(|_, _| false), [20, 30]);
     assert_eq!(next(|_, at| at < 30), [30, 40], "the crew is paused until then");
     assert!(next(|member, _| member == "mia").is_empty());
 }

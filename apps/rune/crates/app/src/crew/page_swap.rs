@@ -18,20 +18,22 @@ pub(crate) fn place(s: &State) -> String {
     if s.onboarding_shown() {
         return format!("first run {} {:?}", run.step, run.crew.path);
     }
+    // A phone shows a hire in two steps.
+    let form = ui.editor.as_ref().is_some_and(|e| e.on_form);
     if !s.in_crew() {
         let pages = s.code_crew_on_screen().into_iter().map(|shown| match shown {
             Shown::Group(id) => group(s, id),
             Shown::Page(CrewTab::About { member }) => about(s, member),
             Shown::Page(page) => page.tab_id().to_owned(),
         });
-        return format!("code {:?}", pages.collect::<Vec<_>>());
+        return format!("code {form} {:?}", pages.collect::<Vec<_>>());
     }
     // On a phone the member list is a tab too, and it covers the page.
     if s.overlays.is_open(crate::DRAWER) {
         return "drawer".to_owned();
     }
     if super::shell::hiring(s) {
-        return "hire".to_owned();
+        return format!("hire {form}");
     }
     let loaded = s.crew.loaded;
     match &s.crew.crew_page {

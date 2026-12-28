@@ -15,7 +15,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 use super::page::Page;
 use super::routine_parts::{read_failed, time};
 use super::schedule::quiet;
-use super::today_routines::{line, section as block};
+use super::today_routines::{Line, button, line, section as block, under};
 use super::{local_time, member_view};
 use crate::State;
 
@@ -63,19 +63,18 @@ pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
     }
     let rows = groups.iter().take(ROWS).map(|(group, m)| {
         let member = m.id.clone();
-        let words = format!("{} · {}", group.title(), group.times());
-        let line = line(s, t, format!("crew-done-{}", group.key()), m, words, local_time::clock(group.last_at), phone);
+        let said = Line {
+            words: group.title(),
+            under: Some(group.times()),
+            at: local_time::clock(group.last_at),
+        };
+        let line = line(s, t, format!("crew-done-{}", group.key()), m, said, phone);
         let line = line.w(0.0).grow(1.0).min_w(0.0).on_press(move |s: &mut State| s.open_crew_member(&member));
         row().w_full().gap(4.0).items_center().hover_group().child(line).child(more(s, t, group, m, phone))
     });
-    let all = Button::new("Show all")
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::Xs)
-        .build(t)
-        .key("crew-done-all")
-        .min_h(if phone { 44.0 } else { 36.0 })
+    let all = button(t, "crew-done-all", "Show all", phone)
         .on_press(move |s: &mut State| if phone { s.show_done_page(true) } else { s.open_done_in_activity() });
-    Some(out.children(rows).child(row().w_full().pl(20.0).child(all)))
+    Some(out.children(rows).child(under(all, phone)))
 }
 
 /// The phone's page, under the shell's header with the way back.

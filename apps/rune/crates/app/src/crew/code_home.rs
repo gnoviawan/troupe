@@ -10,7 +10,7 @@ use ui::overlay::{Menu, MenuItem};
 
 use super::code_hire::{Profiles, Start};
 use super::code_tabs::Shown;
-use super::{code_hire_brain, editor, look_dialog, routine_panel};
+use super::{code_chat, code_hire_brain, editor, look_dialog, routine_panel};
 use crate::new_chat::QuickView;
 use crate::{Route, State};
 
@@ -38,7 +38,6 @@ impl State {
             self.edit_crew_member(None);
             let Some(e) = &mut self.crew_ui.editor else { return };
             e.in_code = true;
-            e.preview = true;
             self.hire_start(start);
         } else if start != Start::Job {
             self.hire_start(start);
@@ -93,6 +92,7 @@ impl State {
 /// What Crew's tabs and the rail's Crew section hang over the shell.
 pub fn code_layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, layer: &mut Vec<El>) {
     add_menu(s, t, phone.is_some(), layer);
+    code_chat::card_menu(s, t, phone.is_some(), layer);
     s.group_layer(t, phone, layer);
     let shown = s.code_crew_on_screen();
     let on = |wanted: fn(&CrewTab) -> bool| shown.iter().any(|shown| matches!(shown, Shown::Page(page) if wanted(page)));

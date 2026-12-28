@@ -630,13 +630,16 @@ impl Room {
     }
 }
 
-/// How busy one group is (the `groups` scope).
+/// How busy one group is, and when somebody last wrote in it (the `groups` scope).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Activity {
     pub group_id: String,
     #[serde(default)]
     pub running: u32,
+    /// Epoch milliseconds. 0 when nobody wrote yet.
+    #[serde(default)]
+    pub last_at: i64,
 }
 
 /// The groups in a `groups` frame. It replaces the one before.

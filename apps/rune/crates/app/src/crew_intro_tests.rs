@@ -356,6 +356,19 @@ fn what_is_typed_on_today_reaches_the_member_it_names() {
 }
 
 #[test]
+fn an_idea_on_a_phone_waits_in_the_members_message_box() {
+    let mut rt = runtime_with(today(), PHONE);
+    tap(&mut rt, "crew-today-try-1");
+    let mut s = rt.state;
+    assert_eq!(opens(&s), [json!({"memberId": "sari"})]);
+    chat_loaded(&mut s);
+    s.crew_intro_tick();
+    assert!(prompts(&s).is_empty(), "the user sends it");
+    let draft = s.draft(&crate::composer::Host::Chat("crew-sari".into())).expect("a draft");
+    assert_eq!(draft.edit.text, "A post for this week");
+}
+
+#[test]
 fn an_ask_the_host_took_is_not_offered_again() {
     let mut s = today();
     s.crew.last_member = Some("sari".into());
@@ -407,7 +420,7 @@ fn a_long_idea_is_cut_short_on_a_narrow_phone_and_the_name_stays() {
         crew::today_ideas_scene(&mut s);
         let member = s.crew.members.iter_mut().find(|m| m.name == "Sekar Ayu").expect("the scene's member");
         member.name = name.into();
-        let rt = runtime_with(s, (WIDTH, 844.0));
+        let rt = runtime_with(s, (WIDTH, 1400.0));
         let all = rt.elements();
         let label = format!("Try: {longest}, goes to {name}");
         let chip = all.iter().find(|e| e.label.as_deref() == Some(label.as_str())).expect("the longest idea").rect;

@@ -1,19 +1,29 @@
 //! What the hire and edit form holds until it is saved.
 
+use model::crew::suggested_id;
 use rune::TextEdit;
+use troupe_protocol::ws::WsError;
 
 use super::members::{UNFINISHED, UNFINISHED_DETAIL};
+use crate::State;
+
+/// What the host takes for a name or a job.
+pub(super) const MAX_NAME: usize = 80;
+/// Hire is off without a name, and Enter in the empty field says why.
+pub(super) const NO_NAME: &str = "Give them a name";
 
 pub struct Editor {
     pub id: Option<String>,
     pub name: TextEdit,
     pub title: TextEdit,
-    pub model: TextEdit,
+    /// The model picked for the agent. Empty is the agent's own.
+    pub model: String,
+    /// An edit changes what they think with, not their name and face.
+    pub brain: bool,
+    /// What a hire will do. An edit leaves the role to About's Job tab.
     pub role: TextEdit,
-    /// The role text the sheet opened with. An edit sends `role` only when it differs.
+    /// The words the form filled in. Another pick replaces them only while they are unchanged.
     pub role_opened: String,
-    /// The sheet opened with only the start of ROLE.md, so its role is never sent.
-    pub role_locked: bool,
     pub agent: String,
     pub face: model::crew_face::Face,
     /// The user chose the face, so a job card leaves it alone.
@@ -23,6 +33,8 @@ pub struct Editor {
     pub face_opened: model::crew_face::Face,
     /// The job card the hire started from, for the page's title bar and selected card.
     pub job: Option<&'static str>,
+    /// A phone shows a hire in two steps. Past the list of jobs, it shows the form.
+    pub on_form: bool,
     /// What a hire starts from.
     pub start: super::code_hire::Start,
     /// The sub-agent profile a hire copies.
@@ -33,7 +45,7 @@ pub struct Editor {
     pub in_code: bool,
     /// Registry ids of the apps a hire starts with. An edit leaves apps to Abilities.
     pub apps: Vec<String>,
-    /// A hire that acts without asking ("Just do it").
+    /// A hire that acts without asking.
     pub allow: bool,
     /// The thinking level picked for a hire: the agent's option and its value.
     pub thinking: Option<(String, String)>,
@@ -42,6 +54,7 @@ pub struct Editor {
     /// The id of a hire on its way. It stays after a lost link: the hire may have landed.
     pub sent: Option<String>,
     pub error: Option<String>,
+    /// The free id the host offered for a name somebody had before. It is tried once.
     pub suggestion: Option<String>,
     pub saving: bool,
 }
@@ -54,7 +67,7 @@ impl Editor {
             return;
         }
         self.agent = agent.to_owned();
-        self.model = TextEdit::new("");
+        self.model.clear();
         self.thinking = None;
     }
 
@@ -87,5 +100,23 @@ impl Editor {
         if let Some(clipped) = clipped {
             self.role.amend_text(clipped);
         }
+    }
+}
+
+impl State {
+    /// Somebody who left had this name, and their id is still taken: the hire goes out again
+    /// under the id the host offers, once. True when it did.
+    pub(super) fn hire_again(&mut self, refused: &WsError) -> bool {
+        let Some(e) = self.crew_ui.editor.as_mut().filter(|e| e.id.is_none() && e.suggestion.is_none()) else {
+            return false;
+        };
+        let Some(id) = suggested_id(&refused.message).filter(|_| refused.code == "VALIDATION_ERROR") else {
+            return false;
+        };
+        log::info!("[crew] hiring again under the id the host offers");
+        e.suggestion = Some(id);
+        e.saving = false;
+        self.save_crew_member(true);
+        self.crew_ui.editor.as_ref().is_some_and(|e| e.saving)
     }
 }
