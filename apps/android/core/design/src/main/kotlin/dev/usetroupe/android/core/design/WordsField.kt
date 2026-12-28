@@ -1,7 +1,5 @@
 package dev.usetroupe.android.core.design
 
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -14,17 +12,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 
 /**
- * `BasicTextField` over a plain string, for a field that can have words in it before somebody types. When it gets
- * the focus without a tap, by itself or by Next on the keyboard, the cursor goes behind the last letter. The
- * toolkit's own leaves it in front, and typing goes before the words. Until then a long line shows its start.
+ * `BasicTextField` over a plain string, for a field that can have words in it before somebody types. The cursor
+ * stands behind the last letter from the start, so also the first letter that comes with the focus goes there. The
+ * toolkit's own starts in front. A long line shows its start while the field has no focus.
  */
 @Composable
 fun WordsField(
@@ -42,13 +42,12 @@ fun WordsField(
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     decorationBox: @Composable (inner: @Composable () -> Unit) -> Unit,
 ) {
-    var field by remember { mutableStateOf(TextFieldValue(value)) }
+    var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     var focused by remember { mutableStateOf(false) }
-    var touched by remember { mutableStateOf(false) }
     val shown = when {
         value == field.text -> field
         // Words from outside, like a suggestion: a cursor that stood at the end is at the end of them.
-        focused && field.selection == TextRange(field.text.length) -> field.copy(text = value, selection = TextRange(value.length))
+        field.selection == TextRange(field.text.length) -> field.copy(text = value, selection = TextRange(value.length))
         else -> field.copy(text = value)
     }
     // Not for the words alone: a page can answer a frame late, and [field] is ahead of it then.
@@ -63,25 +62,7 @@ fun WordsField(
             told = next.text
             if (changed) onValueChange(next.text)
         },
-        modifier = modifier
-            .onFocusChanged {
-                // A tap sets the cursor itself, where the finger is.
-                if (it.isFocused && !focused) field = if (touched) shown else atEnd(value)
-                focused = it.isFocused
-            }
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    touched = true
-                    try {
-                        do {
-                            val event = awaitPointerEvent(PointerEventPass.Final)
-                        } while (event.changes.any { it.pressed })
-                    } finally {
-                        touched = false
-                    }
-                }
-            },
+        modifier = modifier.onFocusChanged { focused = it.isFocused },
         enabled = enabled,
         textStyle = textStyle,
         keyboardOptions = keyboardOptions,
@@ -89,10 +70,28 @@ fun WordsField(
         singleLine = singleLine,
         minLines = minLines,
         maxLines = maxLines,
-        visualTransformation = visualTransformation,
+        // A password field says that it is one by its transformation, so that one stays as it is.
+        visualTransformation = if (focused || visualTransformation is PasswordVisualTransformation) {
+            visualTransformation
+        } else {
+            remember(visualTransformation) { FromTheStart(visualTransformation) }
+        },
         cursorBrush = cursorBrush,
         decorationBox = decorationBox,
     )
 }
 
-private fun atEnd(text: String) = TextFieldValue(text, TextRange(text.length))
+/** The field scrolls to where its cursor is drawn. This draws it in front and leaves the cursor itself where it is. */
+private class FromTheStart(private val inner: VisualTransformation) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val drawn = inner.filter(text)
+        return TransformedText(
+            drawn.text,
+            object : OffsetMapping {
+                override fun originalToTransformed(offset: Int) = 0
+
+                override fun transformedToOriginal(offset: Int) = drawn.offsetMapping.transformedToOriginal(offset)
+            },
+        )
+    }
+}
