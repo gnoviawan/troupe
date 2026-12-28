@@ -1,11 +1,14 @@
 package dev.usetroupe.android.feature.chat.connectors
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -88,7 +91,19 @@ internal fun ConnectorsPage(state: ConnectorsUiState, computer: String, enabled:
     if (state.rows.isEmpty()) RowNote("No connectors yet. Add one and every agent on $computer can use it.")
     state.rows.forEach { row -> key(row.id) { ConnectorRow(row, movable, state.viewOnly == null, onEvent) } }
     if (state.viewOnly == null) {
-        SheetRow("Add a connector", icon = TroupeIcons.Plus, enabled = movable, onClick = { onEvent(ConnectorEvent.Add) }, modifier = Modifier.testTag("connectors-add"))
+        SheetRow(
+            "Add a connector",
+            // As wide as the tiles above it, so the names stand under each other.
+            leading = {
+                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                    val tint = if (movable) TroupeTheme.colors.secondaryForeground else TroupeTheme.colors.disabledForeground
+                    Icon(TroupeIcons.Plus, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+                }
+            },
+            enabled = movable,
+            onClick = { onEvent(ConnectorEvent.Add) },
+            modifier = Modifier.testTag("connectors-add"),
+        )
     }
     when {
         state.viewOnly != null -> WatchingNote(state.viewOnly, computer, onEvent)
