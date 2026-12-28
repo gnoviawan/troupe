@@ -305,3 +305,7 @@ fn open_refusal(member: &MemberId, error: &OpenMemberChatError) -> StartError {
         OpenMemberChatError::ChatDidNotOpen(_) => StartError::Unavailable("chat_did_not_open"),
     }
 }
+
+#[cfg(test)]
+#[path = "post_tests.rs"]
+mod post_tests;
