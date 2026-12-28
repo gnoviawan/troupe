@@ -62,6 +62,7 @@ mod group_page;
 mod group_parts;
 mod group_plan;
 mod group_rail;
+mod group_runs;
 mod group_scenes;
 pub use group_scenes::{
     group_about_asks_scene, group_about_phone_scene, group_about_scene, group_empty_rail_scene, group_new_phone_scene, group_new_scene,
@@ -110,11 +111,17 @@ pub(crate) mod offers;
 mod own_rules;
 mod page;
 pub(crate) mod page_swap;
+pub(crate) mod pause;
 mod rail;
+mod rail_marks;
+mod rail_scenes;
+pub use rail_scenes::{
+    code_rail_folded_scene, code_rail_scene, rail_folded_scene, rail_phone_scene, rail_scene,
+};
 mod room_scenes;
 pub use room_scenes::{
-    activity_hand_offs_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene, chat_hand_offs_scene,
-    group_approval_scene, group_chat_phone_scene, group_chat_scene, group_detailed_scene, group_empty_scene,
+    activity_hand_offs_scene, chat_group_gone_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene,
+    chat_hand_offs_scene, group_approval_scene, group_chat_phone_scene, group_chat_scene, group_detailed_scene, group_empty_scene,
     group_failed_scene, group_limit_phone_scene, group_limit_scene, group_mention_scene, group_unsupported_scene,
     group_waiting_scene, group_window_buttons_scene,
 };
@@ -152,7 +159,8 @@ pub use schedule_scenes::{
 mod scenes;
 pub use scenes::{
     about_scene, approval_settings_scene, code_collapsed_scene, code_expanded_scene, detailed_scene, faces_done_scene,
-    faces_idle_scene, faces_working_scene, first_scene, hire_scene, let_go_scene, member_window_buttons_scene, members_scene,
+    edit_brain_scene, edit_name_scene, faces_idle_scene, faces_working_scene, first_scene, hire_form_scene, hire_jobs_scene,
+    hire_refused_scene, hire_scene, let_go_scene, member_window_buttons_scene, members_scene,
     pause_scene, paused_scene, phone_scene, simple_scene, stopped_scene, switch_scene,
     working_scene,
 };
@@ -162,6 +170,9 @@ mod today;
 mod today_ideas;
 mod today_offers;
 mod today_routines;
+mod today_rows;
+mod today_scenes;
+pub use today_scenes::{today_busy_scene, today_menu_scene, today_paused_scene, today_quiet_scene};
 mod transcript;
 mod transcript_hand_offs;
 pub(crate) use transcript::{hired_words, view as member_transcript};

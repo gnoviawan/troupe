@@ -141,7 +141,9 @@ fn the_page_and_a_cancelled_hire_leave_every_record_as_it_was() {
     tap_settled(&mut rt, "code-crew-add");
     tap_settled(&mut rt, "code-crew-add-menu-item0");
     assert_eq!(code_page_title(&rt.state), Some("New member"));
-    tap(&mut rt, "crew-job-Writer");
+    tap_settled(&mut rt, "crew-start");
+    tap_settled(&mut rt, "crew-start-menu-item1");
+    assert!(says(&rt, "Start from: Writer"));
     tap(&mut rt, "crew-hire-cancel");
     assert!(rt.state.crew_ui.editor.is_none());
     assert!(!present(&rt, "code-crew-page"));
@@ -210,7 +212,7 @@ fn a_profile_is_copied_without_what_it_may_do_unasked() {
     s.pick_hire_profile("gone");
     let e = s.crew_ui.editor.as_ref().expect("the form");
     assert_eq!(e.profile.as_ref().map(|p| p.id.as_str()), Some("reviewer"), "its agent is not installed");
-    assert_eq!((e.agent.as_str(), e.model.text.as_str(), e.role.text.as_str()), ("assistant", "large", "Review every change."));
+    assert_eq!((e.agent.as_str(), e.model.as_str(), e.role.text.as_str()), ("assistant", "large", "Review every change."));
     let rt = runtime_with(s, DESKTOP);
     assert!(says(&rt, "Not copied: allow everything, the bypassPermissions mode. This teammate is set to Ask me first."));
     let mut s = rt.state;
@@ -235,7 +237,7 @@ fn copying(agent: &str, name: &str) -> State {
 #[test]
 fn the_form_says_what_a_hire_is_set_to_and_when_its_agent_acts_unasked() {
     const SET: &str = "Not copied: the bypassPermissions mode. This teammate is set to Ask me first.";
-    const ACTS: &str = "A new Codex chat starts in a mode that does some things without asking you.";
+    const ACTS: &str = "Codex starts out doing some things without asking you.";
     for size in [TALL, (390.0, 2400.0)] {
         let rt = runtime_with(copying("acp-registry:claude-acp", "Claude"), size);
         assert!(says(&rt, SET) && !present(&rt, "crew-hire-acting-note"), "{size:?}");
@@ -246,7 +248,7 @@ fn the_form_says_what_a_hire_is_set_to_and_when_its_agent_acts_unasked() {
         let mut s = copying("acp-registry:claude-acp", "Claude");
         s.crew_ui.editor.as_mut().expect("the form").allow = true;
         let rt = runtime_with(s, size);
-        assert!(says(&rt, "Not copied: the bypassPermissions mode."), "Just do it at {size:?}");
+        assert!(says(&rt, "Not copied: the bypassPermissions mode."), "Without asking at {size:?}");
         assert!(present(&rt, "crew-hire-acting-note"));
     }
     // Crew's own form has no Before acting, and says it too.
@@ -258,7 +260,8 @@ fn the_form_says_what_a_hire_is_set_to_and_when_its_agent_acts_unasked() {
     s.session.composer.agents = agents;
     s.crew_ui.editor.as_mut().expect("the form").agent = "acp-registry:codex-acp".into();
     let rt = runtime_with(s, TALL);
-    assert!(says(&rt, ACTS) && !present(&rt, "crew-hire-acting"));
+    let acts = "ChatGPT starts out doing some things without asking you.";
+    assert!(says(&rt, acts) && !present(&rt, "crew-hire-acting"));
 }
 
 #[test]
@@ -455,7 +458,7 @@ fn the_form_and_the_card_say_what_the_host_says_of_an_agent() {
     let mut s = copying("acp-registry:claude-acp", "Claude");
     s.crew.asks = host_asks();
     let rt = runtime_with(s, TALL);
-    assert!(says(&rt, "Claude has no mode that asks first, so nothing would be sent to them. Pick another agent, or Just do it."));
+    assert!(says(&rt, "Claude can't ask you first, so a message would never reach them. Pick another one, or Without asking."));
     let mut s = copying("acp-registry:codex-acp", "Codex");
     s.crew.asks = host_asks();
     let rt = runtime_with(s, TALL);
@@ -756,7 +759,7 @@ fn a_typed_role_outlives_the_profile_and_a_job_drops_it() {
     assert_eq!(s.crew_ui.editor.as_ref().expect("the form").role.text, "Mine");
     s.crew_job("Writer");
     let e = s.crew_ui.editor.as_ref().expect("the form");
-    assert_eq!((e.start, e.profile.is_none(), e.model.text.as_str()), (Start::Job, true, ""));
+    assert_eq!((e.start, e.profile.is_none(), e.model.as_str()), (Start::Job, true, ""));
     assert_eq!(e.role.text, "Mine", "a job writes only a role nobody typed");
     s.save_crew_member(false);
     let member = &payloads(&s, WsRequestType::CrewMemberUpsert)[0]["member"];
@@ -780,9 +783,9 @@ fn a_host_that_refuses_the_profiles_hides_the_choice() {
     profiles_answered(&mut s, Err("unsupported"));
     assert_eq!(s.crew_ui.profiles, Profiles::Hidden);
     assert_eq!(s.crew_ui.editor.as_ref().expect("the form").start, Start::Job);
-    let rt = runtime_with(s, DESKTOP);
-    assert!(present(&rt, "crew-start-blank"));
-    assert!(!present(&rt, "crew-start-profile"));
+    let mut rt = runtime_with(s, DESKTOP);
+    tap_settled(&mut rt, "crew-start");
+    assert!(says(&rt, "Blank") && !says(&rt, "Sub-agent profile"));
 }
 
 #[test]
@@ -790,11 +793,13 @@ fn crews_own_hire_page_starts_from_a_profile_too() {
     let mut s = code();
     s.crew.mode = WorkspaceMode::Crew;
     s.edit_crew_member(None);
+    assert!(s.crew_code_tick() && !s.crew_code_tick(), "the profiles are read once, as the page opens");
     let mut rt = runtime_with(s, DESKTOP);
     assert!(present(&rt, "crew-job-Writer"));
-    tap(&mut rt, "crew-start-profile");
+    assert!(!present(&rt, "crew-start-profile"), "no link before there is something to copy");
     rt.update(|s, _| profiles_answered(s, Ok(listed())));
     rt.frame(0.016);
+    tap(&mut rt, "crew-start-profile");
     assert!(!present(&rt, "crew-job-Writer"));
     tap(&mut rt, "crew-profile-reviewer");
     let e = rt.state.crew_ui.editor.as_ref().expect("the form");
@@ -854,7 +859,7 @@ fn a_refused_hire_reports_where_the_user_is() {
     assert!(s.crew_ui.editor.is_some(), "a hire on its way keeps its form");
     saved(&mut s, Err("internal"));
     assert!(s.crew_ui.editor.is_none());
-    assert!(s.toasts.visible().iter().any(|t| t.title == "Could not update the member"));
+    assert!(s.toasts.visible().iter().any(|t| t.title == "Sari couldn't be hired"));
 }
 
 #[test]
@@ -867,8 +872,11 @@ fn the_phone_drawer_has_the_same_menu_and_page() {
     tap_settled(&mut rt, "code-crew-add-menu-item0");
     assert!(!rt.state.overlays.is_open(crate::DRAWER));
     assert!(present(&rt, "crew-hire-dialog"));
+    assert!(!present(&rt, "code-crew-close"), "one way back, in the header");
+    tap(&mut rt, "crew-job-Writer");
     assert!(present(&rt, "crew-hire-acting") && present(&rt, "crew-hire-can-ask"), "the phone form has them too");
-    tap(&mut rt, "code-crew-close");
+    tap(&mut rt, "crew-phone-hire-back");
+    tap(&mut rt, "crew-phone-hire-close");
     assert!(!present(&rt, "code-crew-page"));
     assert!(rt.state.crew_ui.editor.is_none());
 }

@@ -1,6 +1,7 @@
 //! `Input` (`components/ui/input.tsx`): a 40 px single-line field on `card` with a 1 px
-//! `field-border` hairline, 3:1 against the card; focus turns that hairline `focus-ring`. 14 px text on a desktop pointer, 16 px and 44 px tall on a coarse one
-//! (`pointer-coarse:`), so iOS does not zoom.
+//! `field-border` hairline, 3:1 against the card; focus turns that hairline `focus-ring`. 14 px
+//! text on a desktop pointer, 16 px and 44 px tall on a coarse one (`pointer-coarse:`), so iOS
+//! does not zoom.
 
 use rune::{El, TextEdit, text_input};
 use theme::Tokens;

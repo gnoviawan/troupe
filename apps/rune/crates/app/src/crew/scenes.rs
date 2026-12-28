@@ -1,7 +1,7 @@
 //! Deterministic member and hire scenes for the snapshot runner.
 use crate::State;
 use model::crew::{CrewPage, MemberChat};
-use model::crew_face::{Face, FaceState};
+use model::crew_face::FaceState;
 use serde_json::json;
 
 pub fn members_scene(s: &mut State) {
@@ -84,8 +84,51 @@ pub fn hire_scene(s: &mut State) {
     s.crew_job("Writer");
     if let Some(e) = &mut s.crew_ui.editor {
         e.name = rune::TextEdit::new("Sari");
-        e.face = Face::new(0, 0, 1, 0, 1);
     }
+}
+
+/// `--scene crew-hire-jobs`: nobody is picked yet, and Code has profiles to copy.
+pub fn hire_jobs_scene(s: &mut State) {
+    members_scene(s);
+    super::code_scenes::profiles(s);
+    s.edit_crew_member(None);
+}
+
+/// `--scene crew-hire-form`: a job of the user's own, still to be written.
+pub fn hire_form_scene(s: &mut State) {
+    hire_jobs_scene(s);
+    s.crew_job("Custom");
+}
+
+/// `--scene crew-hire-refused`: the host would not take Sari.
+pub fn hire_refused_scene(s: &mut State) {
+    hire_scene(s);
+    if let Some(e) = &mut s.crew_ui.editor {
+        e.error = Some("Sari couldn't be hired. Try again.".into());
+    }
+}
+
+/// `--scene crew-edit-name`: Mia's name and face.
+pub fn edit_name_scene(s: &mut State) {
+    about_scene(s);
+    s.edit_crew_member(Some("mia"));
+}
+
+/// `--scene crew-edit-brain`: what Mia thinks with, on an AI with two models.
+pub fn edit_brain_scene(s: &mut State) {
+    about_scene(s);
+    s.session.composer.agents = vec![crate::composer::AgentConfig {
+        id: "assistant".into(),
+        name: "Assistant".into(),
+        raw: json!({"id":"assistant","name":"Assistant"}),
+    }];
+    let models = json!([{"modelId": "large", "name": "Large"}, {"modelId": "small", "name": "Small"}]);
+    s.session
+        .chat
+        .acp
+        .agent_options_cache
+        .insert("assistant".into(), json!({"models": {"availableModels": models, "currentModelId": "large"}}));
+    s.edit_crew_brain("mia");
 }
 
 /// Six teammates, one of each character, all acting out `state` in the rail and on Today.

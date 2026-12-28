@@ -208,8 +208,8 @@ fn name_field(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> E
     )
 }
 
-/// "for Mia", or how the routine came about. Schedule is everyone's page, so there another member
-/// can be picked until the routine is turned on; a member's own tab is about them.
+/// "for Mia", or how the routine came about. Schedule and Today are everyone's, so there another
+/// member can be picked until the routine is turned on; a member's own tab is about them.
 #[allow(clippy::too_many_arguments)]
 fn who_line(
     s: &State,
@@ -236,7 +236,7 @@ fn who_line(
             .min_w(0.0)
     };
     let out = row().key("crew-routine-for").w_full().gap(6.0).items_center().flex_wrap();
-    if s.crew.crew_page != CrewPage::Schedule || !draft.can_move() || s.crew.members.len() < 2 {
+    if !matches!(s.crew.crew_page, CrewPage::Schedule | CrewPage::Today) || !draft.can_move() || s.crew.members.len() < 2 {
         return out.child(words(from.unwrap_or_else(|| format!("for {name}"))));
     }
     let ids: Vec<String> = s.crew.members.iter().map(|m| m.id.clone()).collect();

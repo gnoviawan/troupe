@@ -143,16 +143,30 @@ pub(super) fn day_date(ms: i64) -> String {
     local(ms).map_or_else(String::new, |(at, _)| date(at))
 }
 
-/// "Thursday 17 December".
-pub(super) fn long_day(ms: i64) -> String {
+/// "17 December".
+fn long_date(at: Minute) -> String {
     const LONG: [&str; 12] = [
         "January", "February", "March", "April", "May", "June", "July", "August", "September",
         "October", "November", "December",
     ];
-    local(ms).map_or_else(String::new, |(at, _)| {
-        let month = LONG.get(usize::from(at.month).wrapping_sub(1)).unwrap_or(&"");
-        format!("{} {} {month}", weekday(ms), at.day)
-    })
+    let month = LONG.get(usize::from(at.month).wrapping_sub(1)).unwrap_or(&"");
+    format!("{} {month}", at.day)
+}
+
+/// "Thursday 17 December".
+pub(super) fn long_day(ms: i64) -> String {
+    local(ms).map_or_else(String::new, |(at, _)| format!("{} {}", weekday(ms), long_date(at)))
+}
+
+/// When something was last said: "08:05" today, "Yesterday", "17 December", with the year when it is
+/// not the one `now` is in.
+pub(super) fn said_on(ms: i64, now: i64) -> String {
+    match (days_from(ms, now), local(ms)) {
+        (0, _) | (_, None) => clock(ms),
+        (-1, _) => "Yesterday".to_owned(),
+        (_, Some((at, _))) if at.year == minute(now).year => long_date(at),
+        (_, Some((at, _))) => format!("{} {}", long_date(at), at.year),
+    }
 }
 
 /// "12 Dec at 08:00", or "12 Dec 2027 at 08:00" in another year.
@@ -169,15 +183,23 @@ pub(super) fn is_tomorrow(ms: i64, now: i64) -> bool {
     days_from(ms, now) == 1
 }
 
+/// The day of a slot ahead, and nothing for today: "Tomorrow", "Fri", "19 Dec".
+pub(super) fn slot_day(ms: i64, now: i64) -> Option<String> {
+    match (days_from(ms, now), local(ms)) {
+        (0, _) | (_, None) => None,
+        (1, _) => Some("Tomorrow".to_owned()),
+        (2..=6, Some((_, day))) => Some(DAYS[day % 7].to_owned()),
+        (_, Some((at, _))) => Some(dated(at, now)),
+    }
+}
+
 /// A slot ahead: "Today 15:00", "Tomorrow 08:00", "Fri 08:00".
 pub(super) fn slot(ms: i64, now: i64) -> String {
     let time = clock(ms);
-    match (days_from(ms, now), local(ms)) {
-        (0, _) => format!("Today {time}"),
-        (1, _) => format!("Tomorrow {time}"),
-        (2..=6, Some((_, day))) => format!("{} {time}", DAYS[day % 7]),
-        (_, Some((at, _))) => format!("{} {time}", dated(at, now)),
-        (_, None) => time,
+    match slot_day(ms, now) {
+        Some(day) => format!("{day} {time}"),
+        None if time.is_empty() => time,
+        None => format!("Today {time}"),
     }
 }
 

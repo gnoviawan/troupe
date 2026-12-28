@@ -188,6 +188,16 @@ fn moving(state: FaceState, side: f32, motion: Motion, reduced: bool, face: Face
 }
 
 #[test]
+fn a_face_is_awake_on_its_first_frames() {
+    for seed in 0..400 {
+        let blink = super::motion::blink(Face::from_seed(seed).phase());
+        for at in [0.0, 0.016, 0.1] {
+            assert_eq!(blink.sample(at), 0.0, "seed {seed} at {at}s");
+        }
+    }
+}
+
+#[test]
 fn faces_move_by_state_and_size() {
     let sweet = Face::new(0, 0, 0, 0, 1);
     let happy = Face::new(0, 0, 2, 0, 1);
@@ -219,6 +229,7 @@ fn faces_move_by_state_and_size() {
     );
     for st in [Idle, Working, Done] {
         assert_eq!(moving(st, 96.0, Motion::Still, false, sweet), 0);
+        assert_eq!(moving(st, 96.0, Motion::Asleep, false, sweet), 0, "a sleeper holds still");
         assert_eq!(
             moving(st, 96.0, Motion::Ambient, true, sweet),
             0,

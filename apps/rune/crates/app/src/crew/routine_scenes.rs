@@ -333,14 +333,17 @@ pub fn about_phone_scene(s: &mut State) {
     show(s, rows());
 }
 
-/// "Done today" with every run shown: longer than the window.
+/// "Done today" after thirty runs of a few routines.
 pub fn today_all_scene(s: &mut State) {
     today_columns_scene(s);
+    let names = ["Morning inbox sweep", "Match payments to invoices", "Answer new questions", "Order check", "Weekly sales"];
     let done: Vec<Value> = (0..30)
-        .map(|n| run(&format!("d{n}"), ("sweep", "Morning inbox sweep"), "mia", "succeeded", today(0), json!("Mia sorted 42 emails")))
+        .map(|n| {
+            let name = names[n % names.len()];
+            run(&format!("d{n}"), (name, name), "mia", "succeeded", today(0), json!("Mia sorted 42 emails"))
+        })
         .collect();
     s.crew_ui.routines.fill(RunsOf::Today, &json!({ "runs": done }));
-    s.crew_ui.routines.done_all = true;
 }
 
 /// A few routines on the host, for a scene of another page.

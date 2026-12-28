@@ -12,6 +12,8 @@ code-crew-home
 code-crew-home-empty
 code-crew-menu
 code-crew-new-group
+code-crew-rail 1440x900
+code-crew-rail-folded 1440x900
 crew-about
 crew-about-routines
 crew-activity
@@ -31,11 +33,14 @@ crew-apps-searching
 crew-apps-sheet
 crew-apps-sign-in
 crew-apps-who
+crew-chat-group-gone
 crew-chat-handoff
 crew-chat-handoff-detailed
 crew-done-alone
 crew-done-alone-menu
 crew-done-alone-page
+crew-edit-brain
+crew-edit-name
 crew-faces-done
 crew-faces-idle
 crew-faces-working
@@ -64,8 +69,11 @@ crew-group-waiting
 crew-group-window-buttons 1440x900 390x844 1024x768
 crew-hire
 crew-hire-apps
+crew-hire-form
+crew-hire-jobs
 crew-hire-no-agent
 crew-hire-no-apps
+crew-hire-refused
 crew-idea-marker
 crew-ideas
 crew-ideas-edit
@@ -94,6 +102,9 @@ crew-offers-answered
 crew-offers-view-only
 crew-pause-all
 crew-paused
+crew-rail 1440x900
+crew-rail-folded 1440x900
+crew-rail-phone 390x844 320x640
 crew-routine-app
 crew-routine-app-details 1440x900 390x844 320x640
 crew-routine-app-edit 1440x900 390x844 320x640
@@ -127,9 +138,13 @@ crew-settings-initiative
 crew-shell
 crew-stopped
 crew-switch
+crew-today-busy 1440x900 390x844 1024x768
 crew-today-first
 crew-today-first-day
 crew-today-ideas 320x844
+crew-today-menu 390x844
+crew-today-paused
+crew-today-quiet
 crew-today-routines
 crew-today-routines-all
 crew-today-waiting

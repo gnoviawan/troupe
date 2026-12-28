@@ -531,7 +531,8 @@ fn a_member_who_left_takes_no_place_on_today() {
     };
     assert_eq!(count("crew-today-slot-later-"), 1);
     assert_eq!(count("crew-today-slot-"), 1);
-    assert_eq!(count("crew-today-done-d"), 3);
+    assert_eq!(count("crew-today-done-d"), 1, "Mia did one thing three times");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("3 times")));
     assert!(!present(&rt, "crew-today-done-more"), "nothing is hidden");
 }
 
@@ -1013,7 +1014,7 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
         (crew::routines_failing_scene, "crew-routine-failing-orders-fix"),
         (crew::panel_sign_in_scene, "crew-routine-panel-failing-fix"),
         (crew::once_failed_scene, "crew-routine-panel-new-time"),
-        (crew::today_columns_scene, "crew-today-done-more"),
+        (crew::today_columns_scene, "crew-today-all-routines"),
         (crew::marker_simple_scene, "crew-routine-marker-turn:routine-r1"),
     ];
     for size in [DESKTOP, PHONE] {
