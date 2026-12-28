@@ -14,7 +14,7 @@ use ui::overlay::FieldMenu as _;
 use ui::{Button, ButtonSize, ButtonVariant, Switch, Textarea};
 
 use super::approval_contents::{open_chat, view as contents};
-use super::approval_guard::aimed;
+use super::approval_guard::Aim;
 use super::card_places::stands;
 use crate::State;
 
@@ -107,14 +107,14 @@ pub(super) fn turn_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phon
     }
     let in_chat = s.crew_member_for_chat(&r.session_id).is_some() || s.work_on_screen() == Some(r.session_id.as_str());
     let place = if in_chat { Place::Chat } else { Place::Group };
-    stands(chat_card(s, t, r, phone, place), talk, &r.request_id)
+    stands(chat_card(s, t, r, phone, place, talk), talk, &r.request_id)
 }
 
 /// The same card over the message box of a teammate's chat that Crew's reading view does not draw.
 pub(crate) fn dock_card(s: &State, t: &'static Tokens, session: &str, phone: bool) -> Option<El> {
     // The talk of the same chat scrolls apart from this.
     let dock = format!("crew-approval-dock-{session}");
-    s.crew_dock_request(session).map(|r| stands(chat_card(s, t, r, phone, Place::Chat), &dock, &r.request_id))
+    s.crew_dock_request(session).map(|r| stands(chat_card(s, t, r, phone, Place::Chat, &dock), &dock, &r.request_id))
 }
 
 fn face(s: &State, t: &Tokens, r: &ApprovalRequest, side: f32) -> El {
@@ -192,12 +192,12 @@ fn today_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -
         .children(if editing(s, id) { Some(edit_field(s, t, r, phone)) } else { contents(s, t, r, &words, phone, true) })
         .children(consequence(s, t, r, phone))
         .children(error_line(s, t, id, phone))
-        .children(foot(s, t, r, &words, phone, Place::Today))
+        .children(foot(s, t, r, &words, phone, Place::Today, &Aim::at(s, TODAY, id)))
 }
 
 /// The card in a talk (mockup 14): what is asked, what is in it, then the actions, a hairline
-/// between each.
-fn chat_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, place: Place) -> El {
+/// between each. `list` is the one it stands in.
+fn chat_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, place: Place, list: &str) -> El {
     let c = &t.colors;
     let id = &r.request_id;
     let words = words(s, r);
@@ -218,7 +218,7 @@ fn chat_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, pl
                 .border_sides([0.5, 0.0, 0.0, 0.0], c.border)
                 .children(consequence(s, t, r, phone))
                 .children(error_line(s, t, id, phone))
-                .children(foot(s, t, r, &words, phone, place))
+                .children(foot(s, t, r, &words, phone, place, &Aim::at(s, list, id)))
                 .children(after(s, t, r, phone, place)),
         )
 }
@@ -265,7 +265,7 @@ fn error_line(s: &State, t: &Tokens, id: &str, phone: bool) -> Option<El> {
 
 /// The card's last row: the edit's buttons, the read-only line, or the answers. None while it only
 /// says that its answer was lost.
-fn foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, place: Place) -> Option<El> {
+fn foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, place: Place, aim: &Aim) -> Option<El> {
     let id = &r.request_id;
     if s.crew_ui.approvals.view_only {
         let read = (words.missing == Missing::All && place != Place::Chat).then(|| open_chat(s, t, r, phone));
@@ -274,7 +274,7 @@ fn foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone
         return Some(row().w_full().gap(8.0).items_center().flex_wrap().child(line).children(read));
     }
     if editing(s, id) {
-        return Some(edit_foot(s, t, r, phone));
+        return Some(edit_foot(s, t, r, phone, aim));
     }
     if !r.offer(false).answerable() {
         // Nothing here can answer it; the chat's own prompt draws every option, once it is there.
@@ -287,7 +287,7 @@ fn foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone
         }
         return Some(row().w_full().children((!words.missing.in_part()).then(|| open_chat(s, t, r, phone))));
     }
-    Some(actions(s, t, r, words, phone, place))
+    Some(actions(s, t, r, words, phone, place, aim))
 }
 
 fn always_chip(t: &Tokens, id: &str, label: &str, phone: bool) -> El {
@@ -307,7 +307,7 @@ fn always_chip(t: &Tokens, id: &str, label: &str, phone: bool) -> El {
 
 /// Yes, Edit and no, and in a talk the "without asking" switch under them. What the card can't
 /// show is read in the chat first, so there "Open chat" leads and the yes steps back.
-fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, place: Place) -> El {
+fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, place: Place, aim: &Aim) -> El {
     let a = &s.crew_ui.approvals;
     let id = r.request_id.clone();
     let busy = s.crew_answer_out(&id);
@@ -315,11 +315,11 @@ fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, ph
     let size = if phone { ButtonSize::Touch } else { ButtonSize::Default };
     let unseen = words.missing == Missing::All;
     let read = (unseen && place != Place::Chat).then(|| open_chat(s, t, r, phone));
-    let rule = (place != Place::Today && r.rule_switch(a.rules, &a.always_asks)).then(|| rule_switch(s, t, r, phone)).flatten();
+    let rule = (place != Place::Today && r.rule_switch(a.rules, &a.always_asks)).then(|| rule_switch(s, t, r, phone, aim)).flatten();
     // Today has no switch, so its yes is for this once, whatever the switch in the chat says.
     let allow = if rule.is_some() && s.crew_ui.approval.rule_on.contains(&id) { Act::AllowAndRule } else { Act::Allow };
     let button = |label: &str, variant: ButtonVariant, name: &str| {
-        Button::new(label).variant(variant).size(size).disabled(busy).build(t).key(format!("crew-approval-{name}-{id}"))
+        Button::new(label).variant(variant).size(size).disabled(busy).settling(aim.settles).build(t).key(format!("crew-approval-{name}-{id}"))
     };
 
     let yes = offer.allow.as_ref().map(|(_, label)| {
@@ -329,16 +329,16 @@ fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, ph
             (None, false) => ButtonVariant::Default,
         };
         let press = id.clone();
-        button(label, variant, "send").on_press(aimed(id.clone(), move |s| s.crew_approval_act(&press, allow)))
+        button(label, variant, "send").on_press(aim.press(move |s| s.crew_approval_act(&press, allow)))
     });
     let edit = offer.edit.then(|| {
         let press = id.clone();
         let variant = if read.is_some() { ButtonVariant::Ghost } else { ButtonVariant::Secondary };
-        button("Edit", variant, "edit").on_press(aimed(id.clone(), move |s| s.crew_approval_edit_open(&press)))
+        button("Edit", variant, "edit").on_press(aim.press(move |s| s.crew_approval_edit_open(&press)))
     });
     let no = offer.reject.as_ref().map(|(_, label)| {
         let press = id.clone();
-        button(label, ButtonVariant::Ghost, "reject").on_press(aimed(id.clone(), move |s| s.crew_approval_act(&press, Act::Reject)))
+        button(label, ButtonVariant::Ghost, "reject").on_press(aim.press(move |s| s.crew_approval_act(&press, Act::Reject)))
     });
 
     let buttons = if phone {
@@ -355,7 +355,7 @@ fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, ph
 }
 
 /// "Let Mia send with Gmail without asking", and under it all that it covers.
-fn rule_switch(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> Option<El> {
+fn rule_switch(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, aim: &Aim) -> Option<El> {
     let c = &t.colors;
     let id = r.request_id.clone();
     let ui = &s.crew_ui.approval;
@@ -367,7 +367,7 @@ fn rule_switch(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) 
         .disabled(busy)
         .build(t)
         .key(format!("crew-approval-rule-switch-{id}"))
-        .on_press(aimed(id.clone(), move |s| s.crew_approval_rule_toggle(&toggle_id)));
+        .on_press(aim.press(move |s| s.crew_approval_rule_toggle(&toggle_id)));
     let words = col()
         .grow(1.0)
         .min_w(0.0)
@@ -375,12 +375,12 @@ fn rule_switch(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) 
         .a11y_hidden()
         .child(text(label).font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0)).color(c.foreground).wrap())
         .child(muted(t, covers, phone).key(format!("crew-approval-rule-covers-{id}")))
-        .on_press(aimed(id.clone(), move |s| {
+        .on_press(aim.press(move |s| {
             if !s.crew_answer_out(&text_id) {
                 s.crew_approval_rule_toggle(&text_id);
             }
         }));
-    Some(row().key(format!("crew-approval-rule-{id}")).w_full().gap(10.0).items_start().min_h(if phone { 44.0 } else { 32.0 }).child(toggle).child(words))
+    Some(row().key(format!("crew-approval-rule-{id}")).opacity(aim.opacity()).w_full().gap(10.0).items_start().min_h(if phone { 44.0 } else { 32.0 }).child(toggle).child(words))
 }
 
 /// The Edit field (mockup 14): the words in place, a ring around them while they have focus.
@@ -425,7 +425,7 @@ fn close_edit(s: &mut State, id: &str, tx: &mut rune::Tx) {
 
 /// "Use my version", Cancel, and what the first does: the member gets the words, and nobody else.
 /// Near the host's limit, how much room there is.
-fn edit_foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> El {
+fn edit_foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, aim: &Aim) -> El {
     let ui = &s.crew_ui.approval;
     let id = r.request_id.clone();
     let busy = s.crew_answer_out(&id);
@@ -448,9 +448,10 @@ fn edit_foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) ->
             Button::new("Use my version")
                 .size(size)
                 .disabled(busy || over)
+                .settling(aim.settles)
                 .build(t)
                 .key("crew-approval-edit-send")
-                .on_press(aimed(id.clone(), move |s| s.crew_approval_edit_submit(&send_id))),
+                .on_press(aim.press(move |s| s.crew_approval_edit_submit(&send_id))),
         )
         .child(
             Button::new("Cancel")

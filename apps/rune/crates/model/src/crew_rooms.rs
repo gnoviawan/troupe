@@ -584,6 +584,12 @@ impl Room {
         turn.state == TurnState::Running && turn.said().is_none() && self.live.came(&turn.id)
     }
 
+    /// Whether more words of it came than [`Self::writing`] says.
+    #[must_use]
+    pub fn holds_words(&self, turn: &Turn) -> bool {
+        self.words_came(turn) && self.live.holds(&turn.id)
+    }
+
     /// Keep what [`Self::writing`] says as it is, until this is called with false. True when it says
     /// something else than before.
     pub fn keep_words(&mut self, still: bool) -> bool {

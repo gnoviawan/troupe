@@ -305,8 +305,8 @@ impl State {
     /// and retire the result lines that had their time.
     pub(crate) fn crew_approvals_tick(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
         self.crew_today_pin();
-        self.crew_cards_look(now);
-        let mut changed = self.crew_words_tick(now, tx);
+        let mut changed = self.crew_cards_look(now, tx);
+        changed |= self.crew_words_tick(now, tx);
         if self.crew_ui.approval.results.is_empty() {
             return changed;
         }

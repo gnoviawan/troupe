@@ -5,7 +5,11 @@
 //! it can come to stand where the buttons of a request were, or of the question before it.
 //!
 //! The pause begins again when the card comes to stand somewhere else (`card_places`): what stood
-//! above it grew, a strip came over the message box, the keyboard opened. Scrolling is no move.
+//! above it grew, a strip came over the message box, the keyboard opened. Scrolling is no move. Two
+//! lists can show the same card, and each has its own pause.
+//!
+//! While it lasts the buttons are dim and do not answer the pointer ([`Aim`]). That begins with the
+//! first frame that has the card, or the one after it moved, so a card that stays never flickers.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,14 +22,26 @@ pub(crate) const SETTLE_SECS: f64 = 0.4;
 /// Which cards take an answer, and since when each stands where it is.
 #[derive(Debug, Default)]
 pub struct Stood {
-    /// Nothing is held back before the first look.
-    looked: bool,
-    /// The page they are on; None while nothing waits.
-    page: Option<String>,
+    /// Since when each card is there, with the buttons it has.
     since: BTreeMap<String, f64>,
-    /// The last two looks. The places that are told now are those of the frame before.
-    looks: [f64; 2],
+    /// The last two looks. The places that are told now are those of the frame before. None until
+    /// the first, and nothing is held back before that.
+    looks: Option<[f64; 2]>,
+    /// The talks on screen that a card holds still.
+    pub(super) talks: BTreeSet<String>,
     pub(super) places: Places,
+}
+
+/// Whether what is there since `at` has stood long enough. A clock that went back holds nothing.
+fn is_over(at: f64, now: f64) -> bool {
+    now < at || now >= at + SETTLE_SECS
+}
+
+impl Stood {
+    /// When the frame was drawn whose places are told now.
+    pub(super) fn drawn_at(&self) -> f64 {
+        self.looks.map_or(0.0, |[before, _]| before)
+    }
 }
 
 impl State {
@@ -85,52 +101,78 @@ impl State {
         in_chats.chain(in_groups).collect()
     }
 
-    /// Note when each card came to stand where it is. One that goes moves the others.
-    pub(super) fn crew_cards_look(&mut self, now: f64) {
+    /// Note when each card came. True when the pause of one is over, which shows on its buttons.
+    pub(super) fn crew_cards_look(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
         let ids = self.crew_cards();
-        let page = (!ids.is_empty()).then(|| super::page_swap::place(self));
-        let cards: BTreeSet<String> = ids.iter().map(|id| self.crew_card_seen(id)).collect();
+        let cards: Vec<String> = ids.iter().map(|id| self.crew_card_seen(id)).collect();
         let stood = &mut self.crew_ui.approval.stood;
-        let still = stood.page == page && stood.since.keys().all(|card| cards.contains(card));
         let since = cards.into_iter().map(|card| {
-            let at = stood.since.get(&card).copied().filter(|_| still);
+            let at = stood.since.get(&card).copied();
             (card, at.unwrap_or(now))
         });
         stood.since = since.collect();
-        stood.page = page;
-        stood.looked = true;
-        stood.looks = [stood.looks[1], now];
         stood.places.keep(&ids);
-    }
-
-    /// The card of `id` was laid out somewhere else in the frame before this one.
-    pub(super) fn crew_card_moved(&mut self, id: &str) {
-        let card = self.crew_card_seen(id);
-        let stood = &mut self.crew_ui.approval.stood;
-        let at = stood.looks[0];
-        if let Some(since) = stood.since.get_mut(&card) {
-            *since = since.max(at);
+        let before = stood.looks.map_or(now, |[_, last]| last);
+        stood.looks = Some([before, now]);
+        let mut settled = false;
+        for at in stood.since.values().copied().chain(stood.places.since()) {
+            if is_over(at, now) {
+                settled |= !is_over(at, before);
+            } else {
+                tx.wake_at(at + SETTLE_SECS);
+            }
         }
+        settled
     }
 
-    /// Whether the card of `id` was seen and has stood where it is for a moment.
-    pub(super) fn crew_card_settled(&self, id: &str, now: f64) -> bool {
+    /// Whether the card of `id` was seen and has stood where it is in `list` for a moment.
+    pub(super) fn crew_card_settled(&self, list: &str, id: &str, now: f64) -> bool {
         let stood = &self.crew_ui.approval.stood;
+        if stood.looks.is_none() {
+            return true;
+        }
         let since = stood.since.get(&self.crew_card_seen(id));
-        !stood.looked || since.is_some_and(|at| !(0.0..SETTLE_SECS).contains(&(now - at)))
+        since.is_some_and(|at| is_over(*at, now)) && stood.places.stands_since(list, id).is_none_or(|at| is_over(at, now))
+    }
+
+    /// Whether the buttons of a card say that it is too early. One whose place is not known yet was
+    /// not drawn before. What the very first look finds is no news to anybody.
+    pub(super) fn crew_card_settles(&self, list: &str, id: &str) -> bool {
+        let stood = &self.crew_ui.approval.stood;
+        stood.looks.is_some_and(|[before, now]| {
+            before < now && (stood.places.stands_since(list, id).is_none() || !self.crew_card_settled(list, id, now))
+        })
     }
 }
 
-/// A press on the card of the request or the question `id`.
-pub(super) fn aimed(
+/// The buttons of one card: which request or question it is, in which list, and whether it still
+/// settles there.
+#[derive(Clone, Debug)]
+pub(super) struct Aim {
+    list: String,
     id: String,
-    press: impl Fn(&mut State) + 'static,
-) -> impl Fn(&mut State, &mut rune::Tx) + 'static {
-    move |s: &mut State, tx: &mut rune::Tx| {
-        if s.crew_card_settled(&id, tx.clock()) {
-            press(s);
-        } else {
-            log::info!("[crew.approvals] a press came before the card had stood long enough");
+    pub settles: bool,
+}
+
+impl Aim {
+    pub fn at(s: &State, list: &str, id: &str) -> Self {
+        Self { list: list.to_owned(), id: id.to_owned(), settles: s.crew_card_settles(list, id) }
+    }
+
+    /// `press`, once the card has stood for a moment.
+    pub fn press<F: Fn(&mut State) + 'static>(&self, press: F) -> impl Fn(&mut State, &mut rune::Tx) + 'static + use<F> {
+        let Self { list, id, .. } = self.clone();
+        move |s: &mut State, tx: &mut rune::Tx| {
+            if s.crew_card_settled(&list, &id, tx.clock()) {
+                press(s);
+            } else {
+                log::info!("[crew.approvals] a press came before the card had stood long enough");
+            }
         }
+    }
+
+    /// How a control looks that is no `ui::Button`.
+    pub fn opacity(&self) -> f32 {
+        if self.settles { ui::base::button::SETTLING_OPACITY } else { 1.0 }
     }
 }

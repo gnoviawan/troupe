@@ -9,6 +9,9 @@ use model::crew_requests::ApprovalRequest;
 use super::approvals::Sent;
 use crate::State;
 
+/// Where the chat's own prompt stands (`card_places`).
+pub(crate) const PROMPT: &str = "permission-dock";
+
 /// What a chat of the crew asks the user now.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Ask<'a> {
@@ -139,7 +142,7 @@ impl State {
     /// has the same pause, and until the host's list has the answer it does not ask again.
     pub(crate) fn crew_prompt_step(&mut self, event: Event) {
         if let Event::RespondPermission(id, option) = &event {
-            if !self.crew_card_settled(id, self.now) {
+            if !self.crew_card_settled(PROMPT, id, self.now) {
                 log::info!("[crew.approvals] a press came before the prompt had stood long enough");
                 return;
             }

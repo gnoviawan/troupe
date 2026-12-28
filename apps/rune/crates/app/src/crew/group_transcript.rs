@@ -247,7 +247,10 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     let asks = ui::workspace::swapped("crew-group-asks", super::approval_card::shapes(s));
     // The talk opens at the "New" line, so the line does not grow in either.
     let news = ui::workspace::swapped("crew-group-new", s.crew_ui.rooms.reads.lines());
-    if asks || news {
+    // While a card waits it is pressed where it is drawn, so an answer above it lands at once too.
+    // So do the words that it held.
+    let held = ui::workspace::swapped("crew-group-held", s.crew_ui.rooms.held());
+    if asks || news || held || room.room.keeps_words() {
         content = content.instant_changes();
     }
     content = content
