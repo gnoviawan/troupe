@@ -32,6 +32,8 @@ import kotlinx.coroutines.launch
  * - [connectors] are the MCP servers of this host: the list, the catalog, installs and sign-ins.
  *   [actions] and [switches] start chats with the ones that are on.
  * - [switches] moves a running chat to another agent; [handoff] builds what the new agent reads.
+ * - [accounts] has the logins of each provider and how much of them is left, [limits] says when a
+ *   chat ran out, and [moves] goes on with another account.
  *
  * The wiring that is not obvious: the picker's per-chat controls are fed by the transcript's live
  * events and history pages (they are not in `SessionControls`' own stream), the prompt queue is
@@ -106,6 +108,12 @@ class HostDomain(
         idFactory = idFactory,
         connectors = connectorList,
     )
+
+    val accounts: AccountsRepository = AccountsRepository(link, agents, picker, clock, idFactory)
+
+    val limits: ChatLimits = ChatLimits(transcript, chats, agents, accounts, scope, clock)
+
+    val moves: AccountMoves = AccountMoves(link, accounts, agents, chats, transcript, actions, limits, scope, idFactory)
 
     init {
         scope.launch {

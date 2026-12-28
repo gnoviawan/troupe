@@ -92,6 +92,7 @@ class FakeHostLink : HostLink {
 
     override suspend fun <P, R> command(method: WsMethod<P, R>, payload: P, commandId: CommandId): WsResult<R> {
         calls += Call(method.type.value, payload, commandId.value)
+        holds[method.type.value]?.await()
         return dispatch(method, payload)
     }
 
