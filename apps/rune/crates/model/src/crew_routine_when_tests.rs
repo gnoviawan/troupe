@@ -172,3 +172,22 @@ fn a_schedule_has_a_short_form_for_the_week_view() {
     }
     assert_eq!(of(&json!({"kind": "app_items"})), (None, "Custom".to_owned()));
 }
+
+#[test]
+fn dates_that_short_months_do_not_have_are_named() {
+    for (expr, said) in [
+        ("0 8 31 * *", Some("Skipped in months without a 31st.")),
+        ("0 8 30 * *", Some("Skipped in months without a 30th.")),
+        ("0 8 29 * *", Some("Skipped in months without a 29th.")),
+        ("0 8 1,31 * *", Some("The 31st is skipped in months without it.")),
+        ("0 8 15,30,31 * *", Some("The 30th and 31st are skipped in months without them.")),
+        ("0 8 28 * *", None),
+        ("0 8 * * *", None),
+        // Outside the picker: twice that day, and months that have the date or do not.
+        ("0 8,17 31 * *", Some("Skipped in months without a 31st.")),
+        ("0 8 31 1,3 *", None),
+        ("0 8 30 1,2 *", Some("Skipped in months without a 30th.")),
+    ] {
+        assert_eq!(When::parse(&cron(expr)).skipped().as_deref(), said, "{expr}");
+    }
+}

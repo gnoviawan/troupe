@@ -348,7 +348,7 @@ impl State {
         } else if ideas.settings.dialog.is_some() {
             super::look_dialog::close(self);
         } else if ui.routines.dialog.is_some() {
-            super::routine_dialog::close(self);
+            super::routine_dialog::leave(self);
         } else if ui.routines.panel.is_some() {
             super::routine_panel::close(self);
         } else if ui.groups.draft.is_some() {

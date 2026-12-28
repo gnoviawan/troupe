@@ -158,15 +158,19 @@ impl CrewRoutine {
         once && gone && !self.proposed && !self.armed
     }
 
-    /// When it runs: plain words where the schedule has them, else the host's label.
+    /// When it runs: plain words where the schedule has them, else the host's label. A date that
+    /// short months do not have is said behind it.
     #[must_use]
     pub fn when_words(&self, zone: &str, at: impl Fn(i64) -> String) -> String {
-        let words = if self.is_event() {
-            event::row_words(&self.when, &self.when_label, zone)
-        } else {
-            When::parse(&self.when).words(zone, at)
-        };
-        words.unwrap_or_else(|| self.when_label.clone())
+        if self.is_event() {
+            return event::row_words(&self.when, &self.when_label, zone).unwrap_or_else(|| self.when_label.clone());
+        }
+        let when = When::parse(&self.when);
+        let words = when.words(zone, at).unwrap_or_else(|| self.when_label.clone());
+        match when.skipped() {
+            Some(skipped) => format!("{words} · {}", skipped.trim_end_matches('.')),
+            None => words,
+        }
     }
 }
 

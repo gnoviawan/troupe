@@ -62,3 +62,20 @@ fn a_skipped_minute_is_stepped_over() {
 fn a_real_minute_is_kept() {
     assert_eq!(moment_toward(minute(noon()), noon() - DAY), Some(noon()));
 }
+
+#[test]
+fn a_schedule_is_counted_over_the_days_and_months_that_have_it() {
+    let next = |expr: &str, now: i64| {
+        let when = When::parse(&serde_json::json!({"kind": "cron", "expr": expr, "timezone": "UTC"}));
+        slots(&when, now, 2).into_iter().map(|at| slot(at, now)).collect::<Vec<_>>()
+    };
+    // Noon on Thursday 17 December.
+    let now = noon();
+    assert_eq!(next("0 8 * * *", now), ["Tomorrow 08:00", "Sat 08:00"]);
+    assert_eq!(next("30 15 * * 1-5", now), ["Today 15:30", "Tomorrow 15:30"]);
+    assert_eq!(next("0 9 * * 0,3", now), ["Sun 09:00", "Wed 09:00"]);
+    assert_eq!(next("0 8 31 * *", now), ["31 Dec 08:00", "31 Jan 2027 08:00"]);
+    let august = moment_ms(Minute { year: 2026, month: 8, day: 31, hour: 12, minute: 0 }).expect("a real minute");
+    assert_eq!(next("0 8 31 * *", august), ["31 Oct 08:00", "31 Dec 08:00"], "September and November have none");
+    assert!(next("0 8-17 * * *", now).is_empty(), "only the host counts what the picker cannot say");
+}

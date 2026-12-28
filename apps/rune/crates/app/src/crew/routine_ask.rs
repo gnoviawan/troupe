@@ -15,7 +15,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use super::routine_commands::words;
-use super::routines::Act;
+use super::routines::{Act, RoutinesUi};
 use super::schedule::small;
 use crate::State;
 use crate::ids::now_ms;
@@ -28,16 +28,60 @@ pub(crate) enum AskNote {
     Failed(String),
 }
 
+/// Whose sentence box it is. Each keeps its own words while another one is on screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum AskOf {
+    /// Schedule's, whose foot picks a member.
+    #[default]
+    Schedule,
+    /// The one on this member's Routines tab.
+    Member(String),
+}
+
+/// A sentence on its way to its member: the request, and the words it was sent with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Asking {
+    tag: u64,
+    sentence: String,
+}
+
+/// A box that is not on screen, with its words.
+pub(crate) struct KeptAsk {
+    member: Option<String>,
+    text: TextEdit,
+    note: Option<AskNote>,
+    asking: Option<Asking>,
+}
+
+impl RoutinesUi {
+    /// Put the box of `of` on screen and keep the words of the one that was.
+    fn hold_ask(&mut self, of: AskOf) {
+        if self.ask_of == of {
+            return;
+        }
+        let was = std::mem::replace(&mut self.ask_of, of);
+        let left = KeptAsk {
+            member: self.ask_member.take(),
+            text: std::mem::take(&mut self.ask),
+            // Its answer comes while another box is on screen, so this one is not held up by it.
+            note: self.ask_note.take().filter(|note| *note != AskNote::Sending),
+            asking: self.asking.take(),
+        };
+        if !left.text.text.trim().is_empty() {
+            self.asks.insert(was, left);
+        }
+        if let Some(kept) = self.asks.remove(&self.ask_of) {
+            (self.ask_member, self.ask, self.ask_note, self.asking) = (kept.member, kept.text, kept.note, kept.asking);
+        }
+    }
+}
+
 impl State {
-    /// The sentence box belongs to one member: another member starts with an empty one.
+    /// The sentence box of a member's Routines tab, with what was typed there before.
     pub(crate) fn hold_ask_for(&mut self, member: &str) {
         let ui = &mut self.crew_ui.routines;
-        if ui.ask_member.as_deref() != Some(member) {
-            ui.ask_member = Some(member.to_owned());
-            ui.ask = TextEdit::default();
-            ui.ask_note = None;
-            ui.asking = None;
-        }
+        ui.hold_ask(AskOf::Member(member.to_owned()));
+        ui.ask_member = Some(member.to_owned());
     }
 
     pub(crate) fn ask_for_routine(&mut self, member: &str) {
@@ -51,10 +95,10 @@ impl State {
         self.crew_ui.routines.ask_note = Some(AskNote::Sending);
         let sent = self.routine_command(
             "crew_routine_ask",
-            json!({"memberId": member, "text": text}),
+            json!({"memberId": member, "text": &text}),
             Act::Ask(member.to_owned()),
         );
-        self.crew_ui.routines.asking = Some(sent);
+        self.crew_ui.routines.asking = Some(Asking { tag: sent, sentence: text });
     }
 
     /// Who the box on Schedule sends to: the one picked there, else the member last used on
@@ -64,11 +108,15 @@ impl State {
         held.and_then(|id| self.crew.members.iter().find(|m| m.id == *id)).or_else(|| self.crew.ask_target())
     }
 
-    /// Schedule came on screen: its box starts on the member last used, without words that were
-    /// typed for another.
+    /// Schedule came on screen: its box has the words that were typed there, for the member picked
+    /// there. An empty one starts on the member last used.
     pub(crate) fn enter_schedule(&mut self) {
-        if let Some(id) = self.crew.ask_target().map(|m| m.id.clone()) {
-            self.hold_ask_for(&id);
+        let last = self.crew.ask_target().map(|m| m.id.clone());
+        let ui = &mut self.crew_ui.routines;
+        ui.hold_ask(AskOf::Schedule);
+        if ui.ask.text.trim().is_empty() && ui.ask_member != last {
+            ui.ask_member = last;
+            ui.ask_note = None;
         }
     }
 
@@ -91,16 +139,24 @@ impl State {
             Err(e) => AskNote::Failed(words(e)),
         };
         let ui = &mut self.crew_ui.routines;
-        if ui.asking != Some(tag) {
-            return;
+        let on_screen = (&mut ui.ask, &mut ui.ask_note, &mut ui.asking);
+        let kept = ui.asks.values_mut().map(|kept| (&mut kept.text, &mut kept.note, &mut kept.asking));
+        let sent_from = std::iter::once(on_screen)
+            .chain(kept)
+            .find(|(_, _, asking)| matches!(asking, Some(asking) if asking.tag == tag));
+        let Some((text, said, asking)) = sent_from else { return };
+        let Some(Asking { sentence, .. }) = asking.take() else { return };
+        // Words typed since are for another routine, and this answer is not about them.
+        if text.text.trim() == sentence {
+            if result.is_ok() {
+                text.clear();
+            }
+            *said = Some(note);
         }
-        ui.asking = None;
         if result.is_ok() {
-            let sentence = ui.ask.text.trim().to_owned();
-            ui.ask.clear();
             ui.asked.insert(member.to_owned(), (sentence, now_ms()));
         }
-        ui.ask_note = Some(note);
+        ui.asks.retain(|_, kept| !kept.text.text.trim().is_empty());
     }
 }
 

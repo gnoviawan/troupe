@@ -213,9 +213,9 @@ mod routine_panel;
 mod routine_parts;
 mod routine_scenes;
 pub use routine_scenes::{
-    about_phone_scene, dialog_changed_scene, dialog_custom_scene, dialog_late_scene,
-    dialog_new_scene, dialog_off_scene, dialog_proposal_scene, dialog_rename_scene, marker_detailed_scene,
-    marker_simple_scene, once_failed_scene, panel_scene, panel_sign_in_scene, routine_delete_scene,
+    about_phone_scene, dialog_changed_scene, dialog_custom_scene, dialog_late_date_scene, dialog_late_scene,
+    dialog_new_scene, dialog_off_scene, dialog_proposal_scene, dialog_rename_scene, dialog_throw_away_scene,
+    marker_detailed_scene, marker_simple_scene, once_failed_scene, panel_late_date_scene, panel_scene, panel_sign_in_scene, routine_delete_scene,
     routines_empty_scene, routines_failing_scene, routines_paused_scene,
     routines_proposal_scene, routines_scene, routines_unsupported_scene, today_all_scene,
     today_columns_scene,
@@ -226,7 +226,7 @@ mod schedule_daily;
 mod schedule_scenes;
 pub use schedule_scenes::{
     activity_failed_scene, activity_needs_you_scene, activity_no_match_scene, activity_scene, activity_search_scene,
-    activity_times_scene, schedule_all_scene, schedule_empty_scene, schedule_failed_scene, schedule_scene,
+    activity_times_scene, activity_unread_scene, schedule_all_scene, schedule_empty_scene, schedule_failed_scene, schedule_scene,
 };
 mod scenes;
 pub use scenes::{
@@ -317,7 +317,7 @@ impl State {
         self.crew_ui.from_code = None;
         if mode == WorkspaceMode::Crew {
             routine_panel::close(self);
-            routine_dialog::close(self);
+            routine_dialog::put_aside(self);
         }
         let code_tab = self.active_code_tab_id();
         log::info!("[crew] switch to {mode:?}");

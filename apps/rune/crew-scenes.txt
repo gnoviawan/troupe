@@ -42,6 +42,7 @@ crew-activity-needs-you
 crew-activity-no-match
 crew-activity-search
 crew-activity-times
+crew-activity-unread
 crew-approval-chat
 crew-approval-command
 crew-approval-command-today
@@ -191,6 +192,8 @@ crew-question-light
 crew-rail 1440x900
 crew-rail-folded 1440x900
 crew-rail-phone 390x844 320x640
+crew-routine-31st
+crew-routine-31st-saved
 crew-routine-app
 crew-routine-app-details 1440x900 390x844 320x640
 crew-routine-app-edit 1440x900 390x844 320x640
@@ -210,6 +213,7 @@ crew-routine-panel
 crew-routine-proposal
 crew-routine-rename
 crew-routine-sign-in
+crew-routine-throw-away
 crew-routines
 crew-routines-empty
 crew-routines-failing

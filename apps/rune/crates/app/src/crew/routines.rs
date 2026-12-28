@@ -14,7 +14,7 @@ use ui::overlay::ToastKind;
 use super::about_state::{AboutTab, MemoryStatus, memory_failure};
 use super::members::Call;
 use super::routine_app::needs_run;
-use super::routine_ask::AskNote;
+use super::routine_ask::{AskNote, AskOf, Asking, KeptAsk};
 use super::routine_commands::{TIME_PASSED, words};
 use super::routine_draft::{Draft, Field};
 use crate::State;
@@ -109,16 +109,18 @@ pub(crate) struct RoutinesUi {
     pub ask: TextEdit,
     pub(super) ask_member: Option<String>,
     pub ask_note: Option<AskNote>,
-    /// The request the box waits for. Leaving the member gives it up, so a late answer does not
-    /// take words typed since.
-    pub(super) asking: Option<u64>,
+    /// The sentence the box waits for an answer to.
+    pub(super) asking: Option<Asking>,
+    /// Which box that is, and the words in the others.
+    pub(super) ask_of: AskOf,
+    pub(super) asks: BTreeMap<AskOf, KeptAsk>,
     /// The sentence each member was last sent and when, until a proposal answers it.
     pub(super) asked: BTreeMap<String, (String, f64)>,
     /// The sentence each proposed routine answers, to quote over it.
     sentences: BTreeMap<String, String>,
     pub dialog: Option<Draft>,
-    /// Dialogs left for an app's page, each to open again where it was.
-    parked: Vec<Draft>,
+    /// Dialogs left for an app's page or with their own, each to open again where it was.
+    pub(super) parked: Vec<Draft>,
     /// The routine whose panel is open.
     pub panel: Option<String>,
     /// The routine row whose menu is open.
@@ -158,6 +160,11 @@ impl RoutinesUi {
         if self.list.status != Status::Ready {
             self.list.status = Status::Loading;
         }
+    }
+
+    /// Something typed here is not on the host: an open form, one that was put aside, or a sentence.
+    pub fn unsaved(&self) -> bool {
+        self.dialog.is_some() || !self.parked.is_empty() || !self.ask.text.trim().is_empty() || !self.asks.is_empty()
     }
 
     pub fn runs(&self, of: &RunsOf) -> Option<&Runs> {
@@ -207,7 +214,7 @@ impl RoutinesUi {
 
     /// The open dialog, when the request `tag` answers is its own.
     pub(super) fn dialog_of(&mut self, tag: u64) -> Option<&mut Draft> {
-        self.dialog.as_mut().filter(|draft| draft.saving.is_some() && draft.sent == tag)
+        self.dialog.as_mut().filter(|draft| draft.waits_for(tag))
     }
 
     /// A run started, reached its chat or ended. A list that is on screen is read again; the
@@ -472,14 +479,22 @@ impl State {
         }
     }
 
-    /// The dialog was left for an app's page. What it holds waits for the same routine, or for the
-    /// next new one of its member.
+    /// The dialog was left for an app's page, or its own went. What it holds waits for the same
+    /// routine, or for the next new one of its member.
     pub(super) fn park_routine(&mut self, draft: Option<Draft>) {
         let Some(draft) = draft else { return };
-        log::info!("[crew.routines] keeping the open routine while its app is set up");
-        let how = if draft.routine.is_none() { "Start a new routine" } else { "Open the routine again" };
+        log::info!("[crew.routines] keeping the routine that was open");
+        let how = match &draft.routine {
+            Some(_) => "Open the routine again".to_owned(),
+            None => format!("Start a new routine for {}", self.crew_name(&draft.member)),
+        };
         let words = format!("{how} to go on where you were.");
+        // A save on the wire needs them only if it is refused, and says so then.
+        let saving = draft.saving.is_some();
         self.crew_ui.routines.parked.push(draft);
+        if saving {
+            return;
+        }
         self.toasts.push(self.now, ToastKind::Info, "Your changes are kept", Some(words.as_str()));
     }
 

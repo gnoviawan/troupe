@@ -107,6 +107,7 @@ impl Go {
     }
 
     fn run(&self, s: &mut State) {
+        s.leave_activity_by_row();
         match self {
             Go::Member(id, turn) => {
                 s.open_member_here(id);
@@ -279,7 +280,10 @@ fn button(s: &State, t: &'static Tokens, entry: &Row, title: &str, phone: bool) 
         What::Failed(run) => {
             member(s, run)?;
             let fix = Fix::of(s, run)?;
-            Some(build(&fix.words(s)).on_press(move |s: &mut State| fix.run(s)))
+            Some(build(&fix.words(s)).on_press(move |s: &mut State| {
+                s.leave_activity_by_row();
+                fix.run(s);
+            }))
         }
         _ => None,
     }
