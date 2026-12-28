@@ -3,6 +3,7 @@ package dev.usetroupe.android.ui
 import dev.usetroupe.android.core.data.domain.PermissionCard
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionCard
+import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.StopResult
@@ -32,6 +33,7 @@ import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.LinkState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -285,6 +287,29 @@ class DecisionsComposerViewModelTest {
         runCurrent()
         assertEquals(listOf("q-1" to listOf("e2e")), ws.questionAnswers)
         assertTrue(vm.composer.value.question?.submitting == true)
+    }
+
+    @Test
+    fun anAnswerThatFailsLateLeavesThePicksOfTheNextQuestion() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        fun question(id: String) = QuestionCard(id, SessionId("c1"), AgentId("agent-1"), "Which one, $id?", listOf(QuestionOption("a", "A"), QuestionOption("b", "B")))
+        ws.transcript("c1", ws.transcriptOf("c1").value.copy(pendingQuestions = listOf(question("q-1"))))
+        val vm = open(ws)
+        val late = CompletableDeferred<Unit>()
+        ws.replies = late
+        ws.questionResult = QuestionResult.Failed("internal", "It broke")
+        vm.onComposer(ComposerEvent.Question(QuestionEvent.Submit))
+        runCurrent()
+
+        ws.transcript("c1", ws.transcriptOf("c1").value.copy(pendingQuestions = listOf(question("q-2"))))
+        runCurrent()
+        vm.onComposer(ComposerEvent.Question(QuestionEvent.Pick("b")))
+        runCurrent()
+        late.complete(Unit)
+        runCurrent()
+        assertEquals("q-2", vm.composer.value.question?.requestId)
+        assertEquals(setOf("b"), vm.composer.value.question?.steps?.single()?.selected)
+        assertEquals(false, vm.composer.value.question?.submitting)
     }
 
     @Test

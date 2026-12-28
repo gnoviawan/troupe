@@ -286,7 +286,7 @@ class ConnectorsViewModel internal constructor(
             ConnectorEvent.AskForAccess -> sessions.askToMakeChanges(host.hostId)
             ConnectorEvent.Manage, ConnectorEvent.Add -> _pages.trySend(event)
             // Only the model of the chat knows what the chat is doing.
-            is ConnectorEvent.RestartChat -> Unit
+            is ConnectorEvent.RestartChat, ConnectorEvent.KeepChat -> Unit
         }
     }
 
@@ -459,12 +459,15 @@ class ConnectorsViewModel internal constructor(
     }
 }
 
-/** [this] with what the open chat's restart needs: only its own model knows what the chat is doing. */
-internal fun ConnectorsUiState.restartable(check: () -> RestartCheck): ConnectorsUiState {
+/**
+ * [this] with what the open chat's restart needs: only its own model knows what the chat is doing. [asks]: a restart
+ * just found work in the background, which [check] can still miss.
+ */
+internal fun ConnectorsUiState.restartable(asks: Boolean, check: () -> RestartCheck): ConnectorsUiState {
     val previous = chat as? ChatConnectorsUi.Previous ?: return this
     if (previous.restart == RestartUi.Restarting) return this
     val restart = when (val now = check()) {
-        is RestartCheck.Ready -> RestartUi.Ready(now.stopsBackgroundWork)
+        is RestartCheck.Ready -> RestartUi.Ready(now.stopsBackgroundWork || asks, asks)
         is RestartCheck.Blocked -> RestartUi.Blocked(now.block.reason)
     }
     return copy(chat = ChatConnectorsUi.Previous(restart))
