@@ -79,7 +79,8 @@
  *   POST /tour/state       {busy, error}
  *
  * alpha-app is seeded as a git repository with one commit (README.md, docs/guide.md, src/main.ts)
- * and an `origin` of https://github.com/troupe-e2e/alpha-app.git; beta-service is no repository.
+ * and an `origin` of https://github.com/troupe-e2e/alpha-app.git; beta-service is no repository
+ * and has an icon in public/favicon.svg.
  *
  * Everything is throwaway (mkdtemp state and workspace). The server never sees the host's
  * GitHub login: GH_CONFIG_DIR points at an empty directory and the server runs the fake `gh`
@@ -153,6 +154,8 @@ const FAKE_AGENT = join(REPO_ROOT, 'tests/e2e/fake-longrun-agent.ts')
 const FAKE_GH = join(REPO_ROOT, 'apps/android/e2e/fake-gh/gh')
 /** What the fake agents read before they answer `initialize` (START_PLAN_FILE). */
 const START_PLAN = join(OUT, 'agent-start.json')
+const PROJECT_ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#ff6600"/><circle cx="16" cy="16" r="7" fill="#fff"/></svg>'
 const GITHUB_REMOTE = 'https://github.com/troupe-e2e/alpha-app.git'
 
 const run = promisify(execFile)
@@ -463,6 +466,10 @@ class Fixture {
     for (const project of SEED.projects)
       await mkdir(join(this.workspace, project.dir), { recursive: true })
     await seedRepo(join(this.workspace, SEED.projects[0].dir))
+    // The icon the server finds for beta-service; alpha-app keeps its letter.
+    const publicDir = join(this.workspace, SEED.projects[1].dir, 'public')
+    await mkdir(publicDir)
+    await writeFile(join(publicDir, 'favicon.svg'), PROJECT_ICON)
     this.gh = await FakeGh.create()
     // An existing host's registry that admits new devices without approval, as the
     // remote-access suite seeds it; a fresh install would hold each pairing for approval.

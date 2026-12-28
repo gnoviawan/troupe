@@ -31,7 +31,7 @@ class HostSnapshotFiles(private val folder: File, private val io: CoroutineConte
         work {
             folder.mkdirs()
             // Whole or not at all: the app can be killed while it writes.
-            val next = File(folder, "${name(hostId)}.new")
+            val next = File(folder, "${fileNameOf(hostId)}.new")
             next.writeText(TroupeJson.encodeToString(HostSnapshot.serializer(), snapshot))
             next.renameTo(file(hostId))
         }
@@ -55,14 +55,14 @@ class HostSnapshotFiles(private val folder: File, private val io: CoroutineConte
         }
     }
 
-    private fun file(hostId: String) = File(folder, "${name(hostId)}.json")
-
-    /** A host id comes from outside and can hold any character. */
-    private fun name(hostId: String): String =
-        MessageDigest.getInstance("SHA-256").digest(hostId.toByteArray()).joinToString("") { "%02x".format(it) }
+    private fun file(hostId: String) = File(folder, "${fileNameOf(hostId)}.json")
 
     companion object {
         /** Out of the phone's backup, like the cached chats. */
         fun create(context: Context): HostSnapshotFiles = HostSnapshotFiles(File(context.noBackupFilesDir, "host_lists"))
     }
 }
+
+/** An id comes from the computer and can hold any character. */
+internal fun fileNameOf(id: String): String =
+    MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).joinToString("") { "%02x".format(it) }

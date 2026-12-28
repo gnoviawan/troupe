@@ -15,15 +15,30 @@ import kotlin.math.roundToInt
  * An untrusted SVG drawn into a square of [px], its `currentColor` in [tint]. Null when it carries
  * anything but shapes ([sanitizeAgentSvg]) or cannot be drawn.
  */
-fun drawSvg(svg: String, px: Int, tint: Color): ImageBitmap? {
-    val safe = sanitizeAgentSvg(svg) ?: return null
-    return runCatching {
-        val coloured = safe.replace(Regex(CURRENT_COLOR, RegexOption.IGNORE_CASE), hex(tint)).withPlainColours()
-        val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
-        SVG.getFromString(coloured).scalable().renderToCanvas(Canvas(bitmap), RenderOptions().viewPort(0f, 0f, px.toFloat(), px.toFloat()))
-        bitmap.asImageBitmap()
-    }.getOrNull()
+fun drawSvg(svg: String, px: Int, tint: Color): ImageBitmap? = sanitizeAgentSvg(svg)?.let { render(it, px, tint) }
+
+/**
+ * An SVG file as a browser shows it in a picture: with its style sheet, the part for the [dark] or the
+ * light theme too, and `currentColor` in black. Null when it carries more than shapes and style, or
+ * cannot be drawn. AndroidSVG fetches nothing and runs nothing.
+ */
+internal fun drawSvgFile(svg: String, px: Int, dark: Boolean): ImageBitmap? {
+    if (NOT_SHAPES.containsMatchIn(svg)) return null
+    val themed = THEME_QUERY.replace(svg) { query -> if ((query.groupValues[1].lowercase() == "dark") == dark) "@media all " else "@media print " }
+    return render(themed, px, Color.Black)
 }
+
+private val NOT_SHAPES = Regex("<\\s*(image|foreignObject|script)\\b|<!ENTITY", RegexOption.IGNORE_CASE)
+
+/** AndroidSVG knows no query for the theme and skips both parts. It draws for `screen`, never for `print`. */
+private val THEME_QUERY = Regex("""@media[^{]*prefers-color-scheme\s*:\s*(dark|light)[^{]*""", RegexOption.IGNORE_CASE)
+
+private fun render(svg: String, px: Int, tint: Color): ImageBitmap? = runCatching {
+    val coloured = svg.replace(Regex(CURRENT_COLOR, RegexOption.IGNORE_CASE), hex(tint)).withPlainColours()
+    val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+    SVG.getFromString(coloured).scalable().renderToCanvas(Canvas(bitmap), RenderOptions().viewPort(0f, 0f, px.toFloat(), px.toFloat()))
+    bitmap.asImageBitmap()
+}.getOrNull()
 
 /** `color(display-p3 0.8 0.8 0.8)`: AndroidSVG knows no such colour, and a shape that names one stays empty. */
 private val WIDE_COLOUR = Regex("""color\(\s*(?:display-p3|srgb)\s+([\d.]+)(%?)\s+([\d.]+)(%?)\s+([\d.]+)(%?)[^)]*\)""", RegexOption.IGNORE_CASE)

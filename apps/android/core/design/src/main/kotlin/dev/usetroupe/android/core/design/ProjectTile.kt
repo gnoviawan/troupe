@@ -1,17 +1,29 @@
 package dev.usetroupe.android.core.design
 
+import android.util.LruCache
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import java.text.BreakIterator
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** How a project looks on its computer: its icon as a `data:` address, and the colour of its letter (`purple`). */
 @Immutable
@@ -39,9 +51,12 @@ val LocalProjectLooks = staticCompositionLocalOf<ProjectLooks> { ProjectLooks.Pl
 fun ProjectTile(projectId: String, name: String, modifier: Modifier = Modifier) {
     val colors = TroupeTheme.colors
     val look = LocalProjectLooks.current.of(projectId)
-    val tint = colors.projectTint(look.color)
-    RowTile(modifier.clearAndSetSemantics {}, ground = tint ?: colors.muted) {
-        run {
+    val picture = projectPicture(look.icon, RowTileSize)
+    val tint = if (picture == null) colors.projectTint(look.color) else null
+    RowTile(modifier.clearAndSetSemantics {}, ground = picture?.ground ?: tint ?: colors.muted) {
+        if (picture != null) {
+            Image(picture.image, contentDescription = null, modifier = Modifier.fillMaxSize().clip(TroupeRadii.TileShape), contentScale = ContentScale.Crop)
+        } else {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(LETTER_GROWS_TO))) {
                 Text(
@@ -80,4 +95,40 @@ private fun TroupeColors.projectTint(name: String?): Color? = when (name) {
     "pink" -> projectAvatarPink
     "orange" -> projectAvatarOrange
     else -> null
+}
+
+/** An icon and what it stands on. */
+private class ProjectPicture(val image: ImageBitmap, val ground: Color)
+
+private data class PictureOf(val icon: String, val px: Int, val dark: Boolean)
+
+/** An icon that was drawn; [picture] is null when it cannot be. */
+private class Drawn(val picture: ProjectPicture?)
+
+/** The icons drawn last, so a list that opens again has them in its first frame. */
+private val drawnIcons = LruCache<PictureOf, Drawn>(64)
+
+@Composable
+private fun projectPicture(icon: String?, size: Dp): ProjectPicture? {
+    if (icon == null) return null
+    val colors = TroupeTheme.colors
+    val key = PictureOf(icon, with(LocalDensity.current) { size.roundToPx() }, colors.isDark)
+    val drawn by produceState(drawnIcons[key], key) {
+        value = drawnIcons[key] ?: Drawn(withContext(Dispatchers.Default) { drawIcon(key, colors) }).also { drawnIcons.put(key, it) }
+    }
+    return drawn?.picture
+}
+
+/**
+ * On the tile of every row, or on the ink of the theme where nobody would see it there: a black mark
+ * on nothing is common, and the dark theme's tile is nearly black.
+ */
+private fun drawIcon(key: PictureOf, colors: TroupeColors): ProjectPicture? {
+    val data = parseDataUrl(key.icon)?.takeIf { it.mime.startsWith("image/") } ?: return null
+    val image = runCatching {
+        data.bytes()?.let { if (data.mime == "image/svg+xml") drawSvgFile(it.decodeToString(), key.px, key.dark) else decodeSampledImage(it, key.px) }
+    }.getOrNull() ?: return null
+    return listOf(colors.muted, colors.foreground)
+        .firstOrNull { image.isSeenOn(it.compositeOver(colors.background)) }
+        ?.let { ProjectPicture(image, it) }
 }

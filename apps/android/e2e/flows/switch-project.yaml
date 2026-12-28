@@ -28,6 +28,9 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Show"
     timeout: 10000
+# beta-service has an icon on the server, alpha-app shows its letter.
+- waitForAnimationToEnd
+- takeScreenshot: switch-project-sheet
 - tapOn:
     text: "(?s)alpha-app.*"
     below: "Show"

@@ -52,6 +52,7 @@ import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.OlderResult
 import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.Project
+import dev.usetroupe.android.core.data.domain.ProjectIcon
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.PromptRoute
@@ -568,6 +569,10 @@ class FakeWorkspace(
     /** The uncommitted changes of each folder. */
     val changes = mutableMapOf<String, MutableStateFlow<GitDiffStat?>>()
     override fun changesIn(folder: String): StateFlow<GitDiffStat?> = changes.getOrPut(folder) { MutableStateFlow(null) }
+
+    /** By project id. */
+    val icons = mutableMapOf<String, MutableStateFlow<ProjectIcon?>>()
+    override fun projectIcon(project: ProjectId): StateFlow<ProjectIcon?> = icons.getOrPut(project.value) { MutableStateFlow(null) }
 
     override val noLayoutYet = MutableStateFlow(false)
     override val newerLayout = MutableStateFlow(false)

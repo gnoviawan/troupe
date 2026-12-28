@@ -2,6 +2,7 @@ package dev.usetroupe.android.session
 
 import dev.usetroupe.android.core.data.domain.HostDomain
 import dev.usetroupe.android.core.data.domain.HostSnapshots
+import dev.usetroupe.android.core.data.domain.ProjectIconStore
 import dev.usetroupe.android.core.data.session.SignInAgents
 import dev.usetroupe.android.core.data.domain.TranscriptCache
 import dev.usetroupe.android.core.data.session.HostSessionManager
@@ -65,6 +66,7 @@ class AppSessions(
     private val manager: HostSessionManager,
     private val cacheFor: (String) -> TranscriptCache?,
     private val snapshots: HostSnapshots,
+    private val projectIcons: ProjectIconStore? = null,
     private val signIns: SignInAgents = SignInAgents(),
     private val scope: CoroutineScope,
     clock: () -> Long = System::currentTimeMillis,
@@ -124,6 +126,7 @@ class AppSessions(
             cacheFor(hostId),
             handoff = HandoffMapping,
             snapshots = snapshots,
+            keptIcons = projectIcons,
             signIns = signIns,
             deviceId = { deviceIdOn(hostId) },
         )
