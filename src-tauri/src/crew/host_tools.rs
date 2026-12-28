@@ -3,8 +3,10 @@
 //!
 //! The host must know that a call is for its own server. A name says nothing:
 //! a user can have a server called `troupe` in the agent's own settings. Only
-//! Claude's adapter says where the server of a call comes from, so a member on
-//! any other agent asks.
+//! Claude's adapter says where the server of a call comes from, so on any other
+//! agent the host answers a request for these tools as it answers every
+//! request. Codex sends none: it goes by the marks of a tool, and these two are
+//! marked closed.
 
 use agent_client_protocol::schema::v1::{McpServer, Meta};
 

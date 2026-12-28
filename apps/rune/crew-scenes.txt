@@ -1,9 +1,13 @@
 # The Crew scenes that rune.yml draws on Linux, one per line and sorted by name.
 # Without sizes a scene is drawn at 1440x900 and 390x844. Sizes after the name replace both.
 # 320 is the narrowest phone, 1024x768 a narrow window with the window's own buttons.
+code-crew-about
+code-crew-activity
+code-crew-approval
 code-crew-collapsed
 code-crew-expanded
 code-crew-first-chat
+code-crew-folded
 code-crew-group
 code-crew-group-settings
 code-crew-groups
@@ -12,9 +16,12 @@ code-crew-home
 code-crew-home-empty
 code-crew-menu
 code-crew-new-group
+code-crew-palette
 code-crew-rail 1440x900
 code-crew-rail-folded 1440x900
+code-crew-settings
 code-crew-work
+code-crew-working
 crew-about
 crew-about-abilities
 crew-about-abilities-empty
@@ -92,7 +99,9 @@ crew-group-draft
 crew-group-empty
 crew-group-empty-rail
 crew-group-failed
+crew-group-left
 crew-group-limit
+crew-group-long-words
 crew-group-mention
 crew-group-menu 390x844
 crew-group-new
@@ -134,7 +143,10 @@ crew-initiative-plan-unknown
 crew-initiative-quiet
 crew-let-go
 crew-looking-around
+crew-member-arrived
+crew-member-days
 crew-member-detailed
+crew-member-doing
 crew-member-menu 390x844 320x640
 crew-member-queued
 crew-member-simple

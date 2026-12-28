@@ -50,6 +50,16 @@ fn seen(db: &Connection, turn: &Turn, chat: &str) -> Result<i64> {
 
 /// See [`RoomStore::goes_on_with`].
 fn goes_on_with(db: &Connection, turn: &Turn, chat: &str) -> Result<Option<Turn>> {
+    if turn.cause == Cause::Cap {
+        // It follows from no single turn, but from the message itself.
+        let is_told: bool = db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM entry WHERE request_id = ?1 AND cause = 'message'
+                 AND chat_turn_id IS NOT NULL AND chat_id = ?2)",
+            params![turn.request_id, chat],
+            |row| row.get(0),
+        )?;
+        return Ok((!is_told).then(|| turn.clone()));
+    }
     if !matches!(turn.cause, Cause::Replies | Cause::Continue) {
         return Ok(None);
     }

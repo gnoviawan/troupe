@@ -32,6 +32,7 @@ mod app_source_view;
 mod app_source_words;
 pub(crate) mod approvals;
 mod approval_card;
+pub(crate) use approval_card::dock_card as approval_dock_card;
 mod approval_contents;
 mod approval_scenes;
 pub use approval_scenes::{
@@ -66,7 +67,11 @@ pub(crate) mod code_hire;
 mod code_hire_brain;
 mod code_hire_page;
 pub(crate) mod code_home;
-pub use code_home::{code_layer, code_page, code_page_phone, code_page_title};
+pub use code_home::code_layer;
+mod code_tab_scenes;
+pub use code_tab_scenes::{code_about_scene, code_activity_scene, code_approval_scene, code_folded_scene, code_palette_scene, code_settings_scene, code_working_scene};
+pub(crate) mod code_tabs;
+mod code_home_parts;
 mod code_home_view;
 mod code_rail;
 pub use code_rail::section as code_rail_section;
@@ -75,6 +80,7 @@ pub use code_scenes::{
     code_first_chat_scene, code_group_scene, code_group_settings_scene, code_groups_scene, code_hire_profile_scene,
     code_home_empty_scene, code_home_scene, code_menu_scene, code_new_group_scene,
 };
+mod doing;
 pub(crate) mod done_alone;
 mod done_alone_view;
 mod editor;
@@ -138,6 +144,7 @@ pub use intro_scenes::{
 mod local_time;
 pub(crate) mod look_dialog;
 mod member_view;
+pub(crate) use member_view::avatar;
 pub(crate) mod members;
 mod message_box;
 mod notices;
@@ -150,6 +157,7 @@ pub(crate) mod offers;
 mod own_rules;
 mod page;
 pub(crate) mod page_swap;
+pub(crate) mod palette_rows;
 mod phone_lists;
 pub(crate) mod pause;
 mod paused_strip;
@@ -212,6 +220,13 @@ pub use scenes::{
 mod rule_sheet;
 mod settings_rail;
 mod shell;
+mod talk;
+mod talk_scenes;
+pub use talk_scenes::{
+    arrived_scene as member_arrived_scene, days_scene as member_days_scene, doing_scene as member_doing_scene, group_left_scene,
+    group_long_words_scene,
+};
+mod talk_seen;
 mod today;
 mod today_ideas;
 mod today_offers;
@@ -275,10 +290,14 @@ impl State {
         }
         self.crew_ui.code_open = None;
         self.crew_ui.from_code = None;
-        self.close_code_page();
+        if mode == WorkspaceMode::Crew {
+            routine_panel::close(self);
+            routine_dialog::close(self);
+        }
         let code_tab = self.active_code_tab_id();
         log::info!("[crew] switch to {mode:?}");
         self.crew.switch(mode, code_tab);
+        self.sort_hires();
         if mode == WorkspaceMode::Code {
             self.restore_code_tab();
         }

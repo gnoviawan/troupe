@@ -305,3 +305,22 @@ async fn agent_idle_window_precedence_setting_then_env_lock_then_operator() {
     reset_agent_idle_window_for_tests();
     assert_eq!(resolved_agent_idle_window().source, "default");
 }
+
+/// The driver knows no turn while the host makes a prompt ready.
+#[tokio::test]
+async fn a_turn_that_is_made_ready_keeps_the_agent() {
+    let manager = Arc::new(AcpManager::new(vec![]));
+    let (agent_id, _record) = quiet_agent(&manager, "agent-starting", &["s1"], false);
+    let (other, _record) = quiet_agent(&manager, "agent-idle", &["s2"], false);
+
+    let turn = manager.starting_turns().begin(&agent_id, "s1", None);
+    let reaped = reap_idle_agents(&manager, Instant::now(), WINDOW).await;
+    assert_eq!(reaped, vec![other]);
+    // A turn that begins after the last probe is seen in the stop itself.
+    assert!(manager.reap_agent(&agent_id).await.is_err());
+    assert_eq!(manager.list_agents(), vec![agent_id.clone()]);
+
+    drop(turn);
+    let reaped = reap_idle_agents(&manager, Instant::now(), WINDOW).await;
+    assert_eq!(reaped, vec![agent_id]);
+}

@@ -810,6 +810,13 @@ async fn tools_list_carries_figcraft_tools_by_name_with_the_canvas_tag() {
             let mut input_schema = definition["inputSchema"].clone();
             if let Some(properties) = input_schema["properties"].as_object_mut() {
                 properties.remove("document");
+                if definition["name"] == "export" {
+                    for option in ["framesPdf", "page"] {
+                        let served = &tool["inputSchema"]["properties"][option];
+                        assert!(served.is_object(), "export takes {option}");
+                        properties.insert(option.to_string(), served.clone());
+                    }
+                }
             }
             assert_eq!(
                 tool["inputSchema"], input_schema,

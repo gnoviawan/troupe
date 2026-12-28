@@ -160,7 +160,7 @@ fn detailed_shows_how_long_a_call_took_once_it_settles() {
         ],
     );
     let mut rt = runtime_with(s, (1440.0, 900.0));
-    let key = "crew-step-time-crew-mia-send";
+    let key = "crew-step-crew-mia-send-time";
     assert_eq!(text_of(&rt, key).as_deref(), Some("Working"));
     rt.update(|s, _| {
         s.session.chat.acp.tool_calls.get_mut("crew-mia").unwrap()[0]
@@ -168,7 +168,7 @@ fn detailed_shows_how_long_a_call_took_once_it_settles() {
     });
     rt.frame(0.05);
     let time = text_of(&rt, key).expect("a duration");
-    let seconds: f64 = time.trim_end_matches('s').parse().unwrap();
+    let seconds: f64 = time.trim_end_matches(" s").parse().unwrap();
     assert!((2.0..10.0).contains(&seconds), "{time}");
 }
 
@@ -240,7 +240,7 @@ fn a_replying_member_shows_the_working_row() {
     crew::working_scene(&mut s);
     let rt = runtime_with(s, (1440.0, 900.0));
     assert!(present(&rt, "crew-working-crew-mia"));
-    assert!(shows_text(&rt, "Mia is working…"));
+    assert!(shows_text(&rt, "Mia is thinking…"));
     let mut s = State::default();
     crew::simple_scene(&mut s);
     let rt = runtime_with(s, (1440.0, 900.0));
@@ -254,10 +254,10 @@ fn the_desktop_chat_header_has_modes_and_about_but_no_back() {
     let mut rt = runtime_with(s, (1440.0, 900.0));
     assert!(!present(&rt, "crew-member-back"));
     assert!(present(&rt, "crew-mode/0") && present(&rt, "crew-mode/1"));
-    assert!(!shows_text(&rt, "Copy"), "Simple has no Copy rows");
+    assert!(present(&rt, "crew-copy-a2") && !shows_text(&rt, "Copy"), "Copy is an icon");
     tap(&mut rt, "crew-mode/1");
     assert!(rt.state.crew.detailed);
-    assert!(shows_text(&rt, "Copy"), "Detailed keeps them");
+    assert!(present(&rt, "crew-copy-a2") && !shows_text(&rt, "Copy"), "in Detailed too");
     tap(&mut rt, "crew-member-about");
     assert!(present(&rt, "crew-about-page"));
 }

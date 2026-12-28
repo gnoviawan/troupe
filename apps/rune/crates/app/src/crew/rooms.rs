@@ -309,7 +309,7 @@ impl State {
             return false;
         }
         // Code's rail has the groups on every page, and Crew's page there has the hand-offs too.
-        let home = || self.code_page_on().is_some_and(|page| page.kind == super::code_home::Kind::Home);
+        let home = || self.code_home_on();
         let listed = self.in_crew() || !self.crew.groups.is_empty() || home();
         // Members hand work to each other without a group too, and this scope tells of that.
         let any = !self.crew.groups.is_empty() || self.crew.members.len() > 1;

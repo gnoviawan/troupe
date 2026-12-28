@@ -93,7 +93,17 @@ pub(super) fn shapes(s: &State) -> String {
 
 /// One request where a group's turn made it: the member chat's card while it waits, then its line.
 pub(super) fn turn_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> El {
-    if r.is_pending() { chat_card(s, t, r, phone) } else { result_line(s, t, r, phone, Place::Chat) }
+    if !r.is_pending() {
+        return result_line(s, t, r, phone, Place::Chat);
+    }
+    let in_chat = s.crew_member_for_chat(&r.session_id).is_some() || s.work_on_screen() == Some(r.session_id.as_str());
+    let place = if in_chat { Place::Chat } else { Place::Group };
+    chat_card(s, t, r, phone, place)
+}
+
+/// The same card over the message box of a teammate's chat that Crew's reading view does not draw.
+pub(crate) fn dock_card(s: &State, t: &'static Tokens, session: &str, phone: bool) -> Option<El> {
+    s.crew_dock_request(session).map(|r| chat_card(s, t, r, phone, Place::Chat))
 }
 
 fn face(s: &State, t: &Tokens, r: &ApprovalRequest, side: f32) -> El {
@@ -188,12 +198,10 @@ fn today_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -
 
 /// The card in a talk (mockup 14): what is asked, what is in it, then the actions, a hairline
 /// between each.
-fn chat_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> El {
+fn chat_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, place: Place) -> El {
     let c = &t.colors;
     let id = &r.request_id;
     let words = words(s, r);
-    let in_chat = s.crew_member_for_chat(&r.session_id).is_some() || s.work_on_screen() == Some(r.session_id.as_str());
-    let place = if in_chat { Place::Chat } else { Place::Group };
     let body = if editing(s, id) {
         Some(col().w_full().px(10.0).py(10.0).gap(8.0).child(edit_field(s, t, r, phone)))
     } else {

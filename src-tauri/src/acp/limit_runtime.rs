@@ -236,16 +236,14 @@ pub(crate) struct ReopenFailure {
 }
 
 impl ReopenFailure {
-    /// Whether the agent said that it does not have the session. Any other
-    /// answer, a sign-in or a timeout for example, says nothing about the
-    /// session, so it may well be there at the next try.
+    /// Whether no later try can open the session: the agent said that it does
+    /// not have it, or it knows no call to open one. Any other answer, a
+    /// sign-in or a timeout for example, says nothing about the session, so it
+    /// may well be there at the next try.
     pub(crate) fn session_is_gone(&self) -> bool {
-        let is_missing = |error: &str| error.starts_with(ACP_RESOURCE_NOT_FOUND_PREFIX);
-        let answers = [self.resume.as_str(), self.load.as_str()];
-        answers.iter().any(|error| is_missing(error))
-            && answers
-                .iter()
-                .all(|error| is_missing(error) || is_reopen_unsupported(error))
+        [&self.resume, &self.load].into_iter().all(|error| {
+            error.starts_with(ACP_RESOURCE_NOT_FOUND_PREFIX) || is_reopen_unsupported(error)
+        })
     }
 }
 

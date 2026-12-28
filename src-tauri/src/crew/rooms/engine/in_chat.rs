@@ -220,6 +220,18 @@ pub fn helper_works(chat: &str, work: &Arc<WorkTurn>) {
     }
 }
 
+/// The turns the own agent of the member of `chat` works for now: the one of
+/// the chat, and those of the sub-agents inside the agent.
+#[must_use]
+pub fn at_work_in(chat: &str) -> Vec<String> {
+    let Some(rooms) = installed() else {
+        return Vec::new();
+    };
+    let of_chat = rooms.sink.open_work_of_member(chat).map(before_edit);
+    let helpers = rooms.sink.helpers_of(chat);
+    of_chat.into_iter().chain(helpers).collect()
+}
+
 /// [`chat_turn_of`] for a chat whose agent says that it runs `active`.
 #[must_use]
 pub fn work_turn(chat: &str, active: Option<String>) -> Option<String> {

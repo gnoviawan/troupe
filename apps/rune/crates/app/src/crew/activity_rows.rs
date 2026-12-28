@@ -109,10 +109,10 @@ impl Go {
     fn run(&self, s: &mut State) {
         match self {
             Go::Member(id, turn) => {
-                s.open_crew_member(id);
+                s.open_member_here(id);
                 s.jump_to_turn(turn.clone());
             }
-            Go::Chat(id) => s.open_crew_chat(id),
+            Go::Chat(id) => s.open_chat_here(id),
             Go::Work(id) => {
                 s.open_chat_in_place(id);
             }
@@ -166,6 +166,21 @@ fn line(s: &State, t: &'static Tokens, line: &Line, border: bool, phone: bool) -
 
 fn single(s: &State, t: &'static Tokens, entry: &Row, phone: bool) -> El {
     opens(s, t, entry, shape(s, t, entry, None, phone))
+}
+
+/// `entry` in one line, where there are no days to say when.
+pub(super) fn brief(s: &State, t: &'static Tokens, entry: &Row, phone: bool) -> El {
+    let ended = local_time::ended(entry.at, crate::ids::now_ms() as i64);
+    let line = row()
+        .w_full()
+        .min_h(if phone { 52.0 } else { 40.0 })
+        .py(6.0)
+        .gap(12.0)
+        .items_center()
+        .child(face(s, t, entry))
+        .child(second(entry.what.title(&name(s, entry)), t.colors.foreground, phone).grow(1.0).min_w(0.0))
+        .child(time(t, ended, phone).shrink_by(0.0));
+    opens(s, t, entry, line)
 }
 
 /// One of the rows an opened line stands for: they read the same, so it says what each one did.
@@ -264,7 +279,7 @@ fn button(s: &State, t: &'static Tokens, entry: &Row, title: &str, phone: bool) 
         What::Failed(run) => {
             member(s, run)?;
             let fix = Fix::of(s, run)?;
-            Some(build(fix.label()).on_press(move |s: &mut State| fix.run(s)))
+            Some(build(&fix.words(s)).on_press(move |s: &mut State| fix.run(s)))
         }
         _ => None,
     }

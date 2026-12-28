@@ -593,12 +593,12 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `list_sessions` | read | Lists the sessions the agent reports (`session/list`). Optional `projectId`, `cwd` and `cursor`. On the web `/ws` carrier (including view-only peers) a supplied `cwd` is canonicalized — it must exist; `..` and symlinks cannot walk out — and is accepted only when the resolved path sits inside a registered project's canonical root (both sides are canonicalized and compared component-wise). With `projectId`, that project only; without `projectId`, any registered project. If `cwd` is omitted, the host uses the named project or the host default. Desktop IPC still takes `cwd` as the listing folder. |
 | `register_discovered_session` | command | Persists metadata for an agent-owned session that `list_sessions` returned. |
 | `import_agent_session` | command | Imports a session another client created, such as a Claude Code chat. Payload: `agentId`, `sessionId`, `cwd`, optional `title`, `updatedAt` (ms) and `projectId`. The host registers the session, captures the history that ACP `session/load` replays into the durable log, then closes the agent session. The reply carries the session metadata. Errors: `duplicate` when the id is already in the chat history or an import of it is running; `unsupported` when the request is invalid, the agent replays no history or the session cannot be saved; any other agent error (such as `not_implemented`, `not_found` or `agent_auth_required`) keeps its mapped code. Open the imported chat with `resume_session`, or with `load_session` for an agent without `session/resume`. |
-| `delete_agent_session` | idempotent | Asks the agent to delete one of its sessions. |
+| `delete_agent_session` | idempotent | Asks the agent to delete one of its sessions. Refused with `not_the_personal_chat` for a crew member's chat that is not its personal one, before the agent hears of it. |
 | `dispose_ephemeral_session` | command | Disposes a backend-ephemeral session, such as a warm-pool or utility session. |
 | `promote_session` | command | Turns an ephemeral session into a durable one, so its first real prompt persists. |
 | `send_prompt` | command | Starts a prompt turn. `turnId` is the `command_id`. The reply is the stop reason or a receipt. `CREW_CANNOT_ASK_FIRST` when a crew member that has to ask first, by its own setting or by that of a group it still works for, cannot be put in a mode that asks (see [Members that ask first](#members-that-ask-first)). `TURN_STOPPED_BEFORE_SENT` when `cancel_prompt` came while the host was still getting the chat ready: the agent never got the prompt and nothing is recorded. A resend of a `turnId` in that time waits, and gets the same refusal when the first try is refused. A stopped `turnId` is never sent: a later resend gets `TURN_STOPPED_BEFORE_SENT` too (the host remembers the last 64 until it restarts). |
 | `cancel_prompt` | idempotent | Cancels the running turn of a session, or the one that is about to start: a `send_prompt` the host is still getting ready is then not sent. |
-| `steer_prompt` | command | Sends user input into the session's running turn (`_session/steering`) without opening a turn. Payload `{agentId, sessionId, text \| content, steerId?}`. Replies `{outcome: "injected"}`, or `{outcome: "promptRequired", reason}` when no turn runs (the client sends it as a prompt). `unsupported` for an agent that does not advertise `_meta.steering.supported`. On `injected` the host records `user_steer` before the agent's next event of the session. |
+| `steer_prompt` | command | Sends user input into the session's running turn (`_session/steering`) without opening a turn. Payload `{agentId, sessionId, text \| content, steerId?}`. Replies `{outcome: "injected"}`, or `{outcome: "promptRequired", reason}` when no turn runs (the client sends it as a prompt). `unsupported` for an agent that does not advertise `_meta.steering.supported`. On `injected` the host records `user_steer` before the agent's next event of the session. A crew member's chat that is not its personal one refuses with `not_the_personal_chat`. |
 | `stop_subagent` | idempotent | Stops one subagent of a chat: `session/cancel` for its child session when the agent offers a stop. Replies `{ outcome: "sent" \| "already_ended" }`; `not_found` or `unsupported` otherwise. |
 | `subagent_settings_get` | read | The orchestrated sub-agent settings: `{ enabled, maxRunning, maxDepth, profiles: [{ id, agentId, agentName, enabled, model, mode, configOptions, approvals, description, implicit }] }`. `agents` is always `[]`, kept so a 0.5.x client does not crash; it goes in 0.7.0. `profiles` lists the stored profiles in the user's order, then an implicit default (`implicit: true`, `id` and `agentId` both the agent's listing key) for each launchable agent that no stored profile points at. `agentName` is `null` when the profile's agent is not installed. `model`, `mode` and `description` are `null` when unset, and `approvals` is `ask` or `allowAll`. Open to view-only peers; `unsupported` on a host without the engine. |
 | `subagent_settings_set` | idempotent | Payload: `{ enabled?, maxRunning?, maxDepth?, deleteProfiles?: [id], upsertProfiles?: [{ previousId?, profile }] }`, where `profile` has the view's fields without `agentName` and `implicit`. An omitted field keeps its value. The host applies the gates, then the deletes, then the upserts. A delete of an unknown id does nothing. An upsert replaces the whole profile that `previousId` names (a stored or implicit profile, which must exist), else the stored profile with the same `id`, else it appends. The host trims each `id` and maps a bare installed agent id to its `acp-registry:` listing key. Replies the new view. `VALIDATION_ERROR` for an unknown field (the removed `agents`, `models` and `descriptions` included), an out-of-bounds value, two profile ids that differ only by ASCII case, a profile id that is another agent's listing key ignoring ASCII case, a malformed id, or a blank model, mode or description. A refused call changes nothing. One connection's settings reads and writes run in the order sent. From a device that may not approve, a patch that lets a sub-agent ask less is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). |
@@ -2191,8 +2191,9 @@ A member can have several chats. Each is for one place, and the place of a chat 
 - The host owns all of this. A `chats` in a `crew_member_upsert` is ignored.
 - No chat list has a chat that is not the personal one, also after a restart and after the member was let go. Opened by its id it says `metadata.crew: true`. It is never `unread`, and no push says that it finished. A push for an approval or a question in it is titled with who works where, as in "Raka in Shop team".
 - An ended chat refuses every `send_prompt` with `CREW_CHAT_ENDED`, and the host starts no turn in it either. What its sub-agents still report is dropped.
-- When the group of a chat is deleted, the reply does not wait for the chat. The host stops its agent and deletes it in the background, and goes on with that after a restart. Until then the chat is in no `chats` or `retainedChats` list, and what its agent still asks for goes to the user. A group made later with the same id starts with new chats.
-- While a chat is opened, moved, ended or deleted the host knows it as the member's, so the member's approval policy holds from its first tool call. In a chat of a member who was let go every request goes to the user, also one of a sub-agent whose own profile approves by itself.
+- When the group of a chat is deleted, the reply does not wait for the chat. The host stops its agent, or ends only this chat on an agent that has others too, and deletes it in the background. It goes on with that after a restart. Until then the chat is in no `chats` or `retainedChats` list, and what its agent still asks for goes to the user. A group made later with the same id starts with new chats.
+- While a chat is opened, moved, ended or deleted the host knows it as the member's, so the member's approval policy holds from its first tool call. In a chat of a member who was let go every request goes to the user, also one of a sub-agent whose own profile approves by itself. That does not end with later turns in the member's old personal chat: the host cannot tell there whether a sub-agent is for a new message or goes on with the member's work, so it rather asks too often. A new quick chat follows the profile.
+- An older host does not know these chats. When it writes `crew.json` it drops `placeChats` and what `retainedChats` says beyond the folder, so such a chat stands among the quick chats from then on, also after the host is updated again, and the member gets a new chat for the place.
 
 ### Members that ask first
 
@@ -2332,6 +2333,7 @@ Not covered:
 - A member or a sub-agent whose session names no modes still runs, and the host cannot tell whether it asks.
 - The host goes by what the agent reports before it answers a switch. A switch with no report, or with a late one, counts as done, and a false report can keep a member in the asking mode or hide one that asks less.
 - Without the store of the groups the host cannot tell what a member's chat works for. A turn that goes on with earlier work then asks, also when that work was the member's own, and a device that may not approve cannot loosen the mode of any member's chat.
+- Work the member's agent goes on with by itself after its turn, such as after a background command, gives a native sub-agent more to do like the turn did. Only there a request of that sub-agent that comes before the message is judged by its earlier work.
 - A wake for a sub-agent whose chat turn is not known, such as one an older host started before an update, asks, whatever the chat did since.
 
 A client tells two of these next to the group's setting: "Ask me first" does not hold back a sub-agent whose own definition sets a mode, nor an agent that names no modes.
@@ -2457,17 +2459,28 @@ in the group. It stays that turn:
     chat gives it more.
   - A `subagent_start` one that still works for one of them takes nothing that is for another
     (`busy`).
-  - A native one that runs again after it was done takes any work, and counts for it unless it
-    would then no longer ask. When another sub-agent of the member's own agent started it, that
-    one or the chat may have given it the work, and the host cannot tell which. Then the stricter
-    of the two counts: work begun alone or that the host cannot place, then a group that asks,
-    then the rest. The same goes for one the host lost sight of while it worked, together with
-    what it did until then. So it may ask once too often. A native one that a `subagent_start` one
-    started counts for the work of that one. None of this changes whom the other sub-agent works
-    for.
+  - A native one takes any work. The host learns who gave it from the message the agent
+    reports: the chat, or another sub-agent, also one that did not start it.
+    - One that still runs may do both, so the stricter work counts from then on: work begun
+      alone or that the host cannot place, then a group that asks, then the rest.
+    - One that runs again after it was done counts for the work of the sender, unless it would
+      then no longer ask.
+    - When the agent names no sender, the host goes by the chat and by the sub-agent that
+      started this one, and the stricter of the two counts. The same goes for one the host lost
+      sight of while it worked, together with what it did until then. So it may ask once too
+      often.
+    - Claude does not report a message to a sub-agent that still runs, but shows the call that
+      sent it. When that names no sub-agent by its id, it counts for each one that runs.
+    - One that a `subagent_start` one started counts for the work of that one.
+    - None of this changes whom the sender works for.
   - A `subagent_start` one that was done counts for the turn that gives it more, whatever that
     is for;
 - in the turn that delivers an edited draft (`crew_request_edit`).
+
+A request of a native sub-agent can reach the host before the message that gave it the work.
+So it also asks while the chat runs a turn that asks, or while another native sub-agent of the
+chat works in one, whatever its own work is. Work begun alone is judged as such there too. The
+`turnId` stays that of its own work.
 
 `permission_request` keeps the id of the turn the chat runs. When the host restarted since
 the work began, `turnId` names the turn that goes on with it, which is no group's.
@@ -2576,6 +2589,8 @@ that asks (see [Groups that ask first](#groups-that-ask-first)). Two limits:
   a group's turn left running follows the user's own turn once the user writes to the member.
 - Outside a group nobody asks for others: a member that asks can hand work to a teammate on
   `allowAll`, which then acts without asking. `canAsk` of the member says whom it may ask.
+  The same holds in a group on `allowAll`, where every member may ask every other one and
+  `canAsk` does not count.
 
 Two of the host's own MCP tools, `crew_hand_off` and `crew_routine_propose`, are allowed
 once without the user, before the guard, and leave no entry in `crew_requests`. Each

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use model::acp::Event;
-use model::crew::{self, CrewPage};
+use model::crew::{self, CrewPage, WorkspaceMode};
 use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
@@ -137,11 +137,11 @@ pub(crate) fn memory_failure(error: &WsError) -> MemoryStatus {
 impl State {
     /// The member whose About page is on screen.
     pub(crate) fn about_member_id(&self) -> Option<String> {
-        if !self.crew_ui.about {
-            return None;
+        if self.crew.mode == WorkspaceMode::Code {
+            return self.code_about().map(str::to_owned);
         }
         match &self.crew.crew_page {
-            CrewPage::Member { id } => Some(id.clone()),
+            CrewPage::Member { id } if self.crew_ui.about => Some(id.clone()),
             _ => None,
         }
     }
@@ -150,7 +150,8 @@ impl State {
         if self.crew_ui.role.member.as_deref() != Some(id) {
             self.save_about_role();
         }
-        self.crew_ui.about = true;
+        // Code's About is a tab of its own.
+        self.crew_ui.about |= self.crew.mode == WorkspaceMode::Crew;
         self.crew_ui.about_tab = AboutTab::Job;
         // About is drawn in place of the chat.
         self.session.chat.opens.forget();

@@ -222,6 +222,8 @@ mod crew_code_rail_tests;
 #[cfg(test)]
 mod crew_code_home_tests;
 #[cfg(test)]
+mod crew_code_tabs_tests;
+#[cfg(test)]
 mod crew_approval_settings_tests;
 #[cfg(test)]
 mod crew_fidelity_tests;
@@ -263,6 +265,8 @@ mod crew_page_switch_tests;
 mod crew_shell_tests;
 #[cfg(test)]
 mod crew_rail_tests;
+#[cfg(test)]
+mod crew_talk_tests;
 #[cfg(test)]
 mod crew_transcript_tests;
 mod device_trust;
@@ -1105,7 +1109,6 @@ impl State {
         self.projects_step(projects::Event::SelectProject(id.to_owned()));
         // A project leaves the quick chat view (`leaveQuickChatView`).
         self.leave_quick_view("select-project");
-        self.close_code_page();
         // A member's chat still on its way must not land as a tab of this project.
         self.crew_ui.code_open = None;
         // Directly, without `forget`: keep an open terminal rename as the drawer does on blur.
@@ -1481,6 +1484,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_initiative_poll(tx);
     state.about_tab_poll(tx);
     changed |= state.crew_rooms_tick();
+    let (talk_changed, next_talk) = state.crew_talk_tick(now);
+    changed |= talk_changed;
     state.crew_rooms_keep(tx);
     changed |= state.crew_activity_poll(tx);
     changed |= state.crew_intro_tick();
@@ -1497,6 +1502,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_peek,
         next_hold,
         next_read,
+        next_talk,
         next_html_preview,
         next_worktrees,
         next_prefs,
@@ -1812,6 +1818,11 @@ fn window_spec() -> AppSpec<State> {
             ("crew-work", crew::work_scene),
             ("crew-work-waiting", crew::work_waiting_scene),
             ("code-crew-work", crew::code_work_scene),
+            ("crew-member-doing", crew::member_doing_scene),
+            ("crew-member-days", crew::member_days_scene),
+            ("crew-member-arrived", crew::member_arrived_scene),
+            ("crew-group-long-words", crew::group_long_words_scene),
+            ("crew-group-left", crew::group_left_scene),
             ("crew-chat-group-gone", crew::chat_group_gone_scene),
             ("crew-chat-handoff", crew::chat_hand_offs_scene),
             ("crew-chat-handoff-phone", crew::chat_hand_offs_phone_scene),
@@ -1821,6 +1832,13 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-group", crew::code_group_scene),
             ("code-crew-group-settings", crew::code_group_settings_scene),
             ("code-crew-new-group", crew::code_new_group_scene),
+            ("code-crew-about", crew::code_about_scene),
+            ("code-crew-activity", crew::code_activity_scene),
+            ("code-crew-approval", crew::code_approval_scene),
+            ("code-crew-folded", crew::code_folded_scene),
+            ("code-crew-palette", crew::code_palette_scene),
+            ("code-crew-settings", crew::code_settings_scene),
+            ("code-crew-working", crew::code_working_scene),
         ],
         min_size: Some((360.0, 400.0)),
         ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view)

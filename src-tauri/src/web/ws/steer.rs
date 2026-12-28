@@ -4,7 +4,8 @@
 //! Reply `{ outcome: "injected" }` when the input joined the turn, or
 //! `{ outcome: "promptRequired", reason? }` when no turn was running (the
 //! client then sends it as a prompt). An agent without steering answers
-//! `unsupported`; a session the agent does not own answers `not_found`.
+//! `unsupported`; a session the agent does not own answers `not_found`; a crew
+//! member's chat that is not its personal one answers `not_the_personal_chat`.
 
 use super::*;
 use crate::acp::SteerResult;
@@ -42,6 +43,11 @@ pub(super) async fn handle_steer_prompt(
     };
     match steer_turn(acp, relay, request).await {
         Ok(result) => ok_with_payload(id, &steer_reply(result)),
+        Err(SteerError::NotThePersonalChat) => WsReply::err_with_code(
+            id,
+            crate::crew::NOT_THE_PERSONAL_CHAT,
+            crate::crew::ONLY_THE_HOST_WRITES,
+        ),
         Err(SteerError::NotOwned) => WsReply::err(
             id,
             WsErrorCode::NotFound,

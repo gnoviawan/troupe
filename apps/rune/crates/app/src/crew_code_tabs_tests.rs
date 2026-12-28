@@ -1,0 +1,369 @@
+//! Crew's pages in Code: every press stays in Code, or says that it leaves and leads back.
+
+use model::crew::{CrewPage, WorkspaceMode};
+use model::workspace::CrewTab;
+use rune::{Runtime, TextEdit};
+
+use crate::crew::code_hire::Start;
+use crate::crew::code_tabs::Shown;
+use crate::crew::routines::RunsOf;
+use crate::tests::{present, runtime_with, tap, tap_settled};
+use crate::{crew, State};
+
+const DESKTOP: (f32, f32) = (1440.0, 900.0);
+const PHONE: (f32, f32) = (390.0, 844.0);
+
+fn scene(draw: fn(&mut State)) -> State {
+    let mut s = State::default();
+    draw(&mut s);
+    s
+}
+
+fn says(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements()
+        .iter()
+        .any(|e| !e.exiting && e.text.as_deref() == Some(words))
+}
+
+fn info(rt: &Runtime<State>, key: &str) -> rune::ElementInfo {
+    let found = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting);
+    found.unwrap_or_else(|| panic!("no element keyed {key}"))
+}
+
+fn about(s: &State) -> Option<String> {
+    match s.code_crew_in_front()? {
+        Shown::Page(CrewTab::About { member }) => Some(member.clone()),
+        _ => None,
+    }
+}
+
+#[test]
+fn about_a_teammate_opens_beside_their_chat_and_back_shows_the_chat() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(scene(crew::code_working_scene), size);
+        assert!(says(&rt, "About Mia") && !says(&rt, "Open in Crew"));
+        tap_settled(&mut rt, "code-crew-card-about-button");
+        assert_eq!(rt.state.crew.mode, WorkspaceMode::Code, "{size:?}");
+        assert_eq!(about(&rt.state).as_deref(), Some("mia"), "{size:?}");
+        if size == PHONE {
+            tap(&mut rt, "crew-about-back");
+        } else {
+            assert_eq!(
+                info(&rt, "tab-crew-about").label.as_deref(),
+                Some("About Mia")
+            );
+            tap(&mut rt, "tab-close-crew-about");
+        }
+        assert_eq!(about(&rt.state), None);
+        assert!(present(&rt, "code-crew-card-mia"), "{size:?}");
+    }
+}
+
+#[test]
+fn a_teammate_who_left_takes_their_about_tab_along() {
+    let mut s = scene(crew::code_about_scene);
+    assert_eq!(about(&s).as_deref(), Some("mia"));
+    s.crew_watched(serde_json::json!({"members": []}));
+    assert_eq!(about(&s), None);
+    assert_eq!(s.crew.mode, WorkspaceMode::Code);
+}
+
+#[test]
+fn a_teammates_chat_in_code_is_named_after_them_and_says_what_they_do() {
+    let rt = runtime_with(scene(crew::code_working_scene), DESKTOP);
+    let tab = info(&rt, "tab-chat-crew-mia").label.unwrap_or_default();
+    assert!(tab.starts_with("Mia"), "{tab}");
+    assert!(says(&rt, "Mia is working") && !says(&rt, "Working…"));
+
+    let rt = runtime_with(scene(crew::code_working_scene), PHONE);
+    let job = info(&rt, "phone-member-job").text;
+    assert_eq!(
+        job.as_deref(),
+        rt.state
+            .crew
+            .members
+            .iter()
+            .find(|m| m.id == "mia")
+            .map(|m| m.job.as_str())
+    );
+    assert!(present(&rt, "phone-member-face") && !present(&rt, "phone-project-line"));
+}
+
+#[test]
+fn the_folded_section_still_says_how_many_things_need_you() {
+    let mut rt = runtime_with(scene(crew::code_folded_scene), DESKTOP);
+    assert!(!present(&rt, "crew-member-leo"), "the rows are folded away");
+    assert_eq!(
+        info(&rt, "code-crew-count").label.as_deref(),
+        Some("3 things need you")
+    );
+    rt.update_if(|s, _| {
+        s.crew.code_rail_collapsed = false;
+        true
+    });
+    rt.settle_all();
+    rt.frame(0.1);
+    assert!(present(&rt, "crew-member-leo") && !present(&rt, "code-crew-count"));
+}
+
+#[test]
+fn the_plus_of_crew_stands_over_the_one_of_quick_chats() {
+    let rt = runtime_with(scene(crew::code_groups_scene), DESKTOP);
+    let middle = |key: &str| {
+        let [x, _, w, _] = info(&rt, key).rect;
+        x + w / 2.0
+    };
+    let (crew, chats) = (middle("code-crew-add"), middle("rail-new-quick-chat"));
+    assert!((crew - chats).abs() <= 1.0, "{crew} and {chats}");
+}
+
+#[test]
+fn crews_settings_opened_from_code_lead_back_to_it() {
+    let mut rt = runtime_with(scene(crew::code_home_scene), (1440.0, 1800.0));
+    tap_settled(&mut rt, "code-crew-settings");
+    assert_eq!(
+        (rt.state.crew.mode, &rt.state.crew.crew_page),
+        (WorkspaceMode::Crew, &CrewPage::Settings)
+    );
+    assert_eq!(
+        info(&rt, "crew-settings-back").label.as_deref(),
+        Some("Back to Code")
+    );
+    tap_settled(&mut rt, "crew-settings-back");
+    assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
+    assert_eq!(
+        rt.state.code_crew_in_front(),
+        Some(Shown::Page(&CrewTab::Home)),
+        "where Settings was pressed"
+    );
+
+    // Opened inside Crew, it leads back there.
+    let mut s = rt.state;
+    s.switch_workspace(WorkspaceMode::Crew);
+    s.open_crew_page(CrewPage::Today);
+    s.open_crew_page(CrewPage::Settings);
+    let rt = runtime_with(s, DESKTOP);
+    assert_eq!(
+        info(&rt, "crew-settings-back").label.as_deref(),
+        Some("Back to Crew")
+    );
+}
+
+#[test]
+fn a_hire_in_code_and_one_in_crew_keep_their_own_words() {
+    let name = |s: &State| {
+        s.crew_ui
+            .editor
+            .as_ref()
+            .map(|e| (e.name.text.clone(), e.in_code))
+    };
+    let typed = |s: &mut State, words: &str| {
+        s.crew_ui.editor.as_mut().expect("the form").name = TextEdit::new(words)
+    };
+    let mut s = scene(crew::code_home_scene);
+    s.open_code_hire(Start::Job);
+    typed(&mut s, "Sari");
+    s.switch_workspace(WorkspaceMode::Crew);
+    assert_eq!(name(&s), None, "Crew asks nothing about a hire of Code");
+    s.edit_crew_member(None);
+    typed(&mut s, "Tono");
+    s.switch_workspace(WorkspaceMode::Code);
+    s.crew_code_tick();
+    assert_eq!(name(&s), Some(("Sari".to_owned(), true)));
+    s.switch_workspace(WorkspaceMode::Crew);
+    assert_eq!(name(&s), Some(("Tono".to_owned(), false)));
+}
+
+#[test]
+fn the_scenes_of_the_tabs_draw_on_a_desktop_and_a_phone() {
+    let scenes: [(fn(&mut State), &str); 7] = [
+        (crew::code_approval_scene, "crew-approval-perm-mia"),
+        (crew::code_palette_scene, "cmd-crew-teammate:leo"),
+        (crew::code_about_scene, "crew-about-tab-job"),
+        (crew::code_activity_scene, "crew-activity"),
+        (crew::code_working_scene, "code-crew-card-mia"),
+        (crew::code_home_scene, "code-crew-table"),
+        (crew::code_hire_profile_scene, "crew-hire-dialog"),
+    ];
+    for size in [DESKTOP, PHONE] {
+        for (draw, key) in scenes {
+            let rt = runtime_with(scene(draw), size);
+            assert!(!rt.state.in_crew());
+            assert!(present(&rt, key), "{key} at {size:?}");
+        }
+    }
+}
+
+/// Crew's page on a window tall enough to show all of it.
+fn home() -> Runtime<State> {
+    let mut rt = runtime_with(scene(crew::code_home_scene), (1440.0, 1800.0));
+    rt.settle_all();
+    rt
+}
+
+#[test]
+fn the_table_says_what_a_free_teammate_did_and_which_ai_they_use() {
+    let rt = home();
+    assert!(says(&rt, "Finished Answer the inbox, 5 h ago"));
+    assert!(says(&rt, "Needs you"));
+    assert!(!says(&rt, "Idle") && says(&rt, "Teammates"));
+    let ai = |id: &str| info(&rt, &format!("code-crew-ai-{id}")).text;
+    assert_eq!(ai("mia").as_deref(), Some("Claude"));
+    assert_ne!(
+        ai("leo").as_deref(),
+        Some("assistant"),
+        "an id is no name of an AI"
+    );
+
+    let mut s = scene(crew::code_home_scene);
+    s.crew_ui
+        .routines
+        .fill(RunsOf::Week, &serde_json::json!({"runs": []}));
+    let rt = runtime_with(s, PHONE);
+    assert!(says(&rt, "Free"), "with nothing to tell, on a phone too");
+}
+
+#[test]
+fn crews_page_pauses_the_crew_starts_a_group_and_lists_the_archived_ones() {
+    let mut rt = home();
+    tap_settled(&mut rt, "code-crew-home-more");
+    tap_settled(&mut rt, "code-crew-home-menu-item1");
+    assert!(present(&rt, "crew-pause-tomorrow"), "it asks until when");
+    tap_settled(&mut rt, "crew-pause-cancel");
+
+    tap_settled(&mut rt, "code-crew-groups-archived");
+    assert!(present(&rt, "crew-group-archived-old-shop"));
+    rt.state.crew_ui.groups.archived_open = false;
+    let mut rt = runtime_with(rt.state, (1440.0, 1800.0));
+    tap_settled(&mut rt, "code-crew-groups-add");
+    assert!(rt.state.crew_ui.groups.draft.is_some());
+    assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
+}
+
+#[test]
+fn the_latest_on_crews_page_leads_to_all_of_it_in_code() {
+    let mut rt = home();
+    assert!(present(&rt, "crew-activity-w1"));
+    tap_settled(&mut rt, "code-crew-latest-all");
+    assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
+    assert_eq!(
+        rt.state.code_crew_in_front(),
+        Some(Shown::Page(&CrewTab::Activity))
+    );
+    // A search typed there stays while the page is on screen.
+    rt.state.crew_ui.feeds.activity.search = TextEdit::new("newsletter");
+    let rt = runtime_with(rt.state, DESKTOP);
+    assert_eq!(rt.state.crew_ui.feeds.activity.search.text, "newsletter");
+    assert!(!says(&rt, "Mia finished \u{201c}Answer the inbox\u{201d}"));
+}
+
+#[test]
+fn an_empty_crew_has_one_next_step_and_a_look_at_the_workspace() {
+    let mut rt = runtime_with(scene(crew::code_home_empty_scene), DESKTOP);
+    assert!(says(&rt, "Hire someone") && says(&rt, "Have a look at the Crew workspace"));
+    assert!(!says(&rt, "ROLE.md") && !says(&rt, "Continue"));
+    tap_settled(&mut rt, "code-crew-continue");
+    assert!(present(&rt, "crew-hire-dialog"));
+    assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
+}
+
+#[test]
+fn the_palette_finds_the_crew_and_opens_it_in_the_workspace_on_screen() {
+    let find = |s: State, query: &str| {
+        let mut s = s;
+        s.open_palette(false);
+        s.palette.query = TextEdit::new(query);
+        runtime_with(s, DESKTOP)
+    };
+    let mut rt = find(scene(crew::code_home_scene), "leo");
+    rt.state.palette_key(None);
+    assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
+    assert!(!rt.state.overlays.is_open(crate::palette::KEY));
+    let coming = rt.state.crew_ui.code_open.as_ref();
+    assert_eq!(coming.map(|(id, _)| id.as_str()), Some("leo"));
+
+    let mut rt = find(scene(crew::code_home_scene), "shop");
+    assert!(present(&rt, "cmd-crew-group:old-shop"), "archived ones too");
+    tap(&mut rt, "cmd-crew-group:shop-team");
+    assert_eq!(
+        rt.state.code_crew_in_front(),
+        Some(Shown::Group("shop-team"))
+    );
+
+    let mut s = scene(crew::code_home_scene);
+    s.switch_workspace(WorkspaceMode::Crew);
+    let mut rt = find(s, "shop team");
+    rt.state.palette_key(None);
+    assert_eq!(
+        rt.state.crew.crew_page,
+        CrewPage::Group {
+            id: "shop-team".into()
+        }
+    );
+
+    // A page Code does not have says where it is, and leads back.
+    let mut rt = find(scene(crew::code_home_scene), "schedule");
+    assert!(says(&rt, "Schedule in Crew"));
+    tap(&mut rt, "cmd-crew-schedule");
+    assert!(rt.state.in_crew() && rt.state.page_from_code().is_some());
+}
+
+/// Whether Crew's card and the chat's own prompt ask for Mia's request.
+fn askers(rt: &Runtime<State>) -> (bool, bool) {
+    (
+        present(rt, "crew-approval-perm-mia"),
+        present(rt, "permission-perm-mia"),
+    )
+}
+
+#[test]
+fn a_teammates_request_is_one_card_in_code_and_in_crew() {
+    for size in [DESKTOP, PHONE] {
+        let rt = runtime_with(scene(crew::code_approval_scene), size);
+        assert_eq!(askers(&rt), (true, false), "in Code at {size:?}");
+        assert!(present(&rt, "crew-approval-send-perm-mia"));
+        let [_, _, _, tall] = info(&rt, "crew-approval-perm-mia").rect;
+        assert!(tall > 0.0, "it has its room over the message box");
+        assert!(!says(&rt, "Approval needed"));
+
+        let mut s = rt.state;
+        s.switch_workspace(WorkspaceMode::Crew);
+        s.open_crew_page(CrewPage::Member { id: "mia".into() });
+        let rt = runtime_with(s, size);
+        assert_eq!(askers(&rt), (true, false), "in Crew at {size:?}");
+
+        // A chat shown by its own address has no reading view.
+        let mut s = rt.state;
+        s.open_crew_page(CrewPage::Chat {
+            session_id: "crew-mia".into(),
+        });
+        let rt = runtime_with(s, size);
+        assert_eq!(
+            askers(&rt),
+            (true, false),
+            "in a chat of its own at {size:?}"
+        );
+    }
+}
+
+#[test]
+fn a_request_crews_card_cannot_answer_keeps_the_chats_own_prompt() {
+    // An older host has no ledger.
+    let mut s = scene(crew::code_approval_scene);
+    s.crew_ui.approvals.requests.clear();
+    assert_eq!(askers(&runtime_with(s, DESKTOP)), (false, true));
+
+    // None of its answers is a yes or a no that the card has a button for.
+    let mut s = scene(crew::code_approval_scene);
+    s.crew_ui.approvals.requests[0].options.clear();
+    assert_eq!(askers(&runtime_with(s, DESKTOP)), (false, true));
+
+    // The same request in a chat that is no teammate's.
+    let mut s = scene(crew::code_approval_scene);
+    s.crew.members.clear();
+    s.crew.member_chat = model::crew::MemberChat::Idle;
+    assert_eq!(askers(&runtime_with(s, DESKTOP)), (false, true));
+}

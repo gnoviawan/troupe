@@ -3,10 +3,11 @@
 
 use std::collections::BTreeSet;
 
-use model::crew::CrewPage;
+use model::crew::{CrewPage, WorkspaceMode};
 use model::crew_posts::{by_host, turn_id};
 use rune::TextEdit;
 
+use super::code_tabs::Shown;
 use super::member_view::shown_chat;
 use crate::State;
 
@@ -41,10 +42,21 @@ enum Place {
 
 impl State {
     /// The page that was just opened shows `turn`, once it has read that far back. Without one it
-    /// opens at its end.
+    /// opens at its end, and so does a teammate's chat in Code: its rows are Code's own.
     pub(super) fn jump_to_turn(&mut self, turn: Option<String>) {
-        let page = self.crew.crew_page.clone();
-        self.crew_ui.feeds.activity.jump = turn.map(|turn| Jump { page, turn, pages: 0, found: false });
+        let jump = turn.zip(self.page_in_front());
+        self.crew_ui.feeds.activity.jump = jump.map(|(turn, page)| Jump { page, turn, pages: 0, found: false });
+    }
+
+    /// Crew's page in front of the user, and the group in front in Code.
+    fn page_in_front(&self) -> Option<CrewPage> {
+        if self.crew.mode != WorkspaceMode::Code {
+            return Some(self.crew.crew_page.clone());
+        }
+        match self.code_crew_in_front()? {
+            Shown::Group(id) => Some(CrewPage::Group { id: id.to_owned() }),
+            Shown::Page(_) => None,
+        }
     }
 
     /// A group's page in either workspace shows `turn`, once its conversation is drawn again.
@@ -63,16 +75,19 @@ impl State {
 
     /// `poll`'s step for Activity: a search ends with the page, and a jump goes on.
     pub(crate) fn crew_activity_poll(&mut self, tx: &mut rune::Tx) -> bool {
-        let shown = self.crew.crew_page == CrewPage::Activity;
+        let shown = match self.crew.mode {
+            WorkspaceMode::Code => self.code_activity_on(),
+            WorkspaceMode::Crew => self.crew.crew_page == CrewPage::Activity,
+        };
         let ui = &mut self.crew_ui.feeds.activity;
         if !shown && !(ui.search.text.is_empty() && ui.open.is_empty()) {
             ui.search.clear();
             ui.open.clear();
         }
         let Some(jump) = self.crew_ui.feeds.activity.jump.take() else { return false };
-        // Code shows a group too, and its place in Crew stays another page.
+        // In Code a group can be on screen beside what is in front.
         let here = |id: &String| self.groups_on_screen().contains(id);
-        if jump.page != self.crew.crew_page && !matches!(&jump.page, CrewPage::Group { id } if here(id)) {
+        if self.page_in_front().as_ref() != Some(&jump.page) && !matches!(&jump.page, CrewPage::Group { id } if here(id)) {
             return false;
         }
         match self.jump_place(&jump) {

@@ -117,10 +117,6 @@ impl State {
         if self.in_crew() {
             return self.crew_viewed_chat().into_iter().collect();
         }
-        // Crew's page covers the panes and a quick chat.
-        if self.code_page_on().is_some() {
-            return BTreeSet::new();
-        }
         match &self.new_chat.quick {
             Some(crate::new_chat::QuickView::Chat(id)) => return BTreeSet::from([id.clone()]),
             Some(_) => return BTreeSet::new(),

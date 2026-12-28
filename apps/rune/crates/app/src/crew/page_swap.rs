@@ -2,13 +2,15 @@
 //! lands that commit whole (`ui::workspace::swapped`), so a page never fades or slides in.
 
 use model::crew::{CrewPage, MemberChat};
+use model::workspace::CrewTab;
 
 use super::about_state::AboutTab;
 use super::apps::SettingsPage;
+use super::code_tabs::Shown;
 use crate::State;
 
-/// Every switch of a page: Crew's pages and their tabs, Crew and Code, the page over Code's
-/// panes, and the steps of first run. A page's own list or conversation arriving counts too: the
+/// Every switch of a page: Crew's pages and their tabs, Crew and Code, what Code shows of Crew,
+/// and the steps of first run. A page's own list or conversation arriving counts too: the
 /// words that hold its place leave with no fade.
 pub(crate) fn place(s: &State) -> String {
     let ui = &s.crew_ui;
@@ -19,8 +21,12 @@ pub(crate) fn place(s: &State) -> String {
     // A phone shows a hire in two steps.
     let form = ui.editor.as_ref().is_some_and(|e| e.on_form);
     if !s.in_crew() {
-        let groups: Vec<String> = s.groups_on_screen().iter().map(|id| group(s, id)).collect();
-        return format!("code {:?} {form} {groups:?}", s.code_page_on().map(|page| page.kind));
+        let pages = s.code_crew_on_screen().into_iter().map(|shown| match shown {
+            Shown::Group(id) => group(s, id),
+            Shown::Page(CrewTab::About { member }) => about(s, member),
+            Shown::Page(page) => page.tab_id().to_owned(),
+        });
+        return format!("code {form} {:?}", pages.collect::<Vec<_>>());
     }
     if super::shell::hiring(s) {
         return format!("hire {form}");
@@ -38,11 +44,7 @@ pub(crate) fn place(s: &State) -> String {
             format!("settings initiative {loaded} {:?}", ui.initiative.list.status)
         }
         CrewPage::Settings => format!("settings {:?} {:?}", s.crew_apps.page, s.crew_apps.tab),
-        CrewPage::Member { id } if ui.about && ui.about_tab == AboutTab::Initiative => {
-            let read = ui.initiative.list.member(id).is_some();
-            format!("about {id} {loaded} initiative {read} {:?}", ui.initiative.list.status)
-        }
-        CrewPage::Member { id } if ui.about => format!("about {id} {loaded} {:?}", ui.about_tab),
+        CrewPage::Member { id } if ui.about => about(s, id),
         CrewPage::Member { id } => {
             let chat = super::member_view::shown_chat(s, id);
             let failed = matches!(&s.crew.member_chat, MemberChat::Error { member_id, .. } if member_id == id);
@@ -50,6 +52,16 @@ pub(crate) fn place(s: &State) -> String {
         }
         CrewPage::Group { id } => group(s, id),
     }
+}
+
+/// What a member's About page shows, in either workspace.
+fn about(s: &State, id: &str) -> String {
+    let (ui, loaded) = (&s.crew_ui, s.crew.loaded);
+    if ui.about_tab == AboutTab::Initiative {
+        let read = ui.initiative.list.member(id).is_some();
+        return format!("about {id} {loaded} initiative {read} {:?}", ui.initiative.list.status);
+    }
+    format!("about {id} {loaded} {:?}", ui.about_tab)
 }
 
 /// What a group's page shows, in either workspace.

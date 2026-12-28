@@ -215,7 +215,8 @@ pub(super) fn page(
 /// The way back, which carries the member's name, and what became of the last change.
 fn bar(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
     let c = &t.colors;
-    let back_to = format!("Back to {}'s chat", m.name);
+    // In Code it may have been opened over another tab than their chat.
+    let back_to = if s.in_crew() { format!("Back to {}'s chat", m.name) } else { "Back".to_owned() };
     let back = row()
         .key("crew-about-back")
         .role("button")
@@ -243,7 +244,7 @@ fn bar(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
                 .shrink()
                 .min_w(0.0),
         )
-        .on_press(|s: &mut State| s.close_crew_about());
+        .on_press(|s: &mut State| s.leave_about());
     row()
         .key("crew-about-bar")
         .w_full()

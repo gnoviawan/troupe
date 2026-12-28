@@ -107,6 +107,8 @@ impl Row {
 /// A group heading of the palette's list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Heading {
+    /// Teammates and groups matching the query.
+    Crew,
     /// The active project's chats matching the query (`CommandPaletteChats`).
     Chats,
     /// Quick chats matching the query (`CommandPaletteQuickChats`).
@@ -123,6 +125,7 @@ impl Heading {
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
+            Heading::Crew => "Crew",
             Heading::Chats => "Chats",
             Heading::QuickChats => "Quick chats",
             Heading::OtherComputers => "On other computers",

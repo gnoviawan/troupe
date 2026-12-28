@@ -2,24 +2,28 @@
 //! turn finishes. The edit waits in the request ledger, for at most a day,
 //! while its chat is busy, refuses the turn or has no agent: a rejected tool
 //! does not finish its turn yet, and an agent that stopped comes back with
-//! its chat. One task per chat sends its edits in the order they were
-//! answered and records each outcome (`followUp`), so one that never went out
-//! is visible instead of silently dropped. After a restart [`resume_queued`]
-//! goes on with what is still queued. The turn id is the same each time, so a
-//! chat that already took an edit does not run it again. A turn the crew
-//! starts in that chat, for a group, a routine or an idea, waits for the edit.
-//! A member that cannot ask first and a Stop end the edit at once; a member
-//! whose agent did not take the asking mode just now is told once and tried
-//! again.
+//! its chat. A person opens their chat with the member, but hardly ever the
+//! one it has for a group, so that one is reopened for the edit. One task per
+//! chat sends its edits in the order they were answered and records each
+//! outcome (`followUp`), so one that never went out is visible instead of
+//! silently dropped. After a restart [`resume_queued`] goes on with what is
+//! still queued. The turn id is the same each time, so a chat that already
+//! took an edit does not run it again. A turn the crew starts in that chat,
+//! for a group, a routine or an idea, waits for the edit. A member that cannot
+//! ask first and a Stop end the edit at once; a member whose agent did not
+//! take the asking mode just now is told once and tried again.
 use std::sync::Arc;
 use std::time::Duration;
 
 use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 use tokio::runtime::Handle;
+use tokio::time::Instant;
 
 use super::requests::{ApprovalRequest, FollowUp, MAX_EDIT_AGE_MS};
+use super::seats::Stand;
 use super::store::now_ms;
 use super::CrewStore;
+use crate::acp::chat_turn::{owner_for_send, RecoverError};
 use crate::acp::{AcpManager, SessionId};
 use crate::web::prompt_turn::{accept_prompt_turn, complete_prompt_turn, tell, tell_refused, PromptAdmission, PromptTurnError, PromptTurnRequest, TurnOrigin};
 use crate::web::WsRelaySink;
@@ -31,6 +35,10 @@ const RETRY: Duration = Duration::from_millis(250);
 const MAX_RETRY: Duration = Duration::from_secs(5);
 /// The same while the agent does not take the mode the turn needs.
 const MAX_MODE_RETRY: Duration = Duration::from_secs(60);
+/// When a chat that did not open is opened again. An agent starts each time.
+const OPEN_RETRY: Duration = Duration::from_secs(5 * 60);
+/// The same when there was no free place for its agent.
+const PLACE_RETRY: Duration = Duration::from_secs(30);
 
 pub fn edit_text(text: &str) -> String {
     format!("Use this version instead of what you drafted:\n\n{text}")
@@ -43,8 +51,8 @@ pub fn queue_edit(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &Arc<C
 }
 
 /// Boot: send each edit the last host still had queued, once its chat has a
-/// live agent again. It opens no chat itself. Ledger copies that this start
-/// set aside are looked at again when their edits are too old to send.
+/// live agent again. Ledger copies that this start set aside are looked at
+/// again when their edits are too old to send.
 pub fn resume_queued(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &Arc<CrewStore>, handle: &Handle) {
     let history = acp.persistence();
     for session in store.requests.chats_with_queued_edits() {
@@ -91,6 +99,11 @@ fn let_others_go(acp: &AcpManager, store: &CrewStore, session: &str, why: &str) 
     log::warn!("[crew-approvals] edited follow-up refused ({why}); it is tried again");
 }
 
+/// Whether `session` is a chat that takes turns and that nobody opens by hand.
+fn is_opened_for_edits(store: &CrewStore, session: &str) -> bool {
+    store.seat(session).is_some_and(|seat| seat.stand == Stand::Open && !seat.place.is_personal())
+}
+
 /// Hand the edit to its chat as soon as the chat can take a turn. `None` when
 /// the edit stopped being queued meanwhile. Nothing is decided before the
 /// edit's time is over, so a host that stops leaves it queued.
@@ -101,6 +114,7 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
     let mut refused = false;
     let mut told = false;
     let mut delay = RETRY;
+    let mut open_at = Instant::now();
     loop {
         let mut max_delay = MAX_RETRY;
         let owner = crate::acp::chat_turn::live_owner(acp, &session_id).await;
@@ -109,6 +123,22 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
         if !store.requests.is_edit_queued(&entry.request_id) { return None; }
         let left = deadline.saturating_sub(now_ms());
         if left == 0 { return Some(FollowUp::NotDelivered); }
+        if owner.is_none() && open_at <= Instant::now() && is_opened_for_edits(store, &entry.session_id) {
+            match owner_for_send(acp, &session_id).await {
+                // The next try finds it.
+                Ok(_) => delay = RETRY,
+                // The work the edit belongs to cannot go on.
+                Err(RecoverError::SessionGone) => return Some(FollowUp::NotDelivered),
+                Err(RecoverError::NoRoom) => open_at = Instant::now() + PLACE_RETRY,
+                Err(RecoverError::Failed(_)) => {
+                    open_at = Instant::now() + OPEN_RETRY;
+                    if !refused {
+                        refused = true;
+                        let_others_go(acp, store, &entry.session_id, "not_opened");
+                    }
+                }
+            }
+        }
         // While the host moves the chat to another account, the next turn is
         // the one that goes on with the interrupted work.
         if let Some(agent_id) = owner.filter(|_| !acp.is_host_moving(&entry.session_id)) {
@@ -167,4 +197,4 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
 
 #[cfg(test)]
 #[path = "follow_up_tests.rs"]
-mod tests;
+pub(super) mod tests;

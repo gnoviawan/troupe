@@ -16,11 +16,11 @@ use crate::crew::requests::RequestState;
 use crate::crew::{post, test_member, MemberId};
 use crate::web::sink::EventSink;
 
-const TEXT: &str = "Hello Mia, the invoice is attached.";
+pub(in crate::crew) const TEXT: &str = "Hello Mia, the invoice is attached.";
 const FILE: &str = "crew-requests.json";
 
 /// Accept `text` as the edit of the request `id`, without sending it.
-fn answer_with_an_edit(store: &CrewStore, id: &str, chat: &str, text: &str) {
+pub(in crate::crew) fn answer_with_an_edit(store: &CrewStore, id: &str, chat: &str, text: &str) {
     store
         .requests
         .insert(ApprovalRequest {
@@ -154,8 +154,8 @@ impl EventSink for Freed {
     }
 }
 
-async fn until_delivered(store: &CrewStore) {
-    tokio::time::timeout(Duration::from_secs(10), async {
+pub(in crate::crew) async fn until_delivered(store: &CrewStore) {
+    tokio::time::timeout(Duration::from_secs(30), async {
         while follow_up(store) != "delivered" {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }

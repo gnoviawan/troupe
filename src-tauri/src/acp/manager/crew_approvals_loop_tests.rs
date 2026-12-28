@@ -25,13 +25,18 @@ mod crew_rooms_loop_tests;
 /// after its turn, once the file `go` is in the folder of the session. `leaves`
 /// asks, and ends its turn without an answer once that file is there. A close
 /// or a delete waits for it too, and so does the mode `acts-at-once`, in which
-/// it first asks for a tool.
+/// it first asks for a tool. With `native` its own sub-agent asks, which goes on
+/// from turn to turn, and with `native-told` once the chat wrote to it.
 const MOCK_MEMBER: &str = r#"
 import json, os, sys, time
 
 def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
+
+def tells(session, update):
+    send({"jsonrpc": "2.0", "method": "session/update",
+          "params": {"sessionId": session, "update": update}})
 
 calls = {
     "edit": {"kind": "edit", "title": "Edit notes", "rawInput": {"file_path": "notes.md"},
@@ -107,7 +112,16 @@ for line in sys.stdin:
         if tool == "late":
             send(ended)
             wait(session)
-        ask(session, calls["edit" if tool in ("late", "leaves") else tool])
+        chat = session
+        if tool in ("native", "native-told"):
+            session = chat + "-native"
+            tells(chat, {"sessionUpdate": "subagent_update", "sessionId": session,
+                         "title": "Helper", "state": {"state": "running"}})
+        for view in (chat, session) if tool == "native-told" else ():
+            tells(view, {"sessionUpdate": "session_message", "messageId": "sent-%d" % (count + 1),
+                         "senderSessionId": chat, "recipientSessionId": session,
+                         "content": [{"type": "text", "text": "Do this too"}]})
+        ask(session, calls.get(tool, calls["edit"]))
         pending_prompt = None if tool in ("late", "leaves") else rid
         if tool == "leaves":
             wait(session)

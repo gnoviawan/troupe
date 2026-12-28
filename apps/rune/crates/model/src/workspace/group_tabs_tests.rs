@@ -112,8 +112,8 @@ fn group_tabs_come_back_where_they_stood() {
 
 #[test]
 fn a_group_whose_pane_is_gone_goes_to_the_active_pane_behind_its_tab() {
-    let place = |group: &str, pane: &str, at| GroupPlace {
-        group: group.into(),
+    let place = |id: &str, pane: &str, at| GroupPlace {
+        tab: group(id),
         pane: pane.into(),
         at,
         active: true,
@@ -150,6 +150,66 @@ fn a_group_whose_pane_is_gone_goes_to_the_active_pane_behind_its_tab() {
         Event::RestoreCrewGroupTabs(vec![place("shop", "gone", 0)]),
     );
     assert_eq!(tabs(&state, "left").1.as_deref(), Some("crew-group-shop"));
+}
+
+fn page(page: CrewTab) -> Tab {
+    Tab::CrewPage {
+        id: page.tab_id().to_owned(),
+        page,
+    }
+}
+
+fn about(member: &str) -> CrewTab {
+    CrewTab::About {
+        member: member.into(),
+    }
+}
+
+#[test]
+fn crews_pages_have_one_tab_each_and_about_goes_to_the_other_teammate() {
+    let mut state = panes(
+        leaf("left", vec![editor("/a")], 0),
+        leaf("right", vec![editor("/b")], 0),
+    );
+    for page in [CrewTab::Home, CrewTab::Activity, about("mia")] {
+        send(&mut state, Event::AddCrewPageTab(page, None));
+    }
+    send(&mut state, Event::SetActivePane("right".into()));
+    for page in [CrewTab::Home, about("leo")] {
+        send(&mut state, Event::AddCrewPageTab(page, None));
+    }
+    let left = find_leaf(&state.tree.root, "left").expect("the pane");
+    assert_eq!(
+        left.tabs,
+        [
+            editor("/a"),
+            page(CrewTab::Home),
+            page(CrewTab::Activity),
+            page(about("leo"))
+        ]
+    );
+    assert_eq!(left.active_tab_id.as_deref(), Some("crew-about"));
+    assert_eq!(tabs(&state, "right").0, [editor_tab_id("/b")]);
+    assert_eq!(state.tree.active_pane_id, "left");
+}
+
+#[test]
+fn crews_pages_come_back_too_and_the_shared_record_says_nothing_of_them() {
+    let open = panes(
+        leaf("left", vec![page(CrewTab::Home), editor("/a")], 0),
+        leaf("right", vec![editor("/b"), page(about("mia"))], 0),
+    );
+    let stored = serde_json::to_value(record(&open.tree, &Files::default())).expect("a record");
+    assert!(!stored.to_string().contains("crew"), "{stored}");
+    // What this device keeps goes through its own record.
+    let places = serde_json::to_value(group_places(&open.tree.root)).expect("places");
+    let places: Vec<GroupPlace> = serde_json::from_value(places).expect("places");
+    let mut state = panes(
+        leaf("left", vec![editor("/a")], 0),
+        leaf("right", vec![editor("/b")], 0),
+    );
+    send(&mut state, Event::RestoreCrewGroupTabs(places));
+    assert_eq!(state.tree.root, open.tree.root);
 }
 
 #[test]
