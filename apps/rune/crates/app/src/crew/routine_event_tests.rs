@@ -544,15 +544,38 @@ fn what_another_device_changed_is_taken_or_named() {
     newer["when"]["every_ms"] = json!(900_000);
     newer["when"]["later"] = json!("theirs");
     frame(&mut s, &[newer.clone()]);
-    assert!(!said(&s).contains("also in what you changed"), "{}", said(&s));
+    assert!(!said(&s).contains("What you changed"), "{}", said(&s));
     newer["revision"] = json!(6);
     newer["when"]["arguments"] = json!([{"name": "folder", "value": "Theirs"}]);
     frame(&mut s, &[newer.clone()]);
-    assert!(said(&s).contains("also in what you changed here: app check."), "{}", said(&s));
+    assert_eq!(said(&s), "Somebody changed this routine too. What you changed under “When” is still here. Check it, then save.");
     s.submit_routine(Then::Close);
     let mut expected = newer["when"].clone();
     expected["arguments"] = json!([{"name": "folder", "value": "Orders"}, {"name": "limit", "value": "20"}]);
     assert_eq!(saved(&s)["when"], expected);
+}
+
+/// A person looks for the words on the form, and finds no "message" or "interval" there.
+#[test]
+fn parts_changed_twice_are_named_as_the_form_names_them() {
+    let mut s = editing();
+    draft(&mut s).name = TextEdit::new("My mail");
+    set_message(&mut s, "My words.");
+    draft(&mut s).event.every_ms = 1_800_000;
+    draft(&mut s).event.from = TextEdit::new("09:00");
+    let mut newer = event(routine("a"));
+    newer["revision"] = json!(5);
+    newer["name"] = json!("Their mail");
+    newer["message"] = json!("Their words.");
+    newer["when"]["every_ms"] = json!(900_000);
+    newer["when"]["active_hours"]["from"] = json!("07:00");
+    frame(&mut s, &[newer]);
+    let places = "in the name, under “How often to look” and under “What”";
+    assert_eq!(said(&s), format!("Somebody changed this routine too. What you changed {places} is still here. Check it, then save."));
+    let mut s = State::default();
+    crew::dialog_changed_scene(&mut s);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Somebody changed this routine too. What you changed under “What” is still here. Check it, then save."));
 }
 
 fn said(s: &State) -> String {
@@ -677,6 +700,13 @@ fn the_words_of_when_wrap_inside_the_card() {
         assert!(title[2] >= 30.0, "the title keeps room for its word at {size:?}: {title:?}");
         assert!(title[0] + title[2] <= value[0], "the value is beside it at {size:?}: {title:?}, {value:?}");
         assert!(value[0] + value[2] <= card[0] + card[2], "and in the card at {size:?}: {value:?}");
+        // The rows under it say which app, so unfolded it is only the way to fold them.
+        let side = if size == DESKTOP { 28.0 } else { 44.0 };
+        assert!(!says(&rt, "Something new in Gmail") && [value[2], value[3]] == [side, side], "at {size:?}: {value:?}");
+        let name = rt.elements().iter().find(|e| e.key.as_deref() == Some("crew-routine-when")).and_then(|e| e.label.clone());
+        assert_eq!(name.as_deref(), Some("When: Something new in Gmail"));
+        tap(&mut rt, "crew-routine-when");
+        assert!(says(&rt, "Something new in Gmail"), "folded it says when at {size:?}");
     }
 }
 

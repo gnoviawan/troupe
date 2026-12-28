@@ -738,7 +738,7 @@ fn a_custom_schedule_and_its_next_runs_are_readable() {
     let rt = runtime_with(s, DESKTOP);
     let says = |start: &str| rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.starts_with(start)));
     assert!(says("Every hour from 08:00 to 17:00 on weekdays"));
-    assert!(says("Next: Tomorrow 08:00, then Tomorrow 09:00, then Tomorrow 10:00"));
+    assert!(says("Next: tomorrow at 08:00, 09:00 and 10:00"));
     let title = "Check the shop inbox for wholesale orders and flag the urgent ones";
     let elements = rt.elements();
     let shown = elements.iter().find(|e| e.key.as_deref() == Some("crew-routine-title")).expect("the title");

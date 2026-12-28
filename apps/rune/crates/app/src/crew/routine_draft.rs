@@ -2,6 +2,7 @@
 //! text fields it reads from, and the payload it saves. A routine an app starts has its own side
 //! in `routine_event`.
 
+use model::crew_room_words::name_list;
 use model::crew_routine_when::{self as when, Repeat, When};
 use model::crew_routines::{CrewRoutine, MAX_MESSAGE_BYTES, MAX_NAME_CHARS, Missed, clip_bytes, name_from};
 use rune::TextEdit;
@@ -72,6 +73,8 @@ impl Field {
     }
 }
 
+/// Where a person finds a part that somebody else changed too, in the words on the form.
+pub(super) const UNDER_WHEN: &str = "under “When”";
 /// What the dialog says when the host's routine changed under it.
 pub(super) const CHANGED: &str = "This routine just changed. This is the newest version. Check it, then try again.";
 
@@ -432,43 +435,42 @@ impl Draft {
         let starts = self.starts().ok();
         let started = starts.as_ref() != Some(&old.starts);
         let restarted = new.starts != old.starts && starts.as_ref() != Some(&new.starts);
-        let mut start = vec![if self.from_app == matches!(new.starts, Starts::App(_)) { "time" } else { "what starts it" }];
+        let mut start = vec![UNDER_WHEN];
         if started && let Starts::App(when) = &new.starts {
             let both = self.event.rebase(when, &routine.when_label, &user_timezone());
             if self.from_app {
                 start = both;
             }
         }
-        // Whether a part typed here stays, noting it when the host's changed as well.
-        let mut keeps = |names: &[&'static str], typed: bool, changed: bool| {
+        // Whether a part typed here stays, noting where it is when the host's changed as well.
+        let mut keeps = |places: &[&'static str], typed: bool, changed: bool| {
             kept |= typed;
             if typed && changed {
-                clashes.extend(names);
+                clashes.extend(places);
             }
             typed
         };
-        if !keeps(&["name"], self.name.text != old.name, new.name != old.name && new.name != self.name.text) {
+        if !keeps(&["in the name"], self.name.text != old.name, new.name != old.name && new.name != self.name.text) {
             self.name.replace_text(&new.name);
         }
         if !keeps(start.as_slice(), started, restarted) {
             self.show_starts(&new.starts, routine);
         }
         let typed = self.message.text != old.message;
-        if !keeps(&["message"], typed, new.message != old.message && new.message != self.message.text) {
+        if !keeps(&["under “What”"], typed, new.message != old.message && new.message != self.message.text) {
             self.message.replace_text(&new.message);
         }
         let typed = self.missed != old.missed;
-        if !keeps(&["asleep setting"], typed, new.missed != old.missed && new.missed != self.missed) {
+        if !keeps(&["under “If your computer is asleep”"], typed, new.missed != old.missed && new.missed != self.missed) {
             self.missed = new.missed;
         }
         self.revision = routine.revision;
         self.opened = Some(new);
         self.tried = false;
         let words = if !clashes.is_empty() {
-            format!(
-                "This routine just changed, also in what you changed here: {}. Yours is still here. Check it, then try again.",
-                clashes.join(", ")
-            )
+            let then = if self.turns_on { "turn it on" } else { "save" };
+            let places = name_list(&clashes);
+            format!("Somebody changed this routine too. What you changed {places} is still here. Check it, then {then}.")
         } else if kept {
             "This routine just changed. The newest version is here with your edit in it. Check it, then try again."
                 .to_owned()
