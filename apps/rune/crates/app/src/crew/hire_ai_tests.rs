@@ -13,8 +13,9 @@ const CODEX: &str = "acp-registry:codex-acp";
 /// Tall enough to hold the whole hire form.
 const SIZES: [(f32, f32); 2] = [(1440.0, 1800.0), (390.0, 2400.0)];
 
+/// A line on screen is these words: a phone writes the model and the sign-in in one text.
 fn says(rt: &Runtime<State>, words: &str) -> bool {
-    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.lines().any(|line| line == words)))
 }
 
 fn agents() -> Value {
