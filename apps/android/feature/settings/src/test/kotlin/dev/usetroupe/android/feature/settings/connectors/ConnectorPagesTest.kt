@@ -3,6 +3,7 @@ package dev.usetroupe.android.feature.settings.connectors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -37,6 +38,7 @@ import dev.usetroupe.android.feature.settings.SettingsCopy
 import dev.usetroupe.android.feature.settings.WatchOnly
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -365,7 +367,7 @@ class ConnectorPagesTest {
         )
         val values = InstallValues.of(fields).with("env:KEY", "sk-1")
         catalog(CatalogListUi.Loading, install = InstallUi.Fields("Weather", fields, values, missing = setOf("env:REGION")))
-        composeRule.onNodeWithText("sk-1").assertDoesNotExist()
+        isMasked("API key", 4)
         composeRule.onNodeWithText("Saved as plain text on Studio, and every paired device can read it.", substring = true).assertExists()
         composeRule.onNodeWithText("Review").performClick()
         assertEquals(listOf<CatalogEvent>(CatalogEvent.Review), catalogEvents)
@@ -393,7 +395,7 @@ class ConnectorPagesTest {
     fun aKeyIsNeverShownAndAVariableIsNotPromised() {
         val form = ConnectorForm(address = "https://mcp.example.com/mcp", name = "Example", key = "\$LINEAR_KEY", keyIsVariable = true)
         link(form, dark = false)
-        composeRule.onNodeWithText("\$LINEAR_KEY").assertDoesNotExist()
+        isMasked("Key, if it needs one", 11)
         says("Studio sends this exactly as typed. It does not look up a variable here.")
         assertFalse("LINEAR_KEY" in form.toString())
         shot("s-addlink_variable_light")
@@ -410,7 +412,7 @@ class ConnectorPagesTest {
     @Test
     fun aLinkIsReviewedLikeEverythingElse() {
         val review = linkTo("https://mcp.example.com/mcp", "Bearer sk-1").review()
-        link(ConnectorForm(address = "https://mcp.example.com/mcp", name = "Example", review = ReviewUi("Add Example?", review.facts("Studio"), review.warningWords("Studio"))))
+        link(ConnectorForm(name = "Example", review = ReviewUi("Add Example?", review.facts("Studio"), review.warningWords("Studio"))))
         says("https://mcp.example.com/mcp", "Authorization: secret, not shown", "This sends data from your chats to another server.")
         composeRule.onNodeWithTag("connector-approve").performClick()
         assertEquals(listOf<FormEvent>(FormEvent.Approve), formEvents)
@@ -431,6 +433,13 @@ class ConnectorPagesTest {
         composeRule.onNodeWithText("Remove the key").performClick()
         assertEquals(listOf<FormEvent>(FormEvent.DropKey(true)), formEvents)
         shot("s-connedit_dark")
+    }
+
+    /** What the field draws and what TalkBack gets of it. */
+    private fun isMasked(field: String, length: Int) {
+        val said = composeRule.onNodeWithContentDescription(field).fetchSemanticsNode().config
+        assertEquals("•".repeat(length), said[SemanticsProperties.EditableText].text)
+        assertTrue(SemanticsProperties.Password in said)
     }
 
     private companion object {

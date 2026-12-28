@@ -33,8 +33,12 @@ class LinkConnectorTest : PlatformTest() {
         assertNull((authorization("  ") as Typed.Ok).value)
         assertIs<Typed.Wrong>(authorization("a\nb"))
         assertFalse("lin_1" in authorization("lin_1").toString())
-        assertTrue(looksLikeVariable("\$LINEAR_KEY"))
-        assertFalse(looksLikeVariable("pa\$\$word"))
+    }
+
+    @Test
+    fun `a name of a variable is told from a key with a dollar in it`() {
+        listOf("\$LINEAR_KEY", " \${LINEAR_KEY} ", "Bearer \$KEY").forEach { assertTrue(looksLikeVariable(it), it) }
+        listOf("pa\$\$word", "a\$b", "sk-1", "\$", "\$5.00 off", "").forEach { assertFalse(looksLikeVariable(it), it) }
     }
 
     @Test

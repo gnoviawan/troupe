@@ -129,7 +129,7 @@ class ConnectorPagesViewModel(
      * Has the computer tell about its connectors, for as long as a page shows them. The list is read
      * once more too: the computer saves what an agent installs without telling (`ConnectorsRepository.refresh`).
      */
-    suspend fun whileShown() = workspace.collectLatest { ws ->
+    suspend fun whileShown(): Unit = workspace.collectLatest { ws ->
         val connectors = ws?.connectors ?: return@collectLatest
         val reachable = computer.map { now -> now?.takeIf { it.id == ws.hostId }?.let { it.status to (it.watch != null) } }.distinctUntilChanged()
         coroutineScope {

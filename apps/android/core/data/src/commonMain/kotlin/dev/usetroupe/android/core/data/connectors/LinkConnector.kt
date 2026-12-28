@@ -40,8 +40,10 @@ fun authorization(typed: String): Typed<String?> {
     return Typed.Ok(if (' ' in key) key else "Bearer $key")
 }
 
-/** The computer sends a header as it is typed: it looks up no variable (`acp/mcp_probe.rs`). */
-fun looksLikeVariable(key: String): Boolean = Regex("\\$\\{?[A-Za-z_]").containsMatchIn(key)
+/** Whether [key] is `$NAME` or `${NAME}`. The computer sends a header as it is typed: it looks up no variable (`acp/mcp_probe.rs`). */
+fun looksLikeVariable(key: String): Boolean = VARIABLE.containsMatchIn(key.trim())
+
+private val VARIABLE = Regex("(^|\\s)\\$(\\w+|\\{\\w+\\})$")
 
 /** What a link starts. The path says which of the two ways the server talks (`acp-mcp-persistence.ts` `transportForUrl`). */
 fun linkTo(url: String, authorization: String?): ConnectorLaunch.Remote = ConnectorLaunch.Remote(
