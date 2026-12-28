@@ -1,4 +1,4 @@
-//! The approval card (mockups 11, 14, 66): Today's "Waiting on you N" group and the card in a
+//! The approval card (mockups 11, 14, 66): Today's "Needs you N" group and the card in a
 //! member chat's transcript. Today opens one request and lists the rest as rows, which stay
 //! rows after it resolves until the user presses Look; the chat adds the "without asking"
 //! switch. An answered request reads as one line.
@@ -19,41 +19,30 @@ enum Place {
     Chat,
 }
 
-/// Today's group, or None when nothing is pending (so the zero states stay as they are).
+/// Everything that needs the user: the requests, the first one open, then who asks something
+/// else. None when nothing does.
 pub(super) fn today_group(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
-    let a = &s.crew_ui.approvals;
     let open = s.crew_today_open();
     let results: Vec<El> = s.crew_today_results().map(|r| result_line(s, t, r, phone, Place::Today)).collect();
-    let count = a.pending_count();
+    let count = super::today::things_waiting(s);
     if count == 0 && results.is_empty() {
         return None;
     }
-    let mut group = col().key("crew-waiting").role("region").label("Waiting on you").w_full().gap(10.0);
-    if !phone {
-        group = group.child(
-            row()
-                .gap(6.0)
-                .items_baseline()
-                .child(text("Waiting on you").font(sans(14.0, 500.0, 20.0)).color(t.colors.foreground).role("heading"))
-                .children((count > 0).then(|| {
-                    text(count.to_string())
-                        .font(sans(12.0, 400.0, 16.0))
-                        .color(t.colors.muted_foreground)
-                        .key("crew-waiting-count")
-                })),
-        );
-    }
-    group = group.children(open.map(|r| today_card(s, t, r, phone)));
-    let mut list = col().w_full().gap(if phone { 4.0 } else { 0.0 });
-    for r in a.pending().filter(|r| open.is_none_or(|o| o.request_id != r.request_id)) {
+    let group = super::today_routines::section(t, "crew-waiting", "Needs you", count, phone).role("region").label("Needs you");
+    let group = group.children(open.map(|r| today_card(s, t, r, phone)));
+    let mut list = col().w_full().pt(4.0).gap(if phone { 4.0 } else { 0.0 });
+    for r in s.crew_requests().filter(|r| open.is_none_or(|o| o.request_id != r.request_id)) {
         list = list.child(compact_row(s, t, r, phone));
     }
-    list = list.children(results);
-    Some(group.child(list))
+    Some(group.child(list.children(super::today_rows::needs_you(s, t, phone)).children(results)))
 }
 
 /// What a member chat's transcript shows for its approvals, and where.
 pub(super) struct ChatItem {
+    /// The request's id. The card and the line that comes after it stand in one row, named by it.
+    pub id: String,
+    /// [`shape`] of the request.
+    pub shape: String,
     /// Host time (ms) it belongs at; a waiting request is always the newest thing.
     pub at: f64,
     /// When the card needs its own message header.
@@ -64,12 +53,35 @@ pub(super) struct ChatItem {
 /// The chat's waiting card, else its last result line. None when the host has no ledger entry
 /// (an older host): the chat keeps its usual prompt.
 pub(super) fn chat_item(s: &State, t: &'static Tokens, session: &str, phone: bool) -> Option<ChatItem> {
-    if let Some(r) = s.crew_chat_request(session) {
-        return Some(ChatItem { at: f64::INFINITY, asked: Some(r.created_at as f64), el: chat_card(s, t, r, phone) });
-    }
-    let r = s.crew_chat_result(session)?;
-    let at = r.resolved_at.or(r.answer.as_ref().map(|a| a.at)).unwrap_or(r.created_at);
-    Some(ChatItem { at: at as f64, asked: None, el: result_line(s, t, r, phone, Place::Chat) })
+    let (r, at, asked) = match s.crew_chat_request(session) {
+        Some(r) => (r, f64::INFINITY, Some(r.created_at as f64)),
+        None => {
+            let r = s.crew_chat_result(session)?;
+            let at = r.resolved_at.or(r.answer.as_ref().map(|a| a.at)).unwrap_or(r.created_at);
+            (r, at as f64, None)
+        }
+    };
+    Some(ChatItem { id: r.request_id.clone(), shape: shape(s, r), at, asked, el: turn_card(s, t, r, phone) })
+}
+
+/// Everything about a request that changes how tall it is drawn. A transcript that finds another
+/// value than last time lands at once: a card that grew or faded in would cover the words by it.
+pub(super) fn shape(s: &State, r: &ApprovalRequest) -> String {
+    let (id, ui) = (&r.request_id, &s.crew_ui.approval);
+    let parts = [
+        r.is_pending(),
+        ui.editing.contains(id),
+        ui.preview_open.contains(id),
+        s.crew_ui.approvals.errors.contains_key(id),
+        s.crew_ui.approvals.view_only,
+    ];
+    format!("{id} {parts:?}")
+}
+
+/// [`shape`] of every request that a talk can show.
+pub(super) fn shapes(s: &State) -> String {
+    let shown = |r: &&ApprovalRequest| r.is_pending() || s.crew_result_shown(&r.request_id);
+    s.crew_ui.approvals.requests.iter().filter(shown).map(|r| shape(s, r)).collect::<Vec<_>>().join(", ")
 }
 
 /// One request where a group's turn made it: the member chat's card while it waits, then its line.

@@ -126,8 +126,6 @@ pub(crate) struct RoutinesUi {
     pub delete: Option<String>,
     /// Takes a key press that lands after its dialog closed.
     pub scratch: TextEdit,
-    /// Today's "Show N more" was pressed.
-    pub done_all: bool,
     /// Switches on their way to the host.
     pub(super) switching: BTreeMap<String, bool>,
     /// Routines whose asleep setting is on its way to the host.

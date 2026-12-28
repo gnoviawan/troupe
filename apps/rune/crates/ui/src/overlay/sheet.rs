@@ -119,7 +119,8 @@ impl Sheet {
         let (Some(close), true) = (self.close, self.open) else { return };
         let c = &t.colors;
         // Where the window's caption buttons lie over the view, a sheet at the right edge starts
-        // under them: a pane's title bar ends before them, another sheet's words begin below.
+        // under them: a pane's title bar ends before them, another sheet's words begin below. Its ✕ is
+        // pressed from 6 points above what is drawn (8 with a finger), and that part is below too.
         let caption = crate::shell::caption_width();
         let drag = || el().h(TOP_ROW).window_drag();
         if let Some(width) = self.pane {
@@ -197,7 +198,7 @@ impl Sheet {
             SheetSide::Left => ([0.0, 1.0, 0.0, 0.0], [24.0, 25.0, 24.0, 24.0]),
         };
         let under = caption > 0.0 && matches!(self.side, SheetSide::Top | SheetSide::Right);
-        let drop = if under { TOP_ROW - 8.0 } else { 0.0 };
+        let drop = if under { TOP_ROW - 2.0 } else { 0.0 };
         let pad = [pad[0] + drop, pad[1], pad[2], pad[3]];
         let mut panel = crate::paint::pad(col(), pad)
             .key(format!("{}-dialog", self.key))
@@ -214,8 +215,8 @@ impl Sheet {
         }
         let button = close.press(super::close_button(t, "Close", 28.0));
         panel = panel.child(row().key("corner").absolute(0.0, 10.0 + drop).w_full().pr(10.0).justify_end().child(button));
-        if under {
-            panel = panel.child(drag().key("caption").pin(Some(0.0), Some(0.0), Some(0.0), None));
+        if let Some(band) = crate::shell::caption_band().filter(|_| under) {
+            panel = panel.child(band.pin(Some(0.0), Some(0.0), Some(0.0), None));
         }
         // Pinned to its edge with no wrapper around it, so it slides out by its own size too.
         let panel = match self.side {

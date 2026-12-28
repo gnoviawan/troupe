@@ -161,9 +161,8 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
     }
     for group in super::group_rail::listed(s) {
         let id = group.id.clone();
-        let waiting = s.group_waiting(&group.id);
         rows = rows.child(
-            super::group_rail::group_row(s, t, &group, s.code_shows_group(&group.id), waiting, narrow, phone, code)
+            super::group_rail::group_row(s, t, &group, s.code_shows_group(&group.id), narrow, phone, code)
                 .on_press(move |s: &mut State| s.open_group_here(&id)),
         );
     }

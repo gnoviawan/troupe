@@ -410,7 +410,7 @@ fn the_notify_pick_is_a_one_field_upsert() {
 fn saving_the_editor_from_brain_keeps_about_open() {
     let mut s = about();
     s.select_about_tab(AboutTab::Brain);
-    s.edit_crew_member(Some("mia"));
+    s.edit_crew_brain("mia");
     assert!(s.crew_ui.editor.is_some());
     s.save_crew_member(false);
     settle_last_upsert(&mut s);

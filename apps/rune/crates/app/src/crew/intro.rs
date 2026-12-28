@@ -18,6 +18,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
+use crate::composer::Host;
 use crate::ids::now_ms;
 
 const ASK_FIELD: &str = "crew-today-ask";
@@ -29,6 +30,8 @@ pub(crate) enum First {
     Hello,
     /// What the user typed on Today.
     Ask(String),
+    /// Words that wait in the chat's message box for the user to send.
+    Draft(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,7 +85,15 @@ pub(crate) fn hidden_wire(s: &State, session: &str, display: &[Value]) -> Option
 impl State {
     /// The hello would do nothing, or act for someone who may not send.
     fn hello_blocked(&self, member: &CrewMemberView) -> bool {
-        member.paused || self.crew.paused_at(now_ms() as u64) || self.routines_locked()
+        self.routines_locked() || self.paused_words(member).is_some()
+    }
+
+    /// Why a teammate starts nothing by themselves right now.
+    fn paused_words(&self, member: &CrewMemberView) -> Option<String> {
+        if self.crew.paused_at(now_ms() as u64) {
+            return Some("Your crew is paused".to_owned());
+        }
+        member.paused.then(|| format!("{} is paused", member.name))
     }
 
     /// A single hire was saved and its chat is opening: they speak first.
@@ -163,7 +174,7 @@ impl State {
         };
         let sends = match &first {
             First::Hello => !self.hello_blocked(&row) && self.chat_untouched(&chat),
-            First::Ask(_) => !self.routines_locked(),
+            First::Ask(_) | First::Draft(_) => !self.routines_locked(),
         };
         if sends {
             self.send_first(chat, &row, first);
@@ -203,6 +214,14 @@ impl State {
                 }),
             ),
             First::Ask(words) => Event::SendPrompt(chat.clone(), words.clone()),
+            First::Draft(words) => {
+                let edit = &mut self.draft_mut(&Host::Chat(chat)).edit;
+                // What was typed there before stays.
+                if edit.text.trim().is_empty() {
+                    edit.replace_text(words.clone());
+                }
+                return;
+            }
         };
         log::info!("[crew.intro] first message to {chat}");
         self.start_auto_resume(&chat);
@@ -263,6 +282,17 @@ impl State {
 pub(super) fn empty_chat(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
     let going = s.crew_ui.intro.pending.as_ref().is_some_and(|p| p.member == m.id);
     let id = m.id.clone();
+    let hello = Button::new("Say hello")
+        .variant(ButtonVariant::Secondary)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
+        .disabled(going || s.hello_blocked(m))
+        .build(t)
+        .key("crew-say-hello")
+        .on_press(move |s: &mut State| s.say_hello(&id));
+    let hello = match s.paused_words(m) {
+        Some(why) => hello.help(why),
+        None => hello,
+    };
     col()
         .w_full()
         .gap(12.0)
@@ -273,15 +303,7 @@ pub(super) fn empty_chat(s: &State, t: &'static Tokens, m: &CrewMemberView, phon
                 .font(sans(16.0, 400.0, 24.0))
                 .color(t.colors.muted_foreground),
         )
-        .child(
-            Button::new("Say hello")
-                .variant(ButtonVariant::Secondary)
-                .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
-                .disabled(going || s.hello_blocked(m))
-                .build(t)
-                .key("crew-say-hello")
-                .on_press(move |s: &mut State| s.say_hello(&id)),
-        )
+        .child(hello)
 }
 
 fn section_head(t: &Tokens, title: &str, count: usize, phone: bool) -> El {
@@ -303,14 +325,15 @@ fn section_head(t: &Tokens, title: &str, count: usize, phone: bool) -> El {
         .children(count)
 }
 
-/// Members nobody has spoken to yet, or whose hello never went out. Each starts only when pressed.
+/// Members nobody has spoken to yet, or whose hello never went out. Each starts only when pressed,
+/// so one who could not start now is left out.
 pub(super) fn hello_list(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     let now = now_ms() as u64;
     let quiet: Vec<&CrewMemberView> = s
         .crew
         .members
         .iter()
-        .filter(|m| crew_intro::unspoken(m, &s.rail.live.activity, now))
+        .filter(|m| crew_intro::unspoken(m, &s.rail.live.activity, now) && !s.hello_blocked(m))
         .filter(|m| m.chat_id.as_deref().is_none_or(|chat| s.chat_untouched(chat)))
         .collect();
     if quiet.is_empty() {
@@ -341,7 +364,6 @@ pub(super) fn hello_list(s: &State, t: &'static Tokens, phone: bool) -> Option<E
                     Button::new("Say hello")
                         .variant(ButtonVariant::Secondary)
                         .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
-                        .disabled(s.hello_blocked(m))
                         .build(t)
                         .label(format!("Say hello to {}", m.name))
                         .key(format!("crew-today-hello-{}", m.id))
@@ -359,9 +381,10 @@ pub(super) fn hello_list(s: &State, t: &'static Tokens, phone: bool) -> Option<E
     )
 }
 
-/// Ideas on the first day. A chip fills the field and leaves the sending to the user.
-pub(super) fn or_try(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
-    if !crew_intro::first_day(&s.crew, &s.rail.live.activity, now_ms() as u64) {
+/// What to ask for, on the first day and whenever the page is `quiet`. A chip fills the field, or
+/// on a phone the message box of the chat it opens, and leaves the sending to the user.
+pub(super) fn or_try(s: &State, t: &'static Tokens, phone: bool, quiet: bool) -> Option<El> {
+    if !quiet && !crew_intro::first_day(&s.crew, &s.rail.live.activity, now_ms() as u64) {
         return None;
     }
     let ideas = crew_intro::ideas(&s.crew);
@@ -382,7 +405,7 @@ pub(super) fn or_try(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
 fn chip(s: &State, t: &'static Tokens, n: usize, idea: Idea, member: &CrewMemberView, phone: bool) -> El {
     let c = &t.colors;
     let side = if phone { 44.0 } else { 32.0 };
-    let locked = s.idea_blocked();
+    let locked = if phone { s.routines_locked() } else { s.idea_blocked() };
     let to = member.id.clone();
     let words = |words: &str| text(words.to_owned()).font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0)).single_line();
     let chip = row()
@@ -405,6 +428,10 @@ fn chip(s: &State, t: &'static Tokens, n: usize, idea: Idea, member: &CrewMember
         .child(words(idea.words).color(c.foreground).truncate().shrink().min_w(0.0))
         .child(words(&member.name).color(c.muted_foreground).truncate().shrink_by(0.0).max_w(if phone { 80.0 } else { 120.0 }))
         .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+            if phone {
+                s.start_first(&to, First::Draft(idea.words.to_owned()));
+                return;
+            }
             if s.idea_blocked() {
                 return;
             }
@@ -416,8 +443,9 @@ fn chip(s: &State, t: &'static Tokens, n: usize, idea: Idea, member: &CrewMember
     shadows(chip, &t.shadows.shadow_control)
 }
 
-/// Today's field: a raised card over a foot that names who gets it.
-pub(super) fn today_ask(s: &State, t: &'static Tokens, phone: bool) -> El {
+/// Today's field: a raised card over a foot that names who gets it. A phone has none: a person
+/// writes to someone on that one's page.
+pub(super) fn today_ask(s: &State, t: &'static Tokens) -> El {
     let c = &t.colors;
     let ui = &s.crew_ui.intro;
     let target = s.ask_target();
@@ -428,7 +456,7 @@ pub(super) fn today_ask(s: &State, t: &'static Tokens, phone: bool) -> El {
     let field = Input::new(&ui.ask)
         .label("Ask your crew to do something")
         .placeholder("Ask your crew to do something")
-        .coarse(phone)
+        .coarse(ui::pointer::coarse())
         .disabled(locked)
         .build(t)
         .key(ASK_FIELD)
@@ -452,7 +480,7 @@ pub(super) fn today_ask(s: &State, t: &'static Tokens, phone: bool) -> El {
         .build(t)
         .key("crew-today-ask-send")
         .on_press(|s: &mut State| s.send_today_ask());
-    let send = if phone { send.min_w(44.0).min_h(44.0) } else { send };
+    let send = if ui::pointer::coarse() { send.min_w(44.0).min_h(44.0) } else { send };
     let card = shadows(
         col()
             .key("crew-today-ask-card")
@@ -485,7 +513,7 @@ pub(super) fn today_ask(s: &State, t: &'static Tokens, phone: bool) -> El {
             text(words)
                 .key("crew-today-ask-foot")
                 .role("status")
-                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
+                .font(sans(12.0, 400.0, 18.0))
                 .color(ink)
                 .wrap()
                 .grow(1.0)

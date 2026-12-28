@@ -211,6 +211,11 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     if room.room.is_empty() && strays.is_empty() {
         return empty(&page);
     }
+    // Nothing that holds a card grows or fades: it and the rows by it take their places at once. All
+    // requests count, not only this group's, since Code can have two groups side by side.
+    if ui::workspace::swapped("crew-group-asks", super::approval_card::shapes(s)) {
+        content = content.instant_changes();
+    }
     content = content.children(strays.into_iter().map(|request| stray(&page, request)));
 
     let session = crew_rooms::scope(&group.id);

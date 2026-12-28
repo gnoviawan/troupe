@@ -16,12 +16,14 @@ pub(crate) fn place(s: &State) -> String {
     if s.onboarding_shown() {
         return format!("first run {} {:?}", run.step, run.crew.path);
     }
+    // A phone shows a hire in two steps.
+    let form = ui.editor.as_ref().is_some_and(|e| e.on_form);
     if !s.in_crew() {
         let groups: Vec<String> = s.groups_on_screen().iter().map(|id| group(s, id)).collect();
-        return format!("code {:?} {groups:?}", s.code_page_on().map(|page| page.kind));
+        return format!("code {:?} {form} {groups:?}", s.code_page_on().map(|page| page.kind));
     }
     if super::shell::hiring(s) {
-        return "hire".to_owned();
+        return format!("hire {form}");
     }
     let loaded = s.crew.loaded;
     if let Some(list) = ui.phone_list {
