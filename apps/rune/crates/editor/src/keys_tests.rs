@@ -202,3 +202,24 @@ fn many_lines_go_back_at_once() {
     ed.apply(Command::Undo, 9.0);
     assert_eq!(ed.text(), text);
 }
+
+#[test]
+fn typing_after_a_restored_draft_is_a_step_of_its_own() {
+    let mut ed = editor("disk", 4);
+    ed.reset("the draft", 0.0);
+    ed.apply(Command::Insert("x".into()), 0.1);
+    ed.apply(Command::Undo, 9.0);
+    assert_eq!(ed.text(), "the draft");
+}
+
+#[test]
+fn redo_selects_what_an_edit_of_several_lines_left() {
+    let mut ed = Editor::new("e\u{301}a\nb\nc");
+    ed.apply(Command::Select(Selection { anchor: 5, head: 1 }), 0.0);
+    ed.apply(Command::Indent, 0.0);
+    let left = (ed.text(), ed.selection());
+    assert_eq!(left, ("  e\u{301}a\n  b\nc".to_owned(), Selection { anchor: 9, head: 3 }));
+    ed.apply(Command::Undo, 1.0);
+    ed.apply(Command::Redo, 2.0);
+    assert_eq!((ed.text(), ed.selection()), left);
+}

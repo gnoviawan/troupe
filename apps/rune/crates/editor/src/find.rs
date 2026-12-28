@@ -9,7 +9,7 @@ use ropey::Rope;
 
 use crate::lines::map_selection;
 use crate::search::{Cursor, Hit, Pattern, unquote};
-use crate::{Command, Editor, Selection};
+use crate::{Command, Editor, Selection, normalize};
 
 /// CodeMirror's select-all-matches cap; past it the count reads "1000+".
 pub const MATCH_LIMIT: usize = 1000;
@@ -92,7 +92,7 @@ impl<'a> Find<'a> {
     fn replacement(&self, hit: &Hit, replacement: &str) -> String {
         let text = unquote(replacement);
         if !self.query.regex {
-            return text;
+            return normalize(&text);
         }
         let group = |i: usize| hit.groups.get(i).map(|g| g.clone().map_or("", |g| &self.source[g]));
         let mut out = String::new();
@@ -114,7 +114,7 @@ impl<'a> Find<'a> {
             out.push_str(with);
             rest = &rest[taken..];
         }
-        out + rest
+        normalize(&(out + rest))
     }
 }
 
