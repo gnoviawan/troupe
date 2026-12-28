@@ -27,11 +27,11 @@ onFlowComplete:
     timeout: 20000
 - tapOn: "(?s)Locked.*"
 - extendedWaitUntil:
-    visible: "Locked wants you to sign in\\.|(?s).*cannot say how a connector does.*"
+    visible: "Locked wants you to sign in\\.|(?s).*is too old to check this connector.*"
     timeout: 20000
 - runFlow:
     when:
-      visible: "(?s).*cannot say how a connector does.*"
+      visible: "(?s).*is too old to check this connector.*"
     commands:
       - takeScreenshot: sign-in-older-server
 - runFlow:

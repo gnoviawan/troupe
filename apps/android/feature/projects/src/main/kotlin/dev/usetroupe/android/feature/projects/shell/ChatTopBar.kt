@@ -54,6 +54,8 @@ import dev.usetroupe.android.core.design.mirrorInRtl
 enum class ChatHeaderStatus(val label: String) {
     Working("Working"),
     NeedsYou("Needs you"),
+    /** The chat asks somebody, and this phone may only look. */
+    WaitsForAnswer("Waiting for an answer"),
     Stopped("Stopped"),
 
     /** The last turn failed, or the chat could not be restored. */
@@ -198,6 +200,7 @@ private fun HeaderStatus(status: ChatHeaderStatus) {
         color = ink,
         maxLines = 1,
         softWrap = false,
+        overflow = TextOverflow.Ellipsis,
         modifier = if (away) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
     )
 }

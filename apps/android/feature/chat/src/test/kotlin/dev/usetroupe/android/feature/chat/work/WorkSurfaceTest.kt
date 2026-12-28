@@ -45,16 +45,17 @@ class WorkSurfaceTest {
     }
 
     @Test
-    fun theRunningTurnSaysItsStepItsTimeAndWhatItChanged() {
+    fun theRunningTurnSaysItsStepItsTimeAndWhatTheChatChanged() {
         val state = ChatWorkUiState(
             status = StripStatus.Working("Running tests"),
-            working = WorkingLine("Step 3 of 6", sinceMs = 1_000, files = 3, added = 42, removed = 7),
+            working = WorkingLine("Step 3 of 6", sinceMs = 1_000),
             subagents = listOf(subagent("s1", SubagentStatus.Running), subagent("s2", SubagentStatus.Running), subagent("s3", SubagentStatus.Done)),
             changes = files,
         )
         val line = state.workLine()!!
-        assertEquals(WorkLine("Step 3 of 6", sinceMs = 1_000, files = 3, added = 42, removed = 7, subagents = 2, tab = WorkTab.Subagents), line)
-        assertEquals("Step 3 of 6, 2 subagents, 3 files changed", line.label)
+        assertEquals(WorkLine("Step 3 of 6", sinceMs = 1_000, files = 2, added = 13, removed = 1, subagents = 2, tab = WorkTab.Subagents), line)
+        assertEquals("Step 3 of 6, 2 subagents, 2 files changed", line.label)
+        assertEquals("the sheet and the line after the turn count the same", listOf(2, 2), listOf(state.tabCount(WorkTab.Changes), state.copy(status = StripStatus.Idle, working = null, subagents = emptyList()).workLine()?.files))
         assertEquals("one second later it is the same line", line, state.copy(nowMs = 2_000).workLine())
     }
 
@@ -80,12 +81,19 @@ class WorkSurfaceTest {
 
     @Test
     fun behindARequestItSaysOnlyWhatThereIsToLookAt() {
-        val line = WorkLine("Step 3 of 6", sinceMs = 1_000, files = 3, added = 42, removed = 7, subagents = 2, tab = WorkTab.Subagents)
-        val rest = line.atRest()!!
-        assertEquals(WorkLine("3 files changed", WorkTone.Quiet, files = 3, added = 42, removed = 7, tab = WorkTab.Changes), rest)
-        assertEquals("3 files changed", rest.label)
-        assertEquals("2 subagents", line.copy(files = 0).atRest()?.text)
-        assertNull(WorkLine("Working").atRest())
+        val runs = subagent("s", SubagentStatus.Running)
+        val command = command("x", BackgroundCommandState.Running)
+        val plan = listOf(PlanItem("a", PlanStatus.Completed), PlanItem("b", PlanStatus.InProgress))
+        val all = ChatWorkUiState(status = StripStatus.Working("Editing"), plan = plan, changes = files, subagents = listOf(runs), background = listOf(command))
+        val rest = all.restLine()!!
+        assertEquals(WorkLine("2 files changed", WorkTone.Quiet, files = 2, added = 13, removed = 1, tab = WorkTab.Changes), rest)
+        assertEquals("2 files changed", rest.label)
+        fun words(state: ChatWorkUiState) = state.restLine()?.let { it.text to it.tab }
+        val noFiles = all.copy(changes = ChangesUiState())
+        assertEquals("1 subagent" to WorkTab.Subagents, words(noFiles))
+        assertEquals("1 command running" to WorkTab.Background, words(noFiles.copy(subagents = emptyList())))
+        assertEquals("the plan is over every tab", "Plan: step 2 of 2" to WorkTab.Changes, words(noFiles.copy(subagents = emptyList(), background = emptyList())))
+        assertNull(ChatWorkUiState(status = StripStatus.Working("Editing")).restLine())
     }
 
     @Test

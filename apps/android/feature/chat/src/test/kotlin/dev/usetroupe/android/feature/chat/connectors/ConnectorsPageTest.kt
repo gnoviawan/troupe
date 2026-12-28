@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.AddPage
@@ -38,6 +40,7 @@ import dev.usetroupe.android.feature.chat.composer.RecentPhotoSource
 import dev.usetroupe.android.feature.chat.composer.RecentPhotos
 import dev.usetroupe.android.feature.chat.composer.ViewOnlyCard
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -108,6 +111,17 @@ class ConnectorsPageTest {
         composeRule.onAllNodesWithText("Connectors").assertCountEquals(0)
     }
 
+    /** 320dp: beside the button "Unreachable" broke after its eighth letter. */
+    @Test
+    @Config(qualifiers = "w320dp-h740dp-xxhdpi")
+    fun onANarrowPhoneTheButtonStandsUnderTheWords() {
+        sheet(ConnectorFakes.page(ConnectorFakes.state(ConnectorFakes.known)))
+        val words = composeRule.onNodeWithText("Unreachable", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val button = composeRule.onNodeWithContentDescription("Try Supabase again").getUnclippedBoundsInRoot()
+        assertTrue("$button is under $words", button.top >= words.bottom)
+        assertTrue("one line: $words", words.height < 30.dp)
+    }
+
     @Test
     fun onAndOff() {
         picture("p-conns", ConnectorFakes.state())
@@ -115,6 +129,13 @@ class ConnectorsPageTest {
         switch("Linear").assertIsOn().assertHeightIsAtLeast(48.dp).performClick()
         switch("Notion").assertIsOff().assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).performClick()
         assertEquals(listOf(ConnectorEvent.Switch("id-linear", false), ConnectorEvent.Switch("id-notion", true)), sent())
+    }
+
+    @Test
+    fun addStandsUnderTheNames() {
+        sheet(ConnectorFakes.page(ConnectorFakes.state()))
+        fun left(words: String) = composeRule.onNodeWithText(words, useUnmergedTree = true).getUnclippedBoundsInRoot().left.value
+        assertEquals(left("Linear"), left("Add a connector"), 0.5f)
     }
 
     @Test fun onAndOffLight() = picture("p-conns-light", ConnectorFakes.state(), dark = false)
