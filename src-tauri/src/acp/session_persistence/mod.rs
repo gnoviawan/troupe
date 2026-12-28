@@ -3077,6 +3077,8 @@ mod open_work_tests;
 #[cfg(test)]
 mod rename_tests;
 #[cfg(test)]
+mod slow_writer_props_tests;
+#[cfg(test)]
 mod store_hygiene_tests;
 #[cfg(test)]
 mod sweep_tests;

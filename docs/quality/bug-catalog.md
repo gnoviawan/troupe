@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 117, tested 41, todo 702.
+Progress on rows that aren't skipped: no property 4, partial 117, tested 42, todo 700.
 
 ## Rows
 
@@ -586,7 +586,7 @@ Progress on rows that aren't skipped: no property 3, partial 117, tested 41, tod
 | `790aa0ced` | 2026-10-10 | #990 | chat | in scope | partial | a file-changing call's added and removed counts are the lines outside a longest common subsequence of the old and new text (any line endings, absent or empty sides), reversing an edit swaps them, and a call's stat sums its diff items (tested). Persisting the panel across reload and reconnect: P1.4 | `small_edits_count_the_lines_outside_a_longest_common_subsequence`, `reversing_an_edit_swaps_its_counts`, `a_calls_diff_stat_sums_its_diff_items` in `src-tauri/src/acp/session_persistence/diff_stat_props_tests.rs` | fix(chat): persist changed-files panel across reload and reconnect (#990) |
 | `b5cec9b9c` | 2026-10-10 | #988 | acp | in scope | todo |  |  | fix(acp): launch claude-code mode without an OS keychain (#988) |
 | `e6c831cd4` | 2026-10-10 | #986 | mobile | needs Rune check | todo |  |  | fix(mobile): clip over-long drawer row titles and marquee overflow (#986) |
-| `199ebc8d7` | 2026-10-10 | #983 | web,server | in scope | todo |  |  | fix(web,server): attribute project-switch sessions server-side and clear stale trackers (#983) |
+| `199ebc8d7` | 2026-10-10 | #983 | web,server | in scope | no property | the server no longer switches projects or keeps a connection's current session |  | fix(web,server): attribute project-switch sessions server-side and clear stale trackers (#983) |
 | `4da4e5d0e` | 2026-10-09 | #971 | acp | in scope | todo |  |  | fix(acp): fall back to legacy session models when no model config option (#971) |
 | `cf1c2a70e` | 2026-10-09 | #981 | mobile | needs Rune check | todo |  |  | fix(mobile): back closes the remaining overlays (#981) |
 | `0ab821cd7` | 2026-10-09 | #982 | mobile | needs Rune check | todo |  |  | fix(mobile): toasts clear the measured dock and key bar (#982) |
@@ -614,7 +614,7 @@ Progress on rows that aren't skipped: no property 3, partial 117, tested 41, tod
 | `60178b3f5` | 2026-10-06 | #918 | web | needs Rune check | todo |  |  | fix(web): reload at #/c/&lt;sessionId&gt; lands on the running chat instead of the restored terminal (#918) |
 | `432f50277` | 2026-10-05 | #914 | web | needs Rune check | todo |  |  | fix(web): #907 web launcher selection/restore + WS reconnect token halt (#914) |
 | `9db44a46d` | 2026-10-05 | #906 | acp | needs Rune check | todo |  |  | fix(acp): bound streaming coalesce buffer and agent-controlled tool-call payloads (#906) |
-| `e1c86742d` | 2026-10-05 | #889 | server | in scope | todo |  |  | fix(server): backpressure the session writer instead of dropping burst records (#889) |
+| `e1c86742d` | 2026-10-05 | #889 | server | in scope | tested | however far a chat's writer is behind (bursts above its queue, a writer that stands still, flushes, closes), both logs get every event the host took, once and in order, before a flush or a close is done | `a_slow_writer_loses_nothing` in `src-tauri/src/acp/session_persistence/slow_writer_props_tests.rs` | fix(server): backpressure the session writer instead of dropping burst records (#889) |
 | `fb18fbee2` | 2026-10-05 | #892 | acp | in scope | todo |  |  | fix(acp): keep session state on reopen and prefer resume (#892) |
 | `2f9f8bc37` | 2026-10-04 | #888 | chat | needs review | todo |  |  | fix(chat): re-subscribe instead of resume when a turn is still active after reload (#888) |
 | `d88b13948` | 2026-10-04 | #887 | acp | in scope | partial | over random chats with shutdowns, crashes and starts: the interrupted end is written after everything in both logs (tested); behind what still waits for the writer: `shutdown_marker_follows_appends_held_in_the_writer_queue`. An agent started while the host ends: not covered | `a_turn_that_is_cut_off_ends_once` in `src-tauri/src/acp/session_persistence/cut_turns_props_tests.rs` | fix(acp): append interrupted markers after writer drain on shutdown (#887) |
