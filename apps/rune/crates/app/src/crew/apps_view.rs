@@ -25,6 +25,9 @@ use crate::settings_mcp::id_of;
 const GAP: f32 = 8.0;
 const COLUMN: f32 = 960.0;
 const CARD_PAD: f32 = 12.0;
+/// A sign-in that was refused, closed or timed out: the host does not tell these apart.
+pub(super) const SIGN_IN_FAILED: &str = "Sign-in didn't finish.";
+pub(super) const NOBODY_USES: &str = "Nobody uses it yet";
 const NOBODY_HERE: &str = "Nobody works here yet. Hire someone, then come back to this app.";
 
 /// 12 px words on a wide window, 15 px on a phone.
@@ -93,7 +96,7 @@ pub(super) fn waiting(t: &Tokens, phone: bool) -> El {
 
 /// Starts a sign-in, or starts it over after a failure.
 pub(super) fn sign_in(s: &State, t: &Tokens, id: &str, phone: bool) -> El {
-    let label = if s.mcp_ui.sign_in_errors.contains_key(id) { "Try again" } else { "Sign in again" };
+    let label = if s.mcp_ui.sign_in_errors.contains_key(id) { "Try again" } else { "Sign in" };
     let target = id.to_owned();
     button(t, "sign-in", label, ButtonVariant::Secondary, s.crew_apps_view_only().is_some(), phone)
         .on_press(move |s: &mut State| s.connect_mcp(&target))
@@ -108,7 +111,7 @@ pub(super) fn cancel_sign_in(t: &Tokens, id: &str, phone: bool) -> El {
 /// That the last sign-in failed. The app's sheet says more, and has the server's own words.
 pub(super) fn sign_in_error(s: &State, t: &Tokens, id: &str, phone: bool) -> Option<El> {
     s.mcp_ui.sign_in_errors.get(id)?;
-    Some(text("Sign-in didn't finish.").key("sign-in-error").role("alert").font(words(phone, 400.0)).color(t.colors.destructive).wrap())
+    Some(text(SIGN_IN_FAILED).key("sign-in-error").role("alert").font(words(phone, 400.0)).color(t.colors.destructive).wrap())
 }
 
 /// A switch per member that edits their `mcpServers`.
@@ -136,7 +139,8 @@ pub(super) fn member_card(t: &'static Tokens, mut rows: Vec<El>, locked: Option<
     out.children(locked.map(|reason| quiet(t, phone, reason).wrap().key("crew-app-members-locked")))
 }
 
-/// A teammate with a switch, `on` or off, that `still` holds.
+/// A teammate with a switch, `on` or off, that `still` holds. One on "Without asking" is marked,
+/// because the switch then lets the app be used with no question.
 pub(super) fn member_row(
     s: &State,
     t: &'static Tokens,
@@ -161,7 +165,11 @@ pub(super) fn member_row(
                 .grow(1.0)
                 .min_w(0.0)
                 .child(text(m.name.clone()).font(words(phone, 500.0)).color(t.colors.foreground).single_line().truncate())
-                .child(quiet(t, phone, m.job.clone()).single_line().truncate()),
+                .child(quiet(t, phone, m.job.clone()).single_line().truncate())
+                .children(m.just_does_it().then(|| {
+                    let line = if on { "Uses it without asking" } else { "Would use it without asking" };
+                    text(line).key("free").font(words(phone, 400.0)).color(t.colors.warning).wrap()
+                })),
         )
         .child(
             Switch::new(on)
@@ -251,7 +259,7 @@ fn installed_card(s: &State, t: &'static Tokens, server: &Object, line: String, 
     let name = s.app_title(server);
     let state = s.app_state(server);
     let users: Vec<&str> = s.app_users(&id).iter().map(|m| m.name.as_str()).collect();
-    let users = if users.is_empty() { "Nobody uses it yet".to_owned() } else { users.join(", ") };
+    let users = if users.is_empty() { NOBODY_USES.to_owned() } else { users.join(", ") };
     let (open, open_name) = (id.clone(), id.clone());
     let mut lines = vec![
         text(name.clone())

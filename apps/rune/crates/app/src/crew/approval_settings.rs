@@ -30,6 +30,9 @@ const RULE_FAILED: &str = "Could not change this. Try again.";
 const RULE_NOT_ALLOWED: &str = "This device can't approve, so it can't turn this on.";
 const DEVICE_FAILED: &str = "Could not change this device. Try again.";
 const NOT_AN_APPROVER: &str = "This device can't approve, so it can't let another one.";
+/// What always asks, and how far that holds: the host sees only what an AI sends a request for.
+/// The same words wherever Troupe says it.
+pub(crate) const ALWAYS_ASKS: &str = "Troupe asks you before a teammate pays, deletes, messages many people or uses an app that teammate wasn't given, also on \"Without asking\". An AI that doesn't check with Troupe first can still do these.";
 pub(crate) const NEEDS_FULL_CONTROL: &str = "Give it full control in Remote access first.";
 
 /// A rule change on the wire, drawn at once and dropped when the host answers.

@@ -2,16 +2,17 @@
 //! keep a technical reason one press away, and what Crew draws over its pages.
 
 use model::crew_apps::things;
+use model::crew_room_words::name_list;
 use model::settings::mcp::Object;
 use rune::{El, col, el, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use ui::ButtonVariant;
-use ui::overlay::Sheet;
+use ui::overlay::{ConfirmDialog, ConfirmVariant, Sheet};
 
-use super::apps::AppState;
-use super::apps_view::{button, cancel_sign_in, line_of, quiet, sign_in, state_mark, tile, waiting, who_can_use, words};
-use super::form_rows::disclosure;
+use super::apps::{AppState, Asking};
+use super::apps_view::{NOBODY_USES, SIGN_IN_FAILED, button, cancel_sign_in, line_of, quiet, sign_in, state_mark, tile, waiting, who_can_use, words};
+use super::form_rows::{disclosure, pressed};
 use crate::State;
 use crate::settings_mcp::id_of;
 
@@ -57,14 +58,57 @@ fn sheet(s: &State, t: &'static Tokens, server: &Object, phone: Option<f32>, lay
         .child(who_can_use(s, t, id, &name, touch));
     let more = button(t, "crew-app-sheet-settings", "More in Troupe's settings", ButtonVariant::Ghost, false, touch)
         .on_press(|s: &mut State| s.open_settings(Some(crate::settings_mcp::PAGE)));
+    let off = s.crew_apps_view_only().is_some();
+    let remove = button(t, "crew-app-remove", "Remove app…", ButtonVariant::Outline, off, touch);
+    let remove = pressed(remove, off, |s| s.crew_apps.asking = Some(Asking::Remove));
     Sheet::new("crew-app-sheet", name.clone())
         .pane(phone.unwrap_or(SHEET))
         .page(if touch { 0.0 } else { rail }, ui::shell::TOP_ROW)
         .child(sheet_section(t, "crew-app-sheet-about").child(head).child(status_line(s, t, server, touch)).children(trouble(s, t, server, &name, touch)))
         .child(who)
+        .child(sheet_section(t, "crew-app-sheet-remove").items_start().child(remove))
         .footer(more)
         .open(true)
-        .on_close(|s: &mut State| s.crew_apps.sheet = None)
+        .on_close(State::close_app_sheet)
+        .build(t, layer);
+    question(s, t, id, &name, touch, layer);
+}
+
+/// What the sheet asks before the app goes, or before its sign-in goes, for everybody who has it.
+fn question(s: &State, t: &'static Tokens, id: &str, name: &str, phone: bool, layer: &mut Vec<El>) {
+    let Some(asking) = s.crew_apps.asking else { return };
+    let mut who: Vec<&str> = s.app_users(id).iter().map(|m| m.name.as_str()).collect();
+    who.push("your chats in Code");
+    let who = name_list(&who);
+    let (title, message, yes) = match asking {
+        Asking::Remove => (
+            format!("Remove {name}?"),
+            format!("This takes it away from {who}. A chat that is open now may still use it for a while."),
+            "Remove app",
+        ),
+        Asking::SignOut => (
+            format!("Sign out of {name}?"),
+            format!("This sign-in is for everybody. It ends for {who}, until you sign in again."),
+            "Sign out",
+        ),
+    };
+    let id = id.to_owned();
+    ConfirmDialog::new("crew-app-ask", title, message)
+        .variant(ConfirmVariant::Danger)
+        .confirm_label(yes)
+        .phone(phone)
+        .open(true)
+        .on_cancel(|s: &mut State| s.crew_apps.asking = None)
+        .on_confirm(move |s: &mut State| match asking {
+            Asking::Remove => {
+                s.close_app_sheet();
+                s.remove_mcp_server(&id);
+            }
+            Asking::SignOut => {
+                s.crew_apps.asking = None;
+                s.disconnect_mcp(&id);
+            }
+        })
         .build(t, layer);
 }
 
@@ -83,8 +127,11 @@ fn status_line(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> E
         && let Some(tools) = acp.mcp_tools.get(&id).and_then(Value::as_array)
     {
         let users = s.app_users(&id);
-        let who = if let [only] = users.as_slice() { only.name.as_str() } else { "Your crew" };
-        let line = format!("{who} can do {} with it", things(tools.len()));
+        let line = match users.as_slice() {
+            [] => NOBODY_USES.to_owned(),
+            [only] => format!("{} can do {} with it", only.name, things(tools.len())),
+            _ => format!("Your crew can do {} with it", things(tools.len())),
+        };
         out = out.child(quiet(t, phone, line).key("crew-app-things").wrap().shrink().min_w(0.0));
     }
     out = out.child(el().grow(1.0));
@@ -95,7 +142,8 @@ fn status_line(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> E
             out.child(button(t, "crew-app-check", "Try again", ButtonVariant::Secondary, off, phone).on_press(move |s: &mut State| s.acp_step(model::acp::Event::ProbeMcpServer(id.clone()))))
         }
         _ if s.mcp_flag(&acp.mcp_oauth_connected, &id) => {
-            out.child(button(t, "crew-app-sign-out", "Sign out", ButtonVariant::Secondary, off, phone).on_press(move |s: &mut State| s.disconnect_mcp(&id)))
+            let sign_out = button(t, "crew-app-sign-out", "Sign out…", ButtonVariant::Secondary, off, phone);
+            out.child(pressed(sign_out, off, |s| s.crew_apps.asking = Some(Asking::SignOut)))
         }
         _ => out,
     }
@@ -105,7 +153,7 @@ fn status_line(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> E
 fn trouble(s: &State, t: &'static Tokens, server: &Object, name: &str, phone: bool) -> Option<El> {
     let id = id_of(server);
     let (plain, raw) = match s.app_state(server) {
-        AppState::SignIn => (refused_words(name), s.mcp_ui.sign_in_errors.get(id)?.as_str()),
+        AppState::SignIn => (SIGN_IN_FAILED.to_owned(), s.mcp_ui.sign_in_errors.get(id)?.as_str()),
         AppState::Unreachable => {
             let raw = s.session.chat.acp.mcp_probe_error.get(id).and_then(Value::as_str).unwrap_or_default();
             (format!("{name} does not answer. Try again in a minute."), raw)
@@ -113,11 +161,6 @@ fn trouble(s: &State, t: &'static Tokens, server: &Object, name: &str, phone: bo
         _ => return None,
     };
     Some(problem(s, t, id, plain, raw, phone))
-}
-
-/// A sign-in that did not work, said as the app's answer.
-pub(super) fn refused_words(name: &str) -> String {
-    format!("{name} did not let us in. Sign in again.")
 }
 
 /// `plain` in red, and `raw`, the technical reason, one press away.

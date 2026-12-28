@@ -64,11 +64,14 @@ crew-apps-failed
 crew-apps-found
 crew-apps-hidden
 crew-apps-nothing
+crew-apps-remove
 crew-apps-searching
 crew-apps-sheet
 crew-apps-sheet-refused
 crew-apps-sign-in
+crew-apps-sign-out
 crew-apps-who
+crew-apps-who-free
 crew-apps-who-nobody
 crew-chat-failed
 crew-chat-group-gone
@@ -213,6 +216,7 @@ crew-schedule-empty
 crew-schedule-failed
 crew-settings-approvals
 crew-settings-approvals-empty
+crew-settings-approvals-free
 crew-settings-approvals-rule
 crew-settings-initiative
 crew-settings-list 390x844 320x640

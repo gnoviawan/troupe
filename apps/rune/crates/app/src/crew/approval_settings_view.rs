@@ -13,7 +13,7 @@ use ui::settings::{card, letter_tile};
 use ui::type_::sans;
 use ui::{ButtonVariant, Switch, SwitchSize};
 
-use super::approval_settings::NEEDS_FULL_CONTROL;
+use super::approval_settings::{ALWAYS_ASKS, NEEDS_FULL_CONTROL};
 use super::page::Page;
 use crate::State;
 
@@ -28,18 +28,25 @@ fn words(phone: bool, weight: f32) -> rune::TextStyle {
     if phone { sans(15.0, weight, 20.0) } else { sans(12.0, weight, 16.0) }
 }
 
-/// What the rules are, and whom turning one off does not make ask everywhere.
-fn rules_note(s: &State) -> String {
-    let has_rule = |id: &str| s.crew_ui.approval_settings.shown_rules().any(|(rule, _)| rule.member_id == id);
-    let free: Vec<&str> =
-        s.crew.members.iter().filter(|m| m.just_does_it() && has_rule(&m.id)).map(|m| m.name.as_str()).collect();
-    let mut note = "What you told a teammate to just do. Turn one off, and that teammate asks again next time.".to_owned();
-    if !free.is_empty() {
-        let names = model::crew_room_words::name_list(&free);
-        let (are, ask) = if free.len() == 1 { ("is", "asks") } else { ("are", "ask") };
-        note.push_str(&format!(" {names} {are} set to \"Without asking\" for everything, and {ask} only in groups that ask first."));
+/// What the rows are, and that turning a rule off does not make everybody ask everywhere.
+fn rules_note(s: &State) -> &'static str {
+    let ui = &s.crew_ui.approval_settings;
+    let free = |id: &str| s.crew.members.iter().any(|m| m.id == id && m.just_does_it());
+    if ui.shown_rules().any(|(rule, _)| free(&rule.member_id)) {
+        "Who acts without asking, and what you allowed for good. Turn one off, and that teammate asks again next time. A teammate on \"Without asking\" then asks only in groups that ask first."
+    } else {
+        "Who acts without asking, and what you allowed for good. Turn one off, and that teammate asks again next time."
     }
-    note
+}
+
+/// What approving takes, in the words of the host's own check (`Device::may_approve`): full control,
+/// and nobody turned it off. The switch takes away nothing else.
+fn devices_note(s: &State) -> &'static str {
+    if s.crew_ui.approval_settings.approve_support == Support::Yes {
+        "Every device with full control can approve until you turn that off here. Turned off, the device can still write to teammates, hire and delete."
+    } else {
+        "Every device with full control can approve. One that can only watch can't."
+    }
 }
 
 pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
@@ -55,22 +62,23 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
         );
     }
     let ui = &s.crew_ui.approval_settings;
-    let count = (ui.rules_support == Support::Yes).then(|| ui.shown_rules().count());
+    let free = free_rows(s, t, phone);
+    let count = (ui.rules_support == Support::Yes).then(|| free.len() + ui.shown_rules().count());
     page = page
         .child(section(
             t,
             phone,
             "Without asking",
             count,
-            &rules_note(s),
-            rules_card(s, t, phone),
+            rules_note(s),
+            rules_card(s, t, phone, free),
         ))
         .child(section(
             t,
             phone,
             "Always asks",
             None,
-            "These ask you every time, whatever a teammate or a group is set to.",
+            ALWAYS_ASKS,
             always_card(s, t, phone),
         ))
         .child(section(
@@ -78,7 +86,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
             phone,
             "Who can approve",
             None,
-            "Other devices watch until you allow them here.",
+            devices_note(s),
             devices_card(s, t, phone),
         ));
     let scroller = col()
@@ -200,9 +208,49 @@ pub(super) fn label(t: &Tokens, phone: bool, weight: f32, title: &str, detail: O
     out
 }
 
-fn rules_card(s: &State, t: &'static Tokens, phone: bool) -> El {
+/// Everyone and every group on "Without asking", with the way to where that is set. They need no
+/// rule to act alone, so an empty list of rules is not enough to say that nobody does.
+fn free_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
+    let free_row = |key: String, face: El, name: &str, detail: &str, open: El| {
+        row()
+            .key(key)
+            .w_full()
+            .min_h(56.0)
+            .px(14.0)
+            .py(8.0)
+            .gap(12.0)
+            .items_center()
+            .child(face)
+            .child(label(t, phone, 500.0, name, Some(detail), None))
+            .child(open)
+    };
+    let open = |key: String, words: &str, name: &str| {
+        super::apps_view::button(t, &key, words, ButtonVariant::Secondary, false, phone).label(format!("{words}, {name}"))
+    };
+    let members = s.crew.members.iter().filter(|m| m.just_does_it()).map(|m| {
+        let id = m.id.clone();
+        let face = super::member_view::avatar(s, m, 24.0, ui::crew_face::Motion::Still);
+        let brain = open(format!("crew-free-open-{id}"), "Open Brain", &m.name).on_press(move |s: &mut State| s.open_member_brain(&id));
+        free_row(format!("crew-free-{}", m.id), face, &m.name, "Acts without asking, except in groups that ask first", brain)
+    });
+    let groups = s.crew.groups.iter().filter(|group| !group.archived && group.just_do_it()).map(|group| {
+        let id = group.id.clone();
+        let face = super::group_faces::faces(s, group, 24.0, t.colors.card);
+        let about = open(format!("crew-free-group-open-{id}"), "Open group", &group.name).on_press(move |s: &mut State| {
+            s.open_group_here(&id);
+            s.open_group_about(&id);
+        });
+        let detail = "A group on \"Without asking\". A teammate set to \"Ask me first\" still asks in it";
+        free_row(format!("crew-free-group-{}", group.id), face, &group.name, detail, about)
+    });
+    members.chain(groups).collect()
+}
+
+/// `free` stands first: who acts without asking in everything.
+fn rules_card(s: &State, t: &'static Tokens, phone: bool, free: Vec<El>) -> El {
     let ui = &s.crew_ui.approval_settings;
-    let rows = match ui.rules_support {
+    let alone = free.is_empty();
+    let rules = match ui.rules_support {
         Support::No => vec![older(t, phone, "crew-rules-older")],
         Support::Unknown if ui.rules_failed => {
             vec![retry(t, phone, "crew-rules-failed", FAILED, |s: &mut State| s.crew_approval_settings_opened())]
@@ -210,10 +258,10 @@ fn rules_card(s: &State, t: &'static Tokens, phone: bool) -> El {
         Support::Unknown => vec![line(t, phone, "crew-rules-loading", LOADING)],
         Support::Yes => {
             let rows: Vec<El> = ui.shown_rules().map(|(rule, on)| rule_row(s, t, phone, rule, on, true)).collect();
-            if rows.is_empty() { vec![line(t, phone, "crew-rules-empty", EMPTY)] } else { rows }
+            if rows.is_empty() && alone { vec![line(t, phone, "crew-rules-empty", EMPTY)] } else { rows }
         }
     };
-    card(t, "crew-rules-card", rows)
+    card(t, "crew-rules-card", free.into_iter().chain(rules).collect())
 }
 
 /// Whose rule it is.
@@ -416,14 +464,14 @@ fn device_row(s: &State, t: &'static Tokens, phone: bool, device: &DevicePublic)
     let mut choice = row()
         .key(format!("crew-approver-{id}-choice"))
         .role("radiogroup")
-        .label(format!("What {name} may do"))
+        .label(format!("Whether {name} can approve"))
         .h(if phone { 44.0 } else { 28.0 })
         .padding(2.0)
         .gap(2.0)
         .items_center()
         .radius(8.0)
         .fill(t.colors.muted);
-    for (i, (name, part)) in [("Watch only", "watch"), ("Can approve", "approve")].into_iter().enumerate() {
+    for (i, (name, part)) in [("Can't approve", "refuse"), ("Can approve", "approve")].into_iter().enumerate() {
         let option = choice_option(t, phone, name, i == chosen).key(format!("crew-approver-{id}-{part}"));
         let option = if phone { option.grow(1.0).center() } else { option };
         choice = choice.child(if fixed {

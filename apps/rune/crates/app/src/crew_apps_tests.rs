@@ -423,6 +423,7 @@ fn a_late_error_of_a_cancelled_sign_in_is_not_the_new_ones() {
 #[test]
 fn a_sign_in_without_a_project_waits_on_the_browser_then_says_why_it_failed() {
     let mut rt = runtime_with(scene(crew::apps_scene), DESKTOP);
+    assert!(shows(&rt, "Sign in") && !shows(&rt, "Sign in again"), "nobody ever signed in");
     tap(&mut rt, "sign-in");
     assert_eq!(posted(&rt.state, "/mcp-servers/oauth/start"), [json!({ "projectId": "", "serverUrl": "https://mcp.example.com/whatsapp" })]);
     assert!(shows(&rt, "Finish in your browser"));
@@ -439,7 +440,8 @@ fn a_sign_in_without_a_project_waits_on_the_browser_then_says_why_it_failed() {
     assert!(shows(&rt, "Sign-in didn't finish.") && shows(&rt, "Try again"));
     assert!(!shows(&rt, "The sign-in page did not answer."), "the card keeps the server's words out");
     tap_settled(&mut rt, "crew-app-whatsapp");
-    assert!(shows(&rt, "WhatsApp Business did not let us in. Sign in again."));
+    let line = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("crew-app-problem"));
+    assert_eq!(line.expect("the sheet says it too").text.as_deref(), Some("Sign-in didn't finish."));
     assert!(!shows(&rt, "The sign-in page did not answer."));
     tap_settled(&mut rt, "crew-app-details");
     assert!(shows(&rt, "The sign-in page did not answer."), "one press away");
@@ -515,7 +517,7 @@ fn adding_needs_no_project() {
 
 #[test]
 fn every_state_draws_on_a_desktop_and_a_phone() {
-    let states: [(fn(&mut State), &str); 15] = [
+    let states: [(fn(&mut State), &str); 18] = [
         (crew::apps_scene, "crew-app-gmail"),
         (crew::apps_all_scene, "crew-app-catalog-com.example/xendit"),
         (crew::apps_searching_scene, "crew-apps-searching"),
@@ -531,6 +533,9 @@ fn every_state_draws_on_a_desktop_and_a_phone() {
         (crew::apps_connect_details_scene, "consent-review"),
         (crew::apps_who_nobody_scene, "crew-app-pick-one"),
         (crew::apps_sheet_refused_scene, "crew-app-raw"),
+        (crew::apps_remove_scene, "crew-app-ask-dialog"),
+        (crew::apps_sign_out_scene, "crew-app-ask-dialog"),
+        (crew::apps_who_free_scene, "crew-app-who"),
     ];
     for size in [DESKTOP, PHONE] {
         for (build, key) in states {
@@ -606,7 +611,7 @@ fn the_cards_of_a_short_last_line_are_as_wide_as_the_others() {
 
 #[test]
 fn no_page_has_a_technical_word_before_someone_asks() {
-    let scenes: [fn(&mut State); 9] = [
+    let scenes: [fn(&mut State); 12] = [
         crew::apps_scene,
         crew::apps_all_scene,
         crew::apps_found_scene,
@@ -616,6 +621,9 @@ fn no_page_has_a_technical_word_before_someone_asks() {
         crew::apps_sign_in_scene,
         crew::apps_connect_scene,
         crew::apps_who_scene,
+        crew::apps_who_free_scene,
+        crew::apps_remove_scene,
+        crew::apps_sign_out_scene,
     ];
     for size in [DESKTOP, PHONE] {
         for build in scenes {
@@ -678,4 +686,70 @@ fn a_phones_buttons_have_room_for_a_finger() {
         let [_, _, w, h] = all.iter().find(|e| e.key.as_deref() == Some(key)).expect(key).rect;
         assert!(w >= 72.0 && h >= 44.0, "{key}: {w} x {h}");
     }
+}
+
+#[test]
+fn who_can_use_it_says_who_would_use_it_without_asking() {
+    let count = |rt: &Runtime<State>, words: &str| texts(rt).iter().filter(|t| *t == words).count();
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(scene(crew::apps_who_free_scene), size);
+        rt.settle_all();
+        assert_eq!(count(&rt, "Uses it without asking"), 1, "Bima, who is on");
+        assert_eq!(count(&rt, "Would use it without asking"), 1, "Leo, who is not");
+        tap(&mut rt, "crew-app-member-leo-switch");
+        assert_eq!(count(&rt, "Uses it without asking"), 2);
+        assert_eq!(count(&runtime_with(scene(crew::apps_who_scene), size), "Uses it without asking"), 0, "everybody asks first");
+    }
+}
+
+#[test]
+fn an_app_goes_after_a_question_that_names_who_loses_it() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = scene(crew::apps_sheet_scene);
+        s.mcp_ui.revision = Some(4);
+        let mut rt = runtime_with(s, size);
+        rt.settle_all();
+        tap_settled(&mut rt, "crew-app-remove");
+        assert!(shows(&rt, "Remove Gmail?"));
+        assert!(texts(&rt).iter().any(|t| t.starts_with("This takes it away from Leo, Mia and your chats in Code.")), "{:?}", texts(&rt));
+        tap_settled(&mut rt, "cancel");
+        assert!(!present(&rt, "crew-app-ask-dialog") && present(&rt, "crew-app-sheet-dialog"));
+        assert!(calls(&rt.state, WsRequestType::StoreWrite).is_empty(), "nothing went");
+        tap_settled(&mut rt, "crew-app-remove");
+        tap_settled(&mut rt, "confirm");
+        let sent = calls(&rt.state, WsRequestType::StoreWrite);
+        let (_, saved) = sent.iter().rfind(|(_, p)| p["key"] == KEY).expect("the registry is saved");
+        let left = saved["value"].to_string();
+        assert!(!left.contains("gmail") && left.contains("whatsapp"), "{left}");
+        assert!(!present(&rt, "crew-app-sheet-dialog") && !present(&rt, "crew-app-gmail"));
+    }
+}
+
+#[test]
+fn signing_out_says_first_that_it_is_for_everybody() {
+    let mut rt = runtime_with(scene(crew::apps_sheet_scene), DESKTOP);
+    rt.settle_all();
+    let ended = |rt: &Runtime<State>| posted(&rt.state, "/mcp-servers/oauth/disconnect").len();
+    tap_settled(&mut rt, "crew-app-sign-out");
+    assert!(shows(&rt, "Sign out of Gmail?") && ended(&rt) == 0);
+    assert!(shows(&rt, "This sign-in is for everybody. It ends for Leo, Mia and your chats in Code, until you sign in again."));
+    tap_settled(&mut rt, "confirm");
+    assert!(ended(&rt) == 1 && present(&rt, "crew-app-sheet-dialog"), "the app stays");
+}
+
+#[test]
+fn an_app_nobody_uses_does_not_say_that_the_crew_can_do_things_with_it() {
+    let mut s = scene(crew::apps_sheet_scene);
+    s.crew.members.iter_mut().for_each(|m| drop(m.rest.remove("mcpServers")));
+    let rt = runtime_with(s, DESKTOP);
+    let line = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("crew-app-things"));
+    assert_eq!(line.expect("the line beside On").text.as_deref(), Some("Nobody uses it yet"));
+}
+
+/// The phone's own Back closes the question, then the sheet.
+#[test]
+fn back_closes_the_question_before_the_sheet() {
+    let mut s = scene(crew::apps_remove_scene);
+    assert!(s.close_crew_sheet() && s.crew_apps.asking.is_none() && s.crew_apps.sheet.is_some());
+    assert!(s.close_crew_sheet() && s.crew_apps.sheet.is_none());
 }
