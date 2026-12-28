@@ -71,8 +71,8 @@ pub(super) fn files(p: &Page, message: &Message) -> Option<El> {
     let alone = pictures.len() == 1;
     let shown = pictures.iter().enumerate().map(|(n, file)| {
         let key = format!("crew-file-{}", file.id);
-        let near = is_near(&key).then(|| pictures_of(p.s)).flatten();
-        let from = Pictures { images: near.as_ref(), open: Some(&open), again: again.as_ref(), clips: None, phone: p.phone };
+        let images = pictures_of(p.s, is_near(p, &key));
+        let from = Pictures { images: images.as_ref(), open: Some(&open), again: again.as_ref(), clips: None, phone: p.phone };
         picture(p.t, &key, &set, n, from, alone)
     });
     let shown = (!pictures.is_empty()).then(|| tiles(shown.collect(), Stands::Own));
@@ -80,17 +80,25 @@ pub(super) fn files(p: &Page, message: &Message) -> Option<El> {
     Some(col().key(format!("crew-files-{}", message.id)).min_w(0.0).gap(8.0).items_end().children(shown).children(others))
 }
 
-/// A picture is asked for when it is on screen or less than a window away from it. Its place is as
-/// large before.
-fn is_near(key: &str) -> bool {
+/// Whether a picture is asked for: it is on screen, or less than a window away from it. Its place is
+/// as large before. A talk that opens is laid out from its top first, and only then goes to its end,
+/// so what is near its top is not near the screen.
+fn is_near(p: &Page, key: &str) -> bool {
     let Some([_, window]) = rune::memo::layout_size("overlay-root") else { return false };
+    let ends = move |[_, y, _, h]: [f32; 4]| y + h < 2.0 * window;
+    let talk = ui::chat::scroll_key(&p.talk);
+    let follows = !p.s.session.chat.reader.is_away(&p.talk);
+    if follows && rune::memo::window_layout_in_with(&talk, "crew-group-entries", ends) != Some(true) {
+        return false;
+    }
     let near = move |[_, y, _, h]: [f32; 4]| y + h > -window && y < 2.0 * window;
     rune::memo::window_layout_with(key, near) == Some(true)
 }
 
-fn pictures_of(s: &State) -> Option<Images> {
+/// The pictures that are here. One that is `near` and not here yet is asked for.
+fn pictures_of(s: &State, near: bool) -> Option<Images> {
     let store = s.session.chat.images.clone()?;
-    Some(Rc::new(move |src: &str| store.get(src)))
+    Some(Rc::new(move |src: &str| if near { store.get(src) } else { store.kept(src) }))
 }
 
 /// A file that is no picture: its name and size, and under it what it says once it was pressed.

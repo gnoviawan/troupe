@@ -150,7 +150,7 @@ fn the_line_stays_while_the_talk_is_open_until_the_person_writes() {
     assert_eq!(told(&rt.state), [4, 9]);
 
     // On this device or on another.
-    let at = crate::ids::now_ms();
+    let at = crate::ids::now_ms() as i64;
     let own = json!({"kind": "message", "id": "m2", "seq": 10, "rev": 10, "at": at, "text": "Thanks!", "mentions": []});
     update(&mut rt, |s| s.apply(room_delta(&json!([own]))));
     look(&mut rt, 3.0);
@@ -360,6 +360,15 @@ fn press(rt: &mut Runtime<State>) {
     rest(rt);
 }
 
+/// The row that the top of the talk goes through, and where it begins.
+fn top_row(rt: &Runtime<State>) -> (&'static str, f32) {
+    let top = rect(rt, "crew-group-transcript")[1];
+    let rows = ["crew-group-turn-t-nina", "crew-group-turn-t-bima", "crew-group-turn-t-raka"];
+    let mut rows = rows.into_iter().map(|row| (row, rect(rt, row)));
+    let (row, [_, y, ..]) = rows.find(|(_, [_, y, _, h])| y + h > top).expect("a row of the talk");
+    (row, y)
+}
+
 /// It shows what is kept of it until its page comes.
 #[test]
 fn a_talk_that_was_touched_before_it_opened_stays_where_it_is() {
@@ -378,13 +387,14 @@ fn a_talk_that_was_touched_before_it_opened_stays_where_it_is() {
         if let Some(touch) = touch {
             touch(&mut rt);
         }
-        let before = rect(&rt, "crew-group-turn-t-raka")[1];
+        // The line can come under the row at the top, and what is under the line gives way.
+        let (row, before) = top_row(&rt);
         update_in_place(&mut rt, |s| s.apply(page(&[long("t-raka", 4)])));
         look(&mut rt, 2.0);
         look(&mut rt, 3.0);
         assert!(present(&rt, NEW));
-        let moved = (rect(&rt, "crew-group-turn-t-raka")[1] - before).abs() > 1.0;
-        assert_eq!(moved, goes);
+        let after = rect(&rt, row)[1];
+        assert_eq!((after - before).abs() > 1.0, goes, "{row} was at {before} and is at {after}");
     }
 }
 

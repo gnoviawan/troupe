@@ -96,6 +96,11 @@ impl ChatImages {
         image
     }
 
+    /// The picture for `src` if it is here. One that is not is not asked for.
+    pub fn kept(&self, src: &str) -> Option<Image> {
+        self.seen.borrow().get(src).cloned().flatten()
+    }
+
     /// A decoded 1×1 picture for a video or audio image, so the reply can draw its player.
     /// None on the web until the picture has decoded; the cache wakes the app for the next frame.
     /// `Image::wait` cannot run on the web.

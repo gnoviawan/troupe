@@ -80,6 +80,7 @@ fn simple_names_three_places_and_the_rest_opens_the_text() {
             true
         });
         rt.settle_all();
+        rt.frame(0.1);
         assert!(tells(&rt, "New site, 2 since "), "Detailed has all five");
     }
 }

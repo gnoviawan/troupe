@@ -296,10 +296,11 @@ impl State {
     }
 }
 
-/// Under each answer in a member's home chat in Code.
+/// Under each answer in a teammate's chat, where the whole chat is drawn: their own in Code, and the
+/// one they have for a group.
 pub(crate) fn member_noted(s: &State, session: Option<&str>) -> Option<Noted<State>> {
     let session = session?.to_owned();
-    s.crew_home_member(&session)?;
+    s.crew_chat_member(&session)?;
     Some(std::rc::Rc::new(move |s: &State, t: &'static theme::Tokens, asked: &str, phone: bool| {
         let messages = s.session.chat.acp.messages.get(&session).map_or(&[][..], Vec::as_slice);
         under(s, Look { t, phone }, &session, &turn_id(asked)?, |id| has_turn(messages, id))

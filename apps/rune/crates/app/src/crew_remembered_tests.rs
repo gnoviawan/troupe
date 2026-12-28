@@ -47,7 +47,10 @@ fn asked(s: &State) -> Vec<(u64, Value)> {
 fn reply(rt: &mut Runtime<State>, result: Result<Value, &str>) {
     let call = asked(&rt.state).last().expect("a request on the wire").0;
     let result = result.map(Some).map_err(|code| WsError { code: code.into(), message: String::new(), details: None });
-    rt.state.apply(Output::Reply { call, result });
+    rt.update_if(|s, _| {
+        s.apply(Output::Reply { call, result });
+        true
+    });
     redraw(rt);
 }
 
