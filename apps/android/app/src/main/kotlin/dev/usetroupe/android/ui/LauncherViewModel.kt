@@ -25,7 +25,6 @@ import dev.usetroupe.android.feature.chat.composer.AssistLocal
 import dev.usetroupe.android.feature.chat.composer.ComposerAssist
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.AgentOption
-import dev.usetroupe.android.feature.chat.composer.FileSearch
 import dev.usetroupe.android.feature.chat.composer.LauncherBanner
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherProject
@@ -46,6 +45,8 @@ import dev.usetroupe.android.feature.projects.shell.rowTime
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
@@ -147,6 +148,8 @@ class LauncherViewModel(
     /** The shown computer's name, for the hero line and the strip. */
     computerName: Flow<String?> = flowOf(null),
     private val lastPicks: LaunchPicksStore = InMemoryLaunchPicksStore(),
+    /** Where the chats a first message names are put into words. */
+    private val compute: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     private val local = MutableStateFlow(LauncherLocal())
 
@@ -184,7 +187,8 @@ class LauncherViewModel(
             val path = projectId?.let { id -> d.projects.projects.firstOrNull { it.id.value == id } }?.path
             AssistTarget(ws, searchRoot = path, skillsRoot = path)
         },
-        local.map { it.draft },
+        local.map { AssistLook(it.draft, it.assist) },
+        computerName,
     )
 
     /** The picked project's current branch (`POST /git/commit-context`); null off a repository. */
@@ -245,10 +249,8 @@ class LauncherViewModel(
     /** The agents asked what they offer, by computer and config id. One that has answered is in the catalogs instead. */
     private val asks = MutableStateFlow<Map<Pair<String, String>, Ask>>(emptyMap())
 
-    private val menus = combine(assistSource.skills, assistSource.files) { skills, files -> skills to files }
-
-    val state: StateFlow<LauncherUiState> = combine(data, local, sessions.workspace, menus, hostFacts) { d, l, ws, (skills, files), facts ->
-        stateOf(d, l, ws, skills = skills, files = files, facts = facts)
+    val state: StateFlow<LauncherUiState> = combine(data, local, sessions.workspace, assistSource.menus, hostFacts) { d, l, ws, menus, facts ->
+        stateOf(d, l, ws, menus, facts)
     }.combine(asks) { state, asks ->
         state.copy(picker = state.picker.asking(asks[sessions.workspace.value?.hostId to state.picker.agentId]))
     }.combine(_starts) { state, starts ->
@@ -429,12 +431,13 @@ class LauncherViewModel(
             // A name that was taken got another one.
             val placed = if (worktree == null) start else start.copy(chat = start.chat.copy(cwd = worktree.path, worktreeBranch = worktree.branch))
             _starts.update { it + (start.id to placed) }
+            val sent = ws.withMentionedChats(prompt, compute)
             val result = ws.newChat(
                 project,
                 entry,
-                prompt.text,
+                sent.text,
                 modelId,
-                prompt.blocks,
+                sent.blocks,
                 effort,
                 start.send.turnId,
                 cwd = worktree?.path,
@@ -498,7 +501,7 @@ class LauncherViewModel(
     private fun controlsNow(ws: HostWorkspace, entry: ComposerAgentEntry, l: LauncherLocal): SessionControls =
         controlsOf(lastUsed.value?.takeIf { it.host === ws }, ws.agentCatalogs.value[entry.configId], ws.chats.value, entry, l)
 
-    private fun stateOf(d: LauncherData, l: LauncherLocal, ws: HostWorkspace?, skills: SkillsLoad, files: FileSearch, facts: HostFacts): LauncherUiState {
+    private fun stateOf(d: LauncherData, l: LauncherLocal, ws: HostWorkspace?, menus: AssistMenus, facts: HostFacts): LauncherUiState {
         val connected = ws != null
         val projects = d.projects
         val entries = d.entries
@@ -545,13 +548,10 @@ class LauncherViewModel(
             assist = ComposerAssist(
                 projectName = project?.name,
                 canMention = project?.path != null,
-                skills = skills.skills,
                 canPickProject = true,
-                skillsFailure = skills.failure,
                 beforeSession = true,
-                files = files,
                 local = l.assist,
-            ),
+            ).with(menus),
             computerName = facts.computer,
             branch = facts.branch,
         )

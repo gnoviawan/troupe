@@ -71,6 +71,36 @@ fun commandItems(commands: List<AvailableCommand>, skills: List<AgentSkill>, fil
 
 private const val SKILL_PREFIX = "skill:"
 
+/** One of the host's own tools, as the `/` menu and the sheet list it (`TERMUL_TOOLS`, `lib/composer/termul-tools.ts`). */
+data class TroupeTool(val id: String, val label: String, val description: String) {
+    val token: PromptToken.Tool get() = PromptToken.Tool(id)
+}
+
+/** The desktop's five, in its order. A pick asks the agent to use the tool, in the next message only. */
+val TROUPE_TOOLS: List<TroupeTool> = listOf(
+    TroupeTool("browser", "Browser", "Open, click and read pages"),
+    TroupeTool("canvas", "Canvas", "Design on the project canvas"),
+    TroupeTool("comu", "Computer Use", "Use desktop apps in the background"),
+    TroupeTool("automations", "Automations", "Schedule work that repeats"),
+    TroupeTool("orchestrate", "Orchestrate", "Hand parts of the task to other agents"),
+)
+
+/** The tools whose name or description has [filter] in it, best first. Letters with gaps do not count: every `/` word would find one. */
+fun toolItems(filter: String): List<Scored<TroupeTool>> {
+    val word = foldSpaces(filter.trim())
+    val tools = TROUPE_TOOLS.filter { it.label.contains(word, ignoreCase = true) || it.description.contains(word, ignoreCase = true) }
+    return rankByFields(tools, filter, names = { listOf(it.label) }, detail = { it.description })
+}
+
+/** Another chat a message can name. [place] is its project, or "Quick chat". */
+data class ChatMention(val id: String, val title: String, val place: String) {
+    val token: PromptToken.Conversation get() = PromptToken.Conversation.of(title, id)
+}
+
+/** The chats that match [filter] by title, best first; without one, [chats] as they are. */
+fun chatItems(chats: List<ChatMention>, filter: String): List<ChatMention> =
+    rankByFields(chats, filter, names = { listOf(it.title) }).map { it.value }
+
 /**
  * The `@` menu rows from a `/search/file-names` answer (`GET /search/file-names?root=&query=`,
  * `src-tauri/src/web/router/mod.rs:283`, `search_api.rs` `file_names`): at most

@@ -76,6 +76,9 @@ sealed interface ThinkingStep {
     /** No agent has the message yet: [agent], null when unknown, is starting for it. */
     data class StartingAgent(val agent: TranscriptAgent?) : ThinkingStep
 
+    /** The chats the message names are being read for it. */
+    data object ReadingChats : ThinkingStep
+
     data object Replying : ThinkingStep
 }
 
