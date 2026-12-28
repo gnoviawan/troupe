@@ -3,6 +3,7 @@
 # 320 is the narrowest phone, 1024x768 a narrow window with the window's own buttons.
 code-crew-about
 code-crew-about-initiative 1440x1200 390x844
+code-crew-about-skills
 code-crew-activity
 code-crew-apart
 code-crew-apart-open
@@ -44,14 +45,23 @@ crew-about-brain-signed-out
 crew-about-job-full
 crew-about-job-saved
 crew-about-memory
+crew-about-memory-alike
 crew-about-memory-detailed
 crew-about-memory-empty
-crew-about-memory-alike
 crew-about-memory-from
 crew-about-memory-kept
 crew-about-memory-light
 crew-about-older
 crew-about-routines 390x844
+crew-about-skills 1440x1100 390x1500
+crew-about-skills-detailed 1440x1100 390x1500
+crew-about-skills-empty
+crew-about-skills-failed
+crew-about-skills-light 1440x1100 390x1500
+crew-about-skills-loading
+crew-about-skills-older
+crew-about-skills-unreadable
+crew-about-skills-view-only
 crew-activity
 crew-activity-failed
 crew-activity-handoffs
@@ -315,6 +325,16 @@ crew-settings-approvals-waiting
 crew-settings-initiative
 crew-settings-list 390x844 320x640
 crew-shell
+crew-skill-sheet 1440x900 390x844 320x640
+crew-skill-sheet-change
+crew-skill-sheet-conflict 1440x900 390x844 320x640
+crew-skill-sheet-failed
+crew-skill-sheet-file
+crew-skill-sheet-light
+crew-skill-sheet-new 1440x900 390x844 320x640
+crew-skill-sheet-offer
+crew-skill-sheet-versions
+crew-skill-sheet-view-only
 crew-stopped
 crew-stopped-details
 crew-stopped-failed

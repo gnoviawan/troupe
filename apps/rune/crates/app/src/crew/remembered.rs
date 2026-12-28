@@ -27,7 +27,7 @@ use crate::sync::Pending;
 
 /// The host left the note as it is: it is not what the change made of it any more.
 pub(super) const NOTE_CHANGED: &str = "CREW_NOTE_CHANGED";
-const GONE: &str = "That note is gone or was changed since, so nothing was done.";
+pub(super) const GONE: &str = "That note is gone or was changed since, so nothing was done.";
 /// The words of a line start here, right of its icon.
 const INDENT: f32 = 20.0;
 

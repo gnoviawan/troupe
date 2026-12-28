@@ -158,7 +158,12 @@ async fn the_person_can_have_a_note_count_everywhere() {
     ana.store
         .remembered
         .on_change(move |delta| log.lock().push(delta["changes"][0].clone()));
-    let view = ana.store.note_everywhere("ana", "inv").unwrap();
+    // Only the words the person saw.
+    let everywhere = |id: &str, text: &str| ana.store.note_everywhere("ana", id, text);
+    let refused = everywhere("inv", "Invoices go out on Mondays").unwrap_err();
+    assert_eq!(refused.code(), "CREW_NOTE_CHANGED");
+    assert_eq!(ana.only_in(), [vec![], in_shop(), in_shop()]);
+    let view = everywhere("inv", "Invoices go out on Fridays").unwrap();
     assert!(view.notes[1].only_in.is_empty());
     assert!(view.notes[1].from.is_some(), "it still says where it was");
     assert_eq!(seen.lock().len(), 1);
@@ -168,7 +173,81 @@ async fn the_person_can_have_a_note_count_everywhere() {
     let own = ana.told("own");
     assert!(own.contains("Mine") && own.contains("Fridays"), "{own}");
     assert!(!own.contains("Taxes"), "{own}");
-    assert!(ana.store.note_everywhere("ana", "unknown").is_err());
+    let unknown = ana.store.note_everywhere("ana", "unknown", "Mine");
+    assert_eq!(unknown.unwrap_err().code(), "CREW_NOTE_CHANGED");
+}
+
+#[tokio::test]
+async fn a_new_date_changes_nothing_about_where_a_note_counts() {
+    let ana = private_shop();
+    ana.turn("own", "1", TAXES).await;
+    ana.turn("in-shop", "crew-1", &format!("{TAXES}{FRIDAY}"))
+        .await;
+    let text = "Invoices go out on Fridays";
+    ana.store.note_everywhere("ana", "inv", text).unwrap();
+    let dated = |line: &str| line.replace("added:", "added:9");
+    let both = format!("{}{}", dated(TAXES), dated(FRIDAY));
+    ana.turn("in-shop", "crew-2", &both).await;
+    assert_eq!(ana.only_in(), [vec![], Vec::<String>::new()]);
+    // Other words are another matter.
+    ana.turn("in-shop", "crew-3", &format!("{MONDAY}{}", dated(TAXES)))
+        .await;
+    assert_eq!(ana.only_in(), [in_shop(), vec![]]);
+}
+
+#[tokio::test]
+async fn what_a_killed_host_did_not_read_is_kept_too() {
+    let ana = private_shop();
+    ana.turn("own", "1", TAXES).await;
+    let cut = ana.begins("in-shop", "crew-1").await;
+    // The person writes one meanwhile.
+    let add = |ana: &Ana, text: &str| ana.store.change_memory("ana", MemoryChange::Add(text));
+    add(&ana, "During").unwrap();
+    ana.writes(&format!("{}{FRIDAY}", ana.reads()));
+    let ana = ana.again();
+    drop(cut);
+    add(&ana, "After").unwrap();
+    let own = ana.told("own");
+    assert!(own.contains("Taxes") && !own.contains("Fridays"), "{own}");
+    assert!(own.contains("During") && own.contains("After"), "{own}");
+    assert_eq!(ana.only_in(), [vec![], vec![], in_shop(), vec![]]);
+    assert!(ana.store.remembered.held.lock().saved.at_work.is_empty());
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_used_lets_no_note_out() {
+    let ana = private_shop();
+    ana.turn("in-shop", "crew-1", FRIDAY).await;
+    std::fs::write(ana.dir.path().join(FILE_NAME), "{").unwrap();
+    let ana = ana.again().again();
+    assert!(!ana.told("own").contains("Fridays"));
+    assert!(ana.told("in-shop").contains("Fridays"));
+    let files = std::fs::read_dir(ana.dir.path()).unwrap().flatten();
+    let is_copy = |name: &str| name.starts_with("crew-remembered.json.corrupt-");
+    let copies = files.filter(|file| is_copy(&file.file_name().to_string_lossy()));
+    let copies: Vec<_> = copies.map(|file| std::fs::read(file.path())).collect();
+    assert_eq!(copies.len(), 1, "a second start finds a good one");
+    assert_eq!(copies[0].as_deref().unwrap(), b"{");
+}
+
+#[tokio::test]
+async fn a_password_that_was_removed_leaves_no_trace_of_its_group() {
+    let ana = private_shop();
+    let line = "- Shop password: correct-horse-9 <!-- crew-note:key added:1 -->\n";
+    ana.turn("in-shop", "crew-1", line).await;
+    let saved = || -> Value {
+        let saved = std::fs::read(ana.dir.path().join(FILE_NAME)).unwrap();
+        serde_json::from_slice(&saved).unwrap()
+    };
+    let known = |saved: &Value| saved["learned"][0]["lines"].as_object().unwrap().len();
+    assert_eq!(known(&saved()), 1);
+    let removed = ana.store.change_memory("ana", MemoryChange::Remove("key"));
+    assert_eq!(known(&saved()), 0);
+    // It is kept as before when it is put back.
+    let change = removed.unwrap().change_id.unwrap();
+    ana.store.set_remembered(&change, true).unwrap();
+    assert_eq!(known(&saved()), 1);
+    assert!(!ana.told("own").contains("password: correct"));
 }
 
 #[tokio::test]

@@ -25,7 +25,7 @@ pub(super) const HOPS_NOTE: &str = "Then it waits until you say go on.";
 
 pub(super) const TOLD: &str = "Teammates may bring this up in their own chat";
 pub(super) const TOLD_NOTE: &str =
-    "Troupe tells them there what they did here. Off, it stays here, and so does what they learned here. On again, earlier work counts too.";
+    "Troupe tells them there what they did here. Off, it tells them neither that nor what they learned here. On again, earlier work counts too.";
 
 /// Who can answer a message that mentions nobody: each teammate, then nobody.
 pub(super) struct Answerers {
