@@ -10,6 +10,8 @@ import dev.usetroupe.android.core.data.domain.SetupResult
 import dev.usetroupe.android.core.data.domain.SignInState
 import dev.usetroupe.android.core.data.domain.UsageLevel
 import dev.usetroupe.android.core.data.domain.UsageWindow
+import dev.usetroupe.android.core.design.againWithPhoneClock
+import dev.usetroupe.android.core.design.clockTime
 import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.AccountUsageStatus
 import dev.usetroupe.android.core.model.ProjectId
@@ -34,7 +36,6 @@ import dev.usetroupe.android.session.HostWorkspace
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -48,13 +49,13 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-/** The time now and again each minute, for a page that says when something is or was. */
+/** The time now and again each minute, and when the phone's clock setting changed, for a page that says when something is or was. */
 internal fun everyMinute(clock: () -> Long): Flow<Long> = flow {
     while (true) {
         emit(clock())
         delay(60_000)
     }
-}
+}.againWithPhoneClock()
 
 /** What the computer says of its agents, accounts and subagents, in the words of those pages. */
 object AccountsMapping {
@@ -258,12 +259,11 @@ object AccountsMapping {
     /** "18:40" within a day, "Thu" within a week, "4 Jan" after that, in the phone's own way of writing them. */
     internal fun resetTime(at: Long, nowMs: Long, zone: ZoneId, locale: Locale): String {
         val time = Instant.ofEpochMilli(at).atZone(zone)
-        val format = when {
-            at - nowMs < DAY_MS -> DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
-            at - nowMs < 7 * DAY_MS -> DateTimeFormatter.ofPattern("EEE", locale)
-            else -> DateTimeFormatter.ofPattern("d MMM", locale)
+        return when {
+            at - nowMs < DAY_MS -> clockTime(time, locale)
+            at - nowMs < 7 * DAY_MS -> DateTimeFormatter.ofPattern("EEE", locale).format(time)
+            else -> DateTimeFormatter.ofPattern("d MMM", locale).format(time)
         }
-        return format.format(time)
     }
 
     private const val DAY_MS = 86_400_000L
@@ -271,7 +271,14 @@ object AccountsMapping {
     private const val HOUR_MS = 3_600_000L
 
     fun subagents(settings: SubagentSettings): SubagentRules =
-        SubagentRules(settings.enabled, settings.maxRunning, settings.maxDepth, settings.profiles.map(::subagentKind))
+        SubagentRules(
+            on = settings.enabled,
+            atOnce = settings.maxRunning,
+            levels = settings.maxDepth,
+            profiles = settings.profiles.map(::subagentKind),
+            // `asks_less` (`src-tauri/src/web/ws/subagents.rs`) reads the saved kinds only.
+            asksLess = settings.profiles.any { !it.implicit && ApprovalReach.asksLess(it) },
+        )
 
     private fun subagentKind(profile: SubagentProfile): SubagentKind {
         val agent = profile.agentName ?: profile.agentId

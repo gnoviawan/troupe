@@ -30,12 +30,14 @@ import dev.usetroupe.android.feature.settings.SettingsCopy
 import dev.usetroupe.android.feature.settings.SettingsPageFrame
 import dev.usetroupe.android.feature.settings.WatchOnlyCard
 
+/** @param asksLess a saved kind does not ask, so turning subagents on needs the right to approve */
 @Immutable
 data class SubagentRules(
     val on: Boolean,
     val atOnce: Int,
     val levels: Int,
     val profiles: List<SubagentKind> = emptyList(),
+    val asksLess: Boolean = false,
 )
 
 /** One kind of subagent. [detail] says its agent, its model and whether it asks. */
@@ -123,7 +125,9 @@ private fun Rules(rules: SubagentRules, computer: SettingsComputer, notSaved: St
         subtitle = SubagentsCopy.ON_DETAIL,
         enabled = computer.canChange,
     )
-    if (notSaved != null) RowNote(notSaved, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    val mayNot = SettingsCopy.named(SubagentsCopy.MAY_NOT_APPROVE, computer.name).takeIf { !rules.on && rules.asksLess && computer.canChange && !computer.mayApprove }
+    if (mayNot != null) RowNote(mayNot)
+    if (notSaved != null && notSaved != mayNot) RowNote(notSaved, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     Stepper(SubagentsCopy.AT_ONCE, null, rules.atOnce, SubagentSettings.RUNNING, rules.on, computer.canChange) { onEvent(SubagentsEvent.SetAtOnce(it)) }
     Stepper(
         SubagentsCopy.LEVELS,

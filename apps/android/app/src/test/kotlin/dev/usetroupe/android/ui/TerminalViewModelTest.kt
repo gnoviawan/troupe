@@ -2,6 +2,7 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
+import dev.usetroupe.android.core.design.PhoneClock
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.terminal.TerminalKey
 import dev.usetroupe.android.core.terminal.TerminalLinkState
@@ -9,7 +10,9 @@ import dev.usetroupe.android.core.terminal.TerminalStatus
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.feature.projects.shell.HostEntry
+import dev.usetroupe.android.feature.projects.shell.HostLink
 import dev.usetroupe.android.feature.projects.shell.ProjectEntry
+import dev.usetroupe.android.feature.projects.shell.ScopeLink
 import dev.usetroupe.android.feature.projects.shell.ShellUiState
 import dev.usetroupe.android.feature.projects.terminal.SessionSheet
 import dev.usetroupe.android.feature.projects.terminal.SnapshotsEvent
@@ -20,6 +23,7 @@ import dev.usetroupe.android.feature.projects.terminal.TerminalStatusUi
 import dev.usetroupe.android.terminal.InMemoryTerminalNotes
 import java.time.ZoneOffset
 import java.util.Locale
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -44,9 +48,10 @@ class TerminalViewModelTest {
     private val notes = InMemoryTerminalNotes()
     private val workspace = FakeWorkspace()
     private val sessions = FakeSessions(workspace)
+    private var now = NOW
 
     private fun TestScope.vm(port: FakeTerminalPort = FakeTerminalPort(hub)): TerminalViewModel {
-        val vm = TerminalViewModel(sessions, port, notes, shell, clock = { NOW }, zone = ZoneOffset.UTC, locale = Locale.UK)
+        val vm = TerminalViewModel(sessions, port, notes, shell, clock = { now }, zone = ZoneOffset.UTC, locale = Locale.UK)
         backgroundScope.launch { vm.list.collect {} }
         backgroundScope.launch { vm.session.collect {} }
         backgroundScope.launch { vm.snapshots.collect {} }
@@ -242,6 +247,116 @@ class TerminalViewModelTest {
         assertTrue(vm.list.value.rows.isEmpty())
     }
 
+    private fun TestScope.openedAndShown(vm: TerminalViewModel): FakeHandle {
+        vm.onList(TerminalListEvent.NewTerminal)
+        vm.onList(TerminalListEvent.NewName("dev server"))
+        vm.onList(TerminalListEvent.NewOpen)
+        runCurrent()
+        vm.show("terminal-1")
+        runCurrent()
+        return hub.handle("terminal-1")
+    }
+
+    @Test
+    fun aTerminalStaysInTheListUntilTheComputerHasEndedIt() = runTest(main.dispatcher) {
+        val vm = vm()
+        val nav = navs(vm)
+        val handle = openedAndShown(vm)
+        val opened = nav.toList()
+        handle.killAnswer = CompletableDeferred()
+        hub.link.value = TerminalLinkState.Connecting
+
+        vm.onSession(TerminalSessionEvent.ConfirmClose)
+        runCurrent()
+        assertEquals(listOf("dev server"), vm.list.value.rows.map { it.name })
+        assertEquals("Closes once Studio is connected.", vm.session.value?.toast?.text)
+        assertEquals(TerminalStatusUi.Closing, vm.list.value.rows.single().status)
+        assertEquals(TerminalStatusUi.Closing, vm.session.value?.status)
+        assertEquals(opened, nav)
+
+        handle.killAnswer.complete(true)
+        runCurrent()
+        assertEquals(emptyList<String>(), vm.list.value.rows.map { it.name })
+        assertEquals(opened + TerminalNav.Back, nav)
+    }
+
+    @Test
+    fun aCloseTheComputerDidNotDoSaysSoAndKeepsTheTerminal() = runTest(main.dispatcher) {
+        val vm = vm()
+        val handle = openedAndShown(vm)
+        shell.value = shell.value.copy(link = HostLink(ScopeLink.Offline))
+        runCurrent()
+        vm.onSession(TerminalSessionEvent.ConfirmClose)
+        runCurrent()
+        assertFalse(handle.killed)
+        assertEquals("Studio is not connected.", vm.session.value?.toast?.text)
+
+        shell.value = shell.value.copy(link = HostLink(ScopeLink.Online))
+        handle.killAnswer = CompletableDeferred(false)
+        runCurrent()
+        vm.onSession(TerminalSessionEvent.ConfirmClose)
+        runCurrent()
+        assertEquals("Studio did not close this terminal. Try again.", vm.session.value?.toast?.text)
+        assertEquals(listOf("dev server"), vm.list.value.rows.map { it.name })
+    }
+
+    @Test
+    fun aCloseThatWaitsEndsWhenTheComputerCountsAsAway() = runTest(main.dispatcher) {
+        val vm = vm()
+        val handle = openedAndShown(vm)
+        handle.killAnswer = CompletableDeferred()
+        hub.link.value = TerminalLinkState.Connecting
+        vm.onSession(TerminalSessionEvent.ConfirmClose)
+        runCurrent()
+
+        shell.value = shell.value.copy(link = HostLink(ScopeLink.Offline))
+        runCurrent()
+        assertEquals("Studio is not connected. This terminal was not closed.", vm.session.value?.toast?.text)
+        assertEquals(TerminalStatusUi.Live, vm.list.value.rows.single().status)
+
+        shell.value = shell.value.copy(link = HostLink(ScopeLink.Online))
+        hub.link.value = TerminalLinkState.Live(write = true)
+        handle.killAnswer.complete(true)
+        runCurrent()
+        assertFalse(handle.killed)
+        assertEquals(listOf("dev server"), vm.list.value.rows.map { it.name })
+    }
+
+    @Test
+    fun aTerminalThatLostItsClaimMayStillRun() = runTest(main.dispatcher) {
+        val vm = vm()
+        val nav = navs(vm)
+        val lost = openedAndShown(vm)
+        lost.screen.value = screen("terminal-1", status = TerminalStatus.Lost("UNAUTHORIZED", "Unauthorized"))
+        runCurrent()
+        assertEquals(TerminalStatusUi.NotOpen(elsewhere = false), vm.list.value.rows.single().status)
+
+        vm.onSession(TerminalSessionEvent.CloseTerminal)
+        runCurrent()
+        assertEquals("its shell may still run", SessionSheet.ConfirmClose, vm.session.value?.sheet)
+
+        vm.show(null)
+        vm.onList(TerminalListEvent.Open("terminal-1"))
+        runCurrent()
+        assertEquals(TerminalStatusUi.Live, vm.list.value.rows.single().status)
+        assertTrue(lost.closed)
+        assertEquals(TerminalNav.OpenSession("terminal-1"), nav.last())
+    }
+
+    @Test
+    fun aRestartSaysWhenTheOldTerminalWasNotClosed() = runTest(main.dispatcher) {
+        val vm = vm()
+        val handle = openedAndShown(vm)
+        handle.screen.value = screen("terminal-1", status = TerminalStatus.Exited(1, null))
+        handle.killAnswer = CompletableDeferred(false)
+        runCurrent()
+
+        vm.onSession(TerminalSessionEvent.Restart)
+        runCurrent()
+        assertEquals("The old “dev server” was not closed.", vm.session.value?.toast?.text)
+        assertEquals(listOf("dev server", "dev server"), vm.list.value.rows.map { it.name })
+    }
+
     @Test
     fun anExitedTerminalRestartsInItsFolderUnderItsName() = runTest(main.dispatcher) {
         val vm = vm()
@@ -295,6 +410,111 @@ class TerminalViewModelTest {
         assertEquals("\$ bun run dev\r\nready in 412 ms\r\n", hub.spawned.last().third)
         assertEquals(listOf("dev server"), vm.list.value.rows.map { it.name })
         assertEquals(1, vm.snapshots.value.snapshots.size)
+    }
+
+    @Test
+    fun aTimeOnTheScreenFollowsTheClockSettingWhenItChanges() = runTest(main.dispatcher) {
+        val vm = vm()
+        openedAndShown(vm).screen.value = screen("terminal-1", status = TerminalStatus.Exited(0, null))
+        runCurrent()
+        assertEquals("now", vm.session.value?.exited?.whenLabel)
+        now += 24 * 60 * 60 * 1000L // An end from yesterday shows its time of day.
+        try {
+            PhoneClock.set(hours24 = false)
+            runCurrent()
+            assertEquals("12:00 pm", vm.session.value?.exited?.whenLabel?.lowercase())
+            PhoneClock.set(hours24 = true)
+            runCurrent()
+            assertEquals("12:00", vm.session.value?.exited?.whenLabel)
+        } finally {
+            PhoneClock.set(hours24 = true)
+        }
+    }
+
+    /** Two terminals, saved as "Two", with nothing saved before a restore. */
+    private fun TestScope.savedTwo(vm: TerminalViewModel): String {
+        listOf("dev server", "tests").forEach { name ->
+            vm.onList(TerminalListEvent.NewTerminal)
+            vm.onList(TerminalListEvent.NewName(name))
+            vm.onList(TerminalListEvent.NewOpen)
+            runCurrent()
+        }
+        vm.onSnapshots(SnapshotsEvent.StartSave)
+        vm.onSnapshots(SnapshotsEvent.SaveDraft("Two"))
+        vm.onSnapshots(SnapshotsEvent.Save)
+        runCurrent()
+        vm.onSnapshots(SnapshotsEvent.ToastShown)
+        vm.onSnapshots(SnapshotsEvent.SaveFirst(false))
+        return vm.snapshots.value.snapshots.single().id
+    }
+
+    @Test
+    fun aRestoreSaysHowManyTerminalsItStarted() = runTest(main.dispatcher) {
+        val vm = vm()
+        val nav = navs(vm)
+        val id = savedTwo(vm)
+        val before = nav.toList()
+        hub.refuse = "Too many terminals."
+
+        hub.refuseAfter = 2
+        vm.onSnapshots(SnapshotsEvent.Restore(id))
+        runCurrent()
+        assertEquals("Nothing was restored, and 2 open terminals were closed. Too many terminals.", vm.snapshots.value.toast?.text)
+        assertNull(vm.list.value.toast)
+        assertEquals(before, nav)
+
+        hub.refuseAfter = 3
+        vm.onSnapshots(SnapshotsEvent.Restore(id))
+        runCurrent()
+        assertEquals("Restored 1 of 2 terminals of “Two”", vm.list.value.toast?.text)
+        assertEquals(before + TerminalNav.Back, nav)
+    }
+
+    @Test
+    fun aRestoreSaysWhichOpenTerminalsItDidNotClose() = runTest(main.dispatcher) {
+        val vm = vm()
+        val id = savedTwo(vm)
+        hub.handle("terminal-1").killAnswer = CompletableDeferred(false)
+        vm.onSnapshots(SnapshotsEvent.Restore(id))
+        runCurrent()
+        assertEquals("Restored “Two”. 1 open terminal was not closed.", vm.list.value.toast?.text)
+        assertEquals(listOf("dev server", "dev server", "tests"), vm.list.value.rows.map { it.name })
+    }
+
+    @Test
+    fun aRestoreWithoutItsComputerStartsNothing() = runTest(main.dispatcher) {
+        val vm = vm()
+        val id = savedTwo(vm)
+        hub.handle("terminal-1").killAnswer = CompletableDeferred()
+        vm.onSnapshots(SnapshotsEvent.Restore(id))
+        runCurrent()
+        shell.value = shell.value.copy(link = HostLink(ScopeLink.Offline))
+        runCurrent()
+        assertEquals("Nothing was restored, and 1 open terminal was closed. Studio is not connected.", vm.snapshots.value.toast?.text)
+        assertEquals(2, hub.spawned.size)
+    }
+
+    @Test
+    fun aRestoreDoesNotStartTwiceWhenTheProjectChangesThereAndBack() = runTest(main.dispatcher) {
+        val vm = vm()
+        val id = savedTwo(vm)
+        val hold = CompletableDeferred<Unit>()
+        hub.hold = hold
+        vm.onSnapshots(SnapshotsEvent.Restore(id))
+        runCurrent()
+        shell.value = shell.value.copy(project = ProjectEntry(id = "p-beta", name = "beta-app"))
+        runCurrent()
+        assertFalse(vm.snapshots.value.busy)
+        shell.value = shell.value.copy(project = project)
+        runCurrent()
+        assertTrue(vm.snapshots.value.busy)
+        vm.onSnapshots(SnapshotsEvent.SaveFirst(false))
+        vm.onSnapshots(SnapshotsEvent.Restore(id))
+        runCurrent()
+        hold.complete(Unit)
+        runCurrent()
+        assertEquals(4, hub.spawned.size)
+        assertFalse(vm.snapshots.value.busy)
     }
 
     private companion object {

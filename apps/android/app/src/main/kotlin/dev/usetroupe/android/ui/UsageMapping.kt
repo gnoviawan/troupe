@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.data.domain.TranscriptError
 import dev.usetroupe.android.core.data.domain.UsageLevel
 import dev.usetroupe.android.core.data.domain.UsageWindow
 import dev.usetroupe.android.core.data.domain.isUsageLimit
+import dev.usetroupe.android.core.design.clockTime
 import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AccountUsageStatus
 import dev.usetroupe.android.core.model.ProjectId
@@ -21,7 +22,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -156,7 +156,7 @@ internal class UsageWords(
         return words(time, time.toLocalDate().toEpochDay() - Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate().toEpochDay())
     }
 
-    private fun clock(time: ZonedDateTime): String = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(time)
+    private fun clock(time: ZonedDateTime): String = clockTime(time, locale)
 
     private companion object {
         val WEEKDAY: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH)

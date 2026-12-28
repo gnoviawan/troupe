@@ -217,7 +217,7 @@ private fun ProjectPage(app: NavScope, id: String) {
     } else if (project != null) {
         val accounts = viewModel { ProjectAccountsViewModel(app.vms.settings.workspace) }
         val logins by accounts.state.collectAsStateWithLifecycle()
-        LaunchedEffect(id) { accounts.show(id) }
+        OnShown(id) { again -> accounts.show(id, again) }
         Box {
             ProjectScreen(
                 state,

@@ -34,10 +34,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.LocalRowEnd
 import dev.usetroupe.android.core.design.LocalTextEdge
@@ -53,6 +55,7 @@ import dev.usetroupe.android.core.design.annotated
 import dev.usetroupe.android.core.design.largeText
 import dev.usetroupe.android.core.design.mirrorInRtl
 import dev.usetroupe.android.core.design.pressFill
+import dev.usetroupe.android.core.design.sizeOf
 
 /**
  * A row of a sheet or a settings page: icon, words, value, then a chevron or a control. At least 52dp,
@@ -202,8 +205,8 @@ private fun RowBody(
         !enabled || danger || warning -> ink
         else -> colors.secondaryForeground
     }
+    val nameStyle = type.listTitle.copy(fontWeight = FontWeight.Normal)
     val under = largeText()
-    val valueUnder = under && value != null
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
@@ -212,6 +215,7 @@ private fun RowBody(
         contentAlignment = Alignment.CenterStart,
     ) {
         val valueMax = maxWidth * 0.45f
+        val valueUnder = value != null && (under || !fitsBeside(title, nameStyle, value, second, valueMax, maxWidth, leading != null || icon != null, chevron))
         Row(
             Modifier
                 .fillMaxWidth()
@@ -226,7 +230,7 @@ private fun RowBody(
                 icon != null -> Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
             }
             Column(Modifier.weight(1f)) {
-                NameLine(title, type.listTitle.copy(fontWeight = FontWeight.Normal), ink)
+                NameLine(title, nameStyle, ink)
                 if (subtitle != null) Text(subtitle.annotated(), style = second, color = colors.mutedForeground)
                 if (valueUnder && value != null) Text(value.annotated(), style = second, color = colors.mutedForeground)
                 if (under && action != null) Box(Modifier.padding(top = 8.dp)) { action() }
@@ -253,6 +257,14 @@ private fun RowBody(
             }
         }
     }
+}
+
+/** A row is known by its title, so on a narrow phone the value makes room for it. */
+@Composable
+private fun fitsBeside(title: String, titleStyle: TextStyle, value: CharSequence, valueStyle: TextStyle, valueMax: Dp, width: Dp, leading: Boolean, chevron: Boolean): Boolean {
+    val ends = LocalTextEdge.current + LocalRowEnd.current + if (chevron) 28.dp else 0.dp
+    val words = width - ends - if (leading) 34.dp else 0.dp
+    return sizeOf(title, titleStyle).width + 14.dp + minOf(sizeOf(value.toString(), valueStyle).width, valueMax) <= words
 }
 
 /**

@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,36 +64,52 @@ internal fun HomeBodyPane(
     onAnswer: (chatId: String, requestId: String, allow: Boolean) -> Unit,
 ) {
     val motion = TroupeTheme.motion
+    val places = rememberSaveableStateHolder()
     AnimatedContent(
         targetState = body,
         transitionSpec = {
             val enter = if (motion.reduced) EnterTransition.None else fadeIn(tween(TroupeDurations.PART_IN, VIEW_IN_AFTER_MS, TroupeEasing.Out))
             enter togetherWith motion.partOut
         },
-        contentKey = {
-            when (it) {
-                is HomeBody.Inbox -> it.filter
-                is HomeBody.Focus -> HomeView.Focus to it.filter
-                else -> it::class
-            }
-        },
+        contentKey = { it.place },
         label = "home",
     ) { shown ->
-        when (shown) {
-            HomeBody.Loading -> Skeleton()
-            is HomeBody.Away -> PageNote(
-                text = "Its chats show here when it is back.",
-                title = "${shown.computer ?: "This computer"} is offline",
-                action = "Try again",
-                onAction = { onEvent(ShellEvent.TryAgain) },
-            )
-            is HomeBody.FirstDay -> FirstDay(shown, onEvent)
-            is HomeBody.Empty -> PageNote("Write below to start one.", title = shown.title)
-            is HomeBody.Inbox -> Inbox(shown, canArchive, onEvent, onAnswer)
-            is HomeBody.Projects -> ByProject(shown, canArchive, onEvent)
-            is HomeBody.Focus -> Focus(shown, onEvent, onAnswer)
-        }
+        // Back in a view, its list stands where it was left.
+        places.SaveableStateProvider(shown.place) { HomeBodyOf(shown, canArchive, onEvent, onAnswer) }
     }
+}
+
+/** Tells one list from another. */
+private val HomeBody.place: String
+    get() = when (this) {
+        HomeBody.Loading -> "loading"
+        is HomeBody.Away -> "away"
+        is HomeBody.FirstDay -> "first day"
+        is HomeBody.Empty -> "empty"
+        is HomeBody.Inbox -> "inbox $filter"
+        is HomeBody.Projects -> "projects"
+        is HomeBody.Focus -> "focus $filter"
+    }
+
+@Composable
+private fun HomeBodyOf(
+    shown: HomeBody,
+    canArchive: Boolean,
+    onEvent: (ShellEvent) -> Unit,
+    onAnswer: (chatId: String, requestId: String, allow: Boolean) -> Unit,
+) = when (shown) {
+    HomeBody.Loading -> Skeleton()
+    is HomeBody.Away -> PageNote(
+        text = "Its chats show here when it is back.",
+        title = "${shown.computer ?: "This computer"} is offline",
+        action = "Try again",
+        onAction = { onEvent(ShellEvent.TryAgain) },
+    )
+    is HomeBody.FirstDay -> FirstDay(shown, onEvent)
+    is HomeBody.Empty -> PageNote("Write below to start one.", title = shown.title)
+    is HomeBody.Inbox -> Inbox(shown, canArchive, onEvent, onAnswer)
+    is HomeBody.Projects -> ByProject(shown, canArchive, onEvent)
+    is HomeBody.Focus -> Focus(shown, onEvent, onAnswer)
 }
 
 /** A replaced list has almost left when the next one comes in. */

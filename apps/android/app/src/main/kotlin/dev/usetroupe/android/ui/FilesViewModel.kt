@@ -748,19 +748,27 @@ class FilesViewModel(
         return FilesMapping.diffsStaged(row, m.git)
     }
 
-    /** A changed file's full-screen diff (U01's diff screen), Previous and Next through the list. */
+    /**
+     * A changed file's full-screen diff (U01's diff screen), Previous and Next through the list. A file that is
+     * staged in part and goes into the commit whole ([staged] false) shows both sides, one under the other.
+     */
     fun gitDiff(path: String, staged: Boolean): Flow<FileDiffUiState?> {
         val out = MutableStateFlow<FileDiffUiState?>(null)
         val checkout = model.value.checkout ?: return out
         val api = api ?: return out
         viewModelScope.launch {
             val now = model.value
-            val result = api.diff(checkout.root, path.removePrefix(FilesMapping.prefix(checkout, now.git)), staged)
+            val entries = now.git.entries.filter { it.path == path }
+            val both = !staged && entries.any { it.staged } && entries.any { !it.staged }
+            val sides = (if (both) listOf(true, false) else listOf(staged)).map { side ->
+                side to api.diff(checkout.root, path.removePrefix(FilesMapping.prefix(checkout, now.git)), side)
+            }
             val rows = FilesMapping.changeRows(checkout, now.git, now.changes.chosen)
             val index = rows.indexOfFirst { it.path == path }
             val row = rows.getOrNull(index)
-            val hunks = (result as? WorkspaceResult.Ok)?.value?.let(UnifiedDiff::parse).orEmpty()
-            val (added, removed) = UnifiedDiff.counts(hunks)
+            val shown = sides.map { (side, result) -> side to (result as? WorkspaceResult.Ok)?.value?.let(UnifiedDiff::parse).orEmpty() }
+                .filter { (_, hunks) -> hunks.isNotEmpty() }
+            val (added, removed) = UnifiedDiff.counts(shown.flatMap { (_, hunks) -> hunks })
             out.value = FileDiffUiState(
                 file = ChangedFile(
                     path = path,
@@ -769,8 +777,9 @@ class FilesViewModel(
                     removed = removed,
                     status = row?.let { r -> now.git.entries.firstOrNull { it.path == r.path && it.staged == staged } }?.let { FilesMapping.changedStatus(it.status) },
                 ),
-                edits = listOf(hunks).filter { it.isNotEmpty() },
-                missing = if (result is WorkspaceResult.Failed) 1 else 0,
+                edits = shown.map { (_, hunks) -> hunks },
+                labels = if (both) shown.map { (side, _) -> if (side) "Staged" else "Not staged" } else emptyList(),
+                missing = sides.count { (_, result) -> result is WorkspaceResult.Failed },
                 position = if (index >= 0) index + 1 else 1,
                 total = rows.size.coerceAtLeast(1),
                 previous = rows.getOrNull(index - 1)?.path?.takeIf { index > 0 },

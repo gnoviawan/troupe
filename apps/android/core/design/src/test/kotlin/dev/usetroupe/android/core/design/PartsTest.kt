@@ -310,6 +310,29 @@ class PartsTest {
     }
 
     @Test
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun onANarrowPhoneAValueGoesUnderATitleThatNeedsTheLine() {
+        show {
+            Column {
+                SheetRow("Accounts and usage", icon = TroupeIcons.Plus, value = "71% used", chevron = true, onClick = {})
+                SheetRow("Skills", icon = TroupeIcons.Plus, value = "18", chevron = true, onClick = {})
+            }
+        }
+        fun place(text: String) = composeRule.onNodeWithText(text, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertFalse(textOf("Accounts and usage").hasVisualOverflow)
+        assertTrue(place("71% used").top >= place("Accounts and usage").bottom)
+        assertTrue("a short one stays beside its title", place("18").top < place("Skills").bottom)
+    }
+
+    @Test
+    fun atALargeTextSizeWhatHappensInARowTakesTwoLines() {
+        show(fontScale = 1.5f) { ListRow("Rename", {}, strong = "#12498", quiet = "Review asked, Draft, Checks failed", meta = "12 Dec") }
+        val said = textOf("Review asked, Draft, Checks failed")
+        assertEquals(2, said.lineCount)
+        assertFalse(said.isLineEllipsized(1))
+    }
+
+    @Test
     fun onlyARowOfAPickOneListSaysThatItIsNotSelected() {
         show {
             Column {

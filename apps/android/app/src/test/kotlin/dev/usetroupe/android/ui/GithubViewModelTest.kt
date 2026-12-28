@@ -419,6 +419,17 @@ class GithubViewModelTest {
     }
 
     @Test
+    fun aProjectWithoutAFolderSaysSoAndOffersAnotherProject() = runTest(main.dispatcher) {
+        val h = harness()
+        val workspace = h.sessions.workspace.value as FakeWorkspace
+        val all = workspace.projects.value
+        workspace.projects.value = all.copy(projects = all.projects.map { if (it.id == all.activeProjectId) it.copy(path = null) else it })
+        assertEquals(GithubHomeBody.Note("This project has no folder on Studio.", GithubHelp.OtherProject), h.vm.state.value.body)
+        h.vm.onEvent(GithubHomeEvent.Help(GithubHelp.OtherProject))
+        assertEquals(GithubNav.OpenProjects, h.navs.last())
+    }
+
+    @Test
     fun withoutAProjectOneSentenceAndTheWayToChooseOne() = runTest(main.dispatcher) {
         val h = harness()
         val workspace = h.sessions.workspace.value as FakeWorkspace
