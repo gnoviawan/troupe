@@ -19,6 +19,7 @@ import dev.usetroupe.android.core.model.SessionId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /** What the composer asks of the connectors of one computer: [HostConnectors] behind a seam for its tests. */
@@ -27,6 +28,9 @@ interface ComposerConnectors {
     val statuses: StateFlow<Map<String, ConnectorStatus>>
     val logos: StateFlow<Map<String, ConnectorIcon>>
     val restarting: StateFlow<Set<SessionId>>
+
+    /** A chat has waited a while to start because the computer did not send [list] yet. */
+    val holdsStart: Flow<Boolean> get() = flowOf(false)
 
     /** What the agent of [chatId] can do, or a running one of [configId] before there is a chat; null while none runs. */
     fun capabilities(chatId: SessionId?, configId: String?): Flow<AgentCapabilities?>
@@ -60,6 +64,7 @@ internal class HostComposerConnectors(private val host: HostConnectors, private 
     override val statuses get() = host.health.statuses
     override val logos get() = host.health.logos
     override val restarting get() = host.chats.restarting
+    override val holdsStart get() = host.list.holdsStart
 
     override fun capabilities(chatId: SessionId?, configId: String?): Flow<AgentCapabilities?> = agents.agents.map { running ->
         running.firstOrNull { agent -> if (chatId != null) agent.owns(chatId) else agent.configId == configId }?.capabilities

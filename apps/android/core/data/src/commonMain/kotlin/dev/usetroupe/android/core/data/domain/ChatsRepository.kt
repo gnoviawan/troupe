@@ -162,6 +162,11 @@ class ChatsRepository(
     /** The chats something works on, by the `chat_activity` watch; null until its first state, or on a host without it. */
     val busyChats: StateFlow<Set<String>?> = _busyChats
 
+    private val _workStarts = MutableStateFlow(0)
+
+    /** Counts up when a chat starts to work. [busyChats] does not show it when that chat ended just before. */
+    val workStarts: StateFlow<Int> = _workStarts
+
     /** The chats are known, from the host or from what this phone kept: an empty [chats] now means no chats, not "not yet". */
     val loaded: StateFlow<Boolean> = historyLoaded
 
@@ -232,11 +237,14 @@ class ChatsRepository(
                             activity.value = update.state.sessions
                             activityStates.update { it + 1 }
                             activityAnswered.value = true
-                            _busyChats.value = update.state.sessions.filterValues { it.busy }.keys
+                            val busy = update.state.sessions.filterValues { it.busy }.keys
+                            _busyChats.value = busy
+                            if (busy.isNotEmpty()) _workStarts.update { it + 1 }
                         }
                         is WatchUpdate.ChatActivityChanged -> {
                             val delta = update.delta
                             activity.update { it + (delta.sessionId.value to delta.record) }
+                            if (delta.busy && _busyChats.value?.contains(delta.sessionId.value) == false) _workStarts.update { it + 1 }
                             _busyChats.update { busy -> if (delta.busy) busy?.plus(delta.sessionId.value) else busy?.minus(delta.sessionId.value) }
                         }
                         is WatchUpdate.Malformed -> DataLog.warn("chat_activity frame did not decode: ${update.reason}")

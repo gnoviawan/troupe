@@ -110,6 +110,9 @@ interface HostWorkspace {
     /** The computer listed its agents; until then one that is missing from [agentEntries] may still come. */
     val agentsLoaded: StateFlow<Boolean> get() = Known
 
+    /** The computer is there, but its agents could not be read. [refreshAgents] tries again. */
+    val agentsUnread: StateFlow<Boolean> get() = Never
+
     /** The host's files, search and git routes, over `http.invoke` on this host's `/ws`. */
     val files: WorkspaceApi
 
@@ -365,6 +368,7 @@ interface HostWorkspace {
 
 private val NO_CATALOGS: StateFlow<Map<String, SessionControls>> = MutableStateFlow(emptyMap())
 private val Known: StateFlow<Boolean> = MutableStateFlow(true)
+private val Never: StateFlow<Boolean> = MutableStateFlow(false)
 private val NO_MOVES: StateFlow<Map<SessionId, AccountId>> = MutableStateFlow(emptyMap())
 private val NO_RESTARTS: StateFlow<Set<SessionId>> = MutableStateFlow(emptySet())
 
@@ -391,6 +395,7 @@ class DomainWorkspace(
     override val chatsComplete: StateFlow<Boolean> get() = domain.chats.complete
     override val agentEntries: StateFlow<List<ComposerAgentEntry>> get() = domain.picker.entries
     override val agentsLoaded: StateFlow<Boolean> get() = domain.picker.loaded
+    override val agentsUnread: StateFlow<Boolean> get() = domain.picker.unread
     private val http = WorkspaceHttp { link.request(WsMethods.HttpInvoke, it) }
     override val files: WorkspaceApi = HttpWorkspaceApi(http)
     override val bugReports: BugReportApi = BugReportApi(http)

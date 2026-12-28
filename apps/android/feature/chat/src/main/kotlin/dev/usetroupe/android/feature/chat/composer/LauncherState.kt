@@ -23,6 +23,12 @@ data class LauncherBanner(
         fun setupFailed(agentName: String, label: String, detail: String?) =
             LauncherBanner("$agentName: $label", detail, BannerAction.TryAgain)
 
+        /** Without its agents there is nothing to send to. [reading]: they are being read again. */
+        fun agentsUnread(computer: String?, reading: Boolean = false): LauncherBanner {
+            val where = computer ?: "your computer"
+            return if (reading) LauncherBanner("Reading the agents on $where…") else LauncherBanner("Could not read the agents on $where.", action = BannerAction.TryAgain)
+        }
+
         /** New chats of other [places] did not start. There is nothing to try again here. */
         fun savedIn(places: List<String>) = places.singleOrNull()
             ?.let { LauncherBanner("$it: the chat did not start", "Your message is saved there.") }

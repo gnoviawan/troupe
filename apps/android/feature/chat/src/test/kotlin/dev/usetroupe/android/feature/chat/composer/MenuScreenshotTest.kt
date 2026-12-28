@@ -2,12 +2,15 @@ package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.transcript.media.InstantMediaLoader
@@ -41,6 +44,20 @@ class MenuScreenshotTest {
     private fun composer(name: String, state: ComposerUiState, dark: Boolean = true) =
         capture(name, dark) { ComposerScreen(state, onEvent = {}, opening = rememberComposerOpening(open = true)) }
 
+    /** Two files go along and a third was refused, in a room with no line left to say why. */
+    private fun low(name: String) = capture(name, dark = true) {
+        Column {
+            Box(Modifier.weight(1f))
+            Box(Modifier.height(100.dp)) {
+                ComposerScreen(
+                    MenuFakes.attachments.copy(assist = MenuFakes.attachRefused.assist),
+                    onEvent = {},
+                    opening = rememberComposerOpening(open = true),
+                )
+            }
+        }
+    }
+
     private fun launcher(name: String, state: LauncherUiState, dark: Boolean = true) =
         capture(name, dark) { HomePage(state) }
 
@@ -73,6 +90,16 @@ class MenuScreenshotTest {
     @Test fun attachmentChipsLight() = composer("composer-attachments-light", MenuFakes.attachments, dark = false)
 
     @Test fun attachRefused() = composer("composer-attach-refused", MenuFakes.attachRefused)
+
+    @Test fun attachRefusedLow() = low("composer-attach-refused-low")
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xxhdpi")
+    fun attachRefusedLowNarrow() = low("composer-attach-refused-low-narrow")
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xxhdpi", fontScale = 2f)
+    fun attachRefusedLowLargeText() = low("composer-attach-refused-low-large-text")
 
     @Test fun launcherSlashSkillsOnly() = launcher("new-chat-slash-skills", MenuFakes.launcherSlash)
 

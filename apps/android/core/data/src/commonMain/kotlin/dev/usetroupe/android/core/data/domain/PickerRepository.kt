@@ -118,6 +118,16 @@ data class SessionControls(
     }
 }
 
+private val NO_LIST = setOf("not_found", "not_implemented")
+
+/**
+ * Whether this list did not come. A connection that went away says so itself, and a computer without a stored
+ * list, or too old to have one, has said all it will.
+ */
+private val WsResult<*>.unread: Boolean
+    get() = okOrNull() == null && errOrNull()?.code?.value !in NO_LIST &&
+        requestFailureOrNull().let { it != RequestFailure.Closed && it != RequestFailure.NotConnected }
+
 /** The chat whose controls [event] changes; null when it changes none. */
 private fun controlsChat(event: SessionEvent): SessionId? = when (event) {
     is SessionEvent.SessionCreated -> event.sessionId
@@ -156,6 +166,11 @@ class PickerRepository(
 
     /** The host said which agents are stored and which there are. Before that a missing agent is only not here yet. */
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
+
+    private val _unread = MutableStateFlow(false)
+
+    /** The last [refresh] that ended did not get one of the two lists, though the connection held. */
+    val unread: StateFlow<Boolean> = _unread.asStateFlow()
 
     private val controls = ConcurrentMap<String, Held>()
 
@@ -222,6 +237,7 @@ class PickerRepository(
         reproject()
         // A host that refuses one of them has said all it will.
         if (store !is WsResult.Failed && reply !is WsResult.Failed) _loaded.value = true
+        _unread.value = store.unread || reply.unread
     }
 
     /** The entry a chat reopens with: its `config:<configId>` namespace, else the sole ready row. */

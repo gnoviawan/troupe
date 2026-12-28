@@ -79,6 +79,9 @@ sealed interface ThinkingStep {
     /** The chats the message names are being read for it. */
     data object ReadingChats : ThinkingStep
 
+    /** The agent starts once the computer has said which connectors there are, which takes long. */
+    data object ReadingConnectors : ThinkingStep
+
     data object Replying : ThinkingStep
 }
 

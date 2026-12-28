@@ -671,6 +671,10 @@ class ChatActions(
         return agents.agentFor(chat)?.let { ReopenResult.AlreadyLive(it.id) }
     }
 
+    /** Has the agent of [chat] take the picks it does not have yet. Why it did not, or null. The caller holds the chat's right. */
+    internal suspend fun settlePicks(chat: SessionId): String? =
+        if (picker.hasPending(chat)) (live(chat, refusals[chat]) as? ReopenResult.Failed)?.message else null
+
     private fun refused(chat: SessionId, problems: List<PickProblem>, reopened: ReopenResult.Reopened?): ReopenResult.Failed =
         Refusal(problems, reopened).also { refusals[chat] = it }.result
 
