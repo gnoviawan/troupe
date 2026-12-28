@@ -1,0 +1,109 @@
+# V60: nothing jumps when something arrives late or a tap swaps what a sheet holds. The unit tests with
+# `shiftsWhen` measure it; this is the same for the eye, on the emulator's own recording (V60-steady.mp4
+# in the logs artifact), with animations on. Four places: Home after a cold start and after a chat, while
+# a chat waits for an answer; "Show", scrolled; the branches of a project and a search in them; and a
+# search on the pages of the Add sheet.
+# Pass screenshots: steady-home, steady-show, steady-show-end, steady-files-menu, steady-branches,
+# steady-branches-none, steady-mention, steady-mention-none.
+appId: ${APP_ID}
+onFlowComplete:
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /device?animations=0
+---
+- runFlow: common/workspace.yaml
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BASK%3Apermission%5D%5BDURATION%3A240%5D%20V60%20waits
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /device?animations=1
+- startRecording: V60-steady
+
+# Home: the chats come from the phone, what the first one asks comes from the computer.
+- launchApp:
+    appId: ${APP_ID}
+    stopApp: true
+- extendedWaitUntil:
+    visible: "Allow once"
+    timeout: 30000
+- takeScreenshot: steady-home
+- runFlow: common/open-seeded-chat.yaml
+# Long enough that Home asks the computer again.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /wait?ms=7000
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Allow once"
+    timeout: 15000
+
+# Show: the title and the computers stand still over the projects.
+- tapOn: "(?s).*\\. Change"
+- extendedWaitUntil:
+    visible: "Show"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: steady-show
+- swipe:
+    start: 50%, 80%
+    end: 50%, 45%
+- waitForAnimationToEnd
+- assertVisible: "Show"
+- assertVisible: "Add a computer"
+- takeScreenshot: steady-show-end
+- back
+- extendedWaitUntil:
+    notVisible: "Add a computer"
+    timeout: 10000
+
+# The branches of a project.
+- tapOn: "Files"
+- tapOn: "More for files"
+- waitForAnimationToEnd
+- takeScreenshot: steady-files-menu
+- tapOn: "Switch branch.*"
+- extendedWaitUntil:
+    visible: "main"
+    timeout: 15000
+- waitForAnimationToEnd
+- takeScreenshot: steady-branches
+- tapOn: "Find a branch"
+- inputText: "zzz"
+- extendedWaitUntil:
+    visible: "No branch matches.*"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: steady-branches-none
+- hideKeyboard
+- back
+- runFlow: common/home.yaml
+
+# A search in the Add sheet.
+- runFlow: common/open-composer.yaml
+- tapOn: "Add to chat"
+- tapOn: "(?s)Files and chats on .*"
+- extendedWaitUntil:
+    visible: "Search alpha-app"
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn: "Search alpha-app"
+- inputText: "guide"
+- extendedWaitUntil:
+    visible: "guide.md"
+    timeout: 15000
+- takeScreenshot: steady-mention
+- inputText: "zzz"
+- extendedWaitUntil:
+    visible: "No files match.*"
+    timeout: 15000
+- takeScreenshot: steady-mention-none
+- stopRecording
