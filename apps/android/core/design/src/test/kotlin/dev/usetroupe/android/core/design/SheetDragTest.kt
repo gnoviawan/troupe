@@ -6,7 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The drag-to-dismiss decision of the phone sheet (`ui/use-sheet-gesture.ts`). */
+/** The drag-to-dismiss decision of the phone sheet (`docs/design/motion.md`). */
 class SheetDragTest {
     @Test
     fun distanceThresholdIsTheSmallerOf64dpAnd15Percent() {
@@ -16,30 +16,37 @@ class SheetDragTest {
 
     @Test
     fun aSlowPullPastTheThresholdDismisses() {
-        assertTrue(SheetDrag.shouldDismiss(offsetDp = 65f, sheetHeightDp = 600f, velocityDpPerMs = 0f, msSinceLastMove = 0))
-        assertFalse(SheetDrag.shouldDismiss(offsetDp = 63f, sheetHeightDp = 600f, velocityDpPerMs = 0f, msSinceLastMove = 0))
+        assertTrue(SheetDrag.shouldDismiss(offsetDp = 65f, sheetHeightDp = 600f, velocityDpPerS = 0f))
+        assertFalse(SheetDrag.shouldDismiss(offsetDp = 63f, sheetHeightDp = 600f, velocityDpPerS = 0f))
         // A short sheet dismisses at 15% of its height.
-        assertTrue(SheetDrag.shouldDismiss(offsetDp = 31f, sheetHeightDp = 200f, velocityDpPerMs = 0f, msSinceLastMove = 0))
-        assertFalse(SheetDrag.shouldDismiss(offsetDp = 29f, sheetHeightDp = 200f, velocityDpPerMs = 0f, msSinceLastMove = 0))
+        assertTrue(SheetDrag.shouldDismiss(offsetDp = 31f, sheetHeightDp = 200f, velocityDpPerS = 0f))
+        assertFalse(SheetDrag.shouldDismiss(offsetDp = 29f, sheetHeightDp = 200f, velocityDpPerS = 0f))
     }
 
     @Test
     fun aDownwardFlickDismissesFromAnyPositiveOffset() {
-        assertTrue(SheetDrag.shouldDismiss(offsetDp = 5f, sheetHeightDp = 600f, velocityDpPerMs = 0.12f, msSinceLastMove = 16))
-        assertFalse(SheetDrag.shouldDismiss(offsetDp = 5f, sheetHeightDp = 600f, velocityDpPerMs = 0.10f, msSinceLastMove = 16))
+        assertTrue(SheetDrag.shouldDismiss(offsetDp = 5f, sheetHeightDp = 600f, velocityDpPerS = 501f))
+        assertFalse(SheetDrag.shouldDismiss(offsetDp = 5f, sheetHeightDp = 600f, velocityDpPerS = 499f))
         // Flicking while pulled up (rubber band) never dismisses.
-        assertFalse(SheetDrag.shouldDismiss(offsetDp = -4f, sheetHeightDp = 600f, velocityDpPerMs = 1f, msSinceLastMove = 16))
+        assertFalse(SheetDrag.shouldDismiss(offsetDp = -4f, sheetHeightDp = 600f, velocityDpPerS = 2000f))
     }
 
     @Test
-    fun aHoldBeforeReleaseIsNotAFlick() {
-        assertFalse(SheetDrag.shouldDismiss(offsetDp = 5f, sheetHeightDp = 600f, velocityDpPerMs = 2f, msSinceLastMove = 101))
-        assertTrue(SheetDrag.shouldDismiss(offsetDp = 5f, sheetHeightDp = 600f, velocityDpPerMs = 2f, msSinceLastMove = 100))
+    fun aFlickOnTheBodyCountsFrom24dp() {
+        fun flick(offsetDp: Float) = SheetDrag.shouldDismiss(offsetDp, 600f, 2000f, flickFromDp = SheetDrag.BODY_FLICK_FROM_DP)
+        assertFalse(flick(24f))
+        assertTrue(flick(25f))
+    }
+
+    @Test
+    fun aFingerOnItsWayBackUpKeepsTheSheet() {
+        assertFalse(SheetDrag.shouldDismiss(offsetDp = 200f, sheetHeightDp = 600f, velocityDpPerS = -151f))
+        assertTrue(SheetDrag.shouldDismiss(offsetDp = 200f, sheetHeightDp = 600f, velocityDpPerS = -149f))
     }
 
     @Test
     fun aCancelledGestureNeverDismisses() {
-        assertFalse(SheetDrag.shouldDismiss(500f, 600f, 3f, 0, cancelled = true))
+        assertFalse(SheetDrag.shouldDismiss(500f, 600f, 3000f, cancelled = true))
     }
 
     @Test
