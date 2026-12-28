@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use super::tests::{route, test_env, test_outbound};
 use super::*;
+use crate::acp::session_persistence::UNASSIGNED_PROJECT_ID;
 use crate::crew::listing::listing_tests::sessions_with_member_chat;
 use crate::web::project_registry::ProjectRegistry;
 
@@ -58,12 +59,18 @@ async fn a_members_chat_for_a_group_opens_and_nobody_writes_in_it_or_deletes_it(
     let dir = tempfile::tempdir().unwrap();
     let (own, chat) = ("chat-ws-keeps-own", "chat-ws-keeps-shop");
     let sessions = sessions_with_member_chat(dir.path(), "ws-keeps-raka", own).await;
+    let home = std::fs::canonicalize(dir.path()).unwrap();
     let registration = crate::acp::SessionRegistration {
         session_id: chat.to_string(),
-        cwd: dir.path().to_path_buf(),
+        project_id: Some(UNASSIGNED_PROJECT_ID.to_string()),
+        cwd: home.clone(),
         ..Default::default()
     };
-    sessions.register_session(registration).await.unwrap();
+    // As the host stores every chat of a member.
+    sessions
+        .register_home_session(registration, home)
+        .await
+        .unwrap();
     crate::crew::place::test_place_chat("ws-keeps-raka", chat);
     let relay = Arc::new(WsRelaySink::with_persistence(8, sessions.clone()));
     let (tx, _rx) = test_outbound();

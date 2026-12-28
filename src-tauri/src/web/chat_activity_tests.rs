@@ -333,8 +333,9 @@ fn a_members_chat_for_a_group_is_never_unread() {
             payload: json!({ "sessionId": chat, "stopReason": "end_turn" }),
         });
         let activity = relay.chat_activity().get(chat);
-        assert!(activity.turn_end.is_some(), "{chat}");
         assert_eq!(activity.unread, unread, "{chat}");
+        // A turn end is remembered only while it is unread.
+        assert_eq!(activity.turn_end.is_some(), unread, "{chat}");
     }
 }
 
