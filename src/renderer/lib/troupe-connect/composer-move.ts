@@ -24,12 +24,15 @@ import { useWorkspaceStore } from '@/stores/workspace-store'
 import { resolveLaunchProject, waitForVisibleProject } from './launch-handoff'
 
 const MOVE_KEY = 'troupe.composerMove'
+const LEFT_KEY = 'troupe.composerMoved'
 /** The project id that the quick launcher's draft is saved under. */
 const UNASSIGNED = '__unassigned__'
 
+/** A message on its way to another computer. */
 interface ComposerMove {
   to: string
-  /** The name of the computer the message was written on. */
+  /** The computer the message was written on. */
+  from: string
   fromName: string
   /** Where the message is saved on that computer. */
   draftKey: string | null
@@ -37,7 +40,13 @@ interface ComposerMove {
   text: string
   /** The message points at something that only its own computer has. */
   stays: boolean
-  landed: boolean
+}
+
+/** A saved draft whose message has landed on another computer: it is deleted when it is next read. */
+interface MovedDraft {
+  host: string
+  draftKey: string
+  text: string
 }
 
 interface LiveDraft {
@@ -65,24 +74,27 @@ export function useLiveComposerDraft(
   }, [draftKey])
 }
 
-function readMove(): ComposerMove | null {
+function readSession<T>(key: string): T | null {
   try {
-    const raw = globalThis.sessionStorage?.getItem(MOVE_KEY)
-    return raw ? (JSON.parse(raw) as ComposerMove) : null
+    const raw = globalThis.sessionStorage?.getItem(key)
+    return raw ? (JSON.parse(raw) as T) : null
   } catch {
     return null
   }
 }
 
-function saveMove(move: ComposerMove | null): boolean {
+function saveSession(key: string, value: unknown): void {
   try {
-    if (move) globalThis.sessionStorage.setItem(MOVE_KEY, JSON.stringify(move))
-    else globalThis.sessionStorage.removeItem(MOVE_KEY)
-    return true
+    if (value === null) globalThis.sessionStorage.removeItem(key)
+    else globalThis.sessionStorage.setItem(key, JSON.stringify(value))
   } catch {
-    return false
+    // Without session storage the computer opens and the message stays where it was written.
   }
 }
+
+const readMove = (): ComposerMove | null => readSession(MOVE_KEY)
+const saveMove = (move: ComposerMove | null): void => saveSession(MOVE_KEY, move)
+const readMovedDrafts = (): MovedDraft[] => readSession(LEFT_KEY) ?? []
 
 const LOCAL_TOKENS = [FILE_TOKEN_START, CONV_TOKEN_START, NOTE_TOKEN_START, CANVAS_TOKEN_START]
 
@@ -105,21 +117,29 @@ export async function openComputerFromComposer(pick: {
   }
   if (isLeaving) return
   isLeaving = true
-  const { hostId, fromName, draftKey, projectName } = pick
+  const { hostId, fromName, draftKey } = pick
   const draft = (draftKey && liveDrafts.get(draftKey)?.()) || { text: '', hasAttachments: false }
   if (draftKey && draft.text) {
     // The composer saves after a pause in typing; the reload would cut that off.
-    await persistenceApi.write(draftKey, draft.text).catch(() => {})
+    const saved = await persistenceApi.write(draftKey, draft.text).catch(() => null)
+    if (!saved?.success) {
+      isLeaving = false
+      toast.error(
+        `Could not save your message on ${fromName}, so the other computer was not opened.`
+      )
+      return
+    }
   }
   const stays = draft.hasAttachments || LOCAL_TOKENS.some((token) => draft.text.includes(token))
   saveMove({
     to: hostId,
+    from: getActiveHostId(),
     fromName,
     draftKey,
-    projectName,
+    // A quick chat belongs to no project.
+    projectName: draftKey === PersistenceKeys.lastLaunchDraft(UNASSIGNED) ? null : pick.projectName,
     text: stays ? '' : draft.text,
-    stays,
-    landed: false
+    stays
   })
   switchHost(hostId)
 }
@@ -127,7 +147,7 @@ export async function openComputerFromComposer(pick: {
 /** Opens New chat on the computer that was picked and puts the message there. */
 export async function landComposerMove(): Promise<void> {
   const move = readMove()
-  if (!move || move.landed || isLeaving || isLanding) return
+  if (!move || isLeaving || isLanding) return
   if (getActiveHostId() !== move.to) {
     saveMove(null)
     return
@@ -144,14 +164,18 @@ async function land(move: ComposerMove): Promise<void> {
   const { projects, activeProjectId, selectProject } = useProjectStore.getState()
   const same = projects.find((p) => p.name === move.projectName && p.path)
   const projectId = same?.id ?? resolveLaunchProject(projects, activeProjectId)?.projectId ?? null
-  if (move.text.trim() && !(await addToLaunchDraft(projectId ?? UNASSIGNED, move.text))) {
+  const hasLanded =
+    !move.text.trim() || (await addToLaunchDraft(projectId ?? UNASSIGNED, move.text))
+  saveMove(null)
+  if (!hasLanded) {
     // The composer it was written in still has it.
-    saveMove(null)
     toast.error(`Could not bring your message along. It is still on ${move.fromName}.`)
     return
   }
-  // The composer it was written in drops its copy the next time it opens.
-  saveMove(move.text ? { ...move, landed: true } : null)
+  const { from, draftKey, text } = move
+  if (draftKey && text) {
+    saveSession(LEFT_KEY, [...readMovedDrafts(), { host: from, draftKey, text }])
+  }
   if (projectId === null) {
     useQuickChatStore.getState().openLauncher()
   } else {
@@ -179,7 +203,10 @@ async function addToLaunchDraft(projectId: string, text: string): Promise<boolea
   const key = PersistenceKeys.lastLaunchDraft(projectId)
   try {
     const saved = await persistenceApi.read<string>(key)
-    const held = saved.success && typeof saved.data === 'string' ? saved.data : ''
+    // What waits there is not known: writing now could replace it.
+    if (!saved.success && saved.code !== 'KEY_NOT_FOUND') return false
+    const held =
+      saved.success && typeof saved.data === 'string' ? withoutMovedDraft(key, saved.data) : ''
     return (await persistenceApi.write(key, mergeRecoveredPrompt(held, text))).success
   } catch {
     return false
@@ -191,10 +218,12 @@ async function addToLaunchDraft(projectId: string, text: string): Promise<boolea
  * another computer since: its copy here is deleted now.
  */
 export function withoutMovedDraft(draftKey: string, saved: string): string {
-  const move = readMove()
-  if (!move?.landed || move.draftKey !== draftKey || move.text !== saved) return saved
-  if (!saved || getActiveHostId() === move.to) return saved
-  saveMove(null)
+  const host = getActiveHostId()
+  const moved = readMovedDrafts()
+  const rest = moved.filter((draft) => draft.host !== host || draft.draftKey !== draftKey)
+  if (!saved || rest.length === moved.length) return saved
+  saveSession(LEFT_KEY, rest.length > 0 ? rest : null)
+  if (!moved.some((draft) => !rest.includes(draft) && draft.text === saved)) return saved
   void persistenceApi.delete(draftKey).catch(() => {})
   return ''
 }
@@ -204,4 +233,5 @@ export function _resetComposerMoveForTesting(): void {
   isLanding = false
   liveDrafts.clear()
   saveMove(null)
+  saveSession(LEFT_KEY, null)
 }

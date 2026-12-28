@@ -460,6 +460,7 @@ impl State {
     /// asked for it, which gets the prompt back, else for the one shown before it, else for this
     /// computer. A browser stays.
     pub(crate) fn leave_unapproved(&mut self) {
+        self.troupe_connect.draft_move = None;
         let here = self.host_switcher.active_host_id.clone();
         if !self.host_switcher.is_desktop || here == model::remote_cache::LOCAL_HOST_ID {
             return;
@@ -467,7 +468,6 @@ impl State {
         if self.troupe_connect.show_next.as_ref() == Some(&here) {
             self.troupe_connect.show_next = None;
         }
-        self.troupe_connect.draft_move = None;
         let sent = self.troupe_connect.cross_host_intent.as_ref().filter(|intent| intent.target_host_id == here);
         let is_sent = sent.is_some();
         let from = sent.and_then(|intent| intent.source.as_ref()).map(|source| source.computer.clone());
@@ -569,8 +569,11 @@ impl State {
         let (waited, next_wait) = self.fire_readvertise_waits(now);
         let (gave_up, next_arm) = self.expire_pending_arms(now);
         let (lifecycle, next_lifecycle) = self.lifecycle_tick(now);
+        // The last words typed before the window left, or a message that moved to another computer.
+        let is_live = self.session.status == client::link::Status::Live;
+        let next_draft = is_live.then(|| self.composer_drafts_tick()).flatten();
         changed |= connection | retried | waited | gave_up | lifecycle;
-        let next = [next_connection, next_retry, next_wait, next_arm, next_lifecycle]
+        let next = [next_connection, next_retry, next_wait, next_arm, next_lifecycle, next_draft]
             .into_iter()
             .flatten()
             .reduce(f64::min);

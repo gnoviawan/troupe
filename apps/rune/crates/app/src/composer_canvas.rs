@@ -442,6 +442,7 @@ impl State {
     /// an earlier Send no longer resume.
     pub(crate) fn note_explicit_send(&mut self, host: &Host) {
         if !self.session.composer.canvas.resuming {
+            self.composer_move_sent(host);
             *self.session.composer.send_numbers.entry(host.clone()).or_default() += 1;
             if matches!(host, Host::Launcher(_)) {
                 let target = self.read_target(&Reader::Send(host.clone()));

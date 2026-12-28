@@ -64,6 +64,21 @@ pub(crate) struct SavedDrafts {
     pub(crate) next_read_seq: u64,
 }
 
+impl SavedDrafts {
+    /// The link these drafts were saved over is gone, and its replies with it.
+    pub(crate) fn link_ended(&mut self) {
+        for saved in self.by_host.values_mut() {
+            if std::mem::take(&mut saved.in_flight) {
+                saved.stored = None;
+            }
+            if std::mem::take(&mut saved.reading) {
+                saved.unread = true;
+                saved.retry_at = 0.0;
+            }
+        }
+    }
+}
+
 /// `PersistenceKeys.chatDraft`.
 pub(crate) fn chat_draft_key(project_id: &str, session_id: &str) -> String {
     format!("chat-draft/{project_id}/{session_id}")

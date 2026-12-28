@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   isTauri: false,
   stored: new Map<string, string>(),
   failWrites: false,
+  readCode: null as string | null,
   switchHost: vi.fn(),
   announce: vi.fn(),
   selectProject: vi.fn(),
@@ -19,7 +20,12 @@ const h = vi.hoisted(() => ({
 vi.mock('sonner', () => ({ toast: h.toast }))
 vi.mock('@/lib/api', () => ({
   persistenceApi: {
-    read: async (key: string) => ({ success: true, data: h.stored.get(key) }),
+    read: async (key: string) => {
+      if (h.readCode) return { success: false, code: h.readCode }
+      return h.stored.has(key)
+        ? { success: true, data: h.stored.get(key) }
+        : { success: false, code: 'KEY_NOT_FOUND' }
+    },
     write: async (key: string, value: string) => {
       if (h.failWrites) return { success: false }
       h.stored.set(key, value)
@@ -75,19 +81,26 @@ import {
 
 const HERE = PersistenceKeys.lastLaunchDraft('laptop-project')
 
-/** Types `text` on the laptop and picks the cloud computer, whose page then loads. */
-async function pickCloud(text: string, hasAttachments = false, projectName = 'beta') {
-  renderHook(() => useLiveComposerDraft(HERE, text, hasAttachments))
-  await openComputerFromComposer({
-    hostId: 'cloud',
-    fromName: 'My Laptop',
-    draftKey: HERE,
-    projectName
-  })
-  const move = sessionStorage.getItem('troupe.composerMove')
-  _resetComposerMoveForTesting()
-  if (move) sessionStorage.setItem('troupe.composerMove', move)
+/** Types `text` in the composer of `draftKey` and picks another computer, whose page then loads. */
+async function pick(
+  hostId: string,
+  text: string,
+  { draftKey = HERE, hasAttachments = false, projectName = 'beta' } = {}
+) {
+  const { unmount } = renderHook(() => useLiveComposerDraft(draftKey, text, hasAttachments))
+  await openComputerFromComposer({ hostId, fromName: 'My Laptop', draftKey, projectName })
+  unmount()
+  reload()
 }
+
+/** What a page reload keeps. */
+function reload() {
+  const kept = Object.entries({ ...sessionStorage })
+  _resetComposerMoveForTesting()
+  for (const [key, value] of kept) sessionStorage.setItem(key, value)
+}
+
+const pickCloud = (text: string, hasAttachments = false) => pick('cloud', text, { hasAttachments })
 
 beforeEach(() => {
   _resetComposerMoveForTesting()
@@ -95,6 +108,7 @@ beforeEach(() => {
   h.active = 'laptop'
   h.isTauri = false
   h.failWrites = false
+  h.readCode = null
   h.stored.clear()
   h.projects = [
     { id: 'p-a', name: 'alpha', path: '/w/alpha' },
@@ -148,10 +162,67 @@ describe('picking a computer under a composer', () => {
     await landComposerMove()
     h.active = 'laptop'
 
-    expect(withoutMovedDraft(HERE, 'ship it, edited since')).toBe('ship it, edited since')
     expect(withoutMovedDraft(HERE, 'ship it')).toBe('')
     expect(h.stored.has(HERE)).toBe(false)
     expect(withoutMovedDraft(HERE, 'ship it')).toBe('ship it')
+  })
+
+  it('keeps a draft that changed on the first computer since', async () => {
+    await pickCloud('ship it')
+    h.active = 'cloud'
+    await landComposerMove()
+    h.active = 'laptop'
+
+    expect(withoutMovedDraft(HERE, 'ship it, edited since')).toBe('ship it, edited since')
+    expect(withoutMovedDraft(HERE, 'ship it')).toBe('ship it')
+  })
+
+  it('does not bring the old message back when the user returns through the same menu', async () => {
+    const there = PersistenceKeys.lastLaunchDraft('p-b')
+    await pick('cloud', 'ship it', { draftKey: there })
+    h.active = 'cloud'
+    await landComposerMove()
+    // Each computer has its own store; the laptop still holds the first text.
+    h.stored.set(there, 'ship it')
+    await pick('laptop', 'ship the fix', { draftKey: 'chat-draft/p-b/s' })
+    h.active = 'laptop'
+    await landComposerMove()
+
+    expect(h.stored.get(there)).toBe('ship the fix')
+  })
+
+  it('stays when the message cannot be saved before the page reloads', async () => {
+    h.failWrites = true
+    await pickCloud('ship it')
+
+    expect(h.switchHost).not.toHaveBeenCalled()
+    expect(h.toast.error).toHaveBeenCalledWith(
+      'Could not save your message on My Laptop, so the other computer was not opened.'
+    )
+    h.failWrites = false
+    await pickCloud('ship it')
+    expect(h.switchHost).toHaveBeenCalledWith('cloud')
+  })
+
+  it('opens the current project there from the quick chat launcher', async () => {
+    await pick('cloud', 'ship it', { draftKey: PersistenceKeys.lastLaunchDraft('__unassigned__') })
+    h.active = 'cloud'
+    await landComposerMove()
+
+    expect(h.stored.get(PersistenceKeys.lastLaunchDraft('p-a'))).toBe('ship it')
+  })
+
+  it('writes nothing over a draft it could not read', async () => {
+    h.stored.set(PersistenceKeys.lastLaunchDraft('p-b'), 'not sent yet')
+    await pickCloud('ship it')
+    h.active = 'cloud'
+    h.readCode = 'TIMEOUT'
+    await landComposerMove()
+
+    expect(h.stored.get(PersistenceKeys.lastLaunchDraft('p-b'))).toBe('not sent yet')
+    expect(h.toast.error).toHaveBeenCalledWith(
+      'Could not bring your message along. It is still on My Laptop.'
+    )
   })
 
   it('keeps the message when the user goes back before the computer answers', async () => {

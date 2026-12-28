@@ -269,6 +269,8 @@ pub struct ComposerUi {
     pub(crate) widths: BTreeMap<Host, f32>,
     /// The drafts saved in this device's store (`composer_drafts`).
     pub(crate) saved: crate::composer_drafts::SavedDrafts,
+    /// The drafts of the other computers this browser showed, by computer (`composer_move`).
+    pub(crate) left: BTreeMap<String, crate::composer_move::LeftDrafts>,
 }
 
 pub const NO_DRAFT: &str = "";

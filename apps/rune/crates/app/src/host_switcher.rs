@@ -391,6 +391,7 @@ impl State {
         if host_id.is_empty() {
             return;
         }
+        self.composer_move_leaves_for(host_id);
         if host_id == self.host_switcher.active_host_id {
             let status = self.resolve_host_reachability(host_id, host_id == LOCAL_HOST_ID);
             if status != HostReachability::Offline {
