@@ -401,7 +401,8 @@ fn asks_line(s: &State, t: &'static Tokens, note: Note, phone: bool, layer: &mut
         names.overlay(t, layer, &anchor);
     }
     let one = <[_; 1]>::try_from(note.who).ok().map(|[(id, _)]| id);
-    let pick = Button::new("Pick another AI")
+    // The Brain tab is in the Crew workspace, and over Code the button says that it goes there.
+    let pick = Button::new(s.app_words("Pick another AI"))
         .variant(ButtonVariant::Ghost)
         .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
         .build(t)

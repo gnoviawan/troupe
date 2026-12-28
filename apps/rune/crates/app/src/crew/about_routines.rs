@@ -274,7 +274,7 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
         return out;
     }
     out.child(
-        Button::new(fix.as_ref().map_or_else(|| "Open".to_owned(), |fix| fix.words(s)))
+        Button::new(fix.as_ref().map_or("Open", Fix::label))
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Xs)
             .build(t)

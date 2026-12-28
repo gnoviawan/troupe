@@ -404,9 +404,9 @@ pub(super) fn dot(ink: rune::Color) -> El {
 /// The button that puts a failed run's app right, if one can.
 pub(super) fn fix_button(s: &State, t: &Tokens, run: &RoutineRun, name: &str, phone: bool) -> Option<El> {
     let fix = Fix::of(s, run)?;
-    let label = fix.words(s);
+    let label = fix.label();
     Some(
-        small(t, &label, ButtonVariant::Secondary, phone)
+        small(t, label, ButtonVariant::Secondary, phone)
             .label(format!("{label}: {name}"))
             .key(format!("crew-schedule-do-{}", run.run_id))
             .on_press(move |s: &mut State| fix.run(s)),

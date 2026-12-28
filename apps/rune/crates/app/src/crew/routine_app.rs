@@ -42,11 +42,10 @@ impl Fix {
         }
     }
 
-    /// The words of its button. An app is put right in the Crew workspace.
-    pub(super) fn words(&self, s: &State) -> String {
+    pub(super) fn label(&self) -> &'static str {
         match self {
-            Fix::App { .. } => s.app_words("Fix"),
-            Fix::Edit(_) => "Edit".to_owned(),
+            Fix::App { .. } => "Fix",
+            Fix::Edit(_) => "Edit",
         }
     }
 
@@ -182,7 +181,10 @@ pub(super) fn failing_line(
                 .min_w(0.0),
         );
     let Some(fix) = run.and_then(|run| Fix::of(s, run)) else { return Some(out) };
-    let words = fix.words(s);
+    let words = match fix {
+        Fix::App { .. } => s.app_words(fix.label()),
+        Fix::Edit(_) => fix.label().to_owned(),
+    };
     let button = small_button(t, Button::new(words.clone()).variant(ButtonVariant::Secondary), phone);
     Some(
         out.child(

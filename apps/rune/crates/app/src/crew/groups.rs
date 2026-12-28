@@ -541,10 +541,15 @@ impl State {
         self.persist_crew();
     }
 
-    /// Open the Brain tab of a teammate, where their AI is picked, in the workspace on screen.
+    /// Open the Brain tab of a teammate, where their AI is picked. It is in the Crew workspace.
     pub(crate) fn pick_another_ai(&mut self, id: &str) {
         self.close_group_about();
-        self.open_about_here(id);
+        if self.crew.mode == WorkspaceMode::Code {
+            self.open_in_crew(id);
+        } else {
+            self.open_crew_member(id);
+        }
+        self.open_crew_about(id);
         self.select_about_tab(super::about_state::AboutTab::Brain);
     }
 

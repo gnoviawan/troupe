@@ -156,27 +156,6 @@ impl State {
         changed
     }
 
-    /// The host has the new member: open their first chat, which starts with one hello. A user
-    /// who has left Code's form meanwhile stays where they are and is told.
-    fn hire_landed(&mut self, id: &str) {
-        let in_code = self.crew.mode == model::crew::WorkspaceMode::Code;
-        // Crew's own form is not on screen in Code either.
-        let left = in_code && !(self.code_hire_form() && self.code_hire_on());
-        super::editor::close_editor(self);
-        if left {
-            let name = self.crew.members.iter().find(|m| m.id == id).map_or(id, |m| m.name.as_str());
-            let words = format!("{name} joined your crew");
-            self.toasts.push(self.now, ui::overlay::ToastKind::Success, words, None);
-            return;
-        }
-        if in_code {
-            self.show_code_crew_member(id);
-        } else {
-            self.show_crew_member(id);
-        }
-        self.greet_new_hire(id);
-    }
-
     pub(crate) fn crew_watched(&mut self, value: Value) {
         let before = self.crew.members.clone();
         self.crew_rules_learned(&value);

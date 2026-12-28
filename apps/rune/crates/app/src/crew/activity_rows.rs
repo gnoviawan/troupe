@@ -258,7 +258,7 @@ fn button(s: &State, t: &'static Tokens, entry: &Row, title: &str, phone: bool) 
         What::Failed(run) => {
             member(s, run)?;
             let fix = Fix::of(s, run)?;
-            Some(build(&fix.words(s)).on_press(move |s: &mut State| fix.run(s)))
+            Some(build(fix.label()).on_press(move |s: &mut State| fix.run(s)))
         }
         _ => None,
     }
