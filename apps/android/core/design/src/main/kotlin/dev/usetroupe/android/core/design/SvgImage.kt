@@ -47,4 +47,5 @@ internal fun ImageBitmap.isSeenOn(ground: Color): Boolean {
     return seen * 100 >= pixels.size
 }
 
-private const val STANDS_OUT = 0.12f
+/** Black on the tile of the dark theme is 0.12 apart, and nobody sees it. */
+private const val STANDS_OUT = 0.15f

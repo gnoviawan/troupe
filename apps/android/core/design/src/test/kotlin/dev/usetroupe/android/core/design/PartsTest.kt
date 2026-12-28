@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -39,13 +41,17 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.graphics.Color
@@ -221,9 +227,11 @@ class PartsTest {
         assertEquals(320f, width("first") + 8f + width("second"), 1f)
     }
 
-    private fun textOf(words: String): TextLayoutResult {
+    private fun textOf(words: String) = layoutOf(composeRule.onNodeWithText(words, useUnmergedTree = true))
+
+    private fun layoutOf(text: SemanticsNodeInteraction): TextLayoutResult {
         val found = mutableListOf<TextLayoutResult>()
-        val node = composeRule.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode()
+        val node = text.fetchSemanticsNode()
         composeRule.runOnIdle { node.config[SemanticsActions.GetTextLayoutResult].action!!(found) }
         return found.single()
     }
@@ -355,6 +363,54 @@ class PartsTest {
     }
 
     @Test
+    fun theNoteHasItsOwnLineFromTheSameTextSizeOnAsItsFolder() {
+        show(fontScale = 1.4f) { Renamed() }
+        assertFalse(textOf("old and new name go in together").hasVisualOverflow)
+        assertTrue(place("src/ui").top >= place("old and new name go in together").bottom)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun onANarrowPhoneAShortWordStaysBesideANameOverHalfTheLine() {
+        show { ListRow("migrate", {}, strong = "old and new name go in", quiet = "ui") }
+        val name = textOf("old and new name go in")
+        assertTrue("over the 45% of a normal phone, was ${name.getLineRight(0)}", name.getLineRight(0) > 0.45f * narrowLine)
+        assertFalse(name.hasVisualOverflow)
+        assertEquals(1, name.lineCount)
+        assertEquals(place("old and new name go in").top, place("ui").top)
+    }
+
+    /** The words of a row on a phone of 320dp. */
+    private val narrowLine = 320 - 28 - 20
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun onANarrowPhoneNothingThatHasRoomOnALineOfItsOwnFades() {
+        val counts = 2..24
+        fun strong(n: Int) = "$n old and new name go in"
+        fun quiet(n: Int) = "$n" + "i".repeat(2 * n)
+        fun title(n: Int) = "$n" + "n".repeat(n)
+        show { Column { counts.forEach { ListRow(title(it), {}, meta = "at $it", strong = strong(it), quiet = quiet(it)) } } }
+        val folders = counts.groupBy { place(quiet(it)).top == place(strong(it)).top }
+        assertEquals("some beside, some under", setOf(true, false), folders.keys)
+        folders.getValue(true).forEach { n -> textOf(quiet(n)).let { assertTrue(quiet(n), it.getLineRight(0) + 20 <= it.size.width) } }
+        val times = counts.filter { textOf(title(it)).getLineRight(0) + 24 <= narrowLine }.groupBy { place("at $it").top < place(title(it)).bottom }
+        assertEquals("some beside, some under", setOf(true, false), times.keys)
+        times.getValue(true).forEach { n -> textOf(title(n)).let { assertTrue(title(n), it.getLineRight(0) + 24 <= it.size.width) } }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun theMarkOfAnAgentStaysBesideTheFirstOfTwoLines() {
+        val name = "old and new name go in together"
+        show { ListRow("Fix the login", {}, strong = name, quiet = "Needs you", glyph = { Box(Modifier.size(13.dp).testTag("mark")) }) }
+        assertTrue(place("Needs you").top >= place(name).bottom)
+        val mark = composeRule.onNodeWithTag("mark", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val line = place(name).top.value + textOf(name).getLineBottom(0) / 2
+        assertEquals(line, (mark.top.value + mark.bottom.value) / 2, 1f)
+    }
+
+    @Test
     fun onANormalPhoneTheSecondLineStaysOneLine() {
         show { Renamed() }
         assertTrue(textOf("old and new name go in together").isLineEllipsized(0))
@@ -388,10 +444,20 @@ class PartsTest {
     @Test
     fun theWordsOfASegmentHaveOneSize() {
         val words = listOf("Pull requests", "Issues", "Checks")
-        show(fontScale = 1.5f) { Segment(words.map { SegmentOption(it, it) }, "Issues", {}, "List", Modifier.width(320.dp)) }
-        val drawn = words.map(::textOf)
-        assertEquals(1, drawn.map { it.layoutInput.style.fontSize }.distinct().size)
-        drawn.forEach { assertFalse(it.hasVisualOverflow) }
+        show(fontScale = 1.5f) {
+            Column {
+                Segment(words.map { SegmentOption(it, it) }, "Issues", {}, "List", Modifier.width(320.dp))
+                words.forEach { Text(it, style = TroupeTheme.typography.control) }
+            }
+        }
+        // A text that shrinks by itself still names the size it was given, so this looks at the drawn width.
+        val shares = words.map { word ->
+            val (drawn, full) = List(2) { layoutOf(composeRule.onAllNodesWithText(word, useUnmergedTree = true)[it]) }
+            assertFalse(word, drawn.hasVisualOverflow)
+            drawn.getLineRight(0).minus(drawn.getLineLeft(0)) / full.getLineRight(0)
+        }
+        assertTrue("smaller than asked for: $shares", shares.max() < 0.95f)
+        assertTrue("all by the same: $shares", shares.max() - shares.min() < 0.03f)
     }
 
     @Test
@@ -414,6 +480,59 @@ class PartsTest {
         composeRule.onNodeWithContentDescription("Page").performTextInput("s")
         composeRule.onNodeWithContentDescription("Sheet").performTextInput("2")
         assertEquals(listOf("uploads", "main2"), typed)
+    }
+
+    @Test
+    fun aTapPutsTheCursorWhereTheFingerIs() {
+        val typed = mutableListOf<String>()
+        show { SearchField("upload", { typed += it }, "Search", "Page") }
+        val field = composeRule.onNodeWithContentDescription("Page")
+        field.performTouchInput { click(Offset(2f, centerY)) }
+        field.performTextInput("re")
+        assertEquals(listOf("reupload"), typed)
+    }
+
+    @Test
+    fun aPageThatAnswersAFrameLateDoesNotMoveTheCursor() {
+        var words by mutableStateOf("ac")
+        val told = mutableListOf<String>()
+        show { SearchField(words, { told += it }, "Search", "Page") }
+        val field = composeRule.onNodeWithContentDescription("Page")
+        field.performClick()
+        field.performSemanticsAction(SemanticsActions.SetSelection) { it(1, 1, true) }
+        fun type(letter: String) {
+            field.performTextInput(letter)
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.runOnIdle { words = told.last() }
+        }
+        type("b")
+        type("d")
+        assertEquals(listOf("abc", "abdc"), told)
+    }
+
+    @Test
+    fun aTapCountsAlsoWhereTheCursorStoodBeforeTheWordsChanged() {
+        var words by mutableStateOf("up")
+        show { SearchField(words, { words = it }, "Search", "Page") }
+        val field = composeRule.onNodeWithContentDescription("Page")
+        field.performClick().performImeAction()
+        composeRule.runOnIdle { words = "upload" }
+        // The words start behind the icon: 14 + 19 + 10.
+        val behindUp = 43f + textOf("upload").getHorizontalPosition(2, usePrimaryDirection = true)
+        field.performTouchInput { click(Offset(behindUp, centerY)) }
+        field.performTextInput("-")
+        composeRule.runOnIdle { assertEquals("up-load", words) }
+    }
+
+    @Test
+    fun aSuggestionLeavesTheCursorBehindIt() {
+        var words by mutableStateOf("")
+        show { SearchField(words, { words = it }, "Search", "Page") }
+        val field = composeRule.onNodeWithContentDescription("Page")
+        field.performClick()
+        composeRule.runOnIdle { words = "Work" }
+        field.performTextInput(" 2")
+        composeRule.runOnIdle { assertEquals("Work 2", words) }
     }
 
     @Test

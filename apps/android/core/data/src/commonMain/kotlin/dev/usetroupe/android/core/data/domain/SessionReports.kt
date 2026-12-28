@@ -2,7 +2,12 @@ package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.model.MaterializedSessionPayload
 import dev.usetroupe.android.core.model.PlanEntry
+import dev.usetroupe.android.core.model.SessionPlanReport
+import dev.usetroupe.android.core.model.SessionUsageReport
+import dev.usetroupe.android.core.model.TroupeJson
 import dev.usetroupe.android.core.model.UsageCost
+import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.json.JsonElement
 
 /*
  * What the agent says of itself and replaces as a whole: how full its context is, and its plan. Both come live
@@ -41,7 +46,11 @@ internal fun MutableList<TranscriptItem>.putPlan(seq: Long, entries: List<PlanEn
  * events: a running reply goes on, and the place from which the stream continues stays.
  */
 internal fun TranscriptModel.withReports(page: MaterializedSessionPayload): TranscriptModel {
-    val used = page.usage?.let { withUsage(it.seq, it.used, it.size, it.cost) } ?: this
-    val plan = page.plan?.takeUnless { isOlderReport(it.seq, planSeq) } ?: return used
+    val used = page.usage?.read(SessionUsageReport.serializer())?.let { withUsage(it.seq, it.used, it.size, it.cost) } ?: this
+    val plan = page.plan?.read(SessionPlanReport.serializer())?.takeUnless { isOlderReport(it.seq, planSeq) } ?: return used
     return used.copy(items = used.items.toMutableList().apply { putPlan(plan.seq, plan.entries) }, planSeq = plan.seq)
 }
+
+/** A report that does not parse reads as none. */
+private fun <T> JsonElement.read(report: DeserializationStrategy<T>): T? =
+    runCatching { TroupeJson.decodeFromJsonElement(report, this) }.getOrNull()

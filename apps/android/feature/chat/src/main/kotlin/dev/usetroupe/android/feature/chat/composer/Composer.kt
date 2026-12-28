@@ -233,7 +233,7 @@ private fun ComposerCard(
             }
         },
         refusal = { state.assist.local.notice?.let { shown.Part { AttachmentRefusal(it, alone = state.draft.attachments.isEmpty()) } } },
-        refused = { state.assist.local.notice?.let { NotAttached(it) } },
+        refused = { state.assist.local.notice?.let { NotAdded(it, state.draft.attachments) } },
         text = {
             if (listening != null) DictatedWords(listening) else ComposerField(state, onEvent, editor, focusRequester, opening)
         },
@@ -399,16 +399,27 @@ private fun FilesCount(files: List<PendingAttachment>) {
     )
 }
 
-/** In the place of [FilesCount] when [why] the last pick was refused has no room either. A screen reader still says it. */
+/**
+ * In the place of [FilesCount] when [why] the last pick was refused has no room either: first with the [files]
+ * that do go along, then without them for a narrow line. A screen reader says all of it with both.
+ */
 @Composable
-private fun NotAttached(why: String) {
+private fun NotAdded(why: String, files: List<PendingAttachment>) {
+    val count = files.takeIf { it.isNotEmpty() }?.let(::filesInWords)
+    val said = if (count == null) why else "$why $count attached"
+    if (count != null) NotAdded("$count, 1 not added", said, "composer-refused-one")
+    NotAdded("Not added", said, "composer-refused")
+}
+
+@Composable
+private fun NotAdded(words: String, said: String, tag: String) {
     Text(
-        "Not attached",
+        words,
         style = TroupeTheme.typography.control,
         color = TroupeTheme.colors.destructive,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(end = 8.dp).testTag("composer-refused").semantics { contentDescription = why },
+        modifier = Modifier.padding(end = 8.dp).testTag(tag).semantics { contentDescription = said },
     )
 }
 

@@ -94,7 +94,8 @@ class FilesScreenTest {
     @Test
     fun `a name for a new branch goes on behind what was typed`() {
         val state = FilesSamples.branchSheet()
-        show(state.copy(branchSheet = state.branchSheet?.copy(creating = true, newName = "fix")))
+        val sheet = state.changes.branchSheet?.copy(creating = true, newName = "fix")
+        show(state.copy(changes = state.changes.copy(branchSheet = sheet)))
         composeRule.onNodeWithContentDescription("New branch name").performTextInput("-login")
         assertEquals(listOf<FilesEvent>(FilesEvent.NewBranchName("fix-login")), events.toList())
     }

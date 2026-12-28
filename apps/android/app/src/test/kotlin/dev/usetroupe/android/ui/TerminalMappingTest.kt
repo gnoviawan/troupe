@@ -140,6 +140,14 @@ class TerminalMappingTest {
     }
 
     @Test
+    fun whatIsFromYesterdaySaysSoAndNotOnlyItsHour() {
+        val at = now - 19 * 60 * 60_000L
+        assertEquals("Yesterday", TerminalMapping.exited(screen("a", status = TerminalStatus.Exited(0, null)), at, now, utc, Locale.UK)?.whenLabel)
+        assertEquals("Yesterday", TerminalMapping.history(listOf(HistoryEntry("ls", "Terminal 1", at)), now, utc, Locale.UK).single().whenLabel)
+        assertEquals("Yesterday", TerminalMapping.snapshots(listOf(Snapshot("s", "Two", at, emptyList())), now, utc, Locale.UK).single().whenLabel)
+    }
+
+    @Test
     fun scrolledBackTheWindowEndsWithTheTopOfTheScreen() {
         val live = screen("a", listOf("s1", "s2", "s3", "s4"))
         assertEquals(live.lines, TerminalMapping.window(emptyList(), live, 0))

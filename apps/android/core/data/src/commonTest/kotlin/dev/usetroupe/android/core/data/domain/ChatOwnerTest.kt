@@ -8,6 +8,8 @@ import dev.usetroupe.android.core.model.ChatActivityState
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WatchUpdate
+import dev.usetroupe.android.core.model.WsError
+import dev.usetroupe.android.core.model.WsErrorCode
 import dev.usetroupe.android.core.model.WsEventType
 import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.model.WsWatchName
@@ -17,6 +19,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -161,6 +164,53 @@ class ChatOwnerTest : PlatformTest() {
         assertEquals(StopResult.Stopped, phone.domain.actions.stop(chat))
 
         assertEquals(listOf<Any?>(AgentSessionPayload(agent, chat), AgentSessionPayload(other, chat)), phone.stops)
+    }
+
+    @Test
+    fun `every agent hears of a stop before the first one answers`() = runTest(UnconfinedTestDispatcher()) {
+        val phone = phone()
+        phone.link.respond(WsRequestType.ListAgents, owned(agent) + owned(other))
+        phone.busy(chat)
+        runCurrent()
+        val answers = phone.link.hold(WsRequestType.CancelPrompt)
+
+        val stopped = async { phone.domain.actions.stop(chat) }
+        runCurrent()
+        assertEquals(2, phone.stops.size)
+
+        answers.complete(Unit)
+        assertEquals(StopResult.Stopped, stopped.await())
+    }
+
+    @Test
+    fun `stop says why when one of two agents refuses it`() = runTest(UnconfinedTestDispatcher()) {
+        val phone = phone()
+        phone.domain.agents.opened(chat, agent)
+        phone.link.respond(WsRequestType.ListAgents, owned(agent) + owned(other))
+        phone.link.on(WsRequestType.CancelPrompt) {
+            if ((it as AgentSessionPayload).agentId == other) WsResult.Err(WsError(WsErrorCode("acp_error"), "The agent hangs.")) else WsResult.Ok(Empty)
+        }
+        phone.busy(chat)
+        runCurrent()
+
+        assertEquals(StopResult.Failed("acp_error", "The agent hangs."), phone.domain.actions.stop(chat))
+
+        assertEquals(listOf<Any?>(AgentSessionPayload(agent, chat), AgentSessionPayload(other, chat)), phone.stops)
+    }
+
+    @Test
+    fun `stop of a turn this phone started goes to its agent only`() = runTest(UnconfinedTestDispatcher()) {
+        val phone = phone()
+        phone.link.promptReply = { PromptGate().await() }
+        phone.domain.agents.opened(chat, other)
+        phone.link.respond(WsRequestType.ListAgents, owned(agent) + owned(other))
+        phone.domain.agents.refresh()
+        phone.domain.actions.submit(chat, agent, "mine")
+        runCurrent()
+
+        assertEquals(StopResult.Stopped, phone.domain.actions.stop(chat))
+
+        assertEquals(listOf<Any?>(AgentSessionPayload(agent, chat)), phone.stops)
     }
 
     @Test

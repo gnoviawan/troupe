@@ -254,7 +254,7 @@ internal fun TranscriptList(
     }
     val unread = if (follow.pinned) 0 else TranscriptFollow.unread(rows.size, follow.rowsWhenUnpinned)
 
-    val older = { TranscriptFollow.olderRow(state.olderHistory, fits.value, atLiveEdge = follow.pinned, outgrown = outgrown.value) }
+    val older = { fits: Boolean -> TranscriptFollow.olderRow(state.olderHistory, fits, atLiveEdge = follow.pinned, outgrown = outgrown.value) }
     val place = remember(listState, follow) { TranscriptPlace(listState, follow, rowCount = { rowCount }) }
 
     Box(modifier.fillMaxSize()) {
@@ -271,7 +271,7 @@ internal fun TranscriptList(
                 // Always row 0, empty when it has nothing to say: the rows keep their indexes, and what
                 // it reads of the scroll recomposes it alone, only while it is on screen.
                 item(key = OLDER_ROW_KEY, contentType = OLDER_ROW_KEY) {
-                    older()?.let { OlderHistoryRow(it, onLoad = { onEvent(TranscriptEvent.LoadOlder) }) }
+                    older(fits.value)?.let { OlderHistoryRow(it, onLoad = { onEvent(TranscriptEvent.LoadOlder) }) }
                 }
                 items(rows, key = { it.key }, contentType = { it::class }) { item -> row(item) }
                 state.thinking?.let { thinking ->
@@ -282,7 +282,11 @@ internal fun TranscriptList(
                 }
             }
         }
-        val topFade = Modifier.graphicsLayer { alpha = place.topFade(start = if (older() == null) FIRST_ROW else 0, height = EdgeFadeHeight.toPx()) }
+        // Not [fits]: a derived state that is worked out while the list is placed can wake the scroll above in the middle of it.
+        val topFade = Modifier.graphicsLayer {
+            val start = if (older(TranscriptFollow.contentFits(listState.layoutInfo)) == null) FIRST_ROW else 0
+            alpha = place.topFade(start, height = EdgeFadeHeight.toPx())
+        }
         EdgeFade(Modifier.align(Alignment.TopCenter).then(topFade), top = true, color = colors.terminalBg)
         EdgeFade(Modifier.align(Alignment.BottomCenter), top = false, color = colors.terminalBg)
         JumpToLatest(

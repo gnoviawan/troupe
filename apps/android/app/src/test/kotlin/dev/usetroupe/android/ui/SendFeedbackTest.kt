@@ -252,6 +252,18 @@ class SendFeedbackTest {
     }
 
     @Test
+    fun workOutsideATurnGoesOnWhileAMessageIsSent() = runTest(main.dispatcher) {
+        val phone = Phone(this, FakeWorkspace().apply { agentStart = CompletableDeferred<Unit>()::await })
+        phone.ws.transcriptOf("c2").update { TranscriptFold.hostActivity(it.copy(agentWorking = true), works = true) }
+        phone.open("c2")
+        val before = phone.openWork
+        phone.send("Keep going")
+        assertEquals("it is on its way", 1, phone.bubbles("Keep going").size)
+        assertEquals("the rows of the work before it stay as they are", before, phone.openWork)
+        assertEquals(1, before)
+    }
+
+    @Test
     fun aSecondTapSendsNothingMore() = runTest(main.dispatcher) {
         val phone = Phone(this)
         phone.open("c2")

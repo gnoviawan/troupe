@@ -17,7 +17,6 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -341,9 +340,8 @@ class TurnEndTest {
 
     @Test
     fun aLongTimeKeepsTheCountsAndShortensTheFailures() = keepsItsWholeTime("long-time-diff", diff = LineStat(204, 31)) {
-        // The run that holds the edit has the same counts, out of view below.
-        val counts = composeRule.onAllNodesWithText("+204 −31", useUnmergedTree = true)
-        assertTrue("the counts are gone", counts.fetchSemanticsNodes().indices.any { counts[it].isDisplayed() })
+        // Once: the run that holds the edit does not say them again.
+        words("+204 −31").assertIsDisplayed()
         words("20 steps failed").assertIsNotDisplayed()
     }
 

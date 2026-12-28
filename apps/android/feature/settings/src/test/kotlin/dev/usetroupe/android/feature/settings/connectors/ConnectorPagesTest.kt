@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -529,6 +531,16 @@ class ConnectorPagesTest {
         composeRule.onNodeWithText("Remove the key").performClick()
         assertEquals(listOf<FormEvent>(FormEvent.DropKey(true)), formEvents)
         shot("s-connedit_dark")
+    }
+
+    @Test
+    fun nextOnTheKeyboardGoesBehindTheSavedAddress() {
+        draw {
+            EditConnectorScreen(studio, ConnectorForm("id-linear", "Linear", "https://mcp.linear.app/mcp"), onBack = {}, onAskForAccess = {}) { formEvents += it }
+        }
+        composeRule.onNodeWithContentDescription("Name").performClick().performImeAction()
+        composeRule.onNodeWithContentDescription("Address").assertIsFocused().performTextInput("/v2")
+        assertEquals("https://mcp.linear.app/mcp/v2", (formEvents.single() as FormEvent.Address).text)
     }
 
     private fun drawnAddress(): String =

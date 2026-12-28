@@ -89,6 +89,18 @@ class ConnectorCatalogViewModelTest {
     }
 
     @Test
+    fun twoWithOneNameSayWhoseTheyAre() = runTest(main.dispatcher) {
+        catalog { _, _ ->
+            page(item("com.paypal/mcp"), item("io.github.paypal/mcp"), item("com.notion/mcp"), item("io.example/one", title = "Notes"), item("io.example/two", title = "Notes"))
+        }
+        open()
+        assertEquals(
+            listOf("Paypal (com.paypal)", "Paypal (io.github.paypal)", "Notion", "Notes (io.example/one)", "Notes (io.example/two)"),
+            list().items.map { it.title },
+        )
+    }
+
+    @Test
     fun thePopularOnesComeInTheirOrderAndGoWhileSomethingIsSearched() = runTest(main.dispatcher) {
         catalog { query, _ ->
             when (query) {

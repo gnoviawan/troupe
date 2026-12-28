@@ -14,6 +14,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -185,6 +186,15 @@ class ComposerProjectionTest : PlatformTest() {
         link.refuse(WsRequestType.ListAcpCatalog, "internal")
         picker.refresh()
         assertTrue(picker.unread.value, "the computer refused the catalog")
+
+        link.refuse(WsRequestType.ListAcpCatalog, "not_implemented")
+        val answer = link.hold(WsRequestType.ListAcpCatalog)
+        backgroundScope.launch { picker.refresh() }
+        runCurrent()
+        assertTrue(picker.unread.value, "still true while it is read again")
+        answer.complete(Unit)
+        runCurrent()
+        assertFalse(picker.unread.value, "an older computer has no catalog, and that is all there is to say")
 
         link.respond(WsRequestType.ListAcpCatalog, TroupeJson.decodeFromJsonElement(AcpCatalog.serializer(), Fixtures.json(Fixtures.CATALOG)))
         picker.refresh()

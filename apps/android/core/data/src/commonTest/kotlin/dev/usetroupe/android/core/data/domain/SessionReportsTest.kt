@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.model.WsEventType
 import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.SessionCursor
+import dev.usetroupe.android.core.net.ws.SessionUpdate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -146,6 +147,57 @@ class SessionReportsTest : PlatformTest() {
             // From here the places of the new log count.
             link.stream(chat.value).event(14, usageOf(2_000))
             assertEquals(2_000L, repo.observe(chat)!!.value.usage?.used)
+        }
+    }
+
+    @Test
+    fun `after a crash the reports of the new log count from its start`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.GetSessionPayloadTail, page("$usage,$plan"))
+        val repo = repository(link)
+        repo.open(chat)
+        runCurrent()
+        val stream = link.stream(chat.value)
+        stream.event(12, usageOf(70_000))
+        stream.event(13, planOf("Test"))
+
+        fun frame(seq: Long, type: String, payload: String) = """{"sid":"${Fixtures.CHAT}","seq":$seq,"type":"$type","payload":{$ids,$payload}}"""
+        val snapshot = Fixtures.snapshot(
+            """{"id":"r","ok":true,"payload":{"sessionId":"${Fixtures.CHAT}","watermark":3,"headSeq":3,"logEpoch":"e2","events":[""" +
+                frame(1, "user_prompt", """"turnId":"t1","content":[{"type":"text","text":"fix it"}]""") + "," +
+                frame(2, "usage_update", """"used":1000,"size":200000""") + "," +
+                frame(3, "plan_update", """"plan":{"entries":[{"content":"Start over","priority":"high","status":"pending"}]}""") + "]}}",
+        )
+        stream.push(SessionUpdate.Reset(snapshot, snapshot.events.map { it.decode() }))
+        val reset = repo.observe(chat)!!.value
+        assertEquals(1_000L, reset.usage?.used)
+        assertEquals(listOf("Start over"), reset.steps)
+
+        stream.event(4, usageOf(2_000))
+        stream.event(5, planOf("Go on"))
+        val live = repo.observe(chat)!!.value
+        assertEquals(2_000L, live.usage?.used)
+        assertEquals(listOf("Go on"), live.steps)
+    }
+
+    @Test
+    fun `an odd value costs its report and not the page`() = runTest(UnconfinedTestDispatcher()) {
+        val oddUsages = listOf(
+            """"usage":{"used":62000,"size":200000,"cost":"0.25 USD","seq":8}""",
+            """"usage":{"used":99999999999999999999,"size":200000,"seq":8}""",
+        )
+        val oddPlan = """"plan":{"entries":[{"content":"Read the code","status":"completed"}],"seq":5}"""
+        for (reports in oddUsages.map { "$it,$plan" } + "$usage,$oddPlan") {
+            val link = FakeHostLink()
+            link.respond(WsRequestType.GetSessionPayloadTail, page(reports))
+            val model = repository(link).open(chat).value
+            runCurrent()
+
+            assertEquals("Fix the login", model.title, reports)
+            assertEquals(10L, model.lastSeq, reports)
+            // The other one is read.
+            assertEquals(if (oddPlan in reports) 62_000L else null, model.usage?.used, reports)
+            assertEquals(if (oddPlan in reports) null else listOf("Read the code", "Write the fix"), model.steps, reports)
         }
     }
 
