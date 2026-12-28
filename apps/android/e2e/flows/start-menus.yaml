@@ -86,11 +86,11 @@ appId: ${APP_ID}
 - tapOn: "Add to chat"
 - tapOn: "(?s)Files and chats on .*"
 - scrollUntilVisible:
-    element: "(?s).*C6 named chat, .*"
+    element: "(?s).*C6 named chat"
     direction: DOWN
 - waitForAnimationToEnd
 - takeScreenshot: start-files-and-chats
-- tapOn: "(?s).*C6 named chat, .*"
+- tapOn: "(?s).*C6 named chat"
 - extendedWaitUntil:
     notVisible: "Files and chats"
     timeout: 10000
@@ -101,7 +101,7 @@ appId: ${APP_ID}
     timeout: 10000
 - waitForAnimationToEnd
 - takeScreenshot: start-tools
-- tapOn: "Canvas, Design on the project canvas"
+- tapOn: "Canvas"
 - extendedWaitUntil:
     notVisible: "For the next message only."
     timeout: 10000
