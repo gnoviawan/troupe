@@ -3,7 +3,10 @@
 # (new-chat-from-files.png) and goes again. It joins a prompt typed on Home, so leave that one empty.
 appId: ${APP_ID}
 ---
-- tapOn: "alpha-app, \\d+ chats?"
+- runFlow:
+    file: show.yaml
+    env:
+      WHAT: alpha-app
 - extendedWaitUntil:
     visible: "Start a task in alpha-app.*"
     timeout: 15000
