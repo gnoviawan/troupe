@@ -190,6 +190,24 @@ class SessionsTest {
     }
 
     @Test
+    fun a_turn_that_ends_takes_its_pending_permission_along_but_one_in_the_replay_does_not() = runTest {
+        val host = FakeHost()
+        host.append(s1, 1, FakeHost.userPrompt(s1, 1))
+        host.append(s1, 2, FakeHost.promptComplete(s1, 2, turnId = "turn-old"))
+        host.handlers["subscribe"] = { c, r ->
+            host.subscribe(c, r, pendingPermissions = "[${FakeHost.permissionPayload(s1, "perm-1")}]")
+        }
+        val h = Harness(this, host).start()
+        val c = open(h, s1, SessionCursor(host.logEpoch, lastSeq = 0))
+        assertEquals(listOf("perm-1"), c.subscription.pendingPermissions.value.map { it.requestId })
+
+        h.conn().push(FakeHost.promptComplete(s1, 3, turnId = "turn-new"))
+        h.settle()
+        assertTrue(c.subscription.pendingPermissions.value.isEmpty())
+        h.finish()
+    }
+
+    @Test
     fun reconnect_resubscribes_priority_sessions_first_and_reports_connected_before_the_rest() = runTest {
         val host = FakeHost()
         val ids = listOf("sess-a", "sess-b", "sess-c", "sess-d")

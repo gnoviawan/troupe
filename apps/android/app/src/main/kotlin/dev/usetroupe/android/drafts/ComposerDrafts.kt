@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 /** The words, chips and files are the same; the caret can be anywhere. */
-private fun ComposerDraft.sameAs(other: ComposerDraft): Boolean =
+internal fun ComposerDraft.sameAs(other: ComposerDraft): Boolean =
     text == other.text && tokens == other.tokens && attachments == other.attachments
 
 /**

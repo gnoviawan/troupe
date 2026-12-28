@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsError
 import dev.usetroupe.android.core.model.WsErrorCode
+import dev.usetroupe.android.core.model.WsEvent
 import dev.usetroupe.android.core.model.WsEventType
 import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsRequestType
@@ -78,6 +79,8 @@ class FakeHostLink : HostLink {
     fun stream(chatId: String): FakeSessionStream = streams.getOrPut(chatId) { FakeSessionStream(SessionId(chatId)) }
 
     fun callsOf(type: WsRequestType): List<Call> = calls.filter { it.type == type.value }
+
+    override val hostEvents = MutableSharedFlow<WsEvent>(extraBufferCapacity = 32)
 
     override fun watch(name: WsWatchName, scope: String): Flow<WatchUpdate> = watchFlow(name, scope).asSharedFlow()
 

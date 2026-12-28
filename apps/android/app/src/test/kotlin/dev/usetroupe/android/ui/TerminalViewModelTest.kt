@@ -94,7 +94,7 @@ class TerminalViewModelTest {
     }
 
     @Test
-    fun newTerminalIsNumberedRunsThePickedCommandAndOpens() = runTest(main.dispatcher) {
+    fun newTerminalRunsThePickedCommandTakesItsNameAndOpens() = runTest(main.dispatcher) {
         hub.sets.value = mapOf(project.id to emptyList())
         val vm = vm()
         val nav = navs(vm)
@@ -106,7 +106,7 @@ class TerminalViewModelTest {
 
         assertEquals(listOf(TerminalNav.OpenSession("terminal-1")), nav)
         assertNull(vm.list.value.newTerminal)
-        assertEquals("Terminal 1", vm.list.value.rows.single().name)
+        assertEquals("bun test", vm.list.value.rows.single().name)
         assertEquals(listOf("bun test\r"), hub.handle("terminal-1").sent)
         assertEquals(listOf("bun test"), notes.load(sessions.activeHostId.value!!, project.id).history.map { it.command })
         assertEquals(null, hub.spawned.single().second)

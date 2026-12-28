@@ -78,6 +78,7 @@ appId: ${APP_ID}
 - assertVisible: "(?s).*U02 needs you, .*"
 - assertVisible: "Clear search"
 - takeScreenshot: search-words
+- runFlow: common/hide-keyboard.yaml
 - tapOn: "Back"
 - extendedWaitUntil:
     visible: "Search chats"
@@ -93,6 +94,7 @@ appId: ${APP_ID}
 - assertVisible: "(?s).*U02 needs you, .*"
 - assertNotVisible: "Clear search"
 - takeScreenshot: search-again
+- runFlow: common/hide-keyboard.yaml
 - tapOn: "Back"
 - extendedWaitUntil:
     visible: "Search chats"
