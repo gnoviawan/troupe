@@ -72,6 +72,7 @@ class MainActivity : ComponentActivity() {
                         c.sessions,
                         computerName = computerName,
                         lastPicks = c.launchPicks,
+                        drafts = c.drafts,
                     )
                 }
                 val shellVm = viewModel { ShellViewModel(c.sessions, c.hosts, c.appState, starts = launcherVm.starts) }
@@ -79,7 +80,9 @@ class MainActivity : ComponentActivity() {
                     hosts = hostsVm,
                     shell = shellVm,
                     home = viewModel { HomeViewModel(c.sessions, shellVm.state, shellVm.failures) },
-                    chat = viewModel { ChatViewModel(c.sessions, c.appState, starts = launcherVm.starts, computerName = computerName) },
+                    chat = viewModel {
+                        ChatViewModel(c.sessions, c.appState, starts = launcherVm.starts, drafts = c.drafts, computerName = computerName)
+                    },
                     launcher = launcherVm,
                     settings = viewModel {
                         SettingsViewModel(
@@ -138,6 +141,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         hosts?.onResume()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        container.drafts?.flush()
     }
 
     private fun handleLink(intent: Intent) {

@@ -241,14 +241,22 @@ fun groupTurnActivity(items: List<TimelineItem>, activeTurn: Boolean): List<Turn
 
 /**
  * Where a turn's activity stands: `Active` while its turn runs, `Ended` for the latest turn, else
- * `Superseded` (`activityParentTurn`, `chat-timeline.ts:561-572`).
+ * `Superseded` (`activityParentTurn`, `chat-timeline.ts`). A steered message splits its turn's
+ * activity, and each part stands where the turn's last part does.
  */
 fun activityParentTurn(items: List<TurnTimelineItem>, group: TurnActivityItem): ParentTurn {
     if (group.active) return ParentTurn.Active
-    for (i in items.indices.reversed()) {
-        val item = items[i]
-        if (item is TurnActivityItem) return if (item.key == group.key) ParentTurn.Ended else ParentTurn.Superseded
-        if (item is TimelineItem.Message && item.message.role == MessageRole.User) return ParentTurn.Superseded
+    var turnActive: Boolean? = null
+    for (item in items.asReversed()) {
+        when (item) {
+            is TurnActivityItem -> {
+                if (item.key == group.key) return if (turnActive == true) ParentTurn.Active else ParentTurn.Ended
+                turnActive = turnActive ?: item.active
+            }
+            is TimelineItem.Message -> if (item.message.role == MessageRole.User && !item.message.steered) return ParentTurn.Superseded
+            is TimelineItem.Switch, is TimelineItem.Worktree, is TimelineItem.Reload -> return ParentTurn.Superseded
+            else -> Unit
+        }
     }
     return ParentTurn.Superseded
 }

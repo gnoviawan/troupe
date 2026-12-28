@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
@@ -94,6 +95,15 @@ class HostDomain(
         idFactory = idFactory,
         turnEnds = transcript.turnEnds,
         hostBusy = { chatId -> chats.chats.value.any { it.id == chatId && it.busy } },
+        steerLanded = { chatId, steerId ->
+            val key = TranscriptFold.steerKey(steerId)
+            if (transcript.shows(chatId, key)) {
+                true
+            } else {
+                val page = link.readTail(chatId)
+                if (page is WsResult.Failed) null else page.okOrNull()?.messages.orEmpty().any { it.id == key }
+            }
+        },
         chats = chats,
         onQuestionSettled = transcript::settleQuestion,
         onElicitationSettled = transcript::settleElicitation,
