@@ -487,10 +487,13 @@ class ChatActions(
         )
         val created = createReply.valueOrNull()
             ?: return NewChatResult.Failed(createReply.failureCode(), createReply.failureMessage())
+        agents.opened(created.sessionId, agentId)
+        // The host told of the agent before the chat was on it, and does not tell when the chat arrives.
+        // The first prompt knows its agent and does not wait for the list; every later caller does.
+        holdingRight(created.sessionId) { agents.refresh() }
         val offered = SessionControls(models = created.models, modes = created.modes, configOptions = created.configOptions.orEmpty())
         scope.launch { onAgentControls(entry.configId, offered) }
         picker.seed(created.sessionId, agentId, created.models, created.modes, created.configOptions)
-        ownerChanged()
         val refusal = applyPicks(created.sessionId, agentId, modelId, configOption) { real ->
             modeId?.takeIf { modePicked || (!real.isNullOrEmpty() && goesPast(entry.configId, real, shown = it)) }
         }
@@ -563,8 +566,16 @@ class ChatActions(
      */
     suspend fun openChat(chat: ChatSummary, entry: ComposerAgentEntry? = null): ReopenResult =
         decideAgent(chat, entry) { start ->
-            agents.agentFor(chat.id)?.let { ReopenResult.AlreadyLive(it.id) } ?: start()
-        } ?: ReopenResult.Failed(null, "The computer did not answer.")
+            fun live() = agents.agentFor(chat.id)?.let { ReopenResult.AlreadyLive(it.id) }
+            live() ?: when {
+                !agents.hasOpened(chat.id) -> start()
+                // This phone put the chat on an agent, so the list may only not show it yet.
+                agents.refresh() == null -> noAnswer
+                else -> live() ?: start()
+            }
+        } ?: noAnswer
+
+    private val noAnswer = ReopenResult.Failed(null, "The computer did not answer.")
 
     /**
      * Runs [decide] with the right to say which agent [chat] runs on. One caller per chat has the right,
@@ -579,13 +590,16 @@ class ChatActions(
         chat: ChatSummary,
         entry: ComposerAgentEntry? = null,
         decide: suspend (start: suspend () -> ReopenResult) -> T,
-    ): T? {
-        val right = agentRights.computeIfAbsent(chat.id) { Mutex() }
+    ): T? = holdingRight(chat.id) { decide { startAgentFor(chat, entry) } }.awaitOrNull()
+
+    /** Waits for the right to say which agent [chat] runs on, then starts [work] with it, as [decideAgent] says. */
+    private suspend fun <T> holdingRight(chat: SessionId, work: suspend () -> T): Deferred<T> {
+        val right = agentRights.computeIfAbsent(chat) { Mutex() }
         right.lock()
-        val work = scope.async { decide { startAgentFor(chat, entry) } }
+        val running = scope.async { work() }
         // Not in the coroutine: one that never ran, because the computer is gone, has to give it back too.
-        work.invokeOnCompletion { right.unlock() }
-        return work.awaitOrNull()
+        running.invokeOnCompletion { right.unlock() }
+        return running
     }
 
     private suspend fun startAgentFor(chat: ChatSummary, entry: ComposerAgentEntry?): ReopenResult {
@@ -620,14 +634,6 @@ class ChatActions(
         // Read before the right to this chat goes back, so the next caller finds the agent.
         agents.refresh()
         return ReopenResult.Reopened(agentId, method, launch)
-    }
-
-    /**
-     * The host tells of a new agent before it owns its chat and says nothing when it does. Without the
-     * chat's owner, a message typed during the turn would start a second agent for it.
-     */
-    private fun ownerChanged() {
-        scope.launch { agents.refresh() }
     }
 
     /**
