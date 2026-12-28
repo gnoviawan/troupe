@@ -6,7 +6,7 @@ use theme::Tokens;
 use theme::icons as i;
 use ui::type_::sans;
 
-use super::about_state::AboutTab;
+use super::about_state::{AboutTab, MemoryPending};
 use super::approval_settings::SettingsCall;
 use super::initiative_settings::MemberCall;
 use super::members::Call;
@@ -29,7 +29,8 @@ impl State {
     pub(super) fn note_about_saved(&mut self, call: &Call) {
         let (member, job) = match call {
             Call::Role { id, .. } => (Some(id.clone()), true),
-            Call::Save { id, .. } | Call::MemoryAdd(id, _) | Call::MemoryRemove(id, _) => (Some(id.clone()), false),
+            Call::Memory(MemoryPending::Read, ..) => return,
+            Call::Save { id, .. } | Call::Memory(_, id, _) => (Some(id.clone()), false),
             Call::Member(call) => (self.initiative_member(call), false),
             Call::Settings(SettingsCall::Rule(id, _)) => {
                 (self.crew_ui.approval_settings.rules.iter().find(|rule| rule.id == *id).map(|rule| rule.member_id.clone()), false)

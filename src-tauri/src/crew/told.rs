@@ -21,7 +21,7 @@
 //! | Any | A turn that is a slash command counts as one |
 //! | The others | Not at all: [`TURNS`] is there for them |
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -53,6 +53,11 @@ const WORTH_A_NOTE: &str = "Save, without being asked, what will still help you 
                             the user wants things done, what they corrected, and the names, \
                             prices and days that stay. Leave out what only this task needs.";
 
+/// Lines of MEMORY.md may be kept to a group that the chat is not for. The
+/// member can open the file, so it is told that there are some.
+const LEFT_OUT: &str = "Some lines of MEMORY.md are left out here because they belong to another \
+                        chat. Do not bring them up or write them down again.\n";
+
 /// What a member has to know in one of its chats, as it is now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Briefing {
@@ -71,6 +76,9 @@ pub struct Notes {
     pub text: String,
     /// Older notes had no room.
     pub truncated: bool,
+    /// The lines that may not be told in this chat, also as they would stand in
+    /// a prompt.
+    pub left_out: Vec<String>,
 }
 
 /// The agent that holds the session of a chat, as far as that decides what the
@@ -119,6 +127,8 @@ struct Mark {
 struct NotesMark {
     lines: Vec<LineMark>,
     truncated: bool,
+    /// It was told that lines are left out.
+    leaves_out: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,11 +200,10 @@ impl Briefing {
         }
         let whole = notes.whole();
         let change = notes.change(told, &now);
-        Some(
-            change
-                .filter(|change| change.len() < whole.len())
-                .unwrap_or(whole),
-        )
+        let told = change
+            .filter(|change| change.len() < whole.len())
+            .unwrap_or(whole);
+        (!told.is_empty()).then_some(told)
     }
 
     fn place_since(&self, told: Option<&Mark>) -> Option<String> {
@@ -227,6 +236,7 @@ impl Notes {
         NotesMark {
             lines: lines.collect(),
             truncated: self.truncated,
+            leaves_out: !self.left_out.is_empty(),
         }
     }
 
@@ -238,35 +248,46 @@ impl Notes {
         } else {
             ""
         };
+        let left_out = if self.left_out.is_empty() {
+            ""
+        } else {
+            LEFT_OUT
+        };
         format!(
             "<troupe-memory>\nThese are your notes as they are now, from MEMORY.md in your home \
              folder. They count until you are told of a change. To remember something new, append \
              one line there as: {SAVE_A_NOTE}. Notes save immediately; never store secrets. \
              {WORTH_A_NOTE} If you ever do not find your role or your notes in this chat, read \
-             ROLE.md and MEMORY.md again.\n{warning}{}\n</troupe-memory>",
+             ROLE.md and MEMORY.md again.\n{warning}{left_out}{}\n</troupe-memory>",
             self.text
         )
     }
 
     /// What was added to the end and what was taken out since `told`; `now` is
     /// the mark of these notes. `None` when the change is another one, or
-    /// something that is gone has no id to name it by.
+    /// something that is gone has no id to name it by. Empty when there is
+    /// nothing to say: a line that is only left out by now is not named.
     fn change(&self, told: &NotesMark, now: &NotesMark) -> Option<String> {
         if told.truncated || now.truncated {
             return None;
         }
+        let left_out: HashSet<u64> = self.left_out.iter().map(|line| hash(line)).collect();
         let mut kept = 0;
         let mut gone = Vec::new();
         for line in &told.lines {
             if now.lines.get(kept).is_some_and(|now| now.hash == line.hash) {
                 kept += 1;
-            } else {
+            } else if !left_out.contains(&line.hash) {
                 gone.push(line.id.as_deref()?);
             }
         }
         let is_there = |id: &&str| now.lines.iter().any(|line| line.id.as_deref() == Some(*id));
         if gone.iter().any(is_there) {
             return None;
+        }
+        let leaves_out = now.leaves_out && !told.leaves_out;
+        if kept == now.lines.len() && gone.is_empty() && !leaves_out {
+            return Some(String::new());
         }
         let mut block = "<troupe-memory>\nYour notes in MEMORY.md changed since you were last \
                          told of them. With this change you have them as they are now.\n"
@@ -283,6 +304,9 @@ impl Notes {
             for id in gone {
                 block.push_str(&format!("- crew-note:{id}\n"));
             }
+        }
+        if leaves_out {
+            block.push_str(LEFT_OUT);
         }
         block.push_str(&format!(
             "To save a note, append one line there as: {SAVE_A_NOTE}. Never store secrets.\n\

@@ -2973,6 +2973,41 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_member_memory_everywhere",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew_member_memory_everywhere",
+      "type": "crew_member_memory_everywhere",
+      "payload": {
+        "memberId": "ana",
+        "noteId": "note-1"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_member_memory_everywhere",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew_member_memory_everywhere",
+      "ok": true,
+      "payload": {
+        "notes": [
+          {
+            "id": "note-1",
+            "text": "Remember this",
+            "addedAt": 1766106000
+          }
+        ],
+        "file": "MEMORY.md",
+        "truncated": false
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_member_memory_remove",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew.rs",
@@ -5485,6 +5520,7 @@
                 "id": "shop"
               }
             },
+            "onlyIn": ["shop"],
             "undone": false,
             "canUndo": true
           }

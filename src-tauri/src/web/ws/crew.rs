@@ -267,7 +267,7 @@ struct MemoryPayload {
     note_id: Option<String>,
 }
 
-/// The three requests about a member's notes. They read and write MEMORY.md and
+/// The requests about a member's notes. They read and write MEMORY.md and
 /// wait for whoever changes the crew, so they run where waiting is allowed.
 pub(super) async fn handle_crew_member_memory(
     id: String,
@@ -301,6 +301,7 @@ fn member_memory(
         ("crew_member_memory_add", Some(text), None) => {
             store.change_memory(member, MemoryChange::Add(text))
         }
+        ("crew_member_memory_everywhere", None, Some(note)) => store.note_everywhere(member, note),
         ("crew_member_memory_remove", None, Some(note)) => {
             store.change_memory(member, MemoryChange::Remove(note))
         }

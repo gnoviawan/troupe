@@ -609,6 +609,7 @@ fn the_changes_of_notes_keep_every_field() {
     }
     assert_eq!(changes[0].from.by, CrewNoteBy::Unclear);
     assert_eq!(changes[0].text, None);
+    assert_eq!(changes[1].only_in, ["shop"]);
     assert!(changes[2].undone && changes[2].rev > changes[1].rev);
     let set = &fixtures("ws-request.json")["crew_remembered_set"]["payload"];
     round_trip::<CrewRememberedSetPayload>("take a change back", set);

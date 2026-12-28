@@ -16,6 +16,7 @@ fn notes(lines: &[&str]) -> Option<Notes> {
     Some(Notes {
         text: lines.iter().map(|line| format!("{line}\n")).collect(),
         truncated: false,
+        left_out: Vec::new(),
     })
 }
 
@@ -120,6 +121,30 @@ fn every_other_change_tells_all_notes() {
     let told = then(&raka("", &more), &raka("", &[OLD.to_string()]));
     assert!(told.contains("your notes as they are now"), "{told}");
     assert!(told.contains(OLD), "longer as a change: {told}");
+}
+
+/// The group of a note keeps to itself since, or the other way round.
+#[test]
+fn a_note_that_is_left_out_by_now_is_not_named() {
+    let before = raka("", &many(&[OLD]));
+    let mut after = raka("", &many(&[]));
+    after.notes.as_mut().unwrap().left_out = vec![OLD.to_string()];
+    let told = then(&before, &after);
+    assert!(told.contains(LEFT_OUT), "{told}");
+    assert!(!told.contains("a1") && !told.contains("Friday"), "{told}");
+    assert_eq!(then(&after, &after), "", "once is enough");
+    assert!(after.whole().contains(LEFT_OUT));
+    assert!(!after.whole().contains("Friday"));
+
+    let mut more = after.clone();
+    more.notes.as_mut().unwrap().left_out.push(NEW.to_string());
+    assert_eq!(then(&after, &more), "", "nor that there is one more");
+    assert_eq!(
+        then(&after, &raka("", &many(&[]))),
+        "",
+        "nor that it is gone"
+    );
+    assert!(then(&after, &before).contains(&format!("Added:\n{OLD}\n")));
 }
 
 #[test]

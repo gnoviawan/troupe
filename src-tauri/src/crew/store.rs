@@ -180,7 +180,7 @@ impl CrewStore {
             turns_at_once: turns_at_once(),
             failed_opens: FailedOpens::default(),
             told: Told::default(),
-            remembered: Remembered::open(data_dir),
+            remembered: Remembered::open(data_dir, &state),
             last_hire: Mutex::new(
                 state
                     .members

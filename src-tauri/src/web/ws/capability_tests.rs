@@ -45,6 +45,7 @@ const MUTATIONS: &[&str] = &[
     "record_agent_switch",
     "crew_member_upsert",
     "crew_member_memory_add",
+    "crew_member_memory_everywhere",
     "crew_member_memory_remove",
     "crew_remembered_set",
     "crew_member_let_go",

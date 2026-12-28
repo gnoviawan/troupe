@@ -244,3 +244,28 @@ async fn a_run_cancelled_before_its_turn_sends_nothing() {
     assert!(started.lock().is_empty());
     assert!(host.prompts.lock().is_empty());
 }
+
+#[tokio::test]
+async fn a_look_around_reads_no_note_of_a_group_that_keeps_to_itself() {
+    let host = host("routine-private");
+    let id = host.member.as_str();
+    let group = serde_json::json!({
+        "id": "routine-board", "name": "Board", "members": [id], "keepsToItself": true,
+    });
+    let group: crate::crew::CrewGroup = serde_json::from_value(group).unwrap();
+    host.store.upsert_group(group).unwrap();
+    let chat = "routine-board-chat";
+    host.store.chat_in_group(id, "routine-board", chat);
+    let file = host.store.homes().home_dir(&host.member).join("MEMORY.md");
+    std::fs::write(&file, "- Opens at nine\n").unwrap();
+
+    let admitted = crate::crew::turns::AdmittedTurn {
+        chat: chat.to_string(),
+        member: host.member.clone(),
+        hire: host.store.state().member(id).unwrap().created_at,
+    };
+    let turn = host.store.remembers(admitted, None, None).await.unwrap();
+    std::fs::write(&file, "- Opens at nine\n- Closes for good in May\n").unwrap();
+    turn.end().await;
+    assert_eq!(host.chats.notes(&host.member).memory, "- Opens at nine\n");
+}

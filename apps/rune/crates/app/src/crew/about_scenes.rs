@@ -143,7 +143,7 @@ fn remembers(s: &mut State, notes: &[(&str, f64)]) {
         id: format!("note-{n}"),
         text: (*text).to_owned(),
         added_at: Some(now - ago * DAY),
-        from: None,
+        ..MemoryNote::default()
     });
     let memory = &mut s.crew_ui.memory;
     memory.member = Some("mia".into());

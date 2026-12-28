@@ -241,8 +241,8 @@ mod refusals;
 mod remembered;
 mod remembered_scenes;
 pub use remembered_scenes::{
-    chat_remembered_scene, chat_remembered_undone_scene, code_chat_remembered_scene, group_remembered_scene, memory_alike_scene, memory_from_scene,
-    work_remembered_scene,
+    chat_remembered_scene, chat_remembered_undone_scene, code_chat_remembered_scene, group_remembered_kept_scene,
+    group_remembered_scene, memory_alike_scene, memory_from_scene, memory_kept_scene, work_remembered_scene,
 };
 #[cfg(test)]
 pub(crate) use remembered_scenes::{change as remembered_change, group_silent_scene};

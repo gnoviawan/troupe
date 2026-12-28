@@ -72,6 +72,12 @@ pub struct CrewRemembered {
     /// The note looks like a password or a key.
     pub secret: bool,
     pub from: CrewNoteFrom,
+    /// The groups that keep the note to themselves, as it stands after the
+    /// change: it is told only in the one that is there, and nowhere when that
+    /// one is gone or there are two. Absent for a note that counts everywhere,
+    /// and from older hosts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub only_in: Vec<String>,
     /// Somebody took the change back.
     pub undone: bool,
     /// The host still has what it takes to set `undone` to the other value. It
