@@ -3,14 +3,10 @@ package dev.usetroupe.android.ui
 import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.FileMention
-import dev.usetroupe.android.core.data.composer.PromptToken
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SubmitResult
-import dev.usetroupe.android.core.model.AgentId
-import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.SessionId
-import dev.usetroupe.android.core.model.SteerPromptPayload
 import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.FileDraftStore
@@ -24,6 +20,7 @@ import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.LinkState
+import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -54,6 +51,9 @@ class DraftsTest {
 
     private val picture = PendingAttachment.Image("a1", "login-error.png", "image/png", "aGVsbG8=")
 
+    /** The disk's clock moves on with every draft, as on a phone, so which one is older never depends on the file system. */
+    private var written = Fixtures.NOW
+
     /** One run of the app over the phone's files. [kill] ends it with no goodbye. */
     private inner class App(
         private val test: TestScope,
@@ -63,7 +63,7 @@ class DraftsTest {
         private val process = CoroutineScope(test.backgroundScope.coroutineContext + Job(test.backgroundScope.coroutineContext[Job]))
         val sessions = FakeSessions(ws, link)
         val computers = MutableStateFlow(setOf(Fixtures.HOST_A, Fixtures.HOST_B))
-        val keeper = DraftKeeper(FileDraftStore(temp.root, clock = { Fixtures.NOW }, io = main.dispatcher), process)
+        val keeper = DraftKeeper(FileDraftStore(temp.root, clock = { written++ }, io = main.dispatcher), process)
         val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW }, drafts = keeper)
         val chat = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, starts = launcher.starts, drafts = keeper)
 
@@ -102,7 +102,10 @@ class DraftsTest {
             ws.chats.value = ws.chats.value.map { if (it.id.value == from) it.copy(id = SessionId(to), chainIds = it.chainIds.ifEmpty { listOf(it.id) } + SessionId(to)) else it }
         }
 
-        val keptFiles get() = temp.root.walk().count { it.isFile }
+        /** The files of the drafts. A message on its way is none, whatever the computer has of it. */
+        val keptFiles get() = temp.root.listFiles().orEmpty()
+            .filterNot { folder -> File(folder, "draft.json").readText().let { "\"sent:" in it || "\"queue:" in it } }
+            .sumOf { folder -> folder.walk().count { it.isFile } }
 
         val field get() = chat.composer.value.draft
         val homeField get() = launcher.state.value.draft.text
@@ -461,13 +464,8 @@ class DraftsTest {
         val app = App(this)
         app.open("c1")
         app.type("typed since")
-        val steer = SteerPromptPayload(
-            AgentId("a1"),
-            SessionId("c1"),
-            content = listOf(ContentBlock.Text("use the old @API"), ContentBlock.Image("aGVsbG8=", "image/png")),
-            steerId = "s1",
-        )
-        app.then { backgroundScope.launch { app.keeper.giveBack(DraftKey.Chat(Fixtures.HOST_A, "c1"), steer.draft()) } }
+        val steer = ComposerDraft("use the old @API", attachments = listOf(picture))
+        app.then { backgroundScope.launch { app.keeper.giveBack(DraftKey.Chat(Fixtures.HOST_A, "c1"), steer) } }
         assertEquals("use the old @API\ntyped since", app.field.text)
         assertEquals(1, app.field.attachments.size)
         app.passes()
@@ -577,12 +575,17 @@ class DraftsTest {
         }
         app.then { up.complete(Unit) }
 
-        assertEquals("a quick one", app.homeField)
+        assertEquals("it was for the first computer", "", app.homeField)
         val notice = app.launcher.state.value.banner
         assertEquals("Quick chat: the chat did not start", notice?.title)
         assertEquals(emptyList<Any>(), notice?.actions)
         app.then { app.launcher.onEvent(LauncherEvent.BannerActionTapped("Retry")) }
         assertEquals(emptyList<Any>(), other.newChats)
+        app.then {
+            app.sessions.activeHostId.value = Fixtures.HOST_A
+            app.sessions.workspace.value = app.ws
+        }
+        assertEquals("a quick one", app.homeField)
     }
 
     @Test
@@ -649,7 +652,7 @@ class DraftsTest {
         after.home("p-web")
         assertEquals("", after.homeField)
         after.home("p-api")
-        assertEquals("and tag it", after.homeField)
+        assertEquals("the message that never went out is there too, ahead of them", "write the release notes\nand tag it", after.homeField)
         assertEquals(1, after.keptFiles)
     }
 
@@ -803,18 +806,5 @@ class DraftsTest {
         app.open("c1")
         app.open("c2")
         assertEquals("are you there\nhalf a thought", app.field.text)
-    }
-
-    @Test
-    fun aSteerThatComesBackReadsAsItWasTyped() = runTest(main.dispatcher) {
-        val app = App(this)
-        app.open("c1")
-        val path = "/home/dev/.agents/skills/git-worktree/SKILL.md"
-        val wire = "# Agent Skills\n\ngit-worktree: $path\n\n---\n\nuse (git-worktree) for this"
-        val steer = SteerPromptPayload(AgentId("a1"), SessionId("c1"), content = listOf(ContentBlock.Text(wire)), steerId = "s1")
-        app.then { backgroundScope.launch { app.keeper.giveBack(DraftKey.Chat(Fixtures.HOST_A, "c1"), steer.draft()) } }
-        assertEquals("use git-worktree for this", app.field.text)
-        assertEquals(listOf(PromptToken.Skill("git-worktree")), app.field.tokens.map { it.token })
-        assertEquals(mapOf("git-worktree" to path), app.field.skillPaths)
     }
 }

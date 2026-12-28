@@ -119,3 +119,6 @@ connector-sign-in 7 60
 
 # shard 5 (V22)
 swipe-archive 5 110
+
+# shard 8 (V08c)
+never-lost 8 220

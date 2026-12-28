@@ -140,7 +140,7 @@ class MainActivity : ComponentActivity() {
                             dictationLanguage = c.dictation.language.map { dictationLanguageName(applicationContext, it) },
                         )
                     },
-                    files = viewModel { FilesViewModel(c.sessions, computerName = { shellVm.state.value.host?.name }) },
+                    files = viewModel { FilesViewModel(c.sessions, computerName = { shellVm.state.value.host?.name }, drafts = c.drafts) },
                     github = viewModel { GithubViewModel(c.sessions, computerName = { shellVm.state.value.host?.name }) },
                     terminal = viewModel { TerminalViewModel(c.sessions, c.terminals, c.terminalNotes, shellVm.state) },
                     notifications = viewModel {

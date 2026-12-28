@@ -12,7 +12,7 @@ internal fun ComposerDraft.sameAs(other: ComposerDraft): Boolean =
 
 /**
  * The drafts of Home's composer. Words belong to the project the
- * composer was set to when they were typed, or to none, and stay there when Home is
+ * composer was set to when they were typed, or to none on that computer, and stay there when Home is
  * set to another one. They go along only when the user picks another project in the composer, or typed
  * them on Home before it had one, and no draft waits there.
  */
@@ -24,8 +24,8 @@ class TargetDrafts(
     private val field: () -> Field,
     private val set: (ComposerDraft) -> Unit,
 ) {
-    data class Field(val projectId: String?, val draft: ComposerDraft) {
-        val key: DraftKey get() = DraftKey.of(projectId)
+    data class Field(val projectId: String?, val draft: ComposerDraft, val hostId: String? = null) {
+        val key: DraftKey get() = DraftKey.of(projectId, hostId)
     }
 
     /** What the words in the composer do as it turns to [to]. */
@@ -51,13 +51,13 @@ class TargetDrafts(
 
     /** The composer is about to turn to [projectId] with a starter, in place of the draft that waits there. */
     fun replaced(projectId: String?) {
-        turn = Turn.Instead(DraftKey.of(projectId))
+        turn = Turn.Instead(DraftKey.of(projectId, field().hostId))
     }
 
     /** The user picked [projectId] for the words in the composer, which is about to turn to it. */
     fun picked(projectId: String?) {
         val from = field().key
-        val to = DraftKey.of(projectId)
+        val to = DraftKey.of(projectId, field().hostId)
         if (from == to) return
         leave()
         turn = Turn.Along(to, from)
@@ -88,10 +88,13 @@ class TargetDrafts(
             else -> waiting.backBefore(field.draft)
         }
         if (how is Turn.Along && waiting == null) drafts.changed(how.from, ComposerDraft())
+        // The computer is known now, and it is the one the words are for.
+        val nameless = key == DraftKey.Home && now.key is DraftKey.HomeOn
         key = now.key
         last = waiting ?: ComposerDraft()
         restored = waiting
         save(field.copy(draft = shown))
+        if (nameless) drafts.changed(DraftKey.Home, ComposerDraft())
         if (shown != field.draft) set(shown)
     }
 
