@@ -33,10 +33,16 @@ internal class TurnFold(choice: Boolean? = null) {
     var asLive = false
         private set
 
+    /** An open turn that waits for an answer has no "Working" row. Under a reader who scrolled up it neither leaves nor comes, also not when the turn ends. */
+    var headed = true
+        private set
+
     val open: Boolean get() = choice ?: (opensItself || held)
 
     /** Takes the turn's newest state. [atLiveEdge] is only read when the answer matters. */
-    fun update(active: Boolean, opensItself: Boolean, atLiveEdge: () -> Boolean) {
+    fun update(active: Boolean, opensItself: Boolean, waiting: Boolean = false, atLiveEdge: () -> Boolean) {
+        val shown = !(active && waiting)
+        if (headed != shown && atLiveEdge()) headed = shown
         val ended = (this.active && !active) || (this.opensItself && !opensItself)
         held = !active && (ended || held) && !atLiveEdge()
         asLive = active || (held && asLive)

@@ -128,13 +128,14 @@ private const val SUBVIEW_BENEATH_SHIFT = 0.3f
  * - Every move can be turned round halfway and goes on from where it is.
  * - Keyboard: opening lowers the one the screen left up, which would cover the sheet; a field in the
  *   sheet raises it again and the sheet sits on it.
- * - Three-button navigation: rows stop above the buttons. With gestures they run under the handle.
+ * - Three-button navigation: rows stop above the buttons. With gestures they run under the handle
+ *   and fade out over it while there is more; the last one stops above it.
  * - A sheet the screen left open (the Work sheet, under a pushed sub-agent) is simply there on return.
  * - Reduced motion: every move is instant and the sheet still follows the finger.
  *
  * @param title the title of the view on top; it cross-fades when it changes
  * @param bodyPadding zero for rows that fill edge to edge: they bring their own 24dp ([LocalTextEdge])
- * @param footer stays on the screen under the part that scrolls, which fades out over it while there is more: the
+ * @param footer stays on the screen under the part that scrolls: the
  *   buttons that decide something. Use a `ButtonRow`. It keeps clear of the navigation bar
  * @param content the body of the view [route] (`null` is the root); it scrolls
  */
@@ -220,6 +221,8 @@ private fun OpenSheet(
         }
     }
     DarkenBars(up = shown, navigation = false)
+    val scrim = remember { { openness.value * SheetDrag.scrimFactor(drag.offsetPx, drag.heightPx.coerceAtLeast(1f)) } }
+    LocalPageScrims.current.Count(remember { { scrim() * SCRIM_ALPHA } })
 
     BackHandler(enabled = shown) {
         if (path.isNotEmpty()) onBack() else onDismissRequest()
@@ -238,9 +241,7 @@ private fun OpenSheet(
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    alpha = openness.value * SheetDrag.scrimFactor(drag.offsetPx, drag.heightPx.coerceAtLeast(1f))
-                }
+                .graphicsLayer { alpha = scrim() }
                 .background(colors.overlay.copy(alpha = SCRIM_ALPHA))
                 .pointerInput(Unit) { detectTapGestures { dismiss() } },
         )
@@ -432,7 +433,7 @@ private fun SheetViews(
                 Modifier
                     .weight(1f, fill = tall)
                     .fillMaxWidth()
-                    .then(if (footer == null) Modifier else Modifier.softEnd(scroll))
+                    .softEnd(scroll)
                     .verticalScroll(scroll)
                     .watchTouch(touch)
                     .padding(bodyPadding)

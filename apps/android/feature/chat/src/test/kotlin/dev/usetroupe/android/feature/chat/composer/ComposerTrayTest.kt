@@ -35,6 +35,8 @@ import androidx.compose.ui.unit.width
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.work.WorkDock
 import dev.usetroupe.android.feature.chat.work.WorkLine
+import dev.usetroupe.android.feature.chat.work.WorkTab
+import dev.usetroupe.android.feature.chat.work.WorkTone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -57,9 +59,13 @@ class ComposerTrayTest {
     val composeRule = createComposeRule()
 
     private val events = mutableListOf<ComposerEvent>()
-    private var opened = 0
+    private val opened = mutableListOf<WorkTab>()
     private var state by mutableStateOf(ComposerFakes.working)
-    private val dock = WorkDock(WorkLine("Step 3 of 6", files = 3, added = 42, removed = 7)) { opened++ }
+    private val dock = WorkDock(
+        line = WorkLine("Step 3 of 6", files = 3, added = 42, removed = 7, subagents = 2, tab = WorkTab.Subagents),
+        rest = WorkLine("3 files changed", WorkTone.Quiet, files = 3, added = 42, removed = 7),
+        onOpen = { opened += it },
+    )
     private val trays = listOf("decision-card", "plan-card", "turn-error-card", "limit-card", "queue-card", "work-line", "tray-behind", "tray-failure")
 
     private fun show(first: ComposerUiState) {
@@ -141,7 +147,7 @@ class ComposerTrayTest {
         composeRule.onNodeWithTag("queue-sheet").assertIsDisplayed()
         state = state.copy(sheet = null)
         composeRule.onNodeWithContentDescription("3 files changed").performClick()
-        assertEquals(1, opened)
+        assertEquals("the tab the row names", listOf(WorkTab.Changes), opened)
         composeRule.onNodeWithText("The agent stopped").performClick()
         assertTrue((state.notice as ComposerNotice.TurnError).detailsOpen)
         composeRule.onNodeWithText("What happened").assertIsDisplayed()

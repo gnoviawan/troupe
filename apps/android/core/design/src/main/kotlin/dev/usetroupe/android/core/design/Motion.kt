@@ -100,8 +100,6 @@ object TroupeDurations {
     const val ROW_FILL_AFTER = 50
     const val ROW_FILL_IN = 60
 
-    const val DIALOG_IN = 200
-    const val DIALOG_OUT = 140
     const val PRESS = 150
     const val SHIMMER = 2000
     const val TYPING_DOTS = 1000

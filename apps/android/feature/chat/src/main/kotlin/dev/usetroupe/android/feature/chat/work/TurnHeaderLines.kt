@@ -17,18 +17,20 @@ import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 
-/** What a turn's header has room for beside its time. */
-internal data class HeaderFit(val shortFailure: Boolean, val trailing: Boolean)
+/** What a turn's header has room for beside its time. [failureUnder] is a line of its own for the failed steps. */
+internal data class HeaderFit(val shortFailure: Boolean, val trailing: Boolean, val failureUnder: Boolean = false)
 
 /**
- * What gives way in a header [width] wide so that its [time] never does: first a trailing text that
- * is [trailingOptional] ("no changes"), then the word "steps" in [failure]. Widths are in px and
- * include the gap before each part.
+ * What gives way in a header [width] wide so that its [time] and that something failed always show: a
+ * trailing text that is [trailingOptional] ("no changes"), then the word "steps" in [failure], then the
+ * counts at the end. Widths are in px and include the gap before each part; [short] is [failure] without "steps".
  */
-internal fun headerFit(width: Int, time: Int, failure: Int, trailing: Int, trailingOptional: Boolean): HeaderFit = when {
+internal fun headerFit(width: Int, time: Int, failure: Int, short: Int, trailing: Int, trailingOptional: Boolean): HeaderFit = when {
     time + failure + trailing <= width -> HeaderFit(shortFailure = false, trailing = true)
-    trailingOptional && time + failure <= width -> HeaderFit(shortFailure = false, trailing = false)
-    else -> HeaderFit(shortFailure = true, trailing = !trailingOptional)
+    !trailingOptional && time + short + trailing <= width -> HeaderFit(shortFailure = true, trailing = true)
+    time + failure <= width -> HeaderFit(shortFailure = false, trailing = false)
+    time + short <= width -> HeaderFit(shortFailure = true, trailing = false)
+    else -> HeaderFit(shortFailure = false, trailing = false, failureUnder = true)
 }
 
 /**
@@ -54,22 +56,25 @@ internal fun TurnHeaderLines(
 
         val end = trailings.firstOrNull()?.measure(loose)
         val endRoom = end?.let { it.width + 8.dp.roundToPx() } ?: 0
-        val timeText = times.first().measure(upTo(width - if (trailingOptional) 0 else endRoom))
+        val timeText = times.first().measure(upTo(width - if (trailingOptional || failures > 0) 0 else endRoom))
         // Measured also where the short words take its place: one that is only asked for its width can lay out again without end.
-        val fullText = fulls.firstOrNull()?.measure(loose)
-        val fit = headerFit(width, timeText.width, fullText?.let { it.width + gap } ?: 0, endRoom, trailingOptional)
-        val room = width - if (fit.trailing) endRoom else 0
-        val failure = if (fit.shortFailure) shorts.firstOrNull()?.measure(upTo(room - timeText.width - gap)) else fullText
-        val under = summaries.firstOrNull()?.measure(upTo(room))
+        val fullText = fulls.firstOrNull()?.measure(upTo(width))
+        val shortText = shorts.firstOrNull()?.measure(upTo(width))
+        val fit = headerFit(width, timeText.width, fullText?.let { it.width + gap } ?: 0, shortText?.let { it.width + gap } ?: 0, endRoom, trailingOptional)
+        val failure = if (fit.shortFailure) shortText else fullText
+        val beside = failure?.takeUnless { fit.failureUnder }
+        val below = failure?.takeIf { fit.failureUnder }
+        val under = summaries.firstOrNull()?.measure(upTo(width - if (fit.trailing) endRoom else 0))
 
-        val line = maxOf(timeText.height, failure?.height ?: 0)
-        val lines = line + (under?.height ?: 0)
+        val line = maxOf(timeText.height, beside?.height ?: 0)
+        val lines = line + (below?.height ?: 0) + (under?.height ?: 0)
         val height = maxOf(lines, end?.takeIf { fit.trailing }?.height ?: 0, constraints.minHeight)
         layout(width, height) {
             val top = (height - lines) / 2
             timeText.placeRelative(0, top + (line - timeText.height) / 2)
-            failure?.placeRelative(timeText.width + gap, top + (line - failure.height) / 2)
-            under?.placeRelative(0, top + line)
+            beside?.placeRelative(timeText.width + gap, top + (line - beside.height) / 2)
+            below?.placeRelative(0, top + line)
+            under?.placeRelative(0, top + line + (below?.height ?: 0))
             if (fit.trailing) end?.placeRelative(width - end.width, (height - end.height) / 2)
         }
     }

@@ -330,7 +330,7 @@ class ConnectorPagesTest {
     @Test
     fun anOlderComputerIsSaidToTellNothing() {
         one(linear, tooOld = true)
-        composeRule.onNodeWithText("If this one needs a sign-in, do it on Studio", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Troupe on Studio is too old to check this connector. Update it there. If this one needs a sign-in, do it on Studio.").assertIsDisplayed()
         shot("s-conn_old_dark")
     }
 

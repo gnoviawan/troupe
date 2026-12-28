@@ -254,8 +254,8 @@ class DecisionsComposerViewModelTest {
         val composer = vm.composer.value
         assertNotNull(composer.viewOnly)
         assertEquals(SendMode.SendDisabled, composer.sendMode)
-        // A viewer cannot answer, so the header does not ask it to.
-        assertNull(vm.status.value)
+        // A viewer cannot answer, so the header does not ask it to, and says that the chat has not finished.
+        assertEquals("Waiting for an answer", vm.status.value?.label)
     }
 
     @Test

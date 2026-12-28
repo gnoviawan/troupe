@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -16,10 +17,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.design.TroupeTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -96,6 +100,19 @@ class ChatTopBarScreenshotTest {
     fun othersWaitLargeText() =
         capture("c-chat_dark-font2", ChatHeaderStatus.NeedsYou, state = chat.copy(title = "Add dark mode to settings", attentionCount = 112), fontScale = 2f)
 
+    /** Both lines are whole: the header grows with the text. */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xxhdpi")
+    fun atTwiceTheTextSizeNoLineIsCutThroughItsLetters() {
+        capture("font2", ChatHeaderStatus.Working, fontScale = 2f)
+        val header = composeRule.onNodeWithTag(TAG).getUnclippedBoundsInRoot()
+        val title = composeRule.onNodeWithText(chat.title).getUnclippedBoundsInRoot()
+        val place = composeRule.onNodeWithText("troupe-web \u00B7 main").getUnclippedBoundsInRoot()
+        assertTrue("letters of 30 and 28sp are 36 and 34dp high: $title, $place", title.height >= 35.dp && place.height >= 33.dp)
+        assertTrue("$title over $place in $header", title.top >= header.top && title.bottom <= place.top && place.bottom <= header.bottom)
+        composeRule.onNodeWithText("Working").assertIsDisplayed()
+    }
+
     /** Until the computer lists a new chat, none of the menu's rows could do what it says. */
     @Test
     fun aChatThatIsStartingHasNoMenu() {
@@ -121,6 +138,13 @@ class ChatTopBarScreenshotTest {
 
     @Test
     fun needsYouLight() = capture("needs-you_light", ChatHeaderStatus.NeedsYou, dark = false)
+
+    @Test
+    @Config(qualifiers = "w320dp-h740dp-xxhdpi")
+    fun waitsForAnswerOnANarrowPhone() {
+        capture("waits-for-answer_320", ChatHeaderStatus.WaitsForAnswer)
+        composeRule.onNodeWithText("Waiting for an answer").assertIsDisplayed()
+    }
 
     @Test
     fun stopped() {

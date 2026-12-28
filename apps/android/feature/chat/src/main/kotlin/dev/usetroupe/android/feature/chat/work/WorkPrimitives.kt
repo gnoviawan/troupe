@@ -15,8 +15,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -216,11 +214,4 @@ internal fun thoughtAnnotated(text: String): AnnotatedString {
             }
         }
     }
-}
-
-/** Transparent until pressed, then `foreground` at [alpha] (rows on the popover). */
-@Composable
-internal fun pressFill(interaction: MutableInteractionSource, alpha: Float = 0.06f): Color {
-    val pressed by interaction.collectIsPressedAsState()
-    return if (pressed) TroupeTheme.colors.foreground.copy(alpha = alpha) else Color.Transparent
 }
