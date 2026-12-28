@@ -612,7 +612,7 @@ describe('Set up remote access: two steps, then allow on join', () => {
       expect(transport.approveDevice).toHaveBeenCalledWith('pixel', '482913', 'view-only')
       expect(transport.setDeviceAccess).not.toHaveBeenCalled()
       expect(dialog()).toHaveTextContent(
-        'It can open HOME whenever Troupe runs here, view only. Change that or remove it any time in Remote access settings.'
+        'It can open HOME whenever Troupe runs here, view only. Closing the window keeps sharing on Mac; Quit Troupe stops sharing. Change that or remove it any time in Remote access settings.'
       )
       expect(screen.getByRole('button', { name: 'Done' })).toHaveFocus()
       expect(tabOrder()).toEqual(['Done', 'Connect another device', 'Close'])
@@ -632,7 +632,7 @@ describe('Set up remote access: two steps, then allow on join', () => {
       expect(transport.approveDevice).toHaveBeenCalledWith('pixel', '482913', 'view-only')
       expect(transport.setDeviceAccess).toHaveBeenCalledWith('pixel', 'full-control')
       expect(dialog()).toHaveTextContent(
-        'It can open HOME whenever Troupe runs here, with full control. Change that or remove it any time in Remote access settings.'
+        'It can open HOME whenever Troupe runs here, with full control. Closing the window keeps sharing on Mac; Quit Troupe stops sharing. Change that or remove it any time in Remote access settings.'
       )
     })
 

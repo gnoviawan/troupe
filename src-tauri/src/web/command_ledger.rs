@@ -8,9 +8,10 @@
 //! * Outcomes are kept for the retention window, bare ids for a longer
 //!   horizon; both stores are bounded. A resend that finds only a bare id (or
 //!   whose guard was dropped without completing) is `Unknown`, never re-run.
-//! * Nothing here holds a credential, request body, env value, token, claim,
-//!   `authUrl` or prompt content: receipt-only kinds store no payload at all
-//!   and fingerprints skip secret-bearing fields.
+//! * Nothing here holds a credential, env value, token, claim or `authUrl`:
+//!   receipt-only kinds store no payload at all and fingerprints skip
+//!   secret-bearing fields. The kept reply of `crew_group_send` holds the
+//!   message's text; it stays in memory and is never logged.
 //!
 //! The ledger is deliberately not durable: a host restart empties it, and the
 //! entities stamped with their `commandId` answer a create resend instead.
@@ -32,7 +33,7 @@ use tracing::warn;
 use crate::web::config::MAX_RECEIPT_RETENTION_SECS;
 
 pub use admission::{
-    lookup_created, run_command, run_command_released, run_command_with, Command, CommandResult, Ran,
+    lookup_created, run_command, run_command_released, Command, CommandResult, Ran,
 };
 pub use class::{class_of, ClassKind, CommandClass, Fingerprint, Replay, WS_COMMAND_CLASSES};
 pub use http::{
@@ -399,6 +400,8 @@ impl Drop for CommandGuard {
 mod class_tests;
 #[cfg(test)]
 mod http_tests;
+#[cfg(test)]
+mod model_props_tests;
 #[cfg(test)]
 mod terminal_tests;
 #[cfg(test)]

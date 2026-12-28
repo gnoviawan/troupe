@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use model::editor::images::{self, Source};
+use model::picture_bytes::picture_bytes;
 use rune::{Image, ImageCache, Waker};
 
 use crate::State;
@@ -80,7 +81,7 @@ impl EditorImages {
                 if let Some(found) = self.seen.borrow().get(key) {
                     return found.clone();
                 }
-                let image = crate::chat_images::data_url_bytes(key).map(|bytes| self.cache.load(bytes));
+                let image = crate::chat_images::data_url_bytes(key).map(|bytes| self.cache.load(picture_bytes(&bytes)));
                 self.seen.borrow_mut().insert(key.to_owned(), image.clone());
                 image
             }
@@ -112,7 +113,7 @@ impl EditorImages {
         if self.stale.borrow_mut().remove(path) {
             return true;
         }
-        let image = bytes.map(|b| self.cache.load(b));
+        let image = bytes.map(|b| self.cache.load(picture_bytes(&b)));
         self.seen.borrow_mut().insert(path.to_owned(), image);
         true
     }

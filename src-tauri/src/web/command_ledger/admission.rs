@@ -49,38 +49,15 @@ pub async fn run_command<F>(
     execute: F,
 ) -> CommandResult
 where
-    F: Future<Output = Settled> + Send + 'static,
+    F: Future<Output = Ran> + Send + 'static,
 {
     let (kind, id) = (command.kind, command.id);
-    run_command_with(
+    run_command_released(
         relay.ledger(),
         command,
         || lookup_created(kind, id, acp, relay),
         execute,
     )
-    .await
-}
-
-/// [`run_command`] for a create whose entity is found by `lookup` (called only
-/// for classes that create an entity) instead of the ACP stamp index: PTYs and
-/// commits by the `commandId` stamped on them. A lookup must match the entity
-/// THIS command stamped, never mere existence (a branch or worktree cannot
-/// carry a stamp, so those commands have no lookup): an existence match would
-/// turn an original rejection into success.
-pub async fn run_command_with<L, LF, F>(
-    ledger: &Arc<CommandLedger>,
-    command: Command<'_>,
-    lookup: L,
-    execute: F,
-) -> CommandResult
-where
-    L: Fn() -> LF,
-    LF: Future<Output = Option<Settled>>,
-    F: Future<Output = Settled> + Send + 'static,
-{
-    run_command_released(ledger, command, lookup, async move {
-        Ran::Settled(execute.await)
-    })
     .await
 }
 
@@ -94,7 +71,12 @@ pub enum Ran {
     Released(Settled),
 }
 
-/// [`run_command_with`] whose `execute` may [`Ran::Released`] the id.
+/// [`run_command`] for a create whose entity is found by `lookup` (called only
+/// for classes that create an entity) instead of the ACP stamp index: PTYs and
+/// commits by the `commandId` stamped on them. A lookup must match the entity
+/// THIS command stamped, never mere existence (a branch or worktree cannot
+/// carry a stamp, so those commands have no lookup): an existence match would
+/// turn an original rejection into success.
 pub async fn run_command_released<L, LF, F>(
     ledger: &Arc<CommandLedger>,
     command: Command<'_>,

@@ -24,6 +24,7 @@ unicode-general-category = "1"
 unicode-normalization = "0.1"
 url = "2"
 troupe-protocol = { path = "../../../../crates/troupe-protocol" }
+troupe-fuzzy = { path = "../../../../crates/troupe-fuzzy" }
 
 [dev-dependencies]
 sha1 = "0.10"

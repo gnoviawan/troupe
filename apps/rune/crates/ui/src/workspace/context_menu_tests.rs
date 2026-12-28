@@ -47,6 +47,7 @@ fn view(s: &S, cx: &mut Cx<S>) -> El {
             editor_slot: &|_| crate::editor::EditorSlot::Idle,
             terminal_closing: &|_| false,
             reload_blocked: &|_| None,
+            pop_out: true,
             dark: true,
             caption: 0.0,
         },
@@ -371,5 +372,20 @@ fn reload_this_chat_requests_a_session_reload() {
     assert!(matches!(
         rt.state.ws.requests.as_slice(),
         [Request::ReloadChat { session_id }] if session_id == "s1"
+    ));
+}
+
+#[test]
+fn open_in_new_window_requests_the_chats_own_window() {
+    let mut rt = fixture(
+        vec![json!({ "type": "agent-chat", "id": "chat-s1", "sessionId": "s1" })],
+        Vec::new(),
+        "chat-s1",
+    );
+    secondary(&mut rt, &tab("chat-s1"));
+    press(&mut rt, "tab-menu-chat-s1-item1");
+    assert!(matches!(
+        rt.state.ws.requests.as_slice(),
+        [Request::PopOutChat { session_id }] if session_id == "s1"
     ));
 }

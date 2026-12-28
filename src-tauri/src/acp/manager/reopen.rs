@@ -132,6 +132,22 @@ pub(super) fn acp_err_wire_string(error: agent_client_protocol::Error) -> String
     }
 }
 
+/// Give back the session writer a failed `session/load` or `session/resume`
+/// on `agent` claimed, so a chat whose reopen failed never keeps an `Active`
+/// writer that no agent holds.
+pub(super) async fn release_failed_claim(
+    persistence: Option<&Arc<SessionPersistence>>,
+    session_id: &str,
+    agent: &str,
+    claim: Option<crate::acp::session_persistence::WriterClaim>,
+) {
+    if let (Some(persistence), Some(claim)) = (persistence, claim) {
+        persistence
+            .release_claim(session_id, Some(agent), claim)
+            .await;
+    }
+}
+
 /// Answer a `session/load` or `session/resume` of a session this driver
 /// already holds live, without sending it to the agent. Returns whether it
 /// answered.
@@ -378,6 +394,9 @@ fn record_reopen_state(
 ) {
     let mut state = req_state.lock();
     state.set_session_root(session_id.to_string(), PathBuf::from(cwd));
+    state
+        .turn_models()
+        .track(session_id, outcome.models.as_ref());
     if let (true, Some(models)) = (legacy_only, outcome.models.clone()) {
         state.mark_legacy_models(session_id.to_string(), models);
     } else {
@@ -645,3 +664,7 @@ where
 #[cfg(test)]
 #[path = "reopen_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "reopen_props_tests.rs"]
+mod props_tests;

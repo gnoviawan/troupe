@@ -25,6 +25,7 @@ import { RailProjectChats } from './RailProjectChats'
 import { createChatFolder, useRailFolderRename } from './rail-chat-folders'
 import { RailDensityProvider } from './rail-density'
 import { RailFilterHitsProvider } from './rail-filter'
+import { useRailOrderHold } from './rail-view'
 
 const mocks = vi.hoisted(() => ({
   addAgentChatTab: vi.fn(),
@@ -151,6 +152,20 @@ describe('RailProjectChats', () => {
     ])
     fireEvent.click(screen.getByRole('button', { name: 'Show 2 more' }))
     expect(rows()).toHaveLength(7)
+  })
+
+  it('moves a chat with a new turn to the top once the order hold lets go', () => {
+    liveLayout()
+    useAcpStore.setState({ sessionIndex: [entry('a', 300), entry('b', 200)] })
+    render(<RailProjectChats project={project} isOpenProject />)
+    const names = () => rows().map((row) => row.getAttribute('aria-label'))
+    expect(names()).toEqual(['Chat a', 'Chat b'])
+    act(() => useRailOrderHold.setState({ pointerIn: true }))
+    // The host's index refetch (a `chat_history` delta per prompt) brings b's new turn.
+    act(() => useAcpStore.setState({ sessionIndex: [entry('a', 300), entry('b', 900)] }))
+    expect(names()).toEqual(['Chat a', 'Chat b'])
+    act(() => useRailOrderHold.setState({ pointerIn: false, pressed: false, lingering: false }))
+    expect(names()).toEqual(['Chat b', 'Chat a'])
   })
 
   it('collapses the list on a 0fr grid row (inert, faded), and opens it again', () => {

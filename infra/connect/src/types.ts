@@ -21,6 +21,10 @@ export interface ConnectConfig {
   cloudflareTunnelDomain?: string
   enableDevAuth?: boolean
   devRepos?: DevRepoSeed[]
+  /** HMAC key for owner hashes. Never rotate it: every person count would split in two. */
+  ownerHashSecret?: string
+  /** The telemetry ingest Worker's `/batch` URL. */
+  telemetryEndpoint?: string
 }
 
 export interface DevRepoSeed {

@@ -70,6 +70,18 @@ pub struct SettingsChange {
     pub port: Option<u16>,
 }
 
+impl SettingsChange {
+    /// Whether the change lets connected AI answer permission requests that
+    /// it cannot answer under `current`, now or once Troupe MCP is on.
+    #[must_use]
+    pub fn lets_ai_approve(&self, current: &settings::McpSettings) -> bool {
+        let enabled = self.enabled.unwrap_or(current.enabled);
+        let allow = self.allow_approvals.unwrap_or(current.allow_approvals);
+        let allowed_now = current.enabled && current.allow_approvals;
+        allow && (!current.allow_approvals || (enabled && !allowed_now))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ControlError {
     /// This host has no Troupe MCP settings (not installed at startup).

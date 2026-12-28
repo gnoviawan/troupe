@@ -412,6 +412,67 @@ describe('acp-store', () => {
     expect(commands).not.toContain('acp_send_prompt')
   })
 
+  it('a prompt queued behind the reopen of a crashed chat stays queued when its history cannot be read', async () => {
+    seedSession('s-crashed', 'agent-dead', false)
+    useAcpStore.setState((s) => ({
+      agentStatus: { ...s.agentStatus, 'agent-dead': 'error' },
+      sessions: { ...s.sessions, 's-crashed': { ...s.sessions['s-crashed'], status: 'error' } }
+    }))
+    const { loadSessionPayload } = await import('@/lib/acp-history-persistence')
+    ;(loadSessionPayload as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error('history unreadable')
+    )
+
+    const open = useAcpStore.getState().openHistorySession('s-crashed')
+    await useAcpStore.getState().sendPrompt('s-crashed', 'continue')
+    await expect(open).rejects.toThrow()
+
+    const state = useAcpStore.getState()
+    expect(state.openingHistoryIds['s-crashed']).toBeUndefined()
+    expect(state.promptQueues['s-crashed']).toEqual([
+      expect.objectContaining({ blocks: [{ type: 'text', text: 'continue' }] })
+    ])
+    const commands = (invoke as ReturnType<typeof vi.fn>).mock.calls.map(([cmd]) => cmd)
+    expect(commands).not.toContain('acp_send_prompt')
+  })
+
+  it('a queued prompt steered behind the reopen of a crashed chat waits at the head of the queue', async () => {
+    seedSession('s-steer', 'agent-dead', false)
+    const queued = (id: string) => ({ id, createdAt: 1, blocks: [{ type: 'text', text: id }] })
+    useAcpStore.setState((s) => ({
+      agentStatus: { ...s.agentStatus, 'agent-dead': 'error' },
+      sessions: { ...s.sessions, 's-steer': { ...s.sessions['s-steer'], status: 'error' } },
+      promptQueues: { ...s.promptQueues, 's-steer': [queued('q1'), queued('q2')] }
+    }))
+    const { loadSessionPayload } = await import('@/lib/acp-history-persistence')
+    ;(loadSessionPayload as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error('history unreadable')
+    )
+
+    const open = useAcpStore.getState().openHistorySession('s-steer')
+    await useAcpStore.getState().sendQueuedPromptNow('s-steer', 'q2')
+    await expect(open).rejects.toThrow()
+
+    const state = useAcpStore.getState()
+    expect(state.promptQueues['s-steer'].map((item) => item.id)).toEqual(['q2', 'q1'])
+    expect(state.suppressQueueFlush['s-steer']).toBeUndefined()
+    const commands = (invoke as ReturnType<typeof vi.fn>).mock.calls.map(([cmd]) => cmd)
+    expect(commands).not.toContain('acp_send_prompt')
+  })
+
+  it('a queued prompt steered while a stopped chat reopens goes to the head of the queue', async () => {
+    seedSession('s-stopped', 'agent-gone', false)
+    const queued = (id: string) => ({ id, createdAt: 1, blocks: [{ type: 'text', text: id }] })
+    useAcpStore.setState((s) => ({
+      sessions: { ...s.sessions, 's-stopped': { ...s.sessions['s-stopped'], status: 'closed' } },
+      openingHistoryIds: { ...s.openingHistoryIds, 's-stopped': true },
+      promptQueues: { ...s.promptQueues, 's-stopped': [queued('q1'), queued('q2')] }
+    }))
+    await useAcpStore.getState().sendQueuedPromptNow('s-stopped', 'q2')
+    const state = useAcpStore.getState()
+    expect(state.promptQueues['s-stopped'].map((item) => item.id)).toEqual(['q2', 'q1'])
+  })
+
   it('openHistorySession restores persisted tool calls alongside the transcript', async () => {
     const { loadSessionPayload } = await import('@/lib/acp-history-persistence')
     ;(loadSessionPayload as ReturnType<typeof vi.fn>).mockResolvedValueOnce({

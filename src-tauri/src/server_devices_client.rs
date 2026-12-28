@@ -195,6 +195,11 @@ pub(super) async fn running_command(
                 "/server/devices/approval",
                 Some(serde_json::json!({ "requireApproval": require })),
             ),
+            DevicesCommand::CanApprove { device_id, can_approve } => (
+                reqwest::Method::POST,
+                "/server/devices/can-approve",
+                Some(serde_json::json!({ "deviceId": device_id, "canApprove": can_approve })),
+            ),
             DevicesCommand::Reject { device_id } => (
                 reqwest::Method::POST,
                 "/server/devices/reject",
@@ -232,6 +237,11 @@ pub(super) async fn running_command(
                         .and_then(Value::as_bool)
                         .map(|require| Some(CommandOutcome::Approval(require)))
                         .ok_or_else(|| uncertain_outcome_message(command).to_string()),
+                    DevicesCommand::CanApprove { can_approve, .. } => {
+                        serde_json::from_value::<DevicePublic>(data)
+                            .map(|device| Some(CommandOutcome::CanApprove { device, on: *can_approve }))
+                            .map_err(|_| UNCERTAIN_MUTATION_MESSAGE.to_string())
+                    }
                     DevicesCommand::Reject { device_id } => {
                         Ok(Some(CommandOutcome::Rejected(device_id.clone())))
                     }

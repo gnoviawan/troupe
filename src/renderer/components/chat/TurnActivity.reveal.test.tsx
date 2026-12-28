@@ -44,7 +44,6 @@ function Turn({ items }: { items: TimelineItem[] }): React.JSX.Element {
         <TurnActivity
           items={items}
           active={false}
-          parentTurn="ended"
           durationMs={5000}
           attentionRequired={false}
           hasFinalResponse

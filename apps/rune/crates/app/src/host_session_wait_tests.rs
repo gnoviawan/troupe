@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::*;
 use crate::host::Fetch;
-use crate::host_plaintext::{PlaintextGate, admit};
+use crate::host_plaintext::{GatedHost, PlaintextGate, admit};
 use crate::host_socket_http::SocketHttp;
 
 /// A gated host that records the paths it sends over HTTP.
@@ -79,8 +79,15 @@ fn enroll(store: &MemoryDeviceStore) {
 
 fn host_for(config: &Config) -> FakeHost {
     FakeHost {
-        session_wait: SessionWait::for_config(config),
+        session_wait: SessionWait::for_link(config, false),
         ..FakeHost::default()
+    }
+}
+
+/// Follows the link and sends what it released.
+fn follow(host: &mut FakeHost, outputs: &[Output], now: f64) {
+    for held in host.session_wait.follow(outputs, now) {
+        admit(host, held);
     }
 }
 

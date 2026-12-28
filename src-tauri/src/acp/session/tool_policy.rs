@@ -34,7 +34,8 @@
 //! request without an allow-once option still go to the chat, so the
 //! profile's mode holds.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 use agent_client_protocol::schema::v1::{
@@ -98,6 +99,9 @@ pub(crate) const PROTECTED_DIRS: [&str; 11] = [
 /// File names a headless agent may not touch, besides `.env*`. Compared
 /// lowercase.
 pub(crate) const PROTECTED_FILES: [&str; 3] = [".mcp.json", ".npmrc", ".netrc"];
+/// What an agent reads as its instructions in later turns. Only a crew member
+/// asks to change one. Compared lowercase.
+const INSTRUCTION_FILES: [&str; 3] = ["claude.md", "claude.local.md", "agents.md"];
 
 /// The host's answer to one permission request.
 #[derive(Debug, Clone, PartialEq)]
@@ -111,6 +115,10 @@ pub(crate) struct ToolDecision {
 #[derive(Default)]
 pub(super) struct ToolPolicies {
     sessions: HashMap<String, SessionPolicy>,
+    seen_calls: HashMap<String, HashMap<String, SeenCall>>,
+    // ACP session-scoped identities; root policy ownership must not namespace calls.
+    crew_calls: HashMap<String, HashMap<String, SeenCall>>,
+    crew_order: VecDeque<(String, String)>,
     /// Orchestrated child sessions whose sub-agent profile allows every
     /// tool, keyed by the child's own session id, with the kind each of
     /// their tool calls reported.
@@ -119,7 +127,6 @@ pub(super) struct ToolPolicies {
 
 struct SessionPolicy {
     allowlist: ToolAllowlist,
-    calls: HashMap<String, SeenCall>,
 }
 
 #[derive(Default)]
@@ -127,21 +134,25 @@ struct SeenCall {
     kind: Option<ToolKind>,
     paths: Vec<PathBuf>,
     name: Option<String>,
+    title: Option<String>,
+    guard: crate::crew::approvals::GuardContext,
 }
 
 impl ToolPolicies {
     pub(super) fn set(&mut self, session_id: String, allowlist: ToolAllowlist) {
+        self.seen_calls.remove(&session_id);
         self.sessions.insert(
             session_id,
             SessionPolicy {
                 allowlist,
-                calls: HashMap::new(),
             },
         );
     }
 
     pub(super) fn forget(&mut self, session_id: &str) {
         self.sessions.remove(session_id);
+        self.seen_calls.remove(session_id);
+        self.forget_crew(session_id);
         self.auto_approved.remove(session_id);
     }
 
@@ -197,10 +208,8 @@ impl ToolPolicies {
         paths: Option<Vec<PathBuf>>,
         name: Option<&str>,
     ) {
-        let Some(policy) = self.sessions.get_mut(session_id) else {
-            return;
-        };
-        let seen = policy.calls.entry(tool_call_id.to_string()).or_default();
+        if !self.sessions.contains_key(session_id) { return; }
+        let seen = self.seen_calls.entry(session_id.to_string()).or_default().entry(tool_call_id.to_string()).or_default();
         if kind.is_some() {
             seen.kind = kind;
         }
@@ -210,6 +219,77 @@ impl ToolPolicies {
         if let Some(name) = name {
             seen.name = Some(name.to_string());
         }
+    }
+
+    pub(super) fn note_crew_call(&mut self, session: &str, id: &str, kind: Option<ToolKind>, name: Option<&str>, title: Option<&str>, raw: Option<&serde_json::Value>) {
+        if !self.crew_calls.get(session).is_some_and(|calls| calls.contains_key(id)) {
+            // Old context may be forgotten, but a sparse request then asks.
+            if self.crew_order.len() >= 4096 {
+                if let Some((old_session, old_call)) = self.crew_order.pop_front() {
+                    if let Some(calls) = self.crew_calls.get_mut(&old_session) {
+                        calls.remove(&old_call);
+                        if calls.is_empty() { self.crew_calls.remove(&old_session); }
+                    }
+                }
+            }
+            self.crew_order.push_back((session.to_string(), id.to_string()));
+        }
+        let seen = self.crew_calls.entry(session.to_string()).or_default().entry(id.to_string()).or_default();
+        if kind.is_some() { seen.kind = kind; }
+        if let Some(name) = name.filter(|name| !name.trim().is_empty()) { seen.name = Some(name.to_string()); }
+        if let Some(title) = title.filter(|title| !title.trim().is_empty()) { seen.title = Some(title.to_string()); }
+        if raw.is_some() {
+            let earlier = std::mem::replace(&mut seen.guard, crate::crew::approvals::GuardContext::from_raw(raw));
+            seen.guard.keep(&earlier);
+        }
+    }
+
+    /// The files an update of a call that [`Self::note_crew_call`] knows names.
+    /// `None` keeps those of an earlier one.
+    pub(super) fn note_crew_paths(&mut self, session: &str, id: &str, paths: Option<Vec<PathBuf>>) {
+        let seen = self.crew_calls.get_mut(session).and_then(|calls| calls.get_mut(id));
+        if let (Some(seen), Some(paths)) = (seen, paths) { seen.paths = paths; }
+    }
+
+    /// Whether every file that a crew member's `call` names is one a headless
+    /// session could touch ([`path_permitted`]), and it names one. Only an
+    /// absolute path says where a file is: the agent may have changed its
+    /// folder. What steers a member's later turns ([`steers_later_turns`]) may
+    /// be read, but not changed.
+    pub(super) fn crew_paths_permitted(&self, session: &str, root: Option<&Path>, call: &ToolCallUpdate) -> bool {
+        let Some(root) = root else { return false; };
+        let seen = self.crew_calls.get(session).and_then(|calls| calls.get(call.tool_call_id.0.as_ref()));
+        let reads = call.fields.kind.or_else(|| seen.and_then(|s| s.kind)) == Some(ToolKind::Read);
+        let argument = call.fields.raw_input.as_ref().and_then(|raw| raw.get("file_path")?.as_str());
+        let mut paths = paths_of(call, seen);
+        paths.extend(argument.map(Path::new));
+        let is_free = |path: &Path| {
+            !is_protected(below(root, path)) && (reads || !steers_later_turns(path))
+        };
+        // Both what it is called and what a link leads to.
+        paths_permitted(Some(root), &paths)
+            && paths.iter().all(|path| is_free(path) && resolve(root, path).is_some_and(|path| is_free(&path)))
+    }
+
+    pub(super) fn forget_crew(&mut self, session: &str) {
+        self.crew_calls.remove(session);
+        self.crew_order.retain(|(owner, _)| owner != session);
+    }
+
+    pub(super) fn details(&self, session: &str, call: &ToolCallUpdate) -> (Option<ToolKind>, Option<String>, Option<String>, crate::crew::approvals::GuardContext) {
+        let seen = self.crew_calls.get(session).and_then(|calls| calls.get(call.tool_call_id.0.as_ref()));
+        let earlier = seen.map(|s| &s.guard);
+        let guard = match &call.fields.raw_input {
+            Some(raw) => {
+                let mut guard = crate::crew::approvals::GuardContext::from_raw(Some(raw));
+                if let Some(earlier) = earlier { guard.keep(earlier); }
+                guard
+            }
+            None => earlier.cloned().unwrap_or_default(),
+        };
+        (call.fields.kind.or_else(|| seen.and_then(|s| s.kind)),
+         claude_tool_name(call.meta.as_ref()).filter(|name| !name.trim().is_empty()).map(str::to_string).or_else(|| seen.and_then(|s| s.name.clone())),
+         call.fields.title.as_ref().filter(|title| !title.trim().is_empty()).cloned().or_else(|| seen.and_then(|s| s.title.clone())), guard)
     }
 
     /// `None` when the session has no allowlist. `root` is the session's
@@ -222,16 +302,9 @@ impl ToolPolicies {
         options: &[PermissionOption],
     ) -> Option<ToolDecision> {
         let policy = self.sessions.get(session_id)?;
-        let seen = policy.calls.get(tool_call.tool_call_id.0.as_ref());
+        let seen = self.seen_calls.get(session_id).and_then(|calls| calls.get(tool_call.tool_call_id.0.as_ref()));
         let kind = tool_call.fields.kind.or_else(|| seen.and_then(|s| s.kind));
-        let paths: Vec<&Path> = match &tool_call.fields.locations {
-            Some(locations) if !locations.is_empty() => {
-                locations.iter().map(|l| l.path.as_path()).collect()
-            }
-            _ => seen
-                .map(|s| s.paths.iter().map(PathBuf::as_path).collect())
-                .unwrap_or_default(),
-        };
+        let paths = paths_of(tool_call, seen);
         let name = claude_tool_name(tool_call.meta.as_ref())
             .or_else(|| seen.and_then(|s| s.name.as_deref()));
         let permitted = if name == Some(SUBAGENT_TOOL) {
@@ -278,6 +351,18 @@ fn subagent_input_permitted(raw_input: Option<&serde_json::Value>) -> bool {
             != Some("fork")
 }
 
+/// The files a request names, or else what was seen of its call before.
+fn paths_of<'a>(call: &'a ToolCallUpdate, seen: Option<&'a SeenCall>) -> Vec<&'a Path> {
+    match &call.fields.locations {
+        Some(locations) if !locations.is_empty() => {
+            locations.iter().map(|l| l.path.as_path()).collect()
+        }
+        _ => seen
+            .map(|s| s.paths.iter().map(PathBuf::as_path).collect())
+            .unwrap_or_default(),
+    }
+}
+
 fn is_file_kind(kind: ToolKind) -> bool {
     matches!(
         kind,
@@ -303,19 +388,51 @@ fn path_permitted(root: &Path, path: &Path) -> bool {
     let Ok(inside) = resolved.strip_prefix(root) else {
         return false;
     };
-    inside.components().all(|component| {
+    !is_protected(inside)
+}
+
+/// Whether `path` is one of [`PROTECTED_FILES`], an env file or in one of
+/// [`PROTECTED_DIRS`]. Give a path in the root without the root, which may be
+/// in such a folder itself.
+fn is_protected(path: &Path) -> bool {
+    path.components().any(|component| {
         let Component::Normal(name) = component else {
-            return true;
+            return false;
         };
-        // Case-insensitive file systems (macOS, Windows) open `.Claude` as
-        // `.claude`, and Windows drops trailing dots and spaces.
-        let name = name
-            .to_string_lossy()
-            .trim_end_matches(['.', ' '])
-            .to_ascii_lowercase();
-        !PROTECTED_DIRS.contains(&name.as_str())
-            && !PROTECTED_FILES.contains(&name.as_str())
-            && !name.starts_with(".env")
+        let name = plain_name(name);
+        PROTECTED_DIRS.contains(&name.as_str())
+            || PROTECTED_FILES.contains(&name.as_str())
+            || name.starts_with(".env")
+    })
+}
+
+/// `name` as every file system may open it: case-insensitive ones (macOS,
+/// Windows) open `.Claude` as `.claude`, and Windows drops trailing dots and
+/// spaces.
+fn plain_name(name: &OsStr) -> String {
+    name.to_string_lossy()
+        .trim_end_matches(['.', ' '])
+        .to_ascii_lowercase()
+}
+
+/// The part of `path` below the canonical `root`, which `path` may spell
+/// another way, or all of `path` when no part of it is `root`.
+fn below<'a>(root: &Path, path: &'a Path) -> &'a Path {
+    let is_root = |folder: &&Path| folder.canonicalize().is_ok_and(|folder| folder == root);
+    path.ancestors()
+        .filter(is_root)
+        .last()
+        .and_then(|folder| path.strip_prefix(folder).ok())
+        .unwrap_or(path)
+}
+
+/// Whether `path` is a crew member's role or a file that an agent reads as its
+/// instructions, in whatever folder.
+fn steers_later_turns(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| {
+        let name = plain_name(name);
+        name.eq_ignore_ascii_case(crate::crew::home::ROLE_FILE)
+            || INSTRUCTION_FILES.contains(&name.as_str())
     })
 }
 
@@ -355,13 +472,17 @@ fn resolve(root: &Path, path: &Path) -> Option<PathBuf> {
     }
 }
 
-/// `path` with its deepest existing ancestor canonicalized.
+/// `path` with its deepest existing ancestor canonicalized. `None` when a link
+/// on the way leads to nothing: a write through it lands where it points.
 fn canonical_prefix(path: &Path) -> Option<PathBuf> {
     let mut existing = path;
     let mut rest = Vec::new();
     loop {
         if let Ok(canonical) = existing.canonicalize() {
             return Some(rest.iter().rev().fold(canonical, |p, c| p.join(c)));
+        }
+        if existing.is_symlink() {
+            return None;
         }
         rest.push(existing.file_name()?.to_owned());
         existing = existing.parent()?;
@@ -371,3 +492,6 @@ fn canonical_prefix(path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 #[path = "tool_policy_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "path_resolve_props_tests.rs"]
+mod path_resolve_props_tests;

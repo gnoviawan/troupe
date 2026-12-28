@@ -41,6 +41,8 @@ const {
   mockAddAgentChatTab: vi.fn()
 }))
 
+const chatOpenAsked = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/chat-open-timing', () => ({ chatOpenAsked }))
 vi.mock('@/stores/workspace-store', () => ({
   getAllLeafPanes: () => workspaceRef.current.leaves,
   useWorkspaceStore: Object.assign(
@@ -357,6 +359,7 @@ describe('MobileRecentsList merged list', () => {
     renderList()
 
     fireEvent.click(screen.getByRole('button', { name: 'Open one' }))
+    expect(chatOpenAsked).toHaveBeenLastCalledWith('s1')
     expect(workspaceRef.current.setActiveTab).toHaveBeenCalledWith('pane-1', 'tab-1')
     expect(onNavigate).toHaveBeenCalledTimes(1)
 

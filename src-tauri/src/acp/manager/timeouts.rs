@@ -27,6 +27,13 @@ use super::*;
 /// chat, the model list and a sign-in at the same time.
 const ANTIGRAVITY_INIT_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// `initialize` budget for codex-acp. The 2.x adapter starts the bundled
+/// `codex app-server` binary before it answers, and a first `npx` run also
+/// fetches that binary. A user's Windows log shows three Codex starts at once
+/// (a restored chat, a warm-up and a launcher pick); the first one hit the
+/// 30s default and the chat could not start.
+pub(super) const CODEX_INIT_TIMEOUT: Duration = Duration::from_secs(90);
+
 /// How long to wait for `config`'s agent to answer `initialize`. Precedence:
 /// `TROUPE_ACP_INIT_TIMEOUT_SECS` (env, operator/diagnostic; seconds, must be
 /// > 0) → a per-agent default for slow-starting agents → [`INIT_TIMEOUT`].
@@ -40,6 +47,10 @@ pub(super) fn initialize_timeout(config: &AgentConfig) -> Duration {
                 == Some(crate::acp::antigravity_agent::ANTIGRAVITY_ACP_CONFIG_ID)
             {
                 ANTIGRAVITY_INIT_TIMEOUT
+            } else if config.config_id.as_deref()
+                == Some(crate::acp::codex_agent::CODEX_ACP_CONFIG_ID)
+            {
+                CODEX_INIT_TIMEOUT
             } else {
                 INIT_TIMEOUT
             }

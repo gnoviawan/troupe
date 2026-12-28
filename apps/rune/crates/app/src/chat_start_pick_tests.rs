@@ -115,6 +115,23 @@ fn the_strip_starts_where_the_chat_runs() {
 }
 
 #[test]
+fn the_strip_names_the_computer_shown() {
+    let mut s = empty_chat("/w/alpha");
+    crate::settings_troupe_connect_tests::with_remote_fleet_target(&mut s);
+    let host = troupe_protocol::ws::AuthHost {
+        id: "host-remote-3".into(),
+        display_name: "Cloud Box".into(),
+        public_spki: "spki".into(),
+        generation: 1,
+    };
+    s.remote_hosts.upsert_host(&host, &[], 1).unwrap();
+    assert_eq!(strip(&s).current_computer_label, "This computer");
+
+    s.host_switcher.active_host_id = "host-remote-3".into();
+    assert_eq!(strip(&s).current_computer_label, "Cloud Box");
+}
+
+#[test]
 fn picking_where_the_chat_already_runs_sends_in_place() {
     let mut s = empty_chat("/w/alpha");
     s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
@@ -664,4 +681,18 @@ fn arming_another_agent_remembers_it_before_the_agent_list_loads() {
     let mut tx = rune::Tx::default();
     s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut tx);
     assert_eq!(last_selected_writes(&s), [json!({ "agentId": "cfg-b", "mode": "acp" })], "the pick is remembered anyway");
+}
+
+#[test]
+fn an_empty_chat_starting_again_elsewhere_says_so_in_its_field() {
+    let mut s = empty_chat("/w/alpha");
+    s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+    send(&mut s);
+    assert!(s.restart_pending("chat-1"));
+    s.draft_mut(&host()).edit = TextEdit::new("");
+    let view = |s: &State, _: &mut rune::Cx<State>| crate::chat_docks::bottom(s, s.tokens(), "chat-1", ui::composer::view::Place::Chat);
+    let mut rt = rune::Runtime::new(s, view, (800.0, 400.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    let shown: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(shown.iter().any(|t| t == crate::launch::STARTING), "{shown:?}");
 }

@@ -2748,6 +2748,84 @@
         "activeTabId": "term-1"
        },
        {
+        "type": "split",
+        "id": "s2",
+        "direction": "vertical",
+        "children": [
+         {
+          "type": "leaf",
+          "id": "b",
+          "tabs": [
+           {
+            "type": "editor",
+            "id": "edit-/b.ts",
+            "filePath": "/b.ts"
+           }
+          ],
+          "activeTabId": "edit-/b.ts"
+         },
+         {
+          "type": "leaf",
+          "id": "c",
+          "tabs": [
+           {
+            "type": "agent-chat",
+            "id": "chat-s9",
+            "sessionId": "s9",
+            "mountKey": "chat-s9"
+           }
+          ],
+          "activeTabId": "chat-s9"
+         }
+        ],
+        "sizes": [
+         40,
+         60
+        ]
+       }
+      ],
+      "sizes": [
+       30,
+       70
+      ]
+     },
+     "activePaneId": "c",
+     "fullscreenPaneId": null,
+     "agentLauncherPaneId": null,
+     "agentBrowserPaneId": null
+    }
+   }
+  ]
+ },
+ {
+  "store": "workspace",
+  "name": "move_only_tab_to_own_edge",
+  "initial": {
+   "activeProjectId": "",
+   "parkedTrees": {},
+   "root": {
+    "type": "split",
+    "id": "s1",
+    "direction": "horizontal",
+    "children": [
+     {
+      "type": "leaf",
+      "id": "a",
+      "tabs": [
+       {
+        "type": "terminal",
+        "id": "term-1",
+        "terminalId": "1"
+       }
+      ],
+      "activeTabId": "term-1"
+     },
+     {
+      "type": "split",
+      "id": "s2",
+      "direction": "vertical",
+      "children": [
+       {
         "type": "leaf",
         "id": "b",
         "tabs": [
@@ -2758,6 +2836,105 @@
          }
         ],
         "activeTabId": "edit-/b.ts"
+       },
+       {
+        "type": "leaf",
+        "id": "c",
+        "tabs": [
+         {
+          "type": "agent-chat",
+          "id": "chat-s9",
+          "sessionId": "s9",
+          "mountKey": "chat-s9"
+         }
+        ],
+        "activeTabId": "chat-s9"
+       }
+      ],
+      "sizes": [
+       40,
+       60
+      ]
+     }
+    ],
+    "sizes": [
+     30,
+     70
+    ]
+   },
+   "activePaneId": "c",
+   "fullscreenPaneId": null,
+   "agentLauncherPaneId": null,
+   "agentBrowserPaneId": null
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "moveTabToNewSplit",
+     "args": [
+      "chat-s9",
+      "c",
+      "c",
+      "left"
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "activeProjectId": "",
+     "parkedTrees": {},
+     "root": {
+      "type": "split",
+      "id": "s1",
+      "direction": "horizontal",
+      "children": [
+       {
+        "type": "leaf",
+        "id": "a",
+        "tabs": [
+         {
+          "type": "terminal",
+          "id": "term-1",
+          "terminalId": "1"
+         }
+        ],
+        "activeTabId": "term-1"
+       },
+       {
+        "type": "split",
+        "id": "s2",
+        "direction": "vertical",
+        "children": [
+         {
+          "type": "leaf",
+          "id": "b",
+          "tabs": [
+           {
+            "type": "editor",
+            "id": "edit-/b.ts",
+            "filePath": "/b.ts"
+           }
+          ],
+          "activeTabId": "edit-/b.ts"
+         },
+         {
+          "type": "leaf",
+          "id": "c",
+          "tabs": [
+           {
+            "type": "agent-chat",
+            "id": "chat-s9",
+            "sessionId": "s9",
+            "mountKey": "chat-s9"
+           }
+          ],
+          "activeTabId": "chat-s9"
+         }
+        ],
+        "sizes": [
+         40,
+         60
+        ]
        }
       ],
       "sizes": [
@@ -2765,7 +2942,327 @@
        70
       ]
      },
-     "activePaneId": "gone",
+     "activePaneId": "c",
+     "fullscreenPaneId": null,
+     "agentLauncherPaneId": null,
+     "agentBrowserPaneId": null
+    }
+   },
+   {
+    "event": {
+     "action": "moveTabToNewSplit",
+     "args": [
+      "chat-s9",
+      "c",
+      "c",
+      "right"
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "activeProjectId": "",
+     "parkedTrees": {},
+     "root": {
+      "type": "split",
+      "id": "s1",
+      "direction": "horizontal",
+      "children": [
+       {
+        "type": "leaf",
+        "id": "a",
+        "tabs": [
+         {
+          "type": "terminal",
+          "id": "term-1",
+          "terminalId": "1"
+         }
+        ],
+        "activeTabId": "term-1"
+       },
+       {
+        "type": "split",
+        "id": "s2",
+        "direction": "vertical",
+        "children": [
+         {
+          "type": "leaf",
+          "id": "b",
+          "tabs": [
+           {
+            "type": "editor",
+            "id": "edit-/b.ts",
+            "filePath": "/b.ts"
+           }
+          ],
+          "activeTabId": "edit-/b.ts"
+         },
+         {
+          "type": "leaf",
+          "id": "c",
+          "tabs": [
+           {
+            "type": "agent-chat",
+            "id": "chat-s9",
+            "sessionId": "s9",
+            "mountKey": "chat-s9"
+           }
+          ],
+          "activeTabId": "chat-s9"
+         }
+        ],
+        "sizes": [
+         40,
+         60
+        ]
+       }
+      ],
+      "sizes": [
+       30,
+       70
+      ]
+     },
+     "activePaneId": "c",
+     "fullscreenPaneId": null,
+     "agentLauncherPaneId": null,
+     "agentBrowserPaneId": null
+    }
+   },
+   {
+    "event": {
+     "action": "moveTabToNewSplit",
+     "args": [
+      "chat-s9",
+      "c",
+      "c",
+      "top"
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "activeProjectId": "",
+     "parkedTrees": {},
+     "root": {
+      "type": "split",
+      "id": "s1",
+      "direction": "horizontal",
+      "children": [
+       {
+        "type": "leaf",
+        "id": "a",
+        "tabs": [
+         {
+          "type": "terminal",
+          "id": "term-1",
+          "terminalId": "1"
+         }
+        ],
+        "activeTabId": "term-1"
+       },
+       {
+        "type": "split",
+        "id": "s2",
+        "direction": "vertical",
+        "children": [
+         {
+          "type": "leaf",
+          "id": "b",
+          "tabs": [
+           {
+            "type": "editor",
+            "id": "edit-/b.ts",
+            "filePath": "/b.ts"
+           }
+          ],
+          "activeTabId": "edit-/b.ts"
+         },
+         {
+          "type": "leaf",
+          "id": "c",
+          "tabs": [
+           {
+            "type": "agent-chat",
+            "id": "chat-s9",
+            "sessionId": "s9",
+            "mountKey": "chat-s9"
+           }
+          ],
+          "activeTabId": "chat-s9"
+         }
+        ],
+        "sizes": [
+         40,
+         60
+        ]
+       }
+      ],
+      "sizes": [
+       30,
+       70
+      ]
+     },
+     "activePaneId": "c",
+     "fullscreenPaneId": null,
+     "agentLauncherPaneId": null,
+     "agentBrowserPaneId": null
+    }
+   },
+   {
+    "event": {
+     "action": "moveTabToNewSplit",
+     "args": [
+      "chat-s9",
+      "c",
+      "c",
+      "bottom"
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "activeProjectId": "",
+     "parkedTrees": {},
+     "root": {
+      "type": "split",
+      "id": "s1",
+      "direction": "horizontal",
+      "children": [
+       {
+        "type": "leaf",
+        "id": "a",
+        "tabs": [
+         {
+          "type": "terminal",
+          "id": "term-1",
+          "terminalId": "1"
+         }
+        ],
+        "activeTabId": "term-1"
+       },
+       {
+        "type": "split",
+        "id": "s2",
+        "direction": "vertical",
+        "children": [
+         {
+          "type": "leaf",
+          "id": "b",
+          "tabs": [
+           {
+            "type": "editor",
+            "id": "edit-/b.ts",
+            "filePath": "/b.ts"
+           }
+          ],
+          "activeTabId": "edit-/b.ts"
+         },
+         {
+          "type": "leaf",
+          "id": "c",
+          "tabs": [
+           {
+            "type": "agent-chat",
+            "id": "chat-s9",
+            "sessionId": "s9",
+            "mountKey": "chat-s9"
+           }
+          ],
+          "activeTabId": "chat-s9"
+         }
+        ],
+        "sizes": [
+         40,
+         60
+        ]
+       }
+      ],
+      "sizes": [
+       30,
+       70
+      ]
+     },
+     "activePaneId": "c",
+     "fullscreenPaneId": null,
+     "agentLauncherPaneId": null,
+     "agentBrowserPaneId": null
+    }
+   },
+   {
+    "event": {
+     "action": "moveTabToNewSplit",
+     "args": [
+      "chat-s9",
+      "c",
+      "gone",
+      "left"
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "activeProjectId": "",
+     "parkedTrees": {},
+     "root": {
+      "type": "split",
+      "id": "s1",
+      "direction": "horizontal",
+      "children": [
+       {
+        "type": "leaf",
+        "id": "a",
+        "tabs": [
+         {
+          "type": "terminal",
+          "id": "term-1",
+          "terminalId": "1"
+         }
+        ],
+        "activeTabId": "term-1"
+       },
+       {
+        "type": "split",
+        "id": "s2",
+        "direction": "vertical",
+        "children": [
+         {
+          "type": "leaf",
+          "id": "b",
+          "tabs": [
+           {
+            "type": "editor",
+            "id": "edit-/b.ts",
+            "filePath": "/b.ts"
+           }
+          ],
+          "activeTabId": "edit-/b.ts"
+         },
+         {
+          "type": "leaf",
+          "id": "c",
+          "tabs": [
+           {
+            "type": "agent-chat",
+            "id": "chat-s9",
+            "sessionId": "s9",
+            "mountKey": "chat-s9"
+           }
+          ],
+          "activeTabId": "chat-s9"
+         }
+        ],
+        "sizes": [
+         40,
+         60
+        ]
+       }
+      ],
+      "sizes": [
+       30,
+       70
+      ]
+     },
+     "activePaneId": "c",
      "fullscreenPaneId": null,
      "agentLauncherPaneId": null,
      "agentBrowserPaneId": null
@@ -11908,6 +12405,166 @@
  },
  {
   "store": "workspace",
+  "name": "load_project_workspace_flattens_an_unwrapped_split",
+  "initial": {
+   "activeProjectId": "",
+   "parkedTrees": {},
+   "root": {
+    "type": "leaf",
+    "id": "p",
+    "tabs": [
+     {
+      "type": "terminal",
+      "id": "term-1",
+      "terminalId": "1"
+     }
+    ],
+    "activeTabId": "term-1"
+   },
+   "activePaneId": "p",
+   "fullscreenPaneId": null,
+   "agentLauncherPaneId": null,
+   "agentBrowserPaneId": null
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "loadProjectWorkspace",
+     "args": [
+      {
+       "type": "split",
+       "id": "s",
+       "direction": "horizontal",
+       "children": [
+        {
+         "type": "leaf",
+         "id": "a",
+         "tabs": [
+          {
+           "type": "editor",
+           "id": "edit-/a.ts",
+           "filePath": "/a.ts"
+          }
+         ],
+         "activeTabId": "edit-/a.ts"
+        },
+        {
+         "type": "split",
+         "id": "v",
+         "direction": "vertical",
+         "children": [
+          {
+           "type": "split",
+           "id": "inner",
+           "direction": "horizontal",
+           "children": [
+            {
+             "type": "leaf",
+             "id": "b",
+             "tabs": [
+              {
+               "type": "editor",
+               "id": "edit-/b.ts",
+               "filePath": "/b.ts"
+              }
+             ],
+             "activeTabId": "edit-/b.ts"
+            },
+            {
+             "type": "leaf",
+             "id": "c",
+             "tabs": [
+              {
+               "type": "terminal",
+               "id": "term-1",
+               "terminalId": "1"
+              }
+             ],
+             "activeTabId": "term-1"
+            }
+           ],
+           "sizes": [
+            25,
+            75
+           ]
+          }
+         ],
+         "sizes": [
+          100
+         ]
+        }
+       ],
+       "sizes": [
+        40,
+        60
+       ]
+      },
+      "c"
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "activeProjectId": "",
+     "parkedTrees": {},
+     "root": {
+      "type": "split",
+      "id": "s",
+      "direction": "horizontal",
+      "children": [
+       {
+        "type": "leaf",
+        "id": "a",
+        "tabs": [
+         {
+          "type": "editor",
+          "id": "edit-/a.ts",
+          "filePath": "/a.ts"
+         }
+        ],
+        "activeTabId": "edit-/a.ts"
+       },
+       {
+        "type": "leaf",
+        "id": "b",
+        "tabs": [
+         {
+          "type": "editor",
+          "id": "edit-/b.ts",
+          "filePath": "/b.ts"
+         }
+        ],
+        "activeTabId": "edit-/b.ts"
+       },
+       {
+        "type": "leaf",
+        "id": "c",
+        "tabs": [
+         {
+          "type": "terminal",
+          "id": "term-1",
+          "terminalId": "1"
+         }
+        ],
+        "activeTabId": "term-1"
+       }
+      ],
+      "sizes": [
+       40,
+       15,
+       44.99999999999999
+      ]
+     },
+     "activePaneId": "c",
+     "fullscreenPaneId": null,
+     "agentLauncherPaneId": null,
+     "agentBrowserPaneId": null
+    }
+   }
+  ]
+ },
+ {
+  "store": "workspace",
   "name": "sync_editor_tabs",
   "initial": {
    "activeProjectId": "",
@@ -12127,6 +12784,114 @@
          }
         ],
         "activeTabId": "chat-s1"
+       },
+       {
+        "type": "leaf",
+        "id": "b",
+        "tabs": [],
+        "activeTabId": null
+       }
+      ],
+      "sizes": [
+       50,
+       50
+      ]
+     },
+     "activePaneId": "a",
+     "fullscreenPaneId": null,
+     "agentLauncherPaneId": null,
+     "agentBrowserPaneId": null
+    }
+   }
+  ]
+ },
+ {
+  "store": "workspace",
+  "name": "sync_editor_tabs_with_stale_focus",
+  "initial": {
+   "activeProjectId": "",
+   "parkedTrees": {},
+   "root": {
+    "type": "split",
+    "id": "s1",
+    "direction": "horizontal",
+    "children": [
+     {
+      "type": "leaf",
+      "id": "a",
+      "tabs": [
+       {
+        "type": "terminal",
+        "id": "term-1",
+        "terminalId": "1"
+       },
+       {
+        "type": "editor",
+        "id": "edit-/x.ts",
+        "filePath": "/x.ts"
+       }
+      ],
+      "activeTabId": "term-1"
+     },
+     {
+      "type": "leaf",
+      "id": "b",
+      "tabs": [
+       {
+        "type": "editor",
+        "id": "edit-/y.ts",
+        "filePath": "/y.ts"
+       }
+      ],
+      "activeTabId": "edit-/y.ts"
+     }
+    ],
+    "sizes": [
+     50,
+     50
+    ]
+   },
+   "activePaneId": "gone",
+   "fullscreenPaneId": null,
+   "agentLauncherPaneId": null,
+   "agentBrowserPaneId": null
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "syncEditorTabs",
+     "args": [
+      [
+       "/new.ts"
+      ]
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "activeProjectId": "",
+     "parkedTrees": {},
+     "root": {
+      "type": "split",
+      "id": "s1",
+      "direction": "horizontal",
+      "children": [
+       {
+        "type": "leaf",
+        "id": "a",
+        "tabs": [
+         {
+          "type": "terminal",
+          "id": "term-1",
+          "terminalId": "1"
+         },
+         {
+          "type": "editor",
+          "id": "edit-/new.ts",
+          "filePath": "/new.ts"
+         }
+        ],
+        "activeTabId": "edit-/new.ts"
        },
        {
         "type": "leaf",
@@ -12390,6 +13155,208 @@
       ]
      },
      "activePaneId": "b",
+     "fullscreenPaneId": null,
+     "agentLauncherPaneId": null,
+     "agentBrowserPaneId": null
+    }
+   }
+  ]
+ },
+ {
+  "store": "workspace",
+  "name": "remap_terminal_tabs_overlapping",
+  "initial": {
+   "activeProjectId": "",
+   "parkedTrees": {},
+   "root": {
+    "type": "leaf",
+    "id": "p",
+    "tabs": [
+     {
+      "type": "terminal",
+      "id": "term-A",
+      "terminalId": "A"
+     },
+     {
+      "type": "terminal",
+      "id": "term-B",
+      "terminalId": "B"
+     },
+     {
+      "type": "editor",
+      "id": "edit-/x.ts",
+      "filePath": "/x.ts"
+     }
+    ],
+    "activeTabId": "term-A"
+   },
+   "activePaneId": "p",
+   "fullscreenPaneId": null,
+   "agentLauncherPaneId": null,
+   "agentBrowserPaneId": null
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "remapTerminalTabs",
+     "args": [
+      {
+       "A": "B",
+       "B": "C"
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "activeProjectId": "",
+     "parkedTrees": {},
+     "root": {
+      "type": "leaf",
+      "id": "p",
+      "tabs": [
+       {
+        "type": "terminal",
+        "id": "term-B",
+        "terminalId": "B"
+       },
+       {
+        "type": "terminal",
+        "id": "term-C",
+        "terminalId": "C"
+       },
+       {
+        "type": "editor",
+        "id": "edit-/x.ts",
+        "filePath": "/x.ts"
+       }
+      ],
+      "activeTabId": "term-B"
+     },
+     "activePaneId": "p",
+     "fullscreenPaneId": null,
+     "agentLauncherPaneId": null,
+     "agentBrowserPaneId": null
+    }
+   },
+   {
+    "event": {
+     "action": "remapTerminalTabs",
+     "args": [
+      {
+       "B": "C",
+       "C": "B"
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "activeProjectId": "",
+     "parkedTrees": {},
+     "root": {
+      "type": "leaf",
+      "id": "p",
+      "tabs": [
+       {
+        "type": "terminal",
+        "id": "term-C",
+        "terminalId": "C"
+       },
+       {
+        "type": "terminal",
+        "id": "term-B",
+        "terminalId": "B"
+       },
+       {
+        "type": "editor",
+        "id": "edit-/x.ts",
+        "filePath": "/x.ts"
+       }
+      ],
+      "activeTabId": "term-C"
+     },
+     "activePaneId": "p",
+     "fullscreenPaneId": null,
+     "agentLauncherPaneId": null,
+     "agentBrowserPaneId": null
+    }
+   },
+   {
+    "event": {
+     "action": "remapTerminalTabs",
+     "args": [
+      {
+       "B": "B"
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "activeProjectId": "",
+     "parkedTrees": {},
+     "root": {
+      "type": "leaf",
+      "id": "p",
+      "tabs": [
+       {
+        "type": "terminal",
+        "id": "term-C",
+        "terminalId": "C"
+       },
+       {
+        "type": "terminal",
+        "id": "term-B",
+        "terminalId": "B"
+       },
+       {
+        "type": "editor",
+        "id": "edit-/x.ts",
+        "filePath": "/x.ts"
+       }
+      ],
+      "activeTabId": "term-C"
+     },
+     "activePaneId": "p",
+     "fullscreenPaneId": null,
+     "agentLauncherPaneId": null,
+     "agentBrowserPaneId": null
+    }
+   },
+   {
+    "event": {
+     "action": "remapTerminalTabs",
+     "args": [
+      {
+       "B": "D",
+       "C": "D"
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "activeProjectId": "",
+     "parkedTrees": {},
+     "root": {
+      "type": "leaf",
+      "id": "p",
+      "tabs": [
+       {
+        "type": "terminal",
+        "id": "term-D",
+        "terminalId": "D"
+       },
+       {
+        "type": "editor",
+        "id": "edit-/x.ts",
+        "filePath": "/x.ts"
+       }
+      ],
+      "activeTabId": "term-D"
+     },
+     "activePaneId": "p",
      "fullscreenPaneId": null,
      "agentLauncherPaneId": null,
      "agentBrowserPaneId": null

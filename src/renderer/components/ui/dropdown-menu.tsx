@@ -10,6 +10,7 @@ import {
   MENU_ITEM_CLASS,
   MENU_LABEL_CLASS,
   MENU_MOTION_CLASS,
+  MENU_PICKED_CLASS,
   MENU_SEPARATOR_CLASS,
   MENU_SHORTCUT_CLASS,
   MENU_SUB_TRIGGER_OPEN_CLASS
@@ -143,6 +144,25 @@ const DropdownMenuRadioItem = React.forwardRef<
 ))
 DropdownMenuRadioItem.displayName = DropdownMenuPrimitive.RadioItem.displayName
 
+/**
+ * A radio row picked by its fill, with no tick (docs/design/menus.md), as
+ * `ContextMenuRadioItem`. `DropdownMenuRadioItem` keeps its tick for the
+ * menus that already use it.
+ */
+const DropdownMenuPickItem = React.forwardRef<
+  React.ElementRef<typeof DropdownMenuPrimitive.RadioItem>,
+  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.RadioItem>
+>(({ className, children, ...props }, ref) => (
+  <DropdownMenuPrimitive.RadioItem
+    ref={ref}
+    className={cn(MENU_ITEM_CLASS, MENU_PICKED_CLASS, className)}
+    {...props}
+  >
+    {children}
+  </DropdownMenuPrimitive.RadioItem>
+))
+DropdownMenuPickItem.displayName = 'DropdownMenuPickItem'
+
 const DropdownMenuLabel = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.Label>,
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Label> & {
@@ -181,6 +201,7 @@ export {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuPickItem,
   DropdownMenuPortal,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,

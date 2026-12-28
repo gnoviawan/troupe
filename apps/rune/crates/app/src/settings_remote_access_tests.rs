@@ -549,7 +549,7 @@ fn add_a_device_sign_in_with_github_shows_the_host_link() {
         true
     });
     redraw(&mut rt);
-    assert!(shows(&rt, "Turn on Reachable through Troupe Connect first."));
+    assert!(shows(&rt, "Turn on Share this computer first."));
     tap(&mut rt, "remote-access-github-blocked-change");
     assert!(!rt.state.remote_access.sheet_open);
     assert!(rt.state.remote_access_pulsing(anchor::REACHABLE));
@@ -580,7 +580,7 @@ fn not_set_up_a_change_for_sharing_lands_on_set_up() {
     });
     redraw(&mut rt);
     assert_eq!(status_title(&rt), "Remote access is off");
-    assert!(shows(&rt, "Turn on Reachable through Troupe Connect first."));
+    assert!(shows(&rt, "Turn on Share this computer first."));
     tap(&mut rt, "remote-access-github-blocked-change");
     rt.update_if(|s, tx| {
         let now = s.now;
@@ -623,8 +623,28 @@ fn search_for_a_moved_row_opens_advanced_on_it() {
     assert_eq!(hits[0].entry.reveal, Some(ADVANCED));
     let hits = model::settings::search::search("tunnel", &index);
     assert_eq!((hits[0].entry.page, hits[0].entry.reveal), (PAGE, Some(ADVANCED)));
-    let hits = model::settings::search::search("reachable", &index);
+    let hits = model::settings::search::search("same wi-fi", &index);
+    assert_eq!((hits[0].entry.anchor, hits[0].entry.reveal), (Some(anchor::LAN), Some(ADVANCED)));
+    let hits = model::settings::search::search("ask before a new device", &index);
+    assert_eq!((hits[0].entry.anchor, hits[0].entry.reveal), (Some(anchor::DEVICE_APPROVAL), None));
+    let hits = model::settings::search::search("share this computer", &index);
     assert_eq!((hits[0].entry.anchor, hits[0].entry.reveal), (Some(anchor::REACHABLE), None), "the Share switch is in the hero");
+    let hits = model::settings::search::search("reachable", &index);
+    assert_eq!((hits[0].entry.anchor, hits[0].entry.reveal), (Some(anchor::REACHABLE), None), "old keyword still finds the Share switch");
+}
+
+#[test]
+fn hero_shared_shows_macos_lifetime_note_only_while_shared() {
+    let shared = page(|s| {
+        signed_in(s);
+        linked(s, true);
+    });
+    assert_eq!(
+        text_of(&shared, "remote-access-status-lifetime").as_deref(),
+        Some("Closing the window keeps sharing on Mac. Quit Troupe stops sharing, and sleep pauses remote access.")
+    );
+    let off = page(|s| named(s, false, false));
+    assert_eq!(text_of(&off, "remote-access-status-lifetime"), None);
 }
 
 /// Every element inside the panel keyed `panel` stays within its left and right edges.

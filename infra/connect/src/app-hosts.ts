@@ -15,11 +15,13 @@ import {
   sha256B64Url,
   verifyP256Transcript
 } from './crypto'
+import { ownerHashFor } from './owner-hash'
 import {
   HostKeyConflictError,
   HostLimitExceededError,
   HostOwnershipConflictError
 } from './store-core'
+import { recordConnectEvent } from './telemetry'
 import {
   type AdvertisedRouteKind,
   type AdvertisedRouteRecord,
@@ -402,12 +404,14 @@ export async function handleHostLink(
 
       const entitlement = rt.store.getEntitlement(user.githubUserId, rt.config.defaultMaxHosts)
       const allHosts = rt.store.listHostsForUser(user.githubUserId)
+      recordConnectEvent(rt, 'connect_host_linked', user.githubUserId)
       return jsonResponse(request, 200, {
         hostId,
         hostLinkToken,
         issuerPublicSpki: rt.issuerPublicSpki,
         githubUserId: user.githubUserId,
         githubLogin: user.githubLogin,
+        ownerHash: await ownerHashFor(rt.config, user.githubUserId),
         managedHostname,
         managedTunnelToken,
         entitlement: {
@@ -548,7 +552,8 @@ export async function handleHostHeartbeat(
     return jsonResponse(request, 200, {
       ok: true,
       managedHostname: updated.e2eeOnly ? null : managedHostname,
-      managedTunnelToken: updated.e2eeOnly ? null : managedTunnelToken
+      managedTunnelToken: updated.e2eeOnly ? null : managedTunnelToken,
+      ownerHash: await ownerHashFor(rt.config, updated.githubUserId)
     })
   })
 }
@@ -732,6 +737,7 @@ export async function handleApproveHostRequest(
         case 'code_invalid':
           return jsonResponse(request, 400, { error: 'Code does not match', code: 'CODE_INVALID' })
         case 'approved':
+          recordConnectEvent(rt, 'connect_host_linked', user.githubUserId)
           return jsonResponse(request, 200, { ok: true, hostId: res.hostId })
       }
     } catch (err) {
@@ -767,7 +773,8 @@ export async function handleGetHostRequest(
       hostLinkToken: token,
       issuerPublicSpki: rt.issuerPublicSpki,
       githubUserId: reqRecord.approvedGithubUserId,
-      githubLogin: user?.githubLogin ?? reqRecord.targetGithubLogin
+      githubLogin: user?.githubLogin ?? reqRecord.targetGithubLogin,
+      ownerHash: await ownerHashFor(rt.config, reqRecord.approvedGithubUserId)
     })
   }
   return jsonResponse(request, 200, { status: reqRecord.status })

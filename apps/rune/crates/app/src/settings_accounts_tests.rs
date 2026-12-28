@@ -872,6 +872,7 @@ fn making_an_account_default_restarts_follower_project_chats_only() {
             send: ui::composer::Send::Text {
                 text: String::new(),
             },
+            saved: None,
         };
         // p-a is pinned to "work" in claude(); p-b and p-c follow the global default.
         s.install_launched_chat(
@@ -1016,6 +1017,7 @@ fn a_failed_make_default_does_not_restart_follower_chats() {
             send: ui::composer::Send::Text {
                 text: String::new(),
             },
+            saved: None,
         };
         s.install_launched_chat("chat-follower", "agent-b", &launch);
         s.session.workspace.step(model::workspace::Event::AddAgentChatTab(

@@ -54,6 +54,10 @@ fn effective_bind_mode_for_start(
 mod server_main_tests;
 
 fn main() -> ExitCode {
+    termul_manager_lib::telemetry::crash::install_panic_hook(|panic| {
+        error!("[PANIC] {}", panic.log_line());
+    });
+    termul_manager_lib::telemetry::mark_process_start();
     // Marks this process as the headless server. Windows agent spawns read it
     // to hide browser login (`NO_BROWSER=1`). Desktop builds never set it.
     for name in brand_env::names("SERVER") {
@@ -468,7 +472,7 @@ fn main() -> ExitCode {
                 return ExitCode::from(1);
             }
         };
-        let persistence = match SessionPersistence::open(sessions_dir).await {
+        let persistence = match SessionPersistence::open(sessions_dir.clone()).await {
             Ok(persistence) => persistence,
             Err(error) => {
                 error!("troupe-server: failed to open sessions store: {error}");
@@ -556,6 +560,7 @@ fn main() -> ExitCode {
         let (antigravity_limit, antigravity_limit_inbox) =
             termul_manager_lib::antigravity_limit::AntigravityLimitHandle::channel();
         let orchestrator_wake = termul_manager_lib::orchestrator::wake_sink();
+        let crew_rooms = termul_manager_lib::crew::rooms::RoomsSink::new();
         let acp = Arc::new(
             AcpManager::with_persistence_and_host_agents(
                 vec![
@@ -564,6 +569,7 @@ fn main() -> ExitCode {
                     codex_limit.sink(),
                     antigravity_limit.sink(),
                     orchestrator_wake.clone(),
+                    crew_rooms.clone(),
                 ],
                 Arc::clone(&persistence),
                 claude_agent,
@@ -732,6 +738,28 @@ fn main() -> ExitCode {
             sweep_roots,
             tokio::runtime::Handle::current(),
         );
+        // The Crew record: members, groups and their home folders, in the
+        // same state dir as the orchestrator settings.
+        let crew_store = termul_manager_lib::crew::install(
+            &cfg.service_account_state_dir(),
+            Arc::clone(&ws_relay),
+        );
+        termul_manager_lib::crew::rooms::install(
+            &cfg.service_account_state_dir(),
+            Arc::clone(&acp),
+            Arc::clone(&ws_relay),
+            crew_rooms,
+        );
+        termul_manager_lib::crew::follow_up::resume_queued(
+            &acp,
+            &ws_relay,
+            &crew_store,
+            &tokio::runtime::Handle::current(),
+        );
+        termul_manager_lib::crew::rule_uses::save_regularly(
+            &crew_store,
+            &tokio::runtime::Handle::current(),
+        );
         // The standalone binary owns its interactive PTYs and kills them only
         // after Axum drains. Desktop shared-live passes its existing manager and
         // never reaches that cleanup path.
@@ -753,6 +781,7 @@ fn main() -> ExitCode {
         // The `/canvas/<id>/` figcraft bundle route rides the same web router,
         // same-origin; there is no separate listener to start here.
         termul_manager_lib::canvas::static_server::log_bundle_status();
+        tokio::task::spawn_blocking(termul_manager_lib::web::search_api::warn_if_rg_missing);
         // Opt-in self-update loop (default off): enablement + channel +
         // interval resolve via `resolve_update_settings` — the
         // `server-config.json` file written by onboarding wins over the
@@ -765,6 +794,22 @@ fn main() -> ExitCode {
         if !launch.desktop {
             spawn_periodic_update_loop(&data_paths.state_dir);
         }
+        let telemetry = termul_manager_lib::telemetry::start(
+            &data_paths.state_dir,
+            &sessions_dir,
+            if launch.desktop {
+                termul_manager_lib::telemetry::catalog::Surface::Desktop
+            } else {
+                termul_manager_lib::telemetry::catalog::Surface::Server
+            },
+            server_config_file::telemetry_config(&data_paths.state_dir)
+                .is_some_and(|config| !config.enabled),
+        );
+        if !launch.desktop {
+            telemetry.print_notice_if_unrecorded();
+        }
+        tokio::spawn(telemetry.run());
+        termul_manager_lib::telemetry::crash::test_panic_if_requested();
         match serve(
             acp,
             pty,

@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const navigate = vi.hoisted(() => vi.fn())
 
+const chatOpenAsked = vi.hoisted(() => vi.fn())
+
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
+vi.mock('@/lib/chat-open-timing', () => ({ chatOpenAsked }))
 
 import { setRouterNavigate } from '@/lib/router-navigate'
 import { mockSessionIndexEntry } from '@/lib/test-utils/acp'
@@ -14,6 +17,7 @@ import {
   leaveQuickChatView,
   noProjectChatKind,
   openNoProjectChat,
+  openNoProjectHistoryChat,
   showNoProjectChat,
   showQuickChatLauncher
 } from './no-project-chat'
@@ -21,6 +25,7 @@ import {
 describe('no-project-chat', () => {
   beforeEach(() => {
     navigate.mockReset()
+    chatOpenAsked.mockReset()
     setRouterNavigate(navigate)
     window.location.hash = '#/'
     useQuickChatStore.setState({ view: { mode: 'closed' } })
@@ -30,6 +35,7 @@ describe('no-project-chat', () => {
       sessionIndex: [
         mockSessionIndexEntry({ id: 'q', projectId: '__unassigned__', kind: 'quick' }),
         mockSessionIndexEntry({ id: 'old', projectId: '__unassigned__' }),
+        mockSessionIndexEntry({ id: 'ada', projectId: '', kind: 'crew' }),
         mockSessionIndexEntry({ id: 'p', projectId: 'p1' })
       ]
     })
@@ -39,6 +45,7 @@ describe('no-project-chat', () => {
     const state = useAcpStore.getState()
     expect(noProjectChatKind(state, 'q')).toBe('quick')
     expect(noProjectChatKind(state, 'old')).toBe('older')
+    expect(noProjectChatKind(state, 'ada')).toBe('quick')
     expect(noProjectChatKind(state, 'p')).toBeNull()
     expect(noProjectChatKind(state, 'unknown')).toBeNull()
   })
@@ -53,6 +60,14 @@ describe('no-project-chat', () => {
       sessionId: 'old',
       readOnly: true
     })
+  })
+
+  it('times a chat opened from a list, not one a route brings back', () => {
+    useAcpStore.setState({ openHistorySession: vi.fn(async () => undefined) })
+    openNoProjectChat('q', 'ChatRoute')
+    expect(chatOpenAsked).not.toHaveBeenCalled()
+    openNoProjectHistoryChat('q', 'quick', 'rail')
+    expect(chatOpenAsked.mock.calls).toEqual([['q']])
   })
 
   it('leaves an open SSH workspace when showing a quick or older chat', () => {

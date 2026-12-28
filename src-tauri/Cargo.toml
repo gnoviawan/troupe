@@ -94,6 +94,8 @@ serde_json = { version = "1", features = ["raw_value"] }
 # The /ws and /terminal/ws wire types, shared with the Rune client.
 troupe-protocol = { path = "../crates/troupe-protocol" }
 troupe-update = { path = "../crates/troupe-update" }
+# cmdk's command-score, so file name search ranks as the client menus do.
+troupe-fuzzy = { path = "../crates/troupe-fuzzy" }
 # Derives JSON Schemas from the serde types for the OpenAPI spec (web::openapi);
 # already in the tree via rmcp.
 schemars = "1"
@@ -138,7 +140,7 @@ futures-concurrency = "7"
 #    0.14.0, so the feature flags are dropped.
 #  - 1.3.0 adds Unix process-group teardown on ChildGuard drop and correct EOF
 #    handling, improving agent-subprocess reliability on all platforms.
-agent-client-protocol = { version = "1.3", features = ["unstable_auth_methods", "unstable_elicitation"] }
+agent-client-protocol = { version = "1.3", features = ["unstable_auth_methods", "unstable_elicitation", "unstable_end_turn_token_usage"] }
 
 # rmcp (Rust MCP SDK). Two consumers in this crate:
 #  1. `src/acp/mcp_probe.rs` — on-demand CLIENT probe (`initialize` + `tools/list`
@@ -395,6 +397,24 @@ winapi = { version = "0.3", features = [
 
 
 
+
+# File and line tables for our own code, nothing for third-party crates, so
+# `target/` stays small. Backtraces still name file:line in our code. For a
+# debugger that must show variables, pass
+# `--config 'profile.dev.debug="full"'` to cargo.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Ours, but outside this workspace, so "*" matches them.
+[profile.dev.package.troupe-fuzzy]
+debug = "line-tables-only"
+[profile.dev.package.troupe-protocol]
+debug = "line-tables-only"
+[profile.dev.package.troupe-update]
+debug = "line-tables-only"
 
 # figcraft's craft-pdf needs craft-libs' vendored krilla 0.8.2 (print colour, optional content,
 # unwind without abort). A dependency's own [patch] does not apply here, so it is repeated; keep the

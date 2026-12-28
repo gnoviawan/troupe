@@ -16,7 +16,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
     let t = theme::tokens("termul", true);
     let hooks = Hooks::<S>::default();
     if s.thought {
-        thought_prose(t, "think", &s.text, s.streaming, &hooks)
+        thought_prose(t, "think", &s.text, s.streaming, &hooks, false)
     } else {
         prose(t, "reply", &s.text, s.streaming, &hooks)
     }

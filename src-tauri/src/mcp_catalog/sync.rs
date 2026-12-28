@@ -899,3 +899,8 @@ impl McpCatalogService {
         }
     }
 }
+
+// A child of this module, for its private steps.
+#[cfg(test)]
+#[path = "sync_props_tests.rs"]
+mod props_tests;

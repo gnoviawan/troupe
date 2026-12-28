@@ -56,12 +56,19 @@ export function RailTooltip({
 }: RailTooltipProps): React.JSX.Element {
   const collapsed = useRailCollapsed()
   return (
-    <Tooltip>
+    // Expanded, a row's controls sit side by side and the tooltip opens over
+    // the next one ("More actions" over the gear and +). It closes as the
+    // pointer leaves its control, never held open by a move across it, and
+    // takes no pointer events, so the control under it gets the hover.
+    <Tooltip disableHoverableContent={!collapsed}>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
       {collapsed ? (
         <RailHoverTooltipContent label={label} hint={hint} shortcut={shortcut} />
       ) : (
-        <TooltipContent side={side} className="flex flex-col gap-0.5 px-2.5 py-1.5 text-xs">
+        <TooltipContent
+          side={side}
+          className="pointer-events-none flex flex-col gap-0.5 px-2.5 py-1.5 text-xs"
+        >
           <span className="text-popover-foreground">{label}</span>
           {(hint ?? shortcut) && <span className="text-muted-foreground">{hint ?? shortcut}</span>}
         </TooltipContent>

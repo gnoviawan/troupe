@@ -300,3 +300,7 @@ fn derive_host_config(
 #[cfg(test)]
 #[path = "entries_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "entries_props_tests.rs"]
+mod props_tests;

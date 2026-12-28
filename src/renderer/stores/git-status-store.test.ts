@@ -1087,3 +1087,85 @@ describe('git-status-store diffErrors', () => {
     expect(useGitStatusStore.getState().diffErrors[key]).toBeUndefined()
   })
 })
+
+describe('git-status-store answers out of order', () => {
+  /** Two reads of the same thing: the newer answer arrives first, then the old one. */
+  async function oldAnswerLast(
+    call: ReturnType<typeof vi.fn>,
+    read: () => Promise<void>,
+    older: unknown,
+    newer: unknown
+  ) {
+    const answers: Array<{ take: (value: unknown) => void; fail: (error: Error) => void }> = []
+    call.mockImplementation(() => new Promise((take, fail) => answers.push({ take, fail })))
+    const first = read()
+    const second = read()
+    answers[1].take(newer)
+    await second
+    if (older instanceof Error) answers[0].fail(older)
+    else answers[0].take(older)
+    await first
+  }
+  const stash = (message: string) => [{ index: 0, name: 'stash@{0}', message }]
+  const store = () => useGitStatusStore.getState()
+
+  it('keeps the newer stash list', async () => {
+    const read = () => store().fetchStashes(CWD)
+    await oldAnswerLast(gitApi.stashList, read, stash('old'), stash('new'))
+    expect(Object.values(store().stashes)).toEqual([stash('new')])
+  })
+
+  it('takes the older stash list when the newer read failed', async () => {
+    const answers: Array<{ take: (value: unknown) => void; fail: (error: Error) => void }> = []
+    gitApi.stashList.mockImplementation(
+      () => new Promise((take, fail) => answers.push({ take, fail }))
+    )
+    const reads = [store().fetchStashes(CWD), store().fetchStashes(CWD)]
+    answers[1].fail(new Error('no'))
+    await reads[1]
+    answers[0].take(stash('only'))
+    await reads[0]
+    expect(Object.values(store().stashes)).toEqual([stash('only')])
+  })
+
+  it.each([
+    'stashDrop',
+    'stashPop'
+  ] as const)('ignores a stash list from before a %s that has finished', async (write) => {
+    const answers: Array<(value: unknown) => void> = []
+    gitApi.stashList.mockImplementation(() => new Promise((take) => answers.push(take)))
+    const early = store().fetchStashes(CWD)
+    const writing = store()[write](CWD, 0)
+    await vi.waitFor(() => expect(answers).toHaveLength(2))
+    answers[0](stash('before'))
+    await early
+    expect(Object.values(store().stashes)).toEqual([])
+    answers[1](stash('after'))
+    await writing
+    expect(Object.values(store().stashes)).toEqual([stash('after')])
+  })
+
+  it('keeps the newer branch list', async () => {
+    const read = () => store().fetchBranches(CWD)
+    await oldAnswerLast(gitApi.branchList, read, ['old'], ['new'])
+    expect(Object.values(store().branches)).toEqual([['new']])
+  })
+
+  it.each([
+    { added: 1, removed: 0 },
+    new Error('late')
+  ])('keeps the newer line counts when the old answer is %s', async (older) => {
+    vi.useFakeTimers()
+    const unwatch = store().watchDiffStat(CWD)
+    const read = () => {
+      // The throttle lets one read through per 30 s.
+      vi.advanceTimersByTime(31_000)
+      return store().refreshDiffStat(CWD)
+    }
+    await oldAnswerLast(gitApi.getDiffStat, read, older, { added: 2, removed: 0 })
+    expect(Object.values(store().diffStats)).toEqual([{ added: 2, removed: 0 }])
+    expect(Object.values(store().errors).some((errors) => errors.diffStat)).toBe(false)
+    unwatch()
+    vi.useRealTimers()
+  })
+})

@@ -1,0 +1,197 @@
+//! The `chat` node: one turn in a crew member's own home chat. The engine
+//! knows only [`MemberChats`]; `crew::routine_chat` is the host's.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::future::BoxFuture;
+use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
+
+use super::nodes::{render_text, NodeError, NodeScope};
+use super::Engine;
+use crate::acp::config::AgentConfig;
+use crate::automation::events::arrived_text;
+use crate::automation::initiative::{Hire, PlanReading, StartOutcome};
+use crate::automation::model::{
+    AutomationChanged, AutomationId, Node, NodeId, NodeKind, Run, RunId, Template,
+};
+use crate::automation::scope::Scope;
+use crate::crew::model::MemberId;
+
+pub(super) const UNAVAILABLE: &str = "routines_unavailable";
+pub(super) const MEMBER_GONE: &str = "member_gone";
+const PAUSED: &str = "paused";
+const MEMBER_BUSY: &str = "member_busy";
+const STILL_WORKING: &str = "still_working";
+
+/// Crew members' home chats, as a routine uses them.
+pub trait MemberChats: Send + Sync {
+    /// The member's home folder; `None` when no such member is on the crew
+    /// or the folder is unusable.
+    fn home(&self, member: &MemberId) -> Option<PathBuf>;
+
+    /// Whether the host may start no turn for the member now.
+    fn paused(&self, member: &MemberId) -> bool;
+
+    /// Whose look it is; `None` when no such member is on the crew.
+    fn looker(&self, member: &MemberId) -> Option<Looker>;
+
+    /// What the member keeps about its work. Reads files: call it where
+    /// blocking is fine.
+    fn notes(&self, member: &MemberId) -> Notes;
+
+    /// What `agent_id` starts from; `None` when it is not installed here.
+    fn agent(&self, agent_id: &str) -> Option<AgentConfig>;
+
+    /// How full the plan is that `agent` runs on; `None` when it cannot be
+    /// read.
+    fn plan_used<'a>(&'a self, agent: &'a AgentConfig) -> BoxFuture<'a, Option<PlanReading>>;
+
+    /// Whether the chat that is the home chat of `hire` when this is called
+    /// holds the turn `turn_id`: never [`StartOutcome::Sent`].
+    fn find_turn(&self, hire: &Hire, turn_id: String) -> BoxFuture<'static, StartOutcome>;
+
+    /// Starts one turn in the member's home chat, opening the chat first
+    /// when needed, and waits for the turn to end. `started` gets the chat
+    /// once the member's agent took the turn. `cancel` stops the wait and
+    /// the turn.
+    fn post(
+        &self,
+        member: &MemberId,
+        post: RoutinePost,
+        started: TurnStarted,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'_, Result<RoutineTurn, RoutinePostError>>;
+}
+
+/// The member a look thinks for.
+#[derive(Debug, Clone)]
+pub struct Looker {
+    pub hire: Hire,
+    pub name: String,
+    pub agent_id: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Notes {
+    /// The start of ROLE.md.
+    pub role: String,
+    /// The end of MEMORY.md.
+    pub memory: String,
+}
+
+/// Called with the chat id as soon as a turn runs in it.
+pub type TurnStarted = Box<dyn FnOnce(&str) + Send>;
+
+#[derive(Debug, Clone)]
+pub struct RoutinePost {
+    pub run_id: RunId,
+    pub routine_id: AutomationId,
+    pub routine_name: String,
+    pub text: String,
+    /// How long the turn may take once it started.
+    pub timeout: Duration,
+}
+
+#[derive(Debug, Clone)]
+pub struct RoutineTurn {
+    pub chat_id: String,
+    pub summary: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RoutinePostError {
+    /// The member or the crew is paused.
+    Paused,
+    /// The chat never became free.
+    Busy,
+    MemberGone,
+    /// The chat could not take the turn; the reason is safe to show.
+    Unavailable(&'static str),
+    /// The turn still runs; it is left alone.
+    TimedOut,
+    /// The run was cancelled, and the turn with it if one had started.
+    Cancelled,
+}
+
+/// Records the chat on the run and tells watchers, so a run links to its chat
+/// while it works and after a crash.
+fn record_start(engine: &Engine, run: &Run, project_id: &str) -> TurnStarted {
+    let store = Arc::clone(&engine.store);
+    let changes = engine.changes.clone();
+    let run_id = run.id.clone();
+    let change = AutomationChanged {
+        project_id: project_id.to_string(),
+        automation_id: Some(run.automation_id.clone()),
+        proposed: false,
+        proposed_by: None,
+    };
+    Box::new(move |chat_id: &str| {
+        if let Err(error) = store.set_conversation(&run_id, chat_id) {
+            log::warn!("[Automation] chat of run {run_id} not recorded: {error}");
+        }
+        let _ = changes.send(change);
+    })
+}
+
+pub(super) async fn run(
+    scope: &NodeScope<'_>,
+    message: &Template,
+    timeout_ms: u64,
+) -> Result<Value, NodeError> {
+    let engine = scope.run.engine;
+    let run = scope.run.run;
+    let Some(chats) = engine.member_chats.clone() else {
+        return Err(NodeError::failed(UNAVAILABLE));
+    };
+    // Validation keeps chat nodes out of projects; a graph that got past it
+    // must still never reach a chat.
+    let Some(member) = Scope::member(scope.run.project_id) else {
+        return Err(NodeError::failed("chat_outside_crew"));
+    };
+    let mut text = render_text(message, &scope.render_context(None))?;
+    if let Some(event) = &run.event {
+        text.push_str("\n\n");
+        text.push_str(&arrived_text(event));
+    }
+    let routine_name = match engine.store.get(&run.automation_id) {
+        Ok(Some(automation)) => automation.name,
+        // Deleted since the run started: its cancel is on the way.
+        Ok(None) => return Err(NodeError::Cancelled),
+        Err(error) => {
+            log::error!("[Automation] run {} routine unreadable: {error}", run.id);
+            return Err(NodeError::failed("routine_unreadable"));
+        }
+    };
+    let post = RoutinePost {
+        run_id: run.id.clone(),
+        routine_id: run.automation_id.clone(),
+        routine_name,
+        text,
+        timeout: Duration::from_millis(timeout_ms),
+    };
+    let started = record_start(engine, run, scope.run.project_id);
+    let cancel = scope.run.cancel.clone();
+    match chats.post(&member, post, started, cancel).await {
+        Ok(turn) => Ok(json!({ "chat_id": turn.chat_id, "summary": turn.summary })),
+        Err(RoutinePostError::Paused) => Err(NodeError::Skipped(PAUSED)),
+        Err(RoutinePostError::Busy) => Err(NodeError::Skipped(MEMBER_BUSY)),
+        Err(RoutinePostError::MemberGone) => Err(NodeError::failed(MEMBER_GONE)),
+        Err(RoutinePostError::Unavailable(reason)) => Err(NodeError::failed(reason)),
+        Err(RoutinePostError::TimedOut) => Err(NodeError::failed(STILL_WORKING)),
+        Err(RoutinePostError::Cancelled) => Err(NodeError::Cancelled),
+    }
+}
+
+/// What the last `chat` node of `nodes` (in walk order) reported.
+pub(super) fn summary(nodes: &[&Node], outputs: &HashMap<NodeId, Value>) -> Option<String> {
+    nodes
+        .iter()
+        .rev()
+        .filter(|node| node.spec.kind() == NodeKind::Chat)
+        .find_map(|node| outputs.get(&node.id)?["summary"].as_str())
+        .map(str::to_string)
+}

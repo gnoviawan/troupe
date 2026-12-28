@@ -36,9 +36,9 @@ const CAS_FAILED: &str = "STORE_CAS_FAILED";
 const FORBIDDEN: &str = "forbidden";
 
 /// The ops a view-only connection keeps on this device when the host refuses them: how the Rail
-/// is folded, not what it holds (`isDeviceOnlyOp` in `sidebar-layout-sync.ts`).
+/// is folded and viewed, not what it holds (`isDeviceOnlyOp` in `sidebar-layout-sync.ts`).
 pub(crate) fn is_device_only(op: &Op) -> bool {
-    matches!(op, Op::SetCollapsed { .. } | Op::SetShowAll { .. } | Op::FoldProjects { .. } | Op::SetFocusMode { .. })
+    matches!(op, Op::SetCollapsed { .. } | Op::SetShowAll { .. } | Op::FoldProjects { .. } | Op::SetFocusMode { .. } | Op::SetView { .. })
 }
 
 /// Waits (seconds) before a read or import that did not land is tried again; the last repeats.
@@ -530,10 +530,16 @@ impl State {
 
     fn sidebar_write(&mut self, next: Layout, write: Write) {
         self.session.sidebar.writing = true;
-        let value = persistence::stored(json!(next));
-        let payload = json!({ "key": KEY, "value": value, "expected": self.session.sidebar.expected });
-        // A `shared/cas` write needs a `commandId`: the ledgered path mints one, and a resend
-        // after a dropped socket reuses it.
+        // Numbers as `JSON.stringify` writes them: the host compares React's `expected` with this.
+        let value = persistence::js_numbers(persistence::stored(json!(next)));
+        // The host refuses a `shared/cas` write whose payload has no `commandId`. The ledgered
+        // path resends this payload as it is after a dropped socket, so a resend keeps the id.
+        let payload = json!({
+            "key": KEY,
+            "value": value,
+            "expected": self.session.sidebar.expected,
+            "commandId": crate::ids::uuid(),
+        });
         self.command(WsRequestType::StoreWrite, payload, Pending::WriteSidebarLayout(Box::new((next, write))));
     }
 
@@ -549,7 +555,7 @@ impl State {
         self.session.sidebar.writing = false;
         match (result, write) {
             (Ok(reply), write) => {
-                let stored = reply.as_ref().and_then(|r| r.get("value")).cloned().unwrap_or_else(|| persistence::stored(json!(next)));
+                let stored = reply.as_ref().and_then(|r| r.get("value")).cloned().unwrap_or_else(|| persistence::js_numbers(persistence::stored(json!(next))));
                 let sync = &mut self.session.sidebar;
                 sync.layout = Some(next);
                 sync.expected = stored;
@@ -743,3 +749,7 @@ impl State {
 #[cfg(test)]
 #[path = "sidebar_sync_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sidebar_sync_props_tests.rs"]
+mod props_tests;

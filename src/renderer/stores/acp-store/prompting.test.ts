@@ -97,6 +97,11 @@ vi.mock('@/stores/workspace-store', () => {
   return {
     getAllLeafPanes,
     findPaneContainingTab,
+    getAllTreeRoots: ({ root }: { root: PaneNodeLike }): PaneNodeLike[] => [root],
+    getAgentChatSessionIdsInAllTrees: ({ root }: { root: PaneNodeLike }): Set<string> =>
+      new Set(
+        getAllLeafPanes(root).flatMap((leaf) => leaf.tabs?.flatMap((t) => t.sessionId ?? []) ?? [])
+      ),
     agentChatTabId: (sessionId: string) => `chat-${sessionId}`,
     useWorkspaceStore: {
       getState: () => ({
@@ -175,6 +180,7 @@ import { lastOwnUserPromptBlocks, normalizeUserMessageBlocks } from './helpers'
 import { forgetHostReports } from './host-session-reports'
 import { flushNextQueuedPrompt, runPromptTurn } from './slices/prompt'
 import { _resetLandedSteersForTesting, takeParkedSteers } from './slices/prompt-steer'
+import { dropSessionBookkeeping } from './slices/transcript'
 import { deferred, FRESH, flushTurnEnd, seedSession } from './testkit'
 
 // GitHub links, host reports, busy-queue retries and turn-end tracking live
@@ -1147,6 +1153,196 @@ describe('acp-store', () => {
       expect(useAcpStore.getState().sessions['s1'].activeTurn).toBe(true)
       // The host's `user_steer` renders the bubble, not the send.
       expect(useAcpStore.getState().messages['s1']).toEqual([])
+    })
+
+    it('holds the queue while another steer is still out', async () => {
+      steerable()
+      useAcpStore.setState((s) => ({
+        promptQueues: {
+          s1: [
+            ...s.promptQueues.s1,
+            { id: 'q-2', blocks: [{ type: 'text', text: 'second' }], createdAt: 2 },
+            { id: 'q-3', blocks: [{ type: 'text', text: 'third' }], createdAt: 3 }
+          ]
+        }
+      }))
+      const replies: Array<(reply: unknown) => void> = []
+      ;(invoke as ReturnType<typeof vi.fn>).mockImplementation((cmd: string) =>
+        cmd === 'acp_steer_prompt'
+          ? new Promise((resolve) => replies.push(resolve))
+          : Promise.resolve('end_turn')
+      )
+      const first = useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+      const second = useAcpStore.getState().sendQueuedPromptNow('s1', 'q-2')
+      await vi.waitFor(() => expect(replies).toHaveLength(2))
+      useAcpStore
+        .getState()
+        ._onPromptComplete({ agentId: 'agent-1', sessionId: 's1', stopReason: 'end_turn' })
+      await flushTurnEnd()
+      replies[0]({ outcome: 'injected' })
+      await first
+      expect(invoke).not.toHaveBeenCalledWith('acp_send_prompt', expect.anything())
+
+      replies[1]({ outcome: 'injected' })
+      await second
+      await vi.waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(
+          'acp_send_prompt',
+          expect.objectContaining({ content: [{ type: 'text', text: 'third' }] })
+        )
+      )
+    })
+
+    it('leaves a refused steer to the user although another send-now went through', async () => {
+      steerable()
+      useAcpStore.setState((s) => ({
+        promptQueues: {
+          s1: [
+            ...s.promptQueues.s1,
+            { id: 'q-2', blocks: [{ type: 'text', text: 'second' }], createdAt: 2 }
+          ]
+        }
+      }))
+      const replies: Array<{ take: (reply: unknown) => void; refuse: (e: Error) => void }> = []
+      ;(invoke as ReturnType<typeof vi.fn>).mockImplementation((cmd: string) =>
+        cmd === 'acp_steer_prompt'
+          ? new Promise((take, refuse) => replies.push({ take, refuse }))
+          : Promise.resolve('end_turn')
+      )
+      const first = useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+      const second = useAcpStore.getState().sendQueuedPromptNow('s1', 'q-2')
+      await vi.waitFor(() => expect(replies).toHaveLength(2))
+      useAcpStore
+        .getState()
+        ._onPromptComplete({ agentId: 'agent-1', sessionId: 's1', stopReason: 'end_turn' })
+      await flushTurnEnd()
+      replies[1].refuse(new Error('refused'))
+      await expect(second).rejects.toThrow()
+      replies[0].take({ outcome: 'injected' })
+      await first
+      await flushTurnEnd()
+
+      expect(invoke).not.toHaveBeenCalledWith('acp_send_prompt', expect.anything())
+      expect(useAcpStore.getState().promptQueues.s1.map((item) => item.id)).toEqual(['q-2'])
+    })
+
+    it('a chat stopped while a steer is out holds no queue when it comes back', async () => {
+      steerable()
+      const before = workspaceStateRef.current.root
+      workspaceStateRef.current.root = {
+        type: 'leaf',
+        id: 'pane-1',
+        tabs: [{ type: 'agent-chat', id: 'chat-s1', sessionId: 's1' }],
+        activeTabId: 'chat-s1'
+      } as typeof before
+      let answer: (reply: unknown) => void = () => {}
+      ;(invoke as ReturnType<typeof vi.fn>).mockImplementation((cmd: string) =>
+        cmd === 'acp_steer_prompt'
+          ? new Promise((resolve) => (answer = resolve))
+          : Promise.resolve(undefined)
+      )
+      const sent = useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+      expect(useAcpStore.getState().suppressQueueFlush.s1).toBe(true)
+      useAcpStore.getState()._onSessionClosed({ agentId: 'agent-1', sessionId: 's1' })
+      expect(useAcpStore.getState().suppressQueueFlush.s1).toBeUndefined()
+      expect(useAcpStore.getState().sessions.s1.status).toBe('closed')
+      answer({ outcome: 'injected' })
+      await sent
+      expect(useAcpStore.getState().suppressQueueFlush.s1).toBeUndefined()
+      workspaceStateRef.current.root = before
+    })
+
+    it('an errored chat evicted while a steer is out gets its queue back', async () => {
+      steerable()
+      let answer: (reply: unknown) => void = () => {}
+      ;(invoke as ReturnType<typeof vi.fn>).mockImplementation((cmd: string) =>
+        cmd === 'acp_steer_prompt'
+          ? new Promise((resolve) => (answer = resolve))
+          : Promise.resolve(undefined)
+      )
+      const sent = useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+      dropSessionBookkeeping('s1')
+      // It came back idle, with a message in its queue.
+      useAcpStore.setState((s) => ({
+        sessions: { ...s.sessions, s1: { ...s.sessions.s1, activeTurn: false, openTurnId: null } },
+        promptQueues: {
+          ...s.promptQueues,
+          s1: [{ id: 'q-2', blocks: [{ type: 'text', text: 'second' }], createdAt: 2 }]
+        }
+      }))
+      expect(useAcpStore.getState().suppressQueueFlush.s1).toBe(true)
+      answer({ outcome: 'injected' })
+      await sent
+      expect(useAcpStore.getState().suppressQueueFlush.s1).toBeUndefined()
+      await vi.waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith('acp_send_prompt', expect.anything())
+      )
+    })
+
+    it('a steer refused after the chat came back is not sent by a newer send-now', async () => {
+      steerable()
+      const replies: Array<{ take: (reply: unknown) => void; refuse: (e: Error) => void }> = []
+      ;(invoke as ReturnType<typeof vi.fn>).mockImplementation((cmd: string) =>
+        cmd === 'acp_steer_prompt'
+          ? new Promise((take, refuse) => replies.push({ take, refuse }))
+          : Promise.resolve('end_turn')
+      )
+      const old = useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+      dropSessionBookkeeping('s1')
+      useAcpStore.setState((s) => ({
+        promptQueues: {
+          ...s.promptQueues,
+          s1: [{ id: 'q-2', blocks: [{ type: 'text', text: 'second' }], createdAt: 2 }]
+        }
+      }))
+      const newer = useAcpStore.getState().sendQueuedPromptNow('s1', 'q-2')
+      await vi.waitFor(() => expect(replies).toHaveLength(2))
+      useAcpStore
+        .getState()
+        ._onPromptComplete({ agentId: 'agent-1', sessionId: 's1', stopReason: 'end_turn' })
+      await flushTurnEnd()
+      replies[0].refuse(new Error('refused'))
+      await expect(old).rejects.toThrow()
+      expect(useAcpStore.getState().suppressQueueFlush.s1).toBe(true)
+      replies[1].take({ outcome: 'injected' })
+      await newer
+      await flushTurnEnd()
+
+      expect(invoke).not.toHaveBeenCalledWith('acp_send_prompt', expect.anything())
+      expect(useAcpStore.getState().promptQueues.s1.map((item) => item.id)).toEqual(['q-steer'])
+      expect(useAcpStore.getState().suppressQueueFlush.s1).toBeUndefined()
+    })
+
+    it('an old send-now that settles late leaves a newer refused one in the queue', async () => {
+      steerable()
+      const replies: Array<{ take: (reply: unknown) => void; refuse: (e: Error) => void }> = []
+      ;(invoke as ReturnType<typeof vi.fn>).mockImplementation((cmd: string) =>
+        cmd === 'acp_steer_prompt'
+          ? new Promise((take, refuse) => replies.push({ take, refuse }))
+          : Promise.resolve('end_turn')
+      )
+      const old = useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+      dropSessionBookkeeping('s1')
+      useAcpStore.setState((s) => ({
+        promptQueues: {
+          ...s.promptQueues,
+          s1: [{ id: 'q-2', blocks: [{ type: 'text', text: 'second' }], createdAt: 2 }]
+        }
+      }))
+      const newer = useAcpStore.getState().sendQueuedPromptNow('s1', 'q-2')
+      await vi.waitFor(() => expect(replies).toHaveLength(2))
+      useAcpStore
+        .getState()
+        ._onPromptComplete({ agentId: 'agent-1', sessionId: 's1', stopReason: 'end_turn' })
+      await flushTurnEnd()
+      replies[1].refuse(new Error('refused'))
+      await expect(newer).rejects.toThrow()
+      replies[0].take({ outcome: 'injected' })
+      await old
+      await flushTurnEnd()
+
+      expect(invoke).not.toHaveBeenCalledWith('acp_send_prompt', expect.anything())
+      expect(useAcpStore.getState().promptQueues.s1.map((item) => item.id)).toEqual(['q-2'])
     })
 
     it('sends a prompt when the turn already ended on the host', async () => {

@@ -503,3 +503,68 @@ describe('note mentions', () => {
     })
   })
 })
+
+describe('fuzzy mention matching', () => {
+  const rows = (input: Partial<MentionMenuInput>) =>
+    shown(input).map((s) => [s.id, s.rows] as const)
+
+  it('finds a chat by a fuzzy title, from the root and in the Conversations panel', () => {
+    const conversations = [
+      conversation('a', 'Fix sidebar'),
+      conversation('b', 'Fuzzy slash command search')
+    ]
+    expect(rows({ filter: 'fuzzyslash', conversations })).toEqual([
+      ['conversations', ['conversation:Fuzzy slash command search']]
+    ])
+    expect(rows({ panel: { kind: 'conversations' }, filter: 'fuzzyslash', conversations })).toEqual(
+      [['conversations', ['conversation:Fuzzy slash command search']]]
+    )
+  })
+
+  it('ranks a title hit above an agent-name-only hit', () => {
+    const conversations = [
+      conversation('a', 'Unrelated', 'Claude'),
+      conversation('b', 'Claude mention fix', 'Gemini')
+    ]
+    expect(rows({ panel: { kind: 'conversations' }, filter: 'claude', conversations })).toEqual([
+      ['conversations', ['conversation:Claude mention fix', 'conversation:Unrelated']]
+    ])
+  })
+
+  it('keeps the best five chats at the root, not the first five', () => {
+    const agentOnly = Array.from({ length: 6 }, (_, i) =>
+      conversation(`d${i}`, `Chat ${i}`, 'comp')
+    )
+    const [section] = sections({
+      filter: 'comp',
+      conversations: [...agentOnly, conversation('t', 'Compare runs', null)]
+    })
+    expect(section.items.map((i) => i.label)).toEqual([
+      'Compare runs',
+      'Chat 0',
+      'Chat 1',
+      'Chat 2',
+      'Chat 3'
+    ])
+  })
+
+  it('orders the root sections by their best row so a strong file name leads', () => {
+    expect(
+      rows({
+        filter: 'usechat',
+        conversations: [conversation('a', 'Pause the chat')],
+        matches: [match('src/use-chat.ts')]
+      })
+    ).toEqual([
+      ['files', ['file:use-chat.ts']],
+      ['conversations', ['conversation:Pause the chat']]
+    ])
+  })
+
+  it('leaves the lists in their own order with no filter', () => {
+    const conversations = [conversation('a', 'Zeta'), conversation('b', 'Alpha')]
+    expect(rows({ panel: { kind: 'conversations' }, conversations })).toEqual([
+      ['conversations', ['conversation:Zeta', 'conversation:Alpha']]
+    ])
+  })
+})

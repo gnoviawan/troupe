@@ -55,6 +55,8 @@ impl State {
 
     /// The agent chip opened or closed its menu; closing drops a held busy pick.
     pub(crate) fn composer_agent_menu(&mut self, host: &Host, open: bool) {
+        // The panel opens on its models, not on the account list it was left on.
+        self.session.composer.account_chips.open.take_if(|(h, _)| h == host);
         let draft = self.draft_mut(host);
         draft.agent_open = open;
         if !open {
@@ -119,7 +121,7 @@ impl State {
 
     fn close_agent_menu(&mut self, host: &Host, tx: &mut Tx) {
         self.composer_agent_menu(host, false);
-        self.refocus_field_quietly(host, tx);
+        self.refocus_field(host, tx);
     }
 
     fn arm_switch(&mut self, session: &str, config: &str) {

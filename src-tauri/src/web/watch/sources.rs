@@ -42,6 +42,9 @@
 //!   `{sessionId, busy, needsYou, unread, turnEnd, projectId}`, one session's
 //!   record as it stands. A record with every flag false and no `turnEnd`
 //!   means the chat has nothing to show (it left the state).
+//! - `crew`: state and delta = the Crew view (`crate::crew::CrewView`: the
+//!   record, each member's ROLE.md text under `roles`, `readOnly`), the whole
+//!   record after each change. Published by `crate::crew`.
 
 use std::sync::Arc;
 
@@ -87,7 +90,9 @@ pub fn projects_state(registry: &ProjectRegistry) -> Value {
 #[must_use]
 pub fn chat_history_state(relay: &WsRelaySink, history_mode: HistoryMode) -> Value {
     let entries = match (history_mode, relay.persistence()) {
-        (HistoryMode::Server, Some(persistence)) => persistence.list_sessions(),
+        (HistoryMode::Server, Some(persistence)) => {
+            crate::crew::listing::list_sessions(&persistence)
+        }
         _ => Vec::new(),
     };
     serde_json::to_value(entries).unwrap_or_else(|_| json!([]))

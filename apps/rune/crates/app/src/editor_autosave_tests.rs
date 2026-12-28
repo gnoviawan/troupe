@@ -326,3 +326,18 @@ fn discarding_a_file_in_the_frame_its_auto_save_comes_due_never_writes_the_disca
     assert!(!rt.state.session.editors.docs.docs.contains_key(PATH), "the discarded file closed");
     assert!(rt.state.session.editor_host.writes.is_empty(), "{:?}", rt.state.session.editor_host.writes);
 }
+
+#[test]
+fn auto_save_retries_a_failed_write_the_user_asked_for_too() {
+    let mut s = opened(Some(1000));
+    typed(&mut s, "b");
+    tick(&mut s, 10.0);
+    tick(&mut s, 11.0);
+    assert_eq!(writing(&s), Some("ab"));
+    s.session.editors.save(PATH);
+    s.run_editor_effects();
+    answered(&mut s, "ab", refused("WRITE_FAILED"));
+    assert_eq!(titles(&s), ["Failed to save main.rs"], "the user hears about the save they asked for");
+    tick(&mut s, 12.0);
+    assert_eq!(writing(&s), Some("ab"), "and auto save tries again");
+}

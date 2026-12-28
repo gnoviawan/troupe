@@ -291,6 +291,21 @@ impl Attachment {
         }
     }
 
+    pub fn mime_type(&self) -> &str {
+        match self {
+            Attachment::Image { mime_type, .. } | Attachment::FileRef { mime_type, .. } | Attachment::FileEmbed { mime_type, .. } => mime_type,
+        }
+    }
+
+    /// The size in bytes; a file linked by its path has none here.
+    pub fn size(&self) -> Option<usize> {
+        match self {
+            Attachment::Image { base64, .. } => Some(base64_bytes(base64)),
+            Attachment::FileEmbed { size, .. } => Some(*size),
+            Attachment::FileRef { .. } => None,
+        }
+    }
+
     /// Whether a chip and the viewer have a picture to show: an image's own bytes, or a linked
     /// image's thumbnail (`previewUrl`). The host draws the decoded thumb, never a `data:` URL.
     pub fn has_preview(&self) -> bool {

@@ -226,10 +226,8 @@ impl State {
                 cloned: model::connect::is_repo_registered(&r.full_name, &project_paths),
             })
             .collect();
-        let current_computer_label = cm
-            .host_status
-            .as_ref()
-            .map_or_else(|| "This computer".to_owned(), |h| h.display_name.clone());
+        let current_computer_label = self.shown_computer_label();
+        let current_computer = self.shown_host_id();
         let current_project_label = Some(p.name.clone());
         let (pick, _) = self.start_pick(session, &project);
 
@@ -242,6 +240,7 @@ impl State {
                 computers,
                 computer: cm.composer_target_host_id.clone(),
                 current_computer_label,
+                current_computer,
                 repos,
                 repo: cm.composer_target_repo.as_ref().map(|r| r.full_name.clone()),
                 current_project_label,
@@ -257,6 +256,7 @@ impl State {
             computers,
             computer: cm.composer_target_host_id.clone(),
             current_computer_label,
+            current_computer,
             repos,
             repo: cm.composer_target_repo.as_ref().map(|r| r.full_name.clone()),
             current_project_label,
@@ -436,8 +436,10 @@ impl State {
                 }
                 None => (false, None),
             };
+            let computer = self.host_switcher.active_host_id.clone();
             let draft = self.draft_mut(&chat_host);
             let source = crate::settings_troupe_connect::SourceDraft {
+                computer,
                 host: chat_host.clone(),
                 edit: draft.edit.clone(),
                 attachments: draft.attachments.clone(),
@@ -536,6 +538,7 @@ impl State {
                 worktree: None,
                 handoff: None,
                 replaces: Some(session.to_owned()),
+                saved: None,
             });
             log::info!(
                 "[chat-start] preparing GitHub repository {} for empty chat (seq={seq})",
@@ -614,7 +617,7 @@ impl State {
             }
         }
         self.troupe_connect.launch_source_project_id = Some(project.clone());
-        let launch = Launch { project_id: project, config_id, cwd, send, pane: None, spawn, worktree_progress: None, worktree, handoff: None, replaces: Some(session.to_owned()) };
+        let launch = Launch { project_id: project, config_id, cwd, send, pane: None, spawn, worktree_progress: None, worktree, handoff: None, replaces: Some(session.to_owned()), saved: None };
         log::info!(
             "[chat-start] an empty chat starts again ({})",
             if new_base.is_some() { "new worktree" } else { "moved to the picked folder" }
@@ -793,30 +796,11 @@ fn overlay_pending(mut models: Option<Value>, mut modes: Option<Value>, mut opti
     (models, modes, options)
 }
 
-/// `optionsToPending`: the displayed model, mode and option values.
+/// The displayed model, mode and option values as saved picks.
 fn picks_of(models: Option<&Value>, modes: Option<&Value>, options: &[Value]) -> Option<Value> {
-    let usable: Vec<Value> = options.iter().filter(|option| model::selector::is_usable_config_option(option)).cloned().collect();
-    let part = model::selector::partition_config_options(&usable);
-    let modes = modes.filter(|modes| modes.get("availableModes").and_then(Value::as_array).is_some_and(|list| !list.is_empty()));
-    let mut shown = Vec::new();
-    if let Some(model) = part.model.clone() {
-        shown.push(model);
-    }
-    if let Some(thought) = part.thought_level.clone() {
-        shown.push(thought);
-    }
-    shown.extend(model::selector::filter_duplicate_mode_config_options(part.rest, modes));
-    let mut config_values = serde_json::Map::new();
-    for option in &shown {
-        if let (Some(id), Some(stored)) = (option.get("id").and_then(Value::as_str), model::selector::stored_config_value(option)) {
-            config_values.insert(id.to_owned(), Value::String(stored));
-        }
-    }
-    let (model_option, _) = model::selector::resolve_model_option(part.model, models);
-    let model_id = model_option.as_ref().and_then(|option| option.get("currentValue")).and_then(Value::as_str).filter(|id| !id.is_empty());
-    let mode_id = modes.and_then(|modes| modes.get("currentModeId")).and_then(Value::as_str).filter(|id| !id.is_empty());
-    if model_id.is_none() && mode_id.is_none() && config_values.is_empty() {
+    let picks = model::acp::shown_picks(models, modes, options);
+    if picks.model_id.is_none() && picks.mode_id.is_none() && picks.config_values.is_none() {
         return None;
     }
-    Some(json!({ "modelId": model_id, "modeId": mode_id, "configValues": config_values }))
+    Some(json!({ "modelId": picks.model_id, "modeId": picks.mode_id, "configValues": picks.config_values.unwrap_or_default() }))
 }

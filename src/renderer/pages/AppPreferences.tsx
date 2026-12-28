@@ -32,6 +32,7 @@ import { appPrefCategories, appPrefSearchIndex } from './app-preferences/categor
 import { ExperimentalSection } from './app-preferences/experimental-section'
 import { McpServersSection } from './app-preferences/mcp-servers-section'
 import { PreferencesSection } from './app-preferences/preferences-section'
+import { PrivacySection } from './app-preferences/privacy/PrivacyPage'
 import { ProviderSection } from './app-preferences/provider-section'
 import { ShortcutsSection } from './app-preferences/shortcuts-section'
 import { SkillsSection } from './app-preferences/skills-section'
@@ -171,6 +172,7 @@ export function AppPreferencesModal(): React.JSX.Element {
           <BrowserSection />
           <ComuSection />
           <RemoteAccessSection />
+          <PrivacySection />
           <TroupeMcpSection />
           <ShortcutsSection
             shortcuts={shortcuts}

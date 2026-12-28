@@ -9,7 +9,7 @@ use model::remote_access::{copy, fill};
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use ui::overlay::{Dialog, MenuItem};
-use ui::type_::sans;
+use ui::type_::{TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -58,10 +58,10 @@ fn host_row(s: &State, t: &'static Tokens, host: &DisplayHost, phone: bool, laye
         .items_center()
         .radius(8.0)
         .children(lamp(t, status_lamp))
-        .child(text(host.display_name.clone()).font(sans(14.0, 400.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0))
+        .child(text(host.display_name.clone()).font(TEXT_SM).color(c.foreground).single_line().truncate().min_w(0.0))
         .child(rune::el().grow(1.0));
     if let Some(note) = note {
-        content = content.child(text(note).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().pl(12.0));
+        content = content.child(text(note).font(TEXT_XS).color(c.muted_foreground).single_line().pl(12.0));
     }
     if this_window {
         return content.key(format!("remote-open-row-{}", host.id)).role("listitem").w_full();
@@ -76,6 +76,7 @@ fn host_row(s: &State, t: &'static Tokens, host: &DisplayHost, phone: bool, laye
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .hover(c.foreground.alpha(0.06))
+        .press(c.foreground.alpha(0.1))
         .on_press(move |s: &mut State| s.remote_popover_open_host(&id));
     let mut item = row().key(format!("remote-open-row-{}", host.id)).role("listitem").w_full().gap(4.0).items_center().child(open);
     if !host.is_local {
@@ -98,12 +99,12 @@ pub(crate) fn open_section(s: &State, t: &'static Tokens, m: &PopoverModel, phon
         .pb(8.0)
         .gap(4.0)
         .border_sides([0.5, 0.0, 0.0, 0.0], c.border)
-        .child(text(copy("popover.open.heading")).role("heading").font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground).pb(4.0));
+        .child(text(copy("popover.open.heading")).role("heading").font(TEXT_XS_MEDIUM).color(c.muted_foreground).pb(4.0));
     if m.rows.is_empty() {
         return section.child(
             text(copy("popover.open.signedOut"))
                 .key("remote-open-signed-out")
-                .font(sans(14.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(c.muted_foreground)
                 .wrap()
                 .pb(8.0),
@@ -121,7 +122,7 @@ pub(crate) fn open_section(s: &State, t: &'static Tokens, m: &PopoverModel, phon
                 .radius(6.0)
                 .fill(c.destructive.alpha(0.1))
                 .border(1.0, c.destructive.alpha(0.3))
-                .child(text(err.clone()).font(sans(12.0, 400.0, 16.0)).color(c.destructive).wrap()),
+                .child(text(err.clone()).font(TEXT_XS).color(c.destructive).wrap()),
         );
     }
     let rows: Vec<El> = m.rows.iter().map(|host| host_row(s, t, host, phone, layer)).collect();
@@ -132,7 +133,7 @@ pub(crate) fn open_section(s: &State, t: &'static Tokens, m: &PopoverModel, phon
             .child(
                 text("Archived (local only)")
                     .key("remote-open-archived-heading")
-                    .font(sans(12.0, 500.0, 16.0))
+                    .font(TEXT_XS_MEDIUM)
                     .color(c.muted_foreground)
                     .px(8.0)
                     .pt(8.0)
@@ -152,10 +153,11 @@ pub(crate) fn open_section(s: &State, t: &'static Tokens, m: &PopoverModel, phon
             .items_center()
             .radius(8.0)
             .hover(c.foreground.alpha(0.06))
+            .press(c.foreground.alpha(0.1))
             .focusable(true)
             .focus_ring(2.0, 0.0, c.focus_ring)
             .child(icon(glyph("Plus"), 14.0).color(c.muted_foreground).a11y_hidden())
-            .child(text(copy("popover.addComputer")).font(sans(14.0, 400.0, 20.0)).color(c.foreground))
+            .child(text(copy("popover.addComputer")).font(TEXT_SM).color(c.foreground))
             .on_press(|s: &mut State| s.remote_popover_add_computer()),
     )
 }
@@ -177,7 +179,7 @@ pub(crate) fn add_computer_sheet(s: &State, t: &'static Tokens, phone: bool, lay
     }
     let mut body = col().key("add-computer-sheet-body").w_full().gap(16.0);
     if let Some(spots) = spots(s) {
-        body = body.child(text(spots).key("add-computer-spots").font(sans(14.0, 400.0, 20.0)).color(t.colors.muted_foreground).wrap());
+        body = body.child(text(spots).key("add-computer-spots").font(TEXT_SM).color(t.colors.muted_foreground).wrap());
     }
     Dialog::new(ADD_COMPUTER, copy("addComputer.title"))
         .description(fill("addComputer.body", &[("name", &s.remote_access_name())]))

@@ -7,6 +7,10 @@
 //! dispatch card that the host synthesizes for it.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::acp::work_turn::WorkTurn;
+use crate::crew::rooms::helper_works;
 
 /// Children kept per connection. A long chat can spawn many subagents; past
 /// this bound the oldest ended routes go first.
@@ -25,6 +29,10 @@ pub(crate) struct ChildRoute {
     pub parent_dispatch_id: Option<String>,
     /// The child reported an end state.
     pub ended: bool,
+    /// The chat turn the child works for.
+    pub work: WorkTurn,
+    /// It runs inside the chat's own agent and uses the chat's MCP servers.
+    pub in_chat: bool,
 }
 
 #[derive(Default)]
@@ -35,6 +43,10 @@ pub(super) struct SubagentRoutes {
     /// Each child's tool calls that have no terminal status yet, in arrival
     /// order, so its settle can close them.
     open_calls: HashMap<String, Vec<String>>,
+    evicted: Option<String>,
+    /// What the running children in the chat's own agent work for, for
+    /// [`helper_works`].
+    at_work: HashMap<String, Arc<WorkTurn>>,
 }
 
 /// The dispatch tool call id for a child session.
@@ -65,6 +77,8 @@ impl SubagentRoutes {
             dispatch_id: origin.dispatch_id.clone(),
             parent_dispatch_id: origin.parent_dispatch_id.clone(),
             ended: false,
+            work: origin.work.clone(),
+            in_chat: false,
         };
         self.evict_if_full();
         self.children.insert(child.to_string(), route.clone());
@@ -90,12 +104,14 @@ impl SubagentRoutes {
         if let Some(existing) = self.children.get(child) {
             return Some(existing.clone());
         }
-        let (root_session_id, parent_dispatch_id) = match self.children.get(parent) {
+        let (root_session_id, parent_dispatch_id, work, in_chat) = match self.children.get(parent) {
             Some(parent_route) => (
                 parent_route.root_session_id.clone(),
                 Some(parent_route.dispatch_id.clone()),
+                parent_route.work.clone(),
+                parent_route.in_chat,
             ),
-            None => (parent.to_string(), None),
+            None => (parent.to_string(), None, WorkTurn::of_chat(parent), true),
         };
         let route = ChildRoute {
             root_session_id,
@@ -103,8 +119,11 @@ impl SubagentRoutes {
             dispatch_id: dispatch_id_for(child),
             parent_dispatch_id,
             ended: false,
+            work,
+            in_chat,
         };
         self.evict_if_full();
+        self.note_at_work(child, &route);
         self.children.insert(child.to_string(), route.clone());
         self.order.push(child.to_string());
         Some(route)
@@ -116,7 +135,16 @@ impl SubagentRoutes {
     pub(super) fn mark_ended(&mut self, child: &str) -> Option<ChildRoute> {
         let route = self.children.get_mut(child).filter(|route| !route.ended)?;
         route.ended = true;
+        self.at_work.remove(child);
         Some(route.clone())
+    }
+
+    fn note_at_work(&mut self, child: &str, route: &ChildRoute) {
+        if route.in_chat {
+            let work = Arc::new(route.work.clone());
+            helper_works(&route.root_session_id, &work);
+            self.at_work.insert(child.to_string(), work);
+        }
     }
 
     /// Mark an ended `child` running again (the RFD form reuses an idle
@@ -124,7 +152,9 @@ impl SubagentRoutes {
     pub(super) fn mark_running(&mut self, child: &str) -> Option<ChildRoute> {
         let route = self.children.get_mut(child).filter(|route| route.ended)?;
         route.ended = false;
-        Some(route.clone())
+        let route = route.clone();
+        self.note_at_work(child, &route);
+        Some(route)
     }
 
     /// Children that have not reported an end.
@@ -132,14 +162,26 @@ impl SubagentRoutes {
         self.children.values().filter(|route| !route.ended).count()
     }
 
+    /// Whether a sub-agent inside the agent of the chat `root` still runs.
+    pub(super) fn runs_in_chat(&self, root: &str) -> bool {
+        let mut routes = self.children.values();
+        routes.any(|route| route.in_chat && !route.ended && route.root_session_id == root)
+    }
+
     /// Drop every child of `root` (the chat session closed or reloaded).
-    pub(super) fn forget_root(&mut self, root: &str) {
-        self.children
-            .retain(|_, route| route.root_session_id != root);
+    pub(super) fn forget_root(&mut self, root: &str) -> Vec<String> {
+        let mut removed = Vec::new();
+        self.children.retain(|id, route| {
+            if route.root_session_id == root { removed.push(id.clone()); false } else { true }
+        });
         let children = &self.children;
         self.order.retain(|id| children.contains_key(id));
         self.open_calls.retain(|id, _| children.contains_key(id));
+        self.at_work.retain(|id, _| children.contains_key(id));
+        removed
     }
+
+    pub(super) fn take_evicted(&mut self) -> Option<String> { self.evicted.take() }
 
     /// Track a tool event of `child`: a call without a terminal status is
     /// open; `completed` or `failed` closes it.
@@ -198,7 +240,9 @@ impl SubagentRoutes {
             .position(|id| self.children.get(id).is_some_and(|route| route.ended))
             .unwrap_or(0);
         let id = self.order.remove(victim);
+        self.evicted = Some(id.clone());
         self.children.remove(&id);
+        self.at_work.remove(&id);
         self.open_calls.remove(&id);
         log::warn!(
             "[acp] native subagent routes full ({MAX_CHILD_ROUTES}); dropped the oldest route"
@@ -214,7 +258,9 @@ impl SubagentRoutes {
 impl super::DriverState {
     /// Record a native subagent session spawned from `parent`.
     pub(crate) fn register_subagent(&mut self, parent: &str, child: &str) -> Option<ChildRoute> {
-        self.subagents.register(parent, child)
+        let route = self.subagents.register(parent, child);
+        if let Some(evicted) = self.subagents.take_evicted() { self.tool_policies.forget_crew(&evicted); }
+        route
     }
 
     /// Seed the route of an orchestrated child session from the origin the
@@ -224,7 +270,9 @@ impl super::DriverState {
         origin: &crate::acp::manager::ChildOrigin,
         session_id: &str,
     ) -> ChildRoute {
-        self.subagents.seed(origin, session_id)
+        let route = self.subagents.seed(origin, session_id);
+        if let Some(evicted) = self.subagents.take_evicted() { self.tool_policies.forget_crew(&evicted); }
+        route
     }
 
     /// Mark a running native subagent session ended.
@@ -256,7 +304,12 @@ impl super::DriverState {
 
     /// Mark an ended native subagent session running again.
     pub(crate) fn resume_subagent(&mut self, child: &str) -> Option<ChildRoute> {
-        self.subagents.mark_running(child)
+        let route = self.subagents.mark_running(child)?;
+        // The chat gave it more to do.
+        if let Some(turn) = WorkTurn::of_chat(&route.root_session_id).asking() {
+            route.work.ask_as(turn);
+        }
+        Some(route)
     }
 
     /// The subagent records of every chat on this connection.
@@ -269,12 +322,32 @@ impl super::DriverState {
         self.subagents.route(session_id).cloned()
     }
 
+    /// The chat turn the subagent `session_id` works for, `None` for a chat.
+    pub(crate) fn subagent_work(&self, session_id: &str) -> Option<String> {
+        self.subagents.route(session_id)?.work.get()
+    }
+
     /// The chat session that owns `session_id`: the root of a native
     /// subagent session, otherwise `session_id` itself. Permission requests,
     /// questions, and elicitations from a subagent use this so the prompt
     /// appears in the chat the user sees.
     pub(crate) fn chat_session_for(&self, session_id: &str) -> String {
         self.subagents.root_of(session_id).to_string()
+    }
+
+    /// The chats whose Crew member `session_id` may act for, nearest first:
+    /// its chat, then, for a native or orchestrated (`subagent_start`)
+    /// child, its parent session and root chat, then the session itself. A
+    /// member's delegates so stay under the member's always-asks guard.
+    pub(crate) fn crew_chat_candidates(&self, session_id: &str) -> Vec<String> {
+        let mut chats = vec![self.chat_session_for(session_id)];
+        if let Some(route) = self.subagents.route(session_id) {
+            for chat in [&route.parent_session_id, &route.root_session_id] {
+                if !chats.contains(chat) { chats.push(chat.clone()); }
+            }
+        }
+        if !chats.iter().any(|chat| chat == session_id) { chats.push(session_id.to_string()); }
+        chats
     }
 
     /// Whether a prompt parked under `parked` belongs to `session_id`. An

@@ -21,7 +21,7 @@ use super::handoff::{build_handoff_summary, sanitize_wire_blocks};
 use super::host_error::HostError;
 use super::import::RequestId;
 use super::launcher_options::LauncherCaller;
-use super::reuse_key::{detached_reuse_key, parse_reuse_key};
+use super::reuse_key::{QUICK_CHAT_AGENT_CWD, detached_reuse_key, parse_reuse_key};
 use super::splice::{Band, splice_switch_transcript, with_switch_marker};
 use super::types::{Object, SessionStatus};
 use super::{Effect, Env, State, js};
@@ -70,6 +70,8 @@ pub(crate) struct SwitchRun {
     old_config_id: Option<String>,
     old_agent_id: String,
     cwd: String,
+    /// The chat is a quick chat: the new session keeps its folder.
+    quick: bool,
     project_id: Option<String>,
     worktree_path: Option<String>,
     worktree_branch: Option<String>,
@@ -170,7 +172,17 @@ impl State {
             return resolve_null(fx);
         }
         let old_agent_id = old.agent_id.clone();
-        let cwd = js::string_of(old.rest.get("cwd"));
+        // A missing folder is empty, never the text "undefined" the host would
+        // read as a path outside every project.
+        let cwd = old
+            .rest
+            .get("cwd")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        // A quick chat keeps its host-owned folder: the new session is a quick
+        // chat in that folder, on an agent keyed like `startQuickChat`.
+        let quick = old.rest.get("kind").and_then(Value::as_str) == Some("quick");
         let project_id = optional_text(old.rest.get("projectId"));
         let worktree_path = optional_text(old.rest.get("worktreePath"));
         let worktree_branch = optional_text(old.rest.get("worktreeBranch"));
@@ -262,6 +274,7 @@ impl State {
                 old_config_id,
                 old_agent_id,
                 cwd: cwd.clone(),
+                quick,
                 project_id: project_id.clone(),
                 worktree_path,
                 worktree_branch,
@@ -275,11 +288,16 @@ impl State {
             },
         );
         let options = EnsureOptions {
-            project_id,
+            project_id: if quick { None } else { project_id },
             session_id: pending.account_chat_id,
             ..EnsureOptions::default()
         };
-        self.ensure_live_agent(&to_config_id, &cwd, options, Caller::Switch(id), fx);
+        let spawn_cwd = if quick {
+            QUICK_CHAT_AGENT_CWD
+        } else {
+            cwd.as_str()
+        };
+        self.ensure_live_agent(&to_config_id, spawn_cwd, options, Caller::Switch(id), fx);
     }
 
     /// `ensureLiveAgent` answered the switch.
@@ -303,18 +321,24 @@ impl State {
         if let Some(run) = self.book.switch.runs.get_mut(&id) {
             run.new_agent_id = Some(agent_id.clone());
         }
-        let request = CreateRequest(
-            agent_id,
-            run.cwd,
-            None,
-            run.project_id,
-            Some(CreateOptions {
+        let options = if run.quick {
+            CreateOptions {
+                kind: Some("quick".into()),
+                ..CreateOptions::default()
+            }
+        } else {
+            CreateOptions {
                 worktree_path: run.worktree_path,
                 worktree_branch: run.worktree_branch,
                 ..CreateOptions::default()
-            }),
-            0,
-        );
+            }
+        };
+        let project_id = if run.quick {
+            Some(String::new())
+        } else {
+            run.project_id
+        };
+        let request = CreateRequest(agent_id, run.cwd, None, project_id, Some(options), 0);
         self.create_session_for(request, CreateCaller::Switch(id), fx);
     }
 
@@ -571,7 +595,12 @@ impl State {
         if let Some(old_config) = &run.old_config_id
             && run.new_agent_id.as_deref() != Some(run.old_agent_id.as_str())
         {
-            self.detach_old_agent_for_switch(old_config, &run.cwd, &run.old_agent_id);
+            let spawn_cwd = if run.quick {
+                QUICK_CHAT_AGENT_CWD
+            } else {
+                run.cwd.as_str()
+            };
+            self.detach_old_agent_for_switch(old_config, spawn_cwd, &run.old_agent_id);
         }
         self.append_ordered_agents(
             &run.session_id,

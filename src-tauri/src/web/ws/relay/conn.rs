@@ -334,6 +334,13 @@ pub(in crate::web::ws) async fn dispatch_connection_text(
     ) {
         return env.out_tx.reply(reply).await;
     }
+    // The request itself waits its turn behind the `send_prompt` it is meant
+    // to stop, which may still be getting ready.
+    if request.type_ == "cancel_prompt" {
+        if let Some(chat) = request.payload["sessionId"].as_str() {
+            env.acp.starting_turns().stop(chat, None);
+        }
+    }
     let key = entity_key(&request);
     let id = request.id.clone();
     let job_env = env.clone();
@@ -403,6 +410,12 @@ async fn run_request(request: WsRequest, env: HandlerEnv) {
     }
     // The single admission site: a `commandId` is recorded before the
     // handler runs (after the capability check the read loop already made).
+    // Approval refusals stay outside the ledger so a resend is not stuck on
+    // the first `APPROVE_NOT_ALLOWED`.
+    if let Some(reply) = super::super::dispatch::approve_before_ledger(&request, &env) {
+        env.out_tx.reply(reply).await;
+        return;
+    }
     let reply = execute_request(request, &env).await;
     env.out_tx.reply(reply).await;
 }

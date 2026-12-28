@@ -40,6 +40,7 @@ fn subscribed(session: &str, questions: Option<Vec<Value>>, elicitations: Option
         pending_questions: questions,
         pending_elicitations: elicitations,
         pending_mcp_installs: None,
+        pending_consents: None,
         comu_state: None,
     }
 }
@@ -55,6 +56,7 @@ fn snapshot(session: &str, elicitations: Option<Vec<Value>>) -> SessionSnapshotE
         pending_questions: None,
         pending_elicitations: elicitations,
         pending_mcp_installs: None,
+        pending_consents: None,
         comu_state: None,
     }
 }

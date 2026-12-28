@@ -7,6 +7,7 @@ use crate::remote::connect_pairing::{
     pick_pairing_route, relay_only_pairing, relay_pairing_route, relay_pairing_url, PairingRoute,
 };
 use crate::web::auth::pairing::{can_create_pairing, pairing_url};
+use crate::web::auth::principal::DevicePrincipal;
 use crate::web::auth::registry::Access;
 use troupe_protocol::ws::{PairingCreatePayload, PairingCreateReply};
 
@@ -39,7 +40,10 @@ pub(super) async fn handle_pairing_create(id: String, payload: &Value, env: &Han
     let Some(route) = resolve_route(env).await else {
         return refusal(id, "PAIRING_UNAVAILABLE", "no LAN listener, tunnel or Troupe Connect relay is sharing this host");
     };
-    let grant = match auth.create_pairing(principal, access, crate::web::auth::challenge::now(), crate::web::host_policy::current()) {
+    // The host's own app pairs as the host, even on a signed socket.
+    let host = DevicePrincipal::HostLocal { device_id: principal.device_id().to_string() };
+    let issuer = if super::dispatch::approving_principal(env).is_some() { principal } else { &host };
+    let grant = match auth.create_pairing(issuer, access, crate::web::auth::challenge::now(), crate::web::host_policy::current()) {
         Ok(grant) => grant,
         Err(error) => return refusal(id, error.code(), error.code()),
     };

@@ -156,6 +156,7 @@ fn device(id: &str, first_seen: u64) -> DevicePublic {
         origin: DeviceOrigin::Paired,
         compat: false,
         requires_token_rotation: false,
+        can_approve: false,
         changes_requested: false,
     }
 }
@@ -476,6 +477,7 @@ fn a_linked_computer_opens_on_step_two_the_qr_the_three_steps_and_it_waits() {
         "Sign in as @octo",
         "Tap HOME",
         WAITING,
+        "Keep HOME awake with Troupe running so your phone can connect.",
         "Copy link",
         "I'll do this later",
     ] {
@@ -650,7 +652,7 @@ fn allow_with_view_only_leaves_the_device_view_only() {
 
     for words in [
         "Pixel 8 is connected",
-        "It can open HOME whenever Troupe runs here, view only. Change that or remove it any time in Remote access settings.",
+        "It can open HOME whenever Troupe runs here, view only. Closing the window keeps sharing on Mac; Quit Troupe stops sharing. Change that or remove it any time in Remote access settings.",
         "Done",
         "Connect another device",
     ] {

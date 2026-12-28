@@ -23,7 +23,7 @@ fn tree(view: fn(&App, &mut Cx<App>) -> El) -> Value {
     rt.frame(0.0);
     rt.settle_all();
     rt.frame(1.0 / 60.0);
-    rt.accessibility_json()
+    serde_json::from_str(&rt.accessibility_json().to_string()).expect("the tree is JSON")
 }
 
 fn strip(v: &mut Value) {

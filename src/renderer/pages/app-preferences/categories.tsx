@@ -9,12 +9,14 @@ import {
   Monitor,
   Network,
   Plug,
+  ShieldCheck,
   Sliders,
   Sparkles,
   Terminal,
   Wifi,
   Zap
 } from '@/components/icons'
+import { PRIVACY_COPY, PRIVACY_PAGE_ID } from '@/components/settings/privacy/privacy-copy'
 import {
   REMOTE_ACCESS_COPY,
   REMOTE_ACCESS_PAGE_ID
@@ -111,6 +113,13 @@ const APP_PREF_CATEGORIES: SettingsCategory[] = [
     label: REMOTE_ACCESS_COPY['page.title'],
     description: REMOTE_ACCESS_COPY['page.description'],
     icon: <Wifi size={RAIL_ICON_SIZE} />
+  },
+  {
+    id: PRIVACY_PAGE_ID,
+    group: 'App',
+    label: PRIVACY_COPY['page.title'],
+    description: PRIVACY_COPY['page.description'],
+    icon: <ShieldCheck size={RAIL_ICON_SIZE} />
   },
   {
     id: 'troupe-mcp',
