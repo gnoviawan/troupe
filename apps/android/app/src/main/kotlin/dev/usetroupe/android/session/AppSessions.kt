@@ -71,8 +71,7 @@ class AppSessions(
 ) : SessionPort {
     private val workspaces = LinkedHashMap<String, Pair<DomainWorkspace, CoroutineScope>>()
 
-    override val links: StateFlow<Map<String, LinkState>> = manager.states
-        .map { states -> states.mapValues { LinkState.of(it.value) } }
+    override val links: StateFlow<Map<String, LinkState>> = LinkState.follow(manager.states)
         .stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     override val activeHostId: StateFlow<String?> get() = manager.activeHostId

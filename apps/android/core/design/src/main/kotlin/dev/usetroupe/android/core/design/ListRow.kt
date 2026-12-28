@@ -185,7 +185,8 @@ private fun FirstLine(title: CharSequence, style: TextStyle, end: @Composable Ro
 private fun SecondLine(strong: String?, quiet: CharSequence?, quietColor: Color, glyph: (@Composable () -> Unit)?) {
     val colors = TroupeTheme.colors
     val style = TroupeTheme.typography.listSecond
-    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+    val large = largeText()
+    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = if (large) Alignment.Top else Alignment.CenterVertically) {
         if (glyph != null) Box(Modifier.size(13.dp), contentAlignment = Alignment.Center) { glyph() }
         if (strong != null) {
             Text(
@@ -202,10 +203,10 @@ private fun SecondLine(strong: String?, quiet: CharSequence?, quietColor: Color,
                 quiet.annotated(),
                 style = style,
                 color = if (quietColor.isSpecified) quietColor else colors.mutedForeground,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Clip,
-                modifier = Modifier.weight(1f).fadeEnd(20.dp),
+                maxLines = if (large) 2 else 1,
+                softWrap = large,
+                overflow = if (large) TextOverflow.Ellipsis else TextOverflow.Clip,
+                modifier = Modifier.weight(1f).then(if (large) Modifier else Modifier.fadeEnd(20.dp)),
             )
         }
     }

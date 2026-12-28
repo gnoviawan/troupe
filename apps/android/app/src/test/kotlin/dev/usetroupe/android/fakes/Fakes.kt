@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.data.composer.OutgoingPrompt
 import dev.usetroupe.android.core.data.connectors.HostConnectors
 import dev.usetroupe.android.core.data.connectors.InstallAnswer
 import dev.usetroupe.android.core.data.connectors.InstallAnswerResult
+import dev.usetroupe.android.core.data.domain.AccountsRepository
 import dev.usetroupe.android.core.data.domain.AccountsState
 import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.MoveResult
@@ -531,6 +532,7 @@ class FakeWorkspace(
     override var composerConnectors: ComposerConnectors? = null
     override var connectors: HostConnectors? = null
     override var devices: DevicesApi? = null
+    override var accounts: AccountsRepository? = null
     override val cardsKnown = MutableStateFlow(true)
 
     /** Set to have the computer refuse the cards setting. */
@@ -545,6 +547,7 @@ class FakeWorkspace(
     override fun changesIn(folder: String): StateFlow<GitDiffStat?> = changes.getOrPut(folder) { MutableStateFlow(null) }
 
     override val noLayoutYet = MutableStateFlow(false)
+    override val newerLayout = MutableStateFlow(false)
     override val movingChats = MutableStateFlow<Map<SessionId, AccountId>>(emptyMap())
     override val restartingChats = MutableStateFlow<Set<SessionId>>(emptySet())
 

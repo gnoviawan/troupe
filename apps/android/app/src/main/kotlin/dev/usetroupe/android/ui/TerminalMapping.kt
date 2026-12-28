@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.design.clockTime
 import dev.usetroupe.android.core.model.TerminalSetEntry
 import dev.usetroupe.android.core.terminal.ScreenLine
 import dev.usetroupe.android.core.terminal.TerminalKey
@@ -44,12 +45,13 @@ object TerminalMapping {
         lastOutputAtMs = screen.lastOutputAtMs,
     )
 
+    /** A refused claim says nothing about the shell. While the host lists the terminal it may still run. */
     fun status(status: TerminalStatus?, entry: TerminalSetEntry?): TerminalStatusUi = when (status) {
         null -> TerminalStatusUi.NotOpen(elsewhere = entry?.attached == true)
         TerminalStatus.Connecting -> TerminalStatusUi.Connecting
         TerminalStatus.Live -> TerminalStatusUi.Live
         is TerminalStatus.Exited -> TerminalStatusUi.Exited(status.exitCode, status.signal)
-        is TerminalStatus.Lost -> TerminalStatusUi.Ended(status.message)
+        is TerminalStatus.Lost -> if (entry == null) TerminalStatusUi.Ended(status.message) else TerminalStatusUi.NotOpen(entry.attached)
     }
 
     /** "Terminal <n>" by position for a terminal this phone never named. */
@@ -64,6 +66,7 @@ object TerminalMapping {
         now: Long,
         zone: ZoneId,
         locale: Locale,
+        closing: Set<String> = emptySet(),
     ): List<TerminalRowUi> = facts.mapIndexed { index, f ->
         val cwd = f.glance?.cwd ?: f.entry?.cwd
         val lastLine = f.glance?.lastLine
@@ -71,7 +74,7 @@ object TerminalMapping {
             id = f.id,
             name = name(f.id, index, names),
             folder = cwd?.takeIf { lastLine == null || it.trimEnd('/') != projectPath?.trimEnd('/') }?.let(::baseName),
-            status = status(f.glance?.status, f.entry),
+            status = if (f.id in closing) TerminalStatusUi.Closing else status(f.glance?.status, f.entry),
             lastLine = lastLine,
             time = f.glance?.lastOutputAtMs?.let { rowTime(it, now, zone, locale) },
         )
@@ -117,9 +120,11 @@ object TerminalMapping {
     fun snapshots(list: List<Snapshot>, now: Long, zone: ZoneId, locale: Locale): List<SnapshotUi> =
         list.map { s -> SnapshotUi(s.id, oneLine(s.name), rowTime(s.createdAtMs, now, zone, locale), s.terminals.map { oneLine(it.name) }) }
 
-    /** The name of saved screens nobody named: "28 Dec, 9:12". It is read on other days, so it holds the date. */
-    fun savedName(now: Long, zone: ZoneId, locale: Locale): String =
-        DateTimeFormatter.ofPattern("d MMM, H:mm", locale).format(Instant.ofEpochMilli(now).atZone(zone))
+    /** The name of saved screens nobody named: "28 Dec, 09:12". It is read on other days, so it holds the date. */
+    fun savedName(now: Long, zone: ZoneId, locale: Locale): String {
+        val time = Instant.ofEpochMilli(now).atZone(zone)
+        return "${DateTimeFormatter.ofPattern("d MMM", locale).format(time)}, ${clockTime(time, locale)}"
+    }
 
     /** The newest saved screens, as the list shows them under the terminals. */
     fun saved(list: List<Snapshot>, now: Long, zone: ZoneId, locale: Locale): List<SavedScreenUi> =

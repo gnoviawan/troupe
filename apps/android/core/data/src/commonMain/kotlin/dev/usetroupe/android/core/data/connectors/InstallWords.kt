@@ -20,12 +20,16 @@ fun InstallReview.target(): String = url ?: line().joinToString(" ")
 /** The command with its arguments. The computer puts the command first in [InstallReview.argv]. */
 private fun InstallReview.line(): List<String> = argv.ifEmpty { listOfNotNull(command) }
 
-/** Everything the review holds: what runs or where it connects, who can use it, what it [does] when somebody says so, and what it is given. */
-fun InstallReview.facts(computer: String, does: String? = null): List<InstallFact> = buildList {
+/**
+ * Everything the review holds: what runs or where it connects, who can use it, what it [does] or what its
+ * publisher says of it ([publisherSays], which nobody checked), and what it is given.
+ */
+fun InstallReview.facts(computer: String, does: String? = null, publisherSays: String? = null): List<InstallFact> = buildList {
     url?.let { add(InstallFact("Connects to", it, code = true)) }
     if (command != null) add(InstallFact("Runs on $computer", line().joinToString("\n") { part -> part.ifEmpty { EMPTY } }, code = true))
     add(InstallFact("Who can use it", "Every agent on $computer, from the next chat on"))
     does?.takeIf { it.isNotBlank() }?.let { add(InstallFact("What it can do", it)) }
+    publisherSays?.takeIf { it.isNotBlank() }?.let { add(InstallFact("Its publisher says", it)) }
     if (hostMounts.isNotEmpty()) {
         add(InstallFact("Folders it can change", hostMounts.joinToString("\n") { it.hostPath.replace("\n", "\\n") }, code = true))
     }

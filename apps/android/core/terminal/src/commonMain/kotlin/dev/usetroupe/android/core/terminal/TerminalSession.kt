@@ -142,9 +142,15 @@ class TerminalSession internal constructor(
         }
     }
 
-    /** Ends the PTY for every device. */
-    fun kill() {
-        connection.post { if (accepting()) connection.kill(terminalId) }
+    /** Ends the PTY for every device. True once the computer said so, or when it had ended before. */
+    suspend fun kill(projectId: String): Boolean = withContext(connection.confined) {
+        val done = accepting() && connection.kill(terminalId)
+        when {
+            done || status is TerminalStatus.Exited -> true
+            // Also when the claim turned out to be refused while the kill waited for the socket.
+            status is TerminalStatus.Lost && !closed && !readOnly() -> connection.killLost(projectId, terminalId)
+            else -> false
+        }
     }
 
     /** Scrollback lines [start] until [start] + [count], oldest first (index 0 is the oldest kept). */

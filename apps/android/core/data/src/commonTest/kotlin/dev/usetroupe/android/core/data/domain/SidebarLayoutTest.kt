@@ -375,7 +375,9 @@ class SidebarLayoutTest : PlatformTest() {
     @Test
     fun `a newer layout is neither shown nor written over`() = runTest(UnconfinedTestDispatcher()) {
         val host = host()
+        assertFalse(host.chats.newerLayout.value)
         host.layout("""{"exists":true,"value":{"_version":1,"data":{"version":2,"chats":{"a":{"archivedAt":5}}}}}""")
+        assertTrue(host.chats.newerLayout.value)
 
         assertFalse(host.row("a").archived)
         assertEquals("LAYOUT_UNSUPPORTED", (host.chats.setArchived(SessionId("a"), true) as PlaceResult.Failed).code)

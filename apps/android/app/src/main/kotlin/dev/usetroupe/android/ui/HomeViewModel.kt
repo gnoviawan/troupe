@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ListAnswer
+import dev.usetroupe.android.core.design.againWithPhoneClock
 import dev.usetroupe.android.core.model.ChatAsk
 import dev.usetroupe.android.core.model.ChatDetail
 import dev.usetroupe.android.core.model.ChatTurnEnd
@@ -113,6 +114,7 @@ class HomeViewModel(
                 )
             }
                 .distinctUntilChanged()
+                .againWithPhoneClock()
                 .map { input -> HomeModel.build(input, order).also { order = it.order } },
         )
     }

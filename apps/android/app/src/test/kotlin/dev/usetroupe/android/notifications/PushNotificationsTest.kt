@@ -567,6 +567,30 @@ class PushNotificationsTest {
     }
 
     @Test
+    fun aRequestShownAfterAnAnswerMakesOneSound() = runTest(main.dispatcher) {
+        val w = world(this, needsYou.copy(rejectButton = true))
+        w.studio.waiting = listOf(request(id = "e1"), request(id = "e2"))
+        w.studio.needing = setOf("c2")
+        w.studio.replies["respond_permission"] = Empty
+        w.receive("permission-needed", event = "e1")
+        runCurrent()
+        w.reject("e1")
+        runCurrent()
+        assertEquals(listOf("e2"), w.board.shade.keys.map { it.waiting })
+        assertEquals(2, w.board.loud)
+
+        w.receive("permission-needed", event = "e2")
+        runCurrent()
+        assertEquals(listOf("e2"), w.board.shade.keys.map { it.waiting })
+        assertEquals("its own message comes without a sound", 2, w.board.loud)
+
+        w.board.clear(NoticeKey(ChatPlace(HOST_A, "c2"), "e2"))
+        w.receive("permission-needed", event = "e2")
+        runCurrent()
+        assertEquals("swiped away, it stays away", 0, w.board.shade.size)
+    }
+
+    @Test
     fun anAnswerThatDidNotArriveSaysSo() = runTest(main.dispatcher) {
         val w = world(this)
         w.receive("permission-needed")

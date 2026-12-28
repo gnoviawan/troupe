@@ -129,6 +129,8 @@ data class SubagentProfile(
     val enabled: Boolean = true,
     val model: String? = null,
     val mode: String? = null,
+    /** What it starts with, by the id of the agent's own option. */
+    val configOptions: Map<String, String> = emptyMap(),
     /** `ask`, or `allowAll`: the host then answers this subagent's requests itself. */
     val approvals: String = "ask",
     val description: String? = null,

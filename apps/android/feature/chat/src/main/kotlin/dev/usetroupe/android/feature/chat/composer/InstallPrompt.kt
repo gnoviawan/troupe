@@ -33,6 +33,8 @@ import dev.usetroupe.android.core.design.ScrollBox
 import dev.usetroupe.android.core.design.SwitchTrack
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.fadeEnd
+import dev.usetroupe.android.core.design.keyCovered
+import dev.usetroupe.android.core.design.sheet.CoveredFact
 import dev.usetroupe.android.core.design.sheet.ReviewFact
 import dev.usetroupe.android.core.design.sheet.ReviewWarning
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
@@ -68,7 +70,7 @@ internal fun InstallPrompt(ask: InstallAsk, onEvent: (ComposerEvent) -> Unit, ty
             }
             Row(Modifier.fillMaxWidth().padding(DecisionSides), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    visible(ask.card.review?.view?.target().orEmpty().removePrefix("https://")),
+                    visible(ask.card.review?.view?.run { url?.let(::keyCovered) ?: target() }.orEmpty().removePrefix("https://")),
                     style = type.command,
                     color = TroupeTheme.colors.foreground,
                     maxLines = 1,
@@ -120,7 +122,7 @@ internal fun InstallSheet(ask: InstallAsk, onEvent: (ComposerEvent) -> Unit) {
             ReviewFact("Who can use it", "Every agent on ${ask.computer}, from the next chat on")
             DecisionNote("Fill this in, then review what ${ask.computer} will run.", Modifier.padding(start = 24.dp, top = 4.dp, end = 20.dp, bottom = 12.dp))
         } else {
-            review.facts(ask.computer).forEach { ReviewFact(it.label, visible(it.value), code = it.code) }
+            review.facts(ask.computer).forEach { CoveredFact(it.label, it.value, code = it.code) }
         }
     }
 }

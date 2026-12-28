@@ -37,7 +37,8 @@ import dev.usetroupe.android.core.design.TroupeTouch
  * keyboard lifts the composer and covers the tab bar.
  *
  * [composer] is a slot: the shared composer lives in `feature/chat`, which this module does not
- * depend on, so the app fills it. With [canArchive] a row can be swiped away.
+ * depend on, so the app fills it. With [canArchive] a row can be swiped away. [computerId] tells two
+ * computers with one name apart.
  */
 @Composable
 fun HomeScreen(
@@ -50,6 +51,7 @@ fun HomeScreen(
     tabBar: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     canArchive: Boolean = false,
+    computerId: String? = scope.computer,
 ) {
     val colors = TroupeTheme.colors
     Column(
@@ -64,7 +66,7 @@ fun HomeScreen(
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             // Another computer's list starts at its top.
-            key(scope.computer) { HomeBodyPane(home.body, canArchive, onEvent, onAnswer) }
+            key(computerId) { HomeBodyPane(home.body, canArchive, onEvent, onAnswer) }
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
