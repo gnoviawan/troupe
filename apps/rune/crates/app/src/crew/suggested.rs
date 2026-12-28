@@ -361,7 +361,11 @@ fn today_row(s: &State, look: Look, row_of: &Row, m: &CrewMemberView) -> El {
     let words = col().key("words").grow(1.0).min_w(0.0).child(title).child(said);
     let face = member_view::avatar(s, m, if phone { 28.0 } else { 24.0 }, ui::crew_face::Motion::Still);
     let press = button(s, look.t, row_of, phone);
-    let out = if phone { col().px(12.0).py(12.0).gap(12.0) } else { row().pl(12.0).pr(10.0).py(10.0).gap(12.0).items_center() };
+    // Once it is answered its words are longer and its button is small. Beside each other they
+    // need no more height than while it waited.
+    let stacked = phone && waits;
+    let out = if stacked { col().gap(12.0) } else { row().gap(12.0).items_center() };
+    let out = if phone { out.px(12.0).py(12.0) } else { out.pl(12.0).pr(10.0).py(10.0) };
     let out = out
         .key(format!("crew-suggestion-{id}"))
         .role("group")
@@ -371,9 +375,9 @@ fn today_row(s: &State, look: Look, row_of: &Row, m: &CrewMemberView) -> El {
         .radius(10.0)
         .fill(c.card)
         .border(0.5, c.border);
-    let out = if phone {
+    let out = if stacked {
         let head = row().w_full().gap(12.0).items_start().child(face).child(words);
-        out.child(head).children(press.map(|press| row().w_full().child(if waits { press.grow(1.0) } else { press })))
+        out.child(head).children(press.map(|press| row().w_full().child(press.grow(1.0))))
     } else {
         out.child(face).child(words).children(press)
     };

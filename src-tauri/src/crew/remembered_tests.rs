@@ -7,6 +7,7 @@ use troupe_protocol::ws::CrewRememberedKind;
 
 const FRIDAY: &str = "- Invoices go out on Fridays <!-- crew-note:inv added:1 -->\n";
 const MONDAY: &str = "- Invoices go out on Mondays <!-- crew-note:inv added:2 -->\n";
+const TAXES: &str = "- Taxes are due in March <!-- crew-note:tax added:3 -->\n";
 
 struct Ana {
     dir: tempfile::TempDir,
@@ -388,7 +389,7 @@ async fn the_words_of_a_note_a_person_took_out_are_gone_after_a_day() {
     let ana = ana();
     ana.writes("- Goes by bike\n");
     let turn = ana.begins("own", "1").await;
-    ana.writes(&format!("- Goes by bike\n{FRIDAY}{MONDAY}"));
+    ana.writes(&format!("- Goes by bike\n{FRIDAY}{TAXES}"));
     turn.end().await;
     let friday = ana.changes()[0].id.clone();
     let bike = ana.store.member_memory("ana").unwrap().notes[0].id.clone();
@@ -408,7 +409,7 @@ async fn the_words_of_a_note_a_person_took_out_are_gone_after_a_day() {
     ana.store.drop_past(now_ms() + WAY_BACK_MS);
     // What the member wrote and nobody took out stays.
     let left = ana.only_change();
-    assert_eq!(left.text.as_deref(), Some("Invoices go out on Mondays"));
+    assert_eq!(left.text.as_deref(), Some("Taxes are due in March"));
     let saved = std::fs::read_to_string(ana.dir.path().join(FILE_NAME)).unwrap();
     assert!(!saved.contains("bike") && !saved.contains("Fridays"));
     assert!(ana.store.set_remembered(&removed, true).is_err());

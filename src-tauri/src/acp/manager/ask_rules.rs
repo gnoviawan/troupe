@@ -346,13 +346,14 @@ impl AcpManager {
         let mark = self.begin_in_place(agent, chat)?;
         let picks = mark.picks.clone();
         let kept = self.lost_in_reopen.lock().get(chat).cloned();
+        let had_apps = self.opened_apps_of(agent, chat).unwrap_or_default();
         self.note_lost(chat, &picks).await?;
         match self.reopen_with(agent, chat, rules, mark).await {
             Ok(outcome) => {
                 self.change_lost(chat, |lost| lost.replace_picked(&picks));
                 // Another reopen, which a stopped turn began, is not over yet.
                 if self.ask_rules_of(agent, chat).await? != Some(rules) {
-                    self.doubt_opened_apps(agent, chat);
+                    self.doubt_opened_apps(agent, chat, had_apps);
                 }
                 Ok(outcome.config_options)
             }
