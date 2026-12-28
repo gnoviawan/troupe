@@ -32,6 +32,7 @@ import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherSheet
 import dev.usetroupe.android.feature.chat.connectors.ChatConnectorsUi
 import dev.usetroupe.android.feature.chat.connectors.ConnectorEvent
+import dev.usetroupe.android.feature.chat.connectors.ConnectorStatusUi
 import dev.usetroupe.android.feature.chat.connectors.ConnectorsUiState
 import dev.usetroupe.android.feature.chat.connectors.RestartUi
 import dev.usetroupe.android.feature.hosts.ChangesRequestStatus
@@ -181,6 +182,26 @@ class ConnectorsViewModelTest {
         assertEquals(1, back)
         assertEquals(listOf("Linear"), host.again)
         assertNull(vm.toast.value)
+    }
+
+    @Test
+    fun aSignInThatIsBeingFinishedIsNotStartedOver() = runTest(main.dispatcher) {
+        host.statuses.value = mapOf("id-linear" to ConnectorStatus.SignInNeeded)
+        host.tradeHold = CompletableDeferred()
+        watch()
+        vm.onEvent(ConnectorEvent.SignIn("id-linear"))
+        runCurrent()
+        val row = state?.rows?.first { it.id == "id-linear" }
+        assertEquals(ConnectorStatusUi.NeedsSignIn(finishing = true), row?.status)
+        vm.onEvent(ConnectorEvent.SignIn("id-linear"))
+        runCurrent()
+        assertEquals(1, browser.states.size)
+
+        host.tradeHold?.complete(Unit)
+        runCurrent()
+        assertEquals(1, host.finished.size)
+        assertEquals(listOf("Linear"), host.again)
+        assertNull(vm.signIn.value)
     }
 
     @Test

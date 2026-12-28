@@ -3,6 +3,7 @@ package dev.usetroupe.android.nav
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,6 +15,7 @@ import dev.usetroupe.android.feature.settings.connectors.AddLinkScreen
 import dev.usetroupe.android.feature.settings.connectors.CatalogScreen
 import dev.usetroupe.android.feature.settings.connectors.ConnectorListUi
 import dev.usetroupe.android.feature.settings.connectors.ConnectorScreen
+import dev.usetroupe.android.feature.settings.connectors.ConnectorUnknownScreen
 import dev.usetroupe.android.feature.settings.connectors.ConnectorsEvent
 import dev.usetroupe.android.feature.settings.connectors.ConnectorsScreen
 import dev.usetroupe.android.feature.settings.connectors.EditConnectorScreen
@@ -28,10 +30,7 @@ private fun pages(app: NavScope): ConnectorPagesViewModel = viewModel { Connecto
 internal fun ConnectorsPage(app: NavScope) {
     val pages = pages(app)
     val state by pages.state.collectAsStateWithLifecycle()
-    LaunchedEffect(pages) {
-        pages.leaveForm()
-        pages.whileShown()
-    }
+    LaunchedEffect(pages) { pages.whileShown() }
     ConnectorsScreen(
         state,
         onBack = app.nav::pop,
@@ -69,7 +68,8 @@ internal fun ConnectorAddressPage(app: NavScope, id: String) {
     val state by pages.state.collectAsStateWithLifecycle()
     val form by pages.form.collectAsStateWithLifecycle()
     var opened by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(pages) { pages.saved.collect { app.nav.pop() } }
+    LaunchedEffect(pages) { pages.saved.collect { app.nav.edit { stack -> stack.filterNot { it == SettingsRoute.ConnectorAddress(id) } } } }
+    FormEndsWithPage(app, pages, SettingsRoute.ConnectorAddress(id), id)
     OfConnector(app, pages, id) {
         // A new process has the page but not what was typed.
         LaunchedEffect(Unit) {
@@ -78,6 +78,12 @@ internal fun ConnectorAddressPage(app: NavScope, id: String) {
         }
         if (form.id == id) EditConnectorScreen(state.computer, form, onBack = app.nav::pop, onAskForAccess = { askForAccess(app) }, onEvent = pages::onForm)
     }
+}
+
+/** What was typed goes once [route] has left the stack, not while the phone turns or another page lies over it. */
+@Composable
+private fun FormEndsWithPage(app: NavScope, pages: ConnectorPagesViewModel, route: Route, id: String?) = DisposableEffect(pages, route) {
+    onDispose { if (app.nav.tabs.stacks.values.none { route in it }) pages.leaveForm(id) }
 }
 
 /** Shows [page] of connector [id]; leaves when another device removed it, or another computer is in use now. */
@@ -89,6 +95,8 @@ private fun OfConnector(app: NavScope, pages: ConnectorPagesViewModel, id: Strin
         page(connector)
     } else if (state.list is ConnectorListUi.Ready) {
         LaunchedEffect(Unit) { app.nav.edit { stack -> stack.filterNot { it == SettingsRoute.Connector(id) || it == SettingsRoute.ConnectorAddress(id) } } }
+    } else {
+        ConnectorUnknownScreen(state, onBack = app.nav::pop)
     }
 }
 
@@ -124,6 +132,7 @@ internal fun ConnectorLinkPage(app: NavScope) {
         // The way here is done too.
         pages.saved.collect { app.nav.edit { stack -> stack.filterNot { it == SettingsRoute.ConnectorLink || it == SettingsRoute.ConnectorCatalog } } }
     }
+    FormEndsWithPage(app, pages, SettingsRoute.ConnectorLink, id = null)
     AddLinkScreen(state.computer, form, onBack = app.nav::pop, onAskForAccess = { askForAccess(app) }, onEvent = pages::onForm)
 }
 

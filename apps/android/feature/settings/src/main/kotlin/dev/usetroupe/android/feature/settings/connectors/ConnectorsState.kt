@@ -42,6 +42,9 @@ enum class SignInStep {
 
     /** The page is in the browser. */
     InBrowser,
+
+    /** The browser is done, and the computer signs in with what it brought back. */
+    Finishing,
 }
 
 @Immutable
@@ -144,10 +147,13 @@ data class ReviewUi(
     val problem: String? = null,
 ) {
     /** A long review can push a warning at its end out of sight, so there it goes first. */
-    val warnFirst: Boolean get() = warnings.size > 1 || warnings.any { it.danger } || facts.sumOf { it.value.lines().size } > SHORT_REVIEW
+    val warnFirst: Boolean get() = warnings.size > 1 || warnings.any { it.danger } || facts.sumOf { fact -> fact.value.lines().sumOf { 1 + it.length / LONG_LINE } } > SHORT_REVIEW
 
     private companion object {
         const val SHORT_REVIEW = 8
+
+        /** Signs in a line that is wrapped more than once. */
+        const val LONG_LINE = 100
     }
 }
 
@@ -237,6 +243,8 @@ object ConnectorsCopy {
     const val AWAY = "The connectors show when {name} is back."
     const val SIGN_IN = "Sign in"
     const val OPENING = "Opening…"
+    const val FINISHING = "Finishing…"
+    const val BROWSER_DONE = "The browser is done."
     const val TRY_AGAIN = "Try again"
     const val USE = "Use in chats"
     const val USE_WHEN = "From the next chat on"

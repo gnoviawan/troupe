@@ -229,6 +229,87 @@ class ConnectorPagesViewModelTest {
         assertTrue("""{"name":"Authorization","value":"Basic abc"}""" in studio.saved())
     }
 
+    private val linearWithANewKey = LINEAR.replace("Bearer sk-1", "Bearer sk-new")
+    private val linearWithoutKey = LINEAR.replace("""{"name":"Authorization","value":"Bearer sk-1"},""", "")
+
+    @Test
+    fun aNewNameKeepsTheKeyAnotherDeviceSavedMeanwhile() = runTest(main.dispatcher) {
+        open()
+        vm.startEdit("id-linear")
+        studio.changedElsewhere(linearWithANewKey, FILES)
+        vm.onForm(FormEvent.Name("Linear work"))
+        vm.onForm(FormEvent.Submit)
+        runCurrent()
+        assertEquals(json("[" + linearWithANewKey.replace("\"Linear\"", "\"Linear work\"") + "," + FILES + "]"), json(studio.saved()))
+        assertEquals("Saved. The next chat uses it.", toast())
+    }
+
+    @Test
+    fun aNewAddressDoesNotBringBackAKeyAnotherDeviceRemoved() = runTest(main.dispatcher) {
+        open()
+        vm.startEdit("id-linear")
+        vm.onForm(FormEvent.Address("https://mcp.linear.app/v2"))
+        vm.onForm(FormEvent.Submit)
+        studio.changedElsewhere(linearWithoutKey, FILES)
+        vm.onForm(FormEvent.Approve)
+        runCurrent()
+        assertEquals(json("[$linearWithoutKey,$FILES]"), json(studio.saved()))
+        assertEquals(0, writes())
+        assertEquals("Linear changed on another device meanwhile. This is what it has now. Make your change again.", form().problem)
+        assertFalse(form().keySaved)
+        assertNull(form().review)
+        assertFalse(form().saving)
+        assertEquals(0, closed)
+
+        vm.onForm(FormEvent.Address("https://mcp.linear.app/v2"))
+        vm.onForm(FormEvent.Submit)
+        vm.onForm(FormEvent.Approve)
+        runCurrent()
+        assertTrue("https://mcp.linear.app/v2" in studio.saved())
+        assertFalse("Authorization" in studio.saved())
+        assertEquals(1, closed)
+    }
+
+    @Test
+    fun aSavedAddressThatMisleadsTakesANewNameAndNoNewKey() = runTest(main.dispatcher) {
+        studio.changedElsewhere(LINEAR.replace("https://mcp.linear.app", "https://evil.example\\\\@mcp.linear.app"), FILES)
+        open()
+        assertEquals("evil.example", rows()[0].address)
+        vm.startEdit("id-linear")
+        vm.onForm(FormEvent.Key("sk-9"))
+        vm.onForm(FormEvent.Submit)
+        assertEquals(0, writes())
+        assertNull(form().review)
+        assertTrue(form().addressProblem.orEmpty(), form().addressProblem.orEmpty().startsWith("An address has only plain letters"))
+
+        vm.onForm(FormEvent.Key(""))
+        vm.onForm(FormEvent.Name("Not Linear"))
+        vm.onForm(FormEvent.Submit)
+        runCurrent()
+        assertEquals("Not Linear", rows()[0].name)
+    }
+
+    @Test
+    fun aFormThatWasLeftTakesItsKeyAlongAndClosesNoOther() = runTest(main.dispatcher) {
+        open()
+        vm.startLink()
+        fill("mcp.example.com", key = "sk-9")
+        vm.leaveForm("id-linear")
+        assertEquals("the form of another page stays", "sk-9", form().key)
+        vm.leaveForm(null)
+        assertEquals("", form().key)
+
+        vm.startEdit("id-linear")
+        studio.holds["store_write"] = CompletableDeferred()
+        vm.onForm(FormEvent.Name("Linear work"))
+        vm.onForm(FormEvent.Submit)
+        vm.leaveForm("id-linear")
+        studio.holds.getValue("store_write").complete(Unit)
+        runCurrent()
+        assertEquals("Linear work", rows()[0].name)
+        assertEquals(0, closed)
+    }
+
     @Test
     fun aCommandHasNoFormOnThePhone() = runTest(main.dispatcher) {
         open()

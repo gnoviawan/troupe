@@ -59,6 +59,12 @@ class ConnectorComputer(vararg entries: String) : HostLink {
         replies[type] = { WsResult.Ok(body) }
     }
 
+    /** Another device saves this list. The phone hears of it only when it reads again. */
+    fun changedElsewhere(vararg entries: String) {
+        stored = json(list(*entries))
+        revision++
+    }
+
     fun asked(type: String): List<JsonObject> = asked.filter { it.first == type }.map { it.second }
 
     /** The wire JSON of the connectors that are saved now. */

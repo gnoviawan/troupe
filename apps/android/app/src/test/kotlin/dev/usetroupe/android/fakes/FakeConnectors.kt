@@ -53,6 +53,9 @@ class FakeConnectors(vararg connectors: Connector) : ComposerConnectors {
     val finished = mutableListOf<String>()
     var holdsSignIn = false
 
+    /** Set to have the computer trade a sign-in only when it completes. */
+    var tradeHold: CompletableDeferred<Unit>? = null
+
     override fun capabilities(chatId: SessionId?, configId: String?): Flow<AgentCapabilities?> = capabilities
 
     override suspend fun setEnabled(id: String, on: Boolean): ConnectorSave {
@@ -95,6 +98,7 @@ class FakeConnectors(vararg connectors: Connector) : ComposerConnectors {
 
     override suspend fun finishSignIn(callbackUrl: String): ConnectorAnswer<Unit> {
         finished += callbackUrl
+        tradeHold?.await()
         return finishes.removeFirstOrNull() ?: ConnectorAnswer.Ok(Unit)
     }
 

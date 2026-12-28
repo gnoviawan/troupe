@@ -256,6 +256,31 @@ class ConnectorPagesTest {
     }
 
     @Test
+    fun aSignInThatIsBeingFinishedCannotBeStartedOver() {
+        one(sentry.copy(status = ConnectorStatus.SignInNeeded, signIn = SignInStep.Finishing))
+        says("The browser is done.", "Finishing…")
+        composeRule.onNodeWithContentDescription("Sign in to Sentry").assertIsNotEnabled()
+        composeRule.onNodeWithText("Paste").assertDoesNotExist()
+    }
+
+    @Test
+    fun aConnectorNobodyCanReadYetHasAWayBack() {
+        draw {
+            ConnectorUnknownScreen(ConnectorsUi(SettingsComputer("host-a", "Studio", ComputerStatus.Offline), ConnectorListUi.Loading), onBack = { went += "back" })
+        }
+        says("The connectors show when Studio is back.")
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        assertEquals(listOf("back"), went)
+    }
+
+    @Test
+    fun aVeryLongLinePutsTheWarningFirst() {
+        fun review(value: String) = ReviewUi("Add Notes?", listOf(InstallFact("Runs on Studio", value, code = true)), listOf(InstallWarning("This runs a program on Studio with your permissions.")))
+        assertFalse(review("npx\n-y\nnotes-mcp").warnFirst)
+        assertTrue(review("npx\n" + "x".repeat(2_000)).warnFirst)
+    }
+
+    @Test
     fun aCommandIsReadAndOnlyTurnedOffOrRemoved() {
         one(files)
         says("npx\n-y\ndesign-files-mcp", "A command can be changed only on Studio.", "Every agent")

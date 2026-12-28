@@ -127,7 +127,11 @@ private fun StatusCard(connector: SettingsConnector, canChange: Boolean, onEvent
         ConnectorStatus.SignInNeeded -> StateCard(
             TroupeIcons.KeyRound,
             colors.warning,
-            if (connector.signIn == SignInStep.InBrowser) ConnectorsCopy.IN_BROWSER else ConnectorsCopy.WANTS_SIGN_IN.of(visible(connector.name)),
+            when (connector.signIn) {
+                SignInStep.InBrowser -> ConnectorsCopy.IN_BROWSER
+                SignInStep.Finishing -> ConnectorsCopy.BROWSER_DONE
+                else -> ConnectorsCopy.WANTS_SIGN_IN.of(visible(connector.name))
+            },
             button = repair,
         )
         ConnectorStatus.Unreachable -> StateCard(TroupeIcons.AlertCircle, colors.destructive, "Unreachable", button = repair)

@@ -235,7 +235,7 @@ class ConnectorInstall(
         when (val saved = connectors.install(target, approved::connector)) {
             is ConnectorSave.Saved -> saved.connector?.let { InstallState.Done(target, it) }
                 ?: InstallState.Failed(target, InstallFailure.Save(null))
-            ConnectorSave.Gone -> InstallState.Failed(target, InstallFailure.Save(null))
+            ConnectorSave.Gone, ConnectorSave.Changed -> InstallState.Failed(target, InstallFailure.Save(null))
             is ConnectorSave.Failed -> InstallState.Failed(target, InstallFailure.Save(saved.message))
         }
 
