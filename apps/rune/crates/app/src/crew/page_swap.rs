@@ -22,14 +22,13 @@ pub(crate) fn place(s: &State) -> String {
         let groups: Vec<String> = s.groups_on_screen().iter().map(|id| group(s, id)).collect();
         return format!("code {:?} {form} {groups:?}", s.code_page_on().map(|page| page.kind));
     }
-    // On a phone the member list is a tab too, and it covers the page.
-    if s.overlays.is_open(crate::DRAWER) {
-        return "drawer".to_owned();
-    }
     if super::shell::hiring(s) {
         return format!("hire {form}");
     }
     let loaded = s.crew.loaded;
+    if let Some(list) = ui.phone_list {
+        return format!("list {list:?} {loaded}");
+    }
     match &s.crew.crew_page {
         CrewPage::Today => format!("today {loaded} {} {}", run.crew.in_crew, ui.done.page),
         CrewPage::Schedule => format!("routines {}", ui.feeds.all_routines),

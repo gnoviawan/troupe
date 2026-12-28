@@ -45,6 +45,7 @@ pub mod crew_request_words;
 pub mod crew_requests;
 pub mod crew_room_words;
 pub mod crew_rooms;
+pub mod crew_route;
 pub mod crew_routine_event;
 pub mod crew_routine_when;
 pub mod crew_routines;

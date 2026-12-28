@@ -295,7 +295,7 @@ fn every_page_draws_on_a_desktop_and_a_phone() {
 }
 
 #[test]
-fn a_phone_page_sits_between_the_shells_header_and_its_tab_bar() {
+fn a_phone_page_sits_under_the_shells_header_and_the_banner() {
     let scenes: [(fn(&mut State), &str); 2] = [
         (crew::schedule_scene, "crew-schedule-scroll"),
         (crew::activity_scene, "crew-activity-scroll"),
@@ -313,8 +313,11 @@ fn a_phone_page_sits_between_the_shells_header_and_its_tab_bar() {
                 .unwrap_or_else(|| panic!("{key} is on screen with {page}"))
                 .rect[1]
         };
-        let order = ["crew-phone-header", "crew-record-banner", page, "crew-phone-tabs"].map(top);
+        let order = ["crew-phone-header", "crew-record-banner", page].map(top);
         assert!(order.is_sorted_by(|a, b| a < b), "{page}: {order:?}");
+        let tab = page.starts_with("crew-schedule");
+        assert_eq!(present(&rt, "crew-phone-tabs"), tab, "{page}");
+        assert_eq!(present(&rt, "crew-phone-back"), !tab, "{page}");
     }
 }
 

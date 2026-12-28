@@ -51,6 +51,8 @@ pub use box_scenes::{
     group_draft_scene, group_nobody_scene, group_only_words_scene, group_send_failed_scene, group_take_back_scene,
     member_queued_scene, stopped_failed_scene, stopped_scene,
 };
+mod chat_wait;
+pub(crate) use chat_wait::instead_of_chat;
 mod code_chat;
 pub(crate) use code_chat::{member_card, member_face, member_speaker};
 pub(crate) mod computer;
@@ -142,6 +144,13 @@ pub(crate) mod offers;
 mod own_rules;
 mod page;
 pub(crate) mod page_swap;
+mod phone_lists;
+pub(crate) mod places;
+mod places_scenes;
+pub use places_scenes::{
+    chat_failed_scene, chat_opening_scene, chat_paused_scene, from_code_scene, new_hire_opening_scene, people_empty_scene,
+    people_menu_scene, routine_chat_scene, settings_list_scene, steps_menu_scene,
+};
 pub(crate) mod pause;
 mod paused_strip;
 mod question;
@@ -326,19 +335,38 @@ impl State {
             self.close_crew_about();
         }
         self.show_done_page(false);
+        self.crew_ui.phone_list = None;
         self.close_group_about();
         self.close_drawer_raw();
         self.persist_crew();
     }
 
-    /// Open a chat inside the Crew shell, without adding a Code workspace tab.
+    /// Open a chat inside the Crew shell, without adding a Code workspace tab. A teammate's own
+    /// chat is their page, and one they have for a group is the group's. Any other, as a routine
+    /// has for each run, is a page of its own.
     pub fn open_crew_chat(&mut self, session_id: &str) {
+        let owner = self.crew_home_member(session_id).map(|m| m.id.clone());
+        if let Some(owner) = owner {
+            self.open_crew_member(&owner);
+            return;
+        }
+        let group = self.crew.crew_chat(session_id).and_then(|chat| chat.group);
+        if let Some(id) = group.filter(|id| self.group_named(id).is_some()).map(str::to_owned) {
+            self.open_crew_page(CrewPage::Group { id });
+            return;
+        }
         self.chat_open_asked(session_id);
         // A stopped chat reopens from its history, as a press on its row in Code does.
         self.open_stopped_chat(session_id);
         self.open_crew_page(CrewPage::Chat {
             session_id: session_id.to_owned(),
         });
+    }
+
+    /// Shows every step a teammate took in a chat, or the short of it.
+    pub(crate) fn show_every_step(&mut self, on: bool) {
+        self.crew.detailed = on;
+        self.persist_crew();
     }
 
     /// The Crew chat this window is drawing, for restore and `each_open_chat`.
@@ -411,6 +439,8 @@ impl State {
                                 record.crew_page
                             );
                             self.crew.hydrate(record);
+                            // The user did not open this page now, so Back must not lead before it.
+                            self.crew_address.settle = true;
                         }
                         Err(e) => log::warn!("[crew] unreadable workspace place: {e}"),
                     }
