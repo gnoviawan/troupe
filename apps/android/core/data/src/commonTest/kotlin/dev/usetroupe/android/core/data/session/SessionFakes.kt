@@ -261,6 +261,12 @@ internal class MemorySessionStore : SessionStore {
     val cursors: MutableMap<Pair<String, String>, StoredCursor> = synchronizedMap(mutableMapOf())
     val commands: MutableMap<Pair<String, String>, JournaledCommand> = synchronizedMap(linkedMapOf())
 
+    /** Nothing can be written any more. */
+    @Volatile var full = false
+
+    /** The journal cannot be read. */
+    @Volatile var damaged = false
+
     override suspend fun cursor(hostId: String, sessionId: String): StoredCursor? = cursors[hostId to sessionId]
 
     override suspend fun saveCursor(cursor: StoredCursor) {
@@ -271,10 +277,11 @@ internal class MemorySessionStore : SessionStore {
         cursors.remove(hostId to sessionId)
     }
 
-    override suspend fun journal(hostId: String): List<JournaledCommand> =
+    override suspend fun journal(hostId: String): List<JournaledCommand> = if (damaged) error("the database is damaged") else
         commands.values.filter { it.hostId == hostId }.sortedBy { it.createdAtMs }
 
     override suspend fun addCommand(command: JournaledCommand) {
+        if (full) error("the disk is full")
         commands[command.hostId to command.commandId] = command
     }
 

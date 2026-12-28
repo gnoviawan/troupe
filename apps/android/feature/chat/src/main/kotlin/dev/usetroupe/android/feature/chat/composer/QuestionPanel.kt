@@ -89,6 +89,15 @@ fun AgentQuestion.answerInOwnWords(text: String): OwnWordsAnswer? {
     return OwnWordsAnswer(if (last) typed else typed.reduce(QuestionEvent.Next), submit = last)
 }
 
+/** All that was typed into this question, step by step. */
+fun AgentQuestion.ownWords(): ComposerDraft = ComposerDraft(steps.map { it.otherText }.filter { it.isNotBlank() }.joinToString("\n\n"))
+
+/** This question with its picks alone, at the first step that had words. */
+fun AgentQuestion.withoutOwnWords(): AgentQuestion {
+    val first = steps.indexOfFirst { it.otherText.isNotBlank() }
+    return if (first < 0) this else copy(steps = steps.map { it.copy(otherText = "") }, index = first)
+}
+
 /** What [answerInOwnWords] leaves: the question with the typed answer, and whether to submit it. */
 data class OwnWordsAnswer(val question: AgentQuestion, val submit: Boolean)
 

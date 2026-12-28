@@ -53,6 +53,8 @@ data class ProjectsState(
     val activeProjectId: ProjectId? = null,
     /** The projects are known, from the host or from what this phone kept. */
     val loaded: Boolean = false,
+    /** The host itself said which projects there are. A project that is missing before that can be a new one. */
+    val live: Boolean = false,
 ) {
     val activeProject: Project? get() = projects.firstOrNull { it.id == activeProjectId }
     val selectable: List<Project> get() = projects.filter { !it.archived }
@@ -85,7 +87,7 @@ class ProjectsRepository(
 
     /** Shows what this phone kept of the list, unless the host was faster. */
     internal fun seed(kept: ProjectList) {
-        if (!_state.value.loaded) onList(kept)
+        if (!_state.value.loaded) onList(kept, live = false)
     }
 
     init {
@@ -98,7 +100,7 @@ class ProjectsRepository(
                     when (update) {
                         is WatchUpdate.Projects -> {
                             _list.value = update.list
-                            onList(update.list)
+                            onList(update.list, live = true)
                         }
                         is WatchUpdate.Malformed -> DataLog.warn("projects watch frame did not decode: ${update.reason}")
                         else -> Unit
@@ -143,7 +145,7 @@ class ProjectsRepository(
         return RenameProjectResult.Failed(reply.failureText())
     }
 
-    private fun onList(list: ProjectList) {
+    private fun onList(list: ProjectList, live: Boolean) {
         val projects = list.projects.map {
             Project(
                 id = it.id,
@@ -155,7 +157,7 @@ class ProjectsRepository(
             )
         }
         val hostDefault = list.defaultProjectId ?: projects.firstOrNull { it.isDefault }?.id
-        val next = _state.value.copy(projects = projects, defaultProjectId = hostDefault, loaded = true)
+        val next = _state.value.copy(projects = projects, defaultProjectId = hostDefault, loaded = true, live = live)
         val stillValid = next.activeProjectId?.let { id -> projects.any { it.id == id && !it.archived } } == true
         _state.value = next.copy(activeProjectId = if (stillValid) next.activeProjectId else fallbackActive(next))
     }

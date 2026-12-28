@@ -1,0 +1,133 @@
+# V08c: what is typed is sent once, or still there. The app is killed with words in the field, with two
+# messages that wait for a turn, and with a new chat that was sent while the computer was away.
+# Pass screenshots: never-lost-typed, never-lost-queued, never-lost-paused, never-lost-sent,
+# never-lost-away, never-lost-home, never-lost-started.
+appId: ${APP_ID}
+onFlowComplete:
+  # The server comes back even when a step fails, so later lanes find it up.
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /server/start
+---
+- runFlow: common/workspace.yaml
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BREPLY%3A8%5D%20V08C%20own%20chat&subdir=never-lost-e2e
+- extendedWaitUntil:
+    visible: "(?s).*V08C own chat, .*"
+    timeout: 30000
+- tapOn: "(?s).*V08C own chat, .*"
+- extendedWaitUntil:
+    visible: "Message"
+    timeout: 30000
+
+# Words in the field.
+- tapOn: "Message"
+- inputText: "[DURATION:30] [QUIET] V08C long turn"
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /wait?ms=2000
+- stopApp
+- runFlow: common/workspace.yaml
+- tapOn: "(?s).*V08C own chat, .*"
+- extendedWaitUntil:
+    visible: "\\[DURATION:30\\] \\[QUIET\\] V08C long turn"
+    timeout: 20000
+- takeScreenshot: never-lost-typed
+
+# Two messages that wait for a turn. It ends while the app is closed.
+- tapOn: "Message"
+- tapOn: "Send message"
+- extendedWaitUntil:
+    visible: "Cancel turn"
+    timeout: 30000
+- tapOn: "Message"
+- inputText: "[REPLY:40] V08C first"
+- tapOn: "Queue message"
+- extendedWaitUntil:
+    visible: "Remove from queue: .*V08C first"
+    timeout: 20000
+- tapOn: "Message"
+- inputText: "[REPLY:40] V08C second"
+- tapOn: "Queue message"
+- extendedWaitUntil:
+    visible: "Remove from queue: .*V08C second"
+    timeout: 20000
+- takeScreenshot: never-lost-queued
+- stopApp
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /wait?ms=25000
+- runFlow: common/workspace.yaml
+- tapOn: "(?s).*V08C own chat, .*"
+- extendedWaitUntil:
+    visible: "Send what waits"
+    timeout: 60000
+- assertVisible: "The app was closed before these were sent\\."
+- assertNotVisible: "(?s).*Replied to:.*V08C first.*"
+- takeScreenshot: never-lost-paused
+- tapOn: "Send what waits"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*V08C second.*"
+    timeout: 60000
+- assertNotVisible: "Remove from queue: .*"
+- assertNotVisible:
+    text: "\\[REPLY:40\\] V08C second"
+    index: 1
+- takeScreenshot: never-lost-sent
+- hideKeyboard
+
+# A new chat, sent while the computer was away.
+- runFlow: common/home.yaml
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
+- extendedWaitUntil:
+    visible: "New task in alpha-app.*"
+    timeout: 15000
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /server/stop
+- runFlow: common/home-offline.yaml
+- tapOn: "Start a task"
+- inputText: "[REPLY:40] V08C while away"
+- tapOn: "Start chat"
+# A chat that has not started has no menu yet.
+- extendedWaitUntil:
+    visible: "Waiting for the connection…"
+    timeout: 20000
+- takeScreenshot: never-lost-away
+- stopApp
+- runFlow: common/workspace.yaml
+- runFlow: common/server-start.yaml
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
+- extendedWaitUntil:
+    visible: "\\[REPLY:40\\] V08C while away"
+    timeout: 20000
+- takeScreenshot: never-lost-home
+- tapOn: "Start a task"
+- tapOn: "Start chat"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*V08C while away.*"
+    timeout: 60000
+- runFlow: common/home.yaml
+- extendedWaitUntil:
+    visible: "(?s).*V08C while away, .*"
+    timeout: 20000
+- assertNotVisible:
+    text: "(?s).*V08C while away, .*"
+    index: 1
+- takeScreenshot: never-lost-started
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: All chats

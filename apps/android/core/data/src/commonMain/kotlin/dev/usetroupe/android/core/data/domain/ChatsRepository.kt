@@ -172,6 +172,11 @@ class ChatsRepository(
     val live: StateFlow<Boolean> = combine(historyAnswered, activityAnswered) { history, activity -> history && activity }
         .stateIn(scope, SharingStarted.Eagerly, false)
 
+    private val _complete = MutableStateFlow(false)
+
+    /** The last list came from a host that keeps its chats ([HostLink.keepsChats]). Only such a list says that a chat is gone. */
+    val complete: StateFlow<Boolean> = _complete
+
     /** The index as the host gave it; null before it did. */
     internal val index: Flow<List<PersistedSessionSummary>?> =
         combine(sessions, historyAnswered) { index, answered -> index.values.toList().takeIf { answered } }
@@ -201,6 +206,7 @@ class ChatsRepository(
                 .collect { update ->
                     when (update) {
                         is WatchUpdate.ChatHistoryState -> {
+                            _complete.value = link.keepsChats
                             sessions.value = update.sessions.associateBy { it.sessionId.value }
                             historyLoaded.value = true
                             historyAnswered.value = true
@@ -246,6 +252,7 @@ class ChatsRepository(
         val reply = link.request(WsMethods.ListPersistedSessions, Empty)
         val list = reply.okOrNull()
         if (list != null) {
+            _complete.value = link.keepsChats
             sessions.value = list.associateBy { it.sessionId.value }
         } else {
             DataLog.warn("list_persisted_sessions failed: ${reply.failureLabel()}")

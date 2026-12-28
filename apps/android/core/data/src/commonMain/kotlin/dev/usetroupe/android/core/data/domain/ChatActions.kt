@@ -238,7 +238,7 @@ class ChatActions(
     /** The host's busy flag for a chat (`chat_activity.busy`); a busy chat queues instead of sending. */
     private val hostBusy: (SessionId) -> Boolean = { false },
     /** Whether the host recorded a steer as part of the chat ([PromptQueue]). */
-    steerLanded: suspend (chatId: SessionId, steerId: String) -> Boolean? = { _, _ -> false },
+    steerLanded: suspend (chatId: SessionId, steerId: String) -> Recorded? = { _, _ -> Recorded(emptySet()) },
     /** The chat list a rename or delete shows at once; null leaves the list to the host's watch. */
     private val chats: ChatsRepository? = null,
     /** Takes a permission request the host no longer holds off the transcript that shows it ([TranscriptRepository.settlePermission]). */
@@ -292,11 +292,14 @@ class ChatActions(
         queue.submit(chatId, agentId, text, blocks, turnId)
 
     /** [PromptQueue.steer]. */
-    fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null): SubmitResult? =
-        queue.steer(chatId, agentId, text, blocks)
+    fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null, id: TurnId? = null): SubmitResult? =
+        queue.steer(chatId, agentId, text, blocks, id)
 
     /** [PromptQueue.steerQueued]. */
     fun steerQueued(chatId: SessionId, queuedId: String) = queue.steerQueued(chatId, queuedId)
+
+    /** [PromptQueue.idle]. */
+    internal fun idle(chatId: SessionId) = queue.idle(chatId)
 
     /** [PromptQueue.hold]. */
     internal fun hold(chatId: SessionId) = queue.hold(chatId)
@@ -494,7 +497,8 @@ class ChatActions(
      * comes from what this phone knew last, so it is set only when the agent starts in one that
      * [goesPast] it. When the agent refuses the mode nothing is sent and the chat goes again: it
      * could otherwise do more, or less, than the user allowed.
-     * [turnId] is the caller's id for the first prompt, as in [submit].
+     * [turnId] is the caller's id for the first prompt, as in [submit]; [onCreated] runs once the
+     * chat is there and before that prompt is on its way.
      */
     suspend fun newChat(
         project: Project?,
@@ -507,6 +511,7 @@ class ChatActions(
         turnId: TurnId? = null,
         cwd: String? = null,
         modePicked: Boolean = true,
+        onCreated: suspend (SessionId) -> Unit = {},
     ): NewChatResult {
         if (project != null && project.path == null) {
             return NewChatResult.Failed("project_has_no_path", "${project.name} has no folder on the host.")
@@ -554,6 +559,7 @@ class ChatActions(
         // After the model, which can change the options the session has.
         set(configOption?.let { (id, value) -> ControlPick.Option(id, value) }, picked = false)
         val hasPrompt = !draft.isNullOrBlank() || blocks?.wire?.isNotEmpty() == true
+        if (hasPrompt) onCreated(created.sessionId)
         val prompt = if (hasPrompt) submit(created.sessionId, agentId, draft.orEmpty(), blocks, turnId) else null
         return NewChatResult.Started(created.sessionId, agentId, created.cwd, prompt, launch)
     }
