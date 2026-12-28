@@ -91,8 +91,8 @@ pub(crate) mod initiative_settings;
 pub(crate) mod intro;
 mod intro_scenes;
 pub use intro_scenes::{
-    first_chat_scene, hire_apps_scene, hire_no_agent_scene, hire_no_apps_scene, today_first_day_scene,
-    today_ideas_scene,
+    first_chat_scene, hire_apps_scene, hire_no_agent_scene, hire_no_apps_scene, today_ask_scene, today_first_day_scene,
+    today_hello_scene, today_ideas_scene,
 };
 mod local_time;
 pub(crate) mod look_dialog;

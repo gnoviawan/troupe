@@ -141,7 +141,7 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     let main = col()
         .key("crew-today-main")
         .gap(28.0)
-        .child(super::intro::today_ask(s, t))
+        .child(super::intro::today_ask(s, t, layer))
         .children(needs)
         .children(ideas)
         .children(working)

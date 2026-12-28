@@ -262,7 +262,7 @@ fn set_up_later_lands_in_crew_with_nobody_hired() {
     let rt = runtime_with(s, DESKTOP);
     assert!(rt.state.in_crew());
     assert!(present(&rt, "crew-zero-send"));
-    assert!(present(&rt, "crew-hire-first"));
+    assert!(present(&rt, "crew-zero-job-Writer"), "or a job to pick");
 }
 
 #[test]
