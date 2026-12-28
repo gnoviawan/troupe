@@ -3,7 +3,9 @@ package dev.usetroupe.android.fakes
 import dev.usetroupe.android.connect.SignInPort
 import dev.usetroupe.android.connect.SignInState
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
+import dev.usetroupe.android.core.data.workspace.WorktreeApi
 import dev.usetroupe.android.core.data.domain.AgentStatus
+import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SwitchBlock
@@ -754,6 +756,27 @@ class FakeWorkspace(
     /** The (model id, effort) each [newChat] asked for, in [newChats]'s order. */
     val newChatPicks = mutableListOf<Pair<String?, Pair<String, JsonPrimitive>?>>()
 
+    /** The (folder, mode id) each [newChat] asked for; a null folder is the project's own. */
+    val newChatPlaces = mutableListOf<Pair<String?, String?>>()
+
+    /** Whether the user picked the mode of each [newChat]. */
+    val newChatModesPicked = mutableListOf<Boolean>()
+
+    /** The project's worktrees, over whatever the test answers; null is a computer without the routes. */
+    override var worktrees: WorktreeApi? = null
+
+    override val agentCatalogs = MutableStateFlow<Map<String, SessionControls>>(emptyMap())
+
+    /** What the agent answers when it is asked for what it offers; null is a computer that cannot ask. */
+    var askResult: AskResult? = null
+    val asked = mutableListOf<String>()
+
+    override suspend fun askAgent(project: Project, entry: ComposerAgentEntry): AskResult? {
+        asked += entry.configId
+        agentStart()
+        return askResult.also { if (it is AskResult.Offered) agentCatalogs.value += entry.configId to it.controls }
+    }
+
     override suspend fun newChat(
         project: Project?,
         entry: ComposerAgentEntry,
@@ -762,7 +785,12 @@ class FakeWorkspace(
         blocks: PromptBlocks?,
         effort: Pair<String, JsonPrimitive>?,
         turnId: TurnId,
+        cwd: String?,
+        modeId: String?,
+        modePicked: Boolean,
     ): NewChatResult {
+        newChatPlaces += cwd to modeId
+        newChatModesPicked += modePicked
         newChats += project to draft
         newChatBlocks += blocks
         newChatPicks += modelId to effort

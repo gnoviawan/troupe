@@ -261,7 +261,7 @@ internal fun SlashMenuRow(row: SlashRow, query: String, highlighted: Boolean, on
             icon = when (val icon = row.icon) {
                 ControlIcon.Model -> TroupeIcons.Cpu
                 ControlIcon.Option -> TroupeIcons.Brain
-                is ControlIcon.Mode -> modeIcon(icon.modeId)
+                is ControlIcon.Mode -> modeIcon(null, icon.modeId)
             },
             title = boldMatches(row.label, query),
             hint = row.hint?.ifBlank { null },

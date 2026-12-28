@@ -50,6 +50,7 @@ value class WsRequestType(val value: String) {
         val RenameSession = WsRequestType("rename_session")
         val DeleteSession = WsRequestType("delete_session")
         val CloseSession = WsRequestType("close_session")
+        val DisposeEphemeralSession = WsRequestType("dispose_ephemeral_session")
         val RecordAgentSwitch = WsRequestType("record_agent_switch")
         val SetDefaultProject = WsRequestType("set_default_project")
         val UpdateProject = WsRequestType("update_project")
