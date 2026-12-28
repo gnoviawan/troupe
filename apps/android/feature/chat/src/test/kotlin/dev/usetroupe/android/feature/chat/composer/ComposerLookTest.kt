@@ -9,18 +9,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.transcript.media.InstantMediaLoader
 import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaLoader
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -124,6 +133,33 @@ class ComposerLookTest {
     @Test fun large() = home("c1-text-200", text, open = true, scale = 2f)
 
     @Test fun largeRest() = home("home-a-now-200", newTask, open = false, scale = 2f)
+
+    private fun shortPlaceholder() = composeRule.onNodeWithTag("short-placeholder", useUnmergedTree = true)
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xhdpi")
+    fun aLineTooShortForItsWordsKeepsTheProject() {
+        home("home-a-now-360-200", newTask, open = false, scale = 2f)
+        shortPlaceholder().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xhdpi")
+    fun anotherProjectTakesThePlaceOfTheFirst() {
+        var state by mutableStateOf(newTask)
+        capture("home-a-now-360-200-other", dark = true, scale = 2f) { Home(state, open = false) }
+        val before = shortPlaceholder().getUnclippedBoundsInRoot().width
+        state = newTask.copy(projectName = "troupe-web-old")
+        composeRule.waitForIdle()
+        shortPlaceholder().assertIsDisplayed()
+        assertTrue(shortPlaceholder().getUnclippedBoundsInRoot().width > before)
+    }
+
+    @Test
+    fun theProjectStandsInItsSentenceWhereThatFits() {
+        home("home-a-now-again", newTask, open = false)
+        shortPlaceholder().assertIsNotDisplayed()
+    }
 
     @Test
     @Config(qualifiers = "w360dp-h740dp-xhdpi")

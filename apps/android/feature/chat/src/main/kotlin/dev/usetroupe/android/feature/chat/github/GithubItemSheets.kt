@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +29,7 @@ import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.WordsField
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.feature.chat.files.GitText
@@ -165,7 +165,7 @@ internal fun ComposerSheet(composer: GithubComposerUi, readOnly: Boolean, onEven
             )
         },
     ) {
-        BasicTextField(
+        WordsField(
             value = composer.draft,
             onValueChange = { onEvent(GithubItemEvent.Draft(it)) },
             enabled = !composer.sending && !readOnly,

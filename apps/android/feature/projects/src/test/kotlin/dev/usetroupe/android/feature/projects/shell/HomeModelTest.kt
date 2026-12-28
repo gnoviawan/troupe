@@ -374,7 +374,7 @@ class HomeModelTest {
         assertEquals("a clock that runs ahead", "now", time("2026-12-20T14:45:00Z"))
         assertEquals("5m", time("2026-12-20T14:36:00Z"))
         assertEquals("5h", time("2026-12-20T09:20:00Z"))
-        assertEquals("14:20", time("2026-12-19T14:20:00Z"))
+        assertEquals("Yesterday", time("2026-12-19T14:20:00Z"))
         assertEquals("Tue", time("2026-12-15T09:00:00Z"))
         assertEquals("13 Dec", time("2026-12-13T09:00:00Z"))
         assertEquals("1 Dec 2025", time("2025-12-01T12:00:00Z"))

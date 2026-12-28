@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,8 +26,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.selection.triStateToggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -44,14 +43,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
@@ -155,23 +152,14 @@ fun TickBox(
     }
 }
 
-/** The largest size, from 14 down to 9sp, that fits without breaking a word in two. */
-private data object WholeWords : TextAutoSize {
-    override fun TextAutoSizeLayoutScope.getFontSize(constraints: Constraints, text: AnnotatedString): TextUnit =
-        generateSequence(14f) { it - 0.5f }.takeWhile { it > 9f }.map { it.sp }.firstOrNull { size ->
-            val drawn = performLayout(constraints, text, size)
-            !drawn.hasVisualOverflow && (0 until drawn.lineCount - 1).all { text[drawn.getLineEnd(it) - 1].isWhitespace() }
-        } ?: 9.sp
-}
-
 /** One choice of a [Segment]. [count] follows the word, muted ("Changes 6"). */
 @Immutable
 data class SegmentOption<T>(val value: T, val label: String, val count: Int? = null)
 
 /**
  * Pick one of two to four short words. The picked one is the neutral keycap, which slides to the next.
- * Words get smaller before they are cut. With [wrap], for options of a few words each, they go on a
- * second line at a large text size. [label] names the choice for a screen reader ("Effort").
+ * Words get smaller before they are cut, all of them together. With [wrap], for options of a few words each,
+ * they go on a second line at a large text size. [label] names the choice for a screen reader ("Effort").
  */
 @Composable
 fun <T> Segment(
@@ -191,9 +179,13 @@ fun <T> Segment(
         if (TroupeTheme.reducedMotion) snap() else tween(TroupeDurations.SEGMENT, easing = TroupeEasing.Out),
         label = "segment",
     )
-    // A segment does not get wider with the text size, so a long word may shrink back to what fits.
-    val smallest = with(LocalDensity.current) { 9.dp.toSp() }
-    Box(
+    val words = options.map { option ->
+        buildAnnotatedString {
+            append(option.label)
+            option.count?.let { withStyle(SpanStyle(color = colors.mutedForeground)) { append("  $it") } }
+        }
+    }
+    BoxWithConstraints(
         modifier
             .fillMaxWidth()
             .semantics { contentDescription = label }
@@ -213,6 +205,9 @@ fun <T> Segment(
                     .keycap(TroupeRadii.TileShape, raised = true),
             )
         }
+        // A segment does not get wider with the text size, so a long word may shrink back to what fits.
+        val control = TroupeTheme.typography.control.copy(textAlign = TextAlign.Center)
+        val size = oneSizeFor(words, control, maxWidth / options.size - 8.dp, lines = if (twoLines) 2 else 1)
         Row(Modifier.selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
             options.forEachIndexed { i, option ->
                 Box(
@@ -231,17 +226,10 @@ fun <T> Segment(
                     contentAlignment = Alignment.Center,
                 ) {
                     BasicText(
-                        text = buildAnnotatedString {
-                            append(option.label)
-                            option.count?.let { withStyle(SpanStyle(color = colors.mutedForeground)) { append("  $it") } }
-                        },
-                        style = TroupeTheme.typography.control.copy(
-                            color = if (i == index) colors.foreground else colors.mutedForeground,
-                            textAlign = TextAlign.Center,
-                        ),
+                        text = words[i],
+                        style = control.copy(color = if (i == index) colors.foreground else colors.mutedForeground, fontSize = size),
                         maxLines = if (twoLines) 2 else 1,
                         softWrap = twoLines,
-                        autoSize = if (twoLines) WholeWords else TextAutoSize.StepBased(minFontSize = smallest, maxFontSize = 14.sp, stepSize = 0.5.sp),
                     )
                 }
             }

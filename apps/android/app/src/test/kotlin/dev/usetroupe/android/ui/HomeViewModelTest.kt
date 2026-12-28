@@ -3,6 +3,7 @@ package dev.usetroupe.android.ui
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ListAnswer
 import dev.usetroupe.android.core.data.workspace.GitDiffStat
+import dev.usetroupe.android.core.design.PhoneClock
 import dev.usetroupe.android.core.model.ChatAsk
 import dev.usetroupe.android.core.model.ChatAskKind
 import dev.usetroupe.android.core.model.ChatDetail
@@ -32,6 +33,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -202,6 +204,21 @@ class HomeViewModelTest {
         home.vm.answer("a", "r-older", allow = true)
         runCurrent()
         assertEquals(emptyList<Pair<String, Any?>>(), home.ws.listAnswers)
+    }
+
+    @Test
+    fun aTimeOnTheScreenFollowsTheClockSettingWhenItChanges() = runTest(main.dispatcher) {
+        val home = home(FakeWorkspace(chats = listOf(Fixtures.chat("a", "Upgrade to React 20", ageMs = 24 * 3_600_000L))))
+        fun time() = home.chat("a").row.time.orEmpty()
+        assertEquals(listOf("Yesterday: a"), home.groups)
+        try {
+            assertTrue(time(), Regex("""\d\d:\d\d""").matches(time()))
+            PhoneClock.set(hours24 = false)
+            runCurrent()
+            assertTrue(time(), Regex("""\d{1,2}:\d\d\D+""").matches(time()))
+        } finally {
+            PhoneClock.set(hours24 = true)
+        }
     }
 
     @Test
