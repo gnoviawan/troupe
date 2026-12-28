@@ -1,8 +1,49 @@
-//! How much memory this machine has.
+//! How much memory this host may use.
 
-/// The physical memory in bytes; `None` when the system does not say.
+/// The physical memory in bytes, or the limit of the container or service this
+/// runs in when that is lower; `None` when the system does not say.
 pub(crate) fn total_bytes() -> Option<u64> {
-    read().filter(|bytes| *bytes > 0)
+    let known = [read(), group_limit()].into_iter().flatten();
+    known.filter(|bytes| *bytes > 0).min()
+}
+
+#[cfg(target_os = "linux")]
+fn group_limit() -> Option<u64> {
+    let groups = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    lowest_limit(&groups, std::path::Path::new("/sys/fs/cgroup"))
+}
+
+#[cfg(not(target_os = "linux"))]
+const fn group_limit() -> Option<u64> {
+    None
+}
+
+/// The lowest memory limit of the control `groups` a process is in, as
+/// `/proc/self/cgroup` lists them, and of all groups around them. In a container
+/// the listed path may be that of the machine, which is not there; its own
+/// limit is then in the top folder.
+#[cfg(target_os = "linux")]
+fn lowest_limit(groups: &str, mount: &std::path::Path) -> Option<u64> {
+    let limits = groups.lines().filter_map(|line| {
+        let mut parts = line.splitn(3, ':').skip(1);
+        let (controllers, group) = (parts.next()?, parts.next()?);
+        // Version 2 names no controllers.
+        let (top, file) = if controllers.is_empty() {
+            (mount.to_path_buf(), "memory.max")
+        } else if controllers.split(',').any(|name| name == "memory") {
+            (mount.join("memory"), "memory.limit_in_bytes")
+        } else {
+            return None;
+        };
+        let around = std::path::Path::new(group.trim_start_matches('/')).ancestors();
+        // Without a limit version 2 says "max", and version 1 a number above
+        // the memory of any machine.
+        around
+            .filter_map(|group| std::fs::read_to_string(top.join(group).join(file)).ok())
+            .filter_map(|limit| limit.trim().parse::<u64>().ok())
+            .min()
+    });
+    limits.min()
 }
 
 #[cfg(unix)]
