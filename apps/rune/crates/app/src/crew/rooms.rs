@@ -4,15 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use model::acp::Event;
-use model::acp::answer::Answer;
-use model::acp::approvals::PendingQuestion;
 use model::crew::CrewMemberView;
-use model::crew_box_words::NAME_SOMEBODY;
+use model::crew_box_words::{NAME_SOMEBODY, TAKEN_ELSEWHERE};
 use model::crew_groups::CrewGroupView;
 use model::crew_mentions;
-use model::crew_requests::{ApprovalRequest, unknown_command};
-use model::crew_rooms::{self, GROUPS_SCOPE, MAX_MENTIONS, MAX_TEXT_BYTES, Question, Room, Step, Turn, TurnState};
+use model::crew_requests::unknown_command;
+use model::crew_rooms::{self, GROUPS_SCOPE, MAX_MENTIONS, MAX_TEXT_BYTES, Room, Step, Turn};
 use model::crew_routines::Status;
 use rune::TextEdit;
 use serde_json::{Value, json};
@@ -20,6 +17,7 @@ use troupe_protocol::ws::{WsError, WsWatchName};
 
 use super::members::Call;
 use super::routine_commands::{RETRY_MS, fingerprint};
+use super::take_back::{Kept, Taking};
 use crate::State;
 use crate::ids::now_ms;
 use crate::sync::{CLOSED, Pending};
@@ -32,7 +30,7 @@ const STEP_READS: usize = 4;
 const STEP_TRIES: u8 = 3;
 /// How long after a failed read of steps the next one is, times the tries so far.
 const STEP_RETRY_MS: f64 = 5_000.0;
-const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
+pub(super) const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
 
 /// What a request about a group is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,14 +42,16 @@ pub(crate) enum RoomCall {
     DraftWritten(String),
     Send(String),
     Act(String, Act),
+    /// Take a message back that nobody has read (`take_back`).
+    TakeBack { group: String, message: String },
 }
 
 /// What a person does to a turn, or to a whole request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Act {
     Stop,
-    /// Stop what nobody has read yet, and put the words back in the box.
-    TakeBack,
+    /// Stop work on a message that stays, and put its words back in the box.
+    StopAndEdit,
     Retry,
     Continue,
 }
@@ -86,6 +86,8 @@ impl Steps {
 pub(crate) struct GroupRoom {
     pub room: Room,
     pub status: Status,
+    /// The newest page came over this link, so what is not here is not in the group.
+    fresh: bool,
     /// The `before` of the older page on the wire.
     older: Option<i64>,
     pub older_failed: bool,
@@ -96,8 +98,13 @@ pub(crate) struct GroupRoom {
     pub(super) browse: crate::composer_keys::Browse,
     /// The draft as it went to the host, until the host answers.
     sending: Option<String>,
-    /// The message that is taken back, until the host answers.
-    taking: Option<String>,
+    /// The same message went out before, and the host never answered.
+    resent: bool,
+    /// The message somebody wants back (`take_back`), and the one that could not be.
+    pub(super) taking: Option<Taking>,
+    pub(super) kept: Option<Kept>,
+    /// Words of a message that is back, while the field has others in it.
+    pub(super) back: Option<String>,
     /// Why the last message was not taken.
     pub error: Option<String>,
     /// A file was offered, which a group does not take. Said until the draft changes.
@@ -118,13 +125,17 @@ impl Default for GroupRoom {
         Self {
             room: Room::default(),
             status: Status::Loading,
+            fresh: false,
             older: None,
             older_failed: false,
             draft: TextEdit::new("").rich(),
             saved: Default::default(),
             browse: Default::default(),
             sending: None,
+            resent: false,
             taking: None,
+            kept: None,
+            back: None,
             error: None,
             only_words: false,
             open_rows: BTreeSet::new(),
@@ -181,7 +192,7 @@ pub(crate) struct RoomsUi {
     /// The command id each action went out with, until the host answers it.
     pub(super) commands: BTreeMap<u64, (String, f64)>,
     /// The last question answered here, by turn: its id and the answer in words.
-    answered: BTreeMap<String, (String, String)>,
+    pub(super) answered: BTreeMap<String, (String, String)>,
     /// The element that holds its place while an older page goes in above it.
     keep: Option<String>,
     /// The teammate's chat open over a group's conversation (`work_view`).
@@ -193,7 +204,7 @@ pub(crate) struct RoomsUi {
 impl RoomsUi {
     /// A group message is typed that this device's store does not have yet.
     pub fn unsaved(&self) -> bool {
-        self.groups.values().any(|group| group.saved.add.is_some() || !group.draft.text.trim().is_empty() && !group.draft_is_saved())
+        self.groups.values().any(|group| group.saved.add.is_some() || group.has_words() && !group.draft_is_saved())
     }
 
     /// The link was replaced. A read on the old one never answers.
@@ -201,6 +212,7 @@ impl RoomsUi {
         self.ask_afresh();
         for group in self.groups.values_mut() {
             group.older = None;
+            group.fresh = false;
             group.relink_draft();
             if group.status != Status::Ready {
                 group.status = Status::Loading;
@@ -250,17 +262,27 @@ impl RoomsUi {
         self.running.get(group).copied().unwrap_or(0)
     }
 
-    fn busy(&self, kind: &str, payload: &Value) -> bool {
+    pub(super) fn busy(&self, kind: &str, payload: &Value) -> bool {
         self.busy.contains(&fingerprint(kind, payload))
+    }
+
+    /// The id a command went out with while the host may still know it.
+    fn sent_as(&self, print: u64, now: f64) -> Option<&String> {
+        self.commands.get(&print).filter(|(_, at)| now - at < RETRY_MS).map(|(id, _)| id)
     }
 }
 
 /// The host does not have the command or the watch.
-fn unknown(error: &WsError) -> bool {
+pub(super) fn unknown(error: &WsError) -> bool {
     error.code == "unsupported" || unknown_command(&error.code, &error.message)
 }
 
-fn words(error: &WsError) -> String {
+/// What `crew_group_send` takes.
+pub(super) fn send_payload(group: &str, text: &str, mentions: &[String]) -> Value {
+    json!({"groupId": group, "text": text, "mentions": mentions})
+}
+
+pub(super) fn words(error: &WsError) -> String {
     match error.code.as_str() {
         CLOSED => NOT_ANSWERED.to_owned(),
         "forbidden" => "This device can only look.".to_owned(),
@@ -274,9 +296,9 @@ fn words(error: &WsError) -> String {
 }
 
 impl Act {
-    fn kind(self) -> &'static str {
+    pub(super) fn kind(self) -> &'static str {
         match self {
-            Act::Stop | Act::TakeBack => "crew_turn_stop",
+            Act::Stop | Act::StopAndEdit => "crew_turn_stop",
             Act::Retry => "crew_turn_retry",
             Act::Continue => "crew_turn_continue",
         }
@@ -284,8 +306,7 @@ impl Act {
 
     fn refused(self) -> &'static str {
         match self {
-            Act::Stop => "Could not stop it",
-            Act::TakeBack => "Could not take it back",
+            Act::Stop | Act::StopAndEdit => "Could not stop it",
             Act::Retry => "Could not try again",
             Act::Continue => "Could not let them go on",
         }
@@ -380,11 +401,16 @@ impl State {
         }
         rooms.unsupported = false;
         let group = rooms.group_mut(id);
-        if delta {
-            group.room.changed(value);
+        let gone = if delta {
+            group.room.changed(value)
         } else {
-            group.room.newest(value);
             group.status = Status::Ready;
+            group.fresh = true;
+            group.room.newest(value)
+        };
+        self.messages_gone(id, gone);
+        if !delta {
+            self.settle_take_back(id);
         }
     }
 
@@ -487,14 +513,16 @@ impl State {
         if self.crew_ui.rooms.unsupported || self.group_send_blocked(&group, &text, &mentions).is_some() {
             return false;
         }
+        let payload = send_payload(id, &text, &mentions);
+        let resent = self.crew_ui.rooms.sent_as(fingerprint("crew_group_send", &payload), now_ms()).is_some();
         let room = self.crew_ui.rooms.group_mut(id);
         if room.sending.is_some() {
             return false;
         }
         room.sending = Some(room.draft.text.clone());
+        room.resent = resent;
         room.error = None;
         room.only_words = false;
-        let payload = json!({"groupId": id, "text": text, "mentions": mentions});
         self.room_command("crew_group_send", payload, RoomCall::Send(id.to_owned()));
         true
     }
@@ -510,39 +538,20 @@ impl State {
         self.crew_ui.rooms.busy(act.kind(), &json!({"turnId": turn}))
     }
 
-    /// Stop everything the last message set off. `act` is Stop, or TakeBack while nobody read it.
-    pub(crate) fn stop_group_request(&mut self, id: &str, act: Act) {
-        let Some(request) = self.running_group_request(id) else { return };
-        if self.groups_locked().is_none() {
-            if act == Act::TakeBack {
-                let room = self.crew_ui.rooms.group_mut(id);
-                room.taking = room.room.unread_request().map(|message| message.text.clone());
-            }
-            self.room_command(act.kind(), json!({"requestId": request}), RoomCall::Act(id.to_owned(), act));
-        }
-    }
-
     pub(super) fn running_group_request(&self, id: &str) -> Option<String> {
         self.crew_ui.rooms.group(id)?.room.running_request().map(str::to_owned)
     }
 
-    pub(super) fn stopping_group_request(&self, request: &str) -> bool {
-        self.crew_ui.rooms.busy(Act::Stop.kind(), &json!({"requestId": request}))
-    }
-
     /// Send one command. The same one again while it is unanswered does nothing, and a retry
     /// after a dropped link reuses its command id, so the host runs it once.
-    fn room_command(&mut self, kind: &'static str, payload: Value, call: RoomCall) {
+    pub(super) fn room_command(&mut self, kind: &'static str, payload: Value, call: RoomCall) {
         let print = fingerprint(kind, &payload);
         let now = now_ms();
         let rooms = &mut self.crew_ui.rooms;
         if !rooms.busy.insert(print) {
             return;
         }
-        let id = match rooms.commands.get(&print) {
-            Some((id, at)) if now - at < RETRY_MS => id.clone(),
-            _ => crate::ids::uuid(),
-        };
+        let id = rooms.sent_as(print, now).cloned().unwrap_or_else(crate::ids::uuid);
         rooms.commands.insert(print, (id.clone(), now));
         log::info!("[crew.rooms] {kind}");
         self.raw_call_with_command_id(kind, payload, id, |_| Pending::Crew(Call::Room(call, print)));
@@ -551,7 +560,7 @@ impl State {
     /// Settle a request. `print` is a command's fingerprint.
     pub(crate) fn crew_room_reply(&mut self, call: RoomCall, print: u64, result: Result<Option<Value>, WsError>) {
         let closed = matches!(&result, Err(e) if e.code == CLOSED);
-        if matches!(call, RoomCall::Send(_) | RoomCall::Act(..)) {
+        if matches!(call, RoomCall::Send(_) | RoomCall::Act(..) | RoomCall::TakeBack { .. }) {
             self.crew_ui.rooms.busy.remove(&print);
             // An unanswered command may have reached the host: its next try is the same command.
             if !closed {
@@ -569,19 +578,21 @@ impl State {
             RoomCall::DraftRead(group, seq) => self.group_draft_read(&group, seq, result),
             RoomCall::DraftWritten(group) => self.group_draft_written(&group, &result),
             RoomCall::Send(group) => self.group_message_sent(&group, result),
+            RoomCall::TakeBack { group, message } => self.take_back_answered(&group, &message, result),
             RoomCall::Act(group, act) => match result {
                 Ok(value) => {
                     // Stop answers with a count; the watch brings the stopped turns.
                     if let Some(turn) = value.as_ref().and_then(|v| v.get("turn")).filter(|turn| turn.is_object()) {
                         self.crew_ui.rooms.group_mut(&group).room.changed(&json!({"entries": [turn]}));
                     }
-                    if act == Act::TakeBack
-                        && let Some(words) = self.crew_ui.rooms.group_mut(&group).taking.take()
-                    {
-                        self.put_group_words_back(&group, &words);
+                    if act == Act::StopAndEdit {
+                        self.give_words_back(&group);
                     }
                 }
                 Err(e) => {
+                    if act == Act::StopAndEdit {
+                        self.crew_ui.rooms.group_mut(&group).taking = None;
+                    }
                     self.note_view_only(&e);
                     self.toast_error(act.refused(), &words(&e));
                 }
@@ -589,7 +600,7 @@ impl State {
         }
     }
 
-    fn note_view_only(&mut self, error: &WsError) {
+    pub(super) fn note_view_only(&mut self, error: &WsError) {
         self.crew_ui.groups.view_only |= error.code == "forbidden";
     }
 
@@ -647,17 +658,27 @@ impl State {
         let rooms = &mut self.crew_ui.rooms;
         let group = rooms.group_mut(id);
         let sent = group.sending.take();
+        let resent = std::mem::take(&mut group.resent);
         match result {
             Ok(value) => {
+                let value = value.unwrap_or_default();
+                // The host has no message for a command whose message was taken back. An answer it kept
+                // may still have it, but the watch tells of a message before the answer does.
+                let taken_back = match value["entries"][0]["id"].as_str() {
+                    Some(id) => group.fresh && group.room.message(id).is_none(),
+                    None => true,
+                };
+                if resent && taken_back {
+                    group.error = Some(TAKEN_ELSEWHERE.to_owned());
+                    return;
+                }
                 // What was typed since stays.
                 if sent.as_ref() == Some(&group.draft.text) {
                     group.draft.clear();
                     group.dismissed = None;
                     group.highlight = 0;
                 }
-                if let Some(value) = value {
-                    group.room.changed(&value);
-                }
+                group.room.changed(&value);
             }
             Err(e) => {
                 group.error = Some(words(&e));
@@ -665,140 +686,6 @@ impl State {
                 self.note_view_only(&e);
             }
         }
-    }
-
-    /// The approval requests one turn made: those that wait, and those answered while this
-    /// window watched.
-    pub(super) fn turn_requests<'a>(&'a self, turn: &'a Turn) -> impl Iterator<Item = &'a ApprovalRequest> {
-        let of = move |r: &&ApprovalRequest| r.turn_id.is_some() && r.turn_id == turn.chat_turn_id;
-        self.crew_ui.approvals.requests.iter().filter(of).filter(move |r| r.is_pending() || self.crew_result_shown(&r.request_id))
-    }
-
-    /// Requests of this group's turns that no loaded entry holds. One from a teammate's chat for a
-    /// group is that group's. The host does not say it of any other, so one is only taken here when
-    /// it can be nowhere else: this page lacks older entries, and the crew's hand-offs say that it
-    /// is this group's, or more turns of the group run than it shows running, or its member is in
-    /// no other group and every hand-off between two members is known.
-    pub(super) fn stray_requests<'a>(&'a self, group: &'a CrewGroupView) -> impl Iterator<Item = &'a ApprovalRequest> {
-        let rooms = &self.crew_ui.rooms;
-        let shown = rooms.group(&group.id);
-        let older = shown.is_some_and(|shown| shown.room.has_more);
-        let missing = shown.is_some_and(|shown| {
-            let here = shown.room.turns().filter(|turn| turn.state == TurnState::Running).count();
-            rooms.running(&group.id) as usize > here
-        });
-        let hand_offs = &self.crew_ui.hand_offs;
-        let only_here = move |member: &str| {
-            hand_offs.complete() && !self.crew.groups.iter().any(|g| g.id != group.id && g.members.iter().any(|id| id == member))
-        };
-        self.crew_ui.approvals.pending().filter(move |r| {
-            if let Some(ours) = self.in_chat_of_group(r, &group.id) {
-                return ours && !shown.is_some_and(|shown| super::places::made_in(&shown.room, r));
-            }
-            let Some(turn) = r.turn_id.as_deref().and_then(|id| id.strip_prefix("crew-")) else { return false };
-            if !older || rooms.group_of(turn).is_some() {
-                return false;
-            }
-            match hand_offs.group_of(turn) {
-                Some(listed) => listed == Some(group.id.as_str()),
-                None => self
-                    .crew_approval_member(r)
-                    .is_some_and(|m| group.members.contains(&m.id) && (missing || only_here(&m.id))),
-            }
-        })
-    }
-
-    /// The question a turn waits on, until it is answered here.
-    pub(super) fn turn_question<'a>(&self, turn: &'a Turn) -> Option<&'a Question> {
-        let asks = turn.question.as_ref().filter(|_| turn.open())?;
-        let answered = self.crew_ui.rooms.answered.get(&turn.id);
-        answered.is_none_or(|(id, _)| *id != asks.question_id).then_some(asks)
-    }
-
-    /// What was answered here to the turn's question, while the turn goes on.
-    pub(super) fn turn_answer(&self, turn: &Turn) -> Option<&str> {
-        let (id, words) = self.crew_ui.rooms.answered.get(&turn.id).filter(|_| turn.open())?;
-        turn.question.as_ref().is_none_or(|asks| asks.question_id == *id).then_some(words.as_str())
-    }
-
-    /// The turn's chat waits for something only that chat can show. A member can also ask once
-    /// their turn is done, when a sub-agent reported and they went on. The host says that only of
-    /// the chat, so it stands by the last turn of that chat. It can also be about something the person
-    /// asked there since, so the words for a turn that is done name the chat.
-    pub(super) fn turn_blocked(&self, turn: &Turn) -> bool {
-        let Some(chat) = turn.chat_id.as_deref().filter(|chat| self.chat_needs_you(chat, false)) else { return false };
-        match turn.state {
-            TurnState::Running => {
-                turn.question.is_none() && !self.asks_for_group(chat) && !self.turn_requests(turn).any(ApprovalRequest::is_pending)
-            }
-            TurnState::Done => {
-                let rooms = &self.crew_ui.rooms;
-                // What their own chat asks since they have one for this group is not about it.
-                if self.has_moved_to_group(turn) {
-                    return false;
-                }
-                let same = |other: &&Turn| other.chat_id.as_deref() == Some(chat) && other.id != turn.id;
-                let newer = |other: &Turn| other.started_at > turn.started_at;
-                let asked = self.crew_ui.approvals.pending().any(|request| request.session_id == chat);
-                !asked && !rooms.groups.values().flat_map(|room| room.room.turns()).filter(same).any(newer)
-            }
-            _ => false,
-        }
-    }
-
-    /// Whether a turn waits for the user, in whatever way.
-    pub(super) fn turn_needs(&self, turn: &Turn) -> bool {
-        self.turn_requests(turn).any(ApprovalRequest::is_pending)
-            || self.turn_question(turn).is_some()
-            || self.turn_blocked(turn)
-    }
-
-    /// Whether a turn has something of the user's to show: what it waits for, or what was answered
-    /// here, which stays where it was.
-    pub(super) fn turn_shows(&self, turn: &Turn) -> bool {
-        self.turn_needs(turn) || self.turn_requests(turn).next().is_some() || self.turn_answer(turn).is_some()
-    }
-
-    /// Answer a member's question through the way every chat's question is answered.
-    pub(crate) fn answer_turn_question(&mut self, turn: &str, chat: Option<&str>, question: &Question, values: Vec<String>) {
-        let answered = &self.crew_ui.rooms.answered;
-        let id = question.question_id.clone();
-        if values.is_empty() || answered.get(turn).is_some_and(|(done, _)| *done == id) || self.groups_locked().is_some() {
-            return;
-        }
-        let said = |value: &String| {
-            let picked = question.options.iter().find(|choice| choice.answer() == value);
-            picked.map_or_else(|| value.clone(), |choice| choice.label.clone())
-        };
-        let words = values.iter().map(said).collect::<Vec<_>>().join(", ");
-        self.crew_ui.rooms.answered.insert(turn.to_owned(), (id.clone(), words));
-        self.session.chat.reader.picks.forget(&id);
-        log::info!("[crew.rooms] answer question {id}");
-        // The member's chat may be loaded here too: answering through it drops its own card.
-        if self.session.chat.acp.pending_questions.contains_key(&id) {
-            self.acp_step(Event::AnswerQuestion(id, values));
-            return;
-        }
-        let options: Vec<Value> = question
-            .options
-            .iter()
-            .map(|o| json!({"value": o.answer(), "label": o.label, "description": o.description}))
-            .collect();
-        let pending = PendingQuestion {
-            question_id: id,
-            agent_id: question.agent_id.clone(),
-            session_id: chat.unwrap_or_default().to_owned(),
-            question: json!(question.text),
-            options: Value::Array(options),
-            allow_free_text: Some(question.allow_free_text),
-            multi_select: Some(question.multi_select),
-        };
-        self.send_answer(Answer::Question { pending, values });
-    }
-
-    /// An answer did not get through: the question is back.
-    pub(crate) fn turn_answer_refused(&mut self, question: &str) {
-        self.crew_ui.rooms.answered.retain(|_, (id, _)| id != question);
     }
 
     /// The message field's text, or a spare one when the group closed under a key press.

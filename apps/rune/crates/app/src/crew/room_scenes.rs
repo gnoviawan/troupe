@@ -53,7 +53,7 @@ pub(super) fn show(s: &mut State, entries: &[Value], running: u32) {
     super::group_scenes::crew(s, super::group_scenes::groups());
     s.crew.open_page(CrewPage::Group { id: "shop-team".into() });
     s.crew_rooms_activity(&json!({"groups": [{"groupId": "shop-team", "running": running, "lastAt": at(8)}], "handoffsRev": 1}));
-    s.crew_room_watched("group:shop-team", &json!({"groupId": "shop-team", "entries": entries, "hasMore": false}), false);
+    s.crew_room_watched("group:shop-team", &json!({"groupId": "shop-team", "entries": entries, "hasMore": false, "canTakeBack": true}), false);
 }
 
 fn steps(s: &mut State, turn: &str, steps: &Value) {

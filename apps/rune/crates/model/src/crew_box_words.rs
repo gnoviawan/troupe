@@ -8,6 +8,29 @@ pub const ONLY_WORDS: &str = "Only words can be sent to a group for now.";
 /// Whom to write to when nobody would get the message.
 pub const NAME_SOMEBODY: &str = "Write @ and a name.";
 
+/// The buttons for the last message to a group, and for its words once they are back.
+pub const TAKE_BACK: &str = "Take it back";
+pub const STOP_AND_EDIT: &str = "Stop and edit";
+pub const ADD_BACK: &str = "Add to your message";
+pub const LEAVE_OUT: &str = "Leave these words out";
+
+/// A message went out twice, and between the two somebody took it back.
+pub const TAKEN_ELSEWHERE: &str =
+    "This was taken back on another device. Send it again if you want it there.";
+
+/// Why the last message stays in the group. `read_by` are those who have it; nobody when the
+/// computer cannot take one back.
+#[must_use]
+pub fn stays(read_by: &[&str]) -> String {
+    let has = match read_by {
+        [] => return "It stays in the group.".to_owned(),
+        [_] => "has",
+        _ => "have",
+    };
+    let who = name_list(read_by);
+    format!("{who} {has} read it already. It stays in the group.")
+}
+
 /// What a teammate's chat does with a message sent now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Chat {

@@ -103,7 +103,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
                 // A clean stop keeps its field: the first keystroke resumes it.
                 // An empty chat starting again elsewhere keeps the draft it sent until the new chat
                 // takes its tab: edits made meanwhile would be lost.
-                Host::Chat(id) => !s.session.chat.loaded.contains(id) || older || (s.chat_waits_for_resume(id) && (member.is_none() || codex)) || s.restart_pending(id),
+                Host::Chat(id) => !s.session.chat.loaded.contains(id) || older || (s.chat_waits_for_resume(id) && member.is_none()) || s.restart_pending(id),
             },
         placeholder: if suggestion.is_some() { String::new() } else { placeholder.to_owned() },
         agent: s.agent_label(host),

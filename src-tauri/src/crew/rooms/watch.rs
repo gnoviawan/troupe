@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 
-use super::model::{Entry, DEFAULT_PAGE};
+use super::model::{Entry, Turn, DEFAULT_PAGE};
 use super::store::{Page, RoomStore};
 use crate::crew::model::validate_slug;
 use crate::crew::routine_chat::summary_line;
@@ -65,7 +65,8 @@ pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
     json!({ "groups": groups, "handoffsRev": hand_offs })
 }
 
-/// The state of a `group:<id>` scope: the newest entries.
+/// The state of a `group:<id>` scope: the newest entries, and that this host
+/// takes a message back.
 #[must_use]
 pub fn group_value(store: &RoomStore, group: &str) -> Value {
     let page = store
@@ -77,7 +78,30 @@ pub fn group_value(store: &RoomStore, group: &str) -> Value {
                 has_more: false,
             }
         });
-    json!({ "groupId": group, "entries": page.entries, "hasMore": page.has_more })
+    json!({
+        "groupId": group,
+        "entries": page.entries,
+        "hasMore": page.has_more,
+        "canTakeBack": true,
+    })
+}
+
+/// The message `id` left `group` with its `turns`. `entries` has the turns as
+/// ended, for a client that does not know `removed`.
+pub(super) fn send_removed(relay: &WsRelaySink, group: &str, id: &str, turns: Vec<Turn>) {
+    relay
+        .watches()
+        .publish(WatchKind::Crew, &group_scope(group), || {
+            let removed: Vec<&str> = std::iter::once(id)
+                .chain(turns.iter().map(|turn| turn.id.as_str()))
+                .collect();
+            let removed = json!(removed);
+            let entries: Vec<Entry> = turns
+                .into_iter()
+                .map(|turn| Entry::Turn(Box::new(turn)))
+                .collect();
+            json!({ "groupId": group, "entries": entries, "removed": removed })
+        });
 }
 
 /// Sends the entries `ids` of `group` as they are now. The rows are read as

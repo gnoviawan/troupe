@@ -366,6 +366,10 @@ pub struct Room {
     pub has_more: bool,
     /// A page arrived.
     pub loaded: bool,
+    /// The host can take a message back that nobody has read.
+    pub can_take_back: bool,
+    /// Entries of messages that were taken back. A late reply does not bring them back.
+    gone: BTreeSet<String>,
 }
 
 fn entries_of(value: &Value) -> Vec<Entry> {
@@ -383,19 +387,27 @@ fn more(value: &Value) -> bool {
 
 impl Room {
     /// The newest page, on every subscribe. Older pages stay when the new one joins them and
-    /// nothing in them can have changed since.
-    pub fn newest(&mut self, value: &Value) {
+    /// nothing in them can have changed since. Answers the messages that were taken back while
+    /// nobody told: the page would have them.
+    pub fn newest(&mut self, value: &Value) -> Vec<Message> {
         let page = entries_of(value);
         let first = first_seq(&page);
+        let is_whole = !more(value);
+        let listed = |entry: &Entry| page.iter().any(|new| new.id() == entry.id());
+        let due = |entry: &&Entry| is_whole || first.is_some_and(|first| entry.seq() >= first);
+        let missing = self.entries.values().filter(due).filter(|entry| !listed(entry));
+        let missing: Vec<String> = missing.map(|entry| entry.id().to_owned()).collect();
+        let gone = self.take_out(&missing);
+        self.can_take_back = value.get("canTakeBack").and_then(Value::as_bool) == Some(true);
         if let Some(first) = first {
-            let joins = !more(value) || self.entries.values().any(|entry| entry.seq() >= first);
+            let joins = self.entries.values().any(|entry| entry.seq() >= first);
             let settled = |entry: &Entry| match entry {
                 Entry::Turn(turn) => !turn.open(),
                 Entry::Message(_) => true,
             };
             let older = self.entries.values().filter(|entry| entry.seq() < first);
             let (kept, settled) = older.fold((0, true), |(n, all), entry| (n + 1, all && settled(entry)));
-            if kept == 0 || !joins || !settled {
+            if is_whole || kept == 0 || !joins || !settled {
                 self.start_over(value);
             }
         } else {
@@ -404,6 +416,17 @@ impl Room {
         self.loaded = true;
         self.join(first);
         self.merge(page);
+        gone
+    }
+
+    /// Take entries out. Answers the messages among them.
+    fn take_out(&mut self, ids: &[String]) -> Vec<Message> {
+        let out = ids.iter().filter_map(|id| self.entries.remove(id));
+        out.filter_map(|entry| match entry {
+            Entry::Message(message) => Some(message),
+            Entry::Turn(_) => None,
+        })
+        .collect()
     }
 
     fn start_over(&mut self, value: &Value) {
@@ -417,9 +440,28 @@ impl Room {
         self.first = self.first.into_iter().chain(first).min();
     }
 
-    /// Entries that are new or changed.
-    pub fn changed(&mut self, value: &Value) {
+    /// Entries that are new or changed, and those that are gone for good. Answers the messages
+    /// that were taken back.
+    pub fn changed(&mut self, value: &Value) -> Vec<Message> {
+        let removed = value.get("removed").and_then(Value::as_array).into_iter().flatten();
+        let removed: Vec<String> = removed.filter_map(Value::as_str).map(str::to_owned).collect();
+        let gone = self.forget(removed);
         self.merge(entries_of(value));
+        gone
+    }
+
+    fn forget(&mut self, ids: Vec<String>) -> Vec<Message> {
+        let gone = self.take_out(&ids);
+        self.gone.extend(ids);
+        gone
+    }
+
+    /// The host took the message `id` back, and with it the turns that waited on it. None when
+    /// that was known already.
+    pub fn taken_back(&mut self, id: &str) -> Option<Message> {
+        let turns = self.turns().filter(|turn| turn.request_id == id).map(|turn| turn.id.clone());
+        let ids = turns.chain([id.to_owned()]).collect();
+        self.forget(ids).pop()
     }
 
     /// The page before what is here.
@@ -445,7 +487,7 @@ impl Room {
 
     /// The host may answer a command after a newer copy of its entries came over the watch.
     fn merge(&mut self, entries: Vec<Entry>) {
-        for entry in entries {
+        for entry in entries.into_iter().filter(|entry| !self.gone.contains(entry.id())) {
             let newer = self.entries.get(entry.id()).is_none_or(|known| known.rev() < entry.rev());
             if newer {
                 self.entries.insert(entry.id().to_owned(), entry);
@@ -469,6 +511,14 @@ impl Room {
         match self.entries.get(id)? {
             Entry::Turn(turn) => Some(turn),
             Entry::Message(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub fn message(&self, id: &str) -> Option<&Message> {
+        match self.entries.get(id)? {
+            Entry::Message(message) => Some(message),
+            Entry::Turn(_) => None,
         }
     }
 
@@ -579,10 +629,7 @@ impl Room {
     pub fn unread_request(&self) -> Option<&Message> {
         let request = self.running_request()?;
         let waits = self.turns().filter(|t| t.request_id == request).all(|t| t.state == TurnState::Queued);
-        match self.entries.get(request)? {
-            Entry::Message(message) if waits => Some(message),
-            _ => None,
-        }
+        self.message(request).filter(|_| waits)
     }
 
     /// Lay the conversation out: messages by when they were written, turns by when they started.

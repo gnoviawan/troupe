@@ -25,6 +25,8 @@ pub use elsewhere::{AskedBy, Did, Elsewhere, MAX_QUOTED};
 mod hand_offs;
 pub use hand_offs::Ask;
 use hand_offs::UNREPORTED;
+mod take_back;
+pub use take_back::TakeBack;
 
 use super::model::{
     chat_turn_id, Cause, End, Entry, Message, NewTurn, Target, Turn, TurnState, Waiting,
@@ -648,7 +650,7 @@ fn prune(tx: &Transaction<'_>, group: Option<&str>) -> Result<()> {
 }
 
 fn read_ids(db: &Connection, ids: &[String]) -> Result<Vec<Entry>> {
-    let mut query = db.prepare_cached("SELECT * FROM entry WHERE id = ?1")?;
+    let mut query = db.prepare_cached("SELECT * FROM entry WHERE id = ?1 AND kind IN ('message', 'turn')")?;
     let mut entries = Vec::with_capacity(ids.len());
     for id in ids {
         entries.extend(query.query_row(params![id], read_entry).optional()?);

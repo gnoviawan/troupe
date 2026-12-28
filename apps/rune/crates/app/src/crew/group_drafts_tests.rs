@@ -224,3 +224,20 @@ fn a_name_that_does_not_fit_the_words_is_dropped() {
         .collect();
     assert_eq!(pills, [(4..7, "mia".to_owned())]);
 }
+
+#[test]
+fn words_that_are_offered_are_there_after_a_restart() {
+    let mut s = open();
+    s.group_drafts_tick();
+    reply(&mut s, WsRequestType::StoreRead, Ok(None));
+    write(&mut s, "Something else");
+    let offered = "@Mia ask about the grinder".to_owned();
+    s.crew_ui.rooms.group_mut(GROUP).back = Some(offered.clone());
+    pause(&mut s);
+    let value = sent(&s, WsRequestType::StoreWrite)[0].1["value"].clone();
+
+    let s = restarted(&value);
+    assert_eq!(draft(&s), "Something else");
+    let room = s.crew_ui.rooms.group(GROUP).expect("the room");
+    assert_eq!(room.back.as_ref(), Some(&offered));
+}

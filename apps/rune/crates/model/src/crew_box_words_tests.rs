@@ -49,3 +49,16 @@ fn a_teammates_line_names_them_whatever_their_chat_does() {
         "Mia's chat was closed. Write to go on."
     );
 }
+
+#[test]
+fn it_says_who_keeps_a_message_in_the_group() {
+    assert_eq!(stays(&[]), "It stays in the group.");
+    assert_eq!(
+        stays(&["Mia"]),
+        "Mia has read it already. It stays in the group."
+    );
+    assert_eq!(
+        stays(&["Mia", "Raka"]),
+        "Mia and Raka have read it already. It stays in the group."
+    );
+}

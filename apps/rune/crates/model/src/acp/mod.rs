@@ -55,7 +55,7 @@ mod history_owner;
 #[cfg(test)]
 mod history_owner_tests;
 mod history_install;
-mod host_error;
+pub(crate) mod host_error;
 mod import;
 #[cfg(test)]
 mod import_tests;
@@ -119,7 +119,7 @@ pub mod roster;
 pub mod session;
 #[cfg(test)]
 mod session_tests;
-mod setup_error;
+pub(crate) mod setup_error;
 #[cfg(test)]
 mod setup_error_tests;
 mod spawn_env;

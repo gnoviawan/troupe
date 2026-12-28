@@ -4,7 +4,6 @@
 
 use std::ops::Range;
 
-use model::crew_mentions;
 use model::crew_routines::Status;
 use rune::TextEdit;
 use serde_json::{json, Value};
@@ -20,20 +19,24 @@ fn store_key(group: &str) -> String {
     format!("crew/group-draft/{group}")
 }
 
-/// The draft as the store holds it: its text, and where the names in it are. Empty for no draft.
-fn stored(edit: &TextEdit) -> String {
-    if edit.text.is_empty() {
+/// The draft as the store holds it: its text, where the names in it are, and the words that are
+/// offered over it. Empty for no draft.
+fn stored(edit: &TextEdit, back: Option<&str>) -> String {
+    if edit.text.is_empty() && back.is_none() {
         return String::new();
     }
     let names: Vec<Value> = edit
         .pills()
         .map(|(at, id)| json!([at.start, at.end, id]))
         .collect();
-    json!({"text": edit.text, "names": names}).to_string()
+    let mut draft = json!({"text": edit.text, "names": names});
+    if let Some(back) = back {
+        draft["back"] = json!(back);
+    }
+    draft.to_string()
 }
 
-fn read_stored(value: &str) -> Option<(String, Vec<(Range<usize>, String)>)> {
-    let value: Value = serde_json::from_str(value).ok()?;
+fn read_stored(value: &Value) -> Option<(String, Vec<(Range<usize>, String)>)> {
     let text = value.get("text")?.as_str()?.to_owned();
     let names = value.get("names").and_then(Value::as_array);
     let name = |row: &Value| {
@@ -51,6 +54,24 @@ fn read_stored(value: &str) -> Option<(String, Vec<(Range<usize>, String)>)> {
 pub(super) fn fill(edit: &mut TextEdit, text: &str, names: &[(Range<usize>, String)]) {
     let focused = edit.focused;
     *edit = TextEdit::new("").rich();
+    insert(edit, text, names);
+    edit.focused = focused;
+    let end = edit.text.len();
+    edit.set_caret(end);
+}
+
+/// Put `text` with its names on a line of its own under what is written.
+pub(super) fn append(edit: &mut TextEdit, text: &str, names: &[(Range<usize>, String)]) {
+    let end = edit.text.len();
+    edit.set_caret(end);
+    edit.undo_group(|edit| {
+        edit.insert("\n");
+        insert(edit, text, names);
+    });
+}
+
+/// Write `text` at the end, where the caret is.
+fn insert(edit: &mut TextEdit, text: &str, names: &[(Range<usize>, String)]) {
     let mut from = 0;
     for (at, id) in names {
         if at.start < from || at.end > text.len() {
@@ -62,14 +83,17 @@ pub(super) fn fill(edit: &mut TextEdit, text: &str, names: &[(Range<usize>, Stri
         from = at.end;
     }
     edit.insert(&text[from..]);
-    edit.focused = focused;
-    let end = edit.text.len();
-    edit.set_caret(end);
 }
 
 impl GroupRoom {
+    /// Something is written here that did not go out.
+    pub(super) fn has_words(&self) -> bool {
+        !self.draft.text.trim().is_empty() || self.back.is_some()
+    }
+
     pub(super) fn draft_is_saved(&self) -> bool {
-        !self.saved.in_flight && self.saved.stored.as_deref() == Some(stored(&self.draft).as_str())
+        let draft = stored(&self.draft, self.back.as_deref());
+        !self.saved.in_flight && self.saved.stored.as_deref() == Some(draft.as_str())
     }
 
     /// The link was replaced: a read on the old one never answers, and a write may not have landed.
@@ -136,7 +160,7 @@ impl State {
             );
             return None;
         }
-        let text = stored(&room.draft);
+        let text = stored(&room.draft, room.back.as_deref());
         if saved.in_flight {
             // The reply wakes the app; only a pause that still runs needs a wake of its own.
             track(saved, &text, now);
@@ -212,6 +236,10 @@ impl State {
         let value = crate::sync::stored_value(reply).and_then(|v| v.as_str().map(str::to_owned));
         let value = value.unwrap_or_default();
         saved.stored = Some(value.clone());
+        let value: Value = serde_json::from_str(&value).unwrap_or_default();
+        if room.back.is_none() {
+            room.back = value.get("back").and_then(Value::as_str).map(str::to_owned);
+        }
         if saved.touched || !room.draft.text.is_empty() {
             return;
         }
@@ -267,27 +295,6 @@ impl State {
             self.group_draft_changed(id);
         } else {
             saved.hold(words);
-        }
-    }
-
-    /// The host stopped the last message before anybody read it: its words are back in an empty
-    /// field. The message stays in the conversation, because the host keeps it.
-    pub(super) fn put_group_words_back(&mut self, id: &str, words: &str) {
-        let Some(group) = self.shown_group(id) else {
-            return;
-        };
-        let (text, names) = {
-            let (text, names) = crew_mentions::shown(words, &self.group_people(&group));
-            let names: Vec<_> = names
-                .into_iter()
-                .map(|(at, m)| (at, m.id.clone()))
-                .collect();
-            (text, names)
-        };
-        let room = self.crew_ui.rooms.group_mut(id);
-        if room.draft.text.trim().is_empty() {
-            fill(&mut room.draft, &text, &names);
-            self.group_draft_changed(id);
         }
     }
 }
