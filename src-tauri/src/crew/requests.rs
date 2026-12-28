@@ -335,8 +335,7 @@ impl RequestStore {
         let ledger = self.ledger.lock();
         let pending = ledger.requests.iter().filter(|r| r.state == RequestState::Pending);
         let resolved = ledger.requests.iter().rev().filter(|r| r.state != RequestState::Pending).take(50);
-        let mut entries = self.entries.lock();
-        entries.retain(|id, _| ledger.requests.iter().any(|r| r.request_id == *id));
+        let entries = self.entries.lock();
         let requests = pending.chain(resolved).map(|request| {
             let mut view = request.view();
             if let Some(entry) = entries.get(&request.request_id) { view["entryId"] = json!(entry); }
@@ -348,7 +347,11 @@ impl RequestStore {
     /// The entry `entry` of a group shows the request `id`, which is recorded
     /// next.
     pub fn show_in(&self, id: &str, entry: String) {
-        self.entries.lock().insert(id.to_string(), entry);
+        let ledger = self.ledger.lock();
+        let mut entries = self.entries.lock();
+        // Not every time: another request may be about to be recorded.
+        if entries.len() >= 100 { entries.retain(|id, _| ledger.requests.iter().any(|r| r.request_id == *id)); }
+        entries.insert(id.to_string(), entry);
     }
 
     /// The pending entry, without its draft: a caller may outlive the wait.

@@ -8,7 +8,8 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::acp::claude_limit::real_loop_tests::Host;
+use crate::acp::claude_agent::SignInCheck;
+use crate::acp::claude_limit::real_loop_tests::{has_config_dir_chunk, texts, Host};
 use crate::acp::session_persistence::SessionKind;
 use crate::crew::test_member;
 
@@ -208,6 +209,39 @@ async fn a_member_gets_one_chat_for_its_group_beside_its_own() {
         (third.as_str(), false),
     ];
     assert_eq!(chats.collect::<Vec<_>>(), wanted);
+    kill_all(&host).await;
+}
+
+/// The account a person picked in the member's own chat also pays for what the
+/// member does in a group.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_chat_for_a_group_runs_on_the_account_picked_in_the_members_own() {
+    let usage = [("default", 10.0), ("Spare", 10.0)];
+    let Some(host) = Host::start(&usage, "default").await else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    hire(&store, "ana");
+    save_shop(&store, &["ana"]);
+    let config = host.mock_agent_config(&[("MOCK_SESSION_IDS", "unique")]);
+    let resolve = move |_: &str| Some(config.clone());
+    let own = open_member_chat(&host.acp, &store, "ana", &resolve);
+    let own = own.await.unwrap();
+    let claude = host.acp.claude_agent();
+    let spare = host.accounts["Spare"].as_str();
+    let picked = claude.set_chat_account("", &own, Some(spare), None, SignInCheck::Skip);
+    picked.await.unwrap();
+
+    let shop = Place::Group { id: "shop".into() };
+    let chat = open_place_chat(&host.acp, &store, "ana", &shop, &resolve);
+    let chat = SessionId(chat.await.unwrap());
+    let agent = live_owner(&host.acp, &chat).await.unwrap();
+    host.prompt(&agent, &chat, "Troupe asks").await;
+    let records = host.log_until(&chat, has_config_dir_chunk).await;
+    let folder = host.state().join("claude-accounts").join(spare);
+    let folder = format!("config_dir={}", folder.display());
+    assert_eq!(texts(&records, "message_chunk"), [folder.as_str()]);
     kill_all(&host).await;
 }
 
