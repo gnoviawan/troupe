@@ -288,6 +288,13 @@ pub async fn acp_history_delete(
 ) -> Result<IpcResult<bool>, String> {
     let log_session_id = crate::logging::redact_session_id(&session_id);
     log::info!("[acp-history] delete start session_id={}", log_session_id);
+    if crate::crew::is_place_chat(&session_id) {
+        log::info!("[acp-history] delete refused: the host keeps this crew chat");
+        return Ok(IpcResult::error(
+            crate::crew::ONLY_THE_HOST_DELETES.to_string(),
+            crate::crew::NOT_THE_PERSONAL_CHAT,
+        ));
+    }
     // #2529: the empty-chat discard, the same host check `delete_session`
     // makes with `onlyIfEmpty`. A chat that has messages is kept and reported
     // with its own code.

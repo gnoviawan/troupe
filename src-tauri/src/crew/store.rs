@@ -18,10 +18,11 @@ use super::home::{CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
 use super::model::{
     validate_group, validate_member, validate_role, CrewError, CrewGroupEdit, CrewMember,
-    CrewState, MemberId, PendingMove, RetainedChat, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
-    MAX_PENDING_MOVES, MAX_RETAINED_CHATS,
+    CrewState, MemberId, PendingMove, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
+    MAX_PENDING_MOVES,
 };
-use super::turns::ChatIndex;
+use super::place::OpenLocks;
+use super::seats::ChatIndex;
 use crate::acp::atomic_file;
 use crate::acp::orchestrator::SubagentApprovals;
 
@@ -68,6 +69,7 @@ pub struct CrewStore {
     pub(super) unsaved_uses: AtomicBool,
     /// Derived from `state` each time it is stored.
     chats: Mutex<ChatIndex>,
+    pub(super) opening: OpenLocks,
     /// The newest `createdAt` handed out, so a member re-hired in the same
     /// millisecond it was let go still gets a new one: an open bound to the
     /// old hire can never commit to the new one.
@@ -143,6 +145,7 @@ impl CrewStore {
             whole,
             writer: Mutex::new(()),
             chats: Mutex::new(ChatIndex::of(&state)),
+            opening: OpenLocks::default(),
             last_hire: Mutex::new(
                 state
                     .members
@@ -176,7 +179,7 @@ impl CrewStore {
     /// Store `next` as the record and derive the chat index from it. Call
     /// with the writer lock held.
     fn store_state(&self, next: CrewState) {
-        *self.chats.lock() = ChatIndex::of(&next);
+        self.chats.lock().follow(&next);
         *self.state.lock() = next;
     }
 
@@ -370,7 +373,7 @@ impl CrewStore {
     }
 
     /// Remove the member from the record, its groups and every `canAsk`,
-    /// and park its home folder under `.let-go/`. The member's chat stays.
+    /// and park its home folder under `.let-go/`. The member's chats stay.
     ///
     /// Crash-safe in three steps: one save removes the member and records
     /// the move as pending; the folder moves; a second save clears the
@@ -383,12 +386,13 @@ impl CrewStore {
         let Ok(member_id) = MemberId::parse(id) else {
             return Err(CrewError::UnknownMember(id.to_string()));
         };
-        if next.member(id).is_none() {
+        let Some(member) = next.member(id).cloned() else {
             return Err(CrewError::UnknownMember(id.to_string()));
-        }
+        };
+        let now = now_ms();
         let parked = self
             .homes
-            .plan_let_go(&member_id, now_ms())
+            .plan_let_go(&member_id, now)
             .map_err(|error| io_error("planning let-go", &error))?;
         if parked.is_some() && next.pending_moves.len() >= MAX_PENDING_MOVES {
             return Err(CrewError::TooLarge {
@@ -396,24 +400,9 @@ impl CrewStore {
                 limit: MAX_PENDING_MOVES,
             });
         }
-        let chat = next.member(id).and_then(|member| member.chat_id.clone());
-        if !next.remove_member(id) {
-            return Err(CrewError::UnknownMember(id.to_string()));
-        }
-        if let Some(chat_id) = chat {
-            // The chat stays: it reopens in the parked folder from now on.
-            next.retained_chats.retain(|kept| kept.chat_id != chat_id);
-            next.retained_chats.push(RetainedChat {
-                chat_id,
-                member_id: id.to_string(),
-                home: parked.clone(),
-            });
-            let over = next.retained_chats.len().saturating_sub(MAX_RETAINED_CHATS);
-            if over > 0 {
-                log::warn!("[crew] forgot the {over} oldest let-go chats; they no longer reopen");
-                next.retained_chats.drain(..over);
-            }
-        }
+        next.remove_member(id);
+        // The chats stay: they reopen in the parked folder from now on.
+        next.keep_chats_of(&member, parked.as_deref(), now);
         if let Some(name) = &parked {
             next.pending_moves.push(PendingMove {
                 id: id.to_string(),
@@ -473,6 +462,11 @@ impl CrewStore {
                     "that chat is the home chat of {}, who was let go",
                     kept.member_id
                 )));
+            }
+            if next.place_chats.iter().any(|other| other.chat_id == chat) {
+                return Err(CrewError::Invalid(
+                    "that chat is a crew member's chat for something else".into(),
+                ));
             }
         }
         let member = next
@@ -566,6 +560,8 @@ impl CrewStore {
         if changes {
             group.touch();
         }
+        let before = stored.map_or_else(Vec::new, |group| group.members.clone());
+        let id = group.id.clone();
         let full = next.groups.len() >= self.max_groups;
         match next.groups.iter_mut().find(|stored| stored.id == group.id) {
             Some(stored) => *stored = group,
@@ -577,14 +573,18 @@ impl CrewStore {
             }
             None => next.groups.push(group),
         }
+        next.group_changed(&id, &before, now_ms());
         self.finish(next)
     }
 
-    /// Delete a group; deleting one that is gone changes nothing.
+    /// Delete a group; deleting one that is gone changes nothing. The same
+    /// save marks its members' chats there, which are deleted after that
+    /// ([`super::gone`]): this runs under the writer lock and may not wait.
     pub fn delete_group(&self, id: &str) -> Result<CrewView, CrewError> {
         let _writer = self.writer.lock();
         let mut next = self.prepare()?;
         next.groups.retain(|group| group.id != id);
+        next.group_deleted(id, now_ms());
         self.finish(next)
     }
 

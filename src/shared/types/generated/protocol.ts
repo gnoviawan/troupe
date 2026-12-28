@@ -285,6 +285,63 @@ export type ConnectLinkStatus = {
 }
 
 /**
+ * One chat of a member on the crew: an entry of a member's `chats` in the
+ * Crew view. Only this list names a chat that is not the personal one; no
+ * chat list does. Older hosts send no `chats`.
+ */
+export type CrewMemberChat = {
+  chatId: string
+  /**
+   * The chat takes no new turn: the member left the group, or its agent
+   * changed. It can still be read, and a turn that began before goes on.
+   */
+  ended: boolean
+  place: CrewPlace
+}
+
+/**
+ * What one chat of a crew member is for. It never changes for a chat. A
+ * client leaves out a chat whose `kind` it does not know.
+ */
+export type CrewPlace =
+  | {
+      kind: 'personal'
+    }
+  | {
+      id: string
+      kind: 'group'
+    }
+  | {
+      kind: 'teammates'
+    }
+  | {
+      kind: 'initiative'
+    }
+
+/**
+ * A chat of a member who was let go: an entry of `retainedChats` in the Crew
+ * view. The personal one is listed as a quick chat; the others are in no
+ * chat list.
+ */
+export type CrewRetainedChat = {
+  /** The member's `avatar` when it was let go. */
+  avatar?: string
+  chatId: string
+  /** The parked folder's name, `null` when the member had none. */
+  home: string | null
+  /** When the member was let go (epoch ms). Absent when nothing tells it. */
+  leftAt?: number
+  memberId: string
+  /**
+   * The member's name when it was let go. Absent for a member an older
+   * host let go; the chat's own title says it then.
+   */
+  name?: string
+  /** Older hosts send none: then it is the personal chat. */
+  place?: CrewPlace
+}
+
+/**
  * `delete_session` request payload. The reply is `true` when the record was
  * deleted and `false` when it was already absent.
  */

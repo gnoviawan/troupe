@@ -1,10 +1,13 @@
-//! What a change of the crew ends: the work and entries of a group that is
-//! gone, and the turns of a member who was let go. The change itself is saved
-//! already, so what could not be saved here is done again every round.
+//! What a change of the crew ends: the work, entries and members' chats of a
+//! group that is gone, and the turns of a member who was let go. The change
+//! itself is saved already, so what could not be done here is done again every
+//! round.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use super::{hired, End, RoomsEngine, Scope};
+use crate::crew::gone::delete_gone_chats;
 
 impl RoomsEngine {
     /// Does again what a crew change could not. Answers whether nothing of it
@@ -18,7 +21,30 @@ impl RoomsEngine {
             }
             uncleared.is_empty()
         };
-        self.end_let_go() && all_cleared
+        let no_chat_left = self.delete_gone_chats();
+        self.end_let_go() && all_cleared && no_chat_left
+    }
+
+    /// Deletes the chats of groups that are gone in the background: stopping
+    /// an agent takes a moment, and nothing waits for it. Answers whether none
+    /// is left.
+    fn delete_gone_chats(&self) -> bool {
+        if self.crew.gone_chats().is_empty() {
+            return true;
+        }
+        let Some(runtime) = self.runtime.get() else {
+            return false;
+        };
+        let mut deleting = self.deleting.lock();
+        if deleting.as_ref().is_none_or(|task| task.is_finished()) {
+            let acp = Arc::clone(&self.acp);
+            let relay = Arc::clone(&self.relay);
+            let crew = Arc::clone(&self.crew);
+            *deleting = Some(runtime.spawn(async move {
+                delete_gone_chats(&acp, &relay, &crew).await;
+            }));
+        }
+        false
     }
 
     /// Whether the group holds nothing of an earlier one with its id.

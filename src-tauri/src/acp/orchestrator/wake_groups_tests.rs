@@ -363,3 +363,29 @@ async fn a_stopped_wake_keeps_its_updates_for_later() {
     };
     assert!(text.text.contains("The build is green"), "{}", text.text);
 }
+
+/// Nobody would read them, and no turn starts in that chat again.
+#[tokio::test]
+async fn the_updates_for_a_chat_that_takes_no_new_turn_are_dropped() {
+    let chat = "chat-wake-of-a-group";
+    crate::crew::place::test_place_chat("wake-raka", chat);
+    let h = WakeHarness::with_turns(vec![]);
+    let report = |text: &str| message("run-1", text, "own-1");
+    // No agent has the chat now, so its updates wait.
+    h.engine
+        .enqueue_and_deliver(chat.to_string(), report("one"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(h.engine.wake.has_mailbox(chat));
+
+    let crew = crate::crew::installed_for_test();
+    crew.delete_group("wake-raka-shop").unwrap();
+    h.engine
+        .enqueue_and_deliver(chat.to_string(), report("two"));
+    for _ in 0..300 {
+        if !h.engine.wake.has_mailbox(chat) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the updates still wait");
+}

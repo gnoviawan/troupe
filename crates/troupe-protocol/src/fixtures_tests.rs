@@ -564,3 +564,42 @@ fn p1b_push_contract_fixtures() {
     every_ws_request_round_trips();
     every_ws_reply_round_trips();
 }
+
+/// The chats of the members on the crew and of the ones who were let go.
+#[test]
+fn the_crew_view_names_every_chat_with_its_place() {
+    let frames = fixtures("ws-reply.json");
+    let view = &frames["crew_list.chats"]["payload"];
+    let list = |value: &Value| value.as_array().expect("a list").clone();
+    let mut places = Vec::new();
+    for member in list(&view["members"]) {
+        for chat in list(&member["chats"]) {
+            places.push(round_trip::<CrewMemberChat>("a member's chat", &chat).place);
+        }
+    }
+    assert_eq!(
+        places,
+        [
+            CrewPlace::Personal,
+            CrewPlace::Group {
+                id: "front-desk".into()
+            },
+            CrewPlace::Teammates,
+            CrewPlace::Initiative,
+            CrewPlace::Group {
+                id: "night-desk".into()
+            },
+        ]
+    );
+    for chat in list(&view["retainedChats"]) {
+        round_trip::<CrewRetainedChat>("a retained chat", &chat);
+    }
+}
+
+/// What a host from before the places wrote still reads.
+#[test]
+fn a_retained_chat_without_a_place_still_parses() {
+    let old = serde_json::json!({ "chatId": "s-1", "memberId": "ana", "home": null });
+    let chat: CrewRetainedChat = round_trip("an old retained chat", &old);
+    assert_eq!((chat.place, chat.name, chat.left_at), (None, None, None));
+}

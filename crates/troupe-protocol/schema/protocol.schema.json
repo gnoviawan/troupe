@@ -611,6 +611,110 @@
       ],
       "type": "object"
     },
+    "CrewMemberChat": {
+      "description": "One chat of a member on the crew: an entry of a member's `chats` in the\nCrew view. Only this list names a chat that is not the personal one; no\nchat list does. Older hosts send no `chats`.",
+      "properties": {
+        "chatId": {
+          "type": "string"
+        },
+        "ended": {
+          "description": "The chat takes no new turn: the member left the group, or its agent\nchanged. It can still be read, and a turn that began before goes on.",
+          "type": "boolean"
+        },
+        "place": {
+          "$ref": "#/$defs/CrewPlace"
+        }
+      },
+      "required": ["chatId", "place", "ended"],
+      "type": "object"
+    },
+    "CrewPlace": {
+      "description": "What one chat of a crew member is for. It never changes for a chat. A\nclient leaves out a chat whose `kind` it does not know.",
+      "oneOf": [
+        {
+          "description": "The member's own chat with the user: its `chatId`.",
+          "properties": {
+            "kind": {
+              "const": "personal",
+              "type": "string"
+            }
+          },
+          "required": ["kind"],
+          "type": "object"
+        },
+        {
+          "description": "The member's work in the group `id`.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "group",
+              "type": "string"
+            }
+          },
+          "required": ["kind", "id"],
+          "type": "object"
+        },
+        {
+          "description": "What the members hand to it outside a group.",
+          "properties": {
+            "kind": {
+              "const": "teammates",
+              "type": "string"
+            }
+          },
+          "required": ["kind"],
+          "type": "object"
+        },
+        {
+          "description": "What the member looks for by itself.",
+          "properties": {
+            "kind": {
+              "const": "initiative",
+              "type": "string"
+            }
+          },
+          "required": ["kind"],
+          "type": "object"
+        }
+      ]
+    },
+    "CrewRetainedChat": {
+      "description": "A chat of a member who was let go: an entry of `retainedChats` in the Crew\nview. The personal one is listed as a quick chat; the others are in no\nchat list.",
+      "properties": {
+        "avatar": {
+          "description": "The member's `avatar` when it was let go.",
+          "type": "string"
+        },
+        "chatId": {
+          "type": "string"
+        },
+        "home": {
+          "description": "The parked folder's name, `null` when the member had none.",
+          "type": ["string", "null"]
+        },
+        "leftAt": {
+          "description": "When the member was let go (epoch ms). Absent when nothing tells it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "name": {
+          "description": "The member's name when it was let go. Absent for a member an older\nhost let go; the chat's own title says it then.",
+          "type": "string"
+        },
+        "place": {
+          "$ref": "#/$defs/CrewPlace",
+          "description": "Older hosts send none: then it is the personal chat."
+        }
+      },
+      "required": ["chatId", "memberId", "home"],
+      "type": "object"
+    },
     "DeleteSessionPayload": {
       "additionalProperties": false,
       "description": "`delete_session` request payload. The reply is `true` when the record was\ndeleted and `false` when it was already absent.",
