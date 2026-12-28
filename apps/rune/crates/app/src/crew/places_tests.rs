@@ -168,6 +168,50 @@ fn a_request_is_drawn_once_wherever_the_group_is() {
     assert_eq!(rt.state.way_to_chat(CHAT), Some(Way::Alone(CHAT.into())));
 }
 
+/// Raka's turn ended, then his sub-agent reported and he asks from a new entry.
+#[test]
+fn a_request_after_a_turn_shows_at_the_new_entry_and_a_notice_leads_there() {
+    let mut s = scene(asking);
+    let room = s.crew_ui.rooms.group_mut(GROUP);
+    let asked = room.room.turn("t-raka").expect("his turn").clone();
+    let entry = |id: &str, seq: i64, state: &str, follows: Option<&str>| {
+        json!({
+            "kind": "turn", "id": id, "seq": seq, "rev": 900 + seq, "groupId": GROUP,
+            "requestId": asked.request_id, "memberId": "raka", "memberName": "Raka",
+            "cause": "message", "state": state, "text": "My helper looks.", "follows": follows,
+            "chatId": CHAT, "chatTurnId": format!("crew-{id}"), "createdAt": asked.created_at,
+            "startedAt": asked.started_at, "finishedAt": null,
+        })
+    };
+    let entries = [
+        entry("t-raka", asked.seq, "done", None),
+        entry("t-late", asked.seq + 50, "running", Some("t-raka")),
+    ];
+    room.room
+        .changed(&json!({"groupId": GROUP, "entries": entries}));
+    asked_again(&mut s, |r| r["entryId"] = json!("t-late"));
+    let requests_at = |s: &State, id: &str| {
+        let room = s.crew_ui.rooms.group(GROUP).expect("the room");
+        let turn = room.room.turn(id).expect("the entry");
+        s.turn_requests(turn).count()
+    };
+    assert_eq!(
+        (requests_at(&s, "t-raka"), requests_at(&s, "t-late")),
+        (0, 1)
+    );
+    let mut rt = runtime_with(s, DESKTOP);
+    assert_eq!(count(&rt, CARD), 1);
+    assert!(!present(&rt, "crew-group-stray-perm-raka"));
+
+    update(&mut rt, |s| s.open_crew_page(CrewPage::Today));
+    update(&mut rt, |s| {
+        s.notification_clicked(&Target::Chat(CHAT.into()).encode());
+    });
+    let page = CrewPage::Group { id: GROUP.into() };
+    assert_eq!(rt.state.crew.crew_page, page);
+    assert!(present(&rt, "crew-group-turn-t-late") && present(&rt, CARD));
+}
+
 #[test]
 fn the_chat_of_a_deleted_group_opens_by_itself_with_its_card() {
     let mut s = scene(asking);

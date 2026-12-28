@@ -80,6 +80,10 @@ pub struct ApprovalRequest {
     /// `chatTurnId`. None from an older host.
     #[serde(default)]
     pub turn_id: Option<String>,
+    /// The group entry that shows it, when that is not the turn in `turn_id`: the member asked
+    /// after that turn had ended.
+    #[serde(default)]
+    pub entry_id: Option<String>,
     #[serde(default)]
     pub kind: Option<String>,
     #[serde(default)]

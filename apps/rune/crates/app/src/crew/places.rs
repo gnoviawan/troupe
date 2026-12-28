@@ -27,7 +27,7 @@ pub(super) enum Way {
 
 /// Whether a turn of this conversation made the request, and so shows it.
 pub(super) fn made_in(room: &Room, r: &ApprovalRequest) -> bool {
-    r.turn_id.is_some() && room.turns().any(|turn| turn.chat_turn_id == r.turn_id)
+    room.turns().any(|turn| turn.asked_for(r))
 }
 
 impl State {

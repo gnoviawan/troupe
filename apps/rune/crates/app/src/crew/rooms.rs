@@ -670,7 +670,7 @@ impl State {
     /// The approval requests one turn made: those that wait, and those answered while this
     /// window watched.
     pub(super) fn turn_requests<'a>(&'a self, turn: &'a Turn) -> impl Iterator<Item = &'a ApprovalRequest> {
-        let of = move |r: &&ApprovalRequest| r.turn_id.is_some() && r.turn_id == turn.chat_turn_id;
+        let of = move |r: &&ApprovalRequest| turn.asked_for(r);
         self.crew_ui.approvals.requests.iter().filter(of).filter(move |r| r.is_pending() || self.crew_result_shown(&r.request_id))
     }
 

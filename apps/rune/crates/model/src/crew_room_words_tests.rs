@@ -32,6 +32,7 @@ fn every_reason_has_words() {
         "member_gone",
         "waited_too_long",
         "still_working",
+        "no_free_place",
         "turn_failed",
         "host_stopped",
         "agent_not_installed",
@@ -51,6 +52,16 @@ fn every_reason_has_words() {
     }
     assert_eq!(words("host_stopped"), "Troupe stopped while Raka was working. Check Raka's chat before you try again.");
     assert_eq!(words("a_reason_from_next_year"), "Something went wrong while Raka was working.");
+}
+
+/// A group's work is in no chat a person has with the member.
+#[test]
+fn a_groups_turn_does_not_send_the_user_to_the_members_own_chat() {
+    let words = |reason: &str| {
+        failure_words(&Turn { reason: Some(reason.into()), group_id: Some("shop".into()), ..turn() }, None)
+    };
+    assert_eq!(words("still_working"), "Raka is still working after 2 hours. The answer comes as a new message.");
+    assert_eq!(words("host_stopped"), "Troupe stopped while Raka was working. Check Raka's work before you try again.");
 }
 
 #[test]
@@ -82,6 +93,8 @@ fn a_waiting_turn_says_what_for() {
     assert_eq!(words(Some(Waiting::Busy)), "Raka is with another task. Starts after that.");
     assert_eq!(words(Some(Waiting::Paused)), "Waiting, the crew is paused.");
     assert_eq!(words(None), "Raka is next.");
+    let host = Turn { state: TurnState::Queued, waiting: Some(Waiting::Busy), waits_for: Some(WaitsFor::Host), ..turn() };
+    assert_eq!(waiting_words(&host), "Waiting for a free place. Starts when another teammate is done.");
 }
 
 #[test]

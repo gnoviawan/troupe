@@ -360,3 +360,44 @@ fn a_message_is_unread_only_while_everybody_it_goes_to_still_waits() {
     // The host sends a page, which may begin after the message.
     assert_eq!(unread(&[waits("t1", 2)]), None);
 }
+
+/// A sub-agent reported after the turn had ended.
+#[test]
+fn what_a_member_asks_after_its_turn_shows_at_the_new_entry() {
+    let room = room(&[
+        message("m1", 1),
+        turn("t1", 2, json!({"state": "done", "text": "My helper looks.", "finishedAt": 1500})),
+        turn("t2", 3, json!({"follows": "t1", "chatTurnId": "subagent-wake-1"})),
+    ]);
+    assert_eq!(shown(&simple(&room)), ["m:m1", "t:t1", "t:t2"]);
+    let at = |request: Value| -> Vec<&str> {
+        let request = serde_json::from_value(request).expect("a request");
+        room.turns().filter(|turn| turn.asked_for(&request)).map(|turn| turn.id.as_str()).collect()
+    };
+    assert_eq!(at(json!({"requestId": "r", "turnId": "crew-t1"})), ["t1"]);
+    assert_eq!(at(json!({"requestId": "r", "turnId": "crew-t1", "entryId": "t2"})), ["t2"]);
+    assert_eq!(at(json!({"requestId": "r"})), [""; 0]);
+
+    let failed = |over: Value| {
+        let mut over = over;
+        over["state"] = json!("failed");
+        self::room(&[turn("t1", 1, over)]).turn("t1").is_some_and(Turn::can_retry)
+    };
+    assert!(failed(json!({})));
+    for follows in ["t0", ""] {
+        assert!(!failed(json!({"follows": follows})), "nobody asked for it");
+    }
+}
+
+#[test]
+fn a_turn_says_that_it_waits_for_the_computer() {
+    let waits = |what: Value| {
+        let room = room(&[turn("t1", 1, json!({"state": "queued", "waiting": "busy", "waitsFor": what}))]);
+        room.turn("t1").expect("the turn").waits_for
+    };
+    assert_eq!(waits(json!("host")), Some(WaitsFor::Host));
+    // A newer host may name a place.
+    for newer in [json!({"place": {"kind": "group", "id": "shop"}}), json!("moon"), Value::Null] {
+        assert_eq!(waits(newer), None);
+    }
+}
