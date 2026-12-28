@@ -16,14 +16,14 @@ use crate::crew::{CrewGroup, CrewStore};
 use crate::web::prompt_turn::TurnOrigin;
 use crate::web::EventSink;
 
-const CHAT: &str = "chat-native-work";
-const RUN: &str = "sess-run";
-const CHILD: &str = "sess-child";
-const NESTED: &str = "sess-nested";
-const ALONE: &str = "idea-1-self";
+pub(super) const CHAT: &str = "chat-native-work";
+pub(super) const RUN: &str = "sess-run";
+pub(super) const CHILD: &str = "sess-child";
+pub(super) const NESTED: &str = "sess-nested";
+pub(super) const ALONE: &str = "idea-1-self";
 
 /// A member in three groups, with a turn of each.
-struct Member {
+pub(super) struct Member {
     sink: Arc<RoomsSink>,
     one: String,
     two: String,
@@ -34,7 +34,7 @@ struct Member {
 }
 
 impl Member {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let crew = Arc::new(CrewStore::open(dir.path()));
         let (engine, sink) = rooms_of(&crew, dir.path(), CHAT);
@@ -55,19 +55,19 @@ impl Member {
         }
     }
 
-    fn turns(&self) -> [&str; 3] {
+    pub(super) fn turns(&self) -> [&str; 3] {
         [&self.one, &self.two, &self.free].map(String::as_str)
     }
 
     /// The member's chat starts `turn`.
-    fn takes(&self, turn: &str) {
+    pub(super) fn takes(&self, turn: &str) {
         self.sink
             .note_prompt_accepted(CHAT, Some(turn), TurnOrigin::Host);
     }
 }
 
 /// `parent` tells of its sub-agent `child`, which is new or in `state` now.
-fn tells(driver: &Mutex<DriverState>, parent: &str, child: &str, state: Option<&str>) {
+pub(super) fn tells(driver: &Mutex<DriverState>, parent: &str, child: &str, state: Option<&str>) {
     let mut update = json!({ "sessionUpdate": "subagent_update", "sessionId": child });
     if let Some(state) = state {
         update["state"] = json!({ "state": state });
@@ -79,8 +79,21 @@ fn tells(driver: &Mutex<DriverState>, parent: &str, child: &str, state: Option<&
     }
 }
 
-fn work_of(driver: &Mutex<DriverState>, session: &str) -> String {
+pub(super) fn work_of(driver: &Mutex<DriverState>, session: &str) -> String {
     driver.lock().subagent_work(session).expect("some work")
+}
+
+/// A `subagent_start` run of the member's chat that does `work`.
+pub(super) fn run_of(work: WorkTurn) -> ChildOrigin {
+    ChildOrigin {
+        root_session_id: CHAT.to_string(),
+        parent_session_id: CHAT.to_string(),
+        parent_dispatch_id: None,
+        dispatch_id: "termul-subagent:run".to_string(),
+        depth: 1,
+        auto_approve: false,
+        work,
+    }
 }
 
 /// Nobody gave the run more to do, so it still counts for what began it. It
@@ -99,16 +112,7 @@ async fn a_run_keeps_its_work_when_its_own_sub_agent_starts_or_runs_again() {
         member.takes(began);
         let run = WorkTurn::of_chat(CHAT);
         let driver = Mutex::new(DriverState::new());
-        let origin = ChildOrigin {
-            root_session_id: CHAT.to_string(),
-            parent_session_id: CHAT.to_string(),
-            parent_dispatch_id: None,
-            dispatch_id: "termul-subagent:run".to_string(),
-            depth: 1,
-            auto_approve: false,
-            work: run.clone(),
-        };
-        driver.lock().seed_child_route(&origin, RUN);
+        driver.lock().seed_child_route(&run_of(run.clone()), RUN);
         member.takes(by_then);
         for state in [
             None,

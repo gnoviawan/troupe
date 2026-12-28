@@ -36,6 +36,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use super::native_subagent_messages as messages;
 use crate::acp::config::{AgentConfig, AgentId};
 use crate::acp::session::{ChildRoute, DriverState};
 use crate::acp::session_persistence::SessionPersistence;
@@ -247,9 +248,12 @@ pub(super) fn route_session_update(
         "subagent_spawned" => air_spawned(state, session_id, update, now_ms),
         "subagent_state_update" => air_state_update(state, update, now_ms),
         "subagent_update" => rfd_update(state, session_id, update, now_ms),
-        "session_message" => rfd_message(state, session_id, update),
+        "session_message" => messages::rfd_message(state, session_id, update),
         _ => {
             let mut state = state.lock();
+            if matches!(kind, "tool_call" | "tool_call_update") {
+                messages::note_message_call(&mut state, session_id, update);
+            }
             if let Some(route) = state.subagent_route(session_id) {
                 // The update is re-addressed to the chat below; an orchestrated
                 // child's own turn is keyed by its session, so nudge that one.
@@ -457,55 +461,6 @@ fn child_config(state: &mut DriverState, child: &str, update: &Map<String, Value
         return SessionRoute::Claimed(Vec::new());
     };
     change(state, child, |record| record.model = Some(model))
-}
-
-/// RFD `session_message`. Only a child's message to its own parent (the
-/// launch reply, or a hand-back report) reaches the chat, as the content of
-/// the child's card. A prompt to a child is dropped. Each linked message
-/// comes as two views; only the recipient's view counts.
-fn rfd_message(
-    state: &Mutex<DriverState>,
-    view: &str,
-    update: &Map<String, Value>,
-) -> SessionRoute {
-    let recipient = bounded_id(update.get("recipientSessionId"));
-    let content = update.get("content").and_then(Value::as_array);
-    let (Some(recipient), Some(content)) = (recipient, content) else {
-        log::warn!("[acp] session_message has no usable recipientSessionId or content; dropped");
-        return SessionRoute::Claimed(Vec::new());
-    };
-    let sender_route = bounded_id(update.get("senderSessionId"))
-        .and_then(|sender| state.lock().subagent_route(sender));
-    let Some(route) =
-        sender_route.filter(|route| recipient == view && route.parent_session_id == recipient)
-    else {
-        return SessionRoute::Claimed(Vec::new());
-    };
-    let content: Vec<Value> = content
-        .iter()
-        .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-        .map(|block| json!({ "type": "content", "content": block }))
-        .collect();
-    if content.is_empty() {
-        return SessionRoute::Claimed(Vec::new());
-    }
-    let mut update = json!({
-        "sessionUpdate": "tool_call_update",
-        "toolCallId": route.dispatch_id,
-        "content": content,
-    });
-    // The record marks the reply as the subagent's result, which history keeps.
-    if let Some(record) = state
-        .lock()
-        .subagent_records()
-        .record(&route.root_session_id, &route.dispatch_id)
-    {
-        update["_meta"] = json!({ SUBAGENT_META_KEY: record.meta_value() });
-    }
-    SessionRoute::Claimed(vec![json!({
-        "sessionId": route.root_session_id,
-        "update": update,
-    })])
 }
 
 /// Register `child` under `parent`, create its record with `fill`, and
