@@ -222,7 +222,7 @@ internal class AnswerGate(private val guardMs: Long, private val haptics: Haptic
     private val made = SystemClock.uptimeMillis()
 
     fun open(action: () -> Unit) {
-        if (permissionTapAllowed(maxOf(made, clock?.since ?: 0), SystemClock.uptimeMillis(), guardMs)) action()
+        if (permissionTapAllowed(maxOf(made, clock?.since ?: 0L), SystemClock.uptimeMillis(), guardMs)) action()
     }
 
     fun answer(action: () -> Unit) = open {
