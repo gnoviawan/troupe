@@ -4,9 +4,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.shiftsBetween
@@ -89,6 +91,13 @@ class ChatStillTest {
 
     @Test
     fun theFilesFoundArriveUnderTheField() = assertEquals(none, page(MenuFakes.page(AddPage.Mention, "login").copy(files = FileSearch.Loading("login")), MenuFakes.addMentionFound))
+
+    @Test
+    fun theFilesFoundStayWhileTheNextLetterIsSearched() {
+        val found = MenuFakes.addMentionFound
+        assertEquals(none, page(found, found.copy(files = FileSearch.Loading("login"))))
+        composeRule.onNodeWithText("login-form.tsx").assertIsDisplayed()
+    }
 
     @Test
     fun aSearchThatFindsNothingKeepsItsField() = assertEquals(

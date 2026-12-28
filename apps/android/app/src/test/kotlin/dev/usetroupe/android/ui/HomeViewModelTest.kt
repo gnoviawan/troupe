@@ -111,6 +111,30 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun aChatThatWaitsHasTheRoomOfItsQuestionBeforeTheComputerSaysIt() = runTest(main.dispatcher) {
+        val home = home(FakeWorkspace(chats = listOf(waiting("a", 60_000))))
+        assertEquals(true, home.chat("a").card?.coming)
+        assertEquals("Review it", home.chat("a").card?.button?.label)
+
+        home.ws.chatDetails.value = mapOf(SessionId("a") to ask("a"))
+        runCurrent()
+        assertEquals("bun run build", home.chat("a").card?.command)
+        assertEquals(false, home.chat("a").card?.coming)
+    }
+
+    @Test
+    fun aComputerThatNeverSaysWhatAChatAsksGetsNoRoomForIt() = runTest(main.dispatcher) {
+        val home = home(FakeWorkspace(chats = listOf(waiting("a", 60_000))), LinkState.Connecting)
+        advanceTimeBy(10_000)
+        assertEquals("the wait starts when the computer is there", true, home.chat("a").card?.coming)
+
+        home.sessions.setLink(LinkState.Connected(write = true))
+        advanceTimeBy(3_001)
+        runCurrent()
+        assertNull(home.chat("a").card)
+    }
+
+    @Test
     fun theFirstDayIsSaidOnlyOnceTheComputerListedItsChats() = runTest(main.dispatcher) {
         val ws = FakeWorkspace(chats = emptyList()).apply { chatsLoaded.value = false }
         val home = home(ws)
