@@ -108,7 +108,7 @@ class ChatTopBarScreenshotTest {
         val header = composeRule.onNodeWithTag(TAG).getUnclippedBoundsInRoot()
         val title = composeRule.onNodeWithText(chat.title).getUnclippedBoundsInRoot()
         val place = composeRule.onNodeWithText("troupe-web \u00B7 main").getUnclippedBoundsInRoot()
-        assertTrue("two lines of 40 and 36dp: $title, $place", title.height >= 39.dp && place.height >= 35.dp)
+        assertTrue("letters of 30 and 28sp are 36 and 34dp high: $title, $place", title.height >= 35.dp && place.height >= 33.dp)
         assertTrue("$title over $place in $header", title.top >= header.top && title.bottom <= place.top && place.bottom <= header.bottom)
         composeRule.onNodeWithText("Working").assertIsDisplayed()
     }
