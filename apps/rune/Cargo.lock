@@ -5349,6 +5349,7 @@ dependencies = [
 name = "troupe-term"
 version = "0.0.1"
 dependencies = [
+ "proptest",
  "regex-lite",
  "serde_json",
  "vte",
