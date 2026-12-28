@@ -459,6 +459,11 @@ impl State {
         self.troupe_connect.model.pending_requests.clear();
         self.troupe_connect.model.composer_target_host_id = None;
         self.troupe_connect.model.composer_target_repo = None;
+        // A parked computer holds what was picked in its composer.
+        for parked in self.fleet.parked.values_mut() {
+            parked.troupe_connect.model.composer_target_host_id = None;
+            parked.troupe_connect.model.composer_target_repo = None;
+        }
         self.troupe_connect.oauth_poll = None;
         self.troupe_connect.approving_requests.clear();
         self.troupe_connect.removing_hosts.clear();
