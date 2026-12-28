@@ -112,9 +112,6 @@ pub struct Draft {
     pub(crate) mention_search: MentionSearch,
     /// The ArrowUp and ArrowDown prompt recall running in this draft.
     pub(crate) history: crate::composer_keys::Browse,
-    /// The field's laid-out width in points. Zero until the first layout. Prompt recall uses
-    /// it to measure soft-wrapped lines.
-    pub(crate) wrap_width: f32,
     /// How many ArrowUp or ArrowDown presses the history hook took. Tests read it. The live
     /// key path does not return the hook's bool.
     #[cfg(test)]
@@ -161,7 +158,6 @@ impl Default for Draft {
             factory_key: crate::composer_selector::fresh_search(),
             mention_search: MentionSearch::default(),
             history: crate::composer_keys::Browse::default(),
-            wrap_width: 0.0,
             #[cfg(test)]
             history_hits: 0,
             queue_announcement: String::new(),
@@ -1125,17 +1121,6 @@ impl State {
                     }
                 })
             },
-            field_width: {
-                let host = host.clone();
-                Rc::new(move |s: &mut State, w: f32, tx: &mut Tx| {
-                    let draft = s.draft_mut(&host);
-                    if (draft.wrap_width - w).abs() < 0.5 {
-                        tx.live_only();
-                        return;
-                    }
-                    draft.wrap_width = w;
-                })
-            },
             paste: Rc::new(move |s: &mut State, c: &ClipboardContent, _: &mut Tx| {
                 s.draft_started(&paste_host, true);
                 s.composer_paste(&paste_host, c)
@@ -1221,6 +1206,9 @@ impl State {
             }
             QueueAct::Clear => self.acp_step(Event::ClearQueuedPrompts(session)),
             QueueAct::Steer(id) => {
+                // As a send does: a stopped or crashed chat gets a new agent first, and the
+                // item waits at the head of the queue for the open to dispatch it.
+                self.start_auto_resume(&session);
                 self.acp_step(Event::SendQueuedPromptNow(session, Value::String(id)))
             }
             QueueAct::Remove(id) => {

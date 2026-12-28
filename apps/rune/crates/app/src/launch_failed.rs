@@ -186,6 +186,7 @@ impl State {
             worktree,
             handoff: None,
             replaces: Some(session_id.to_owned()),
+            saved: None,
         });
         self.session.composer.launch_seq += 1;
         self.launch_spawn();

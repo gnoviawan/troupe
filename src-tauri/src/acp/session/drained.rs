@@ -94,7 +94,18 @@ pub(crate) struct ClosingReservation {
 impl ClosingReservation {
     #[must_use]
     pub(crate) fn new(state: Arc<Mutex<DriverState>>, session_id: String) -> Self {
-        *state.lock().closing.entry(session_id.clone()).or_default() += 1;
+        let shared = Arc::clone(&state);
+        let mut driver = shared.lock();
+        Self::within(&mut driver, state, session_id)
+    }
+
+    /// The same in one step with a check: `driver` is the locked `state`.
+    pub(super) fn within(
+        driver: &mut DriverState,
+        state: Arc<Mutex<DriverState>>,
+        session_id: String,
+    ) -> Self {
+        *driver.closing.entry(session_id.clone()).or_default() += 1;
         Self { state, session_id }
     }
 

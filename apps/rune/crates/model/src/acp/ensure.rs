@@ -412,7 +412,7 @@ impl State {
             }
         }
         if let Some(existing) = self.live_agent(&key)
-            && self.agent_status.get(&existing) == Some(&json!("connected"))
+            && self.agent_ready(&existing)
         {
             if let Some(holder) = holder {
                 self.hold_agent(&existing, holder);
