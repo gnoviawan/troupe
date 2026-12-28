@@ -1,11 +1,12 @@
 //! What a group's transcript holds: the messages people write and the turns
-//! its members take. A turn is one piece of work by one member, in that
-//! member's home chat.
+//! its members take. A turn is one piece of work by one member, in the chat
+//! that member has for the group.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use troupe_protocol::ws::{PromptOrigin, PromptOriginKind};
 
+use crate::crew::place::Place;
 use crate::crew::CrewError;
 use crate::web::prompt_turn::TurnOrigin;
 
@@ -44,6 +45,13 @@ pub fn chat_turn_id(turn: &str) -> String {
 #[must_use]
 pub fn turn_of_chat_turn(id: &str) -> Option<&str> {
     id.strip_prefix(CHAT_TURN)
+}
+
+/// Whether `id` is the id a chat has for a turn the engine started. Other
+/// turns of a chat may begin with the same word.
+#[must_use]
+pub fn is_engine_turn(id: &str) -> bool {
+    turn_of_chat_turn(id).is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
 }
 
 /// Why a turn exists.
@@ -148,6 +156,39 @@ pub enum Waiting {
     Paused,
 }
 
+/// What a [`Waiting::Busy`] turn waits for, when that is not its member. It is
+/// a word of its own, so a client that does not know it still reads `busy`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WaitsFor {
+    /// As many agents are open on this host as it may have.
+    Host,
+}
+
+/// Why a turn is put back, as the store keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wait {
+    pub waiting: Waiting,
+    pub waits_for: Option<WaitsFor>,
+}
+
+impl Wait {
+    /// No agent may start on this host now.
+    pub const FOR_THE_HOST: Self = Self {
+        waiting: Waiting::Busy,
+        waits_for: Some(WaitsFor::Host),
+    };
+}
+
+impl From<Waiting> for Wait {
+    fn from(waiting: Waiting) -> Self {
+        Self {
+            waiting,
+            waits_for: None,
+        }
+    }
+}
+
 /// One row of a transcript, as clients read it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -213,10 +254,17 @@ pub struct Turn {
     pub truncated: bool,
     pub state: TurnState,
     pub waiting: Option<Waiting>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waits_for: Option<WaitsFor>,
     pub reason: Option<String>,
     pub question: Option<Value>,
     pub can_continue: bool,
     pub retry_of: Option<String>,
+    /// Set for late work: the ended turn after which the member went on in the
+    /// group's chat, because a sub-agent reported or the user edited a draft.
+    /// Empty when the host no longer knows that turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
     pub chat_id: Option<String>,
     /// Set once the member's chat took the turn.
     pub chat_turn_id: Option<String>,
@@ -233,6 +281,15 @@ pub struct Turn {
 }
 
 impl Turn {
+    /// Which of its member's chats the turn runs in.
+    #[must_use]
+    pub fn place(&self) -> Place {
+        match &self.group_id {
+            Some(group) => Place::Group { id: group.clone() },
+            None => Place::Personal,
+        }
+    }
+
     /// A turn a person or a routine started in the member's own chat. It is
     /// kept while it runs, as the one that hands work off.
     #[must_use]

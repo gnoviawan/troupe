@@ -25,7 +25,7 @@ async fn a_deleted_group_is_stopped_at_once_and_cleared_once_that_can_be_saved()
     let disk = fill_disk(host.dir.path());
     host.crew.delete_group(GROUP).unwrap();
     tokio::time::sleep(A_MOMENT).await;
-    assert!(!host.engine.sink.is_busy(&chat_of("ana")), "cancelled");
+    assert!(host.is_free("ana"), "cancelled");
     let entries = || host.engine.store.page(GROUP, None, 10).unwrap().entries;
     assert_eq!(entries().len(), 2);
 
@@ -37,6 +37,9 @@ async fn a_deleted_group_is_stopped_at_once_and_cleared_once_that_can_be_saved()
     free_disk(&disk);
     tokio::time::sleep(ROUND * 2).await;
     assert!(entries().is_empty());
+    // The one from before went with the group.
+    let chat = chat_in("ana-group", "ana");
+    host.crew.chat_in_group("ana", GROUP, &chat);
     let turn = host.send("Hi", &[]).remove(0);
     assert_eq!(host.ended(&turn.id).await.state, TurnState::Done);
 }
@@ -47,7 +50,7 @@ async fn a_let_go_member_is_stopped_at_once_and_its_turn_ended_later() {
     let disk = fill_disk(host.dir.path());
     host.crew.let_go("ana").unwrap();
     tokio::time::sleep(A_MOMENT).await;
-    assert!(!host.engine.sink.is_busy(&chat_of("ana")), "cancelled");
+    assert!(host.is_free("ana"), "cancelled");
     assert_eq!(host.turn(&turn.id).state, TurnState::Running);
 
     free_disk(&disk);
@@ -74,17 +77,16 @@ async fn a_chat_that_could_not_be_saved_is_saved_with_the_end() {
     release.send(()).unwrap();
     let done = host.ended(&turn.id).await;
     assert_eq!(done.state, TurnState::Done);
-    assert_eq!(done.chat_id, Some(chat_of("ana")));
+    assert_eq!(done.chat_id, Some(group_chat_of("ana")));
     assert_eq!(done.chat_turn_id, Some(chat_turn_id(&turn.id)));
 }
 
-const FOR_GROUP: &str = "ana-launch-chat";
+const FOR_GROUP: &str = "ana-launch";
 
 /// Ana works in a saved chat of her own for the group. The queue is closed.
 async fn with_a_chat_for_the_group() -> (Host, Arc<SessionPersistence>) {
     let dir = tempfile::tempdir().unwrap();
     let crew = crew(dir.path(), &["ana"], Some("ana"));
-    crew.chat_in_group("ana", GROUP, FOR_GROUP);
     let saved = SessionPersistence::open(dir.path().join("sessions"));
     let saved = saved.await.unwrap();
     let chat = SessionRegistration {
@@ -187,4 +189,30 @@ async fn a_chat_a_shared_agent_cannot_close_stays_known_until_that_agent_stops()
     assert!(saved.metadata(FOR_GROUP).is_ok());
     assert!(host.acp.list_agents().contains(&agent));
     assert!(!cancelled.lock().contains(&own));
+}
+
+/// Its sub-agents would work for a report that nobody can read.
+#[tokio::test]
+async fn a_member_that_leaves_a_group_has_its_chat_there_closed_and_keeps_its_own() {
+    let host = host(&["ana", "ben"], Some("ana"));
+    let (agent, own, in_group) = (agent_of("ana"), chat_of("ana"), group_chat_of("ana"));
+    host.acp
+        .install_agent_with_chats(agent.clone(), &[&own, &in_group], true);
+    // A change that ends no chat closes none.
+    host.crew
+        .upsert_group(group(&["ana", "ben"], Some("ben")))
+        .unwrap();
+    tokio::time::sleep(A_MOMENT * 10).await;
+    let open = || host.acp.agent_session_ids(&agent);
+    assert_eq!(open().await.unwrap().len(), 2);
+
+    host.crew
+        .upsert_group(group(&["ben"], Some("ben")))
+        .unwrap();
+    let began = std::time::Instant::now();
+    while open().await.unwrap().len() > 1 {
+        assert!(began.elapsed() < ROUND * 2 / 3, "the chat is still open");
+        tokio::time::sleep(A_MOMENT).await;
+    }
+    assert_eq!(open().await, Ok(vec![own]));
 }

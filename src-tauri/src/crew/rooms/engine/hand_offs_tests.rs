@@ -9,6 +9,8 @@ use crate::crew::rooms::store::Ask;
 
 #[path = "asking_tests.rs"]
 mod asking_tests;
+#[path = "group_chats_tests.rs"]
+mod group_chats_tests;
 #[path = "moves_tests.rs"]
 mod moves_tests;
 
@@ -35,7 +37,7 @@ impl Host {
     fn hand_off(&self, from: &str, to: &str) -> HandedOff {
         let message = format!("Please, {to}");
         self.engine
-            .hand_off(&chat_of(from), to, TITLE, &message)
+            .hand_off(&self.works_in(from), to, TITLE, &message)
             .unwrap()
     }
 
@@ -48,7 +50,7 @@ impl Host {
 
     fn hand_off_error(&self, from: &str, to: &str, title: &str, message: &str) -> &'static str {
         self.engine
-            .hand_off(&chat_of(from), to, title, message)
+            .hand_off(&self.works_in(from), to, title, message)
             .unwrap_err()
             .code()
     }
@@ -73,13 +75,17 @@ impl Host {
         }
     }
 
-    /// Waits until the member's chat runs `turn`.
+    /// Whether the member runs `turn` in the chat it has for it.
+    fn is_running(&self, turn: &Turn) -> bool {
+        let chat = match &turn.group_id {
+            Some(group) => chat_in(group, &turn.member_id),
+            None => chat_of(&turn.member_id),
+        };
+        self.engine.sink.running_turn(&chat) == Some(chat_turn_id(&turn.id))
+    }
+
     async fn runs(&self, turn: &Turn) {
-        let (chat, id) = (chat_of(&turn.member_id), Some(chat_turn_id(&turn.id)));
-        self.wait("the chat's turn", || {
-            self.engine.sink.running_turn(&chat) == id
-        })
-        .await;
+        self.wait("the chat's turn", || self.is_running(turn)).await;
     }
 
     async fn first(&self, cause: Cause) -> Turn {
@@ -151,7 +157,7 @@ async fn an_asker_gets_all_answers_in_one_new_turn() {
     let (in_a_new_chat, _) = host.engine.texts(&replies, "new-chat").unwrap();
     assert!(in_a_new_chat.contains(request), "{in_a_new_chat}");
     assert_eq!(in_a_new_chat.matches("Is all in stock?").count(), 1);
-    let (here, _) = host.engine.texts(&replies, &chat_of("ana")).unwrap();
+    let (here, _) = host.engine.texts(&replies, &group_chat_of("ana")).unwrap();
     assert!(!here.contains("Is all in stock?"));
     let asked = "From Member ana · Launch\n\nCheck the stock\n\nPlease, ben";
     assert_eq!(times(&ben, asked), 1);
@@ -177,9 +183,9 @@ async fn history(dir: &std::path::Path, members: &[&str]) -> Arc<SessionPersiste
     let persistence = SessionPersistence::open(dir.join("sessions"))
         .await
         .unwrap();
-    for member in members {
+    for chat in members.iter().flat_map(|member| chats_of(member)) {
         let chat = SessionRegistration {
-            session_id: chat_of(member),
+            session_id: chat,
             cwd: dir.to_path_buf(),
             ..Default::default()
         };
@@ -417,7 +423,7 @@ async fn a_second_try_is_whole_for_the_agent_and_short_in_the_chat() {
     assert_eq!(times(&ana, "Is all in stock?"), 2);
     assert_eq!(times(&ana, "You are trying this again."), 1);
     history.flush_all().await.unwrap();
-    let records = history.replay_after_async(chat_of("ana"), 0).await;
+    let records = history.replay_after_async(group_chat_of("ana"), 0).await;
     let shown: Vec<String> = records
         .unwrap()
         .iter()
@@ -443,7 +449,7 @@ async fn a_second_try_is_whole_for_the_agent_and_short_in_the_chat() {
     assert_eq!(record, "Group · Launch\n\nIs all in stock?");
     assert!(content.ends_with(&record));
     assert!(!content.contains("You are trying this again."));
-    let (_, record) = host.engine.texts(&again, &chat_of("ana")).unwrap();
+    let (_, record) = host.engine.texts(&again, &group_chat_of("ana")).unwrap();
     assert_eq!(record, "Group · Launch\n\nTried again");
 }
 
@@ -465,8 +471,7 @@ async fn members_that_never_stop_asking_are_stopped() {
     while !host.is_quiet() {
         assert!(began.elapsed() < ROUND, "it never ends");
         for turn in host.engine.store.open_turns(Scope::All).unwrap() {
-            let runs = host.engine.sink.running_turn(&chat_of(&turn.member_id));
-            if runs != Some(chat_turn_id(&turn.id)) || !handled.insert(turn.id.clone()) {
+            if !host.is_running(&turn) || !handled.insert(turn.id.clone()) {
                 continue;
             }
             for other in members.iter().filter(|other| **other != turn.member_id) {
@@ -603,10 +608,7 @@ async fn stopping_the_asker_stops_what_it_asked_for() {
     host.agent("ana", turns);
     let (turns, _ben_ends) = holds(3);
     host.agent("ben", turns);
-    let free = || {
-        let sink = &host.engine.sink;
-        !sink.is_busy(&chat_of("ana")) && !sink.is_busy(&chat_of("ben"))
-    };
+    let free = || host.is_free("ana") && host.is_free("ben");
 
     // In the group.
     let asker = host.send("Go", &[]).remove(0);
@@ -678,7 +680,7 @@ async fn answers_that_were_in_when_the_host_stopped_come_once() {
     let entries = store.post(GROUP, "Go", &[], vec![ana], None, now());
     let asker = entries.unwrap()[1].id().to_string();
     store.claim(&asker, now()).unwrap().unwrap();
-    let asker = store.accepted(&asker, "ana-chat").unwrap().unwrap();
+    let asker = store.accepted(&asker, "ana-launch").unwrap().unwrap();
     let ask = Ask {
         target: ben,
         title: TITLE,
@@ -718,7 +720,7 @@ async fn logs_say_nothing_about_what_is_handed_off() {
     let asker = host.send("Go", &[]).remove(0);
     host.runs(&asker).await;
     let hand_off = |to: &str| {
-        let chat = chat_of("ana");
+        let chat = host.works_in("ana");
         host.engine.hand_off(&chat, to, "Zebra-71", "Quokka-72")
     };
     let asked = hand_off("ben").unwrap().turn.unwrap();
@@ -772,9 +774,8 @@ async fn a_stop_that_cannot_be_saved_still_cancels_the_chats() {
 
     let disk = fill_disk(host.dir.path());
     assert!(host.engine.stop_turn(&asker.id).is_err());
-    host.wait("both chats", || {
-        let sink = &host.engine.sink;
-        !sink.is_busy(&chat_of("ana")) && !sink.is_busy(&chat_of("ben"))
+    host.wait("both members", || {
+        host.is_free("ana") && host.is_free("ben")
     })
     .await;
     assert_eq!(host.turn(&asked.id).state, TurnState::Running);
@@ -849,7 +850,7 @@ async fn a_hand_off_put_back_after_the_limit_leaves_the_limit_turn() {
     let tried = Tried {
         turn: asked.id.clone(),
         chat: None,
-        outcome: Outcome::Wait(Waiting::Busy),
+        outcome: Outcome::Wait(Waiting::Busy.into()),
         at: now(),
     };
     let saved = host.engine.save(&tried);

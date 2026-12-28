@@ -514,3 +514,29 @@ fn a_no_is_a_refusal_in_its_turn_and_an_edit_is_not() {
     }
     assert!(!requests.refused_in("idea-3-self"));
 }
+
+/// What a member asks in late work of a group's chat shows at that work, not at
+/// the ended turn it is for.
+#[test]
+fn a_request_says_which_entry_of_the_group_shows_it() {
+    let (_dir, store) = store(SubagentApprovals::Ask);
+    for id in ["in-its-turn", "late"] {
+        if id == "late" {
+            store.requests.show_in(id, "late-entry".to_string());
+            // Clients may read in between.
+            store.requests.view();
+        }
+        let request = ApprovalRequest {
+            request_id: id.to_string(),
+            turn_id: Some("crew-1".to_string()),
+            ..request()
+        };
+        store.requests.insert(request).unwrap();
+    }
+    let view = store.requests.view();
+    let shown = view["requests"].as_array().unwrap();
+    let entry = |id: &str| shown.iter().find(|entry| entry["requestId"] == id).unwrap();
+    assert_eq!(entry("late")["entryId"], "late-entry");
+    assert_eq!(entry("late")["turnId"], "crew-1", "for an older client");
+    assert_eq!(entry("in-its-turn").get("entryId"), None);
+}

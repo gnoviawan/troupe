@@ -18,7 +18,7 @@ impl State {
         &'a self,
         turn: &'a Turn,
     ) -> impl Iterator<Item = &'a ApprovalRequest> {
-        let of = move |r: &&ApprovalRequest| r.turn_id.is_some() && r.turn_id == turn.chat_turn_id;
+        let of = move |r: &&ApprovalRequest| turn.asked_for(r);
         self.crew_ui
             .approvals
             .requests

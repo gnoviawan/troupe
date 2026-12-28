@@ -445,6 +445,11 @@ impl ThreadControl {
             }
             let acp = this.acp()?;
             let chat = this.known_thread(&acp, &thread_id)?;
+            if crate::crew::is_place_chat(&chat.0) {
+                return Err(ThreadControlError::Failed(
+                    crate::crew::ONLY_THE_HOST_WRITES.to_string(),
+                ));
+            }
             // A chat still answering says so first, rather than the cap.
             let live = live_owner(&acp, &chat).await;
             if let Some(agent) = &live {

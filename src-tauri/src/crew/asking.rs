@@ -746,11 +746,21 @@ fn own_reach(member: &CrewMember) -> Option<u8> {
     Some(mode.map_or(ASKS, |mode| mode_reach_on(agent, &mode)))
 }
 
-/// What a chat of `member` is opened to ask about. A turn that needs more, such
-/// as one of a group that asks, has the session reopened first: that costs a
-/// moment, while a chat that starts stricter loses the user's hooks in turns
-/// that need not ask.
-pub(super) fn opening_ask_rules(member: &CrewMember) -> AskRules {
+/// What a chat of `member` for `place` is opened to ask about. A group that has
+/// its members ask is known by then, so its chat asks from its first turn on
+/// and is not reopened for it.
+pub(super) fn opening_ask_rules(crew: &CrewState, member: &CrewMember, place: &Place) -> AskRules {
+    let group = place.group().and_then(|id| crew.group(id));
+    if group.is_some_and(|group| group.approvals != SubagentApprovals::AllowAll) {
+        return AskRules::for_reach(ASKS);
+    }
+    own_ask_rules(member)
+}
+
+/// What the member's own setting needs. A turn that needs more has the session
+/// reopened first: that costs a moment, while a chat that starts stricter loses
+/// the user's hooks in turns that need not ask.
+fn own_ask_rules(member: &CrewMember) -> AskRules {
     own_reach(member).map_or(AskRules::NoTimers, AskRules::for_reach)
 }
 
@@ -764,7 +774,7 @@ pub(crate) fn ask_rules_of(chat: &str) -> AskRules {
         Some(reach) => AskRules::for_reach(reach),
         None => store
             .member_working_in(chat)
-            .map_or(AskRules::None, |member| opening_ask_rules(&member)),
+            .map_or(AskRules::None, |member| own_ask_rules(&member)),
     }
 }
 

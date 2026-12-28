@@ -75,7 +75,7 @@ impl RoomsEngine {
             return None;
         }
         Some(match over.how {
-            How::Done => End::Done(self.reply(turn, chat, over.turn).await),
+            How::Done => End::Done(self.reply(chat, over.turn).await),
             How::Cancelled => End::Stopped,
             How::MoveFailed => End::Failed(MOVE_FAILED),
             How::Failed if self.is_shutting_down() => End::Failed("host_stopped"),
@@ -101,7 +101,14 @@ impl RoomsEngine {
             let Some(turn) = sink.stop(&chat.0, &root) else {
                 return;
             };
-            if acp.cancel_turn(&agent, chat, turn).await.is_err() {
+            // Work an agent does by itself is no turn that could be cancelled.
+            let alone = sink.late(&chat.0).is_some_and(|late| late.unprompted);
+            let cancelled = if alone {
+                acp.cancel_prompt(&agent, chat).await
+            } else {
+                acp.cancel_turn(&agent, chat, turn).await.map(|_| ())
+            };
+            if cancelled.is_err() {
                 log::warn!("[crew-rooms] a turn did not take the cancel");
             }
         });

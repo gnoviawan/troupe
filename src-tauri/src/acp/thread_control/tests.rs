@@ -423,3 +423,29 @@ fn a_paused_crew_member_keeps_its_own_code_on_thread_control() {
         error.message()
     );
 }
+
+/// What an agent sends there would have no turn in the group.
+#[tokio::test]
+async fn nobody_sends_to_the_chat_a_member_has_for_a_group() {
+    use crate::acp::session_persistence::{SessionPersistence, SessionRegistration};
+
+    let dir = tempfile::tempdir().unwrap();
+    let chat = "thread-control-raka-shop";
+    crate::crew::place::test_place_chat("thread-control-raka", chat);
+    let saved = SessionPersistence::open(dir.path().join("sessions"));
+    let saved = saved.await.unwrap();
+    let registration = SessionRegistration {
+        session_id: chat.to_string(),
+        cwd: dir.path().to_path_buf(),
+        ..Default::default()
+    };
+    saved.register_session(registration).await.unwrap();
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::with_persistence(vec![], Arc::clone(&saved)));
+    let runtime = tokio::runtime::Handle::current();
+    let control = Arc::new(ThreadControl::new(&acp, &relay, &runtime));
+    let refused = control.send(chat.to_string(), "Hi".to_string()).await;
+    let refused = refused.unwrap_err().message();
+    assert!(refused.contains("Write in the group"), "{refused}");
+    assert_eq!(saved.last_seq(chat).unwrap(), 0);
+}

@@ -1,6 +1,6 @@
 //! What a group's turns read as, in plain words. A value this app does not know has words too.
 
-use crate::crew_rooms::{Cause, Turn, TurnState, Waiting};
+use crate::crew_rooms::{Cause, Turn, TurnState, Waiting, WaitsFor};
 
 /// The word at the end of a plan card's row. `needs` says the turn waits for the user. Once a turn is
 /// done the host says that only of the member's chat, which can be about something newer.
@@ -36,6 +36,9 @@ pub fn below_words(asked: &Turn, turn: &Turn, needs: bool) -> String {
 #[must_use]
 pub fn waiting_words(turn: &Turn) -> String {
     let name = &turn.member_name;
+    if turn.waits_for == Some(WaitsFor::Host) {
+        return "Waiting for a free place. Starts when another teammate is done.".to_owned();
+    }
     match turn.waiting {
         Some(Waiting::Busy) => format!("{name} is with another task. Starts after that."),
         Some(Waiting::Paused) => "Waiting, the crew is paused.".to_owned(),
@@ -68,11 +71,16 @@ pub fn failure_words(turn: &Turn, asked_by: Option<AskedBy<'_>>) -> String {
         Some("not_in_group") => format!("{name} isn't in this group any more."),
         Some("group_deleted") => "This group was deleted.".to_owned(),
         Some("waited_too_long") => format!("{name} was busy for a whole day, so this never started."),
+        Some("no_free_place") => "No place got free for a whole day, so this never started.".to_owned(),
+        Some("still_working") if turn.group_id.is_some() => {
+            format!("{name} is still working after 2 hours. The answer comes as a new message.")
+        }
         Some("still_working") => {
             format!("{name} is still working after 2 hours. The answer stays in {name}'s chat.")
         }
         Some("host_stopped") => {
-            format!("Troupe stopped while {name} was working. Check {name}'s chat before you try again.")
+            let done = if turn.group_id.is_some() { "work" } else { "chat" };
+            format!("Troupe stopped while {name} was working. Check {name}'s {done} before you try again.")
         }
         Some("agent_not_installed") => format!("The agent {name} runs on isn't installed on this computer."),
         Some("agent_did_not_start") => format!("The agent {name} runs on didn't start."),

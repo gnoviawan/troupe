@@ -3,8 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
+
+use crate::crew_requests::ApprovalRequest;
 
 /// The watch scope with every group's activity.
 pub const GROUPS_SCOPE: &str = "groups";
@@ -94,6 +97,14 @@ pub enum Waiting {
     Other,
 }
 
+/// What a busy turn waits for when that is not its member.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WaitsFor {
+    /// As many agents are open as the computer takes.
+    Host,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Choice {
     pub label: String,
@@ -177,6 +188,9 @@ pub struct Turn {
     pub state: TurnState,
     #[serde(default)]
     pub waiting: Option<Waiting>,
+    /// None also for what a newer host may say.
+    #[serde(default, deserialize_with = "soft")]
+    pub waits_for: Option<WaitsFor>,
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default, deserialize_with = "soft")]
@@ -185,6 +199,10 @@ pub struct Turn {
     pub can_continue: bool,
     #[serde(default)]
     pub retry_of: Option<String>,
+    /// Set when the member went on by themselves after a turn that had ended: a sub-agent reported,
+    /// or the user edited a draft. It names that turn, or is empty when the host lost it.
+    #[serde(default)]
+    pub follows: Option<String>,
     #[serde(default)]
     pub chat_id: Option<String>,
     /// This turn's id in the member's chat, once it started.
@@ -198,8 +216,8 @@ pub struct Turn {
     pub finished_at: Option<i64>,
 }
 
-/// A question in a shape this app does not know is no question: the turn still shows.
-fn soft<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Question>, D::Error> {
+/// What this app cannot read is not there: the turn still shows.
+fn soft<'de, T: DeserializeOwned, D: Deserializer<'de>>(from: D) -> Result<Option<T>, D::Error> {
     Ok(serde_json::from_value(Value::deserialize(from)?).ok())
 }
 
@@ -216,10 +234,19 @@ impl Turn {
         self.text.as_deref().filter(|text| !text.trim().is_empty())
     }
 
-    /// The host takes `crew_turn_retry` for it.
+    /// The host takes `crew_turn_retry` for it. Nobody asked for what a member did by themselves.
     #[must_use]
     pub fn can_retry(&self) -> bool {
-        matches!(self.state, TurnState::Failed | TurnState::Stopped)
+        matches!(self.state, TurnState::Failed | TurnState::Stopped) && self.follows.is_none()
+    }
+
+    /// Whether this is where a request shows: the entry the host names, else the turn that asked.
+    #[must_use]
+    pub fn asked_for(&self, r: &ApprovalRequest) -> bool {
+        match &r.entry_id {
+            Some(entry) => *entry == self.id,
+            None => r.turn_id.is_some() && r.turn_id == self.chat_turn_id,
+        }
     }
 
     /// How long it ran, once it ended.

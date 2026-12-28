@@ -9,8 +9,8 @@
 use super::moves::MOVE_FAILED;
 use super::{hired, log_turn, now, target, RoomsEngine};
 use crate::crew::rooms::model::{
-    turn_of_chat_turn, Cause, End, HandedOff, Refused, RoomError, Target, Turn, TurnState,
-    MAX_ASK_BYTES, MAX_TITLE_CHARS, OWN_HOP_CAP,
+    is_engine_turn, turn_of_chat_turn, Cause, End, HandedOff, Refused, RoomError, Target, Turn,
+    TurnState, MAX_ASK_BYTES, MAX_TITLE_CHARS, OWN_HOP_CAP,
 };
 use crate::crew::rooms::sink::{EndedWork, How};
 use crate::crew::rooms::store::{Ask, Scope};
@@ -159,7 +159,7 @@ impl RoomsEngine {
                 }
                 Some(_) => return Err(HandOffError::NoTurn),
                 // A group's turn whose group is gone.
-                None if is_group_turn(&root) => return Err(HandOffError::NoTurn),
+                None if is_engine_turn(&root) => return Err(HandOffError::NoTurn),
                 None => self.store.open_own_turn(
                     target(&crew, &asker.id)?,
                     chat,
@@ -277,14 +277,19 @@ impl RoomsEngine {
     }
 
     /// Marks the work in `scope` that [`Self::end_open`] does not cancel: that
-    /// of the members' own turns and of turns that ended and go on. Answers
-    /// its chats and first turns.
+    /// of the members' own turns, of turns that ended and go on, and late work.
+    /// Answers its chats and first turns.
     fn stop_works(&self, scope: Scope<'_>) -> rusqlite::Result<Vec<(String, String)>> {
         let mut works = Vec::new();
         // Under the lock: what such a turn hands off is stored before this
         // and stops too, or is refused.
         let _active = self.active.lock();
         for (chat, root) in self.sink.open_works() {
+            if self.is_late_in_scope(&chat, scope)? {
+                self.sink.stop(&chat, &root);
+                works.push((chat, root));
+                continue;
+            }
             let Some(turn) = self.turn_of(&chat, &root)? else {
                 continue;
             };
@@ -312,11 +317,17 @@ impl RoomsEngine {
     }
 
     /// A retry is refused where nobody could be told about it: outside its
-    /// request's limits, or in a member's own chat.
+    /// request's limits, or in a member's own chat. Late work has no text that
+    /// could be sent again.
     pub(super) fn check_retry(&self, turn: &Turn) -> Result<(), RoomError> {
         if turn.is_own() {
             return Err(RoomError::TurnState(
                 "this turn began in the member's own chat; write there again",
+            ));
+        }
+        if turn.follows.is_some() {
+            return Err(RoomError::TurnState(
+                "nobody asked for this; it only went on with an earlier turn",
             ));
         }
         let capped = self.store.is_capped(&turn.request_id)?;
@@ -555,11 +566,6 @@ impl RoomsEngine {
         };
         Ok(asked)
     }
-}
-
-/// Whether `root` has the form of the id of a turn the engine started.
-fn is_group_turn(root: &str) -> bool {
-    turn_of_chat_turn(root).is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
 }
 
 fn invalid(message: impl Into<String>) -> RoomError {

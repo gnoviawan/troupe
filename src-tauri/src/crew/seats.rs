@@ -129,6 +129,15 @@ impl ChatIndex {
         self.seats.get(chat).or_else(|| self.opening.get(chat))
     }
 
+    /// The chats that are not personal and are over, but kept.
+    fn ended(&self) -> HashSet<String> {
+        let ended = self
+            .seats
+            .iter()
+            .filter(|(_, seat)| seat.stand == Stand::Ended && !seat.place.is_personal());
+        ended.map(|(chat, _)| chat.clone()).collect()
+    }
+
     pub(super) fn is_paused(&self, member: &MemberId) -> bool {
         self.paused.contains(member)
     }
@@ -273,6 +282,12 @@ pub fn place_title(chat: &str) -> Option<String> {
     super::installed()?.place_title(chat)
 }
 
+/// The chats of `state` that a member no longer works in: it left the group, was
+/// let go, or has a newer chat for the same place. They stay to be read.
+pub(super) fn ended_chats(state: &CrewState) -> HashSet<String> {
+    ChatIndex::of(state).ended()
+}
+
 /// Whether `chat` was a member's and takes no new turn any more.
 #[must_use]
 pub(crate) fn is_over(chat: &str) -> bool {
@@ -284,7 +299,9 @@ pub(crate) fn is_over(chat: &str) -> bool {
 /// The code of a refused try to do in a member's chat that is not its personal
 /// one what only the host may do.
 pub const NOT_THE_PERSONAL_CHAT: &str = "not_the_personal_chat";
-/// What it says to a try to write there.
+/// What it says to a try to write there. The places where a person's words come
+/// in ask [`is_place_chat`]; admission does not, because a group's message and
+/// an edited draft are a person's words too.
 pub const ONLY_THE_HOST_WRITES: &str =
     "A crew member works for others here. Write in the group or in the member's own chat.";
 /// What it says to a try to delete it.

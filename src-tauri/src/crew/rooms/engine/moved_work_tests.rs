@@ -15,7 +15,8 @@ async fn a_question_shows_and_goes_while_and_after_the_chat_is_moved() {
     let (turns, mut ends) = holds(2);
     host.agent("ana", turns);
     let withdraw = |id: &str| {
-        let gone = json!({ "agentId": "helper", "sessionId": chat_of("ana"), "questionId": id });
+        let gone =
+            json!({ "agentId": "helper", "sessionId": group_chat_of("ana"), "questionId": id });
         host.chat_event(events::EVENT_QUESTION_CANCELLED, gone);
     };
     let turn = host.send("Go", &[]).remove(0);
@@ -49,7 +50,7 @@ async fn the_steps_of_a_moved_turn_are_those_of_both_sides() {
         .unwrap();
     persistence
         .register_session(SessionRegistration {
-            session_id: chat_of("ana"),
+            session_id: group_chat_of("ana"),
             cwd: dir.path().to_path_buf(),
             ..Default::default()
         })
@@ -62,7 +63,7 @@ async fn the_steps_of_a_moved_turn_are_those_of_both_sides() {
     let tool = |id: &str| {
         let call = json!({ "toolCallId": id, "kind": "read", "title": id, "status": "completed" });
         let payload =
-            json!({ "agentId": "ana-agent", "sessionId": chat_of("ana"), "toolCall": call });
+            json!({ "agentId": "ana-agent", "sessionId": group_chat_of("ana"), "toolCall": call });
         host.chat_event(events::EVENT_TOOL_CALL, payload);
     };
     let steps = |id: String| {
@@ -87,14 +88,11 @@ async fn the_steps_of_a_moved_turn_are_those_of_both_sides() {
     release(&mut ends);
     host.ended(&turn.id).await;
 
-    let own = host.own_turn("ana");
-    host.wait("ana's own turn", || {
-        host.engine.sink.running_turn(&chat_of("ana")).is_some()
-    })
-    .await;
+    let next = host.send("And then", &[]).remove(0);
+    host.runs(&next).await;
     tool("other");
     release(&mut ends);
-    assert!(own.await.unwrap());
+    host.ended(&next.id).await;
     assert_eq!(steps(turn.id.clone()).await, ["before", "after"]);
 }
 
@@ -113,7 +111,7 @@ async fn a_wake_after_a_stop_keeps_the_rule_of_the_stopped_turn() {
 
     let wake = "subagent-wake-1";
     host.goes_on("ana", wake).await;
-    let works_for = work_turn(&chat_of("ana"), Some(wake.to_string())).unwrap();
+    let works_for = work_turn(&group_chat_of("ana"), Some(wake.to_string())).unwrap();
     assert_eq!(works_for, chat_turn_id(&turn.id));
     assert!(asks_first(&works_for));
 }

@@ -301,9 +301,16 @@ fn a_store_from_before_the_mark_opens_and_an_older_host_reads_it_after() {
     store.set_told(HOME, told.until.unwrap()).unwrap();
     drop(store);
 
-    // An older host knows these columns and skips the upgrades it lacks.
+    // An older host knows these columns and skips the upgrades it lacks. What
+    // came later may stay empty, because it writes its rows without it.
     let db = Connection::open(&path).unwrap();
-    assert_eq!(columns(&db), known);
+    let now = columns(&db);
+    assert!(known.iter().all(|column| now.contains(column)));
+    let later: Vec<_> = now
+        .iter()
+        .filter(|column| !known.contains(*column))
+        .collect();
+    assert_eq!(later, ["entry.follows TEXT 0", "entry.waits_for TEXT 0"]);
     drop(db);
     assert!(news(&open(&dir)).done.is_empty(), "the mark is on disk");
 }

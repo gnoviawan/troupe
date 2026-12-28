@@ -162,7 +162,7 @@ impl RoomStore {
 
     /// The other members that the message of `turn`, which was claimed and goes
     /// to `chat`, went to, in the order they were asked. One whose turn failed,
-    /// was stopped or said nothing is left out.
+    /// was stopped or said nothing is left out, and so is late work.
     pub fn also_asked(&self, turn: &Turn, chat: &str) -> Result<Vec<Asked>> {
         if turn.cause != Cause::Message {
             return Ok(Vec::new());
@@ -171,7 +171,7 @@ impl RoomStore {
         let seen = seen(&db, turn, chat)?;
         let mut query = db.prepare_cached(
             "SELECT id, member_name, posted_rev FROM entry
-             WHERE request_id = ?1 AND cause = 'message' AND member_id <> ?2
+             WHERE request_id = ?1 AND cause = 'message' AND follows IS NULL AND member_id <> ?2
              AND (state IN ('queued', 'running') OR (state = 'done' AND text IS NOT NULL))
              ORDER BY seq",
         )?;

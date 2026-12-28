@@ -7,6 +7,12 @@
 //! ready, one after a move to another account, an edited draft, or the news
 //! of its sub-agents.
 //!
+//! One that is at work but gives no sign of life for [`SILENT_AFTER`] keeps its
+//! work and lends its place: it waits for the user's answer, left a server
+//! running, or hangs. The limit is there because of what working agents take,
+//! and one that nobody answers would hold up every group for a day. More than
+//! [`MOST_TIMES`] the limit are never open.
+//!
 //! The personal chats do not count and are never closed for this. Nor does a
 //! person wait: a chat a client opens on its own agent counts, and the host
 //! makes up for it the next time.
@@ -35,6 +41,12 @@ pub(crate) const IDLE_WINDOW: Duration = Duration::from_secs(5 * 60);
 /// How long an agent may take to answer while the others are counted. One that
 /// hangs must not hold up every group.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
+
+/// After how long without a sign of life an agent at work lends its place.
+const SILENT_AFTER: Duration = Duration::from_secs(10 * 60);
+
+/// How many times the limit may be open when the silent ones lend theirs.
+const MOST_TIMES: usize = 2;
 
 const GIB: u64 = 1 << 30;
 
@@ -126,6 +138,14 @@ struct OpenAgent {
     keys: Vec<Key>,
 }
 
+/// What [`CrewStore::close_idle`] could do about the room.
+#[derive(Default)]
+struct Made {
+    closed: usize,
+    /// Those at work that lend their place, see [`SILENT_AFTER`].
+    silent: usize,
+}
+
 /// The agents that are open for members' chats.
 #[derive(Default)]
 struct Open {
@@ -157,7 +177,9 @@ impl CrewStore {
             let starting = held.difference(&open.live).count();
             let taken = open.agents.len() + starting;
             let over = (taken + 1).saturating_sub(agents.limit);
-            if !self.close_idle(acp, &open.agents, &held, over).await {
+            let made = self.close_idle(acp, &open.agents, &held, over).await;
+            let is_open = taken - made.closed < agents.limit.saturating_mul(MOST_TIMES);
+            if !(is_open && over <= made.closed + made.silent) {
                 log::info!(
                     "[crew] {member} waits for a free place: {taken} agents are open or start"
                 );
@@ -206,18 +228,18 @@ impl CrewStore {
         !chats.is_empty() && chats.iter().all(is_in_place)
     }
 
-    /// Closes `count` agents of `open`, first those that can open their chats
-    /// again and of these the one that is idle the longest. Answers whether it
-    /// closed as many.
+    /// Closes up to `count` agents of `open`, first those that can open their
+    /// chats again and of these the one that is idle the longest.
     async fn close_idle(
         &self,
         acp: &AcpManager,
         open: &[OpenAgent],
         held: &HashSet<Key>,
         count: usize,
-    ) -> bool {
+    ) -> Made {
+        let mut made = Made::default();
         if count == 0 {
-            return true;
+            return made;
         }
         let gets_a_prompt = |chat: &String| {
             wakes_soon(chat) || acp.is_host_moving(chat) || self.requests.edit_goes_first(chat)
@@ -234,24 +256,26 @@ impl CrewStore {
                     let loses_its_chats = !acp.can_reopen_chats(&agent.id);
                     idle.push((loses_its_chats, activity.last_active_at, &agent.id));
                 }
+                Some(activity) if activity.last_active_at.elapsed() >= SILENT_AFTER => {
+                    made.silent += 1;
+                }
                 _ => {}
             }
         }
         idle.sort_by_key(|(loses_its_chats, last_active_at, _)| {
             (*loses_its_chats, *last_active_at)
         });
-        let mut left = count;
         for (.., agent) in idle {
+            if made.closed == count {
+                break;
+            }
             // It is asked again right before the stop.
             if close_if_idle(acp, agent, Instant::now(), Duration::ZERO).await {
                 log::info!("[crew] closed idle agent {agent} to make room for another");
-                left -= 1;
-            }
-            if left == 0 {
-                return true;
+                made.closed += 1;
             }
         }
-        false
+        made
     }
 }
 

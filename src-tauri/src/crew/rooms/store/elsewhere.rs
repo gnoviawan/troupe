@@ -14,9 +14,11 @@ const MAX_NOW: usize = 3;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// Nothing finished longer ago is told.
 const MAX_AGE_MS: i64 = 14 * DAY_MS;
-/// The turns of the member `?1`, hired at `?2`, that a chat other than `?3`
-/// took. A row that only stands for the user's own turn in a chat is none.
-const ELSEWHERE: &str = "member_id = ?1 AND hire = ?2 AND chat_id <> ?3
+/// The turns of the member `?1`, hired at `?2`, that are not of the chat `?3`:
+/// another one took them, or they are a group's and failed before a chat did. A
+/// row that only stands for the user's own turn in a chat is none.
+const ELSEWHERE: &str = "member_id = ?1 AND hire = ?2
+     AND (chat_id <> ?3 OR (chat_id IS NULL AND group_id IS NOT NULL))
      AND NOT (group_id IS NULL AND cause = 'message')";
 
 /// What [`did`] reads. The text is not in it: it can be long.

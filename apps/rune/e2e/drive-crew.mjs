@@ -459,6 +459,20 @@ async function writeInGroup(member, words, field = 'crew-group-field') {
 
 const groupAtRest = () => pollGone('the Stop button', { key: 'crew-group-stop-all' }, 60_000)
 
+/** Fails when the chat on screen has a line for a group, or one of `words`. */
+async function nothingOfTheGroup(words) {
+  const signs = [
+    { keyPrefix: 'crew-group-run-' },
+    { keyPrefix: 'crew-marker-open-' },
+    { keyPrefix: 'crew-approval-' },
+    ...words.map((contains) => ({ contains }))
+  ]
+  const elements = await tree()
+  for (const sign of signs)
+    if (findElement(elements, sign))
+      throw new Error(`the member's own chat has something of the group: ${JSON.stringify(sign)}`)
+}
+
 // A new hire speaks first: the chat opens on the "Hired" marker and the agent's first turn, with
 // nothing typed.
 async function firstTurn(who) {
@@ -861,13 +875,26 @@ async function run() {
     return `${menu}, ${await snapSettled('group-mention')}`
   })
 
-  await step("find one line for the group's talk in Bo's own chat", async () => {
+  await step("find nothing of the group in Bo's own chat", async () => {
     await clickKey('crew-member-bo')
     await waitForComposerReady()
-    await poll('the line for the group', { keyPrefix: 'crew-group-run-' }, 15_000)
-    if ((await countElements({ contains: 'the reader scrolls back' })) > 0)
-      throw new Error("what was said in the group stands in Bo's own chat again")
-    return await snapSettled('group-marker')
+    // The chat is there once his first turn is.
+    await poll('his own first turn', { keyPrefix: 'crew-hired-marker-' }, 15_000)
+    await sleep(2_000)
+    await nothingOfTheGroup(['the reader scrolls back', 'how many beans'])
+    return await snapSettled('own-chat-without-group')
+  })
+
+  await step('ask Bo in his own chat what he did in the group', async () => {
+    const base = await waitForComposerReady()
+    await sendComposer(base, '[ELSEWHERE] what did you do in Shop team?')
+    const told = { contains: 'how many beans are left?' }
+    await poll('what he was asked there', told, 60_000)
+    const said = findElement(await tree(), told)
+    const line = visible(said.text) || visible(said.label)
+    if (!line.includes('Shop team') || !line.includes('You said:'))
+      throw new Error(`he does not say where and what he answered: ${line}`)
+    return await snapSettled('own-chat-knows-group')
   })
 
   await step('show the group in detail', async () => {
@@ -924,16 +951,16 @@ async function run() {
     return await snapSettled('group-approval')
   })
 
-  await step("see in Bo's own chat who asked him", async () => {
+  await step("find neither Ana's hand-offs nor the request in Bo's own chat", async () => {
     await clickKey('crew-member-bo')
     await waitForComposerReady()
-    // Simple has one line for all of the group's talk. Detailed says who asked.
+    // Detailed has a row for everything he was asked.
     await clickKey('crew-mode/1')
-    const from = { keyPrefix: 'crew-marker-open-', contains: 'From Ana · Shop team' }
-    await poll('the row for what Ana asked', from, 20_000)
-    const shot = await snapSettled('member-from-row')
+    await poll('what he said of the group', { contains: 'how many beans are left?' }, 20_000)
+    await sleep(2_000)
+    await nothingOfTheGroup(['From Ana', 'count the beans', '[ANSWERED permission'])
+    const shot = await snapSettled('own-chat-after-hand-offs')
     await clickKey('crew-mode/0')
-    await poll('the line for the group', { keyPrefix: 'crew-group-run-' }, 10_000)
     return shot
   })
 

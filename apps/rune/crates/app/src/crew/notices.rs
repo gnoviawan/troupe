@@ -119,7 +119,8 @@ impl State {
             self.route = crate::Route::Workspace;
             let opened = self.open_chat_in_place(session);
             let asked = self.crew_ui.approvals.pending().find(|r| r.session_id == session);
-            let turn = asked.and_then(|r| r.turn_id.as_deref()?.strip_prefix("crew-")).map(str::to_owned);
+            let entry = |r: &ApprovalRequest| r.entry_id.clone().or_else(|| Some(r.turn_id.as_deref()?.strip_prefix("crew-")?.to_owned()));
+            let turn = asked.and_then(entry);
             let group = self.chat_group(session).map(|group| group.id.clone());
             if let (Some(group), Some(turn)) = (group, turn) {
                 self.jump_to_group_turn(&group, turn);
