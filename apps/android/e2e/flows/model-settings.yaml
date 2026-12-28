@@ -1,13 +1,13 @@
 # V58: the effort and the other settings are those of the model that is picked. The fake agent offers three
-# models here: Auto has nothing to set, Opus 5.5 an effort (Low, Medium, High) and Sonnet 5.5 another one
+# models here: Auto has nothing to set, Swift 2 an effort (Low, Medium, High) and Deep 3 another one
 # (High, Max) with a Speed and a switch. No chat of it has said so, so the phone asks the agent.
 # Pass before a chat: Auto shows no effort (settings-auto.png); each other model shows its own, what is set
 # on one is not carried to the next, and it is still there when the model is picked again
-# (settings-opus.png, settings-sonnet.png).
-# Pass at Send: `[CONTROLS]` has the agent say what it runs on, and that is Sonnet 5.5 on Max
+# (settings-swift.png, settings-deep.png).
+# Pass at Send: `[CONTROLS]` has the agent say what it runs on, and that is Deep 3 on Max
 # (settings-sent.png).
-# Pass in the chat: the effort goes with Auto (settings-chat-auto.png) and comes back with Opus 5.5, on that
-# model's own level (settings-chat-opus.png).
+# Pass in the chat: the effort goes with Auto (settings-chat-auto.png) and comes back with Swift 2, on that
+# model's own level (settings-chat-swift.png).
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
@@ -26,17 +26,17 @@ appId: ${APP_ID}
 - tapOn: "Start a task"
 - tapOn: "(?s).+\\. Fake Longrun"
 - extendedWaitUntil:
-    visible: "Sonnet 5.5"
+    visible: "Deep 3"
     timeout: 60000
 - waitForAnimationToEnd
 - assertNotVisible: "Effort"
 - takeScreenshot: settings-auto
 
-- tapOn: "Opus 5.5"
+- tapOn: "Swift 2"
 - extendedWaitUntil:
-    visible: "Opus 5\\.5\\. Medium\\. Fake Longrun"
+    visible: "Swift 2\\. Medium\\. Fake Longrun"
     timeout: 30000
-- tapOn: "Opus 5\\.5\\. Medium\\. Fake Longrun"
+- tapOn: "Swift 2\\. Medium\\. Fake Longrun"
 - extendedWaitUntil:
     visible: "Effort"
     timeout: 10000
@@ -44,14 +44,14 @@ appId: ${APP_ID}
 - assertNotVisible: "Speed"
 - tapOn: "Low"
 - waitForAnimationToEnd
-- takeScreenshot: settings-opus
+- takeScreenshot: settings-swift
 
-# Low is no level of Sonnet, so it comes on its own one.
-- tapOn: "Sonnet 5.5"
+# Low is no level of Deep 3, so it comes on its own one.
+- tapOn: "Deep 3"
 - extendedWaitUntil:
-    visible: "Sonnet 5\\.5\\. High\\. Fake Longrun"
+    visible: "Deep 3\\. High\\. Fake Longrun"
     timeout: 30000
-- tapOn: "Sonnet 5\\.5\\. High\\. Fake Longrun"
+- tapOn: "Deep 3\\. High\\. Fake Longrun"
 - extendedWaitUntil:
     visible: "Max"
     timeout: 10000
@@ -61,19 +61,19 @@ appId: ${APP_ID}
 - assertNotVisible: "Low"
 - tapOn: "Max"
 - waitForAnimationToEnd
-- takeScreenshot: settings-sonnet
-- tapOn: "Opus 5.5"
+- takeScreenshot: settings-deep
+- tapOn: "Swift 2"
 - extendedWaitUntil:
-    visible: "Opus 5\\.5\\. Low\\. Fake Longrun"
+    visible: "Swift 2\\. Low\\. Fake Longrun"
     timeout: 10000
-- tapOn: "Opus 5\\.5\\. Low\\. Fake Longrun"
+- tapOn: "Swift 2\\. Low\\. Fake Longrun"
 - extendedWaitUntil:
     visible: "Effort"
     timeout: 10000
 - waitForAnimationToEnd
-- tapOn: "Sonnet 5.5"
+- tapOn: "Deep 3"
 - extendedWaitUntil:
-    visible: "Sonnet 5\\.5\\. Max\\. Fake Longrun"
+    visible: "Deep 3\\. Max\\. Fake Longrun"
     timeout: 10000
 
 - tapOn: "Start a task"
@@ -87,12 +87,12 @@ appId: ${APP_ID}
     timeout: 30000
 - tapOn: "Message"
 - extendedWaitUntil:
-    visible: "Sonnet 5\\.5\\. Max\\. Fake Longrun"
+    visible: "Deep 3\\. Max\\. Fake Longrun"
     timeout: 10000
 - waitForAnimationToEnd
 - takeScreenshot: settings-sent
 
-- tapOn: "Sonnet 5\\.5\\. Max\\. Fake Longrun"
+- tapOn: "Deep 3\\. Max\\. Fake Longrun"
 - extendedWaitUntil:
     visible: "Speed"
     timeout: 10000
@@ -103,17 +103,17 @@ appId: ${APP_ID}
     timeout: 15000
 - tapOn: "Auto\\. Fake Longrun"
 - extendedWaitUntil:
-    visible: "Opus 5.5"
+    visible: "Swift 2"
     timeout: 10000
 - waitForAnimationToEnd
 - assertNotVisible: "Effort"
 - assertNotVisible: "Speed"
 - takeScreenshot: settings-chat-auto
-- tapOn: "Opus 5.5"
+- tapOn: "Swift 2"
 - extendedWaitUntil:
-    visible: "Opus 5\\.5\\. Medium\\. Fake Longrun"
+    visible: "Swift 2\\. Medium\\. Fake Longrun"
     timeout: 15000
-- takeScreenshot: settings-chat-opus
+- takeScreenshot: settings-chat-swift
 
 - runScript:
     file: scripts/control.js
