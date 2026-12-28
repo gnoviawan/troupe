@@ -29,7 +29,7 @@ const ADD_ROW: &str = "crew-group-add-someone";
 const NEAR_CAP: usize = MAX_BRIEF_BYTES / 10 * 9;
 /// What "Ask me first" can and cannot do, for whoever wants to know.
 const WHY: &str = "Troupe asks each teammate's AI to check with you first. Some AIs can't do that, or only for some of what they do, and \
-                   then Troupe can't hold them back. A helper that a teammate starts can work by rules of its own.";
+                   then Troupe can't hold them back. A helper that a teammate starts may not ask at all.";
 
 /// Words and their line height on a desktop window and on a phone.
 fn font(phone: bool, weight: f32) -> rune::TextStyle {
@@ -46,7 +46,7 @@ pub(super) fn page(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: 
             members(s, t, group, off, phone, layer),
             how_it_works(s, t, group, off, phone, layer),
             brief(s, t, group, off, phone),
-            put_away(s, t, group, off),
+            put_away(s, t, group, off, phone),
         ]
     });
     // The banner already says why a read-only record cannot change.
@@ -126,7 +126,7 @@ fn top(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: b
             .child(field)
             .child(
                 Button::new("Save")
-                    .size(ButtonSize::Xs)
+                    .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
                     .disabled(off || !name_ok(&edit.text))
                     .build(t)
                     .key("crew-group-rename-save")
@@ -136,7 +136,7 @@ fn top(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: b
             .child(
                 Button::new("Cancel")
                     .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Xs)
+                    .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
                     .build(t)
                     .key("crew-group-rename-cancel")
                     .min_h(side)
@@ -412,14 +412,14 @@ fn asks_line(s: &State, t: &'static Tokens, note: Note, phone: bool, layer: &mut
             Some(id) => s.pick_another_ai(id),
             None => s.overlays.open(menu),
         });
-    if phone { line.child(words.w_full()).child(pick.ml(-14.0)) } else { line.child(words.shrink()).child(pick) }
+    if phone { line.child(words.w_full()).child(pick.ml(-16.0)) } else { line.child(words.shrink()).child(pick) }
 }
 
 fn brief(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: bool) -> El {
     let c = &t.colors;
     let note = match group.members.len() {
-        1 => "Each teammate keeps their own memory too.".to_owned(),
-        n => format!("Shared by all {n}. Each teammate keeps their own memory too."),
+        1 => "What a teammate remembers alone is kept apart.".to_owned(),
+        n => format!("Shared by all {n}. What a teammate remembers alone is kept apart."),
     };
     let mut body = Vec::new();
     if let Some(brief) = s.crew_ui.groups.brief(&group.id) {
@@ -483,7 +483,7 @@ fn brief(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone:
                     .child(
                         Button::new(if elsewhere { "Use theirs" } else { "Cancel" })
                             .variant(ButtonVariant::Secondary)
-                            .size(ButtonSize::Xs)
+                            .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
                             .disabled(saving)
                             .build(t)
                             .key("crew-group-brief-cancel")
@@ -492,7 +492,7 @@ fn brief(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone:
                     )
                     .child(
                         Button::new(if saving { "Saving…" } else { "Save" })
-                            .size(ButtonSize::Xs)
+                            .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
                             .disabled(off || saving)
                             .build(t)
                             .key("crew-group-brief-save")
@@ -506,8 +506,9 @@ fn brief(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone:
 }
 
 /// Archive and Delete, under the right-hand column.
-fn put_away(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool) -> El {
-    let button = |label: &str| Button::new(label).variant(ButtonVariant::Ghost).disabled(off);
+fn put_away(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: bool) -> El {
+    let size = if phone { ButtonSize::Touch } else { ButtonSize::Default };
+    let button = |label: &str| Button::new(label).variant(ButtonVariant::Ghost).size(size).disabled(off);
     // A ghost button's words line up with the cards above it, not its unseen edge.
     let mut actions = row().key("body").grow(1.0).ml(-16.0).gap(8.0).flex_wrap();
     if s.group_approvals_offered() {
@@ -542,7 +543,7 @@ pub(super) fn delete_dialog(s: &State, t: &'static Tokens, phone: bool, layer: &
     ConfirmDialog::new(
         "crew-group-delete",
         format!("Delete {}?", group.name),
-        "Its conversation is deleted. Teammates keep what they did in their own chats.",
+        "Its conversation is deleted. What teammates did in other chats stays.",
     )
     .variant(ConfirmVariant::Danger)
     .confirm_label("Delete group")

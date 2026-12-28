@@ -354,7 +354,7 @@ fn a_group_is_renamed_from_its_page() {
 fn deleting_a_group_asks_first_and_goes_to_today() {
     let mut rt = runtime_with(about(), DESKTOP);
     tap_settled(&mut rt, "crew-group-delete");
-    assert!(says(&rt, "Its conversation is deleted. Teammates keep what they did in their own chats."));
+    assert!(says(&rt, "Its conversation is deleted. What teammates did in other chats stays."));
     assert!(calls(&rt.state, DELETE).is_empty());
     tap(&mut rt, "confirm");
     let sent = calls(&rt.state, DELETE);

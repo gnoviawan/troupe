@@ -8,7 +8,7 @@ use ui::overlay::{Dialog, FieldMenu, MobileSheet};
 use ui::ThinBar as _;
 use ui::settings::card;
 use ui::type_::sans;
-use ui::{Button, ButtonVariant, Input, Switch, SwitchSize};
+use ui::{Button, ButtonSize, ButtonVariant, Input, Switch, SwitchSize};
 
 use super::group_parts::{
     ACTS, ANSWERS, ANSWERS_NOTE, Answerers, HOPS, HOPS_NOTE, before_acting, hop_labels, new_group_notes, setting,
@@ -308,10 +308,11 @@ fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut 
 }
 
 fn buttons(s: &State, t: &'static Tokens, draft: &Draft, touch: bool) -> [El; 2] {
-    let height = if touch { 44.0 } else { 36.0 };
+    let (height, size) = if touch { (44.0, ButtonSize::Touch) } else { (36.0, ButtonSize::Default) };
     // Pressed too early, it says what the group still needs.
     let off = draft.saving || s.groups_locked().is_some();
     let create = Button::new(if draft.saving { "Creating…" } else { "Create group" })
+        .size(size)
         .disabled(off)
         .build(t)
         .key("crew-group-create")
@@ -319,6 +320,7 @@ fn buttons(s: &State, t: &'static Tokens, draft: &Draft, touch: bool) -> [El; 2]
         .on_press(|s: &mut State| s.crew_create_group());
     [
         Button::new(if draft.saving { "Close" } else { "Cancel" })
+            .size(size)
             .variant(ButtonVariant::Secondary)
             .build(t)
             .key("crew-group-cancel")
