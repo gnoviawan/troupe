@@ -147,6 +147,8 @@ crew-group-unsupported
 crew-group-waiting
 crew-group-window-buttons 1440x900 390x844 1024x768
 crew-group-words-back
+crew-group-writing
+crew-group-writing-two
 crew-hire
 crew-hire-apps
 crew-hire-form
