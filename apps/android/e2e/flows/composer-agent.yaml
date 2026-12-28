@@ -139,15 +139,15 @@ appId: ${APP_ID}
     permissions:
       android.permission.RECORD_AUDIO: deny
 - extendedWaitUntil:
-    visible: "More options|(?s).*C2 agent sheet, .*"
+    visible: "Chat menu|(?s).*C2 agent sheet, .*"
     timeout: 30000
 - runFlow:
     when:
-      notVisible: "More options"
+      notVisible: "Chat menu"
     commands:
       - tapOn: "(?s).*C2 agent sheet, .*"
       - extendedWaitUntil:
-          visible: "More options"
+          visible: "Chat menu"
           timeout: 30000
 # The CI emulator has Google's recognizer, so the mic is there; the system asks first.
 - tapOn: "Dictate"

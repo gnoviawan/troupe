@@ -774,9 +774,6 @@ class FakeWorkspace(
     val limits = MutableStateFlow<Map<SessionId, ChatLimit>>(emptyMap())
     override fun limit(chatId: SessionId): Flow<ChatLimit?> = limits.map { it[chatId] }
 
-    override val movingChats = MutableStateFlow<Map<SessionId, AccountId>>(emptyMap())
-    override val restartingChats = MutableStateFlow<Set<SessionId>>(emptySet())
-
     /** Each move to another account, and what it comes to. */
     val moves = mutableListOf<Pair<ChatLimit, AccountId>>()
     var moveResult: suspend (ChatLimit, AccountId) -> MoveResult = { limit, to -> MoveResult.Moved(limit.alternatives.first { it.id == to }) }
