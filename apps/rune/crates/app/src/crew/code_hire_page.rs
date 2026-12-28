@@ -53,7 +53,7 @@ pub(super) fn page(s: &State, t: &'static Tokens) -> El {
     col()
         .key("crew-hire-dialog")
         .role("form")
-        .label("Hire someone")
+        .label("New member")
         .w_full()
         .grow(1.0)
         .min_h(0.0)

@@ -371,12 +371,6 @@ pub(super) fn line_size(phone: bool) -> (f32, rune::TextStyle, rune::TextStyle) 
     if phone { (crate::pointer::TOUCH_TARGET, TEXT_TOUCH, TEXT_TOUCH_MEDIUM) } else { (28.0, TEXT_XS, TEXT_XS_MEDIUM) }
 }
 
-/// The work row of a turn that a crew member finished: "What Leo did · 2 steps · 12s".
-fn did(name: &str, steps: usize, took: Option<String>) -> String {
-    let steps = (steps > 0).then(|| format!("{steps} step{}", if steps == 1 { "" } else { "s" }));
-    std::iter::once(format!("What {name} did")).chain(steps).chain(took).collect::<Vec<_>>().join(" · ")
-}
-
 /// `TurnActivity`: the chevron and "Worked for 12s" (or "Working…", or the live compaction or
 /// retry line), and when open, the turn's steps: thought groups and tool call cards, narration
 /// as prose. The reader can fold it while it runs; a press glides it open or shut.
@@ -391,14 +385,10 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
         .then(|| (ctx.lenses.acp)(s).sessions.get(&ctx.session).and_then(|session| session.opencode_notice.as_ref()))
         .flatten()
         .and_then(|notice| notice.status_line(super::subagents::now_ms()));
-    let tools = ctx.tools(s);
-    let calls: Vec<&model::acp::types::Object> = a.items.iter().filter_map(|i| if let Item::Tool(n) = i { tools.get(*n) } else { None }).collect();
-    let label = match (status_line, ctx.hooks.worker.as_deref()) {
-        (Some(line), _) => line,
-        (None, Some(name)) if a.active => format!("{name} is working"),
-        (None, Some(name)) => did(name, calls.len(), a.duration_ms.map(duration)),
-        (None, None) if a.active => "Working…".to_owned(),
-        (None, None) => a.duration_ms.map_or_else(|| "Worked".to_owned(), |ms| format!("Worked for {}", duration(ms))),
+    let label = match status_line {
+        Some(line) => line,
+        None if a.active => "Working…".to_owned(),
+        None => a.duration_ms.map_or_else(|| "Worked".to_owned(), |ms| format!("Worked for {}", duration(ms))),
     };
     let ink = if a.attention && !a.active { c.destructive } else { c.muted_foreground };
     let (height, font, strong) = line_size(ctx.phone);
@@ -412,6 +402,8 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
         .items_center()
         .child(turn::chevron(open, 13.0, ink).key(format!("activity-chevron-{key}")))
         .child(super::thought::thinking_status(t, &label, a.active, strong, ink));
+    let tools = ctx.tools(s);
+    let calls: Vec<&model::acp::types::Object> = a.items.iter().filter_map(|i| if let Item::Tool(n) = i { tools.get(*n) } else { None }).collect();
     if let Some((_, added, removed)) = tool_call::summarize(&calls, 0, tool_call::is_running).filter(|(_, a, r)| a + r > 0) {
         header = header.child(super::diff::stat(t, added, removed, false, font));
     }

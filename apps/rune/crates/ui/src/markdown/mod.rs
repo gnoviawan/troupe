@@ -178,8 +178,6 @@ pub struct Hooks<S> {
     pub hired: Option<Rc<dyn Fn(f64) -> String>>,
     /// Who answers in the chat, over the first row of each answer. A member's chat sets it.
     pub speaker: Option<Speaker<S>>,
-    /// Whose chat this is, when a crew member has it: a turn's work row says their name.
-    pub worker: Option<String>,
     /// Mermaid pan, zoom and full-window views. Chat transcripts set it.
     pub diagrams: Option<DiagramHooks<S>>,
     /// Cards drawn from `openui` fences. Chat transcripts set it while the setting is on.
@@ -257,7 +255,6 @@ impl<S> Clone for Hooks<S> {
             chips: self.chips.clone(),
             hired: self.hired.clone(),
             speaker: self.speaker.clone(),
-            worker: self.worker.clone(),
             diagrams: self.diagrams.clone(),
             cards: self.cards.clone(),
             mcp_icon: self.mcp_icon.clone(),
@@ -289,7 +286,6 @@ impl<S> Default for Hooks<S> {
             chips: None,
             hired: None,
             speaker: None,
-            worker: None,
             diagrams: None,
             cards: None,
             mcp_icon: Rc::new(|_| None),

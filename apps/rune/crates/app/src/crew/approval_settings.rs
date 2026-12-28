@@ -145,12 +145,8 @@ impl State {
         self.raw_call_with_command_id(kind, payload, crate::ids::uuid(), |_| Pending::Crew(Call::Settings(call)));
     }
 
-    /// The way out of Settings: the page it was opened from, in Code too.
+    /// Back to Crew: the page Settings was opened from.
     pub(crate) fn leave_crew_settings(&mut self) {
-        if self.page_from_code() {
-            self.leave_crew_page();
-            return;
-        }
         match self.crew_ui.approval_settings.back.take() {
             Some(CrewPage::Member { id }) => self.show_crew_member(&id),
             Some(page) => self.open_crew_page(page),

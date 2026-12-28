@@ -4,9 +4,9 @@
 use std::collections::BTreeMap;
 
 use model::crew::WorkspaceMode;
-use model::workspace::{CrewTab, Event, Tab, find_leaf, group_of, leaves, page_of};
-use rune::{Cx, El, col, el, icon, row, text};
-use theme::{Tokens, icons as i};
+use model::workspace::{find_leaf, group_of, leaves, page_of, CrewTab, Event, Tab};
+use rune::{col, el, icon, row, text, Cx, El};
+use theme::{icons as i, Tokens};
 use ui::crew_face::Motion;
 use ui::mobile;
 use ui::paint::shadows;
@@ -60,7 +60,9 @@ pub(crate) enum Shown<'a> {
 }
 
 fn shown(tab: &Tab) -> Option<Shown<'_>> {
-    group_of(tab).map(Shown::Group).or_else(|| page_of(tab).map(Shown::Page))
+    group_of(tab)
+        .map(Shown::Group)
+        .or_else(|| page_of(tab).map(Shown::Page))
 }
 
 fn view_shown(view: &QuickView) -> Option<Shown<'_>> {
@@ -79,7 +81,10 @@ fn view_id(view: &QuickView) -> Option<String> {
 }
 
 fn page_tab(page: CrewTab) -> Tab {
-    Tab::CrewPage { id: page.tab_id().to_owned(), page }
+    Tab::CrewPage {
+        id: page.tab_id().to_owned(),
+        page,
+    }
 }
 
 impl State {
@@ -97,11 +102,16 @@ impl State {
             return Vec::new();
         }
         let tree = self.session.workspace.tree();
-        let fullscreen = tree.fullscreen_pane_id.as_deref().and_then(|id| find_leaf(&tree.root, id));
+        let fullscreen = tree
+            .fullscreen_pane_id
+            .as_deref()
+            .and_then(|id| find_leaf(&tree.root, id));
         let panes = fullscreen.map_or_else(|| leaves(&tree.root), |leaf| vec![leaf]);
-        let active = panes
-            .into_iter()
-            .filter_map(|leaf| leaf.tabs.iter().find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref()));
+        let active = panes.into_iter().filter_map(|leaf| {
+            leaf.tabs
+                .iter()
+                .find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref())
+        });
         active.filter_map(shown).collect()
     }
 
@@ -110,8 +120,14 @@ impl State {
         if let Some(view) = &self.new_chat.quick {
             return view_shown(view);
         }
-        let leaf = find_leaf(self.session.workspace.root(), &self.session.workspace.tree().active_pane_id)?;
-        leaf.tabs.iter().find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref()).and_then(shown)
+        let leaf = find_leaf(
+            self.session.workspace.root(),
+            &self.session.workspace.tree().active_pane_id,
+        )?;
+        leaf.tabs
+            .iter()
+            .find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref())
+            .and_then(shown)
     }
 
     fn code_shows_page(&self, page: &CrewTab) -> bool {
@@ -133,10 +149,12 @@ impl State {
 
     /// The teammate whose About page is on screen in Code.
     pub(super) fn code_about(&self) -> Option<&str> {
-        self.code_crew_on_screen().into_iter().find_map(|shown| match shown {
-            Shown::Page(CrewTab::About { member }) => Some(member.as_str()),
-            _ => None,
-        })
+        self.code_crew_on_screen()
+            .into_iter()
+            .find_map(|shown| match shown {
+                Shown::Page(CrewTab::About { member }) => Some(member.as_str()),
+                _ => None,
+            })
     }
 
     /// Open one of Crew's pages in Code, or show it where it is open.
@@ -153,7 +171,10 @@ impl State {
             // Its launch goes on, and the chat opens from the rail.
             Some(QuickView::Starting) => None,
             Some(view) => Some(Under::View(view.clone())),
-            None => self.active_code_tab_id().filter(|_| self.workspace_settled()).map(Under::Tab),
+            None => self
+                .active_code_tab_id()
+                .filter(|_| self.workspace_settled())
+                .map(Under::Tab),
         };
         let again = match &under {
             Some(Under::Tab(id)) => id == tab.id(),
@@ -204,8 +225,14 @@ impl State {
         // The user went to another project meanwhile.
         if self.session.workspace.project() == Some(project.as_str()) {
             match tab {
-                Tab::CrewGroup { group_id, .. } => self.session.workspace.step(Event::AddCrewGroupTab(group_id, None)),
-                Tab::CrewPage { page, .. } => self.session.workspace.step(Event::AddCrewPageTab(page, None)),
+                Tab::CrewGroup { group_id, .. } => self
+                    .session
+                    .workspace
+                    .step(Event::AddCrewGroupTab(group_id, None)),
+                Tab::CrewPage { page, .. } => self
+                    .session
+                    .workspace
+                    .step(Event::AddCrewPageTab(page, None)),
                 _ => return false,
             };
         }
@@ -223,7 +250,8 @@ impl State {
         match from {
             Some(Under::View(view)) => self.new_chat.quick = Some(view),
             Some(Under::Tab(tab)) => {
-                let pane = model::workspace::find_pane_containing_tab(self.session.workspace.root(), &tab);
+                let pane =
+                    model::workspace::find_pane_containing_tab(self.session.workspace.root(), &tab);
                 if let Some(pane) = pane.map(|leaf| leaf.id.clone()) {
                     self.session.workspace.select(&pane, &tab);
                 }
@@ -245,7 +273,12 @@ impl State {
             .filter(|tab| shown(tab).is_some_and(|shown| gone(self, shown)))
             .map(|tab| tab.id().to_owned())
             .collect();
-        let view = self.new_chat.quick.as_ref().and_then(view_shown).is_some_and(|shown| gone(self, shown));
+        let view = self
+            .new_chat
+            .quick
+            .as_ref()
+            .and_then(view_shown)
+            .is_some_and(|shown| gone(self, shown));
         if view {
             self.leave_quick_view("close-crew");
         }
@@ -261,12 +294,20 @@ impl State {
         if !self.crew.loaded {
             return;
         }
-        if self.crew_ui.groups.about.as_deref().is_some_and(|id| self.group_named(id).is_none()) {
+        if self
+            .crew_ui
+            .groups
+            .about
+            .as_deref()
+            .is_some_and(|id| self.group_named(id).is_none())
+        {
             self.close_group_about();
         }
         let closed = self.drop_code_tabs(|s, shown| match shown {
             Shown::Group(id) => s.group_named(id).is_none(),
-            Shown::Page(CrewTab::About { member }) => !s.crew.members.iter().any(|m| m.id == *member),
+            Shown::Page(CrewTab::About { member }) => {
+                !s.crew.members.iter().any(|m| m.id == *member)
+            }
             Shown::Page(_) => false,
         });
         if closed > 0 {
@@ -276,13 +317,19 @@ impl State {
 
     /// The open form is Code's hire.
     pub(super) fn code_hire_form(&self) -> bool {
-        self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none() && e.in_code)
+        self.crew_ui
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.id.is_none() && e.in_code)
     }
 
     /// The half-filled hire on Code's page, on screen or aside.
     pub(super) fn code_hiring(&self) -> bool {
         let ui = &self.crew_ui;
-        ui.editor.iter().chain(&ui.code_tabs.aside).any(|e| e.id.is_none() && e.in_code)
+        ui.editor
+            .iter()
+            .chain(&ui.code_tabs.aside)
+            .any(|e| e.id.is_none() && e.in_code)
     }
 
     /// Whether the hire page is open somewhere: in panes, in the view over them, or in a project
@@ -294,16 +341,19 @@ impl State {
             self.session.workspace.ready && self.session.sync.group_tabs_back.contains(*project)
         });
         self.new_chat.quick == Some(QuickView::Crew(CrewTab::Hire))
-            || self.crew_ui.code_tabs.waiting.as_ref().is_some_and(|(_, tab)| hire(tab))
+            || self
+                .crew_ui
+                .code_tabs
+                .waiting
+                .as_ref()
+                .is_some_and(|(_, tab)| hire(tab))
             || std::iter::once(&store.tree)
                 .chain(store.parked_trees.values())
                 .flat_map(|tree| leaves(&tree.root))
                 .any(|leaf| leaf.tabs.iter().any(hire))
-            || self
-                .crew
-                .group_tabs
-                .iter()
-                .any(|(project, places)| Some(project.as_str()) != read && places.iter().any(|place| hire(&place.tab)))
+            || self.crew.group_tabs.iter().any(|(project, places)| {
+                Some(project.as_str()) != read && places.iter().any(|place| hire(&place.tab))
+            })
     }
 
     /// The hire and its page close together, whichever goes first. A hire on its way to the host
@@ -311,8 +361,17 @@ impl State {
     fn keep_hire_and_tab(&mut self) -> bool {
         match (self.code_hiring(), self.hire_tab_open()) {
             (true, false) => {
-                let waited = self.crew_ui.code_tabs.aside.take_if(|e| e.in_code).is_some();
-                let open = self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none() && e.in_code && !e.saving);
+                let waited = self
+                    .crew_ui
+                    .code_tabs
+                    .aside
+                    .take_if(|e| e.in_code)
+                    .is_some();
+                let open = self
+                    .crew_ui
+                    .editor
+                    .as_ref()
+                    .is_some_and(|e| e.id.is_none() && e.in_code && !e.saving);
                 if open {
                     log::info!("[crew] the hire closed with its tab");
                     editor::close_editor(self);
@@ -337,7 +396,11 @@ impl State {
     pub(super) fn sort_hires(&mut self) {
         let code = self.crew.mode == WorkspaceMode::Code;
         let ui = &mut self.crew_ui;
-        if ui.editor.as_ref().is_some_and(|e| e.id.is_none() && !e.saving && e.in_code != code) {
+        if ui
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.id.is_none() && !e.saving && e.in_code != code)
+        {
             std::mem::swap(&mut ui.editor, &mut ui.code_tabs.aside);
         }
         self.take_hire_back();
@@ -345,7 +408,12 @@ impl State {
 
     /// An edit of a teammate opens over Code's hire page: what is typed there waits.
     pub(super) fn put_hire_aside(&mut self) {
-        if self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none() && e.in_code && !e.saving) {
+        if self
+            .crew_ui
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.id.is_none() && e.in_code && !e.saving)
+        {
             self.crew_ui.code_tabs.aside = self.crew_ui.editor.take();
         }
     }
@@ -384,7 +452,10 @@ impl State {
         let routines = &self.crew_ui.routines;
         if self.crew.mode == WorkspaceMode::Code
             && (routines.panel.is_some() || routines.dialog.is_some())
-            && !self.code_crew_on_screen().iter().any(|shown| matches!(shown, Shown::Page(page) if **page != CrewTab::Hire))
+            && !self
+                .code_crew_on_screen()
+                .iter()
+                .any(|shown| matches!(shown, Shown::Page(page) if **page != CrewTab::Hire))
         {
             routine_panel::close(self);
             routine_dialog::close(self);
@@ -403,7 +474,9 @@ impl State {
             return view_shown(view);
         }
         // The launcher lies over the tab.
-        if self.session.workspace.launcher_pane() == Some(self.session.workspace.tree().active_pane_id.as_str()) {
+        if self.session.workspace.launcher_pane()
+            == Some(self.session.workspace.tree().active_pane_id.as_str())
+        {
             return None;
         }
         crate::view::active_phone_tab(self).and_then(shown)
@@ -429,9 +502,12 @@ impl State {
 pub(crate) fn title(s: &State, tab: &Tab) -> Option<String> {
     match shown(tab)? {
         Shown::Group(id) => s.shown_group(id).map(|group| group.name),
-        Shown::Page(CrewTab::About { member }) => {
-            s.crew.members.iter().find(|m| m.id == *member).map(|m| format!("About {}", m.name))
-        }
+        Shown::Page(CrewTab::About { member }) => s
+            .crew
+            .members
+            .iter()
+            .find(|m| m.id == *member)
+            .map(|m| format!("About {}", m.name)),
         Shown::Page(_) => None,
     }
 }
@@ -464,11 +540,25 @@ pub(crate) fn body(
     let key = format!("code-{}", page.tab_id());
     group_tab::set_width(s, cx.layout_size(&key).map_or(width, |[w, _]| w));
     let body = page_body(s, t, page, false, layer);
-    Some(col().key(key).w_full().h_full().grow(1.0).min_w(0.0).min_h(0.0).child(body))
+    Some(
+        col()
+            .key(key)
+            .w_full()
+            .h_full()
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(body),
+    )
 }
 
 /// The view over the panes, while there is no project. `width` is the main area's.
-pub(crate) fn over_panes(s: &State, t: &'static Tokens, width: f32, layer: &mut Vec<El>) -> Option<El> {
+pub(crate) fn over_panes(
+    s: &State,
+    t: &'static Tokens,
+    width: f32,
+    layer: &mut Vec<El>,
+) -> Option<El> {
     match view_shown(s.new_chat.quick.as_ref()?)? {
         Shown::Group(_) => group_tab::over_panes(s, t, width, layer),
         Shown::Page(page) => {
@@ -480,7 +570,9 @@ pub(crate) fn over_panes(s: &State, t: &'static Tokens, width: f32, layer: &mut 
 
 /// The name of a page over the panes and the way to close it: there is no tab to say either.
 pub(crate) fn view_name(s: &State, t: &'static Tokens) -> Option<El> {
-    let Some(QuickView::Crew(page)) = &s.new_chat.quick else { return None };
+    let Some(QuickView::Crew(page)) = &s.new_chat.quick else {
+        return None;
+    };
     let c = &t.colors;
     let (tab, id) = (page_tab(page.clone()), page.tab_id());
     let (mark, name) = ui::workspace::tab_identity(&tab, title(s, &tab), t.dark);
@@ -495,7 +587,12 @@ pub(crate) fn view_name(s: &State, t: &'static Tokens) -> Option<El> {
             .radius(8.0)
             .fill(c.keycap_fill)
             .child(icon(mark, 14.0).color(c.muted_foreground).a11y_hidden())
-            .child(text(name.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line())
+            .child(
+                text(name.clone())
+                    .font(sans(12.0, 500.0, 16.0))
+                    .color(c.foreground)
+                    .single_line(),
+            )
             .child(
                 Button::icon_only(&i::X, format!("Close {name}"), ButtonSize::IconXs)
                     .variant(ButtonVariant::Ghost)
@@ -569,9 +666,21 @@ fn phone_bar(s: &State, t: &'static Tokens, page: &CrewTab) -> El {
         .children((*page == CrewTab::Home).then(|| code_home::page_add_button(s, t)))
 }
 
-fn page_body(s: &State, t: &'static Tokens, page: &CrewTab, phone: bool, layer: &mut Vec<El>) -> El {
+fn page_body(
+    s: &State,
+    t: &'static Tokens,
+    page: &CrewTab,
+    phone: bool,
+    layer: &mut Vec<El>,
+) -> El {
     // The tab has the page's name, so the page has no bar of its own over it.
-    let put = |page: super::page::Page| if phone { page.phone(s, t) } else { page.bar(el()).desktop(s, t, 0.0) };
+    let put = |page: super::page::Page| {
+        if phone {
+            page.phone(s, t)
+        } else {
+            page.bar(el()).desktop(s, t, 0.0)
+        }
+    };
     match page {
         CrewTab::Home => code_home_view::page(s, t, phone),
         CrewTab::Activity => put(activity::page(s, t, phone, layer)),
@@ -581,11 +690,16 @@ fn page_body(s: &State, t: &'static Tokens, page: &CrewTab, phone: bool, layer: 
         CrewTab::Hire => code_hire_page::page(s, t),
         CrewTab::About { member } => match s.crew.members.iter().find(|m| m.id == *member) {
             Some(m) => put(super::about::page(s, t, m, phone, layer)),
-            None => row().px(16.0).py(16.0).gap(8.0).child(icon(&i::USER, 14.0).a11y_hidden()).child(
-                text("Loading crew…")
-                    .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
-                    .color(t.colors.muted_foreground),
-            ),
+            None => row()
+                .px(16.0)
+                .py(16.0)
+                .gap(8.0)
+                .child(icon(&i::USER, 14.0).a11y_hidden())
+                .child(
+                    text("Loading crew…")
+                        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
+                        .color(t.colors.muted_foreground),
+                ),
         },
     }
 }

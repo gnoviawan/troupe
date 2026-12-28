@@ -142,7 +142,7 @@ pub struct Record {
     /// The member last opened or asked on this device.
     #[serde(default)]
     pub last_member: Option<String>,
-    /// The tabs of groups and of Crew's pages in Code's panes, by project.
+    /// The group tabs in Code's panes, by project.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub group_tabs: BTreeMap<String, Vec<GroupPlace>>,
 }

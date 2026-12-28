@@ -6,7 +6,7 @@ use rune::{El, col, el, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use ui::mobile::{self, TOUCH};
-use ui::type_::{TEXT_SM, TEXT_XS_SEMIBOLD};
+use ui::type_::{TEXT_XS_SEMIBOLD, sans};
 
 use crate::phone::{PROJECTS, drawer, glyph};
 use crate::{DRAWER, State};
@@ -101,7 +101,7 @@ pub fn frame(s: &State, t: &'static Tokens, main: El, width: f32) -> El {
     // A teammate's chat is about them. Which folder they work in says nothing to the user.
     let member = header_member(s);
     let under = match member {
-        Some(m) => text(m.job.clone()).key("phone-member-job").font(TEXT_SM).color(t.colors.muted_foreground).single_line().truncate(),
+        Some(m) => text(m.job.clone()).key("phone-member-job").font(sans(15.0, 400.0, 20.0)).color(t.colors.muted_foreground).single_line().truncate(),
         None => {
             let (line, label) = header_subtitle(s);
             mobile::header_subtitle(t, &line, &label).key("phone-project-line").on_press(|s: &mut State| s.overlays.open(PROJECTS))

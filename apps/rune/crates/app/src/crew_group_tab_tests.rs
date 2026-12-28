@@ -4,12 +4,12 @@
 use client::ws::{Command, Output};
 use model::crew::{CrewPage, WorkspaceMode};
 use model::notify::Target;
-use model::workspace::{group_places, leaves, Event, Position};
+use model::workspace::{group_places, leaves, CrewTab, Event, Position};
 use rune::{Key, KeyEvent, Mods, Runtime, TextEdit};
 use serde_json::{json, Value};
 use troupe_protocol::ws::WsWatchName;
 
-use crate::crew::code_page_title;
+use crate::crew::code_tabs::Shown;
 use crate::crew_routines_tests::{answer, calls};
 use crate::new_chat::QuickView;
 use crate::tests::{present, read_reply, runtime_with, showing_alpha, tap, tap_settled};
@@ -157,7 +157,7 @@ fn a_group_in_code_opens_as_one_tab_from_the_rail_and_from_crews_page() {
             assert_eq!(rt.state.crew.mode, WorkspaceMode::Code, "{key}");
             assert_eq!(
                 tabs(&rt.state),
-                [vec!["chat-chat-1".to_owned(), SHOP.to_owned()]],
+                [vec!["chat-chat-1".to_owned(), "crew-home".to_owned(), SHOP.to_owned()]],
                 "{key}: one tab"
             );
             assert_eq!(shown(&rt.state).as_deref(), Some(SHOP));
@@ -175,7 +175,7 @@ fn a_group_in_code_opens_as_one_tab_from_the_rail_and_from_crews_page() {
             });
             assert!(
                 !rt.state.code_shows_group("shop-team"),
-                "Crew's page covers the tab"
+                "Crew's page is in front now"
             );
         }
     }
@@ -516,11 +516,13 @@ fn a_phones_group_goes_back_to_where_it_was_opened_in_code() {
         tap(&mut rt, "crew-group-back");
         assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
         assert_eq!(
-            code_page_title(&rt.state),
-            home.then_some("Crew"),
+            rt.state.code_crew_in_front(),
+            home.then_some(Shown::Page(&CrewTab::Home)),
             "where the group was opened from"
         );
-        assert_eq!(tabs(&rt.state), [vec!["chat-chat-1".to_owned()]]);
+        let mut left = vec!["chat-chat-1".to_owned()];
+        left.extend(home.then(|| "crew-home".to_owned()));
+        assert_eq!(tabs(&rt.state), [left]);
     }
 }
 
