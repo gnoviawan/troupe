@@ -1,40 +1,43 @@
 package dev.usetroupe.android.feature.projects.files
 
 import androidx.compose.runtime.Immutable
+import dev.usetroupe.android.core.design.ToastMessage
 
-/** The Files tab's two views of one checkout (mockup `f-files`, `f-changes`). */
-enum class FilesSegment { Files, Changes }
+/** The Files tab's two views of one checkout. */
+enum class FilesSegment { Changes, Files }
 
-/** A file's Git state as a word in the diff colours (mockup `f-files`). */
-enum class GitWord(val label: String) {
-    Added("Added"),
-    Modified("Modified"),
-    Deleted("Deleted"),
-    Renamed("Renamed"),
-    Untracked("Untracked"),
+/** A file's Git state: a [letter] in the diff colours, said as a word by a screen reader. */
+enum class GitWord(val label: String, val letter: String) {
+    Added("Added", "A"),
+    Modified("Modified", "M"),
+    Deleted("Deleted", "D"),
+    Renamed("Renamed", "R"),
+    Untracked("New", "A"),
 }
 
 @Immutable
 data class GitMark(val word: GitWord, val added: Int = 0, val removed: Int = 0)
 
 /**
- * The Files tab root: the project chip, the `Files | Changes` segment, and one of [tree] or
- * [changes]. [readOnly] is a computer that refuses this phone's writes: every write control is
- * disabled and [readOnlyReason] says why.
+ * The Files tab root: the header, `Changes | All files`, and one of [changes] or [tree]. Nothing can
+ * be written while the computer is [away] or refuses this phone ([readOnlyReason]); the page says why.
  */
 @Immutable
 data class FilesUiState(
     val projectName: String? = null,
-    val segment: FilesSegment = FilesSegment.Files,
-    /** Files with staged or unstaged changes: the count on the Changes segment. */
+    /** Null until Git answered: the tab opens on Changes when there are any. */
+    val segment: FilesSegment? = null,
     val changeCount: Int = 0,
     val tree: TreeUiState = TreeUiState(),
     val changes: ChangesUiState = ChangesUiState(),
     val readOnlyReason: String? = null,
-    /** A one-line outcome under the list ("Couldn't rename: ..."), cleared by the next action. */
+    /** The computer is not there: what was read last stays. */
+    val away: Boolean = false,
+    /** A one-line failure under the list ("Couldn't rename: ..."), cleared by the next action. */
     val notice: String? = null,
+    val toast: ToastMessage? = null,
 ) {
-    val readOnly: Boolean get() = readOnlyReason != null
+    val canWrite: Boolean get() = readOnlyReason == null && !away
 }
 
 sealed interface LoadPhase {
@@ -57,7 +60,7 @@ data class TreeUiState(
     val phase: LoadPhase = LoadPhase.Loading,
     val crumbs: List<Crumb> = emptyList(),
     val rows: List<FileRowUi> = emptyList(),
-    /** The row whose actions sheet is open (mockup `f-file-actions`). */
+    /** The row whose actions sheet is open. */
     val actions: FileRowUi? = null,
     /** The row being renamed in place, by path. */
     val renaming: String? = null,
@@ -83,40 +86,60 @@ data class FileRowUi(
     val ignored: Boolean = false,
 )
 
-/** The Changes segment (mockup `f-changes`). */
+/** What of a changed file goes into the commit. */
+enum class Tick {
+    Out,
+
+    /** The part that is staged on the computer, and not the rest. */
+    Part,
+    In,
+}
+
 @Immutable
 data class ChangesUiState(
     val phase: LoadPhase = LoadPhase.Loading,
     /** The current branch, null on a detached HEAD. */
     val branch: String? = null,
-    /** "2 ahead of origin", "Not published yet", "Up to date with origin". */
-    val upstream: String? = null,
-    val staged: List<ChangeRowUi> = emptyList(),
-    val unstaged: List<ChangeRowUi> = emptyList(),
-    val summary: String = "",
-    val description: String = "",
-    val descriptionOpen: Boolean = false,
-    val commit: CommitButton = CommitButton(),
-    val push: PushButton? = null,
+    /** What the header says after the computer: "main", "main, 1 ahead". Null before Git answered. */
+    val branchLine: String? = null,
+    val rows: List<ChangeRowUi> = emptyList(),
+    /** The first line is the commit's title, the rest its description. */
+    val message: String = "",
+    /** Changes when the page itself sets [message]: after a commit, and for another project. */
+    val messageId: Int = 0,
+    /** The one button. Null when there is nothing to commit and nothing to push. */
+    val action: GitAction? = null,
     val busy: GitBusy? = null,
-    /** The outcome of the last commit or push, in words, with what to do next. */
-    val outcome: GitOutcome? = null,
+    val trouble: GitTrouble? = null,
     val branchSheet: BranchSheetUi? = null,
 ) {
-    val clean: Boolean get() = staged.isEmpty() && unstaged.isEmpty()
+    val ticked: Int get() = rows.count { it.tick != Tick.Out }
+
+    /** "All" while a file could still be ticked, "None" while one could be left out, null for neither. */
+    val tickAll: Tick?
+        get() = when {
+            rows.any { it.canLeaveOut && it.tick == Tick.Out } -> Tick.In
+            rows.any { it.canLeaveOut } -> Tick.Out
+            else -> null
+        }
 }
 
-enum class GitBusy { Committing, Pushing, Switching, Staging }
+enum class GitBusy { Committing, Pushing, Switching }
 
-@Immutable
-data class CommitButton(val label: String = "Commit", val enabled: Boolean = false)
+sealed interface GitAction {
+    val enabled: Boolean
 
-/** Push with its count, or Publish branch when the branch has no upstream yet. */
-@Immutable
-data class PushButton(val label: String, val enabled: Boolean)
+    data class Commit(override val enabled: Boolean) : GitAction
 
+    /** [label] fits beside the message, [full] is the button on its own. */
+    data class Push(val label: String, val full: String, override val enabled: Boolean) : GitAction
+}
+
+/** Why the last commit, push or branch switch failed, and the button that helps. */
 @Immutable
-data class GitOutcome(val text: String, val failed: Boolean)
+data class GitTrouble(val text: String, val help: GitHelp? = null)
+
+enum class GitHelp(val label: String) { Terminal("Open Terminal") }
 
 @Immutable
 data class ChangeRowUi(
@@ -127,10 +150,16 @@ data class ChangeRowUi(
     val word: GitWord,
     val added: Int = 0,
     val removed: Int = 0,
-    val staged: Boolean,
+    val tick: Tick = Tick.In,
+    /** False for a file whose place in the commit only the computer can change. */
+    val canTick: Boolean = true,
+    /** Ticked and left out are both open. A file that is staged in part is never left out from here. */
+    val canLeaveOut: Boolean = canTick,
+    /** "staged in part", "its own repository". */
+    val note: String? = null,
 )
 
-/** The branch sheet (mockup `f-branch`). */
+/** The branch sheet. */
 @Immutable
 data class BranchSheetUi(
     val current: String?,
@@ -185,19 +214,17 @@ sealed interface FilesEvent {
     // Changes
     data class OpenChange(val row: ChangeRowUi) : FilesEvent
 
-    data class Stage(val row: ChangeRowUi) : FilesEvent
+    /** A tap on a file's tick box. */
+    data class TickFile(val row: ChangeRowUi) : FilesEvent
 
-    data class Unstage(val row: ChangeRowUi) : FilesEvent
+    /** All or None: what [ChangesUiState.tickAll] offers. */
+    data class TickAll(val tick: Tick) : FilesEvent
 
-    data object StageAll : FilesEvent
+    data class Message(val text: String) : FilesEvent
 
-    data object UnstageAll : FilesEvent
+    data class Help(val help: GitHelp) : FilesEvent
 
-    data class Summary(val text: String) : FilesEvent
-
-    data class Description(val text: String) : FilesEvent
-
-    data object ToggleDescription : FilesEvent
+    data object ToastGone : FilesEvent
 
     data object Commit : FilesEvent
 

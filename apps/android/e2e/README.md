@@ -31,6 +31,8 @@ uses the fake ACP agent and a seeded project. Each user journey is a Maestro flo
      | `POST /server/stop`, `/server/start`  | Stops or starts the server                                        |
      | `POST /devices/ask?name=N`            | Another device pairs and waits: `{name, code}` with the digits it shows |
      | `POST /devices/standing?name=N`       | That device connects again: `{approval, access, refused}`         |
+     | `POST /repo/write?path=P`             | Adds a line to that file of alpha-app, as an agent would          |
+    | `POST /repo/check?title=T&committed=F&left=G` | Compares alpha-app's last commit (title, files) and its changed files on disk; a difference fails the flow |
      | `POST /skills`                        | Whether the server lists skills over the socket (`{listed}`). The `settings` flow then expects the Skills row, or expects none |
      | `POST /wait?ms=N`                     | Sleeps (Maestro has no sleep command)                             |
      | `POST /mark?flow=F&name=N`            | Adds a timestamp to `marks.jsonl` for the suite timers            |
