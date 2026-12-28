@@ -157,6 +157,9 @@ class TranscriptRepository(
     /** The open model of [chatId], or null when it is not open. */
     fun observe(chatId: SessionId): StateFlow<TranscriptModel>? = opened[chatId.value]?.view
 
+    /** What this phone last saw of [chatId], open or closed lately. */
+    fun lastSeen(chatId: SessionId): TranscriptModel? = opened[chatId.value]?.view?.value ?: recent[chatId.value]
+
     /** The host's activity watch ([ChatsRepository.busyChats]) moved: open chats take their part of it. */
     fun onHostActivity(busy: Set<String>?) {
         busyChats = busy
