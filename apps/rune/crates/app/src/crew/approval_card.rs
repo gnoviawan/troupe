@@ -15,7 +15,11 @@ use ui::{Button, ButtonSize, ButtonVariant, Switch, Textarea};
 
 use super::approval_contents::{open_chat, view as contents};
 use super::approval_guard::aimed;
+use super::card_places::stands;
 use crate::State;
+
+/// The list [`today_group`] stands in, on Today and on Crew's page in Code.
+pub(super) const TODAY: &str = "today";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
@@ -35,7 +39,7 @@ pub(super) fn today_group(s: &State, t: &'static Tokens, phone: bool) -> Option<
         return None;
     }
     let group = super::today_routines::section(t, "crew-waiting", "Needs you", count, phone).role("region").label("Needs you");
-    let group = group.children(open.map(|r| today_card(s, t, r, phone)));
+    let group = group.children(open.map(|r| stands(today_card(s, t, r, phone), TODAY, &r.request_id)));
     let mut list = col().w_full().pt(4.0).gap(if phone { 4.0 } else { 0.0 });
     for r in s.crew_requests().filter(|r| open.is_none_or(|o| o.request_id != r.request_id)) {
         list = list.child(compact_row(s, t, r, phone));
@@ -69,7 +73,7 @@ pub(super) fn chat_item(s: &State, t: &'static Tokens, session: &str, phone: boo
         let at = r.resolved_at.or(r.answer.as_ref().map(|a| a.at)).unwrap_or(r.created_at);
         (r, at as f64, None)
     };
-    Some(ChatItem { id: r.request_id.clone(), shape: shape(s, r), at, asked, el: turn_card(s, t, r, phone) })
+    Some(ChatItem { id: r.request_id.clone(), shape: shape(s, r), at, asked, el: turn_card(s, t, r, phone, session) })
 }
 
 /// Everything about a request that changes how tall it is drawn. A transcript that finds another
@@ -96,18 +100,21 @@ pub(super) fn shapes(s: &State) -> String {
 }
 
 /// One request where a group's turn made it: the member chat's card while it waits, then its line.
-pub(super) fn turn_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> El {
+/// `talk` is the key of the list it stands in.
+pub(super) fn turn_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, talk: &str) -> El {
     if !r.is_pending() {
         return result_line(s, t, r, phone, Place::Chat);
     }
     let in_chat = s.crew_member_for_chat(&r.session_id).is_some() || s.work_on_screen() == Some(r.session_id.as_str());
     let place = if in_chat { Place::Chat } else { Place::Group };
-    chat_card(s, t, r, phone, place)
+    stands(chat_card(s, t, r, phone, place), talk, &r.request_id)
 }
 
 /// The same card over the message box of a teammate's chat that Crew's reading view does not draw.
 pub(crate) fn dock_card(s: &State, t: &'static Tokens, session: &str, phone: bool) -> Option<El> {
-    s.crew_dock_request(session).map(|r| chat_card(s, t, r, phone, Place::Chat))
+    // The talk of the same chat scrolls apart from this.
+    let dock = format!("crew-approval-dock-{session}");
+    s.crew_dock_request(session).map(|r| stands(chat_card(s, t, r, phone, Place::Chat), &dock, &r.request_id))
 }
 
 fn face(s: &State, t: &Tokens, r: &ApprovalRequest, side: f32) -> El {
@@ -340,7 +347,7 @@ fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, ph
             None => (yes, vec![edit, no]),
         };
         let rest = rest.into_iter().flatten().map(|b| b.grow(1.0));
-        col().w_full().gap(8.0).children(first.map(|b| b.w_full())).child(row().w_full().gap(8.0).children(rest))
+        col().w_full().gap(8.0).children(first.map(|b| b.w_full())).child(row().w_full().gap(8.0).flex_wrap().children(rest))
     } else {
         row().w_full().gap(8.0).items_center().flex_wrap().children(read).children(yes).children(edit).children(no)
     };

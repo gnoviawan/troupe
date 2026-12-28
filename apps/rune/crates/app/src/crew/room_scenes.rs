@@ -207,6 +207,26 @@ pub fn group_writing_two_scene(s: &mut State) {
     writing(s, &[("t-nina", WEEK), ("t-raka", "Sabtu ini aja: Gayo Wine diskon 20%. Fruity, winey, roasted Kamis ")]);
 }
 
+/// `--scene crew-group-writing-held`: Raka's request waits, so Nina's words stand still and Mia, who
+/// began since, only says that she writes. Bima's words stopped coming before.
+pub fn group_writing_held_scene(s: &mut State) {
+    let runs = json!({"state": "running", "finishedAt": null});
+    let entries = [
+        message("@Nina plan the week. @Bima count the beans. @Raka draft one post. @Mia answer the open chats.", &json!(["nina", "bima", "raka", "mia"])),
+        turn(2, "t-nina", "Nina", &runs),
+        turn(3, "t-bima", "Bima", &runs),
+        turn(4, "t-raka", "Raka", &runs),
+        turn(5, "t-mia", "Mia", &runs),
+    ];
+    show(s, &entries, 4);
+    writing(s, &[("t-bima", "The shelf is counted: 90 bags. Now the back room. ")]);
+    s.crew_ui.rooms.group_mut("shop-team").fall_quiet();
+    writing(s, &[("t-nina", WEEK)]);
+    s.crew_ui.rooms.group_mut("shop-team").room.keep_words(true);
+    writing(s, &[("t-mia", "The first two chats ")]);
+    requested(s);
+}
+
 /// `--scene crew-group-failed`: the host stopped in the middle, and one more reason.
 pub fn group_failed_scene(s: &mut State) {
     let entries = [

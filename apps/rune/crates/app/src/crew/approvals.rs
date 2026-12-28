@@ -301,15 +301,15 @@ impl State {
         ui.expanded = open;
     }
 
-    /// Pin Today's open card, note since when each card stands, and retire the result lines that
-    /// had their time.
+    /// Pin Today's open card, note since when each card stands, keep the words around a card still,
+    /// and retire the result lines that had their time.
     pub(crate) fn crew_approvals_tick(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
         self.crew_today_pin();
         self.crew_cards_look(now);
+        let mut changed = self.crew_words_tick(now, tx);
         if self.crew_ui.approval.results.is_empty() {
-            return false;
+            return changed;
         }
-        let mut changed = false;
         let mut results = std::mem::take(&mut self.crew_ui.approval.results);
         for x in &mut results {
             if !x.expired {

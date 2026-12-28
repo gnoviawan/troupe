@@ -1891,6 +1891,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-unread", crew::group_unread_scene),
             ("crew-group-unread-long", crew::group_unread_long_scene),
             ("crew-group-writing", crew::group_writing_scene),
+            ("crew-group-writing-held", crew::group_writing_held_scene),
             ("crew-group-writing-two", crew::group_writing_two_scene),
             ("crew-group-failed", crew::group_failed_scene),
             ("crew-group-empty", crew::group_empty_scene),

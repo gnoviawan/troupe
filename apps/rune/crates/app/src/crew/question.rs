@@ -18,7 +18,8 @@ use ui::overlay::FieldMenu;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::approval_guard::aimed_at_question;
+use super::approval_guard::aimed;
+use super::card_places::stands;
 use crate::State;
 
 /// One answer to pick.
@@ -127,7 +128,7 @@ impl Card {
         chip.focusable(true)
             .focus_ring(2.0, 2.0, c.focus_ring)
             .hover(c.row_hover)
-            .on_press(aimed_at_question(self.id.clone(), move |s| {
+            .on_press(aimed(self.id.clone(), move |s| {
                 if multi {
                     s.session.chat.reader.picks.toggle(&id, &value, true);
                 } else {
@@ -195,14 +196,14 @@ impl Card {
                 .disabled(self.locked || !ready)
                 .build(t)
                 .key(format!("{}-answer-send-{}", self.keys, self.id))
-                .on_press(aimed_at_question(self.id.clone(), self.sends()))
+                .on_press(aimed(self.id.clone(), self.sends()))
         });
         let skip = self.skip.clone().map(|skip| {
             self.button("Skip", ButtonVariant::Ghost)
                 .disabled(self.locked)
                 .build(t)
                 .key(format!("{}-answer-skip-{}", self.keys, self.id))
-                .on_press(aimed_at_question(self.id.clone(), move |s| skip(s)))
+                .on_press(aimed(self.id.clone(), move |s| skip(s)))
         });
         let field = self.free_text.then(|| self.field(s, t));
         Some(
@@ -443,7 +444,7 @@ pub(super) fn after(
         talk
     };
     let Some(asked) = asked else { return talk };
-    let card = asked.card(&member.name, phone).view(s, t, None);
+    let card = stands(asked.card(&member.name, phone).view(s, t, None), session, &id);
     // Under the teammate's own words the card needs no face.
     let theirs = s
         .session

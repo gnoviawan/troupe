@@ -60,7 +60,7 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
         .min_h(0.0)
         .child(member_view::banner(s, t, phone))
         .child(
-            col()
+            super::card_places::scrolls(col(), approval_card::TODAY)
                 .key("code-crew-home-scroll")
                 .w_full()
                 .grow(1.0)

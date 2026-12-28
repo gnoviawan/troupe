@@ -154,7 +154,7 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
         .pb(24.0)
         .gap(if phone { 24.0 } else { 28.0 });
     let scroller = |body: El| {
-        let out = col().key("crew-today-scroll").w_full().grow(1.0).min_h(0.0);
+        let out = super::card_places::scrolls(col(), super::approval_card::TODAY).key("crew-today-scroll").w_full().grow(1.0).min_h(0.0);
         out.scroll(rune::ScrollSpec { stick_bottom: false }).child(body).thin_bar(t)
     };
     // Nothing is known yet: an empty crew is not said of ten people who are on their way.

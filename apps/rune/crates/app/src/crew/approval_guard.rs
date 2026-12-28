@@ -3,10 +3,14 @@
 //! click would answer it unread. The chats' own prompt has the same pause on a phone
 //! (`ui::chat::approvals`), and in a chat of the crew everywhere. A teammate's question has it too:
 //! it can come to stand where the buttons of a request were, or of the question before it.
+//!
+//! The pause begins again when the card comes to stand somewhere else (`card_places`): what stood
+//! above it grew, a strip came over the message box, the keyboard opened. Scrolling is no move.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::approval_talk::Ask;
+use super::card_places::Places;
 use crate::State;
 
 pub(crate) const SETTLE_SECS: f64 = 0.4;
@@ -19,6 +23,9 @@ pub struct Stood {
     /// The page they are on; None while nothing waits.
     page: Option<String>,
     since: BTreeMap<String, f64>,
+    /// The last two looks. The places that are told now are those of the frame before.
+    looks: [f64; 2],
+    pub(super) places: Places,
 }
 
 impl State {
@@ -29,6 +36,7 @@ impl State {
         format!("{id} {editing} {open}")
     }
 
+    /// The ids of the requests and the questions that stand as cards.
     fn crew_cards(&self) -> BTreeSet<String> {
         let approvals = &self.crew_ui.approvals;
         let prompts = &self.session.chat.acp.pending_permissions;
@@ -48,8 +56,8 @@ impl State {
                     .chain(self.crew_today_card())
                     .map(|r| &r.request_id),
             )
-            .map(|id| self.crew_card_seen(id))
-            .chain(self.crew_questions().iter().map(|id| self.crew_card_seen(id)))
+            .cloned()
+            .chain(self.crew_questions())
             .collect()
     }
 
@@ -79,47 +87,41 @@ impl State {
 
     /// Note when each card came to stand where it is. One that goes moves the others.
     pub(super) fn crew_cards_look(&mut self, now: f64) {
-        let cards = self.crew_cards();
-        let page = (!cards.is_empty()).then(|| super::page_swap::place(self));
+        let ids = self.crew_cards();
+        let page = (!ids.is_empty()).then(|| super::page_swap::place(self));
+        let cards: BTreeSet<String> = ids.iter().map(|id| self.crew_card_seen(id)).collect();
         let stood = &mut self.crew_ui.approval.stood;
         let still = stood.page == page && stood.since.keys().all(|card| cards.contains(card));
-        let since = cards
-            .into_iter()
-            .map(|card| {
-                let at = stood.since.get(&card).copied().filter(|_| still);
-                (card, at.unwrap_or(now))
-            })
-            .collect();
-        *stood = Stood {
-            looked: true,
-            page,
-            since,
-        };
+        let since = cards.into_iter().map(|card| {
+            let at = stood.since.get(&card).copied().filter(|_| still);
+            (card, at.unwrap_or(now))
+        });
+        stood.since = since.collect();
+        stood.page = page;
+        stood.looked = true;
+        stood.looks = [stood.looks[1], now];
+        stood.places.keep(&ids);
     }
 
-    /// Whether the chat's own prompt for `id` came to stand here just now.
-    pub(super) fn crew_prompt_too_early(&self, id: &str) -> bool {
-        self.crew_card_too_early(id, self.now)
+    /// The card of `id` was laid out somewhere else in the frame before this one.
+    pub(super) fn crew_card_moved(&mut self, id: &str) {
+        let card = self.crew_card_seen(id);
+        let stood = &mut self.crew_ui.approval.stood;
+        let at = stood.looks[0];
+        if let Some(since) = stood.since.get_mut(&card) {
+            *since = since.max(at);
+        }
     }
 
-    fn crew_card_too_early(&self, id: &str, now: f64) -> bool {
-        let since = self
-            .crew_ui
-            .approval
-            .stood
-            .since
-            .get(&self.crew_card_seen(id));
-        since.is_some_and(|at| (0.0..SETTLE_SECS).contains(&(now - at)))
-    }
-
-    fn crew_card_settled(&self, id: &str, now: f64) -> bool {
+    /// Whether the card of `id` was seen and has stood where it is for a moment.
+    pub(super) fn crew_card_settled(&self, id: &str, now: f64) -> bool {
         let stood = &self.crew_ui.approval.stood;
         let since = stood.since.get(&self.crew_card_seen(id));
         !stood.looked || since.is_some_and(|at| !(0.0..SETTLE_SECS).contains(&(now - at)))
     }
 }
 
-/// A press on the card of request `id`.
+/// A press on the card of the request or the question `id`.
 pub(super) fn aimed(
     id: String,
     press: impl Fn(&mut State) + 'static,
@@ -129,20 +131,6 @@ pub(super) fn aimed(
             press(s);
         } else {
             log::info!("[crew.approvals] a press came before the card had stood long enough");
-        }
-    }
-}
-
-/// A press on the card of question `id`.
-pub(super) fn aimed_at_question(
-    id: String,
-    press: impl Fn(&mut State) + 'static,
-) -> impl Fn(&mut State, &mut rune::Tx) + 'static {
-    move |s: &mut State, tx: &mut rune::Tx| {
-        if s.crew_card_too_early(&id, tx.clock()) {
-            log::info!("[crew.approvals] a press came before the question had stood long enough");
-        } else {
-            press(s);
         }
     }
 }

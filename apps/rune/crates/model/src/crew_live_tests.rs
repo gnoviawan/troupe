@@ -45,3 +45,37 @@ fn a_new_state_has_all_words_there_are() {
     live.newest(&json!({"entries": []}));
     assert_eq!(live, Live::default());
 }
+
+#[test]
+fn words_that_stand_still_go_on_with_all_that_came() {
+    let mut live = Live::default();
+    live.changed(&piece(0, "Two "));
+    assert!(!live.stand_still(true) && live.stands_still());
+    live.changed(&piece(4, "bags "));
+    live.changed(&json!({"live": [{"turnId": "another", "from": 0, "text": "Hello "}]}));
+    assert!(!live.stand_still(true), "still the words of the first time");
+    assert_eq!(live.of("t"), Some("Two "));
+    assert_eq!((live.of("another"), live.spoke("another"), live.came("another")), (None, false, true));
+
+    assert!(live.stand_still(false));
+    assert_eq!((live.of("t"), live.of("another")), (Some("Two bags "), Some("Hello ")));
+    assert!(!live.stand_still(false), "nothing else shows");
+}
+
+#[test]
+fn a_turn_that_ends_takes_the_words_that_stand_still_with_it() {
+    let mut live = Live::default();
+    live.changed(&piece(0, "Two "));
+    live.stand_still(true);
+    live.keep(|_| false);
+    assert_eq!((live.of("t"), live.spoke("t")), (None, false));
+}
+
+#[test]
+fn words_that_were_taken_back_stay_while_they_stand_still() {
+    let mut live = Live::default();
+    live.changed(&piece(0, "Let me see. "));
+    live.stand_still(true);
+    live.changed(&piece(0, ""));
+    assert_eq!((live.of("t"), live.came("t")), (Some("Let me see. "), false));
+}

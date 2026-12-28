@@ -253,7 +253,7 @@ pub fn view(
     // Nothing that holds a card grows or fades: it and the rows by it take their places at once.
     let content = if ui::workspace::swapped("crew-chat-asks", format!("{session} {asks} {over:?}")) { content.instant_changes() } else { content };
     let id = session.to_owned();
-    let list = col()
+    let list = super::card_places::scrolls(col(), session)
         .key(ui::chat::scroll_key(session))
         .w_full()
         .h_full()
@@ -273,7 +273,7 @@ pub fn view(
 /// Something the member did and said: face, name, time, then `parts`.
 fn said(s: &State, look: Look, member: &CrewMemberView, at: f64, copy: Option<El>, parts: Vec<El>) -> El {
     let face = super::member_view::avatar(s, member, FACE, ui::crew_face::Motion::Still);
-    talk::said(look, face, NameLine { name: member.name.clone(), time: clock(at), after: None, copy }, parts)
+    talk::said(look, face, NameLine { name: member.name.clone(), time: clock(at), so_far: None, after: None, copy }, parts)
 }
 
 /// Steps that no words came after yet.

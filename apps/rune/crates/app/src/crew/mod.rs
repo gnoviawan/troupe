@@ -86,6 +86,8 @@ pub use box_scenes::{
     group_take_back_scene, group_words_back_scene, member_queued_scene, stopped_details_scene, stopped_failed_scene,
     stopped_model_gone_scene, stopped_scene, stopped_signed_out_scene,
 };
+mod card_places;
+pub(crate) use card_places::{scrolls as scrolls_cards, stands as stands_as_card};
 mod chat_wait;
 pub(crate) use chat_wait::instead_of_chat;
 mod code_chat;
@@ -194,6 +196,7 @@ pub use knows_scenes::{
 };
 #[cfg(test)]
 pub(crate) use knows_scenes::knew;
+pub(crate) mod live_words;
 mod local_time;
 pub(crate) mod look_dialog;
 mod member_view;
@@ -237,7 +240,7 @@ pub use room_scenes::{
     activity_hand_offs_scene, chat_group_gone_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene,
     chat_hand_offs_scene, group_approval_scene, group_chat_phone_scene, group_chat_scene, group_detailed_scene, group_empty_scene,
     group_failed_scene, group_limit_phone_scene, group_limit_scene, group_mention_scene, group_unsupported_scene,
-    group_waiting_scene, group_window_buttons_scene, group_writing_scene, group_writing_two_scene, today_runs_failed_scene,
+    group_waiting_scene, group_window_buttons_scene, group_writing_held_scene, group_writing_scene, group_writing_two_scene, today_runs_failed_scene,
 };
 pub(crate) mod rooms;
 mod routine_app;
