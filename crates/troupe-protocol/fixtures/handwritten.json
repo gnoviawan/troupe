@@ -5973,7 +5973,7 @@
       "ok": false,
       "err": {
         "code": "REVISION_CONFLICT",
-        "message": "the skill was changed since",
+        "message": "the skill was not saved: ChangedSince",
         "details": {
           "reason": "changedSince",
           "current": {
@@ -6058,7 +6058,7 @@
       "ok": false,
       "err": {
         "code": "VALIDATION_ERROR",
-        "message": "the member already has a skill with this name",
+        "message": "the skill was not saved: NameTaken (name)",
         "details": {
           "reason": "nameTaken",
           "field": "name",
