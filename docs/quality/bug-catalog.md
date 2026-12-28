@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 4, partial 118, tested 48, todo 693.
+Progress on rows that aren't skipped: no property 4, partial 118, tested 49, todo 692.
 
 ## Rows
 
@@ -541,7 +541,7 @@ Progress on rows that aren't skipped: no property 4, partial 118, tested 48, tod
 | `272aaf865` | 2026-10-16 | #1204 | acp | needs Rune check | tested | a slot never points to a session that the host has not; a slot whose session is gone is not claimed | `a_slot_whose_session_is_gone_is_not_claimed` in `apps/rune/crates/model/src/acp/warm_tests.rs`, `a_warm_session_is_one_chats_or_the_pools` in `apps/rune/crates/model/src/acp/warm_props_tests.rs` | fix(acp): keep warm-pool slots pointing only at live sessions (#1204) |
 | `7dca2623e` | 2026-10-16 | #1202 | chat | needs Rune check | todo |  |  | fix(chat): rebuild file pills and Unicode or CRLF skill chips on resumed chats (#1202) |
 | `a4c241f0e` | 2026-10-16 | #1193 | chat | needs Rune check | todo |  |  | fix(chat): wrap long unbroken text inside the user message bubble (#1193) |
-| `1f7e2d6d5` | 2026-10-16 | #1209 | acp | in scope | todo |  |  | fix(acp): stop rescanning unsalvageable session logs and clean up index temps (#1209) |
+| `1f7e2d6d5` | 2026-10-16 | #1209 | acp | in scope | tested | a read of damaged logs moves away only the records that took an old number, or fails and changes nothing, and is not repeated in vain; the quick look at a line agrees with a full read | `a_damaged_log_loses_only_what_took_an_old_number`, `a_quick_look_at_a_line_agrees_with_a_full_read` in `src-tauri/src/acp/session_persistence/log_repair_props_tests.rs`; the scan that is skipped: `failed_reads_of_an_unchanged_unsalvageable_log_skip_the_salvage_scan` in `src-tauri/src/acp/session_persistence/store_hygiene_tests.rs` | fix(acp): stop rescanning unsalvageable session logs and clean up index temps (#1209) |
 | `1795cb96f` | 2026-10-16 | #1213 | mcp | needs Rune check | todo |  |  | fix(mcp): re-probe edited MCP servers and retry disconnected probes (#1213) |
 | `dec9219dd` | 2026-10-16 | #1203 | acp | in scope | tested | a chat that opens with skills (framed as formatPromptWithSkills does, after an optional /command) is titled from the user's text, or the skill names in parentheses when there is none; a prompt without skills has no skills title (tested; a skill name with a combining mark is #3144) | `a_skills_prompt_is_titled_from_the_user_text` in `src-tauri/src/acp/session_persistence/normalize_skill_title_props_tests.rs` | fix(acp): title skill-framed sessions from the user text (#1203) |
 | `f98fd3a68` | 2026-10-16 | #1207 | acp | needs Rune check | todo |  |  | fix(acp): queue sends made while a chat is still launching (#1207) |

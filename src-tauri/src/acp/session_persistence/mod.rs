@@ -3065,6 +3065,8 @@ mod last_line_props_tests;
 #[cfg(test)]
 mod log_scan_tests;
 #[cfg(test)]
+mod log_repair_props_tests;
+#[cfg(test)]
 mod mcp_list_tests;
 #[cfg(test)]
 mod model_tests;
