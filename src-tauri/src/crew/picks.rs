@@ -537,3 +537,7 @@ impl Setter<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "picks_tests.rs"]
+mod picks_tests;

@@ -54,12 +54,16 @@ pub(super) struct Crew {
 impl Crew {
     pub(super) async fn start() -> Option<Self> {
         let host = Host::start(&[("default", 10.0)], "default").await?;
+        Some(Self::on(host))
+    }
+
+    pub(super) fn on(host: Host) -> Self {
         let log = host.state().join("requests.jsonl");
-        Some(Self {
+        Self {
             host,
             store: installed_for_test(),
             log,
-        })
+        }
     }
 
     pub(super) fn set(&self, id: &str, edit: impl FnOnce(&mut CrewMember)) {

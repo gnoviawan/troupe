@@ -12,17 +12,22 @@ fn state(chat: &str) -> CrewState {
     }
 }
 
+fn options(all: &[(&str, &str)]) -> BTreeMap<String, String> {
+    let all = all.iter();
+    all.map(|(id, value)| ((*id).to_string(), (*value).to_string()))
+        .collect()
+}
+
 /// Without the mode, which is decided before every turn, and with an empty
 /// model as none.
 #[test]
 fn what_a_chat_is_given_is_the_model_and_the_options_without_the_mode() {
     let mut raka = test_member("raka");
     raka.brain.model = Some(String::new());
-    let options = [("mode", "plan"), ("effort", "high")];
-    raka.brain.config_options = options.map(|(id, v)| (id.into(), v.into())).into();
+    raka.brain.config_options = options(&[("mode", "plan"), ("effort", "high")]);
     let given = Given::all_of(&raka);
     assert_eq!(given.model, None);
-    assert_eq!(given.options, [("effort".into(), "high".into())].into());
+    assert_eq!(given.options, options(&[("effort", "high")]));
 }
 
 /// The file outlives the host. What it has of chats and members that are gone
