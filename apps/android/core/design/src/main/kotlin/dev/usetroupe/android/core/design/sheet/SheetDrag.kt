@@ -17,7 +17,7 @@ object SheetDrag {
     /** A release faster than this, downward, dismisses on its own. */
     const val FLICK_DP_PER_S = 500f
 
-    /** A flick on the body counts from here: a quick scroll back to the top ends with a small pull. */
+    /** A flick on the body counts from here, not from a small quick move of a finger that wants to scroll. */
     const val BODY_FLICK_FROM_DP = 24f
 
     /** Past the distance, but on the way back up this fast: it stays. */
