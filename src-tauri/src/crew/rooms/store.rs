@@ -18,6 +18,8 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+mod context;
+pub use context::{Asked, Missed, Read};
 mod hand_offs;
 pub use hand_offs::Ask;
 use hand_offs::UNREPORTED;
@@ -106,6 +108,15 @@ CREATE INDEX idx_entry_unreported ON entry(from_turn_id)
 CREATE INDEX idx_entry_hand_off ON entry(created_at) WHERE cause IN ('handoff', 'cap');
 CREATE INDEX idx_entry_hand_off_rev ON entry(rev) WHERE cause IN ('handoff', 'cap');
 "#,
+    // `posted_rev` is the `rev` under which everyone in the group could first
+    // read a message or a reply. A later change of the row leaves it alone, so
+    // nobody is told the same thing as new again. [`fill_posted_rev`] sets it
+    // on the rows that are there.
+    r#"
+ALTER TABLE entry ADD COLUMN posted_rev INTEGER;
+DROP INDEX idx_entry_group_rev;
+CREATE INDEX idx_entry_group_posted ON entry(group_id, posted_rev);
+"#,
 ];
 
 type Result<T> = rusqlite::Result<T>;
@@ -138,6 +149,7 @@ pub struct Summary {
 /// Something everyone in the group can read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Posted {
+    pub id: String,
     pub at: i64,
     /// `None` for a person's message.
     pub member: Option<PostedBy>,
@@ -160,6 +172,7 @@ impl RoomStore {
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         migrate(&db)?;
+        fill_posted_rev(&db)?;
         log::info!("[crew-rooms] store opened");
         Ok(Self { db: Mutex::new(db) })
     }
@@ -185,8 +198,9 @@ impl RoomStore {
         }
         let id = uuid::Uuid::new_v4().to_string();
         tx.execute(
-            "INSERT INTO entry (id, rev, kind, group_id, request_id, text, mentions_json, created_at, command_id)
-             VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6, ?7)",
+            "INSERT INTO entry (id, rev, kind, group_id, request_id, text, mentions_json, created_at, command_id,
+                 posted_rev)
+             VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6, ?7, ?2)",
             params![
                 id,
                 next_rev(&tx)?,
@@ -402,7 +416,7 @@ impl RoomStore {
         self.change_and(
             id,
             "state = ?3, text = ?4, truncated = ?5, reason = ?6, finished_at = ?7, waiting = NULL,
-             question_json = NULL",
+             question_json = NULL, posted_rev = CASE ?3 WHEN 'done' THEN ?2 END",
             "state = ?8",
             &[
                 &wire_name(&state),
@@ -437,64 +451,12 @@ impl RoomStore {
             .query_row(
                 "SELECT * FROM entry WHERE group_id = ?1
                  AND (kind = 'message' OR (state = 'done' AND text IS NOT NULL))
-                 ORDER BY rev DESC LIMIT 1",
+                 ORDER BY posted_rev DESC LIMIT 1",
                 params![group],
                 read_posted,
             )
             .optional()?;
         Ok(Summary { running, last })
-    }
-
-    /// What was posted in the group of `turn`, which was claimed, since its
-    /// member last had a turn there: the newest `limit`, oldest first. The
-    /// message it answers, those it still has to answer, its own replies and
-    /// those the turn reports anyway are left out.
-    pub fn recent(&self, turn: &Turn, limit: usize) -> Result<Vec<Posted>> {
-        let db = self.db.lock();
-        let seen: i64 = db.query_row(
-            "SELECT COALESCE(MAX(start_rev), 0) FROM entry
-             WHERE group_id = ?1 AND member_id = ?2 AND hire = ?3 AND id <> ?4
-             AND chat_turn_id IS NOT NULL",
-            params![turn.group_id, turn.member_id, turn.hire, turn.id],
-            |row| row.get(0),
-        )?;
-        let mut query = db.prepare_cached(
-            "SELECT * FROM entry WHERE group_id = ?1 AND rev > ?2 AND rev < ?3 AND id <> ?4
-             AND ((kind = 'message' AND id NOT IN (
-                       SELECT request_id FROM entry WHERE member_id = ?5 AND state = 'queued'))
-                  OR (state = 'done' AND text IS NOT NULL AND member_id <> ?5
-                      AND id NOT IN (
-                          WITH RECURSIVE told(id) AS (
-                              SELECT id FROM entry WHERE request_id = ?8 AND reported_to = ?7
-                              UNION SELECT entry.id FROM entry
-                                  JOIN told ON entry.from_turn_id = told.id
-                                  WHERE entry.cause = 'replies'
-                          )
-                          SELECT id FROM told)))
-             ORDER BY rev DESC LIMIT ?6",
-        )?;
-        // Only a turn on a message has it in its own text.
-        let answers = match turn.cause {
-            Cause::Message => turn.request_id.as_str(),
-            _ => "",
-        };
-        let mut posted = query
-            .query_map(
-                params![
-                    turn.group_id,
-                    seen,
-                    turn.start_rev,
-                    answers,
-                    turn.member_id,
-                    i64::try_from(limit).unwrap_or(i64::MAX),
-                    turn.id,
-                    turn.request_id
-                ],
-                read_posted,
-            )?
-            .collect::<Result<Vec<_>>>()?;
-        posted.reverse();
-        Ok(posted)
     }
 
     /// [`change_turn`] in a transaction of its own.
@@ -560,6 +522,20 @@ fn migrate(db: &Connection) -> Result<()> {
         tx.pragma_update(None, "user_version", target)?;
         tx.commit()?;
         log::info!("[crew-rooms] store migrated to schema {target}");
+    }
+    Ok(())
+}
+
+/// Gives what was posted without a `posted_rev` its `rev`. At every open: an
+/// older host opens this file too and does not know the column.
+fn fill_posted_rev(db: &Connection) -> Result<()> {
+    let filled = db.execute(
+        "UPDATE entry SET posted_rev = rev
+         WHERE posted_rev IS NULL AND (kind = 'message' OR state = 'done')",
+        [],
+    )?;
+    if filled > 0 {
+        log::info!("[crew-rooms] {filled} entries from an older host can be told");
     }
     Ok(())
 }
@@ -755,6 +731,7 @@ fn read_posted(row: &Row<'_>) -> Result<Posted> {
     let finished: Option<i64> = row.get("finished_at")?;
     let member: Option<String> = row.get("member_id")?;
     Ok(Posted {
+        id: row.get("id")?,
         at: finished.map_or_else(|| row.get("created_at"), Ok)?,
         member: member
             .map(|id| -> Result<PostedBy> {

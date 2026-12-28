@@ -185,6 +185,28 @@ impl RoomStore {
         Ok(Limits::read(&self.db.lock(), turn, hop_cap)?.left(turn))
     }
 
+    /// The id of the member that waits for what `turn` answers: who handed over
+    /// the work it is on. `None` when no member does, or was told already, and
+    /// when the request reached its limit: the user is told then.
+    pub fn waits_for(&self, turn: &Turn) -> Result<Option<String>> {
+        let asker = self
+            .db
+            .lock()
+            .query_row(
+                "WITH RECURSIVE up(id) AS (
+                     SELECT ?1
+                     UNION SELECT entry.from_turn_id FROM entry JOIN up ON entry.id = up.id
+                         WHERE entry.cause = 'replies')
+                 SELECT from_member_id FROM entry WHERE id IN (SELECT id FROM up)
+                 AND cause = 'handoff' AND reported_to IS NULL
+                 AND request_id NOT IN (SELECT id FROM request WHERE capped IS NOT NULL)",
+                params![turn.id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?;
+        Ok(asker.flatten())
+    }
+
     /// The row of the turn `chat_turn` that someone else than the engine
     /// started in the member chat `chat`, when it handed work off.
     pub fn own_turn(&self, chat: &str, chat_turn: &str) -> Result<Option<Turn>> {

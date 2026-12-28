@@ -1897,6 +1897,75 @@ async fn live_update_during_active_turn_nudges_idle_clock_and_fans_out() {
     );
 }
 
+/// Sends each text as a user message of the chat and answers which of them
+/// the clients got. One with `parent` is the task of a sub-agent.
+async fn user_messages_that_show(
+    state: &Mutex<DriverState>,
+    messages: &[(&str, Option<&str>)],
+) -> Vec<String> {
+    let sink = Arc::new(CapturingSink::default());
+    let sinks: Vec<Arc<dyn EventSink>> = vec![sink.clone()];
+    for (text, parent) in messages {
+        let update = serde_json::from_value(serde_json::json!({
+            "sessionId": "sess-1",
+            "update": {
+                "sessionUpdate": "user_message_chunk",
+                "content": { "type": "text", "text": text },
+                "_meta": { "claudeCode": { "parentToolUseId": parent } }
+            }
+        }))
+        .expect("notification");
+        handle_session_notification(state, None, &sinks, &AgentId::new(), update)
+            .await
+            .expect("update");
+    }
+    let seen = sink.seen.lock();
+    seen.iter()
+        .filter(|event| event.type_ == crate::acp::events::EVENT_MESSAGE_CHUNK)
+        .filter_map(|event| event.payload["content"]["text"].as_str())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The host wrote and recorded the prompt itself, so an agent's copy of it is
+/// dropped, also when it comes as one message for each block.
+#[tokio::test]
+async fn a_live_copy_of_the_prompt_is_dropped_and_other_words_stay() {
+    use agent_client_protocol::schema::v1 as acp;
+    let state = held_session_state("sess-1");
+    let _turn = state.lock().try_begin_turn("sess-1").expect("turn starts");
+    let prompt = ["Draft it, ok?\n", "And look at the notes"]
+        .map(|text| acp::ContentBlock::Text(acp::TextContent::new(text)));
+    state.lock().set_active_prompt("sess-1", &prompt);
+
+    let messages = [
+        ("Draft it, ok?", None),
+        ("And look at the notes", None),
+        // Typed in another client. The second one is in the prompt by chance.
+        ("Make it short", None),
+        ("ok", None),
+        ("Draft it, ok?", Some("call-1")),
+    ];
+    let shown = user_messages_that_show(&state, &messages).await;
+    assert_eq!(shown, ["Make it short", "ok", "Draft it, ok?"]);
+}
+
+/// Without a turn of the host it is what a person typed in another client.
+#[tokio::test]
+async fn a_user_message_outside_a_turn_stays() {
+    use agent_client_protocol::schema::v1 as acp;
+    let state = held_session_state("sess-1");
+    let words = [("Draft it", None)];
+    assert_eq!(user_messages_that_show(&state, &words).await, ["Draft it"]);
+
+    let _turn = state.lock().try_begin_turn("sess-1").expect("turn starts");
+    let prompt = acp::ContentBlock::Text(acp::TextContent::new("Draft it"));
+    state.lock().set_active_prompt("sess-1", &[prompt]);
+    assert!(user_messages_that_show(&state, &words).await.is_empty());
+    state.lock().finish_turn("sess-1");
+    assert_eq!(user_messages_that_show(&state, &words).await, ["Draft it"]);
+}
+
 async fn send_command_list(
     state: &Mutex<DriverState>,
     sinks: &[Arc<dyn EventSink>],

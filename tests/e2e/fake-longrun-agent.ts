@@ -137,6 +137,10 @@
  * may carry markers of its own, also another HANDOFF: the member that gets it
  * runs them. Text inside `<troupe-…>…</troupe-…>` blocks is skipped, because
  * a turn with the answers of other members quotes what they wrote.
+ *
+ * `[NEXT:<markers>]`: HANDOFF markers that run in the session's next prompt,
+ * whatever that one says. So a member can hand off once more in the turn in
+ * which it reads the answers.
  */
 
 import { spawn } from 'node:child_process'
@@ -976,9 +980,25 @@ function parseSpawn(text: string): SpawnMarker | null {
   return found && { agentId: found.name, task: found.body, parentText: found.rest }
 }
 
-/** Every `[HANDOFF:<memberId>:<message>]` outside the host's hidden blocks. */
-function parseHandOffs(prompt: string): HandOffMarker[] {
-  let text = prompt.replace(/<(troupe-[a-z-]+)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+const NEXT_HEAD = /\[(NEXT):/
+/** The markers a session keeps for its next prompt. */
+const nextMarkersBySession = new Map<string, string>()
+
+/**
+ * Every `[HANDOFF:<memberId>:<message>]` that `prompt` has outside the host's
+ * hidden blocks, or that the prompt before it kept for this one.
+ */
+function takeHandOffs(sessionId: string, prompt: string): HandOffMarker[] {
+  const text = prompt.replace(/<(troupe-[a-z-]+)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+  const kept = nextMarkersBySession.get(sessionId) ?? ''
+  nextMarkersBySession.delete(sessionId)
+  const next = parseBalanced(text, NEXT_HEAD)
+  if (next) nextMarkersBySession.set(sessionId, next.body)
+  return parseHandOffs(kept + (next?.rest ?? text))
+}
+
+function parseHandOffs(marked: string): HandOffMarker[] {
+  let text = marked
   const markers: HandOffMarker[] = []
   for (;;) {
     const found = parseBalanced(text, HANDOFF_HEAD)
@@ -1392,7 +1412,7 @@ function handle(msg: JsonRpcMessage): void {
         return
       }
       // First: a nested message may carry any other marker.
-      const handOffs = parseHandOffs(promptText(p.prompt))
+      const handOffs = takeHandOffs(sessionId, promptText(p.prompt))
       if (handOffs.length > 0 && id !== undefined) {
         void runHandOffs(id, sessionId, handOffs)
         return

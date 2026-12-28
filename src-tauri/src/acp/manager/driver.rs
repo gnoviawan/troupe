@@ -366,6 +366,17 @@ pub(super) async fn handle_session_notification(
             return Ok(());
         }
     }
+    // Before it is recorded: the host did that when it sent the prompt.
+    if state
+        .lock()
+        .is_copy_of_prompt(&session_id, &notification.update)
+    {
+        log::debug!(
+            "[acp] session {}: dropped the agent's copy of a prompt",
+            crate::logging::redact_session_id(&session_id)
+        );
+        return Ok(());
+    }
     // Antigravity reports a used-up quota as turn text. Mark the session so
     // the turn's end becomes a plan-limit error (`command_loop`).
     if state
