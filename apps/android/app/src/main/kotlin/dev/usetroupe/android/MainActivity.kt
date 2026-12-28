@@ -25,6 +25,7 @@ import dev.usetroupe.android.feature.chat.composer.dictationLanguageName
 import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaLoader
 import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.TroupeApp
+import dev.usetroupe.android.nav.computerRows
 import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.ConnectionReport
@@ -80,6 +81,7 @@ class MainActivity : ComponentActivity() {
                         SettingsViewModel(
                             settings = c.settings,
                             hosts = c.hosts,
+                            sessions = c.sessions,
                             appearance = c.appearance,
                             about = AboutThisPhone(
                                 deviceName = c.deviceName,
@@ -88,7 +90,7 @@ class MainActivity : ComponentActivity() {
                                 os = "Android ${Build.VERSION.RELEASE}",
                             ),
                             computers = hostsVm.picker.map { picker -> picker.hosts.map(ShellMapping::settingsComputer) },
-                            workspace = c.sessions.workspace,
+                            rows = computerRows,
                             connectionReport = { ConnectionReport.build(c.hosts, c.sessions) },
                             dictationLanguage = c.dictation.language.map { dictationLanguageName(applicationContext, it) },
                         )

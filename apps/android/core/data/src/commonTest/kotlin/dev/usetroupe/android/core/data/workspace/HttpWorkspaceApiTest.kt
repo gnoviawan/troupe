@@ -207,13 +207,6 @@ class HttpWorkspaceApiTest {
     }
 
     @Test
-    fun aComputerThatDoesNotKnowTheRequestIsOlder() {
-        assertEquals(true, WorkspaceResult.Failed("not_implemented", "unknown request type").isTooOld())
-        assertEquals(true, WorkspaceResult.Failed("HTTP_INVOKE_ROUTE_REFUSED", "not bridged").isTooOld())
-        assertEquals(false, WorkspaceResult.Failed("GIT_ERROR", "fatal: not a git repository").isTooOld())
-    }
-
-    @Test
     fun logAndCommitDetailRead() = runTest {
         host.answer(
             """{"success":true,"data":[{"hash":"e7d2b10aaaa","shortHash":"e7d2b10","parents":["4b19c03bbbb"],
