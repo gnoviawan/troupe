@@ -18,6 +18,9 @@ crew-activity
 crew-activity-failed
 crew-activity-handoffs
 crew-activity-needs-you
+crew-activity-no-match
+crew-activity-search
+crew-activity-times
 crew-approval-chat
 crew-approval-edit
 crew-approval-payment
@@ -120,6 +123,7 @@ crew-routines-unsupported
 crew-schedule
 crew-schedule-all
 crew-schedule-empty
+crew-schedule-failed
 crew-settings-approvals
 crew-settings-initiative
 crew-shell

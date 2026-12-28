@@ -772,14 +772,18 @@ async function run() {
     const today = await snapSettled('today-coming-up')
     // A routine turned off has no slot either, so the week comes before the switch too.
     await clickKey('crew-nav-Schedule')
-    await poll('the routine in the week', { keyPrefix: 'crew-schedule-slot-' }, 15_000)
+    await poll('the routine under Every day', { keyPrefix: 'crew-schedule-daily-' }, 15_000)
     const week = await snapSettled('schedule-week')
     await clickKey('crew-nav-Activity')
     // Schedule shows the same words, so the page has to be there first.
     await poll('the Activity list', { key: 'crew-activity-list' }, 15_000)
-    await poll("the routine's run in Activity", { text: 'Ana · Say good morning' }, 15_000)
+    await poll("the routine's run in Activity", { text: 'Ana finished “Say good morning”' }, 15_000)
     const feed = await snapSettled('activity-feed')
-    await clickKey('crew-member-ana')
+    // The row opens Ana's chat at that run.
+    await clickElement(
+      await poll('the row of the run', { keyPrefix: 'crew-activity-open-', contains: 'Say good morning' }, 10_000)
+    )
+    await poll('the run in the chat', { keyPrefix: 'crew-routine-marker-' }, 15_000)
     await waitForComposerReady()
     await clickKey('crew-member-about')
     await clickKey('crew-about-tab-routines')
@@ -958,7 +962,7 @@ async function run() {
     await clickKey('crew-nav-Activity')
     const row = { keyPrefix: 'crew-activity-open-', contains: 'Ana handed 1 job to Bo' }
     await poll('the hand-off row', row, 20_000)
-    await poll('the limit', { contains: 'stopped a hand-off loop in Shop team' }, 10_000)
+    await poll('the limit', { contains: 'stopped the back and forth in Shop team' }, 10_000)
     const feed = await snapSettled('activity-handoffs')
     await clickKey('crew-nav-Today')
     const done = { keyPrefix: 'crew-today-done-', contains: 'E2E hand-off' }

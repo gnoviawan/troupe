@@ -282,7 +282,7 @@ pub fn routines_unsupported_scene(s: &mut State) {
     );
 }
 
-/// "Set it up yourself", with the When row unfolded.
+/// "Use a form", with the When row unfolded.
 pub fn dialog_new_scene(s: &mut State) {
     routines_empty_scene(s);
     s.new_routine("mia");

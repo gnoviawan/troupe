@@ -4,6 +4,8 @@
 
 mod about;
 mod activity;
+mod activity_rows;
+mod activity_state;
 pub(crate) mod apps;
 pub(crate) mod apps_install;
 mod apps_scenes;
@@ -142,10 +144,11 @@ pub use routine_scenes::{
 };
 pub(crate) mod routines;
 mod schedule;
+mod schedule_daily;
 mod schedule_scenes;
 pub use schedule_scenes::{
-    activity_failed_scene, activity_needs_you_scene, activity_scene, schedule_all_scene, schedule_empty_scene,
-    schedule_scene,
+    activity_failed_scene, activity_needs_you_scene, activity_no_match_scene, activity_scene, activity_search_scene,
+    activity_times_scene, schedule_all_scene, schedule_empty_scene, schedule_failed_scene, schedule_scene,
 };
 mod scenes;
 pub use scenes::{
