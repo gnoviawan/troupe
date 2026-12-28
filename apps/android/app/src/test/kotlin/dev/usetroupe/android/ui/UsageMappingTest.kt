@@ -122,6 +122,7 @@ class UsageMappingTest {
         assertEquals("Client account", row(accounts(workName = "Client account")).name)
         assertEquals("AccountUse", AccountUse("me@example.com", "x").toString().substringBefore('('))
         assertFalse("me@example.com" in AccountUse("me@example.com", "x").toString())
+        assertFalse("me@example.com" in ComposerNotice.Limit("Claude limit reached", "The limit on me@example.com is used up.", LimitWay.Account("me@example.com")).toString())
     }
 
     @Test

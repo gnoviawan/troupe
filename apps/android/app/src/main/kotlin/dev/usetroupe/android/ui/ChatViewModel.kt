@@ -1866,11 +1866,12 @@ class ChatViewModel(
             viewOnly = if (viewOnly) ChatMapping.viewOnly(view.changes, VIEW_ONLY_HOST) else null,
             editing = l.editing && !viewOnly,
             canSteer = i.canSteer && busy && i.switch == SwitchState.Idle,
-            context = contextMeter(i.model),
+            // How full this chat is and what its agent offers say nothing about the agent the next message goes to.
+            context = if (armed == null) contextMeter(i.model) else null,
             assist = ComposerAssist(
                 projectName = projectOf(i)?.name ?: chat?.cwd?.trimEnd('/')?.substringAfterLast('/')?.takeIf { it.isNotBlank() },
                 canMention = assistTarget(i).searchRoot != null,
-                commands = i.model?.commands.orEmpty(),
+                commands = i.model?.commands?.takeIf { armed == null }.orEmpty(),
                 local = l.assist,
             ).with(menus).let { assist ->
                 if (chat == null || i.workspace == null) assist else assist.copy(connectors = assist.connectors?.restartable(l.restartAsks) { restartCheck(i.workspace, chat) })
