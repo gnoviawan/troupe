@@ -12,24 +12,32 @@ enum class NoticeChannel(val id: String, val title: String) {
     Finished("finished", "Finished"),
 }
 
-enum class NoticeButton(val label: String) { AllowOnce("Allow once"), Reject("Reject") }
-
 /** Where a notification leads. A null [chatId] is the computer itself. */
 data class ChatPlace(val hostId: String, val chatId: String?)
 
-/** One notification as the app draws it. A chat has at most one: a newer one replaces it. */
+/**
+ * Which notification. Each request or question that waits in a chat has its own, by its id
+ * ([waiting]), so what happens to one never touches another. How the last turn of a chat ended has
+ * one for the chat, with no [waiting].
+ */
+data class NoticeKey(val place: ChatPlace, val waiting: String? = null)
+
+/**
+ * One notification as the app draws it.
+ *
+ * It never offers to allow anything. Android gives one set of buttons to every surface, and the
+ * banner of a phone in use cuts the text to one line, so a person could allow what they cannot read.
+ * To allow, they open the chat, where the whole request stands above the button.
+ */
 data class Notice(
-    val place: ChatPlace,
+    val key: NoticeKey,
     val channel: NoticeChannel,
     val title: String,
     val text: String,
     /** The computer's name, when the phone knows more than one. */
     val computer: String? = null,
-    /** The waiting request [buttons] answer. */
-    val requestId: String? = null,
-    val buttons: List<NoticeButton> = emptyList(),
-    /** Its text still changes. No button then: one that moves in under a thumb answers the wrong thing. */
-    val unsettled: Boolean = false,
+    /** A Reject button for the request [NoticeKey.waiting]. */
+    val canReject: Boolean = false,
 )
 
 /** What this phone knows about the computer a message came from. */
@@ -37,8 +45,8 @@ data class NoticeContext(
     val choices: NotificationChoices,
     val computerName: String,
     val manyComputers: Boolean = false,
-    /** Android can ask for the unlock before a button runs (Android 12). */
-    val canAskToUnlock: Boolean = true,
+    /** The button is wanted, Android can ask for the unlock before it runs, and the computer lets this phone answer. */
+    val canReject: Boolean = false,
 )
 
 object NoticeText {
@@ -51,9 +59,17 @@ object NoticeText {
     const val DEVICE_PAIRED = "A new device was paired."
     const val DEVICE_ASKS = "A device asks to make changes."
     const val SOMETHING_NEW = "Open Troupe to see what is new."
-    const val NOT_SENT = "Your answer was not sent. Open the chat to answer."
+    const val NOT_SENT = "Your answer did not go through. Open the chat to answer."
+    const val NOT_SURE = "It is not sure that your answer arrived. Open the chat to check."
 
     fun wantsTo(command: String): String = "Needs you to allow: $command"
+
+    /** What a locked phone shows that hides content: neither the chat nor what it wants. */
+    fun hidden(notice: Notice): String = when {
+        notice.key.place.chatId == null -> SOMETHING_NEW
+        notice.channel == NoticeChannel.NeedsYou -> "A chat needs you."
+        else -> "A chat stopped."
+    }
 }
 
 /** Turns a push message into the notification to show, or null when the person did not ask for it. */
@@ -89,15 +105,7 @@ object NoticeMapper {
         val command = commandIn(message) ?: request?.let(::oneLine)
         val shown = command?.takeIf { context.choices.showCommand }
         val base = notice(message, context, NoticeChannel.NeedsYou, shown?.let(NoticeText::wantsTo) ?: NoticeText.NEEDS_APPROVAL)
-        val answerable = context.choices.answerButtons && context.canAskToUnlock &&
-            message.chatId != null && !message.eventId.startsWith(HOST_TICKET)
-        if (!answerable) return base
-        // The host's own rule (`push/payload.rs`): nobody allows a command they cannot read in full.
-        val readable = shown != null && !shown.endsWith(CUT)
-        return base.copy(
-            requestId = message.eventId,
-            buttons = if (readable) listOf(NoticeButton.AllowOnce, NoticeButton.Reject) else listOf(NoticeButton.Reject),
-        )
+        return base.copy(canReject = context.canReject && message.chatId != null && !message.eventId.startsWith(HOST_TICKET))
     }
 
     private fun ended(message: PushPayload, context: NoticeContext, end: TurnEnd?): Notice? {
@@ -115,14 +123,14 @@ object NoticeMapper {
     }
 
     private fun device(message: PushPayload, context: NoticeContext, text: String): Notice = Notice(
-        place = ChatPlace(message.hostId, null),
+        key = NoticeKey(ChatPlace(message.hostId, null), message.eventId),
         channel = NoticeChannel.NeedsYou,
         title = context.computerName,
         text = text,
     )
 
     private fun notice(message: PushPayload, context: NoticeContext, channel: NoticeChannel, text: String): Notice = Notice(
-        place = ChatPlace(message.hostId, message.chatId),
+        key = NoticeKey(ChatPlace(message.hostId, message.chatId), message.eventId.takeIf { channel == NoticeChannel.NeedsYou }),
         channel = channel,
         title = message.title,
         text = text,

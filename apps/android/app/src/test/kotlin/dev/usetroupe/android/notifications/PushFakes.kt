@@ -25,27 +25,26 @@ import kotlinx.coroutines.flow.flowOf
 
 /** Android's shade, as a map. */
 class FakeBoard(override var allowed: Boolean = true) : NoticeBoard {
-    val standing = linkedMapOf<ChatPlace, Notice>()
+    val shade = linkedMapOf<NoticeKey, Notice>()
     var shown = 0
 
     /** Notifications that made a sound. */
     var loud = 0
 
+    /** The chats something stands for. */
+    val places: List<ChatPlace> get() = shade.keys.map { it.place }
+
     override fun show(notice: Notice, quiet: Boolean) {
         shown++
         if (!quiet) loud++
-        standing[notice.place] = notice
+        shade[notice.key] = notice
     }
 
-    override fun clear(place: ChatPlace) {
-        standing.remove(place)
+    override fun clear(key: NoticeKey) {
+        shade.remove(key)
     }
 
-    override fun clearComputer(hostId: String) {
-        standing.keys.removeAll { it.hostId == hostId }
-    }
-
-    override fun needsYou(): List<ChatPlace> = standing.values.filter { it.channel == NoticeChannel.NeedsYou }.map { it.place }
+    override fun standing(): List<NoticeKey> = shade.keys.toList()
 }
 
 class FakeTransport(var available: Boolean = true) : PushTransport {

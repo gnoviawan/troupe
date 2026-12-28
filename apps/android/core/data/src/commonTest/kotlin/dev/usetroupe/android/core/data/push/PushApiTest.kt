@@ -2,6 +2,8 @@ package dev.usetroupe.android.core.data.push
 
 import dev.usetroupe.android.core.data.domain.FakeHostLink
 import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.ChatActivityRecord
+import dev.usetroupe.android.core.model.ChatActivityState
 import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.LastTurnError
@@ -10,6 +12,7 @@ import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.model.PermissionOptionKind
 import dev.usetroupe.android.core.model.PushConfigReply
 import dev.usetroupe.android.core.model.PushKeys
+import dev.usetroupe.android.core.model.PushKind
 import dev.usetroupe.android.core.model.PushMethods
 import dev.usetroupe.android.core.model.PushSubscribePayload
 import dev.usetroupe.android.core.model.PushSubscribeReply
@@ -20,7 +23,9 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionPayloadMetadata
 import dev.usetroupe.android.core.model.StopReason
 import dev.usetroupe.android.core.model.ToolCallUpdate
+import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsMethods
+import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.SessionUpdate
 import kotlin.test.Test
@@ -70,13 +75,13 @@ class PushApiTest {
     @Test
     fun subscribeSendsTheEndpointAndNamesARefusal() = runTest {
         link.respond(PushMethods.Subscribe.type, PushSubscribeReply("sub-1"))
-        assertEquals(PushReply.Ok("sub-1"), api.subscribe(subscription))
+        assertEquals(PushReply.Ok("sub-1"), api.subscribe(subscription, listOf(PushKind.TurnFailed)))
         assertEquals(
-            PushSubscribePayload(subscription, origin = "https://app.usetroupe.dev", hideContent = false),
+            PushSubscribePayload(subscription, origin = "https://app.usetroupe.dev", hideContent = false, kinds = listOf(PushKind("turn-failed"))),
             link.callsOf(PushMethods.Subscribe.type).single().payload,
         )
         link.refuse(PushMethods.Subscribe.type, "PUSH_LIMIT")
-        assertEquals(PushReply.Refused("PUSH_LIMIT"), api.subscribe(subscription))
+        assertEquals(PushReply.Refused("PUSH_LIMIT"), api.subscribe(subscription, emptyList()))
     }
 
     @Test
@@ -102,30 +107,61 @@ class PushApiTest {
     }
 
     @Test
-    fun anAnswerPicksTheOneTimeOptionOfTheWaitingRequest() = runTest(UnconfinedTestDispatcher()) {
+    fun aRejectPicksTheOneTimeOptionAndNamesWhatElseWaits() = runTest(UnconfinedTestDispatcher()) {
+        val other = request.copy(requestId = "req-2")
         link.respond(WsMethods.RespondPermission.type, Empty)
-        val answer = async { link.answerRequest(chat, "req-1", RequestAnswer.AllowOnce, CommandId("cmd-1")) }
-        link.stream("chat-1").push(SessionUpdate.CaughtUp(listOf(request)))
+        val answer = async { link.rejectRequest(chat, "req-1", CommandId("cmd-1")) }
+        link.stream("chat-1").push(SessionUpdate.CaughtUp(listOf(request, other)))
 
-        assertEquals(AnswerOutcome.Answered, answer.await())
+        assertEquals(RejectOutcome.Settled(listOf(other)), answer.await())
         val sent = link.callsOf(WsMethods.RespondPermission.type).single()
-        assertEquals(RespondPermissionPayload(AgentId("agent-1"), "req-1", "once"), sent.payload)
+        assertEquals(RespondPermissionPayload(AgentId("agent-1"), "req-1", "no"), sent.payload)
         assertEquals("cmd-1", sent.commandId)
         assertTrue(link.stream("chat-1").closed)
     }
 
     @Test
     fun aRequestSomeoneAnsweredBeforeIsNotAnsweredAgain() = runTest(UnconfinedTestDispatcher()) {
-        val answer = async { link.answerRequest(chat, "req-1", RequestAnswer.Reject, CommandId("cmd-1")) }
+        val answer = async { link.rejectRequest(chat, "req-1", CommandId("cmd-1")) }
         link.stream("chat-1").push(SessionUpdate.CaughtUp(emptyList()))
 
-        assertEquals(AnswerOutcome.NoLongerWaiting, answer.await())
+        assertEquals(RejectOutcome.Settled(emptyList()), answer.await())
         assertTrue(link.callsOf(WsMethods.RespondPermission.type).isEmpty())
     }
 
     @Test
+    fun aRejectSaysOnlyWhatIsKnown() = runTest(UnconfinedTestDispatcher()) {
+        suspend fun outcome(): RejectOutcome {
+            val answer = async { link.rejectRequest(chat, "req-1", CommandId("cmd-1")) }
+            link.stream("chat-1").push(SessionUpdate.CaughtUp(listOf(request)))
+            return answer.await()
+        }
+        link.refuse(WsMethods.RespondPermission.type, "already_resolved")
+        assertEquals(RejectOutcome.Settled(emptyList()), outcome())
+        link.refuse(WsMethods.RespondPermission.type, "forbidden")
+        assertEquals(RejectOutcome.NotSent, outcome())
+        link.failWith(WsMethods.RespondPermission.type, RequestFailure.Timeout)
+        assertEquals(RejectOutcome.NotSure, outcome())
+    }
+
+    @Test
     fun aSilentComputerIsAFailedAnswerAndNotAnEndlessWait() = runTest {
-        assertEquals(AnswerOutcome.Failed, link.answerRequest(chat, "req-1", RequestAnswer.Reject, CommandId("cmd-1")))
+        assertEquals(RejectOutcome.NotSent, link.rejectRequest(chat, "req-1", CommandId("cmd-1")))
         assertTrue(link.stream("chat-1").closed)
+    }
+
+    @Test
+    fun whetherAChatWaitsComesFromItsActivity() = runTest(UnconfinedTestDispatcher()) {
+        suspend fun waits(state: WatchUpdate): Boolean? {
+            val answer = async { link.needsYou(chat) }
+            link.watchFlow(WsWatchName.ChatActivity).emit(state)
+            return answer.await()
+        }
+        fun activity(needsYou: Boolean) =
+            WatchUpdate.ChatActivity(ChatActivityState(mapOf("chat-1" to ChatActivityRecord(busy = true, needsYou = needsYou, unread = false))))
+        assertEquals(true, waits(activity(needsYou = true)))
+        assertEquals(false, waits(activity(needsYou = false)))
+        assertEquals(false, waits(WatchUpdate.ChatActivity(ChatActivityState(emptyMap()))), "a chat without a record has nothing open")
+        assertEquals(null, waits(WatchUpdate.Resync))
     }
 }

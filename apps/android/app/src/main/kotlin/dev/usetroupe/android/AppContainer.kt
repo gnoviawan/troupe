@@ -40,6 +40,7 @@ import dev.usetroupe.android.core.net.ws.OkHttpSocketFactory
 import dev.usetroupe.android.hosts.HostsController
 import dev.usetroupe.android.nav.AppStateStore
 import dev.usetroupe.android.notifications.AndroidNoticeBoard
+import dev.usetroupe.android.notifications.KeepAwake
 import dev.usetroupe.android.notifications.ManagerHostReach
 import dev.usetroupe.android.notifications.ManagerSockets
 import dev.usetroupe.android.notifications.Notifications
@@ -170,7 +171,7 @@ class AppContainer(context: Context) : AppGraph {
         canAskToUnlock = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
         background = Dispatchers.IO.limitedParallelism(1),
         viewOnly = { hostRepository.loadCredential(it)?.access == AccessLevel.VIEW_ONLY },
-        keepAwake = { AutoCloseable {} },
+        keepAwake = { KeepAwake(app) },
     )
 
     override val signIn = SignInCoordinator(gateway = gateway, sink = hosts, scope = appScope)

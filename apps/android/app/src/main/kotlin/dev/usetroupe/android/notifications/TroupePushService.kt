@@ -12,6 +12,19 @@ import org.unifiedpush.android.connector.data.PushMessage
 /** Where the push library hands over endpoints and messages, also when the app was closed. */
 class TroupePushService : PushService() {
     private val notifications: Notifications get() = notificationsOf(this)
+    private var starting: KeepAwake? = null
+
+    /** The process may have been started for this one message: the app is built here, on the main thread. */
+    override fun onCreate() {
+        super.onCreate()
+        starting = KeepAwake(this)
+        notifications
+    }
+
+    override fun onDestroy() {
+        starting?.close()
+        super.onDestroy()
+    }
 
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
         val keys = endpoint.pubKeySet ?: return notifications.onRegistrationFailed(instance)

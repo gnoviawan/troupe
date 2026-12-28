@@ -93,7 +93,7 @@ class NotificationsScreenTest {
             listOf(
                 NotificationsEvent.Turn(NotificationSwitch.Finished, true),
                 NotificationsEvent.Turn(NotificationSwitch.NeedsYou, false),
-                NotificationsEvent.Turn(NotificationSwitch.AnswerButtons, true),
+                NotificationsEvent.Turn(NotificationSwitch.RejectButton, true),
                 NotificationsEvent.Back,
             ),
             events,
@@ -108,7 +108,7 @@ class NotificationsScreenTest {
     }
 
     @Test
-    fun anOlderPhoneHasNoButtonsRow() {
+    fun anOlderPhoneHasNoRejectRow() {
         show(chosen.copy(canAskToUnlock = false))
         composeRule.onNodeWithText("Reject button").assertDoesNotExist()
         composeRule.onNodeWithText("Show the command").assertExists()
@@ -127,6 +127,6 @@ class NotificationsScreenTest {
         show(refused.copy(on = chosen.on), fontScale = 2f)
         shot("s-notif_text200_dark")
         composeRule.onNodeWithText("Reject button").performScrollTo().performClick()
-        assertEquals(listOf(NotificationsEvent.Turn(NotificationSwitch.AnswerButtons, true)), events)
+        assertEquals(listOf(NotificationsEvent.Turn(NotificationSwitch.RejectButton, true)), events)
     }
 }

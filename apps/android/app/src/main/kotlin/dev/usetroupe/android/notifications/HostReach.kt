@@ -70,7 +70,7 @@ class ManagerHostReach(
         val mine = hostId in opened || isStopped(hostId)
         if (mine) opened[hostId] = (opened[hostId] ?: 0) + 1
         try {
-            if (mine) sockets.start(hostId)
+            sockets.start(hostId)
             withTimeoutOrNull(waitMs) { sockets.states.first { it[hostId]?.status is HostStatus.Connected } } ?: return null
             return errand(sockets.link(hostId))
         } finally {

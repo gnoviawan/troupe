@@ -1,7 +1,6 @@
 package dev.usetroupe.android.notifications
 
 import dev.usetroupe.android.core.data.push.NotificationChoices
-import dev.usetroupe.android.core.data.push.RequestAnswer
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.LastTurnError
@@ -234,7 +233,7 @@ class PushNotificationsTest {
 
         w.push.forget(HOST_A)
 
-        assertEquals(listOf(ChatPlace(HOST_B, "c2")), w.board.standing.keys.toList())
+        assertEquals(listOf(ChatPlace(HOST_B, "c2")), w.board.places)
         assertEquals(listOf(HOST_A), w.transport.ended)
         assertEquals(PushUnsubscribePayload("sub-a"), w.studio.payloads("push.unsubscribe").single())
     }
@@ -255,7 +254,7 @@ class PushNotificationsTest {
         assertEquals(setOf(HOST_A, HOST_B), w.transport.ended.toSet())
         assertEquals(listOf(PushUnsubscribePayload("sub-a")), w.studio.payloads("push.unsubscribe"))
         assertEquals(listOf(PushUnsubscribePayload("sub-b")), w.laptop.payloads("push.unsubscribe"))
-        assertEquals(0, w.board.standing.size)
+        assertEquals(0, w.board.shade.size)
     }
 
     @Test
@@ -264,8 +263,8 @@ class PushNotificationsTest {
         w.receive("permission-needed", host = HOST_B)
         runCurrent()
         assertEquals(
-            Notice(ChatPlace(HOST_B, "c2"), NoticeChannel.NeedsYou, "Add dark mode", "Needs you. Wants your approval.", computer = "Laptop"),
-            w.board.standing.values.single(),
+            Notice(NoticeKey(ChatPlace(HOST_B, "c2"), "e1"), NoticeChannel.NeedsYou, "Add dark mode", "Needs you. Wants your approval.", computer = "Laptop"),
+            w.board.shade.values.single(),
         )
     }
 
@@ -288,12 +287,12 @@ class PushNotificationsTest {
 
         w.receive("permission-needed", chat = "c3")
         runCurrent()
-        assertEquals(listOf(ChatPlace(HOST_A, "c3")), w.board.standing.keys.toList())
+        assertEquals(listOf(ChatPlace(HOST_A, "c3")), w.board.places)
 
         w.foreground.value = false
         w.receive("permission-needed", event = "e2")
         runCurrent()
-        assertTrue(ChatPlace(HOST_A, "c2") in w.board.standing)
+        assertTrue(ChatPlace(HOST_A, "c2") in w.board.places)
     }
 
     @Test
@@ -304,10 +303,10 @@ class PushNotificationsTest {
         runCurrent()
         w.push.showing(ChatPlace(HOST_A, "c2"))
         runCurrent()
-        assertEquals("the app is still in the background", 2, w.board.standing.size)
+        assertEquals("the app is still in the background", 2, w.board.shade.size)
         w.foreground.value = true
         runCurrent()
-        assertEquals(listOf(ChatPlace(HOST_A, "c3")), w.board.standing.keys.toList())
+        assertEquals(listOf(ChatPlace(HOST_A, "c3")), w.board.places)
     }
 
     @Test
@@ -319,10 +318,10 @@ class PushNotificationsTest {
         waits(true)
         w.receive("question-waiting")
         runCurrent()
-        assertEquals(1, w.board.standing.size)
+        assertEquals(1, w.board.shade.size)
         waits(false)
         runCurrent()
-        assertEquals(0, w.board.standing.size)
+        assertEquals(0, w.board.shade.size)
     }
 
     @Test
@@ -336,7 +335,7 @@ class PushNotificationsTest {
         w.studio.replies["get_session_payload_tail"] = page(LastTurnError(StopReason.Error, "limit", providerCode = "provider_quota_exceeded"))
         w.receive("turn-finished", body = "Agent finished", event = "e2")
         runCurrent()
-        assertEquals("Stopped at the usage limit.", w.board.standing.values.single().text)
+        assertEquals("Stopped at the usage limit.", w.board.shade.values.single().text)
     }
 
     @Test
@@ -350,7 +349,7 @@ class PushNotificationsTest {
         w.foreground.value = false
         w.receive("turn-finished", body = "Agent finished", event = "e2")
         runCurrent()
-        assertEquals("Finished.", w.board.standing.values.single().text)
+        assertEquals("Finished.", w.board.shade.values.single().text)
     }
 
     @Test
@@ -360,22 +359,22 @@ class PushNotificationsTest {
         runCurrent()
         w.receive("turn-finished", body = "Agent finished", event = "e2")
         runCurrent()
-        assertEquals(0, w.board.standing.size)
+        assertEquals(0, w.board.shade.size)
     }
 
-    private fun shown(w: PushWorld<FakeBoard>) = w.board.standing.values.single().let { it.text to it.buttons }
+    private fun shown(w: PushWorld<FakeBoard>) = w.board.shade.values.single().let { it.text to it.canReject }
 
     /** A computer whose message names no command (`push/payload.rs` before its answer buttons). */
     @Test
     fun aMessageWithoutTheCommandGetsItFromTheChat() = runTest(main.dispatcher) {
-        val w = world(this, needsYou.copy(showCommand = true, answerButtons = true))
+        val w = world(this, needsYou.copy(showCommand = true))
         w.studio.waiting = listOf(request("npm test -- auth"))
         w.receive("permission-needed", body = "Approval needed")
         runCurrent()
-        assertEquals("Needs you to allow: npm test -- auth" to listOf(NoticeButton.AllowOnce, NoticeButton.Reject), shown(w))
+        assertEquals("Needs you to allow: npm test -- auth" to false, shown(w))
     }
 
-    private fun slowComputer(scope: TestScope, readMs: Long = 3_000) = world(scope, needsYou.copy(showCommand = true, answerButtons = true)).apply {
+    private fun slowComputer(scope: TestScope, readMs: Long = 3_000) = world(scope, needsYou.copy(showCommand = true, rejectButton = true)).apply {
         studio.waiting = listOf(request("npm test -- auth"))
         studio.readMs = readMs
         receive("permission-needed", body = "Approval needed")
@@ -385,12 +384,10 @@ class PushNotificationsTest {
     fun aSlowComputerDoesNotHoldTheSoundBack() = runTest(main.dispatcher) {
         val w = slowComputer(this)
         advanceTimeBy(1_000)
-        val first = w.board.standing.values.single()
-        assertEquals("Needs you. Wants your approval." to emptyList<NoticeButton>(), first.text to first.buttons)
-        assertTrue("no button may change under a thumb", first.unsettled)
+        assertEquals("Needs you. Wants your approval." to true, shown(w))
 
         advanceTimeBy(3_000)
-        assertEquals("Needs you to allow: npm test -- auth" to listOf(NoticeButton.AllowOnce, NoticeButton.Reject), shown(w))
+        assertEquals("Needs you to allow: npm test -- auth" to true, shown(w))
         assertEquals("one sound", 1, w.board.loud)
     }
 
@@ -398,33 +395,33 @@ class PushNotificationsTest {
     fun aNotificationSwipedAwayMeanwhileStaysAway() = runTest(main.dispatcher) {
         val w = slowComputer(this)
         advanceTimeBy(1_000)
-        w.board.clear(ChatPlace(HOST_A, "c2"))
+        w.board.clear(NoticeKey(ChatPlace(HOST_A, "c2"), "e1"))
         advanceTimeBy(3_000)
-        assertEquals(0, w.board.standing.size)
+        assertEquals(0, w.board.shade.size)
     }
 
     @Test
     fun withoutAnAnswerFromTheComputerRejectIsStillThere() = runTest(main.dispatcher) {
         val w = slowComputer(this, readMs = 60_000)
         advanceTimeBy(9_000)
-        assertEquals("Needs you. Wants your approval." to listOf(NoticeButton.Reject), shown(w))
+        assertEquals("Needs you. Wants your approval." to true, shown(w))
     }
 
     @Test
-    fun aButtonAnswersTheRequestAndTakesTheNotificationAway() = runTest(main.dispatcher) {
-        val w = world(this, needsYou.copy(showCommand = true, answerButtons = true))
+    fun rejectAnswersTheRequestAndTakesTheNotificationAway() = runTest(main.dispatcher) {
+        val w = world(this, needsYou.copy(rejectButton = true))
         w.studio.waiting = listOf(request())
         w.studio.replies["respond_permission"] = Empty
         w.receive("permission-needed")
         runCurrent()
-        assertEquals("e1", w.board.standing.values.single().requestId)
+        assertEquals("Needs you. Wants your approval." to true, shown(w))
 
         var done = 0
-        w.push.answer(ChatPlace(HOST_A, "c2"), "e1", RequestAnswer.AllowOnce, "Add dark mode") { done++ }
+        w.reject("e1") { done++ }
         runCurrent()
 
-        assertEquals(RespondPermissionPayload(AgentId("agent-1"), "e1", "yes"), w.studio.payloads("respond_permission").single())
-        assertEquals(0, w.board.standing.size)
+        assertEquals(RespondPermissionPayload(AgentId("agent-1"), "e1", "no"), w.studio.payloads("respond_permission").single())
+        assertEquals(0, w.board.shade.size)
         assertEquals(1, done)
     }
 
@@ -434,9 +431,9 @@ class PushNotificationsTest {
         w.receive("permission-needed")
         w.reach.away += HOST_A
         var done = 0
-        w.push.answer(ChatPlace(HOST_A, "c2"), "e1", RequestAnswer.Reject, "Add dark mode") { done++ }
+        w.reject("e1") { done++ }
         runCurrent()
-        assertEquals("Your answer was not sent. Open the chat to answer.", w.board.standing.values.single().text)
+        assertEquals("Your answer did not go through. Open the chat to answer." to false, shown(w))
         assertEquals(1, done)
     }
 }

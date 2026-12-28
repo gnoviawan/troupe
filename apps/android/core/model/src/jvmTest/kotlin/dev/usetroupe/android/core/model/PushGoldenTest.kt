@@ -47,6 +47,15 @@ class PushGoldenTest {
     }
 
     @Test
+    fun theKindsAreWordsAndAnEmptyListIsSaid() {
+        fun payload(kinds: List<PushKind>?) =
+            PushMethods.Subscribe.request("1", PushSubscribePayload(PushSubscription("https://p.example/1", PushKeys("p", "a")), "https://o.example", false, kinds)).payload.toString()
+        assertTrue("\"kinds\":[\"question-waiting\",\"turn-failed\"]" in payload(listOf(PushKind.QuestionWaiting, PushKind.TurnFailed)))
+        assertTrue("\"kinds\":[]" in payload(emptyList()))
+        assertFalse("kinds" in payload(null))
+    }
+
+    @Test
     fun keysAndEndpointStayOutOfLogs() {
         val subscription = PushSubscription("https://p.example/secret", PushKeys("public", "auth-secret"))
         assertFalse("secret" in subscription.toString())

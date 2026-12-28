@@ -48,7 +48,7 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.settings.SettingsCopy
 import dev.usetroupe.android.feature.settings.SettingsSwitch
 
-enum class NotificationSwitch { NeedsYou, Problems, Finished, ShowCommand, AnswerButtons }
+enum class NotificationSwitch { NeedsYou, Problems, Finished, ShowCommand, RejectButton }
 
 /** Why notifications do not come, and the button that helps. */
 @Immutable
@@ -63,7 +63,7 @@ enum class NoteAction(val label: String) {
 data class NotificationsUiState(
     /** The switches that are on. */
     val on: Set<NotificationSwitch> = emptySet(),
-    /** Android can ask for the unlock before a button runs; without it there is no row for the buttons. */
+    /** Android can ask for the unlock before a button runs; without it there is no row for the button. */
     val canAskToUnlock: Boolean = true,
     val notes: List<NotificationsNote> = emptyList(),
 ) {
@@ -91,9 +91,8 @@ object NotificationsCopy {
     const val LOCK_SCREEN = "Lock screen"
     const val SHOW_COMMAND = "Show the command"
     const val SHOW_COMMAND_DETAIL = "Off means only the chat title"
-    const val BUTTONS = "Allow and Reject buttons"
-    const val BUTTONS_DETAIL = "Android asks you to unlock first"
-    const val BUTTONS_REJECT_ONLY = "Only Reject, until the command shows too"
+    const val REJECT = "Reject button"
+    const val REJECT_DETAIL = "Android asks you to unlock first"
 
     const val PHONE_OFF = "Android does not let Troupe show notifications. Turn them on in the phone settings."
     const val NO_PUSH = "This phone cannot receive notifications. It needs Google Play services."
@@ -140,8 +139,7 @@ fun NotificationsScreen(state: NotificationsUiState, onEvent: (NotificationsEven
             )
             Line(NotificationSwitch.ShowCommand, NotificationsCopy.SHOW_COMMAND, NotificationsCopy.SHOW_COMMAND_DETAIL, state.lockScreenEnabled)
             if (state.canAskToUnlock) {
-                val detail = if (NotificationSwitch.ShowCommand in state.on) NotificationsCopy.BUTTONS_DETAIL else NotificationsCopy.BUTTONS_REJECT_ONLY
-                Line(NotificationSwitch.AnswerButtons, NotificationsCopy.BUTTONS, detail, state.lockScreenEnabled)
+                Line(NotificationSwitch.RejectButton, NotificationsCopy.REJECT, NotificationsCopy.REJECT_DETAIL, state.lockScreenEnabled)
             }
         }
     }

@@ -64,7 +64,7 @@ object NotificationsMapping {
             if (working && choices.problems) add(NotificationSwitch.Problems)
             if (working && choices.finished) add(NotificationSwitch.Finished)
             if (choices.showCommand) add(NotificationSwitch.ShowCommand)
-            if (choices.answerButtons) add(NotificationSwitch.AnswerButtons)
+            if (choices.rejectButton) add(NotificationSwitch.RejectButton)
         }
         return NotificationsUiState(on, canAskToUnlock, notes(state, saved.filterNot { it.archived }))
     }
@@ -88,7 +88,7 @@ object NotificationsMapping {
         NotificationSwitch.Problems -> choices.copy(problems = on)
         NotificationSwitch.Finished -> choices.copy(finished = on)
         NotificationSwitch.ShowCommand -> choices.copy(showCommand = on)
-        NotificationSwitch.AnswerButtons -> choices.copy(answerButtons = on)
+        NotificationSwitch.RejectButton -> choices.copy(rejectButton = on)
     }
 
     /** The value of the Settings row: "Needs you, failed". */

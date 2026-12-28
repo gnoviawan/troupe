@@ -24,9 +24,15 @@ data class PushSubscription(val endpoint: String, val keys: PushKeys) {
 /**
  * `push.subscribe` request. [origin] is the web address the host writes into each message's link:
  * `https` with no path. [hideContent] has the host leave the chat title and the command out.
+ * [kinds] is what the host may send; without it, everything.
  */
 @Serializable
-data class PushSubscribePayload(val subscription: PushSubscription, val origin: String, val hideContent: Boolean)
+data class PushSubscribePayload(
+    val subscription: PushSubscription,
+    val origin: String,
+    val hideContent: Boolean,
+    val kinds: List<PushKind>? = null,
+)
 
 @Serializable
 data class PushSubscribeReply(val id: String)
@@ -40,6 +46,9 @@ data class PushUnsubscribePayload(val id: String)
 value class PushKind(val value: String) {
     companion object {
         val TurnFinished = PushKind("turn-finished")
+
+        /** Only in [PushSubscribePayload.kinds]: the message itself says [TurnFinished] and its `end`. */
+        val TurnFailed = PushKind("turn-failed")
         val PermissionNeeded = PushKind("permission-needed")
         val QuestionWaiting = PushKind("question-waiting")
         val DevicePaired = PushKind("device-paired")
@@ -49,7 +58,8 @@ value class PushKind(val value: String) {
 
 /**
  * The decrypted body of one push message. [eventId] is the turn, request or question id;
- * [chatId] is absent for the device kinds. `url`, `actions` and `answerToken` are the web app's.
+ * [chatId] is absent for the device kinds. [end] says how a turn ended (`done`, `failed`, `limit`);
+ * an older host leaves it out. `url`, `actions` and `answerToken` are the web app's.
  */
 @Serializable
 data class PushPayload(
@@ -60,6 +70,7 @@ data class PushPayload(
     val kind: PushKind,
     val title: String,
     val body: String,
+    val end: String? = null,
 ) {
     companion object {
         const val VERSION: Int = 1

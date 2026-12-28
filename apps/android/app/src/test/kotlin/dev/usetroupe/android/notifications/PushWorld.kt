@@ -2,7 +2,6 @@ package dev.usetroupe.android.notifications
 
 import dev.usetroupe.android.core.data.push.InMemoryPushSettings
 import dev.usetroupe.android.core.data.push.NotificationChoices
-import dev.usetroupe.android.core.data.push.RequestAnswer
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.LastTurnError
@@ -95,7 +94,7 @@ class PushWorld<B : NoticeBoard>(
     fun ended(event: String = "e9", end: String? = null) = receive("turn-finished", body = "Agent finished", event = event, end = end)
 
     fun reject(request: String, done: () -> Unit = {}) =
-        push.answer(ChatPlace(HOST_A, "c2"), request, RequestAnswer.Reject, "Add dark mode", done)
+        push.reject(NoticeKey(ChatPlace(HOST_A, "c2"), request), "Add dark mode", done)
 
     companion object {
         fun computer(key: String, id: String) = FakeComputer().apply {

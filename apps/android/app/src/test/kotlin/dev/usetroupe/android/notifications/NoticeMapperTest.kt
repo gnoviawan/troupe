@@ -17,13 +17,13 @@ class NoticeMapperTest {
 
     private fun approval(body: String = "Approval needed: rm -rf build", event: String = "req-1") = message(PushKind.PermissionNeeded, body, event = event)
 
-    private fun map(message: PushPayload, choices: NotificationChoices = everything, end: TurnEnd? = null, many: Boolean = false, unlock: Boolean = true) =
-        NoticeMapper.map(message, NoticeContext(choices, "Studio", many, unlock), end)
+    private fun map(message: PushPayload, choices: NotificationChoices = everything, end: TurnEnd? = null, many: Boolean = false, canReject: Boolean = false) =
+        NoticeMapper.map(message, NoticeContext(choices, "Studio", many, canReject), end)
 
     @Test
     fun anApprovalShowsTheTitleAndNotTheCommand() {
         assertEquals(
-            Notice(ChatPlace("h1", "c1"), NoticeChannel.NeedsYou, "Clean up the build cache", "Needs you. Wants your approval."),
+            Notice(NoticeKey(ChatPlace("h1", "c1"), "req-1"), NoticeChannel.NeedsYou, "Clean up the build cache", "Needs you. Wants your approval."),
             map(approval()),
         )
     }
@@ -35,44 +35,29 @@ class NoticeMapperTest {
     }
 
     @Test
-    fun allowOnceNeedsTheWholeCommandOnShow() {
-        val buttons = everything.copy(answerButtons = true)
-        assertEquals(listOf(NoticeButton.Reject), map(approval(), buttons)?.buttons)
-        val both = map(approval(), buttons.copy(showCommand = true))
-        assertEquals(listOf(NoticeButton.AllowOnce, NoticeButton.Reject), both?.buttons)
-        assertEquals("req-1", both?.requestId)
-        assertEquals(listOf(NoticeButton.Reject), map(approval("Approval needed: rm -rf bui…"), buttons.copy(showCommand = true))?.buttons)
+    fun aCommandReadFromTheChatIsOneLine() {
+        fun read(title: String) =
+            NoticeMapper.map(approval("Approval needed"), NoticeContext(everything.copy(showCommand = true), "Studio"), request = title)?.text
+        assertEquals("Needs you to allow: cd app && npm test", read("cd app &&\n\t npm  test\n"))
+        assertEquals("Needs you. Wants your approval.", read(" \n "))
+        assertEquals("Needs you to allow: " + "x".repeat(120), read("x".repeat(120)))
+        assertEquals("Needs you to allow: " + "x".repeat(119) + "…", read("x".repeat(121)))
     }
 
+    /** `host:` is a browser permission of the computer itself, which the chat's answer does not reach. */
     @Test
-    fun aCommandReadFromTheChatIsOneLineAndNeverHalfAllowed() {
-        val all = everything.copy(answerButtons = true, showCommand = true)
-        fun read(title: String) = NoticeMapper.map(approval("Approval needed"), NoticeContext(all, "Studio"), request = title)
-        assertEquals("Needs you to allow: cd app && npm test", read("cd app &&\n\t npm  test\n")?.text)
-        assertEquals("Needs you. Wants your approval.", read(" \n ")?.text)
-
-        val whole = read("x".repeat(120))
-        assertEquals("Needs you to allow: " + "x".repeat(120), whole?.text)
-        assertEquals(listOf(NoticeButton.AllowOnce, NoticeButton.Reject), whole?.buttons)
-        val cut = read("x".repeat(121))
-        assertEquals("Needs you to allow: " + "x".repeat(119) + "…", cut?.text)
-        assertEquals(listOf(NoticeButton.Reject), cut?.buttons)
-    }
-
-    @Test
-    fun noButtonsWhenAndroidCannotAskForTheUnlockOrTheComputerItselfAsks() {
-        val all = everything.copy(answerButtons = true, showCommand = true)
-        assertEquals(emptyList<NoticeButton>(), map(approval(), all, unlock = false)?.buttons)
-        assertEquals(emptyList<NoticeButton>(), map(approval(event = "host:7"), all)?.buttons)
-        assertNull(map(approval(), everything.copy(showCommand = true))?.requestId)
+    fun rejectIsForTheRequestOfAnAgent() {
+        assertEquals(true, map(approval(), canReject = true)?.canReject)
+        assertEquals(false, map(approval(event = "host:7"), canReject = true)?.canReject)
+        assertEquals(false, map(message(PushKind.QuestionWaiting, "Question waiting"), canReject = true)?.canReject)
+        assertEquals(false, map(approval(), canReject = false)?.canReject)
     }
 
     @Test
     fun aQuestion() {
-        val notice = map(message(PushKind.QuestionWaiting, "Question waiting"), everything.copy(answerButtons = true))
+        val notice = map(message(PushKind.QuestionWaiting, "Question waiting"), canReject = true)
         assertEquals("Needs you. Asks a question.", notice?.text)
         assertEquals(NoticeChannel.NeedsYou, notice?.channel)
-        assertEquals(emptyList<NoticeButton>(), notice?.buttons)
     }
 
     @Test
@@ -101,7 +86,7 @@ class NoticeMapperTest {
     @Test
     fun theDeviceKindsNameTheComputerAndOpenIt() {
         assertEquals(
-            Notice(ChatPlace("h1", null), NoticeChannel.NeedsYou, "Studio", "A new device was paired."),
+            Notice(NoticeKey(ChatPlace("h1", null), "e1"), NoticeChannel.NeedsYou, "Studio", "A new device was paired."),
             map(message(PushKind.DevicePaired, "New device paired", chat = null, title = "Troupe")),
         )
         val asks = map(message(PushKind.DeviceChangesRequested, "Pixel wants to make changes", chat = null, title = "Troupe"))
@@ -112,9 +97,8 @@ class NoticeMapperTest {
     @Test
     fun hiddenContentStaysReadable() {
         val hidden = message(PushKind.PermissionNeeded, "An agent needs you", title = "Troupe")
-        val notice = map(hidden, everything.copy(showCommand = true, answerButtons = true))
+        val notice = map(hidden, everything.copy(showCommand = true))
         assertEquals("Troupe" to "Needs you. Wants your approval.", notice?.let { it.title to it.text })
-        assertEquals(listOf(NoticeButton.Reject), notice?.buttons)
     }
 
     @Test
@@ -129,6 +113,6 @@ class NoticeMapperTest {
         assertNull(map(approval())?.computer)
         assertEquals("Studio", map(approval(), many = true)?.computer)
         val other = NoticeMapper.map(approval().copy(hostId = "h2"), NoticeContext(everything, "Laptop", manyComputers = true))
-        assertEquals("Laptop" to ChatPlace("h2", "c1"), other?.let { it.computer to it.place })
+        assertEquals("Laptop" to ChatPlace("h2", "c1"), other?.let { it.computer to it.key.place })
     }
 }

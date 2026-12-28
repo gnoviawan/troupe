@@ -33,7 +33,7 @@ class NotificationsOnPhoneTest {
 
     private val context: Context = RuntimeEnvironment.getApplication()
     private val system = context.getSystemService(NotificationManager::class.java)
-    private val everything = NotificationChoices(needsYou = true, problems = true, finished = true, showCommand = true, answerButtons = true)
+    private val everything = NotificationChoices(needsYou = true, problems = true, finished = true, showCommand = true, rejectButton = true)
 
     private fun world(scope: TestScope, choices: NotificationChoices = everything, viewOnly: Set<String> = emptySet()) =
         PushWorld(scope.backgroundScope, main.dispatcher.scheduler, AndroidNoticeBoard(context), choices, viewOnly = viewOnly)

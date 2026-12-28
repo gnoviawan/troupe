@@ -4,8 +4,10 @@
 # - The app's process ends and the screen goes off. A chat made on the host asks for a permission.
 #   The lock screen names the chat and says it needs you, without the command (lock-screen.png).
 # - A tap starts the app on that chat, not on the last one, and takes the notification away.
-# - With both lock screen switches on, the command shows, and "Allow once" answers the agent
-#   from the shade while the app is closed.
+# - With both lock screen switches on, a phone in use gets a banner (banner.png) with Review and
+#   Reject and nothing that allows; Reject in the shade answers the agent while the app is closed.
+# - On a phone with a PIN that hides content, the lock screen names neither the chat nor the
+#   command (lock-hidden.png).
 # The agent asks after 2 s, as one that has to think does: asked in the same instant the chat is
 # made, the host may not have stored its title yet, and the message says "Troupe".
 appId: ${APP_ID}
@@ -127,9 +129,11 @@ onFlowComplete:
     timeout: 10000
 - tapOn: "Show the command"
 - extendedWaitUntil:
-    visible: "Android asks you to unlock first"
+    visible:
+      checked: true
+      below: "Lock screen"
     timeout: 5000
-- tapOn: "Allow and Reject buttons"
+- tapOn: "Reject button"
 - extendedWaitUntil:
     visible:
       checked: true
@@ -144,10 +148,11 @@ onFlowComplete:
     file: scripts/control.js
     env:
       PATH_AND_QUERY: /chats/create?prompt=Run%20the%20login%20tests%20%5BASK%3Apermission%3A2%5D%5BDURATION%3A300%5D
-- runScript:
-    file: scripts/wait.js
-    env:
-      SECONDS: 10
+- extendedWaitUntil:
+    visible: "Reject"
+    timeout: 60000
+- takeScreenshot: banner
+- assertNotVisible: "Allow once"
 - runScript:
     file: scripts/control.js
     env:
@@ -155,9 +160,10 @@ onFlowComplete:
 - extendedWaitUntil:
     visible: "(?s).*Needs you to allow: npm test -- auth.*"
     timeout: 60000
-- assertVisible: "Reject"
+- assertVisible: "Review"
+- assertNotVisible: "Allow once"
 - takeScreenshot: shade-buttons
-- tapOn: "Allow once"
+- tapOn: "Reject"
 - extendedWaitUntil:
     notVisible: "(?s).*Needs you to allow: npm test -- auth.*"
     timeout: 40000
@@ -180,9 +186,55 @@ onFlowComplete:
 - runFlow: common/home.yaml
 - tapOn: "(?s).*Run the login tests.*"
 - extendedWaitUntil:
-    visible: "(?s).*ANSWERED permission allow-once.*"
+    visible: "(?s).*ANSWERED permission reject-once.*"
     timeout: 30000
 - takeScreenshot: answered
+- tapOn: "Cancel turn"
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 30000
+
+- pressKey: home
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=kill
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=lock-hidden
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=Check%20the%20release%20notes%20%5BASK%3Apermission%3A2%5D%5BDURATION%3A300%5D
+- runScript:
+    file: scripts/wait.js
+    env:
+      SECONDS: 10
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=wake
+- extendedWaitUntil:
+    visible: "(?s).*A chat needs you\\..*"
+    timeout: 60000
+- assertNotVisible: "(?s).*(Check the release notes|npm test).*"
+- takeScreenshot: lock-hidden
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=unlock
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=shade
+- extendedWaitUntil:
+    visible: "(?s).*Check the release notes.*"
+    timeout: 10000
+- tapOn: "(?s).*Needs you to allow: npm test -- auth.*"
+- extendedWaitUntil:
+    visible: "Allow once"
+    timeout: 60000
 - tapOn: "Cancel turn"
 - extendedWaitUntil:
     notVisible: "Cancel turn"

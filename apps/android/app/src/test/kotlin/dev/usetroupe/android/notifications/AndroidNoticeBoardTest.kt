@@ -24,7 +24,7 @@ class AndroidNoticeBoardTest {
     private val system = context.getSystemService(NotificationManager::class.java)
 
     private val place = ChatPlace("host-a", "c2")
-    private val waiting = Notice(place, NoticeChannel.NeedsYou, "Clean up the build cache", "Needs you. Wants your approval.", computer = "Studio")
+    private val waiting = Notice(NoticeKey(place, "req-1"), NoticeChannel.NeedsYou, "Clean up the build cache", "Needs you. Wants your approval.", computer = "Studio")
 
     private fun Notification.text(key: String) = extras.getCharSequence(key)?.toString()
 
@@ -44,33 +44,26 @@ class AndroidNoticeBoardTest {
     }
 
     @Test
-    fun theButtonsAskForTheUnlockFirst() {
-        board.show(waiting.copy(requestId = "req-1", buttons = listOf(NoticeButton.AllowOnce, NoticeButton.Reject)))
-        val actions = system.activeNotifications.single().notification.actions
-        assertEquals(listOf("Allow once", "Reject"), actions.map { it.title.toString() })
-        assertTrue(actions.all { it.isAuthenticationRequired })
-        assertNotEquals("each button is its own intent", actions[0].actionIntent, actions[1].actionIntent)
+    fun rejectAsksForTheUnlockFirstAndAnswersItsOwnRequest() {
+        board.show(waiting.copy(canReject = true))
+        board.show(waiting.copy(key = NoticeKey(place, "req-2"), canReject = true))
+        val rejects = system.activeNotifications.map { shown -> shown.notification.actions.single { it.title == "Reject" } }
+        assertTrue(rejects.all { it.isAuthenticationRequired })
+        assertEquals(setOf("req-1", "req-2"), rejects.map { shadowOf(it.actionIntent).savedIntent.getStringExtra("request") }.toSet())
     }
 
     @Test
-    fun aNotificationThatStillChangesHasNoButton() {
-        board.show(waiting.copy(unsettled = true))
-        assertNull(system.activeNotifications.single().notification.actions)
-    }
-
-    @Test
-    fun aChatHasOneNotificationAndEachChatItsOwn() {
+    fun aRequestHasItsOwnNotificationAndAnEndReplacesTheEndBefore() {
         board.show(waiting)
-        board.show(waiting.copy(text = "Needs you. Asks a question."))
-        board.show(waiting.copy(place = ChatPlace("host-a", "c3"), channel = NoticeChannel.Finished))
-        board.show(waiting.copy(place = ChatPlace("host-b", "c2")))
+        board.show(waiting.copy(text = "Needs you to allow: npm test"))
+        board.show(waiting.copy(key = NoticeKey(place, "req-2")))
+        board.show(waiting.copy(key = NoticeKey(place), channel = NoticeChannel.Finished, text = "Finished."))
+        board.show(waiting.copy(key = NoticeKey(place), channel = NoticeChannel.Problems, text = "Stopped before the end."))
+        assertEquals(setOf(NoticeKey(place, "req-1"), NoticeKey(place, "req-2"), NoticeKey(place)), board.standing().toSet())
         assertEquals(3, system.activeNotifications.size)
-        assertEquals(setOf(place, ChatPlace("host-b", "c2")), board.needsYou().toSet())
 
-        board.clear(place)
-        board.clearComputer("host-b")
-        assertEquals(1, system.activeNotifications.size)
-        assertEquals(emptyList<ChatPlace>(), board.needsYou())
+        board.clear(NoticeKey(place, "req-1"))
+        assertEquals("a new process reads them from Android", setOf(NoticeKey(place, "req-2"), NoticeKey(place)), AndroidNoticeBoard(context).standing().toSet())
     }
 
     @Test

@@ -7,6 +7,7 @@ import dev.usetroupe.android.core.data.push.PushSettings
 import dev.usetroupe.android.core.model.PushSubscription
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Whether a computer can send messages to this phone. */
@@ -37,7 +39,8 @@ enum class ComputerPush {
 }
 
 /**
- * Keeps each computer's subscription equal to this phone's endpoint for it. [sync] is safe to
+ * Keeps each computer's subscription equal to this phone's endpoint for it and to the kinds the
+ * person chose. [sync] is safe to
  * repeat: the push service answers a repeated registration with the endpoint it has, and the host
  * answers a repeated subscribe with the id it has.
  */
@@ -45,6 +48,8 @@ class PushRegistry(
     private val settings: PushSettings,
     private val transport: PushTransport,
     private val reach: HostReach,
+    /** Where the calls to [transport] run: each makes a key and writes a database. */
+    private val background: CoroutineDispatcher,
     private val endpointWaitMs: Long = 15_000,
 ) {
     private val _computers = MutableStateFlow<Map<String, ComputerPush>>(emptyMap())
@@ -69,8 +74,11 @@ class PushRegistry(
                 running.remove(hostId)
             }
         } ?: ComputerPush.NotReached
-        _computers.update { it + (hostId to result) }
-        result
+        // Out of reach, but told before to send all of this: nothing the person asked for is missing.
+        val covered = result == ComputerPush.NotReached && settings.registrations.value[hostId]?.covers(settings.choices.value.kinds) == true
+        val push = if (covered) ComputerPush.On else result
+        _computers.update { it + (hostId to push) }
+        push
     }
 
     private suspend fun subscribe(hostId: String, api: PushApi): ComputerPush = when (val key = api.publicKey()) {
@@ -112,7 +120,7 @@ class PushRegistry(
             _computers.update { it - hostId }
             val known = settings.registrations.value[hostId] ?: return
             waiting.remove(hostId)
-            transport.unregister(hostId)
+            withContext(background) { transport.unregister(hostId) }
             settings.setRegistration(hostId, null)
             known.id
         }
@@ -126,7 +134,7 @@ class PushRegistry(
         for (pause in RETRY_PAUSES_MS) {
             delay(pause)
             val answer = CompletableDeferred<PushSubscription?>().also { waiting[hostId] = it }
-            if (!transport.register(hostId, publicKey)) return null
+            if (!withContext(background) { transport.register(hostId, publicKey) }) return null
             // An endpoint from before is still good; a changed one arrives in [onEndpoint].
             settings.registrations.value[hostId]?.subscription?.let {
                 waiting.remove(hostId)
@@ -141,11 +149,12 @@ class PushRegistry(
 
     private suspend fun tell(hostId: String, api: PushApi, subscription: PushSubscription): ComputerPush {
         val before = settings.registrations.value[hostId]?.id
-        return when (val reply = api.subscribe(subscription)) {
+        val kinds = settings.choices.value.kinds
+        return when (val reply = api.subscribe(subscription, kinds)) {
             is PushReply.Ok -> {
                 if (before != null && before != reply.value) api.unsubscribe(before)
                 settings.registrations.value[hostId]?.let {
-                    settings.setRegistration(hostId, it.copy(id = reply.value, subscribed = subscription.endpoint))
+                    settings.setRegistration(hostId, it.copy(id = reply.value, subscribed = subscription.endpoint, kinds = kinds))
                 }
                 ComputerPush.On
             }

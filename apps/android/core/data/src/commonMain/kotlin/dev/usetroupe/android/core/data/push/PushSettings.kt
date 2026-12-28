@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import dev.usetroupe.android.core.model.PushKind
 import dev.usetroupe.android.core.model.PushSubscription
 import dev.usetroupe.android.core.model.TroupeJson
 import kotlinx.coroutines.NonCancellable
@@ -23,10 +24,21 @@ data class NotificationChoices(
     val finished: Boolean = false,
     /** The command itself may stand in a notification, also on a locked phone. */
     val showCommand: Boolean = false,
-    /** Allow once and Reject on a notification. */
-    val answerButtons: Boolean = false,
+    /** Reject on a notification. */
+    val rejectButton: Boolean = false,
 ) {
     val any: Boolean get() = needsYou || problems || finished
+
+    /** What a computer has to send for this; it counts a failed turn apart (`push.subscribe`, `kinds`). */
+    val kinds: List<PushKind>
+        get() = buildList {
+            if (needsYou) {
+                add(PushKind.PermissionNeeded)
+                add(PushKind.QuestionWaiting)
+            }
+            if (problems) add(PushKind.TurnFailed)
+            if (finished) add(PushKind.TurnFinished)
+        }
 }
 
 /** This phone's registration for one computer: where its messages go, and the host's id for it. */
@@ -39,8 +51,18 @@ data class ComputerRegistration(
     val id: String? = null,
     /** The endpoint the host knows. */
     val subscribed: String? = null,
+    /** What the host was asked to send; null is everything, as an app before this list asked for. */
+    val kinds: List<PushKind>? = null,
 ) {
-    override fun toString(): String = "ComputerRegistration(id=$id, current=${subscription != null && subscription.endpoint == subscribed})"
+    private val knowsEndpoint: Boolean get() = id != null && subscription != null && subscription.endpoint == subscribed
+
+    /** The host has been told exactly this. */
+    fun tells(kinds: List<PushKind>): Boolean = knowsEndpoint && this.kinds == kinds
+
+    /** Everything in [kinds] arrives, and maybe more. */
+    fun covers(kinds: List<PushKind>): Boolean = knowsEndpoint && (this.kinds == null || this.kinds.containsAll(kinds))
+
+    override fun toString(): String = "ComputerRegistration(id=$id, current=$knowsEndpoint)"
 }
 
 /** [NotificationChoices] and each computer's [ComputerRegistration], kept on this phone. */
@@ -83,7 +105,7 @@ class DataStorePushSettings private constructor(
             problems = prefs[PROBLEMS] ?: false,
             finished = prefs[FINISHED] ?: false,
             showCommand = prefs[SHOW_COMMAND] ?: false,
-            answerButtons = prefs[ANSWER_BUTTONS] ?: false,
+            rejectButton = prefs[REJECT_BUTTON] ?: false,
         ),
     )
     override val choices: StateFlow<NotificationChoices> = _choices.asStateFlow()
@@ -102,7 +124,7 @@ class DataStorePushSettings private constructor(
             it[PROBLEMS] = choices.problems
             it[FINISHED] = choices.finished
             it[SHOW_COMMAND] = choices.showCommand
-            it[ANSWER_BUTTONS] = choices.answerButtons
+            it[REJECT_BUTTON] = choices.rejectButton
         }
     }
 
@@ -120,7 +142,7 @@ class DataStorePushSettings private constructor(
         private val PROBLEMS = booleanPreferencesKey("problems")
         private val FINISHED = booleanPreferencesKey("finished")
         private val SHOW_COMMAND = booleanPreferencesKey("show_command")
-        private val ANSWER_BUTTONS = booleanPreferencesKey("answer_buttons")
+        private val REJECT_BUTTON = booleanPreferencesKey("reject_button")
         private val REGISTRATIONS = stringPreferencesKey("registrations")
 
         suspend fun load(dataStore: DataStore<Preferences>): DataStorePushSettings =

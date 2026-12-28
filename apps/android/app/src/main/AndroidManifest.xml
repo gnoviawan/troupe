@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Asked for when the person turns a notification on, never at start. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- A push message is let go before the app has asked the computer about it. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Custom Tabs: find the browsers that can open Connect sign-in (package visibility). -->
     <queries>
@@ -58,9 +60,9 @@
                 <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
             </intent-filter>
         </service>
-        <!-- Allow once and Reject on a notification. -->
+        <!-- Reject on a notification. -->
         <receiver
-            android:name=".notifications.NoticeAnswerReceiver"
+            android:name=".notifications.NoticeRejectReceiver"
             android:exported="false" />
     </application>
 

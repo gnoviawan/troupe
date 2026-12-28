@@ -5,6 +5,7 @@ import dev.usetroupe.android.core.data.domain.pageTail
 import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.PermissionOptionKind
+import dev.usetroupe.android.core.model.PushKind
 import dev.usetroupe.android.core.model.PushMethods
 import dev.usetroupe.android.core.model.PushSubscribePayload
 import dev.usetroupe.android.core.model.PushSubscription
@@ -12,10 +13,14 @@ import dev.usetroupe.android.core.model.PushUnsubscribePayload
 import dev.usetroupe.android.core.model.RespondPermissionPayload
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsMethods
+import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.SessionUpdate
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** What a computer answers to a push request. */
@@ -40,9 +45,12 @@ class PushApi(private val link: HostLink) {
         else -> reply.refusal()
     }
 
-    /** The host's id for this subscription; the same endpoint gets the same id again. */
-    suspend fun subscribe(subscription: PushSubscription): PushReply<String> =
-        when (val reply = link.request(PushMethods.Subscribe, PushSubscribePayload(subscription, ORIGIN, hideContent = false))) {
+    /**
+     * The host's id for this subscription; the same endpoint gets the same id again, and [kinds]
+     * replaces what it was asked to send before. An older host ignores [kinds] and sends everything.
+     */
+    suspend fun subscribe(subscription: PushSubscription, kinds: List<PushKind>): PushReply<String> =
+        when (val reply = link.request(PushMethods.Subscribe, PushSubscribePayload(subscription, ORIGIN, hideContent = false, kinds = kinds))) {
             is WsResult.Ok -> PushReply.Ok(reply.value.id)
             else -> reply.refusal()
         }
@@ -51,7 +59,7 @@ class PushApi(private val link: HostLink) {
         link.request(PushMethods.Unsubscribe, PushUnsubscribePayload(id)) is WsResult.Ok
 
     private fun WsResult<*>.refusal(): PushReply<Nothing> = when (this) {
-        is WsResult.Err -> if (error.code.value == UNSUPPORTED) PushReply.TooOld else PushReply.Refused(error.code.value)
+        is WsResult.Err -> if (error.code.value in UNKNOWN_METHOD) PushReply.TooOld else PushReply.Refused(error.code.value)
         else -> PushReply.NoAnswer
     }
 
@@ -62,16 +70,28 @@ class PushApi(private val link: HostLink) {
          * host puts no answer token in the messages.
          */
         const val ORIGIN: String = "https://app.usetroupe.dev"
-        private const val UNSUPPORTED = "unsupported"
+
+        /** `web/ws/dispatch.rs` for a request it has no handler for, and for one it cannot serve. */
+        private val UNKNOWN_METHOD = setOf("not_implemented", "unsupported")
     }
 }
 
-/** How a chat's last turn ended. */
-enum class TurnEnd { Finished, Failed, AtLimit }
+/** How a chat's last turn ended; [word] is `end` in a push message (`push/payload.rs`). */
+enum class TurnEnd(private val word: String) {
+    Finished("done"),
+    Failed("failed"),
+    AtLimit("limit"),
+    ;
+
+    companion object {
+        /** Null for no word, and for one of a newer Troupe. */
+        fun of(word: String?): TurnEnd? = entries.firstOrNull { it.word == word }
+    }
+}
 
 /**
- * Reads how [chatId]'s last turn ended. The push message for a finished turn is the same for a
- * failed one, so the phone asks. Null when the computer did not answer.
+ * Reads how [chatId]'s last turn ended, for a computer whose message does not say it. Null when the
+ * computer did not answer.
  */
 suspend fun HostLink.turnEnd(chatId: SessionId): TurnEnd? {
     val page = pageTail(chatId, limit = 1) ?: return null
@@ -81,43 +101,41 @@ suspend fun HostLink.turnEnd(chatId: SessionId): TurnEnd? {
 
 private val LIMIT_CODES = setOf("provider_quota_exceeded", "provider_session_limit")
 
+/** Whether a request or question waits in [chatId]; null when the computer did not say. */
+suspend fun HostLink.needsYou(chatId: SessionId, waitMs: Long = 5_000): Boolean? {
+    val now = withTimeoutOrNull(waitMs) { watch(WsWatchName.ChatActivity).filterIsInstance<WatchUpdate.ChatActivity>().firstOrNull() }
+    return now?.let { it.state.sessions[chatId.value]?.needsYou ?: false }
+}
+
 /** The words of a waiting request, as its card shows them; null when it does not wait or the computer did not say. */
 suspend fun HostLink.requestTitle(chatId: SessionId, requestId: String, waitMs: Long = 5_000): String? =
     (waitingPermissions(chatId) ?: readWaiting(chatId, waitMs))?.firstOrNull { it.requestId == requestId }?.toolCall?.title
 
-enum class RequestAnswer { AllowOnce, Reject }
+sealed interface RejectOutcome {
+    /** The request does not wait any more, by this answer or an earlier one. [others] in the chat still do. */
+    data class Settled(val others: List<SessionEvent.PermissionRequested>) : RejectOutcome
 
-enum class AnswerOutcome {
-    Answered,
+    /** The computer did not take the answer, so the request still waits. */
+    data object NotSent : RejectOutcome
 
-    /** Someone answered before, or the agent stopped waiting. */
-    NoLongerWaiting,
-    Failed,
+    /** No reply in time. The answer is kept and sent again, so it may count or have counted. */
+    data object NotSure : RejectOutcome
 }
 
 /**
- * Answers a waiting request over the app's own connection, which works on every route. The options
+ * Rejects a waiting request over the app's own connection, which works on every route. The options
  * come from the chat's waiting requests, so the phone never guesses an option id.
  */
-suspend fun HostLink.answerRequest(
-    chatId: SessionId,
-    requestId: String,
-    answer: RequestAnswer,
-    commandId: CommandId,
-    waitMs: Long = 5_000,
-): AnswerOutcome {
-    val waiting = waitingPermissions(chatId) ?: readWaiting(chatId, waitMs) ?: return AnswerOutcome.Failed
-    val request = waiting.firstOrNull { it.requestId == requestId } ?: return AnswerOutcome.NoLongerWaiting
-    val kind = when (answer) {
-        RequestAnswer.AllowOnce -> PermissionOptionKind.AllowOnce
-        RequestAnswer.Reject -> PermissionOptionKind.RejectOnce
-    }
-    val option = request.options.firstOrNull { it.kind == kind } ?: return AnswerOutcome.Failed
+suspend fun HostLink.rejectRequest(chatId: SessionId, requestId: String, commandId: CommandId, waitMs: Long = 5_000): RejectOutcome {
+    val waiting = waitingPermissions(chatId) ?: readWaiting(chatId, waitMs) ?: return RejectOutcome.NotSent
+    val settled = RejectOutcome.Settled(waiting.filterNot { it.requestId == requestId })
+    val request = waiting.firstOrNull { it.requestId == requestId } ?: return settled
+    val option = request.options.firstOrNull { it.kind == PermissionOptionKind.RejectOnce } ?: return RejectOutcome.NotSent
     val payload = RespondPermissionPayload(agentId = request.agentId, requestId = requestId, optionId = option.optionId)
     return when (val reply = command(WsMethods.RespondPermission, payload, commandId)) {
-        is WsResult.Ok -> AnswerOutcome.Answered
-        is WsResult.Err -> if (reply.error.code.value == "already_resolved") AnswerOutcome.NoLongerWaiting else AnswerOutcome.Failed
-        is WsResult.Failed -> AnswerOutcome.Failed
+        is WsResult.Ok -> settled
+        is WsResult.Err -> if (reply.error.code.value == "already_resolved") settled else RejectOutcome.NotSent
+        is WsResult.Failed -> RejectOutcome.NotSure
     }
 }
 

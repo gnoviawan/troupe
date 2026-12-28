@@ -17,15 +17,13 @@ interface NoticeBoard {
     /** Android lets this app show notifications. */
     val allowed: Boolean
 
-    /** [quiet] replaces the text of a standing one without a new sound. */
+    /** Replaces the standing one with the same key; [quiet] does that without a new sound. */
     fun show(notice: Notice, quiet: Boolean = false)
 
-    fun clear(place: ChatPlace)
+    fun clear(key: NoticeKey)
 
-    fun clearComputer(hostId: String)
-
-    /** The chats whose standing notification says they need the person. */
-    fun needsYou(): List<ChatPlace>
+    /** What the person sees now, also from before the app's process started. */
+    fun standing(): List<NoticeKey>
 }
 
 class AndroidNoticeBoard(private val context: Context) : NoticeBoard {
@@ -37,27 +35,23 @@ class AndroidNoticeBoard(private val context: Context) : NoticeBoard {
         if (!allowed) return
         createChannels()
         try {
-            manager.notify(tag(notice.place), ID, build(notice, quiet))
+            manager.notify(tag(notice.key), ID, build(notice, quiet))
         } catch (_: SecurityException) {
             // The permission went away between the check and the call.
         }
     }
 
-    override fun clear(place: ChatPlace) = manager.cancel(tag(place), ID)
+    override fun clear(key: NoticeKey) = manager.cancel(tag(key), ID)
 
-    override fun clearComputer(hostId: String) = standing().filter { it.first.hostId == hostId }.forEach { clear(it.first) }
-
-    override fun needsYou(): List<ChatPlace> = standing().filter { it.second == NoticeChannel.NeedsYou.id }.map { it.first }
-
-    private fun standing(): List<Pair<ChatPlace, String?>> = manager.activeNotifications.mapNotNull { shown ->
+    override fun standing(): List<NoticeKey> = manager.activeNotifications.mapNotNull { shown ->
         val extras = shown.notification.extras
         val hostId = extras.getString(EXTRA_HOST) ?: return@mapNotNull null
-        ChatPlace(hostId, extras.getString(EXTRA_CHAT)) to extras.getString(EXTRA_CHANNEL)
+        NoticeKey(ChatPlace(hostId, extras.getString(EXTRA_CHAT)), extras.getString(EXTRA_WAITING))
     }
 
     /** The notification itself, apart from showing it. */
     fun build(notice: Notice, quiet: Boolean = false): Notification {
-        val open = NoticeTap.open(context, notice.place)
+        val open = NoticeTap.open(context, notice.key.place)
         val builder = NotificationCompat.Builder(context, notice.channel.id)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(notice.title)
@@ -67,8 +61,9 @@ class AndroidNoticeBoard(private val context: Context) : NoticeBoard {
             .setContentIntent(open)
             .setAutoCancel(true)
             .setOnlyAlertOnce(quiet)
-            // The text already leaves out what the person did not want on a locked phone.
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            // The phone's own setting decides: one that hides content shows the public version while locked.
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(hidden(notice))
             .setCategory(
                 when (notice.channel) {
                     NoticeChannel.NeedsYou -> NotificationCompat.CATEGORY_MESSAGE
@@ -78,24 +73,26 @@ class AndroidNoticeBoard(private val context: Context) : NoticeBoard {
             )
             .setPriority(if (notice.channel == NoticeChannel.NeedsYou) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
         builder.extras.apply {
-            putString(EXTRA_HOST, notice.place.hostId)
-            putString(EXTRA_CHAT, notice.place.chatId)
-            putString(EXTRA_CHANNEL, notice.channel.id)
+            putString(EXTRA_HOST, notice.key.place.hostId)
+            putString(EXTRA_CHAT, notice.key.place.chatId)
+            putString(EXTRA_WAITING, notice.key.waiting)
         }
-        val requestId = notice.requestId
-        val chatId = notice.place.chatId
-        if (requestId != null && chatId != null) {
-            notice.buttons.forEach { button ->
-                builder.addAction(
-                    NotificationCompat.Action.Builder(0, button.label, NoticeAnswerReceiver.pending(context, notice, chatId, requestId, button))
-                        .setAuthenticationRequired(true)
-                        .build(),
-                )
-            }
+        if (notice.channel == NoticeChannel.NeedsYou) builder.addAction(0, REVIEW, open)
+        if (notice.canReject) {
+            builder.addAction(
+                NotificationCompat.Action.Builder(0, REJECT, NoticeRejectReceiver.pending(context, notice))
+                    .setAuthenticationRequired(true)
+                    .build(),
+            )
         }
-        if (notice.channel == NoticeChannel.NeedsYou && notice.buttons.isEmpty() && !notice.unsettled) builder.addAction(0, REVIEW, open)
         return builder.build()
     }
+
+    private fun hidden(notice: Notice): Notification = NotificationCompat.Builder(context, notice.channel.id)
+        .setSmallIcon(R.drawable.ic_notification)
+        .setContentTitle(context.getString(R.string.app_name))
+        .setContentText(NoticeText.hidden(notice))
+        .build()
 
     private fun createChannels() {
         val system = context.getSystemService(NotificationManager::class.java)
@@ -108,11 +105,12 @@ class AndroidNoticeBoard(private val context: Context) : NoticeBoard {
     private companion object {
         const val ID = 1
         const val REVIEW = "Review"
+        const val REJECT = "Reject"
         const val EXTRA_HOST = "dev.usetroupe.android.host"
         const val EXTRA_CHAT = "dev.usetroupe.android.chat"
-        const val EXTRA_CHANNEL = "dev.usetroupe.android.channel"
+        const val EXTRA_WAITING = "dev.usetroupe.android.waiting"
 
-        fun tag(place: ChatPlace): String = "${place.hostId}/${place.chatId.orEmpty()}"
+        fun tag(key: NoticeKey): String = listOf(key.place.hostId, key.place.chatId.orEmpty(), key.waiting.orEmpty()).joinToString("/")
     }
 }
 
