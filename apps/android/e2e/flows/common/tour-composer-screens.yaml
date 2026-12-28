@@ -51,6 +51,7 @@ appId: ${APP_ID}
           file: tour-chat.yaml
           env:
             TITLE: Add dark mode to settings
+            SAYS: Settings has a theme switch
       - waitForAnimationToEnd:
           timeout: 3000
       - takeScreenshot: c-chat-${THEME}
@@ -64,6 +65,7 @@ appId: ${APP_ID}
           file: tour-chat.yaml
           env:
             TITLE: Add dark mode to settings
+            SAYS: Settings has a theme switch
       - tapOn: "Message"
       - waitForAnimationToEnd:
           timeout: 3000
@@ -78,6 +80,7 @@ appId: ${APP_ID}
           file: tour-chat.yaml
           env:
             TITLE: Rate limit the upload route
+            SAYS: The route has no user
       - tapOn: "Message"
       - inputText: "Use 429, not 503"
       - waitForAnimationToEnd:
@@ -94,6 +97,7 @@ appId: ${APP_ID}
           file: tour-chat.yaml
           env:
             TITLE: Rate limit the upload route
+            SAYS: The route has no user
       - extendedWaitUntil:
           visible: "Changes, .*"
           timeout: 20000
@@ -177,6 +181,7 @@ appId: ${APP_ID}
           file: tour-chat.yaml
           env:
             TITLE: Add dark mode to settings
+            SAYS: Settings has a theme switch
       - tapOn: "Add to chat"
       - tapOn: "Skills and commands.*"
       - extendedWaitUntil:
@@ -195,6 +200,7 @@ appId: ${APP_ID}
           file: tour-chat.yaml
           env:
             TITLE: Add dark mode to settings
+            SAYS: Settings has a theme switch
       - tapOn: "Add to chat"
       - tapOn: "Connectors"
       - extendedWaitUntil:

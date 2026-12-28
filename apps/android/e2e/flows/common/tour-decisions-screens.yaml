@@ -15,6 +15,7 @@ appId: ${APP_ID}
           file: tour-chat.yaml
           env:
             TITLE: Clean up the build cache
+            SAYS: I will remove both
       - extendedWaitUntil:
           visible: "Allow once"
           timeout: 15000
@@ -31,6 +32,7 @@ appId: ${APP_ID}
           file: tour-chat.yaml
           env:
             TITLE: Clean up the build cache
+            SAYS: I will remove both
       - extendedWaitUntil:
           visible: "Allow once"
           timeout: 15000
@@ -51,9 +53,11 @@ appId: ${APP_ID}
           file: tour-chat.yaml
           env:
             TITLE: Pick the footer for signup
+            SAYS: There are two because
       - extendedWaitUntil:
           visible: "Which footer should I keep\\?"
           timeout: 15000
+      - tapOn: "Compact"
       - waitForAnimationToEnd:
           timeout: 3000
       - takeScreenshot: d-question-${THEME}
@@ -67,6 +71,7 @@ appId: ${APP_ID}
           file: tour-chat.yaml
           env:
             TITLE: Check every link on the landing page
+            SAYS: There are 46 pages
       - extendedWaitUntil:
           visible: "Allow once"
           timeout: 15000
@@ -83,12 +88,13 @@ appId: ${APP_ID}
           file: tour-chat.yaml
           env:
             TITLE: Check every link on the landing page
+            SAYS: There are 46 pages
       - extendedWaitUntil:
           visible: "Allow once"
           timeout: 15000
       - tapOn: "Show all .*"
       - extendedWaitUntil:
-          notVisible: "Or tell it what to do instead"
+          visible: "Copy the command"
           timeout: 10000
       - waitForAnimationToEnd:
           timeout: 3000
@@ -103,6 +109,7 @@ appId: ${APP_ID}
           file: tour-chat.yaml
           env:
             TITLE: Check every link on the landing page
+            SAYS: There are 46 pages
       - extendedWaitUntil:
           visible: "Allow once"
           timeout: 15000
@@ -122,10 +129,13 @@ appId: ${APP_ID}
           file: tour-chat.yaml
           env:
             TITLE: Give the login test a database
+            SAYS: It waits 200 ms
       - extendedWaitUntil:
           visible: "(?s).*Database name.*"
           timeout: 15000
-      - tapOn: "(?s)Database name.*"
+      - tapOn: "Empty it after each run"
+      - tapOn: "Database name field"
+      - inputText: "login_test"
       - waitForAnimationToEnd:
           timeout: 3000
       - takeScreenshot: d-form-${THEME}
@@ -139,6 +149,7 @@ appId: ${APP_ID}
           file: tour-chat.yaml
           env:
             TITLE: Fix the three oldest bugs
+            SAYS: I cannot see the board
       - extendedWaitUntil:
           visible: "Add the Linear connector\\?"
           timeout: 15000

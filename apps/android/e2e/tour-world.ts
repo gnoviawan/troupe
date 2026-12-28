@@ -163,9 +163,8 @@ export type Chat = {
   agent: AgentKey
   you: string
   steps: Step[]
-  /** Hours since the last word, or days with `days`: a chat that ended before today's work. */
-  hours?: number
-  days?: number
+  /** When it said its last word: hours ago, or that many days ago at that time. */
+  ago?: { hours: number } | { days: number; at: [hour: number, minute: number] }
   branch?: string
 }
 
@@ -176,7 +175,7 @@ export const QUIET = {
   regex: {
     title: 'Quick question about regex',
     agent: 'claude',
-    hours: 2,
+    ago: { hours: 2 },
     you: 'Can I match a word only when no colon follows it?',
     steps: done(
       'Use a lookahead for that. `\\b\\w+\\b(?!:)` takes the word and skips it when a colon comes next.'
@@ -186,7 +185,7 @@ export const QUIET = {
     title: 'Write the release notes',
     project: 'docs',
     agent: 'gemini',
-    hours: 5,
+    ago: { hours: 5 },
     you: 'Write the release notes for this week.',
     steps: done(
       'The draft is in `CHANGELOG.md`. Six points, newest first. I left out two changes that nobody outside the team will notice.'
@@ -196,7 +195,7 @@ export const QUIET = {
     title: 'Upgrade to React 20',
     project: 'web',
     agent: 'codex',
-    days: 1,
+    ago: { days: 1, at: [14, 20] },
     you: 'Upgrade to React 20.',
     steps: done('Merged in #482. Two old refs had to change. The rest worked as it was.')
   },
@@ -204,7 +203,7 @@ export const QUIET = {
     title: 'Why is cold start slow?',
     project: 'api',
     agent: 'claude',
-    days: 1,
+    ago: { days: 1, at: [9, 5] },
     you: 'Why is cold start slow?',
     steps: done(
       'The pool opens before the config is read, so it waits for a timeout first. That is 1.4 of the 2.1 seconds. Do you want me to swap the two?'
@@ -214,7 +213,7 @@ export const QUIET = {
     title: 'Move uploads to object storage',
     project: 'api',
     agent: 'claude',
-    days: 3,
+    ago: { days: 3, at: [11, 30] },
     branch: 'object-store',
     you: 'Move uploads to object storage. Plan it first.',
     steps: done(
@@ -225,7 +224,7 @@ export const QUIET = {
     title: 'Add a table of contents',
     project: 'docs',
     agent: 'claude',
-    days: 4,
+    ago: { days: 4, at: [16, 0] },
     you: 'Add a table of contents.',
     steps: done('Shipped. The change is small and the tests pass.')
   },
@@ -233,7 +232,7 @@ export const QUIET = {
     title: 'Swap the icon set',
     project: 'web',
     agent: 'claude',
-    days: 4,
+    ago: { days: 4, at: [10, 0] },
     you: 'Swap the icon set.',
     steps: done('Shipped. The change is small and the tests pass.')
   },
@@ -241,7 +240,7 @@ export const QUIET = {
     title: 'Tax rounding on invoices',
     project: 'bill',
     agent: 'codex',
-    days: 8,
+    ago: { days: 8, at: [15, 10] },
     you: 'Some invoices are one cent off.',
     steps: done(
       'It rounds each line and then the total. Now it rounds once. Two cases are still open, both with a discount.'
@@ -282,6 +281,7 @@ export const LIVE = {
     branch: 'rate-limit',
     you: 'Add a rate limit to the upload route. Keep it simple.',
     steps: [
+      { usage: 62_000 },
       {
         say: 'A token bucket per user fits here. The limit goes in the config, so you can change it without a deploy.'
       },
@@ -321,6 +321,7 @@ export const LIVE = {
     agent: 'codex',
     you: 'Clean up the signup page. Two footers, really?',
     steps: [
+      { usage: 62_000 },
       { read: 6 },
       {
         say: 'There are two because the old one is still used by three pages. I can move them all to one.'
@@ -341,6 +342,7 @@ export const LIVE = {
     agent: 'claude',
     you: 'The build folder is 3 GB. Can you clean it up and make sure the build still works?',
     steps: [
+      { usage: 62_000 },
       {
         say: 'Most of it is `.turbo`, 2.6 GB of old cache. The rest is `dist`. Both are rebuilt from source, so it is safe to remove them.'
       },
@@ -359,6 +361,7 @@ export const EXTRA = {
     agent: 'claude',
     you: 'Before we ship, check that no link on the landing page is dead.',
     steps: [
+      { usage: 62_000 },
       {
         say: 'There are 46 pages. I will read each one, collect its links and test them against the pages that exist.'
       },

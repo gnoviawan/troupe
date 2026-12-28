@@ -1,4 +1,4 @@
-# On Home: opens the chat called TITLE.
+# On Home: opens the chat called TITLE, and waits for its text SAYS.
 appId: ${APP_ID}
 ---
 - extendedWaitUntil:
@@ -9,5 +9,5 @@ appId: ${APP_ID}
     visible: "Chat menu"
     timeout: 15000
 - extendedWaitUntil:
-    notVisible: "Loading.*"
-    timeout: 10000
+    visible: "(?s).*${SAYS}.*"
+    timeout: 15000

@@ -54,7 +54,7 @@
  *                          the app installed and not stopped, as the system does when it needs memory:
  *                          press Home first. `lock` turns the screen off, `wake` shows the lock screen.
  *                          `lock-hidden` locks with a PIN and hides content; `unlock` undoes both.
- *                          `dark` and `light` set the phone's theme, which an app on System follows
+ *                          `dark` and `light` set the phone's theme, which an app on System follows, `clock24` its clock
  *   POST /agent/start?delayMs=5000&fail=1   how the fake agents answer their next `initialize`:
  *                          after delayMs, and with an error when fail=1. No parameters: at once.
  *                          steer=1: they take a message into a running turn.
@@ -1085,7 +1085,8 @@ const PHONE: Record<string, string> = {
   shade: 'cmd statusbar expand-notifications',
   'shade-close': 'cmd statusbar collapse',
   dark: 'cmd uimode night yes',
-  light: 'cmd uimode night no'
+  light: 'cmd uimode night no',
+  clock24: 'settings put system time_12_24 24'
 }
 
 /** The process as root, because `am kill` spares an app that was on screen a moment ago. */

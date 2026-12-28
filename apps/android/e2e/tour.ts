@@ -72,10 +72,13 @@ const config = (key: AgentKey) => ({
 
 /** When a quiet chat last said something. One of today's stays today just after midnight. */
 function lastWord(chat: Chat): number {
-  const now = Date.now()
-  if (chat.days) return now - chat.days * 24 * HOUR
-  const midnight = new Date().setHours(0, 0, 0, 0)
-  return Math.max(now - (chat.hours ?? 0) * HOUR, midnight + 60_000)
+  const day = new Date()
+  const ago = chat.ago ?? { hours: 0 }
+  if ('days' in ago) {
+    day.setDate(day.getDate() - ago.days)
+    return day.setHours(...ago.at, 0, 0)
+  }
+  return Math.max(Date.now() - ago.hours * HOUR, day.setHours(0, 1, 0, 0))
 }
 
 export class Tour {

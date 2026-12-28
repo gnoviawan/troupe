@@ -1,13 +1,18 @@
-# Before a tour: a paired app whose theme follows the phone, and STAGE of the mockup's data on the server.
+# Before a tour: STAGE of the mockup's data on the server, then a paired app whose theme follows the phone.
+# The data comes first, since the phone keeps the name the computer has when they pair.
 appId: ${APP_ID}
 ---
+- runScript:
+    file: ../scripts/tour.js
+    env:
+      PATH_AND_QUERY: /tour/seed?stage=${STAGE}
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=clock24
 - runFlow: workspace.yaml
 - runFlow: open-settings.yaml
 - runFlow:
     file: pick-theme.yaml
     env:
       THEME: System
-- runScript:
-    file: ../scripts/tour.js
-    env:
-      PATH_AND_QUERY: /tour/seed?stage=${STAGE}
