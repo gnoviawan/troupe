@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 4, partial 119, tested 48, todo 692.
+Progress on rows that aren't skipped: no property 4, partial 120, tested 48, todo 691.
 
 ## Rows
 
@@ -528,7 +528,7 @@ Progress on rows that aren't skipped: no property 4, partial 119, tested 48, tod
 | `8d3577f14` | 2026-10-17 | #1237 | acp | in scope | partial | newest_command_list returns the list of the newest whole commands_update line of this session and schema (None when that line carries no list), over random logs with other record types, another session's or schema's lists, payloads nesting the type, blank lines, lines longer than the scan's first 16 KiB block and a torn or unterminated last line; a missing log has no list (tested in a harness of the production code and in CI). The per-session cache, its update on append and the tail payload's use of it: example tests only | `the_backward_scan_finds_the_newest_command_list`, `a_missing_log_has_no_command_list` in `src-tauri/src/acp/session_persistence/command_list_props_tests.rs` | fix(acp): serve the last slash-command list in session payloads and snapshot recovery (#1237) |
 | `5cc717a57` | 2026-10-17 | #1231 | - | in scope | todo |  |  | fix: kill Windows process trees on timeout and bound the exit cleanup (#1231) |
 | `b70014c67` | 2026-10-17 | #1232 | acp | needs Rune check | todo |  |  | fix(acp): keep late-advertised options and scope the armed composer to the target (#1232) |
-| `0e92c1be7` | 2026-10-17 | #1208 | acp | in scope | todo |  |  | fix(acp): stop rescanning whole session logs on resume and quit (#1208) |
+| `0e92c1be7` | 2026-10-17 | #1208 | acp | in scope | partial | the stored counts of an open chat are those of its log, however the hosts before it ended. How much of a log a reopen and the end of the host read: example tests only | `a_turn_that_is_cut_off_ends_once` in `src-tauri/src/acp/session_persistence/cut_turns_props_tests.rs`; the reading: `reopen_recounts_a_legacy_session_once`, `shutdown_marker_reads_only_back_to_the_open_turn` in `src-tauri/src/acp/session_persistence/log_scan_tests.rs` | fix(acp): stop rescanning whole session logs on resume and quit (#1208) |
 | `80ca4c5d4` | 2026-10-17 | #1219 | worktree | in scope | partial | a default worktree target is only built from plain folder names, so it stays inside `.termul/worktrees` (tested). `--` before positional git args and branch-collision classification: P1.4 | `a_default_worktree_target_never_leaves_the_worktrees_folder` in `src-tauri/src/worktree/props_tests.rs` | fix(worktree): validate create names and git args, classify branch collisions (#1219) |
 | `d839db609` | 2026-10-16 | #1222 | acp | needs Rune check | todo |  |  | fix(acp): move a queued send to the final session when a resume redirects a switched chat (#1222) |
 | `1ce187b52` | 2026-10-16 | #1195 | terminal | needs Rune check | todo |  |  | fix(terminal): keep split UTF-8 characters intact in detached terminal output (#1195) |

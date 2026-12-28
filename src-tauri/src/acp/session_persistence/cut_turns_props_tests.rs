@@ -1,5 +1,6 @@
 //! Property test for turns that the end of the host cuts off, from 662cc6c19 (#842),
-//! d88b13948 (#887) and ef2963c4c (#1313) (#3012).
+//! d88b13948 (#887) and ef2963c4c (#1313), and for the counts of a chat's messages and tools
+//! over the same ends, from 0e92c1be7 (#1208) (#3012).
 
 use proptest::prelude::*;
 use serde_json::json;
@@ -16,6 +17,10 @@ enum Step {
     Complete(Option<u8>),
     /// Of the agent, with this many bytes.
     Text(usize),
+    /// What the agent thinks.
+    Thought,
+    /// Neither a message nor a tool.
+    Usage,
     /// Goes to the other log.
     Tool,
     /// The chat goes to another agent.
@@ -29,6 +34,8 @@ enum Step {
     Crash {
         saved: prop::sample::Index,
         torn: bool,
+        /// The metadata is of a version that counted in another way.
+        old: bool,
     },
 }
 
@@ -38,12 +45,14 @@ fn step() -> impl Strategy<Value = Step> {
         4 => turn().prop_map(Step::Prompt),
         3 => turn().prop_map(Step::Complete),
         3 => prop_oneof![9 => 1usize..200, 1 => Just(STAMP_BYTES)].prop_map(Step::Text),
+        1 => Just(Step::Thought),
+        1 => Just(Step::Usage),
         2 => Just(Step::Tool),
         1 => Just(Step::Switch),
         1 => Just(Step::Close),
         2 => (0..4usize).prop_map(Step::Shutdown),
-        2 => (any::<prop::sample::Index>(), any::<bool>())
-            .prop_map(|(saved, torn)| Step::Crash { saved, torn }),
+        2 => (any::<prop::sample::Index>(), any::<bool>(), prop::bool::weighted(0.2))
+            .prop_map(|(saved, torn, old)| Step::Crash { saved, torn, old }),
     ]
 }
 
@@ -189,6 +198,30 @@ impl Chat {
             })
             .collect();
         prop_assert_eq!(&read, &self.log, "{}", when);
+        self.check_counts(when, false)
+    }
+
+    /// The counts of an open chat are those of its log, and so are any that count as right.
+    fn check_counts(&self, when: &str, open: bool) -> Checked {
+        let metadata = self.host.metadata(CHAT).expect("the chat");
+        if open || metadata.fold_counted {
+            let counts = fold_counts(&mut self.on_disk());
+            let stored = (
+                metadata.message_count,
+                metadata.tool_count,
+                metadata.fold_open_role.as_deref(),
+            );
+            prop_assert_eq!(
+                stored,
+                (
+                    counts.message_count,
+                    counts.tool_count,
+                    counts.state.open_role
+                ),
+                "{}",
+                when
+            );
+        }
         Ok(())
     }
 
@@ -240,6 +273,19 @@ impl Chat {
                 )
                 .await;
             }
+            Step::Thought => {
+                let text = json!({ "type": "text", "text": "hm" });
+                self.send(
+                    "message_chunk",
+                    Value::Null,
+                    json!({ "role": "thought", "content": text }),
+                )
+                .await;
+            }
+            Step::Usage => {
+                self.send("usage_update", Value::Null, json!({ "used": 1, "size": 2 }))
+                    .await
+            }
             Step::Tool => {
                 let id = format!("tool-{}", self.seq);
                 self.send(
@@ -277,7 +323,7 @@ impl Chat {
                 self.check("at the shutdown")?;
                 self.start().await?;
             }
-            Step::Crash { saved, torn } => {
+            Step::Crash { saved, torn, old } => {
                 self.host
                     .flush_session(CHAT)
                     .await
@@ -289,8 +335,19 @@ impl Chat {
                     .await
                     .expect("its writer ends");
                 let (log, metadata) = (self.file(MESSAGES_FILE), self.file(METADATA_FILE));
-                fs::write(metadata, &self.saved[saved.index(self.saved.len())])
-                    .expect("old metadata");
+                let mut saved = self.saved[saved.index(self.saved.len())].clone();
+                if *old {
+                    let mut fields: Value = serde_json::from_slice(&saved).expect("an object");
+                    fields
+                        .as_object_mut()
+                        .expect("an object")
+                        .remove("foldCounted");
+                    if fields["lastSeq"] != json!(0) {
+                        fields["messageCount"] = json!(1_000);
+                    }
+                    saved = serde_json::to_vec(&fields).expect("the metadata");
+                }
+                fs::write(metadata, saved).expect("old metadata");
                 if *torn {
                     let mut log = fs::OpenOptions::new()
                         .append(true)
@@ -306,7 +363,7 @@ impl Chat {
         if self.host.flush_session(CHAT).await.is_ok() {
             self.saved.push(self.metadata_bytes());
         }
-        Ok(())
+        self.check_counts("while it is open", true)
     }
 }
 
@@ -315,6 +372,7 @@ proptest! {
 
     /// However the host ends, a turn that was running gets one end, "interrupted", with its name
     /// and after all else in both logs. No other turn gets one, and later starts add nothing.
+    /// The counts of an open chat are always those of its log.
     #[test]
     fn a_turn_that_is_cut_off_ends_once(steps in prop::collection::vec(step(), 1..24)) {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
