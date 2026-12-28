@@ -43,6 +43,13 @@ impl CodeAt {
         self.crew = CrewAt::of(hash);
     }
 
+    /// The person went elsewhere while the address waited, so what it names does not jump in front.
+    pub fn drop_link(&mut self) {
+        if self.crew.take().is_some() {
+            log::info!("[route] something else was opened before what the URL names of Crew");
+        }
+    }
+
     /// What comes to the front next comes there by itself: Crew covers Code, or tabs come back.
     pub fn forget_front(&mut self) {
         self.front = None;

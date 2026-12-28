@@ -782,5 +782,5 @@ fn a_question_about_an_app_that_went_does_not_open_over_another() {
     edit(&mut rt, |s| s.session.chat.acp.mcp_servers.retain(|o| crate::settings_mcp::id_of(o) != "gmail"));
     rt.settle_all();
     tap_settled(&mut rt, "crew-app-whatsapp");
-    assert!(present(&rt, "crew-app-sheet-dialog") && !shows(&rt, "Remove WhatsApp?"));
+    assert!(present(&rt, "crew-app-sheet-dialog") && !shows(&rt, "Remove WhatsApp Business?"));
 }
