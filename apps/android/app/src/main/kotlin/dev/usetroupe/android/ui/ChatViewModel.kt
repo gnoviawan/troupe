@@ -52,12 +52,11 @@ import dev.usetroupe.android.core.data.domain.SwitchTarget
 import dev.usetroupe.android.core.data.domain.TranscriptFold
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
-import dev.usetroupe.android.core.data.domain.effortNames
 import dev.usetroupe.android.core.data.domain.spliced
 import dev.usetroupe.android.core.data.session.InMemoryModelUsesStore
 import dev.usetroupe.android.core.data.session.ModelUsesStore
 import dev.usetroupe.android.core.data.session.last
-import dev.usetroupe.android.core.data.session.lastEfforts
+import dev.usetroupe.android.core.data.session.settingsWith
 import dev.usetroupe.android.core.data.workspace.GitCommitContext
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.design.AgentLogoSpec
@@ -1472,6 +1471,12 @@ class ChatViewModel(
         }
         val pick = when (event) {
             is ModelPickerEvent.SelectModel -> ControlPick.Model(event.modelId)
+            is ModelPickerEvent.PickRecent -> {
+                if (event.pick.agentId != config) return
+                // One that was to take over does not any more: this is of the chat's own agent.
+                ws.cancelSwitch(id)
+                ControlPick.Model(event.pick.modelId)
+            }
             is ModelPickerEvent.SetOption ->
                 if (event.optionId == ChatMapping.MODE_OPTION_ID) {
                     ControlPick.Mode(event.value)
@@ -1481,13 +1486,20 @@ class ChatViewModel(
             is ModelPickerEvent.ToggleOption -> ControlPick.Option(event.optionId, ws.controls(id).value.switched(event.optionId, event.checked) ?: return)
             else -> return
         }
-        val before = (pick as? ControlPick.Model)?.let { modelUses.uses.value.last(ws.hostId, config.orEmpty(), it.id) }
+        val uses = modelUses.uses.value
+        val along = when (event) {
+            is ModelPickerEvent.SelectModel -> uses.last(ws.hostId, config.orEmpty(), event.modelId)?.settings
+            is ModelPickerEvent.PickRecent -> uses.settingsWith(ws.hostId, event.pick.agentId, event.pick.modelId, event.pick.effort?.name)
+            else -> null
+        }
         local.update { if (it.localErrorTitle in NOT_CHANGED) it.copy(localError = null) else it }
         viewModelScope.launch {
-            val result = ws.pick(id, pick, before?.settings.orEmpty().map { (option, value) -> ControlPick.Option(option, value) })
+            val result = ws.pick(id, pick, along.orEmpty().map { (option, value) -> ControlPick.Option(option, value) })
             if (result is ControlResult.Failed) return@launch giveBack(id.value, Returned(notChanged(pick), result.message ?: TRY_AGAIN))
             if (pick is ControlPick.Model) askSettings(ws, id)
-            if (pick !is ControlPick.Mode && config != null) ws.controls(id).value.use(ws.hostId, config)?.let { modelUses.used(it) }
+            if (pick !is ControlPick.Mode && config != null) {
+                ws.controls(id).value.use(ws.hostId, config, ws.agentCatalogs.value[config]?.effortNames.orEmpty())?.let { modelUses.used(it) }
+            }
         }
     }
 
@@ -1933,8 +1945,8 @@ class ChatViewModel(
             agentKey, agentName, i.controls, i.entries,
             enabled = !viewOnly && !starting,
             emptyChat = emptyChat,
-            efforts = i.workspace?.agentCatalogs?.value?.get(agentKey)?.effortNames.orEmpty() + i.controls.effortNames,
-            lastEfforts = modelUses.uses.value.lastEfforts(i.workspace?.hostId.orEmpty(), agentKey),
+            catalog = i.workspace?.agentCatalogs?.value?.get(agentKey),
+            uses = modelUses.uses.value.filter { use -> use.hostId == i.workspace?.hostId && use.agentId == agentKey && i.controls.modelChoices.any { it.first == use.modelId } },
         )
             // An agent that has the chat is on its way to the model, and then says it itself.
             .askingSettings(asked ?: Ask.Asking.takeIf { i.id != null && i.workspace?.agentFor(SessionId(i.id)) != null })

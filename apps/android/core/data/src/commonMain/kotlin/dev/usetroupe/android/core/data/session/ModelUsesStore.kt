@@ -21,11 +21,17 @@ data class ModelUse(
     val hostId: String,
     val agentId: String,
     val modelId: String,
+    /** The model's name as it was drawn. */
+    val name: String = modelId,
     /** The name of the effort; null when the model has none. */
     val effort: String? = null,
+    /** The agent's id of the option that holds the effort. */
+    val effortId: String? = null,
     /** The value of each setting of the model, the effort too, by the agent's option id. */
     val settings: Map<String, JsonPrimitive> = emptyMap(),
 ) {
+    val effortValue: String? get() = effortId?.let { settings[it]?.content }
+
     internal fun sameAs(other: ModelUse): Boolean =
         hostId == other.hostId && agentId == other.agentId && modelId == other.modelId && effort == other.effort
 }
@@ -43,9 +49,16 @@ interface ModelUsesStore {
 fun List<ModelUse>.last(hostId: String, agentId: String, modelId: String): ModelUse? =
     firstOrNull { it.hostId == hostId && it.agentId == agentId && it.modelId == modelId }
 
-/** The name of the effort each model of [agentId] last ran with, by model id. */
-fun List<ModelUse>.lastEfforts(hostId: String, agentId: String): Map<String, String> =
-    filter { it.hostId == hostId && it.agentId == agentId }
+/** What [modelId] was last set to, but with the effort named [effort], which it ran with too. */
+fun List<ModelUse>.settingsWith(hostId: String, agentId: String, modelId: String, effort: String?): Map<String, JsonPrimitive> {
+    val level = firstOrNull { it.hostId == hostId && it.agentId == agentId && it.modelId == modelId && it.effort == effort }
+    return last(hostId, agentId, modelId)?.settings.orEmpty() +
+        level?.settings.orEmpty().filterKeys { it == level?.effortId }
+}
+
+/** The name of the effort each model of [agentId] last ran with, by model id. The list is of one computer. */
+fun List<ModelUse>.lastEfforts(agentId: String): Map<String, String> =
+    filter { it.agentId == agentId }
         .distinctBy { it.modelId }
         .mapNotNull { use -> use.effort?.let { use.modelId to it } }
         .toMap()

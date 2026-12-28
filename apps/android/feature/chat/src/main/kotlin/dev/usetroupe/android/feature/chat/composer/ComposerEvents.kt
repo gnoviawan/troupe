@@ -26,6 +26,9 @@ sealed interface ModelPickerEvent {
     /** Another agent's row. A new chat starts on it; a running chat hands over on the next message. */
     data class PickAgent(val agentId: String) : ModelPickerEvent
     data class SelectModel(val modelId: String) : ModelPickerEvent
+
+    /** The agent, the model and the effort of [pick], all at once. */
+    data class PickRecent(val pick: RecentPick) : ModelPickerEvent
     data class SetOption(val optionId: String, val value: String) : ModelPickerEvent
     data class ToggleOption(val optionId: String, val checked: Boolean) : ModelPickerEvent
 
@@ -191,7 +194,7 @@ fun ModelPickerState.reduce(event: ModelPickerEvent): ModelPickerState = when (e
     is ModelPickerEvent.ToggleOption -> copy(
         settings = settings.changed(event.optionId) { if (it is AgentOption.Toggle) it.copy(checked = event.checked) else it },
     )
-    is ModelPickerEvent.ListAction, ModelPickerEvent.AskSettings -> this
+    is ModelPickerEvent.ListAction, is ModelPickerEvent.PickRecent, ModelPickerEvent.AskSettings -> this
 }
 
 fun AgentQuestion.reduce(event: QuestionEvent): AgentQuestion {

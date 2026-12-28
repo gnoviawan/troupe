@@ -1,6 +1,7 @@
 package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.model.ConfigOptionCategory
+import dev.usetroupe.android.core.model.ConfigSelectEntry
 import dev.usetroupe.android.core.model.SessionConfigOption
 import dev.usetroupe.android.core.model.SessionMode
 import dev.usetroupe.android.core.model.SessionModeState
@@ -35,6 +36,17 @@ val SessionControls.modelSettings: List<SessionConfigOption>
 /** What [modelId] can be set to; null when a session with these controls does not say. An agent without a model option has the same settings on every model. */
 fun SessionControls.settingsOf(modelId: String?): List<SessionConfigOption>? =
     modelSettings.takeIf { configOptions.isNotEmpty() && (modelOption == null || currentModelId == modelId) }
+
+/** The name of the group the agent's option puts each model in, by model id. */
+val SessionControls.modelGroups: Map<String, String>
+    get() = modelOption?.options.orEmpty().filterIsInstance<ConfigSelectEntry.Group>()
+        .flatMap { group -> group.options.map { it.value to group.name } }.toMap()
+
+/** Some agents say the effort in the id of the model, as in `gpt-5.5[context=272k,reasoning=medium]`. */
+private val EFFORT_IN_ID = Regex("""\[(.*,)?(effort|reasoning|reasoning_effort)=""")
+
+/** Whether the effort goes with the model, so that nobody sets it next to one. */
+internal val SessionControls.effortInModel: Boolean get() = modelChoices.any { (id) -> EFFORT_IN_ID.containsMatchIn(id) }
 
 /** The names of the efforts this agent has on its current model. */
 val SessionControls.effortNames: List<String> get() = thoughtLevelOption?.flatOptions.orEmpty().map { it.name }

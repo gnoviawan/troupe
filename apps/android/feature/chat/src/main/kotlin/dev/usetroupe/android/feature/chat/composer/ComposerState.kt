@@ -33,7 +33,9 @@ data class ModelChoice(
     val description: String? = null,
     /** The name on screen ([drawnModelNames]). */
     val drawn: String = name,
-    /** The name of the effort it last ran with from this phone; null when nothing is remembered. */
+    /** The group the agent's own option puts it in. */
+    val group: String? = null,
+    /** The name of the effort it last ran with; null when nothing is remembered. */
     val lastEffort: String? = null,
 )
 
@@ -154,6 +156,9 @@ data class ModelPickerState(
     val account: AccountUse? = null,
     /** The name of the computer the agent runs on. */
     val computer: String? = null,
+    /** The newest things chats ran on, at most five. In a chat only those of its agent. */
+    val recent: List<RecentPick> = emptyList(),
+    val agentSettings: AgentSettings = AgentSettings(),
 ) {
     /** The agent the sheet shows as picked. */
     val pickedId: String get() = armedId ?: agentId

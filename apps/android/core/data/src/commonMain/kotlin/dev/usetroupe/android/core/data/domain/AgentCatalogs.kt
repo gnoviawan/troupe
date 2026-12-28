@@ -38,6 +38,18 @@ data class AgentCatalog(
     val effortNames: Set<String>
         get() = settings.values.flatMapTo(LinkedHashSet()) { known -> SessionControls(configOptions = known.options).effortNames }
 
+    /**
+     * No model of it has an effort to set. One that has none says nothing of the others, so this holds only
+     * once all of them were asked, or when the agent puts the effort in the names of its models.
+     */
+    val setsEffortItself: Boolean
+        get() = settings.isNotEmpty() && effortNames.isEmpty() &&
+            (ANY_MODEL in settings || controls.effortInModel || controls.modelChoices.all { (id) -> (settings[id]?.at ?: 0) > 0 })
+
+    /** Some model of it can be set to something besides an effort. */
+    val hasOthers: Boolean
+        get() = settings.values.any { known -> known.options.any { it.category != ConfigOptionCategory.ThoughtLevel } }
+
     /** With what a session that just started, on the agent's own values, says. */
     fun startedWith(started: SessionControls, at: Long): AgentCatalog {
         val controls = started.onItsModelOption()
@@ -172,21 +184,34 @@ class AgentCatalogs(
 
     @Serializable
     private data class StoredOption(val id: String, val name: String, val currentValue: String, val options: List<StoredValue>) {
-        fun option(category: String) = SessionConfigOption(
+        fun option(category: String): SessionConfigOption = SessionConfigOption(
             id = id,
             name = name,
             category = ConfigOptionCategory(category),
             type = SessionConfigOption.TYPE_SELECT,
             currentValue = JsonPrimitive(currentValue),
-            options = options.map { ConfigSelectEntry.Option(it.value, it.name, it.description) },
+            options = options.groupBy { it.group }.flatMap { (group, values) ->
+                val offered = values.map { ConfigSelectEntry.Option(it.value, it.name, it.description) }
+                if (group == null) offered else listOf(ConfigSelectEntry.Group(group, group, offered))
+            },
         )
     }
 
     @Serializable
-    private data class StoredValue(val value: String, val name: String, val description: String? = null)
+    private data class StoredValue(val value: String, val name: String, val description: String? = null, val group: String? = null)
 
     private fun SessionConfigOption.stored(): StoredOption? = currentValue.asString()?.let { current ->
-        StoredOption(id, name, current, flatOptions.map { StoredValue(it.value, it.name, it.description) })
+        StoredOption(
+            id,
+            name,
+            current,
+            options.orEmpty().flatMap { entry ->
+                when (entry) {
+                    is ConfigSelectEntry.Option -> listOf(StoredValue(entry.value, entry.name, entry.description))
+                    is ConfigSelectEntry.Group -> entry.options.map { StoredValue(it.value, it.name, it.description, entry.name) }
+                }
+            },
+        )
     }
 
     private companion object {

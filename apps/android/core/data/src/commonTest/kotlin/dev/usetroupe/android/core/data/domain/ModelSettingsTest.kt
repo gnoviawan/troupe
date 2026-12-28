@@ -255,6 +255,33 @@ class ModelSettingsTest : PlatformTest() {
     }
 
     @Test
+    fun `an agent sets the effort itself only when that is sure`() {
+        fun on(model: String, vararg offered: String) =
+            SessionControls(configOptions = Fixtures.configOptions("[${select("model", "model", model, *offered)}]"))
+
+        val one = AgentCatalog().startedWith(on("plain", "plain", "deep"), at = 5)
+        assertEquals(false, one.setsEffortItself, "nobody asked the other one yet")
+        assertEquals(true, one.learned("deep", emptyList(), at = 6).setsEffortItself)
+        val deep = Fixtures.configOptions("[${select("effort", "thought_level", "low", "low", "high")}]")
+        assertEquals(false, one.learned("deep", deep, at = 6).setsEffortItself)
+        assertEquals(true, AgentCatalog().startedWith(on("auto[]", "auto[]", "gpt-5.5[context=272k,reasoning=medium]"), at = 5).setsEffortItself, "it goes with the model")
+        assertEquals(false, AgentCatalog().setsEffortItself, "the agent said nothing")
+    }
+
+    @Test
+    fun `the groups of the models are kept with them`() = runTest(UnconfinedTestDispatcher()) {
+        val grouped = Fixtures.configOptions(
+            """[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"a","options":[{"group":"g1","name":"Fast","options":[{"value":"a","name":"A"}]},{"group":"g2","name":"Deep","options":[{"value":"b","name":"B"}]}]}]""",
+        )
+        val link = FakeHostLink().apply { respond(WsRequestType.StoreWrite, StoreWriteReply(revision = 1)) }
+        AgentCatalogs(link, deviceId = { "phone-1" }).keep("fake", SessionControls(configOptions = grouped))
+        val written = link.callsOf(WsRequestType.StoreWrite).last().payload as StoreWritePayload
+        val later = FakeHostLink().apply { respond(WsRequestType.StoreRead, StoreReadReply(written.value, revision = 1)) }
+        val catalogs = AgentCatalogs(later, deviceId = { "phone-1" }).also { it.load("fake") }
+        assertEquals(mapOf("a" to "Fast", "b" to "Deep"), catalogs.catalogs.value["fake"]?.controls?.modelGroups)
+    }
+
+    @Test
     fun `a running chat that changes its model tells what that one can be set to`() = runTest(UnconfinedTestDispatcher()) {
         val host = PicksHost(backgroundScope)
         host.efforts = mapOf("sonnet-5-5" to listOf("low", "medium"))

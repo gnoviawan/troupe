@@ -5,6 +5,7 @@ import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ControlPick
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.session.InMemoryModelUsesStore
+import dev.usetroupe.android.core.data.session.ModelUse
 import dev.usetroupe.android.core.model.ConfigOptionCategory
 import dev.usetroupe.android.core.model.ConfigSelectEntry
 import dev.usetroupe.android.core.model.SessionConfigOption
@@ -14,6 +15,7 @@ import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.feature.chat.composer.AgentOption
+import dev.usetroupe.android.feature.chat.composer.AgentSettings
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
@@ -257,7 +259,64 @@ class ModelSettingsViewModelTest {
         assertEquals("opus Medium", uses.uses.value.take(5).joinToString { "${it.modelId} ${it.effort}" })
     }
 
+    @Test
+    fun aRecentPickSetsTheAgentTheModelAndTheEffortAtOnce() = runTest(main.dispatcher) {
+        val other = Fixtures.gemini.configId
+        ws.agentEntries.value = listOf(Fixtures.claude, Fixtures.gemini)
+        uses.used(ModelUse(ws.hostId, other, "swe", "SWE-2", "High", "effort", mapOf("effort" to JsonPrimitive("high"))))
+        uses.used(ModelUse(ws.hostId, agent, "auto", "Auto"))
+        uses.used(ModelUse(ws.hostId, "gone", "x", "X"))
+        ws.historyControls["c1"] = on("opus")
+        ws.agentCatalogs.value = mapOf(other to AgentCatalog().startedWith(on("opus"), now))
+        val vm = launcher()
+        val recent = vm.state.value.picker.recent
+        assertEquals(listOf("Auto null", "SWE-2 High"), recent.map { "${it.model} ${it.effort?.name}" })
+
+        val answer = CompletableDeferred<Unit>()
+        ws.agentStart = { answer.await() }
+        on(vm, ModelPickerEvent.Open, ModelPickerEvent.PickRecent(recent.last()), ModelPickerEvent.Close)
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals("the answer came after the sheet closed", "SWE-2 High. High. Gemini CLI", pillDescription(vm.state.value.picker))
+        send(vm)
+        assertEquals("swe" to effort("effort" to "high"), ws.newChatPicks.single())
+    }
+
+    @Test
+    fun aRecentPickGoesOutBeforeItsAgentSaidWhatItHas() = runTest(main.dispatcher) {
+        val other = Fixtures.gemini.configId
+        ws.agentEntries.value = listOf(Fixtures.claude, Fixtures.gemini)
+        uses.used(ModelUse(ws.hostId, other, "swe", "SWE-2", "High", "effort", mapOf("effort" to JsonPrimitive("high"))))
+        val vm = launcher()
+        ws.agentStart = { CompletableDeferred<Unit>().await() }
+        on(vm, ModelPickerEvent.Open, ModelPickerEvent.PickRecent(vm.state.value.picker.recent.single()), ModelPickerEvent.Close)
+        send(vm)
+        assertEquals("swe" to effort("effort" to "high"), ws.newChatPicks.single())
+    }
+
+    @Test
+    fun theRowOfTheOtherSettingsIsKnownOnAModelWithout() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("opus")
+        ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(on("opus"), now).learned("auto", emptyList(), now))
+        val picker = on(launcher(), ModelPickerEvent.SelectModel("auto"))
+        assertEquals(ModelSettings.None, picker.settings)
+        assertEquals(AgentSettings(setsEffortItself = false, hasOthers = true), picker.agentSettings)
+    }
+
     // In a chat.
+
+    @Test
+    fun aRecentPickInAChatIsTheModelThenItsEffort() = runTest(main.dispatcher) {
+        uses.used(ModelUse(ws.hostId, agent, "opus", "Opus 5.6", "Medium", "effort", mapOf("effort" to JsonPrimitive("medium"))))
+        uses.used(ModelUse(ws.hostId, Fixtures.gemini.configId, "opus", "Opus 5.6"))
+        ws.liveControls["c2"] = MutableStateFlow(on("swe"))
+        val vm = chat()
+        val recent = vm.composer.value.picker.recent
+        assertEquals("only those of the agent of the chat", listOf(agent), recent.map { it.agentId })
+        on(vm, ModelPickerEvent.PickRecent(recent.single()))
+        assertEquals(listOf("c2" to ControlPick.Model("opus")), ws.picks)
+        assertEquals(listOf(ControlPick.Option("effort", JsonPrimitive("medium"))), ws.pickedAlong.single())
+    }
 
     private fun TestScope.chat(): ChatViewModel {
         val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { now }, compute = main.dispatcher, modelUses = uses)

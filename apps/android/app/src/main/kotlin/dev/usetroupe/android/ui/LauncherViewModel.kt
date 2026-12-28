@@ -14,7 +14,6 @@ import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.SessionControls
-import dev.usetroupe.android.core.data.domain.effortNames
 import dev.usetroupe.android.core.data.session.InMemoryLaunchPicksStore
 import dev.usetroupe.android.core.data.session.InMemoryModelUsesStore
 import dev.usetroupe.android.core.data.session.LaunchPicks
@@ -22,7 +21,7 @@ import dev.usetroupe.android.core.data.session.LaunchPicksStore
 import dev.usetroupe.android.core.data.session.ModelUse
 import dev.usetroupe.android.core.data.session.ModelUsesStore
 import dev.usetroupe.android.core.data.session.last
-import dev.usetroupe.android.core.data.session.lastEfforts
+import dev.usetroupe.android.core.data.session.settingsWith
 import dev.usetroupe.android.core.data.workspace.ProjectWorktrees
 import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
@@ -558,6 +557,13 @@ class LauncherViewModel(
                     pick(current) { it.copy(modelId = e.modelId) }
                     askIfUnknown()
                 }
+                is ModelPickerEvent.PickRecent -> {
+                    val (agent, model, _, effort) = e.pick
+                    val level = modelUses.uses.value.settingsWith(sessions.workspace.value?.hostId.orEmpty(), agent, model, effort?.name)
+                    local.update { it.copy(agentKey = agent, agentPicked = true, picks = it.picksOn(agent).copy(modelId = model), set = it.set + ((agent to model) to level), error = null) }
+                    askIfUnknown()
+                    AccountProvider.forConfig(agent)?.let(::loadAccounts)
+                }
                 is ModelPickerEvent.SetOption ->
                     if (e.optionId == ChatMapping.MODE_OPTION_ID) pick(current) { it.copy(modeId = e.value) } else set(current, e.optionId, JsonPrimitive(e.value))
                 is ModelPickerEvent.ToggleOption -> controlsShown(current)?.switched(e.optionId, e.checked)?.let { set(current, e.optionId, it) }
@@ -693,10 +699,15 @@ class LauncherViewModel(
         val entry = ws.agentEntries.value.firstOrNull { it.configId == shown.picker.agentId } ?: return
         val project = l.projectId?.let { id -> ws.projects.value.projects.firstOrNull { it.id.value == id } }
         val picker = shown.picker
-        val modelId = (picker.models as? ModelListState.Loaded)?.currentModelId
+        // One of the recent picks can go out before its agent said what it has.
+        val modelId = (picker.models as? ModelListState.Loaded)?.currentModelId ?: l.picksOn(entry.configId).modelId
         val modeId = picker.mode?.value?.takeIf { it.isNotEmpty() }
         val controls = controlsNow(ws, entry, l)
-        val settings = settingsShown(picker, controls)
+        val settings = if (modelId != null && (controls.settingsUnknown || controls.currentModelId == null)) {
+            remembered(modelUses.uses.value, ws.hostId, entry.configId, modelId, l).toList()
+        } else {
+            settingsShown(picker, controls)
+        }
         val stage = PendingSend.Stage.Starting(TranscriptAgent(entry.name, ChatMapping.logo(entry)))
         val start = ChatStart.of(prompt.pending(PendingSend.newTurn(), restore, stage), project, entry, controls, ws.hostId, clock())
             .let { it.copy(chat = it.chat.copy(worktreeBranch = l.place.place.branchIn(shown.workspace))) }
@@ -743,10 +754,11 @@ class LauncherViewModel(
                 is NewChatResult.Started -> {
                     _starts.update { all -> all.filterValues { it.startedAs == null } + (start.id to placed.copy(startedAs = result.chatId)) }
                     connectors?.started(ws, entry.name, result.connectors)
-                    if (modelId != null) {
-                        modelUses.used(ModelUse(ws.hostId, entry.configId, modelId, picker.effortLabel, settings.toMap()))
+                    val use = controls.use(ws.hostId, entry.configId, ws.agentCatalogs.value[entry.configId]?.effortNames.orEmpty())
+                    if (use != null) {
+                        modelUses.used(use)
                         // It is remembered now, and a later chat can change what it is.
-                        val key = entry.configId to modelId
+                        val key = entry.configId to use.modelId
                         local.update { if (it.set[key] == l.set[key]) it.copy(set = it.set - key) else it }
                     }
                     lastPicks.save(ws.hostId, l.projectId, picks.withoutRisk(listOf(entry)))
@@ -823,9 +835,13 @@ class LauncherViewModel(
     private fun controlsOf(hostId: String?, ran: SessionControls?, catalog: AgentCatalog?, entry: ComposerAgentEntry?, l: LauncherLocal, uses: List<ModelUse>): SessionControls {
         val agent = entry?.configId.orEmpty()
         return launchControls(entry?.templateId, ran, catalog, l.picksOn(agent)) { model ->
-            uses.last(hostId.orEmpty(), agent, model)?.settings.orEmpty() + l.set[agent to model].orEmpty()
+            remembered(uses, hostId.orEmpty(), agent, model, l)
         }
     }
+
+    /** What [model] is to be set to: what was set on it here, and for the rest what it last ran with. */
+    private fun remembered(uses: List<ModelUse>, hostId: String, agent: String, model: String, l: LauncherLocal): Map<String, JsonPrimitive> =
+        uses.last(hostId, agent, model)?.settings.orEmpty() + l.set[agent to model].orEmpty()
 
     /** Until the newest chat's own controls arrive, this can be an older chat's: null then. */
     private fun LastUsed.of(chats: List<ChatSummary>, entry: ComposerAgentEntry?): SessionControls? = controls.takeIf { chatId == newestChat(chats, entry) }
@@ -848,8 +864,12 @@ class LauncherViewModel(
             entries = entries,
             enabled = connected,
             emptyChat = true,
-            efforts = catalog?.effortNames.orEmpty() + controls.effortNames,
-            lastEfforts = facts.uses.lastEfforts(d.hostId.orEmpty(), entry?.configId.orEmpty()),
+            catalog = catalog,
+            uses = facts.uses.filter { use ->
+                use.hostId == d.hostId && entries.any { it.configId == use.agentId && it.ready } &&
+                    // A model that went, as far as this phone has heard.
+                    (use.agentId != entry?.configId || controls.modelChoices.isEmpty() || controls.modelChoices.any { it.first == use.modelId })
+            },
         ).let { known ->
             known.copy(
                 // No chat on this agent yet: it starts on its default model.

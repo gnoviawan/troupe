@@ -4,6 +4,7 @@ import dev.usetroupe.android.core.data.domain.AgentCatalog
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.askingMode
+import dev.usetroupe.android.core.data.domain.effortNames
 import dev.usetroupe.android.core.data.domain.modeState
 import dev.usetroupe.android.core.data.domain.modelSettings
 import dev.usetroupe.android.core.data.domain.settingsOf
@@ -15,6 +16,7 @@ import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.ModelListState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSettings
+import dev.usetroupe.android.feature.chat.composer.drawnModelNames
 import dev.usetroupe.android.feature.chat.composer.isRiskyMode
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -82,12 +84,18 @@ internal fun settingsShown(picker: ModelPickerState, controls: SessionControls):
 internal fun SessionControls.switched(optionId: String, on: Boolean): JsonPrimitive? =
     configOptions.firstOrNull { it.id == optionId }?.switchValues?.let { (yes, no) -> if (on) yes else no }
 
-/** What a chat with these controls runs on, to remember; null while that is not known. */
-internal fun SessionControls.use(hostId: String, agentId: String): ModelUse? {
+/** What a chat with these controls runs on, to remember; null while that is not known. [efforts] are those of all models of the agent. */
+internal fun SessionControls.use(hostId: String, agentId: String, efforts: Collection<String>): ModelUse? {
     val model = currentModelId?.takeUnless { settingsUnknown } ?: return null
-    val effort = thoughtLevelOption?.let { option -> option.flatOptions.firstOrNull { it.value == (option.currentValue as? JsonPrimitive)?.content }?.name }
-    return ModelUse(hostId, agentId, model, effort, modelSettings.mapNotNull { option -> (option.currentValue as? JsonPrimitive)?.let { option.id to it } }.toMap())
+    val level = thoughtLevelOption
+    val effort = level?.flatOptions?.firstOrNull { it.value == (level.currentValue as? JsonPrimitive)?.content }?.name
+    val name = drawnNames(efforts)[model] ?: model
+    return ModelUse(hostId, agentId, model, name, effort, level?.id, modelSettings.mapNotNull { option -> (option.currentValue as? JsonPrimitive)?.let { option.id to it } }.toMap())
 }
+
+/** The name of each model as it is drawn, by model id. */
+internal fun SessionControls.drawnNames(efforts: Collection<String>): Map<String, String> =
+    modelChoices.map { it.first }.zip(drawnModelNames(modelChoices.map { it.second }, efforts + effortNames)).toMap()
 
 /** A mode that never asks is picked anew for every chat. [entries] say which agent a config the reader made stands for. */
 internal fun LaunchPicks.withoutRisk(entries: List<ComposerAgentEntry>): LaunchPicks {

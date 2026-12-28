@@ -19,7 +19,7 @@ class ModelUsesStoreTest {
     }
 
     private fun use(agent: String, model: String, effort: String?, host: String = "host-1") =
-        ModelUse(host, agent, model, effort, effort?.let { mapOf("effort" to JsonPrimitive(it.lowercase())) }.orEmpty())
+        ModelUse(host, agent, model, model, effort, effort?.let { "effort" }, effort?.let { mapOf("effort" to JsonPrimitive(it.lowercase())) }.orEmpty())
 
     @Test
     fun aModelIsRememberedWithWhatItWasLastSetTo() = runTest {
@@ -33,8 +33,8 @@ class ModelUsesStoreTest {
 
         val uses = DataStoreModelUsesStore.load(disk).uses.value
         assertEquals(JsonPrimitive("max"), uses.last("host-1", "claude", "opus")?.settings?.get("effort"))
-        assertEquals(mapOf("opus" to "Max", "sonnet" to "Low"), uses.lastEfforts("host-1", "claude"))
-        assertEquals(emptyMap(), uses.lastEfforts("host-1", "cursor"), "this one has no effort")
+        assertEquals(mapOf("opus" to "Max", "sonnet" to "Low"), uses.lastEfforts("claude"))
+        assertEquals(emptyMap(), uses.lastEfforts("cursor"), "this one has no effort")
         assertNull(uses.last("host-2", "claude", "opus"))
     }
 
@@ -48,6 +48,19 @@ class ModelUsesStoreTest {
         assertEquals(
             listOf("codex f Low", "claude b High", "claude f High", "claude e High", "claude d High"),
             store.uses.value.take(5).map { "${it.agentId} ${it.modelId} ${it.effort}" },
+        )
+    }
+
+    @Test
+    fun anEarlierEffortComesWithTheNewestOfTheOtherSettings() = runTest {
+        val store = InMemoryModelUsesStore()
+        fun ran(effort: String, speed: String) =
+            ModelUse("host-1", "claude", "opus", "Opus", effort, "effort", mapOf("effort" to JsonPrimitive(effort.lowercase()), "speed" to JsonPrimitive(speed)))
+        store.used(ran("High", "standard"))
+        store.used(ran("Low", "fast"))
+        assertEquals(
+            mapOf("effort" to JsonPrimitive("high"), "speed" to JsonPrimitive("fast")),
+            store.uses.value.settingsWith("host-1", "claude", "opus", "High"),
         )
     }
 
