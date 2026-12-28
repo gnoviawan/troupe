@@ -1,19 +1,23 @@
 //! Characters as a reader sees them: an emoji of several code points or a letter with its accents
-//! is one. A port of `findClusterBreak` in CodeMirror (`@marijn/find-cluster-break`).
+//! is one. The rules are those of `findClusterBreak` in CodeMirror (`@marijn/find-cluster-break`).
+
+use std::ops::Range;
 
 use ropey::Rope;
-use unicode_segmentation::UnicodeSegmentation;
 
+use crate::extending_table::EXTENDING;
 use crate::line_len;
 
 const ZWJ: char = '\u{200d}';
 
 /// Whether `c` belongs to the character before it, as an accent or a skin tone does.
 fn extends(c: char) -> bool {
-    c as u32 >= 0x300 && ['a', c].iter().collect::<String>().graphemes(true).count() == 1
+    let c = c as u32;
+    let after = EXTENDING.partition_point(|&(first, _)| first <= c);
+    after > 0 && c <= EXTENDING[after - 1].1
 }
 
-fn regional(c: char) -> bool {
+pub(crate) fn regional(c: char) -> bool {
     ('\u{1f1e6}'..='\u{1f1ff}').contains(&c)
 }
 
@@ -24,32 +28,26 @@ pub(crate) fn line_of(text: &Rope, at: usize) -> (usize, usize) {
     (start, start + line_len(text, line))
 }
 
-/// Where the character that starts at `at` ends, on the line `start..end`. Without `marks` an
-/// accent or a skin tone is a character of its own.
-fn end_of(text: &Rope, at: usize, (start, end): (usize, usize), marks: bool) -> usize {
-    if at >= end {
-        return at;
-    }
-    let mut prev = text.char(at);
-    let mut to = at + 1;
-    while to < end {
-        let next = text.char(to);
-        let flag = |at: usize| regional(text.char(at));
-        let joins = prev == ZWJ || next == ZWJ || (marks && extends(next))
-            // Two regional indicators are one flag.
-            || (flag(to) && (start..to).rev().take_while(|&at| flag(at)).count() % 2 == 1);
-        if !joins {
-            break;
-        }
-        prev = next;
-        to += 1;
-    }
-    to
+/// Whether `next` belongs to the character that `prev` is in. Two regional indicators are one
+/// flag: `flags` is how many stand before `next`.
+pub(crate) fn joins(prev: char, next: char, flags: impl FnOnce() -> usize, marks: bool) -> bool {
+    prev == ZWJ || next == ZWJ || (marks && extends(next)) || (regional(next) && flags() % 2 == 1)
+}
+
+/// Whether the code points before and after `at` are one character, on a line that starts at
+/// `start`. Without `marks` an accent or a skin tone is a character of its own.
+fn joined(text: &Rope, at: usize, start: usize, marks: bool) -> bool {
+    let flags = || (start..at).rev().take_while(|&at| regional(text.char(at))).count();
+    joins(text.char(at - 1), text.char(at), flags, marks)
 }
 
 /// The end of the character after `at` on its line; `at` at the line's end.
 pub(crate) fn next(text: &Rope, at: usize) -> usize {
-    end_of(text, at, line_of(text, at), true)
+    let (start, end) = line_of(text, at);
+    if at == end {
+        return at;
+    }
+    (at + 1..end).find(|&to| !joined(text, to, start, true)).unwrap_or(end)
 }
 
 /// The start of the character before `at` on its line; `at` at the line's start.
@@ -58,16 +56,14 @@ pub(crate) fn previous(text: &Rope, at: usize) -> usize {
 }
 
 fn previous_with(text: &Rope, at: usize, marks: bool) -> usize {
-    let line = line_of(text, at);
-    let mut to = at;
-    while to > line.0 + 1 {
-        let found = end_of(text, to - 2, line, marks);
-        if found < to {
-            return found;
-        }
-        to -= 1;
-    }
-    line.0
+    let (start, _) = line_of(text, at);
+    (start + 1..at).rev().find(|&to| !joined(text, to, start, marks)).unwrap_or(start)
+}
+
+/// The character that `at` is inside of, or `at..at` between two.
+pub(crate) fn around(text: &Rope, at: usize) -> Range<usize> {
+    let (start, end) = line_of(text, at);
+    if at > start && at < end && joined(text, at, start, true) { previous(text, at)..next(text, at) } else { at..at }
 }
 
 /// How far a Backspace at `at` reaches on its line: an accent or a skin tone goes alone, the

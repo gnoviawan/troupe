@@ -5,8 +5,9 @@ use proptest::sample::select;
 
 use crate::{Command, Editor, Motion, Selection};
 
-/// Characters as a reader sees them, and what Backspace leaves of each.
-const CHARACTERS: [(&str, &str); 14] = [
+/// Characters as a reader sees them (as CodeMirror does: U+0903 is one of its own), and what Backspace leaves of each.
+const CHARACTERS: [(&str, &str); 15] = [
+    ("\u{903}", ""),
     ("a", ""), (" ", ""), ("(", ""), ("中", ""), ("\n", ""), ("é", ""),
     ("e\u{301}", "e"), ("a\u{302}\u{323}", "a\u{302}"), ("👍", ""), ("👍🏽", "👍"), ("👨\u{200d}👩\u{200d}👧", ""), ("❤\u{fe0f}", ""), ("🇮🇩", ""), ("x", ""),
 ];
@@ -56,9 +57,9 @@ proptest! {
         }
     }
 
-    /// Up and Down never land inside a character either.
+    /// Up and Down never land inside a character either, and always go on, also over wrapped rows.
     #[test]
-    fn a_move_by_row_lands_between_characters(rows in prop::collection::vec(prop::collection::vec(select(&CHARACTERS[..]).prop_filter("a row", |(c, _)| *c != "\n"), 0..8), 2..5), at in any::<prop::sample::Index>(), down in any::<bool>()) {
+    fn a_move_by_row_lands_between_characters(rows in prop::collection::vec(prop::collection::vec(select(&CHARACTERS[..]).prop_filter("a row", |(c, _)| *c != "\n"), 0..8), 2..5), at in any::<prop::sample::Index>(), down in any::<bool>(), wrap in prop::option::of(2usize..6)) {
         let rows: Vec<Vec<&str>> = rows.iter().map(|row| row.iter().map(|(c, _)| *c).collect()).collect();
         let text = rows.iter().map(|row| row.concat()).collect::<Vec<_>>().join("\n");
         let mut stops = vec![0];
@@ -66,9 +67,14 @@ proptest! {
             stops.push(stops[stops.len() - 1] + character.chars().count());
         }
         let mut ed = editor(&text, *at.get(&stops));
-        for _ in 0..rows.len() {
+        ed.set_wrap(wrap.unwrap_or(0));
+        let end = if down { text.chars().count() } else { 0 };
+        for _ in 0..text.chars().count() + 1 {
+            let before = ed.selection().head;
             ed.apply(Command::Move { motion: if down { Motion::Down } else { Motion::Up }, extend: false }, 0.0);
-            prop_assert!(stops.contains(&ed.selection().head), "{:?} at {}", text, ed.selection().head);
+            let head = ed.selection().head;
+            prop_assert!(stops.contains(&head), "{:?} at {}", text, head);
+            prop_assert!(head == end || if down { head > before } else { head < before }, "{:?} stays at {}", text, head);
         }
     }
 }
@@ -98,4 +104,18 @@ fn a_move_gives_up_the_selection_at_its_side() {
     for motion in [Motion::Right, Motion::WordRight, Motion::Down, Motion::PageDown(1)] {
         assert_eq!(side(motion), 7, "{motion:?}");
     }
+}
+
+/// Each step looks at the code points before the caret once.
+#[test]
+fn a_very_long_character_is_passed_at_once() {
+    let started = std::time::Instant::now();
+    for long in ["\u{301}", "\u{200d}", "🇮🇩"] {
+        let text = format!("a{}", long.repeat(50_000));
+        let mut ed = editor(&text, text.chars().count());
+        for command in [Command::Move { motion: Motion::Left, extend: false }, Command::Move { motion: Motion::Right, extend: false }, Command::Backspace, Command::Delete] {
+            ed.apply(command, 0.0);
+        }
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
 }

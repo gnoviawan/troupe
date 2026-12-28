@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 mod clusters;
+mod extending_table;
 pub mod comment;
 pub mod find;
 pub mod fold;
@@ -293,6 +294,12 @@ impl Editor {
         let line = line.clamp(1, self.text.len_lines()) - 1;
         let start = self.text.line_to_char(line);
         start + (column.max(1) - 1).min(line_len(&self.text, line))
+    }
+
+    /// `at`, or the start of the character that it is inside of.
+    #[must_use]
+    pub fn whole_character(&self, at: usize) -> usize {
+        clusters::around(&self.text, at.min(self.text.len_chars())).start
     }
 
     fn clamp(&self, sel: Selection) -> Selection {

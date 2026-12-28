@@ -188,9 +188,7 @@ fn vertical(ed: &mut Editor, rows: isize) -> usize {
     let row = row as usize;
     let row_end = starts.get(row + 1).map_or(line_len(&ed.text, line), |next| next.saturating_sub(1).max(starts[row]));
     let at = ed.text.line_to_char(line) + (starts[row] + goal).min(row_end);
-    // Never inside a character.
-    let from = clusters::previous(&ed.text, at);
-    if from < at && clusters::next(&ed.text, from) > at { from } else { at }
+    ed.whole_character(at)
 }
 
 fn row_starts(ed: &Editor, line: usize) -> Vec<usize> {

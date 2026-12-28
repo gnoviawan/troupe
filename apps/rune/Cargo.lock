@@ -5324,7 +5324,6 @@ dependencies = [
  "ropey",
  "rune-highlights",
  "serde_json",
- "unicode-segmentation",
 ]
 
 [[package]]
