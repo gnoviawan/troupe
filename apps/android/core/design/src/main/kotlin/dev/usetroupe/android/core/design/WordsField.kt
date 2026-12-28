@@ -51,7 +51,8 @@ fun WordsField(
         focused && field.selection == TextRange(field.text.length) -> field.copy(text = value, selection = TextRange(value.length))
         else -> field.copy(text = value)
     }
-    SideEffect { if (shown != field) field = shown }
+    // Not for the words alone: a page can answer a frame late, and [field] is ahead of it then.
+    SideEffect { if (shown.selection != field.selection || shown.composition != field.composition) field = shown }
     // A move of the cursor is no change, and one change is told once.
     var told by remember(value) { mutableStateOf(value) }
     BasicTextField(
@@ -65,7 +66,7 @@ fun WordsField(
         modifier = modifier
             .onFocusChanged {
                 // A tap sets the cursor itself, where the finger is.
-                if (it.isFocused && !focused && !touched) field = atEnd(value)
+                if (it.isFocused && !focused) field = if (touched) shown else atEnd(value)
                 focused = it.isFocused
             }
             .pointerInput(Unit) {

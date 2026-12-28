@@ -48,6 +48,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.graphics.Color
@@ -474,6 +476,38 @@ class PartsTest {
         field.performTouchInput { click(Offset(2f, centerY)) }
         field.performTextInput("re")
         assertEquals(listOf("reupload"), typed)
+    }
+
+    @Test
+    fun aPageThatAnswersAFrameLateDoesNotMoveTheCursor() {
+        var words by mutableStateOf("ac")
+        val told = mutableListOf<String>()
+        show { SearchField(words, { told += it }, "Search", "Page") }
+        val field = composeRule.onNodeWithContentDescription("Page")
+        field.performClick()
+        field.performSemanticsAction(SemanticsActions.SetSelection) { it(1, 1, true) }
+        fun type(letter: String) {
+            field.performTextInput(letter)
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.runOnIdle { words = told.last() }
+        }
+        type("b")
+        type("d")
+        assertEquals(listOf("abc", "abdc"), told)
+    }
+
+    @Test
+    fun aTapCountsAlsoWhereTheCursorStoodBeforeTheWordsChanged() {
+        var words by mutableStateOf("up")
+        show { SearchField(words, { words = it }, "Search", "Page") }
+        val field = composeRule.onNodeWithContentDescription("Page")
+        field.performClick().performImeAction()
+        composeRule.runOnIdle { words = "upload" }
+        // The words start behind the icon: 14 + 19 + 10.
+        val behindUp = 43f + textOf("upload").getHorizontalPosition(2, usePrimaryDirection = true)
+        field.performTouchInput { click(Offset(behindUp, centerY)) }
+        field.performTextInput("-")
+        composeRule.runOnIdle { assertEquals("up-load", words) }
     }
 
     @Test
