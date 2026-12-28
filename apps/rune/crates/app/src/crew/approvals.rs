@@ -68,6 +68,7 @@ impl CardUi {
     /// answers in flight died with the old link.
     pub(crate) fn relink(&mut self) {
         self.busy.clear();
+        self.sent.clear();
         self.probed = false;
     }
 
@@ -378,7 +379,7 @@ impl State {
     }
 
     /// An answer goes out: the card stays as it is until the ledger has it.
-    fn crew_answer_out(&mut self, id: &str) {
+    fn crew_answer_leaves(&mut self, id: &str) {
         if let Some(call) = self.crew_call(id).cloned() {
             self.crew_ui.approval.sent.insert(id.to_owned(), call);
         }
@@ -431,7 +432,7 @@ impl State {
                 _ => crate::ids::uuid(),
             };
             self.crew_ui.approval.rule_command = Some((id.to_owned(), command.clone()));
-            self.crew_answer_out(id);
+            self.crew_answer_leaves(id);
             log::info!("[crew.approvals] save a rule from a request and allow it once");
             self.raw_call_with_command_id(
                 "crew_rule_from_request",
@@ -446,7 +447,7 @@ impl State {
             Act::Reject => offer.reject.map(|(o, _)| o),
         };
         let Some(option) = option else { return };
-        self.crew_answer_out(id);
+        self.crew_answer_leaves(id);
         log::info!("[crew.approvals] answer a request: {act:?}");
         // The chat on screen holds this prompt: answer through it so its card drops too.
         if self.session.chat.acp.pending_permissions.contains_key(id) {
@@ -512,7 +513,7 @@ impl State {
             _ => crate::ids::uuid(),
         };
         self.crew_ui.approval.edit_command = Some((id.clone(), text.clone(), command.clone()));
-        self.crew_answer_out(&id);
+        self.crew_answer_leaves(&id);
         log::info!("[crew.approvals] send an edited version ({} bytes)", text.len());
         self.raw_call_with_command_id(
             "crew_request_edit",
@@ -526,6 +527,7 @@ impl State {
     /// turns the cards read-only.
     pub(crate) fn crew_answer_refused(&mut self, request_id: &str, error: &WsError) {
         self.crew_ui.approval.busy.remove(request_id);
+        self.crew_ui.approval.sent.remove(request_id);
         if error.code == APPROVE_NOT_ALLOWED {
             log::warn!("[crew.approvals] this device may not approve");
             self.crew_ui.approvals.view_only = true;
@@ -635,6 +637,7 @@ impl State {
 
     fn crew_approval_failed(&mut self, id: &str, e: &WsError, fallback: &str) {
         log::warn!("[crew.approvals] refused: {}", e.code);
+        self.crew_ui.approval.sent.remove(id);
         if e.code == APPROVE_NOT_ALLOWED {
             self.crew_ui.approvals.view_only = true;
             return;

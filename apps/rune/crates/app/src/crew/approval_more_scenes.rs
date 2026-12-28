@@ -50,12 +50,6 @@ pub fn comment_scene(s: &mut State) {
     waiting(s, entry, Some(json!({"order": 1204, "comment": words})));
 }
 
-/// `--scene crew-approval-sent`: right after the yes, before the host has answered.
-pub fn sent_scene(s: &mut State) {
-    chat_scene(s);
-    s.crew_approval_act("perm-mia", model::crew_requests::Act::Allow);
-}
-
 /// `--scene crew-approval-gone`: the request ended while the person wrote their own version.
 pub fn gone_scene(s: &mut State) {
     chat_scene(s);

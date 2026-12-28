@@ -18,10 +18,7 @@ pub(super) struct Typed {
 impl State {
     pub(super) fn crew_typed(&self) -> Vec<Typed> {
         let ui = &self.crew_ui.approval;
-        let sent = |id: &str| {
-            let out = ui.edit_command.as_ref().is_some_and(|(of, ..)| of == id);
-            out && ui.busy.contains(id)
-        };
+        let sent = |id: &str| ui.busy.contains(id) || ui.sent.contains_key(id);
         let typed = ui.editing.iter().filter_map(|id| {
             let r = self.crew_ui.approvals.get(id)?;
             let words = &ui.edits.get(id)?.text;

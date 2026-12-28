@@ -49,7 +49,6 @@ crew-approval-gone
 crew-approval-many
 crew-approval-many-light
 crew-approval-payment
-crew-approval-sent
 crew-approval-shape
 crew-approval-two
 crew-approval-unseen

@@ -121,7 +121,7 @@ A request to approve is one card (`crew/approval_card.rs`, `crew/approval_conten
 
 A question is one card too (`crew/question.rs`), the last thing in the teammate's chat and in the group's turn: the question in the teammate's words, its answers as chips of 32 px (44 on a phone), a field when other words are taken, Send, and in the teammate's chat Skip. When an answer says more than its name, each has a line of its own with that under it, never only in a tooltip. One chip is the whole answer, unless several can be picked. The composer stays. A form that is one question is the same card. A form of more keeps the sheet that Code has, and so does every question in Code; in a teammate's chat its title is "Leo asks" and its button "Answer". Nothing that waits for an answer grows or fades in.
 
-Snapshot scenes: `crew-today-waiting`, `crew-approval-chat`, `crew-approval-command`, `crew-approval-command-today`, `crew-approval-comment`, `crew-approval-edit`, `crew-approval-gone`, `crew-approval-many`, `crew-approval-many-light`, `crew-approval-payment`, `crew-approval-sent`, `crew-approval-shape`, `crew-approval-two`, `crew-approval-unseen`, `crew-group-command`, `crew-question`, `crew-question-explained` and `crew-question-light`.
+Snapshot scenes: `crew-today-waiting`, `crew-approval-chat`, `crew-approval-command`, `crew-approval-command-today`, `crew-approval-comment`, `crew-approval-edit`, `crew-approval-gone`, `crew-approval-many`, `crew-approval-many-light`, `crew-approval-payment`, `crew-approval-shape`, `crew-approval-two`, `crew-approval-unseen`, `crew-group-command`, `crew-question`, `crew-question-explained` and `crew-question-light`.
 
 ## Today
 
