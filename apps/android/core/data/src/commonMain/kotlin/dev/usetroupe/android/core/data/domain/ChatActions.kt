@@ -37,7 +37,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.JsonObject
@@ -244,14 +246,17 @@ class ChatActions(
     private val renames = ConcurrentMap<String, PendingRename>()
     private val renameSeq = atomic(0L)
 
+    /** By chat: held by the one that decides which agent the chat runs on ([decideAgent]). */
+    private val agentRights = ConcurrentMap<SessionId, Mutex>()
+
+    /** The agents a chat of this phone is made on now, once per chat ([joining]). */
+    private val joined = MutableStateFlow<List<AgentId>>(emptyList())
+
     /** The agents on their way, by config: the question for an agent's models and a chat share one. */
     private val spawns = ConcurrentMap<String, Deferred<Attempt<ReadyAgent>>>()
 
     /** An agent that can take a chat. */
     private class ReadyAgent(val id: AgentId, val capabilities: AgentCapabilities)
-
-    /** By chat: held by the one that decides which agent the chat runs on ([decideAgent]). */
-    private val agentRights = ConcurrentMap<SessionId, Mutex>()
 
     private data class PendingRename(val seq: Long, val confirmed: String, val confirmedSource: TitleSource?)
 
@@ -487,26 +492,26 @@ class ChatActions(
         val spawned = agentOf(entry, project?.id)
         val agent = spawned.valueOrNull() ?: return NewChatResult.Failed(spawned.failureCode(), spawned.failureMessage())
         val agentId = agent.id
-        val launch = connectors?.forLaunch(agent.capabilities) ?: LaunchConnectors.None
-        val createReply = attempt(
-            WsMethods.CreateSession,
-            CreateSessionPayload(
-                agentId = agentId,
-                cwd = project?.let { cwd ?: it.path },
-                mcpServers = launch.servers,
-                ephemeral = false,
-                projectId = project?.id,
-                kind = if (project == null) KIND_QUICK else null,
-            ),
-            commandId = CommandId(idFactory()),
-        )
+        val (launch, createReply) = joining(agentId) {
+            val launch = connectors?.forLaunch(agent.capabilities) ?: LaunchConnectors.None
+            val reply = attempt(
+                WsMethods.CreateSession,
+                CreateSessionPayload(
+                    agentId = agentId,
+                    cwd = project?.let { cwd ?: it.path },
+                    mcpServers = launch.servers,
+                    ephemeral = false,
+                    projectId = project?.id,
+                    kind = if (project == null) KIND_QUICK else null,
+                ),
+                commandId = CommandId(idFactory()),
+            )
+            reply.valueOrNull()?.let { arrived(it.sessionId, agentId) }
+            launch to reply
+        }
         val created = createReply.valueOrNull()
             ?: return NewChatResult.Failed(createReply.failureCode(), createReply.failureMessage())
-        agents.opened(created.sessionId, agentId)
         connectors?.gave(created.sessionId, agentId, launch)
-        // The host told of the agent before the chat was on it, and does not tell when the chat arrives.
-        // The first prompt knows its agent and does not wait for the list; every later caller does.
-        holdingRight(created.sessionId) { agents.refresh() }
         val offered = SessionControls(models = created.models, modes = created.modes, configOptions = created.configOptions.orEmpty())
         scope.launch { onAgentControls(entry.configId, offered) }
         picker.seed(created.sessionId, agentId, created.models, created.modes, created.configOptions)
@@ -531,11 +536,13 @@ class ChatActions(
     suspend fun askControls(project: Project, entry: ComposerAgentEntry): AskResult {
         val agent = agentOf(entry, project.id)
         val agentId = agent.valueOrNull()?.id ?: return AskResult.Failed(agent.failureCode(), agent.failureMessage())
-        val reply = attempt(
-            WsMethods.CreateSession,
-            CreateSessionPayload(agentId = agentId, cwd = project.path, ephemeral = true, projectId = project.id),
-            commandId = CommandId(idFactory()),
-        )
+        val reply = joining(agentId) {
+            attempt(
+                WsMethods.CreateSession,
+                CreateSessionPayload(agentId = agentId, cwd = project.path, ephemeral = true, projectId = project.id),
+                commandId = CommandId(idFactory()),
+            )
+        }
         val session = reply.valueOrNull() ?: return AskResult.Failed(reply.failureCode(), reply.failureMessage())
         val controls = SessionControls(models = session.models, modes = session.modes, configOptions = session.configOptions.orEmpty())
         // On the host's own scope: the session goes also when the launcher is left before this is done.
@@ -543,6 +550,30 @@ class ChatActions(
         onAgentControls(entry.configId, controls)
         return AskResult.Offered(controls)
     }
+
+    /** Runs [create], which makes a chat on [agent]: the agent list does not show that one yet, so [isJoined] does. */
+    internal suspend fun <T> joining(agent: AgentId, create: suspend () -> T): T {
+        joined.update { it + agent }
+        try {
+            return create()
+        } finally {
+            joined.update { it - agent }
+        }
+    }
+
+    /**
+     * [chat] was made on [agent]. The host told of the agent before the chat was on it, and does not tell
+     * when the chat arrives, so the list is read again; [isJoined] holds until it was. The first prompt
+     * knows its agent and does not wait for the list; every later caller does.
+     */
+    internal suspend fun arrived(chat: SessionId, agent: AgentId) {
+        agents.opened(chat, agent)
+        joined.update { it + agent }
+        holdingRight(chat) { agents.refresh() }.invokeOnCompletion { joined.update { it - agent } }
+    }
+
+    /** Whether a chat of this phone is on its way to [agent]. Ending the agent would end that one too. */
+    internal fun isJoined(agent: AgentId): Boolean = agent in joined.value
 
     /** The live agent of [entry]'s stored config, else a new one; callers at the same time get the same one. */
     private suspend fun agentOf(entry: ComposerAgentEntry, projectId: ProjectId?): Attempt<ReadyAgent> {

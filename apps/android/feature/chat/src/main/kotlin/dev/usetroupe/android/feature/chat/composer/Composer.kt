@@ -419,7 +419,7 @@ private object ComposerStack : MultiContentMeasurePolicy {
 
         // Measured also when it cannot show: the layout may never settle over a part that is asked for its height and then left alone.
         fun Measurable.leaveOut(height: Int = Constraints.Infinity): Placeable? = null.also { measure(Constraints(width, width, 0, height)) }
-        fun Measurable.takeIfItFits() = if (minIntrinsicHeight(width) <= left - gap) take(left - gap) else leaveOut()
+        fun Measurable.takeIfItFits() = measureIfItFits(width, left - gap)?.also { left -= it.height + gap }
 
         val held = leastFirst + if (first == null || first === asks) 0 else gap
         val composer = card.single().take(maxOf(left - held, leastCard), space = 0)
@@ -449,7 +449,7 @@ private object ComposerStack : MultiContentMeasurePolicy {
     }
 }
 
-/** The sheets every [Composer] opens: "Add to chat", the agent sheet and an attachment's preview. Place over the whole screen. */
+/** The sheets every [Composer] opens: "Add to chat", the model and mode sheets and an attachment's preview. Place over the whole screen. */
 @Composable
 internal fun ComposerSheets(
     addOpen: Boolean,
@@ -460,6 +460,8 @@ internal fun ComposerSheets(
     onClose: () -> Unit,
     onAssist: (AssistEvent) -> Unit,
     onPicker: (ModelPickerEvent) -> Unit,
+    context: ContextMeter? = null,
+    onCompact: () -> Unit = {},
 ) {
     val pick = rememberAttachmentPickers(onAssist)
     AddToChatSheet(
@@ -474,7 +476,11 @@ internal fun ComposerSheets(
         },
         onAssist = onAssist,
     )
-    ModelSheet(picker, onEvent = onPicker)
+    ModelSheet(picker, context, onEvent = onPicker, onCompact = {
+        onPicker(ModelPickerEvent.Close)
+        onCompact()
+    })
+    ModeSheet(picker, onEvent = onPicker)
     val open = assist.local.openAttachment
     val preview = remember(draft.attachments, open) {
         val index = draft.attachments.indexOfFirst { it.id == open }

@@ -289,6 +289,34 @@ class DecisionRoomTest {
     }
 
     @Test
+    fun aUsageLimit() {
+        fun ask(name: String, state: ComposerUiState, way: String) = Ask(name, state.copy(busy = true), listOf(way, "Other agent"))
+        val files = ComposerDraft(attachments = MenuFakes.attachments.draft.attachments)
+        check(
+            ask("a limit", ComposerFakes.limitReached, "Go on with Personal"),
+            ask("a limit with an email for a name", ComposerFakes.limitLongName, "Go on with a.very"),
+            ask("a limit over files", ComposerFakes.limitReached.copy(draft = files), "Go on with Personal"),
+        )
+    }
+
+    @Test
+    fun wordsThatChangeWhereThereIsNoRoomForThem() {
+        room = Room(360, 300, 1f, keyboard = false)
+        ask = Ask("a limit", ComposerFakes.limitReached.copy(busy = true), emptyList())
+        chat()
+        val long = command("no room", lines(37))
+        listOf(
+            ComposerFakes.limitLongName.copy(busy = true),
+            long.copy(notice = failure),
+            long.copy(notice = failure.copy(message = "Another error. ".repeat(40))),
+        ).forEach {
+            ask = Ask("no room", it, emptyList())
+            composeRule.waitForIdle()
+            assertEquals(emptyList<String>(), problems())
+        }
+    }
+
+    @Test
     fun aComposerThatHoldsMore() {
         val files = ComposerDraft(attachments = MenuFakes.attachments.draft.attachments)
         val long = command("full", lines(37))

@@ -95,6 +95,8 @@ data class ProviderAccounts(
     val provider: AccountProvider,
     private val snapshot: AccountsSnapshot,
     private val usage: Map<AccountId, AccountUsageEntry> = emptyMap(),
+    /** The last read of the usage did not arrive. */
+    private val usageUnread: Boolean = false,
 ) {
     val accounts: List<Account> = snapshot.accounts.map(::account)
 
@@ -138,7 +140,9 @@ data class ProviderAccounts(
             .map { (account, _) -> account }
     }
 
-    internal fun withUsage(read: List<AccountUsageEntry>): ProviderAccounts = copy(usage = usage + read.associateBy { it.accountId })
+    internal fun withUsage(read: List<AccountUsageEntry>): ProviderAccounts = copy(usage = usage + read.associateBy { it.accountId }, usageUnread = false)
+
+    internal fun withUnreadUsage(): ProviderAccounts = copy(usageUnread = true)
 
     internal fun withSnapshot(next: AccountsSnapshot): ProviderAccounts = copy(snapshot = next)
 
@@ -161,7 +165,7 @@ data class ProviderAccounts(
             signIn = signInState(entry.signedIn, read?.status),
             plan = (read?.subscriptionType ?: read?.planType)?.takeIf { it.isNotBlank() }?.replaceFirstChar { it.uppercaseChar() },
             windows = read?.takeIf { it.status == AccountUsageStatus.Ok }?.windows.orEmpty().map(::usageWindow),
-            usage = read?.status ?: AccountUsageStatus.NotChecked,
+            usage = read?.status ?: if (usageUnread) AccountUsageStatus.Error else AccountUsageStatus.NotChecked,
             checkedAt = read?.checkedAt?.takeIf { it > 0 },
             message = read?.message,
         )

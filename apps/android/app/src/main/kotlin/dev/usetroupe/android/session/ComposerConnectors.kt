@@ -45,7 +45,7 @@ interface ComposerConnectors {
 
     fun check(chat: ChatSummary, gate: SwitchGateInputs): RestartCheck
 
-    suspend fun restart(chat: ChatSummary, gate: SwitchGateInputs): RestartResult
+    suspend fun restart(chat: ChatSummary, gate: SwitchGateInputs, mayStopWork: Boolean): RestartResult
 
     suspend fun startSignIn(url: String): ConnectorAnswer<ConnectorSignIn>
 
@@ -72,7 +72,7 @@ internal class HostComposerConnectors(private val host: HostConnectors, private 
     override fun tryAgain(connector: Connector) = host.health.again(connector)
     override fun listOf(chatId: SessionId) = host.chats.follow(chatId)
     override fun check(chat: ChatSummary, gate: SwitchGateInputs) = host.chats.check(chat, gate)
-    override suspend fun restart(chat: ChatSummary, gate: SwitchGateInputs) = host.chats.restart(chat, gate)
+    override suspend fun restart(chat: ChatSummary, gate: SwitchGateInputs, mayStopWork: Boolean) = host.chats.restart(chat, gate, mayStopWork)
     override suspend fun startSignIn(url: String) = host.services.startSignIn(url)
     override suspend fun finishSignIn(callbackUrl: String) = host.services.finishSignIn(callbackUrl)
     override suspend fun signedIn(url: String) = host.services.signedIn(url)

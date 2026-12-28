@@ -54,7 +54,8 @@ internal class ComposerCardParts(
  * to a row of its own.
  *
  * On a short screen the context and the files leave first, then the draft scrolls down to one line, and
- * with no room for the draft and the tools under each other the open card is the line. The band leaves last.
+ * with no room for the draft and the tools under each other the open card is the line. The band gives way
+ * inside then, down to its least height, and leaves last.
  */
 @Composable
 internal fun ComposerCardLayout(parts: ComposerCardParts, style: TextStyle, progress: () -> Float, sendInLine: Boolean, modifier: Modifier = Modifier) {
@@ -66,6 +67,15 @@ internal fun ComposerCardLayout(parts: ComposerCardParts, style: TextStyle, prog
         modifier = modifier,
         measurePolicy = CardPolicy(style, progress, sendInLine),
     )
+}
+
+/**
+ * Null when this cannot go as low as [height]. It is measured then too: a part that is only asked for its
+ * least height keeps asking for a layout after its words change, and the screen stands still.
+ */
+internal fun Measurable.measureIfItFits(width: Int, height: Int): Placeable? {
+    val fits = minIntrinsicHeight(width) <= height
+    return measure(Constraints(maxWidth = width, maxHeight = height.coerceAtLeast(0))).takeIf { fits }
 }
 
 private class CardPolicy(private val style: TextStyle, private val progress: () -> Float, private val sendInLine: Boolean) : MultiContentMeasurePolicy {
@@ -85,7 +95,8 @@ private class CardPolicy(private val style: TextStyle, private val progress: () 
         val counts = measurables[COUNT]
 
         val room = constraints.maxHeight.coerceAtMost(MAX_ROOM) - row
-        val band = bands.firstOrNull()?.measure(full)?.takeIf { it.height + (notes.firstOrNull()?.minIntrinsicHeight(width) ?: 0) <= room }
+        val forBand = room - (notes.firstOrNull()?.minIntrinsicHeight(width) ?: 0)
+        val band = bands.firstOrNull()?.measureIfItFits(width, forBand)
         val note = notes.firstOrNull()?.measure(Constraints(maxWidth = width, maxHeight = (room - (band?.height ?: 0)).coerceAtLeast(0)))
         val fixed = (band?.height ?: 0) + (note?.height ?: 0) + row
         var spare = room + row - fixed - top - line
@@ -156,9 +167,10 @@ private class CardPolicy(private val style: TextStyle, private val progress: () 
     }
 
     override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<List<IntrinsicMeasurable>>, width: Int): Int =
-        measurables[NOTE].sumOf { it.minIntrinsicHeight(width) } + row
+        measurables[BAND].sumOf { it.minIntrinsicHeight(width) } + measurables[NOTE].sumOf { it.minIntrinsicHeight(width) } + row
 
     private companion object {
+        const val BAND = 0
         const val NOTE = 4
         const val COUNT = 10
     }

@@ -5,8 +5,29 @@ import dev.usetroupe.android.connect.SignInState
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
 import dev.usetroupe.android.core.data.connectors.InstallAnswer
 import dev.usetroupe.android.core.data.connectors.InstallAnswerResult
+import dev.usetroupe.android.core.data.domain.AccountsState
+import dev.usetroupe.android.core.data.domain.ChatLimit
+import dev.usetroupe.android.core.data.domain.MoveResult
+import dev.usetroupe.android.core.data.workspace.WorktreeApi
 import dev.usetroupe.android.core.data.domain.AgentStatus
 import dev.usetroupe.android.core.data.domain.AskResult
+import dev.usetroupe.android.core.data.domain.ListAnswer
+import dev.usetroupe.android.core.data.domain.MarkAllReadResult
+import dev.usetroupe.android.core.data.domain.PlaceResult
+import dev.usetroupe.android.core.data.domain.QueuedPrompt
+import dev.usetroupe.android.core.data.domain.RunState
+import dev.usetroupe.android.core.data.domain.SwitchBlock
+import dev.usetroupe.android.core.data.domain.SwitchGateInputs
+import dev.usetroupe.android.core.data.domain.SwitchOutcome
+import dev.usetroupe.android.core.data.domain.SwitchState
+import dev.usetroupe.android.core.data.domain.SwitchTarget
+import dev.usetroupe.android.core.data.domain.switchGate
+import dev.usetroupe.android.core.data.workspace.GitDiffStat
+import dev.usetroupe.android.core.model.AccountId
+import dev.usetroupe.android.core.model.AccountProvider
+import dev.usetroupe.android.core.model.ChatAsk
+import dev.usetroupe.android.core.model.ChatDetail
+import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
@@ -19,51 +40,34 @@ import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
 import dev.usetroupe.android.core.data.domain.HostSnapshot
 import dev.usetroupe.android.core.data.domain.HostSnapshots
 import dev.usetroupe.android.core.data.domain.InstallCard
-import dev.usetroupe.android.core.data.domain.ListAnswer
-import dev.usetroupe.android.core.data.domain.MarkAllReadResult
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.OlderResult
 import dev.usetroupe.android.core.data.domain.PermissionResult
-import dev.usetroupe.android.core.data.domain.PlaceResult
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.PromptRoute
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionResult
-import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
-import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.domain.SteeringPrompt
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.StoredAgentConfig
 import dev.usetroupe.android.core.data.domain.SubmitResult
-import dev.usetroupe.android.core.data.domain.SwitchBlock
-import dev.usetroupe.android.core.data.domain.SwitchGateInputs
-import dev.usetroupe.android.core.data.domain.SwitchOutcome
-import dev.usetroupe.android.core.data.domain.SwitchState
-import dev.usetroupe.android.core.data.domain.SwitchTarget
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
-import dev.usetroupe.android.core.data.domain.switchGate
 import dev.usetroupe.android.core.data.host.SavedHost
 import dev.usetroupe.android.core.data.host.StoredRoute
 import dev.usetroupe.android.core.data.workspace.BugReportApi
-import dev.usetroupe.android.core.data.workspace.GitDiffStat
-import dev.usetroupe.android.core.data.workspace.WorktreeApi
-import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AgentId
-import dev.usetroupe.android.core.model.ChatAsk
-import dev.usetroupe.android.core.model.ChatDetail
 import dev.usetroupe.android.core.model.ConfigOptionCategory
 import dev.usetroupe.android.core.model.ConfigSelectEntry
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.HttpInvokeReply
-import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.PlanEntry
 import dev.usetroupe.android.core.model.PlanEntryPriority
@@ -101,6 +105,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -755,6 +760,31 @@ class FakeWorkspace(
         it.copy(items = it.items + message, openTurn = turnId, runState = RunState.Running)
     }
 
+    /** What the phone knows of each provider's accounts, and which of them were read. */
+    val accountStates = mutableMapOf<AccountProvider, MutableStateFlow<AccountsState>>()
+    val accountReads = mutableListOf<AccountProvider>()
+
+    fun accountState(provider: AccountProvider) = accountStates.getOrPut(provider) { MutableStateFlow(AccountsState.Unsupported) }
+
+    override fun accountsOf(provider: AccountProvider): Flow<AccountsState> = accountState(provider)
+
+    override suspend fun loadAccounts(provider: AccountProvider) {
+        accountReads += provider
+    }
+
+    val limits = MutableStateFlow<Map<SessionId, ChatLimit>>(emptyMap())
+    override fun limit(chatId: SessionId): Flow<ChatLimit?> = limits.map { it[chatId] }
+
+    /** Each move to another account, and what it comes to. */
+    val moves = mutableListOf<Pair<ChatLimit, AccountId>>()
+    var moveResult: suspend (ChatLimit, AccountId) -> MoveResult = { limit, to -> MoveResult.Moved(limit.alternatives.first { it.id == to }) }
+
+    override suspend fun goOn(chatId: SessionId, limit: ChatLimit, to: AccountId): MoveResult {
+        moves += limit to to
+        movingChats.update { it + (chatId to to) }
+        return moveResult(limit, to).also { movingChats.update { it - chatId } }
+    }
+
     private val switchFlows = mutableMapOf<String, MutableStateFlow<SwitchState>>()
     override val switchOutcomes = MutableSharedFlow<SwitchOutcome>(extraBufferCapacity = 8)
 
@@ -769,7 +799,7 @@ class FakeWorkspace(
     override fun switchState(chatId: SessionId): StateFlow<SwitchState> = switchFlow(chatId.value)
 
     override fun armSwitch(chatId: SessionId, target: SwitchTarget, gate: SwitchGateInputs): SwitchBlock? {
-        val block = gateOf(chatId, target, gate)?.takeUnless { it == SwitchBlock.TurnRunning }
+        val block = gateOf(chatId, target, gate)?.takeUnless { it.passes }
         switchFlow(chatId.value).value = if (block == null) SwitchState.Armed(target) else SwitchState.Idle
         return block
     }
@@ -787,7 +817,7 @@ class FakeWorkspace(
         switchSends += chatId.value to draft
         val block = gateOf(chatId, target, gate)
         if (block != null) {
-            if (block != SwitchBlock.TurnRunning) flow.value = SwitchState.Idle
+            if (!block.passes) flow.value = SwitchState.Idle
             switchOutcomes.tryEmit(SwitchOutcome.Refused(chatId, block))
             return
         }

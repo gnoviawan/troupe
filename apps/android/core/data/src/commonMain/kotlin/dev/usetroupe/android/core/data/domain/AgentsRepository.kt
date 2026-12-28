@@ -166,6 +166,9 @@ class AgentsRepository(
         signIns.update { it - start }
     }
 
+    /** No new chat joins [agent] from now on. */
+    internal fun retire(agent: AgentId) = retired.update { it + agent }
+
     /** Keeps [configId]'s live agents that match [which] for the chats they have: no new chat joins them. */
     fun retire(configId: String, which: (LiveAgent) -> Boolean) {
         val ids = _agents.value.filter { it.runs(configId) && which(it) }.map { it.id }

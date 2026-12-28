@@ -139,7 +139,19 @@ class AccountsRepositoryTest : PlatformTest() {
         h.accounts.load(claude)
 
         assertEquals(listOf("Personal", "Work", "Spare"), h.loaded().accounts.map { it.name })
-        assertEquals(AccountUsageStatus.NotChecked, h.loaded().accounts.first().usage)
+        assertEquals(AccountUsageStatus.Error, h.loaded().accounts.first().usage, "it says so, and not that nobody asked")
+    }
+
+    @Test
+    fun `a sign-in to the account in use keeps new chats off the agents with the old login`() = runTest(UnconfinedTestDispatcher()) {
+        val h = accountHost()
+        h.accounts.load(claude)
+        assertEquals(Fixtures.AGENT, h.agents.agentForConfig(claude.configId)?.id?.value)
+
+        h.accounts.signedIn(claude)
+
+        assertNull(h.agents.agentForConfig(claude.configId))
+        assertEquals(2, h.link.callsOf(claude.methods.listAccounts.type).size)
     }
 
     @Test

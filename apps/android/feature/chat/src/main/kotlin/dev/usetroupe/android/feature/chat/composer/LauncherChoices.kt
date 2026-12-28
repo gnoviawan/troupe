@@ -97,7 +97,7 @@ data class LauncherConnector(val id: String, val name: String, val logoUrl: Stri
 val ModelPickerState.launcherModes: List<LauncherMode>
     get() = modeOption?.choices.orEmpty().map { LauncherMode.of(agentId, it.value, it.name, it.description) }
 
-private val ModelPickerState.modeOption: AgentOption.Choice?
+internal val ModelPickerState.modeOption: AgentOption.Choice?
     get() = options.filterIsInstance<AgentOption.Choice>().firstOrNull { it.isMode }
 
 /** What the pill says of the model before Send. */
