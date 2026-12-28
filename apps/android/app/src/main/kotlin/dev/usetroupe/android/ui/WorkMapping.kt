@@ -143,6 +143,7 @@ object WorkMapping {
         val replies = model.items.filterIsInstance<TranscriptItem.AssistantText>().associateBy { it.key }
         val lastReplyKey = timeline.lastOrNull { it is TimelineItem.Message && it.message.role == MessageRole.Agent }?.key
         val statusLine = model.statusLine
+        val waiting = model.waitsForAnswer
         val lastUser = timeline.indexOfLast { it is TimelineItem.Message && it.message.role == MessageRole.User }
         val stoppedKey = if (model.stopped) timeline.drop(lastUser + 1).lastOrNull { it is TurnActivityItem }?.key else null
         return timeline.mapNotNull { item ->
@@ -176,7 +177,13 @@ object WorkMapping {
                 }
                 is TurnActivityItem -> TranscriptRow.AgentWork(
                     key = item.key,
-                    work = WorkTranscriptItem(item, activityParentTurn(timeline, item), statusLine.takeIf { item.active }, stopped = item.key == stoppedKey),
+                    work = WorkTranscriptItem(
+                        item,
+                        activityParentTurn(timeline, item),
+                        statusLine.takeIf { item.active },
+                        stopped = item.key == stoppedKey,
+                        waiting = item.active && waiting,
+                    ),
                 )
                 is TimelineItem.Tool, is TimelineItem.ThoughtGroup ->
                     TranscriptRow.AgentWork(item.key, WorkTranscriptItem(item, ParentTurn.Ended))

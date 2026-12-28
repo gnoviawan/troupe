@@ -96,9 +96,10 @@ fun WorkRow(
     statusLine: String? = null,
     narration: NarrationContent = PlainNarration,
     stopped: Boolean = false,
+    waiting: Boolean = false,
 ) {
     when (item) {
-        is TurnActivityItem -> TurnActivity(item, parentTurn, modifier, statusLine, narration, stopped)
+        is TurnActivityItem -> TurnActivity(item, parentTurn, modifier, statusLine, narration, stopped, waiting)
         is TimelineItem.Tool -> ToolCallCard(item.tool, modifier)
         is TimelineItem.ThoughtGroup -> ThoughtGroup(item.messages, isLiveTail = false, modifier = modifier)
         else -> Unit
@@ -110,7 +111,8 @@ fun WorkRow(
  * of them folded into one row as on the desktop ([RunLine]). Once the reply is there the turn folds to
  * "Worked for 4m 10s" over its summary, also when a step failed ([TurnFold]). A failed step of an ended
  * turn is a card in its run that says what failed and offers Retry and "Ask <agent> to fix". While its
- * steps scroll by, the turn's header stays at the list's top.
+ * steps scroll by, the turn's header stays at the list's top. An open turn that is [waiting] for an answer has no
+ * header: nothing works, and the chat's own header says who is asked.
  */
 @Composable
 fun TurnActivity(
@@ -120,10 +122,11 @@ fun TurnActivity(
     statusLine: String? = null,
     narration: NarrationContent = PlainNarration,
     stopped: Boolean = false,
+    waiting: Boolean = false,
 ) {
     val place = LocalTranscriptPlace.current
     val fold = rememberSaveable(item.key, saver = TurnFold.Saver) { TurnFold() }
-    fold.update(item.active, turnOpensItself(item, parentTurn)) { place?.atLiveEdge ?: true }
+    fold.update(item.active, turnOpensItself(item, parentTurn), waiting) { place?.atLiveEdge ?: true }
     val open = fold.open
     val asLive = fold.asLive
     val lines = remember(item.items, item.active, stopped, asLive) { stepLines(item.items, item.active, stopped, asLive) }
@@ -135,14 +138,15 @@ fun TurnActivity(
     val collapse = rememberCollapseState(open)
     val header = remember(item.key) { StickyHeader() }
     header.onFold(open, headTop = with(LocalDensity.current) { (ListTop + TurnPadding).roundToPx() })
-    if (open && place != null) DisposableEffect(place, item.key) { onDispose { place.headerGone(item.key) } }
+    val headed = !open || fold.headed
+    if (open && headed && place != null) DisposableEffect(place, item.key) { onDispose { place.headerGone(item.key) } }
 
     Column(modifier.fillMaxWidth().padding(vertical = TurnPadding)) {
         if (!open && !item.active && failures == 0) {
             WorkedLine(worked, onToggle = fold::toggle)
-        } else {
+        } else if (headed) {
             TurnHeader(
-                item = item,
+                item = if (waiting) item.copy(startedAt = null) else item,
                 open = open,
                 failures = failures,
                 summary = summary,

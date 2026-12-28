@@ -41,6 +41,7 @@ import dev.usetroupe.android.feature.chat.work.TranscriptWorkRow
 import dev.usetroupe.android.feature.chat.work.WorkEnvironment
 import dev.usetroupe.android.feature.chat.work.WorkMessage
 import dev.usetroupe.android.feature.chat.work.WorkToolCall
+import dev.usetroupe.android.feature.chat.work.WorkTranscriptItem
 import dev.usetroupe.android.feature.chat.work.agentText
 import dev.usetroupe.android.feature.chat.work.buildTimeline
 import dev.usetroupe.android.feature.chat.work.consolidateThoughtGroups
@@ -203,6 +204,30 @@ class TurnEndTest {
         composeRule.waitForIdle()
         text(REPLY).assertIsDisplayed()
         step(name).assertDoesNotExist()
+    }
+
+    // ---- a turn that waits for an answer -------------------------------------------------------
+
+    @Test
+    fun nothingCountsWhileTheTurnWaitsForAnAnswer() {
+        show(chat(turn(1, 2), active = true, waiting = true))
+        text("Working").assertDoesNotExist()
+        text("Worked").assertDoesNotExist()
+        step("check-1-2").assertIsDisplayed()
+        capture("waits-for-an-answer")
+        update(chat(turn(1, 2), active = true))
+        text("Working for").assertIsDisplayed()
+    }
+
+    @Test
+    fun aReaderWhoScrolledUpKeepsTheirPlaceWhenTheAgentAsks() {
+        show(chat(turn(1, 60), active = true))
+        drag(400)
+        val (name, before) = readingAt()
+        update(chat(turn(1, 60), active = true, waiting = true))
+        assertNear(before, topOf(step(name)))
+        text("Working for").assertDoesNotExist()
+        text("Working…").assertIsDisplayed()
     }
 
     // ---- the Working row while scrolling through a turn ----------------------------------------
@@ -463,11 +488,11 @@ class TurnEndTest {
         return Turn(messages, calls)
     }
 
-    private fun chat(vararg turns: Turn, active: Boolean = false): ChatTranscriptUiState {
+    private fun chat(vararg turns: Turn, active: Boolean = false, waiting: Boolean = false): ChatTranscriptUiState {
         val items = groupTurnActivity(consolidateThoughtGroups(buildTimeline(turns.flatMap { it.messages }, turns.flatMap { it.calls })), active)
         val work = workTranscriptRows(items).associateBy { it.key }
         val rows = items.mapNotNull { item ->
-            work[item.key] ?: (item as? TimelineItem.Message)?.message?.let { message ->
+            work[item.key]?.let { row -> row.copy(work = (row.work as WorkTranscriptItem).copy(waiting = active && waiting)) } ?: (item as? TimelineItem.Message)?.message?.let { message ->
                 val text = agentText(message)
                 if (message.role == MessageRole.User) TranscriptRow.User(item.key, item.key, text) else TranscriptRow.Assistant(item.key, item.key, text)
             }

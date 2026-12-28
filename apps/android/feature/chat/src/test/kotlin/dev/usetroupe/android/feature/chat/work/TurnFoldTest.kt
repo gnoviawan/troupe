@@ -106,6 +106,22 @@ class TurnFoldTest {
     }
 
     @Test
+    fun theWorkingRowLeavesWhileTheTurnWaitsButNotUnderAReader() {
+        fun TurnFold.see(turn: TurnActivityItem, waiting: Boolean) = apply { update(turn.active, turnOpensItself(turn, ParentTurn.Active), waiting) { atLiveEdge } }
+        val fold = TurnFold().see(live, waiting = true)
+        assertFalse(fold.headed)
+        assertTrue(fold.see(live, waiting = false).headed)
+
+        atLiveEdge = false
+        assertTrue(fold.see(live, waiting = true).headed)
+        atLiveEdge = true
+        assertFalse(fold.see(live, waiting = true).headed)
+        atLiveEdge = false
+        assertFalse(fold.see(live, waiting = false).headed)
+        assertTrue("an ended turn always says how long it took", fold.see(replied, waiting = false).headed)
+    }
+
+    @Test
     fun newStepsPushOldOnesOutOnlyWhileTheListFollows() {
         val window = StepWindow()
         assertEquals(20, window.hiddenSteps(count = 60, following = true))

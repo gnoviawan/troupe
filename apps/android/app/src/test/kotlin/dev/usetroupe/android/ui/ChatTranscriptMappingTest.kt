@@ -1,10 +1,13 @@
 package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.composer.SentAttachment
+import dev.usetroupe.android.core.data.domain.PermissionCard
 import dev.usetroupe.android.core.data.domain.SwitchMarker
+import dev.usetroupe.android.core.data.domain.TranscriptFold
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.design.AgentLogoSpec
+import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.ToolCallStatus
@@ -20,6 +23,7 @@ import dev.usetroupe.android.feature.chat.work.TimelineItem
 import dev.usetroupe.android.feature.chat.work.TurnActivityItem
 import dev.usetroupe.android.feature.chat.work.WorkTranscriptItem
 import dev.usetroupe.android.feature.chat.work.agentText
+import dev.usetroupe.android.feature.chat.work.turnHeaderLabel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -103,6 +107,41 @@ class ChatTranscriptMappingTest {
         assertFalse(running.rows.filterIsInstance<TranscriptRow.Assistant>().any { it.retryOffered })
         assertFalse(running.editEnabled)
     }
+
+    /** A chat opened from Home in the middle of a turn: its text is all from the history, and only the computer says that it works. */
+    @Test
+    fun aChatTheComputerWorksOnReadsAsWorkingAndOffersNothingOfAFinishedTurn() {
+        val opened = settled.copy(items = listOf(prompt("t1", 1, "Add a rate limit.", atMs = 60_000), reply(2, "I will count those by address.")))
+        val works = map(TranscriptFold.hostActivity(opened, works = true))
+        assertEquals("no reply row, so no Copy and no Retry", 0, works.rows.count { it is TranscriptRow.Assistant })
+        assertFalse(works.rows.filterIsInstance<TranscriptRow.User>().single().retryOffered)
+        assertFalse(works.editEnabled)
+        val turn = works.work()
+        assertTrue(turn.active)
+        assertEquals("Working for 2m 13s", turnHeaderLabel(turn.active, turn.startedAt, turn.durationMs, nowMs = 193_000))
+
+        val over = map(TranscriptFold.hostActivity(TranscriptFold.hostActivity(opened, works = true), works = false))
+        assertTrue(over.rows.filterIsInstance<TranscriptRow.Assistant>().single().retryOffered)
+        assertTrue(over.editEnabled)
+    }
+
+    @Test
+    fun aRunningTurnWhosePromptIsNotLoadedHasNoTime() {
+        val opened = settled.copy(items = listOf(reply(80, "Still at it.").copy(atMs = 190_000)))
+        val turn = map(TranscriptFold.hostActivity(opened, works = true)).work()
+        assertEquals("Working…", turnHeaderLabel(turn.active, turn.startedAt, turn.durationMs, nowMs = 193_000))
+    }
+
+    @Test
+    fun aTurnThatWaitsForAnAnswerSaysSoAndThinksNothing() {
+        val card = PermissionCard(requestId = "p1", sessionId = SessionId("c1"), agentId = AgentId("a1"), title = "rm -rf dist", kind = ToolKind.Execute, options = emptyList(), toolCallId = null)
+        val asked = map(justSent.copy(restoredPermissions = listOf(card)))
+        assertNull(asked.thinking)
+        assertTrue(((asked.rows.last() as TranscriptRow.AgentWork).work as WorkTranscriptItem).waiting)
+        assertFalse(((map(justSent.copy(items = justSent.items + reply(4, "On it"))).rows.last() as TranscriptRow.AgentWork).work as WorkTranscriptItem).waiting)
+    }
+
+    private fun ChatTranscriptUiState.work() = ((rows.last() as TranscriptRow.AgentWork).work as WorkTranscriptItem).item as TurnActivityItem
 
     @Test
     fun anOlderReplyDoesNotOfferRetryForANewerPrompt() {
