@@ -116,7 +116,7 @@ fn a_group_is_only_known_where_the_host_names_it() {
 }
 
 #[test]
-fn only_an_ai_known_to_do_things_unasked_counts_as_one() {
+fn an_ai_acts_unasked_when_it_is_known_to_or_when_nothing_holds_it() {
     let host = host();
     let on = |id: &str, brain: Value, free: bool| {
         let approvals = if free { "allowAll" } else { "askFirst" };
@@ -128,7 +128,8 @@ fn only_an_ai_known_to_do_things_unasked_counts_as_one() {
     assert!(!on("sari", assistant(), false), "only its own word, which is no warning");
     assert!(on("leo", assistant(), false), "the host has another mode for it");
     assert!(!on("mia", assistant(), false), "not known");
-    assert!(!on("mia", assistant(), true), "nothing is known of it without asking either");
+    assert!(!on("mia", assistant(), true), "the mode it keeps asks");
+    assert!(on("mia", json!({"agentId": "claude-acp"}), true), "its own settings may start it in any mode");
     assert!(on("mia", json!({"agentId": "opencode"}), true), "it has no mode that asks");
     assert!(on("mia", json!({"agentId": "claude-acp", "mode": "acceptEdits"}), true), "the mode it keeps acts unasked");
     assert!(acts_unasked(None, &member(json!({"agentId": "claude-acp", "mode": "acceptEdits"}))), "an older host");

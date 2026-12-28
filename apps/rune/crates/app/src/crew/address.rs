@@ -258,7 +258,7 @@ impl State {
             Place::People => "Back to Crew",
             Place::Schedule => "Back to Schedule",
             Place::Activity => "Back to Activity",
-            Place::Done => "Back to Done on their own",
+            Place::Done => "Back to Done without asking",
             Place::Member { about: false, .. } | Place::Chat(_) => "Back to the chat",
             Place::Group { about: false, .. } => "Back to the group",
             Place::Member { .. } => "Back to About",
