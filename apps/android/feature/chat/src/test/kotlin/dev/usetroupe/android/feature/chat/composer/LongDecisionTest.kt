@@ -77,7 +77,7 @@ class LongDecisionTest {
     private var composer by mutableStateOf(ComposerFakes.approval)
     private val events = mutableListOf<ComposerEvent>()
 
-    private fun show(state: ComposerUiState, dark: Boolean = true, work: ChatWorkUiState = ChatWorkUiState()) {
+    private fun show(state: ComposerUiState, dark: Boolean = true, work: ChatWorkUiState = ChatWorkUiState(), reduced: Boolean = true) {
         composer = state
         val onEvent: (ComposerEvent) -> Unit = {
             events += it
@@ -85,7 +85,7 @@ class LongDecisionTest {
         }
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                TroupeTheme(dark = dark, reducedMotion = true) { Screen(onEvent, work) }
+                TroupeTheme(dark = dark, reducedMotion = reduced) { Screen(onEvent, work) }
             }
         }
     }
@@ -490,18 +490,63 @@ class LongDecisionTest {
         composeRule.onNodeWithText("Which colour?").assertIsDisplayed()
     }
 
+    /** Twelve choices with the recommended one under the fold. */
+    private val outOfSight = List(12) { QuestionOption("o$it", if (it == 10) "Choice 11 (Recommended)" else "Choice ${it + 1}") }
+        .let { ComposerFakes.working.copy(question = AgentQuestion("q1", listOf(QuestionStep("Which footer?", it).preselect()))) }
+
+    private fun aPickOutOfSight(reduced: Boolean) {
+        show(outOfSight, reduced = reduced)
+        val pick = composeRule.onNodeWithText("Choice 11")
+        val answer = composeRule.onNodeWithText("Answer")
+        pick.assertIsNotDisplayed()
+        SystemClock.sleep(500)
+        answer.performClick()
+        composeRule.waitForIdle()
+        val fade = scrollIn("question-card").getUnclippedBoundsInRoot().bottom - 34.dp
+        val bottom = pick.assertIsDisplayed().getUnclippedBoundsInRoot().bottom
+        assertTrue("$bottom is over the fade at $fade", bottom <= fade + 1.dp)
+
+        answer.performClick()
+        assertEquals("the second tap of a double tap sends nothing", emptyList<ComposerEvent>(), events)
+        SystemClock.sleep(500)
+        answer.performClick()
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.Question(QuestionEvent.Submit)), events)
+    }
+
     @Test
-    fun aPickTheReaderHasNotSeenIsShownBeforeItIsSent() {
-        val options = List(12) { QuestionOption("o$it", if (it == 10) "Choice 11 (Recommended)" else "Choice ${it + 1}") }
-        show(ComposerFakes.working.copy(question = AgentQuestion("q1", listOf(QuestionStep("Which footer?", options).preselect()))))
-        composeRule.onNodeWithText("Choice 11").assertIsNotDisplayed()
+    fun aPickTheReaderHasNotSeenIsShownBeforeItIsSent() = aPickOutOfSight(reduced = false)
+
+    @Test
+    fun aPickTheReaderHasNotSeenIsShownBeforeItIsSentWithoutAnimations() = aPickOutOfSight(reduced = true)
+
+    @Test
+    fun theAnswerButtonSaysWhatItSends() {
+        show(outOfSight)
+        fun says(state: String) = composeRule.onNodeWithText("Answer").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state))
+        says("Picked: Choice 11. The first tap shows it.")
         SystemClock.sleep(500)
         composeRule.onNodeWithText("Answer").performClick()
         composeRule.waitForIdle()
-        assertEquals(emptyList<ComposerEvent>(), events)
-        composeRule.onNodeWithText("Choice 11").assertIsDisplayed()
-        composeRule.onNodeWithText("Answer").performClick()
-        assertEquals(listOf<ComposerEvent>(ComposerEvent.Question(QuestionEvent.Submit)), events)
+        says("Picked: Choice 11")
+    }
+
+    @Test
+    fun aQuestionThatTakesOnlyWordsHasNoAnswerButton() {
+        show(ComposerFakes.working.copy(question = AgentQuestion("q1", listOf(QuestionStep("What is the new name?", emptyList(), allowFreeText = true).preselect()))))
+        composeRule.onNodeWithText("Skip").assertIsDisplayed()
+        composeRule.onNodeWithText("Answer").assertDoesNotExist()
+    }
+
+    @Test
+    fun oneQuestionDark() {
+        show(ComposerFakes.working.copy(question = ComposerFakes.questionSingle))
+        capture("d-question-one", dark = true)
+    }
+
+    @Test
+    fun oneQuestionLight() {
+        show(ComposerFakes.working.copy(question = ComposerFakes.questionSingle), dark = false)
+        capture("d-question-one", dark = false)
     }
 
     @Test
