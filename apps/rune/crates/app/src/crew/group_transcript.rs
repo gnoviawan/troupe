@@ -43,7 +43,7 @@ pub(super) struct Page<'a> {
     /// The hand-offs of a member's own chat, drawn in that chat.
     pub own: bool,
     /// The talk's key, which its scroller and its Copy buttons have.
-    talk: String,
+    pub talk: String,
     /// The turn with the last answer, on a phone.
     pub last: Option<String>,
     /// Markdown hooks by the chat a member wrote in: its files and images are that chat's.
@@ -256,7 +256,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
 
     let session = page.talk.clone();
     let (at_end, top) = (session.clone(), group.id.clone());
-    let list = col()
+    let list = super::card_places::scrolls(col(), &session)
         .key(ui::chat::scroll_key(&session))
         .w_full()
         .h_full()
@@ -400,7 +400,7 @@ fn stray(p: &Page, request: &ApprovalRequest) -> El {
                 .min_w(0.0)
                 .gap(10.0)
                 .child(text(name).font(p.small(500.0)).color(p.t.colors.foreground))
-                .child(super::approval_card::turn_card(p.s, p.t, request, p.phone)),
+                .child(super::approval_card::turn_card(p.s, p.t, request, p.phone, &p.talk)),
         )
 }
 

@@ -32,7 +32,7 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     }
     // One at a time, as in a chat: the next takes its place, so no answer moves another card.
     let requests = p.s.turn_requests(turn).filter(|r| !r.is_pending() || p.s.crew_turn_shows(r));
-    let requests = requests.map(|r| super::approval_card::turn_card(p.s, p.t, r, p.phone));
+    let requests = requests.map(|r| super::approval_card::turn_card(p.s, p.t, r, p.phone, &p.talk));
     parts.extend(requests);
     if let Some(asks) = p.s.turn_question(turn) {
         parts.push(question(p, turn, asks));
@@ -261,5 +261,5 @@ fn question(p: &Page, turn: &Turn, asks: &Question) -> El {
             .child(note(p, format!("Some of this question is only in {}'s chat.", turn.member_name)))
             .children(p.open_chat(turn))
     });
-    card.view(p.s, p.t, cut)
+    super::card_places::stands(card.view(p.s, p.t, cut), &p.talk, &asks.question_id)
 }

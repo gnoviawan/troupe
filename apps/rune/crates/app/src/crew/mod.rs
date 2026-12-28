@@ -80,6 +80,8 @@ pub use box_scenes::{
     group_take_back_scene, group_words_back_scene, member_queued_scene, stopped_details_scene, stopped_failed_scene,
     stopped_model_gone_scene, stopped_scene, stopped_signed_out_scene,
 };
+mod card_places;
+pub(crate) use card_places::{scrolls as scrolls_cards, stands as stands_as_card};
 mod chat_wait;
 pub(crate) use chat_wait::instead_of_chat;
 mod code_chat;

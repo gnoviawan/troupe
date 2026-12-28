@@ -253,7 +253,7 @@ pub fn view(
     // Nothing that holds a card grows or fades: it and the rows by it take their places at once.
     let content = if ui::workspace::swapped("crew-chat-asks", format!("{session} {asks} {over:?}")) { content.instant_changes() } else { content };
     let id = session.to_owned();
-    let list = col()
+    let list = super::card_places::scrolls(col(), session)
         .key(ui::chat::scroll_key(session))
         .w_full()
         .h_full()

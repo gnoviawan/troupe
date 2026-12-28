@@ -102,7 +102,7 @@ fn permission_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool)
     // A teammate's request is the crew's card here too, also over a question in the composer's place.
     if let Some(card) = crate::crew::approval_dock_card(s, t, session_id, phone) {
         // In a window too short for it the card scrolls.
-        let dock = col().key(format!("crew-approval-dock-{session_id}")).w_full().shrink().min_h(0.0);
+        let dock = crate::crew::scrolls_cards(col(), session_id).key(format!("crew-approval-dock-{session_id}")).w_full().shrink().min_h(0.0);
         return Some(dock.scroll(rune::ScrollSpec { stick_bottom: false }).child(card).thin_bar(t));
     }
     let request = permission_request(s, session_id)?;
@@ -121,7 +121,8 @@ fn permission_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool)
     let note = asker(s, session_id).and_then(|name| always_note(t, request, name, phone));
     let after = crews.then(|| crate::crew::after_approval_prompt(s, t, &request.request_id, phone)).flatten();
     // The one card that gives way in a window too short for it: its details scroll.
-    Some(col().key(format!("permission-dock-{session_id}")).w_full().shrink().min_h(0.0).child(card).children(note).children(after))
+    let dock = col().key(format!("permission-dock-{session_id}")).w_full().shrink().min_h(0.0).child(card).children(note).children(after);
+    Some(if crews { crate::crew::stands_as_card(dock, session_id, &request.request_id) } else { dock })
 }
 
 /// Under a teammate's request that offers an "Always": that answer is the AI's own to keep, and is
