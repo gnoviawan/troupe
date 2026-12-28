@@ -152,8 +152,8 @@ fn in_notes(s: &State, look: Look, chat: &str, turn: &str, placed: impl Fn(&str)
     }
     // What may be a password is not behind a press.
     let open = toggled != first.secret;
-    // What holds for all that is still in the notes is said once.
-    let there = changes.iter().filter(|change| !change.undone && change.kind != Kind::Removed);
+    // What holds for all that is in the notes now is said once.
+    let there = changes.iter().filter(|change| change.kind == Kind::Changed || change.undone == (change.kind == Kind::Removed));
     let mut kept: Vec<Option<String>> = there.map(|change| kept_words(s, &change.only_in)).collect();
     kept.dedup();
     let all = if let [all] = kept.as_slice() { all.clone() } else { None };
