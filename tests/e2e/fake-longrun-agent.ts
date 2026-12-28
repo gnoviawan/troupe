@@ -100,7 +100,11 @@
  *   options), `[ASK:question]` or `[ASK:elicitation]` sends the matching
  *   agent-to-client request. When the client answers, the agent streams one
  *   chunk `[ANSWERED <kind> <outcome>]` (outcome: the chosen optionId, the
- *   chosen values, the elicitation action, or `cancelled`).
+ *   chosen values, the elicitation action, or `cancelled`). `[ASK:plan]` is a
+ *   permission request to leave plan mode, with a six-step plan as its input.
+ *
+ * `[QUIET]` with `[DURATION:n]` (Android steer flow): the turn stays open and
+ * writes nothing by itself, so a message steered into it stays on the screen.
  *
  * Mobile approval edge states suite (additive): every `[ASK:<kind>]` accepts
  * an optional delay, `[ASK:<kind>:<seconds>]`, so the request can reach a chat
@@ -257,6 +261,8 @@ interface InFlight {
   awaitingElicitation?: boolean
   /** `[SUBAGENTS]` turns run on their own timers, not the chunk clock. */
   scripted?: boolean
+  /** `[QUIET]`: no chunks on the clock. */
+  quiet?: boolean
   /** `[TOOL_AT_END]`: the tool call that runs over the turn's last seconds. */
   toolAtEnd?: { callId: string; started: boolean; status: 'completed' | 'failed' }
 }
@@ -623,10 +629,16 @@ function reportUsage(sessionId: string): void {
   update(70_000, { cost: { amount: 0.0421, currency: 'USD' } })
 }
 
-type AskKind = 'permission' | 'permission-none' | 'question' | 'elicitation' | 'elicitation-boolean'
+type AskKind =
+  | 'permission'
+  | 'permission-none'
+  | 'plan'
+  | 'question'
+  | 'elicitation'
+  | 'elicitation-boolean'
 
 const ASK_MARKER =
-  /\[ASK:(permission-none|permission|question|elicitation-boolean|elicitation)(?::(\d+(?:\.\d+)?))?\]/
+  /\[ASK:(permission-none|permission|plan|question|elicitation-boolean|elicitation)(?::(\d+(?:\.\d+)?))?\]/
 
 /** The agent-to-client request an `[ASK:<kind>]` marker asks for, else null. */
 function askKind(prompt: JsonValue | undefined): AskKind | null {
@@ -643,6 +655,19 @@ function askDelaySeconds(prompt: JsonValue | undefined): number {
 /** Outstanding agent-to-client requests, keyed by the id this agent minted. */
 const pendingAsks = new Map<string, { sessionId: string; kind: AskKind }>()
 let nextAskId = 1
+
+const PLAN_TEXT = [
+  '# Rate limit the upload route',
+  '',
+  '1. Add a token bucket per user',
+  '2. Return 429 with a retry time',
+  '3. Read the limit from the config',
+  '4. Cover the burst case in tests',
+  '5. Count requests without a user by address',
+  '6. Write one line in the changelog',
+  '',
+  'Nothing else in the route changes.'
+].join('\n')
 
 function ask(sessionId: string, kind: AskKind): void {
   const id = `fake-ask-${nextAskId++}`
@@ -669,6 +694,25 @@ function ask(sessionId: string, kind: AskKind): void {
                 { optionId: 'allow-always', name: 'Always allow', kind: 'allow_always' },
                 { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' }
               ]
+      })
+      break
+    case 'plan':
+      // A request to leave plan mode as claude-agent-acp 0.120.1 sends it: the plan is the tool's input.
+      send('session/request_permission', {
+        sessionId,
+        toolCall: {
+          toolCallId: `fake-perm-${id}`,
+          title: 'Ready to code?',
+          kind: 'switch_mode',
+          status: 'pending',
+          rawInput: { plan: PLAN_TEXT }
+        },
+        options: [
+          { optionId: 'exit-plan-auto', name: 'Yes, and use auto mode', kind: 'allow_always' },
+          { optionId: 'exit-plan-bypass', name: 'Yes, and bypass permissions', kind: 'allow_always' },
+          { optionId: 'exit-plan-default', name: 'Yes, manually approve edits', kind: 'allow_once' },
+          { optionId: 'reject', name: 'No, keep planning', kind: 'reject_once' }
+        ]
       })
       break
     case 'question':
@@ -1570,7 +1614,7 @@ function tick(): void {
       continue
     }
     // The tool call holds the turn's last seconds: the next text is the `[DONE …]` reply.
-    if (tool?.started) continue
+    if (tool?.started || inFlight.quiet) continue
     inFlight.chunks++
     const idx = inFlight.chunks
     notify('session/update', {
@@ -1770,6 +1814,7 @@ function handle(msg: JsonRpcMessage): void {
         chunks: 0,
         durationSec: durationSeconds(p.prompt),
         awaitingElicitation: elicit,
+        quiet: promptText(p.prompt).includes('[QUIET]'),
         toolAtEnd: toolAtEnd(p.prompt)
       })
       if (elicit) {

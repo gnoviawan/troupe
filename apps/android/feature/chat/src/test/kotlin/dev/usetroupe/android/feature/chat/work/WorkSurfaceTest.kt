@@ -3,13 +3,10 @@ package dev.usetroupe.android.feature.chat.work
 import dev.usetroupe.android.core.model.BackgroundCommand
 import dev.usetroupe.android.core.model.BackgroundCommandState
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The live strip's counts and the Work sheet's tabs (mockup `chat-working`, `d-plan`, `d-subagent-detail`). */
+/** The words of the line over the input, and what the Work sheet shows (mockups `c-work`, `t-work`). */
 class WorkSurfaceTest {
     private val plan = listOf(
         PlanItem("a", PlanStatus.Completed),
@@ -17,10 +14,11 @@ class WorkSurfaceTest {
         PlanItem("c", PlanStatus.InProgress),
         PlanItem("d", PlanStatus.Pending),
     )
+    private val files = ChangesUiState(listOf(ChangedFile("a.ts", "", added = 12, removed = 1), ChangedFile("b.ts", "", added = 1, unseen = true)))
 
     private fun subagent(id: String, status: SubagentStatus) = SubagentRowState(id, id, status)
 
-    private fun command(id: String, state: BackgroundCommandState) = BackgroundCommand(id, id, "run $id", 0, state)
+    private fun command(id: String, state: BackgroundCommandState) = BackgroundRow(BackgroundCommand(id, id, "run $id", 0, state))
 
     @Test
     fun planCountsTheStepInProgressThenTheSettledOnes() {
@@ -30,147 +28,94 @@ class WorkSurfaceTest {
         val cancelled = plan.map { it.copy(status = PlanStatus.Cancelled) }
         assertEquals(PlanProgress(step = 4, total = 4, done = 4), planProgress(cancelled))
         assertNull(planProgress(emptyList()))
+        assertEquals("Step 3 of 4", planWords(planProgress(plan)!!))
+        assertEquals("2 of 4 done", planWords(planProgress(waiting)!!))
     }
 
     @Test
-    fun theStripCountsEachSegmentAndMarksWhatRuns() {
-        val strip = liveStrip(
+    fun theShortPlanIsTheStepInProgressWithItsNeighbours() {
+        fun shown(active: Int, of: Int = 30) =
+            shortPlan(List(of) { PlanItem("$it", if (it < active) PlanStatus.Completed else if (it == active) PlanStatus.InProgress else PlanStatus.Pending) }).map { it.content }
+        assertEquals(listOf("0", "1", "2"), shown(0))
+        assertEquals(listOf("14", "15", "16"), shown(15))
+        assertEquals(listOf("27", "28", "29"), shown(29))
+        assertEquals("all of it is done", listOf("27", "28", "29"), shown(30))
+        assertEquals(listOf("0", "1"), shown(1, of = 2))
+        assertEquals("the next one to do when none is in progress", listOf("b", "d", "e"), shortPlan(plan.filter { it.content != "c" } + PlanItem("e", PlanStatus.Pending)).map { it.content })
+    }
+
+    @Test
+    fun theRunningTurnSaysItsStepItsTimeAndWhatItChanged() {
+        val state = ChatWorkUiState(
             status = StripStatus.Working("Running tests"),
-            changes = ChangesUiState(
-                listOf(
-                    ChangedFile("a.ts", "", added = 12, removed = 1),
-                    ChangedFile("b.ts", "", added = 1, unseen = true),
-                ),
-            ),
-            subagents = listOf(subagent("s1", SubagentStatus.Running), subagent("s2", SubagentStatus.Done)),
-            background = listOf(command("x1", BackgroundCommandState.Running), command("x2", BackgroundCommandState.Ended)),
+            working = WorkingLine("Step 3 of 6", sinceMs = 1_000, files = 3, added = 42, removed = 7),
+            subagents = listOf(subagent("s1", SubagentStatus.Running), subagent("s2", SubagentStatus.Running), subagent("s3", SubagentStatus.Done)),
+            changes = files,
         )
-        assertEquals(ChangesCount(files = 2, added = 13, removed = 1, unseen = true), strip.changes)
-        assertEquals(SegmentCount(2, running = true), strip.subagents)
-        assertEquals(SegmentCount(2, running = true), strip.background)
-        assertEquals("Running tests", strip.statusText)
-        assertTrue(strip.visible)
-        assertEquals(
-            "Running tests. 2 subagents, running. 2 background commands, running. 2 changed files, new",
-            strip.label,
-        )
+        val line = state.workLine()!!
+        assertEquals(WorkLine("Step 3 of 6", sinceMs = 1_000, files = 3, added = 42, removed = 7, subagents = 2, tab = WorkTab.Subagents), line)
+        assertEquals("Step 3 of 6, 2 subagents, 3 files changed", line.label)
+        assertEquals("one second later it is the same line", line, state.copy(nowMs = 2_000).workLine())
     }
 
     @Test
-    fun anIdleChatShowsOnlyItsSegmentsAndNothingWhenThereIsNothingToCount() {
-        val strip = liveStrip(StripStatus.Idle, ChangesUiState(listOf(ChangedFile("a.ts", "", 3))), listOf(subagent("s", SubagentStatus.Done)), emptyList())
-        assertNotNull(strip.changes)
-        assertTrue("the segments still open the Work sheet after the turn", strip.visible)
-        assertNull("no word, no spinner", strip.statusText)
-        assertFalse(liveStrip(StripStatus.Idle, ChangesUiState(), emptyList(), emptyList()).visible)
-        assertFalse("a quick chat's hidden changes do not count", liveStrip(StripStatus.Idle, ChangesUiState(listOf(ChangedFile("a.ts", "", 3)), hidden = true), emptyList(), emptyList()).visible)
+    fun aFailedStepAndAChatWithNothingToSay() {
+        assertEquals(WorkTone.Failed, ChatWorkUiState(status = StripStatus.Failed("bun run lint failed")).workLine()?.tone)
+        assertNull(ChatWorkUiState().workLine())
+        assertNull("a quick chat's changes do not count", ChatWorkUiState(changes = files.copy(hidden = true)).workLine())
     }
 
     @Test
-    fun aFailedStepKeepsTheStripUp() {
-        assertTrue(liveStrip(StripStatus.Failed("bun run lint failed"), ChangesUiState(), emptyList(), emptyList()).visible)
+    fun afterTheTurnItSaysWhatRunsElseWhatThereIsToLookAt() {
+        val done = subagent("s", SubagentStatus.Done)
+        val ended = command("x", BackgroundCommandState.Ended)
+        fun words(state: ChatWorkUiState) = state.workLine()!!.let { Triple(it.text, it.tone, it.tab) }
+        val full = ChatWorkUiState(changes = files, subagents = listOf(done), background = listOf(ended))
+        assertEquals(Triple("Subagents working", WorkTone.Running, WorkTab.Subagents), words(full.copy(subagents = listOf(subagent("s", SubagentStatus.Running)))))
+        assertEquals(Triple("1 command running", WorkTone.Running, WorkTab.Background), words(full.copy(background = listOf(command("x", BackgroundCommandState.Running)))))
+        assertEquals(Triple("2 files changed", WorkTone.Quiet, WorkTab.Changes), words(full))
+        assertEquals(Triple("1 subagent", WorkTone.Quiet, WorkTab.Subagents), words(full.copy(changes = ChangesUiState())))
+        assertEquals(Triple("1 command", WorkTone.Quiet, WorkTab.Background), words(ChatWorkUiState(background = listOf(ended))))
     }
 
     @Test
-    fun aQuickChatHasNoChangesSegmentOrTab() {
-        val strip = liveStrip(StripStatus.Working("Editing"), ChangesUiState(listOf(ChangedFile("a.ts", "", 1)), hidden = true), emptyList(), emptyList())
-        assertNull(strip.changes)
+    fun behindARequestItSaysOnlyWhatThereIsToLookAt() {
+        val line = WorkLine("Step 3 of 6", sinceMs = 1_000, files = 3, added = 42, removed = 7, subagents = 2, tab = WorkTab.Subagents)
+        val rest = line.atRest()!!
+        assertEquals(WorkLine("3 files changed", WorkTone.Quiet, files = 3, added = 42, removed = 7, tab = WorkTab.Changes), rest)
+        assertEquals("3 files changed", rest.label)
+        assertEquals("2 subagents", line.copy(files = 0).atRest()?.text)
+        assertNull(WorkLine("Working").atRest())
+    }
+
+    @Test
+    fun aQuickChatHasNoChangesTab() {
         assertEquals(listOf(WorkTab.Subagents, WorkTab.Background), workTabs(changesHidden = true))
-        assertEquals(listOf(WorkTab.Changes, WorkTab.Subagents, WorkTab.Background), workTabs(changesHidden = false))
+        assertEquals(WorkTab.entries, workTabs(changesHidden = false))
+        assertEquals(WorkSheet(open = true, tab = WorkTab.Subagents), WorkSheet().openOn(WorkTab.Changes, workTabs(changesHidden = true)))
     }
 
     @Test
-    fun anIdleStripSaysWhatStillRunsInShortWords() {
-        val background = liveStrip(StripStatus.Idle, ChangesUiState(), emptyList(), listOf(command("x1", BackgroundCommandState.Running)))
-        assertTrue(background.visible)
-        assertEquals(STRIP_WORD_BACKGROUND, background.statusText)
-        val subagents = liveStrip(StripStatus.Idle, ChangesUiState(), listOf(subagent("s", SubagentStatus.Running)), emptyList())
-        assertEquals(STRIP_WORD_SUBAGENTS, subagents.statusText)
-        listOf(STRIP_WORD_BACKGROUND, STRIP_WORD_SUBAGENTS).forEach { assertTrue("$it fits the strip", it.length <= 18) }
-        assertEquals("the short word when it does not fit beside three segments", STRIP_WORD_WAITING, subagents.shortStatusText)
-        assertNull("In background is short already", background.shortStatusText)
-        assertEquals(STRIP_WORD_WAITING, LiveStrip(StripStatus.Working("2 subagents working", short = STRIP_WORD_WAITING)).shortStatusText)
-        assertNull(LiveStrip(StripStatus.Working("Running tests")).shortStatusText)
-    }
-
-    @Test
-    fun aSubagentScreenAlwaysShowsTheParentSegment() {
-        val strip = liveStrip(StripStatus.Idle, ChangesUiState(), emptyList(), emptyList(), parent = "Fix the flaky login test")
-        assertTrue(strip.visible)
-        assertEquals("Fix the flaky login test", strip.parent)
-    }
-
-    @Test
-    fun theStripIgnoresTheClock() {
-        val state = WorkFakes.chatWorking.state
-        assertEquals(state.strip, state.copy(nowMs = state.nowMs + 1_000).strip)
-    }
-
-    @Test
-    fun eachSegmentOpensItsOwnTab() {
-        val strip = WorkFakes.chatWorking.state.strip
-        val tabs = WorkTab.entries
-        val closed = WorkSheet()
-        assertEquals(WorkSheet(open = true, tab = WorkTab.Changes), closed.onTap(StripTap.Changes, strip, tabs))
-        assertEquals(WorkSheet(open = true, tab = WorkTab.Subagents), closed.onTap(StripTap.Subagents, strip, tabs))
-        assertEquals(WorkSheet(open = true, tab = WorkTab.Background), closed.onTap(StripTap.Background, strip, tabs))
-    }
-
-    @Test
-    fun theStatusOpensTheTabThatExplainsIt() {
-        val tabs = WorkTab.entries
-        val sheet = WorkSheet()
-        val changes = ChangesCount(1, 1, 0, false)
-        assertEquals(WorkTab.Subagents, sheet.onTap(StripTap.Status, LiveStrip(StripStatus.Working("x"), changes = changes, subagents = SegmentCount(1, true)), tabs).tab)
-        assertEquals(WorkTab.Background, sheet.onTap(StripTap.Status, LiveStrip(StripStatus.Idle, changes = changes, background = SegmentCount(1, true)), tabs).tab)
-        assertEquals(WorkTab.Changes, sheet.onTap(StripTap.Status, LiveStrip(StripStatus.Working("x"), changes = changes), tabs).tab)
-        assertEquals(WorkTab.Background, sheet.onTap(StripTap.Status, LiveStrip(StripStatus.Failed("lint failed")), tabs).tab)
-    }
-
-    @Test
-    fun aTabTheChatLacksFallsBackToTheFirst() {
-        val tabs = workTabs(changesHidden = true)
-        assertEquals(WorkTab.Subagents, WorkSheet().onTap(StripTap.Changes, LiveStrip(), tabs).tab)
-        assertEquals(WorkSheet(open = true, tab = WorkTab.Subagents), WorkSheet().openOn(WorkTab.Changes, tabs))
-    }
-
-    @Test
-    fun selectingAndClosingKeepTheTab() {
-        val open = WorkSheet(open = true, tab = WorkTab.Changes).select(WorkTab.Background)
-        assertEquals(WorkSheet(open = true, tab = WorkTab.Background), open)
-        assertEquals(WorkSheet(open = false, tab = WorkTab.Background), open.close())
+    fun aPageOfTheSheetComesBackToItsTab() {
+        val open = WorkSheet().openOn(WorkTab.Changes, WorkTab.entries).select(WorkTab.Background)
+        assertEquals(WorkSheet(open = true, tab = WorkTab.Background, page = WorkPage.Plan), open.show(WorkPage.Plan))
+        assertEquals(open, open.show(WorkPage.Plan).back())
+        assertEquals("closed, it keeps its tab", WorkSheet(open = false, tab = WorkTab.Background), open.close())
+        assertNull("opened again it starts at its tabs", open.show(WorkPage.Discard).close().openOn(WorkTab.Changes, WorkTab.entries).page)
     }
 
     @Test
     fun eachTabCountsItsRows() {
         val state = WorkFakes.backgroundV2
-        assertEquals(3, state.tabCount(WorkTab.Changes))
-        assertEquals(2, state.tabCount(WorkTab.Subagents))
-        assertEquals(3, state.tabCount(WorkTab.Background))
+        assertEquals(listOf(3, 2, 3), WorkTab.entries.map(state::tabCount))
         assertNull(ChatWorkUiState().tabCount(WorkTab.Changes))
-    }
-
-    @Test
-    fun theChangesHeadingSaysWhereTheListCameFrom() {
-        assertEquals("This chat · 3 files, not committed", changesHeading(WorkFakes.gitChanges.changes))
-        assertEquals("This chat · 1 file", changesHeading(ChangesUiState(listOf(ChangedFile("a.ts", "")))))
-        assertTrue(discardQuestion(3).startsWith("Discard changes in 3 files?"))
+        assertEquals("Discard changes in 3 files?", discardQuestion(3))
     }
 
     @Test
     fun aBackgroundRowSaysHowItEndedInWords() {
         val rows = WorkFakes.backgroundV2.background
-        val now = WorkFakes.NOW
         assertEquals(listOf(CommandOutcome.Running, CommandOutcome.Passed, CommandOutcome.Failed), rows.map { it.outcome() })
-        assertEquals("4m 00s", rows[0].detail(now))
-        assertEquals("Passed · exit 0 · 38s", rows[1].detail(now))
-        assertEquals("Failed · exit 1 · 6s", rows[2].detail(now))
-    }
-
-    @Test
-    fun thePlanDockNamesTheStepInProgress() {
-        assertEquals("3 of 4", planHeader(planProgress(plan)!!))
-        assertEquals("c", planCurrent(plan)?.content)
-        assertEquals("d", planCurrent(plan.map { if (it.status == PlanStatus.InProgress) it.copy(status = PlanStatus.Completed) else it })?.content)
+        assertEquals(listOf("Running, 4m 00s", "Passed, 38s", "Failed, exit 1, 6s"), rows.map { it.detail(WorkFakes.NOW) })
     }
 }

@@ -32,6 +32,7 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerFakes
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
+import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
 import dev.usetroupe.android.feature.chat.composer.ComposerUiState
 import dev.usetroupe.android.feature.chat.work.LocalWorkEnvironment
 import dev.usetroupe.android.feature.chat.work.WorkEnvironment
@@ -75,6 +76,7 @@ class TranscriptStatesScreenshotTest {
                                 )
                             }
                         }
+                        composer?.let { ComposerOverlays(it, onEvent = {}) }
                     }
                 }
             }

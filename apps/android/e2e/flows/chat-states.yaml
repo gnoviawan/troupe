@@ -7,7 +7,7 @@
 # - `[THINK]` streams a thought, then answers 6 s later;
 # - `[FAIL]` fails the turn with a provider error;
 # - `[DOCK]` leaves a plan and changes (`[WRITE]` puts them on disk: the Changes segment counts
-#   git's uncommitted files), so the idle strip shows only its segments;
+#   git's uncommitted files), so the line over the input names them after the turn;
 # - a JPEG pushed to the gallery attaches from the photo picker.
 # Pass screenshots: states-markdown, states-start, states-markdown-2, states-agent-sheet, states-thinking,
 # states-failed, states-strip-idle, states-composer-typing, states-attach, states-attach-sent.
@@ -101,15 +101,9 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     notVisible: "Cancel turn"
     timeout: 15000
-# The live strip hides while the keyboard is up, and Send can keep it up. Hide it only then:
-# with no keyboard, hideKeyboard presses Back and leaves the chat (as dead-ui does).
-- runFlow:
-    when:
-      notVisible: "Changes, .*"
-    commands:
-      - hideKeyboard
+# After the turn the line over the input says what there is to look at.
 - extendedWaitUntil:
-    visible: "Changes, .*"
+    visible: "3 files changed"
     timeout: 10000
 - takeScreenshot: states-strip-idle
 

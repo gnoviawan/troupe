@@ -235,13 +235,15 @@ object ChatMapping {
         else -> PermissionKind.Other
     }
 
-    /** The decision card for [card]; [agentName] is who is paused (`PermissionRequested`, `SessionEvents.kt`). */
-    fun permission(card: PermissionCard, agentName: String = "The agent"): PermissionRequest = PermissionRequest(
+    /** The decision card for [card]; [agentName] is who is paused (`PermissionRequested`, `SessionEvents.kt`), [agentId] its registry id. */
+    fun permission(card: PermissionCard, agentName: String = "The agent", agentId: String? = null): PermissionRequest = PermissionRequest(
         requestId = card.requestId,
         toolTitle = card.title.ifBlank { card.toolCallId ?: "this action" },
         options = card.options.map { PermissionChoice(it.optionId, it.name, permissionKind(it.kind)) },
         tool = if (card.isHostTicket) DecisionTool.Browser else decisionTool(card.kind),
         agentName = agentName,
+        plan = card.plan,
+        agentId = agentId,
     )
 
     /**

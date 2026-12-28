@@ -64,7 +64,7 @@ internal const val MAX_ROOM = 1 shl 15
 
 /**
  * What the agent waits on, over the composer and on its surface: [title], [note], [body], which is the only
- * part that scrolls, [more] when the body does not fit, then [buttons].
+ * part that scrolls, [more] when the body does not fit or is [cut], then [buttons].
  *
  * [brief] says the body in one row. It takes the place of note, body and more while the card is [folded],
  * and when there is no room for two lines of the body. With still less room [least] stands alone over the
@@ -78,6 +78,7 @@ internal fun DecisionCard(
     buttons: @Composable () -> Unit,
     bodyMax: Dp = CardBodyMax,
     folded: Boolean = false,
+    cut: Boolean = false,
     title: @Composable () -> Unit = {},
     note: @Composable () -> Unit = {},
     more: @Composable () -> Unit = {},
@@ -99,7 +100,7 @@ internal fun DecisionCard(
                 .hairlineBottom(TroupeTheme.colors.border)
                 .semantics { liveRegion = LiveRegionMode.Polite }
                 .graphicsLayer { alpha = shown.value },
-            measurePolicy = remember(bodyMax, clock, fold) { DecisionCardPolicy(bodyMax, clock) { fold.value } },
+            measurePolicy = remember(bodyMax, cut, clock, fold) { DecisionCardPolicy(bodyMax, cut, clock) { fold.value } },
         )
     }
 }
@@ -107,7 +108,12 @@ internal fun DecisionCard(
 /** The sides of the words in a [DecisionCard], for its body. */
 internal val DecisionSides = PaddingValues(start = TroupeLayout.RaisedInset, end = TroupeLayout.RaisedEnd)
 
-private class DecisionCardPolicy(private val bodyMax: Dp, private val clock: ButtonsClock?, private val fold: () -> Float) : MultiContentMeasurePolicy {
+private class DecisionCardPolicy(
+    private val bodyMax: Dp,
+    private val cut: Boolean,
+    private val clock: ButtonsClock?,
+    private val fold: () -> Float,
+) : MultiContentMeasurePolicy {
     private val Density.top get() = 14.dp.roundToPx()
     private val Density.bottom get() = 12.dp.roundToPx()
     private val Density.titleGap get() = 9.dp.roundToPx()
@@ -148,11 +154,11 @@ private class DecisionCardPolicy(private val bodyMax: Dp, private val clock: But
             val above = (note?.height ?: 0) + if (title == null) top else titleGap
             val left = free - head - above
             val most = minOf(bodyMax.roundToPx(), left - buttonGap)
-            if (all <= most || more == null) {
+            if (more == null || all <= most && !cut) {
                 val text = minOf(all, most).coerceAtLeast(0)
                 return Open(note, text, null, above + text + buttonGap)
             }
-            val text = minOf(bodyMax.roundToPx(), left - more.height).coerceAtLeast(0)
+            val text = minOf(all, bodyMax.roundToPx(), left - more.height).coerceAtLeast(0)
             return Open(note, text, more, above + text + more.height)
         }
         val enough = minOf(all, 2 * leastBody)

@@ -614,12 +614,8 @@ class ChatActions(
     suspend fun openChat(chat: ChatSummary, entry: ComposerAgentEntry? = null): ReopenResult =
         decideAgent(chat, entry) { start ->
             fun live() = agents.agentFor(chat.id)?.let { ReopenResult.AlreadyLive(it.id) }
-            live() ?: when {
-                !agents.hasOpened(chat.id) -> start()
-                // This phone put the chat on an agent, so the list may only not show it yet.
-                agents.refresh() == null -> noAnswer
-                else -> live() ?: start()
-            }
+            // The list may only not show yet which agent this phone or another device put the chat on.
+            live() ?: if (agents.refresh() == null) noAnswer else live() ?: start()
         } ?: noAnswer
 
     private val noAnswer = ReopenResult.Failed(null, NO_ANSWER)
@@ -766,7 +762,7 @@ class ChatActions(
         /** `create_session.kind` for a chat with no project. */
         const val KIND_QUICK: String = "quick"
 
-        private const val NO_ANSWER = "The computer did not answer."
+        internal const val NO_ANSWER = "The computer did not answer."
 
         /** Refusals that mean the host no longer holds the request (`RespondError` and `QuestionRespondError` `wire_code`). */
         private val UNANSWERABLE: Set<String> = setOf("already_resolved", "stale", "duplicate")

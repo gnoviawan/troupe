@@ -618,6 +618,7 @@ class FakeWorkspace(
     val read = mutableListOf<String>()
     val subagentStops = mutableListOf<Triple<String, String, String>>()
     var subagentStopResult: SubagentStopResult = SubagentStopResult.Sent
+    var stopResult: StopResult = StopResult.Stopped
     val renames = mutableListOf<Pair<String, String>>()
     var renameResult: RenameResult = RenameResult.Renamed("renamed")
     val deletes = mutableListOf<String>()
@@ -853,7 +854,7 @@ class FakeWorkspace(
 
     override suspend fun stop(chatId: SessionId): StopResult {
         stops += chatId.value
-        return StopResult.Stopped
+        return stopResult
     }
 
     override suspend fun answerPermission(requestId: String, agentId: AgentId?, optionId: String?): PermissionResult {

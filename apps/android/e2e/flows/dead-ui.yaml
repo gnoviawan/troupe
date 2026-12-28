@@ -24,21 +24,20 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "(?s).*Both reviewers finished.*"
     timeout: 60000
-# The live strip hides while the keyboard is up (`ChatStatusChips.tsx`), and Send can keep it
-# up. Only then hide it: with no keyboard, Maestro's hideKeyboard presses Back and leaves the chat.
-- runFlow:
-    when:
-      notVisible: "Changes, .*"
-    commands:
-      - hideKeyboard
-
-# Changed files: the strip's Changes segment opens the Work sheet on Changes, a row opens the
-# full-screen diff.
-- tapOn: "Changes, .*"
+# Changed files: the line over the input opens the Work sheet, a row of Changes opens the full-screen diff.
+# The subagents of this turn still read Working, so the sheet opens on them.
 - extendedWaitUntil:
-    visible: "(?s)auth\\.ts, src.*"
+    visible: ".*3 files changed"
+    timeout: 20000
+- tapOn: ".*3 files changed"
+- extendedWaitUntil:
+    visible: "Changes\\s+3"
     timeout: 10000
-- tapOn: "(?s)auth\\.ts, src.*"
+- tapOn: "Changes\\s+3"
+- extendedWaitUntil:
+    visible: "src/auth\\.ts, .*"
+    timeout: 10000
+- tapOn: "src/auth\\.ts, .*"
 - extendedWaitUntil:
     visible: "1 of 3"
     timeout: 10000
@@ -51,31 +50,24 @@ appId: ${APP_ID}
     timeout: 10000
 - assertVisible: "session.ts"
 - takeScreenshot: diff-next
-# Next replaced the diff, so one back leaves the diff screen; the Work sheet is still up on
-# Changes, and back closes it.
+# Next replaced the diff, so one back leaves the diff screen; the Work sheet is still up on Changes.
 - tapOn: "Back"
 - extendedWaitUntil:
     notVisible: "2 of 3"
     timeout: 10000
-- runFlow:
-    when:
-      visible: "(?s)auth\\.ts, src.*"
-    commands:
-      - pressKey: back
 
-# Subagents: the strip's Subagents segment opens the Work sheet on Subagents, a row opens the
-# subagent as a chat. While the subagents still run, the transcript's expanded subagent card
-# carries the same row text as the sheet. A tap on the card lands on the sheet's scrim and only
+# Subagents: a row opens the subagent as a chat. While the subagents still run, the transcript's expanded
+# subagent card carries the same words as the row. A tap on the card lands on the sheet's scrim and only
 # closes the sheet, so pick the row below the sheet's Subagents tab.
-- tapOn: "Subagents, .*"
+- tapOn: "Subagents\\s+2"
 - extendedWaitUntil:
     visible:
-      text: "Review the store, .*"
-      below: "Subagents"
+      text: "(?s)Review the store.*"
+      below: "Subagents\\s+2"
     timeout: 10000
 - tapOn:
-    text: "Review the store, .*"
-    below: "Subagents"
+    text: "(?s)Review the store.*"
+    below: "Subagents\\s+2"
 - extendedWaitUntil:
     visible: "(?s)Subagent of .*"
     timeout: 10000
@@ -91,7 +83,7 @@ appId: ${APP_ID}
     timeout: 10000
 - runFlow:
     when:
-      visible: "Review the store, .*"
+      visible: "Subagents\\s+2"
     commands:
       - pressKey: back
 - extendedWaitUntil:

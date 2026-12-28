@@ -139,6 +139,7 @@ class DecisionsComposerTest {
     fun editingAQueuedPromptMovesItIntoTheDraft() {
         val edited = ComposerFakes.queued.reduce(ComposerEvent.EditQueued("q1"))
         assertEquals("and check the mobile layout too\nAlso cover the logout path", edited.draft.text)
+        assertNull("from the sheet, the input is what is needed next", ComposerFakes.queued.copy(sheet = ComposerSheet.Queue).reduce(ComposerEvent.EditQueued("q1")).sheet)
     }
 
     @Test

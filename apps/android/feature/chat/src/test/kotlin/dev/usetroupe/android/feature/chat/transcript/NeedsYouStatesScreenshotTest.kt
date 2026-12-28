@@ -22,6 +22,7 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerFakes
+import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
 import dev.usetroupe.android.feature.chat.composer.ComposerUiState
 import dev.usetroupe.android.feature.chat.composer.ElicitationEvent
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
@@ -80,6 +81,7 @@ class NeedsYouStatesScreenshotTest {
                                 }
                             }
                         }
+                        ComposerOverlays(composer, onEvent = { events += it })
                     }
                 }
             }
@@ -189,8 +191,8 @@ class NeedsYouStatesScreenshotTest {
     fun theFailedTurnCardRetriesAndOpensItsDetails() {
         screen(true, ComposerFakes.turnFailed)
         composeRule.onNodeWithTag("turn-error-card").assertIsDisplayed()
-        composeRule.onNodeWithText("The agent stopped with an error").assertIsDisplayed()
-        composeRule.onNodeWithText("Retry").performClick()
+        composeRule.onNodeWithText("The agent stopped").assertIsDisplayed()
+        composeRule.onNodeWithText("Try again").performClick()
         composeRule.onNodeWithText("Details").performClick()
         assertEquals(listOf(ComposerEvent.RetryTurn, ComposerEvent.ToggleErrorDetails), events)
     }
