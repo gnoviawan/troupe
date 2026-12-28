@@ -10,11 +10,7 @@ import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SendPromptReply
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.MayHoldSecrets
-import dev.usetroupe.android.core.model.SteerOutcome
-import dev.usetroupe.android.core.model.SteerPromptPayload
-import dev.usetroupe.android.core.model.SteerPromptReply
 import dev.usetroupe.android.core.model.TroupeJson
-import dev.usetroupe.android.core.model.WsErrorCode
 import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
@@ -33,6 +29,7 @@ import dev.usetroupe.android.core.net.ws.RefusalReason
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.SessionCursor
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,9 +74,6 @@ data class SessionManagerConfig(
 
 /** The final answer to a journaled command, including one re-sent after a restart. */
 data class CommandSettled(val hostId: String, val commandId: CommandId, val type: String, val result: WsResult<*>)
-
-/** A steer of an earlier process that found no turn when it was sent again: its message is in no chat. */
-data class ReturnedSteer(val hostId: String, val steer: SteerPromptPayload)
 
 /**
  * Owns one live [HostConnection] per started host and keeps it connected without the user.
@@ -129,6 +123,9 @@ class HostSessionManager(
 
     private val hosts = LinkedHashMap<String, Host>()
 
+    /** The commands a connection has now, by host. A journal row that is not here waits for the next start. */
+    private val sending = HashSet<Pair<String, String>>()
+
     /**
      * Starts, stops and forgets run one after the other, in the order they were asked for. Each
      * suspends halfway (the directory read, a socket that closes), and pairing asks for a stop and
@@ -155,11 +152,6 @@ class HostSessionManager(
 
     /** Final answers of journaled commands, re-sent ones included: reconcile optimistic UI here. */
     val settledCommands: SharedFlow<CommandSettled> = _settled.asSharedFlow()
-
-    private val _returnedSteers = MutableSharedFlow<ReturnedSteer>(extraBufferCapacity = 64)
-    val returnedSteers: SharedFlow<ReturnedSteer> = _returnedSteers.asSharedFlow()
-
-    private val startedAtMs = wallClock()
 
     init {
         scope.launch {
@@ -280,16 +272,23 @@ class HostSessionManager(
      * The wait continues in the manager if the caller stops waiting.
      */
     suspend fun <P, R> command(hostId: String, method: WsMethod<P, R>, payload: P, commandId: CommandId): WsResult<R> {
-        val host = withContext(confined) { hosts[hostId] } ?: return WsResult.Failed(RequestFailure.NotConnected)
         // A connector's secrets stay off the disk. Such a command is still re-sent after a reconnect,
         // from the connection's own journal, only not after the app's process ended.
-        if ((payload as? MayHoldSecrets)?.holdsSecrets != true) {
-            val json = TroupeJson.encodeToString(method.payloadSerializer, payload)
-            store.addCommand(
-                JournaledCommand(hostId, commandId.value, method.type.value, json, sessionIdOf(json), wallClock()),
-            )
-        }
-        return scope.async { runCommand(host, method, payload, commandId) }.await()
+        val json = if ((payload as? MayHoldSecrets)?.holdsSecrets == true) null else TroupeJson.encodeToString(method.payloadSerializer, payload)
+        return scope.async<WsResult<R>> {
+            val host = hosts[hostId] ?: return@async WsResult.Failed(RequestFailure.NotConnected)
+            // Before the row is there: [drop] must not take it for one that nobody sends.
+            sending += hostId to commandId.value
+            try {
+                if (json != null) store.addCommand(JournaledCommand(hostId, commandId.value, method.type.value, json, sessionIdOf(json), wallClock()))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // On a full disk it still goes out, only not again after the app's process ended.
+                DataLog.warn("could not journal ${method.type.value} on $hostId", e)
+            }
+            runCommand(host, method, payload, commandId)
+        }.await()
     }
 
     /** `send_prompt` with `command_id == turnId` (host `ws/commands.rs:158-190`), journaled. */
@@ -297,6 +296,22 @@ class HostSessionManager(
         val turnId = requireNotNull(payload.turnId) { "send_prompt needs a client-minted turnId" }
         return command(hostId, WsMethods.SendPrompt, payload, CommandId(turnId.value))
     }
+
+    /**
+     * Makes sure that the message [id] (a turn id or a steer id) is not sent to [hostId] by itself any more, for
+     * whoever asks the computer about it or gives its words back. False when it is on its way, also while the
+     * computer is away, or when the journal cannot be read.
+     */
+    suspend fun drop(hostId: String, id: String): Boolean = withContext(confined) {
+        val rows = rowsOf(hostId, id) ?: return@withContext false
+        if ((rows.map { it.commandId } + id).any { hostId to it in sending }) return@withContext false
+        runCatching { rows.forEach { store.removeCommand(hostId, it.commandId) } }
+            .onFailure { DataLog.warn("could not drop a journaled message on $hostId", it) }.isSuccess
+    }
+
+    /** The journaled commands that carry the message [id]; null when the journal cannot be read. */
+    private suspend fun rowsOf(hostId: String, id: String): List<JournaledCommand>? =
+        runCatching { store.journal(hostId) }.getOrNull()?.filter { it.type in MESSAGES && id in it.payloadJson }
 
     /**
      * Releases everything. Unanswered commands stay journaled for the next process; the last
@@ -744,9 +759,15 @@ class HostSessionManager(
     // ---- journal and cursors ----------------------------------------------------------------
 
     private suspend fun <P, R> runCommand(host: Host, method: WsMethod<P, R>, payload: P, commandId: CommandId): WsResult<R> {
-        val result = host.connection.command(method, payload, commandId)
-        settle(host.hostId, commandId, method.type.value, result)
-        return result
+        val key = host.hostId to commandId.value
+        sending += key
+        try {
+            val result = host.connection.command(method, payload, commandId)
+            settle(host.hostId, commandId, method.type.value, result)
+            return result
+        } finally {
+            sending -= key
+        }
     }
 
     /**
@@ -764,7 +785,10 @@ class HostSessionManager(
         _settled.tryEmit(CommandSettled(hostId, commandId, type, result))
     }
 
-    /** Re-sends the host's persisted journal with the original command ids, oldest first. */
+    /**
+     * Re-sends the host's persisted journal with the original command ids, oldest first. A row is only
+     * an attempt: whoever has the person's words asks ([drop]) and keeps them when it is dropped.
+     */
     private suspend fun restoreJournal(host: Host) {
         val entries = try {
             store.pruneCommands(wallClock() - config.journalRetentionMs)
@@ -782,13 +806,8 @@ class HostSessionManager(
             }
             @Suppress("UNCHECKED_CAST")
             val typed = method as WsMethod<Any?, Any?>
-            scope.launch {
-                val result = runCommand(host, typed, payload, CommandId(entry.commandId))
-                // A steer of this process is still followed by its chat's queue.
-                if (payload is SteerPromptPayload && entry.createdAtMs < startedAtMs && foundNoTurn(result)) {
-                    _returnedSteers.tryEmit(ReturnedSteer(host.hostId, payload))
-                }
-            }
+            sending += host.hostId to entry.commandId
+            scope.launch { runCommand(host, typed, payload, CommandId(entry.commandId)) }
         }
     }
 
@@ -865,6 +884,9 @@ class HostSessionManager(
             is RouteFailure.Reason.Dropped -> ConnectionText.reason(reason.reason)
         }
 
+        /** The requests that carry a person's words. */
+        val MESSAGES: Set<String> = setOf(WsMethods.SendPrompt, WsMethods.SteerPrompt, WsMethods.AnswerQuestion).mapTo(HashSet()) { it.type.value }
+
         /** Requests whose journal entries can be re-sent after a restart: the ledgered mutations (protocol.md §4.4). */
         val JOURNALED: Map<String, WsMethod<*, *>> = listOf(
             WsMethods.SendPrompt,
@@ -880,13 +902,6 @@ class HostSessionManager(
             WsMethods.SetMode,
             WsMethods.SetConfigOption,
         ).associateBy { it.type.value }
-
-        /** `promptRequired`, or `not_found` because the chat has no agent any more (`src-tauri/src/web/ws/steer.rs`). */
-        fun foundNoTurn(result: WsResult<*>): Boolean = when (result) {
-            is WsResult.Ok -> (result.value as? SteerPromptReply)?.outcome == SteerOutcome.PromptRequired
-            is WsResult.Err -> result.error.code == WsErrorCode.NotFound
-            is WsResult.Failed -> false
-        }
 
         fun sessionIdOf(json: String): String? =
             ((TroupeJson.parseToJsonElement(json) as? JsonObject)?.get("sessionId") as? JsonPrimitive)

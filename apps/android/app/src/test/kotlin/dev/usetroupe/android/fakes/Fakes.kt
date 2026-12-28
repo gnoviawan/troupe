@@ -9,6 +9,10 @@ import dev.usetroupe.android.core.data.connectors.InstallAnswerResult
 import dev.usetroupe.android.core.data.domain.AccountsState
 import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.MoveResult
+import dev.usetroupe.android.core.data.domain.Recorded
+import dev.usetroupe.android.core.data.domain.SteerStage
+import dev.usetroupe.android.core.data.domain.SwitchAttempt
+import dev.usetroupe.android.core.data.domain.SwitchStep
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
 import dev.usetroupe.android.core.data.domain.AgentStatus
 import dev.usetroupe.android.core.data.domain.AskResult
@@ -28,6 +32,7 @@ import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.ChatAsk
 import dev.usetroupe.android.core.model.ChatDetail
+import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.CloseResult
@@ -149,6 +154,7 @@ object Fixtures {
         ),
         activeProjectId = ProjectId("p-web"),
         loaded = true,
+        live = true,
     )
 
     fun chat(id: String, title: String, project: String? = "p-web", busy: Boolean = false, unread: Boolean = false, ageMs: Long = 60_000) =
@@ -525,6 +531,12 @@ class FakeWorkspace(
     override val projects = MutableStateFlow(projects)
     override val chats = MutableStateFlow(chats)
     override val chatsLoaded = MutableStateFlow(true)
+
+    /** False: [chats] is what the phone kept, and the computer has not answered yet. */
+    override val chatsLive = MutableStateFlow(true)
+
+    /** False: the computer could not open its chats, and its list is empty. */
+    override val chatsComplete = MutableStateFlow(true)
     override val agentEntries = MutableStateFlow(entries)
     override val agentsLoaded = MutableStateFlow(true)
     override val cards = MutableStateFlow(false)
@@ -672,8 +684,17 @@ class FakeWorkspace(
     /** Holds the answer to a [storedControls] read back. */
     var beforeStoredControls: suspend () -> Unit = {}
 
-    /** What the computer has of a chat that is not open, by session; one that is not here cannot be read. */
+    /** What the computer has of a chat that is not open, by session; of one that is not here it does not answer. */
     val tails = mutableMapOf<String, TranscriptModel>()
+
+    /** The sessions whose log the computer cannot read, as it says when it is asked. */
+    val unreadable = mutableSetOf<String>()
+
+    override suspend fun recorded(chatId: SessionId, keys: Set<String>, sinceMs: Long): Recorded? {
+        if (chatId.value in unreadable) return Recorded(emptySet(), known = false)
+        val messages = tails[chatId.value]?.items?.filterIsInstance<TranscriptItem.UserMessage>() ?: return null
+        return Recorded(messages.map { it.key }.filterTo(HashSet()) { it in keys }, messages.lastOrNull { !it.steered }?.turnId)
+    }
 
     /** Runs before a [chatTail] is answered. */
     var beforeTail: suspend (String) -> Unit = {}
@@ -707,7 +728,7 @@ class FakeWorkspace(
         submitResult?.let { return it }
         val flow = promptFlow(chatId.value)
         if (flow.value.running) {
-            val queued = QueuedPrompt("q-${submitted.size}", text, Fixtures.NOW, blocks)
+            val queued = QueuedPrompt(turnId.value, text, Fixtures.NOW, blocks)
             flow.update { it.copy(queued = it.queued + queued) }
             return SubmitResult.Queued(queued.id, flow.value.queued.size)
         }
@@ -723,11 +744,11 @@ class FakeWorkspace(
 
     override fun canSteer(chatId: SessionId): Flow<Boolean> = steerable
 
-    override fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?): SubmitResult? {
+    override fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?, id: TurnId): SubmitResult? {
         val flow = promptFlow(chatId.value)
         if (!flow.value.running) return null
         steers += text to blocks
-        val item = QueuedPrompt("s-${steers.size}", text, Fixtures.NOW, blocks)
+        val item = QueuedPrompt(id.value, text, Fixtures.NOW, blocks)
         flow.update { it.copy(steering = it.steering + SteeringPrompt(item)) }
         return SubmitResult.Steering(item.id)
     }
@@ -736,7 +757,7 @@ class FakeWorkspace(
         val flow = promptFlow(chatId.value)
         val item = flow.value.queued.first { it.id == queuedId }
         flow.update { it.copy(queued = it.queued - item) }
-        steer(chatId, AgentId("agent-1"), item.text, item.blocks)
+        steer(chatId, AgentId("agent-1"), item.text, item.blocks, TurnId(item.id))
     }
 
     /** [chatId]'s turn [turnId] is open, as the domain leaves it after a send. */
@@ -830,11 +851,21 @@ class FakeWorkspace(
             switchOutcomes.tryEmit(SwitchOutcome.Refused(chatId, block))
             return
         }
-        flow.value = SwitchState.Idle
-        val outcome = switchResult(chatId)
-        if (outcome is SwitchOutcome.Switched && outcome.handoffError == null) run(outcome.to.value, AgentId("agent-switched"), turnId)
-        switchOutcomes.tryEmit(outcome)
+        val end = {
+            flow.value = SwitchState.Idle
+            val outcome = switchResult(chatId)
+            if (outcome is SwitchOutcome.Switched && outcome.handoffError == null) run(outcome.to.value, AgentId("agent-switched"), turnId)
+            switchOutcomes.tryEmit(outcome)
+            Unit
+        }
+        if (!switchTakesLong) return end()
+        flow.value = SwitchState.Running(target, SwitchAttempt(CommandId("spawn"), CommandId("create"), CommandId("record"), CommandId("kill"), turnId), SwitchStep.Spawning)
+        switchEnds = end
     }
+
+    /** Set: the other agent starts until [switchEnds] is called, whatever becomes of the window. */
+    var switchTakesLong = false
+    var switchEnds: () -> Unit = {}
 
     private fun gateOf(chatId: SessionId, target: SwitchTarget, gate: SwitchGateInputs): SwitchBlock? = switchGate(
         gate,
@@ -845,7 +876,10 @@ class FakeWorkspace(
 
     override fun cancelQueued(chatId: SessionId, queuedId: String) {
         val flow = prompts[chatId.value] ?: return
-        flow.value = flow.value.copy(queued = flow.value.queued.filterNot { it.id == queuedId })
+        flow.value = flow.value.copy(
+            queued = flow.value.queued.filterNot { it.id == queuedId },
+            steering = flow.value.steering.filterNot { it.prompt.id == queuedId && it.stage == SteerStage.Doubt },
+        )
     }
 
     override fun moveQueued(chatId: SessionId, queuedId: String, toIndex: Int) {
@@ -918,6 +952,7 @@ class FakeWorkspace(
         cwd: String?,
         modeId: String?,
         modePicked: Boolean,
+        onCreated: suspend (SessionId) -> Unit,
     ): NewChatResult {
         newChatPlaces += cwd to modeId
         newChatModesPicked += modePicked
@@ -925,6 +960,7 @@ class FakeWorkspace(
         newChatBlocks += blocks
         newChatPicks += modelId to effort
         agentStart()
+        (newChatResult as? NewChatResult.Started)?.let { onCreated(it.chatId) }
         return newChatResult.also { if (it is NewChatResult.Started) run(it.chatId.value, it.agentId, turnId) }
     }
 
@@ -984,6 +1020,8 @@ class FakeWorkspace(
 
     override suspend fun closeChat(chatId: SessionId): CloseResult {
         closes += chatId.value
+        // Its queue goes with it.
+        promptFlow(chatId.value).value = PromptState()
         return closeResult
     }
 
