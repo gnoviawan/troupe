@@ -118,7 +118,7 @@ fn permission_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool)
     if crews {
         ways.step = |s: &mut State, event| s.crew_prompt_step(event);
     }
-    let card = ui::chat::approvals::permission_prompt(t, request, asking, phone, ways);
+    let card = ui::chat::approvals::permission_prompt(t, request, asking, phone, ways, asker(s, session_id));
     let note = asker(s, session_id).and_then(|name| always_note(t, request, name, phone));
     let after = crews.then(|| crate::crew::after_approval_prompt(s, t, &request.request_id, phone)).flatten();
     // The one card that gives way in a window too short for it: its details scroll.

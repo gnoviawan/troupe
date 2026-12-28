@@ -144,7 +144,7 @@ fn permission(s: &State, t: &'static Tokens, name: &str) -> El {
     let request: PendingPermission = serde_json::from_value(request).expect("a permission request");
     let child = AskingChild { name: "Codex".into(), agent_id: "codex-acp".into(), config_id: None, title: "Port composer fold to Rune".into(), worktree: true };
     let asking = (name == "permission subagent").then(|| Asking { child: &child, glyph: glyph(s, t, &child.agent_id, Some(&child.name), 14.0) });
-    permission_prompt(t, &request, asking, name.ends_with("phone"), lenses())
+    permission_prompt(t, &request, asking, name.ends_with("phone"), lenses(), None)
 }
 
 fn question(s: &State, t: &'static Tokens, name: &str) -> El {
