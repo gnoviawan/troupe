@@ -35,6 +35,9 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
                 let first = !messages[..*i].iter().any(is_hired_marker);
                 return if first { hired(ctx.t, &m.id, words(m.timestamp), ctx.phone) } else { el() };
             }
+            if ctx.hooks.folds.as_ref().is_some_and(|folds| folds.quiet.contains(&m.id)) {
+                return el();
+            }
             if let Some(post) = host_post(ctx, m, last) {
                 return post;
             }

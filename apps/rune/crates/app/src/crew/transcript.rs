@@ -6,6 +6,7 @@ use super::doing::{self, Doing};
 use super::group_runs;
 use super::talk::{self, COLUMN, Look, NameLine, Said, Step, Went};
 use super::talk_seen::Marks;
+use super::works_rounds::{self, Rounds};
 use crate::State;
 use model::acp::types::{Object, Role};
 use model::crew::CrewMemberView;
@@ -86,6 +87,7 @@ pub fn view(
     let mut theirs = false;
     // What was said in a group is in the group: here one line opens it. Detailed shows all of it.
     let runs = if all { BTreeMap::new() } else { group_runs::runs(handed.posts, &shown) };
+    let rounds = if all { Rounds::default() } else { Rounds::of(s, session, &shown) };
     // The last message of the run that is left out.
     let mut folded: Option<usize> = None;
     let mut marks = Marks::of(s, look, session);
@@ -96,7 +98,7 @@ pub fn view(
     for (n, message) in shown.iter().enumerate() {
         // The steps and the hand-offs before this message are the run's too.
         let after_run = folded.is_some();
-        folded = folded.filter(|last| n <= *last);
+        folded = folded.filter(|last| n <= *last).or_else(|| rounds.folds(n));
         let mut steps = Vec::new();
         while let Some(tool) = tools.get(next_tool) {
             if tool_at(tool) > message.timestamp {
@@ -160,6 +162,10 @@ pub fn view(
         if message.role == Role::User
             && let Some(post) = crew_posts::read(&message.id, &words).or_else(|| crew_posts::notice(&message.id, &words))
         {
+            if rounds.begins(n) {
+                content = content.children(knows);
+                continue;
+            }
             let time = clock(message.timestamp);
             let Some(marker) = handed.marker(&post, &message.id, &time) else {
                 content = content.child(post_marker(s, look, &post, &message.id, &time, all)).children(knows);
@@ -226,7 +232,7 @@ pub fn view(
         let id = with.first().map_or(message.id.as_str(), |first| ui::chat::timeline::tool_id(first));
         content = content.child(said(s, look, member, session, message.timestamp, copy, parts.collect()).key(format!("crew-said-{id}")));
     }
-    let now_in = folded.and_then(|_| runs.values().next_back()).map(|run| run.group.name.as_str());
+    let now_in = runs.values().next_back().filter(|run| folded == Some(run.last)).map(|run| run.group.name.as_str());
     let mut later = Vec::new();
     if now_in.is_some() {
         handed.skip(None);
@@ -286,7 +292,7 @@ pub fn view(
     }
     // Nothing that holds a card grows or fades: it and the rows by it take their places at once.
     // It stays so while the card waits: it is pressed where it is drawn.
-    let swapped = ui::workspace::swapped("crew-chat-asks", format!("{session} {asks} {over:?}"));
+    let swapped = ui::workspace::swapped("crew-chat-asks", format!("{session} {asks} {over:?} {}", works_rounds::shapes(s)));
     let content = if swapped || s.chat_card_waits(session) { content.instant_changes() } else { content };
     let (id, top) = (session.to_owned(), session.to_owned());
     let list = super::card_places::scrolls(col(), session)
