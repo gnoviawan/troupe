@@ -117,7 +117,7 @@ pub(crate) mod places;
 mod places_scenes;
 pub use places_scenes::{
     chat_failed_scene, chat_opening_scene, chat_paused_scene, from_code_scene, new_hire_opening_scene, people_empty_scene,
-    people_menu_scene, people_scene, routine_chat_scene, settings_list_scene, steps_menu_scene,
+    people_menu_scene, routine_chat_scene, settings_list_scene, steps_menu_scene,
 };
 pub(crate) mod pause;
 mod rail;
@@ -301,11 +301,17 @@ impl State {
     }
 
     /// Open a chat inside the Crew shell, without adding a Code workspace tab. A teammate's own
-    /// chat is their page. Any other, as a routine has for each run, is a page of its own.
+    /// chat is their page, and one they have for a group is the group's. Any other, as a routine
+    /// has for each run, is a page of its own.
     pub fn open_crew_chat(&mut self, session_id: &str) {
         let owner = self.crew_home_member(session_id).map(|m| m.id.clone());
         if let Some(owner) = owner {
             self.open_crew_member(&owner);
+            return;
+        }
+        let group = self.crew.crew_chat(session_id).and_then(|chat| chat.group);
+        if let Some(id) = group.filter(|id| self.group_named(id).is_some()).map(str::to_owned) {
+            self.open_crew_page(CrewPage::Group { id });
             return;
         }
         self.chat_open_asked(session_id);
@@ -314,6 +320,12 @@ impl State {
         self.open_crew_page(CrewPage::Chat {
             session_id: session_id.to_owned(),
         });
+    }
+
+    /// Shows every step a teammate took in a chat, or the short of it.
+    pub(crate) fn show_every_step(&mut self, on: bool) {
+        self.crew.detailed = on;
+        self.persist_crew();
     }
 
     /// The Crew chat this window is drawing, for restore and `each_open_chat`.

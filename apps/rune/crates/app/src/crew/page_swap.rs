@@ -33,7 +33,7 @@ pub(crate) fn place(s: &State) -> String {
         CrewPage::Today => format!("today {loaded} {} {}", run.crew.in_crew, ui.done.page),
         CrewPage::Schedule => format!("routines {}", ui.feeds.all_routines),
         CrewPage::Activity => "activity".to_owned(),
-        CrewPage::Chat { session_id } => format!("chat {session_id} {}", s.session.chat.loaded.contains(session_id)),
+        CrewPage::Chat { session_id } => format!("chat {session_id}"),
         CrewPage::Settings if s.crew_apps.page == SettingsPage::Initiative => {
             format!("settings initiative {loaded} {:?}", ui.initiative.list.status)
         }

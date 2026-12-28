@@ -382,6 +382,7 @@ impl State {
         if e.in_code {
             self.close_code_page();
         } else if !e.saving {
+            self.crew_address.up = true;
             super::editor::close_editor(self);
         }
     }

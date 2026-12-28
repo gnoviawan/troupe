@@ -5,6 +5,7 @@
 use rune::{El, col, el, row};
 use theme::Tokens;
 use ui::shell::TOP_ROW;
+use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
 
@@ -14,6 +15,7 @@ pub struct Page {
     body: Vec<El>,
     side: Option<Side>,
     own_banner: bool,
+    strip: bool,
 }
 
 struct Side {
@@ -32,6 +34,7 @@ impl Page {
             body: Vec::new(),
             side: None,
             own_banner: false,
+            strip: false,
         }
     }
 
@@ -57,6 +60,25 @@ impl Page {
         self
     }
 
+    /// A conversation: while the crew is paused, one line under the bar says so and not the card.
+    pub(super) fn strip(mut self) -> Self {
+        self.strip = true;
+        self
+    }
+
+    /// The paused or read-only banner under the bar: the first row of the page's own column.
+    fn banner(&self, s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
+        if self.strip {
+            return Some(super::paused_strip::view(s, t, phone));
+        }
+        if phone {
+            return Some(super::member_view::banner(s, t, true));
+        }
+        let card = super::member_view::banner_card(s, t, false).filter(|_| !self.own_banner)?;
+        let (pad, width) = column(self.key);
+        Some(row().w_full().max_w(width + 2.0 * pad).px(pad).pt(16.0).child(card))
+    }
+
     /// A second column at the window's right edge: `column` with its width and border, then its
     /// own bar and body. A phone has one column.
     pub(super) fn side(mut self, column: El, bar: El, body: El) -> Self {
@@ -67,12 +89,19 @@ impl Page {
     /// The page beside the rail. The window's own buttons cover `caption` points of its top right
     /// corner (0 without them): the bar that reaches that corner ends before them.
     pub(super) fn desktop(self, s: &State, t: &'static Tokens, caption: f32) -> El {
-        let bar = self.bar.unwrap_or_else(|| {
+        let banner = self.banner(s, t, false);
+        let back = back_to_code(s, t);
+        let mut bar = self.bar.unwrap_or_else(|| {
             row()
                 .w_full()
                 .h(TOP_ROW)
+                .px(if back.is_some() { 16.0 } else { 0.0 })
+                .items_center()
                 .child(el().grow(1.0).h_full().window_drag())
         });
+        if let Some(back) = back {
+            bar.children.insert(0, back);
+        }
         let (bar, side) = match self.side {
             Some(side) => (
                 bar,
@@ -90,7 +119,7 @@ impl Page {
             .h_full()
             .min_w(0.0)
             .child(bar)
-            .children((!self.own_banner).then(|| super::member_view::banner(s, t, false)))
+            .children(banner)
             .children(self.body);
         row()
             .key(self.key)
@@ -104,10 +133,7 @@ impl Page {
     /// The page on a phone. One with a header of its own has the banner under it; the shell draws
     /// both over the others.
     pub(super) fn phone(self, s: &State, t: &'static Tokens) -> El {
-        let banner = self
-            .bar
-            .is_some()
-            .then(|| super::member_view::banner(s, t, true));
+        let banner = self.bar.is_some().then(|| self.banner(s, t, true)).flatten();
         col()
             .key(self.key)
             .grow(1.0)
@@ -117,6 +143,35 @@ impl Page {
             .children(banner)
             .children(self.body)
     }
+}
+
+/// How far a page's column starts from the rail, and how wide it gets, on a desktop window. The
+/// banner is in line with the page under it.
+fn column(key: &str) -> (f32, f32) {
+    match key {
+        "crew-schedule" | "crew-activity" => (72.0, 860.0),
+        "crew-approvals-page" | "crew-initiative-page" | "crew-about-page" | "crew-group-about-page" => (56.0, 900.0),
+        "crew-apps-page" => (56.0, 960.0),
+        "crew-hire-dialog" => (48.0, 600.0),
+        _ => (72.0, 640.0),
+    }
+}
+
+/// The way back to Code, first in the bar of a page of Crew that was opened there.
+fn back_to_code(s: &State, t: &'static Tokens) -> Option<El> {
+    let shown = s.in_crew() && !super::shell::hiring(s) && s.page_from_code().is_some();
+    shown.then(|| {
+        Button::new("Back to Code")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Xs)
+            .icon(&theme::icons::ARROW_LEFT)
+            .build(t)
+            .shrink_by(0.0)
+            .ml(-6.0)
+            .mr(8.0)
+            .key("crew-back-to-code")
+            .on_press(|s: &mut State| s.leave_crew_page())
+    })
 }
 
 /// `bar` ending `caption` points from its right edge, in room that moves the window.

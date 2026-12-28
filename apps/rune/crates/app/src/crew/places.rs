@@ -32,8 +32,8 @@ pub(crate) struct Address {
     pub launch: Option<Place>,
     /// The next address takes the current entry's place: the app opened a page by itself.
     pub settle: bool,
-    /// The back arrow was pressed.
-    up: bool,
+    /// The page on screen was left by its way back.
+    pub up: bool,
     /// The browser is on its way back, for this long at most.
     leaving: Option<f64>,
 }
@@ -196,37 +196,26 @@ impl State {
             .unwrap_or(Place::Today)
     }
 
-    /// Whether the page on screen was opened from Code, so that its way back leads there.
-    pub(super) fn from_code(&self) -> bool {
-        self.crew.mode == WorkspaceMode::Code || self.page_from_code().is_some()
-    }
-
     /// What the back arrow says.
-    pub(super) fn leave_crew_page_words(&self) -> String {
-        if self.from_code() {
-            return "Back to Code".to_owned();
+    pub(super) fn leave_crew_page_words(&self) -> &'static str {
+        if self.crew.mode == WorkspaceMode::Code || self.page_from_code().is_some() {
+            return "Back to Code";
         }
-        self.words_back_to(&self.crew_back_place())
-    }
-
-    fn words_back_to(&self, place: &Place) -> String {
-        let member = |id: &str| self.crew.members.iter().find(|m| m.id == id).map(|m| m.name.clone());
-        let group = |id: &str| self.crew.groups.iter().find(|group| group.id == id).map(|group| group.name.clone());
-        let name = match place {
-            Place::Today | Place::Hire => "Today".to_owned(),
-            Place::People => "Crew".to_owned(),
-            Place::Schedule => "Schedule".to_owned(),
-            Place::Activity => "Activity".to_owned(),
-            Place::Done => super::done_alone_view::TITLE.to_owned(),
-            Place::Chat(_) => "the chat".to_owned(),
-            Place::Member { id, .. } => member(id).unwrap_or_else(|| "the chat".to_owned()),
-            Place::Group { id, .. } => group(id).unwrap_or_else(|| "the group".to_owned()),
-            Place::Settings => "Settings".to_owned(),
-            Place::Approvals => "Approvals".to_owned(),
-            Place::Apps => "Apps".to_owned(),
-            Place::Initiative => "Initiative".to_owned(),
-        };
-        format!("Back to {name}")
+        match self.crew_back_place() {
+            Place::Today | Place::Hire => "Back to Today",
+            Place::People => "Back to Crew",
+            Place::Schedule => "Back to Schedule",
+            Place::Activity => "Back to Activity",
+            Place::Done => "Back to Done on their own",
+            Place::Member { about: false, .. } | Place::Chat(_) => "Back to the chat",
+            Place::Group { about: false, .. } => "Back to the group",
+            Place::Member { .. } => "Back to About",
+            Place::Group { .. } => "Back to the group's settings",
+            Place::Settings => "Back to Settings",
+            Place::Approvals => "Back to Approvals",
+            Place::Apps => "Back to Apps",
+            Place::Initiative => "Back to Initiative",
+        }
     }
 
     /// The back arrow of a page of Crew: to Code when the page was opened there.
@@ -238,19 +227,6 @@ impl State {
         }
         let place = self.crew_back_place();
         self.open_crew_place(place);
-    }
-
-    /// What the hire page's back arrow says: it leads to the page the form covers.
-    pub(super) fn leave_hire_words(&self) -> String {
-        self.words_back_to(&self.crew_place_under())
-    }
-
-    /// The hire page's back arrow. A hire on its way to the computer stays on screen.
-    pub(super) fn leave_hire(&mut self) {
-        if self.crew_ui.editor.as_ref().is_some_and(|e| !e.saving) {
-            self.crew_address.up = true;
-            super::editor::close_editor(self);
-        }
     }
 
     /// The page the app was opened on, once this device's place and the crew are read. Whether it
@@ -298,13 +274,20 @@ impl State {
             || ui.routines.delete.take().is_some()
             || ui.let_go.take().is_some()
             || std::mem::take(&mut ui.pause_all)
+            || ui.routines.menu.take().is_some()
+            || ideas.settings.menu.take().is_some()
             || today && ideas.menu.take().is_some()
             || today && ideas.edit.take().is_some()
             || today && ui.done.menu.take().is_some()
         {
             return true;
         }
-        if ideas.settings.dialog.is_some() {
+        // On a phone a hire is two steps, and Back goes from the form to the jobs.
+        if let Some(hire) = ui.editor.as_mut().filter(|e| e.id.is_none() && e.on_form && !e.saving)
+            && !self.rail.drag.desktop.get()
+        {
+            hire.on_form = false;
+        } else if ideas.settings.dialog.is_some() {
             super::look_dialog::close(self);
         } else if ui.routines.dialog.is_some() {
             super::routine_dialog::close(self);

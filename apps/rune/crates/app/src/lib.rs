@@ -1465,6 +1465,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_read = state.rail_read_tick(now);
     changed |= live_changed;
     changed |= state.crew_pause_tick(now, tx);
+    changed |= state.crew_wait_tick(now, tx);
     changed |= state.crew_code_tick();
     changed |= state.crew_routines_tick();
     changed |= state.crew_source_tick();
@@ -1605,6 +1606,16 @@ fn window_spec() -> AppSpec<State> {
             ("crew-rail", crew::rail_scene),
             ("crew-rail-folded", crew::rail_folded_scene),
             ("crew-rail-phone", crew::rail_phone_scene),
+            ("crew-people-menu", crew::people_menu_scene),
+            ("crew-people-empty", crew::people_empty_scene),
+            ("crew-settings-list", crew::settings_list_scene),
+            ("crew-member-menu", crew::steps_menu_scene),
+            ("crew-from-code", crew::from_code_scene),
+            ("crew-chat-paused", crew::chat_paused_scene),
+            ("crew-chat-routine", crew::routine_chat_scene),
+            ("crew-chat-opening", crew::chat_opening_scene),
+            ("crew-chat-hired", crew::new_hire_opening_scene),
+            ("crew-chat-failed", crew::chat_failed_scene),
             ("code-crew-rail", crew::code_rail_scene),
             ("code-crew-rail-folded", crew::code_rail_folded_scene),
             ("crew-shell", crew::shell_scene),
