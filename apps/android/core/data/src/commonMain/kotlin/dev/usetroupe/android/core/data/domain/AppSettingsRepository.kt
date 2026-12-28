@@ -32,16 +32,25 @@ private const val CARDS_SETTING = "openUiCards"
  */
 class AppSettingsRepository(private val link: HostLink, scope: CoroutineScope) {
     private val _cards = MutableStateFlow(false)
+    private val _loaded = MutableStateFlow(false)
     private val writes = Mutex()
 
     /** Whether cards in replies are on. */
     val cards: StateFlow<Boolean> = _cards.asStateFlow()
 
+    /** The host has said what is stored; until then [cards] is only the default. */
+    val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
+
     init {
         scope.launch {
             link.watch(WsWatchName.Store, APP_SETTINGS_STORE_KEY)
                 .catch { failure -> DataLog.warn("app settings watch ended: ${simpleNameOf(failure)}") }
-                .collect { update -> if (update is WatchUpdate.Store) _cards.value = update.state.value.setting(CARDS_SETTING) }
+                .collect { update ->
+                    if (update is WatchUpdate.Store) {
+                        _cards.value = update.state.value.setting(CARDS_SETTING)
+                        _loaded.value = true
+                    }
+                }
         }
     }
 
