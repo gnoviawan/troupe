@@ -81,7 +81,10 @@ mod code_hire_page;
 pub(crate) mod code_home;
 pub use code_home::code_layer;
 mod code_tab_scenes;
-pub use code_tab_scenes::{code_about_scene, code_activity_scene, code_approval_scene, code_folded_scene, code_palette_scene, code_settings_scene, code_working_scene};
+pub use code_tab_scenes::{
+    apps_from_code_scene, code_about_scene, code_activity_scene, code_approval_scene, code_folded_scene, code_initiative_scene,
+    code_palette_scene, code_routine_scene, code_settings_scene, code_working_scene,
+};
 pub(crate) mod code_tabs;
 mod code_home_parts;
 mod code_home_view;
@@ -520,7 +523,7 @@ pub fn shell_scene(s: &mut State) {
     s.crew.groups.clear();
     s.crew_ui.approvals.heard = model::crew_requests::Heard::Answer;
     s.rail.live.heard = model::crew_requests::Heard::Answer;
-    s.crew.open_page(CrewPage::Today);
+    s.crew.enter(CrewPage::Today);
 }
 
 /// `--scene crew-shell-phone`: the same Today, for a narrow window.

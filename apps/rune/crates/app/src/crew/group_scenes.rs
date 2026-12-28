@@ -90,7 +90,7 @@ pub fn group_new_many_scene(s: &mut State) {
 /// `--scene crew-group-about`: About Shop team.
 pub fn group_about_scene(s: &mut State) {
     crew(s, groups());
-    s.crew.open_page(CrewPage::Group { id: "shop-team".into() });
+    s.crew.enter(CrewPage::Group { id: "shop-team".into() });
     s.open_group_about("shop-team");
 }
 

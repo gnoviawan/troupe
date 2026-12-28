@@ -29,7 +29,7 @@ fn mia(s: &mut State, tab: AboutTab) {
     s.crew.roles.insert("mia".into(), "Answers customers on WhatsApp. Asks before a refund, and never promises a delivery day.".into());
     let chat = json!({"sessionId": "crew-mia", "projectId": "__unassigned__", "title": "Mia", "lastActivityAt": 0.0, "cwd": HOME});
     s.session.chats.replace(vec![serde_json::from_value(chat).expect("scene chat")]);
-    s.crew.open_page(CrewPage::Member { id: "mia".into() });
+    s.crew.enter(CrewPage::Member { id: "mia".into() });
     s.crew.member_chat = MemberChat::Open { member_id: "mia".into(), chat_id: "crew-mia".into() };
     s.open_crew_about("mia");
     s.select_about_tab(tab);

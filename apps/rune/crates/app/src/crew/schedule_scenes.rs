@@ -78,7 +78,7 @@ pub fn schedule_scene(s: &mut State) {
     crew(s);
     show(s, week());
     s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": runs() }));
-    s.crew.open_page(CrewPage::Schedule);
+    s.crew.enter(CrewPage::Schedule);
 }
 
 pub fn schedule_all_scene(s: &mut State) {
@@ -90,7 +90,7 @@ pub fn schedule_empty_scene(s: &mut State) {
     crew(s);
     show(s, vec![]);
     s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": [] }));
-    s.crew.open_page(CrewPage::Schedule);
+    s.crew.enter(CrewPage::Schedule);
 }
 
 /// Something went wrong today: Leo's daily routine lost its app, and Raka's failed once of four.
@@ -124,7 +124,7 @@ pub fn activity_scene(s: &mut State) {
     }]}));
     show(s, week());
     s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": runs() }));
-    s.crew.open_page(CrewPage::Activity);
+    s.crew.enter(CrewPage::Activity);
 }
 
 pub fn activity_needs_you_scene(s: &mut State) {

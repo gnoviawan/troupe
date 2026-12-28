@@ -17,7 +17,7 @@
 //!   it leaves never write two entries.
 //! - The pages of the Crew workspace have addresses of their own (`#/crew/…`, `crew::address`).
 //!   While one is on screen, only that page decides the URL.
-//! - A group that is open in Code has one too (`#/g/<id>`, `crew::code_address`). Any other tab
+//! - What Code shows of Crew has one too (`#/g/<id>`, `#/t`, `crew::code_address`). Any other tab
 //!   that is no chat is at `#/`.
 
 use std::cell::RefCell;
@@ -248,9 +248,17 @@ impl State {
             Some(Write::Push(hash)) if self.crew_address.up => {
                 Some(code_route::step(&self.target_hash(), &hash, self.crew_address.last(), true))
             }
-            write => write,
+            write => self.after_hire(write),
         };
         self.chat_route_write(write);
+    }
+
+    /// The first chat of a new teammate takes the place of the form that hired them.
+    fn after_hire(&self, write: Option<Write>) -> Option<Write> {
+        match write {
+            Some(Write::Push(hash)) if self.code_hire_over(&self.target_hash()) => Some(Write::Replace(hash)),
+            write => write,
+        }
     }
 
     /// `clearChatRoute`, from the project store's `ClearChatRoute`. A route still waiting for
@@ -289,8 +297,9 @@ impl State {
         }
         let here = self.session.chat_route.hash.clone();
         self.crew_address.followed(&here, &hash);
-        // Back closes what is open over a page of Crew first, and the page keeps its address.
-        if self.in_crew() && self.close_crew_sheet() {
+        // Back closes what is open over a page of Crew first, in Code too, and the page keeps its
+        // address.
+        if self.close_crew_sheet() {
             self.session.chat_route.hash = hash;
             self.url_write(Write::Push(here));
             return;
@@ -354,7 +363,7 @@ impl State {
             self.chat_route_arrived(arrival);
         }
         changed |= self.crew_address_launch();
-        changed |= self.code_group_tick();
+        changed |= self.code_crew_tick();
         if let Some(id) = self.session.chat_route.pending.clone()
             && self.session.chats.is_loaded
         {
@@ -434,7 +443,7 @@ impl State {
         if quick != self.session.chat_route.quick {
             let left = std::mem::replace(&mut self.session.chat_route.quick, quick.clone());
             let write = match (quick, left) {
-                (Some(id), _) => chat_route::navigate(&self.target_hash(), &id, None),
+                (Some(id), _) => self.after_hire(chat_route::navigate(&self.target_hash(), &id, None)),
                 (None, Some(old)) => chat_route::clear(&self.target_hash(), Some(&old)),
                 (None, None) => None,
             };

@@ -1,35 +1,50 @@
-//! The address of a group that is open in Code, `#/g/<id>`, and of its settings there,
-//! `#/g/<id>/about`. [`chat_route`](crate::chat_route) has the ones of Code's chats and
+//! The address of what Code shows of Crew. A group is at `#/g/<id>` and its settings at
+//! `#/g/<id>/about`; Crew's own page is at `#/t`, and the ones it leads to under it.
+//! [`chat_route`](crate::chat_route) has the ones of Code's chats and
 //! [`crew_route`](crate::crew_route) the ones of the Crew workspace. Every other tab of Code is at
 //! the root, `#/`: this device's panes bring it back after a reload.
 
 use crate::chat_route::{Write, decode, encode, hash_path};
 use crate::crew_route::same;
+use crate::workspace::CrewTab;
 
-/// A group in Code.
+/// Something of Crew that Code shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GroupAt {
-    pub id: String,
-    /// Its settings are open over the conversation.
-    pub about: bool,
+pub enum CrewAt {
+    Group {
+        id: String,
+        /// Its settings are open over the conversation.
+        about: bool,
+    },
+    Page(CrewTab),
 }
 
-impl GroupAt {
+impl CrewAt {
     #[must_use]
     pub fn hash(&self) -> String {
-        format!("#/g/{}{}", encode(&self.id), if self.about { "/about" } else { "" })
+        match self {
+            Self::Group { id, about } => format!("#/g/{}{}", encode(id), if *about { "/about" } else { "" }),
+            Self::Page(CrewTab::Home) => "#/t".to_owned(),
+            Self::Page(CrewTab::Activity) => "#/t/activity".to_owned(),
+            Self::Page(CrewTab::Hire) => "#/t/hire".to_owned(),
+            Self::Page(CrewTab::About { member }) => format!("#/t/m/{}", encode(member)),
+        }
     }
 
-    /// The group a hash names, or None when it is no address of a group in Code.
+    /// What a hash names, or None when it is no address of Crew in Code.
     #[must_use]
-    pub fn of(hash: &str) -> Option<GroupAt> {
-        let rest = hash_path(hash).strip_prefix("/g/")?;
-        let (id, about) = match rest.trim_end_matches('/').split_once('/') {
-            Some((id, "about")) => (id, true),
-            Some(_) => return None,
-            None => (rest.trim_end_matches('/'), false),
-        };
-        (!id.is_empty()).then(|| GroupAt { id: decode(id), about })
+    pub fn of(hash: &str) -> Option<Self> {
+        let path = hash_path(hash).strip_prefix('/')?;
+        let parts: Vec<&str> = path.trim_end_matches('/').split('/').collect();
+        Some(match parts[..] {
+            ["g", id] if !id.is_empty() => Self::Group { id: decode(id), about: false },
+            ["g", id, "about"] if !id.is_empty() => Self::Group { id: decode(id), about: true },
+            ["t"] => Self::Page(CrewTab::Home),
+            ["t", "activity"] => Self::Page(CrewTab::Activity),
+            ["t", "hire"] => Self::Page(CrewTab::Hire),
+            ["t", "m", id] if !id.is_empty() => Self::Page(CrewTab::About { member: decode(id) }),
+            _ => return None,
+        })
     }
 }
 
@@ -39,8 +54,8 @@ impl GroupAt {
 /// settings: Back must not lead to what the user just closed.
 #[must_use]
 pub fn step(from: &str, to: &str, last: Option<&str>, left: bool) -> Write {
-    let closed = match (GroupAt::of(from), GroupAt::of(to)) {
-        (Some(from), Some(to)) => from.id == to.id && from.about && !to.about,
+    let closed = match (CrewAt::of(from), CrewAt::of(to)) {
+        (Some(CrewAt::Group { id, about: true }), Some(CrewAt::Group { id: to, about: false })) => id == to,
         _ => false,
     };
     if !left && !closed {

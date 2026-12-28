@@ -59,7 +59,7 @@ pub fn first_chat_scene(s: &mut State) {
              "brain": {"agentId": "assistant"}, "createdAt": hired as u64}
         ]}))
         .expect("scene crew");
-    s.crew.open_page(CrewPage::Member { id: "sari".into() });
+    s.crew.enter(CrewPage::Member { id: "sari".into() });
     s.crew.member_chat = MemberChat::Open { member_id: "sari".into(), chat_id: "crew-sari".into() };
     let chat = &mut s.session.chat;
     chat.loaded.insert("crew-sari".into());

@@ -1,15 +1,16 @@
 //! The address of what Code has in front, and Code's side of a link. A chat's address is written
-//! by the stores (`crate::chat_route`). A group has one of its own, so a reload and a link open it
-//! in Code again. Every other tab is at the root: this device's panes bring it back after a
-//! reload, and Back leads to what was in front before it.
+//! by the stores (`crate::chat_route`). A group and each page of Crew have one of their own, so a
+//! reload and a link open them in Code again, and each is a step for Back. Every other tab is at
+//! the root: this device's panes bring it back after a reload, and Back leads to what was in front
+//! before it.
 
 use model::chat_route::{self, Write};
-use model::code_route::{self, GroupAt};
+use model::code_route::{self, CrewAt};
 use model::crew::WorkspaceMode;
 use model::crew_route::same;
-use model::workspace::find_pane_containing_tab;
+use model::workspace::{CrewTab, find_pane_containing_tab};
 
-use super::code_tabs::{Shown, view_id};
+use super::code_tabs::{Shown, shown_id, view_id};
 use super::places::Way;
 use crate::new_chat::QuickView;
 use crate::{Route, State};
@@ -31,15 +32,15 @@ pub(crate) struct CodeAt {
     front: Option<Front>,
     /// The last tab in front that is at the root.
     root: Option<String>,
-    /// A group an address names, until the crew and this device's panes are read.
-    group: Option<GroupAt>,
+    /// What an address names of Crew, until the crew and this device's panes are read.
+    crew: Option<CrewAt>,
 }
 
 impl CodeAt {
     /// The browser moved to `hash`, or the app was opened on it.
     pub fn arrived(&mut self, hash: &str) {
         self.front = None;
-        self.group = GroupAt::of(hash);
+        self.crew = CrewAt::of(hash);
     }
 
     /// What comes to the front next comes there by itself: Crew covers Code, or tabs come back.
@@ -48,14 +49,14 @@ impl CodeAt {
     }
 }
 
-fn is_group(hash: &str) -> bool {
-    GroupAt::of(hash).is_some()
+fn is_crews(hash: &str) -> bool {
+    CrewAt::of(hash).is_some()
 }
 
 impl State {
-    /// A chat or a group that a link names is not open yet.
+    /// A chat, a group or a page that a link names is not open yet.
     pub(super) fn code_link_waits(&self) -> bool {
-        self.session.chat_route.pending.is_some() || self.session.chat_route.code.group.is_some()
+        self.session.chat_route.pending.is_some() || self.session.chat_route.code.crew.is_some()
     }
 
     /// None while it is not known: panes that load, a chat on its way, a launcher or another page
@@ -74,10 +75,14 @@ impl State {
         };
         let address = if let Some(chat) = self.routed_chat() {
             chat_route::chat_hash(&chat)
-        } else if let Some(Shown::Group(id)) = self.code_crew_in_front() {
-            GroupAt { id: id.to_owned(), about: self.crew_ui.groups.about.as_deref() == Some(id) }.hash()
         } else {
-            ROOT.to_owned()
+            match self.code_crew_in_front() {
+                Some(Shown::Group(id)) => {
+                    CrewAt::Group { id: id.to_owned(), about: self.crew_ui.groups.about.as_deref() == Some(id) }.hash()
+                }
+                Some(Shown::Page(page)) => CrewAt::Page(page.clone()).hash(),
+                None => ROOT.to_owned(),
+            }
         };
         Some(Front { tab, address })
     }
@@ -110,7 +115,7 @@ impl State {
         }
         let Some(was) = was else {
             // It came back by itself: a restart, another project, the way out of Crew.
-            return (is_group(&here) || is_group(&address)).then_some(Write::Replace(address));
+            return (is_crews(&here) || is_crews(&address)).then_some(Write::Replace(address));
         };
         let chat = |hash: &str| chat_route::session_of(hash).is_some();
         if chat(&here) && chat(&address) {
@@ -123,37 +128,78 @@ impl State {
     /// The browser is at the root now: show the tab that was there last. With no project the group
     /// or page over the panes closes.
     pub(crate) fn code_root_arrived(&mut self) {
-        if let Some(view) = self.new_chat.quick.as_ref().and_then(view_id) {
+        let mut over = false;
+        // Closing one shows the one it was opened over.
+        while let Some(view) = self.new_chat.quick.as_ref().and_then(view_id) {
             self.leave_code_tab(&view);
+            over = true;
+        }
+        if over {
             return;
         }
-        let Some(tab) = self.session.chat_route.code.root.clone() else { return };
-        let pane = find_pane_containing_tab(self.session.workspace.root(), &tab).map(|leaf| leaf.id.clone());
-        if let Some(pane) = pane {
+        let root = self.session.chat_route.code.root.clone().and_then(|tab| {
+            let pane = find_pane_containing_tab(self.session.workspace.root(), &tab)?;
+            Some((pane.id.clone(), tab))
+        });
+        if let Some((pane, tab)) = root {
             self.session.workspace.select(&pane, &tab);
+            return;
+        }
+        // No tab is there, so what the user went back from closes. A half-filled hire stays.
+        let shown = self.code_crew_in_front().filter(|shown| *shown != Shown::Page(&CrewTab::Hire));
+        if let Some(id) = shown.map(shown_id) {
+            self.leave_code_tab(&id);
         }
     }
 
-    /// Opens the group an address of Code names, once the crew and the panes are read. Whether it
-    /// did. A group that is gone leaves what is in front.
-    pub(crate) fn code_group_tick(&mut self) -> bool {
+    /// Whether what an address names of Crew is still there to show.
+    fn code_crew_has(&self, at: &CrewAt) -> bool {
+        self.crew.code_rail_visible()
+            && match at {
+                CrewAt::Group { id, .. } => self.group_named(id).is_some(),
+                CrewAt::Page(CrewTab::About { member }) => self.crew.members.iter().any(|m| m.id == *member),
+                CrewAt::Page(_) => true,
+            }
+    }
+
+    /// Opens what an address of Code names of Crew, once the crew and the panes are read. Whether
+    /// it did. A group or a teammate who is gone leaves what is in front.
+    pub(crate) fn code_crew_tick(&mut self) -> bool {
         let read = self.crew_ui.place_loaded && self.crew_is_read() && self.session.projects.store.is_loaded && self.workspace_settled();
-        let Some(at) = read.then(|| self.session.chat_route.code.group.take()).flatten() else { return false };
+        let Some(at) = read.then(|| self.session.chat_route.code.crew.take()).flatten() else { return false };
         self.leave_crew_for_code();
-        if self.group_named(&at.id).is_none() {
-            log::info!("[route] the group of the URL is gone");
+        // The tabs of this device come first, and what the address names goes in front of them.
+        self.restore_group_tabs();
+        if !self.code_crew_has(&at) {
+            log::info!("[route] what the URL names of the crew is gone");
             return true;
         }
-        log::info!("[route] opening the group of the URL in Code");
-        if self.code_crew_in_front() != Some(Shown::Group(&at.id)) {
-            self.open_group_here(&at.id);
-        }
-        if at.about {
-            self.open_group_about(&at.id);
-        } else if self.crew_ui.groups.about.as_deref() == Some(at.id.as_str()) {
-            self.close_group_about();
+        log::info!("[route] opening what the URL names of Crew in Code");
+        match &at {
+            CrewAt::Page(page) => {
+                // A hire is in memory only, so after a reload its tab has no form to show.
+                if *page == CrewTab::Hire || self.code_crew_in_front() != Some(Shown::Page(page)) {
+                    self.code_tab_again(page.tab_id(), |s| s.show_code_page(page));
+                }
+            }
+            CrewAt::Group { id, about } => {
+                if self.code_crew_in_front() != Some(Shown::Group(id)) {
+                    self.code_tab_again(super::group_tab::tab(id).id(), |s| s.open_group_here(id));
+                }
+                if *about {
+                    self.open_group_about(id);
+                } else if self.crew_ui.groups.about.as_deref() == Some(id.as_str()) {
+                    self.close_group_about();
+                }
+            }
         }
         true
+    }
+
+    /// Whether the address is of a hire that is over. It leaves no entry: Back would open an empty
+    /// form.
+    pub(crate) fn code_hire_over(&self, hash: &str) -> bool {
+        CrewAt::of(hash) == Some(CrewAt::Page(CrewTab::Hire)) && !self.code_hiring()
     }
 
     /// The crew is read, or this host has none.

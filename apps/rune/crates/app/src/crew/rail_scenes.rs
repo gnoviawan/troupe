@@ -66,7 +66,7 @@ fn crew(s: &mut State) {
     s.session
         .chats
         .replace(serde_json::from_value(chats).expect("scene chats"));
-    s.crew.open_page(CrewPage::Today);
+    s.crew.enter(CrewPage::Today);
 }
 
 /// `--scene crew-rail`: the open rail.

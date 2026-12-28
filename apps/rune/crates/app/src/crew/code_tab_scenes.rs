@@ -3,6 +3,7 @@
 use model::crew::{CrewPage, WorkspaceMode};
 use model::workspace::CrewTab;
 
+use super::about_state::AboutTab;
 use super::code_rail::FromCode;
 use super::code_scenes::with_project;
 use super::{approval_scenes, scenes, schedule_scenes};
@@ -22,6 +23,27 @@ pub fn code_about_scene(s: &mut State) {
     in_code(s, scenes::simple_scene);
     s.show_home_chat_in_code("crew-mia");
     s.open_about_here("mia");
+}
+
+/// `--scene code-crew-about-initiative`: what Leo does on his own, with the way to everyone's
+/// rules in the Crew workspace.
+pub fn code_initiative_scene(s: &mut State) {
+    in_code(s, super::own_rules_scene);
+    s.open_about_here("leo");
+    s.select_about_tab(AboutTab::Initiative);
+}
+
+/// `--scene code-crew-routine`: a routine over Crew's page in Code.
+pub fn code_routine_scene(s: &mut State) {
+    super::code_scenes::code_home_scene(s);
+    s.open_routine("newsletter");
+}
+
+/// `--scene crew-apps-from-code`: an app is added for Leo from his page in Code.
+pub fn apps_from_code_scene(s: &mut State) {
+    code_initiative_scene(s);
+    s.select_about_tab(AboutTab::Abilities);
+    s.open_crew_apps(Some("leo"));
 }
 
 /// `--scene code-crew-activity`: what the crew did, in a tab beside Crew's page.

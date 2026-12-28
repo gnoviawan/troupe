@@ -224,6 +224,8 @@ mod crew_code_rail_tests;
 #[cfg(test)]
 mod crew_code_home_tests;
 #[cfg(test)]
+mod crew_code_stay_tests;
+#[cfg(test)]
 mod crew_code_tabs_tests;
 #[cfg(test)]
 mod crew_approval_settings_tests;
@@ -767,9 +769,9 @@ impl Route {
             path if path.starts_with("/c/") && model::chat_route::session_of(&cleaned).is_some() => {
                 Route::Workspace
             }
-            // So does a page of Crew, and a group in Code; `chat_route` opens it.
+            // So does a page of Crew, in either workspace, and a group; `chat_route` opens it.
             _ if model::crew_route::Place::of(&cleaned).is_some() => Route::Workspace,
-            _ if model::code_route::GroupAt::of(&cleaned).is_some() => Route::Workspace,
+            _ if model::code_route::CrewAt::of(&cleaned).is_some() => Route::Workspace,
             path if path.starts_with("token=") => Route::Workspace,
             path => Route::NotFound(path.to_owned()),
         }
@@ -1883,6 +1885,9 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-group-settings", crew::code_group_settings_scene),
             ("code-crew-new-group", crew::code_new_group_scene),
             ("code-crew-about", crew::code_about_scene),
+            ("code-crew-about-initiative", crew::code_initiative_scene),
+            ("code-crew-routine", crew::code_routine_scene),
+            ("crew-apps-from-code", crew::apps_from_code_scene),
             ("code-crew-activity", crew::code_activity_scene),
             ("code-crew-approval", crew::code_approval_scene),
             ("code-crew-folded", crew::code_folded_scene),

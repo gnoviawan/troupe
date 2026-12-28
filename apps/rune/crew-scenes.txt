@@ -2,6 +2,7 @@
 # Without sizes a scene is drawn at 1440x900 and 390x844. Sizes after the name replace both.
 # 320 is the narrowest phone, 1024x768 a narrow window with the window's own buttons.
 code-crew-about
+code-crew-about-initiative 1440x1200 390x844
 code-crew-activity
 code-crew-approval
 code-crew-chat-group
@@ -20,6 +21,7 @@ code-crew-new-group
 code-crew-palette
 code-crew-rail 1440x900
 code-crew-rail-folded 1440x900
+code-crew-routine
 code-crew-settings
 code-crew-work
 code-crew-working
@@ -63,6 +65,7 @@ crew-apps-connect-details
 crew-apps-empty
 crew-apps-failed
 crew-apps-found
+crew-apps-from-code
 crew-apps-hidden
 crew-apps-nothing
 crew-apps-remove

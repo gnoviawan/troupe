@@ -41,7 +41,7 @@ fn crew(s: &mut State) {
             "groups": super::group_scenes::groups(),
         }))
         .expect("scene crew");
-    s.crew.open_page(CrewPage::Today);
+    s.crew.enter(CrewPage::Today);
 }
 
 fn routines() -> Vec<Value> {

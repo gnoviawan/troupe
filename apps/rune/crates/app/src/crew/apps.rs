@@ -103,18 +103,22 @@ impl State {
         self.in_crew() && self.crew.crew_page == CrewPage::Settings && self.crew_apps.page == SettingsPage::Apps
     }
 
-    /// The words of a control that sets up an app. Apps are set up in the Crew workspace, so over
-    /// Code they say that the control goes there.
+    /// The words of a control that opens a page of Crew Settings, as the ones that set up an app do.
+    /// Those pages are in the Crew workspace, so over Code they say that the control goes there.
     pub(super) fn app_words(&self, words: &str) -> String {
         if self.crew.mode == WorkspaceMode::Code { format!("{words} in Crew") } else { words.to_owned() }
     }
 
-    /// Opens the page, from the Settings rail or for the `member` whose Abilities asked for it.
-    /// "Add an app" can be pressed over Code, and the page is in the Crew workspace.
-    pub(crate) fn open_crew_apps(&mut self, member: Option<&str>) {
+    /// The pages of Settings are in the Crew workspace, and a control over Code can open one.
+    fn leave_code_for_settings(&mut self) {
         if self.crew.mode == WorkspaceMode::Code {
             self.leave_code_for(CrewPage::Settings);
         }
+    }
+
+    /// Opens the page, from the Settings rail or for the `member` whose Abilities asked for it.
+    pub(crate) fn open_crew_apps(&mut self, member: Option<&str>) {
+        self.leave_code_for_settings();
         self.crew_apps.page = SettingsPage::Apps;
         self.crew_apps.tab = if member.is_some() { Tab::All } else { Tab::Installed };
         self.crew_apps.member = member.map(str::to_owned);
@@ -152,13 +156,16 @@ impl State {
         self.select_about_tab(AboutTab::Abilities);
     }
 
+    /// What always asks, and everyone's rules.
     pub(crate) fn open_crew_approvals(&mut self) {
+        self.leave_code_for_settings();
         self.crew_apps_left();
         self.open_crew_page(CrewPage::Settings);
     }
 
     /// Who on the crew looks around.
     pub(crate) fn open_crew_initiative(&mut self) {
+        self.leave_code_for_settings();
         self.crew_apps_left();
         self.crew_apps.page = SettingsPage::Initiative;
         self.open_crew_page(CrewPage::Settings);
@@ -183,11 +190,13 @@ impl State {
         self.crew_apps.asking = None;
     }
 
-    /// Back to the Abilities the page was opened from.
+    /// Back to the Abilities the page was opened from, in the workspace they were open in.
     pub(crate) fn crew_apps_back(&mut self) {
         let Some(member) = self.crew_apps.member.clone() else { return };
-        self.open_crew_member(&member);
-        self.open_crew_about(&member);
+        if self.page_from_code().is_some() {
+            self.leave_crew_page();
+        }
+        self.open_about_here(&member);
         self.select_about_tab(AboutTab::Abilities);
     }
 

@@ -4,7 +4,7 @@
 //! session id is percent-encoded in the hash, so an id holding `?`, `#`, `/` or `%` reads back
 //! whole.
 
-use crate::code_route::GroupAt;
+use crate::code_route::CrewAt;
 
 /// The path part of a URL hash: `#/c/a?x#y` reads `/c/a`.
 #[must_use]
@@ -88,11 +88,11 @@ pub fn navigate(current: &str, session_id: &str, replace_if_on: Option<&str>) ->
     })
 }
 
-/// `clearChatRoute`: leave a chat route, or a group's, for the workspace root. With `session_id`,
+/// `clearChatRoute`: leave a chat route, or one of Crew in Code, for the workspace root. With `session_id`,
 /// only when the URL still names that chat.
 #[must_use]
 pub fn clear(current: &str, session_id: Option<&str>) -> Option<Write> {
-    if session_id.is_none() && GroupAt::of(current).is_some() {
+    if session_id.is_none() && CrewAt::of(current).is_some() {
         return Some(Write::Push("#/".into()));
     }
     let on = session_of(current)?;

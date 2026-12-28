@@ -260,6 +260,7 @@ fn a_reconnect_to_the_same_host_keeps_mode_page_and_detail() {
         state: json!({"members":[{"id":"mia","name":"Mia","brain":{"agentId":"assistant"}}]}),
     };
     s.apply(crew());
+    s.crew.enter(CrewPage::Today);
     s.open_crew_member("mia");
     s.crew.detailed = true;
     let opened = open_chat_requests(&s);

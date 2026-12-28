@@ -5,10 +5,11 @@
 
 use model::chat_route::{self, Write};
 use model::crew::{CrewPage, WorkspaceMode};
-use model::code_route::GroupAt;
+use model::code_route::CrewAt;
 use model::crew_route::{self, Place};
 
 use super::apps::SettingsPage;
+use super::code_tabs::Shown;
 use crate::{Route, State};
 
 /// A page only a phone has, because on a computer it is the rail. In memory only: `CrewPage` is
@@ -64,7 +65,7 @@ impl Address {
     /// The app was opened on `hash`.
     pub fn launched(&mut self, hash: &str) {
         self.launch = Place::of(hash);
-        self.code = chat_route::session_of(hash).is_some() || GroupAt::of(hash).is_some();
+        self.code = chat_route::session_of(hash).is_some() || CrewAt::of(hash).is_some();
     }
 
     /// Whether the address the app was opened on keeps it in Code. True once.
@@ -318,9 +319,16 @@ impl State {
         self.url_write(write);
     }
 
-    /// Closes the newest thing that is open over a page of Crew, and that is no overlay with a
-    /// history entry of its own. Whether there was one.
+    /// Closes the newest thing that is open over a page of Crew, in either workspace, and that is
+    /// no overlay with a history entry of its own. Whether there was one. What the other workspace
+    /// still has open stays as it is.
     pub(crate) fn close_crew_sheet(&mut self) -> bool {
+        if self.route != Route::Workspace {
+            return false;
+        }
+        let crew = self.in_crew();
+        let page = crew || self.code_crew_on_screen().iter().any(|shown| matches!(shown, Shown::Page(_)));
+        let hiring = crew || self.code_hire_on();
         let today = self.on_today();
         let ui = &mut self.crew_ui;
         let ideas = &mut ui.initiative;
@@ -328,12 +336,13 @@ impl State {
         if ui.throw_away.take().is_some()
             || ui.groups.delete.take().is_some()
             || ui.groups.menu.take().is_some()
-            || ui.routines.delete.take().is_some()
-            || ui.let_go.take().is_some()
-            || std::mem::take(&mut ui.pause_all)
-            || self.crew_apps.asking.take().is_some()
-            || ui.routines.menu.take().is_some()
-            || ideas.settings.menu.take().is_some()
+            || page && ui.routines.delete.take().is_some()
+            || page && ui.let_go.take().is_some()
+            || page && std::mem::take(&mut ui.pause_all)
+            || crew && self.crew_apps.asking.take().is_some()
+            || page && ui.routines.menu.take().is_some()
+            || page && ideas.settings.menu.take().is_some()
+            || !crew && ui.code_tabs.card_menu.take().is_some()
             || today && ideas.menu.take().is_some()
             || today && ideas.edit.take().is_some()
             || today && ui.done.menu.take().is_some()
@@ -341,28 +350,28 @@ impl State {
             return true;
         }
         // On a phone a hire is two steps, and Back goes from the form to the jobs.
-        if let Some(hire) = ui.editor.as_mut().filter(|e| e.id.is_none() && e.on_form && !e.saving)
+        if let Some(hire) = ui.editor.as_mut().filter(|e| hiring && e.id.is_none() && e.on_form && !e.saving)
             && !self.rail.drag.desktop.get()
         {
             hire.on_form = false;
-        } else if ideas.settings.dialog.is_some() {
+        } else if page && ideas.settings.dialog.is_some() {
             super::look_dialog::close(self);
-        } else if ui.routines.dialog.is_some() {
+        } else if page && ui.routines.dialog.is_some() {
             super::routine_dialog::leave(self);
-        } else if ui.routines.panel.is_some() {
+        } else if page && ui.routines.panel.is_some() {
             super::routine_panel::close(self);
         } else if ui.groups.draft.is_some() {
             super::keep_draft::leave(self, &super::group_new::FORM);
         } else if ui.groups.archived_open {
             ui.groups.archived_open = false;
-        } else if let Some(edit) = ui.editor.as_ref().filter(|e| e.id.is_some()) {
+        } else if let Some(edit) = ui.editor.as_ref().filter(|e| page && e.id.is_some()) {
             // A save on its way keeps the form, which shows a refusal.
             if !edit.saving {
                 super::editor::close_editor(self);
             }
-        } else if self.crew_apps.sheet.is_some() {
+        } else if crew && self.crew_apps.sheet.is_some() {
             self.crew_apps.sheet = None;
-        } else if self.crew_ui.approval_settings.sheet.is_some() {
+        } else if crew && self.crew_ui.approval_settings.sheet.is_some() {
             self.crew_ui.approval_settings.sheet = None;
         } else {
             return false;

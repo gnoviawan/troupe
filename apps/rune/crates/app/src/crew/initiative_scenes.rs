@@ -49,7 +49,7 @@ fn leo(s: &mut State, extra: &Value) {
     super::apps_scene(s);
     s.crew_apps.page = SettingsPage::Approvals;
     s.crew.roles.insert("leo".into(), "keeps the shop inbox clean, answers customers, chases late payments".into());
-    s.crew.open_page(CrewPage::Member { id: "leo".into() });
+    s.crew.enter(CrewPage::Member { id: "leo".into() });
     s.open_crew_about("leo");
     s.select_about_tab(AboutTab::Initiative);
     s.crew_initiative_watched(&json!({ "members": [settings("leo", extra)], "ideas": [] }));
