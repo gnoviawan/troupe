@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! A crew member's home chat through the shared prompt-turn service: the
-//! agent receives the member's role on a turn a client sends and on one the
+//! agent receives the member's role once, on a turn a client sends or on one the
 //! host starts (`chat_turn::start_text_turn`, which Troupe MCP threads use),
 //! the transcript keeps only what was sent, and a paused member refuses the
 //! host's turns but not the user's. `send_to_chat` never reaches a member
@@ -20,8 +20,12 @@ use super::prompt_turn::*;
 use crate::acp::session_persistence::{SessionPersistence, SessionRegistration};
 use crate::acp::{AcpManager, AgentId, SessionId};
 use crate::crew::model::MemberId;
+use crate::crew::rooms::sink::RoomsSink;
 use crate::crew::PausedTurn;
 use crate::web::WsRelaySink;
+
+#[path = "prompt_turn_told_tests.rs"]
+mod told_tests;
 
 type Prompts = Arc<Mutex<Vec<Vec<ContentBlock>>>>;
 
@@ -53,7 +57,7 @@ async fn member_chat(member: &str, chat: &str, role: &str) -> Env {
         .await
         .unwrap();
     let relay = Arc::new(WsRelaySink::with_persistence(64, persistence.clone()));
-    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    let acp = Arc::new(AcpManager::new(vec![relay.clone(), RoomsSink::new()]));
     let agent = AgentId(format!("agent-{member}"));
     let prompts =
         acp.install_test_agent_capturing_prompts(agent.clone(), HashSet::from([chat.to_string()]));
@@ -87,13 +91,22 @@ fn text_blocks(blocks: &[ContentBlock]) -> Vec<String> {
 
 impl Env {
     async fn user_turn(&self, text: &str) -> Result<(), PromptTurnError> {
+        self.user_turn_in(&self.agent, &self.chat, text).await
+    }
+
+    async fn user_turn_in(
+        &self,
+        agent: &AgentId,
+        chat: &SessionId,
+        text: &str,
+    ) -> Result<(), PromptTurnError> {
         let blocks = vec![ContentBlock::Text(TextContent::new(text))];
         run_prompt_turn(
             &self.acp,
             &self.relay,
             PromptTurnRequest {
-                agent_id: self.agent.clone(),
-                session_id: self.chat.clone(),
+                agent_id: agent.clone(),
+                session_id: chat.clone(),
                 content: blocks.clone(),
                 record_content: blocks,
                 turn_id: Some(uuid::Uuid::new_v4().to_string()),
@@ -150,7 +163,7 @@ impl Env {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_role_reaches_the_agent_on_user_and_host_turns_but_not_the_transcript() {
+async fn the_role_reaches_the_agent_once_and_never_the_transcript() {
     let env = member_chat("turns-leo", "chat-turns-leo", "Leo answers billing email.").await;
 
     env.user_turn("How do refunds work?").await.unwrap();
@@ -159,21 +172,16 @@ async fn the_role_reaches_the_agent_on_user_and_host_turns_but_not_the_transcrip
         .unwrap();
 
     let received = env.received(2).await;
-    for (sent, prompt) in [
-        "How do refunds work?",
-        "Troupe: a teammate hands you a ticket.",
-    ]
-    .iter()
-    .zip(&received)
-    {
-        assert_eq!(prompt.len(), 2, "{prompt:?}");
-        assert_eq!(prompt[0], *sent);
-        assert!(
-            prompt[1].starts_with("<troupe-role member=\"turns-leo\">")
-                && prompt[1].contains("Leo answers billing email."),
-            "{prompt:?}"
-        );
-    }
+    let first = &received[0];
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert_eq!(first[0], "How do refunds work?");
+    assert!(
+        first[1].starts_with("<troupe-role member=\"turns-leo\">")
+            && first[1].contains("Leo answers billing email.")
+            && first[1].contains("<troupe-memory>"),
+        "{first:?}"
+    );
+    assert_eq!(received[1], ["Troupe: a teammate hands you a ticket."]);
     let recorded = env.recorded_prompts().await;
     assert_eq!(
         recorded,
