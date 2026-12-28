@@ -11,6 +11,7 @@ code-crew-approval
 code-crew-approval-own-answers
 code-crew-chat-group
 code-crew-chat-knows
+code-crew-chat-learned
 code-crew-chat-remembered
 code-crew-chat-routine
 code-crew-collapsed
@@ -124,6 +125,10 @@ crew-chat-knows
 crew-chat-knows-detailed
 crew-chat-knows-many
 crew-chat-knows-text
+crew-chat-learned
+crew-chat-learned-changed
+crew-chat-learned-open
+crew-chat-learned-undone
 crew-chat-opening
 crew-chat-paused
 crew-chat-pictures
@@ -178,6 +183,7 @@ crew-group-files-missing
 crew-group-files-sending
 crew-group-kept
 crew-group-lead-removed
+crew-group-learned
 crew-group-left
 crew-group-limit
 crew-group-long-words

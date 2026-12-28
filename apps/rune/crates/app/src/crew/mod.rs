@@ -207,6 +207,14 @@ pub use knows_scenes::{
 };
 #[cfg(test)]
 pub(crate) use knows_scenes::knew;
+mod learned;
+mod learned_scenes;
+pub use learned_scenes::{
+    changed_scene as chat_learned_changed_scene, code_scene as code_chat_learned_scene, group_scene as group_learned_scene,
+    learned_scene as chat_learned_scene, open_scene as chat_learned_open_scene, undone_scene as chat_learned_undone_scene,
+};
+#[cfg(test)]
+pub(crate) use learned_scenes::{change as skill_change, known as skills_known};
 pub(crate) mod live_words;
 mod local_time;
 pub(crate) mod look_dialog;

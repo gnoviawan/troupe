@@ -260,6 +260,8 @@ mod crew_knows_tests;
 #[cfg(test)]
 mod crew_remembered_tests;
 #[cfg(test)]
+mod crew_learned_tests;
+#[cfg(test)]
 mod crew_skill_sheet_tests;
 #[cfg(test)]
 mod crew_skills_tests;
@@ -1972,6 +1974,12 @@ fn window_spec() -> AppSpec<State> {
             ("crew-chat-knows-many", crew::chat_knows_many_scene),
             ("crew-chat-knows-detailed", crew::chat_knows_detailed_scene),
             ("code-crew-chat-knows", crew::code_chat_knows_scene),
+            ("code-crew-chat-learned", crew::code_chat_learned_scene),
+            ("crew-chat-learned", crew::chat_learned_scene),
+            ("crew-chat-learned-changed", crew::chat_learned_changed_scene),
+            ("crew-chat-learned-open", crew::chat_learned_open_scene),
+            ("crew-chat-learned-undone", crew::chat_learned_undone_scene),
+            ("crew-group-learned", crew::group_learned_scene),
             ("crew-chat-remembered", crew::chat_remembered_scene),
             ("crew-chat-remembered-undone", crew::chat_remembered_undone_scene),
             ("code-crew-chat-remembered", crew::code_chat_remembered_scene),

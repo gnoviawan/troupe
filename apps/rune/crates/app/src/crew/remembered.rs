@@ -29,7 +29,8 @@ use crate::sync::Pending;
 pub(super) const NOTE_CHANGED: &str = "CREW_NOTE_CHANGED";
 pub(super) const GONE: &str = "That note is gone or was changed since, so nothing was done.";
 /// The words of a line start here, right of its icon.
-const INDENT: f32 = 20.0;
+pub(super) const INDENT: f32 = 20.0;
+const IN_NOTES: &str = "What changed in the notes";
 
 #[derive(Default)]
 pub(crate) struct RememberedUi {
@@ -133,13 +134,14 @@ impl State {
 }
 
 /// What the turn with the chat's own id `turn` left behind, for under its answer: the job it goes on
-/// with, a routine it suggested, then what it left in the notes. None when it left nothing. One
+/// with, a routine it suggested, what the teammate learned to do, then what it left in the notes. None when it left nothing. One
 /// question at a time: a routine waits until the job is over.
 fn under(s: &State, look: Look, chat: &str, turn: &str, placed: impl Fn(&str) -> bool) -> Option<El> {
     let noted = in_notes(s, look, chat, turn, &placed);
     let works = super::works_card::under(s, look, chat, turn);
+    let learned = super::learned::under(s, look, chat, turn, &placed);
     let suggested = if s.crew_ui.works.stands_open(chat, turn) { None } else { super::suggested::under(s, look, chat, turn, placed) };
-    let mut left: Vec<El> = [works, suggested, noted].into_iter().flatten().collect();
+    let mut left: Vec<El> = [works, suggested, learned, noted].into_iter().flatten().collect();
     if left.len() < 2 {
         return left.pop();
     }
@@ -153,7 +155,7 @@ fn in_notes(s: &State, look: Look, chat: &str, turn: &str, placed: impl Fn(&str)
     let key = format!("crew-remembered-{chat}-{turn}");
     let toggled = s.session.chat.reader.is_tool_open(&key);
     if more.is_empty() {
-        let arrow = notes::has_more(first).then(|| arrow(look, key.clone(), toggled));
+        let arrow = notes::has_more(first).then(|| arrow(look, IN_NOTES, key.clone(), toggled));
         return Some(change(s, look, first, toggled, true, kept_words(s, &first.only_in), arrow).key(key));
     }
     // What may be a password is not behind a press.
@@ -167,34 +169,35 @@ fn in_notes(s: &State, look: Look, chat: &str, turn: &str, placed: impl Fn(&str)
         .w_full()
         .gap(2.0)
         .items_start()
-        .child(mark(look))
+        .child(mark(look, &i::BRAIN))
         .child(words(look, with(notes::several_words(&changes), all.as_deref())))
-        .child(arrow(look, key.clone(), open));
+        .child(arrow(look, IN_NOTES, key.clone(), open));
     let list = open.then(|| {
         let kept = |one: &CrewRemembered| kept_words(s, &one.only_in).filter(|_| all.is_none());
         let rows: Vec<El> = changes.iter().map(|one| change(s, look, one, true, false, kept(one), None).role("listitem")).collect();
-        col().key("list").role("list").label("What changed in the notes").w_full().pl(INDENT).children(rows)
+        col().key("list").role("list").label(IN_NOTES).w_full().pl(INDENT).children(rows)
     });
     Some(col().key(key).w_full().child(line).children(list))
 }
 
-fn side(look: Look) -> f32 {
+/// How high a line and its buttons are.
+pub(super) fn side(look: Look) -> f32 {
     if look.phone { 44.0 } else { 28.0 }
 }
 
-fn mark(look: Look) -> El {
-    let glyph = icon(&i::BRAIN, 14.0).color(look.t.colors.muted_foreground).a11y_hidden();
+pub(super) fn mark(look: Look, glyph: &'static rune::Icon) -> El {
+    let glyph = icon(glyph, 14.0).color(look.t.colors.muted_foreground).a11y_hidden();
     row().shrink_by(0.0).w(INDENT).min_h(side(look)).items_center().child(glyph)
 }
 
-fn words(look: Look, words: String) -> El {
+pub(super) fn words(look: Look, words: String) -> El {
     let words = text(words).font(look.small(400.0)).color(look.t.colors.muted_foreground).wrap_anywhere().min_w(0.0).shrink();
     row().min_w(0.0).shrink().min_h(side(look)).items_center().child(words.role("status"))
 }
 
-fn arrow(look: Look, key: String, open: bool) -> El {
+pub(super) fn arrow(look: Look, label: &str, key: String, open: bool) -> El {
     let glyph = if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT };
-    Button::icon_only(glyph, "What changed in the notes", ButtonSize::IconXs)
+    Button::icon_only(glyph, label, ButtonSize::IconXs)
         .variant(ButtonVariant::Ghost)
         .rest_ink(look.t.colors.muted_foreground)
         .side(side(look))
@@ -206,12 +209,12 @@ fn arrow(look: Look, key: String, open: bool) -> El {
 }
 
 /// Where a note counts that the groups `only_in` keep to themselves. None when it counts everywhere.
-fn kept_words(s: &State, only_in: &[String]) -> Option<String> {
+pub(super) fn kept_words(s: &State, only_in: &[String]) -> Option<String> {
     let names: Vec<Option<&str>> = only_in.iter().map(|id| s.group_named(id).map(|group| group.name.as_str())).collect();
     notes::kept_words(&names)
 }
 
-fn with(said: String, kept: Option<&str>) -> String {
+pub(super) fn with(said: String, kept: Option<&str>) -> String {
     match kept {
         Some(kept) => format!("{said} \u{b7} {kept}"),
         None => said,
@@ -243,7 +246,7 @@ fn change(s: &State, look: Look, change: &CrewRemembered, whole: bool, marked: b
         .w_full()
         .gap(2.0)
         .items_start()
-        .children(marked.then(|| mark(look)))
+        .children(marked.then(|| mark(look, &i::BRAIN)))
         .child(words(look, with(said, kept.as_deref())))
         .children(undo)
         .children(arrow);

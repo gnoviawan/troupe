@@ -121,7 +121,7 @@ impl State {
     }
 
     /// Whether the answers of the member's chat `chat` are on screen, by themselves or in a group.
-    fn answers_on_screen(&self, chat: &str) -> bool {
+    pub(super) fn answers_on_screen(&self, chat: &str) -> bool {
         let of_group = |id: &String| {
             let room = self.crew_ui.rooms.group(id);
             room.is_some_and(|room| room.room.turns().any(|turn| turn.chat_id.as_deref() == Some(chat)))
