@@ -54,9 +54,14 @@ class AddDeviceViewModel(
     /** The link the page shows, for Copy and Share. */
     val link: String? get() = (stage.value as? AddDeviceStage.Ready)?.url
 
-    /** The page opened: the link that still works stays, so turning the phone does not make another. */
-    fun open() {
-        if (job?.isActive != true || hostId != sessions.workspace.value?.hostId) newCode()
+    /**
+     * The page is on the screen. The link that still works stays, so turning the phone does not make
+     * another. When this visit was there before ([again]), what came of its link stays too: a new one
+     * is made on "New code".
+     */
+    fun open(again: Boolean = false) {
+        val shown = job?.isActive == true || again && (stage.value == AddDeviceStage.Expired || stage.value is AddDeviceStage.Failed)
+        if (!shown || hostId != sessions.workspace.value?.hostId) newCode()
     }
 
     fun newCode() {
@@ -66,7 +71,7 @@ class AddDeviceViewModel(
         hostId = workspace?.hostId
         val api = workspace?.devices
         if (api == null) {
-            stage.value = AddDeviceStage.Failed(DevicesCopy.OFFLINE)
+            stage.value = AddDeviceStage.Failed(DevicesCopy.ADD_OFFLINE)
             return
         }
         job = viewModelScope.launch { offer(api) }

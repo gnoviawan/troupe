@@ -62,6 +62,28 @@ class AddDeviceViewModelTest {
     }
 
     @Test
+    fun aTurnOfThePhoneMakesNoCodeForOneThatRanOutAndTheNextVisitDoes() = runTest(main.dispatcher) {
+        val vm = model()
+        vm.open()
+        advanceTimeBy(121_000)
+        vm.open(again = true)
+        runCurrent()
+        assertEquals(AddDeviceStage.Expired, vm.state.value.stage)
+        assertEquals(listOf("pairing"), devices.calls)
+        vm.open()
+        runCurrent()
+        assertEquals(listOf("pairing", "pairing"), devices.calls)
+    }
+
+    @Test
+    fun aPageThatOutlivedTheAppMakesItsCode() = runTest(main.dispatcher) {
+        val vm = model()
+        vm.open(again = true)
+        runCurrent()
+        assertEquals(AddDeviceStage.Ready("https://studio.example/#pair=one", 120), vm.state.value.stage)
+    }
+
+    @Test
     fun aCodeRunsOutWhileThePhoneSleeps() = runTest(main.dispatcher) {
         val vm = model()
         vm.open()

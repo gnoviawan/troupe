@@ -180,6 +180,7 @@ class ConnectorCatalogViewModelTest {
             listOf("https://weather.example/mcp", "Every agent on Studio, from the next chat on", "About io.example/weather"),
             sheet.review.facts.map { it.value }.take(3),
         )
+        assertEquals(listOf("Connects to", "Who can use it", "Its publisher says"), sheet.review.facts.map { it.label }.take(3))
         assertEquals(listOf("This sends data from your chats to another server."), sheet.review.warnings.map { it.text })
         assertFalse("sk-live" in vm.state.value.toString())
         assertFalse("a secret does not go out for a review", "sk-live" in studio.asked("plan_mcp_install").toString())

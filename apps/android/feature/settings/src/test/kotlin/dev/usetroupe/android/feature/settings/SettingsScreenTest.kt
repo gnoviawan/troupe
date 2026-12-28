@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
@@ -25,6 +26,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.RowTile
@@ -337,5 +340,35 @@ class SettingsScreenTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText(SettingsCopy.BUG_COPIED).assertExists()
         shot("s-report_copied_dark")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun onTheSmallestPhone() = everyPage("320", textScale = 1f)
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun atOneAndAHalfTheTextSize() = everyPage("150", textScale = 1.5f)
+
+    private val pages: Map<String, @Composable () -> Unit> = mapOf(
+        "settings" to @Composable { SettingsScreen(ready, everyRow) {} },
+    )
+
+    /** The top of each page, and its end. */
+    private fun everyPage(size: String, textScale: Float) {
+        var name by mutableStateOf(pages.keys.first())
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, textScale)) {
+                TroupeTheme(dark = true, reducedMotion = true) { key(name) { pages.getValue(name)() } }
+            }
+        }
+        pages.keys.forEach { page ->
+            name = page
+            composeRule.waitForIdle()
+            composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/small/$size-$page.png")
+            repeat(4) { composeRule.onRoot().performTouchInput { swipeUp() } }
+            composeRule.waitForIdle()
+            composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/small/$size-$page-end.png")
+        }
     }
 }

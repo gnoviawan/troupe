@@ -56,11 +56,15 @@ internal fun SubagentsPage(app: NavScope) {
 
 /** Once for each time the page is opened: a rotation is still the same visit. */
 @Composable
-private fun OnOpened(tell: () -> Unit) {
-    var opened by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        if (!opened) tell()
-        opened = true
+private fun OnOpened(tell: () -> Unit) = OnShown { again -> if (!again) tell() }
+
+/** When the page comes on the screen. `again` is true after a rotation, or when Android ended the app: still the same visit. */
+@Composable
+internal fun OnShown(vararg keys: Any?, tell: (again: Boolean) -> Unit) {
+    var shown by rememberSaveable(*keys) { mutableStateOf(false) }
+    LaunchedEffect(*keys) {
+        tell(shown)
+        shown = true
     }
 }
 

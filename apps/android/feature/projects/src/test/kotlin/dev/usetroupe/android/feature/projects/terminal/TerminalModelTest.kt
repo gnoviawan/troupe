@@ -50,8 +50,8 @@ class TerminalModelTest {
         assertEquals("Exited", exitedWord(0))
         assertEquals("Exited", exitedWord(null))
         assertEquals("Exited · code 1", exitedWord(1))
-        assertEquals(StatusTone.Destructive, TerminalStatusUi.Exited(code = 2, signal = null).label()?.tone)
-        assertEquals(StatusTone.Muted, TerminalStatusUi.Exited(code = 0, signal = null).label()?.tone)
+        assertEquals(StatusTone.Destructive, TerminalStatusUi.Exited(code = 2, signal = null).label().tone)
+        assertEquals(StatusTone.Muted, TerminalStatusUi.Exited(code = 0, signal = null).label().tone)
     }
 
     @Test
@@ -63,6 +63,7 @@ class TerminalModelTest {
         assertEquals("Exited · code 1  error: no table", words(TerminalStatusUi.Exited(1, null), line = "error: no table"))
         assertEquals("Exited  done", words(TerminalStatusUi.Exited(0, null), line = "done"))
         assertEquals("Ended", words(TerminalStatusUi.Ended("claim revoked"), folder = "db"))
+        assertEquals("Closing  ready in 412 ms", words(TerminalStatusUi.Closing, line = "ready in 412 ms"))
         assertEquals("Open on another device", words(TerminalStatusUi.NotOpen(elsewhere = true), folder = "alpha-app"))
         assertNull("the folder is there", words(TerminalStatusUi.NotOpen(elsewhere = false), folder = "alpha-app"))
         assertEquals("Not open on this phone", words(TerminalStatusUi.NotOpen(elsewhere = false)))
@@ -72,8 +73,9 @@ class TerminalModelTest {
     fun statusWords() {
         assertEquals(StatusLabel("Connecting", StatusTone.Muted, spinner = true), TerminalStatusUi.Connecting.label())
         assertEquals(StatusLabel("Live", StatusTone.Live), TerminalStatusUi.Live.label())
-        assertEquals("Open on another device", TerminalStatusUi.NotOpen(elsewhere = true).label()?.word)
-        assertNull("not open here and nowhere else: nothing honest to say", TerminalStatusUi.NotOpen(elsewhere = false).label())
+        assertEquals(StatusLabel("Closing", StatusTone.Muted, spinner = true), TerminalStatusUi.Closing.label())
+        assertEquals("Open on another device", TerminalStatusUi.NotOpen(elsewhere = true).label().word)
+        assertEquals("Not open on this phone", TerminalStatusUi.NotOpen(elsewhere = false).label().word)
         assertEquals(StatusLabel("Ended", StatusTone.Destructive), TerminalStatusUi.Ended("gone").label())
     }
 

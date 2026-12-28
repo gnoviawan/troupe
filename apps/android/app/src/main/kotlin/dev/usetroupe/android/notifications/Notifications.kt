@@ -152,6 +152,9 @@ class PushNotifications(
 
     /** The end that is news in each chat. A newer end, a new request and opening the chat make it old. */
     private val newestEnd = mutableMapOf<ChatPlace, String>()
+
+    /** Requests this phone showed before their own message came: that one makes no second sound. */
+    private val toldEarly = mutableSetOf<NoticeKey>()
     private val syncing = mutableSetOf<String>()
 
     /** Someone asked for a computer that was being synced: look again once that is over. */
@@ -191,6 +194,7 @@ class PushNotifications(
         scope.launch {
             combine(onScreen, foreground) { place, visible -> place.takeIf { visible } }.filterNotNull().collect { place ->
                 newestEnd -= place
+                toldEarly.removeAll { it.place == place }
                 clear { it.place == place }
             }
         }
@@ -287,7 +291,7 @@ class PushNotifications(
         val context = if (missing.isEmpty()) return else contextOf(place.hostId) ?: return
         missing.forEach { request ->
             val message = PushPayload(PushPayload.VERSION, request.requestId, place.hostId, place.chatId, PushKind.PermissionNeeded, title, body = "")
-            NoticeMapper.map(message, context, request = request.toolCall.title)?.let { show(it) }
+            NoticeMapper.map(message, context, request = request.toolCall.title)?.let { if (show(it)) toldEarly += it.key }
         }
     }
 
@@ -309,6 +313,8 @@ class PushNotifications(
     private suspend fun waits(message: PushPayload, place: ChatPlace, context: NoticeContext) {
         val first = NoticeMapper.map(message, context) ?: return
         val chatId = place.chatId
+        // Shown already, and answered or swiped away since.
+        if (first.key in toldEarly && first.key !in board.standing()) return
         // The chat works again, so how its last turn ended is old news.
         newestEnd -= place
         if (chatId != null) board.clear(NoticeKey(place))
@@ -390,7 +396,7 @@ class PushNotifications(
     private fun show(notice: Notice, quiet: Boolean = false): Boolean {
         val place = notice.key.place
         if (foreground.value && place.chatId != null && place == onScreen.value) return false
-        board.show(notice, quiet)
+        board.show(notice, quiet || notice.key in toldEarly)
         return true
     }
 

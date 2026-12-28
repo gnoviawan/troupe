@@ -28,6 +28,7 @@ import dev.usetroupe.android.core.design.TroupeTheme
 fun AddDeviceScreen(state: AddDeviceUiState, onEvent: (AddDeviceEvent) -> Unit) {
     HostsPage(title = DevicesCopy.ADD, onBack = { onEvent(AddDeviceEvent.Back) }) {
         ComputerLead(state.computer, state.connected, DevicesCopy.ADD_LEAD)
+        if (!state.connected && (state.stage as? AddDeviceStage.Failed)?.message != DevicesCopy.ADD_OFFLINE) RowNote(DevicesCopy.ADD_OFFLINE)
         when (val stage = state.stage) {
             AddDeviceStage.Making -> TroupeSpinner(Modifier.padding(start = TroupeLayout.TextEdge, top = 12.dp), size = 16.dp)
             is AddDeviceStage.Ready -> {

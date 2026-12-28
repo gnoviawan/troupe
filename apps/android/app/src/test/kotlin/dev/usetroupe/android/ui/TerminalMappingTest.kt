@@ -37,6 +37,11 @@ class TerminalMappingTest {
             TerminalStatusUi.Ended("claim revoked"),
             TerminalMapping.status(TerminalStatus.Lost("UNAUTHORIZED", "claim revoked"), null),
         )
+        assertEquals(
+            "the computer still lists it, so its shell may run",
+            TerminalStatusUi.NotOpen(elsewhere = false),
+            TerminalMapping.status(TerminalStatus.Lost("UNAUTHORIZED", "claim revoked"), entry("a")),
+        )
     }
 
     @Test
