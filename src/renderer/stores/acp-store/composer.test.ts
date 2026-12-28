@@ -1614,6 +1614,179 @@ describe('per-model option values (spec-model-options-persist-with-model)', () =
     expect(wire).toEqual(['effort=medium'])
   })
 
+  it('an effort set before a picked model is sent is for the model before it (#3640)', async () => {
+    seedChat('s1', 'sonnet', 'medium')
+    // Opened again: only the pick itself brings the model's effort back.
+    reopenRestores.set('s1', 'restored')
+    stored[RECORD_KEY] = { modelId: 'sonnet', modelValues: { opus: { effort: 'high' } } }
+    const pick = useAcpStore.getState().pickModel('s1', 'opus')
+    await useAcpStore.getState().setConfigOption('s1', 'effort', 'low')
+    await pick
+    await settleWrites()
+    expect(wire).toEqual(['effort=low', 'model=opus', 'effort=high'])
+    expect(stored[RECORD_KEY]).toMatchObject({
+      modelValues: { opus: { effort: 'high' }, sonnet: { effort: 'low' } }
+    })
+  })
+
+  it('an effort set after a model the agent refuses is saved for the one that stays (#3640)', async () => {
+    seedChat('s1', 'opus', 'high')
+    const refused = deferred<void>()
+    vi.mocked(invoke).mockImplementationOnce(async () => {
+      await refused.promise
+      throw new Error('refused')
+    })
+    const model = useAcpStore.getState().setConfigOption('s1', 'model', 'sonnet')
+    const effort = useAcpStore.getState().setConfigOption('s1', 'effort', 'low')
+    refused.resolve()
+    await expect(model).rejects.toThrow('refused')
+    await effort
+    await settleWrites()
+    expect(stored[RECORD_KEY]).toMatchObject({ modelValues: { opus: { effort: 'low' } } })
+  })
+
+  it('an effort set on a model that stays, as the agent refuses the next, survives picking it again (#3640)', async () => {
+    seedChat('s1', 'opus', 'low')
+    stored[RECORD_KEY] = { modelId: 'opus', modelValues: { opus: { effort: 'low' } } }
+    const refused = deferred<void>()
+    vi.mocked(invoke).mockImplementationOnce(async () => {
+      await refused.promise
+      throw new Error('refused')
+    })
+    const other = useAcpStore.getState().pickModel('s1', 'sonnet', {})
+    await settleWrites()
+    const back = useAcpStore.getState().pickModel('s1', 'opus')
+    const effort = useAcpStore.getState().setConfigOption('s1', 'effort', 'high')
+    refused.resolve()
+    await expect(other).rejects.toThrow('refused')
+    await Promise.all([back, effort])
+    await settleWrites()
+    expect(agent).toMatchObject({ model: 'opus', effort: 'high' })
+    expect(stored[RECORD_KEY]).toMatchObject({ modelValues: { opus: { effort: 'high' } } })
+  })
+
+  it('an effort looked up that is there already is not undone, nor saved for others (#3640)', async () => {
+    seedChat('s1', 'sonnet', 'medium')
+    noteOwnPick('s1', { modelId: 'sonnet', modelValues: { opus: { effort: 'low' } } })
+    stored[RECORD_KEY] = { modelId: 'sonnet', modelValues: { opus: { effort: 'medium' } } }
+    await useAcpStore.getState().pickModel('s1', 'opus')
+    agentSendsOptions()
+    await settleWrites()
+    expect(wire).toEqual(['model=opus'])
+    expect(agent).toMatchObject({ model: 'opus', effort: 'medium' })
+  })
+
+  it('an effort set while the app brings a model back is saved for that model (#3640)', async () => {
+    seedChat('s1', 'sonnet', 'medium')
+    noteOwnPick('s1', { modelId: 'opus' })
+    const answerModel = answerLater()
+    agentSendsOptions()
+    await settleWrites()
+    expect(wire).toEqual(['model=opus'])
+    const answerEffort = answerLater()
+    const effort = useAcpStore.getState().setConfigOption('s1', 'effort', 'high')
+    // The host answers a chat's commands in order.
+    answerModel()
+    await settleWrites()
+    answerEffort()
+    await effort
+    await settleWrites()
+    expect(agent).toMatchObject({ model: 'opus', effort: 'high' })
+    expect(stored[RECORD_KEY]).toMatchObject({ modelValues: { opus: { effort: 'high' } } })
+  })
+
+  it('an effort set while a favorite of the same model is applied stays (#3640)', async () => {
+    seedChat('s1', 'opus', 'medium')
+    const answerPermission = answerLater()
+    const favorite = useAcpStore
+      .getState()
+      .pickModel('s1', 'opus', { permission: 'bypass', effort: 'low' })
+    await settleWrites()
+    expect(wire).toEqual(['permission=bypass'])
+    const answerEffort = answerLater()
+    const effort = useAcpStore.getState().setConfigOption('s1', 'effort', 'high')
+    answerPermission()
+    await settleWrites()
+    answerEffort()
+    await Promise.all([favorite, effort])
+    await settleWrites()
+    expect(wire).toEqual(['permission=bypass', 'effort=high'])
+    expect(agent.effort).toBe('high')
+  })
+
+  it('an effort answered only after a later model is not replaced by the saved one (#3640)', async () => {
+    seedChat('s1', 'sonnet', 'medium')
+    stored[RECORD_KEY] = { modelId: 'sonnet', modelValues: { opus: { effort: 'low' } } }
+    const answerFirst = answerLater()
+    const first = useAcpStore.getState().pickModel('s1', 'opus', {})
+    await settleWrites()
+    const second = useAcpStore.getState().pickModel('s1', 'opus')
+    const answerEffort = answerLater()
+    const effort = useAcpStore.getState().setConfigOption('s1', 'effort', 'high')
+    // Tauri doesn't queue a chat's commands, so an agent may answer in this order.
+    await settleWrites()
+    answerFirst()
+    await settleWrites()
+    answerEffort()
+    await Promise.all([first, second, effort])
+    await settleWrites()
+    expect(wire).not.toContain('effort=low')
+    expect(stored[RECORD_KEY]).toMatchObject({ modelValues: { opus: { effort: 'high' } } })
+  })
+
+  it('a favorite whose effort is there already stays and is saved (#3640)', async () => {
+    seedChat('s1', 'sonnet', 'medium')
+    // Its own, older effort for the model, which a later heal would go by.
+    noteOwnPick('s1', { modelId: 'sonnet', modelValues: { opus: { effort: 'low' } } })
+    await useAcpStore.getState().pickModel('s1', 'opus', { effort: 'medium' })
+    agentSendsOptions()
+    await settleWrites()
+    expect(wire).toEqual(['model=opus'])
+    expect(effortOf('s1')).toBe('medium')
+    expect(stored[RECORD_KEY]).toMatchObject({ modelValues: { opus: { effort: 'medium' } } })
+  })
+
+  it('a favorite is sent when an older effort is still on its way (#3640)', async () => {
+    seedChat('s1', 'opus', 'low')
+    const answerEffort = answerLater()
+    const effort = useAcpStore.getState().setConfigOption('s1', 'effort', 'high')
+    const favorite = useAcpStore.getState().pickModel('s1', 'opus', { effort: 'low' })
+    answerEffort()
+    await Promise.all([effort, favorite])
+    await settleWrites()
+    expect(wire).toEqual(['effort=high', 'effort=low'])
+    expect(agent.effort).toBe('low')
+  })
+
+  it('a model is sent again when another one is still on its way (#3640)', async () => {
+    seedChat('s1', 'opus', 'medium')
+    const answerModel = answerLater()
+    const other = useAcpStore.getState().pickModel('s1', 'sonnet', {})
+    await settleWrites()
+    const back = useAcpStore.getState().pickModel('s1', 'opus', {})
+    await settleWrites()
+    answerModel()
+    await Promise.all([other, back])
+    await settleWrites()
+    expect(wire).toEqual(['model=sonnet', 'model=opus'])
+    expect(agent.model).toBe('opus')
+  })
+
+  it('a permission mode the agent drops with the model is set again (#3640)', async () => {
+    seedChat('s1', 'opus', 'medium')
+    stored[RECORD_KEY] = { modelId: 'opus', configValues: { permission: 'bypass' } }
+    await useAcpStore.getState().setConfigOption('s1', 'permission', 'bypass')
+    // The agent goes back to its own mode with the model, and says so in its answer only.
+    vi.mocked(invoke).mockImplementationOnce(async () => {
+      wire.push('model=sonnet')
+      return [modelOption('sonnet'), effortOption('sonnet', 'medium'), permissionOption('default')]
+    })
+    await useAcpStore.getState().pickModel('s1', 'sonnet')
+    await vi.waitFor(() =>
+      expect(wire).toEqual(['permission=bypass', 'model=sonnet', 'permission=bypass'])
+    )
+  })
+
   it('an effort set while the model moves is not saved under either model', async () => {
     seedChat('s1', 'opus', 'high')
     vi.mocked(invoke).mockImplementation(async (_command: string, args?: unknown) => {

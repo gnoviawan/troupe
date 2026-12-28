@@ -61058,6 +61058,49 @@
       "level": "info",
       "source": "acp.pickModel",
       "message": "restored saved value for 'effort' on session s1"
+     },
+     {
+      "kind": "readComposerOptions",
+      "configId": "cfg-1"
+     },
+     {
+      "kind": "setConfigOption",
+      "agentId": "agent-1",
+      "sessionId": "s1",
+      "configId": "perm",
+      "value": "auto"
+     },
+     {
+      "kind": "persistModelCatalog",
+      "configId": "cfg-1",
+      "catalog": {
+       "models": null,
+       "modelOption": {
+        "id": "model",
+        "name": "model",
+        "currentValue": "m2",
+        "options": [
+         {
+          "value": "m1",
+          "name": "M1",
+          "description": null
+         },
+         {
+          "value": "m2",
+          "name": "M2",
+          "description": null
+         }
+        ]
+       },
+       "modes": null,
+       "updatedAt": 1700000001000
+      }
+     },
+     {
+      "kind": "log",
+      "level": "info",
+      "source": "acp.reapplyComposerOptions",
+      "message": "restored saved value for 'perm' on session s1"
      }
     ],
     "state": {
@@ -61123,7 +61166,7 @@
          "name": "perm",
          "category": "mode",
          "type": "select",
-         "currentValue": "ask",
+         "currentValue": "auto",
          "options": [
           {
            "value": "ask",
@@ -61208,7 +61251,7 @@
          "name": "perm",
          "category": "mode",
          "type": "select",
-         "currentValue": "ask",
+         "currentValue": "auto",
          "options": [
           {
            "value": "ask",
@@ -61435,6 +61478,49 @@
         "model": "m2"
        }
       }
+     },
+     {
+      "kind": "readComposerOptions",
+      "configId": "cfg-1"
+     },
+     {
+      "kind": "setConfigOption",
+      "agentId": "agent-1",
+      "sessionId": "s1",
+      "configId": "perm",
+      "value": "auto"
+     },
+     {
+      "kind": "persistModelCatalog",
+      "configId": "cfg-1",
+      "catalog": {
+       "models": null,
+       "modelOption": {
+        "id": "model",
+        "name": "model",
+        "currentValue": "m2",
+        "options": [
+         {
+          "value": "m1",
+          "name": "M1",
+          "description": null
+         },
+         {
+          "value": "m2",
+          "name": "M2",
+          "description": null
+         }
+        ]
+       },
+       "modes": null,
+       "updatedAt": 1700000001000
+      }
+     },
+     {
+      "kind": "log",
+      "level": "info",
+      "source": "acp.reapplyComposerOptions",
+      "message": "restored saved value for 'perm' on session s1"
      }
     ],
     "state": {
@@ -61500,7 +61586,7 @@
          "name": "perm",
          "category": "mode",
          "type": "select",
-         "currentValue": "ask",
+         "currentValue": "auto",
          "options": [
           {
            "value": "ask",
@@ -61585,7 +61671,7 @@
          "name": "perm",
          "category": "mode",
          "type": "select",
-         "currentValue": "ask",
+         "currentValue": "auto",
          "options": [
           {
            "value": "ask",
@@ -62139,6 +62225,10 @@
       "level": "warn",
       "source": "acp.pickModel",
       "message": "skipped saved value for 'speed' on session s1: the session does not advertise it"
+     },
+     {
+      "kind": "readComposerOptions",
+      "configId": "cfg-1"
      }
     ],
     "state": {
@@ -62703,6 +62793,16 @@
     "ids": [],
     "effects": [
      {
+      "kind": "persistComposerOptions",
+      "configId": "cfg-1",
+      "patch": {
+       "modelId": "m1",
+       "configValues": {
+        "model": "m1"
+       }
+      }
+     },
+     {
       "kind": "setConfigOption",
       "agentId": "agent-1",
       "sessionId": "s1",
@@ -62756,10 +62856,28 @@
       "message": "restored saved value for 'effort' on session s1"
      },
      {
+      "kind": "persistComposerOptions",
+      "configId": "cfg-1",
+      "patch": {
+       "configValues": {
+        "speed": "slow"
+       },
+       "modelValues": {
+        "m1": {
+         "speed": "slow"
+        }
+       }
+      }
+     },
+     {
       "kind": "log",
       "level": "warn",
       "source": "acp.pickModel",
       "message": "skipped saved value for 'gone' on session s1: the session does not advertise it"
+     },
+     {
+      "kind": "readComposerOptions",
+      "configId": "cfg-1"
      }
     ],
     "state": {
@@ -63228,6 +63346,10 @@
       "level": "info",
       "source": "acp.pickModel",
       "message": "restored saved value for 'fast' on session s1"
+     },
+     {
+      "kind": "readComposerOptions",
+      "configId": "cfg-1"
      }
     ],
     "state": {
@@ -63578,6 +63700,59 @@
        },
        "updatedAt": 1700000001000
       }
+     },
+     {
+      "kind": "readComposerOptions",
+      "configId": "cfg-1"
+     },
+     {
+      "kind": "setConfigOption",
+      "agentId": "agent-1",
+      "sessionId": "s1",
+      "configId": "effort",
+      "value": "high"
+     },
+     {
+      "kind": "persistModelCatalog",
+      "configId": "cfg-1",
+      "catalog": {
+       "models": {
+        "currentModelId": "m2",
+        "availableModels": [
+         {
+          "modelId": "m1",
+          "name": "M1",
+          "description": null
+         },
+         {
+          "modelId": "m2",
+          "name": "M2",
+          "description": null
+         }
+        ]
+       },
+       "modelOption": null,
+       "modes": {
+        "currentModeId": "ask",
+        "availableModes": [
+         {
+          "id": "ask",
+          "description": null
+         },
+         {
+          "id": "code",
+          "description": null
+         }
+        ]
+       },
+       "updatedAt": 1700000001000
+      }
+     },
+     {
+      "kind": "log",
+      "level": "info",
+      "source": "acp.reapplyComposerOptions",
+      "message": "restored saved value for 'effort' on session s1"
      }
     ],
     "state": {
@@ -63621,7 +63796,7 @@
          "name": "effort",
          "category": "thought_level",
          "type": "select",
-         "currentValue": "low",
+         "currentValue": "high",
          "options": [
           {
            "value": "low",
@@ -63694,7 +63869,7 @@
          "name": "effort",
          "category": "thought_level",
          "type": "select",
-         "currentValue": "low",
+         "currentValue": "high",
          "options": [
           {
            "value": "low",
@@ -63905,6 +64080,10 @@
        },
        "updatedAt": 1700000001000
       }
+     },
+     {
+      "kind": "readComposerOptions",
+      "configId": "cfg-1"
      }
     ],
     "state": {
@@ -64311,6 +64490,10 @@
       "value": "m2"
      },
      {
+      "kind": "readComposerOptions",
+      "configId": "cfg-1"
+     },
+     {
       "kind": "actionRejected",
       "message": "Error: model unavailable"
      }
@@ -64695,6 +64878,10 @@
       "level": "info",
       "source": "acp.pickModel",
       "message": "restored saved value for 'speed' on session s1"
+     },
+     {
+      "kind": "readComposerOptions",
+      "configId": "cfg-1"
      }
     ],
     "state": {
