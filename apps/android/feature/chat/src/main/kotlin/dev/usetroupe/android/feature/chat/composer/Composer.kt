@@ -55,7 +55,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.sent
 import dev.usetroupe.android.core.design.LocalOnRaised
@@ -198,12 +199,21 @@ private fun ComposerCard(
     val shown = rememberOpenParts(opening)
     val style = TroupeTheme.typography.field
     val use = { voice.use().takeIf { it.isNotBlank() }?.let { onEvent(ComposerCardEvent.DraftChanged(state.draft.insertDictation(it))) } }
-    // The page can be made anew after this (a turned phone) or never come back, and the words are only here.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (!listening?.words.isNullOrEmpty()) use() }
     val leaves by rememberUpdatedState(onEvent)
-    DisposableEffect(voice, state.stay) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // The words are only here, and the page can be made anew (a turned phone) or never come back. A page that is left
+    // stops before it goes, and its model can have turned to another chat by then: so they go out with their stay.
+    DisposableEffect(voice, state.stay, lifecycle) {
         val stay = state.stay
-        onDispose { voice.use().takeIf { it.isNotBlank() }?.let { leaves(ComposerCardEvent.Spoken(it, stay)) } }
+        val handOver = { voice.use().takeIf { it.isNotBlank() }?.let { leaves(ComposerCardEvent.Spoken(it, stay)) } }
+        val stopped = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && !(voice.phase as? VoicePhase.Listening)?.words.isNullOrEmpty()) handOver()
+        }
+        lifecycle.addObserver(stopped)
+        onDispose {
+            lifecycle.removeObserver(stopped)
+            handOver()
+        }
     }
     var refocus by remember { mutableStateOf(false) }
     LaunchedEffect(listening == null, refocus) {
