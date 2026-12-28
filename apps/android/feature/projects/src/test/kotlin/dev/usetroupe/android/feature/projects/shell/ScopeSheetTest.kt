@@ -12,8 +12,10 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -265,6 +267,20 @@ class ScopeSheetTest {
         composeRule.onNodeWithText("Unread").performClick()
         composeRule.onNodeWithContentDescription("Clear search").performClick()
         assertEquals(listOf(ShellEvent.SetSearchFilter(null), ShellEvent.SetSearchFilter(SearchFilter.Unread), ShellEvent.SetSearch("")), events)
+    }
+
+    /** The words live as long as the list they were asked of: a process death takes both. */
+    @Test
+    fun theFieldComesBackWithTheWordsOfTheList() {
+        val restoration = StateRestorationTester(composeRule)
+        var shown = search("claude")
+        restoration.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) { SearchScreen(shown, events::add, onBack = {}) }
+        }
+        composeRule.onNodeWithContentDescription("Search").assertTextEquals("claude")
+        shown = search("")
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithText("Title, agent, branch or model", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

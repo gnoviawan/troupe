@@ -87,7 +87,7 @@ class AppRoutesScreenshotTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private class App(
+    internal class App(
         hosts: FakeHostsPort,
         sessions: FakeSessions,
         place: LastPlace = LastPlace(),

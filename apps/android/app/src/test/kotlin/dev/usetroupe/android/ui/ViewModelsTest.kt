@@ -389,6 +389,50 @@ class ViewModelsTest {
     }
 
     @Test
+    fun aSecondSearchStartsEmptyHoweverLongTheFirstOneWasLeft() = runTest(main.dispatcher) {
+        val vm = shell(FakeWorkspace())
+        val page = backgroundScope.launch { vm.search.collect {} }
+        send(vm, ShellEvent.OpenSearch)
+        send(vm, ShellEvent.SetSearch("webhook"))
+        assertEquals(listOf("c3"), vm.search.value.rows.map { it.id })
+        page.cancel()
+        advanceTimeBy(6_000)
+        runCurrent()
+        assertEquals("the page that comes back has its words", "webhook", vm.search.value.query)
+        send(vm, ShellEvent.OpenSearch)
+        assertEquals("" to emptyList<String>(), vm.search.value.query to vm.search.value.rows.map { it.id })
+        backgroundScope.launch { vm.search.collect {} }
+        runCurrent()
+        assertEquals("" to Fixtures.chats.size, vm.search.value.query to vm.search.value.rows.size)
+    }
+
+    @Test
+    fun aChatOfAnArchivedProjectHasNoFilesOrTerminalToOpen() = runTest(main.dispatcher) {
+        val projects = Fixtures.projects.copy(projects = Fixtures.projects.projects.map { if (it.id.value == "p-api") it.copy(archived = true) else it })
+        val ws = FakeWorkspace(projects = projects)
+        val vm = shell(ws)
+        val seen = mutableListOf<ShellNav>()
+        backgroundScope.launch { vm.nav.collect { seen += it } }
+        vm.setChatOnScreen("c3")
+        runCurrent()
+        send(vm, ShellEvent.OpenChatMenu)
+        assertFalse((vm.state.value.sheet as ShellSheet.ChatMenu).hasProject)
+        send(vm, ShellEvent.OpenFiles)
+        send(vm, ShellEvent.OpenTerminalHere)
+        assertEquals(emptyList<ShellNav>(), seen)
+        assertEquals("p-web", vm.state.value.project?.id)
+    }
+
+    @Test
+    fun aViewOnlyPhoneHasNoProjectActions() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val vm = shell(ws, FakeSessions(ws, LinkState.Connected(write = false)))
+        send(vm, ShellEvent.OpenScope())
+        send(vm, ShellEvent.OpenProjectActions("p-api"))
+        assertEquals(ShellSheet.Scope(), vm.state.value.sheet)
+    }
+
+    @Test
     fun theAppGoesOnInTheProjectOfTheChatBeforeItsFilesOrATerminalOpen() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
         val vm = shell(ws)
