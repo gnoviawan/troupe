@@ -31,6 +31,7 @@ uses the fake ACP agent and a seeded project. Each user journey is a Maestro flo
      | `POST /server/stop`, `/server/start`  | Stops or starts the server                                        |
      | `POST /devices/ask?name=N`            | Another device pairs and waits: `{name, code}` with the digits it shows |
      | `POST /devices/standing?name=N`       | That device connects again: `{approval, access, refused}`         |
+     | `POST /skills`                        | Whether the server lists skills over the socket (`{listed}`). The `settings` flow then expects the Skills row, or expects none |
      | `POST /wait?ms=N`                     | Sleeps (Maestro has no sleep command)                             |
      | `POST /mark?flow=F&name=N`            | Adds a timestamp to `marks.jsonl` for the suite timers            |
      | `POST /gfx?action=reset`              | Runs `adb shell dumpsys gfxinfo <APP_ID> reset` on the runner, so frame stats start now |
