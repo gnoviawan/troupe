@@ -87,6 +87,7 @@ import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import dev.usetroupe.android.session.SubagentStopResult
 import dev.usetroupe.android.ui.followLink
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -853,8 +854,12 @@ class FakeWorkspace(
     val projectRenames = mutableListOf<Pair<String, String>>()
     var projectRenameResult: RenameProjectResult = RenameProjectResult.Renamed
 
+    /** Holds the answer of a project rename back. */
+    var projectRenameGate: CompletableDeferred<Unit>? = null
+
     override suspend fun renameProject(projectId: ProjectId, name: String): RenameProjectResult {
         projectRenames += projectId.value to name
+        projectRenameGate?.await()
         return projectRenameResult
     }
 

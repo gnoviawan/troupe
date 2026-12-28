@@ -305,11 +305,11 @@ private fun ProjectActions(project: ProjectEntry?, onEvent: (ShellEvent) -> Unit
     }
     SheetRow(title = "Rename project", icon = TroupeIcons.Edit, onClick = { onEvent(ShellEvent.StartRenameProject) })
     SheetRow(
-        title = "Set as host default",
+        title = "Set as default project",
         icon = TroupeIcons.Home,
         subtitle = "New devices start in this project",
         enabled = project.hasPath && !project.isDefault,
-        reason = if (project.isDefault) "It is the host default" else "It has no folder on the computer",
+        reason = if (project.isDefault) "It is the default project" else "It has no folder on the computer",
         onClick = { onEvent(ShellEvent.SetProjectDefault(project.id)) },
     )
 }

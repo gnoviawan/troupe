@@ -26,10 +26,10 @@ data class ProjectEntry(
     val name: String,
     val color: ProjectColor = ProjectColor.Blue,
     val isCurrent: Boolean = false,
-    /** The host default: new clients start here. */
+    /** The default project: new devices start here. */
     val isDefault: Boolean = false,
     val archived: Boolean = false,
-    /** A pathless project cannot become the host default. */
+    /** A pathless project cannot become the default one. */
     val hasPath: Boolean = true,
 ) {
     val letter: String get() = name.trim().take(1).uppercase(Locale.ROOT)

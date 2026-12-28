@@ -94,9 +94,9 @@ private data class WorkspaceData(
  * filter on a project and the active project are always the same one. Picking it is device-local ([dev.usetroupe.android.session.HostWorkspace.selectProject]):
  * no frame, the connection is untouched.
  *
- * The chat row actions and the host default go to the host. Their words are the PWA's: a refused
+ * The chat row actions and the default project go to the host. Their words are the PWA's: a refused
  * rename or delete is a toast (`lib/chat-rename.ts`, `components/chat/delete-conversation.ts`),
- * the host default a success or error toast (`ProjectSwitcherDrawer.tsx`). With no connection a
+ * the default project a success or error toast (`ProjectSwitcherDrawer.tsx`). With no connection a
  * rename, delete or default fails at once instead of waiting out the reply budget.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -112,7 +112,9 @@ class ShellViewModel(
     private val onScreen = MutableStateFlow<String?>(null)
     private val ticks = MutableStateFlow(0L)
     private var toastSeq = 0L
-    private var defaulting: String? = null
+
+    /** The computer that is being told its default project. */
+    private var defaulting: HostWorkspace? = null
 
     /** The folder [branch] read last, and its answer. */
     private var lastBranch: Pair<Pair<HostWorkspace, String>, String?>? = null
@@ -232,6 +234,15 @@ class ShellViewModel(
             val saved = lastPlace.homeView()
             HomeView.entries.firstOrNull { it.name == saved }?.let { view -> presentation.update { it.copy(homeView = view) } }
         }
+        // Another computer: what is open belongs to the one before.
+        viewModelScope.launch {
+            var shown: String? = null
+            sessions.workspace.collect { workspace ->
+                val hostId = workspace?.hostId ?: return@collect
+                if (shown != null && shown != hostId) presentation.update { it.copy(sheet = null, confirm = null, toast = null) }
+                shown = hostId
+            }
+        }
         // Process death: re-select the project the user last had, once per host workspace.
         viewModelScope.launch {
             sessions.workspace.collect { workspace ->
@@ -324,6 +335,7 @@ class ShellViewModel(
 
     /** Goes to a tab that shows one project, which has to be the one of the chat on screen. */
     private fun inProjectOfChat(before: ShellUiState, nav: ShellNav) {
+        val workspace = sessions.workspace.value
         val chatId = onScreen.value
         val project = before.chats.firstOrNull { it.id == chatId }?.projectId?.takeIf { id -> before.projects.any { it.id == id } }
         if (project == null || project == before.project?.id) {
@@ -332,8 +344,8 @@ class ShellViewModel(
         }
         onEvent(ShellEvent.UseProject(project))
         viewModelScope.launch {
-            state.first { it.project?.id == project }
-            _nav.emit(nav)
+            state.first { it.project?.id == project || sessions.workspace.value !== workspace }
+            if (sessions.workspace.value === workspace) _nav.emit(nav)
         }
     }
 
@@ -347,7 +359,7 @@ class ShellViewModel(
             return
         }
         viewModelScope.launch {
-            if (workspace.renameProject(ProjectId(project.id), name) is RenameProjectResult.Failed) toast(PROJECT_RENAME_FAILED, error = true)
+            if (workspace.renameProject(ProjectId(project.id), name) is RenameProjectResult.Failed) toast(PROJECT_RENAME_FAILED, error = true, about = workspace)
         }
     }
 
@@ -363,7 +375,7 @@ class ShellViewModel(
             return
         }
         viewModelScope.launch {
-            if (workspace.renameChat(SessionId(sheet.chatId), title) is RenameResult.Failed) toast(RENAME_FAILED, error = true)
+            if (workspace.renameChat(SessionId(sheet.chatId), title) is RenameResult.Failed) toast(RENAME_FAILED, error = true, about = workspace)
         }
     }
 
@@ -384,7 +396,7 @@ class ShellViewModel(
         if (ids.any { it.value == onScreen.value }) _nav.tryEmit(ShellNav.CloseChat)
         ids.forEach { forgetLastChat(it.value) }
         viewModelScope.launch {
-            if (ids.any { workspace.deleteChat(it) is DeleteResult.Failed }) toast(DELETE_FAILED, error = true)
+            if (ids.any { workspace.deleteChat(it) is DeleteResult.Failed }) toast(DELETE_FAILED, error = true, about = workspace)
         }
     }
 
@@ -408,32 +420,34 @@ class ShellViewModel(
         }
     }
 
-    /** "Set as host default", one at a time (`handleSetDefault`); the label moves with the watch. */
+    /** "Set as default project", one at a time (`handleSetDefault`); the label moves with the watch. */
     private fun setDefault(projectId: String, before: ShellUiState) {
         val workspace = sessions.workspace.value ?: return
-        if (defaulting != null) return
+        if (defaulting === workspace) return
         val name = before.projects.firstOrNull { it.id == projectId }?.name ?: projectId
         if (currentLink() !is LinkState.Connected) {
-            toast("$DEFAULT_FAILED: Not connected to the host.", error = true)
+            toast("$DEFAULT_FAILED: Not connected to the computer.", error = true)
             return
         }
-        defaulting = projectId
+        defaulting = workspace
         viewModelScope.launch {
             try {
                 when (val result = workspace.setDefaultProject(ProjectId(projectId))) {
-                    SetDefaultResult.Set -> toast("\"$name\" is now the host default", error = false)
+                    SetDefaultResult.Set -> toast("\"$name\" is now the default project", error = false, about = workspace)
                     is SetDefaultResult.Failed ->
-                        toast("$DEFAULT_FAILED: ${result.message ?: result.code ?: "unknown error"}", error = true)
+                        toast("$DEFAULT_FAILED: ${result.message ?: result.code ?: "unknown error"}", error = true, about = workspace)
                 }
             } finally {
-                defaulting = null
+                if (defaulting === workspace) defaulting = null
             }
         }
     }
 
     private fun currentLink(): LinkState? = sessions.activeHostId.value?.let { sessions.links.value[it] }
 
-    private fun toast(message: String, error: Boolean) {
+    /** An answer [about] a computer that is no longer the shown one is not said. */
+    private fun toast(message: String, error: Boolean, about: HostWorkspace? = sessions.workspace.value) {
+        if (about !== sessions.workspace.value) return
         presentation.value = presentation.value.copy(toast = ShellToast(++toastSeq, message, error))
     }
 
@@ -447,6 +461,6 @@ class ShellViewModel(
         const val DELETE_FAILED: String = "Could not delete that chat. Try again."
 
         /** `ProjectSwitcherDrawer.tsx`, followed by the reason. */
-        const val DEFAULT_FAILED: String = "Failed to set host default"
+        const val DEFAULT_FAILED: String = "Could not set the default project"
     }
 }

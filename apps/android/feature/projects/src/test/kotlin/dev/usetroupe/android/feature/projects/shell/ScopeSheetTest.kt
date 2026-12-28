@@ -202,7 +202,7 @@ class ScopeSheetTest {
         val actions = ShellReducer.reduce(home.open(), ShellEvent.OpenProjectActions("troupe-web"))
         show(actions)
         picture("scope_sheet_project")
-        composeRule.onNode(hasText("Set as host default") and hasText("It is the host default")).assertIsNotEnabled()
+        composeRule.onNode(hasText("Set as default project") and hasText("It is the default project")).assertIsNotEnabled()
         composeRule.onNodeWithText("Rename project").performClick()
         assertEquals(listOf(ShellEvent.StartRenameProject), events)
     }

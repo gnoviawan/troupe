@@ -56,6 +56,7 @@ import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.model.ProjectId
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -619,19 +620,48 @@ class ViewModelsTest {
     }
 
     @Test
-    fun settingTheHostDefaultToastsTheOutcome() = runTest(main.dispatcher) {
+    fun anAnswerOfTheComputerBeforeIsNotSaidOnTheNextOne() = runTest(main.dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val studio = FakeWorkspace().apply {
+            projectRenameResult = RenameProjectResult.Failed("project not found")
+            projectRenameGate = gate
+        }
+        val laptop = FakeWorkspace(hostId = Fixtures.HOST_B)
+        val sessions = FakeSessions(studio)
+        val vm = shell(studio, sessions)
+        send(vm, ShellEvent.OpenScope())
+        send(vm, ShellEvent.OpenProjectActions("p-web"))
+        send(vm, ShellEvent.StartRenameProject)
+        send(vm, ShellEvent.ChangeRenameDraft("web"))
+        send(vm, ShellEvent.CommitRenameProject)
+        send(vm, ShellEvent.OpenScope())
+        send(vm, ShellEvent.OpenProjectActions("p-web"))
+
+        sessions.links.value = sessions.links.value + (laptop.hostId to LinkState.Connected(write = true))
+        sessions.activeHostId.value = laptop.hostId
+        sessions.workspace.value = laptop
+        runCurrent()
+        assertNull("a sheet about the other computer's project closes", vm.state.value.sheet)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("p-web" to "web"), studio.projectRenames)
+        assertNull(vm.state.value.toast)
+    }
+
+    @Test
+    fun settingTheDefaultProjectToastsTheOutcome() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
         val vm = shell(ws)
         send(vm, ShellEvent.SetProjectDefault("p-api"))
         runCurrent()
         assertEquals(listOf("p-api"), ws.defaults)
-        assertEquals("\"billing-api\" is now the host default", vm.state.value.toast?.message)
+        assertEquals("\"billing-api\" is now the default project", vm.state.value.toast?.message)
         assertFalse(vm.state.value.toast?.error == true)
 
         ws.defaultResult = SetDefaultResult.Failed("not_found", "project not found")
         send(vm, ShellEvent.SetProjectDefault("p-api"))
         runCurrent()
-        assertEquals("Failed to set host default: project not found", vm.state.value.toast?.message)
+        assertEquals("Could not set the default project: project not found", vm.state.value.toast?.message)
         assertTrue(vm.state.value.toast?.error == true)
     }
 
