@@ -13,7 +13,7 @@ use super::super::chat::{open_member_chat, open_place_chat};
 use super::super::model::MemberId;
 use super::super::{installed_for_test, post, CrewGroup};
 use super::*;
-use crate::acp::chat_turn::{live_owner, owner_for_send};
+use crate::acp::chat_turn::{live_owner, owner_for_send, start_text_turn};
 use crate::acp::claude_limit::real_loop_tests::Host;
 use crate::acp::config::AgentConfig;
 use crate::acp::manager::real_loop_tests::{find_python, MOCK_AGENT};
@@ -414,6 +414,15 @@ async fn an_agent_that_cannot_change_its_apps_is_closed_between_the_turns() {
     let sent = send_as_the_queue(&crew, id, &place, &config).await;
     assert_eq!(sent, Ok(()));
     assert_eq!(reopened_with(&crew, &group), [["notes"]]);
+
+    // Nor does what another chat sends.
+    crew.set(id, |member| apps(member, &["tasks-id"]));
+    let agent = crew.agent(&own).await;
+    soon(async || !acp.agent_activity(&agent).await.unwrap().has_evidence()).await;
+    let relay = &crew.host.relay;
+    let sent = start_text_turn(acp, relay, &agent, &own, "ok".into(), "mcp", "test").await;
+    assert!(sent.is_ok(), "{sent:?}");
+    assert_eq!(reopened_with(&crew, &own), [["notes"], ["tasks"]]);
 
     // The page of the member does not wait for a turn.
     let agent = crew.agent(&own).await;
