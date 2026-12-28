@@ -281,7 +281,7 @@ class ComposerTrayTest {
 
     @Test
     fun aStartAfterWhichTheAgentNeverAsksSaysSo() {
-        val warning = "Claude Code will run commands and edit files without asking you first. Turn it on only for work you trust."
+        val warning = "Claude Code will edit files and run any command on the computer without asking. Use it only in a folder you can lose."
         show(ComposerFakes.planAsked("exit-plan-auto" to "Yes, and use auto mode", "exit-plan-bypass" to "Yes, and bypass permissions"))
         SystemClock.sleep(500)
         composeRule.onNodeWithText("Start").performClick()
