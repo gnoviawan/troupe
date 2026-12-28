@@ -282,3 +282,18 @@ fn a_full_list_of_runs_is_cut_unless_it_reaches_far_enough_back() {
     runs.push(run("succeeded", json!({"startedAt": 6 * DAY})));
     assert!(!runs_cut(&runs, 8 * DAY));
 }
+
+#[test]
+fn where_it_was_suggested_is_read_and_a_strange_place_hides_no_routine() {
+    let list = |from: Value| {
+        let mut routine = json!({"id": "a", "memberId": "mia", "name": "Sweep", "proposed": true});
+        routine["from"] = from;
+        let mut out = Routines::default();
+        out.replace(&json!({"routines": [routine]})).expect("a list");
+        out.get("a").expect("the routine").from.clone()
+    };
+    let read = list(json!({"by": "member", "at": 5, "chatId": "c", "turnId": "t", "place": {"kind": "personal"}}));
+    assert_eq!(read.and_then(|from| from.turn_id).as_deref(), Some("t"));
+    assert_eq!(list(json!({"by": "a robot", "at": 5})), None);
+    assert_eq!(list(Value::Null), None);
+}
