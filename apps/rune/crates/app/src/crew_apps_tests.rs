@@ -538,3 +538,144 @@ fn every_state_draws_on_a_desktop_and_a_phone() {
         }
     }
 }
+
+/// What the catalog answers when it is asked for one app by its registry name.
+fn listing(name: &str, state: &str) -> Value {
+    let row = |name: &str| json!({ "name": name, "title": "Its MCP Server", "description": "x", "version": "1.0.0", "status": "active", "state": state, "defaultOption": { "kind": "remote", "index": 0 } });
+    json!({ "items": [row(&format!("{name}-other")), row(name)], "nextCursor": null, "total": 2, "updatedAt": "2026-12-22T10:00:00Z", "sample": false })
+}
+
+#[test]
+fn the_shelf_has_only_the_apps_this_computer_can_connect() {
+    let mut rt = page(Some("mia"));
+    let asked = |rt: &Runtime<State>| posted(&rt.state, "/mcp-catalog/search?query=com").len();
+    assert_eq!(asked(&rt), 0);
+    edit(&mut rt, |s| {
+        s.crew_apps_tick();
+    });
+    let first = asked(&rt);
+    assert!(first > 0, "the page asks for the shelf once the catalog has answered");
+    edit(&mut rt, |s| {
+        s.crew_apps_tick();
+    });
+    assert_eq!(asked(&rt), first, "and asks once");
+    assert!(!present(&rt, "crew-apps-shelf"), "nothing is promised before it is known");
+
+    answer(&mut rt, CatalogFetch::Shelf("com.notion/mcp".into()), listing("com.notion/mcp", "installable"));
+    answer(&mut rt, CatalogFetch::Shelf("com.canva.mcp/mcp".into()), listing("com.canva.mcp/mcp", "needs-runtime"));
+    answer(&mut rt, CatalogFetch::Shelf("com.stripe/mcp".into()), json!({ "items": [], "nextCursor": null, "total": 0, "updatedAt": null, "sample": false }));
+    assert!(shows(&rt, "Works well with Mia") && present(&rt, "crew-app-add-com.notion/mcp"));
+    for gone in ["com.canva.mcp/mcp", "com.stripe/mcp", "com.notion/mcp-other"] {
+        assert!(!present(&rt, &format!("crew-app-add-{gone}")), "{gone}");
+    }
+    tap_settled(&mut rt, "crew-app-add-com.notion/mcp");
+    assert!(shows(&rt, "Connect Notion for Mia"), "{:?}", texts(&rt));
+    assert_eq!(posted(&rt.state, "/mcp-catalog/install/form")[0]["source"]["name"], "com.notion/mcp");
+}
+
+#[test]
+fn what_does_not_run_here_is_one_line_at_the_end() {
+    let rt = runtime_with(scene(crew::apps_hidden_scene), DESKTOP);
+    assert!(shows(&rt, "12 more don't run on your computer."), "{:?}", texts(&rt));
+    assert!(!present(&rt, "crew-app-catalog-com.example/odoo"));
+}
+
+#[test]
+fn a_search_with_no_hit_offers_the_link() {
+    let mut rt = runtime_with(scene(crew::apps_nothing_scene), DESKTOP);
+    assert!(shows(&rt, "Nothing called \"kasir pintar\" yet."));
+    tap(&mut rt, "crew-apps-nothing-link");
+    assert!(rt.state.mcp_ui.dialog.is_some());
+}
+
+#[test]
+fn a_search_for_gmail_finds_the_app_that_reaches_it() {
+    let rt = runtime_with(scene(crew::apps_found_scene), DESKTOP);
+    assert!(present(&rt, "crew-app-add-com.zapier/mcp") && present(&rt, "crew-app-add-com.example/gmail"));
+    assert!(shows(&rt, "Zapier") && shows(&rt, "Gmail"));
+}
+
+#[test]
+fn the_cards_of_a_short_last_line_are_as_wide_as_the_others() {
+    let rt = runtime_with(scene(crew::apps_scene), DESKTOP);
+    let all = rt.elements();
+    let width = |key: &str| all.iter().find(|e| e.key.as_deref() == Some(key)).expect(key).rect[2];
+    let (first, last) = (width("crew-app-gmail"), width("crew-app-calendar"));
+    assert!((first - last).abs() < 0.5, "{first} and {last}");
+}
+
+#[test]
+fn no_page_has_a_technical_word_before_someone_asks() {
+    let scenes: [fn(&mut State); 9] = [
+        crew::apps_scene,
+        crew::apps_all_scene,
+        crew::apps_found_scene,
+        crew::apps_hidden_scene,
+        crew::apps_nothing_scene,
+        crew::apps_sheet_scene,
+        crew::apps_sign_in_scene,
+        crew::apps_connect_scene,
+        crew::apps_who_scene,
+    ];
+    for size in [DESKTOP, PHONE] {
+        for build in scenes {
+            for words in texts(&runtime_with(scene(build), size)) {
+                // The address the app's work goes to is a fact of the consent, and stays exact.
+                let low = words.to_lowercase().replace("mcp.example.com", "");
+                let bad = ["mcp", "server", "json", "digest", "sha256", "npx", "authorization", "tools"].iter().find(|bad| low.contains(**bad));
+                assert!(bad.is_none(), "{words:?} at {size:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_details_hold_everything_a_person_agrees_to() {
+    let mut rt = at_consent(page(None));
+    assert!(!shows(&rt, "@acme/notes"));
+    assert!(shows(&rt, "Runs a program on your computer, which can do what you can do there"));
+    tap_settled(&mut rt, "crew-app-details");
+    for fact in ["npx", "-y", "@acme/notes", "1.2.0", "Launch digest sha256:abc"] {
+        assert!(shows(&rt, fact), "{fact}: {:?}", texts(&rt));
+    }
+}
+
+#[test]
+fn a_warning_plain_words_cannot_carry_opens_the_details() {
+    for (warning, open) in [("runs-local-code", false), ("runs-inline-code", true), ("mounts-sensitive-path", true), ("a-new-one", true)] {
+        let mut s = scene(crew::apps_connect_scene);
+        let Flow::Consent { plan, .. } = &mut s.mcp_ui.install.flow else { panic!("the consent step") };
+        plan["consentView"]["warnings"] = json!([warning]);
+        assert_eq!(present(&runtime_with(s, DESKTOP), "consent-review"), open, "{warning}");
+    }
+}
+
+#[test]
+fn the_last_step_has_the_ones_whose_job_fits_on_and_later_gives_it_to_nobody() {
+    let mut rt = runtime_with(scene(crew::apps_who_scene), DESKTOP);
+    assert_eq!(rt.state.crew_apps_picks(), ["bima"]);
+    tap(&mut rt, "later");
+    assert!(rt.state.mcp_ui.install.flow == Flow::Idle && upserts(&rt.state).is_empty());
+
+    let mut rt = runtime_with(scene(crew::apps_who_scene), DESKTOP);
+    tap(&mut rt, "done");
+    let sent = upserts(&rt.state);
+    assert_eq!((&sent[0].1["member"]["id"], &sent[0].1["member"]["mcpServers"]), (&json!("bima"), &json!(["sheets", "stripe"])));
+}
+
+#[test]
+fn a_phones_buttons_have_room_for_a_finger() {
+    let buttons: [(fn(&mut State), &str); 5] = [
+        (crew::apps_scene, "sign-in"),
+        (crew::apps_all_scene, "crew-app-add-com.example/xendit"),
+        (crew::apps_nothing_scene, "crew-apps-nothing-link"),
+        (crew::apps_connect_scene, "approve"),
+        (crew::apps_who_scene, "done"),
+    ];
+    for (build, key) in buttons {
+        let rt = runtime_with(scene(build), PHONE);
+        let all = rt.elements();
+        let [_, _, w, h] = all.iter().find(|e| e.key.as_deref() == Some(key)).expect(key).rect;
+        assert!(w >= 72.0 && h >= 44.0, "{key}: {w} x {h}");
+    }
+}
