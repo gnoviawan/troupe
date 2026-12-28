@@ -8,6 +8,7 @@ use proptest::sample::Index;
 use proptest::test_runner::TestCaseError;
 use serde_json::{Value, json};
 
+use super::prompt::SendOptions;
 use super::turn::TurnEnd;
 use super::{Effect, Env, Event, State, step as apply};
 use crate::Ids;
@@ -300,6 +301,63 @@ proptest! {
         for (message, ran) in &world.ran {
             prop_assert!(*ran == 1 || world.waits, "{} never ran", message);
         }
+    }
+}
+
+#[test]
+fn a_message_that_the_host_was_too_busy_for_runs_before_the_ones_after_it() {
+    let mut world = World::new(false);
+    world.step(&Step::Send).expect("sent");
+    // Another device was first, and the user writes on before the host has answered.
+    world.step(&Step::OtherDevice).expect("theirs");
+    world.step(&Step::Send).expect("queued");
+    world.step(&Step::Answer { refuse: false, late: false }).expect("busy");
+    let queue: Vec<String> = world.state.prompt_queues["s1"].iter().map(Value::to_string).collect();
+    assert!(queue[0].contains("message-0;") && queue[1].contains("message-1;"), "{queue:?}");
+}
+
+/// What can happen in a new chat while its launch still applies the launcher's picks.
+fn quiet_step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        4 => Just(Step::Send),
+        2 => Just(Step::Answer { refuse: false, late: false }),
+        1 => Just(Step::OtherDevice),
+        2 => Just(Step::Finish),
+        1 => Just(Step::Wait),
+    ]
+}
+
+proptest! {
+    /// A launch's first prompt runs before all that was sent since the chat opened, and the rest
+    /// runs in the order it was sent.
+    #[test]
+    fn a_launchs_first_prompt_goes_ahead_of_what_was_sent_meanwhile(
+        before in prop::collection::vec(quiet_step(), 0..12),
+        after in prop::collection::vec(quiet_step(), 0..12),
+    ) {
+        let mut world = World::new(false);
+        world.apply(Event::HoldForLaunch("s1".into()));
+        for step in &before {
+            world.step(step)?;
+        }
+        prop_assert!(world.prompts.is_empty(), "nothing goes out before the first prompt");
+        world.ran.insert("the launch;".into(), 0);
+        let blocks = vec![json!({ "type": "text", "text": "the launch;" })];
+        world.apply(Event::SendPromptBlocks("s1".into(), blocks, Some(SendOptions { leads_queue: true, ..Default::default() })));
+        for step in &after {
+            world.step(step)?;
+        }
+        for _ in 0..3 * world.ran.len() + 3 {
+            world.step(&Step::Answer { refuse: false, late: false })?;
+            world.step(&Step::Finish)?;
+            world.step(&Step::Wait)?;
+        }
+        let shown: Vec<String> = world.state.messages["s1"].iter().map(|m| json!(m.blocks).to_string()).filter(|text| !text.contains("theirs-")).collect();
+        prop_assert_eq!(shown.len(), world.ran.len(), "each ran once");
+        prop_assert!(shown[0].contains("the launch;"), "{:?}", shown);
+        let number = |text: &String| text.split("message-").nth(1)?.split(';').next()?.parse::<usize>().ok();
+        let order: Vec<_> = shown[1..].iter().map(number).collect();
+        prop_assert!(order.is_sorted() && !order.contains(&None), "{:?}", order);
     }
 }
 
