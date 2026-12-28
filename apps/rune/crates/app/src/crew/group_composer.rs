@@ -25,8 +25,6 @@ use super::group_transcript::{column, portrait};
 use super::rooms::GroupRoom;
 use crate::State;
 
-const FIELD: &str = "crew-group-field";
-
 /// The @ menu at the caret.
 struct Menu<'a> {
     trigger: Trigger,
@@ -135,7 +133,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
             .child(pad(row().w_full(), [4.0, 8.0, 8.0, 8.0]).child(end))
     };
     let busy = s.running_group_request(&group.id).is_some();
-    let card = card_surface(t, FIELD.to_owned(), busy, card.key("crew-group-composer-card").w_full());
+    let card = card_surface(t, s.group_field(&group.id), busy, card.key("crew-group-composer-card").w_full());
     let lead = s.group_lead(group);
     let paused = s.crew.paused_at(crate::ids::now_ms() as u64);
     // A phone has no line to spare for what goes without saying.
@@ -172,16 +170,17 @@ fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom,
     let style = ui::mention_pill(t);
     let placeholder =
         if phone { format!("Message {}", group.name) } else { format!("Message {} · @ to ask someone", group.name) };
-    let (changed, keys, submit) = (group.id.clone(), group.id.clone(), group.id.clone());
+    let id = || group.id.clone();
+    let (edited, changed, keys, submit) = (id(), id(), id(), id());
     let input = text_input(&room.draft, if phone { TEXT_BASE } else { BUBBLE_TEXT })
-        .key(FIELD)
+        .key(s.group_field(&group.id))
         .label(format!("Message {}", group.name))
         .placeholder(placeholder, c.muted_foreground)
         .color(c.foreground)
         .w_full()
         .pill_style(move |_| style)
         .pill_image(move |id| faces.get(id).cloned())
-        .on_edit_menu(State::group_draft)
+        .on_edit_menu(move |s: &mut State| s.group_draft(&edited))
         .on_input_change(move |s: &mut State, _: &mut rune::Tx| s.group_draft_changed(&changed))
         .on_input_key(move |s: &mut State, key: &KeyEvent, _: &mut rune::Tx| {
             if s.group_menu_key(&keys, key) {
@@ -190,7 +189,7 @@ fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom,
             if phone && phone_newline(key) {
                 // A soft keyboard has no Shift+Return, so only Send sends.
                 let shifted = KeyEvent { key: Key::Enter, mods: Mods { shift: true, ..key.mods } };
-                s.group_draft().key_in(&shifted, None);
+                s.group_draft(&keys).key_in(&shifted, None);
                 s.group_draft_changed(&keys);
                 return true;
             }
@@ -272,14 +271,14 @@ fn mention_menu(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &Gro
         );
     }
     for (n, m) in menu.inside.iter().enumerate() {
-        let (group, member) = (group.id.clone(), m.id.clone());
+        let (field, group, member) = (s.group_field(&group.id), group.id.clone(), m.id.clone());
         let row = line(m, m.job.clone())
             .label(m.name.clone())
             .a11y_selected(n == at)
             .hover(c.foreground.alpha(MENU_HIGHLIGHT))
             .on_press(move |s: &mut State, tx: &mut rune::Tx| {
                 s.pick_group_mention(&group, &member);
-                tx.focus(FIELD, false);
+                tx.focus(field.clone(), false);
             });
         list = list.child(if n == at { row.fill(c.foreground.alpha(MENU_HIGHLIGHT)) } else { row });
     }

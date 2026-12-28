@@ -306,7 +306,7 @@ fn typing_survives_a_frame_and_is_sent_on_save() {
     let brief = |s: &State| s.crew_ui.groups.brief(id).expect("the brief").edit.text.clone();
     frame(&mut s, &json!([shop(json!({"brief": "We roast on Friday."}))]));
     assert_eq!(brief(&s), "We roast on Friday.", "nothing typed, so it follows");
-    *s.group_brief_edit() = TextEdit::new("We never roast.");
+    *s.group_brief_edit("shop-team") = TextEdit::new("We never roast.");
     frame(&mut s, &json!([shop(json!({"brief": "We roast on Sunday."}))]));
     assert_eq!(brief(&s), "We never roast.");
     assert!(calls(&s, UPSERT).is_empty(), "typing saves nothing");
@@ -322,10 +322,10 @@ fn typing_survives_a_frame_and_is_sent_on_save() {
 #[test]
 fn unsaved_words_are_there_after_looking_elsewhere() {
     let mut s = about();
-    *s.group_brief_edit() = TextEdit::new("Half a sent");
+    *s.group_brief_edit("shop-team") = TextEdit::new("Half a sent");
     s.open_crew_page(CrewPage::Today);
     s.open_crew_page(CrewPage::Group { id: "shop-team".into() });
-    assert!(!s.crew_ui.groups.about, "the rail opens the conversation");
+    assert!(s.crew_ui.groups.about.is_none(), "the rail opens the conversation");
     s.open_group_about("shop-team");
     assert_eq!(s.crew_ui.groups.brief("shop-team").expect("the brief").edit.text, "Half a sent");
 }
@@ -393,7 +393,7 @@ fn a_group_deleted_on_another_device_closes() {
     let mut s = about();
     frame(&mut s, &json!([]));
     assert_eq!(s.crew.crew_page, CrewPage::Today);
-    assert!(!s.crew_ui.groups.about);
+    assert!(s.crew_ui.groups.about.is_none());
 }
 
 #[test]
@@ -574,7 +574,7 @@ fn a_host_without_revisions_is_sent_none() {
 fn a_brief_someone_else_changed_first_is_not_written_over_unseen() {
     let mut s = about();
     frame(&mut s, &json!([shop(json!({"revision": 4}))]));
-    *s.group_brief_edit() = TextEdit::new("We never roast.");
+    *s.group_brief_edit("shop-team") = TextEdit::new("We never roast.");
     let mut rt = runtime_with(s, DESKTOP);
     tap(&mut rt, "crew-group-brief-save");
     update(&mut rt, |s| {

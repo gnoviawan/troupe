@@ -146,8 +146,8 @@ pub(crate) enum GroupCall {
 #[derive(Default)]
 pub(crate) struct GroupsUi {
     pub draft: Option<Draft>,
-    /// About is open on the group's page.
-    pub about: bool,
+    /// The group whose page shows About.
+    pub about: Option<String>,
     /// The group's name while it is being edited.
     pub name: Option<TextEdit>,
     /// The member row whose menu is open.
@@ -155,6 +155,7 @@ pub(crate) struct GroupsUi {
     /// The group the delete question asks about.
     pub delete: Option<String>,
     pub archived_open: bool,
+    pub(super) in_code: super::group_tab::InCode,
     /// Unsaved words stay with their group while the user looks elsewhere.
     briefs: BTreeMap<String, Brief>,
     /// Takes a key press that lands after its field closed.
@@ -429,10 +430,7 @@ impl State {
 
     fn group_created(&mut self, id: String) {
         self.close_new_group();
-        // The user may be in Code by now.
-        if self.crew.mode == WorkspaceMode::Crew {
-            self.open_crew_page(CrewPage::Group { id });
-        }
+        self.open_group_here(&id);
     }
 
     /// A Crew frame arrived. What is being typed stays; what is gone closes.
@@ -483,6 +481,7 @@ impl State {
 
     /// The open group was deleted, here or on another device.
     pub(crate) fn leave_gone_group(&mut self) {
+        self.close_gone_group_tabs();
         let CrewPage::Group { id } = &self.crew.crew_page else { return };
         let gone = self.crew.loaded && !self.crew.groups.iter().any(|group| group.id == *id);
         if gone && self.crew.mode == WorkspaceMode::Crew {
@@ -495,13 +494,16 @@ impl State {
         let Some(group) = self.crew.groups.iter().find(|group| group.id == id) else { return };
         let ui = &mut self.crew_ui.groups;
         ui.briefs.entry(group.id.clone()).or_insert_with(|| Brief::of(&group.brief));
-        ui.about = true;
+        if ui.about.as_deref().is_some_and(|open| open != id) {
+            self.close_group_about();
+        }
+        self.crew_ui.groups.about = Some(id.to_owned());
     }
 
     /// Close About and everything open on it. Unsaved words stay.
     pub(crate) fn close_group_about(&mut self) {
         let ui = &mut self.crew_ui.groups;
-        ui.about = false;
+        ui.about = None;
         ui.name = None;
         ui.menu = None;
         ui.delete = None;
@@ -538,13 +540,11 @@ impl State {
     }
 
     /// The brief field's text, or a spare one when the group closed under a key press.
-    pub(crate) fn group_brief_edit(&mut self) -> &mut TextEdit {
+    pub(crate) fn group_brief_edit(&mut self, id: &str) -> &mut TextEdit {
         let ui = &mut self.crew_ui.groups;
-        match &self.crew.crew_page {
-            CrewPage::Group { id } if ui.briefs.contains_key(id) => {
-                &mut ui.briefs.get_mut(id).expect("checked above").edit
-            }
-            _ => &mut ui.scratch,
+        match ui.briefs.get_mut(id) {
+            Some(brief) => &mut brief.edit,
+            None => &mut ui.scratch,
         }
     }
 
@@ -555,7 +555,10 @@ impl State {
         }
         self.change_group(id, Change::Archived(archived));
         if archived {
-            self.open_crew_page(CrewPage::Today);
+            match self.crew.mode {
+                WorkspaceMode::Crew => self.open_crew_page(CrewPage::Today),
+                WorkspaceMode::Code => self.leave_code_group(id),
+            }
         } else if !self.any_archived() {
             self.crew_ui.groups.archived_open = false;
         }
