@@ -31,7 +31,6 @@ import dev.usetroupe.android.core.design.HeaderAction
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -138,11 +137,13 @@ class ScopeHeaderTest {
         header.assertContentDescriptionEquals("All chats. Studio, reconnecting. Change")
     }
 
-    private fun line(text: String): TextLayoutResult {
+    /** Whether [words] are on the screen to their last letter, not behind an ellipsis. */
+    private fun saysWhole(words: String): Boolean {
         val layouts = mutableListOf<TextLayoutResult>()
-        composeRule.onNodeWithText(text, substring = true, useUnmergedTree = true)
+        composeRule.onNodeWithText(words, substring = true, useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        return layouts.single()
+        val layout = layouts.single()
+        return layout.getLineEnd(layout.lineCount - 1, visibleEnd = true) >= layout.layoutInput.text.text.indexOf(words) + words.length
     }
 
     @Test
@@ -169,9 +170,7 @@ class ScopeHeaderTest {
             )) {
                 shown = long.copy(link = link, since = "yesterday") to scale
                 composeRule.waitForIdle()
-                val line = line(words)
-                val end = line.layoutInput.text.text.indexOf(words) + words.length
-                assertTrue("\"$words\" is cut at $scale", line.getLineEnd(line.lineCount - 1, visibleEnd = true) >= end)
+                assertTrue("\"$words\" is cut at $scale", saysWhole(words))
             }
         }
     }
@@ -183,8 +182,8 @@ class ScopeHeaderTest {
                 TroupeTheme { ScopeHeader(ScopeUi("troupe-web", "Studio", ScopeLink.Offline, "14:02", "main"), onOpen = {}) }
             }
         }
-        assertFalse("the name is cut", line("Studio").hasVisualOverflow)
-        assertFalse("the branch is cut", line("main").hasVisualOverflow)
+        assertTrue("the name is cut", saysWhole("Studio"))
+        assertTrue("the branch is cut", saysWhole("main"))
     }
 
     @Test
