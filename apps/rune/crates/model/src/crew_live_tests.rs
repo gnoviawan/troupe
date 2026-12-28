@@ -56,10 +56,12 @@ fn words_that_stand_still_go_on_with_all_that_came() {
     assert!(!live.stand_still(true), "still the words of the first time");
     assert_eq!(live.of("t"), Some("Two "));
     assert_eq!((live.of("another"), live.spoke("another"), live.came("another")), (None, false, true));
+    assert!(live.holds("t") && live.holds("another") && !live.holds("a third"));
 
     assert!(live.stand_still(false));
     assert_eq!((live.of("t"), live.of("another")), (Some("Two bags "), Some("Hello ")));
     assert!(!live.stand_still(false), "nothing else shows");
+    assert!(!live.holds("t") && !live.holds("another"));
 }
 
 #[test]

@@ -18,7 +18,7 @@ use ui::overlay::FieldMenu;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::approval_guard::aimed;
+use super::approval_guard::Aim;
 use super::card_places::stands;
 use crate::State;
 
@@ -35,6 +35,8 @@ pub(super) struct Card {
     pub keys: &'static str,
     /// The question's id: what is picked and typed is kept under it.
     pub id: String,
+    /// The list it stands in (`card_places`).
+    pub list: String,
     pub name: String,
     pub words: String,
     /// What the agent says beside the question.
@@ -56,6 +58,10 @@ impl Card {
         } else {
             ButtonSize::Sm
         })
+    }
+
+    fn aim(&self, s: &State) -> Aim {
+        Aim::at(s, &self.list, &self.id)
     }
 
     fn body(&self, weight: f32) -> rune::TextStyle {
@@ -124,11 +130,12 @@ impl Card {
             return chip.disabled(true).opacity(0.5);
         }
         let (value, send) = (choice.value.clone(), self.send.clone());
+        let aim = self.aim(s);
+        let chip = if aim.settles { chip.opacity(aim.opacity()) } else { chip.hover(c.row_hover) };
         // One choice is the whole answer; several are sent together.
         chip.focusable(true)
             .focus_ring(2.0, 2.0, c.focus_ring)
-            .hover(c.row_hover)
-            .on_press(aimed(self.id.clone(), move |s| {
+            .on_press(aim.press(move |s| {
                 if multi {
                     s.session.chat.reader.picks.toggle(&id, &value, true);
                 } else {
@@ -191,19 +198,22 @@ impl Card {
             .picks
             .answer(&self.id, self.multi)
             .is_empty();
+        let aim = self.aim(s);
         let send = collects.then(|| {
             self.button("Send", ButtonVariant::Secondary)
                 .disabled(self.locked || !ready)
+                .settling(aim.settles)
                 .build(t)
                 .key(format!("{}-answer-send-{}", self.keys, self.id))
-                .on_press(aimed(self.id.clone(), self.sends()))
+                .on_press(aim.press(self.sends()))
         });
         let skip = self.skip.clone().map(|skip| {
             self.button("Skip", ButtonVariant::Ghost)
                 .disabled(self.locked)
+                .settling(aim.settles)
                 .build(t)
                 .key(format!("{}-answer-skip-{}", self.keys, self.id))
-                .on_press(aimed(self.id.clone(), move |s| skip(s)))
+                .on_press(aim.press(move |s| skip(s)))
         });
         let field = self.free_text.then(|| self.field(s, t));
         Some(
@@ -316,6 +326,7 @@ fn question(q: &PendingQuestion, name: &str, phone: bool) -> Card {
     Card {
         keys: "crew-chat",
         id: q.question_id.clone(),
+        list: q.session_id.clone(),
         name: name.to_owned(),
         words: q.question.as_str().unwrap_or_default().to_owned(),
         note: None,
@@ -360,6 +371,7 @@ fn one_question(form: &PendingElicitation, shape: &Shape, name: &str, phone: boo
     Card {
         keys: "crew-chat",
         id: id.clone(),
+        list: form.session_id.clone(),
         name: name.to_owned(),
         note: message.map(str::to_owned),
         choices: q

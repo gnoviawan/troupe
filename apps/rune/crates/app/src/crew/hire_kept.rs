@@ -9,7 +9,7 @@ use ui::overlay::ToastKind;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::hire_form::Editor;
+use super::hire_form::{Editor, Instead};
 use super::keep_draft::{Form, NEW, closed, leave};
 use super::{editor, shell};
 use crate::State;
@@ -41,10 +41,16 @@ fn lost(s: &State) -> String {
 
 /// Why the form shows somebody else than the job that was pressed, and the way to that job.
 pub(super) fn note(t: &'static Tokens, e: &Editor, phone: bool) -> Option<El> {
-    let job = e.instead?;
-    let name = e.name.text.trim();
-    let who = if name.is_empty() { "somebody" } else { name };
-    let words = text(format!("You were hiring {who}. Finish or throw this away first."))
+    let Instead { job, name } = e.instead.as_ref()?;
+    let job = *job;
+    // The link closed on it, so the host may have them.
+    let before = match (e.sent.is_some(), name.as_str()) {
+        (true, "") => "They may be hired already".to_owned(),
+        (true, name) => format!("{name} may be hired already"),
+        (false, "") => "You were hiring somebody".to_owned(),
+        (false, name) => format!("You were hiring {name}"),
+    };
+    let words = text(format!("{before}. Finish or throw this away first."))
         .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 18.0 }))
         .color(t.colors.foreground)
         .wrap()
@@ -252,7 +258,7 @@ impl State {
         if !self.hire_filled() {
             self.crew_job(job);
         } else if let Some(e) = &mut self.crew_ui.editor {
-            e.instead = Some(job);
+            e.instead = Some(Instead { job, name: e.name.text.trim().to_owned() });
             e.on_form = true;
         }
     }

@@ -15,6 +15,8 @@ use crate::type_::{TEXT_SM_MEDIUM, TEXT_TOUCH_MEDIUM, TEXT_XS_MEDIUM};
 pub const PRESS_SCALE: f32 = 0.97;
 /// The hit floor of an `icon-xs` button with a mouse; a coarse pointer gets [`TOUCH_TARGET`].
 pub const ICON_XS_HIT: f32 = 40.0;
+/// How much of a control shows while [`Button::settling`] says that it takes no press yet.
+pub const SETTLING_OPACITY: f32 = 0.5;
 /// The leading slot a glyph or spinner takes (`[&_svg]:size-4`).
 const SLOT: f32 = 16.0;
 /// The spinner in place of an icon-only button's glyph.
@@ -233,6 +235,7 @@ pub struct Button {
     leading: Option<El>,
     loading: Option<bool>,
     disabled: bool,
+    settling: bool,
     ring: bool,
     show_label: bool,
     role: &'static str,
@@ -259,6 +262,7 @@ impl Button {
             leading: None,
             loading: None,
             disabled: false,
+            settling: false,
             ring: false,
             show_label: true,
             role: "button",
@@ -335,6 +339,12 @@ impl Button {
         self.disabled = d;
         self
     }
+    /// For the moment in which a press does not count, because the button only just came to stand
+    /// here: dim, and no answer to the pointer. It keeps the focus, which [`Self::disabled`] ends.
+    pub fn settling(mut self, on: bool) -> Self {
+        self.settling = on;
+        self
+    }
     /// The 2 px `ring` edge drawn at rest, as `className="ring-2 ring-ring"` forces it.
     pub fn ring(mut self, on: bool) -> Self {
         self.ring = on;
@@ -404,6 +414,11 @@ impl Button {
         let mut look = look(t, self.variant, self.disabled);
         let primary = matches!(self.variant, ButtonVariant::Default | ButtonVariant::Composer);
         let live = !self.disabled;
+        let settling = live && self.settling;
+        if settling {
+            (look.hover, look.press, look.hover_ink) = (None, None, None);
+            (look.press_scale, look.hover_underline) = (false, false);
+        }
         // `shadow-emboss hover:shadow-emboss-hover`: Rune has no hover shadow, so a live button
         // keeps its rest emboss under the pointer (the fill still steps); a pinned hover draws the
         // hover emboss. (Fading emboss overlays over the fill does not work: a shadow on an
@@ -606,6 +621,9 @@ impl Button {
         }
         if self.disabled && look.disabled_opacity < 1.0 {
             e = e.opacity(look.disabled_opacity);
+        }
+        if settling {
+            e = e.opacity(SETTLING_OPACITY);
         }
         e
     }

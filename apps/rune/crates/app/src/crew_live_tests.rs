@@ -386,3 +386,168 @@ fn on_a_phone_the_name_line_says_writing_before_whom_it_is_for() {
     let whom = drawn.iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.contains("for Nina"))).expect("for whom");
     assert!(whom.rect[0] >= x + width, "it comes after");
 }
+
+/// The app's looks for `secs` from now on.
+fn looks_for(rt: &mut Runtime<State>, secs: f64) {
+    let until = rt.clock() + secs;
+    while rt.clock() < until {
+        look(rt);
+    }
+}
+
+fn opacity(rt: &Runtime<State>, key: &str) -> f32 {
+    let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting);
+    found.unwrap_or_else(|| panic!("no element keyed {key}")).opacity
+}
+
+/// What looks live is live: the answer lands at once, so the pause counts from there.
+#[test]
+fn a_card_takes_a_press_half_a_second_after_a_long_answer_landed_over_it() {
+    for size in [DESKTOP, PHONE] {
+        for (before, lines) in [(notes(), 40), (vec![], 5)] {
+            let is_long = !before.is_empty();
+            let mut rt = works(before, size);
+            update(&mut rt, |s| s.apply(room_delta(&json!([asks(910)]))));
+            wait(&mut rt);
+            assert!(at_end(&rt), "the talk is read at its end");
+            let stood = rect(&rt, CARD);
+            rt.update_if(|s, _| {
+                s.apply(ended(&json!({"state": "done", "text": "One line of the answer.\n\n".repeat(lines)})));
+                true
+            });
+            if !is_long {
+                looks_for(&mut rt, 0.05);
+                assert!((rect(&rt, CARD)[1] - stood[1]).abs() > 4.0, "a short talk moves it");
+                tap(&mut rt, PRICE);
+                assert_eq!(answered(&rt), 0, "it only just came to stand there at {size:?}");
+            }
+            looks_for(&mut rt, 0.25);
+            let landed = rect(&rt, CARD);
+            looks_for(&mut rt, 0.25);
+            assert_eq!(rect(&rt, CARD), landed, "it does not glide");
+            assert!(at_end(&rt), "the end is still followed at {size:?}");
+            tap(&mut rt, PRICE);
+            assert_eq!(answered(&rt), 1, "{size:?}, long: {is_long}");
+        }
+    }
+}
+
+#[test]
+fn a_card_is_dim_while_it_settles_and_never_flickers_while_it_stays() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = works(vec![], size);
+        wait(&mut rt);
+        update(&mut rt, |s| s.apply(room_delta(&json!([asks(910)]))));
+        look(&mut rt);
+        assert!(opacity(&rt, PRICE) < 0.95, "it only just came");
+        wait(&mut rt);
+        rest(&mut rt);
+        assert!(opacity(&rt, PRICE) > 0.99);
+
+        // Something comes below it, and it stays.
+        rt.update_if(|s, _| {
+            s.apply(room_delta(&json!([below(&json!({"state": "done", "text": "One box.", "finishedAt": 950}))])));
+            true
+        });
+        let stood = rect(&rt, CARD);
+        for _ in 0..12 {
+            look(&mut rt);
+            assert!(opacity(&rt, PRICE) > 0.99, "no flicker at {size:?}");
+        }
+        assert_eq!(rect(&rt, CARD), stood);
+
+        // Something comes above it.
+        rt.update_if(|s, _| {
+            s.apply(ended(&json!({"state": "done", "text": "One line of the answer.\n\n".repeat(5)})));
+            true
+        });
+        looks_for(&mut rt, 0.2);
+        assert!(opacity(&rt, PRICE) < 0.95, "it moved");
+        wait(&mut rt);
+        rest(&mut rt);
+        assert!(opacity(&rt, PRICE) > 0.99);
+    }
+}
+
+#[test]
+fn words_that_wait_for_a_card_out_of_view_say_where_it_is() {
+    let mut rt = works(notes(), DESKTOP);
+    let done = below(&json!({"state": "done", "text": "One line of the answer.\n\n".repeat(8), "finishedAt": 950}));
+    update(&mut rt, |s| {
+        s.apply(words("t-1", 0, "Two bags "));
+        s.apply(room_delta(&json!([asks(910), done])));
+    });
+    wait(&mut rt);
+    update_in_place(&mut rt, |s| s.apply(words("t-1", 9, "of beans ")));
+    look(&mut rt);
+    assert!(says(&rt, "· writing…") && !says(&rt, "waits for your answer"), "the card is in view and says it");
+
+    // Up until the card is below the talk, and the words are still there.
+    let talk = rect(&rt, "crew-group-transcript");
+    for _ in 0..40 {
+        if rect(&rt, CARD)[1] >= talk[1] + talk[3] {
+            break;
+        }
+        rt.wheel(800.0, 400.0, 40.0);
+        rt.frame(0.016);
+        look(&mut rt);
+    }
+    rest(&mut rt);
+    look(&mut rt);
+    look(&mut rt);
+    assert!(says(&rt, "· waits for your answer below") && !says(&rt, "· writing…"));
+    assert!(says(&rt, "Two bags") && !says(&rt, "of beans"), "they still wait");
+}
+
+/// Nobody knows how old the words are that a group opens with.
+#[test]
+fn a_group_that_is_opened_does_not_say_that_somebody_writes_until_a_word_comes() {
+    let mut s = scene(crew::group_empty_scene);
+    s.session.status = Status::Live;
+    let runs = turn("t-1", 900, &json!({"createdAt": 900, "startedAt": 900}));
+    s.apply(state(&[runs], &json!([{"turnId": "t-1", "text": "Two bags "}])));
+    let mut rt = runtime_with(s, DESKTOP);
+    frames(&mut rt);
+    assert!(says(&rt, "Two bags") && says(&rt, "Raka is working…") && !says(&rt, "writing…"));
+    update(&mut rt, |s| s.apply(words("t-1", 9, "of beans ")));
+    look(&mut rt);
+    assert!(says(&rt, "· writing…") && !says(&rt, "Raka is working…"));
+}
+
+/// A long answer that was held comes out below what is in view.
+#[test]
+fn after_the_answer_the_talk_stays_and_what_came_out_below_is_not_read() {
+    const MINE: &str = "crew-group-turn-t-2";
+    let mut rt = works(notes(), DESKTOP);
+    update(&mut rt, |s| s.apply(room_delta(&json!([asks(910), below(&json!({}))]))));
+    wait(&mut rt);
+    let long = (1..=60).map(|n| format!("- Crate {n}")).collect::<Vec<_>>().join("\n");
+    update_in_place(&mut rt, |s| s.apply(words("t-3", 0, &long)));
+    look(&mut rt);
+    assert!(at_end(&rt) && !says(&rt, "Crate 60"));
+
+    tap(&mut rt, PRICE);
+    looks_for(&mut rt, 1.0);
+    assert!(says(&rt, "Crate 1") && !at_end(&rt), "the end is below");
+    let (view, mine) = (rect(&rt, "crew-group-transcript"), rect(&rt, MINE));
+    assert!(mine[1] >= view[1] && mine[1] + mine[3] <= view[1] + view[3], "the talk stays where the card was: {mine:?} in {view:?}");
+    let talk = model::crew_rooms::scope("shop-team");
+    assert!(rt.state.session.chat.reader.is_away(&talk), "so nothing counts as read");
+    assert!(present(&rt, &format!("chat-latest-{talk}")), "and one press leads to the end");
+}
+
+/// All that came out is in view, so the talk goes on to follow its end.
+#[test]
+fn after_the_answer_a_talk_that_shows_all_of_it_follows_its_end() {
+    let mut rt = works(notes(), DESKTOP);
+    update(&mut rt, |s| s.apply(room_delta(&json!([asks(910), below(&json!({}))]))));
+    wait(&mut rt);
+    update_in_place(&mut rt, |s| s.apply(words("t-3", 0, "One box ")));
+    look(&mut rt);
+    tap(&mut rt, PRICE);
+    looks_for(&mut rt, 1.0);
+    assert!(says(&rt, "One box") && at_end(&rt));
+    let long = "One line of the answer.\n\n".repeat(20);
+    update_in_place(&mut rt, |s| s.apply(words("t-3", 0, &long)));
+    assert!(at_end(&rt));
+}

@@ -36,12 +36,23 @@ pub fn below_words(asked: &Turn, turn: &Turn, needs: bool) -> String {
     }
 }
 
+/// Where the member of a queued turn is busy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BusyIn {
+    /// Another group, by its id.
+    Group(String),
+    /// The member's own chat with the user.
+    Own,
+    /// A chat that is in no list.
+    Other,
+}
+
 /// Why a queued turn has not started.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WaitingWords {
     pub words: String,
-    /// The other group the member is busy in: its id, and where its name stands in `words`.
-    pub way: Option<(String, Range<usize>)>,
+    /// Where the member is busy, and where `words` name that.
+    pub way: Option<(BusyIn, Range<usize>)>,
 }
 
 impl From<String> for WaitingWords {
@@ -94,6 +105,12 @@ fn full_words(jobs: Option<u32>) -> String {
 /// The member of `turn` is busy in `place`: None where the user is not told, and a group can be gone.
 fn busy_words<'a>(turn: &Turn, place: Option<&CrewPlace>, group: impl Fn(&str) -> Option<&'a str>, needs_you: bool) -> WaitingWords {
     let name = &turn.member_name;
+    // The sentence that ends in `place`, which leads to `way`.
+    let there = |place: &str, does: &str, end: &str, way: BusyIn| {
+        let before = format!("Waiting, {name} {does} in ");
+        let at = before.len()..before.len() + place.len();
+        WaitingWords { words: format!("{before}{place}{end}"), way: Some((way, at)) }
+    };
     let (does, end) = if needs_you { ("needs your answer", " first.") } else { ("is working", ".") };
     match place {
         Some(CrewPlace::Group { id }) if turn.group_id.as_ref() == Some(id) => {
@@ -103,15 +120,14 @@ fn busy_words<'a>(turn: &Turn, place: Option<&CrewPlace>, group: impl Fn(&str) -
             format!("Waiting, {name} is still on something here.").into()
         }
         Some(CrewPlace::Group { id }) => {
-            let Some(group) = group(id) else { return format!("Waiting, {name} {does} in another chat{end}").into() };
-            let before = format!("Waiting, {name} {does} in ");
-            let at = before.len()..before.len() + group.len();
-            WaitingWords { words: format!("{before}{group}{end}"), way: Some((id.clone(), at)) }
+            let Some(group) = group(id) else { return there("another chat", does, end, BusyIn::Other) };
+            there(group, does, end, BusyIn::Group(id.clone()))
         }
-        Some(CrewPlace::Personal) => format!("Waiting, {name} {does} in the chat with you{end}").into(),
+        Some(CrewPlace::Personal) => there("the chat with you", does, end, BusyIn::Own),
         Some(CrewPlace::Teammates) if !needs_you => format!("Waiting, {name} is working for a teammate.").into(),
         Some(CrewPlace::Initiative) if !needs_you => format!("Waiting, {name} is working on an idea.").into(),
-        _ => format!("Waiting, {name} {does} in another chat{end}").into(),
+        Some(CrewPlace::Teammates | CrewPlace::Initiative) => there("another chat", does, end, BusyIn::Other),
+        None => format!("Waiting, {name} {does} in another chat{end}").into(),
     }
 }
 

@@ -5,6 +5,7 @@
 
 use model::crew::{CrewMemberView, WorkspaceMode};
 use model::crew_places::{Place, Seat};
+use model::crew_route;
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -13,7 +14,21 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::{Route, State};
 
+/// From how many letters on a name leaves the button. The bar has it at its other end.
+const LONG_NAME: usize = 25;
+
 impl State {
+    /// To the teammate's own chat. When that is the page before this one it goes back there, as the
+    /// arrow does. As a new step it would have an arrow that leads down here again.
+    fn leave_for_own(&mut self, member: &str) {
+        let own = crew_route::Place::Member { id: member.to_owned(), about: false };
+        if self.in_crew() && self.page_from_code().is_none() && self.crew_back_place() == own {
+            self.leave_crew_page();
+        } else {
+            self.open_member_here(member);
+        }
+    }
+
     /// The chat that had the work of this one before it, and takes no new work now. The host lists
     /// a teammate's chats in the order they began.
     fn earlier_apart(&self, chat: &str) -> Option<Seat<'_>> {
@@ -43,19 +58,20 @@ fn button(t: &'static Tokens, chat: &str, words: String, phone: bool) -> El {
     button.build(t).key(format!("crew-apart-back-{chat}")).shrink_by(0.0)
 }
 
-/// Opens the teammate's own chat. `short` is for a bar that has their face and name in it.
-fn open_own(t: &'static Tokens, chat: &str, member: &CrewMemberView, phone: bool, short: bool) -> El {
+/// Opens the teammate's own chat. The page names them in its bar already, a phone in its header.
+fn open_own(t: &'static Tokens, chat: &str, member: &CrewMemberView, phone: bool) -> El {
     let whole = format!("Open {}'s chat", member.name);
+    let short = phone || member.name.chars().count() >= LONG_NAME;
     let words = if short { "Open chat".to_owned() } else { whole.clone() };
     let id = member.id.clone();
-    button(t, chat, words, phone).label(whole).on_press(move |s: &mut State| s.open_member_here(&id))
+    button(t, chat, words, phone).label(whole).on_press(move |s: &mut State| s.leave_for_own(&id))
 }
 
 /// The way back in the bar of Crew's page. Nothing opens somebody who left: a phone has its Back
 /// for that, and a desktop gets one here.
 pub(super) fn way_back(s: &State, t: &'static Tokens, chat: &str, phone: bool) -> Option<El> {
     if let Some(member) = s.apart(chat)?.member {
-        return Some(open_own(t, chat, member, phone, phone));
+        return Some(open_own(t, chat, member, phone));
     }
     // A page that was opened from Code has "Back to Code" in its bar already.
     let here = !phone && s.page_from_code().is_none();
@@ -77,7 +93,7 @@ pub(crate) fn top(s: &State, t: &'static Tokens, chat: &str, phone: bool) -> Vec
 fn in_code(s: &State, t: &'static Tokens, seat: &Seat<'_>, phone: bool) -> El {
     let c = &t.colors;
     let back = match seat.member {
-        Some(member) => open_own(t, seat.chat, member, phone, false),
+        Some(member) => open_own(t, seat.chat, member, phone),
         None => {
             let chat = seat.chat.to_owned();
             button(t, seat.chat, "Back".to_owned(), phone).on_press(move |s: &mut State| s.leave_apart_in_code(&chat))
@@ -98,7 +114,7 @@ fn in_code(s: &State, t: &'static Tokens, seat: &Seat<'_>, phone: bool) -> El {
     let title = s.work_title(seat.chat).unwrap_or_default();
     let face = seat.member.map(|member| super::member_view::avatar(s, member, 20.0, ui::crew_face::Motion::Still));
     bar.children(face)
-        .child(text(title).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0))
+        .child(text(title).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line().truncate().shrink().min_w(0.0))
         .child(el().grow(1.0))
         .child(back)
 }
@@ -127,3 +143,7 @@ fn earlier(s: &State, t: &'static Tokens, chat: &str, phone: bool) -> Option<El>
         });
     Some(col().w_full().items_center().shrink_by(0.0).pt(4.0).child(line))
 }
+
+#[cfg(test)]
+#[path = "apart_bar_tests.rs"]
+mod tests;

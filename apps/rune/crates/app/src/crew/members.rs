@@ -67,6 +67,8 @@ pub struct Ui {
     pub(crate) groups: super::groups::GroupsUi,
     /// The groups' conversations.
     pub(crate) rooms: super::rooms::RoomsUi,
+    /// Whether the talks of teammates on screen have the row for their other work.
+    pub(crate) apart_rows: std::collections::BTreeMap<String, bool>,
     /// How far the talks on screen were read.
     pub(crate) talk: super::talk_seen::TalkUi,
     /// What the members handed to each other.
@@ -444,6 +446,9 @@ impl State {
                 member["canAsk"] = json!(e.can_ask);
             }
             e.sent = Some(id.clone());
+            if let Some(instead) = &mut e.instead {
+                instead.name = e.name.text.trim().to_owned();
+            }
         }
         let mut payload = json!({ "member": member });
         if e.id.is_none() {

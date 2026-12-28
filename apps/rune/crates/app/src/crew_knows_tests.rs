@@ -102,9 +102,14 @@ fn a_place_with_a_chat_of_its_own_in_the_row_is_left_out() {
     assert_eq!(line(&rt, "crew-knows-u"), ["Knows what happened in", "Shop team"]);
     assert!(!present(&told(json!([nina, ideas]), false), "crew-knows-u"), "the row says all of it");
     // Detailed still has the text.
-    let rt = told(json!([nina, ideas]), true);
+    let mut rt = told(json!([nina, ideas]), true);
     assert_eq!(line(&rt, "crew-knows-u"), ["What Bima was told"]);
-    assert!(present(&rt, "crew-knows-u-open"));
+    // Opened, the line itself is the heading.
+    tap(&mut rt, "crew-knows-u-open");
+    assert!(present(&rt, "crew-knows-u-text") && !tells(&rt, "word for word"));
+    let mut rt = told(json!([shop]), true);
+    tap(&mut rt, "crew-knows-u-open");
+    assert!(tells(&rt, "What Bima was told, word for word:"));
 }
 
 #[test]

@@ -385,6 +385,7 @@ impl State {
         if self.crew_ui.rooms.watching != followed {
             let before = std::mem::replace(&mut self.crew_ui.rooms.watching, followed.clone());
             for closed in before.difference(&followed) {
+                self.crew_ui.rooms.group_mut(closed).pulses.forget();
                 self.send(client::ws::Command::Unwatch { watch: WsWatchName::Crew, scope: crew_rooms::scope(closed) });
             }
             for id in followed.difference(&before) {
@@ -455,7 +456,12 @@ impl State {
             rooms.reads.arrived(id);
         }
         let group = rooms.group_mut(id);
-        group.pulses.heard(value, group.room.keeps_words());
+        let still = group.room.keeps_words();
+        if delta {
+            group.pulses.heard(value, still);
+        } else {
+            group.pulses.heard_all(value, still);
+        }
         let gone = if delta {
             group.room.changed(value)
         } else {

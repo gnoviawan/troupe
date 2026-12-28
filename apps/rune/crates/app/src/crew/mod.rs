@@ -79,7 +79,7 @@ mod about_tab;
 pub(crate) mod approval_settings;
 mod approval_settings_view;
 mod approval_talk;
-pub(crate) use approval_talk::Ask;
+pub(crate) use approval_talk::{Ask, PROMPT};
 mod box_scenes;
 pub use box_scenes::{
     group_draft_scene, group_files_back_scene, group_nobody_scene, group_only_words_scene, group_read_already_scene, group_send_failed_scene,
@@ -87,7 +87,7 @@ pub use box_scenes::{
     stopped_model_gone_scene, stopped_scene, stopped_signed_out_scene,
 };
 mod card_places;
-pub(crate) use card_places::{scrolls as scrolls_cards, stands as stands_as_card};
+pub(crate) use card_places::{scrolls as scrolls_cards, stands_alone as stands_as_card};
 mod chat_wait;
 pub(crate) use chat_wait::instead_of_chat;
 mod code_chat;

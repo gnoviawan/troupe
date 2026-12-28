@@ -9,6 +9,7 @@ use model::crew_rooms::{Question, Turn, TurnState};
 use rune::{El, col, row, text};
 use ui::ButtonVariant;
 
+use super::card_places::Side;
 use super::doing::{self, Doing};
 use super::group_transcript::Page;
 use super::rooms::Act;
@@ -70,7 +71,12 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     let face = p.face(&turn.member_id, &turn.member_name, FACE);
     let mut line = name(p, turn, copy);
     if writing.is_some() && !needs && !quiet {
-        line.so_far = Some(if writes(p, turn) { "· writing…" } else { "· the words so far" });
+        line.so_far = Some(match held(p, turn) {
+            Some(Side::Above) => "· waits for your answer above",
+            Some(Side::Below) => "· waits for your answer below",
+            None if writes(p, turn) => "· writing…",
+            None => "· the words so far",
+        });
     }
     let block = talk::said(p.look(), face, line, parts);
     match copied {
@@ -87,6 +93,13 @@ fn follows(p: &Page) -> bool {
 /// Words come in, also when they do not show yet because a card waits.
 fn writes(p: &Page, turn: &Turn) -> bool {
     follows(p) && p.room.is_writing(turn)
+}
+
+/// Where the card is that this turn's words wait for. None while it is in view, where it says so
+/// itself.
+fn held(p: &Page, turn: &Turn) -> Option<Side> {
+    let waits = p.room.room.keeps_words() && (writes(p, turn) || follows(p) && p.room.room.holds_words(turn));
+    if waits { p.s.group_card_out_of_view(&p.group.id) } else { None }
 }
 
 /// Name, time, then for whom; Detailed also says what the member runs on, when that is known.
@@ -138,6 +151,10 @@ pub(super) fn now(p: &Page, turn: &Turn) -> Doing {
 }
 
 fn works(p: &Page, turn: &Turn) -> El {
+    if let Some(side) = held(p, turn) {
+        let side = if side == Side::Above { "above" } else { "below" };
+        return note(p, format!("{} waits for your answer {side}.", turn.member_name)).key("writing");
+    }
     let mut doing = now(p, turn);
     let writes = writes(p, turn);
     // Their chat calls it writing until the message ends, also when no word of it comes.
@@ -250,6 +267,7 @@ fn question(p: &Page, turn: &Turn, asks: &Question) -> El {
     let card = super::question::Card {
         keys: "crew-group",
         id: asks.question_id.clone(),
+        list: p.talk.clone(),
         name: turn.member_name.clone(),
         words: asks.text.clone(),
         note: None,

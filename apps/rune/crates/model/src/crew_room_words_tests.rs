@@ -132,12 +132,21 @@ fn a_waiting_turn_says_where_its_member_works() {
         (Some(CrewPlace::Teammates), "is working for a teammate.", "needs your answer in another chat first."),
         (Some(CrewPlace::Initiative), "is working on an idea.", "needs your answer in another chat first."),
     ] {
-        let other = place == in_group("shop-team");
+        let way_there = if place == in_group("shop-team") {
+            Some((BusyIn::Group("shop-team".into()), "Shop team"))
+        } else if place == Some(CrewPlace::Personal) {
+            Some((BusyIn::Own, "the chat with you"))
+        } else if place.is_some() && place != in_group("launch") {
+            Some((BusyIn::Other, "another chat"))
+        } else {
+            None
+        };
         for (needs_you, words) in [(false, works), (true, needs)] {
             let said = said(place.clone(), needs_you);
             assert_eq!(said.words, format!("Waiting, Raka {words}"));
-            let way = said.way.map(|(id, at)| (id, said.words[at].to_owned()));
-            assert_eq!(way, other.then(|| ("shop-team".to_owned(), "Shop team".to_owned())), "only another group is a way there");
+            let way = said.way.as_ref().map(|(way, at)| (way.clone(), &said.words[at.clone()]));
+            // Work for a teammate or on an idea names no chat.
+            assert_eq!(way, way_there.clone().filter(|(_, name)| words.contains(name)), "{words}");
         }
     }
 }

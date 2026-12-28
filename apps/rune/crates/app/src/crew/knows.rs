@@ -56,11 +56,13 @@ pub(super) fn line(s: &State, look: Look, member: &CrewMemberView, message: &Cha
     let key = format!("crew-knows-{}", message.id);
     let open = s.session.chat.reader.is_tool_open(&key);
     let line = if simple { named(s, look, member, &key, &places, open) } else { counted(s, look, member, &key, &places, open) };
+    // The line that names no place says already what is told here.
+    let is_said = !simple && places.is_empty();
     let told = open.then(|| {
         let words = if simple { crew_knows::told(&news.text) } else { &news.text };
-        let head = quiet(look, format!("What {} was told, word for word:", member.name)).key(format!("{key}-head")).wrap().pl(20.0);
+        let head = (!is_said).then(|| quiet(look, format!("What {} was told, word for word:", member.name)).key(format!("{key}-head")).wrap().pl(20.0));
         let body = super::transcript::post_body(look.t, format!("{key}-text"), words, look.phone);
-        col().w_full().gap(4.0).child(head).child(body)
+        col().w_full().gap(4.0).children(head).child(body)
     });
     Some(col().key(key).w_full().child(line).children(told))
 }

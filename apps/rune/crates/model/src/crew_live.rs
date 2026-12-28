@@ -76,6 +76,12 @@ impl Live {
         said(&self.came, turn).is_some()
     }
 
+    /// Words came that do not show.
+    #[must_use]
+    pub fn holds(&self, turn: &str) -> bool {
+        self.shown().get(turn) != self.came.get(turn)
+    }
+
     /// The turn said something, also when that does not count any more.
     #[must_use]
     pub fn spoke(&self, turn: &str) -> bool {

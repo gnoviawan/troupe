@@ -1,11 +1,15 @@
 //! The row at the top of a teammate's own chat for the work that has chats of its own: "Nina asked
 //! for 2 things today" and "1 idea of Bima's", beside each other. Each is a button that opens its
-//! chat, and the one that waits for the person comes first.
+//! chat. They never change places, since one could come to stand under a finger that aims at the
+//! other. When one begins to wait for the person the row goes to it.
 //!
 //! The row is there from the first frame on once the teammate has such a chat, and it never changes
-//! its height: it stands outside the talk's scroller, so the talk would jump. What does not fit
-//! beside each other is a swipe away. Before the counts are read, and a week after the last of it, a
+//! its height: it stands outside the talk's scroller, so the talk would jump. When it comes while
+//! the talk is read, the talk stays where it is. What does not fit beside each other is a swipe
+//! away. Before the counts are read, and a week after the last of it, a
 //! chat goes by its title.
+
+use std::collections::BTreeMap;
 
 use model::crew::CrewMemberView;
 use model::crew_apart::Did;
@@ -19,6 +23,7 @@ use super::local_time::{days_from, weekday};
 use super::talk::{self, Look};
 use crate::{Route, State};
 
+const ROW: &str = "crew-other-work";
 /// The space between two buttons, and before the first.
 const GAP: f32 = 8.0;
 
@@ -28,11 +33,31 @@ fn listed(s: &State, seat: &Seat<'_>) -> bool {
     !seat.ended || s.chat_waiting(seat.chat) > 0 || s.busy_in(seat.chat)
 }
 
-/// The chats in the row, the one that waits for the person first.
+/// The chats in the row: the work for teammates, then the ideas.
 fn chats<'a>(s: &'a State, member: &'a CrewMemberView) -> Vec<Seat<'a>> {
     let mut chats: Vec<Seat<'a>> = s.apart_of(&member.id).filter(|seat| listed(s, seat)).collect();
-    chats.sort_by_key(|seat| (s.chat_waiting(seat.chat) == 0, seat.place == Place::Initiative));
+    chats.sort_by_key(|seat| seat.place == Place::Initiative);
     chats
+}
+
+fn button_key(chat: &str) -> String {
+    format!("crew-apart-{chat}")
+}
+
+impl State {
+    /// The talk of a teammate stays where it is read when the row comes over it, or goes.
+    pub(crate) fn crew_apart_tick(&mut self, tx: &mut rune::Tx) {
+        let viewing = self.viewing();
+        let own = self.crew.members.iter().filter_map(|m| Some((m.chat_id.as_ref().filter(|chat| viewing.contains(*chat))?, m)));
+        let rows: BTreeMap<String, bool> = own.map(|(chat, m)| (chat.clone(), !chats(self, m).is_empty())).collect();
+        let before = std::mem::replace(&mut self.crew_ui.apart_rows, rows);
+        for (chat, has) in &self.crew_ui.apart_rows {
+            if before.get(chat).is_some_and(|had| had != has) {
+                let crews = self.crew_member_for_chat(chat).is_some();
+                tx.keep_on_screen(if crews { super::transcript::rows_key(chat) } else { ui::chat::rows_key(chat) });
+            }
+        }
+    }
 }
 
 /// Whether the row over the talk speaks of this work, so that the talk does not have to.
@@ -59,10 +84,10 @@ fn words(s: &State, member: &CrewMemberView, seat: &Seat<'_>) -> String {
     counted.or_else(|| s.work_title(seat.chat)).unwrap_or_default()
 }
 
-/// "Needs you", with a dot, as wide as its words.
-fn needs_you(look: Look) -> El {
+/// "Needs you", with a dot, as wide as its words. The row goes to the chat `first` as this comes.
+fn needs_you(look: Look, first: Option<String>) -> El {
     let c = &look.t.colors;
-    row()
+    let out = row()
         .key("needs")
         .h(if look.phone { 24.0 } else { 18.0 })
         .px(6.0)
@@ -72,15 +97,21 @@ fn needs_you(look: Look) -> El {
         .radius(6.0)
         .fill(c.warning.alpha(0.10))
         .child(el().size(6.0, 6.0).radius(3.0).fill(c.warning))
-        .child(text("Needs you").font(look.small(500.0)).color(c.warning).single_line())
+        .child(text("Needs you").font(look.small(500.0)).color(c.warning).single_line());
+    let Some(chat) = first else { return out };
+    out.on_mount(move |_: &mut State, tx: &mut rune::Tx| {
+        tx.instant();
+        tx.scroll_into_view_in(ROW, button_key(&chat));
+    })
 }
 
 /// One chat. That it waits stands before its words, where a narrow window never cuts it off.
-fn button(s: &State, look: Look, member: &CrewMemberView, seat: &Seat<'_>) -> El {
+/// `first` of those that wait has the row go to it.
+fn button(s: &State, look: Look, member: &CrewMemberView, seat: &Seat<'_>, first: bool) -> El {
     let c = &look.t.colors;
     let words = words(s, member, seat);
     let (state, lead) = if s.chat_waiting(seat.chat) > 0 {
-        (", needs you", needs_you(look))
+        (", needs you", needs_you(look, first.then(|| seat.chat.to_owned())))
     } else if s.busy_in(seat.chat) {
         (", working", talk::spinner(look))
     } else {
@@ -99,7 +130,7 @@ fn button(s: &State, look: Look, member: &CrewMemberView, seat: &Seat<'_>) -> El
         .child(lead)
         .child(text(words.clone()).font(look.small(400.0)).color(c.secondary_foreground).single_line());
     row()
-        .key(format!("crew-apart-{}", seat.chat))
+        .key(button_key(seat.chat))
         .role("button")
         .label(format!("{words}{state}. Open to read"))
         .focusable(true)
@@ -119,9 +150,10 @@ fn button(s: &State, look: Look, member: &CrewMemberView, seat: &Seat<'_>) -> El
 /// None for a teammate without such a chat.
 fn view(s: &State, look: Look, member: &CrewMemberView, edge: f32) -> Option<El> {
     let chats = chats(s, member);
+    let first = chats.iter().find(|seat| s.chat_waiting(seat.chat) > 0).map(|seat| seat.chat);
     (!chats.is_empty()).then(|| {
         row()
-            .key("crew-other-work")
+            .key(ROW)
             .role("group")
             .label(format!("Other work of {}", member.name))
             .w_full()
@@ -133,7 +165,7 @@ fn view(s: &State, look: Look, member: &CrewMemberView, edge: f32) -> Option<El>
             .scroll_x()
             .scroll_x_wheel(true)
             .scroll_edge_fade(16.0)
-            .children(chats.iter().map(|seat| button(s, look, member, seat)))
+            .children(chats.iter().map(|seat| button(s, look, member, seat, first == Some(seat.chat))))
     })
 }
 

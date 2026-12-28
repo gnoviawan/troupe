@@ -125,6 +125,11 @@ impl GroupReads {
         self.touched.insert(id.to_owned());
     }
 
+    /// More came below the end that was in view.
+    pub fn look_again(&mut self, id: &str) {
+        self.end_since.remove(id);
+    }
+
     fn is_unread(&self, id: &str) -> bool {
         self.mark(id).is_some_and(GroupRead::is_unread)
     }

@@ -128,7 +128,7 @@ pub(crate) fn dock(s: &State, t: &'static Tokens, chat: &str, phone: bool) -> Ve
     let look = Look { t, phone };
     // Somebody who left waits for nothing.
     let waits = seat.member.filter(|_| s.chat_waiting(chat) > 0);
-    let words = waits.map_or_else(|| "You can only read this.".to_owned(), |member| format!("{} waits for you", member.name));
+    let words = waits.map_or_else(|| "You can only read this.".to_owned(), |member| format!("{} needs you", member.name));
     let here = chat.to_owned();
     // Only what this device can see at work can be stopped from here.
     let stop = (s.chat_busy(chat) && s.groups_locked().is_none()).then(|| {

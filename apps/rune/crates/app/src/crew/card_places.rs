@@ -36,6 +36,15 @@ struct Card {
     edges: [f32; 2],
     /// The same without the person's scrolling, where it last came to stand.
     stood: [f32; 2],
+    /// When that was.
+    since: f64,
+}
+
+/// Where a card is that does not show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Side {
+    Above,
+    Below,
 }
 
 impl List {
@@ -43,6 +52,18 @@ impl List {
     fn is_far(&self, [top, bottom]: [f32; 2]) -> bool {
         let [_, y, _, height] = self.rect;
         height > 0.0 && (bottom < y - height || top > y + 2.0 * height)
+    }
+
+    /// None for a card that shows, also when only a part of it does.
+    fn side(&self, [top, bottom]: [f32; 2]) -> Option<Side> {
+        let [_, y, _, height] = self.rect;
+        if height <= 0.0 {
+            None
+        } else if bottom <= y + SLACK {
+            Some(Side::Above)
+        } else {
+            (top >= y + height - SLACK).then_some(Side::Below)
+        }
     }
 }
 
@@ -56,46 +77,86 @@ impl Places {
         list.offset = at.offset[1];
     }
 
-    /// A card was laid out at `rect`. True when it stands somewhere else now.
-    fn drawn(&mut self, list: &str, id: &str, rect: [f32; 4]) -> bool {
+    /// The viewport of a list was laid out at `rect`. True when a card of it shows now or does not
+    /// any more.
+    fn laid(&mut self, name: &str, rect: [f32; 4]) -> bool {
+        let list = self.lists.entry(name.to_owned()).or_default();
+        let now = List { rect, ..List::default() };
+        let mut cards = self.cards.iter().filter(|((list, _), _)| list == name);
+        let changed = cards.any(|(_, card)| list.side(card.edges) != now.side(card.edges));
+        list.rect = rect;
+        changed
+    }
+
+    /// A card was laid out at `rect`, in the frame that was drawn at `at`.
+    fn drawn(&mut self, list: &str, id: &str, rect: [f32; 4], at: f64) {
         let by_hand = self.lists.get(list).map_or(0.0, |list| list.by_hand);
         let [_, y, _, height] = rect;
         let edges = [y, y + height];
         let stands = edges.map(|edge| edge + by_hand);
-        let Some(card) = self.cards.get_mut(&(list.to_owned(), id.to_owned())) else {
-            self.cards.insert((list.to_owned(), id.to_owned()), Card { edges, stood: stands });
-            return false;
-        };
+        let new = Card { edges, stood: stands, since: at };
+        let card = self.cards.entry((list.to_owned(), id.to_owned())).or_insert(new);
         card.edges = edges;
-        let moved = stands.iter().zip(card.stood).any(|(now, before)| (now - before).abs() > SLACK);
-        if moved {
-            card.stood = stands;
+        if stands.iter().zip(card.stood).any(|(now, before)| (now - before).abs() > SLACK) {
+            (card.stood, card.since) = (stands, at);
         }
-        moved
     }
 
-    /// Whether the card is so far from what shows that nobody presses it next. Not known is no.
-    pub(super) fn is_far(&self, id: &str) -> bool {
-        let mut places = self.cards.iter().filter(|((_, card), _)| card == id).peekable();
-        places.peek().is_some()
-            && places.all(|((list, _), card)| self.lists.get(list).is_some_and(|list| list.is_far(card.edges)))
+    fn card(&self, list: &str, id: &str) -> Option<&Card> {
+        self.cards.get(&(list.to_owned(), id.to_owned()))
+    }
+
+    /// Since when a card stands where it is. None while its place is not known.
+    pub(super) fn stands_since(&self, list: &str, id: &str) -> Option<f64> {
+        self.card(list, id).map(|card| card.since)
+    }
+
+    pub(super) fn since(&self) -> impl Iterator<Item = f64> {
+        self.cards.values().map(|card| card.since)
+    }
+
+    /// Whether a card is so far from what shows that nobody presses it next. Not known is no.
+    pub(super) fn is_far(&self, list: &str, id: &str) -> bool {
+        self.lists.get(list).zip(self.card(list, id)).is_some_and(|(list, card)| list.is_far(card.edges))
+    }
+
+    /// Where a card is that does not show. None when it does, and when that is not known.
+    pub(super) fn side(&self, list: &str, id: &str) -> Option<Side> {
+        let (list, card) = self.lists.get(list).zip(self.card(list, id))?;
+        list.side(card.edges)
     }
 
     pub(super) fn keep(&mut self, ids: &BTreeSet<String>) {
         self.cards.retain(|(_, id), _| ids.contains(id));
+    }
+
+    /// The list is not on screen any more. True when it had a card.
+    fn forget(&mut self, list: &str) -> bool {
+        let known = self.cards.len();
+        self.lists.remove(list);
+        self.cards.retain(|(of, _), _| of != list);
+        self.cards.len() != known
     }
 }
 
 /// `list` scrolls cards that [`stands`] with the same name.
 pub(crate) fn scrolls(list: El, name: &str) -> El {
     let (scrolled, laid) = (name.to_owned(), name.to_owned());
+    let gone = name.to_owned();
     list.on_scroll_offset_state(move |s: &mut State, at: ScrollPos, tx: &mut Tx| {
         s.crew_ui.approval.stood.places.scrolled(&scrolled, at);
         tx.live_only();
     })
     .on_layout_tx(move |s: &mut State, rect: [f32; 4], tx: &mut Tx| {
-        s.crew_ui.approval.stood.places.lists.entry(laid.clone()).or_default().rect = rect;
-        tx.live_only();
+        if !s.crew_ui.approval.stood.places.laid(&laid, rect) {
+            tx.live_only();
+        }
+    })
+    .on_unmount(move |s: &mut State, tx: &mut Tx| {
+        // The same talk can be on the page that comes now, where its card settles again.
+        if !s.crew_ui.approval.stood.places.forget(&gone) {
+            tx.live_only();
+        }
     })
 }
 
@@ -103,9 +164,27 @@ pub(crate) fn scrolls(list: El, name: &str) -> El {
 pub(crate) fn stands(card: El, list: &str, id: &str) -> El {
     let (list, id) = (list.to_owned(), id.to_owned());
     card.on_layout_tx(move |s: &mut State, rect: [f32; 4], tx: &mut Tx| {
-        if s.crew_ui.approval.stood.places.drawn(&list, &id, rect) {
-            s.crew_card_moved(&id);
+        // What of this the page shows: whether the buttons are dim, and whether it is in view.
+        let shows = |s: &State| (s.crew_card_settles(&list, &id), s.crew_ui.approval.stood.places.side(&list, &id));
+        let before = shows(s);
+        let stood = &mut s.crew_ui.approval.stood;
+        let at = stood.drawn_at();
+        stood.places.drawn(&list, &id, rect, at);
+        if shows(s) == before {
+            tx.live_only();
         }
+    })
+}
+
+/// A card that no list scrolls, at the place named `place`.
+pub(crate) fn stands_alone(card: El, place: &str, id: &str) -> El {
+    let (gone, card_id) = (place.to_owned(), id.to_owned());
+    stands(card, place, id).on_unmount(move |s: &mut State, tx: &mut Tx| {
+        s.crew_ui.approval.stood.places.cards.remove(&(gone.clone(), card_id.clone()));
         tx.live_only();
     })
 }
+
+#[cfg(test)]
+#[path = "card_places_tests.rs"]
+mod tests;

@@ -403,3 +403,28 @@ fn the_answers_stay_inside_the_card_on_a_narrow_phone() {
         }
     }
 }
+
+/// A teammate's own chat, in Crew and in Code: what lands over the card does not glide, and half a
+/// second later a press counts.
+#[test]
+fn a_request_in_a_teammates_own_chat_takes_a_press_soon_after_an_answer_landed_over_it() {
+    for make in [crew::approval_chat_scene as fn(&mut State), crew::code_approval_scene] {
+        for size in SIZES {
+            let mut rt = runtime_with(scene(make), size);
+            wait(&mut rt);
+            rt.update_if(|s, _| {
+                let blocks = json!([{"type": "text", "text": "One line of an answer.\n\n".repeat(30)}]);
+                let long = json!({"id": "long", "role": "agent", "blocks": blocks, "streaming": false, "timestamp": 0.0});
+                let messages = s.session.chat.acp.messages.get_mut("crew-mia").expect("Mia's chat");
+                messages.insert(0, serde_json::from_value(long).expect("a message"));
+                true
+            });
+            let until = rt.clock() + 0.5;
+            while rt.clock() < until {
+                look(&mut rt);
+            }
+            tap(&mut rt, "crew-approval-send-perm-mia");
+            assert_eq!(answers(&rt.state).len(), 1, "{size:?}");
+        }
+    }
+}

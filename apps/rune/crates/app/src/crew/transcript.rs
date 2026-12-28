@@ -20,6 +20,11 @@ use ui::{Button, ButtonSize, ButtonVariant};
 /// The face beside what a teammate said.
 pub(super) const FACE: f32 = 32.0;
 
+/// The column of all rows of a talk, in its scroller.
+pub(super) fn rows_key(session: &str) -> String {
+    format!("crew-chat-rows-{session}")
+}
+
 pub fn view(
     s: &State,
     t: &'static Tokens,
@@ -34,6 +39,7 @@ pub fn view(
     // rows above. In a plain column a streamed line draws at once while the rows below still
     // glide to their new place, so they cover it.
     let mut content = col()
+        .key(rows_key(session))
         .w_full()
         .max_w(COLUMN)
         .gap(look.gap())
@@ -254,7 +260,9 @@ pub fn view(
         return talk::nothing_yet("crew-chat-nothing-yet", face, [hello].into_iter().chain(ideas));
     }
     // Nothing that holds a card grows or fades: it and the rows by it take their places at once.
-    let content = if ui::workspace::swapped("crew-chat-asks", format!("{session} {asks} {over:?}")) { content.instant_changes() } else { content };
+    // It stays so while the card waits: it is pressed where it is drawn.
+    let swapped = ui::workspace::swapped("crew-chat-asks", format!("{session} {asks} {over:?}"));
+    let content = if swapped || s.chat_card_waits(session) { content.instant_changes() } else { content };
     let id = session.to_owned();
     let list = super::card_places::scrolls(col(), session)
         .key(ui::chat::scroll_key(session))
