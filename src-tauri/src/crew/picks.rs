@@ -152,22 +152,30 @@ impl PickedInChat {
         let store = super::installed()?;
         store.member_working_in(&chat.0)?;
         let recorded = acp.controls_of(chat).await.ok().flatten();
-        let recorded = recorded.and_then(|controls| controls.config_options);
-        let options = match recorded {
-            Some(Value::Array(options)) => options,
-            _ => Vec::new(),
+        let (options, models) = recorded.map_or((None, None), |controls| {
+            (controls.config_options, controls.models)
+        });
+        let options = options.as_ref().and_then(Value::as_array);
+        let mut options = options.into_iter().flatten();
+        let (option, has) = match pick {
+            Pick::Model(model) => {
+                let has = match options.find(|option| is_model_option(option)) {
+                    Some(option) => option["currentValue"] == model,
+                    // An agent may tell its models apart from its options.
+                    None => models.is_some_and(|models| models["currentModelId"] == model),
+                };
+                (None, has)
+            }
+            Pick::Option(id, value) => {
+                let option = options.find(|option| option["id"] == id);
+                let has = option.is_some_and(|now| now["currentValue"] == value.to_json());
+                let is_model = option.is_some_and(is_model_option);
+                ((!is_model).then(|| id.to_string()), has)
+            }
         };
-        let (option, value) = match pick {
-            Pick::Model(model) => (options.iter().find(|o| is_model_option(o)), json!(model)),
-            Pick::Option(id, value) => (options.iter().find(|o| o["id"] == id), value.to_json()),
-        };
-        if option.is_some_and(|option| option["currentValue"] == value) {
+        if has {
             return None;
         }
-        let option = match pick {
-            Pick::Option(id, _) if !option.is_some_and(is_model_option) => Some(id.to_string()),
-            _ => None,
-        };
         Some(Self {
             store,
             chat: chat.clone(),
