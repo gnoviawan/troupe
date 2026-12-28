@@ -33,6 +33,7 @@ import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.ElicitationEvent
 import dev.usetroupe.android.feature.chat.composer.InstallEvent
 import dev.usetroupe.android.feature.chat.composer.InstallStep
+import dev.usetroupe.android.feature.chat.composer.PermissionAnswer
 import dev.usetroupe.android.feature.chat.composer.QuestionEvent
 import dev.usetroupe.android.feature.chat.composer.SendMode
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
@@ -230,6 +231,76 @@ class AnsweringInTheChatTest {
         ws.replies?.complete(Unit)
         runCurrent()
         assertEquals("Do something else", vm.composer.value.draft.text)
+    }
+
+    @Test
+    fun anOwnAnswerThatWasNotSentComesBackToTheChatThatWasLeft() = runTest(main.dispatcher) {
+        ws.live("c1")
+        running()
+        model { copy(pendingQuestions = listOf(question("q1").copy(allowFreeText = true))) }
+        val vm = open()
+        ws.questionResult = QuestionResult.Failed(null, "timeout")
+        ws.replies = CompletableDeferred()
+        say(vm, "Neither of them")
+        vm.show("c2")
+        runCurrent()
+        ws.replies?.complete(Unit)
+        runCurrent()
+        assertNull("another chat is on the screen", vm.composer.value.notice)
+        vm.show("c1")
+        runCurrent()
+        assertEquals("Neither of them", vm.composer.value.draft.text)
+        assertEquals("The answer was not sent.", (vm.composer.value.notice as ComposerNotice.TurnError).title)
+    }
+
+    @Test
+    fun anAnswerOnItsWayIsShownAlsoAfterTheChatWasLeftAndIsNotGivenTwice() = runTest(main.dispatcher) {
+        ws.live("c1")
+        running()
+        val card = permission("allow_once" to "yes", "reject_once" to "no")
+        model { copy(items = items + TranscriptItem.Permission(key = "perm:req-1", seq = 99, card = card)) }
+        val vm = open()
+        ws.replies = CompletableDeferred()
+        vm.onComposer(ComposerEvent.RespondPermission("req-1", "yes"))
+        runCurrent()
+        assertEquals(PermissionAnswer("yes"), vm.composer.value.permission?.sent)
+        vm.show("c2")
+        runCurrent()
+        vm.show("c1")
+        runCurrent()
+        assertEquals(PermissionAnswer("yes"), vm.composer.value.permission?.sent)
+        vm.onComposer(ComposerEvent.RespondPermission("req-1", "no"))
+        vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("Do something else")))
+        runCurrent()
+        assertEquals("words cannot overtake an Allow", SendMode.Sending, vm.composer.value.sendMode)
+        vm.onComposer(ComposerEvent.Send)
+        runCurrent()
+        assertEquals(listOf<Pair<String, String?>>("req-1" to "yes"), ws.answers)
+        assertTrue(ws.submitted.isEmpty())
+        ws.replies?.complete(Unit)
+        runCurrent()
+        assertNull(vm.composer.value.permission?.sent)
+        assertNull(vm.composer.value.notice)
+        assertEquals("Do something else", vm.composer.value.draft.text)
+    }
+
+    @Test
+    fun aPermissionAnswerThatDidNotGoThroughHasWords() = runTest(main.dispatcher) {
+        ws.live("c1")
+        running()
+        model { copy(items = items + TranscriptItem.Permission(key = "perm:req-1", seq = 99, card = permission("allow_once" to "yes"))) }
+        val vm = open()
+        fun after(result: PermissionResult): ComposerNotice.TurnError {
+            ws.permissionResult = result
+            vm.onComposer(ComposerEvent.RespondPermission("req-1", "yes"))
+            runCurrent()
+            assertNull("it can be answered again", vm.composer.value.permission?.sent)
+            return vm.composer.value.notice as ComposerNotice.TurnError
+        }
+        val failed = after(PermissionResult.Failed(null, null))
+        assertEquals("The answer was not sent." to "Try again.", failed.title to failed.message)
+        val late = after(PermissionResult.AlreadyResolved)
+        assertEquals("Already answered" to "Another device answered it, or the agent stopped waiting for it.", late.title to late.message)
     }
 
     @Test
