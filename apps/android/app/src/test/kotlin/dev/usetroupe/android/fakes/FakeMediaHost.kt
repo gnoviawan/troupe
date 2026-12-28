@@ -1,0 +1,43 @@
+package dev.usetroupe.android.fakes
+
+import dev.usetroupe.android.core.data.workspace.MediaApi
+import dev.usetroupe.android.core.model.HttpInvokeReply
+import dev.usetroupe.android.core.model.HttpInvokeRequest
+import dev.usetroupe.android.core.net.ws.RequestFailure
+import dev.usetroupe.android.core.net.ws.WorkspaceHttp
+import dev.usetroupe.android.core.net.ws.WsResult
+import java.net.URLDecoder
+import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+
+/** `GET /fs/raw` over [files] as `src-tauri/src/web/fs_api/media_raw.rs` answers it. */
+class FakeMediaHost {
+    val files = ConcurrentHashMap<String, ByteArray>()
+
+    /** The paths and offsets asked for. */
+    val asked = CopyOnWriteArrayList<Pair<String, Long>>()
+
+    @Volatile
+    var away = false
+
+    val api = MediaApi(WorkspaceHttp { request -> if (away) WsResult.Failed(RequestFailure.NotConnected) else WsResult.Ok(answer(request)) })
+
+    private fun answer(request: HttpInvokeRequest): HttpInvokeReply {
+        val query = request.path.substringAfter("/fs/raw?").split('&').associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8") }
+        val path = query.getValue("path")
+        val offset = query.getValue("offset").toLong()
+        asked += path to offset
+        val file = files[path] ?: return reply(404, """{"success":false,"error":"file not found","code":"NOT_FOUND"}""".toByteArray())
+        val from = offset.coerceAtMost(file.size.toLong()).toInt()
+        val part = file.copyOfRange(from, minOf(file.size, from + query.getValue("length").toInt()))
+        return when {
+            from == 0 && part.size == file.size -> reply(200, part)
+            part.isEmpty() -> reply(416, part, "bytes */${file.size}")
+            else -> reply(206, part, "bytes $from-${from + part.size - 1}/${file.size}")
+        }
+    }
+
+    private fun reply(status: Int, body: ByteArray, range: String? = null) =
+        HttpInvokeReply(status, range?.let { mapOf("content-range" to it) }.orEmpty(), Base64.getEncoder().encodeToString(body))
+}

@@ -203,9 +203,17 @@ class MarkdownParserTest {
     }
 
     @Test
+    fun `a file name keeps its spaces and loses its title`() {
+        assertEquals(listOf(para(MdImage("a", "charts/my plot.png"))), parseMarkdown("![a](charts/my plot.png)"))
+        assertEquals(listOf(para(MdImage("a", "charts/my plot.png"))), parseMarkdown("![a](charts/my plot.png \"May\")"))
+        assertEquals(listOf(para(MdImage("a", "charts/my plot.png"))), parseMarkdown("![a](<charts/my plot.png> \"May\")"))
+        assertEquals(listOf(para(MdFilePath("my notes.md", null, "notes", linked = true))), parseMarkdown("[notes](my notes.md)"))
+    }
+
+    @Test
     fun linksToLocalPathsBecomeFilePaths() {
-        assertEquals(listOf(para(MdFilePath("src/auth.ts", 42, "auth"))), parseMarkdown("[auth](src/auth.ts#L42)"))
-        assertEquals(listOf(para(MdFilePath("/tmp/a.txt", null, "f"))), parseMarkdown("[f](file:///tmp/a.txt)"))
+        assertEquals(listOf(para(MdFilePath("src/auth.ts", 42, "auth", linked = true))), parseMarkdown("[auth](src/auth.ts#L42)"))
+        assertEquals(listOf(para(MdFilePath("/tmp/a.txt", null, "f", linked = true))), parseMarkdown("[f](file:///tmp/a.txt)"))
         assertEquals(
             listOf(para(MdLink("mailto:a@b.co", listOf(text("mail"))))),
             parseMarkdown("[mail](mailto:a@b.co)"),
