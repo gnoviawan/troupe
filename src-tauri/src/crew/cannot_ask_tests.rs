@@ -10,10 +10,11 @@ fn refusal(asks_for: Option<AsksFor>, why: CannotAskWhy) -> CannotAsk {
     }
 }
 
-fn all_reasons() -> [CannotAskWhy; 9] {
+fn all_reasons() -> [CannotAskWhy; 10] {
     [
         CannotAskWhy::NoAskingMode,
         CannotAskWhy::UnclearModes,
+        CannotAskWhy::NotKnownToAsk,
         CannotAskWhy::OptionNeverAsks("auto_approve".to_string()),
         CannotAskWhy::SavedOptionNeverAsks("auto_approve".to_string()),
         CannotAskWhy::NotSet("default".to_string()),
@@ -107,7 +108,7 @@ fn a_chat_that_is_being_opened_or_closed_only_needs_another_try() {
     );
 }
 
-/// A member on "Just do it" asks only because of the group, so a refusal there
+/// A member on "Just do it" asks there only because of the work, so a refusal
 /// does not send the user to the member's own setting.
 #[test]
 fn only_the_members_own_rule_sends_the_user_to_the_members_setting() {
@@ -115,6 +116,7 @@ fn only_the_members_own_rule_sends_the_user_to_the_members_setting() {
         AsksFor::Group("Launch".to_string()),
         AsksFor::Helper(Some("Launch".to_string())),
         AsksFor::Helper(None),
+        AsksFor::Alone,
         AsksFor::Unknown,
     ];
     for asks_for in of_others {
@@ -133,7 +135,7 @@ fn only_a_fault_of_the_moment_is_worth_another_try() {
     let may_pass = all_reasons().map(|why| refusal(None, why).may_pass());
     assert_eq!(
         may_pass,
-        [false, false, false, false, true, true, true, true, true]
+        [false, false, false, false, false, true, true, true, true, true]
     );
     let late = refusal(None, CannotAskWhy::NotSet("default".to_string()));
     assert!(late.to_string().contains("Send it again."));

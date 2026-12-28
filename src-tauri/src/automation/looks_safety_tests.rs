@@ -96,7 +96,7 @@ async fn nothing_is_kept_of_a_look_that_changed_while_it_thought() {
             .store()
             .finish_look(&ana(), &look.id, &run, vec![draft("one", "a")], T0)
             .unwrap();
-        assert_eq!(kept, 0);
+        assert!(kept.is_empty());
         let run = host.store().get_run(&run).unwrap().unwrap();
         assert_eq!(run.status, RunStatus::Cancelled);
         assert!(host.ideas(&ana()).is_empty());
@@ -123,6 +123,7 @@ fn an_idea_with_something_a_person_cannot_see_is_dropped() {
             text: text.to_string(),
             why: why.to_string(),
             topic: topic.to_string(),
+            rules: Vec::new(),
         };
         for idea in [
             fields(hidden, "text", "why", "topic"),

@@ -53,9 +53,17 @@ pub struct MemberInitiative {
     pub muted_topics: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub holding: Option<Holding>,
+    /// It could act, and only suggests since a person said no twice in a row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dropped_back: Option<DroppedBack>,
     /// The plan could not be read last time; only the daily limit counts.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub plan_unknown: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct DroppedBack {
+    pub at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -134,10 +142,14 @@ pub struct CrewIdea {
     pub edited: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_id: Option<String>,
+    /// The member started it by itself.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub by_member: bool,
 }
 
 impl From<Idea> for CrewIdea {
     fn from(idea: Idea) -> Self {
+        let runs = matches!(idea.state, IdeaState::Starting | IdeaState::Started);
         Self {
             id: idea.id,
             member_id: idea.hire.member.to_string(),
@@ -152,6 +164,7 @@ impl From<Idea> for CrewIdea {
             answered_at: idea.answered_at,
             edited: idea.body.edited,
             chat_id: idea.body.chat_id,
+            by_member: runs && idea.body.by_member,
         }
     }
 }
@@ -255,6 +268,7 @@ impl AutomationService {
                 .collect(),
             muted_topics: store.muted_topics(hire)?,
             holding: held.filter(|_| on),
+            dropped_back: stored.dropped_back_at.map(|at| DroppedBack { at }),
             plan_unknown: on && plan == Some(None),
         })
     }
@@ -422,6 +436,36 @@ impl AutomationService {
     pub fn end_start(&self, id: &str, outcome: StartOutcome) -> Result<Idea, IdeaRefusal> {
         let now = self.engine().now_ms();
         self.idea_changed(self.engine().store().end_start(id, outcome, now))
+    }
+
+    /// Takes a waiting idea for a start by its member; `None` when it may not
+    /// start it now. See [`Self::end_start`].
+    pub fn claim_act(&self, id: &str) -> Result<Option<Idea>, IdeaRefusal> {
+        let claimed = self
+            .engine()
+            .store()
+            .claim_act(id, self.engine().now_ms())?;
+        if let Some(idea) = &claimed {
+            self.initiative_changed(&idea.hire);
+        }
+        Ok(claimed)
+    }
+
+    /// Makes a start whose member's own never reached the chat the person's.
+    pub fn take_over_start(&self, id: &str) -> Result<Idea, IdeaRefusal> {
+        let now = self.engine().now_ms();
+        self.idea_changed(self.engine().store().take_over_start(id, now))
+    }
+
+    /// Notes how something `hire` started by itself ended: whether a person
+    /// stopped it or refused what it asked.
+    pub fn act_ended(&self, hire: &Hire, refused: bool) -> ServiceResult<()> {
+        let now = self.engine().now_ms();
+        if self.engine().store().act_ended(hire, refused, now)? {
+            log::info!("[Automation] {} only suggests again", hire.member);
+            self.initiative_changed(hire);
+        }
+        Ok(())
     }
 
     pub fn unmute_topic(&self, hire: &Hire, topic: &str) -> ServiceResult<()> {

@@ -1,11 +1,12 @@
 //! Which calls the host recognises as harmless. A rule from an offer covers
-//! only these, and only these are offered one. What is not on the lists here
-//! asks: a name or an argument nobody thought of costs a question, not a
-//! mail that nobody saw.
+//! only these, and only these are offered one. In work a member began by itself
+//! no other rule covers more either. What is not on the lists here asks: a name
+//! or an argument nobody thought of costs a question, not a mail that nobody
+//! saw.
 //!
 //! The lists hold what passes. Do not add what must not pass: it is not here.
-//! Rules a person makes by hand and the always-asks guards of
-//! [`super::approvals`] do not look at this.
+//! Rules a person made by hand do not look at this in work somebody asked for,
+//! and the always-asks guards of [`super::approvals`] never do.
 
 use std::collections::BTreeSet;
 
