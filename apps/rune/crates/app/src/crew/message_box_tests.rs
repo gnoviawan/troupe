@@ -121,6 +121,26 @@ fn what_waits_for_a_busy_teammate_can_be_taken_back() {
 }
 
 #[test]
+fn on_a_phone_send_now_is_an_icon_and_leaves_room_for_what_waits() {
+    const NOW: &str = "composer-chat-crew-mia-queue-steer-0";
+    let named = |rt: &Runtime<State>| {
+        let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(NOW) && !e.exiting);
+        found.expect("Send now").label.unwrap_or_default()
+    };
+    let mut rt = drawn(crew::member_queued_scene, (360.0, 740.0));
+    // A phone shows only how many wait until it is pressed.
+    tap(&mut rt, "composer-chat-crew-mia-queue-toggle");
+    assert!(!says(&rt, "Send now"));
+    assert_eq!(named(&rt), "Send now: And ask Pak Budi whether the grinder arrived in one piece.");
+    let [x, _, w, h] = rect(&rt, NOW);
+    assert!(w <= 44.5 && h >= 44.0 && x + w <= 360.0, "{x} + {w}, {h} high");
+    let waits = rt.elements().into_iter().find(|e| e.text.as_deref().is_some_and(|text| text.contains("grinder")));
+    let waits = waits.expect("the message").rect;
+    assert!(waits[2] > 110.0 && waits[0] + waits[2] <= x, "{waits:?}");
+    assert!(says(&drawn(crew::member_queued_scene, DESKTOP), "Send now"));
+}
+
+#[test]
 fn a_teammates_box_has_no_ai_and_no_connectors() {
     for size in [DESKTOP, PHONE] {
         let rt = drawn(crew::simple_scene, size);

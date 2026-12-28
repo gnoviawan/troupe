@@ -151,7 +151,14 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
             Some(name) => ("Send now", format!("{name} stops and reads this first")),
             None => ("Steer", steer_hint(joins).to_owned()),
         };
-        let button = Button::new(words).variant(ButtonVariant::Ghost).icon(&super::glyphs::CORNER_DOWN_RIGHT).glyph(12.0);
+        let glyph = &super::glyphs::CORNER_DOWN_RIGHT;
+        // On a phone "Send now" would leave the message itself about 100 points.
+        let button = if spec.phone && spec.teammate.is_some() {
+            Button::icon_only(glyph, words, ButtonSize::Touch).glyph(14.0)
+        } else {
+            Button::new(words).icon(glyph).glyph(12.0)
+        };
+        let button = button.variant(ButtonVariant::Ghost);
         let button = if spec.phone { button.size(ButtonSize::Touch) } else { button.size(ButtonSize::Xs).fill(c.foreground.alpha(0.1)) };
         let button = button
             .build(t)
