@@ -180,9 +180,9 @@ internal class PromptQueue(
      * Sends [text], or [blocks] when the prompt carries more than text, or queues it when the chat
      * is busy. A prompt with neither is rejected before any frame goes out. The send itself runs in
      * [scope]: `send_prompt` answers only when the turn ends, so blocking the caller until then
-     * would freeze the composer. A caller-minted [turnId] is sent as is: the host's echo then carries
-     * it, so a screen that already shows the message knows it again. A queued prompt gets a fresh one
-     * when it goes out.
+     * would freeze the composer. A caller-minted [turnId] is sent as is, also when the prompt waits in
+     * the queue first or comes back into it: the host's echo carries it, so whoever has the message
+     * knows it again. What waits since a turn that did not go well goes out before it.
      */
     fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null, turnId: TurnId? = null): SubmitResult {
         val body = text.trim()
@@ -190,12 +190,14 @@ internal class PromptQueue(
         if (body.isEmpty() && wire == null) return SubmitResult.Rejected("empty_prompt", "Type a message first.")
         val chat = entry(chatId)
         val current = chat.state.value
-        if (chat.busy || current.route == PromptRoute.Held) {
-            val queued = QueuedPrompt(idFactory(), body, clock(), wire)
-            chat.state.value = current.copy(queued = current.queued + queued, route = current.routeWith(agentId))
+        val turn = turnId ?: TurnId(idFactory())
+        val waits = chat.busy || current.route == PromptRoute.Held
+        if (waits || current.queued.isNotEmpty()) {
+            val queued = QueuedPrompt(turn.value, body, clock(), wire)
+            chat.state.value = current.copy(queued = current.queued + queued, route = if (waits) current.routeWith(agentId) else PromptRoute.Open(agentId))
+            if (!waits) chat.flush()
             return SubmitResult.Queued(queued.id, current.queued.size)
         }
-        val turn = turnId ?: TurnId(idFactory())
         chat.state.value = current.copy(running = true, turnId = turn, route = PromptRoute.Open(agentId), lastError = null)
         scope.launch { chat.dispatch(agentId, body, wire, turn) }
         return SubmitResult.Sent(turn)
@@ -204,14 +206,15 @@ internal class PromptQueue(
     /**
      * Sends a message into the running turn (`steer_prompt`), so the agent reads it without the turn
      * ending. Null when nothing runs, or the chat is held: the message is then a normal prompt.
+     * [id] is the caller's name for the message, as the turn id of [submit] is.
      */
-    fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null): SubmitResult? {
+    fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null, id: TurnId? = null): SubmitResult? {
         val body = text.trim()
         val wire = blocks?.takeIf { it.wire.isNotEmpty() }
         if (body.isEmpty() && wire == null) return SubmitResult.Rejected("empty_prompt", "Type a message first.")
         val chat = entry(chatId)
         if (!chat.busy || chat.state.value.route == PromptRoute.Held) return null
-        val item = QueuedPrompt(idFactory(), body, clock(), wire)
+        val item = QueuedPrompt(id?.value ?: idFactory(), body, clock(), wire)
         chat.steer(agentId, item)
         return SubmitResult.Steering(item.id)
     }
@@ -225,6 +228,11 @@ internal class PromptQueue(
         val agentId = current.agentId ?: agents.agentFor(chatId)?.id ?: return
         chat.state.value = current.copy(queued = current.queued - item)
         chat.steer(agentId, item)
+    }
+
+    /** [chatId] stopped working. For a chat that is not open this is all there is of another device's turn end. */
+    fun idle(chatId: SessionId) {
+        chats[chatId.value]?.flush()
     }
 
     /** Keeps [chatId]'s prompts in the queue while the chat goes to another agent, until [sendFirst], [release] or [pause]. */
@@ -365,7 +373,7 @@ internal class PromptQueue(
         private fun requeue(turn: TurnId, text: String, blocks: PromptBlocks?) {
             val current = state.value
             if (current.turnId != turn) return
-            val head = QueuedPrompt(idFactory(), text, clock(), blocks)
+            val head = QueuedPrompt(turn.value, text, clock(), blocks)
             // Back to the head of the queue; it goes out when the turn that refused it ends
             // (`prompt_complete`), not now: an immediate retry would spin against a busy host.
             state.value = current.copy(
@@ -416,7 +424,7 @@ internal class PromptQueue(
                 state.value = rested
                 return
             }
-            val turn = TurnId(idFactory())
+            val turn = TurnId(next.id)
             state.value = rested.copy(
                 running = true,
                 turnId = turn,

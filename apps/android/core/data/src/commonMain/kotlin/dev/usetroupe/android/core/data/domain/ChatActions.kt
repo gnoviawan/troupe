@@ -271,11 +271,14 @@ class ChatActions(
         queue.submit(chatId, agentId, text, blocks, turnId)
 
     /** [PromptQueue.steer]. */
-    fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null): SubmitResult? =
-        queue.steer(chatId, agentId, text, blocks)
+    fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null, id: TurnId? = null): SubmitResult? =
+        queue.steer(chatId, agentId, text, blocks, id)
 
     /** [PromptQueue.steerQueued]. */
     fun steerQueued(chatId: SessionId, queuedId: String) = queue.steerQueued(chatId, queuedId)
+
+    /** [PromptQueue.idle]. */
+    internal fun idle(chatId: SessionId) = queue.idle(chatId)
 
     /** [PromptQueue.hold]. */
     internal fun hold(chatId: SessionId) = queue.hold(chatId)
@@ -472,7 +475,8 @@ class ChatActions(
      * comes from what this phone knew last, so it is set only when the agent starts in one that
      * [goesPast] it. When the agent refuses the mode nothing is sent and the chat goes again: it
      * could otherwise do more, or less, than the user allowed.
-     * [turnId] is the caller's id for the first prompt, as in [submit].
+     * [turnId] is the caller's id for the first prompt, as in [submit]; [onCreated] runs once the
+     * chat is there and before that prompt is on its way.
      */
     suspend fun newChat(
         project: Project?,
@@ -485,6 +489,7 @@ class ChatActions(
         turnId: TurnId? = null,
         cwd: String? = null,
         modePicked: Boolean = true,
+        onCreated: suspend (SessionId) -> Unit = {},
     ): NewChatResult {
         if (project != null && project.path == null) {
             return NewChatResult.Failed("project_has_no_path", "${project.name} has no folder on the host.")
@@ -524,6 +529,7 @@ class ChatActions(
             return NewChatResult.Failed("mode_refused", "${entry.name} did not switch to $mode, so nothing was sent. $refusal".trim() + left)
         }
         val hasPrompt = !draft.isNullOrBlank() || blocks?.wire?.isNotEmpty() == true
+        if (hasPrompt) onCreated(created.sessionId)
         val prompt = if (hasPrompt) submit(created.sessionId, agentId, draft.orEmpty(), blocks, turnId) else null
         return NewChatResult.Started(created.sessionId, agentId, created.cwd, prompt, launch)
     }

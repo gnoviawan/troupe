@@ -18,7 +18,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -32,6 +34,8 @@ class DraftKeeper(
     private val store: DraftStore,
     private val scope: CoroutineScope,
     private val saveAfterMs: Long = SAVE_AFTER_MS,
+    /** Whether the message [id] is still being sent to [hostId] by itself ([Outbox]). */
+    holds: suspend (hostId: String, id: String) -> Boolean = { _, _ -> false },
 ) {
     /** A draft and the computer it was typed for. */
     private data class Kept(val draft: ComposerDraft, val host: String?)
@@ -51,6 +55,9 @@ class DraftKeeper(
     /** A draft that was changed by something else than its composer. A composer that shows it reads it again. */
     val rewritten: SharedFlow<DraftKey> = _rewritten.asSharedFlow()
 
+    /** The messages between Send and their computer. */
+    val outbox = Outbox(this, scope, holds)
+
     /** [host] is the computer [key] does not name itself. */
     fun changed(key: DraftKey, draft: ComposerDraft, host: String? = null) {
         if (key in deleted) return
@@ -58,12 +65,37 @@ class DraftKeeper(
         save(key, if (draft.isBlank) 0 else saveAfterMs)
     }
 
-    /** Puts [message], which did not go out, back before what is typed there now. [host] as in [changed]. */
+    /** [changed], written at once. Everything asked for after it is written after it. */
+    fun keep(key: DraftKey, draft: ComposerDraft, host: String? = null) {
+        changed(key, draft, host)
+        if (key in waiting) save(key, 0)
+    }
+
+    /** [keep], and waits until it is on the disk. */
+    suspend fun kept(key: DraftKey, draft: ComposerDraft) {
+        keep(key, draft)
+        saves[key]?.join()
+    }
+
+    /**
+     * Puts [message], which did not go out, back before what is typed there now. [host] as in [changed].
+     * The same words are there once: the app can end after they were sent and before they left the field.
+     */
     suspend fun giveBack(key: DraftKey, message: ComposerDraft, host: String? = null) {
-        val typed = load(key) ?: ComposerDraft()
-        changed(key, message.backBefore(typed), host)
+        val stored = load(key)
+        // Typed while the disk was read: that counts.
+        val typed = waiting[key]?.draft ?: stored ?: ComposerDraft()
+        keep(key, if (typed.sameAs(message)) typed else message.backBefore(typed), host)
         _rewritten.emit(key)
     }
+
+    /** The messages of [hostId]'s chats that are on their way or waiting, the oldest first. */
+    internal suspend fun sentTo(hostId: String): List<DraftKey.Sent> =
+        (stored().keys + waiting.filterValues { !it.draft.isBlank }.keys).filterIsInstance<DraftKey.Sent>()
+            .filter { it.hostId == hostId && waiting[it]?.draft?.isBlank != true }
+
+    /** When [key] was written; now when it still is on its way there. */
+    internal suspend fun savedAt(key: DraftKey): Long? = lock.withLock { orNull { store.savedAt(key) } }
 
     /** The unsent message of [key], which leaves it. */
     suspend fun take(key: DraftKey): ComposerDraft {
@@ -139,9 +171,19 @@ class DraftKeeper(
      * the app or its window opens, when none is starting.
      */
     suspend fun returnStarts() {
-        stored().keys.filterIsInstance<DraftKey.Start>().filter { it !in waiting }
+        val stored = stored()
+        stored[DraftKey.Home]?.let { host -> move(listOf(DraftKey.Home), DraftKey.HomeOn(host)) }
+        stored.keys.filterIsInstance<DraftKey.Start>().filter { it !in waiting }
             .groupBy { it.target }
             .forEach { (project, starts) -> move(starts, project) }
+    }
+
+    /** The drafts of [hostId]'s projects that are not in [projects] any more go to its Home, where they can be opened. */
+    private suspend fun returnFromGone(hostId: String, projects: Set<String>) {
+        val kept = stored() + waiting.filterValues { !it.draft.isBlank }.mapValues { it.value.host }
+        val gone = kept.filter { (key, host) -> host == hostId && key is DraftKey.Project && key.projectId !in projects }.keys
+        if (gone.isNotEmpty()) move(gone, DraftKey.HomeOn(hostId))
+        gone.forEach { _rewritten.emit(it) }
     }
 
     private suspend fun stored(): Map<DraftKey, String?> = lock.withLock { orNull { store.hosts() } }.orEmpty()
@@ -149,6 +191,15 @@ class DraftKeeper(
     /** Drops the drafts of the chats that [workspaces]' hosts no longer have. */
     @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
     fun follow(workspaces: Flow<HostWorkspace?>) {
+        outbox.follow(workspaces)
+        scope.launch {
+            workspaces.filterNotNull().collectLatest { ws ->
+                ws.projects.filter { it.loaded }.map { all -> all.projects.mapTo(HashSet()) { it.id.value } }.distinctUntilChanged()
+                    // A list that is still coming has not lost anything.
+                    .debounce(LIST_SETTLED_MS)
+                    .collect { returnFromGone(ws.hostId, it) }
+            }
+        }
         scope.launch {
             workspaces.filterNotNull().collectLatest { ws ->
                 combine(ws.chats, ws.chatsLoaded) { chats, loaded ->
@@ -166,13 +217,15 @@ class DraftKeeper(
     private suspend fun keepOnly(hostId: String, chatIds: Set<String>) {
         val before = listed.put(hostId, chatIds)
         // A chat with a draft typed just now can be newer than the list.
-        val known = before ?: stored().keys
+        val stored = stored().keys
+        val known = before ?: stored
             .mapNotNull { key -> (key as? DraftKey.Chat)?.takeIf { it.hostId == hostId && it !in waiting }?.chatId }
         chatIds.forEach { deleted -= DraftKey.Chat(hostId, it) }
         for (chatId in known - chatIds) {
             val key = DraftKey.Chat(hostId, chatId)
             changed(key, ComposerDraft())
             deleted += key
+            outbox.forget(hostId, chatId, stored)
         }
     }
 

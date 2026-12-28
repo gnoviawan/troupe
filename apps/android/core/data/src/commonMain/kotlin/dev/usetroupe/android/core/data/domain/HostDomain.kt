@@ -10,7 +10,6 @@ import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
-import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
@@ -107,8 +106,7 @@ class HostDomain(
             if (transcript.shows(chatId, key)) {
                 true
             } else {
-                val page = link.readTail(chatId)
-                if (page is WsResult.Failed) null else page.okOrNull()?.messages.orEmpty().any { it.id == key }
+                link.recorded(chatId, setOf(key), sinceMs = clock() - LOOK_BACK_MS)?.keys?.contains(key)
             }
         },
         chats = chats,
@@ -158,6 +156,7 @@ class HostDomain(
             var working = emptySet<String>()
             chats.busyChats.filterNotNull().collect { busy ->
                 if (!working.containsAll(busy)) agents.refresh()
+                (working - busy).forEach { actions.idle(SessionId(it)) }
                 working = busy
             }
         }

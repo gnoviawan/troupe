@@ -299,6 +299,13 @@ class HostSessionManager(
     }
 
     /**
+     * Whether the message [id] (a turn id or a steer id) is still on its way to [hostId]: it is sent
+     * again on the next connection, so nobody else may take it for lost.
+     */
+    suspend fun holds(hostId: String, id: String): Boolean =
+        runCatching { store.journal(hostId) }.getOrDefault(emptyList()).any { it.type in MESSAGES && id in it.payloadJson }
+
+    /**
      * Releases everything. Unanswered commands stay journaled for the next process; the last
      * cursors are written first.
      */
@@ -864,6 +871,9 @@ class HostSessionManager(
             is RouteFailure.Reason.Refused -> ConnectionText.refusal(reason.reason)
             is RouteFailure.Reason.Dropped -> ConnectionText.reason(reason.reason)
         }
+
+        /** The requests that carry a person's words. */
+        val MESSAGES: Set<String> = setOf(WsMethods.SendPrompt, WsMethods.SteerPrompt, WsMethods.AnswerQuestion).mapTo(HashSet()) { it.type.value }
 
         /** Requests whose journal entries can be re-sent after a restart: the ledgered mutations (protocol.md §4.4). */
         val JOURNALED: Map<String, WsMethod<*, *>> = listOf(

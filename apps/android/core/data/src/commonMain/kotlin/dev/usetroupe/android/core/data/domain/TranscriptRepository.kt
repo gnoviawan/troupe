@@ -647,6 +647,40 @@ suspend fun HostLink.readTail(
     limit: Int = TranscriptRepository.DEFAULT_PAGE_SIZE,
 ): WsResult<MaterializedSessionPayload> = request(WsMethods.GetSessionPayloadTail, SessionPayloadTailRequest(chatId, limit))
 
+/** What the host has of a chat: which of the messages somebody looked for, and the turn a message started last. */
+data class Recorded(val keys: Set<String>, val lastTurn: TurnId? = null, val turnActive: Boolean? = null)
+
+/** How far before a message was written it is looked for: the clocks of a phone and a computer differ. */
+const val LOOK_BACK_MS: Long = 24L * 60 * 60 * 1000
+
+private const val LOOK_PAGE = 200
+
+/**
+ * Which of [keys] (`turn:<id>`, `steer:<id>`) are messages of [chatId], looked up by their ids from the
+ * newest message back to the ones before [sinceMs]. Null when the host did not say all of it: then nobody
+ * knows whether it has them. A chat the host does not have has none of them.
+ */
+suspend fun HostLink.recorded(chatId: SessionId, keys: Set<String>, sinceMs: Long): Recorded? {
+    val tail = readTail(chatId, LOOK_PAGE)
+    if (tail.errOrNull()?.code == WsErrorCode.NotFound) return Recorded(emptySet())
+    var page = tail.okOrNull() ?: return null
+    val turnActive = page.metadata.turnActive
+    var lastTurn: TurnId? = null
+    val found = HashSet<String>()
+    var reached = Long.MAX_VALUE
+    while (true) {
+        page.messages.mapNotNullTo(found) { message -> message.id.takeIf { it in keys } }
+        if (lastTurn == null) lastTurn = page.messages.filter { it.id.startsWith("turn:") }.maxByOrNull { it.seq }?.let { TurnId(it.id.removePrefix("turn:")) }
+        val oldest = page.messages.minByOrNull { it.seq }
+        val all = found.size == keys.size && lastTurn != null
+        if (all || oldest == null || page.exhausted == true || oldest.timestamp < sinceMs || oldest.seq >= reached) {
+            return Recorded(found, lastTurn, turnActive)
+        }
+        reached = oldest.seq
+        page = request(WsMethods.GetSessionPayloadBefore, SessionPayloadBeforeRequest(chatId, beforeSeq = oldest.seq, limit = LOOK_PAGE)).okOrNull() ?: return null
+    }
+}
+
 /** The chat's cursor, seeded without subscribing (`get_session_cursor`, protocol.md §4.3). */
 suspend fun HostLink.sessionCursor(chatId: SessionId): SessionCursor? {
     val value = request(WsMethods.GetSessionCursor, SessionIdPayload(chatId)).okOrNull() ?: return null
