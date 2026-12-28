@@ -7,7 +7,7 @@ use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, WsError, WsWatchName};
 
-use crate::crew::{skill_change as change, skill_invoices as invoices, skills_known as known};
+use crate::crew::{skill_change as change, skill_followed as followed, skill_invoices as invoices, skills_known as known};
 use crate::crew_groups_tests::{live, says, tells, update};
 use crate::crew_routines_tests::{answer, calls};
 use crate::sync::CLOSED;
@@ -25,6 +25,7 @@ const UNDO: &str = "crew-learned-undo-s1";
 const OPEN: &str = "crew-learned-open-s1";
 const SHEET: &str = "crew-skill-sheet-dialog";
 const ASK: &str = "crew_skill_undo";
+const FOLLOWED: &str = "Followed a skill · Monthly invoices";
 
 fn drawn(scene: fn(&mut State), size: (f32, f32)) -> Runtime<State> {
     runtime_with(live(scene), size)
@@ -195,4 +196,57 @@ fn a_talk_and_today_watch_the_skills_once() {
     s.open_crew_page(CrewPage::Today);
     s.crew_skills_tick();
     assert_eq!(asks(&s), 1);
+}
+
+fn times(rt: &Runtime<State>, words: &str) -> usize {
+    rt.elements().iter().filter(|e| e.text.as_deref() == Some(words) && !e.exiting).count()
+}
+
+#[test]
+fn a_skill_that_was_followed_is_one_row_of_what_they_did() {
+    for size in [DESKTOP, PHONE] {
+        let rt = drawn(crew::chat_followed_scene, size);
+        assert_eq!(times(&rt, FOLLOWED), 1);
+        assert!(!tells(&rt, "how to do it") && !tells(&rt, "crew_skill"), "the call itself is no second row");
+        assert!(rect(&rt, "crew-step-crew-bima-c1")[1] < rect(&rt, "crew-step-crew-bima-c2")[1], "where it was opened");
+        assert!(tells(&rt, "3 steps"));
+    }
+}
+
+#[test]
+fn an_ai_that_names_none_of_its_calls_still_followed_a_skill() {
+    let mut rt = drawn(crew::chat_followed_scene, DESKTOP);
+    update(&mut rt, |s| {
+        s.session.chat.acp.tool_calls.get_mut(CHAT).expect("the calls").retain(|call| call["toolCallId"] != "c1");
+        s.session.chat.reader.toggle_tool("crew-steps-crew-bima-skill-u2-invoices");
+    });
+    assert_eq!(times(&rt, FOLLOWED), 1);
+    assert!(tells(&rt, "3 steps"));
+}
+
+#[test]
+fn a_call_that_opened_no_skill_keeps_its_own_words() {
+    let mut rt = drawn(crew::chat_followed_scene, DESKTOP);
+    let other = json!({"lastUses": [followed("u1", 1)]});
+    update(&mut rt, |s| s.crew_skills_watched(&known(&[invoices(&json!({}))], &[], &other)));
+    assert!(says(&rt, "Looked up how to do it"), "the use of another turn is not this one's");
+}
+
+#[test]
+fn in_a_group_the_steps_have_it_too() {
+    let mut s = live(crew::group_detailed_scene);
+    let mut used = followed("crew-t-bima", 1);
+    used["from"]["chatId"] = json!("crew-bima");
+    s.crew_skills_watched(&known(&[invoices(&json!({}))], &[], &json!({"lastUses": [used]})));
+    let mut rt = runtime_with(s, (1440.0, 1400.0));
+    update(&mut rt, |s| {
+        s.crew_ui.rooms.group_mut("shop-team").open_rows.insert("t-bima".to_owned());
+    });
+    assert_eq!(times(&rt, FOLLOWED), 1);
+}
+
+#[test]
+fn while_they_write_it_down_the_talk_says_so() {
+    let rt = drawn(crew::chat_learning_scene, PHONE);
+    assert!(says(&rt, "Bima is writing down how to do it…"));
 }

@@ -1,5 +1,5 @@
 //! Scenes of what a teammate learned to do, for the snapshot runner: the line under an answer in each
-//! kind of chat, new, changed, open and taken back, and what they suggest.
+//! kind of chat, new, changed, open and taken back, what they suggest, and a skill they followed.
 
 use model::crew::{CrewPage, MemberChat, WorkspaceMode};
 use serde_json::{Value, json};
@@ -192,4 +192,45 @@ fn thank_you() -> Value {
         "name": "Thank a new cafe", "when": "A cafe orders for the first time",
         "steps": [{"text": "Write a short mail in their own language.", "by": "member"}], "lookOut": [],
     })
+}
+
+/// A call of Bima's in his chat, `ago` ms ago.
+fn call(id: &str, title: &str, kind: &str, status: &str, ago: i64) -> Value {
+    json!({"toolCallId": id, "title": title, "kind": kind, "status": status, "timestamp": crate::ids::now_ms() as i64 - ago})
+}
+
+fn calls(s: &mut State, calls: &[Value]) {
+    s.session.chat.acp.tool_calls.insert(CHAT.into(), serde_json::from_value(json!(calls)).expect("scene calls"));
+}
+
+/// That Bima opened "Monthly invoices" in the turn `turn`, `ago` ms ago.
+pub(crate) fn followed(turn: &str, ago: i64) -> Value {
+    let from = json!({"by": "member", "at": crate::ids::now_ms() as i64 - ago, "chatId": CHAT, "turnId": turn});
+    json!({"skillId": "invoices", "name": "Monthly invoices", "from": from})
+}
+
+/// `--scene crew-chat-followed`: what Bima did for his second answer, open, with the skill he followed.
+pub fn followed_scene(s: &mut State) {
+    asked_twice(s);
+    let steps = [
+        call("c1", "mcp__troupe__crew_skill_read", "other", "completed", 19 * MINUTE + 30_000),
+        call("c2", "Sheets · read Orders!A1:F40", "read", "completed", 19 * MINUTE),
+        call("c3", "Gmail · send 11 mails", "other", "completed", 18 * MINUTE + 30_000),
+    ];
+    calls(s, &steps);
+    s.crew_skills_watched(&known(&[invoices(&json!({}))], &[], &json!({"lastUses": [followed("u2", 19 * MINUTE + 30_000)]})));
+    s.session.chat.reader.toggle_tool("crew-steps-crew-bima-c1");
+}
+
+/// `--scene crew-chat-learning`: Bima looked up how to do it, and writes something down now.
+pub fn learning_scene(s: &mut State) {
+    talk(s, &[("turn:u1", "user", "Make the invoices for November. The total has to be on top.", 3)]);
+    let steps = [
+        call("c1", "mcp__troupe__crew_skill_read", "other", "completed", 2 * MINUTE),
+        call("c2", "mcp__troupe__crew_skill_save", "other", "in_progress", 10_000),
+    ];
+    calls(s, &steps);
+    let session = json!({"id": CHAT, "agentId": "assistant", "status": "active", "title": null, "activeTurn": true, "openTurnId": "turn-u1"});
+    s.session.chat.acp.sessions.insert(CHAT.into(), serde_json::from_value(session).expect("scene session"));
+    s.crew_skills_watched(&known(&[invoices(&json!({}))], &[], &json!({"lastUses": [followed("u1", 2 * MINUTE)]})));
 }

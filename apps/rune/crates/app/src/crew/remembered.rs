@@ -266,7 +266,7 @@ fn has_turn(messages: &[ChatMessage], turn: &str) -> bool {
 }
 
 /// Whether the agent took this message into the turn that ran, whose answer goes on.
-fn steered(message: &ChatMessage) -> bool {
+pub(super) fn steered(message: &ChatMessage) -> bool {
     message.rest.get("steered").and_then(Value::as_bool) == Some(true)
 }
 
@@ -307,7 +307,7 @@ impl<'a> Told<'a> {
 }
 
 /// The entry of a group that the chat's turn `turn` is.
-fn entry(turn: &str) -> Option<&str> {
+pub(super) fn entry(turn: &str) -> Option<&str> {
     turn.strip_prefix("crew-")
 }
 

@@ -68,6 +68,14 @@ pub(super) fn call_words(tool: &Object) -> String {
         let verb = if only_looks(&what) { "reading" } else { "using" };
         return format!("{verb} {app}");
     }
+    let ours = tool_names::troupe_tool_name(tool);
+    match ours.as_deref() {
+        Some("crew_hand_off") => return "asking a teammate".to_owned(),
+        Some("crew_look_back") => return "looking through earlier work".to_owned(),
+        Some("crew_skill_read") => return "looking up how to do it".to_owned(),
+        Some("crew_skill_save") => return "writing down how to do it".to_owned(),
+        _ => {}
+    }
     let file = || tool_call::path(tool).and_then(|path| path.rsplit(['/', '\\']).next()).filter(|name| !name.is_empty());
     let words = match tool.get("kind").and_then(Value::as_str).unwrap_or_default() {
         "read" => return file().map_or_else(|| "reading".to_owned(), |file| format!("reading {file}")),
@@ -76,11 +84,7 @@ pub(super) fn call_words(tool: &Object) -> String {
         "search" | "fetch" => "looking something up",
         "execute" => "running a command",
         "think" => "thinking",
-        _ => match tool_names::troupe_tool_name(tool).as_deref() {
-            Some("crew_hand_off") => "asking a teammate",
-            Some("crew_look_back") => "looking through earlier work",
-            _ => "working",
-        },
+        _ => "working",
     };
     words.to_owned()
 }

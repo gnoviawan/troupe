@@ -211,12 +211,13 @@ mod learned;
 mod learned_scenes;
 pub use learned_scenes::{
     answered_scene as group_skill_answered_scene, changed_scene as chat_learned_changed_scene, code_scene as code_chat_learned_scene, group_scene as group_learned_scene,
-    kept_scene as chat_skill_kept_scene, learned_scene as chat_learned_scene, offer_light_scene as chat_skill_offer_light_scene,
+    followed_scene as chat_followed_scene, kept_scene as chat_skill_kept_scene, learned_scene as chat_learned_scene,
+    learning_scene as chat_learning_scene, offer_light_scene as chat_skill_offer_light_scene,
     offer_scene as chat_skill_offer_scene, open_scene as chat_learned_open_scene, today_scene as today_skill_offer_scene,
     undone_scene as chat_learned_undone_scene,
 };
 #[cfg(test)]
-pub(crate) use learned_scenes::{change as skill_change, known as skills_known, new_offer as new_skill_offer};
+pub(crate) use learned_scenes::{change as skill_change, followed as skill_followed, known as skills_known, new_offer as new_skill_offer};
 pub(crate) mod live_words;
 mod local_time;
 pub(crate) mod look_dialog;
@@ -341,6 +342,7 @@ pub use skill_scenes::{
 #[cfg(test)]
 pub(crate) use skill_scenes::{detail as skill_detail, frame as skill_frame, invoices as skill_invoices, offer as skill_offer, skill as skill_row, words as skill_words};
 mod skill_sheet;
+mod skill_steps;
 mod shell;
 mod suggested;
 mod suggested_scenes;

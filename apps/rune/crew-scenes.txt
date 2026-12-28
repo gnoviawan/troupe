@@ -117,6 +117,7 @@ crew-apps-who
 crew-apps-who-free
 crew-apps-who-nobody
 crew-chat-failed
+crew-chat-followed
 crew-chat-group-gone
 crew-chat-handoff
 crew-chat-handoff-detailed
@@ -129,6 +130,7 @@ crew-chat-learned
 crew-chat-learned-changed
 crew-chat-learned-open
 crew-chat-learned-undone
+crew-chat-learning
 crew-chat-opening
 crew-chat-paused
 crew-chat-pictures
