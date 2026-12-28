@@ -282,9 +282,11 @@ pub(super) fn sanitize(state: CrewState) -> (CrewState, Vec<String>) {
             break;
         }
     }
+    let mut rules = state.rules;
+    rules.retain(|rule| rule.enabled || !rule.unanswered);
     let mut next = CrewState {
         version: state.version.max(CREW_SCHEMA_VERSION),
-        rules: state.rules,
+        rules,
         members,
         groups: Vec::new(),
         paused_until: state.paused_until,

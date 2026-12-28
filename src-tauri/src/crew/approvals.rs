@@ -51,6 +51,12 @@ pub struct ApprovalRule {
     /// hand. It never covers what [`ApprovalRequest::beyond_offer`] marks.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub offered: bool,
+    /// Saved, switched off, for an answer that has not counted yet
+    /// ([`CrewStore::save_rule_off`]). One left like this by a host that
+    /// stopped goes at the next start: nobody made it, and it would keep the
+    /// host from offering a rule for that tool.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unanswered: bool,
 }
 
 impl ApprovalRule {
@@ -454,7 +460,7 @@ fn rule_for(crew: &mut CrewState, request: &ApprovalRequest, label: &str, device
         return Ok(at);
     }
     if crew.rules.len() >= 1000 { return Err(CrewError::Invalid("too many approval rules".into())); }
-    crew.rules.push(ApprovalRule { id: uuid::Uuid::new_v4().to_string(), member_id: member, label: label.into(), matcher, created_at: now_ms(), created_by_device: device, uses: 0, last_used_at: None, enabled: false, offered });
+    crew.rules.push(ApprovalRule { id: uuid::Uuid::new_v4().to_string(), member_id: member, label: label.into(), matcher, created_at: now_ms(), created_by_device: device, uses: 0, last_used_at: None, enabled: false, offered, unanswered: false });
     Ok(crew.rules.len() - 1)
 }
 
@@ -482,7 +488,7 @@ impl CrewStore {
         let mut next = self.prepare()?;
         let rule = next.rules.iter_mut().find(|r| r.id == id)
             .ok_or_else(|| CrewError::Invalid("unknown ruleId".into()))?;
-        if let Some(enabled) = enabled { rule.enabled = enabled; }
+        if let Some(enabled) = enabled { (rule.enabled, rule.unanswered) = (enabled, false); }
         let deleted = enabled.is_none().then(|| rule.clone());
         if deleted.is_some() { next.rules.retain(|r| r.id != id); }
         self.finish(next)?;
@@ -507,6 +513,7 @@ impl CrewStore {
         let known = next.rules.len();
         let at = rule_for(&mut next, request, label.unwrap_or(&request.title), device, false)?;
         if at < known { return Ok(None); }
+        next.rules[at].unanswered = true;
         let id = next.rules[at].id.clone();
         self.finish(next)?;
         Ok(Some(id))
@@ -528,7 +535,7 @@ impl CrewStore {
         let mut next = self.prepare()?;
         let at = rule_for(&mut next, request, label, device, offered)?;
         let rule = &mut next.rules[at];
-        rule.enabled = true;
+        (rule.enabled, rule.unanswered) = (true, false);
         rule.offered &= offered;
         let rule = rule.clone();
         self.finish(next)?;

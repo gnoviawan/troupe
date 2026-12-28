@@ -2832,6 +2832,9 @@ Hosts older than these fields omit `draft` and `alwaysAsks`.
 `ApprovalRule` has `id`, `memberId`, `label`, `match: {toolName?, mcpServer?,
 kind?}`, `createdAt`, nullable `createdByDevice`, `uses`, nullable `lastUsedAt`,
 `enabled`, and `offered: true` when it came from a [rule offer](#rule-offers).
+`unanswered: true` marks a rule that is saved, switched off, for an answer that has not
+counted yet. When the host stops before it does, the rule goes at the next start. Older
+hosts keep it, switched off.
 At least one of toolName or mcpServer is required. All supplied match fields and
 the member must match. Labels contain 1–512 UTF-8 bytes.
 Rule creation from a pending request saves the rule first (or re-enables an
