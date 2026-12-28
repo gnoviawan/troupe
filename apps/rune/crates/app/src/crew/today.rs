@@ -236,7 +236,7 @@ fn headline(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> 
     let now = crate::ids::now_ms();
     let heard = heard(s);
     let things = counted_waiting(s);
-    let first = heard >= Heard::Old && crew_intro::first_day(&s.crew, &s.rail.live.activity, now as u64);
+    let first = heard >= Heard::Old && super::intro::first_day(s);
     let hour = super::local_time::minute(now as i64).hour;
     let counts = crew_intro::Counts {
         working: board(s).working.len(),

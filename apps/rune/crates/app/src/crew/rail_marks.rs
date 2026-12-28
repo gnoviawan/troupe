@@ -193,16 +193,21 @@ pub(super) fn dot(fill: Color, ground: Color, side: f32) -> El {
 
 /// When somebody last wrote in a member's own chat. The host opens a chat with both times the same,
 /// so a later one means that somebody wrote.
-fn written_at(s: &State, member: &CrewMemberView) -> Option<i64> {
+pub(super) fn written_at(s: &State, member: &CrewMemberView) -> Option<i64> {
     let chat = s.session.chats.get(member.chat_id.as_deref()?)?;
     (chat.last_activity_at > chat.created_at).then_some(chat.last_activity_at as i64)
 }
 
-/// Whether a member is called new: hired today, not paused, and nobody wrote in their chat yet. The
-/// host forgets that a turn ended once it was read, so the times of the chat say it too.
-pub(super) fn just_hired(s: &State, member: &CrewMemberView) -> bool {
+/// Hired today, and nobody wrote in their chat yet. The host forgets that a turn ended once it was
+/// read, so the times of the chat say it too.
+pub(super) fn unmet(s: &State, member: &CrewMemberView) -> bool {
     let now = crate::ids::now_ms() as u64;
-    !is_paused(s, member) && written_at(s, member).is_none() && model::crew_intro::is_new(member, &s.rail.live.activity, now)
+    written_at(s, member).is_none() && model::crew_intro::is_new(member, &s.rail.live.activity, now)
+}
+
+/// Whether a member is called new: unmet, and not paused.
+pub(super) fn just_hired(s: &State, member: &CrewMemberView) -> bool {
+    !is_paused(s, member) && unmet(s, member)
 }
 
 /// Whether a member is paused, alone or with the whole crew.

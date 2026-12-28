@@ -79,12 +79,6 @@ pub fn is_idea(words: &str) -> bool {
     JOB_IDEAS.iter().any(|(_, idea)| idea.words == words)
 }
 
-/// Every member is new, so Today reads as the crew's first day.
-#[must_use]
-pub fn first_day(crew: &State, activity: &ChatActivity, now_ms: u64) -> bool {
-    !crew.members.is_empty() && crew.members.iter().all(|m| is_new(m, activity, now_ms))
-}
-
 /// The largest words on Today. `hour` is the local one, 0 to 23.
 #[must_use]
 pub fn headline(things: usize, first_day: bool, hour: u8) -> String {

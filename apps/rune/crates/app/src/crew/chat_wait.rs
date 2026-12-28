@@ -70,8 +70,7 @@ impl State {
 
 /// A teammate's chat on its way.
 pub(super) fn opening(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
-    let now = crate::ids::now_ms() as u64;
-    if model::crew_intro::is_new(m, &s.rail.live.activity, now) {
+    if super::rail_marks::unmet(s, m) {
         let words = format!("{} is getting ready…", m.name);
         return place("crew-member-opening", words.clone())
             .center()
@@ -112,7 +111,7 @@ fn shape(s: &State, t: &'static Tokens, key: &'static str, label: String, phone:
 /// The message box of a teammate whose chat is on its way, switched off. It comes with the shape,
 /// and the real one stands in its place as soon as the chat is known.
 pub(super) fn waiting_box(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> Option<El> {
-    if !s.crew_ui.wait.long || model::crew_intro::is_new(m, &s.rail.live.activity, crate::ids::now_ms() as u64) {
+    if !s.crew_ui.wait.long || super::rail_marks::unmet(s, m) {
         return None;
     }
     let (side, reach) = if phone { (36.0, TOUCH_TARGET) } else { (32.0, 32.0) };

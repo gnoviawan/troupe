@@ -18,6 +18,7 @@ use ui::paint::shadows;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
+use super::rail_marks::{unmet, written_at};
 use super::today_routines::{button, under};
 use crate::State;
 use crate::composer::Host;
@@ -399,6 +400,8 @@ pub(super) fn hello_list(s: &State, t: &'static Tokens, phone: bool) -> Option<E
         .members
         .iter()
         .filter(|m| crew_intro::unspoken(m, &s.rail.live.activity, now) && !s.hello_blocked(m))
+        // A chat that is not read here yet still tells by its times that somebody wrote.
+        .filter(|m| written_at(s, m).is_none())
         .filter(|m| m.chat_id.as_deref().is_none_or(|chat| s.chat_untouched(chat)))
         .collect();
     if quiet.is_empty() {
@@ -457,10 +460,15 @@ fn who(t: &Tokens, m: &CrewMemberView, phone: bool) -> El {
     row().key("words").grow(1.0).min_w(0.0).gap(4.0).child(name.shrink_by(0.0).max_w(320.0)).children(job)
 }
 
+/// Nobody in the crew was spoken to yet, so Today reads as its first day.
+pub(super) fn first_day(s: &State) -> bool {
+    !s.crew.members.is_empty() && s.crew.members.iter().all(|m| unmet(s, m))
+}
+
 /// What to ask for, on the first day and whenever the page is `quiet`. A chip fills the field, or
 /// on a phone the message box of the chat it opens, and leaves the sending to the user.
 pub(super) fn or_try(s: &State, t: &'static Tokens, phone: bool, quiet: bool) -> Option<El> {
-    if !quiet && !crew_intro::first_day(&s.crew, &s.rail.live.activity, now_ms() as u64) {
+    if !quiet && !first_day(s) {
         return None;
     }
     let ideas = crew_intro::ideas(&s.crew);

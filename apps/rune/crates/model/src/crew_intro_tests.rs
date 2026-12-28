@@ -70,20 +70,6 @@ fn a_new_hire_stays_unspoken_until_something_starts() {
 }
 
 #[test]
-fn it_is_the_first_day_only_while_everyone_is_new() {
-    let quiet = ChatActivity::default();
-    let both = |leo: u64| {
-        crew(json!([
-            {"id": "sari", "name": "Sari", "createdAt": NOW - HOUR},
-            {"id": "leo", "name": "Leo", "createdAt": leo}
-        ]))
-    };
-    assert!(first_day(&both(NOW - 2 * HOUR), &quiet, NOW));
-    assert!(!first_day(&both(NOW - 48 * HOUR), &quiet, NOW));
-    assert!(!first_day(&State::default(), &quiet, NOW));
-}
-
-#[test]
 fn today_asks_the_chief_of_staff_before_the_member_last_used() {
     let mut team = crew(json!([
         {"id": "leo", "name": "Leo", "title": "Inbox"},

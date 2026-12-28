@@ -145,6 +145,25 @@ fn ten_new_teammates_are_three_rows_and_a_way_to_the_rest() {
 }
 
 #[test]
+fn nobody_who_was_talked_with_is_offered_a_hello() {
+    // The host forgets that a turn ended once it was read, so after a restart only the chat's own
+    // times say that somebody wrote.
+    for wrote in [false, true] {
+        let mut s = State::default();
+        crew::today_hello_scene(&mut s);
+        let nina = s.crew.members.iter_mut().find(|m| m.id == "nina").expect("Nina");
+        nina.chat_id = Some("crew-nina".into());
+        let hired = crate::ids::now_ms() - 60_000.0;
+        let last = if wrote { hired + 30_000.0 } else { hired };
+        let chat = json!({"sessionId": "crew-nina", "title": "Nina", "kind": "crew", "createdAt": hired, "lastActivityAt": last});
+        s.session.chats.list_mut().push(serde_json::from_value(chat).expect("a chat"));
+        let rt = runtime_with(s, DESKTOP);
+        assert_eq!(present(&rt, "crew-today-hello-nina"), !wrote);
+        assert_eq!(says(&rt, "Your crew is settling in"), !wrote, "the first day is over once somebody talked");
+    }
+}
+
+#[test]
 fn the_words_go_to_whoever_is_picked_under_the_field() {
     let mut rt = open(crew::today_first_day_scene, DESKTOP);
     rt.update(|s, _| s.crew_ui.intro.ask = rune::TextEdit::new("@Leo ask for the photos"));
