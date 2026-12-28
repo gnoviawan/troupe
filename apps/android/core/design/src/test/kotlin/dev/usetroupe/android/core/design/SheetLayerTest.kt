@@ -51,6 +51,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 private const val FRAME_MS = 16
 
@@ -253,7 +254,9 @@ class SheetLayerTest {
         assertEquals(1, headerTaps)
     }
 
+    // Without native graphics a region is never made smaller, so nothing would count as covered.
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun aScreenReaderFindsTheSheetAndNotThePageUnderIt() {
         show { SheetLayer { Page() } }
         val header = composeRule.onNodeWithTag("header")

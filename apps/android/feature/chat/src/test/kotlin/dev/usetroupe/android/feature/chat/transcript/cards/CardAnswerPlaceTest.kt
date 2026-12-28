@@ -58,6 +58,9 @@ class CardAnswerPlaceTest : CardsTestBase() {
         root = Card([Title("Crash on rotate"), Button("Close it", Action([@Run(close), @ToAssistant("Closed it.")])), Button("Go", @ToAssistant("Go on"))])
     """)
 
+    /** More than a screen of it. */
+    private val lines = List(40) { "Line $it" }.joinToString("\n\n")
+
     private fun field(name: String) = rule.onNodeWithContentDescription(name)
 
     /** A tap after the time in which a new question takes none. */
@@ -169,9 +172,19 @@ class CardAnswerPlaceTest : CardsTestBase() {
     }
 
     @Test
+    fun `the question of a tool comes into view under the button that asked for it`() {
+        withTools()
+        show("$lines\n\n$close")
+        press("Close it")
+        rule.onNodeWithText("Allow once").assertIsDisplayed()
+        press("Allow once")
+        assertEquals(listOf("Closed it."), sent)
+    }
+
+    @Test
     fun `a tool that answers late leaves a reader who types in another card where they are`() {
         withTools()
-        show(trip + "\n\n" + List(40) { "Line $it" }.joinToString("\n\n") + "\n\n" + close)
+        show("$trip\n\n$lines\n\n$close")
         press("Close it")
         gate = CompletableDeferred()
         press("Allow once")
