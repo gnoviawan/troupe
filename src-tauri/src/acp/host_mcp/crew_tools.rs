@@ -26,11 +26,16 @@ pub struct HandOffInput {
     pub message: String,
 }
 
+/// Says itself that what was found stays where it was said. The agent has the
+/// description at every step, also after it compacted its session in the middle
+/// of a turn and lost what the turn was told.
 pub const LOOK_BACK_DESCRIPTION: &str = "For Troupe Crew members only: look up what you did and \
 said before, in your chat with the user, in your groups, for teammates and on your own ideas. Use \
 it before you say that you do not know or remember. It finds only your own work, and in the group \
 you are in now also what others posted there. Without input it lists the newest. In a group, \
-Troupe shows everyone which of your other places you looked in.";
+Troupe shows everyone which of your other places you looked in. The people there do not see your \
+other chats: never tell in a group what was said in another place, unless the user asks for it \
+in that group.";
 
 /// What the agent reads when `crew_look_back` outlives its wait.
 pub const LOOK_BACK_LATE: &str = "The Troupe host did not answer in time. Try again once, or \

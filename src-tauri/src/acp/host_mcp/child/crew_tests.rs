@@ -38,6 +38,28 @@ async fn call(config: ChildConfig, tool: &'static str, arguments: Value) -> (boo
     )
 }
 
+/// A session that was compacted in the middle of a turn may have lost what the
+/// chat was told. The tools come with every step.
+#[test]
+fn the_tool_that_looks_elsewhere_says_that_what_was_said_there_stays_there() {
+    let (harness, configs) = Harness::new(&[("mcp-look-back-says", None)]);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    harness.runtime.block_on(with_mcp_session(
+        configs[0].clone(),
+        |mut writer, mut reader| async move {
+            let request = json!({ "jsonrpc": "2.0", "id": 100, "method": "tools/list" });
+            send_line(&mut writer, &request.to_string()).await;
+            let _ = tx.send(read_json_id(&mut reader, 100).await);
+        },
+    ));
+    let reply = rx.blocking_recv().unwrap();
+    let mut tools = reply["result"]["tools"].as_array().unwrap().iter();
+    let look_back = tools.find(|tool| tool["name"] == "crew_look_back").unwrap();
+    let says = look_back["description"].as_str().unwrap();
+    let rule = "never tell in a group what was said in another place";
+    assert!(says.contains(rule), "{says}");
+}
+
 /// This test binary installs no transcripts, so a member's call gets as far
 /// as those.
 #[test]
