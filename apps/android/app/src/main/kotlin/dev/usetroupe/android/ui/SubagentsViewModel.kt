@@ -18,12 +18,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -67,7 +65,7 @@ class SubagentsViewModel(private val workspace: StateFlow<HostWorkspace?>, priva
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SubagentsUiState())
 
     init {
-        viewModelScope.launch { workspace.map { it?.hostId }.distinctUntilChanged().drop(1).collect { local.value = Local() } }
+        viewModelScope.launch { workspace.drop(1).collect { local.value = Local() } }
     }
 
     /** The page opened again: what was refused last time is old. */

@@ -11,7 +11,10 @@ data class SignInUi(
     /** The account it is for, when the agent has several. */
     val account: String? = null,
     val step: SignInStep = SignInStep.Starting,
-)
+) {
+    // An account's name can be an email.
+    override fun toString(): String = "SignInUi(agent=$agent, step=$step)"
+}
 
 sealed interface SignInStep {
     data object Starting : SignInStep

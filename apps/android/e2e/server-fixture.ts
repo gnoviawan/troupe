@@ -30,6 +30,8 @@
  *   GET  /state            {serverUp, port, hostId, hostName, projects, seededChat}
  *   POST /skills           {listed}: whether this server lists skills over the socket, which the
  *                          app needs for its Skills row. A server older than #3436 refuses it
+ *   POST /subagents?enabled=1&maxRunning=5   the server's own subagent settings, {enabled, maxRunning,
+ *                          maxDepth}: once they are as asked, or after 5 s as they are then
  *   POST /wait?ms=5000     answer after ms (at most 8000): the flows' clock for long waits
  *   POST /gfx?action=reset  `adb shell dumpsys gfxinfo <APP_ID> reset`: frame stats start now
  *   POST /gfx?action=dump&flow=F&name=N   `dumpsys gfxinfo <APP_ID>` into <F>/gfxinfo-<N>.txt and
@@ -265,6 +267,8 @@ type Frame = {
   payload?: Record<string, unknown>
   err?: { code?: string; message?: string }
 }
+
+type SubagentSettings = { enabled: boolean; maxRunning: number; maxDepth: number }
 
 /** One authenticated `/ws` connection with id-correlated requests. */
 class Ws {
@@ -585,6 +589,30 @@ class Fixture {
     } catch (error) {
       if (String(error).includes('HTTP_INVOKE_ROUTE_REFUSED')) return false
       throw error
+    } finally {
+      ws.close()
+    }
+  }
+
+  /**
+   * What the server keeps, asked on a connection of its own. The phone shows a change before the
+   * server has it, so this waits up to 5 s for `wanted`.
+   */
+  async subagentSettings(wanted: Partial<SubagentSettings>): Promise<SubagentSettings> {
+    const ws = await Ws.open()
+    try {
+      const until = Date.now() + 5_000
+      for (;;) {
+        const { enabled, maxRunning, maxDepth } = await ws.request<SubagentSettings>(
+          'subagent_settings_get',
+          {}
+        )
+        const asWanted =
+          (wanted.enabled ?? enabled) === enabled &&
+          (wanted.maxRunning ?? maxRunning) === maxRunning
+        if (asWanted || Date.now() > until) return { enabled, maxRunning, maxDepth }
+        await sleep(200)
+      }
     } finally {
       ws.close()
     }
@@ -1065,6 +1093,15 @@ async function main(): Promise<void> {
             return json(await fixture.seedConnectors(url.searchParams.get('servers') === '1'))
           case 'POST /skills':
             return json({ listed: await fixture.listsSkills() })
+          case 'POST /subagents':
+            return json(
+              await fixture.subagentSettings({
+                enabled: url.searchParams.has('enabled')
+                  ? url.searchParams.get('enabled') === '1'
+                  : undefined,
+                maxRunning: Number(url.searchParams.get('maxRunning')) || undefined
+              })
+            )
           case 'POST /server/stop':
             await fixture.stop()
             return json({ serverUp: fixture.up })

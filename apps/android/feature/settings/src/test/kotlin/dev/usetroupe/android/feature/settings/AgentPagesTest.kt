@@ -457,6 +457,7 @@ class AgentPagesTest {
             SignInStep.PasteAddress("https://login.invalid/s3cret", typed = "s3cret"),
             SignInStep.EnterCode("https://login.invalid/s3cret", "s3cret", "s3cret"),
             SignInEvent.Typed("s3cret"),
+            SignInUi("Codex", "Studio", "s3cret"),
             SettingsAccount("a", "s3cret", null),
             AccountSheet.Rename(AccountProvider.Claude, "a", "s3cret"),
             AccountsEvent.NameChange("s3cret"),

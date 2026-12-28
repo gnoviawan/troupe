@@ -30,6 +30,7 @@ uses the fake ACP agent and a seeded project. Each user journey is a Maestro flo
      | `POST /server/restart?downMs=N`       | Kills the server, waits N ms, then starts it on the same state    |
      | `POST /server/stop`, `/server/start`  | Stops or starts the server                                        |
      | `POST /skills`                        | Whether the server lists skills over the socket (`{listed}`). The `settings` flow then expects the Skills row, or expects none |
+     | `POST /subagents?enabled=1&maxRunning=N` | The server's own subagent settings, `{enabled, maxRunning, maxDepth}`: once they are as asked, or after 5 s as they are then |
      | `POST /wait?ms=N`                     | Sleeps (Maestro has no sleep command)                             |
      | `POST /mark?flow=F&name=N`            | Adds a timestamp to `marks.jsonl` for the suite timers            |
      | `POST /gfx?action=reset`              | Runs `adb shell dumpsys gfxinfo <APP_ID> reset` on the runner, so frame stats start now |
@@ -117,6 +118,7 @@ Flows after the lanes:
 | `connect`      | U05: Welcome, pairing by link, the connected screen, a forced disconnect (strip after 10 s, recovered), 30 s out of reach (saved chats), back online | `connect-welcome`, `connect-pair-code`, `connect-paired`, `connect-reconnecting`, `connect-recovered`, `connect-offline`, `connect-back`; video `U05-review.mp4` in the logs artifact |
 | `connectors-chat` | V04: a chat started on Home gets the host's connector that is on and that its agent can use, and opens again with the list as it is then | `connectors-chat`, `connectors-chat-reopened` |
 | `launch-worktree` | V07: a chat starts in a new worktree from main, names its branch in the header, and the next New chat lists that worktree with the chat that uses it | `launch-work-on`, `launch-new-worktree`, `launch-worktree-chat`, `launch-worktree-listed` |
+| `agents-accounts` | V32: Settings opens Agents (the fake agents are ready), Accounts and usage with the first step of adding one, and Subagents, where one more may work at once. The server is asked after each change, and it goes back to what it was | `agents-list`, `agents-accounts`, `agents-add-account`, `subagents`, `subagents-five`, `subagents-off`, `subagents-row` |
 
 ### Terminal flow
 
