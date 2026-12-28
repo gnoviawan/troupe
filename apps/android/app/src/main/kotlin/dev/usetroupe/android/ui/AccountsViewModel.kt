@@ -233,6 +233,7 @@ class AccountsViewModel(
 
     /** The first working login of an agent whose own one never worked is the one new chats need. */
     private fun signedIn(target: SignInTarget) {
+        if (workspace.value !== target.ws) return
         val provider = target.provider ?: return
         val accounts = target.ws.accounts ?: return
         val account = target.account ?: return
