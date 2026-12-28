@@ -1,8 +1,6 @@
 package dev.usetroupe.android.core.data.workspace
 
 import dev.usetroupe.android.core.data.randomUuid
-import dev.usetroupe.android.core.net.ws.HttpOutcome
-import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -222,28 +220,14 @@ class HttpWorkspaceApi(
 
     private suspend fun unit(route: String, body: JsonObject): WorkspaceResult<Unit> = ipc.unit(route, body)
 
-    /**
-     * A ledgered write. An answer that never arrived, or an `in_progress` receipt (the first run
-     * is still going), is sent again with the same id; the host's ledger runs the write once
-     * (`command_ledger/http.rs:183-218`).
-     */
-    private suspend fun ledgered(route: String, body: JsonObject): WorkspaceResult<Unit> {
-        val id = idFactory()
-        repeat(LEDGER_ATTEMPTS) {
-            val outcome = http.post(route, body.toString(), commandId = id)
-            val lost = (outcome is HttpOutcome.Unreachable && outcome.failure != RequestFailure.NotConnected) || ipc.inProgress(outcome)
-            if (!lost) return ipc.envelope(outcome, JsonElement.serializer()) {}
-        }
-        return WorkspaceResult.Failed(WorkspaceCodes.UNREACHABLE, IpcClient.UNREACHABLE_TEXT)
-    }
+    private suspend fun ledgered(route: String, body: JsonObject): WorkspaceResult<Unit> =
+        ipc.ledgered(route, body, idFactory(), JsonElement.serializer()) {}
 
     private fun cwdBody(cwd: String) = buildJsonObject { put("cwd", cwd) }
 
     private fun pathBody(cwd: String, path: String) = buildJsonObject { put("cwd", cwd); put("path", path) }
 
     private companion object {
-        const val LEDGER_ATTEMPTS = 3
-
         fun statusOf(value: String): GitFileStatus = when (value) {
             "added" -> GitFileStatus.Added
             "deleted" -> GitFileStatus.Deleted

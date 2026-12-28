@@ -3,6 +3,7 @@ package dev.usetroupe.android.session
 import dev.usetroupe.android.core.data.domain.HostDomain
 import dev.usetroupe.android.core.data.domain.TranscriptCache
 import dev.usetroupe.android.core.data.session.HostSessionManager
+import dev.usetroupe.android.core.data.session.HostStatus
 import dev.usetroupe.android.core.data.session.requestChanges
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
@@ -113,12 +114,15 @@ class AppSessions(
         workspaces[hostId]?.let { return it.first }
         val child = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[kotlinx.coroutines.Job]))
         val link = ManagerHostLink(manager, hostId)
-        val domain = HostDomain(link, child, hostId, cacheFor(hostId), handoff = HandoffMapping)
+        val domain = HostDomain(link, child, hostId, cacheFor(hostId), handoff = HandoffMapping, deviceId = { deviceIdOn(hostId) })
         val workspace = DomainWorkspace(hostId, domain, link)
         workspaces[hostId] = workspace to child
         if (links.value[hostId] is LinkState.Connected) child.launch { workspace.refresh() }
         return workspace
     }
+
+    private fun deviceIdOn(hostId: String): String? =
+        (manager.states.value[hostId]?.status as? HostStatus.Connected)?.session?.device?.id?.value
 
     private fun drop(hostId: String) {
         val (workspace, child) = workspaces.remove(hostId) ?: return
