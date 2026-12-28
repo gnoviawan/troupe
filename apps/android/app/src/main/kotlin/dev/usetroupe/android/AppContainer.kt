@@ -1,7 +1,6 @@
 package dev.usetroupe.android
 
 import android.content.Context
-import android.os.Build
 import dev.usetroupe.android.connect.ClientConnectGateway
 import dev.usetroupe.android.connect.SignInCoordinator
 import dev.usetroupe.android.core.data.cache.ChatCache
@@ -12,7 +11,6 @@ import dev.usetroupe.android.core.data.db.TroupeDb
 import dev.usetroupe.android.core.data.db.open
 import dev.usetroupe.android.core.data.domain.CachedOfflineChats
 import dev.usetroupe.android.core.data.domain.ChatCacheTranscriptCache
-import dev.usetroupe.android.core.data.host.AccessLevel
 import dev.usetroupe.android.core.data.host.HostRepository
 import dev.usetroupe.android.core.data.identity.InstallIdStore
 import dev.usetroupe.android.core.data.identity.create
@@ -44,13 +42,11 @@ import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.hosts.HostsController
 import dev.usetroupe.android.nav.AppStateStore
-import dev.usetroupe.android.notifications.AndroidNoticeBoard
-import dev.usetroupe.android.notifications.KeepAwake
 import dev.usetroupe.android.notifications.ManagerHostReach
 import dev.usetroupe.android.notifications.ManagerSockets
 import dev.usetroupe.android.notifications.Notifications
-import dev.usetroupe.android.notifications.PushNotifications
 import dev.usetroupe.android.notifications.UnifiedPushTransport
+import dev.usetroupe.android.notifications.phoneNotifications
 import dev.usetroupe.android.session.AppSessions
 import dev.usetroupe.android.session.HostSnapshotFiles
 import dev.usetroupe.android.session.LinkState
@@ -178,19 +174,16 @@ class AppContainer(context: Context) : AppGraph {
         beforeSignOut = { notifications.signOut() },
     )
 
-    override val notifications: Notifications = PushNotifications(
+    override val notifications: Notifications = phoneNotifications(
+        phone = app,
+        saved = hostRepository,
         settings = runBlocking(Dispatchers.IO) { DataStorePushSettings.create(app) },
-        board = AndroidNoticeBoard(app),
         transport = UnifiedPushTransport(app),
         reach = ManagerHostReach(ManagerSockets(manager), paired = credentials::isEnrolled, scope = appScope),
         hosts = hosts,
         sessions = sessions,
         foreground = foreground.foreground,
         scope = appScope,
-        canAskToUnlock = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-        background = Dispatchers.IO.limitedParallelism(1),
-        viewOnly = { hostRepository.loadCredential(it)?.access == AccessLevel.VIEW_ONLY },
-        keepAwake = { KeepAwake(app) },
     )
 
     init {
