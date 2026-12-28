@@ -96,8 +96,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 203 request types, including Crew approvals, routines, group chats and taking a message back, hand-offs, initiative and per-device approve', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(203)
+  it('exports exactly 206 request types, including Crew approvals, routines, group chats and taking a message back, hand-offs, initiative and per-device approve', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(206)
     const expected = [
       'connect.status',
       'connect.link',

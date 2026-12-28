@@ -1629,7 +1629,8 @@ fn window_spec() -> AppSpec<State> {
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(on_key),
-        scenes: &[
+        // Only the tools draw these, and a browser has none of them.
+        scenes: if cfg!(target_arch = "wasm32") { &[] } else { &[
             ("rail-archived", rail_archive::archived_scene),
             ("rail-empty", rail_archive::empty_scene),
             ("crew-today-first", crew::first_scene),
@@ -1939,7 +1940,7 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-palette", crew::code_palette_scene),
             ("code-crew-settings", crew::code_settings_scene),
             ("code-crew-working", crew::code_working_scene),
-        ],
+        ] },
         min_size: Some((360.0, 400.0)),
         ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view)
     }
