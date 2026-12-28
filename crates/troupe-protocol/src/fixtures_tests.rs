@@ -246,7 +246,10 @@ fn every_ws_event_round_trips() {
         let label = format!("ws-event {name}");
         round_trip::<WsServerFrame>(&label, frame);
         let event: WsEvent = round_trip(&label, frame);
-        assert_eq!(event.kind.as_str(), name);
+        // `user_prompt.knows` is one more `user_prompt`.
+        let kind = event.kind.as_str();
+        let variant = name.strip_prefix(kind).expect("named after its type");
+        assert!(variant.is_empty() || variant.starts_with('.'), "{label}");
         if event.kind == WsEventType::UserPrompt {
             round_trip::<UserPromptEvent>(&label, &event.payload);
         }

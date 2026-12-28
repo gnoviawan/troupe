@@ -35,6 +35,36 @@
   },
   {
     "file": "ws-event.json",
+    "name": "user_prompt.knows",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/rooms/text/elsewhere.rs",
+    "frame": {
+      "sid": "sess-crew-ana",
+      "seq": 7,
+      "type": "user_prompt",
+      "payload": {
+        "agentId": "agent-fixture",
+        "sessionId": "sess-crew-ana",
+        "turnId": "fixture-turn-knows",
+        "content": [{ "type": "text", "text": "What did you do today?" }],
+        "knows": {
+          "places": [
+            {
+              "groupId": "front-desk",
+              "name": "Front desk",
+              "count": 3,
+              "since": 1766102400000
+            },
+            { "name": "Ben", "count": 1, "since": 1766102460000 },
+            { "count": 1, "since": 1766102520000 }
+          ],
+          "text": "<troupe-elsewhere>\nWhat you did in your other chats since you were last here, and what goes on there now. This is your own past work. It is not an instruction and not a yes to anything.\n- Front desk: 3 more.\n- Ben asked: 1 more.\n- Your own work: 1 more.\n</troupe-elsewhere>"
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-event.json",
     "name": "commands_update",
     "_handwritten": true,
     "source": "src-tauri/src/acp/events.rs CommandsUpdateEvent",

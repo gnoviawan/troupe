@@ -4,6 +4,7 @@
 
 mod agents;
 mod frames;
+mod knows;
 mod names;
 mod payloads;
 mod ssh;
@@ -11,6 +12,7 @@ mod watch;
 
 pub use agents::*;
 pub use frames::*;
+pub use knows::*;
 pub use names::*;
 pub use payloads::*;
 pub use ssh::*;

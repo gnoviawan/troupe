@@ -735,6 +735,35 @@ export type PromptCapabilities = {
   [key: string]: unknown
 }
 
+/**
+ * What the host told the agent of a crew member, with a turn in the member's
+ * own chat, of what it did in its other chats.
+ */
+export type PromptKnows = {
+  /**
+   * Where the finished work was done, the newest first. Empty when the text
+   * only says what goes on now.
+   */
+  places: Array<PromptKnowsPlace>
+  /** What the agent read, word for word. */
+  text: string
+}
+
+/** The finished work of one place that a member was told of. */
+export type PromptKnowsPlace = {
+  /** How many pieces of work, also those the text only counts. */
+  count: number
+  /** Only on work in a group. */
+  groupId?: string
+  /**
+   * The name of the group, or else of the teammate who asked. Absent when
+   * no teammate did.
+   */
+  name?: string
+  /** When the first of them was done (epoch ms). */
+  since: number
+}
+
 /** What a turn the host sent to a crew member's chat is for. */
 export type PromptOrigin = {
   /**
@@ -1178,6 +1207,11 @@ export type UpdateProjectPayload = {
 export type UserPromptEvent = {
   agentId: string
   content: Array<unknown>
+  /**
+   * Only on a turn in a crew member's own chat that told the member of its
+   * work in its other chats.
+   */
+  knows?: PromptKnows
   /**
    * Only on a turn the host sent for a routine, an idea, a group or a
    * hand-off; never on one a person sent from the chat. Records of older
