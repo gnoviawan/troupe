@@ -1,12 +1,15 @@
 //! One change of one skill, and the way back.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use troupe_protocol::ws::{
-    CrewNoteBy, CrewNoteFrom, CrewSkillChange, CrewSkillChangeKind, CrewSkillRefusal, CrewSkillText,
+    CrewNoteFrom, CrewSkillChange, CrewSkillChangeKind, CrewSkillRefusal, CrewSkillText,
 };
 
 use super::book::{Book, Skill, MAX_ON, MAX_SKILLS};
 use super::SkillError;
+use crate::crew::remembered::WAY_BACK_MS;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,9 +21,14 @@ pub struct Change {
     pub kind: CrewSkillChangeKind,
     pub because: Option<String>,
     pub from: CrewNoteFrom,
+    /// The member learned or suggested it, so taking it back is a no to the
+    /// member, also after a person kept it.
+    pub is_members_idea: bool,
     pub undone: bool,
     /// Epoch ms.
     pub undone_at: Option<u64>,
+    /// Since when a person has the skill out of the way by this change.
+    pub(super) gone_at: Option<u64>,
     /// `None` on an older change: it can only be told.
     pub words: Option<Words>,
 }
@@ -106,10 +114,19 @@ impl Change {
             kind,
             because: None,
             from,
+            is_members_idea: false,
             undone: false,
             undone_at: None,
+            gone_at: None,
             words: Some(words),
         }
+    }
+}
+
+impl Change {
+    fn is_past(&self, now: u64) -> bool {
+        self.gone_at
+            .is_some_and(|at| at.saturating_add(WAY_BACK_MS) <= now)
     }
 }
 
@@ -134,7 +151,9 @@ impl Book {
             aside: Some(skill),
         };
         let kind = CrewSkillChangeKind::Deleted;
-        Ok(self.add_change(Change::new(id, name, kind, by, words)))
+        let gone_at = Some(by.at);
+        let change = Change::new(id, name, kind, by, words);
+        Ok(self.add_change(Change { gone_at, ..change }))
     }
 
     /// Whether the skill is as `change` left it, and may be as it was before.
@@ -169,8 +188,9 @@ impl Book {
         let words = self.changes[at].words.as_mut().ok_or_else(refused)?;
         let there = words.here_and_there(!undone).1.cloned();
         let skill = self.skills.iter().position(|skill| skill.id == skill_id);
+        let is_gone = there.is_none();
         match (skill, there) {
-            (Some(skill), Some(text)) => self.skills[skill].go_back_to(text, now),
+            (Some(skill), Some(text)) => self.skills[skill].change_to(text, now),
             (Some(skill), None) => words.aside = Some(self.skills.remove(skill)),
             (None, _) => {
                 let mut skill = words.aside.take().ok_or_else(refused)?;
@@ -187,8 +207,8 @@ impl Book {
         change.rev = self.rev;
         change.undone = undone;
         change.undone_at = undone.then_some(now);
-        // Only what the member did can be wrong of it.
-        if change.from.by == CrewNoteBy::Member {
+        change.gone_at = is_gone.then_some(now);
+        if change.is_members_idea {
             if undone {
                 self.said_no(now);
             } else {
@@ -196,6 +216,25 @@ impl Book {
             }
         }
         Ok(())
+    }
+
+    /// Whether a person took a skill out so long ago that its words go.
+    pub(super) fn has_past(&self, now: u64) -> bool {
+        self.changes.iter().any(|change| change.is_past(now))
+    }
+
+    /// Drops all that was kept of the skills a person took out a day before
+    /// `now`: their words, every version of them and where they were used.
+    pub(super) fn drop_past(&mut self, now: u64) {
+        let past = self.changes.iter().filter(|change| change.is_past(now));
+        let past: HashSet<String> = past.map(|change| change.skill_id.clone()).collect();
+        self.changes
+            .retain(|change| !past.contains(&change.skill_id));
+        self.last_uses.retain(|used| !past.contains(&used.skill_id));
+        self.offers.retain(|offer| {
+            let skill = offer.skill_id.as_ref();
+            !skill.is_some_and(|skill| past.contains(skill))
+        });
     }
 
     pub(super) fn change_view(&self, member: &str, change: &Change) -> CrewSkillChange {

@@ -4,7 +4,7 @@
 use super::*;
 use crate::crew::picks::{Pick, PickedInChat};
 use crate::web::prompt_turn::{
-    accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptReply, PromptTurnError,
+    accept_typed_turn, complete_prompt_turn, PromptAdmission, PromptReply, PromptTurnError,
     PromptTurnRequest, RunningPrompt, TurnOrigin,
 };
 
@@ -97,7 +97,7 @@ pub(super) async fn accept_send_prompt(
         .filter(|d| !d.is_empty())
         .unwrap_or_else(|| content.clone());
 
-    match accept_prompt_turn(
+    match accept_typed_turn(
         acp,
         relay,
         PromptTurnRequest {

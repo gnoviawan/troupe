@@ -29,7 +29,8 @@
 //! hold yet of the member's role, notes and place (see [`crate::crew::told`]).
 //! Last, a turn in a member's own chat gets what the member did in its other
 //! chats (see [`crate::crew::rooms`]). From there to its end the notes of the
-//! member are watched (see [`crate::crew::remembered`]).
+//! member are watched (see [`crate::crew::remembered`]), and what the user wrote
+//! for it is the proof of what the member learns (see [`crate::crew::skills`]).
 
 use std::sync::Arc;
 
@@ -47,6 +48,7 @@ use crate::acp::manager::{PromptAcceptHook, StartedPrompt};
 use crate::acp::{AcpManager, AgentId, SessionId};
 use crate::crew::remembered::Remembering;
 use crate::crew::rooms::{goes_on_with, news_for, news_of_cut_off, News};
+use crate::crew::skills::{typed, Answering};
 use crate::crew::told::{AgentSession, Telling};
 use crate::web::permissions::TurnClaim;
 use crate::web::WsRelaySink;
@@ -228,6 +230,9 @@ pub(crate) struct HostPart {
     /// what it says stands before the first word of the turn. Dropped when the
     /// turn does not start.
     pub on_taken: Option<PromptAcceptHook>,
+    /// The user's own words, when the user wrote this turn. The origin alone
+    /// says less: the host also writes some that count as a person's.
+    pub said: Option<String>,
 }
 
 /// Holds the session turn claim while the prompt runs.
@@ -277,6 +282,8 @@ pub struct RunningPrompt {
     news: Option<Box<News>>,
     /// Finds what a crew member wrote into its notes.
     remembering: Option<Box<Remembering>>,
+    /// What the user wrote for it, while a crew member answers.
+    answering: Option<Box<Answering>>,
 }
 
 pub enum PromptAdmission {
@@ -293,6 +300,19 @@ pub async fn accept_prompt_turn(
     request: PromptTurnRequest,
 ) -> Result<PromptAdmission, PromptTurnError> {
     accept_turn_for(acp, relay, request, None).await
+}
+
+/// [`accept_prompt_turn`] for what the user typed in the chat.
+pub(crate) async fn accept_typed_turn(
+    acp: &Arc<AcpManager>,
+    relay: &Arc<WsRelaySink>,
+    request: PromptTurnRequest,
+) -> Result<PromptAdmission, PromptTurnError> {
+    let part = HostPart {
+        said: Some(typed(&request.record_content)),
+        ..HostPart::default()
+    };
+    accept_host_turn(acp, relay, request, part).await
 }
 
 /// [`accept_prompt_turn`] for a turn whose record says what the host sent it
@@ -507,6 +527,7 @@ async fn start_claimed_prompt(
         sent_for,
         still_wanted,
         on_taken,
+        said,
     } = part;
     let ephemeral = acp
         .is_ephemeral_session(&agent_id, session_id.clone())
@@ -543,20 +564,24 @@ async fn start_claimed_prompt(
         return Err(PromptTurnError::NotOwned);
     }
     let _asks = ready?;
+    let after_limit = turn_id.as_deref().is_some_and(is_notice_turn);
     // Again: the chat may just have been reopened, and a person may have paused
     // the member or lowered its level meanwhile.
-    let (telling, remembering) = match crate::crew::installed() {
-        None => (None, None),
+    let (telling, remembering, answering) = match crate::crew::installed() {
+        None => (None, None, None),
         Some(crew) => match crew.admit_turn_at(&session_id.0, origin, super::store::unix_ms())? {
-            None => (None, None),
+            None => (None, None, None),
             Some(admitted) => {
                 let session = AgentSession::of(acp, &agent_id);
                 let earlier = turn_id.as_deref();
                 let earlier = earlier.and_then(|turn| goes_on_with(&session_id.0, turn, origin));
+                let cut_off = earlier.as_deref().filter(|_| after_limit);
+                let turn = turn_id.as_deref();
+                let answering = crew.answers(&session_id.0, turn, cut_off, said.as_deref());
                 let remembering = crew.remembers(admitted.clone(), turn_id.clone(), earlier);
                 let remembering = remembering.await;
                 let telling = crew.tell(admitted, session, is_command(&content)).await;
-                (telling, remembering)
+                (telling, remembering, Some(answering))
             }
         },
     };
@@ -573,7 +598,6 @@ async fn start_claimed_prompt(
     // Here, with the claim held: no other turn of the chat can be told the same.
     // One that goes on after an account limit is still the answer that the turn
     // before it began, which was told.
-    let after_limit = turn_id.as_deref().is_some_and(is_notice_turn);
     let news = match (ephemeral, after_limit) {
         (true, _) => None,
         (false, true) => news_of_cut_off(&session_id.0),
@@ -676,6 +700,7 @@ async fn start_claimed_prompt(
         telling: telling.map(Box::new),
         news: news.map(Box::new),
         remembering: remembering.map(Box::new),
+        answering: answering.map(Box::new),
     })
 }
 
@@ -699,6 +724,7 @@ pub async fn complete_prompt_turn(
         telling,
         news,
         remembering,
+        answering,
     } = running;
     let has_no_id = claim.turn_id.is_none();
     let chat = claim.session_id.clone();
@@ -713,6 +739,10 @@ pub async fn complete_prompt_turn(
     }
     if let Some(telling) = telling.filter(|_| is_well) {
         telling.told();
+    }
+    match answering {
+        Some(answering) if is_well => answering.end(),
+        cut_off => drop(cut_off),
     }
     // However it ended: what was written stays written. Before the claim goes,
     // so the next turn of the chat gets none of it.

@@ -14,15 +14,16 @@ use crate::sync::CLOSED;
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
 
-const DESKTOP: (f32, f32) = (1440.0, 900.0);
-const PHONE: (f32, f32) = (390.0, 844.0);
-const SMALL_PHONE: (f32, f32) = (360.0, 780.0);
-const CARD: &str = "crew-work-beans";
-const GO: &str = "crew-work-go-beans";
+pub(crate) const DESKTOP: (f32, f32) = (1440.0, 900.0);
+pub(crate) const PHONE: (f32, f32) = (390.0, 844.0);
+pub(crate) const SMALL_PHONE: (f32, f32) = (360.0, 780.0);
+pub(crate) const CARD: &str = "crew-work-beans";
+pub(crate) const GO: &str = "crew-work-go-beans";
 const NO: &str = "crew-work-no-beans";
-const STOP: &str = "crew-work-stop-beans";
+pub(crate) const STOP: &str = "crew-work-stop-beans";
 const ROUNDS: &str = "crew-work-rounds-beans";
-const OFFER: &str = "Not done yet, 2 of 5. Bima can keep going until it is done.";
+const OFFER: &str = "Not done yet, 2 of 5.";
+const MEANS: &str = "Bima can keep going until it is done.";
 const WORKING: &str = "2 of 5 · round 3 of 10 · 6 min";
 const NEXT: &str = "crew-message-turn:u2";
 
@@ -32,35 +33,35 @@ fn offer(s: &mut State) {
     until_next(s);
 }
 
-fn drawn(scene: fn(&mut State), size: (f32, f32)) -> Runtime<State> {
+pub(crate) fn drawn(scene: fn(&mut State), size: (f32, f32)) -> Runtime<State> {
     let mut rt = runtime_with(live(scene), size);
     rt.settle_all();
     rt.frame(0.1);
     rt
 }
 
-fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+pub(crate) fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
     let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting);
     found.unwrap_or_else(|| panic!("no element keyed {key}")).rect
 }
 
-fn place(rt: &Runtime<State>, words: &str) -> [f32; 4] {
+pub(crate) fn place(rt: &Runtime<State>, words: &str) -> [f32; 4] {
     let found = rt.elements().into_iter().find(|e| e.text.as_deref() == Some(words) && !e.exiting);
     found.unwrap_or_else(|| panic!("nothing says {words}")).rect
 }
 
 /// How far below the top of its card a text stands.
-fn within(rt: &Runtime<State>, words: &str) -> f32 {
+pub(crate) fn within(rt: &Runtime<State>, words: &str) -> f32 {
     place(rt, words)[1] - rect(rt, CARD)[1]
 }
 
-fn hears(rt: &mut Runtime<State>, works: &[Value]) {
+pub(crate) fn hears(rt: &mut Runtime<State>, works: &[Value]) {
     let delta = json!({"works": works, "removed": []});
     update(rt, |s| s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: "works".into(), delta }));
 }
 
 /// What the computer was asked: the call and what it says.
-fn asked(s: &State) -> Vec<(u64, Value)> {
+pub(crate) fn asked(s: &State) -> Vec<(u64, Value)> {
     let sent = s.session.sync.sent.iter();
     sent.filter_map(|c| match c {
         Command::Call { call, kind: WsRequestType::CrewWorkAnswer, payload, .. } => Some((*call, payload.clone())),
@@ -82,7 +83,7 @@ fn watches(s: &State) -> usize {
     s.session.sync.sent.iter().filter(asks).count()
 }
 
-fn with(mut work: Value, fields: &Value) -> Value {
+pub(crate) fn with(mut work: Value, fields: &Value) -> Value {
     work.as_object_mut().expect("a job").extend(fields.as_object().expect("fields").clone());
     work
 }
@@ -93,7 +94,7 @@ fn the_card_stands_under_its_answer_and_before_what_was_said_next() {
         let rt = drawn(offer, size);
         let (said, card, next) = (rect(&rt, "crew-said-a1"), rect(&rt, CARD), rect(&rt, NEXT));
         assert!(said[1] + said[3] <= card[1] && card[1] + card[3] <= next[1], "at {size:?}");
-        assert!(says(&rt, "Five suppliers for Gayo beans") && says(&rt, OFFER));
+        assert!(says(&rt, "Five suppliers for Gayo beans") && says(&rt, OFFER) && says(&rt, MEANS));
         for key in [GO, NO, ROUNDS] {
             let button = rect(&rt, key);
             assert!(button[0] >= card[0] && button[0] + button[2] <= card[0] + card[2], "{key} in the card at {size:?}");
@@ -216,7 +217,7 @@ fn while_another_job_goes_on_the_offer_says_so_and_has_no_yes() {
 }
 
 #[test]
-fn a_job_at_work_has_its_stop_beside_the_title() {
+fn a_job_at_work_has_its_stop_beside_the_line_under_the_title() {
     for size in [DESKTOP, PHONE, SMALL_PHONE] {
         let mut rt = drawn(crew::until_working_scene, size);
         let (card, stop, line) = (rect(&rt, CARD), rect(&rt, STOP), place(&rt, WORKING));
@@ -308,7 +309,7 @@ fn a_device_that_may_only_look_is_offered_nothing() {
     let mut s = live(offer);
     s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly);
     let mut rt = runtime_with(s, DESKTOP);
-    assert!(says(&rt, "Not done yet, 2 of 5.") && !tells(&rt, "can keep going"));
+    assert!(says(&rt, OFFER) && !says(&rt, MEANS));
     assert!(!present(&rt, GO) && !present(&rt, NO) && !present(&rt, ROUNDS));
     hears(&mut rt, &[at_work(&json!({}))]);
     assert!(says(&rt, WORKING) && !present(&rt, STOP));
@@ -336,10 +337,13 @@ fn an_older_host_shows_nothing_and_leaves_no_gap() {
     assert_eq!(rect(&rt, next), rect(&bare, next));
 }
 
-/// To watch promises that somebody sees the offer.
+/// To watch promises that somebody sees the offer, or a row that leads to it.
 #[test]
-fn only_a_talk_on_screen_watches_and_only_once() {
-    for scene in [crew::until_offer_scene as fn(&mut State), crew::code_until_scene, crew::group_until_scene] {
+fn a_talk_and_a_page_that_tells_of_jobs_watch_and_only_once() {
+    let talks = [crew::until_offer_scene as fn(&mut State), crew::code_until_scene, crew::group_until_scene];
+    // Today, and Code beside its Crew section with no chat open.
+    let pages = [crew::today_quiet_scene as fn(&mut State), crew::code_groups_scene];
+    for scene in talks.into_iter().chain(pages) {
         let mut rt = runtime_with(live(scene), DESKTOP);
         rt.state.crew_works_tick();
         rt.state.crew_works_tick();

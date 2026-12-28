@@ -1,0 +1,310 @@
+//! The card of a job that stands still or waits, its earlier rounds, and that neither moves what the
+//! person reads or is about to press.
+
+use client::ws::Output;
+use rune::Runtime;
+use serde_json::{Value, json};
+use troupe_protocol::ws::{DeviceAccess, WsWatchName};
+
+use crate::crew::{until_at_end, until_at_work, until_job, until_still};
+use crate::crew_groups_tests::{live, says, tells, update};
+use crate::crew_rooms_tests::{rest, update_in_place};
+use crate::crew_works_tests::{CARD, DESKTOP, GO, PHONE, SMALL_PHONE, STOP, asked, drawn, hears, place, rect, with, within};
+use crate::tests::{present, runtime_with, tap};
+use crate::{State, crew};
+
+type Scene = fn(&mut State);
+
+const LOOK: &str = "crew-work-look-beans";
+const EARLIER: &str = "crew-work-earlier-beans";
+const CHAT: &str = "crew-bima";
+/// Words of the first answer, of the second round and of the last.
+const FIRST: &str = "I have two of the five so far";
+const SECOND: &str = "Two shops have no prices on their page";
+const LAST: &str = "Rp 96.000";
+/// What the host wrote to begin a round.
+const OPENING: &str = "of 10: Five suppliers";
+
+fn asks_for(scene: Scene, key: &str) -> Value {
+    let mut rt = drawn(scene, DESKTOP);
+    tap(&mut rt, key);
+    let mut asked = asked(&rt.state);
+    assert_eq!(asked.len(), 1, "one press on {key}");
+    let mut sent = asked.remove(0).1;
+    let sent = sent.as_object_mut().expect("what was asked");
+    sent.retain(|name, _| name == "answer" || name == "rounds");
+    json!(sent)
+}
+
+#[test]
+fn each_way_to_stand_still_has_its_words_and_its_buttons() {
+    let restarted = "Troupe restarted while Bima was working. Bima may have sent something already. Look before you go on.";
+    let all: [(Scene, &str, &str, &[(&str, &str)]); 7] = [
+        (crew::until_limit_scene, "Keep going?", "10 rounds used. 4 of 5 so far.", &[(GO, "10 more rounds"), (STOP, "Stop here")]),
+        (
+            crew::until_stuck_scene,
+            "Bima is stuck",
+            "3 rounds brought nothing new. 4 of 5 so far. The shops that are left show no prices.",
+            &[(GO, "Try 5 more rounds"), (STOP, "Stop here")],
+        ),
+        (
+            crew::until_cannot_scene,
+            "It can't be done",
+            "There are only four shops that sell Gayo beans by the sack. 4 of 5 so far.",
+            &[(GO, "Try anyway"), (STOP, "Stop here")],
+        ),
+        (
+            crew::until_failed_scene,
+            "Something went wrong",
+            "Two rounds in a row ended with an error. 4 of 5 so far.",
+            &[(GO, "Try again"), (STOP, "Stop here")],
+        ),
+        (crew::until_restarted_scene, "Stands still at 4 of 5", restarted, &[(GO, "Keep going"), (STOP, "Stop here")]),
+        (
+            crew::until_asks_scene,
+            "Needs you: 4 of 5 so far",
+            "Bima has a question. Answer below and the work goes on.",
+            &[(STOP, "Stop here")],
+        ),
+        (crew::until_waits_scene, "", "Waiting for the reply from Burni Telong Roasters.", &[(LOOK, "Look now"), (STOP, "Stop")]),
+    ];
+    for size in [DESKTOP, PHONE, SMALL_PHONE] {
+        for (scene, line, why, buttons) in all {
+            let rt = drawn(scene, size);
+            assert!(line.is_empty() || says(&rt, line), "{line} at {size:?}");
+            assert!(says(&rt, why), "{why} at {size:?}");
+            let card = rect(&rt, CARD);
+            for (key, words) in buttons {
+                let button = rect(&rt, key);
+                assert!(says(&rt, words), "{words} at {size:?}");
+                assert!(button[0] >= card[0] && button[0] + button[2] <= card[0] + card[2], "{words} in the card at {size:?}");
+                assert!(size == DESKTOP || button[3] >= 44.0, "a thumb finds {words}");
+            }
+            assert!(!present(&rt, GO) || rect(&rt, GO)[1] <= rect(&rt, STOP)[1], "what goes on comes first");
+        }
+    }
+}
+
+#[test]
+fn a_press_asks_for_what_its_words_say() {
+    assert_eq!(asks_for(crew::until_limit_scene, GO), json!({"answer": "go_on", "rounds": 10}));
+    assert_eq!(asks_for(crew::until_stuck_scene, GO), json!({"answer": "go_on", "rounds": 5}));
+    assert_eq!(asks_for(crew::until_cannot_scene, GO), json!({"answer": "go_on"}));
+    assert_eq!(asks_for(crew::until_failed_scene, STOP), json!({"answer": "stop"}));
+    assert_eq!(asks_for(crew::until_waits_scene, LOOK), json!({"answer": "look_now"}));
+    assert_eq!(asks_for(crew::until_waits_scene, STOP), json!({"answer": "stop"}));
+}
+
+#[test]
+fn what_goes_on_by_itself_can_be_stopped_and_asks_nothing() {
+    for (scene, words) in [(crew::until_ai_limit_scene as Scene, "4 of 5 · goes on by itself"), (crew::until_paused_scene, "Paused at 4 of 5")] {
+        for size in [DESKTOP, PHONE] {
+            let rt = drawn(scene, size);
+            assert!(tells(&rt, words) && present(&rt, STOP) && !present(&rt, GO), "{words} at {size:?}");
+        }
+    }
+    assert!(says(&drawn(crew::until_ai_limit_scene, DESKTOP), "The AI's limit is reached."));
+}
+
+#[test]
+fn a_device_that_may_only_look_is_told_and_not_asked() {
+    for (scene, line) in [(crew::until_limit_scene as Scene, "Stands still at 4 of 5"), (crew::until_asks_scene, "Needs you: 4 of 5 so far")] {
+        let mut s = live(scene);
+        s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly);
+        let rt = runtime_with(s, DESKTOP);
+        assert!(says(&rt, line) && !tells(&rt, "Answer below") && !tells(&rt, "Keep going?"));
+        assert!(!present(&rt, GO) && !present(&rt, STOP));
+    }
+}
+
+/// From the offer to the end, with a title of three lines on a phone.
+#[test]
+fn the_rows_and_stop_keep_their_places_all_the_way_and_no_line_is_blank() {
+    let title = "Five suppliers for Gayo beans that sell by the sack, ship to Bandung before the end of January and show their prices";
+    let row = "Koperasi Gayo Mandiri, with prices";
+    let later = crate::ids::now_ms() as i64 + 86_400_000;
+    let halted = |why: &str| until_still(&json!({"state": "halted", "why": why, "said": "The shops that are left show no prices."}));
+    for size in [DESKTOP, PHONE, SMALL_PHONE] {
+        let long = |work: Value, rev: usize| with(work, &json!({"goal": title, "rev": rev}));
+        let mut rt = drawn(crew::until_offer_scene, size);
+        hears(&mut rt, &[long(until_job(&json!({})), 20)]);
+        let first = within(&rt, row);
+        let mut stop = None;
+        let next = [
+            until_at_work(&json!({"rounds": 1, "words": "until you have five of them, and do not stop before that"})),
+            until_at_work(&json!({"phase": "needs_you"})),
+            until_still(&json!({"state": "working", "answers": ["stop"]})),
+            until_still(&json!({"state": "waiting", "said": "Waiting for a reply", "nextAt": later, "answers": ["look_now", "stop"]})),
+            until_still(&json!({"state": "waiting", "why": "ai_limit", "nextAt": later, "answers": ["stop"]})),
+            halted("limit"),
+            halted("stuck"),
+            halted("cannot"),
+            halted("asks"),
+            halted("failed"),
+            halted("restarted"),
+            halted("hand_offs"),
+            until_at_end(&[json!({"text": row, "done": true, "found": "seen"})]),
+        ];
+        for (n, work) in next.into_iter().enumerate() {
+            let goes_on = matches!(work["state"].as_str(), Some("working" | "waiting"));
+            let what = format!("{} {} at {size:?}", work["state"], work["why"]);
+            hears(&mut rt, &[long(work, 21 + n)]);
+            assert!((within(&rt, row) - first).abs() < 0.5, "the rows moved: {what}");
+            let (named, listed) = (place(&rt, title), place(&rt, row));
+            let between = listed[1] - named[1] - named[3];
+            assert!(between <= if size == DESKTOP { 45.0 } else { 58.0 }, "{between} between the title and the rows: {what}");
+            if goes_on {
+                let at = rect(&rt, STOP);
+                let at = [at[0], at[1] - rect(&rt, CARD)[1]];
+                let was = *stop.get_or_insert(at);
+                assert!((at[0] - was[0]).abs() < 0.5 && (at[1] - was[1]).abs() < 0.5, "Stop moved: {what}");
+            }
+        }
+    }
+}
+
+/// Bima's chat with so much after the job that its card is far above the end.
+fn long_talk(s: &mut State) {
+    crew::until_rounds_scene(s);
+    let now = crate::ids::now_ms() as i64;
+    let messages = s.session.chat.acp.messages.get_mut(CHAT).expect("the chat");
+    for n in 0..40 {
+        let (id, role) = if n % 2 == 0 { (format!("turn:n{n}"), "user") } else { (format!("n{n}"), "agent") };
+        let row = json!({"id": id, "role": role, "blocks": [{"type": "text", "text": format!("Line {n}")}], "streaming": false, "timestamp": now - 40_000 + n * 1000});
+        messages.push(serde_json::from_value(row).expect("a message"));
+    }
+}
+
+#[test]
+fn a_card_above_the_view_changes_its_height_and_the_talk_stays() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(long_talk, size);
+        rt.wheel(size.0 * 0.6, 400.0, 240.0);
+        rest(&mut rt);
+        let shown = rt.elements();
+        assert!(shown.iter().filter(|e| e.key.as_deref() == Some(CARD)).all(|e| e.rect[1] + e.rect[3] < 0.0), "the card is above the view");
+        let mut read = shown.iter().filter(|e| (200.0..500.0).contains(&e.rect[1])).filter_map(|e| e.text.clone());
+        let read = read.find(|words| words.starts_with("Line ")).expect("a line in the view");
+        let before = place(&rt, &read)[1];
+        let stuck = until_still(&json!({"rev": 20, "why": "stuck", "said": "The shops that are left show no prices."}));
+        let frames = [stuck, until_at_work(&json!({"rev": 21})), until_still(&json!({"rev": 22, "state": "ended", "why": "stopped", "answers": ["go_on"]}))];
+        for work in frames {
+            let state = work["state"].clone();
+            update_in_place(&mut rt, |s| {
+                s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: "works".into(), delta: json!({"works": [work], "removed": []}) });
+            });
+            let moved = place(&rt, &read)[1] - before;
+            assert!(moved.abs() < 1.0, "{moved} on {state} at {size:?}");
+        }
+    }
+}
+
+#[test]
+fn the_row_that_opens_the_rounds_stays_under_the_finger() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(crew::until_rounds_scene, size);
+        rest(&mut rt);
+        let before = rect(&rt, EARLIER)[1];
+        for open in [true, false] {
+            tap(&mut rt, EARLIER);
+            rest(&mut rt);
+            assert_eq!(tells(&rt, SECOND), open);
+            let moved = rect(&rt, EARLIER)[1] - before;
+            assert!(moved.abs() < 1.0, "{moved} at {size:?}, open: {open}");
+        }
+    }
+}
+
+#[test]
+fn a_halt_does_not_push_the_row_of_the_rounds_down_its_card() {
+    let mut rt = drawn(crew::until_rounds_scene, PHONE);
+    let before = rect(&rt, EARLIER)[1] - rect(&rt, CARD)[1];
+    hears(&mut rt, &[until_still(&json!({"rev": 20, "why": "failed"}))]);
+    assert!(present(&rt, GO));
+    assert!((rect(&rt, EARLIER)[1] - rect(&rt, CARD)[1] - before).abs() < 0.5);
+}
+
+#[test]
+fn the_earlier_rounds_take_no_room_until_they_are_opened() {
+    for size in [DESKTOP, PHONE] {
+        for scene in [crew::until_rounds_scene as Scene, crew::code_until_rounds_scene, crew::group_until_rounds_scene] {
+            let mut rt = drawn(scene, size);
+            assert!(says(&rt, "What Bima did · 2 earlier rounds"), "at {size:?}");
+            assert!(tells(&rt, LAST) && !tells(&rt, SECOND) && !tells(&rt, "Rp 101.000"));
+            assert!(!tells(&rt, OPENING), "the card says it");
+            update(&mut rt, |s| s.session.chat.reader.toggle_tool(EARLIER));
+            assert!(tells(&rt, SECOND) && tells(&rt, LAST) && !tells(&rt, OPENING));
+        }
+        let rt = drawn(crew::until_rounds_scene, size);
+        assert!(tells(&rt, FIRST), "the answer the job began with is no round");
+        let (card, last) = (rect(&rt, CARD), rect(&rt, "crew-said-b3"));
+        let gap = last[1] - card[1] - card[3];
+        assert!((0.0..=24.0).contains(&gap), "{gap} between the card and the last answer at {size:?}");
+    }
+}
+
+#[test]
+fn what_a_teammate_was_asked_in_a_folded_round_is_folded_with_it() {
+    let mut rt = drawn(crew::group_until_rounds_scene, DESKTOP);
+    assert!(!tells(&rt, "Two of them answered me"));
+    update(&mut rt, |s| s.session.chat.reader.toggle_tool(EARLIER));
+    assert!(tells(&rt, "Two of them answered me"));
+}
+
+#[test]
+fn what_the_person_wrote_between_two_rounds_always_shows() {
+    let between: Scene = |s| {
+        crew::until_rounds_scene(s);
+        let messages = s.session.chat.acp.messages.get_mut(CHAT).expect("the chat");
+        let at = messages.iter().position(|m| m.id == "turn:crew-r2").expect("the second round");
+        let when = messages[at].timestamp - 2.0;
+        for (n, (id, role, words)) in [("turn:mine", "user", "Leave out Medan, please."), ("answer", "agent", "Medan is out.")].into_iter().enumerate() {
+            let row = json!({"id": id, "role": role, "blocks": [{"type": "text", "text": words}], "streaming": false, "timestamp": when + n as f64});
+            messages.insert(at + n, serde_json::from_value(row).expect("a message"));
+        }
+    };
+    let rt = drawn(between, DESKTOP);
+    assert!(tells(&rt, "Leave out Medan") && tells(&rt, "Medan is out.") && !tells(&rt, SECOND) && !tells(&rt, "Rp 101.000"));
+}
+
+#[test]
+fn detailed_shows_every_round_with_what_began_it() {
+    let mut rt = drawn(crew::until_rounds_scene, DESKTOP);
+    update(&mut rt, |s| s.crew.detailed = true);
+    assert!(tells(&rt, SECOND) && tells(&rt, "Round 2 of 10") && !present(&rt, EARLIER));
+}
+
+#[test]
+fn a_request_of_a_round_stands_once_and_not_in_the_card() {
+    for size in [DESKTOP, PHONE] {
+        let rt = drawn(crew::until_needs_yes_scene, size);
+        assert!(says(&rt, "Needs you: 2 of 5 so far"));
+        let shown = rt.elements().into_iter().filter(|e| e.key.as_deref() == Some("crew-approval-place-perm-price") && !e.exiting).count();
+        assert_eq!(shown, 1);
+        let (card, request) = (rect(&rt, CARD), rect(&rt, "crew-approval-place-perm-price"));
+        assert!(request[1] >= card[1] + card[3], "under the card at {size:?}");
+        assert!(tells(&rt, SECOND) && says(&rt, "What Bima did · 1 earlier round"), "the last answer there is stays");
+    }
+}
+
+/// The finger is on Stop while the words beside it change.
+#[test]
+fn stop_stays_where_it_is_while_the_rounds_go_on() {
+    let at = |rt: &Runtime<State>| {
+        let stop = rect(rt, STOP);
+        [stop[0], stop[1]]
+    };
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(crew::until_working_scene, size);
+        rest(&mut rt);
+        let before = at(&rt);
+        for (rev, fields) in (20..).zip([json!({"rounds": 4}), json!({"phase": "needs_you"}), json!({"phase": null}), json!({"phase": "last_look"})]) {
+            let work = with(until_at_work(&fields), &json!({"rev": rev}));
+            update_in_place(&mut rt, |s| {
+                s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: "works".into(), delta: json!({"works": [work], "removed": []}) });
+            });
+            let now = at(&rt);
+            assert!((now[0] - before[0]).abs() < 0.5 && (now[1] - before[1]).abs() < 1.0, "{now:?} for {before:?} on {fields} at {size:?}");
+        }
+    }
+}

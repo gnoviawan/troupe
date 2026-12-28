@@ -228,6 +228,8 @@ impl CrewStore {
             );
             return None;
         };
+        let member = admitted.member.as_str();
+        let (skills, learns) = self.skills_told(member, admitted.hire, &seat.place);
         let notes = memory.ok().map(|memory| {
             let hire = (admitted.member.to_string(), admitted.hire);
             let (told, left_out) = self.tellable(&hire, &seat.place, &memory);
@@ -240,6 +242,7 @@ impl CrewStore {
                     .iter()
                     .map(|line| escape_troupe_tags(line))
                     .collect(),
+                learns,
             }
         });
         let place = seat.place.group().and_then(|id| {
@@ -251,6 +254,7 @@ impl CrewStore {
             member: admitted.member.clone(),
             role: role.map(|role| role.text),
             notes,
+            skills,
             place,
         })
     }

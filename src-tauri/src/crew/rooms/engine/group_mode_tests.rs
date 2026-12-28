@@ -11,6 +11,9 @@ use crate::acp::work_turn::WorkTurn;
 use crate::crew::asking::AskLevel;
 use crate::crew::rooms::{test_install, turn_asks_for, AsksFor};
 
+#[path = "said_tests.rs"]
+mod said_tests;
+
 const OWN: Option<&str> = Some("bypassPermissions");
 const ASKING: Option<&str> = Some("default");
 /// A message, an idea a person started, a routine request and a routine: none

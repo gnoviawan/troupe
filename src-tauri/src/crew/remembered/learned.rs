@@ -10,13 +10,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewRemembered};
 
-use super::lines::{digest, lines, names};
+use super::lines::{digest, lines, names, words};
 use super::row::Row;
-use super::{Held, Hire, Watch, MAX_SENT};
+use super::{Held, Hire, Remembered, Watch, MAX_SENT};
 use crate::crew::home::RoleText;
 use crate::crew::memory::line_text;
 use crate::crew::model::CrewState;
 use crate::crew::place::Place;
+use crate::crew::private::Groups;
 use crate::crew::store::CrewStore;
 
 /// The groups a line was learned in, by its digest. A line that was learned in
@@ -29,6 +30,10 @@ pub(super) struct Learned {
     pub(super) member_id: String,
     pub(super) hire: u64,
     lines: Known,
+    /// Those that may be secrets and are in the notes no more, for an undo. A
+    /// digest says too much of such a line to be saved.
+    #[serde(skip)]
+    removed: Known,
 }
 
 impl Learned {
@@ -52,14 +57,18 @@ impl Learned {
             let mut learned_in = before.cloned().unwrap_or_default();
             learned_in.extend(group_of(&row.from));
             if let Some(line) = row.after.as_ref().filter(|_| !learned_in.is_empty()) {
-                add(put(&mut all, &hire), line.digest.clone(), learned_in);
+                add(
+                    &mut put(&mut all, &hire).lines,
+                    line.digest.clone(),
+                    learned_in,
+                );
             }
         }
         all
     }
 }
 
-fn add(known: &mut Known, digest: String, mut learned_in: Vec<String>) {
+pub(super) fn add(known: &mut Known, digest: String, mut learned_in: Vec<String>) {
     learned_in.sort();
     learned_in.dedup();
     if !learned_in.is_empty() {
@@ -67,17 +76,18 @@ fn add(known: &mut Known, digest: String, mut learned_in: Vec<String>) {
     }
 }
 
-fn put<'a>(all: &'a mut Vec<Learned>, hire: &Hire) -> &'a mut Known {
+fn put<'a>(all: &'a mut Vec<Learned>, hire: &Hire) -> &'a mut Learned {
     let at = all.iter().position(|learned| learned.is_of(hire));
     let at = at.unwrap_or_else(|| {
         all.push(Learned {
             member_id: hire.0.clone(),
             hire: hire.1,
             lines: Known::new(),
+            removed: Known::new(),
         });
         all.len() - 1
     });
-    &mut all[at].lines
+    &mut all[at]
 }
 
 pub(super) fn group_of(from: &CrewNoteFrom) -> Option<String> {
@@ -87,15 +97,24 @@ pub(super) fn group_of(from: &CrewNoteFrom) -> Option<String> {
 
 /// What is in `now` and was not in `was` was learned in `groups`. It stays with
 /// the groups of a line that is gone too when both are the same note: other
-/// words, or only another date, take nothing out of a group.
+/// words take nothing out of a group. A line with the words of an earlier one
+/// and only another date stays where that was, so it goes into no group either.
 fn learn(known: &mut Known, was: &str, now: &str, groups: &[String]) {
     let was: HashSet<&str> = lines(was).into_iter().collect();
     let now: HashSet<&str> = lines(now).into_iter().collect();
+    let mut everywhere: HashSet<String> = HashSet::new();
+    let mut dated: HashMap<String, Vec<String>> = HashMap::new();
     let mut gone: HashMap<String, Vec<String>> = HashMap::new();
-    for line in was.difference(&now) {
+    for line in &was {
         let Some(learned_in) = known.get(&digest(line)) else {
+            everywhere.insert(words(line));
             continue;
         };
+        if now.contains(line) {
+            continue;
+        }
+        let same = dated.entry(words(line)).or_default();
+        same.extend_from_slice(learned_in);
         for name in names(line) {
             gone.entry(name).or_default().extend_from_slice(learned_in);
         }
@@ -103,6 +122,14 @@ fn learn(known: &mut Known, was: &str, now: &str, groups: &[String]) {
     for line in now.difference(&was) {
         let digest = digest(line);
         let mut learned_in = known.remove(&digest).unwrap_or_default();
+        let words = words(line);
+        if everywhere.contains(&words) {
+            continue;
+        }
+        if let Some(same) = dated.get(&words).cloned() {
+            add(known, digest, same);
+            continue;
+        }
         learned_in.extend_from_slice(groups);
         for from in names(line).iter().filter_map(|name| gone.get(name)) {
             learned_in.extend_from_slice(from);
@@ -115,7 +142,7 @@ impl Watch {
     /// The groups a line can come from that was written since the notes were
     /// last read. When two chats worked it can be of either, so what one of
     /// them keeps to itself is kept.
-    fn groups(&self) -> Vec<String> {
+    pub(super) fn groups(&self) -> Vec<String> {
         let works = self.works.values();
         let working = works.filter_map(|work| group_of(&work.from));
         working.chain(self.lost_in.iter().cloned()).collect()
@@ -128,34 +155,55 @@ impl Held {
     pub(super) fn learned(&self, hire: &Hire, text: &str) -> Known {
         let mut all = self.saved.learned.iter().flatten();
         let known = all.find(|learned| learned.is_of(hire));
-        let mut known = known.map_or_else(Known::new, |learned| learned.lines.clone());
-        if let Some(watch) = self.watched.get(hire) {
-            if let Some(was) = &watch.notes {
-                learn(&mut known, was, text, &watch.groups());
-            }
+        let mut known = known.map_or_else(Known::new, |learned| {
+            let mut known = learned.lines.clone();
+            known.extend(learned.removed.clone());
+            known
+        });
+        let watch = self.watched.get(hire);
+        if let Some((watch, was)) = watch.and_then(|watch| Some((watch, watch.notes.as_ref()?))) {
+            learn(&mut known, was, text, &watch.groups());
+        } else if let Some(work) = self.saved.at_work.iter().find(|work| work.is_of(hire)) {
+            work.learn(&mut known, text);
         }
         known
+    }
+
+    /// The host wrote `text` as the notes of `hire`.
+    pub(super) fn reads(&mut self, hire: &Hire, text: &str) {
+        let known = self.learned(hire, text);
+        self.keep_learned(hire, text, known);
     }
 
     /// Keeps `known` for the notes `text`, without the lines that are neither
     /// in them nor in a change that can bring them back. Answers whether that
     /// is something new.
-    pub(super) fn keep_learned(&mut self, hire: &Hire, text: &str, mut known: Known) -> bool {
-        if !known.is_empty() {
-            let mut used: HashSet<String> = lines(text).into_iter().map(digest).collect();
-            for row in self.saved.changes.iter().filter(|row| row.is_of(hire)) {
-                let of = [&row.before, &row.after];
-                used.extend(of.into_iter().flatten().map(|line| line.digest.clone()));
-            }
-            known.retain(|digest, _| used.contains(digest));
+    pub(super) fn keep_learned(&mut self, hire: &Hire, text: &str, known: Known) -> bool {
+        let mut used: HashSet<String> = lines(text).into_iter().map(digest).collect();
+        let mut secret = HashSet::new();
+        for row in self.saved.changes.iter().filter(|row| row.is_of(hire)) {
+            let all = if row.secret { &mut secret } else { &mut used };
+            let of = [&row.before, &row.after];
+            all.extend(of.into_iter().flatten().map(|line| line.digest.clone()));
         }
+        let (lines, others): (Known, Known) = known
+            .into_iter()
+            .partition(|(digest, _)| used.contains(digest));
+        let removed: Known = others
+            .into_iter()
+            .filter(|(digest, _)| secret.contains(digest))
+            .collect();
         let all = self.saved.learned.get_or_insert_with(Vec::new);
         let was = all.iter().find(|learned| learned.is_of(hire));
-        if was.map_or(known.is_empty(), |was| was.lines == known) {
-            return false;
+        let is_same = was.map_or(lines.is_empty() && removed.is_empty(), |was| {
+            was.lines == lines && was.removed == removed
+        });
+        if !is_same {
+            let learned = put(all, hire);
+            learned.lines = lines;
+            learned.removed = removed;
         }
-        *put(all, hire) = known;
-        true
+        !is_same
     }
 
     /// `row` as a client gets it now.
@@ -205,6 +253,13 @@ impl Held {
             return None;
         }
         Some(self.anew(|held| held.saved.groups.follow(crew)))
+    }
+}
+
+impl Remembered {
+    /// Which groups keep to themselves, for whatever else a member learns.
+    pub(in crate::crew) fn groups(&self) -> Groups {
+        self.held.lock().saved.groups.clone()
     }
 }
 

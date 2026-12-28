@@ -203,7 +203,8 @@ fn a_group_can_keep_what_happens_in_it_to_itself() {
     frame(&mut s, &json!([shop(json!({"keepsToItself": false}))]));
     let mut rt = runtime_with(s, DESKTOP);
     assert!(says(&rt, "Teammates may bring this up in their own chat"));
-    assert!(tells(&rt, "On again, earlier work counts too."));
+    let note = "Troupe tells them there what they did here. Off, it tells them neither that nor what they learned here. On again, earlier work counts too.";
+    assert!(says(&rt, note), "a teammate can still open its own file");
     tap(&mut rt, "crew-group-told");
     let sent = calls(&rt.state, "crew_group_upsert");
     assert_eq!(sent.len(), 1);

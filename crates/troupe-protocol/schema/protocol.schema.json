@@ -652,6 +652,10 @@
           },
           "type": "array"
         },
+        "readOnly": {
+          "description": "`true` when the host cannot read the record of its skills, or a newer\nTroupe wrote it: the member has skills that are not listed here, and\neach change is refused with `CREW_READ_ONLY`.",
+          "type": "boolean"
+        },
         "skills": {
           "description": "The oldest first.",
           "items": {
@@ -1026,6 +1030,10 @@
           },
           "type": "array"
         },
+        "fileHash": {
+          "description": "Which bytes of its file that is, for `seen` of `crew_skill_file`. With\n`fileChanged`, unless something stands there that is no file.",
+          "type": "string"
+        },
         "fileText": {
           "description": "What its file says. Only with `fileChanged`, and only when it can be\nread as text.",
           "type": "string"
@@ -1071,6 +1079,10 @@
         "memberId": {
           "type": "string"
         },
+        "seen": {
+          "description": "The `fileHash` of the [`CrewSkillDetail`] the person looked at. When it\nis another one by now nothing is done, and the answer is `changedSince`\nwith the skill as it is now.",
+          "type": "string"
+        },
         "skillId": {
           "type": "string"
         },
@@ -1104,7 +1116,7 @@
       "description": "A skill, or a change of one, that a member suggests: an entry of `offers`,\nand the reply to `crew_skill_answer`.",
       "properties": {
         "added": {
-          "description": "The lines that are not in the skill it changes.",
+          "description": "The lines that are not in the skill it changes. Empty once it is closed,\nlike `removed`.",
           "items": {
             "type": "string"
           },
@@ -1192,7 +1204,7 @@
       "properties": {
         "current": {
           "$ref": "#/$defs/CrewSkillDetail",
-          "description": "The skill as it is now, with `changedSince` on `crew_skill_write`."
+          "description": "The skill as it is now, with `changedSince` on `crew_skill_write` and\n`crew_skill_file`."
         },
         "field": {
           "description": "The field of [`CrewSkillFields`] it is about.",
@@ -1309,8 +1321,17 @@
       "type": "object"
     },
     "CrewSkillWhy": {
-      "description": "Why the host asks before it saves what a member wants to keep.",
-      "enum": ["ownIdea", "yourLine", "newAddress", "afterUndo", "privateGroup", "unknown"],
+      "description": "Why the host asks before it saves what a member wants to keep. `tooManyOn`:\nit is a new one and as many are on as can be. `secondToday`: the member\nlearned a new one in this chat today already.",
+      "enum": [
+        "ownIdea",
+        "yourLine",
+        "newAddress",
+        "afterUndo",
+        "privateGroup",
+        "tooManyOn",
+        "secondToday",
+        "unknown"
+      ],
       "type": "string"
     },
     "CrewSkillWritePayload": {

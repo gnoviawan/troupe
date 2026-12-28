@@ -62,9 +62,8 @@ fn render(slug: &str, text: &CrewSkillText) -> String {
 /// The skill in a file that somebody may have changed by hand. `None` when it
 /// holds something that a skill has no place for: nothing is dropped unseen.
 fn parse(content: &str) -> Option<CrewSkillFields> {
-    let (front, body) = parse_skill_md(content).ok()?;
-    let mut name = front.get("name").cloned().unwrap_or_default();
-    let mut when = front.get("description").cloned().unwrap_or_default();
+    let (_, body) = parse_skill_md(content).ok()?;
+    let (mut name, mut when) = (String::new(), String::new());
     let mut lists: [Vec<String>; 2] = [Vec::new(), Vec::new()];
     let mut list = None;
     for line in body.lines().map(str::trim).filter(|line| !line.is_empty()) {
@@ -110,6 +109,24 @@ fn item(line: &str) -> Option<&str> {
     })
 }
 
+impl OnDisk {
+    /// Which bytes it holds, if it is a file.
+    pub(super) fn hash(&self) -> Option<String> {
+        match self {
+            Self::Holds(bytes) => Some(hash(bytes)),
+            Self::Missing | Self::Odd(_) => None,
+        }
+    }
+
+    /// What the file says, to show it.
+    pub(super) fn text(self) -> Option<String> {
+        match self {
+            Self::Holds(bytes) if bytes.len() <= MAX_FILE_BYTES => String::from_utf8(bytes).ok(),
+            _ => None,
+        }
+    }
+}
+
 /// The skill in what a file holds.
 pub(super) fn read(bytes: &[u8]) -> Option<CrewSkillFields> {
     if bytes.len() > MAX_FILE_BYTES {
@@ -123,8 +140,8 @@ pub(super) fn read(bytes: &[u8]) -> Option<CrewSkillFields> {
 /// letters.
 fn slug_of(name: &str) -> String {
     let mut slug = String::new();
-    // Room for the number of a second one.
-    for c in name.to_lowercase().chars().take(MAX_ID_CHARS - 4) {
+    // Room for a dash and the start of an id.
+    for c in name.to_lowercase().chars().take(MAX_ID_CHARS - 9) {
         if c.is_ascii_alphanumeric() {
             slug.push(c);
         } else if !slug.is_empty() && !slug.ends_with('-') {
@@ -170,14 +187,6 @@ impl CrewHomes {
         }
     }
 
-    /// What the changed file says, to show it.
-    pub(super) fn skill_file_text(&self, id: &MemberId, slug: &str) -> Option<String> {
-        match self.skill_on_disk(id, slug) {
-            OnDisk::Holds(bytes) if bytes.len() <= MAX_FILE_BYTES => String::from_utf8(bytes).ok(),
-            _ => None,
-        }
-    }
-
     fn write_skill(&self, id: &MemberId, slug: &str, text: &str) -> io::Result<()> {
         let home = self.removable_home(id)?;
         let skills = made(&home.join(SKILLS_DIR), &home)?;
@@ -186,7 +195,7 @@ impl CrewHomes {
     }
 
     /// Removes the file of a skill, and its folder when nothing else is in it.
-    pub(super) fn remove_skill_file(&self, id: &MemberId, slug: &str) -> io::Result<()> {
+    fn remove_skill_file(&self, id: &MemberId, slug: &str) -> io::Result<()> {
         let Some(folder) = self.skill_folder(id, slug)? else {
             return Ok(());
         };
@@ -211,12 +220,13 @@ impl CrewHomes {
                 };
                 is_there || book.skills.iter().any(|skill| skill.slug == slug)
             };
-            let numbered = (2..).map(|number| format!("{wanted}-{number}"));
-            let slug = std::iter::once(wanted.clone())
-                .chain(numbered.take(MAX_SKILLS * 2))
-                .find(|slug| !is_taken(slug));
+            let is_taken = is_taken(&wanted);
             let skill = &mut book.skills[at];
-            let slug = slug.unwrap_or_else(|| format!("skill-{}", &skill.id[..8]));
+            let slug = if is_taken {
+                format!("{wanted}-{}", &skill.id[..8])
+            } else {
+                wanted
+            };
             // The record is saved first, so it says what will be written.
             skill.file_hash = Some(hash(render(&slug, &skill.text).as_bytes()));
             skill.slug = slug;
@@ -224,24 +234,48 @@ impl CrewHomes {
     }
 
     /// Makes the files say what `book` says, but leaves alone what somebody else
-    /// wrote: that is only marked. `before` is the record until now.
-    pub(super) fn settle_skills(&self, id: &MemberId, before: &Book, book: &mut Book) {
-        for gone in &before.skills {
-            if book.skill(&gone.id).is_ok() {
-                continue;
-            }
-            let OnDisk::Holds(bytes) = self.skill_on_disk(id, &gone.slug) else {
-                continue;
-            };
-            if gone.file_hash.as_deref() != Some(hash(&bytes).as_str()) {
-                log::info!("[crew] a skill file of {id} stays: it is not as we wrote it");
-            } else if let Err(error) = self.remove_skill_file(id, &gone.slug) {
-                log::warn!("[crew] a skill file of {id} stays: {error}");
+    /// wrote: that is only marked. A deleted skill keeps the name of its folder
+    /// until its file is gone or is somebody else's, so a host that stopped
+    /// before that goes on with it.
+    pub(super) fn settle_skills(&self, id: &MemberId, book: &mut Book) {
+        let words = book.changes.iter_mut().flat_map(|change| &mut change.words);
+        for gone in words.flat_map(|words| &mut words.aside) {
+            let has_folder = |skill: &Skill| skill.slug == gone.slug;
+            if gone.slug.is_empty()
+                || book.skills.iter().any(has_folder)
+                || self.clear_away(id, gone)
+            {
+                gone.slug.clear();
             }
         }
         for skill in &mut book.skills {
             self.settle(id, skill);
         }
+    }
+
+    /// Removes the file of a deleted skill if the host wrote it. Answers whether
+    /// there is nothing left to do.
+    fn clear_away(&self, id: &MemberId, gone: &Skill) -> bool {
+        let OnDisk::Holds(bytes) = self.skill_on_disk(id, &gone.slug) else {
+            return true;
+        };
+        let found = hash(&bytes);
+        // The host may have stopped before it saved what it wrote last.
+        let last = hash(render(&gone.slug, &gone.text).as_bytes());
+        if !gone
+            .file_hash
+            .as_ref()
+            .is_some_and(|was| found == *was || found == last)
+        {
+            log::info!("[crew] a skill file of {id} stays: it is not as we wrote it");
+            return true;
+        }
+        let removed = self.remove_skill_file(id, &gone.slug);
+        // Only the kind: the path has the name of the skill.
+        if let Err(error) = &removed {
+            log::warn!("[crew] a skill file of {id} stays: {}", error.kind());
+        }
+        removed.is_ok()
     }
 
     fn settle(&self, id: &MemberId, skill: &mut Skill) {
@@ -259,7 +293,10 @@ impl CrewHomes {
                 found == wanted
             }
             OnDisk::Odd(error) => {
-                log::warn!("[crew] a skill file of {id} cannot be read: {error}");
+                log::warn!(
+                    "[crew] a skill file of {id} cannot be read: {}",
+                    error.kind()
+                );
                 skill.file_changed = true;
                 return;
             }
@@ -268,7 +305,10 @@ impl CrewHomes {
         if !is_written {
             if let Err(error) = self.write_skill(id, &skill.slug, &ours) {
                 // The next look writes it.
-                log::warn!("[crew] a skill file of {id} was not written: {error}");
+                log::warn!(
+                    "[crew] a skill file of {id} was not written: {}",
+                    error.kind()
+                );
                 return;
             }
         }
@@ -313,19 +353,6 @@ impl CrewHomes {
         }
         slugs.sort();
         Ok(slugs)
-    }
-
-    /// The person looked at the changed file and it may be written over.
-    /// Something there that is no file goes at once.
-    pub(super) fn give_up_file(&self, id: &MemberId, skill: &mut Skill) -> io::Result<()> {
-        match self.skill_on_disk(id, &skill.slug) {
-            OnDisk::Missing => Ok(()),
-            OnDisk::Holds(bytes) => {
-                skill.file_hash = Some(hash(&bytes));
-                Ok(())
-            }
-            OnDisk::Odd(_) => self.remove_skill_file(id, &skill.slug),
-        }
     }
 }
 

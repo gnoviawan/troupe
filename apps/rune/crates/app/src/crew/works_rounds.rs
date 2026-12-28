@@ -1,0 +1,157 @@
+//! The rounds of a job in the talk. A round is a turn that the host began, so its opening words are
+//! the host's, and the card says the same. The earlier rounds stand behind one row of the card and
+//! take no room until that is opened. Then they stand where they were said, drawn as every answer
+//! is. What a person wrote between two rounds is never folded away.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use model::acp::types::{ChatMessage, Role};
+use model::crew_posts;
+use model::crew_rooms::{Item, Reading, Room, Turn};
+use model::crew_works as works;
+use rune::{El, el, icon, text};
+use theme::Tokens;
+use theme::icons as i;
+use troupe_protocol::ws::CrewWork;
+use ui::chat::folds::Folds;
+
+use super::group_runs;
+use super::works_card::{Card, MARK};
+use crate::State;
+
+fn key(id: &str) -> String {
+    format!("crew-work-earlier-{id}")
+}
+
+impl Card<'_> {
+    /// "What Bima did · 6 earlier rounds", which opens them. None when there are none.
+    pub fn earlier(&self) -> Option<El> {
+        let c = &self.look.t.colors;
+        let count = match works::earlier(self.work).len() {
+            0 => return None,
+            1 => "1 earlier round".to_owned(),
+            n => format!("{n} earlier rounds"),
+        };
+        let words = format!("What {} did · {count}", self.name);
+        let key = key(&self.work.id);
+        let open = self.s.session.chat.reader.is_tool_open(&key);
+        let line = text(words.clone()).font(self.look.body(400.0)).color(c.muted_foreground);
+        let line = self.row(icon(&i::HISTORY, MARK).color(c.muted_foreground), line, self.arrow(open));
+        Some(self.opens(line, key, open).label(words))
+    }
+}
+
+/// The rounds that the cards of `chat` fold away now, by the chat's own ids of their turns.
+fn folded<'a>(s: &'a State, chat: &str) -> BTreeSet<&'a str> {
+    let closed = |id: &str| !s.session.chat.reader.is_tool_open(&key(id));
+    let works = s.crew_ui.works.list.all().iter().filter(|work| work.chat_id == chat && closed(&work.id));
+    works.flat_map(works::earlier).map(String::as_str).collect()
+}
+
+/// What gives the cards of jobs, and the talk under them, another height.
+pub(super) fn shapes(s: &State) -> String {
+    let open = |id: &str| s.session.chat.reader.is_tool_open(&key(id));
+    let shape = |work: &CrewWork| {
+        let (halt, rounds) = ((work.state, work.why, work.parts.len()), works::earlier(work).len());
+        format!("{} {halt:?} {rounds} {}\n", work.id, open(&work.id))
+    };
+    s.crew_ui.works.list.all().iter().map(shape).collect()
+}
+
+/// The rounds in a chat whose messages are `shown`.
+#[derive(Default)]
+pub(super) struct Rounds {
+    /// The first messages of all rounds: the host's words.
+    begins: BTreeSet<usize>,
+    /// Of each round that is folded away, the first message and the last.
+    folds: BTreeMap<usize, usize>,
+}
+
+impl Rounds {
+    pub fn of(s: &State, chat: &str, shown: &[&ChatMessage]) -> Self {
+        let works = s.crew_ui.works.list.all().iter().filter(|work| work.chat_id == chat);
+        let all: BTreeSet<&str> = works.flat_map(|work| &work.round_turns).map(String::as_str).collect();
+        let mut out = Self::default();
+        if all.is_empty() {
+            return out;
+        }
+        let folded = folded(s, chat);
+        let mut open = None;
+        for (n, message) in shown.iter().enumerate() {
+            // A notice after a limit goes on with the round it interrupted.
+            if message.role == Role::User && crew_posts::notice(&message.id, &group_runs::words(message)).is_none() {
+                let turn = crew_posts::turn_id(&message.id).filter(|turn| all.contains(turn.as_str()));
+                open = turn.as_deref().filter(|turn| folded.contains(turn)).map(|_| n);
+                if turn.is_some() {
+                    out.begins.insert(n);
+                }
+            }
+            if let Some(first) = open {
+                out.folds.insert(first, n);
+            }
+        }
+        out
+    }
+
+    /// The last message of the folded round that begins with message `n`.
+    pub fn folds(&self, n: usize) -> Option<usize> {
+        self.folds.get(&n).copied()
+    }
+
+    /// Whether message `n` is the host's opening of a round.
+    pub fn begins(&self, n: usize) -> bool {
+        self.begins.contains(&n)
+    }
+}
+
+/// What Code's transcript leaves out of a teammate's chat: what was said in a group, as one line for
+/// each run, and the rounds that a card folds away, which have their row there.
+pub(crate) fn chat_folds(s: &State, session: &str) -> Option<Folds<State>> {
+    let groups = group_runs::folds(s, session);
+    // A chat that is only to read shows all of it.
+    if s.crew_chat_member(session).is_none() || s.crew.only_to_read(session) {
+        return groups;
+    }
+    let messages = s.session.chat.acp.messages.get(session).map_or(&[][..], Vec::as_slice);
+    let shown: Vec<&ChatMessage> = messages.iter().filter(|m| model::crew::simple_message(&m.role)).collect();
+    let rounds = Rounds::of(s, session, &shown);
+    if rounds.begins.is_empty() {
+        return groups;
+    }
+    let (mut runs, line) = groups.map_or_else(|| (Vec::new(), None), |groups| (groups.runs.to_vec(), Some(groups.line)));
+    runs.extend(rounds.folds.iter().map(|(first, last)| group_runs::asked(&shown[*first..=*last])));
+    let quiet: BTreeSet<String> = rounds.begins.iter().map(|n| shown[*n].id.clone()).collect();
+    let quiet = Rc::new(quiet);
+    let rounds = quiet.clone();
+    let line = move |s: &State, t: &'static Tokens, id: &str, active: bool, phone: bool| match &line {
+        Some(line) if !rounds.contains(id) => line(s, t, id, active, phone),
+        _ => el(),
+    };
+    Some(Folds { runs: Rc::new(runs), quiet, line: Rc::new(line) })
+}
+
+/// Leave the rounds that a card folds away out of a group's conversation, and what was handed on in
+/// them. Work that still goes on or waits for the person stays.
+pub(super) fn leave_out(s: &State, room: &Room, reading: &mut Reading<'_>) {
+    let chats: BTreeSet<&str> = room.turns().filter_map(|turn| turn.chat_id.as_deref()).collect();
+    let folded: BTreeSet<&str> = chats.iter().flat_map(|chat| folded(s, chat)).collect();
+    if folded.is_empty() {
+        return;
+    }
+    let mut oldest_first: Vec<&Turn> = room.turns().collect();
+    oldest_first.sort_by_key(|turn| (turn.created_at, turn.seq));
+    let mut out: BTreeSet<&str> = BTreeSet::new();
+    for turn in oldest_first {
+        let is_round = turn.chat_turn_id.as_deref().is_some_and(|own| folded.contains(own));
+        if is_round || turn.from_turn_id.as_deref().is_some_and(|from| out.contains(from)) {
+            out.insert(&turn.id);
+        }
+    }
+    let stays = |turn: &Turn| !out.contains(turn.id.as_str()) || turn.open() || s.turn_needs(turn);
+    reading.items.retain(|item| match item {
+        Item::Message(_) => true,
+        Item::Turn(turn) => stays(turn),
+        Item::Chain { cap, turns, .. } => stays(cap) || turns.iter().any(|turn| stays(turn)),
+    });
+}

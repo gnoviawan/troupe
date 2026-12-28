@@ -17,6 +17,7 @@ fn notes(lines: &[&str]) -> Option<Notes> {
         text: lines.iter().map(|line| format!("{line}\n")).collect(),
         truncated: false,
         left_out: Vec::new(),
+        learns: true,
     })
 }
 
@@ -34,6 +35,7 @@ fn raka(role: &str, lines: &[String]) -> Briefing {
         member: MemberId::parse("raka").unwrap(),
         role: Some(role.to_string()),
         notes: notes(&lines),
+        skills: None,
         place: None,
     }
 }
@@ -67,6 +69,34 @@ fn only_what_changed_is_told() {
     let mut moved = before.clone();
     moved.place = Some("<troupe-place>Shop</troupe-place>".to_string());
     assert_eq!(then(&before, &moved), "<troupe-place>Shop</troupe-place>");
+}
+
+#[test]
+fn the_skills_are_told_once_and_again_when_they_changed() {
+    let with = |skills: Option<&str>| {
+        let mut now = raka("", &many(&[]));
+        now.skills = skills.map(str::to_string);
+        now
+    };
+    let (none, one, two) = (with(None), with(Some("<one>")), with(Some("<two>")));
+    assert!(one.whole().contains("<one>"));
+    assert_eq!(then(&one, &one), "");
+    assert_eq!(then(&one, &two), "<two>");
+    assert_eq!(then(&none, &none), "");
+    assert!(!none.whole().contains("skills"), "nothing to say");
+    let gone = then(&one, &none);
+    assert!(gone.contains("You have no skills any more."), "{gone}");
+}
+
+#[test]
+fn how_work_is_done_is_a_note_only_for_a_member_that_learns_no_skills() {
+    let learns = raka("", &many(&[]));
+    let mut does_not = learns.clone();
+    does_not.notes.as_mut().unwrap().learns = false;
+    let is_a_note = |told: &str| told.contains("how the user wants things done");
+    assert!(!is_a_note(&learns.whole()));
+    assert!(is_a_note(&does_not.whole()));
+    assert!(is_a_note(&then(&learns, &does_not)), "the switch was moved");
 }
 
 #[test]
@@ -134,6 +164,11 @@ fn a_note_that_is_left_out_by_now_is_not_named() {
     assert!(!told.contains("a1") && !told.contains("Friday"), "{told}");
     assert_eq!(then(&after, &after), "", "once is enough");
     assert!(after.whole().contains(LEFT_OUT));
+    assert!(before.whole().contains("read ROLE.md and MEMORY.md again"));
+    assert!(
+        after.whole().contains("read ROLE.md again") && !after.whole().contains("MEMORY.md again"),
+        "nothing sends it to the lines that are left out"
+    );
     assert!(!after.whole().contains("Friday"));
 
     let mut more = after.clone();

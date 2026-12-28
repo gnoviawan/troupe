@@ -29,6 +29,9 @@ use crate::web::WsRelaySink;
 #[path = "prompt_turn_told_tests.rs"]
 mod told_tests;
 
+#[path = "prompt_turn_learned_tests.rs"]
+mod learned_tests;
+
 #[path = "prompt_turn_remembered_tests.rs"]
 mod remembered_tests;
 

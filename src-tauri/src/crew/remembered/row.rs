@@ -9,7 +9,7 @@ use super::lines::Line;
 
 /// How long a person can put back what that person took out. After that the
 /// words are nowhere, as someone who removes a note expects.
-pub(super) const WAY_BACK_MS: u64 = 24 * 60 * 60 * 1000;
+pub(in crate::crew) const WAY_BACK_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// One change of one note.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

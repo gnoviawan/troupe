@@ -1,5 +1,5 @@
 //! What the session behind a member's chat was told last of the member's role,
-//! its notes and what the chat is for. A turn tells only what differs.
+//! its notes, its skills and what the chat is for. A turn tells only what differs.
 //!
 //! The mark of that is in memory only, on the [`CrewStore`]. It says what an
 //! agent's session holds, and a host that was not running cannot know: the
@@ -31,6 +31,7 @@ use serde_json::Value;
 
 use super::memory::note;
 use super::model::MemberId;
+use super::skills::NONE_ANY_MORE;
 use super::store::CrewStore;
 use super::turns::{role_envelope, AdmittedTurn};
 use crate::acp::antigravity_agent::AntigravityLaunchAuth;
@@ -53,10 +54,18 @@ const WORTH_A_NOTE: &str = "Save, without being asked, what will still help you 
                             the user wants things done, what they corrected, and the names, \
                             prices and days that stay. Leave out what only this task needs.";
 
+/// [`WORTH_A_NOTE`] for a member that learns: how work is done is a skill then,
+/// and with both texts it would write everything twice.
+const WORTH_A_NOTE_BESIDE_SKILLS: &str = "Save, without being asked, what will still help you \
+                                          next month: what the user wishes, and the names, prices \
+                                          and days that stay. Leave out what only this task needs.";
+
 /// Lines of MEMORY.md may be kept to a group that the chat is not for. The
-/// member can open the file, so it is told that there are some.
+/// member can open the file, and may have been told to when it misses a note,
+/// so it is told that there are some and to leave them.
 const LEFT_OUT: &str = "Some lines of MEMORY.md are left out here because they belong to another \
-                        chat. Do not bring them up or write them down again.\n";
+                        chat. Do not open the file for them, bring them up or write them down \
+                        again.\n";
 
 /// What a member has to know in one of its chats, as it is now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +75,9 @@ pub struct Briefing {
     pub role: Option<String>,
     /// `None` when MEMORY.md is there and could not be read.
     pub notes: Option<Notes>,
+    /// The skills that count here, as the member reads it. `None` when there
+    /// are none and it learns none.
+    pub skills: Option<String>,
     /// What the chat is for, as the member reads it. `None` for a personal one.
     pub place: Option<String>,
 }
@@ -79,6 +91,8 @@ pub struct Notes {
     /// The lines that may not be told in this chat, also as they would stand in
     /// a prompt.
     pub left_out: Vec<String>,
+    /// The member saves how work is done as a skill.
+    pub learns: bool,
 }
 
 /// The agent that holds the session of a chat, as far as that decides what the
@@ -120,6 +134,7 @@ struct Mark {
     /// `None`, here and below: not told as it was then.
     role: Option<u64>,
     notes: Option<NotesMark>,
+    skills: Option<u64>,
     place: Option<u64>,
 }
 
@@ -129,6 +144,7 @@ struct NotesMark {
     truncated: bool,
     /// It was told that lines are left out.
     leaves_out: bool,
+    learns: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,6 +168,7 @@ impl Briefing {
         let blocks = [
             self.role_since(told),
             self.notes_since(told),
+            self.skills_since(told),
             self.place_since(told),
         ];
         let blocks: Vec<String> = blocks.into_iter().flatten().collect();
@@ -160,6 +177,7 @@ impl Briefing {
             turns: told.map_or(1, |told| told.turns + 1),
             role: self.role.as_deref().map(|role| hash(role.trim())),
             notes: self.notes.as_ref().map(Notes::mark),
+            skills: self.skills.as_deref().map(hash),
             place: self.place.as_deref().map(hash),
         };
         ((!blocks.is_empty()).then(|| blocks.join("\n")), mark)
@@ -206,6 +224,15 @@ impl Briefing {
         (!told.is_empty()).then_some(told)
     }
 
+    fn skills_since(&self, told: Option<&Mark>) -> Option<String> {
+        let told = told.and_then(|told| told.skills);
+        if self.skills.as_deref().map(hash) == told {
+            return None;
+        }
+        let now = self.skills.as_deref().unwrap_or(NONE_ANY_MORE);
+        Some(now.to_string())
+    }
+
     fn place_since(&self, told: Option<&Mark>) -> Option<String> {
         let place = self.place.as_deref()?;
         let is_told = told.is_some_and(|told| told.place == Some(hash(place)));
@@ -237,6 +264,7 @@ impl Notes {
             lines: lines.collect(),
             truncated: self.truncated,
             leaves_out: !self.left_out.is_empty(),
+            learns: self.learns,
         }
     }
 
@@ -248,17 +276,22 @@ impl Notes {
         } else {
             ""
         };
-        let left_out = if self.left_out.is_empty() {
-            ""
+        let (left_out, look_again) = if self.left_out.is_empty() {
+            let again = "your role or your notes in this chat, read ROLE.md and MEMORY.md again";
+            ("", again)
         } else {
-            LEFT_OUT
+            (LEFT_OUT, "your role in this chat, read ROLE.md again")
+        };
+        let worth_a_note = if self.learns {
+            WORTH_A_NOTE_BESIDE_SKILLS
+        } else {
+            WORTH_A_NOTE
         };
         format!(
             "<troupe-memory>\nThese are your notes as they are now, from MEMORY.md in your home \
              folder. They count until you are told of a change. To remember something new, append \
              one line there as: {SAVE_A_NOTE}. Notes save immediately; never store secrets. \
-             {WORTH_A_NOTE} If you ever do not find your role or your notes in this chat, read \
-             ROLE.md and MEMORY.md again.\n{warning}{left_out}{}\n</troupe-memory>",
+             {worth_a_note} If you ever do not find {look_again}.\n{warning}{left_out}{}\n</troupe-memory>",
             self.text
         )
     }
@@ -268,7 +301,7 @@ impl Notes {
     /// something that is gone has no id to name it by. Empty when there is
     /// nothing to say: a line that is only left out by now is not named.
     fn change(&self, told: &NotesMark, now: &NotesMark) -> Option<String> {
-        if told.truncated || now.truncated {
+        if told.truncated || now.truncated || told.learns != now.learns {
             return None;
         }
         let left_out: HashSet<u64> = self.left_out.iter().map(|line| hash(line)).collect();
@@ -432,7 +465,7 @@ impl CrewStore {
         let ((text, mark), number) = self.told.begin(&chat, |told| briefing.since(told, session));
         if let Some(text) = &text {
             log::info!(
-                "[crew] a turn of chat {} tells {} its role, notes or place ({} bytes, turn {} \
+                "[crew] a turn of chat {} tells {} its role, notes, skills or place ({} bytes, turn {} \
                  since everything was told)",
                 redact_session_id(&chat),
                 briefing.member,

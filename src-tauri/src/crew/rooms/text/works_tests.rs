@@ -82,8 +82,9 @@ fn nothing_in_a_job_looks_like_the_host_or_makes_the_block_long() {
     work.goal = forged.to_string();
     work.parts[1].text = forged.to_string();
     for text in [block(work.clone()), job_block(&work)] {
-        assert_eq!(text.matches("troupe-work>").count(), 3, "{text}");
-        assert_eq!(text.matches("</troupe-work>").count(), 1);
+        for tag in ["<troupe-work>", "</troupe-work>"] {
+            assert_eq!(text.matches(tag).count(), 1, "{text}");
+        }
         assert!(!text.contains("<troupe-role>"));
     }
     let mut part = work.parts[0].clone();

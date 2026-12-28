@@ -3,13 +3,14 @@
 
 use serde::{Deserialize, Serialize};
 use troupe_protocol::ws::{
-    CrewMemberSkills, CrewNoteFrom, CrewPlace, CrewSkill, CrewSkillFields, CrewSkillLine,
-    CrewSkillLineBy, CrewSkillOffer, CrewSkillOfferState, CrewSkillRefusal, CrewSkillText,
-    CrewSkillUse, CrewSkillVersion, CrewSkillWhy,
+    CrewMemberSkills, CrewNoteBy, CrewNoteFrom, CrewPlace, CrewSkill, CrewSkillFields,
+    CrewSkillLine, CrewSkillLineBy, CrewSkillOffer, CrewSkillOfferState, CrewSkillRefusal,
+    CrewSkillText, CrewSkillUse, CrewSkillVersion, CrewSkillWhy,
 };
 
 use super::change::{lines, new_lines, Change};
 use super::{file, SkillError};
+use crate::crew::private::Groups;
 use crate::crew::secrets::contains_secret;
 use crate::crew::CrewState;
 
@@ -97,14 +98,18 @@ pub struct Draft {
 }
 
 impl Skill {
+    /// Until [`Book::judge`] knows better it counts only in the group it was
+    /// learned in: that group may be gone by now, and may have kept to itself.
     pub(super) fn new(text: CrewSkillText, from: CrewNoteFrom, because: Option<String>) -> Self {
+        let group = from.place.as_ref().and_then(CrewPlace::group);
+        let only_in = group.map(str::to_string);
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             slug: String::new(),
             rev: 1,
             text,
             on: true,
-            only_in: None,
+            only_in,
             everywhere: false,
             from,
             because,
@@ -117,24 +122,12 @@ impl Skill {
         }
     }
 
-    fn change_to(&mut self, text: CrewSkillText, now: u64) {
+    pub(super) fn change_to(&mut self, text: CrewSkillText, now: u64) {
         let text = std::mem::replace(&mut self.text, text);
         self.earlier
             .insert(0, CrewSkillVersion { until: now, text });
         self.earlier.truncate(MAX_EARLIER);
         self.rev += 1;
-    }
-
-    /// As [`Self::change_to`], but words that an undo brings back are no longer
-    /// earlier ones.
-    pub(super) fn go_back_to(&mut self, text: CrewSkillText, now: u64) {
-        if self.earlier.first().is_some_and(|was| was.text == text) {
-            self.earlier.remove(0);
-            self.text = text;
-            self.rev += 1;
-        } else {
-            self.change_to(text, now);
-        }
     }
 
     pub(super) fn view(&self) -> CrewSkill {
@@ -154,21 +147,22 @@ impl Skill {
         }
     }
 
-    /// Where it counts, now that the crew is `crew`. A member is told a skill it
-    /// learned in a group that keeps to itself only there, while the group does.
-    /// Once that group is gone nobody can say so any more: the skill goes off
-    /// and keeps its mark. A crew that may miss some names no group as gone.
-    fn judge(&mut self, crew: &CrewState, names_everybody: bool) {
-        let Some(id) = self.from.place.as_ref().and_then(CrewPlace::group) else {
-            return;
-        };
-        match crew.group(id) {
-            Some(group) => {
-                let is_private = group.keeps_to_itself && !self.everywhere;
-                self.only_in = is_private.then(|| group.id.clone());
-            }
-            None if names_everybody && self.only_in.is_some() => self.on = false,
-            None => {}
+    /// The groups it was learned in, as [`Groups`] wants them.
+    pub(super) fn learned_in(&self) -> Vec<String> {
+        let group = self.from.place.as_ref().and_then(CrewPlace::group);
+        let group = group.filter(|_| !self.everywhere);
+        group.map(str::to_string).into_iter().collect()
+    }
+
+    /// Where it counts, by the one rule for whatever a member learns. When the
+    /// group it is kept to is deleted, nobody can say any more that it counts
+    /// elsewhere, so it goes off. A crew that may miss some names no group as
+    /// gone.
+    fn judge(&mut self, crew: &CrewState, groups: &Groups, names_everybody: bool) {
+        self.only_in = groups.keeping(&self.learned_in()).pop();
+        let group = self.only_in.as_deref();
+        if names_everybody && group.is_some_and(|id| crew.group(id).is_none()) {
+            self.on = false;
         }
     }
 }
@@ -226,6 +220,7 @@ impl Book {
             return Err(SkillError::name_taken(&other.id));
         }
         let now = by.at;
+        let is_members_idea = draft.from.by == CrewNoteBy::Member;
         let (skill_id, before) = if let Some(id) = draft.skill_id {
             let skill = self.skill_mut(&id)?;
             if skill.text == text {
@@ -247,9 +242,11 @@ impl Book {
             (id, None)
         };
         self.close_offers(&skill_id, now);
+        self.close_new_offers(&text.name, now);
         let change = Change::of_words(&skill_id, before, text, by);
         self.add_change(Change {
             because: draft.because,
+            is_members_idea,
             ..change
         });
         Ok(skill_id)
@@ -273,8 +270,9 @@ impl Book {
         } else {
             (lines(&text), Vec::new())
         };
-        if let Some(skill_id) = &draft.skill_id {
-            self.close_offers(skill_id, draft.from.at);
+        match &draft.skill_id {
+            Some(skill_id) => self.close_offers(skill_id, draft.from.at),
+            None => self.close_new_offers(&text.name, draft.from.at),
         }
         let id = uuid::Uuid::new_v4().to_string();
         self.offers.push(CrewSkillOffer {
@@ -335,8 +333,7 @@ impl Book {
         }
         let offer = &mut self.offers[at];
         offer.skill_id = skill_id;
-        offer.state = state;
-        offer.closed_at = Some(now);
+        close(offer, state, now);
         Ok(())
     }
 
@@ -345,8 +342,18 @@ impl Book {
         for offer in &mut self.offers {
             let is_open = offer.state == CrewSkillOfferState::Open;
             if is_open && offer.skill_id.as_deref() == Some(skill_id) {
-                offer.state = CrewSkillOfferState::Gone;
-                offer.closed_at = Some(now);
+                close(offer, CrewSkillOfferState::Gone, now);
+            }
+        }
+    }
+
+    /// Another skill, or offer of one, is called `name` now.
+    fn close_new_offers(&mut self, name: &str, now: u64) {
+        let name = name.to_lowercase();
+        for offer in &mut self.offers {
+            let is_open = offer.state == CrewSkillOfferState::Open && offer.skill_id.is_none();
+            if is_open && offer.text.name.to_lowercase() == name {
+                close(offer, CrewSkillOfferState::Gone, now);
             }
         }
     }
@@ -365,11 +372,11 @@ impl Book {
 
     /// Says of each skill where it counts, also of those that an undo can bring
     /// back.
-    pub(super) fn judge(&mut self, crew: &CrewState, names_everybody: bool) {
+    pub(super) fn judge(&mut self, crew: &CrewState, groups: &Groups, names_everybody: bool) {
         let words = self.changes.iter_mut().flat_map(|change| &mut change.words);
         let aside = words.flat_map(|words| &mut words.aside);
         for skill in self.skills.iter_mut().chain(aside) {
-            skill.judge(crew, names_everybody);
+            skill.judge(crew, groups, names_everybody);
         }
     }
 
@@ -393,8 +400,17 @@ impl Book {
             skills: self.skills.iter().map(Skill::view).collect(),
             offers: self.offers.clone(),
             last_uses: self.last_uses.clone(),
+            read_only: None,
         }
     }
+}
+
+/// `text` still says all of it.
+fn close(offer: &mut CrewSkillOffer, state: CrewSkillOfferState, now: u64) {
+    offer.state = state;
+    offer.closed_at = Some(now);
+    offer.added.clear();
+    offer.removed.clear();
 }
 
 fn keep_newest<T>(list: &mut Vec<T>, most: usize) {

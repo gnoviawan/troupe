@@ -290,7 +290,7 @@ fn memory_says_where_a_note_counts_and_can_let_it_count_everywhere() {
         tap(&mut rt, "crew-memory-everywhere-note-0");
         let sent = calls(&rt.state, "crew_member_memory_everywhere");
         assert_eq!(sent.len(), 1, "one press, one request");
-        assert_eq!(sent[0].1, json!({"memberId": "mia", "noteId": "note-0"}));
+        assert_eq!(sent[0].1, json!({"memberId": "mia", "noteId": "note-0", "text": "The shop closes at 17:00 on Friday."}));
         assert!(says(&rt, "Only for Shop team, yesterday"), "until the computer did it");
 
         let at = crate::ids::now_ms() as i64 - 24 * 60 * 60 * 1000;
@@ -310,11 +310,11 @@ fn a_note_that_could_not_be_made_to_count_everywhere_stays_and_the_page_says_so(
     let mut rt = drawn(crew::memory_kept_scene, DESKTOP);
     tap(&mut rt, "crew-memory-everywhere-note-0");
     rt.update_if(|s, _| {
-        answer(s, "crew_member_memory_everywhere", Err(("VALIDATION_ERROR", "That note is gone.")));
+        answer(s, "crew_member_memory_everywhere", Err(("CREW_NOTE_CHANGED", "the note is gone or was changed since")));
         true
     });
     redraw(&mut rt);
-    assert!(says(&rt, "Only for Shop team, yesterday") && says(&rt, "That note is gone."));
+    assert!(says(&rt, "Only for Shop team, yesterday") && says(&rt, GONE));
     assert_eq!(calls(&rt.state, "crew_member_memory").len(), 1, "the list may be an old one, so it is read again");
 }
 
