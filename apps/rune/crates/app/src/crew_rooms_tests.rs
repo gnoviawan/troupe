@@ -253,7 +253,30 @@ fn words_typed_while_a_message_goes_out_stay() {
     s.send_group_message("shop-team");
     write(&mut s, " two");
     answer(&mut s, SEND, Ok(json!({"entries": []})));
-    assert_eq!(draft(&s), "one two");
+    assert_eq!(draft(&s), "two", "what was sent is in the group");
+
+    // It was written over, so nobody can say which part of it was sent.
+    s.send_group_message("shop-team");
+    s.crew_ui.rooms.group_mut("shop-team").draft = rune::TextEdit::new("Not two but three").rich();
+    answer(&mut s, SEND, Ok(json!({"entries": []})));
+    assert_eq!(draft(&s), "Not two but three");
+}
+
+#[test]
+fn a_name_typed_while_a_message_goes_out_stays_a_name() {
+    let mut s = scene(crew::group_empty_scene);
+    write(&mut s, "Good morning");
+    s.send_group_message("shop-team");
+    write(&mut s, "\n@bim");
+    s.pick_group_mention("shop-team", "bima");
+    write(&mut s, "can you count?");
+    s.crew_ui.rooms.group_mut("shop-team").draft.set_caret("Good morning\nBima can".len());
+    answer(&mut s, SEND, Ok(json!({"entries": []})));
+    assert_eq!(draft(&s), "Bima can you count?");
+    let group = s.shown_group("shop-team").expect("the group");
+    assert_eq!(s.group_message(&group).1, ["bima"]);
+    let edit = &s.crew_ui.rooms.group("shop-team").expect("the room").draft;
+    assert_eq!((edit.anchor, edit.focus), ("Bima can".len(), "Bima can".len()));
 }
 
 #[test]

@@ -735,12 +735,10 @@ impl State {
                     group.outbox.start_over();
                     return;
                 }
-                // What was typed since stays.
-                if sent == group.draft.text {
-                    group.draft.clear();
-                    group.dismissed = None;
-                    group.highlight = 0;
-                }
+                super::group_drafts::take_out(&mut group.draft, &sent);
+                group.dismissed = None;
+                group.highlight = 0;
+                group.note = None;
                 group.room.changed(&value);
                 self.group_files_went_out(id, &files, value["entries"][0]["id"].as_str());
             }

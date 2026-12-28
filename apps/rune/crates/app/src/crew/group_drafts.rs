@@ -71,6 +71,29 @@ pub(super) fn fill(edit: &mut TextEdit, text: &str, names: &[(Range<usize>, Stri
     edit.set_caret(end);
 }
 
+/// `sent` went out from this field. It leaves, with the space after it, and what was written since
+/// stays with its names. A field that does not begin with it any more is left alone.
+pub(super) fn take_out(edit: &mut TextEdit, sent: &str) {
+    let Some(since) = edit.text.strip_prefix(sent).filter(|_| !sent.is_empty()) else {
+        return;
+    };
+    let since = since.trim_start().to_owned();
+    if since.is_empty() {
+        edit.clear();
+        return;
+    }
+    let gone = edit.text.len() - since.len();
+    let names: Vec<(Range<usize>, String)> =
+        edit.pills().filter(|(at, _)| at.end > gone).map(|(at, id)| (at, id.to_owned())).collect();
+    if names.iter().any(|(at, _)| at.start < gone) {
+        return;
+    }
+    let names: Vec<_> = names.into_iter().map(|(at, id)| (at.start - gone..at.end - gone, id)).collect();
+    let (anchor, focus) = (edit.anchor.saturating_sub(gone), edit.focus.saturating_sub(gone));
+    fill(edit, &since, &names);
+    edit.set_selection(anchor, focus);
+}
+
 /// Put `text` with its names on a line of its own under what is written.
 pub(super) fn append(edit: &mut TextEdit, text: &str, names: &[(Range<usize>, String)]) {
     let end = edit.text.len();
