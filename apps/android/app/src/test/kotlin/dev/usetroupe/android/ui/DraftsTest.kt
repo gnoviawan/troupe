@@ -37,6 +37,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -110,6 +111,15 @@ class DraftsTest {
             .sumOf { folder -> folder.walk().count { it.isFile } }
 
         val field get() = chat.composer.value.draft
+
+        /** What the composer hands back with the words it still heard when it left. */
+        val chatStay get() = chat.composer.value.stay
+        val homeStay get() = launcher.state.value.stay
+
+        fun spoken(words: String, stay: Any?) = on(ComposerEvent.Spoken(words, stay))
+
+        fun spokenHome(words: String, stay: Any?) = then { launcher.onEvent(LauncherEvent.Spoken(words, stay)) }
+
         val homeField get() = launcher.state.value.draft.text
 
         fun then(act: () -> Unit) {
@@ -226,6 +236,112 @@ class DraftsTest {
         assertTrue("the caret went into the word", after.chat.composer.value.menu is InlineMenu.Mention)
         after.typeHome("/revi")
         assertTrue(after.launcher.state.value.menu is InlineMenu.Slash)
+    }
+
+    @Test
+    fun wordsSpokenInAChatThatWasLeftGoBehindItsDraft() = runTest(main.dispatcher) {
+        val app = App(this)
+        app.open("c1")
+        app.type(ComposerDraft("look at", selectionStart = 0, selectionEnd = 4))
+        val first = app.chatStay
+        app.open("c2")
+        app.type("for the other chat")
+        val second = app.chatStay
+        app.spoken("the footer", first)
+        assertEquals("for the other chat", app.field.text)
+        app.open("c1")
+        assertEquals("look at the footer", app.field.text)
+        app.spoken("again", second)
+        assertEquals("look at the footer", app.field.text)
+        assertEquals(emptyList<Any>(), app.ws.submitted)
+        app.passes()
+        app.kill()
+
+        val after = App(this)
+        after.open("c1")
+        assertEquals("look at the footer", after.field.text)
+        after.open("c2")
+        assertEquals("for the other chat again", after.field.text)
+    }
+
+    @Test
+    fun wordsSpokenInTheChatOnScreenAreOnTheDiskAtOnce() = runTest(main.dispatcher) {
+        val app = App(this)
+        app.open("c1")
+        app.type("look at")
+        app.spoken("the footer", app.chatStay)
+        assertEquals("look at the footer", app.field.text)
+        app.kill()
+
+        val after = App(this)
+        after.open("c1")
+        assertEquals("look at the footer", after.field.text)
+    }
+
+    /** Dictation goes on while the chat gets another agent, and its words follow the chat. */
+    @Test
+    fun aChatThatGoesOnUnderANewIdIsTheSameStay() = runTest(main.dispatcher) {
+        val app = App(this)
+        app.open("c2")
+        app.type("look at")
+        val stay = app.chatStay
+        app.continues("c2", "c8")
+        assertSame(stay, app.chatStay)
+        app.spoken("the footer", stay)
+        assertEquals("look at the footer", app.field.text)
+        app.open("c1")
+        app.spoken("now", stay)
+        assertEquals("", app.field.text)
+        app.open("c8")
+        assertEquals("look at the footer now", app.field.text)
+    }
+
+    @Test
+    fun wordsSpokenOnHomeStayWithTheirProject() = runTest(main.dispatcher) {
+        val app = App(this)
+        app.home("p-web")
+        app.typeHome("look at")
+        val web = app.homeStay
+        app.home("p-api")
+        app.spokenHome("the footer", web)
+        assertEquals("", app.homeField)
+        app.home("p-web")
+        assertEquals("look at the footer", app.homeField)
+        app.spokenHome("now", app.homeStay)
+        assertEquals("look at the footer now", app.homeField)
+    }
+
+    @Test
+    fun dictationGoesOnWhenItsOwnDraftGetsAProject() = runTest(main.dispatcher) {
+        val app = App(this)
+        app.home(null)
+        val stay = app.homeStay
+        app.then { app.launcher.turnHome("p-web") }
+        assertSame("the project arrived", stay, app.homeStay)
+        app.then { app.launcher.onEvent(LauncherEvent.PickProject("p-api")) }
+        assertSame("another one was picked for it", stay, app.homeStay)
+        app.spokenHome("fix the build", stay)
+        assertEquals("fix the build", app.homeField)
+        app.home("p-web")
+        assertEquals("", app.homeField)
+    }
+
+    @Test
+    fun wordsSpokenOnHomeStayOnTheirComputer() = runTest(main.dispatcher) {
+        val app = App(this)
+        app.home(null)
+        val stay = app.homeStay
+        app.then {
+            app.sessions.activeHostId.value = Fixtures.HOST_B
+            app.sessions.workspace.value = FakeWorkspace(hostId = Fixtures.HOST_B)
+        }
+        app.spokenHome("fix the build", stay)
+        assertEquals("", app.homeField)
+        app.then {
+            app.sessions.activeHostId.value = Fixtures.HOST_A
+            app.sessions.workspace.value = app.ws
+        }
+        assertEquals("fix the build", app.homeField)
     }
 
     @Test

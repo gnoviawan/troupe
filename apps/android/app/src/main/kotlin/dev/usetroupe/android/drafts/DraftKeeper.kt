@@ -108,6 +108,15 @@ class DraftKeeper(
         _rewritten.emit(key)
     }
 
+    /** Puts [words], which were dictated for [key], behind what is typed there. [host] as in [changed]. */
+    fun spoken(key: DraftKey, words: String, host: String? = null) {
+        scope.launch {
+            val stored = load(key)
+            keep(key, (waiting[key]?.draft ?: stored ?: ComposerDraft()).dictatedBehind(words), host)
+            _rewritten.emit(key)
+        }
+    }
+
     /** The messages of [hostId]'s chats that are on their way or waiting, the oldest first. */
     internal suspend fun sentTo(hostId: String): List<DraftKey.Sent> =
         (stored().keys + waiting.filterValues { !it.draft.isBlank }.keys).filterIsInstance<DraftKey.Sent>()

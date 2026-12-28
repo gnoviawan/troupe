@@ -27,6 +27,7 @@ import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.drafts.DraftKey
+import dev.usetroupe.android.drafts.DraftStay
 import dev.usetroupe.android.drafts.TargetDrafts
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentOption
@@ -130,6 +131,8 @@ private data class LauncherLocal(
     /** The computer whose agents Try again reads now. */
     val readsAgentsOf: String? = null,
     val assist: AssistLocal = AssistLocal(),
+    /** Another one each time the composer turns to another draft. */
+    val stay: DraftStay = DraftStay(),
 ) {
     /** The picks made on [agentId]. A computer without that agent shows another one, which takes none of them. */
     fun picksOn(agentId: String): LaunchPicks = picks?.takeIf { it.agentId == agentId } ?: LaunchPicks(agentId)
@@ -137,6 +140,9 @@ private data class LauncherLocal(
     val field: TargetDrafts.Field get() = TargetDrafts.Field(projectId, draft, hostId)
 
     val ask: AgentAsk get() = AgentAsk(projectId, agentKey, agentPicked)
+
+    /** The composer turns to another draft. What is still dictated is for this one. */
+    fun left() = stay.isOf(field.key, hostId)
 
     /** Shows [draft], which nobody typed here just now. */
     fun showing(draft: ComposerDraft): LauncherLocal = copy(draft = draft, assist = assist.copy(untouched = true))
@@ -244,8 +250,10 @@ class LauncherViewModel(
                 // Without a project the words are for a chat on the computer they were typed for.
                 val leaves = before.projectId == null && before.hostId != null && before.hostId != host
                 if (leaves) targets?.leave()
+                val moves = before.hostId != null && before.hostId != host
+                if (moves) before.left()
                 local.update { l ->
-                    l.copy(hostId = host, draft = if (leaves) ComposerDraft() else l.draft, agentKey = null, agentPicked = false, picks = null, place = PlacePick())
+                    l.copy(hostId = host, stay = if (moves) DraftStay() else l.stay, draft = if (leaves) ComposerDraft() else l.draft, agentKey = null, agentPicked = false, picks = null, place = PlacePick())
                         .let { if (opened) it.recalling(l.projectId) else it }
                 }
             }
@@ -427,6 +435,11 @@ class LauncherViewModel(
         when {
             now == projectId -> Unit
             now == null && targets?.typed == true -> onEvent(LauncherEvent.PickProject(projectId))
+            // Nor have the words that are still dictated.
+            now == null -> local.value.stay.let { stay ->
+                open(projectId)
+                local.update { it.copy(stay = stay) }
+            }
             else -> open(projectId)
         }
     }
@@ -449,12 +462,16 @@ class LauncherViewModel(
         // Words for the composer as it is leave what was picked in it, its worktree too.
         val picked = opened && stays
         opened = true
-        if (!stays) targets?.leave()
+        if (!stays) {
+            targets?.leave()
+            local.value.left()
+        }
         local.update {
             if (picked) return@update it.copy(sheet = null, pickerOpen = false, error = null, savedIn = emptyList(), assist = AssistLocal()).showing(draft(it.draft))
             LauncherLocal(projectId = projectId, hostId = it.hostId, agentKey = it.agentKey, agentPicked = it.agentPicked, picks = it.picks)
                 .recalling(projectId)
                 .showing(draft(if (stays) it.draft else ComposerDraft()))
+                .let { next -> if (stays) next.copy(stay = it.stay) else next }
         }
     }
 
@@ -473,6 +490,7 @@ class LauncherViewModel(
     fun onEvent(event: LauncherEvent) {
         // The first tap took the draft; the state behind a second one can still show it.
         if (event == LauncherEvent.Launch && local.value.draft.isBlank) return
+        if (event is LauncherEvent.Spoken) return onSpoken(event)
         val current = state.value
         val next = current.reduce(event)
         local.update { l ->
@@ -539,6 +557,17 @@ class LauncherViewModel(
                 else -> sessions.workspace.value?.let { ws -> if (ws.agentsUnread.value) readAgents(ws) else viewModelScope.launch { ws.refresh() } }
             }
             else -> Unit
+        }
+    }
+
+    /** The field takes the words while it still has the draft they were spoken for, else that draft does on the disk. */
+    private fun onSpoken(event: LauncherEvent.Spoken) {
+        val stay = event.stay as? DraftStay
+        val key = stay?.key
+        if (stay == null || key == null || stay === local.value.stay) {
+            local.update { it.showing(it.draft.dictatedBehind(event.words)) }
+        } else {
+            drafts?.spoken(key, event.words, stay.host)
         }
     }
 
@@ -783,6 +812,7 @@ class LauncherViewModel(
             projectName = project?.name,
             picker = picker,
             draft = l.draft,
+            stay = l.stay,
             enabled = connected,
             agentReady = entry?.ready == true,
             banner = banner,

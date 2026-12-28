@@ -64,6 +64,7 @@ import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.drafts.Outbox
 import dev.usetroupe.android.drafts.DraftKey
+import dev.usetroupe.android.drafts.DraftStay
 import dev.usetroupe.android.drafts.sameAs
 import dev.usetroupe.android.feature.chat.composer.AddPage
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
@@ -250,7 +251,7 @@ private data class ComposerLocal(
     /** Whose draft [own] is on disk; null until that one has been read. */
     val draftOf: DraftKey? = null,
     /** Another one each time a chat is opened. */
-    val page: Any = Any(),
+    val stay: DraftStay = DraftStay(),
 ) {
     val editing: Boolean get() = setAside != null
 
@@ -977,6 +978,7 @@ class ChatViewModel(
      */
     private suspend fun holdDraft(key: DraftKey, earlier: Flow<List<DraftKey>>) {
         if (drafts == null) return
+        local.value.stay.isOf(key)
         earlier.distinctUntilChanged().collect { names ->
             // A chat that goes on under a new id kept what is on screen under the old one until now.
             val own = drafts.move((names + listOfNotNull(local.value.draftOf)).distinct() - key, key)
@@ -1123,6 +1125,7 @@ class ChatViewModel(
     fun onComposer(event: ComposerEvent) {
         // The first tap took the draft; the state behind a second one can still show it.
         if ((event == ComposerEvent.Send || event == ComposerEvent.Steer) && (local.value.draft.isBlank || chatId.value in local.value.answering)) return
+        if (event is ComposerEvent.Spoken) return onSpoken(event)
         if (event is ComposerEvent.Assist) {
             assistSource.onEvent(event.event)
             (event.event as? AssistEvent.Connectors)?.let { onConnectors(it.event) }
@@ -1221,6 +1224,19 @@ class ChatViewModel(
         }
     }
 
+    /** The field takes the words while it still has the draft they were spoken for, else that draft does on the disk. */
+    private fun onSpoken(event: ComposerEvent.Spoken) {
+        val now = local.value
+        val stay = event.stay as? DraftStay ?: now.stay
+        val key = stay.key
+        if (stay === now.stay && (key == null || now.draftOf != null)) {
+            local.update { it.showing(it.draft.dictatedBehind(event.words)) }
+            keepOwn()
+        } else if (key != null) {
+            drafts?.spoken(key, event.words, stay.host)
+        }
+    }
+
     /**
      * Send. Words typed under a request answer it with no first, so the agent does not wait on, and then go out
      * the way every message does, or into the turn with [steer]. A question with choices only keeps waiting: the
@@ -1231,13 +1247,13 @@ class ChatViewModel(
         val composed = current.draft.prompt(current.assist.skills)
         val refuse = refusal(ws, id, current)
         if (refuse == null || composed !is ComposeResult.Ready) return sendComposed(ws, id, composed, restore = current.draft, steer)
-        val page = local.value.page
+        val stay = local.value.stay
         local.update { it.answersAgain().copy(answering = it.answering + id.value) }
         viewModelScope.launch {
             val refusal = refuse()
             local.update { it.copy(answering = it.answering - id.value) }
             // A chat that was left kept them as its draft, but not the sent message that was being edited.
-            var draft = current.draft.takeIf { local.value.page !== page && refusal != Refusal.Taken }
+            var draft = current.draft.takeIf { local.value.stay !== stay && refusal != Refusal.Taken }
             if (draft != null && drafts != null) {
                 if (current.editing) drafts.giveBack(DraftKey.Chat(ws.hostId, id.value), draft)
                 draft = null
@@ -1852,6 +1868,7 @@ class ChatViewModel(
         val ended = i.model?.installEnded?.takeIf { it.requestId !in l.installsSeen }
         return ComposerUiState(
             draft = l.draft,
+            stay = l.stay,
             picker = picker,
             enabled = !viewOnly,
             disabledPlaceholder = if (viewOnly) VIEW_ONLY else "Composer unavailable",

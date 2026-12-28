@@ -20,6 +20,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -30,6 +31,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -87,6 +89,8 @@ internal data class ComposerCardState(
     val canSteer: Boolean = false,
     /** A chat's context window, drawn round the agent's logo. */
     val context: ContextMeter? = null,
+    /** Whose [draft] it is, compared by identity: dictation is for the stay it began in. */
+    val stay: Any? = null,
 ) {
     /** Nothing can be sent now, but there is a draft: the card opens to read it. */
     val isRead: Boolean get() = !enabled && !draft.isBlank
@@ -95,6 +99,9 @@ internal data class ComposerCardState(
 /** What a tap or a keystroke on [Composer] asks for; each screen maps it onto its own event. */
 internal sealed interface ComposerCardEvent {
     data class DraftChanged(val draft: ComposerDraft) : ComposerCardEvent
+
+    /** The card left while it listened: [words] were for the draft of [stay], and that can be another one than it holds now. */
+    data class Spoken(val words: String, val stay: Any?) : ComposerCardEvent
 
     /** Send, or Queue while a turn runs. */
     data object Submit : ComposerCardEvent
@@ -193,6 +200,11 @@ private fun ComposerCard(
     val use = { voice.use().takeIf { it.isNotBlank() }?.let { onEvent(ComposerCardEvent.DraftChanged(state.draft.insertDictation(it))) } }
     // The page can be made anew after this (a turned phone) or never come back, and the words are only here.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (!listening?.words.isNullOrEmpty()) use() }
+    val leaves by rememberUpdatedState(onEvent)
+    DisposableEffect(voice, state.stay) {
+        val stay = state.stay
+        onDispose { voice.use().takeIf { it.isNotBlank() }?.let { leaves(ComposerCardEvent.Spoken(it, stay)) } }
+    }
     var refocus by remember { mutableStateOf(false) }
     LaunchedEffect(listening == null, refocus) {
         // The field is back once dictation has ended, with the words in it.
