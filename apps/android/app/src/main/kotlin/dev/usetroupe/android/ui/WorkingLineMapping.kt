@@ -2,6 +2,7 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.data.domain.spliced
 import dev.usetroupe.android.feature.chat.work.PlanItem
 import dev.usetroupe.android.feature.chat.work.PlanStatus
 import dev.usetroupe.android.feature.chat.work.StripStatus
@@ -28,15 +29,16 @@ internal fun workingLine(
 
 /** What started the running turn. */
 private fun turnPrompt(model: TranscriptModel): TranscriptItem.UserMessage? =
-    model.items.filterIsInstance<TranscriptItem.UserMessage>().lastOrNull { !it.steered }
+    model.items.filterIsInstance<TranscriptItem.UserMessage>().lastOrNull { !it.steered && !it.spliced }
 
 /**
  * The plan the running turn wrote, while something of it is left to do. One of an older turn, or one that a stop left
- * half done, says nothing about what happens now.
+ * half done, says nothing about what happens now. When the prompt is above the loaded page, all of the page belongs to
+ * the turn, and a plan from before the page can be of any turn.
  */
 internal fun runningPlan(model: TranscriptModel, status: StripStatus): List<PlanItem> {
     if (status !is StripStatus.Working) return emptyList()
-    val from = turnPrompt(model)?.seq ?: 0L
+    val from = (turnPrompt(model) ?: model.items.firstOrNull { it.isMessage && !it.spliced })?.seq ?: 0L
     if (model.items.none { it is TranscriptItem.Plan && it.seq >= from }) return emptyList()
     return WorkMapping.plan(model).takeUnless(::isSettledPlan).orEmpty()
 }
