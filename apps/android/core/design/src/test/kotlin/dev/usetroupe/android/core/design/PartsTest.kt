@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +46,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
@@ -53,6 +55,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import dev.usetroupe.android.core.design.sheet.SheetRow
+import dev.usetroupe.android.core.design.sheet.SheetSearchField
 import dev.usetroupe.android.core.design.sheet.SheetSwitchRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -72,7 +75,7 @@ class PartsTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private fun show(fontScale: Float = 1f, dark: Boolean = true, content: @androidx.compose.runtime.Composable () -> Unit) = composeRule.setContent {
+    private fun show(fontScale: Float = 1f, dark: Boolean = true, content: @Composable () -> Unit) = composeRule.setContent {
         TroupeTheme(dark = dark, reducedMotion = false) {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) { content() }
         }
@@ -318,7 +321,6 @@ class PartsTest {
                 SheetRow("Skills", icon = TroupeIcons.Plus, value = "18", chevron = true, onClick = {})
             }
         }
-        fun place(text: String) = composeRule.onNodeWithText(text, useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertFalse(textOf("Accounts and usage").hasVisualOverflow)
         assertTrue(place("71% used").top >= place("Accounts and usage").bottom)
         assertTrue("a short one stays beside its title", place("18").top < place("Skills").bottom)
@@ -330,6 +332,88 @@ class PartsTest {
         val said = textOf("Review asked, Draft, Checks failed")
         assertEquals(2, said.lineCount)
         assertFalse(said.isLineEllipsized(1))
+    }
+
+    private fun place(text: String) = composeRule.onNodeWithText(text, useUnmergedTree = true).getUnclippedBoundsInRoot()
+
+    @Composable
+    private fun Renamed() = ListRow("primary-button.tsx", {}, strong = "old and new name go in together", quiet = "src/ui")
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun onANarrowPhoneTheNoteOfAFileIsReadWholeAndItsFolderStaysUnderIt() {
+        show { Renamed() }
+        assertFalse(textOf("old and new name go in together").hasVisualOverflow)
+        assertTrue(place("src/ui").top >= place("old and new name go in together").bottom)
+    }
+
+    @Test
+    fun atALargeTextSizeTheNoteOfAFileIsReadWholeAndItsFolderStaysUnderIt() {
+        show(fontScale = 1.5f) { Renamed() }
+        assertFalse(textOf("old and new name go in together").hasVisualOverflow)
+        assertTrue(place("src/ui").top >= place("old and new name go in together").bottom)
+    }
+
+    @Test
+    fun onANormalPhoneTheSecondLineStaysOneLine() {
+        show { Renamed() }
+        assertTrue(textOf("old and new name go in together").isLineEllipsized(0))
+        assertEquals(place("old and new name go in together").top, place("src/ui").top)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun onANarrowPhoneTheTimeMakesRoomForATitleThatIsWholeWithoutIt() {
+        val endless = List(20) { "word" }.joinToString(" ")
+        show {
+            Column {
+                ListRow("Release smoke tests, again", {}, meta = "Yesterday 18:40", quiet = "2 terminals")
+                ListRow("Clean dev setup", {}, meta = "12 Dec")
+                ListRow(endless, {}, meta = "9:38 AM")
+            }
+        }
+        assertFalse(textOf("Release smoke tests, again").hasVisualOverflow)
+        assertTrue(place("Yesterday 18:40").top >= place("Release smoke tests, again").bottom)
+        assertTrue("a short one keeps its time beside it", place("12 Dec").top < place("Clean dev setup").bottom)
+        assertTrue("one that is cut either way does too", place("9:38 AM").top < place(endless).bottom)
+    }
+
+    @Test
+    fun atALargeTextSizeTheTimeMakesRoomForATitleThatIsWholeWithoutIt() {
+        show(fontScale = 1.5f) { ListRow("Release smoke tests of the web", {}, meta = "Yesterday 18:40", quiet = "2 terminals") }
+        assertFalse(textOf("Release smoke tests of the web").hasVisualOverflow)
+        assertTrue(place("Yesterday 18:40").top >= place("Release smoke tests of the web").bottom)
+    }
+
+    @Test
+    fun theWordsOfASegmentHaveOneSize() {
+        val words = listOf("Pull requests", "Issues", "Checks")
+        show(fontScale = 1.5f) { Segment(words.map { SegmentOption(it, it) }, "Issues", {}, "List", Modifier.width(320.dp)) }
+        val drawn = words.map(::textOf)
+        assertEquals(1, drawn.map { it.layoutInput.style.fontSize }.distinct().size)
+        drawn.forEach { assertFalse(it.hasVisualOverflow) }
+    }
+
+    @Test
+    fun theLineUnderATitleTakesTwoLinesAtALargeTextSize() {
+        val line = "Live · bun run dev · troupe-web"
+        show(fontScale = 1.5f) { PageHeader("dev server", onBack = {}, line = line, lineDot = Color.Green) { HeaderAction(TroupeIcons.MoreHorizontal, "Actions", {}) } }
+        assertEquals(2, textOf(line).lineCount)
+        assertFalse(textOf(line).hasVisualOverflow)
+    }
+
+    @Test
+    fun aFieldThatOpensWithWordsGoesOnBehindThem() {
+        val typed = mutableListOf<String>()
+        show {
+            Column {
+                SearchField("upload", { typed += it }, "Search", "Page")
+                SheetSearchField("main", { typed += it }, "Search", "Sheet")
+            }
+        }
+        composeRule.onNodeWithContentDescription("Page").performTextInput("s")
+        composeRule.onNodeWithContentDescription("Sheet").performTextInput("2")
+        assertEquals(listOf("uploads", "main2"), typed)
     }
 
     @Test

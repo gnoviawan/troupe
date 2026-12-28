@@ -1,5 +1,7 @@
 package dev.usetroupe.android.feature.projects.files
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
@@ -14,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.projects.shell.ScopeUi
@@ -33,9 +36,11 @@ class FilesScreenTest {
 
     private val events = mutableListOf<FilesEvent>()
 
-    private fun show(state: FilesUiState) = composeRule.setContent {
-        TroupeTheme(dark = true, reducedMotion = true) {
-            FilesScreen(state, ScopeUi("troupe-web", "Studio", branch = "main"), onEvent = { events += it }, tabBar = {})
+    private fun show(state: FilesUiState, fontScale: Float = 1f) = composeRule.setContent {
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+            TroupeTheme(dark = true, reducedMotion = true) {
+                FilesScreen(state, ScopeUi("troupe-web", "Studio", branch = "main"), onEvent = { events += it }, tabBar = {})
+            }
         }
     }
 
@@ -76,6 +81,22 @@ class FilesScreenTest {
         show(FilesSamples.staged())
         box("primary-button.tsx").assert(ticked(ToggleableState.On)).assertIsNotEnabled()
         composeRule.onNodeWithContentDescription("primary-button.tsx, Renamed, in src/ui, old and new name go in together").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun `a row with a note keeps its folder at a large text size`() {
+        show(FilesSamples.staged(), fontScale = 1.5f)
+        composeRule.onNodeWithText("staged in part", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("src/pages", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `a name for a new branch goes on behind what was typed`() {
+        val state = FilesSamples.branchSheet()
+        show(state.copy(branchSheet = state.branchSheet?.copy(creating = true, newName = "fix")))
+        composeRule.onNodeWithContentDescription("New branch name").performTextInput("-login")
+        assertEquals(listOf<FilesEvent>(FilesEvent.NewBranchName("fix-login")), events.toList())
     }
 
     @Test

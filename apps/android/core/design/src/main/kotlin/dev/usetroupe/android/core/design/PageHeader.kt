@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -33,7 +35,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * The top of a page: back, the title, its [actions] (one or two [HeaderAction]). 56dp, or 60dp with a
- * [line] under the title. No line under the header. The caller pads the status bar.
+ * [line] under the title, which takes two lines at a large text size. No line under the header. The caller pads the status bar.
  *
  * @param onBack leave it out on the root of a tab; the title then is larger and starts at the text edge
  * @param lineBusy a spinner in the place of the lamp: the state in [line] is on its way to another
@@ -65,12 +67,15 @@ fun PageHeader(
         Column(Modifier.weight(1f)) {
             NameLine(title, if (onBack == null) type.pageTitle else type.headerTitle, colors.foreground, Modifier.semantics { heading() })
             if (line != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                val large = largeText()
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = if (large) Alignment.Top else Alignment.CenterVertically) {
+                    // Beside the first of two lines.
+                    val mark = if (large) Modifier.height(sizeOf("0", type.meta).height).wrapContentHeight() else Modifier
                     when {
-                        lineBusy -> TroupeSpinner(size = 11.dp, tint = colors.mutedForeground)
-                        lineDot.isSpecified -> Box(Modifier.size(7.dp).background(lineDot, TroupeRadii.Full))
+                        lineBusy -> TroupeSpinner(mark, size = 11.dp, tint = colors.mutedForeground)
+                        lineDot.isSpecified -> Box(mark.size(7.dp).background(lineDot, TroupeRadii.Full))
                     }
-                    Text(line.annotated(), style = type.meta, color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(line.annotated(), style = type.meta, color = colors.mutedForeground, maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
