@@ -195,7 +195,7 @@ impl State {
 
     /// Keeps the line of each talk on screen, and gives the talks that go to theirs now. Only one
     /// that is at its end goes: who reads further up stays there.
-    fn groups_open_tick(&mut self) -> (bool, BTreeSet<String>) {
+    pub(super) fn groups_open_tick(&mut self) -> (bool, BTreeSet<String>) {
         let shown = self.groups_on_screen();
         let mut changed = self.groups_drawn_tick(&shown);
         for id in &shown {

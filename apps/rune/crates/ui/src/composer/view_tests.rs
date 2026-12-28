@@ -397,14 +397,16 @@ fn apart(a: [f32; 4], b: [f32; 4]) -> bool {
 }
 
 #[test]
-fn a_finger_opens_a_staged_picture_and_removes_it_with_separate_targets() {
+fn a_finger_opens_a_staged_picture_and_removes_it_at_its_corner() {
     let image = |id: &str, name: &str| Attachment::Image { id: id.into(), name: name.into(), mime_type: "image/png".into(), base64: String::new() };
     let app = App { attachments: vec![image("a", "one.png"), image("b", "two.png")], place: Place::Phone, ..App::default() };
     let at = touch_rects(app, &["one.png", "Remove one.png", "two.png", "Remove two.png"]);
     assert!(at.iter().all(|r| r[2] >= 44.0 && r[3] >= 44.0), "{at:?}");
-    for (n, a) in at.iter().enumerate() {
-        assert!(at[n + 1..].iter().all(|b| apart(*a, *b)), "{at:?}");
+    for (picture, remove) in [(at[0], at[1]), (at[2], at[3])] {
+        assert!(remove[0] + remove[2] > picture[0] + picture[2] - 1.0 && remove[1] < picture[1], "the cross lies on the corner: {at:?}");
+        assert!(remove[0] >= picture[0] + picture[2] / 2.0 && remove[1] + remove[3] <= picture[1] + picture[3] / 2.0, "it leaves the rest of the picture free: {at:?}");
     }
+    assert!(apart(at[1], at[2]), "{at:?}");
 }
 
 #[test]

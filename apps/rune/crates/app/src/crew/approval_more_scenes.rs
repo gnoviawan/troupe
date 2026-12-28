@@ -74,6 +74,8 @@ pub fn gone_scene(s: &mut State) {
     let mut entry = request("perm-mia", "mia", "crew-mia", 1, "Send the reply to Pak Budi", "mcp__gmail__send_reply", "gmail", None, None);
     entry["state"] = json!("expired");
     s.session.chat.acp.pending_permissions.remove("perm-mia");
+    // With the request goes what the host said of the chat: nothing waits on the person now.
+    s.rail.live.activity.replace(json!({"sessions": {}})).expect("scene activity");
     s.crew_requests_watched(&json!({"requests": [entry]}));
 }
 

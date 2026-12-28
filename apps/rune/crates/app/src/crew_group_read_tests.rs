@@ -118,6 +118,12 @@ fn the_new_stands_where_the_host_says_in_a_window_that_never_had_the_group_open(
 }
 
 #[test]
+fn the_scene_shows_the_line_without_a_look() {
+    let rt = runtime_with(scene(crew::group_new_line_scene), DESKTOP);
+    assert!(rect(&rt, NEW)[1] < rect(&rt, "crew-group-turn-t-bima")[1]);
+}
+
+#[test]
 fn a_long_talk_opens_where_the_new_begins_and_is_not_read_before_its_end() {
     for size in [DESKTOP, PHONE] {
         let mut rt = runtime_with(live(crew::group_unread_long_scene), size);

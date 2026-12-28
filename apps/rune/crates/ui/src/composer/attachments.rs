@@ -23,6 +23,9 @@ pub fn picture(image: Option<&rune::Image>, w: f32, h: f32) -> El {
 
 /// A tile's side: an image's square, a file's height.
 const TILE: f32 = 56.0;
+/// The side of a picture for a finger. The target of the cross takes its upper right quarter, and a
+/// tap on the rest opens the picture.
+const PICTURE_TOUCH: f32 = 72.0;
 
 /// What is staged in one message box.
 pub struct Chips<'a> {
@@ -52,7 +55,7 @@ pub fn attachments<S: 'static>(t: &'static Tokens, chips: &Chips<'_>, act: &OnAt
         .enumerate()
         .map(|(n, a)| if a.has_preview() { image_tile(t, chips, act, n, a, layer) } else { file_tile(t, chips, act, n, a) })
         .collect();
-    let line = row().key(row_key(chips.key)).w_full().gap(8.0).pt(8.0).px(8.0);
+    let line = row().key(row_key(chips.key)).w_full().gap(8.0).pt(8.0).px(8.0).items_end();
     if !chips.phone {
         return Some(line.flex_wrap().children(tiles));
     }
@@ -99,14 +102,15 @@ fn remove<S: 'static>(chips: &Chips<'_>, act: &OnAttachment<S>, n: usize, a: &At
 fn image_tile<S: 'static>(t: &'static Tokens, chips: &Chips<'_>, act: &OnAttachment<S>, n: usize, a: &Attachment, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let thumb = chips.thumbs.get(n).cloned().flatten();
+    let (side, edge) = if touch(chips) { (PICTURE_TOUCH, 5.0) } else { (TILE, 4.0) };
     let mut image = row()
         .key("info")
-        .size(TILE, TILE)
+        .size(side, side)
         .clip_rounded(8.0)
         .role("button")
         .label(super::attach::aria_label(a.name()));
     if let Some(thumb) = thumb.as_ref().filter(|i| i.is_ready()) {
-        image = image.child(el().size(TILE, TILE).pixels_fit(thumb.pixels(), SurfaceFit::Fill));
+        image = image.child(el().size(side, side).pixels_fit(thumb.pixels(), SurfaceFit::Fill));
     }
     let image = image.child(hairline(t, 8.0));
     let image = if chips.phone {
@@ -123,11 +127,7 @@ fn image_tile<S: 'static>(t: &'static Tokens, chips: &Chips<'_>, act: &OnAttachm
     };
     let x = row().size(18.0, 18.0).center().radius(PILL).fill(c.background).child(icon(&i::X, 11.0).color(c.foreground));
     let remove = remove(chips, act, n, a, x, 18.0);
-    if touch(chips) {
-        // A finger opens the picture or removes it: the button stands beside the picture.
-        return tile(t, chips, n, a).items_center().child(image).child(row().w(TOUCH_TARGET).center().child(remove));
-    }
-    tile(t, chips, n, a).w(TILE).child(image).child(row().size(18.0, 18.0).pin(None, Some(4.0), Some(4.0), None).child(remove))
+    tile(t, chips, n, a).size(side, side).child(image).child(row().size(18.0, 18.0).pin(None, Some(edge), Some(edge), None).child(remove))
 }
 
 fn file_tile<S: 'static>(t: &'static Tokens, chips: &Chips<'_>, act: &OnAttachment<S>, n: usize, a: &Attachment) -> El {
