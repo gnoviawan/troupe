@@ -83,6 +83,28 @@ describe('ShellToolStrip', () => {
     expect(within(strip()).getByRole('button', { name: /Explorer/ })).toBeInTheDocument()
   })
 
+  it('keeps Notes in a quick chat, with a project or none, and no view in its launcher', () => {
+    useQuickChatStore.setState({ view: { mode: 'chat', sessionId: 'quick-1' } })
+    renderStrip()
+    fireEvent.click(button('Notes'))
+    expect(layout().lastColumnTabByProject).toEqual({ p1: 'notes' })
+    expect(layout().sidePanelVisible).toBe(true)
+    expect(button('Notes')).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(button('Notes'))
+    expect(layout().sidePanelVisible).toBe(false)
+    cleanup()
+
+    renderStrip({ activeProject: undefined })
+    fireEvent.click(button('Notes'))
+    expect(layout().lastColumnTabByProject).toEqual({ p1: 'notes', __unassigned__: 'notes' })
+    cleanup()
+
+    useQuickChatStore.setState({ view: { mode: 'launcher', id: 1 } })
+    renderStrip()
+    expect(within(strip()).queryByRole('button', { name: 'Notes' })).not.toBeInTheDocument()
+    useQuickChatStore.setState({ view: { mode: 'closed' } })
+  })
+
   it('starts below the window controls on Windows/Linux desktop only', () => {
     renderStrip()
     expect(strip()).toHaveClass('pt-[50px]')

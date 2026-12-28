@@ -68,6 +68,18 @@ const skills: AgentSkillSummary[] = [
   }
 ]
 
+function skill(name: string, description: string): AgentSkillSummary {
+  return { name, description, scope: 'project', path: `/work/.agents/skills/${name}/SKILL.md` }
+}
+
+function itemNames(sections: ReturnType<typeof buildSlashSections>): string[][] {
+  return sections.map((section) =>
+    section.items.map((item) =>
+      item.kind === 'skill' || item.kind === 'command' ? item.name : item.label
+    )
+  )
+}
+
 describe('slash trigger detection', () => {
   it('opens on a lone slash and a leading slash token', () => {
     expect(isSlashTrigger('/')).toBe(true)
@@ -441,6 +453,68 @@ describe('buildSlashSections', () => {
     const model = sections.find((s) => s.id === 'config:model')
     expect(model!.items).toHaveLength(1)
     expect((model!.items[0] as SlashConfigItem).label).toBe('Opus')
+  })
+
+  it('fuzzy-matches a skill name typed without its separators', () => {
+    const sections = buildSlashSections({
+      commands: [],
+      configOptions: [],
+      modes: null,
+      skills: [skill('poteto-mode', 'Agent style'), skill('review', 'Review code')],
+      filter: 'potetomode'
+    })
+    expect(itemNames(sections)).toEqual([['poteto-mode']])
+  })
+
+  it('still matches on a description substring, ranked below name hits', () => {
+    const sections = buildSlashSections({
+      commands: [],
+      configOptions: [],
+      modes: null,
+      skills: [skill('notes', 'Write a review summary'), skill('review', 'Review code')],
+      filter: 'review'
+    })
+    expect(itemNames(sections)).toEqual([['review', 'notes']])
+  })
+
+  it('ranks an exact name above a longer name it prefixes', () => {
+    const sections = buildSlashSections({
+      commands: [],
+      configOptions: [],
+      modes: null,
+      skills: [skill('review-helper', 'Helps'), skill('review', 'Review code')],
+      filter: 'review'
+    })
+    expect(itemNames(sections)).toEqual([['review', 'review-helper']])
+  })
+
+  it('puts the section holding the strongest match first', () => {
+    const sections = buildSlashSections({
+      commands: [{ name: 'clear', description: 'Clear the conversation' }],
+      configOptions: [],
+      modes: null,
+      skills: [skill('thermo-nuclear-review', 'Deep audit')],
+      filter: 'clear'
+    })
+    expect(sections.map((s) => s.id)).toEqual(['commands', 'skills'])
+  })
+
+  it('keeps the unfiltered order of sections and items', () => {
+    const sections = buildSlashSections({
+      commands: [
+        { name: 'zeta', description: null },
+        { name: 'alpha', description: null }
+      ],
+      configOptions,
+      modes: null,
+      skills: [skill('review', 'Review code'), skill('investigate', 'Run an investigation')],
+      filter: ''
+    })
+    expect(sections.map((s) => s.id)).toEqual(['skills', 'commands', 'config:mode', 'config:model'])
+    expect(itemNames(sections).slice(0, 2)).toEqual([
+      ['review', 'investigate'],
+      ['zeta', 'alpha']
+    ])
   })
 
   it('returns no sections when everything is empty', () => {

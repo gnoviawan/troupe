@@ -204,7 +204,7 @@ impl State {
         }
         if ok {
             self.add_computer.joined = Some(server);
-            self.add_computer.code = TextEdit::default();
+            self.add_computer.code.clear();
         } else {
             log::warn!("[add-computer] approving a server join request failed");
             let message = self.troupe_connect.model.error.clone();
@@ -219,7 +219,7 @@ impl State {
         match self.open_connect_link(&raw) {
             Ok(()) => {
                 self.add_computer.link_error = None;
-                self.add_computer.link = TextEdit::default();
+                self.add_computer.link.clear();
             }
             Err(message) => self.add_computer.link_error = Some(message),
         }
@@ -231,7 +231,7 @@ impl State {
         let mut changed = false;
         let cleaned = code_digits(&self.add_computer.code.text);
         if cleaned != self.add_computer.code.text {
-            self.add_computer.code = TextEdit::new(cleaned);
+            self.add_computer.code.amend_text(cleaned);
             changed = true;
         }
         if self.add_computer.copied_until.is_some_and(|until| until <= now) {

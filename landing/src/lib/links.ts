@@ -15,6 +15,7 @@ export const DOCS = {
   agentSetup: '/docs/agent-setup',
   remote: '/docs/remote',
   serverApi: '/docs/server-api',
+  telemetry: '/docs/telemetry',
 } as const;
 
 /** The docs build this page from CHANGELOG.md (website-docs/scripts/sync-changelog.ts). */

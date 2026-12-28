@@ -269,7 +269,9 @@ describe('apply-color-theme', () => {
 
     it('emits dark scrollbar alphas for termul', () => {
       applyColorTheme('termul')
-      expect(document.documentElement.style.getPropertyValue('--scrollbar-thumb-alpha')).toBe('0.4')
+      expect(document.documentElement.style.getPropertyValue('--scrollbar-thumb-alpha')).toBe(
+        '0.22'
+      )
       expect(document.documentElement.style.getPropertyValue('--terminal-scrollbar-alpha')).toBe(
         '0.15'
       )
@@ -278,7 +280,7 @@ describe('apply-color-theme', () => {
     it('emits light scrollbar alphas for termul-light', () => {
       applyColorTheme('termul-light')
       expect(document.documentElement.style.getPropertyValue('--scrollbar-thumb-alpha')).toBe(
-        '0.75'
+        '0.28'
       )
       expect(document.documentElement.style.getPropertyValue('--terminal-scrollbar-alpha')).toBe(
         '0.25'

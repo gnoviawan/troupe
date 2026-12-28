@@ -1,13 +1,14 @@
 //! The SSH host library (`SSHHostsView`, `SSHHostRow`): search, group sections, tags,
 //! the host menu, and "Open another session" when a host already has a session.
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use model::ssh::library::{self, HostSection};
 use model::ssh::{Profile, Status};
 use rune::{El, Key, KeyEvent, PointerPress, TextEdit, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
 use ui::overlay::{Menu, MenuItem, Placement};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TITLE};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -41,7 +42,7 @@ pub fn hosts_view(s: &State, t: &'static Tokens) -> El {
                 .role("status")
                 .child(
                     text(format!("No hosts match “{query}”."))
-                        .font(sans(14.0, 400.0, 20.0))
+                        .font(TEXT_SM)
                         .color(c.foreground),
                 )
                 .child(
@@ -86,7 +87,8 @@ pub fn hosts_view(s: &State, t: &'static Tokens) -> El {
                         .w_full()
                         .items_center()
                         .child(list.w_full().max_w(880.0).px(16.0).pt(16.0).pb(24.0)),
-                ),
+                )
+                .thin_bar(t),
         )
 }
 
@@ -100,10 +102,10 @@ fn empty_library(t: &'static Tokens) -> El {
         .padding(24.0)
         .gap(16.0)
         .child(icon(glyph("Server"), 22.0).color(c.muted_foreground))
-        .child(text("No hosts yet").font(sans(16.0, 600.0, 24.0)).color(c.foreground).role("heading"))
+        .child(text("No hosts yet").font(TITLE).color(c.foreground).role("heading"))
         .child(
             text("Add a server to open a terminal on it from Troupe, or import the hosts in your ~/.ssh/config.")
-                .font(sans(13.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(c.muted_foreground)
                 .w(360.0),
         )
@@ -126,7 +128,7 @@ fn empty_library(t: &'static Tokens) -> El {
 fn search_bar(s: &State, t: &'static Tokens) -> El {
     let c = &t.colors;
     let query = s.ssh.query.text.clone();
-    let input = text_input(&s.ssh.query, sans(13.0, 400.0, 20.0))
+    let input = text_input(&s.ssh.query, TEXT_SM)
         .single_line()
         .align_y(rune::Align::Center)
         .key("ssh-host-search")
@@ -143,7 +145,7 @@ fn search_bar(s: &State, t: &'static Tokens) -> El {
         .on_edit_menu(|s: &mut State| &mut s.ssh.query)
         .on_input_key(|s: &mut State, key, tx| match key.key {
             Key::Escape if !s.ssh.query.text.is_empty() => {
-                s.ssh.query = TextEdit::default();
+                s.ssh.query.clear();
                 true
             }
             Key::Down => {
@@ -251,12 +253,12 @@ fn section_block(s: &State, t: &'static Tokens, section: &HostSection) -> El {
                 .items_center()
                 .child(
                     text(section.title.clone())
-                        .font(sans(12.0, 500.0, 16.0))
+                        .font(TEXT_XS_MEDIUM)
                         .color(c.muted_foreground),
                 )
                 .child(
                     text(count.to_string())
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground),
                 ),
         )
@@ -361,7 +363,7 @@ fn host_row(s: &State, t: &'static Tokens, profile: &Profile) -> El {
     let mut names = col().min_w(0.0).grow(1.0).gap(2.0);
     let mut title = row().gap(6.0).items_center().child(
         text(profile.name.clone())
-            .font(sans(14.0, 500.0, 20.0))
+            .font(TEXT_SM_MEDIUM)
             .color(c.foreground)
             .single_line()
             .truncate()
@@ -378,7 +380,7 @@ fn host_row(s: &State, t: &'static Tokens, profile: &Profile) -> El {
     if s.ssh.model.show_addresses {
         names = names.child(
             text(model::ssh::messages::address_label(profile))
-                .font(mono(12.0, 400.0, 16.0))
+                .font(MONO_XS)
                 .color(c.muted_foreground)
                 .single_line()
                 .truncate(),
@@ -386,7 +388,7 @@ fn host_row(s: &State, t: &'static Tokens, profile: &Profile) -> El {
     } else {
         names = names.child(
             text(model::ssh::messages::auth_method_label(&profile.auth_method).to_owned())
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground),
         );
     }
@@ -395,7 +397,7 @@ fn host_row(s: &State, t: &'static Tokens, profile: &Profile) -> El {
         for tag in tags {
             chips = chips.child(
                 text(tag.clone())
-                    .font(sans(10.0, 400.0, 14.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground)
                     .px(6.0)
                     .py(1.0)
@@ -442,7 +444,7 @@ fn host_row(s: &State, t: &'static Tokens, profile: &Profile) -> El {
     if let Some((word, failed)) = host_word(s, &profile.id) {
         line = line.child(
             text(word)
-                .font(sans(10.0, 400.0, 14.0))
+                .font(TEXT_XS)
                 .color(if failed {
                     c.destructive
                 } else {

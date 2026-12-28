@@ -7,7 +7,8 @@ use model::remote_cache::{
 };
 use rune::{El, ScrollSpec, col, el, icon, row, text};
 use theme::Tokens;
-use ui::type_::sans;
+use ui::ThinBar as _;
+use ui::type_::{TEXT_XS, TEXT_XS_MEDIUM, TITLE};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -57,7 +58,7 @@ pub fn offline_screen(s: &State, t: &'static Tokens, phone: bool, layer: &mut Ve
                 .gap(2.0)
                 .child(
                     text(host_name.clone())
-                        .font(sans(16.0, 600.0, 24.0))
+                        .font(TITLE)
                         .color(c.foreground)
                         .role("heading")
                         .single_line()
@@ -65,7 +66,7 @@ pub fn offline_screen(s: &State, t: &'static Tokens, phone: bool, layer: &mut Ve
                 )
                 .child(
                     text("Switch to another host or read chats saved on this device.")
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground)
                         .wrap(),
                 ),
@@ -99,7 +100,7 @@ pub fn offline_screen(s: &State, t: &'static Tokens, phone: bool, layer: &mut Ve
             .py(32.0)
             .items_center()
             .child(content)
-            .scroll(ScrollSpec { stick_bottom: false }),
+            .scroll(ScrollSpec { stick_bottom: false }).thin_bar(t),
     )
 }
 
@@ -152,7 +153,7 @@ pub(crate) fn offline_chats_section(
                         .gap(2.0)
                         .child(
                             text(OFFLINE_SAVED_CHATS_LABEL)
-                                .font(sans(12.0, 500.0, 16.0))
+                                .font(TEXT_XS_MEDIUM)
                                 .color(c.foreground)
                                 .wrap(),
                         )
@@ -168,7 +169,7 @@ pub(crate) fn offline_chats_section(
                             } else {
                                 format!("{host_name} is currently unreachable.")
                             })
-                            .font(sans(12.0, 400.0, 16.0))
+                            .font(TEXT_XS)
                             .color(c.muted_foreground)
                             .wrap(),
                         ),
@@ -201,7 +202,7 @@ pub(crate) fn offline_chats_section(
         offline_chat_reader(t, chat)
     } else if chats.is_empty() {
         text("No saved chats cached on this device.")
-            .font(sans(12.0, 400.0, 16.0))
+            .font(TEXT_XS)
             .color(c.muted_foreground)
             .px(8.0)
             .py(8.0)
@@ -214,7 +215,7 @@ pub(crate) fn offline_chats_section(
             .max_h(192.0)
             .gap(2.0)
             .children(chats.iter().map(|chat| offline_chat_row(t, chat, now_ms)))
-            .scroll(ScrollSpec { stick_bottom: false })
+            .scroll(ScrollSpec { stick_bottom: false }).thin_bar(t)
     };
 
     let mut section = col()
@@ -240,7 +241,7 @@ pub(crate) fn offline_chats_section(
                 .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
                 .child(
                     text("Archive is local to this device only.")
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground)
                         .wrap(),
                 )
@@ -265,7 +266,7 @@ fn offline_chat_row(t: &Tokens, chat: &OfflineCachedChat, now_ms: u64) -> El {
     let chat_id = chat.chat_id.clone();
     let mut details = col().grow(1.0).min_w(0.0).child(
         text(chat.title.clone())
-            .font(sans(12.0, 500.0, 16.0))
+            .font(TEXT_XS_MEDIUM)
             .color(c.foreground)
             .single_line()
             .truncate(),
@@ -273,7 +274,7 @@ fn offline_chat_row(t: &Tokens, chat: &OfflineCachedChat, now_ms: u64) -> El {
     if !chat.preview.is_empty() {
         details = details.child(
             text(chat.preview.clone())
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .single_line()
                 .truncate(),
@@ -296,7 +297,7 @@ fn offline_chat_row(t: &Tokens, chat: &OfflineCachedChat, now_ms: u64) -> El {
         .child(details)
         .on_press(move |s: &mut State| s.open_offline_chat(&chat_id));
     if let Some(age) = age {
-        button = button.child(text(age).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        button = button.child(text(age).font(TEXT_XS).color(c.muted_foreground));
     }
     button
 }
@@ -321,7 +322,7 @@ fn offline_chat_reader(t: &Tokens, chat: &OfflineCachedChat) -> El {
         )
         .child(
             text(chat.title.clone())
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.foreground)
                 .single_line()
                 .truncate()
@@ -349,7 +350,7 @@ pub(crate) fn saved_messages(t: &Tokens, chat: &OfflineCachedChat) -> El {
     let c = &t.colors;
     if chat.messages.is_empty() {
         text("No saved messages.")
-            .font(sans(12.0, 400.0, 16.0))
+            .font(TEXT_XS)
             .color(c.muted_foreground)
             .px(4.0)
             .py(8.0)
@@ -370,16 +371,16 @@ pub(crate) fn saved_messages(t: &Tokens, chat: &OfflineCachedChat) -> El {
                     .fill(if is_user { c.foreground.alpha(0.06) } else { c.background })
                     .child(
                         text(if is_user { "You" } else { "Agent" })
-                            .font(sans(11.0, 500.0, 14.0))
+                            .font(TEXT_XS_MEDIUM)
                             .color(c.muted_foreground),
                     )
                     .child(
                         text(msg.content.clone())
-                            .font(sans(12.0, 400.0, 16.0))
+                            .font(TEXT_XS)
                             .color(if is_user { c.foreground } else { c.secondary_foreground })
                             .wrap(),
                     )
             }))
-            .scroll(ScrollSpec { stick_bottom: false })
+            .scroll(ScrollSpec { stick_bottom: false }).thin_bar(t)
     }
 }

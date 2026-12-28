@@ -92,7 +92,11 @@ fn suggestion_row(
         .w_full()
         .h(28.0)
         .px(8.0)
+        // Concentric with the 8 px popover box over its 4 px padding.
+        .radius(4.0)
         .items_center()
+        .hover(t.colors.foreground.alpha(ui::overlay::menu::MENU_HIGHLIGHT))
+        .press(t.colors.foreground.alpha(ui::overlay::menu::MENU_PICKED))
         .child(
             text(label)
                 .font(TEXT_XS)

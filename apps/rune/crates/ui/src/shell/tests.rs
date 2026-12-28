@@ -113,7 +113,7 @@ fn worktree_row_texts() -> Vec<(String, [f32; 4])> {
     fn view(_: &(), _: &mut rune::Cx<()>) -> rune::El {
         let t = theme::tokens("termul", true);
         let icon = rune::el().w(16.0).h(16.0);
-        project_row(t, "alpha", icon, true, false, None, Some("chat/alpha"), |_: &mut ()| {})
+        project_row(t, "alpha", icon, true, false, None, Some("chat/alpha"), None, |_: &mut ()| {})
     }
     // A 30 px rail row (`rail::ROW`).
     let mut rt = Runtime::new((), view, (248.0, 30.0), Env::new(true, 1.0));
@@ -135,4 +135,28 @@ fn a_picked_worktree_row_keeps_the_project_name_before_the_branch() {
     assert!(name[2] > 0.0, "the name keeps a width: {texts:?}");
     assert!(branch[2] > 0.0, "the branch keeps a width: {texts:?}");
     assert!(name[0] + name[2] <= branch[0], "the name sits before the branch: {texts:?}");
+}
+
+#[test]
+fn only_a_picked_colour_tints_the_project_tile() {
+    for (theme, dark) in [("termul", true), ("termul-light", false)] {
+        let t = theme::tokens(theme, dark);
+        assert_eq!(project_avatar_fill(t, "green"), Some(t.colors.project_avatar_green));
+        // Blue is what every project starts with; `amber` is a name the palette does not have.
+        for color in ["blue", "gray", "amber", ""] {
+            assert_eq!(project_avatar_fill(t, color), None, "{theme}/{color}: stays neutral");
+        }
+    }
+}
+
+#[test]
+fn the_monogram_is_the_first_grapheme_upper_cased() {
+    assert_eq!(project_monogram("troupe"), "T");
+    assert_eq!(project_monogram("  spaced"), "S");
+    assert_eq!(project_monogram("élan"), "É");
+    assert_eq!(project_monogram("e\u{301}cole"), "E\u{301}", "a combining mark stays with its letter");
+    assert_eq!(project_monogram(""), "?");
+    assert_eq!(project_monogram_size(16.0), 11.0);
+    assert_eq!(project_monogram_size(40.0), 28.0);
+    assert_eq!(project_monogram_size(8.0), 8.0);
 }

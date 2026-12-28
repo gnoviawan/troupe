@@ -7,7 +7,7 @@
 use model::device_trust::{ThisDeviceGate, copy};
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
-use ui::type_::{mono, sans};
+use ui::type_::{TEXT_SM, TEXT_XS_MEDIUM, TITLE_LG, mono};
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
@@ -20,7 +20,8 @@ fn glyph(name: &str) -> &'static rune::Icon {
 /// replacing the workspace shell for THIS client.
 pub(crate) fn gate_screen(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     let c = &t.colors;
-    let btn_h = if phone { 44.0 } else { 36.0 };
+    // Sm on a desktop pointer, the 44 px touch size on a phone.
+    let btn_size = if phone { ButtonSize::Touch } else { ButtonSize::Sm };
     match &s.device_trust.gate {
         ThisDeviceGate::None => None,
         ThisDeviceGate::Waiting {
@@ -40,13 +41,13 @@ pub(crate) fn gate_screen(s: &State, t: &'static Tokens, phone: bool) -> Option<
                         .items_center()
                         .child(
                             text(copy::WAITING_TITLE)
-                                .font(sans(18.0, 600.0, 28.0))
+                                .font(TITLE_LG)
                                 .color(c.foreground)
                                 .role("heading"),
                         )
                         .child(
                             text(copy::WAITING_DESCRIPTION)
-                                .font(sans(14.0, 400.0, 20.0))
+                                .font(TEXT_SM)
                                 .color(c.muted_foreground)
                                 .wrap()
                                 .w_full()
@@ -67,7 +68,7 @@ pub(crate) fn gate_screen(s: &State, t: &'static Tokens, phone: bool) -> Option<
                         .border(1.0, c.border)
                         .child(
                             text("Approval code")
-                                .font(sans(12.0, 500.0, 16.0))
+                                .font(TEXT_XS_MEDIUM)
                                 .color(c.muted_foreground),
                         )
                         .child(
@@ -81,12 +82,11 @@ pub(crate) fn gate_screen(s: &State, t: &'static Tokens, phone: bool) -> Option<
             body = body.child(
                 Button::new(if *cancelling { "Cancelling…" } else { "Cancel" })
                     .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Sm)
+                    .size(btn_size)
                     .disabled(*cancelling)
                     .build(t)
                     .key("device-pending-cancel")
                     .w_full()
-                    .h(btn_h)
                     .on_press(|s: &mut State| s.cancel_pending_device()),
             );
             Some(
@@ -123,13 +123,13 @@ pub(crate) fn gate_screen(s: &State, t: &'static Tokens, phone: bool) -> Option<
                         .items_center()
                         .child(
                             text(copy::REJECTED_TITLE)
-                                .font(sans(18.0, 600.0, 28.0))
+                                .font(TITLE_LG)
                                 .color(c.foreground)
                                 .role("heading"),
                         )
                         .child(
                             text(copy::REJECTED_DESCRIPTION)
-                                .font(sans(14.0, 400.0, 20.0))
+                                .font(TEXT_SM)
                                 .color(c.muted_foreground)
                                 .wrap()
                                 .w_full()
@@ -139,11 +139,10 @@ pub(crate) fn gate_screen(s: &State, t: &'static Tokens, phone: bool) -> Option<
                 .child(
                     Button::new("Pair again")
                         .variant(ButtonVariant::Default)
-                        .size(ButtonSize::Sm)
+                        .size(btn_size)
                         .build(t)
                         .key("device-rejected-pair-again")
                         .w_full()
-                        .h(btn_h)
                         .on_press(|s: &mut State| s.pair_again_device()),
                 );
             Some(
@@ -180,13 +179,13 @@ pub(crate) fn gate_screen(s: &State, t: &'static Tokens, phone: bool) -> Option<
                         .items_center()
                         .child(
                             text(copy::HOST_KEY_CHANGED_TITLE)
-                                .font(sans(18.0, 600.0, 28.0))
+                                .font(TITLE_LG)
                                 .color(c.foreground)
                                 .role("heading"),
                         )
                         .child(
                             text(copy::HOST_KEY_CHANGED_DESCRIPTION)
-                                .font(sans(14.0, 400.0, 20.0))
+                                .font(TEXT_SM)
                                 .color(c.muted_foreground)
                                 .wrap()
                                 .w_full()
@@ -196,11 +195,10 @@ pub(crate) fn gate_screen(s: &State, t: &'static Tokens, phone: bool) -> Option<
                 .child(
                     Button::new("Clear saved trust and enter token")
                         .variant(ButtonVariant::Default)
-                        .size(ButtonSize::Sm)
+                        .size(btn_size)
                         .build(t)
                         .key("device-recovery-enter-token")
                         .w_full()
-                        .h(btn_h)
                         .on_press(|s: &mut State| s.recover_from_host_key_changed()),
                 );
             Some(
@@ -237,13 +235,13 @@ pub(crate) fn gate_screen(s: &State, t: &'static Tokens, phone: bool) -> Option<
                         .items_center()
                         .child(
                             text(copy::AUTH_UNAVAILABLE_TITLE)
-                                .font(sans(18.0, 600.0, 28.0))
+                                .font(TITLE_LG)
                                 .color(c.foreground)
                                 .role("heading"),
                         )
                         .child(
                             text(copy::AUTH_UNAVAILABLE_DESCRIPTION)
-                                .font(sans(14.0, 400.0, 20.0))
+                                .font(TEXT_SM)
                                 .color(c.muted_foreground)
                                 .wrap()
                                 .w_full()
@@ -253,11 +251,10 @@ pub(crate) fn gate_screen(s: &State, t: &'static Tokens, phone: bool) -> Option<
                 .child(
                     Button::new("Enter access token")
                         .variant(ButtonVariant::Default)
-                        .size(ButtonSize::Sm)
+                        .size(btn_size)
                         .build(t)
                         .key("device-recovery-enter-token")
                         .w_full()
-                        .h(btn_h)
                         .on_press(|s: &mut State| s.recover_from_auth_unavailable()),
                 );
             Some(

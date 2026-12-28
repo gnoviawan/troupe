@@ -147,6 +147,7 @@ pub fn router(
     let r = Router::new()
         .route("/api/auth/session/challenge", post(|| async { axum::http::StatusCode::UNAUTHORIZED }))
         .route("/api/auth/session", post(|| async { axum::http::StatusCode::UNAUTHORIZED }))
+        .route("/api/push/answer", post(crate::web::push::answer_api::answer))
         .route("/health", get(health_check))
         // This API's own OpenAPI 3.1 description (`web::openapi`).
         .route("/openapi.json", get(openapi::serve_json))
@@ -359,6 +360,15 @@ pub fn router(
             post(worktree_api::ensure_symlinks),
         );
     let mut r = r
+        .merge(crate::web::telemetry_api::telemetry_router(
+            crate::web::telemetry_api::TelemetryRouteState {
+                token_gated: web_auth.is_some(),
+                write_flags: crate::web::capabilities::WriteFlags {
+                    allow_remote_writes,
+                    shared_live_writes_denied,
+                },
+            },
+        ))
         .merge(crate::web::browser_policy_api::browser_policy_router(
             crate::web::browser_policy_api::PolicyRouteState {
                 service: crate::acp::browser_policy::installed(),
@@ -373,6 +383,16 @@ pub fn router(
             crate::web::comu_api::ComuRouteState {
                 service: crate::comu::policy::installed(),
                 token_gated: web_auth.is_some(),
+                write_flags: crate::web::capabilities::WriteFlags {
+                    allow_remote_writes,
+                    shared_live_writes_denied,
+                },
+            },
+        ))
+        .merge(crate::web::mcp_call_api::mcp_call_router(
+            crate::web::mcp_call_api::McpCallState {
+                tools: crate::automation::service::installed().map(|service| service.engine().mcp().clone()),
+                chat_servers: crate::web::mcp_call_api::chat_servers(acp.clone()),
                 write_flags: crate::web::capabilities::WriteFlags {
                     allow_remote_writes,
                     shared_live_writes_denied,
@@ -455,6 +475,7 @@ pub fn router(
         r = r.route("/server/devices/reject", post(crate::server_devices::control_devices_reject));
         r = r.route("/server/devices/revoke", post(crate::server_devices::control_devices_revoke));
         r = r.route("/server/devices/access", post(crate::server_devices::control_devices_access));
+        r = r.route("/server/devices/can-approve", post(crate::server_devices::control_devices_can_approve));
         r = r.route("/server/devices/approve-code", post(crate::server_devices::control_devices_approve_code));
         r = r.route("/server/devices/approval", get(crate::server_devices::control_devices_approval_get).post(crate::server_devices::control_devices_approval_post));
         r = r.route("/server/tunnel", post(server_tunnel_post));
@@ -545,6 +566,7 @@ pub fn router_with_static(
     let r = Router::new()
         .route("/api/auth/session/challenge", post(|| async { axum::http::StatusCode::UNAUTHORIZED }))
         .route("/api/auth/session", post(|| async { axum::http::StatusCode::UNAUTHORIZED }))
+        .route("/api/push/answer", post(crate::web::push::answer_api::answer))
         .route("/health", get(health_check))
         .route(
             "/host/agent-idle-window",
@@ -703,6 +725,16 @@ pub fn router_with_static(
                 },
             },
         ))
+        .merge(crate::web::mcp_call_api::mcp_call_router(
+            crate::web::mcp_call_api::McpCallState {
+                tools: crate::automation::service::installed().map(|service| service.engine().mcp().clone()),
+                chat_servers: crate::web::mcp_call_api::chat_servers(acp.clone()),
+                write_flags: crate::web::capabilities::WriteFlags {
+                    allow_remote_writes,
+                    shared_live_writes_denied,
+                },
+            },
+        ))
         .merge(crate::web::automation_api::automation_router(
             crate::web::automation_api::AutomationRouteState {
                 service: crate::automation::service::installed(),
@@ -743,6 +775,7 @@ pub fn router_with_static(
         r = r.route("/server/devices/reject", post(crate::server_devices::control_devices_reject));
         r = r.route("/server/devices/revoke", post(crate::server_devices::control_devices_revoke));
         r = r.route("/server/devices/access", post(crate::server_devices::control_devices_access));
+        r = r.route("/server/devices/can-approve", post(crate::server_devices::control_devices_can_approve));
         r = r.route("/server/devices/approve-code", post(crate::server_devices::control_devices_approve_code));
         r = r.route("/server/devices/approval", get(crate::server_devices::control_devices_approval_get).post(crate::server_devices::control_devices_approval_post));
         r = r.route("/server/tunnel", post(server_tunnel_post));

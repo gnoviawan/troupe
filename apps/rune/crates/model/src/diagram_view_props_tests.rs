@@ -2,7 +2,7 @@
 
 use proptest::prelude::*;
 
-use super::{Action, MAX_ZOOM, PanZoom, ZOOM_STEP};
+use super::{Action, MAX_ZOOM, MIN_ZOOM, PanZoom, ZOOM_STEP};
 
 /// Any fit, including the ones the layout can report while it settles: zero, negative,
 /// infinite and NaN.
@@ -97,13 +97,23 @@ proptest! {
     }
 
     /// From 99187c2e1 (#2791): a zoom step is the reader's, unrounded, so a fit like 0.056 is
-    /// left exactly one step away in each direction. Only the bounds apply.
+    /// left exactly one step away in each direction. Only the bounds apply. Since #2828 a step
+    /// that ends within rounding of a bound ends on it, which disables its button.
     #[test]
     fn one_step_in_moves_exactly_one_step(fit in 0.01f32..1.0) {
+        const ROUNDING: f32 = 1e-5;
         let mut view = PanZoom::fitted(fit);
         view.apply(Action::ZoomIn);
         prop_assert_eq!(view.zoom, (fit + ZOOM_STEP).min(MAX_ZOOM));
         view.apply(Action::ZoomOut);
-        prop_assert_eq!(view.zoom, (fit + ZOOM_STEP - ZOOM_STEP).max(view.min_zoom()));
+        let back = fit + ZOOM_STEP - ZOOM_STEP;
+        if fit <= MIN_ZOOM {
+            prop_assert_eq!(view.zoom, fit);
+            prop_assert!(!view.can_zoom_out());
+        } else if back > MIN_ZOOM + ROUNDING {
+            prop_assert_eq!(view.zoom, back);
+        } else {
+            prop_assert!((view.zoom - back).abs() <= ROUNDING);
+        }
     }
 }

@@ -5,7 +5,7 @@
 use rune::{El, col, row, text};
 use theme::Tokens;
 
-use crate::type_::sans;
+use crate::type_::TEXT_XS_MEDIUM;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MessageAlign {
@@ -60,7 +60,7 @@ impl Message {
         if let Some(h) = self.header {
             content = content.child(
                 text(h)
-                    .font(sans(12.0, 500.0, 16.0))
+                    .font(TEXT_XS_MEDIUM)
                     .color(c.muted_foreground)
                     .self_start(),
             );

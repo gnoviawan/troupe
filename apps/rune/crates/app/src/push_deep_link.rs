@@ -249,6 +249,7 @@ impl State {
     fn open_deep_link_target(&mut self, chat_id: Option<&str>) -> DeepLinkOutcome {
         self.route = Route::Workspace;
         if let Some(chat_id) = chat_id.filter(|id| !id.is_empty()) {
+            self.chat_open_asked(chat_id);
             self.session.chat_route.pending = Some(chat_id.to_owned());
             log::info!("[push] opening deep-linked chat");
             DeepLinkOutcome::OpenedChat
@@ -284,6 +285,7 @@ impl State {
         if let Some(slot) = self.push.pending_deep_link.as_mut() {
             slot.offline_fallback_applied = true;
         }
+        self.chat_open_asked(chat_id);
         self.route = Route::Workspace;
         if self.session.workspace.ready {
             self.session.chat_route.pending = Some(chat_id.to_owned());

@@ -89,3 +89,7 @@ pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
     }
     Some(out)
 }
+
+#[cfg(test)]
+#[path = "uri_props_tests.rs"]
+mod props_tests;

@@ -62,6 +62,9 @@ pub enum ConnectFetch {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingRepoPrep {
+    /// Unique, unlike `seq`: every computer counts its own launches, and starts over when it
+    /// is linked again.
+    pub id: String,
     pub seq: u64,
     pub repo_full_name: String,
     pub base_branch: Option<String>,
@@ -89,6 +92,8 @@ pub struct WaitingWorkspaceLaunch {
 /// restores.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SourceDraft {
+    /// The computer the composer is on, by the id it is shown under.
+    pub computer: String,
     pub host: crate::composer::Host,
     pub edit: TextEdit,
     pub attachments: Vec<ui::composer::Attachment>,
@@ -129,14 +134,18 @@ pub struct TroupeConnectUi {
     pub pending_repo_prep: Option<PendingRepoPrep>,
     pub waiting_workspace_launch: Option<WaitingWorkspaceLaunch>,
     pub launch_source_project_id: Option<String>,
-    /// The launch a cross-computer intent started: if it ends without a chat, its prompt goes
-    /// back to a launcher here (`restorePromptOnAbort`).
-    pub intent_launch_seq: Option<u64>,
+    /// The number of the launch a cross-computer intent started, and that intent: if the launch
+    /// ends without a chat, its prompt and attachments go back to a launcher here
+    /// (`restorePromptOnAbort`).
+    pub intent_launch: Option<(u64, CrossHostLaunchIntent)>,
     /// The intent launch targets a repository whose project is not resolved yet: until the
     /// ensure-repo reply names it, the launch's project id is only the fallback project's,
     /// and an aborted launch must not put the prompt in that unrelated launcher.
     pub intent_launch_repo_pending: bool,
     pub cross_host_intent: Option<CrossHostLaunchIntent>,
+    /// The computer the next tick shows (`open_computer`). It goes with the window: a Send that
+    /// waited for a read can ask for it after its own computer left the screen.
+    pub(crate) show_next: Option<String>,
     /// A prompt whose Copy prompt action was pressed: copied to the clipboard on the next
     /// tick (`settings_troupe_connect_restore`).
     pub pending_copy: Option<String>,
@@ -152,9 +161,6 @@ pub struct TroupeConnectUi {
     /// current one the list has not been read for this session (a failed read does not count),
     /// so the lobby shows a loading row instead of "No computers linked yet".
     pub fleet_read_generation: Option<u64>,
-    /// The attachments of the launch an intent started (`intent_launch_seq`): an aborted
-    /// launch puts them back with its prompt.
-    pub intent_launch_attachments: Vec<ui::composer::Attachment>,
     /// Sign-out could not delete the saved session: it stays until the server confirms the
     /// logout, so a retained token is never left valid.
     pub sign_out_unconfirmed: bool,
@@ -202,16 +208,16 @@ impl Default for TroupeConnectUi {
             pending_repo_prep: None,
             waiting_workspace_launch: None,
             launch_source_project_id: None,
-            intent_launch_seq: None,
+            intent_launch: None,
             intent_launch_repo_pending: false,
             cross_host_intent: None,
+            show_next: None,
             pending_copy: None,
             recovery_toasts: BTreeMap::new(),
             switch_seq: 0,
             fleet_seq: 0,
             fleet_floor: 0,
             fleet_read_generation: None,
-            intent_launch_attachments: Vec::new(),
             sign_out_unconfirmed: false,
             notice_host_writes: None,
             full_control_saving: false,
@@ -346,7 +352,7 @@ impl State {
         self.troupe_connect.url_customized = true;
         self.troupe_connect.model.set_connect_url(&raw);
         let normalized = self.troupe_connect.model.connect_url.clone();
-        self.troupe_connect.url_edit = TextEdit::new(&normalized);
+        self.troupe_connect.url_edit.replace_text(&normalized);
         if normalized != prev_url {
             self.troupe_connect.oauth_poll = None;
             self.troupe_connect.remote_connect_repos.clear();
@@ -446,7 +452,7 @@ impl State {
         if token.is_empty() {
             return;
         }
-        self.troupe_connect.token_edit = TextEdit::new("");
+        self.troupe_connect.token_edit.clear();
         self.troupe_connect_start_token_login(json!({ "githubToken": token }));
     }
 
@@ -459,6 +465,11 @@ impl State {
         self.troupe_connect.model.pending_requests.clear();
         self.troupe_connect.model.composer_target_host_id = None;
         self.troupe_connect.model.composer_target_repo = None;
+        // A parked computer holds what was picked in its composer.
+        for parked in self.fleet.parked.values_mut() {
+            parked.troupe_connect.model.composer_target_host_id = None;
+            parked.troupe_connect.model.composer_target_repo = None;
+        }
         self.troupe_connect.oauth_poll = None;
         self.troupe_connect.approving_requests.clear();
         self.troupe_connect.removing_hosts.clear();
@@ -489,6 +500,7 @@ impl State {
         self.troupe_connect.model.bump_sign_in_generation();
         self.troupe_connect.model.loading = false;
         // A pending computer switch belonged to the session that is ending.
+        self.troupe_connect.show_next = None;
         self.troupe_connect_abort_switch("signed out");
         if !clear_persisted_session() {
             // The token would sign in again on restart: keep the session until the server
@@ -518,11 +530,10 @@ impl State {
                     Ok(value) => {
                         if let Ok(status) = serde_json::from_value::<ConnectLinkStatus>(value) {
                             if self.troupe_connect.workspace_edit.text.is_empty() {
-                                self.troupe_connect.workspace_edit =
-                                    TextEdit::new(&status.workspace_root);
+                                self.troupe_connect.workspace_edit.replace_text(&status.workspace_root);
                             }
                             if self.troupe_connect.name_edit.text.is_empty() {
-                                self.troupe_connect.name_edit = TextEdit::new(&status.display_name);
+                                self.troupe_connect.name_edit.replace_text(&status.display_name);
                             }
                             let preserve_url = self.troupe_connect.url_dirty
                                 || self.troupe_connect.url_customized

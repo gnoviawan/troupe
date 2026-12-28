@@ -1,0 +1,6 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBuildCommand": "npx vite build --config vite.config.web.ts --sourcemap hidden && node scripts/telemetry/collect-symbols.mjs js dist-web && npx vite build --config vite.config.tauri.ts --sourcemap hidden && node scripts/telemetry/collect-symbols.mjs js dist-tauri"
+  }
+}

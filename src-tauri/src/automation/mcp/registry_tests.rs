@@ -209,6 +209,32 @@ fn the_stored_aliases_follow_the_stored_list() {
 }
 
 #[test]
+fn a_member_has_only_the_servers_it_was_given_in_its_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let store =
+        Arc::new(WebStore::open(dir.path().join("store.json"), StorePolicy::default()).unwrap());
+    write_list(&store, json!({ "_version": 1, "data": stored_list() }));
+    let crew = crate::crew::installed_for_test();
+    for (id, given) in [
+        ("registry-some", vec!["srv-3", "srv-2", "srv-9", "srv-1"]),
+        ("registry-none", vec![]),
+    ] {
+        let mut member = crate::crew::test_member(id);
+        member.mcp_servers = given.into_iter().map(str::to_string).collect();
+        crew.upsert_member(member, None).unwrap();
+    }
+    let servers = store_servers(store);
+    assert_eq!(
+        ids(&servers("crew:registry-some")),
+        vec![("srv-3", "Remote"), ("srv-1", "Files")],
+        "a disabled and an unknown server are left out"
+    );
+    assert_eq!(servers("crew:registry-none"), vec![]);
+    assert_eq!(servers("crew:registry-unknown"), vec![]);
+    assert_eq!(servers("p1").len(), 2);
+}
+
+#[test]
 fn each_entry_becomes_the_session_server_a_chat_session_gets() {
     let entries = parse_registry(&json!([
         { "id": "a", "name": "Files", "command": "npx", "args": ["-y", "fs"],

@@ -1,7 +1,9 @@
 import { motion, useReducedMotion } from 'framer-motion'
 import { type KeyboardEvent, type MutableRefObject, type ReactNode, useRef } from 'react'
-import { MoreHorizontal, Search } from '@/components/icons'
+import { MoreHorizontal, RefreshCw, Search } from '@/components/icons'
+import { Button } from '@/components/ui/button'
 import { INNER_FIELD_FOCUS_CLASS } from '@/components/ui/panel-styles'
+import { Spinner } from '@/components/ui/spinner'
 import type { AgentCapabilities, SessionConfigOption, SessionUsage } from '@/lib/acp-api'
 import { cn } from '@/lib/utils'
 import type { OptionValues } from '@/stores/acp-store/composer-options'
@@ -376,6 +378,24 @@ export function SelectorPanel(props: SelectorPanelProps): React.JSX.Element {
             touch ? 'text-base' : 'text-sm'
           )}
         />
+        {state.refreshModels && viewTab ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size={touch ? 'touch' : 'icon-xs'}
+            aria-label={`Refresh ${viewTab.name} models`}
+            title={`Refresh ${viewTab.name} models`}
+            disabled={disabled || state.modelsRefreshing}
+            onClick={state.refreshModels}
+            className={cn('shrink-0', touch && 'w-11')}
+          >
+            {state.modelsRefreshing ? (
+              <Spinner size={touch ? 16 : 13} decorative />
+            ) : (
+              <RefreshCw size={touch ? 16 : 13} aria-hidden="true" />
+            )}
+          </Button>
+        ) : null}
         {searching ? (
           <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
             {view.kind === 'search' ? view.count : null}

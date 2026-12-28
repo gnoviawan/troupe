@@ -605,5 +605,7 @@ pub(crate) async fn deliver_auth_redirect(url: &str) -> Result<u16, String> {
     Ok(status)
 }
 
+#[cfg(all(test, unix))]
+mod sweep_props_tests;
 #[cfg(test)]
 mod tests;

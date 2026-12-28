@@ -51,6 +51,7 @@ fn view(s: &S, cx: &mut Cx<S>) -> El {
             editor_slot: &move |_| slot,
             terminal_closing: &|_| false,
             reload_blocked: &|_| None,
+            pop_out: false,
             dark: true,
             caption: 0.0,
         },
@@ -270,7 +271,7 @@ fn the_status_live_region_reaches_the_accessibility_tree_outside_the_tab() {
         busy: true,
         closed: false,
     });
-    let tree = rt.accessibility_json();
+    let tree: serde_json::Value = serde_json::from_str(&rt.accessibility_json().to_string()).expect("the tree is JSON");
     let live = a11y_find(&tree, "tab-status-live-chat-s1").expect("the live region is in the accessibility tree");
     assert_eq!(live.get("role").and_then(Value::as_str), Some("status"));
     assert_eq!(live.get("name").and_then(Value::as_str), Some("Needs you"));

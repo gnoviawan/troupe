@@ -10,13 +10,17 @@ use parking_lot::Mutex;
 
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::manager::{AcpManager, StartedPrompt};
+use crate::acp::orchestrator::durable::{settled_notice, wakes_parent, PendingEnd};
 use crate::acp::orchestrator::engine::OrchestratorEngine;
+use crate::acp::orchestrator::ledger::{LedgerEntry, OwedWake};
 use crate::acp::orchestrator::run::{
     bounded, ChildRun, QueuedPrompt, RunBody, RunEnd, RunId, StopError, StopOrigin, StopOutcome,
 };
 use crate::acp::orchestrator::tasks::TaskRunOutcome;
-use crate::acp::orchestrator::wake::{WakeNotice, WakeRun};
+use crate::acp::orchestrator::wake::WakeNotice;
 use crate::acp::subagents::{Subagent, SubagentWorkspaceMode};
+use crate::acp::work_turn::WorkTurn;
+use crate::crew::child_asking::ask_first;
 
 /// After a stop, how long the cancel has to settle before the child is
 /// killed outright.
@@ -50,6 +54,40 @@ impl Drop for Reservation {
 }
 
 impl OrchestratorEngine {
+    /// The child's session exists: make the starting run live and save it
+    /// `running`. Refused when the start was cancelled meanwhile, or a
+    /// teardown claimed or applied the run's end: the cancel stands, and no
+    /// newer `running` entry can overwrite it on disk.
+    pub(super) fn promote_started(&self, run: &RunId, session: &SessionId) -> bool {
+        let write = {
+            let mut ledger = self.ledger.lock();
+            let starting = ledger
+                .starting
+                .get(run)
+                .is_some_and(|start| !start.cancel.is_cancelled());
+            let Some(entry) = ledger
+                .runs
+                .get_mut(run)
+                .filter(|entry| starting && entry.durability.ending.is_none())
+            else {
+                return false;
+            };
+            let RunBody::Spawning { child_agent } = &entry.body else {
+                return false;
+            };
+            entry.body = RunBody::Live {
+                child_agent: child_agent.clone(),
+                session: session.clone(),
+                awaiting_permission: false,
+            };
+            entry.session_id = Some(session.clone());
+            self.durable
+                .stage_upsert(LedgerEntry::from_run(entry), now_millis())
+        };
+        self.durable.commit_logged(write);
+        true
+    }
+
     /// Clean up a start that failed, timed out or was cancelled. Nothing
     /// ran yet: no prompt was accepted. An announced run (its card went
     /// out, or may have) settles with `end`; an unannounced one is
@@ -72,23 +110,35 @@ impl OrchestratorEngine {
                 progress.announced,
             )
         };
-        let root = {
+        let mut write = None;
+        let (root, announced) = {
             let mut ledger = self.ledger.lock();
             let root = ledger
                 .runs
                 .get(run)
                 .map(|entry| entry.root.clone())
                 .or_else(|| ledger.starting.get(run).map(|start| start.root.clone()));
+            // A teardown that claimed or applied this run's end owns it: its
+            // card went out, and its `cancelled` entry stays on disk.
+            let ended_elsewhere = ledger
+                .runs
+                .get(run)
+                .is_some_and(|entry| !entry.is_live() || entry.durability.ending.is_some());
+            let announced = announced || ended_elsewhere;
             if !announced {
                 ledger.remove(run);
+                write = self.durable.stage_remove(run.as_str());
             } else if let Some(entry) = ledger.runs.get_mut(run) {
                 if worktree.is_some() {
                     entry.workspace.path = None;
                     entry.workspace.branch = None;
                 }
             }
-            root
+            (root, announced)
         };
+        if let Some(write) = write {
+            self.durable.commit_logged(write);
+        }
         if let Some(child) = child {
             self.manager.kill_detached(&child);
         }
@@ -106,7 +156,7 @@ impl OrchestratorEngine {
                 RunEnd::Cancelled => TaskRunOutcome::Cancelled {
                     at_ms: now_millis(),
                 },
-                RunEnd::Failed(_) => TaskRunOutcome::Failed {
+                RunEnd::Failed(_) | RunEnd::Interrupted => TaskRunOutcome::Failed {
                     at_ms: now_millis(),
                 },
             };
@@ -132,6 +182,7 @@ impl OrchestratorEngine {
                 root: String,
                 parent_agent: AgentId,
                 queued: QueuedPrompt,
+                work: WorkTurn,
             },
             Settle {
                 child_agent: AgentId,
@@ -153,6 +204,9 @@ impl OrchestratorEngine {
                     return;
                 };
                 match (&entry.body, &turn_end) {
+                    // Another end (a stop backstop, a dying parent) is
+                    // being saved: it settles the run.
+                    _ if entry.durability.ending.is_some() => Step::AlreadySettled,
                     (
                         RunBody::Live {
                             child_agent,
@@ -169,6 +223,7 @@ impl OrchestratorEngine {
                                 root: entry.root.clone(),
                                 parent_agent: entry.parent_agent.clone(),
                                 queued,
+                                work: entry.work.clone(),
                             }
                         } else {
                             let (child_agent, session) = (child_agent.clone(), session.clone());
@@ -215,6 +270,7 @@ impl OrchestratorEngine {
                     root,
                     parent_agent,
                     queued,
+                    work,
                 } => {
                     let run_log = crate::logging::redact_session_id(run.as_str());
                     log::info!("[orchestrator] run {run_log} delivering queued follow-up");
@@ -228,11 +284,22 @@ impl OrchestratorEngine {
                     let content = vec![agent_client_protocol::schema::v1::ContentBlock::Text(
                         agent_client_protocol::schema::v1::TextContent::new(queued.message),
                     )];
-                    match self
-                        .manager
-                        .start_prompt(&child_agent, session.clone(), content, None, None)
-                        .await
-                    {
+                    // It may have come from a group that asks, to a run that
+                    // had other work until now.
+                    let ready = if work.asking().is_some() {
+                        ask_first(&self.manager, &child_agent, &session).await
+                    } else {
+                        Ok(())
+                    };
+                    let next = match ready {
+                        Ok(()) => {
+                            self.manager
+                                .start_prompt(&child_agent, session.clone(), content, None, None)
+                                .await
+                        }
+                        Err(error) => Err(error),
+                    };
+                    match next {
                         Ok(next_started) => {
                             let stopped = self.ledger.lock().runs.get(&run).is_some_and(|entry| {
                                 matches!(entry.body, RunBody::Stopping { .. })
@@ -297,73 +364,66 @@ impl OrchestratorEngine {
         );
     }
 
-    /// Settle the run (first wins), resolve its waiters, compute the diff
-    /// stat, send the settle card with the result the watcher captured, and
-    /// enqueue a wake notice for the root chat when applicable.
+    /// Settle the run (first wins): persist the end, then apply it (resolve
+    /// its waiters, update the task graph), compute the diff stat, send the
+    /// settle card with the result the watcher captured, and enqueue a wake
+    /// notice for the root chat when applicable.
     pub(super) async fn finish(self: &Arc<Self>, run: &RunId, end: RunEnd) {
-        let graph_end = end.clone();
+        let begun = {
+            let mut ledger = self.ledger.lock();
+            let entry = ledger.runs.get_mut(run).filter(|entry| entry.is_live());
+            entry.and_then(|entry| {
+                let result = entry.result.clone().or_else(|| {
+                    let text = entry.capture.result_text();
+                    (!text.is_empty()).then_some(text)
+                });
+                let (pending, mut record) = PendingEnd::begin(entry, end, now_millis(), result)?;
+                // Owed until the parent chat was told. The next boot resumes
+                // an interrupted run, so its parent waits for that end.
+                let is_final = !matches!(pending.end, RunEnd::Interrupted);
+                if is_final && wakes_parent(entry, &pending.end) {
+                    record.owed_wake = Some(OwedWake::new(pending.at_ms));
+                }
+                Some((pending, record))
+            })
+        };
+        let Some((pending, record)) = begun else {
+            return;
+        };
+        let owed = record.owed_wake.clone();
+        let warning = self.save_ends(vec![record]).await;
         let (parent_agent, mut record, content, base_commit, root, wake_draft, graph_effects) = {
             let mut ledger = self.ledger.lock();
-            let Some(entry) = ledger.runs.get_mut(run) else {
+            let Some(applied) = self.apply_end(&mut ledger, &pending, warning) else {
                 return;
             };
-            let should_wake = match (&end, entry.stop_origin) {
-                (_, Some(StopOrigin::ChatClosed)) => false,
-                (RunEnd::Completed | RunEnd::Failed(_), _) => true,
-                (RunEnd::Cancelled, None) => true,
-                (RunEnd::Cancelled, Some(StopOrigin::Parent | StopOrigin::User)) => false,
-            };
-            let settled_at = now_millis();
-            if !entry.settle(end, settled_at) {
+            let Some(entry) = ledger.runs.get(run) else {
                 return;
-            }
-            let waiters = std::mem::take(&mut entry.waiters);
-            for waiter in waiters {
-                let _ = waiter.send(());
-            }
-            if entry.result.is_none() {
-                let text = entry.capture.result_text();
-                entry.result = (!text.is_empty()).then_some(text);
-            }
+            };
             let (parent_agent, record, content) = settle_card(entry);
             let base_commit = entry
                 .base_commit
                 .clone()
                 .filter(|_| entry.workspace.mode == SubagentWorkspaceMode::Worktree);
             let root = entry.root.clone();
-            let summary = entry.summary();
-            let graph_outcome = match graph_end {
+            let summary = applied.summary.clone();
+            let at_ms = pending.at_ms;
+            let graph_outcome = match &pending.end {
                 RunEnd::Completed => TaskRunOutcome::Completed {
                     result: summary.result.clone(),
-                    at_ms: settled_at,
+                    at_ms,
                 },
-                RunEnd::Cancelled => TaskRunOutcome::Cancelled { at_ms: settled_at },
-                RunEnd::Failed(_) => TaskRunOutcome::Failed { at_ms: settled_at },
+                RunEnd::Cancelled => TaskRunOutcome::Cancelled { at_ms },
+                RunEnd::Failed(_) | RunEnd::Interrupted => TaskRunOutcome::Failed { at_ms },
             };
+            let wake_draft = wakes_parent(entry, &pending.end)
+                .then(|| (root.clone(), settled_notice(entry, summary, owed)));
             let graph_effects = self.note_task_graph_settle(&root, run, graph_outcome);
-            let wake_draft = (should_wake && entry.parent_run.is_none()).then(|| {
-                (
-                    root.clone(),
-                    WakeNotice::Settled {
-                        run: WakeRun {
-                            run_id: entry.run.clone(),
-                            title: entry.title.clone(),
-                            agent_name: entry.identity.name.clone(),
-                            agent_id: entry.identity.agent_id.clone(),
-                            config_id: entry.identity.config_id.clone(),
-                        },
-                        state: summary.state,
-                        result: summary.result,
-                        error: summary.error,
-                        workspace: summary.workspace,
-                        graph_line: None,
-                    },
-                )
-            });
             ledger.evict_settled(&root);
             // A full idle window starts at the settle, not at the parent's
             // last own turn.
             ledger.touch_parent(&parent_agent);
+            applied.wake();
             (
                 parent_agent,
                 record,
@@ -374,6 +434,10 @@ impl OrchestratorEngine {
                 graph_effects,
             )
         };
+        if wake_draft.is_none() {
+            // Stopped, or its chat closed, while the end was being saved.
+            self.clear_owed_wakes(&[(run.0.clone(), pending.at_ms)]);
+        }
         let graph_line = graph_effects.wake_line();
         {
             let engine = self.clone();
@@ -395,21 +459,39 @@ impl OrchestratorEngine {
         }
         let updated_workspace = record.workspace.clone();
         if let Some(diff_stat) = updated_workspace.as_ref().and_then(|w| w.diff_stat.clone()) {
-            let mut ledger = self.ledger.lock();
-            if let Some(entry) = ledger.runs.get_mut(run) {
-                entry.workspace.diff_stat = Some(diff_stat);
+            let write = {
+                let mut ledger = self.ledger.lock();
+                ledger.runs.get_mut(run).and_then(|entry| {
+                    entry.workspace.diff_stat = Some(diff_stat);
+                    (!entry.is_live()).then(|| {
+                        self.durable
+                            .stage_upsert(LedgerEntry::from_run(entry), now_millis())
+                    })
+                })
+            };
+            if let Some(write) = write {
+                self.durable.commit_logged(write);
             }
         }
-        if self
+        // A later turn ended the run while this end's card was built: its
+        // card and wake are the current ones.
+        let later_end = || {
+            self.ledger
+                .lock()
+                .runs
+                .get(run)
+                .is_some_and(|entry| entry.durability.transition != pending.transition)
+        };
+        // A `subagent_send` already resumed the run while `diff_stat` was
+        // running; do not clobber the resumed Running card with an old
+        // Idle settle card.
+        let resumed = self
             .ledger
             .lock()
             .runs
             .get(run)
-            .is_some_and(|entry| entry.is_live())
-        {
-            // A `subagent_send` already resumed the run while `diff_stat` was
-            // running; do not clobber the resumed Running card with an old
-            // Idle settle card.
+            .is_some_and(|entry| entry.is_live());
+        if resumed || later_end() {
             return;
         }
         if let Err(error) = self
@@ -433,7 +515,7 @@ impl OrchestratorEngine {
                 .runs
                 .get(run)
                 .is_some_and(|entry| entry.stop_origin == Some(StopOrigin::ChatClosed));
-            if !closed_meanwhile {
+            if !closed_meanwhile && !later_end() {
                 if let WakeNotice::Settled {
                     workspace,
                     graph_line: notice_graph_line,
@@ -448,17 +530,29 @@ impl OrchestratorEngine {
         }
     }
 
+    /// Stop this run alone; [`Self::stop_run`] also stops the runs below it.
     /// `None` when the ledger holds no run of `root` with this id: the
     /// caller's stop was for something else (the native path). `Sent`
     /// reports the stop accepted, not the child's reply: the cancel goes out
     /// on its own task, and the backstop settles a run whose child ignores
     /// it or is already gone.
-    pub(super) async fn stop_run(
+    pub(super) async fn stop_one(
         self: &Arc<Self>,
         run: &RunId,
         root: &str,
         origin: StopOrigin,
     ) -> Option<Result<StopOutcome, StopError>> {
+        // Waiting to be resumed after a restart (a host recovery may hold a
+        // reservation): the stop cancels it for good.
+        let interrupted = self
+            .ledger
+            .lock()
+            .runs
+            .get(run)
+            .is_some_and(|entry| entry.root == root && entry.is_interrupted());
+        if interrupted {
+            return Some(Ok(self.stop_interrupted(run).await));
+        }
         let (cancel, starting) = {
             let mut ledger = self.ledger.lock();
             let starting = ledger.starting.get(run).map(|start| start.cancel.clone());
@@ -550,7 +644,8 @@ impl OrchestratorEngine {
             .await
     }
 
-    /// Stop every live run of a closed chat and dispose its wake mailbox.
+    /// Stop every live run of a closed chat, cancel its interrupted ones
+    /// (a reopen must not resume them), and dispose its wake mailbox.
     pub(crate) async fn chat_closed(self: &Arc<Self>, root: &str) {
         let (runs, starts) = {
             let mut ledger = self.ledger.lock();
@@ -565,7 +660,15 @@ impl OrchestratorEngine {
             (ledger.live_runs_of_root(root), starts)
         };
         self.wake.dispose_root(root);
+        self.forget_owed_wakes_of(root);
         self.drop_task_graph(root);
+        let interrupted = self.cancel_interrupted_of_root(root).await;
+        if interrupted > 0 {
+            log::info!(
+                "[orchestrator] chat {} closed: cancelled {interrupted} interrupted run(s)",
+                crate::logging::redact_session_id(root)
+            );
+        }
         if starts > 0 {
             log::info!(
                 "[orchestrator] chat {} closed: cancelled {starts} start(s)",
@@ -580,6 +683,50 @@ impl OrchestratorEngine {
             crate::logging::redact_session_id(root),
             runs.len()
         );
+        self.stop_closed_runs(runs).await;
+    }
+
+    /// `agent` closed its copy of a chat that another agent holds: stop what
+    /// it started there. Its runs report to it, so nobody else can take them
+    /// over; the other agent's runs and the chat's own state stay.
+    pub(crate) async fn agent_left_chat(self: &Arc<Self>, root: &str, agent: &AgentId) {
+        let runs = self.take_left_runs(root, agent);
+        self.stop_left_runs(root, agent, runs).await;
+    }
+
+    /// Cancel the starts of `agent` under `root`, and mark and return its
+    /// live runs there for [`Self::stop_left_runs`].
+    pub(crate) fn take_left_runs(&self, root: &str, agent: &AgentId) -> Vec<RunId> {
+        let mut ledger = self.ledger.lock();
+        ledger.cancel_starts(|start| start.root == root && &start.parent_agent == agent);
+        let mut runs = ledger.live_runs_of_agent(agent);
+        runs.retain(|id| {
+            let entry = ledger.runs.get_mut(id).filter(|entry| entry.root == root);
+            entry
+                .map(|entry| entry.stop_origin = Some(StopOrigin::ChatClosed))
+                .is_some()
+        });
+        runs
+    }
+
+    pub(crate) async fn stop_left_runs(
+        self: &Arc<Self>,
+        root: &str,
+        agent: &AgentId,
+        runs: Vec<RunId>,
+    ) {
+        if runs.is_empty() {
+            return;
+        }
+        log::info!(
+            "[orchestrator] agent {agent} left chat {}: stopping {} run(s)",
+            crate::logging::redact_session_id(root),
+            runs.len()
+        );
+        self.stop_closed_runs(runs).await;
+    }
+
+    async fn stop_closed_runs(self: &Arc<Self>, runs: Vec<RunId>) {
         for run in runs {
             let cancel = {
                 let mut ledger = self.ledger.lock();
@@ -606,56 +753,43 @@ impl OrchestratorEngine {
     /// and cancel their starts. Returns each settled run's card for the
     /// dying driver to deliver itself, before its session writers close:
     /// its command channel is already gone, so the usual card path cannot
-    /// reach it. Sync, for the driver thread's teardown.
+    /// reach it. Sync, for the driver thread's teardown; the cards come back
+    /// only once the ends are on disk (`end_at_teardown`).
     pub(crate) fn on_agent_gone(
         self: &Arc<Self>,
         agent: &AgentId,
     ) -> Vec<(Subagent, Option<String>)> {
-        let (cards, children) = {
+        let mut pending = Vec::new();
+        let mut records = Vec::new();
+        let children = {
             let mut ledger = self.ledger.lock();
             ledger.cancel_starts(|start| &start.parent_agent == agent);
             ledger.parent_touched.remove(agent);
-            let runs = ledger.live_runs_of_agent(agent);
-            let mut cards = Vec::new();
             let mut children = Vec::new();
-            for run in &runs {
-                let Some(entry) = ledger.runs.get_mut(run) else {
+            for run in ledger.live_runs_of_agent(agent) {
+                let Some(entry) = ledger.runs.get_mut(&run) else {
                     continue;
                 };
                 children.extend(entry.child_agent().cloned());
-                if !entry.settle(RunEnd::Cancelled, now_millis()) {
-                    continue;
+                let result = entry.result.clone();
+                // A run whose end is already being saved settles through it.
+                if let Some((end, record)) =
+                    PendingEnd::begin(entry, RunEnd::Cancelled, now_millis(), result)
+                {
+                    pending.push(end);
+                    records.push(record);
                 }
-                for waiter in std::mem::take(&mut entry.waiters) {
-                    let _ = waiter.send(());
-                }
-                let root = entry.root.clone();
-                let (_, record, content) = settle_card(entry);
-                self.note_task_graph_settle(
-                    &root,
-                    run,
-                    TaskRunOutcome::Cancelled {
-                        at_ms: now_millis(),
-                    },
-                );
-                cards.push((record, content));
             }
-            let roots: std::collections::BTreeSet<String> = runs
-                .iter()
-                .filter_map(|run| ledger.runs.get(run).map(|entry| entry.root.clone()))
-                .collect();
-            for root in roots {
-                ledger.evict_settled(&root);
-            }
-            (cards, children)
+            children
         };
-        if !cards.is_empty() {
+        if !pending.is_empty() {
             log::info!(
-                "[orchestrator] agent {} gone: stopped {} run(s)",
+                "[orchestrator] agent {} gone: stopping {} run(s)",
                 agent.0,
-                cards.len()
+                pending.len()
             );
         }
+        let cards = self.end_at_teardown(pending, records);
         for child in children {
             self.manager.kill_detached(&child);
         }
@@ -707,7 +841,7 @@ impl OrchestratorEngine {
 
 /// The settle card of a settled run: the parent agent that receives it, the
 /// record, and the result as the card's content when the run completed.
-fn settle_card(entry: &ChildRun) -> (AgentId, Subagent, Option<String>) {
+pub(super) fn settle_card(entry: &ChildRun) -> (AgentId, Subagent, Option<String>) {
     let content = entry.result.clone().filter(|_| {
         matches!(
             entry.body,

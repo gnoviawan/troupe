@@ -1275,5 +1275,7 @@ impl std::fmt::Display for ParseCliError {
 
 impl std::error::Error for ParseCliError {}
 
+#[cfg(all(test, unix))]
+mod paths_props_tests;
 #[cfg(test)]
 mod tests;

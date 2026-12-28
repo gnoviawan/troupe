@@ -8,7 +8,7 @@ use rune::{Color, El, el, row, text};
 use theme::Tokens;
 
 use crate::Spinner;
-use crate::type_::sans;
+use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_SEMIBOLD, XS};
 
 /// A `px` dot in a 12 px slot, on the lane of the 12 px spinner. Decorative.
 fn dot_slot(fill: Color, px: f32) -> El {
@@ -64,9 +64,9 @@ pub fn needs_you_pill(t: &Tokens, count: usize) -> Option<El> {
             .fill(c.warning.alpha(0.1))
             .hover(c.warning.alpha(0.2))
             .focusable(true)
-            .focus_ring(1.0, 0.0, c.focus_ring)
+            .focus_ring(2.0, 0.0, c.focus_ring)
             .child(el().size(6.0, 6.0).radius(3.0).fill(c.warning).a11y_hidden())
-            .child(text(count.to_string()).font(sans(12.0, 600.0, 16.0)).color(c.warning).a11y_hidden()),
+            .child(text(count.to_string()).font(TEXT_XS_SEMIBOLD).color(c.warning).a11y_hidden()),
     )
 }
 
@@ -91,7 +91,7 @@ pub fn rail_chat_trail(t: &Tokens, state: LiveState, age: &str) -> El {
     }
     match status_dot_fill(t, state) {
         Some(fill) => dot_slot(fill, 6.0),
-        None => text(age.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).single_line(),
+        None => text(age.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground).single_line(),
     }
 }
 
@@ -144,7 +144,7 @@ pub fn phone_chat_status(t: &Tokens, state: LiveState) -> Option<El> {
                 .radius(6.0)
                 .fill(c.warning.alpha(0.1))
                 .child(el().size(6.0, 6.0).radius(3.0).fill(c.warning).a11y_hidden())
-                .child(text("Needs you").font(sans(15.0, 500.0, 20.0)).color(c.warning).single_line()),
+                .child(text("Needs you").font(TEXT_TOUCH_MEDIUM).color(c.warning).single_line()),
         ),
         LiveState::Done => Some(
             row()
@@ -153,7 +153,7 @@ pub fn phone_chat_status(t: &Tokens, state: LiveState) -> Option<El> {
                 .items_center()
                 .help("New activity")
                 .child(el().size(6.0, 6.0).radius(3.0).fill(c.foreground).a11y_hidden())
-                .child(text("New").font(sans(15.0, 500.0, 20.0)).color(c.foreground).single_line()),
+                .child(text("New").font(TEXT_TOUCH_MEDIUM).color(c.foreground).single_line()),
         ),
         LiveState::Idle => None,
     }
@@ -205,7 +205,7 @@ pub fn agent_stack(t: &Tokens, total: usize, collapsed: bool, overflow_px: f32, 
     if overflow > 0 {
         stack = stack.child(
             text(format!("+{overflow}"))
-                .font(sans(overflow_px, 400.0, overflow_px))
+                .font(if overflow_px > XS { TEXT_TOUCH } else { TEXT_XS })
                 .color(t.colors.muted_foreground)
                 .single_line()
                 .a11y_hidden(),

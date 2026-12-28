@@ -11,6 +11,7 @@
 //! redacted with the host's own rules (`model::bug_report::redact`) before they reach the
 //! report, and nothing is sent without the user.
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use std::path::Path;
 
@@ -22,7 +23,7 @@ use rune::{El, TextEdit, Tx, col, icon, row, text, text_input};
 use serde_json::{Value, json};
 use theme::Tokens;
 use ui::overlay::{Dialog, ToastKind};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_BASE, TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -229,8 +230,9 @@ impl State {
 
     /// Offers the crash the desktop read at launch, redacted with the host's own rules so the
     /// crash file and the application log never carry a secret or the user's home path into the
-    /// report. The prompt opens now and sends nothing: its Report a bug button only opens the
-    /// report dialog.
+    /// report. The prompt opens now and files nothing: its Report a bug button only opens the
+    /// report dialog. The crash also goes to the host once the prompt closes, for its error
+    /// reports (`client_reports`).
     pub fn offer_crash(&mut self, summary: String, log: Option<String>) {
         let summary = bug_report::redact::redact_text(&summary);
         if summary.trim().is_empty() {
@@ -241,6 +243,7 @@ impl State {
             summary.chars().count(),
             if log.is_some() { "attached" } else { "none" }
         );
+        self.report_crash_file(&summary, false);
         let log = log.map(|log| bug_report::redact::redact_text(&log));
         self.bug.crash = Some(Crash { summary, log });
         self.overlays.open(CRASH_KEY);
@@ -460,8 +463,8 @@ impl State {
             );
             return;
         }
-        self.bug.title = TextEdit::new(title);
-        self.bug.description = TextEdit::new(body);
+        self.bug.title.replace_text(title);
+        self.bug.description.replace_text(body);
         self.bug.field_error = None;
         log::info!("[ReportBugDialog] bug report draft finished");
     }
@@ -518,8 +521,19 @@ impl State {
             self.bug_shot_rejected();
             return;
         };
-        tx.copy_rich(ClipboardContent::default().with_image(image));
-        log::info!("[ReportBugDialog] copied a screenshot");
+        tx.copy_rich_then(ClipboardContent::default().with_image(image), |s: &mut State, result, _| {
+            match result {
+                Ok(()) => {
+                    log::info!("[ReportBugDialog] copied a screenshot");
+                    s.toasts.push(s.now, ToastKind::Success, "Image copied — paste it into the GitHub issue", None);
+                }
+                Err(rune::CopyError::Superseded) => {}
+                Err(err) => {
+                    log::warn!("[ReportBugDialog] copying a screenshot failed: {err}");
+                    s.toasts.push(s.now, ToastKind::Error, "Could not copy the image to the clipboard", None);
+                }
+            }
+        });
     }
 
     fn bug_shot_rejected(&mut self) {
@@ -725,12 +739,12 @@ fn screenshots(s: &State, t: &'static Tokens, busy: bool) -> El {
                 .w_full()
                 .items_center()
                 .justify_between()
-                .child(text("Screenshots").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+                .child(text("Screenshots").font(TEXT_XS).color(c.muted_foreground))
                 .child(add),
         )
         .child(
             text("Screenshots stay on this device — nothing is uploaded. Copy each image and paste it into the GitHub issue.")
-                .font(sans(11.0, 400.0, 14.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap()
                 .w_full(),
@@ -746,7 +760,7 @@ fn screenshots(s: &State, t: &'static Tokens, busy: bool) -> El {
                 .items_center()
                 .child(
                     text(name.clone())
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.foreground)
                         .grow(1.0),
                 )
@@ -785,15 +799,15 @@ fn screenshots(s: &State, t: &'static Tokens, busy: bool) -> El {
 
 fn caption(t: &Tokens, words: &str) -> El {
     text(words.to_owned())
-        .font(sans(12.0, 500.0, 16.0))
+        .font(TEXT_XS_MEDIUM)
         .color(t.colors.foreground)
 }
 
 /// Most characters of the crash file the prompt previews; the full text goes in the report.
 const CRASH_PREVIEW_CHARS: usize = 4000;
 
-/// The crash prompt: what closed unexpectedly, with the report action. A prompt never sends
-/// anything; only the report dialog's Submit does, after the user sees its preview.
+/// The crash prompt: what closed unexpectedly, with the report action. The prompt never files a
+/// bug report; only the report dialog's Submit does, after the user sees its preview.
 fn crash_prompt(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let (true, Some(crash)) = (s.overlays.is_open(CRASH_KEY), &s.bug.crash) else {
         return;
@@ -817,7 +831,7 @@ fn crash_prompt(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .on_press(|s: &mut State| s.report_crash());
     Dialog::new(CRASH_KEY, "Troupe closed unexpectedly")
         .title_icon(icon(glyph("Bug"), 16.0).key("crash-title-icon").color(c.muted_foreground).a11y_hidden())
-        .description("Troupe Rune closed unexpectedly on the last start. A report attaches the crash details and the application log; nothing is sent until you submit it.")
+        .description("Troupe Rune closed unexpectedly on the last start. A bug report attaches the crash details and the application log, and is filed only when you submit it.")
         .width(560.0)
         .child(
             col()
@@ -830,12 +844,12 @@ fn crash_prompt(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 .border(1.0, c.border)
                 .child(
                     text(preview)
-                        .font(mono(11.0, 400.0, 16.0))
+                        .font(MONO_XS)
                         .color(c.muted_foreground)
                         .wrap()
                         .w_full(),
                 )
-                .scroll(rune::ScrollSpec { stick_bottom: false }),
+                .scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t),
         )
         .footer(dismiss)
         .footer(report)
@@ -852,19 +866,21 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let c = &t.colors;
     let b = &s.bug;
     let busy = b.submitting || b.drafting;
-    let field = |edit: &TextEdit, name: &str, placeholder: &str| {
-        text_input(edit, sans(if phone { 16.0 } else { 14.0 }, 400.0, 20.0))
+    let input = |edit: &TextEdit, name: &str, placeholder: &str| {
+        text_input(edit, if phone || ui::pointer::coarse() { TEXT_BASE } else { TEXT_SM })
             .label(name.to_owned())
             .placeholder(placeholder.to_owned(), c.muted_foreground)
             .color(c.foreground)
             .w_full()
-            .px(12.0)
+    };
+    let boxed = |e: El| {
+        e.px(12.0)
             .radius(6.0)
             .fill(c.background)
             .border(1.0, c.input)
             .focus_within_ring(1.0, -1.0, c.focus_ring)
     };
-    let title = field(&b.title, "Title", "Short summary of the bug")
+    let title = boxed(input(&b.title, "Title", "Short summary of the bug"))
         .single_line()
         .key("bug-title")
         .h(36.0)
@@ -873,16 +889,18 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .on_edit_menu(|s: &mut State| &mut s.bug.title)
         // A change clears the error; Copy or Select All from the menu does not.
         .on_input_change(|s: &mut State, _| s.bug.field_error = None);
-    let description = field(
+    let description = input(
         &b.description,
         "What happened?",
         "Steps to reproduce, what you expected, and what actually happened.",
     )
     .key("bug-description")
-    .h(96.0)
-    .py(8.0)
     .on_input_paste(|s: &mut State, content, _| s.paste_bug_shot(content))
     .on_edit_menu(|s: &mut State| &mut s.bug.description);
+    // A fixed-height multi-line field paints its overflow over the rows below; the textarea's
+    // four rows scroll inside, as React's `rows={4}` does.
+    let description = boxed(col().key("bug-description-box").w_full().h(96.0).py(8.0))
+        .child(rune::auto_grow(description, 4, 4));
     let chevron = if b.preview_open {
         "ChevronUp"
     } else {
@@ -899,11 +917,12 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .items_center()
         .justify_between()
         .fill(c.secondary.alpha(0.3))
-        .hover(c.secondary.alpha(0.6))
+        .hover(c.foreground.alpha(ui::overlay::menu::MENU_HIGHLIGHT))
+        .press(c.foreground.alpha(ui::overlay::menu::MENU_PICKED))
         .border(1.0, c.border)
         .child(
             text("Preview — the exact markdown sent to GitHub")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground),
         )
         .child(icon(glyph(chevron), 14.0).color(c.muted_foreground))
@@ -932,7 +951,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         if b.collect == Collect::Unavailable {
             body = body.child(
                 text("Host diagnostics could not be collected — environment fields show as \"unavailable\". The report still works.")
-                    .font(sans(11.0, 400.0, 14.0))
+                    .font(TEXT_XS)
                     .color(c.warning)
                     .wrap()
                     .w_full(),
@@ -952,20 +971,20 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                 .border(1.0, c.border)
                 .child(
                     text(preview)
-                        .font(mono(11.0, 400.0, 16.0))
+                        .font(MONO_XS)
                         .color(c.muted_foreground)
                         .wrap()
                         .w_full(),
                 )
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
-                }),
+                }).thin_bar(t),
         );
     }
     if let Some(problem) = b.field_error {
         body = body.child(
             text(problem)
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.destructive),
         );
     }

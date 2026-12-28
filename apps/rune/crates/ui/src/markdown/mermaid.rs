@@ -8,13 +8,13 @@
 use std::rc::Rc;
 
 use model::diagram_view::{Action, PanZoom};
-use rune::{Cursor, Drag, El, Icon, Phase, col, icon, row};
+use rune::{Cursor, Drag, El, Icon, Phase, col, row};
 use theme::Tokens;
 use theme::icons as i;
 
 use super::{Hooks, MermaidDownload, code_download, copies, markdown_style};
 use crate::overlay::Close;
-use crate::{IconActionButton, IconActionSize, icon_action_group};
+use crate::{Button, ButtonSize, ButtonVariant, IconActionButton, IconActionSize, icon_action_group};
 
 /// The overlay key of the full-window diagram, and the view key its stage acts on.
 pub const DIAGRAM_ZOOM: &str = "diagram-zoom";
@@ -180,24 +180,15 @@ fn controls<S: 'static>(t: &'static Tokens, key: &str, view: PanZoom, act: OnDia
 }
 
 /// One zoom control: `rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground`
-/// with a 16-point glyph; disabled at half opacity.
+/// with a 16-point glyph; disabled at half opacity. The 28-point ghost icon button.
 fn control(t: &Tokens, glyph: &'static Icon, label: &str, disabled: bool) -> El {
-    let c = &t.colors;
-    let e = row()
-        .role("button")
-        .label(label)
-        .w(28.0)
-        .h(28.0)
-        .center()
-        .radius(4.0)
-        .focusable(!disabled)
+    let e = Button::icon_only(glyph, label, ButtonSize::IconSm)
+        .variant(ButtonVariant::Ghost)
+        .side(28.0)
+        .rest_ink(t.colors.muted_foreground)
         .disabled(disabled)
-        .focus_ring(2.0, 0.0, c.focus_ring);
-    if disabled {
-        e.opacity(0.5).child(icon(glyph, 16.0).color(c.muted_foreground))
-    } else {
-        e.hover_group().hover(c.muted).help(label).child(icon(glyph, 16.0).color(c.muted_foreground).group_color(c.foreground))
-    }
+        .build(t);
+    if disabled { e } else { e.help(label) }
 }
 
 /// The full-window diagram (`mermaid-fullscreen`) for `zoomed`, pushed into `layer`: on

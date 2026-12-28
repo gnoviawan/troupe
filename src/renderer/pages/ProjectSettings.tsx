@@ -456,6 +456,8 @@ export function ProjectSettingsModal() {
             name={projectName}
             rootPath={rootPath}
             color={selectedColor}
+            projectId={settingsProject?.id}
+            icon={settingsProject?.icon}
             onNameChange={(name) => {
               setProjectName(name)
               setHasChanges(true)

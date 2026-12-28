@@ -187,7 +187,7 @@ describe('useComposerMentions', () => {
       files: [
         { path: 'src/components.ts', ignored: false },
         { path: 'src/renderer/components', ignored: false, kind: 'dir' },
-        { path: 'node_modules/comp', ignored: true, kind: 'dir' }
+        { path: 'node_modules/compat', ignored: true, kind: 'dir' }
       ]
     })
     expect(result.current.sections.map((s) => s.id)).toEqual(['files', 'folders'])
@@ -236,7 +236,7 @@ describe('useComposerMentions', () => {
     const { result } = renderMentions()
     act(() => result.current.update('@comp', 5))
     await advance(90)
-    const files = Array.from({ length: 25 }, (_, i) => ({ path: `f${i}.ts`, ignored: false }))
+    const files = Array.from({ length: 25 }, (_, i) => ({ path: `comp${i}.ts`, ignored: false }))
     emitBatch({ searchId: 'search-inst-1', files })
     emitBatch({
       searchId: 'search-inst-1',
@@ -833,6 +833,12 @@ describe('useComposerMentions', () => {
       })
     })
 
+    // Other tests type queries that fuzzy-match these titles; leaving them in
+    // the store would add a Conversations section there.
+    afterEach(() => {
+      useAcpStore.setState({ sessionIndex: [], agentConfigs: [] })
+    })
+
     const rows = (result: { current: ComposerMentions }) =>
       result.current.sections.flatMap((s) => s.items.map((i) => `${i.row.kind}:${i.label}`))
 
@@ -877,12 +883,12 @@ describe('useComposerMentions', () => {
       })
     })
 
-    it('shows matching chats above file results when typing at the root', async () => {
+    it('shows matching chats above weaker file results when typing at the root', async () => {
       const { result } = renderMentions()
       act(() => result.current.update('@older', 6))
       expect(rows(result)).toEqual(['conversation:Older chat'])
       await advance(90)
-      emitBatch({ searchId: 'search-inst-1', files: [{ path: 'older.ts', ignored: false }] })
+      emitBatch({ searchId: 'search-inst-1', files: [{ path: 'folder-list.ts', ignored: false }] })
       expect(result.current.sections.map((s) => s.heading)).toEqual(['Conversations', 'Files'])
     })
   })

@@ -124,18 +124,23 @@ pub(crate) async fn diff_stat(path: &str, base: Option<&str>) -> Option<String> 
 /// Remove `sub-*` worktrees older than [`SWEEP_AGE`] in each root's
 /// `.termul/worktrees` directory, where [`prepare`] makes them, then delete
 /// their `troupe/sub/*` branches. Best-effort: failures log and
-/// continue. Runs at install time only; the ledger is empty then, so a
-/// worktree's age alone decides.
-pub(crate) fn sweep(handle: &Handle, roots: Vec<PathBuf>) {
+/// continue. Runs at install time only. `keep` lists the worktrees of runs
+/// the durable ledger still resumes (running or interrupted): those stay
+/// whatever their age.
+pub(crate) fn sweep(handle: &Handle, roots: Vec<PathBuf>, keep: Vec<PathBuf>) {
     if roots.is_empty() {
         return;
     }
-    handle.spawn(sweep_roots(roots));
+    handle.spawn(sweep_roots(roots, keep));
 }
 
 /// The sweep body, awaited directly by the tests.
-pub(crate) async fn sweep_roots(roots: Vec<PathBuf>) {
+pub(crate) async fn sweep_roots(roots: Vec<PathBuf>, keep: Vec<PathBuf>) {
     tokio::task::spawn_blocking(move || {
+        let keep: std::collections::HashSet<PathBuf> = keep
+            .iter()
+            .map(|path| std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
+            .collect();
         for root in roots {
             let root_text = root.to_string_lossy().into_owned();
             let Ok(managed) = std::fs::canonicalize(root.join(".termul").join("worktrees")) else {
@@ -155,9 +160,11 @@ pub(crate) async fn sweep_roots(roots: Vec<PathBuf>) {
                 if !entry.name.starts_with("sub-") || !entry.branch.starts_with("troupe/sub/") {
                     continue;
                 }
-                let in_managed = std::fs::canonicalize(&entry.path)
-                    .is_ok_and(|path| path.parent() == Some(managed.as_path()));
-                if !in_managed {
+                let canonical = std::fs::canonicalize(&entry.path).ok();
+                let in_managed = canonical
+                    .as_deref()
+                    .is_some_and(|path| path.parent() == Some(managed.as_path()));
+                if !in_managed || canonical.is_some_and(|path| keep.contains(&path)) {
                     continue;
                 }
                 let cutoff = std::time::SystemTime::now()
@@ -321,16 +328,12 @@ fn snapshot_ref(root: &str) -> Result<Option<Snapshot>, String> {
 /// stat cache instead of hashing every file; with no real index it starts
 /// from `seed`.
 fn working_tree(dir: &str, seed: &str) -> Result<String, String> {
-    let index = format!(
-        "{}/troupe-subagent-index-{}",
-        std::env::temp_dir().to_string_lossy(),
-        uuid::Uuid::new_v4().simple()
-    );
-    let _cleanup = RemoveOnDrop(&index);
-    let env: [(&str, &str); 1] = [("GIT_INDEX_FILE", index.as_str())];
     let failure = |step: &str, error: String| format!("snapshot_failed at {step}: {error}");
+    let folder = PrivateFolder::new().map_err(|error| failure("temporary folder", error.to_string()))?;
+    let index = folder.0.join("index").to_string_lossy().into_owned();
+    let env: [(&str, &str); 1] = [("GIT_INDEX_FILE", index.as_str())];
     let copied = run_git_env_success(&["rev-parse", "--absolute-git-dir"], Some(dir), &[])
-        .is_ok_and(|git_dir| std::fs::copy(Path::new(&git_dir).join("index"), &index).is_ok());
+        .is_ok_and(|git_dir| copy_index(&Path::new(&git_dir).join("index"), Path::new(&index)).is_ok());
     if !copied {
         run_git_env_success(&["read-tree", seed], Some(dir), &env)
             .map_err(|error| failure("read-tree", error))?;
@@ -340,15 +343,46 @@ fn working_tree(dir: &str, seed: &str) -> Result<String, String> {
     run_git_env_success(&["write-tree"], Some(dir), &env).map_err(|error| failure("write-tree", error))
 }
 
-/// Deletes the temporary index file however the snapshot exits.
-struct RemoveOnDrop<'a>(&'a str);
+/// Copy an index file with its modification time. Git reads a file again when
+/// it is not older than the index, as an edit in the same second can leave its
+/// time and size as they were. A copy with a time of its own is newer than all
+/// files, and such an edit would be missing from the tree (#3661).
+/// It is a new file, not `fs::copy`: a read-only index would give a read-only copy.
+fn copy_index(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut from = std::fs::File::open(from)?;
+    let modified = from.metadata()?.modified()?;
+    let mut to = std::fs::File::create(to)?;
+    std::io::copy(&mut from, &mut to)?;
+    to.set_modified(modified)
+}
 
-impl Drop for RemoveOnDrop<'_> {
+/// A new folder among the temporary files that only the user may open, deleted
+/// however the snapshot exits. An index names every file of the repository, and
+/// git writes it anew with permissions of its own, so a private file is not enough.
+struct PrivateFolder(PathBuf);
+
+impl PrivateFolder {
+    fn new() -> std::io::Result<Self> {
+        let name = format!("troupe-subagent-index-{}", uuid::Uuid::new_v4().simple());
+        let path = std::env::temp_dir().join(name);
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut folder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        folder.create(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for PrivateFolder {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(self.0);
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
 #[cfg(test)]
 #[path = "worktree_tests.rs"]
 mod worktree_tests;
+#[cfg(test)]
+#[path = "worktree_tree_props_tests.rs"]
+mod worktree_tree_props_tests;

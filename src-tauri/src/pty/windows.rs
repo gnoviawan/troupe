@@ -229,12 +229,14 @@ pub fn spawn_conpty(
     unsafe {
         use winapi::shared::minwindef::*;
         use winapi::um::consoleapi::{ClosePseudoConsole, CreatePseudoConsole};
-        use winapi::um::handleapi::{CloseHandle, SetHandleInformation};
+        use winapi::um::handleapi::{CloseHandle, SetHandleInformation, INVALID_HANDLE_VALUE};
         use winapi::um::processthreadsapi::{
             CreateProcessW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList,
             UpdateProcThreadAttribute, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
         };
-        use winapi::um::winbase::{EXTENDED_STARTUPINFO_PRESENT, HANDLE_FLAG_INHERIT};
+        use winapi::um::winbase::{
+            EXTENDED_STARTUPINFO_PRESENT, HANDLE_FLAG_INHERIT, STARTF_USESTDHANDLES,
+        };
         use winapi::um::wincontypes::HPCON;
 
         // PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE value from Windows SDK
@@ -352,6 +354,14 @@ pub fn spawn_conpty(
         let mut si: winapi::um::winbase::STARTUPINFOEXW = std::mem::zeroed();
         si.StartupInfo.cb = std::mem::size_of::<winapi::um::winbase::STARTUPINFOEXW>() as u32;
         si.lpAttributeList = attr_list;
+        // Without explicit handles the child gets a copy of this process's
+        // redirected stdio. `troupe-server` logs to a file, so the shell wrote
+        // its prompt there and the terminal stayed blank (#3121). Invalid
+        // handles make the child open the pseudo console instead.
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdInput = INVALID_HANDLE_VALUE;
+        si.StartupInfo.hStdOutput = INVALID_HANDLE_VALUE;
+        si.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
 
         // 6. Prepare command line and environment
         let mut cmd_line = to_wide(command);

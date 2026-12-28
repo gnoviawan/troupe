@@ -132,6 +132,10 @@ fn a_file_tool_is_allowed_only_inside_the_working_directory_and_off_protected_pa
         assert_eq!(answer("read", root.join("docs/link/../secret.txt")), "no");
         assert_eq!(answer("edit", root.join("docs/link/../new.md")), "no");
         assert_eq!(answer("read", root.join("docs/link/../../x")), "no");
+        // A write through a link to nothing makes the file outside.
+        let nothing = outside.path().join("new.md");
+        std::os::unix::fs::symlink(nothing, root.join("docs/later.md")).unwrap();
+        assert_eq!(answer("edit", root.join("docs/later.md")), "no");
     }
     assert_eq!(answer("read", root.join(".env.local")), "no");
     assert_eq!(answer("edit", root.join(".git/hooks/pre-commit")), "no");
@@ -355,4 +359,162 @@ fn a_sub_agent_is_refused_without_agents_even_when_think_is_allowed() {
         f.answer(&tool_call("t1", Some("think"), &[]), &agent_options()),
         Some("allow-once".into())
     );
+}
+
+#[test]
+fn crew_metadata_survives_earlier_updates_without_a_headless_policy() {
+    let mut policies = ToolPolicies::default();
+    policies.note_crew_call("child", "draft", Some(ToolKind::Delete), Some("mcp__mail__delete"), Some("Refund customer"), Some(&json!({"recipients":vec!["person";11]})));
+    policies.note_crew_call("child", "draft", None, None, None, None);
+    policies.note_crew_call("root", "draft", Some(ToolKind::Read), Some("mcp__mail__read"), Some("Read thread"), Some(&json!({})));
+    let call = tool_call("draft", None, &[]);
+    let (kind, name, title, guard) = policies.details("child", &call);
+    assert_eq!(kind, Some(ToolKind::Delete));
+    assert_eq!(name.as_deref(), Some("mcp__mail__delete"));
+    assert!(guard.known && guard.many_recipients);
+    assert_eq!(title.as_deref(), Some("Refund customer"));
+    assert!(!guard.preview.is_empty());
+    let (root_kind, _, _, root_guard) = policies.details("root", &call);
+    assert_eq!(root_kind, Some(ToolKind::Read));
+    assert!(root_guard.known && !root_guard.many_recipients);
+    assert_eq!(policies.details("other-chat", &call), (None, None, None, Default::default()));
+    // Emptier arguments in the request do not hide what was seen before.
+    let mut emptier = tool_call("draft", None, &[]);
+    emptier.fields.raw_input = Some(json!({}));
+    assert!(policies.details("child", &emptier).3.many_recipients);
+    // Nor do emptier ones in an update before it.
+    policies.note_crew_call("child", "draft", None, None, None, Some(&json!({})));
+    for request in [&call, &emptier] {
+        assert!(policies.details("child", request).3.many_recipients);
+    }
+    policies.forget("child");
+    assert_eq!(policies.details("child", &call), (None, None, None, Default::default()));
+}
+
+/// Links in `root`: to files that ask, and to one that does not.
+#[cfg(unix)]
+fn linked(root: &Path, elsewhere: &Path) -> Option<Vec<(PathBuf, bool, bool)>> {
+    use std::os::unix::fs::symlink;
+    std::fs::create_dir(root.join(".git")).unwrap();
+    std::fs::create_dir(root.join("plain")).unwrap();
+    symlink(root.join(".git"), root.join("hidden")).unwrap();
+    symlink(root.join("plain"), root.join(".codex")).unwrap();
+    symlink(root.join("ROLE.md"), root.join("link.md")).unwrap();
+    symlink(elsewhere, root.join("out")).unwrap();
+    symlink(elsewhere.join("later.md"), root.join("later.md")).unwrap();
+    symlink(root.join("plain"), root.join("docs")).unwrap();
+    Some(vec![
+        (root.join("hidden/config"), true, true),
+        (root.join(".codex/config.toml"), true, true),
+        (root.join("link.md"), false, true),
+        (root.join("out/notes.md"), true, true),
+        (root.join("later.md"), true, true),
+        (root.join("docs/notes.md"), false, false),
+    ])
+}
+
+#[cfg(not(unix))]
+fn linked(_: &Path, _: &Path) -> Option<Vec<(PathBuf, bool, bool)>> {
+    None
+}
+
+#[test]
+fn a_member_asks_for_files_elsewhere_and_for_those_that_allow_commands_or_steer_it() {
+    let f = Fixture::new(&[]);
+    let root = f.root();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere = elsewhere.path().canonicalize().unwrap();
+    std::fs::write(root.join("ROLE.md"), "Answer mail").unwrap();
+    // (the file, whether reading it asks, whether changing it does)
+    let mut files = vec![
+        (root.join("notes.md"), false, false),
+        (root.join("new/../new/notes.md"), false, false),
+        (root.join("ROLE-notes.md"), false, false),
+        (elsewhere.join("notes.md"), true, true),
+        (root.join("../notes.md"), true, true),
+        // The home folder: a shell runs this file when it starts.
+        (elsewhere.join(".bashrc"), true, true),
+        (PathBuf::from("~/.bashrc"), true, true),
+        // It is in the folder the agent is in now, which may be another one.
+        (PathBuf::from("notes.md"), true, true),
+        (root.join(".claude/settings.json"), true, true),
+        (root.join(".Claude/settings.json"), true, true),
+        (root.join("new/../.mcp.json"), true, true),
+        (root.join(".git/hooks/pre-commit"), true, true),
+        (root.join(".env.local"), true, true),
+        (root.join("ROLE.md"), false, true),
+        (root.join("new/../Role.MD"), false, true),
+        (root.join("CLAUDE.md"), false, true),
+        (root.join("new/Claude.local.md"), false, true),
+        (root.join("AGENTS.md"), false, true),
+        (elsewhere.join("ROLE.md"), true, true),
+    ];
+    if let Some(links) = linked(&root, &elsewhere) {
+        files.extend(links);
+    }
+    for (tool, kind) in [
+        ("Read", ToolKind::Read),
+        ("Edit", ToolKind::Edit),
+        ("Write", ToolKind::Edit),
+    ] {
+        for (file, read_asks, change_asks) in &files {
+            let case = format!("{tool} {}", file.display());
+            let asks = if tool == "Read" { *read_asks } else { *change_asks };
+            let mut policies = ToolPolicies::default();
+            policies.note_crew_call("chat", "one", Some(kind), Some(tool), Some(tool), Some(&json!({})));
+            let mut request = tool_call("one", None, &[]);
+            assert!(!policies.crew_paths_permitted("chat", Some(&root), &request), "{case}: no file yet");
+            // The file is told by an update before the request.
+            policies.note_crew_paths("chat", "one", Some(vec![file.clone()]));
+            policies.note_crew_paths("chat", "one", None);
+            assert_eq!(policies.crew_paths_permitted("chat", Some(&root), &request), !asks, "{case}");
+            assert!(!policies.crew_paths_permitted("chat", None, &request), "{case}: no folder");
+            // One more file that asks makes the call ask.
+            policies.note_crew_paths("chat", "one", Some(vec![file.clone(), elsewhere.join("b.md")]));
+            assert!(!policies.crew_paths_permitted("chat", Some(&root), &request), "{case}: and another");
+            // Or it is told by the arguments alone.
+            policies.note_crew_paths("chat", "one", Some(Vec::new()));
+            request.fields.raw_input = Some(json!({ "file_path": file }));
+            assert_eq!(policies.crew_paths_permitted("chat", Some(&root), &request), !asks, "{case}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_members_folder_may_be_in_a_protected_one_and_be_called_another_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let folder = ".termul/worktrees/one";
+    let root = base.join("home").join(folder);
+    std::fs::create_dir_all(&root).unwrap();
+    std::os::unix::fs::symlink(base.join("home"), base.join("alias")).unwrap();
+    for named in [root.clone(), base.join("alias").join(folder)] {
+        for (file, permitted) in [
+            ("notes.md", true),
+            ("new/notes.md", true),
+            (".claude/settings.json", false),
+            ("../notes.md", false),
+            ("../two/notes.md", false),
+        ] {
+            let file = named.join(file);
+            let call = tool_call("one", Some("edit"), &[&file]);
+            let policies = ToolPolicies::default();
+            let answer = policies.crew_paths_permitted("chat", Some(&root), &call);
+            assert_eq!(answer, permitted, "{}", file.display());
+        }
+    }
+}
+
+#[test]
+fn crew_context_eviction_fails_closed_and_session_forget_releases_capacity() {
+    let mut policies = ToolPolicies::default();
+    for i in 0..4097 {
+        policies.note_crew_call("chat", &format!("call-{i}"), Some(ToolKind::Read), None, Some("Read"), Some(&json!({})));
+    }
+    let (_, _, _, forgotten) = policies.details("chat", &tool_call("call-0", None, &[]));
+    assert!(!forgotten.known);
+    assert!(policies.details("chat", &tool_call("call-4096", None, &[])).3.known);
+    policies.forget("chat");
+    assert!(policies.crew_order.is_empty());
 }

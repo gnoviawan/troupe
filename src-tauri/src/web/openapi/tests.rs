@@ -88,6 +88,12 @@ fn operations_carry_bearer_auth_exactly_where_the_gate_applies() {
     assert_eq!(doc["paths"]["/openapi.json"]["get"]["security"], bearer);
     assert_eq!(doc["paths"]["/health"]["get"]["security"], json!([]));
     assert_eq!(doc["paths"]["/ws"]["get"]["security"], json!([]));
+    assert_eq!(doc["paths"]["/api/push/answer"]["post"]["security"], json!([]));
+    assert_eq!(
+        doc["paths"]["/api/push/answer"]["post"]["responses"]["409"]["content"]["application/json"]["schema"],
+        doc["paths"]["/api/push/answer"]["post"]["responses"]["200"]["content"]["application/json"]["schema"],
+        "the already-answered 409 is a non-error reply body, not the default bare error shape"
+    );
     assert_eq!(doc["paths"]["/canvas/{id}/{rest}"]["get"]["security"], json!([]));
     assert_eq!(doc["paths"]["/preview/{token}/{rest}"]["get"]["security"], json!([]));
     assert_eq!(doc["paths"]["/html-preview/open"]["post"]["security"], bearer);
@@ -112,6 +118,7 @@ fn operations_carry_bearer_auth_exactly_where_the_gate_applies() {
         ("/server/devices/reject", "post"),
         ("/server/devices/revoke", "post"),
         ("/server/devices/access", "post"),
+        ("/server/devices/can-approve", "post"),
     ] {
         assert_eq!(doc["paths"][path][method]["security"], host_local_mutation);
     }
@@ -164,6 +171,7 @@ fn device_control_openapi_documents_mutual_hmac_headers_and_never_raw_credential
         "/server/devices/reject",
         "/server/devices/revoke",
         "/server/devices/access",
+        "/server/devices/can-approve",
     ] {
         assert_eq!(
             doc["paths"][path]["post"]["security"],
@@ -459,4 +467,34 @@ fn the_factory_key_routes_document_their_bare_refusals() {
             ["required"],
         json!(["error"])
     );
+}
+
+#[test]
+fn fs_raw_documents_its_window_query_and_partial_replies() {
+    let doc = document();
+    let op = &doc["paths"]["/fs/raw"]["get"];
+    let params: BTreeSet<&str> = op["parameters"]
+        .as_array()
+        .expect("parameters")
+        .iter()
+        .filter_map(|param| param["name"].as_str())
+        .collect();
+    assert_eq!(params, BTreeSet::from(["path", "offset", "length"]));
+    let responses = &op["responses"];
+    assert_eq!(
+        responses["206"]["headers"]["Content-Range"]["schema"],
+        json!({ "type": "string" })
+    );
+    assert_eq!(
+        responses["206"]["content"]["image/png"]["schema"]["format"],
+        "binary"
+    );
+    assert_eq!(
+        responses["416"]["headers"]["Content-Range"]["description"],
+        "`bytes */<size>`"
+    );
+    assert!(responses["416"].get("content").is_none());
+    assert!(doc["paths"]["/chat/image"]["get"]["responses"]
+        .get("206")
+        .is_none());
 }

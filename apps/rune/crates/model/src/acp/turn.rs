@@ -275,6 +275,9 @@ impl State {
             return;
         }
         if let Some(turn_id) = event.turn_id.as_deref().filter(|id| !id.is_empty()) {
+            if self.book.reconcile.others.get(session_id).is_some_and(|other| other == turn_id) {
+                self.book.reconcile.others.remove(session_id);
+            }
             // A terminator for another turn than the one this client opened
             // is a stale replay of an earlier turn.
             if self
@@ -388,9 +391,11 @@ impl State {
             session_id.to_owned(),
             json!({ "seq": seq + 1.0, "stopReason": end.stop_reason }),
         );
+        // Another device can have started a turn since.
+        let other = self.other_open_turn(session_id);
         if let Some(session) = self.sessions.get_mut(session_id) {
-            session.open_turn_id = None;
-            session.active_turn = false;
+            session.active_turn = other.is_some();
+            session.open_turn_id = other;
         }
         if let Some(reason) = &end.stop_reason {
             self.last_error_after_stop(session_id, reason);

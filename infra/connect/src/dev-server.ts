@@ -109,6 +109,8 @@ if (import.meta.main) {
       cloudflareAccountId: process.env.CLOUDFLARE_ACCOUNT_ID,
       cloudflareTunnelZoneId: process.env.CLOUDFLARE_TUNNEL_ZONE_ID,
       cloudflareTunnelDomain: process.env.CLOUDFLARE_TUNNEL_DOMAIN,
+      ownerHashSecret: process.env.OWNER_HASH_SECRET,
+      telemetryEndpoint: process.env.TELEMETRY_ENDPOINT,
       enableDevAuth: process.env.CONNECT_DEV_AUTH !== '0',
       devRepos
     }

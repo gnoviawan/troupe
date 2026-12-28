@@ -475,6 +475,16 @@ pub fn plan_route_race(
     RouteRacePlan { candidates, blocked }
 }
 
+/// The address to use for `host` until its race has a winner: the route the race tries first,
+/// else (every route blocked on this page) the first saved one.
+#[must_use]
+pub fn planned_endpoint(host: &SavedHost, page_protocol: Option<&str>, epoch: u64) -> Option<String> {
+    let last = last_successful_route_url(host, epoch);
+    let plan = plan_route_race(&host.routes, page_protocol, last.as_deref());
+    let route = plan.candidates.first().map(|planned| &planned.route).or_else(|| host.routes.first())?;
+    route_endpoint_base(route, &host.id)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RaceEvent {
     Tick { now: u64 },

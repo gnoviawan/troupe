@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useLocation } from 'react-router-dom'
+import { chatRouteLoaded } from '@/lib/chat-open-timing'
 import { logFrontendError } from '@/lib/log-api'
 import { followStartedQuickLaunchRoute, openNoProjectChat } from '@/lib/no-project-chat'
-import { openAgentChatInOwnProject } from '@/lib/open-agent-chat'
+import { showAgentChatInOwnProject } from '@/lib/open-agent-chat'
 import { isChatRouteCurrent } from '@/lib/router-navigate'
 import { clearChatClosedOnRoute, isChatClosedOnRoute } from '@/lib/web-tab-session'
 import { sessionProjectId, useAcpStore } from '@/stores/acp-store'
@@ -67,7 +68,7 @@ import { agentChatTabId, findPaneContainingTab, useWorkspaceStore } from '@/stor
  * - A chat whose session names another project than the active one (a
  *   `#/c/<sid>` link, Back/bookmark) opens IN ITS OWN project: the owner is
  *   selected and the switch coordinator activates the tab once the owner's
- *   tree is committed (`openAgentChatInOwnProject`). Each project has its
+ *   tree is committed (`showAgentChatInOwnProject`). Each project has its
  *   own pane tree, so the tab is never inserted into the active project's.
  *   Unknown ownership opens in place.
  *
@@ -103,7 +104,7 @@ function openRouteInOwnerProject(sessionId: string): boolean {
     source: 'ChatRoute',
     message: `Chat route (session ${sessionId}) names project ${owner}; opening it there from project ${activeProjectId}`
   })
-  openAgentChatInOwnProject(sessionId, 'ChatRoute')
+  showAgentChatInOwnProject(sessionId, 'ChatRoute')
   return true
 }
 
@@ -191,6 +192,7 @@ export function ChatRoute(): null {
       // that is the reload path itself.
       return
     }
+    chatRouteLoaded(sessionId)
     if (openRouteInOwnerProject(sessionId)) {
       // A closed chat still needs its session loaded; the owner project's
       // commit only puts the tab on screen.

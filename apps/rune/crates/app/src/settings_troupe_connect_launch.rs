@@ -11,7 +11,7 @@ use crate::settings_troupe_connect::{
     ConnectFetch, PendingRepoPrep, WaitingWorkspaceLaunch,
 };
 use crate::settings_troupe_connect_api::{ConnectControlAsk, drain_inbox};
-use crate::settings_troupe_connect_restore::{expired_launch_message, send_had_context};
+use crate::settings_troupe_connect_restore::{expired_launch_message, intent_had_context};
 #[cfg(target_arch = "wasm32")]
 use crate::settings_troupe_connect_api::{
     ConnectApiError, parse_connect_response, push_inbox,
@@ -34,18 +34,7 @@ impl State {
         if target.is_empty() {
             return None;
         }
-        let current = self
-            .session.remote_host
-            .as_ref()
-            .map(|h| h.id.as_str())
-            .or_else(|| {
-                self.troupe_connect
-                    .model
-                    .host_status
-                    .as_ref()
-                    .map(|h| h.host_id.as_str())
-            });
-        (current != Some(target)).then(|| target.to_owned())
+        (self.shown_host_id().as_deref() != Some(target)).then(|| target.to_owned())
     }
 
     /// Whether this window's route forwards plaintext workspace HTTP (React's `E2EE_ONLY`
@@ -55,13 +44,10 @@ impl State {
     /// listing alone is never lasting evidence of admission: the owner can turn E2EE-only on.
     pub(crate) fn relay_plaintext_http(&self) -> crate::host_plaintext::PlaintextHttp {
         use crate::host_plaintext::PlaintextHttp;
-        if !self.on_connect_relay() {
-            return PlaintextHttp::Allowed;
-        }
-        let Some(saved) = &self.session.remote_host else {
+        let Some(host_id) = client::host_pin::relay_host_id(&self.session.server) else {
             return PlaintextHttp::Allowed;
         };
-        match self.troupe_connect.model.fleet_hosts.iter().find(|h| h.host_id == saved.id) {
+        match self.troupe_connect.model.fleet_hosts.iter().find(|h| h.host_id == host_id) {
             Some(listed) if listed.e2ee_only => PlaintextHttp::Refused,
             _ => PlaintextHttp::Unknown,
         }
@@ -232,6 +218,15 @@ impl State {
             crate::remote_hosts::save_host(&self.remote_hosts, &host);
         }
 
+        // The account lists this computer too, but its own app has no saved record to reach it by.
+        if this_host_id.as_deref() == Some(host_id)
+            && self.open_computer(model::remote_cache::LOCAL_HOST_ID)
+        {
+            // A grant still on its way must not take the window to the other computer.
+            self.troupe_connect.switch_seq += 1;
+            return;
+        }
+
         if self.troupe_connect.orig_local_config.is_none()
             && self
                 .first_run
@@ -256,12 +251,8 @@ impl State {
             self.session.remote_host = None;
             self.first_run.config = Some(local_cfg.clone());
             if let Some(wake) = self.waker.clone() {
-                self.session.terms.host = Some(crate::term_host::TermHost::connect(
-                    local_cfg.clone(),
-                    wake.clone(),
-                ));
                 let race = self.route_race_config(&local_cfg);
-                self.connect(crate::Host::connect_with_race(local_cfg, wake, race));
+                self.connect_links(local_cfg, wake, race, true);
             }
             return;
         }
@@ -309,19 +300,11 @@ impl State {
         }
         let now_ms = crate::ids::now_ms() as u64;
         let saved = self.remote_hosts.get(host_id, now_ms)?;
-        let page_proto = crate::remote_hosts::page_protocol();
-        let last_ok =
-            model::remote::last_successful_route_url(&saved, self.session.remote_epoch.current());
-        let planned =
-            model::remote::plan_route_race(&saved.routes, page_proto.as_deref(), last_ok.as_deref());
-        let chosen_route = planned
-            .candidates
-            .first()
-            .map(|c| &c.route)
-            .or_else(|| saved.routes.first());
-        let base_url = chosen_route.and_then(|r| {
-            model::remote::route_endpoint_base(r, host_id).or_else(|| Some(r.url.clone()))
-        })?;
+        let base_url = model::remote::planned_endpoint(
+            &saved,
+            crate::remote_hosts::page_protocol().as_deref(),
+            self.session.remote_epoch.current(),
+        )?;
         Some(SwitchTarget { base_url, remote_host: Some(saved) })
     }
 
@@ -341,6 +324,9 @@ impl State {
             self.troupe_connect_abort_switch("the switch failed");
             return;
         };
+        if self.open_computer(host_id) {
+            return;
+        }
         if remote_host.is_none() {
             log::info!("[troupe-connect] {host_id} is this page's server; staying on the page origin, no route race");
         }
@@ -368,22 +354,17 @@ impl State {
         };
         self.first_run.config = Some(config.clone());
         if let Some(wake) = self.waker.clone() {
-            self.session.terms.host = Some(crate::term_host::TermHost::connect(
-                config.clone(),
-                wake.clone(),
-            ));
             let race = race_host.and_then(|id| self.route_race_config_for(Some(&id), &config));
-            self.connect(crate::Host::connect_with_race(config, wake, race));
+            self.connect_links(config, wake, race, true);
         }
     }
 
     pub(crate) fn reset_for_host_switch(&mut self) {
         self.cancel_launch("host-switch");
+        self.end_opens_for_host_switch();
         self.first_run_leave_token_gate();
         self.session.projects = Default::default();
         self.session.chats = Default::default();
-        // What this device has seen is kept per host: the next one reads its own record.
-        self.session.chat.changes.seen = Default::default();
         self.session.workspace =
             ui::workspace::Workspace::new(Box::new(ui::workspace::Uuids::new(crate::seed())));
         self.session.composer.agents.clear();
@@ -416,7 +397,9 @@ impl State {
         worktree_base: Option<String>,
         composer_repo: Option<ConnectRemoteRepo>,
     ) {
+        let id = crate::ids::uuid();
         self.troupe_connect.pending_repo_prep = Some(PendingRepoPrep {
+            id: id.clone(),
             seq,
             repo_full_name: repo_full_name.to_owned(),
             base_branch: base_branch.map(str::to_owned),
@@ -431,11 +414,7 @@ impl State {
                 format!("Bearer {}", session.session_token),
             )];
             self.troupe_connect_control_send(
-                ConnectControlAsk::MintRepoToken {
-                    seq,
-                    repo_full_name: repo_full_name.to_owned(),
-                    base_branch: base_branch.map(str::to_owned),
-                },
+                ConnectControlAsk::MintRepoToken { prep: id },
                 Method::Post,
                 format!("{base}/v1/github/repo-token"),
                 auth,
@@ -627,8 +606,8 @@ impl State {
         let replies = drain_inbox(&self.troupe_connect.inbox);
         if !replies.is_empty() {
             changed = true;
-            for (ask, outcome) in replies {
-                self.troupe_connect_control_replied(ask, outcome);
+            for reply in replies {
+                self.route_connect_reply(reply);
             }
         }
         let next_oauth = self.troupe_connect_poll_oauth_tick(now);
@@ -663,11 +642,15 @@ impl State {
         if now >= intent.expires_at {
             self.troupe_connect.cross_host_intent = None;
             log::warn!("[troupe-connect] cross-computer launch expired before the computer was ready");
-            let project = self.troupe_connect_intent_restore_project(intent.repo.is_some());
-            let attachments = intent.source.as_ref().map(|s| s.attachments.clone()).unwrap_or_default();
-            let had_context = send_had_context(&intent.send) || !attachments.is_empty();
-            let kept = self.troupe_connect_restore_intent_prompt(&intent.send, project, attachments);
-            let message = expired_launch_message(&kept, had_context);
+            // A browser's one `State` is the destination by now, not the computer the Send left.
+            let kept = if self.host_switcher.is_desktop {
+                self.troupe_connect_put_back(&intent)
+            } else {
+                let project = self.troupe_connect_intent_restore_project(intent.repo.is_some());
+                let attachments = intent.source.as_ref().map(|s| s.attachments.clone()).unwrap_or_default();
+                self.troupe_connect_restore_intent_prompt(&intent.send, project, attachments)
+            };
+            let message = expired_launch_message(&kept, intent_had_context(&intent));
             self.troupe_connect_abort_toast(&message, &kept, true);
             return (true, None);
         }
@@ -726,12 +709,13 @@ impl State {
             self.troupe_connect_abort_toast(LAUNCH_NO_PROJECT, &kept, false);
             return (true, None);
         }
+        // The chat opens in the tabs of its project, which these views cover.
+        self.leave_ssh_workspace_if_open();
+        self.leave_quick_view("cross-computer-launch");
         self.session.composer.launch_seq += 1;
         let seq = self.session.composer.launch_seq;
-        self.troupe_connect.intent_launch_seq = Some(seq);
+        self.troupe_connect.intent_launch = Some((seq, intent.clone()));
         self.troupe_connect.intent_launch_repo_pending = intent.repo.is_some();
-        self.troupe_connect.intent_launch_attachments =
-            intent.source.as_ref().map(|s| s.attachments.clone()).unwrap_or_default();
         self.troupe_connect.launch_source_project_id = None;
         if let Some(repo) = intent.repo {
             let fallback_proj = project.map_or_else(String::new, |(id, _)| id);
@@ -746,6 +730,7 @@ impl State {
                 worktree: None,
                 handoff: None,
                 replaces: None,
+                saved: None,
             });
             self.troupe_connect_begin_repo_prep(
                 seq,
@@ -772,6 +757,7 @@ impl State {
             worktree: None,
             handoff: None,
             replaces: None,
+            saved: None,
         });
         self.troupe_connect.waiting_workspace_launch = Some(WaitingWorkspaceLaunch {
             seq,

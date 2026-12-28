@@ -38,16 +38,35 @@ export function LegalPage({
 
 export function LegalSection({
   title,
+  id,
+  lang,
+  children,
+}: {
+  title: string;
+  id?: string;
+  lang?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section id={id} lang={lang} className="grid scroll-mt-24 gap-3">
+      <h2 className="text-xl font-semibold text-foreground">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+export function LegalSubsection({
+  title,
   children,
 }: {
   title: string;
   children: ReactNode;
 }) {
   return (
-    <section className="grid gap-3">
-      <h2 className="text-xl font-semibold text-foreground">{title}</h2>
+    <div className="grid gap-3">
+      <h3 className="text-base font-semibold text-foreground">{title}</h3>
       {children}
-    </section>
+    </div>
   );
 }
 

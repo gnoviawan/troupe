@@ -1,0 +1,115 @@
+name: Upload debug symbols
+
+# Sends the `symbols-*` artifacts of a build to PostHog, so a crash report can
+# show function names, files and lines. nightly.yml and release.yml call this
+# beside their publish job, which never waits for it: a failed upload turns the
+# run red and the release still ships.
+#
+# The caller passes the POSTHOG_CLI_TOKEN secret, a PostHog personal API key
+# with only the `error_tracking:write` scope. The POSTHOG_PROJECT_ID repository
+# variable names the project. Without both, the job warns and passes.
+#
+# Windows PDBs are not here because PostHog cannot read them.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The release the symbols belong to, X.Y.Z.
+        type: string
+        required: true
+      dry_run:
+        description: Check the symbols and send nothing.
+        type: boolean
+        required: true
+    secrets:
+      POSTHOG_CLI_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    name: ${{ inputs.dry_run && 'Check the symbols (dry run)' || 'Upload to PostHog' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@a5ad31d6a139d249332a2605b85202e8c0b78450 # v2
+        with:
+          egress-policy: audit
+
+      - name: Check for the PostHog key
+        id: key
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          HAS_TOKEN: ${{ secrets.POSTHOG_CLI_TOKEN != '' }}
+          PROJECT_ID: ${{ vars.POSTHOG_PROJECT_ID }}
+        run: |
+          if [[ "$DRY_RUN" == true || ( "$HAS_TOKEN" == true && -n "$PROJECT_ID" ) ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Symbol upload skipped: the POSTHOG_CLI_TOKEN secret or the POSTHOG_PROJECT_ID variable is not set. Crash reports from this build stay unreadable."
+          fi
+
+      - name: Download the symbols
+        if: steps.key.outputs.run == 'true'
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          pattern: symbols-*
+          path: symbols
+          merge-multiple: true
+
+      - name: Install hog (the PostHog CLI)
+        if: steps.key.outputs.run == 'true'
+        uses: PostHog/setup-hog@e31a1c5c2685a85f04962b72063ac704c4f65948 # v1.0.1
+        with:
+          version: 1.3.4
+          sha256: 3317cd6594995044719d79beb50a6dd5fa0464a0a5f0eaf20f1ed2751240c4ca # hog-linux-x64.tar.gz
+          cache: false
+
+      - name: Upload the symbols
+        if: steps.key.outputs.run == 'true'
+        env:
+          VERSION: ${{ inputs.version }}
+          TOO_LARGE: ${{ github.event_name == 'pull_request' && 'error' || 'warning' }}
+          HOG_DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+          HOG_NO_TELEMETRY: '1'
+          HOG_HOST: https://eu.posthog.com
+          HOG_PROJECT_ID: ${{ vars.POSTHOG_PROJECT_ID }}
+          HOG_PERSONAL_API_KEY: ${{ !inputs.dry_run && secrets.POSTHOG_CLI_TOKEN || '' }}
+        run: |
+          report="$RUNNER_TEMP/symbols.json"
+          if ! hog error-tracking upload symbols -o json \
+            --release-name troupe --release-version "$VERSION" > "$report"; then
+            cat "$report"
+            exit 1
+          fi
+
+          {
+            echo "### Debug symbols for $VERSION"
+            echo '| kind | status | files | MB |'
+            echo '| --- | --- | --- | --- |'
+            jq -r '.symbolSets | group_by([.kind, .status])[]
+              | "| \(.[0].kind) | \(.[0].status) | \(length) | \(map(.size) | add / 1e6 | round) |"' "$report"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+          jq -r '
+            (.skipped[] | select(.intended | not) | "\(.path) was skipped: \(.reason)"),
+            .warnings[]
+            | "::warning::" + gsub("\n"; " ")' "$report"
+
+          # An oversized file stops a pull request, and only warns on a release.
+          too_large="$(jq -r '.symbolSets[] | select(.size > 100 * 1024 * 1024)
+            | "\(.path) packs to \(.size / 1e6 | round) MB. PostHog accepts 100, so its frames stay unreadable."' "$report")"
+          if [[ -n "$too_large" ]]; then
+            sed "s/^/::$TOO_LARGE::/" <<< "$too_large"
+            if [[ "$TOO_LARGE" == error ]]; then exit 1; fi
+          fi
+
+          missing="$(jq -r '["js", "elf", "dsym"] - [.symbolSets[].kind] | join(", ")' "$report")"
+          if [[ -n "$missing" ]]; then
+            echo "::error::The build produced no $missing symbols."
+            exit 1
+          fi

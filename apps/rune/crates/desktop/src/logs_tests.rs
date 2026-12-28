@@ -212,7 +212,8 @@ fn a_panic_the_crash_screen_recovered_leaves_no_crash_report_and_frees_the_first
         write_crash(&path, "panicked at view", "backtrace");
         assert!(read_crash(&dir).is_some(), "the hook wrote it");
         super::FIRST_PANIC.store(false, Ordering::SeqCst);
-        super::recovered_panic();
+        let text = super::recovered_panic().expect("the crash for the host's error reports");
+        assert!(text.contains("Message:\npanicked at view\n\nBacktrace:\nbacktrace"), "{text}");
         assert!(read_crash(&dir).is_none(), "no 'closed unexpectedly' prompt at the next start");
         assert!(super::FIRST_PANIC.load(Ordering::SeqCst), "a later fatal panic is the first again");
     }

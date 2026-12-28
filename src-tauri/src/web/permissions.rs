@@ -362,6 +362,14 @@ impl PermissionRendezvous {
         self.host.lock().as_ref()?.session_of(request_id)
     }
 
+    /// The open host tickets of a session, oldest first, as published. A
+    /// process without a host resolver has none.
+    #[must_use]
+    pub fn pending_host_requests(&self, session_id: &str) -> Vec<Value> {
+        let host = self.host.lock().clone();
+        host.map_or_else(Vec::new, |host| host.pending_requests(session_id))
+    }
+
     /// Answer a host ticket. A process without a host resolver has no host
     /// tickets, so every id reads `NotFound`.
     pub fn answer_host(
@@ -386,6 +394,17 @@ impl PermissionRendezvous {
             .tickets
             .get(request_id)
             .map(|t| t.session_id.clone())
+    }
+
+    /// Whether `request_id` waits behind another permission of its session and
+    /// cannot be answered yet.
+    #[must_use]
+    pub fn is_queued(&self, request_id: &str) -> bool {
+        self.state
+            .lock()
+            .sessions
+            .values()
+            .any(|queue| queue.queued.iter().any(|ticket| ticket.request_id == request_id))
     }
 
     /// The agent id a pending `request_id` belongs to, or `None` if there is no
@@ -618,6 +637,11 @@ impl PermissionRendezvous {
             .respond_permission(&agent_id, request_id.to_string(), outcome)
             .await
         {
+            if let Some(store) = crate::crew::installed() {
+                if store.requests.expire(&[request_id.to_string()]).is_err() {
+                    warn!("[crew-approvals] failed handoff expiry could not be saved");
+                }
+            }
             if e.contains("unknown permission request") {
                 warn!(
                     "[permissions] respond_permission {request_id} — agent has no outstanding request: {e}"
@@ -779,3 +803,5 @@ mod pending_tests;
 mod question_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tickets_props_tests;

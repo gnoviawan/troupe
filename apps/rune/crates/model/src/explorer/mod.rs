@@ -23,6 +23,8 @@ mod tests;
 #[cfg(test)]
 mod restore_tests;
 #[cfg(test)]
+mod restore_props_tests;
+#[cfg(test)]
 mod search_tests;
 
 /// One `DirectoryEntry` of a listing.

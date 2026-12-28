@@ -232,11 +232,12 @@ describe('ServerSetupWizard (setup mode)', () => {
   it('first run has no writes switch on any bind; the last card decides it (#2840)', () => {
     render(<ServerSetupWizard mode="setup" initial={DEFAULT_ANSWERS} />)
 
-    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+    const writesSwitch = { name: 'Let other devices make changes' }
+    expect(screen.queryByRole('switch', writesSwitch)).not.toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Where can Troupe be reached?'), {
       target: { value: '0.0.0.0' }
     })
-    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', writesSwitch)).not.toBeInTheDocument()
     expect(screen.queryByText('Let other devices make changes')).not.toBeInTheDocument()
   })
 
@@ -254,6 +255,25 @@ describe('ServerSetupWizard (setup mode)', () => {
     expect(api.apply).toHaveBeenCalledWith(expect.objectContaining({ host: '127.0.0.1' }))
     // Remote access is off: first run skips Open Troupe from your phone.
     expect(screen.queryByTestId('first-run-phone-card')).not.toBeInTheDocument()
+  })
+
+  it('asks both privacy questions, usage on and error reports off', async () => {
+    render(<ServerSetupWizard mode="setup" initial={DEFAULT_ANSWERS} />)
+
+    expect(screen.getByRole('heading', { name: 'Privacy' })).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Share usage stats' })).toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Send error reports' })).not.toBeChecked()
+    fireEvent.click(screen.getByRole('switch', { name: 'Send error reports' }))
+
+    fireEvent.submit(screen.getByRole('form', { name: 'Set up Troupe' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Not now' }))
+    await waitFor(() => expect(api.apply).toHaveBeenCalled())
+    expect(api.apply).toHaveBeenCalledWith(
+      expect.objectContaining({ privacy: { usageStats: true, errorReports: true } })
+    )
+    expect(api.validate).toHaveBeenCalledWith(
+      expect.not.objectContaining({ privacy: expect.anything() })
+    )
   })
 
   it('reveals the advanced fields behind Advanced options', () => {
@@ -320,7 +340,9 @@ describe('ServerSetupWizard (setup mode)', () => {
     expect(api.validate.mock.calls[0][0].allowRemoteWrites).toBe(false)
     expect(api.apply).not.toHaveBeenCalled()
     expect(card).toHaveTextContent('Open Troupe from your phone')
-    expect(card).toHaveTextContent('Takes a minute. You can do it later in Settings.')
+    expect(card).toHaveTextContent(
+      'Sign in with GitHub, scan a code on your phone, and allow it. Takes about a minute, or do it later in Settings.'
+    )
     expect(screen.getByRole('button', { name: 'Set up' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Not now' })).toBeInTheDocument()
   })

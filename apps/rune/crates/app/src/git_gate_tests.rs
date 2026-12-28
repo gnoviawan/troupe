@@ -82,7 +82,6 @@ fn a_read_only_server_refuses_every_git_write_handler() {
     s.git_unstage_hunk("/w/alpha".into(), "src/a.rs".into(), "patch".into());
     s.git_request_discard("/w/alpha".into(), vec!["src/a.rs".into()]);
     s.git_confirm_discard();
-    s.git_chat_discard("chat".into(), "/w/alpha".into(), "/w/alpha".into(), vec!["src/a.rs".into()]);
     s.git_commit_in("/w/alpha", false);
     s.git_commit_in("/w/alpha", true);
     s.git_push("/w/alpha".into());

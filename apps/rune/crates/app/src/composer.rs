@@ -108,18 +108,10 @@ pub struct Draft {
     pub factory_key_open: bool,
     pub factory_key_saving: bool,
     pub factory_key: TextEdit,
-    /// A chat's docked composer opened on focus (`useComposerFold`): two rows until focus
-    /// leaves it empty or a send folds it.
-    pub opened: bool,
-    /// A menu is handing focus back to the field: it stays on one line.
-    pub(crate) quiet_focus: bool,
     /// The debounced project file-name search a mention query runs.
     pub(crate) mention_search: MentionSearch,
     /// The ArrowUp and ArrowDown prompt recall running in this draft.
     pub(crate) history: crate::composer_keys::Browse,
-    /// The field's laid-out width in points. Zero until the first layout. Prompt recall uses
-    /// it to measure soft-wrapped lines.
-    pub(crate) wrap_width: f32,
     /// How many ArrowUp or ArrowDown presses the history hook took. Tests read it. The live
     /// key path does not return the hook's bool.
     #[cfg(test)]
@@ -164,11 +156,8 @@ impl Default for Draft {
             factory_key_open: false,
             factory_key_saving: false,
             factory_key: crate::composer_selector::fresh_search(),
-            opened: false,
-            quiet_focus: false,
             mention_search: MentionSearch::default(),
             history: crate::composer_keys::Browse::default(),
-            wrap_width: 0.0,
             #[cfg(test)]
             history_hits: 0,
             queue_announcement: String::new(),
@@ -275,8 +264,6 @@ pub struct ComposerUi {
     pub limits: crate::limits::LimitsUi,
     /// The context card's Compact requests, by chat (`useCompactRequest` of the ring).
     pub(crate) compacts: BTreeMap<String, model::compact::CompactRequest>,
-    /// The focus the fold last saw (`composer_fold_tick`).
-    pub(crate) fold_focus: Option<String>,
     /// Each composer's pane width (its laid-out width plus the gutters in effect) from the last
     /// frame, for React's narrow layout.
     pub(crate) widths: BTreeMap<Host, f32>,
@@ -414,6 +401,7 @@ impl State {
                 let skills = self.session.composer.skills.get(&root).cloned().unwrap_or_default();
                 let mut sections = menu::slash_sections(&commands, &skills, &trigger.query);
                 sections.extend(self.slash_option_sections(host, &trigger.query));
+                menu::rank_sections(&mut sections);
                 sections
             }
             TriggerKind::Mention => {
@@ -828,6 +816,10 @@ impl State {
 
     /// An add-menu row: put a trigger at the caret, a tool pill, or (later) the file picker.
     pub(crate) fn composer_add(&mut self, host: &Host, what: &str, tx: &mut Tx) {
+        if what == ui::composer::view::TOOLS_CLOSE {
+            self.draft_mut(host).tools_open = false;
+            return;
+        }
         if self.composer_locked(host) {
             let draft = self.draft_mut(host);
             draft.add_open = false;
@@ -835,6 +827,10 @@ impl State {
             return;
         }
         let draft = self.draft_mut(host);
+        if what == ui::composer::view::TOOLS_HOVER {
+            draft.tools_open = true;
+            return;
+        }
         if what == "tools" {
             draft.tools_open = true;
             // The submenu's first tool (entry 0 is its label), as Radix moves focus into it.
@@ -1020,11 +1016,8 @@ impl State {
             let draft = self.draft_mut(host);
             (draft.edit, draft.attachments) = kept;
         } else {
-            // `foldAfterSend`: back to one line; focus stays in the field. A sent recalled
-            // prompt ends its browse.
-            let draft = self.draft_mut(host);
-            draft.opened = false;
-            draft.history = Default::default();
+            // A sent recalled prompt ends its browse.
+            self.draft_mut(host).history = Default::default();
             // The agent reads them during the turn: they go when the session closes.
             self.register_sent_temps(session, &kept.1);
         }
@@ -1099,7 +1092,6 @@ impl State {
         Hooks {
             edit: Rc::new(move |s: &mut State| &mut s.draft_mut(&edit_host).edit),
             send: h(|s, host, _| s.composer_send(host)),
-            open: h(|s, host, tx| s.composer_open(host, tx)),
             cancel: h(|s, host, _| {
                 if let Host::Chat(id) = host {
                     s.acp_step(Event::CancelPrompt(id.clone()));
@@ -1127,17 +1119,6 @@ impl State {
                     if !s.composer_measured(&host, w) {
                         tx.live_only();
                     }
-                })
-            },
-            field_width: {
-                let host = host.clone();
-                Rc::new(move |s: &mut State, w: f32, tx: &mut Tx| {
-                    let draft = s.draft_mut(&host);
-                    if (draft.wrap_width - w).abs() < 0.5 {
-                        tx.live_only();
-                        return;
-                    }
-                    draft.wrap_width = w;
                 })
             },
             paste: Rc::new(move |s: &mut State, c: &ClipboardContent, _: &mut Tx| {
@@ -1184,12 +1165,6 @@ impl State {
                 s.composer_switch(&switch_host, act, tx)
             }),
             selector,
-            account: {
-                let account_host = host.clone();
-                Rc::new(move |s: &mut State, provider: &'static str, act| {
-                    s.account_chip_act(&account_host, provider, act)
-                })
-            },
             attachment: Rc::new(move |s: &mut State, act| s.composer_attachment(&rm_host, act)),
         }
     }
@@ -1231,6 +1206,9 @@ impl State {
             }
             QueueAct::Clear => self.acp_step(Event::ClearQueuedPrompts(session)),
             QueueAct::Steer(id) => {
+                // As a send does: a stopped or crashed chat gets a new agent first, and the
+                // item waits at the head of the queue for the open to dispatch it.
+                self.start_auto_resume(&session);
                 self.acp_step(Event::SendQueuedPromptNow(session, Value::String(id)))
             }
             QueueAct::Remove(id) => {

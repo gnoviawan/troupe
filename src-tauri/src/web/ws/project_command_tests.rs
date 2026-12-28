@@ -1,6 +1,7 @@
 //! `/ws` project commands against a whole host: parity with the HTTP routes
 //! for idempotent add/remove, `project_busy` with its `details`, and `cascade`.
 
+use super::protocol_fixture_tests::assert_refusal;
 use super::tests::{route, test_env, test_outbound};
 use super::*;
 use crate::web::project_registry::test_host::TestHost;
@@ -119,7 +120,7 @@ async fn archive_is_guarded_and_honors_cascade_over_ws() {
         json!({ "projectId": "p-1", "isArchived": true }),
     )
     .await;
-    assert_eq!(err_of(&refused).0, "project_busy");
+    assert_refusal("update_project.project_busy", &refused);
     assert!(!host.registry.get("p-1").unwrap().is_archived);
 
     let archived = send(

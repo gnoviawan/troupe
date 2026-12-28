@@ -700,6 +700,17 @@ describe('McpCatalogBrowser install', () => {
     )
   })
 
+  it('keeps install on in the web client with no project', async () => {
+    useProjectStore.setState({ activeProjectId: '' })
+    search.mockResolvedValue(page([installable]))
+    render(<McpCatalogBrowser />)
+
+    const button = within(await findRow('io.example/weather')).getByRole('button', {
+      name: 'Install'
+    })
+    expect(button).toBeEnabled()
+  })
+
   it('shows Installed for a server already installed from the catalog', async () => {
     useAcpStore.setState({
       mcpServers: [

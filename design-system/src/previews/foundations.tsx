@@ -134,6 +134,16 @@ export const DIFF_TOKENS: TokenSpec[] = [
   { token: '--glow-green', utility: 'shadow-glow-green' }
 ]
 
+/** The shell Rail (Sidebar V2): ground, segment fills and edges. */
+export const RAIL_TOKENS: TokenSpec[] = [
+  { token: '--rail-ground', utility: 'bg-rail-ground', raw: true },
+  { token: '--rail-fill', utility: 'bg-rail-fill', raw: true },
+  { token: '--rail-edge', utility: 'bg-rail-edge', raw: true },
+  { token: '--rail-segment-hover', utility: 'bg-rail-segment-hover', raw: true },
+  { token: '--rail-segment-active', utility: 'bg-rail-segment-active', raw: true },
+  { token: '--rail-keycap-fill', utility: 'Rail keycap fill', raw: true }
+]
+
 export const SIDEBAR_TOKENS: TokenSpec[] = [
   { token: '--sidebar-background', utility: 'bg-sidebar' },
   { token: '--sidebar-foreground', utility: 'text-sidebar-foreground' },

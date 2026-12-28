@@ -302,7 +302,7 @@ export function ChatImageGallery({
         role="group"
         aria-label={`${items.length} images`}
         data-testid="chat-image-gallery"
-        className="my-2 flex snap-x gap-2 overflow-x-auto pb-1 [scrollbar-width:thin] pointer-coarse:[scrollbar-width:none] pointer-coarse:[&::-webkit-scrollbar]:hidden"
+        className="my-2 flex snap-x gap-2 overflow-x-auto pb-1 pointer-coarse:[scrollbar-width:none] pointer-coarse:[&::-webkit-scrollbar]:hidden"
       >
         {keyed.map(({ key, alt, media }) =>
           media ? (

@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use serde::Serialize;
@@ -152,7 +152,23 @@ pub fn check_requested_type(requested: &Path, canonical: &Path) -> Result<(), Me
     ))
 }
 
-pub fn read_media(path: &Path) -> Result<MediaBytes, MediaReadError> {
+#[derive(Debug)]
+pub struct MediaWindow {
+    pub bytes: Vec<u8>,
+    pub mime: &'static str,
+    pub offset: u64,
+    /// The whole file's length.
+    pub size: u64,
+}
+
+struct OpenedMedia {
+    file: fs::File,
+    kind: MediaKind,
+    mime: &'static str,
+    size: u64,
+}
+
+fn open_media(path: &Path) -> Result<OpenedMedia, MediaReadError> {
     let canonical = path.canonicalize().map_err(|e| MediaReadError::io(&e))?;
     let (kind, mime) = media_type_for_path(&canonical).ok_or_else(|| {
         MediaReadError::new(
@@ -168,12 +184,27 @@ pub fn read_media(path: &Path) -> Result<MediaBytes, MediaReadError> {
             "path is not a regular file",
         ));
     }
-    let cap = kind.max_bytes();
-    if metadata.len() > cap {
+    if metadata.len() > kind.max_bytes() {
         return Err(MediaReadError::too_large(kind, metadata.len()));
     }
     let file = fs::File::open(&canonical).map_err(|e| MediaReadError::io(&e))?;
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    Ok(OpenedMedia {
+        file,
+        kind,
+        mime,
+        size: metadata.len(),
+    })
+}
+
+pub fn read_media(path: &Path) -> Result<MediaBytes, MediaReadError> {
+    let OpenedMedia {
+        file,
+        kind,
+        mime,
+        size,
+    } = open_media(path)?;
+    let cap = kind.max_bytes();
+    let mut bytes = Vec::with_capacity(size as usize);
     file.take(cap + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| MediaReadError::io(&e))?;
@@ -181,6 +212,37 @@ pub fn read_media(path: &Path) -> Result<MediaBytes, MediaReadError> {
         return Err(MediaReadError::too_large(kind, bytes.len() as u64));
     }
     Ok(MediaBytes { bytes, mime })
+}
+
+/// Reads at most `length` bytes from `offset`. The size cap applies to the whole
+/// file, so a file too large to read whole is refused for every window too.
+pub fn read_media_window(
+    path: &Path,
+    offset: u64,
+    length: u64,
+) -> Result<MediaWindow, MediaReadError> {
+    let OpenedMedia {
+        mut file,
+        mime,
+        size,
+        ..
+    } = open_media(path)?;
+    let mut bytes = Vec::new();
+    if offset < size {
+        let want = length.min(size - offset);
+        file.seek(SeekFrom::Start(offset))
+            .map_err(|e| MediaReadError::io(&e))?;
+        bytes.reserve(want as usize);
+        file.take(want)
+            .read_to_end(&mut bytes)
+            .map_err(|e| MediaReadError::io(&e))?;
+    }
+    Ok(MediaWindow {
+        bytes,
+        mime,
+        offset,
+        size,
+    })
 }
 
 #[cfg(test)]

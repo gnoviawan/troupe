@@ -68,7 +68,7 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
 "#;
 
-fn run_git_checked(cwd: &Path, args: &[&str]) {
+pub(super) fn run_git_checked(cwd: &Path, args: &[&str]) {
     let output = Command::new("git")
         .args(args)
         .current_dir(cwd)
@@ -83,7 +83,7 @@ fn run_git_checked(cwd: &Path, args: &[&str]) {
     );
 }
 
-fn init_git_repo(repo_dir: &Path) {
+pub(super) fn init_git_repo(repo_dir: &Path) {
     std::fs::create_dir_all(repo_dir).unwrap();
     run_git_checked(repo_dir, &["init"]);
     run_git_checked(repo_dir, &["config", "user.email", "test@example.com"]);

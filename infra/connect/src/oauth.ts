@@ -6,6 +6,7 @@ import {
   sessionTokenStorageId
 } from './app'
 import { decryptSecretAtRest, encryptSecretAtRest, randomToken, sha256B64Url } from './crypto'
+import { upsertSignedInUser } from './telemetry'
 import { SESSION_TTL_MS } from './types'
 
 const BROWSER_POLL_TTL_MS = 10 * 60 * 1000
@@ -425,7 +426,7 @@ export async function handleGithubOAuthCallback(
   }
 
   const encryptedAccessToken = await encryptSecretAtRest(accessToken, atRestSecretMaterial(rt))
-  rt.store.upsertUser({
+  upsertSignedInUser(rt, {
     githubUserId: ghUser.id,
     githubLogin: ghUser.login,
     avatarUrl: ghUser.avatar_url ?? null,
