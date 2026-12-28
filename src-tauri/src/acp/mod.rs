@@ -37,6 +37,7 @@ pub mod credentials;
 pub mod destructive_guard;
 pub mod events;
 pub mod factory_key;
+pub(crate) mod headless;
 pub mod history_import;
 pub mod host_mcp;
 pub mod host_ticket;
