@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use troupe_protocol::ws::{CrewWork, CrewWorkAnswer as Answer};
 
-use super::{About, Press, Proof, Rows, Works, count, is_line, line, part_word, presses, proof, rows, words};
+use super::{About, Press, Proof, Rows, Works, count, earlier, is_line, line, part_word, presses, proof, rows, words};
 
 const MINUTE: i64 = 60_000;
 const NOW: i64 = 1_766_966_460_000;
@@ -255,4 +255,21 @@ fn a_part_says_when_nobody_checked_it() {
 fn more_than_were_asked_for_is_not_more_than_all() {
     assert_eq!(count(&read(json!({"total": 1}))).as_deref(), Some("1 of 1"));
     assert_eq!(count(&read(json!({"total": null}))).as_deref(), Some("2 of 3"));
+}
+
+#[test]
+fn the_last_answer_there_is_never_stands_behind_the_row() {
+    let of = |fields: Value| {
+        let mut all = json!({"state": "working", "roundTurns": ["r1", "r2", "r3"]});
+        all.as_object_mut().expect("fields").extend(fields.as_object().expect("fields").clone());
+        earlier(&read(all)).to_vec()
+    };
+    assert_eq!(of(json!({"phase": "round"})), ["r1"], "the third has said nothing yet");
+    assert_eq!(of(json!({"phase": "needs_you"})), ["r1"]);
+    assert_eq!(of(json!({"phase": null})), ["r1", "r2"], "between two rounds");
+    assert_eq!(of(json!({"phase": "free_place"})), ["r1", "r2"]);
+    assert_eq!(of(json!({"state": "halted", "why": "stuck"})), ["r1", "r2"]);
+    assert_eq!(of(json!({"state": "ended", "why": "done"})), ["r1", "r2"]);
+    assert!(of(json!({"phase": "round", "roundTurns": ["r1", "r2"]})).is_empty());
+    assert!(of(json!({"roundTurns": []})).is_empty());
 }

@@ -333,6 +333,15 @@ pub fn rounds(n: u32) -> String {
     if n == 1 { "1 round".to_owned() } else { format!("{n} rounds") }
 }
 
+/// The rounds whose answers stand behind one row of the card, the oldest first: all but the last.
+/// While a round runs the one before it shows too, because its answer is the last there is.
+#[must_use]
+pub fn earlier(work: &CrewWork) -> &[String] {
+    let holds = matches!(work.phase, None | Some(Phase::FreePlace | Phase::YourMessage));
+    let shown = if work.state == Is::Working && !holds { 2 } else { 1 };
+    &work.round_turns[..work.round_turns.len().saturating_sub(shown)]
+}
+
 /// A button of a job, and what a press on it asks of the host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Press {
