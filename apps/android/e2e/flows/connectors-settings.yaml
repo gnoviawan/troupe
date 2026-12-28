@@ -56,30 +56,34 @@ onFlowComplete:
 - assertVisible: "Added"
 - tapOn: "Back"
 - extendedWaitUntil:
-    visible: "(?s)Every agent here can use these\\..*"
+    visible: "(?s).*Every agent here can use these\\..*"
     timeout: 10000
 - takeScreenshot: conns-list
-- tapOn: "(?s)Use .*"
+# The switch is the parent of its name; the name itself is never checked.
+- assertVisible:
+    checked: true
+    containsChild: "Use abmeter"
+- tapOn: "Use abmeter"
 - extendedWaitUntil:
     visible:
-      text: "(?s)Use .*"
       checked: false
+      containsChild: "Use abmeter"
     timeout: 10000
-- tapOn: "(?si)abmeter.*"
+- tapOn: "abmeter"
 - extendedWaitUntil:
     visible: "Address and keys"
     timeout: 10000
 - takeScreenshot: conns-one
 - tapOn: "Remove"
 - extendedWaitUntil:
-    visible: "(?s).* is removed"
+    visible: "abmeter is removed"
     timeout: 10000
 - takeScreenshot: conns-removed
 - tapOn: "Undo"
 - extendedWaitUntil:
     visible:
-      text: "(?s)Use .*"
       checked: false
+      containsChild: "Use abmeter"
     timeout: 10000
 
 - tapOn: "Add a connector"
@@ -98,6 +102,6 @@ onFlowComplete:
 - back
 - back
 - extendedWaitUntil:
-    visible: "(?s)Every agent here can use these\\..*"
+    visible: "(?s).*Every agent here can use these\\..*"
     timeout: 10000
 - assertNotVisible: "mcp.example.com"
