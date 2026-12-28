@@ -296,6 +296,17 @@ fn today_lists_who_did_what_and_its_menu_turns_the_rule_off_everywhere() {
 }
 
 #[test]
+fn the_times_of_every_block_on_today_end_alike() {
+    let rt = open(done_today(), DESKTOP);
+    let all = rt.elements();
+    let rect = |key: &str| all.iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).rect;
+    let (block, line, more) = (rect("crew-today-alone"), rect("crew-done-r"), rect("crew-done-more-r"));
+    let ends = line[0] + line[2];
+    assert!((ends - block[0] - block[2]).abs() < 0.5, "the row is as wide as its block: {line:?} in {block:?}");
+    assert!(more[0] >= ends && more[0] + more[2] <= DESKTOP.0, "its menu stands beside it: {more:?}");
+}
+
+#[test]
 fn a_rule_that_could_not_be_turned_off_from_today_says_so() {
     let mut s = done_today();
     s.stop_allowing("r");

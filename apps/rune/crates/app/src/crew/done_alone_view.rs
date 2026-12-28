@@ -22,6 +22,8 @@ use crate::State;
 const MENU: &str = "crew-done-menu";
 pub(super) const TITLE: &str = "Done without asking";
 const ROWS: usize = 4;
+/// The button of a row and the space before it.
+const MORE: f32 = 28.0;
 
 /// What the crew did, without those who left since.
 fn groups(s: &State) -> Vec<(&DoneAlone, &CrewMemberView)> {
@@ -61,6 +63,7 @@ pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
         let words = "Could not read what was done without asking.";
         return Some(out.child(read_failed(t, "crew-done-failed", words, phone, State::retry_done_alone)));
     }
+    let touch = phone || ui::pointer::coarse();
     let rows = groups.iter().take(ROWS).map(|(group, m)| {
         let member = m.id.clone();
         let said = Line {
@@ -70,7 +73,10 @@ pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
         };
         let line = line(s, t, format!("crew-done-{}", group.key()), m, said, phone);
         let line = line.w(0.0).grow(1.0).min_w(0.0).on_press(move |s: &mut State| s.open_crew_member(&member));
-        row().w_full().gap(4.0).items_center().hover_group().child(line).child(more(s, t, group, m, phone))
+        let more = more(s, t, group, m, phone);
+        // Beside the column, so that the time ends where the times of the other blocks do.
+        let more = if touch { more } else { more.pl(4.0).items_center().pin(None, Some(0.0), Some(-MORE), Some(0.0)) };
+        row().w_full().gap(4.0).items_center().hover_group().child(line).child(more)
     });
     let all = button(t, "crew-done-all", "Show all", phone)
         .on_press(move |s: &mut State| if phone { s.show_done_page(true) } else { s.open_done_in_activity() });

@@ -1410,7 +1410,7 @@ async function run() {
       const taken = await snapSettled('offer-taken')
       await ask()
       await clickKey('crew-nav-Today')
-      const alone = { keyPrefix: 'crew-done-', contains: 'Reading files · once' }
+      const alone = { keyPrefix: 'crew-done-', contains: 'Reading files, once' }
       await poll('the sixth, done alone', alone, 60_000)
       if (await countElements({ key: 'crew-waiting' })) throw new Error('the sixth one asked')
       const row = await snapSettled('done-alone')
