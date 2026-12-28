@@ -180,6 +180,8 @@ data class PermissionRequest(
     val agentName: String = "The agent",
     /** The answer that is on its way. Without a connection it waits, for minutes if it must. */
     val sent: PermissionAnswer? = null,
+    /** The plan the agent asks to start with, in its Markdown; null when it asks for something else. */
+    val plan: String? = null,
 )
 
 /** What a request was answered with: one of its options, or null, which cancels it. */
@@ -215,10 +217,10 @@ sealed interface ComposerNotice {
     @Immutable
     data class TurnError(
         val message: String,
-        val title: String = "The agent stopped with an error",
+        val title: String = "The agent stopped",
         val code: String? = null,
         val data: String? = null,
-        val retryLabel: String = "Retry",
+        val retryLabel: String = "Try again",
         val detailsOpen: Boolean = false,
         /** Off when the thing to do again is on the card of the request itself. */
         val canRetry: Boolean = true,
@@ -279,6 +281,9 @@ sealed interface ComposerSheet {
     /** "Always allow" asks first: it names the scope the agent will stop asking about. */
     @Immutable
     data class ConfirmAlways(val requestId: String, val optionId: String, val label: String, val scope: String) : ComposerSheet
+
+    /** All the messages that wait for the turn to end. */
+    data object Queue : ComposerSheet
 
     /** All of the install request [requestId], while it waits. */
     @Immutable
@@ -361,6 +366,7 @@ data class ComposerUiState(
     val offersSteer: Boolean get() = canSteer && !asks && !answering
     val placeholder: String get() = when {
         !enabled -> disabledPlaceholder
+        permission?.plan != null -> PLAN_PLACEHOLDER
         permission != null || elicitation != null || install != null -> DECIDING_PLACEHOLDER
         // Files cannot be an answer, so a draft with files is sent as a message.
         question?.steps?.getOrNull(question.index)?.allowFreeText == true && draft.attachments.isEmpty() -> OWN_ANSWER_PLACEHOLDER
@@ -379,6 +385,7 @@ data class ComposerUiState(
     companion object {
         const val QUEUE_PLACEHOLDER = "Queue a message"
         const val DECIDING_PLACEHOLDER = "Or tell it what to do instead"
+        const val PLAN_PLACEHOLDER = "Or say what to change"
         const val OWN_ANSWER_PLACEHOLDER = "Or type your own answer"
     }
 }

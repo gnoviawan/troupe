@@ -95,7 +95,7 @@ fun askingLine(request: PermissionRequest, project: String?): String? {
 }
 
 private const val REJECT = "Reject"
-private const val SENDING = "Sending…"
+internal const val SENDING = "Sending…"
 private const val BROWSER_ALLOW = "Allow"
 private const val BROWSER_DENY = "Not now"
 
@@ -121,6 +121,7 @@ private const val COMMAND_LINES = 6
  */
 @Composable
 internal fun PermissionPrompt(request: PermissionRequest, onEvent: (ComposerEvent) -> Unit, project: String? = null, typing: Boolean = false) {
+    if (request.plan != null) return PlanPrompt(request, request.plan, onEvent, typing)
     val command = TroupeTheme.typography.command
     val browser = request.tool == DecisionTool.Browser
     val note = when {
@@ -157,7 +158,7 @@ internal fun PermissionPrompt(request: PermissionRequest, onEvent: (ComposerEven
 }
 
 @Composable
-private fun ShowAllRow(label: String, onClick: () -> Unit) {
+internal fun ShowAllRow(label: String, onClick: () -> Unit) {
     val ink = TroupeTheme.colors.secondaryForeground
     Row(
         Modifier
@@ -276,22 +277,33 @@ internal fun PermissionButtons(request: PermissionRequest, onEvent: (ComposerEve
                 answer(layout.reject.optionId)
             }
         }
-        if (quiet.isNotEmpty()) {
-            Column(
-                Modifier.weight(1f, fill = false).leastHeight().verticalScroll(rememberScrollState()).padding(top = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                quiet.forEach { option ->
-                    TroupeButton(
-                        text = visible(label(option.optionId, option.name)),
-                        onClick = { pick(option) },
-                        modifier = Modifier.fillMaxWidth(),
-                        variant = TroupeButtonVariant.Ghost,
-                        size = TroupeButtonSize.Phone,
-                        enabled = sent == null,
-                    )
-                }
-            }
+        QuietOptions(quiet, ::label, enabled = sent == null, onPick = ::pick, modifier = Modifier.weight(1f, fill = false))
+    }
+}
+
+/** The options without a button of their own, each on a line with the agent's name for it. They scroll when there is no room for all. */
+@Composable
+internal fun QuietOptions(
+    options: List<PermissionChoice>,
+    label: (optionId: String?, name: String) -> String,
+    enabled: Boolean,
+    onPick: (PermissionChoice) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (options.isEmpty()) return
+    Column(
+        modifier.leastHeight().verticalScroll(rememberScrollState()).padding(top = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        options.forEach { option ->
+            TroupeButton(
+                text = visible(label(option.optionId, option.name)),
+                onClick = { onPick(option) },
+                modifier = Modifier.fillMaxWidth(),
+                variant = TroupeButtonVariant.Ghost,
+                size = TroupeButtonSize.Phone,
+                enabled = enabled,
+            )
         }
     }
 }
@@ -344,7 +356,7 @@ internal fun AlwaysAllowSheet(confirm: ComposerSheet.ConfirmAlways, agentName: S
     }
 }
 
-private val WellShape = RoundedCornerShape(14.dp)
+internal val WellShape = RoundedCornerShape(14.dp)
 
 /** One text, so it reads and wraps as the command does; each number is drawn beside its line's first row. */
 @Composable
