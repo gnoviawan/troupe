@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
@@ -74,7 +75,14 @@ fun CardTitle(text: String, modifier: Modifier = Modifier, mark: RowMark? = null
     }
 }
 
-/** The raised surface itself, for a part that sets its own margins. */
+/**
+ * True for parts that already stand on a [raised] surface of their owner: a request over the composer
+ * shares the composer's, so the two are one thing.
+ */
+val LocalOnRaised = compositionLocalOf { false }
+
+/** The raised surface itself, for a part that sets its own margins. With [LocalOnRaised] it only clips. */
 fun Modifier.raised(shape: Shape = TroupeRadii.CardShape): Modifier = composed {
-    troupeShadow(TroupeTheme.shadows.dock, shape, fill = TroupeTheme.colors.popover).clip(shape)
+    val surface = if (LocalOnRaised.current) Modifier else troupeShadow(TroupeTheme.shadows.dock, shape, fill = TroupeTheme.colors.popover)
+    surface.clip(shape)
 }
