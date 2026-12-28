@@ -72,20 +72,20 @@ async fn upsert_changes_the_member_chats_saved_apps() {
     }
 }
 
-#[test]
-fn memory_commands_round_trip_and_refuse_unknown_notes() {
+#[tokio::test]
+async fn memory_commands_round_trip_and_refuse_unknown_notes() {
     let store = crate::crew::installed_for_test();
     store.upsert_member(crate::crew::test_member("ws-memory-roundtrip"), None).unwrap();
-    let reply = handle_crew_member_memory("add".into(), "crew_member_memory_add", &json!({"memberId": "ws-memory-roundtrip", "text": "  Hello  "}));
+    let reply = handle_crew_member_memory("add".into(), "crew_member_memory_add", &json!({"memberId": "ws-memory-roundtrip", "text": "  Hello  "})).await;
     assert!(reply.ok);
     let payload = reply.payload.unwrap();
     assert_eq!(payload["file"], "MEMORY.md");
     assert_eq!(payload["notes"][0]["text"], "Hello");
     let note_id = payload["notes"][0]["id"].as_str().unwrap();
-    let removed = handle_crew_member_memory("remove".into(), "crew_member_memory_remove", &json!({"memberId": "ws-memory-roundtrip", "noteId": note_id}));
+    let removed = handle_crew_member_memory("remove".into(), "crew_member_memory_remove", &json!({"memberId": "ws-memory-roundtrip", "noteId": note_id})).await;
     assert!(removed.ok);
     assert_eq!(removed.payload.unwrap()["notes"], json!([]));
-    let unknown = handle_crew_member_memory("unknown".into(), "crew_member_memory_remove", &json!({"memberId": "ws-memory-roundtrip", "noteId": note_id}));
+    let unknown = handle_crew_member_memory("unknown".into(), "crew_member_memory_remove", &json!({"memberId": "ws-memory-roundtrip", "noteId": note_id})).await;
     assert_eq!(code(&unknown), "VALIDATION_ERROR");
 }
 
@@ -95,18 +95,21 @@ async fn a_change_of_the_notes_is_taken_back_and_put_in_place_over_the_socket() 
     store
         .upsert_member(crate::crew::test_member("ws-remembered"), None)
         .unwrap();
-    let ask =
-        |request: &str, payload: Value| handle_crew_member_memory("m".into(), request, &payload);
+    let ask = |request: &'static str, payload: Value| async move {
+        handle_crew_member_memory("m".into(), request, &payload).await
+    };
     let added = ask(
         "crew_member_memory_add",
         json!({"memberId": "ws-remembered", "text": "Hello"}),
-    );
+    )
+    .await;
     let note = added.payload.unwrap()["notes"][0].clone();
     assert_eq!(note["from"]["by"], "user");
     let removed = ask(
         "crew_member_memory_remove",
         json!({"memberId": "ws-remembered", "noteId": note["id"]}),
-    );
+    )
+    .await;
     let change = removed.payload.unwrap()["changeId"].clone();
     let set = |undone: bool| {
         let payload = json!({"changeId": change, "undone": undone});
@@ -114,7 +117,7 @@ async fn a_change_of_the_notes_is_taken_back_and_put_in_place_over_the_socket() 
     };
     let back = set(true).await;
     assert_eq!(back.payload.unwrap()["undone"], true);
-    let read = ask("crew_member_memory", json!({"memberId": "ws-remembered"}));
+    let read = ask("crew_member_memory", json!({"memberId": "ws-remembered"})).await;
     assert_eq!(
         read.payload.unwrap()["notes"],
         json!([note]),

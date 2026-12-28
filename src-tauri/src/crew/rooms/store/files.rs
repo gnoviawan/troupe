@@ -1,23 +1,37 @@
-//! The files of a group's messages. A file is stored before its message, waits
-//! for it, and belongs to it from then on. It has no end of its own: once its
+//! The files of a group's messages. A file is stored once its bytes are here, waits
+//! for its message, and belongs to it from then on. It has no end of its own: once its
 //! message is gone, however that went, [`RoomStore::dead_files`] has it, and the
-//! host removes the copies, the bytes and the row, in this order.
+//! host removes the copies, the row and the bytes, in this order.
+
+use std::collections::HashSet;
 
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
-use super::{parse, Result, RoomStore};
+use super::{parse, AskedBy, Result, RoomStore};
 use crate::crew::rooms::files::{RoomFile, RoomFiles};
+use crate::crew::secrets::contains_secret;
 
 /// A file whose message is gone, or that waited for one for too long.
 const DEAD: &str = "(message_id IS NULL AND created_at < ?1)
     OR (message_id IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM entry WHERE entry.id = file.message_id AND entry.kind = 'message'))";
 
+/// Stands for a file whose name is not told.
+const UNNAMED: &str = "a file";
+
 /// A file and the group it was sent to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupFile {
     pub group: String,
     pub file: RoomFile,
+}
+
+/// A file that waits for its message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waits {
+    pub id: String,
+    pub size: u64,
+    pub since: i64,
 }
 
 /// A copy the host put in the home of a member.
@@ -86,19 +100,47 @@ pub(super) fn forget_waiting(db: &Connection, group: &str) -> Result<()> {
     Ok(())
 }
 
+/// The files of the message `id`, none when there is no such message.
+fn files_of(db: &Connection, id: &str) -> Result<Vec<RoomFile>> {
+    let files = db
+        .prepare_cached("SELECT files_json FROM entry WHERE id = ?1 AND kind = 'message'")?
+        .query_row(params![id], files_in)
+        .optional()?;
+    Ok(files.unwrap_or_default())
+}
+
+/// The names of the files that came with the words of `asked`, for the entry in
+/// `row`. None where the words are not a message's: a person who hands work on
+/// is quoted without the files. A name that may hold a secret is not told, and
+/// the words are: phones and cameras give many files a name that looks like one.
+pub(super) fn names_with(db: &Connection, asked: &AskedBy, row: &Row<'_>) -> Result<Vec<String>> {
+    if !matches!(asked, AskedBy::User(_) | AskedBy::Unknown(Some(_))) {
+        return Ok(Vec::new());
+    }
+    let request: String = row.get("request_id")?;
+    let files = files_of(db, &request)?;
+    let name = |file: RoomFile| {
+        if contains_secret(&file.name) {
+            UNNAMED.to_string()
+        } else {
+            file.name
+        }
+    };
+    Ok(files.into_iter().map(name).collect())
+}
+
 impl RoomStore {
     #[must_use]
     pub fn files(&self) -> &RoomFiles {
         &self.files
     }
 
-    /// Stores that `file` waits for a message of its group. The same id again
-    /// answers what is stored; `None` when another group has it.
-    pub fn add_file(&self, file: &GroupFile, now: i64) -> Result<Option<RoomFile>> {
-        let db = self.db.lock();
-        db.execute(
+    /// Stores that `file` waits for a message of its group. Fails when its id is
+    /// taken.
+    pub fn add_file(&self, file: &GroupFile, now: i64) -> Result<()> {
+        self.db.lock().execute(
             "INSERT INTO file (id, group_id, name, mime, size, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 file.file.id,
                 file.group,
@@ -108,12 +150,32 @@ impl RoomStore {
                 now
             ],
         )?;
-        let stored = db.query_row(
-            "SELECT * FROM file WHERE id = ?1",
-            params![file.file.id],
-            read_file,
-        )?;
-        Ok((stored.group == file.group).then_some(stored.file))
+        Ok(())
+    }
+
+    /// The file `id`, whatever became of its message.
+    pub fn file(&self, id: &str) -> Result<Option<GroupFile>> {
+        self.db
+            .lock()
+            .query_row("SELECT * FROM file WHERE id = ?1", params![id], read_file)
+            .optional()
+    }
+
+    /// The id of every file.
+    pub fn file_ids(&self) -> Result<HashSet<String>> {
+        let db = self.db.lock();
+        let mut query = db.prepare_cached("SELECT id FROM file")?;
+        let ids = query.query_map([], |row| row.get(0))?.collect();
+        ids
+    }
+
+    /// Since when the file that waits longest for its message does.
+    pub fn oldest_waiting(&self) -> Result<Option<i64>> {
+        self.db.lock().query_row(
+            "SELECT MIN(created_at) FROM file WHERE message_id IS NULL",
+            [],
+            |row| row.get(0),
+        )
     }
 
     /// The files `ids` of `group` that wait for a message, in this order.
@@ -147,16 +209,7 @@ impl RoomStore {
 
     /// The files of the message `id`, none when there is no such message.
     pub fn files_of(&self, id: &str) -> Result<Vec<RoomFile>> {
-        let files = self
-            .db
-            .lock()
-            .query_row(
-                "SELECT files_json FROM entry WHERE id = ?1 AND kind = 'message'",
-                params![id],
-                files_in,
-            )
-            .optional()?;
-        Ok(files.unwrap_or_default())
+        files_of(&self.db.lock(), id)
     }
 
     /// The files of the message with `seq` in `group`.
@@ -243,11 +296,49 @@ impl RoomStore {
         Ok(())
     }
 
-    /// Forgets the file `id`, whose bytes are gone.
-    pub fn file_gone(&self, id: &str) -> Result<()> {
-        self.db
-            .lock()
-            .execute("DELETE FROM file WHERE id = ?1", params![id])?;
+    /// Forgets the file `id` when it is dead still, as in [`Self::dead_files`].
+    /// Answers whether it was.
+    pub fn forget_dead(&self, id: &str, waited_since: i64) -> Result<bool> {
+        let gone = self.db.lock().execute(
+            &format!("DELETE FROM file WHERE ({DEAD}) AND id = ?2"),
+            params![waited_since, id],
+        )?;
+        Ok(gone > 0)
+    }
+
+    /// What waits for a message of `group`.
+    pub fn waiting_in(&self, group: &str) -> Result<Vec<Waits>> {
+        let db = self.db.lock();
+        let mut query =
+            db.prepare_cached("SELECT * FROM file WHERE group_id = ?1 AND message_id IS NULL")?;
+        let files = query
+            .query_map(params![group], |row| {
+                let GroupFile { file, .. } = read_file(row)?;
+                Ok(Waits {
+                    id: file.id,
+                    size: file.size,
+                    since: row.get("created_at")?,
+                })
+            })?
+            .collect();
+        files
+    }
+
+    /// The file `id` waits no more: it is dead, unless a message has it.
+    pub fn stop_waiting(&self, id: &str) -> Result<()> {
+        self.db.lock().execute(
+            "UPDATE file SET message_id = '' WHERE id = ?1 AND message_id IS NULL",
+            params![id],
+        )?;
+        Ok(())
+    }
+
+    /// The file `id` came again, so it waits for its message from now on.
+    pub fn waits_again(&self, id: &str, now: i64) -> Result<()> {
+        self.db.lock().execute(
+            "UPDATE file SET created_at = ?2 WHERE id = ?1 AND message_id IS NULL",
+            params![id, now],
+        )?;
         Ok(())
     }
 }

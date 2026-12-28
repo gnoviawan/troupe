@@ -1,7 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+use super::row::WAY_BACK_MS;
 use super::*;
 use crate::crew::memory::MemoryChange;
 use crate::crew::test_member;
+use troupe_protocol::ws::CrewRememberedKind;
 
 const FRIDAY: &str = "- Invoices go out on Fridays <!-- crew-note:inv added:1 -->\n";
 const MONDAY: &str = "- Invoices go out on Mondays <!-- crew-note:inv added:2 -->\n";
@@ -47,6 +49,15 @@ impl Ana {
 
     fn reads(&self) -> String {
         std::fs::read_to_string(self.file()).unwrap()
+    }
+
+    /// The agent goes on in `chat` after the turn "1".
+    fn goes_on_alone(&self, chat: &str) -> Option<u64> {
+        let from = CrewNoteFrom {
+            turn_id: Some("1".into()),
+            ..self.store.from_chat(chat).unwrap()
+        };
+        self.store.begin_work(&self.hire(), chat, from, true)
     }
 
     async fn begins(&self, chat: &str, turn: &str) -> Remembering {
@@ -287,18 +298,12 @@ async fn the_changes_survive_a_restart_and_go_with_the_member() {
 #[tokio::test]
 async fn work_without_a_turn_goes_with_the_turn_before_it() {
     let ana = ana();
-    let hire = ana.hire();
-    let from = CrewNoteFrom {
-        turn_id: Some("1".into()),
-        ..ana.store.from_chat("own").unwrap()
-    };
-    let number = ana.store.begin_work(&hire, "own", from.clone(), true);
-    assert!(number.is_some());
+    assert!(ana.goes_on_alone("own").is_some());
     ana.writes(FRIDAY);
     // The next turn of the chat takes its place.
     let turn = ana.begins("own", "2").await;
-    assert_eq!(ana.store.begin_work(&hire, "own", from, true), None);
-    ana.store.end_work(&hire, "own", |work| work.alone);
+    assert_eq!(ana.goes_on_alone("own"), None);
+    ana.store.end_alone("own");
     ana.writes(&format!("{FRIDAY}- Second\n"));
     turn.end().await;
     let turn = |id: &str| Some(id.to_string());
@@ -324,4 +329,87 @@ async fn watchers_get_each_change_once_and_after_an_undo_again() {
     let id = ana.changes()[0].id.clone();
     ana.store.set_remembered(&id, true).unwrap();
     assert_eq!(*seen.lock(), [vec![false, false], vec![true]]);
+}
+
+#[tokio::test]
+async fn work_without_a_turn_ends_also_where_the_member_works_no_more() {
+    let ana = ana();
+    assert!(ana.goes_on_alone("own").is_some());
+    ana.writes(FRIDAY);
+    // The member has another chat of its own since.
+    let hire = ana.hire().1;
+    ana.store
+        .set_member_chat(&ana.id, hire, Some("newer"))
+        .unwrap();
+    ana.store.end_alone("own");
+    assert_eq!(ana.turns(), [Some("1".to_string())]);
+    assert!(ana.store.remembered.held.lock().watched.is_empty());
+}
+
+#[tokio::test]
+async fn nobody_waits_for_the_end_of_who_left() {
+    let ana = ana();
+    assert!(ana.goes_on_alone("in-shop").is_some());
+    let turn = ana.begins("own", "2").await;
+    let (hire, from) = (ana.hire(), ana.store.from_chat("own").unwrap());
+    ana.store.let_go("ana").unwrap();
+    assert!(ana.store.remembered.held.lock().watched.is_empty());
+    // What ends or begins late finds nobody, and reads no home that is gone.
+    turn.end().await;
+    ana.store.end_alone("in-shop");
+    assert_eq!(ana.store.begin_work(&hire, "own", from, true), None);
+    assert!(ana.changes().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn work_that_nobody_hears_of_does_not_count_for_ever() {
+    let ana = ana();
+    // Its end was told first, so it is never told again.
+    assert!(ana.goes_on_alone("own").is_some());
+    tokio::time::advance(SILENT_FOR).await;
+    ana.store.remembered.heard("own");
+    tokio::time::advance(SILENT_FOR).await;
+    let shop = ana.begins("in-shop", "crew-1").await;
+    ana.writes("- Whose\n");
+    shop.end().await;
+    // It was heard of until then, so it may be its note.
+    assert_eq!(ana.turns(), vec![None::<String>]);
+
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let shop = ana.begins("in-shop", "crew-2").await;
+    ana.writes("- Whose\n- Of the shop\n");
+    shop.end().await;
+    let turns = [None, Some("crew-2".to_string())];
+    assert_eq!(ana.turns(), turns);
+}
+
+#[tokio::test]
+async fn the_words_of_a_note_a_person_took_out_are_gone_after_a_day() {
+    let ana = ana();
+    ana.writes("- Goes by bike\n");
+    let turn = ana.begins("own", "1").await;
+    ana.writes(&format!("- Goes by bike\n{FRIDAY}{MONDAY}"));
+    turn.end().await;
+    let friday = ana.changes()[0].id.clone();
+    let bike = ana.store.member_memory("ana").unwrap().notes[0].id.clone();
+    let removed = ana.store.change_memory("ana", MemoryChange::Remove(&bike));
+    let removed = removed.unwrap().change_id.unwrap();
+    ana.store.set_remembered(&friday, true).unwrap();
+
+    // Until then both come back, and what is back stays.
+    ana.store.drop_past(now_ms() + WAY_BACK_MS - 60_000);
+    ana.store.set_remembered(&removed, true).unwrap();
+    ana.store.set_remembered(&friday, false).unwrap();
+    ana.store.drop_past(now_ms() + WAY_BACK_MS);
+    assert_eq!(ana.changes().len(), 3);
+    ana.store.set_remembered(&removed, false).unwrap();
+    ana.store.set_remembered(&friday, true).unwrap();
+
+    ana.store.drop_past(now_ms() + WAY_BACK_MS);
+    // What the member wrote and nobody took out stays.
+    let left = ana.only_change();
+    assert_eq!(left.text.as_deref(), Some("Invoices go out on Mondays"));
+    let saved = std::fs::read_to_string(ana.dir.path().join(FILE_NAME)).unwrap();
+    assert!(!saved.contains("bike") && !saved.contains("Fridays"));
+    assert!(ana.store.set_remembered(&removed, true).is_err());
 }

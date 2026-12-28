@@ -3,6 +3,7 @@
 //! quoted.
 
 use super::elsewhere::{teammate, when, who_asked};
+use super::files::with_names;
 use super::{flat, one_line, why};
 use crate::crew::place::Place;
 use crate::crew::rooms::model::TurnState;
@@ -110,6 +111,10 @@ pub fn piece_text(
     let asked: Vec<&str> = asked.into_iter().flatten().collect();
     if piece.by == By::Itself && !asked.is_empty() {
         parts.push((format!("{}:", asker(&piece.asked)), asked.join("\n\n")));
+        if !piece.files.is_empty() {
+            let names: Vec<String> = piece.files.iter().map(|name| one_line(name)).collect();
+            parts.push((format!("Files: {}", names.join(", ")), String::new()));
+        }
     }
     match &piece.text {
         Some(text) => parts.push((format!("{}:", speaker(&piece.by)), text.clone())),
@@ -157,7 +162,8 @@ fn line(crew: &CrewState, piece: &Piece, words: &[String], now: i64) -> String {
     let what = match (&piece.by, &piece.text) {
         (By::Itself, text) => {
             let request = piece.asked.request().or(piece.ask.as_deref());
-            let request = request.map(|request| excerpt(request, words, MAX_ASKED));
+            let request =
+                request.map(|request| with_names(excerpt(request, words, MAX_ASKED), &piece.files));
             let asked = who_asked(&piece.asked, request);
             match text {
                 Some(text) => format!("{asked} You said: {}", said(text)),

@@ -5,9 +5,11 @@
 //! What a client says about a file is only a hint: the host reads the size and
 //! the type from the bytes, and takes the name as a label ([`clean_name`]).
 
+use std::collections::HashSet;
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +31,14 @@ const MAX_TYPE_BYTES: usize = 100;
 pub const ANY_TYPE: &str = "application/octet-stream";
 /// The pictures an agent may be given as such.
 const FOR_AGENTS: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+/// The largest picture an agent is given as such: 5 MiB in base64. The service
+/// behind an agent refuses a larger one, and with it the whole message.
+const MAX_SHOWN_BYTES: u64 = 3_932_160;
+/// The most all pictures of one message may hold that an agent is given as such.
+const MAX_ALL_SHOWN_BYTES: u64 = 15 * 1024 * 1024;
+
+/// A copy takes no longer to write than this.
+const HALF_WRITTEN_FOR: Duration = Duration::from_secs(60);
 
 /// The host's folder, next to the store.
 const FOLDER: &str = "crew-room-files";
@@ -62,7 +72,13 @@ impl RoomFile {
     /// The name of its copies. The id keeps two files of one name apart.
     #[must_use]
     pub fn copy_name(&self) -> String {
-        format!("{}-{}", cut(&self.id, 8), self.name)
+        format!("{}-{}", cut(&self.id, 8), plain_name(&self.name))
+    }
+
+    /// Whether its copies are called as the person called it.
+    #[must_use]
+    pub fn has_plain_name(&self) -> bool {
+        plain_name(&self.name) == self.name
     }
 }
 
@@ -98,11 +114,39 @@ pub fn clean_name(raw: &str) -> String {
     }
 }
 
-/// Marks that change how a name reads without being seen.
+/// `name` as a file is called in a member's home. An agent puts the path into a
+/// shell, and whoever made the file chose its name, so only letters of every
+/// script, digits, `.`, `-` and `_` stay.
+fn plain_name(name: &str) -> String {
+    let mut plain = String::with_capacity(name.len());
+    for c in name.chars() {
+        // An accent may be a character of its own, behind its letter.
+        let is_accent = matches!(c, '\u{300}'..='\u{36f}') && !plain.is_empty();
+        if c.is_alphanumeric() || c == '_' || is_accent {
+            plain.push(c);
+        } else if c == '.' {
+            plain.truncate(plain.trim_end_matches('-').len());
+            if plain.is_empty() {
+                plain.push_str("file");
+            }
+            plain.push('.');
+        } else if !plain.is_empty() && !plain.ends_with(['-', '.']) {
+            plain.push('-');
+        }
+    }
+    plain.truncate(plain.trim_end_matches(['-', '.']).len());
+    if plain.is_empty() {
+        return "file".to_string();
+    }
+    plain
+}
+
+/// Marks that change how a name reads without being seen. A model reads the tag
+/// characters, from U+E0000 on.
 fn is_unseen(c: char) -> bool {
     matches!(
         c,
-        '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}'
+        '\u{ad}' | '\u{61c}' | '\u{e0000}'..='\u{e007f}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}'
             | '\u{feff}'
     )
 }
@@ -131,7 +175,13 @@ fn shorten(name: &str) -> String {
 /// rest what the client `claimed` is kept as a label.
 #[must_use]
 pub fn type_of(bytes: &[u8], claimed: &str) -> String {
-    if let Some(picture) = crate::chat_image::mime_of(bytes, None) {
+    let picture = crate::chat_image::mime_of(bytes, None);
+    // Two letters or a word make these, and a text may begin with them. What they
+    // are has zeros near its start, and no text has one.
+    let may_be_text = |picture: &String| {
+        matches!(picture.as_str(), "image/bmp" | "image/avif") && !bytes.contains(&0)
+    };
+    if let Some(picture) = picture.filter(|picture| !may_be_text(picture)) {
         return picture;
     }
     let claimed = claimed.split(';').next().unwrap_or_default().trim();
@@ -149,6 +199,21 @@ pub fn type_of(bytes: &[u8], claimed: &str) -> String {
         claimed if claimed.starts_with("image/") => ANY_TYPE.to_string(),
         claimed => claimed,
     }
+}
+
+/// The ids of those of `files` that an agent is given as pictures: the first ones
+/// that fit. It opens the others from its folder.
+#[must_use]
+pub fn shown_to_agents(files: &[RoomFile]) -> HashSet<&str> {
+    let mut left = MAX_ALL_SHOWN_BYTES;
+    let mut shown = HashSet::new();
+    for file in files.iter().filter(|file| file.is_for_agents()) {
+        if file.size <= MAX_SHOWN_BYTES && file.size <= left {
+            left -= file.size;
+            shown.insert(file.id.as_str());
+        }
+    }
+    shown
 }
 
 /// The words that stand for a message without any, for clients and members that
@@ -173,6 +238,9 @@ pub struct RoomFiles {
     /// The threads that wrote or read bytes.
     #[cfg(test)]
     pub(crate) used_on: parking_lot::Mutex<Vec<std::thread::ThreadId>>,
+    /// The next one that reads bytes panics.
+    #[cfg(test)]
+    pub(crate) breaks: std::sync::atomic::AtomicBool,
 }
 
 impl RoomFiles {
@@ -183,6 +251,8 @@ impl RoomFiles {
             folder: store.with_file_name(FOLDER),
             #[cfg(test)]
             used_on: parking_lot::Mutex::default(),
+            #[cfg(test)]
+            breaks: std::sync::atomic::AtomicBool::default(),
         }
     }
 
@@ -201,23 +271,96 @@ impl RoomFiles {
             .is_ok_and(|found| found.is_file())
     }
 
-    /// Up to 10 MB, as [`Self::read`]: not for a thread that serves others.
-    pub fn write(&self, id: &str, bytes: &[u8]) -> io::Result<()> {
+    /// Where `id` waits until all of it is here.
+    fn part_path(&self, id: &str) -> io::Result<PathBuf> {
+        Ok(self.path(id)?.with_extension("part"))
+    }
+
+    /// Puts `bytes` behind the first `at` bytes of what waits of `id`, and over
+    /// what a write that failed left there. As [`Self::read`]: not for a thread
+    /// that serves others.
+    pub fn write_part(&self, id: &str, at: u64, bytes: &[u8]) -> io::Result<()> {
         #[cfg(test)]
         self.used_on.lock().push(std::thread::current().id());
-        let path = self.path(id)?;
+        let path = self.part_path(id)?;
         private_folder(&self.folder)?;
-        atomic_file::replace_private(&path, bytes)
+        let is_first = at == 0;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(is_first).truncate(is_first);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(path)?;
+        file.seek(SeekFrom::Start(at))?;
+        file.write_all(bytes)
+    }
+
+    /// What waits of `id`.
+    pub fn read_part(&self, id: &str) -> io::Result<Vec<u8>> {
+        self.read_at(&self.part_path(id)?)
+    }
+
+    /// All of `id` is here: what waits of it is the file from here on.
+    pub fn keep_part(&self, id: &str) -> io::Result<()> {
+        let part = self.part_path(id)?;
+        // Windows syncs only what is open for writing.
+        let written = fs::OpenOptions::new().write(true).open(&part)?;
+        written.sync_all()?;
+        drop(written);
+        fs::rename(&part, self.path(id)?)?;
+        atomic_file::sync_directory(&self.folder)
+    }
+
+    /// Fine when nothing waits.
+    pub fn remove_part(&self, id: &str) -> io::Result<()> {
+        gone_is_fine(fs::remove_file(self.part_path(id)?))
+    }
+
+    /// A whole file at once.
+    #[cfg(test)]
+    pub fn write(&self, id: &str, bytes: &[u8]) -> io::Result<()> {
+        self.write_part(id, 0, bytes)?;
+        self.keep_part(id)
     }
 
     pub fn read(&self, id: &str) -> io::Result<Vec<u8>> {
+        self.read_at(&self.path(id)?)
+    }
+
+    fn read_at(&self, path: &Path) -> io::Result<Vec<u8>> {
         #[cfg(test)]
-        self.used_on.lock().push(std::thread::current().id());
-        let path = self.path(id)?;
-        if !fs::symlink_metadata(&path)?.is_file() {
+        {
+            self.used_on.lock().push(std::thread::current().id());
+            let breaks = self.breaks.swap(false, std::sync::atomic::Ordering::SeqCst);
+            assert!(!breaks, "a test wants a panic here");
+        }
+        if !fs::symlink_metadata(path)?.is_file() {
             return Err(io::Error::other("not a regular file"));
         }
         fs::read(path)
+    }
+
+    /// Removes every file but those of `ids`: parts, and what a host that
+    /// stopped in between left. Answers how many went.
+    pub fn keep_only(&self, ids: &HashSet<String>) -> io::Result<usize> {
+        match fs::symlink_metadata(&self.folder) {
+            Ok(there) if there.is_dir() => {}
+            Ok(_) => return Err(io::Error::other("the folder of the files is not a folder")),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(0),
+            Err(error) => return Err(error),
+        }
+        let mut removed = 0;
+        for entry in fs::read_dir(&self.folder)? {
+            let entry = entry?;
+            let is_known = entry
+                .file_name()
+                .to_str()
+                .is_some_and(|id| ids.contains(id));
+            if !is_known && !entry.file_type()?.is_dir() {
+                gone_is_fine(fs::remove_file(entry.path()))?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
     }
 
     /// Fine when it is gone already.
@@ -296,18 +439,32 @@ pub fn remove_copy(home: &Path, group: &str, name: &str, bytes: &[u8]) -> io::Re
             Err(error) => return Err(error),
         }
     }
+    remove_half_written(&folders[3], name)?;
     let path = folders[3].join(name);
-    let there = match fs::symlink_metadata(&path) {
-        Ok(there) => there,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+    match fs::symlink_metadata(&path) {
+        Ok(there) => {
+            let is_as_long = there.is_file() && there.len() == bytes.len() as u64;
+            if is_as_long && fs::read(&path)? == bytes {
+                gone_is_fine(fs::remove_file(&path))?;
+            }
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(error),
-    };
-    if there.is_file() && there.len() == bytes.len() as u64 && fs::read(&path)? == bytes {
-        gone_is_fine(fs::remove_file(&path))?;
     }
     // Only what is empty goes.
     if fs::remove_dir(&folders[3]).is_ok() {
         let _ = fs::remove_dir(&folders[2]);
+    }
+    Ok(())
+}
+
+/// Removes what a host that stopped while it wrote the copy `name` left of it.
+fn remove_half_written(folder: &Path, name: &str) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let path = entry?.path();
+        if atomic_file::is_stale_temp(&path, name, HALF_WRITTEN_FOR) {
+            gone_is_fine(fs::remove_file(path))?;
+        }
     }
     Ok(())
 }

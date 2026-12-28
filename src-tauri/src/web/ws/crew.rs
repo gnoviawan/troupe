@@ -6,6 +6,7 @@
 //! first when there is none.
 
 use super::*;
+use crate::crew::memory::{MemoryChange, MemoryView};
 use crate::crew::{CrewError, CrewGroupEdit, CrewMember, CrewStore, CrewView};
 use troupe_protocol::ws::CrewRememberedSetPayload;
 
@@ -266,25 +267,46 @@ struct MemoryPayload {
     note_id: Option<String>,
 }
 
-pub(super) fn handle_crew_member_memory(id: String, request: &str, payload: &Value) -> WsReply {
+/// The three requests about a member's notes. They read and write MEMORY.md and
+/// wait for whoever changes the crew, so they run where waiting is allowed.
+pub(super) async fn handle_crew_member_memory(
+    id: String,
+    request: &str,
+    payload: &Value,
+) -> WsReply {
     let parsed: MemoryPayload = match parse(&id, payload, request, "memberId, text? or noteId?") {
         Ok(parsed) => parsed,
         Err(reply) => return *reply,
     };
     let Some(store) = crate::crew::installed() else { return no_crew(id); };
-    use crate::crew::memory::MemoryChange;
-    let result = match (request, parsed.text.as_deref(), parsed.note_id.as_deref()) {
-        ("crew_member_memory", None, None) => store.member_memory(&parsed.member_id),
-        ("crew_member_memory_add", Some(text), None) => store.change_memory(&parsed.member_id, MemoryChange::Add(text)),
-        ("crew_member_memory_remove", None, Some(note)) => store.change_memory(&parsed.member_id, MemoryChange::Remove(note)),
-        _ => Err(CrewError::Invalid("expected memberId and the command's text or noteId".into())),
-    };
-    match result {
+    let request = request.to_string();
+    let result = tokio::task::spawn_blocking(move || member_memory(&store, &request, &parsed)).await;
+    match result.unwrap_or_else(|_| Err(CrewError::Io("the request did not finish".into()))) {
         Ok(view) => WsReply::ok(id, Some(json!(view))),
         Err(error) => {
             info!("[crew] memory request refused ({})", error.code());
             WsReply::err_with_code(id, error.code(), error.to_string())
         }
+    }
+}
+
+fn member_memory(
+    store: &CrewStore,
+    request: &str,
+    asked: &MemoryPayload,
+) -> Result<MemoryView, CrewError> {
+    let member = &asked.member_id;
+    match (request, asked.text.as_deref(), asked.note_id.as_deref()) {
+        ("crew_member_memory", None, None) => store.member_memory(member),
+        ("crew_member_memory_add", Some(text), None) => {
+            store.change_memory(member, MemoryChange::Add(text))
+        }
+        ("crew_member_memory_remove", None, Some(note)) => {
+            store.change_memory(member, MemoryChange::Remove(note))
+        }
+        _ => Err(CrewError::Invalid(
+            "expected memberId and the command's text or noteId".into(),
+        )),
     }
 }
 

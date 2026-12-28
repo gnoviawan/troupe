@@ -3,6 +3,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
+use super::files::names_with;
 use super::{word, Result, RoomStore};
 use crate::automation::initiative::is_begun_alone;
 use crate::crew::rooms::model::{Cause, TurnState};
@@ -59,6 +60,8 @@ pub struct Did {
     /// What the member said. `None` for one that is only counted.
     pub text: Option<String>,
     pub asked: AskedBy,
+    /// The names of the files that came with the message in `asked`.
+    pub files: Vec<String>,
 }
 
 /// Who asked for a turn, and for what.
@@ -180,6 +183,7 @@ fn did(db: &Connection, row: &Row<'_>, is_quoted: bool) -> Result<Did> {
     } else {
         None
     };
+    let files = names_with(db, &asked, row)?;
     Ok(Did {
         id,
         seq: row.get("seq")?,
@@ -190,6 +194,7 @@ fn did(db: &Connection, row: &Row<'_>, is_quoted: bool) -> Result<Did> {
         at: row.get("at")?,
         text,
         asked,
+        files,
     })
 }
 

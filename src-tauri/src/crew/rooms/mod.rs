@@ -34,7 +34,7 @@ pub(crate) mod who_first;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-pub use engine::{HandOffError, LookBack, LookBackError, RoomsEngine, Upload};
+pub use engine::{HandOffError, LookBack, LookBackError, Received, RoomsEngine, Upload};
 pub(crate) use sink::goes_on;
 pub use sink::RoomsSink;
 

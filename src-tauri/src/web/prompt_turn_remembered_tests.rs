@@ -30,6 +30,34 @@ async fn scripted(member: &str, chat: &str, turns: Vec<FakeTurn>) -> Env {
     env
 }
 
+/// The chat `chat` of the member of `env` in a group of its own, with an agent
+/// whose turns go as `turns` say.
+async fn in_a_group(
+    env: &Env,
+    member: &str,
+    chat: &str,
+    turns: Vec<FakeTurn>,
+) -> (AgentId, SessionId) {
+    let crew = crate::crew::installed_for_test();
+    let group = format!("group-{member}");
+    let record = json!({ "id": group, "name": "Shop", "members": [member] });
+    let record: CrewGroup = serde_json::from_value(record).unwrap();
+    crew.upsert_group(record).unwrap();
+    crew.chat_in_group(member, &group, chat);
+    let registration = SessionRegistration {
+        session_id: chat.to_string(),
+        cwd: env._dir.path().join("cwd"),
+        ..Default::default()
+    };
+    env.persistence
+        .register_session(registration)
+        .await
+        .unwrap();
+    let agent = AgentId(format!("scripted-{chat}"));
+    env.acp.install_scripted_agent(agent.clone(), chat, turns);
+    (agent, SessionId(chat.to_string()))
+}
+
 fn writes(member: &str, note: &str) {
     let crew = crate::crew::installed_for_test();
     let home = crew.homes().home_dir(&MemberId::parse(member).unwrap());
@@ -74,27 +102,8 @@ async fn two_chats_of_one_member_at_once_leave_only_the_date() {
     let member = "rem-two";
     let (own_turn, own_release, own_begun) = held();
     let env = scripted(member, "chat-rem-two", vec![own_turn]).await;
-    let crew = crate::crew::installed_for_test();
-    let group = json!({ "id": "rem-shop", "name": "Shop", "members": [member] });
-    let group: CrewGroup = serde_json::from_value(group).unwrap();
-    crew.upsert_group(group).unwrap();
-    crew.chat_in_group(member, "rem-shop", "chat-rem-shop");
-    let registration = SessionRegistration {
-        session_id: "chat-rem-shop".to_string(),
-        cwd: env._dir.path().join("cwd"),
-        ..Default::default()
-    };
-    env.persistence
-        .register_session(registration)
-        .await
-        .unwrap();
     let (shop_turn, shop_release, shop_begun) = held();
-    let (agent, chat) = (
-        AgentId("scripted-rem-shop".to_string()),
-        SessionId("chat-rem-shop".to_string()),
-    );
-    env.acp
-        .install_scripted_agent(agent.clone(), &chat.0, vec![shop_turn]);
+    let (agent, chat) = in_a_group(&env, member, "chat-rem-shop", vec![shop_turn]).await;
 
     let both = async {
         own_begun.await.unwrap();
@@ -112,4 +121,27 @@ async fn two_chats_of_one_member_at_once_leave_only_the_date() {
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].from.by, CrewNoteBy::Unclear);
     assert_eq!(found[0].from.chat_id, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_the_agent_never_got_leaves_the_notes_of_the_other_chat_to_it() {
+    let member = "rem-refused";
+    let (own_turn, release, begun) = held();
+    let env = scripted(member, "chat-rem-refused", vec![own_turn]).await;
+    let refused = vec![FakeTurn::Refuse];
+    let (agent, chat) = in_a_group(&env, member, "chat-rem-refused-shop", refused).await;
+
+    let meanwhile = async {
+        begun.await.unwrap();
+        let shop = env.user_turn_in(&agent, &chat, "Hello").await;
+        assert!(shop.is_err());
+        writes(member, "- Closed on Sunday");
+        release.send(()).unwrap();
+    };
+    let (own, ()) = tokio::join!(env.user_turn("Hello"), meanwhile);
+    own.unwrap();
+    let found = remembered(member);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].from.by, CrewNoteBy::Member);
+    assert_eq!(found[0].from.chat_id.as_deref(), Some("chat-rem-refused"));
 }

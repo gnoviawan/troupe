@@ -3,32 +3,57 @@
 use base64::Engine as _;
 
 use super::*;
-use crate::crew::rooms::files::{copy_path, RoomFile, MAX_FILES, MAX_FILE_BYTES};
+use crate::crew::rooms::engine::arriving::MAX_PART_BYTES;
+use crate::crew::rooms::engine::files::{waited_since, Removed};
+use crate::crew::rooms::files::{copy_path, RoomFile, MAX_FILES};
 use crate::crew::rooms::model::Message;
 
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+pub(super) const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
 
-fn base64(bytes: &[u8]) -> String {
+pub(super) fn base64(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
-fn upload(host: &Host, id: &str, name: &str, bytes: &[u8]) -> Result<RoomFile, RoomError> {
-    host.engine.take_file(&Upload {
-        group: GROUP,
-        id,
-        name,
-        mime_type: "application/pdf",
-        data: &base64(bytes),
-    })
+/// Sends all of a file, one part after the other.
+pub(super) fn upload(
+    host: &Host,
+    id: &str,
+    name: &str,
+    bytes: &[u8],
+) -> Result<RoomFile, RoomError> {
+    let mut offset = 0;
+    loop {
+        let rest = &bytes[offset..];
+        let part = &rest[..rest.len().min(MAX_PART_BYTES)];
+        let received = host.engine.take_part(&Upload {
+            group: GROUP,
+            id,
+            name,
+            mime_type: "application/pdf",
+            size: bytes.len() as u64,
+            offset: offset as u64,
+            data: &base64(part),
+        })?;
+        if let Some(file) = received.file {
+            return Ok(file);
+        }
+        offset += part.len();
+        assert_eq!(received.bytes, offset as u64);
+    }
 }
 
 /// A file that waits to be sent.
-fn file(host: &Host, name: &str, bytes: &[u8]) -> RoomFile {
+pub(super) fn file(host: &Host, name: &str, bytes: &[u8]) -> RoomFile {
     upload(host, &uuid::Uuid::new_v4().to_string(), name, bytes).unwrap()
 }
 
 /// Posts `text` with `files` and answers the message and its turns.
-fn send(host: &Host, text: &str, files: &[&RoomFile], to: &[&str]) -> (Message, Vec<Turn>) {
+pub(super) fn send(
+    host: &Host,
+    text: &str,
+    files: &[&RoomFile],
+    to: &[&str],
+) -> (Message, Vec<Turn>) {
     let files: Vec<String> = files.iter().map(|file| file.id.clone()).collect();
     let to: Vec<String> = to.iter().map(|id| (*id).to_string()).collect();
     let entries = host.engine.send_with(GROUP, text, &to, &files, None);
@@ -98,6 +123,28 @@ async fn a_picture_alone_goes_to_everybody_asked_as_a_picture_or_as_a_file() {
     }
 }
 
+/// The service behind an agent refuses a message with a larger picture, and the
+/// second try would bring the same again.
+#[tokio::test]
+async fn a_picture_that_is_too_large_goes_only_as_a_copy_on_every_try() {
+    let host = host(&["ana"], Some("ana"));
+    let ana = host.agent("ana", vec![FakeTurn::Fail("refused".to_string())]);
+    host.acp.let_agent_take_pictures(&agent_of("ana"));
+    let mut bytes = PNG.to_vec();
+    bytes.resize(3_932_161, 0);
+    let (large, small) = (file(&host, "large.png", &bytes), file(&host, "s.png", PNG));
+
+    let (_, turns) = send(&host, "Look", &[&large, &small], &[]);
+    let first = host.ended(&turns[0].id).await;
+    assert_eq!(first.state, TurnState::Failed);
+    let told = "too large to show you here, open it from the folder";
+    assert_eq!((pictures(&ana), times(&ana, told)), (1, 1));
+    let again = host.engine.retry(&first.id, None).unwrap();
+    assert_eq!(host.ended(&again.id).await.state, TurnState::Done);
+    assert_eq!((pictures(&ana), times(&ana, told)), (2, 2));
+    assert!(copy_of(&host, "ana", &large).exists());
+}
+
 #[tokio::test]
 async fn who_is_asked_later_finds_the_files_of_what_was_said() {
     let host = host(&["ana", "ben"], Some("ana"));
@@ -144,7 +191,7 @@ async fn a_hand_off_brings_the_files_of_the_message_along() {
 }
 
 #[tokio::test]
-async fn nine_files_a_large_one_and_a_strange_id_are_refused() {
+async fn nine_files_and_a_strange_id_are_refused() {
     let host = host(&["ana"], Some("ana"));
     let files: Vec<RoomFile> = (0..=MAX_FILES)
         .map(|n| file(&host, &format!("{n}.png"), PNG))
@@ -172,12 +219,6 @@ async fn nine_files_a_large_one_and_a_strange_id_are_refused() {
     let eight: Vec<&RoomFile> = files.iter().take(MAX_FILES).collect();
     assert_eq!(send(&host, "Go", &eight, &[]).0.files.len(), MAX_FILES);
 
-    let large = vec![0; MAX_FILE_BYTES + 1];
-    let id = uuid::Uuid::new_v4().to_string();
-    assert_eq!(
-        upload(&host, &id, "a", &large).unwrap_err().code(),
-        "VALIDATION_ERROR"
-    );
     assert_eq!(
         upload(&host, "../crew", "a", PNG).unwrap_err().code(),
         "VALIDATION_ERROR"
@@ -230,7 +271,7 @@ async fn a_file_is_given_and_removed_away_from_the_thread_that_serves_everybody(
     let photo = file(&host, "photo.png", PNG);
     let used_on = || std::mem::take(&mut *host.engine.store.files().used_on.lock());
     let here = std::thread::current().id();
-    assert_eq!(used_on(), [here], "the test itself sent it");
+    assert!(used_on().contains(&here), "the test itself sent it");
 
     let (_, turns) = send(&host, "Go", &[&photo], &[]);
     host.ended(&turns[0].id).await;
@@ -242,6 +283,42 @@ async fn a_file_is_given_and_removed_away_from_the_thread_that_serves_everybody(
     until_gone(&host, &photo).await;
     let removed_on = used_on();
     assert!(!removed_on.is_empty() && !removed_on.contains(&here));
+}
+
+/// It waited in the box of the person for a day. The look of the queue began
+/// before it came again and goes on after that.
+#[tokio::test]
+async fn a_file_that_comes_again_after_a_day_is_there_for_its_message() {
+    let host = host(&["ana"], Some("ana"));
+    let id = uuid::Uuid::new_v4().to_string();
+    let photo = upload(&host, &id, "photo.png", PNG).unwrap();
+    let db = rusqlite::Connection::open(host.dir.path().join(DB_FILE_NAME)).unwrap();
+    db.execute("UPDATE file SET created_at = 1", []).unwrap();
+    let dead = host.engine.store.dead_files(waited_since(), 5).unwrap();
+    assert_eq!(dead.len(), 1);
+
+    assert_eq!(upload(&host, &id, "photo.png", PNG).unwrap(), photo);
+    let removed = host.engine.remove_file(&dead[0]).unwrap();
+    assert_eq!(removed, Removed::CameAgain);
+    assert!(host.engine.remove_files());
+    assert!(has_bytes(&host, &photo));
+    let (message, _) = send(&host, "Look", &[&photo], &[]);
+    assert_eq!(message.files, [photo]);
+}
+
+/// The copies were looked up when nobody had the id.
+#[tokio::test]
+async fn who_is_on_the_crew_again_keeps_its_copies() {
+    let host = host(&["ana"], Some("ana"));
+    host.agent("ana", vec![]);
+    let photo = file(&host, "photo.png", PNG);
+    let (_, turns) = send(&host, "Go", &[&photo], &[]);
+    host.ended(&turns[0].id).await;
+    let copies = host.engine.store.copies_for("ana").unwrap();
+    assert_eq!(copies.len(), 1);
+    assert!(host.engine.remove_copies(&copies).unwrap());
+    assert!(copy_of(&host, "ana", &photo).exists());
+    assert_eq!(host.engine.store.copies_for("ana").unwrap(), copies);
 }
 
 /// What the teammate made of a copy, and what it made itself, stays.
@@ -315,4 +392,44 @@ async fn a_let_go_member_leaves_no_copy_behind_and_the_group_keeps_the_file() {
     assert!(!left.exists());
     assert!(copy_of(&host, "ana", &photo).exists());
     assert!(has_bytes(&host, &photo));
+}
+
+#[tokio::test]
+async fn who_was_let_go_meanwhile_gets_no_file_and_no_new_folder() {
+    let host = host(&["ana", "ben"], Some("ana"));
+    host.agent("ana", vec![]);
+    let photo = file(&host, "photo.png", PNG);
+    let (message, _) = send(&host, "Go", &[&photo], &["ana"]);
+    host.crew.let_go("ben").unwrap();
+    // A turn of ben that had its text before that.
+    let told = host
+        .engine
+        .files_of_piece("ben", &group_chat_of("ben"), GROUP, message.seq)
+        .unwrap();
+    assert!(told.contains("photo.png") && told.contains("could not be put in your folder"));
+    let ben = MemberId::parse("ben").unwrap();
+    assert!(!host.crew.homes().home_dir(&ben).exists());
+    assert!(host.engine.store.copies_for("ben").unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_look_that_panicked_does_not_keep_the_next_ones_from_removing() {
+    let host = host(&["ana"], Some("ana"));
+    host.agent("ana", vec![]);
+    let photo = file(&host, "photo.png", PNG);
+    let (_, turns) = send(&host, "Go", &[&photo], &[]);
+    host.ended(&turns[0].id).await;
+    let breaks = &host.engine.store.files().breaks;
+    breaks.store(true, Ordering::SeqCst);
+    host.engine.store.delete_group(GROUP).unwrap();
+    let mut had_panicked = false;
+    for _ in 0..400 {
+        host.engine.wake();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        had_panicked |= !breaks.load(Ordering::SeqCst);
+        if !has_bytes(&host, &photo) {
+            break;
+        }
+    }
+    assert!(had_panicked && !has_bytes(&host, &photo));
 }

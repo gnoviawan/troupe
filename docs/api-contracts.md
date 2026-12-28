@@ -640,7 +640,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_group_delete` | idempotent | Payload `{ groupId }`. Stops the group's work and deletes its conversation. The chats its members have for the group are deleted too, after the reply (see [A member's chats](#a-members-chats)). A group already gone is not an error. Replies the new view. |
 | `crew_group_messages` | read | `{groupId, before?, limit?}` → `{entries, hasMore}`, oldest first; `limit` is 1 to 100, default 50. See Crew group chats below. |
 | `crew_turn_steps` | read | `{turnId}` → `{steps}`: the tools the member used in that turn, at most the newest 100, oldest first. |
-| `crew_group_file` | idempotent | Write access; `{groupId, fileId, name, mimeType, data}` keeps one file for a message that is still to be sent and returns `{file}`. See [Files in a group](#files-in-a-group). |
+| `crew_group_file` | idempotent | Write access; `{groupId, fileId, name, mimeType, size, offset, data}` keeps one part of a file for a message that is still to be sent and returns `{received, file?}`. See [Files in a group](#files-in-a-group). |
 | `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions, files?}` posts a person's message and returns `{entries}`: the message and the turns it began. |
 | `crew_group_mark_read` | idempotent | View access; `{groupId, rev}` says that a person has read the group up to `rev` and returns `{groupId, readRev}`, the mark as it stands. See [Reading a group](#reading-a-group). |
 | `crew_message_take_back` | idempotent | Write access; `{groupId, messageId}` takes a person's message out of the group while no member has read it and returns `{takenBack, readBy}`. See [Taking a message back](#taking-a-message-back). |
@@ -1087,7 +1087,7 @@ A crew member's own chat (`chatId` in the crew view) does not hold what the memb
 ```
 
 - `places` counts the finished work the member was told of, the place with the newest first. `since` is when the first piece of it ended (epoch ms). Work outside a group has no `groupId`: `name` is then the member who asked for it, and is left out when nobody else did. `places` is empty when the turn only names what goes on.
-- `text` is the exact block the agent got: one line for each piece of work with when, where, who asked, and the first 160 characters of the request and of the reply. It says "you worked on" where the host does not know that a person or a teammate asked, as for a routine or the report of a reached limit. It has at most 8 lines and 2 KiB, and each finished piece ends with its id (`[turn 812]`), which `crew_look_back` takes. Finished work that finds no room is counted (`Shop team: 2 more.`).
+- `text` is the exact block the agent got: one line for each piece of work with when, where, who asked, and the first 160 characters of the request and of the reply. Where it quotes a message of a group, the names of up to 3 of its files come after it, without a path: `"Is it paid?" (files: a.png, b.pdf)`. It says "you worked on" where the host does not know that a person or a teammate asked, as for a routine or the report of a reached limit. It has at most 8 lines and 2 KiB, and each finished piece ends with its id (`[turn 812]`), which `crew_look_back` takes. Finished work that finds no room is counted (`Shop team: 2 more.`).
 - What may hold a password or a token, in the request or the reply, is counted and not quoted.
 - **Once:** the host keeps a mark for each chat and moves it when the turn ends with `end_turn`, before the next one can start. A turn that the agent did not accept, that failed, was stopped, was refused or met a limit, or that a host restart cut off leaves the news for the next one, so after such a turn the same work can be told again. A turn that goes on after an account limit is part of the answer before it and is told nothing. Work that ended more than 14 days ago is not told.
 - **What goes on:** up to 3 turns that run, wait for the user or failed in the last day and were not tried again get a line that says so on every turn, with the first 60 characters of the request. A turn that failed before it began does not say what was asked. That does not move the mark, so their end is still told. When there is not room for all, the 3 newest finished pieces of work go first, then these lines, then older finished work.
@@ -1100,7 +1100,7 @@ A crew member's own chat (`chatId` in the crew view) does not hold what the memb
 - It finds the finished, failed and running work of the calling member in its current hire, and what was said in its own chat with the user, for teammates and on its own ideas. In a group it also finds what others posted in that group, but a message only once a turn told this chat of it: until then it can be taken back as read by nobody. Work that failed before it had a `startedAt` is left out for the same reason, and so is a running turn until its chat took it (`chatId`). The digest names such a turn without its words. Nothing of another member's chats is ever read.
 - `where` is the name or id of a group, or `here`, `user`, `teammates` or `ideas`. A group with `keepsToItself` is found only from inside it. Asked for from elsewhere it answers as a group that does not exist: `no_such_place`.
 - `query` has words that all have to be there. `turn` reads one piece in full by its id, `812` or `c34`. `before` goes on from an earlier answer.
-- The answer is text in a `<troupe-look-back>` block of at most 8 KiB. What may hold a password or a token is counted, whatever `query` says, and never quoted (`may_hold_secret` for a `turn`). So is an answer in a chat outside a group when the host cannot tell what it was for, such as one after a sub-agent reported: it may be a group's. The list says how many, not where, and as a `turn` it is `not_found`.
+- The answer is text in a `<troupe-look-back>` block of at most 8 KiB. The names of the files that came with a message are told with its words, also elsewhere than in its group, and `query` finds them. A path is only told inside the group. What may hold a password or a token is counted, whatever `query` says, and never quoted (`may_hold_secret` for a `turn`). So is an answer in a chat outside a group when the host cannot tell what it was for, such as one after a sub-agent reported: it may be a group's. The list says how many, not where, and as a `turn` it is `not_found`.
 - Refused calls answer `{code, message}`: `not_a_member_chat` in a chat that is no hired member's, `no_turn` when no turn runs there or when the agent works in more than one chat, `no_such_place`, `not_found`, `may_hold_secret`, and the codes of a room.
 - Used in a group's turn, the other places named in `where`, and those the answer shows something from, are saved in that turn as `lookedIn` before the answer is given. When they cannot be saved there is no answer. A look everywhere that shows nothing leaves no trace, also when it counts what was left out: that names no place and repeats no word.
 
@@ -1125,7 +1125,7 @@ The host finds out by itself what a member wrote into its `MEMORY.md`: it reads 
 - **Whose a change is:** the file is read at every begin and end of work, and what changed between two readings belongs to the only chat the member worked in meanwhile. When there were two, or when the host did not see one end, it is `unclear` and only `at` is known. What is written while no chat works is in no change. Work of an agent without a turn (`agent_working`) counts with the turn before it. `goesOnWith` names the earlier turn whose work a wake goes on with.
 - `secret` is set for a note that looks like a password or a key. Its words are not sent and not saved. The host keeps them in memory to put the note back; after a restart `canUndo` is false for that direction.
 - Files up to 1 MiB are compared. Over 64 KiB a change is still told, but not taken back.
-- The changes are in `crew-remembered.json` in the data dir, the newest 500 of each member and at most 2 MiB. Those of a member who is let go are removed. No words of a note go into a log.
+- The changes are in `crew-remembered.json` in the data dir, the newest 500 of each member and at most 2 MiB. Those of a member who is let go are removed. A change with which a person took a note out, by `crew_member_memory_remove` or by `crew_remembered_set`, is dropped with its words after a day; until then it can be taken back, later the answer is `CREW_NOTE_CHANGED`. No words of a note go into a log.
 
 ### One seq authority per session log
 
@@ -2290,16 +2290,20 @@ looks like a secret. All turns of a group share one delta, at most one every 400
 The state of the `group:<groupId>` scope has `takesFiles: true` on a host that takes files. One
 that leaves it out refuses `files` and does not know `crew_group_file`.
 
-Each file goes to the host first, in a request of its own, and the message then names them:
+Each file goes to the host first, in parts, and the message then names the files:
 
 ```json
 {
   "id": "req-8", "type": "crew_group_file",
   "payload": {
     "groupId": "launch", "fileId": "<uuid>", "name": "photo.png",
-    "mimeType": "image/png", "data": "<base64>"
+    "mimeType": "image/png", "size": 2202010, "offset": 524286, "data": "<base64>"
   }
 }
+```
+
+```json
+{ "id": "req-8", "ok": true, "payload": { "received": 1048572 } }
 ```
 
 ```json
@@ -2309,15 +2313,39 @@ Each file goes to the host first, in a request of its own, and the message then 
 }
 ```
 
+A file is not one frame, because everything a client sends goes through one socket in order. On
+a slow line a frame of 10 MB would hold up every request behind it, pings too. Over a relay the
+host closes the channel when more is sent behind a frame that takes all the room there is for
+what waits, and then the whole file would have to go again.
+
+- `size` is the bytes of the whole file, `offset` where this part begins, and `data` the base64
+  of this part. A part may hold 524,286 bytes, which are 699,048 characters: a client can cut
+  the base64 of the whole file there and needs to encode nothing again. Smaller parts are fine.
+- Send the next part after the answer to the one before, from `received` on. That is how many
+  bytes from the start the host has, whatever the client thought before.
+- A part the host has already changes nothing, and one that begins after `received` is not kept.
+  So any part sent again asks how far the file is, and after a lost link the client goes on from
+  the answer.
+- `file` is in the reply once the host has all of it, and again in the reply to every later
+  request with that `fileId`, whatever its `offset`.
+- An empty file is one part with `size: 0` and `data: ""`.
+- `VALIDATION_ERROR` keeps nothing of the part: for more than 10 MB, for a part that is too large
+  or goes past `size`, for an id of a file of another group, and for another `size` than the one
+  the file began with. An archived group is `CREW_GROUP_ARCHIVED`.
+- The host forgets the parts of a file when the next one does not come within an hour, and when
+  it restarts. `received` is then 0, and the client begins anew under the same id.
 - `fileId` is a UUID in lower case that the client makes for this send. The same one again
-  stores nothing twice and answers the same `{file}`.
+  stores nothing twice.
 - A file may hold 10 MB, and a message may have 8 of them. `text` may be empty when there is one.
 - The host reads the size and the type from the bytes. `mimeType` starts with `image/` only when
   the bytes are a picture. `name` is a label: the host drops folders, control characters and what
   a file name may not have, and shortens a long one. Show the name it answers.
 - `CREW_FILE_NOT_FOUND` for `crew_group_send` means that one of the files is not here, or went
   with another message. Send them again under new ids.
-- A file that no message has after a day is deleted. One that was sent goes with its message:
+- At most 64 files and 200 MB wait for messages in one group, those on their way included. The
+  oldest go first when another one begins. One message has at most 8 files and 80 MB, so a client
+  does not push out what it just sent for the same message.
+- A file that no message has a day after a client last sent it is deleted. One that was sent goes with its message:
   when it is taken back, when its group is deleted, and when the oldest entries of a long
   conversation go. While a turn that was given it runs it stays on the host, but is no longer
   served.
@@ -2327,8 +2355,12 @@ for one window as in `GET /fs/raw`, behind the same sign-in. Only a file that a 
 group has is found. A picture has its own type; everything else is `application/octet-stream`
 with `Content-Disposition: attachment`.
 
-Every member that is asked gets a copy in its home folder, `groups/<groupId>/files/`, and an agent
-that takes pictures gets those of the message with its prompt. A member that is asked later is told
+Every member that is asked gets a copy in its home folder, `groups/<groupId>/files/`. Its name
+there has only letters, digits, `.`, `-` and `_`, because an agent puts it into a shell; the
+member is told the name the person gave it too. An agent that takes pictures gets those of the message with its prompt: each one that holds at
+most 3,932,160 bytes (5 MiB in base64), and at most 15 MB together, the first ones first. The
+service behind an agent refuses more, and the turn with it. The rest is only in the folder, and
+the member is told so. A member that is asked later is told
 of the files of the messages it missed and gets copies of the newest 8. A hand-off brings the files
 of the message it is about. A copy the member changed is its own and is never deleted.
 

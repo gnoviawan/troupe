@@ -6,11 +6,14 @@ use super::*;
 
 const ID: &str = "0b9f3f0a-6a55-4c6a-8a0e-2f6c1f1c9a11";
 
-fn file(group: &str, id: &str) -> Value {
-    let data = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nrest");
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+
+/// The bytes of [`PNG`] from `offset` up to `end`.
+fn part(group: &str, id: &str, offset: usize, end: usize) -> Value {
+    let data = base64::engine::general_purpose::STANDARD.encode(&PNG[offset..end]);
     json!({
         "groupId": group, "fileId": id, "name": "C:\\Users\\me\\photo.png",
-        "mimeType": "image/png", "data": data
+        "mimeType": "image/png", "size": PNG.len(), "offset": offset, "data": data
     })
 }
 
@@ -18,9 +21,14 @@ fn file(group: &str, id: &str) -> Value {
 async fn a_picture_is_kept_sent_and_read_again() {
     let host = host("fay");
     let group = "fay-group";
-    let kept = ok(&host.env, "crew_group_file", None, file(group, ID)).await;
+    let first = ok(&host.env, "crew_group_file", None, part(group, ID, 0, 5)).await;
+    assert_eq!(first, json!({ "received": 5 }));
+    let kept = ok(&host.env, "crew_group_file", None, part(group, ID, 5, 12)).await;
     let photo = json!({ "id": ID, "name": "photo.png", "mimeType": "image/png", "size": 12 });
-    assert_eq!(kept, json!({ "file": photo }));
+    assert_eq!(kept, json!({ "received": 12, "file": photo }));
+    // The first part again, as after a lost link.
+    let again = ok(&host.env, "crew_group_file", None, part(group, ID, 0, 5)).await;
+    assert_eq!(again, kept);
     // Not on the thread that serves everybody.
     let rooms = crate::crew::rooms::installed().unwrap();
     let used_on = rooms.store().files().used_on.lock().clone();
@@ -62,10 +70,15 @@ async fn a_file_that_is_not_here_is_refused() {
     let send = json!({ "groupId": "hal-group", "text": "Hi", "mentions": [], "files": [ID] });
     let refused = code(&host.env, "crew_group_send", Some("send-1"), send).await;
     assert_eq!(refused, "CREW_FILE_NOT_FOUND");
+    let mut not_base64 = part("hal-group", ID, 0, 12);
+    not_base64["data"] = json!("%");
+    let mut whole = part("hal-group", ID, 0, 12);
+    whole.as_object_mut().unwrap().remove("size");
     for wrong in [
-        file("nowhere", ID),
-        file("hal-group", "../../crew.json"),
-        json!({ "groupId": "hal-group", "fileId": ID, "name": "a", "mimeType": "", "data": "%" }),
+        part("nowhere", ID, 0, 12),
+        part("hal-group", "../../crew.json", 0, 12),
+        not_base64,
+        whole,
     ] {
         assert_ne!(code(&host.env, "crew_group_file", None, wrong).await, "");
     }

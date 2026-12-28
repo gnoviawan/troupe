@@ -10,36 +10,47 @@
 //! what comes after a turn that nobody saw end.
 //!
 //! A turn begins in [`CrewStore::remembers`] and ends with the answered guard.
-//! Work of an agent without a turn is heard in [`hears`]. What a person does on
+//! Work of an agent without a turn is heard in [`hears`]. Its end can be told
+//! before its begin, so it counts only while its chat says something (see
+//! [`SILENT_FOR`]). What a person does on
 //! the page with the notes goes through [`CrewStore::note_by_user`], which
 //! keeps it out of the turns that run. A person who edits the file by hand
 //! while a member works looks like the member.
 //!
 //! The changes are in `crew-remembered.json`, next to the crew record, because
 //! the words of a note that is gone are only there. Those of a note that looks
-//! like a secret are not saved. No words go into a log.
+//! like a secret are not saved, and those a person took out go after
+//! [`row::WAY_BACK_MS`]. No words go into a log.
 //!
 //! Locks: the writer of the crew, then the one in here. The second is never
-//! held while a watcher is told.
+//! held while a watcher is told. A reading holds the writer, also in [`hears`]:
+//! what a person writes between the reading and the comparison would look like
+//! the member's, the home of a member who leaves moves away meanwhile, and a
+//! watcher would get two deltas in the wrong order.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewRemembered, CrewRememberedKind};
+use tokio::time::Instant;
+use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewRemembered};
 
 use super::memory::fits;
 use super::model::{CrewError, CrewState, MemberId};
 use super::store::{now_ms, CrewStore};
 use super::turns::AdmittedTurn;
+use crate::acp::session::UNPROMPTED_STALE;
 use crate::acp::{atomic_file, events};
 use crate::web::sink::AcpEvent;
 
 mod lines;
+mod row;
 use lines::{changes, digest, swapped, Change, Line};
+use row::Row;
 
 /// The watch scope, next to `""` and `"requests"`.
 pub const REMEMBERED_SCOPE: &str = "remembered";
@@ -56,90 +67,10 @@ const MAX_AT_ONCE: usize = 100;
 /// The bytes of saved lines. The oldest changes go first.
 const MAX_SAVED: usize = 2 * 1024 * 1024;
 
-/// One change of one note.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Row {
-    id: String,
-    rev: u64,
-    member_id: String,
-    /// The member's `createdAt`: which hire of the id has the notes.
-    hire: u64,
-    from: CrewNoteFrom,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    before: Option<Line>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    after: Option<Line>,
-    /// See [`Change::below`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    below: Option<String>,
-    secret: bool,
-    undone: bool,
-}
-
-impl Row {
-    fn kind(&self) -> CrewRememberedKind {
-        match (&self.before, &self.after) {
-            (None, _) => CrewRememberedKind::Added,
-            (Some(_), Some(_)) => CrewRememberedKind::Changed,
-            (Some(_), None) => CrewRememberedKind::Removed,
-        }
-    }
-
-    /// What is in the file as this left it, and what the next press puts there.
-    fn swap(&self) -> (Option<&Line>, Option<&Line>) {
-        let (before, after) = (self.before.as_ref(), self.after.as_ref());
-        if self.undone {
-            (before, after)
-        } else {
-            (after, before)
-        }
-    }
-
-    fn bytes(&self) -> usize {
-        let raw = |line: &Option<Line>| line.as_ref()?.raw.as_ref().map(String::len);
-        raw(&self.before).unwrap_or(0) + raw(&self.after).unwrap_or(0)
-    }
-
-    fn view(&self) -> CrewRemembered {
-        let said = |line: &Option<Line>| line.as_ref().filter(|_| !self.secret)?.said();
-        let kind = self.kind();
-        let removed = kind == CrewRememberedKind::Removed;
-        let (_, to) = self.swap();
-        CrewRemembered {
-            id: self.id.clone(),
-            rev: self.rev,
-            member_id: self.member_id.clone(),
-            kind,
-            text: said(if removed { &self.before } else { &self.after }),
-            before: said(&self.before).filter(|_| kind == CrewRememberedKind::Changed),
-            secret: self.secret,
-            from: self.from.clone(),
-            undone: self.undone,
-            can_undo: to.is_none_or(|to| to.raw.is_some()),
-        }
-    }
-
-    /// The row as it is saved.
-    fn on_disk(&self) -> Self {
-        let mut row = self.clone();
-        if row.secret {
-            for line in row.before.iter_mut().chain(row.after.iter_mut()) {
-                line.raw = None;
-            }
-            // The one that is not in the file can no longer be put there.
-            let gone = if row.undone {
-                &mut row.after
-            } else {
-                &mut row.before
-            };
-            if let Some(line) = gone {
-                line.digest.clear();
-            }
-        }
-        row
-    }
-}
+/// Work without a turn ends when its agent said nothing for
+/// [`UNPROMPTED_STALE`], and that is told. A chat that is silent for longer
+/// than that and a bit does not work, whatever was told of it.
+const SILENT_FOR: Duration = Duration::from_secs(UNPROMPTED_STALE.as_secs() + 60);
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Saved {
@@ -153,8 +84,14 @@ struct Saved {
 struct Work {
     number: u64,
     from: CrewNoteFrom,
-    /// The agent goes on without a turn.
-    alone: bool,
+    /// The agent goes on without a turn: when its chat was last heard from.
+    alone: Option<Instant>,
+}
+
+impl Work {
+    fn is_silent(&self) -> bool {
+        self.alone.is_some_and(|heard| heard.elapsed() > SILENT_FOR)
+    }
 }
 
 /// A member at work, and its notes when they were last read.
@@ -169,6 +106,13 @@ struct Watch {
 }
 
 impl Watch {
+    /// Work without a turn that nobody heard of for so long is over.
+    fn forget_silent(&mut self) {
+        let before = self.works.len();
+        self.works.retain(|_, work| !work.is_silent());
+        self.lost |= self.works.len() != before;
+    }
+
     /// Whose the changes are that this reading finds.
     fn told_by(&self, now: u64) -> CrewNoteFrom {
         let mut works = self.works.values();
@@ -233,6 +177,7 @@ impl Held {
                 below: change.below,
                 secret,
                 undone: false,
+                taken_out_at: None,
             });
             ids.push(id);
         }
@@ -352,16 +297,51 @@ impl Remembered {
         }
     }
 
-    /// Drops the changes of members who are no longer on the crew. Call it with
-    /// the writer of the crew locked.
+    /// Something was heard from `chat`. This runs for every word an agent says,
+    /// so it never waits: to miss one says nothing about a silence of minutes.
+    fn heard(&self, chat: &str) {
+        let Some(mut held) = self.held.try_lock() else {
+            return;
+        };
+        for watch in held.watched.values_mut() {
+            let work = watch.works.get_mut(chat);
+            if let Some(heard) = work.and_then(|work| work.alone.as_mut()) {
+                *heard = Instant::now();
+            }
+        }
+    }
+
+    /// The hires whose agent goes on without a turn in `chat`.
+    fn alone_in(&self, chat: &str) -> Vec<Hire> {
+        let held = self.held.lock();
+        let watched = held.watched.iter().filter(|(_, watch)| {
+            let work = watch.works.get(chat);
+            work.is_some_and(|work| work.alone.is_some())
+        });
+        watched.map(|(hire, _)| hire.clone()).collect()
+    }
+
+    /// Whether words are here that go by now.
+    pub(super) fn has_past(&self, now: u64) -> bool {
+        let held = self.held.lock();
+        held.saved.changes.iter().any(|row| row.is_past(now))
+    }
+
+    /// Drops the changes of members who are no longer on the crew, and what
+    /// they still worked on. Call it with the writer of the crew locked.
     pub(super) fn follow(&self, crew: &CrewState) {
         let dropped = {
+            let is_there = |member: &str, hire: u64| {
+                let member = crew.member(member);
+                member.is_some_and(|member| member.created_at == hire)
+            };
             let mut held = self.held.lock();
+            held.watched
+                .retain(|(member, hire), _| is_there(member, *hire));
             let before = held.saved.changes.len();
-            held.saved.changes.retain(|row| {
-                let member = crew.member(&row.member_id);
-                member.is_some_and(|member| member.created_at == row.hire)
-            });
+            held.saved
+                .changes
+                .retain(|row| is_there(&row.member_id, row.hire));
             held.saved.changes.len() != before
         };
         if dropped {
@@ -413,13 +393,17 @@ impl Remembering {
             log::warn!("[crew] the notes were not read after a turn");
         }
     }
-}
 
-impl Drop for Remembering {
-    fn drop(&mut self) {
-        if self.ended {
-            return;
-        }
+    /// The agent never got the turn, so nothing that is written meanwhile can
+    /// be of it: whoever else works is not in doubt.
+    pub(crate) fn never_began(mut self) {
+        self.ended = true;
+        self.leave(false);
+    }
+
+    /// The chat no longer works, and the notes are not read. `lost` when it may
+    /// have written something.
+    fn leave(&self, lost: bool) {
         let mut held = self.store.remembered.held.lock();
         let Some(watch) = held.watched.get_mut(&self.hire) else {
             return;
@@ -430,10 +414,18 @@ impl Drop for Remembering {
             .is_some_and(|work| work.number == self.number)
         {
             watch.works.remove(&self.chat);
-            watch.lost = true;
+            watch.lost |= lost;
         }
         if watch.works.is_empty() {
             held.watched.remove(&self.hire);
+        }
+    }
+}
+
+impl Drop for Remembering {
+    fn drop(&mut self) {
+        if !self.ended {
+            self.leave(true);
         }
     }
 }
@@ -479,13 +471,21 @@ impl CrewStore {
         })
     }
 
-    /// `None` when the agent goes on without a turn in a chat that runs one.
+    /// `None` when the agent goes on without a turn in a chat that runs one, and
+    /// when the member left meanwhile: its home is not there to be read.
     fn begin_work(&self, hire: &Hire, chat: &str, from: CrewNoteFrom, alone: bool) -> Option<u64> {
         let _writer = self.writer.lock();
+        let member = MemberId::parse(&hire.0).ok()?;
+        if self.hire_of(&member).as_ref() != Some(hire) {
+            return None;
+        }
         let is_known = {
             let held = self.remembered.held.lock();
-            let watch = held.watched.get(hire);
-            watch.is_some_and(|watch| watch.works.contains_key(chat))
+            let work = held
+                .watched
+                .get(hire)
+                .and_then(|watch| watch.works.get(chat));
+            work.is_some_and(|work| !work.is_silent())
         };
         if alone && is_known {
             return None;
@@ -498,11 +498,19 @@ impl CrewStore {
             let work = Work {
                 number,
                 from,
-                alone,
+                alone: alone.then(Instant::now),
             };
             watch.works.insert(chat.to_string(), work);
         });
         Some(number)
+    }
+
+    /// The agent of `chat` no longer goes on without a turn. It is found by the
+    /// chat: who works there may have another one by now.
+    fn end_alone(&self, chat: &str) {
+        for hire in self.remembered.alone_in(chat) {
+            self.end_work(&hire, chat, |work| work.alone.is_some());
+        }
     }
 
     fn end_work(&self, hire: &Hire, chat: &str, is_it: impl Fn(&Work) -> bool) {
@@ -538,6 +546,7 @@ impl CrewStore {
             let mut held = self.remembered.held.lock();
             let now = now_ms();
             let watch = held.watched.get_mut(hire).map(|watch| {
+                watch.forget_silent();
                 let was = std::mem::replace(&mut watch.notes, notes.clone());
                 let from = watch.told_by(now);
                 watch.lost = false;
@@ -562,6 +571,19 @@ impl CrewStore {
             );
         }
         self.remembered.publish(&found);
+    }
+
+    /// Drops the changes whose words a person took out a day before `now`. No
+    /// watcher is told: there is nothing to show instead.
+    pub(super) fn drop_past(&self, now: u64) {
+        let _writer = self.writer.lock();
+        if self.writable().is_err() || !self.remembered.has_past(now) {
+            return;
+        }
+        let mut held = self.remembered.held.lock();
+        held.saved.changes.retain(|row| !row.is_past(now));
+        drop(held);
+        self.remembered.save();
     }
 
     /// The hire of `member` that is on the crew.
@@ -642,6 +664,7 @@ impl CrewStore {
             if let Some(row) = held.saved.changes.iter_mut().find(|row| row.id == id) {
                 row.undone = undone;
                 row.rev = rev;
+                row.taken_out_at = to.is_none().then(now_ms);
             }
         }
         log::info!(
@@ -662,22 +685,23 @@ impl CrewStore {
 /// Follows an agent that goes on in `chat` without a turn. `last_turn` is the
 /// newest turn of the chat.
 pub(crate) fn hears(chat: &str, event: &AcpEvent, last_turn: impl FnOnce() -> Option<String>) {
+    let Some(crew) = super::installed() else {
+        return;
+    };
+    crew.remembered.heard(chat);
     let working = match event.type_ {
         events::EVENT_AGENT_WORKING => event.payload["working"] == true,
         events::EVENT_SESSION_CLOSED => false,
         _ => return,
     };
-    let Some(crew) = super::installed() else {
+    if !working {
+        crew.end_alone(chat);
         return;
-    };
+    }
     let Some(member) = crew.member_working_in(chat) else {
         return;
     };
     let hire = (member.id, member.created_at);
-    if !working {
-        crew.end_work(&hire, chat, |work| work.alone);
-        return;
-    }
     if let Some(from) = crew.from_chat(chat) {
         let turn_id = last_turn();
         crew.begin_work(&hire, chat, CrewNoteFrom { turn_id, ..from }, true);

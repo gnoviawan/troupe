@@ -34,6 +34,8 @@ struct FilePayload {
     file_id: String,
     name: String,
     mime_type: String,
+    size: u64,
+    offset: u64,
     data: String,
 }
 
@@ -118,8 +120,8 @@ pub(super) fn handle_crew_rooms(id: String, request: &WsRequest) -> WsReply {
     reply(id, request, answer)
 }
 
-/// `crew_group_file`, on a thread that may wait: the file is decoded, looked at
-/// and written, and can hold 10 MB.
+/// `crew_group_file`, on a thread that may wait: a part is decoded and written,
+/// and with the last one the whole file is looked at, up to 10 MB.
 pub(super) async fn take_group_file(id: String, payload: Value) -> WsReply {
     if crate::crew::installed().is_none() {
         return no_crew(id);
@@ -153,7 +155,7 @@ fn reply(id: String, request: &str, answer: Result<Value, RoomError>) -> WsReply
 }
 
 fn parse<T: serde::de::DeserializeOwned>(payload: &Value, want: &str) -> Result<T, RoomError> {
-    serde_json::from_value(payload.clone())
+    T::deserialize(payload)
         .map_err(|error| RoomError::Invalid(format!("malformed payload (want {want}): {error}")))
 }
 
@@ -204,15 +206,22 @@ fn send(rooms: &RoomsEngine, payload: &Value, command: Option<&str>) -> Result<V
 }
 
 fn take_file(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
-    let parsed: FilePayload = parse(payload, "groupId, fileId, name, mimeType, data")?;
-    let file = rooms.take_file(&Upload {
+    let want = "groupId, fileId, name, mimeType, size, offset, data";
+    let parsed: FilePayload = parse(payload, want)?;
+    let received = rooms.take_part(&Upload {
         group: &parsed.group_id,
         id: &parsed.file_id,
         name: &parsed.name,
         mime_type: &parsed.mime_type,
+        size: parsed.size,
+        offset: parsed.offset,
         data: &parsed.data,
     })?;
-    Ok(json!({ "file": file }))
+    let mut answer = json!({ "received": received.bytes });
+    if let Some(file) = received.file {
+        answer["file"] = json!(file);
+    }
+    Ok(answer)
 }
 
 /// The reply of a command that ran before, from what it stored.

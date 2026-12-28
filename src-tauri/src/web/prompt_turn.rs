@@ -537,6 +537,9 @@ async fn start_claimed_prompt(
         content.push(ContentBlock::Text(TextContent::new(text)));
     }
     if still_wanted.is_some_and(|wanted| !wanted()) {
+        if let Some(remembering) = remembering {
+            remembering.never_began();
+        }
         return Err(PromptTurnError::Stopped);
     }
     // Here, with the claim held: no other turn of the chat can be told the same.
@@ -584,8 +587,16 @@ async fn start_claimed_prompt(
 
     let started = acp
         .start_prompt(&agent_id, session_id.clone(), content, turn_id, on_accept)
-        .await
-        .map_err(PromptTurnError::Failed)?;
+        .await;
+    let started = match started {
+        Ok(started) => started,
+        Err(error) => {
+            if let Some(remembering) = remembering {
+                remembering.never_began();
+            }
+            return Err(PromptTurnError::Failed(error));
+        }
+    };
     // A Stop that reached the driver just before the prompt ended nothing. The
     // claim is still held, so this is the turn it meant.
     if starting.is_stopped()
@@ -649,7 +660,7 @@ pub async fn complete_prompt_turn(
         news,
         remembering,
     } = running;
-    let release_session = claim.turn_id.is_none().then(|| claim.session_id.clone());
+    let has_no_id = claim.turn_id.is_none();
     let chat = claim.session_id.clone();
     let result = acp.wait_prompt(started).await;
     // Before the claim goes: the next turn is not told the same. Every other end
@@ -668,9 +679,13 @@ pub async fn complete_prompt_turn(
         remembering.end().await;
     }
     claim.complete();
-    if let Some(sid) = release_session {
+    // The end of a turn with an id was told before the claim went, and what
+    // waited for a member then found its chat still taken.
+    let is_members =
+        crate::crew::installed().is_some_and(|crew| crew.member_of_chat(&chat).is_some());
+    if has_no_id || is_members {
         for sink in acp.sinks() {
-            sink.note_turn_claim_released(&sid);
+            sink.note_turn_claim_released(&chat);
         }
     }
     crate::crew::picks::close_for_apps(acp, &chat);

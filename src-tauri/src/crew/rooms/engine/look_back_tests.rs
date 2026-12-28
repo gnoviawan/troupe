@@ -1,6 +1,7 @@
 //! `crew_look_back`: what a member finds of its own places, and that nothing
 //! gets from one place to another that must not.
 
+use super::files_tests::{file, send, PNG};
 use super::*;
 use crate::acp::orchestrator::WAKE_TURN_PREFIX;
 use crate::acp::session_persistence::{PersistedEventRecord, SESSION_SCHEMA_VERSION};
@@ -493,4 +494,33 @@ async fn what_the_group_is_not_told_the_member_does_not_get() {
     free_disk(&disk);
     assert!(finds(&host, &chat, in_full(&ad)).await.contains("Done."));
     release.send(()).unwrap();
+}
+
+/// The files stay in the group. Their names go where the words go.
+#[tokio::test]
+async fn words_of_a_group_are_told_elsewhere_with_the_names_of_the_files() {
+    let (host, _history) = quiet().await;
+    let store = &host.engine.store;
+    let bill = file(&host, "bill.png", PNG);
+    let odd = format!("ghp_{}.png", "a1".repeat(10));
+    let odd = file(&host, &odd, PNG);
+    let (_, turns) = send(&host, "Is it paid?", &[&bill, &odd], &["ana"]);
+    let id = &turns[0].id;
+    store.claim(id, now()).unwrap().unwrap();
+    store.accepted(id, &group_chat_of("ana")).unwrap().unwrap();
+    let ended = store.finish(id, TurnState::Running, said("Yes."), now());
+    let turn = ended.unwrap().unwrap().seq.to_string();
+
+    let own = chat_of("ana");
+    let asked = "the user asked: \"Is it paid?\" (files: bill.png, a file) You said: \"Yes.\"";
+    for text in [
+        finds(&host, &own, LookBack::default()).await,
+        finds(&host, &own, for_words("bill")).await,
+    ] {
+        assert!(text.contains(asked), "{text}");
+        assert!(!text.contains("ghp_") && !text.contains(&bill.id[..8]));
+    }
+    let full = finds(&host, &own, in_full(&turn)).await;
+    let whole = "The user asked:\nIs it paid?\nFiles: bill.png, a file\nYou said:\nYes.\n";
+    assert!(full.contains(whole), "{full}");
 }

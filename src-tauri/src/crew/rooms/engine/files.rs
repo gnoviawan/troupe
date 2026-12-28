@@ -1,5 +1,5 @@
-//! The files of a group: taking one from a client, giving it to the members a
-//! turn is for, and removing it once its message is gone.
+//! The files of a group: giving them to the members a turn is for, and removing
+//! them once their message is gone. How they come is in [`super::arriving`].
 //!
 //! A member gets a copy in its home, because its agent works there and may
 //! change what it was given. What the host keeps stays as it was sent.
@@ -12,16 +12,15 @@ use base64::Engine as _;
 use super::{now, Active, RoomsEngine};
 use crate::crew::home::is_parked_name;
 use crate::crew::rooms::files::{
-    clean_name, copy_path, is_file_id, put_copy, remove_copy, type_of, RoomFile, MAX_FILES,
-    MAX_FILE_BYTES,
+    copy_path, put_copy, remove_copy, shown_to_agents, RoomFile, MAX_FILES,
 };
 use crate::crew::rooms::model::{Cause, RoomError, Turn};
 use crate::crew::rooms::store::{FileCopy, GroupFile};
 use crate::crew::rooms::text::{self, Given};
-use crate::crew::{CrewError, MemberId};
+use crate::crew::MemberId;
 
 /// How long a file waits for its message.
-const MAX_WAIT_MS: i64 = 24 * 60 * 60 * 1000;
+pub(super) const MAX_WAIT_MS: i64 = 24 * 60 * 60 * 1000;
 /// The files of earlier messages one turn brings along.
 const MAX_EARLIER: usize = 8;
 /// Dead files one look removes.
@@ -37,15 +36,28 @@ pub(super) enum Removing {
     RunsAgain,
 }
 
-/// A file as a client sends it.
-pub struct Upload<'a> {
-    pub group: &'a str,
-    /// Chosen by the client, so sending it twice stores it once.
-    pub id: &'a str,
-    pub name: &'a str,
-    pub mime_type: &'a str,
-    /// Base64.
-    pub data: &'a str,
+/// The engine on the thread that removes files. When that thread panics, the
+/// next look starts another one.
+struct Remover(Arc<RoomsEngine>);
+
+impl Drop for Remover {
+    fn drop(&mut self) {
+        // Every other end says so itself, and another one may run by now.
+        if std::thread::panicking() {
+            log::error!("[crew-rooms] removing files stopped; the next look goes on");
+            *self.0.removing.lock() = Removing::Nothing;
+        }
+    }
+}
+
+/// What became of a file that was dead when it was looked up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Removed {
+    Yes,
+    /// A client sent it again meanwhile, so it stays.
+    CameAgain,
+    /// A turn that runs was given it.
+    InUse,
 }
 
 /// What a turn brings for the files around it.
@@ -59,74 +71,11 @@ pub(super) struct Brought {
     pub(super) pictures: Vec<ContentBlock>,
 }
 
-fn invalid(message: impl Into<String>) -> RoomError {
+pub(super) fn invalid(message: impl Into<String>) -> RoomError {
     RoomError::Invalid(message.into())
 }
 
 impl RoomsEngine {
-    /// Keeps a file for a message that is still to be sent to the group.
-    pub fn take_file(&self, upload: &Upload<'_>) -> Result<RoomFile, RoomError> {
-        self.crew.writable()?;
-        if !self.is_open() {
-            return Err(RoomError::Unavailable);
-        }
-        let crew = self.crew.state();
-        let group = crew
-            .group(upload.group)
-            .ok_or_else(|| CrewError::UnknownGroup(upload.group.to_string()))?;
-        if group.archived {
-            return Err(RoomError::Archived);
-        }
-        if !is_file_id(upload.id) {
-            return Err(invalid("a file id is a UUID in lower case"));
-        }
-        // Four characters hold three bytes; looked at before anything is decoded.
-        if upload.data.len() > MAX_FILE_BYTES.div_ceil(3) * 4 {
-            return Err(too_large());
-        }
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(upload.data)
-            .map_err(|_| invalid("the data of a file is base64"))?;
-        if bytes.len() > MAX_FILE_BYTES {
-            return Err(too_large());
-        }
-        if !self.is_cleared(upload.group) {
-            return Err(RoomError::Unavailable);
-        }
-
-        let file = GroupFile {
-            group: upload.group.to_string(),
-            file: RoomFile {
-                id: upload.id.to_string(),
-                name: clean_name(upload.name),
-                mime_type: type_of(&bytes, upload.mime_type),
-                size: bytes.len() as u64,
-            },
-        };
-        // The row first: bytes without one would never be removed.
-        let stored = self
-            .store
-            .add_file(&file, now())?
-            .ok_or_else(|| invalid("another group has a file with this id"))?;
-        if !self.store.files().has(&stored.id) {
-            if stored != file.file {
-                return Err(invalid("another file has this id"));
-            }
-            self.store
-                .files()
-                .write(&stored.id, &bytes)
-                .map_err(RoomError::Disk)?;
-            log::info!(
-                "[crew-rooms] took file {} for {} ({} bytes)",
-                stored.id,
-                upload.group,
-                stored.size
-            );
-        }
-        self.keep_only_in_a_group(upload.group)?;
-        Ok(stored)
-    }
-
     /// The files `ids` that wait to be sent to `group`. Fails when one of them
     /// does not.
     pub(super) fn files_to_send(
@@ -189,13 +138,18 @@ impl RoomsEngine {
         let earlier = earlier.split_off(left_out);
 
         let mut pictures = Vec::new();
-        let asked_for = self.give(&turn.member_id, chat, group, &asked, |file, bytes| {
-            if file.is_for_agents() {
+        let shown = shown_to_agents(&asked);
+        let mut asked_for = self.give(&turn.member_id, chat, group, &asked, |file, bytes| {
+            if shown.contains(file.id.as_str()) {
                 let data = base64::engine::general_purpose::STANDARD.encode(bytes);
                 let picture = ImageContent::new(data, file.mime_type.clone());
                 pictures.push(ContentBlock::Image(picture));
             }
         });
+        for given in &mut asked_for {
+            given.is_too_large =
+                given.file.is_for_agents() && !shown.contains(given.file.id.as_str());
+        }
         let earlier = self.give(&turn.member_id, chat, group, &earlier, |_, _| {});
         // A second try shows only that it is one.
         let is_again = self.store.tried_in(turn)?.as_deref() == Some(chat);
@@ -242,7 +196,8 @@ impl RoomsEngine {
             let copied = self.store.files().read(&file.id).and_then(|bytes| {
                 read(file, &bytes);
                 let id = MemberId::parse(member).map_err(std::io::Error::other)?;
-                let home = self.crew.homes().checked_home(&id)?;
+                // Who was let go meanwhile gets no new folder for it.
+                let home = self.crew.homes().removable_home(&id)?;
                 self.store
                     .note_copy(&file.id, member, chat)
                     .map_err(std::io::Error::other)?;
@@ -258,6 +213,7 @@ impl RoomsEngine {
             given.push(Given {
                 file: file.clone(),
                 path: copied.is_ok().then(|| copy_path(group, &name)),
+                is_too_large: false,
             });
         }
         given
@@ -278,10 +234,10 @@ impl RoomsEngine {
             return false;
         }
         *removing = Removing::Runs;
-        let engine = Arc::clone(self);
+        let remover = Remover(Arc::clone(self));
         runtime.spawn_blocking(move || loop {
-            engine.remove_files();
-            let mut removing = engine.removing.lock();
+            remover.0.remove_files();
+            let mut removing = remover.0.removing.lock();
             if *removing == Removing::Runs {
                 *removing = Removing::Nothing;
                 return;
@@ -297,12 +253,15 @@ impl RoomsEngine {
         if self.crew.writable().is_err() {
             return false;
         }
+        if self.has_parts_to_give_up() {
+            return true;
+        }
         let dead = self.store.dead_files(waited_since(), 1);
-        let crew = self.crew.state();
-        let is_gone = |member: &String| crew.member(member).is_none();
         let copies = self.store.copy_holders();
         dead.map_or(true, |dead| !dead.is_empty())
-            || copies.map_or(true, |holders| holders.iter().any(is_gone))
+            || copies.map_or(true, |holders| {
+                holders.iter().any(|member| self.was_let_go(member))
+            })
     }
 
     /// Removes the files whose message is gone, and the copies of members who
@@ -313,6 +272,7 @@ impl RoomsEngine {
         if self.crew.writable().is_err() {
             return true;
         }
+        self.give_up_parts();
         let dead = match self.store.dead_files(waited_since(), MAX_REMOVED) {
             Ok(dead) => dead,
             Err(error) => {
@@ -323,8 +283,9 @@ impl RoomsEngine {
         let mut left = 0;
         for file in &dead {
             match self.remove_file(file) {
-                Ok(true) => log::info!("[crew-rooms] removed file {}", file.file.id),
-                Ok(false) => left += 1,
+                Ok(Removed::Yes) => log::info!("[crew-rooms] removed file {}", file.file.id),
+                Ok(Removed::CameAgain) => {}
+                Ok(Removed::InUse) => left += 1,
                 Err(error) => {
                     log::warn!("[crew-rooms] file {} is left: {error}", file.file.id);
                     left += 1;
@@ -343,18 +304,25 @@ impl RoomsEngine {
     }
 
     /// Removes one file with its copies, unless a turn that runs was given it.
-    fn remove_file(&self, file: &GroupFile) -> Result<bool, RoomError> {
+    pub(super) fn remove_file(&self, file: &GroupFile) -> Result<Removed, RoomError> {
         let copies = self.store.copies_of(&file.file.id)?;
         if copies.iter().any(|copy| self.is_in_use(copy)) {
-            return Ok(false);
+            return Ok(Removed::InUse);
         }
         for copy in &copies {
             self.remove_copy(copy)?;
         }
-        let files = self.store.files();
-        files.remove(&file.file.id).map_err(RoomError::Disk)?;
-        self.store.file_gone(&file.file.id)?;
-        Ok(true)
+        Ok(if self.forget_dead(&file.file.id)? {
+            Removed::Yes
+        } else {
+            Removed::CameAgain
+        })
+    }
+
+    /// Whether `member` is no longer on the crew. A crew that lost some of its
+    /// record says nothing about who is not in it.
+    fn was_let_go(&self, member: &str) -> bool {
+        self.crew.names_everybody() && self.crew.state().member(member).is_none()
     }
 
     /// The copies of members who are no longer on the crew. Their folders were
@@ -362,15 +330,25 @@ impl RoomsEngine {
     fn remove_let_go_copies(&self) -> Result<bool, RoomError> {
         let mut none_left = true;
         for member in self.store.copy_holders()? {
-            if self.crew.state().member(&member).is_some() {
+            if self.was_let_go(&member) {
+                none_left &= self.remove_copies(&self.store.copies_for(&member)?)?;
+            }
+        }
+        Ok(none_left)
+    }
+
+    /// Removes `copies` as long as who has them is gone: an id may be on the crew
+    /// again since they were looked up.
+    pub(super) fn remove_copies(&self, copies: &[FileCopy]) -> Result<bool, RoomError> {
+        let mut none_left = true;
+        for copy in copies {
+            if !self.was_let_go(&copy.member) {
                 continue;
             }
-            for copy in self.store.copies_for(&member)? {
-                if self.is_in_use(&copy) {
-                    none_left = false;
-                } else {
-                    self.remove_copy(&copy)?;
-                }
+            if self.is_in_use(copy) {
+                none_left = false;
+            } else {
+                self.remove_copy(copy)?;
             }
         }
         Ok(none_left)
@@ -415,18 +393,11 @@ impl RoomsEngine {
 }
 
 /// A file that came before this and has no message yet is not waited for.
-fn waited_since() -> i64 {
+pub(super) fn waited_since() -> i64 {
     now().saturating_sub(MAX_WAIT_MS)
 }
 
 /// A link in its place is not the host's.
 fn is_folder(path: &std::path::Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|found| found.is_dir())
-}
-
-fn too_large() -> RoomError {
-    invalid(format!(
-        "a file may hold {} MB",
-        MAX_FILE_BYTES / (1024 * 1024)
-    ))
 }

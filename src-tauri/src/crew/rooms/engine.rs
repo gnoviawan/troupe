@@ -22,12 +22,13 @@ use parking_lot::Mutex;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
+mod arriving;
+pub use arriving::{Received, Upload};
 mod clean_up;
 mod deliver;
 mod elsewhere;
 pub(crate) use elsewhere::{news_for, News};
 mod files;
-pub use files::Upload;
 mod hand_offs;
 pub use hand_offs::HandOffError;
 mod in_chat;
@@ -41,6 +42,7 @@ pub(crate) use late::shown_in;
 mod look_back;
 pub use look_back::{LookBack, LookBackError};
 mod moves;
+mod opening;
 mod outside;
 pub(crate) use outside::own_work_in;
 mod places;
@@ -140,6 +142,8 @@ pub struct RoomsEngine {
     deleting: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Removes the files whose message is gone.
     removing: Mutex<files::Removing>,
+    /// The files of which something is still to come.
+    arriving: arriving::Arriving,
 }
 
 impl RoomsEngine {
@@ -176,6 +180,7 @@ impl RoomsEngine {
             uncleared: Mutex::default(),
             deleting: Mutex::default(),
             removing: Mutex::default(),
+            arriving: Mutex::default(),
         });
         engine.sink.attach(&engine);
         let weak = Arc::downgrade(&engine);
@@ -208,39 +213,6 @@ impl RoomsEngine {
                 self.sink.live.due(),
             ));
         }
-    }
-
-    /// Ends the turns a stopped host left running, which opens the queue. One
-    /// that only waited for a place waits again: no agent got anything of it.
-    /// Nothing starts before that, so none of them is this host's.
-    fn open(&self) -> bool {
-        if self.is_open() {
-            return true;
-        }
-        let cut_off = self.end_open(Scope::All, |turn| {
-            let began = turn.state == TurnState::Running && turn.started_at.is_some();
-            began.then_some(End::Failed("host_stopped"))
-        });
-        match cut_off.and_then(|_| self.queue_again()) {
-            Ok(()) => self.open.store(true, Ordering::Release),
-            Err(error) => log::error!("[crew-rooms] the queue stays closed: {error}"),
-        }
-        self.is_open()
-    }
-
-    /// Puts the turns that are taken and have not begun back in the queue.
-    fn queue_again(&self) -> rusqlite::Result<()> {
-        let mut changed = Vec::new();
-        for turn in self.store.open_turns(Scope::All)? {
-            if turn.state == TurnState::Running && turn.started_at.is_none() {
-                changed.extend(self.store.requeue(&turn.id, Wait::for_the_host(0), now())?);
-            }
-        }
-        for turn in &changed {
-            log_turn("waits", turn);
-        }
-        self.send_changes(&changed);
-        Ok(())
     }
 
     fn is_open(&self) -> bool {
@@ -503,7 +475,7 @@ impl RoomsEngine {
         let is_saved = is_clean && followed && self.unsaved.lock().is_empty();
         if queued.is_empty() && is_saved && self.active.lock().is_empty() {
             self.wake_refused();
-            return None;
+            return self.next_file_goes_in();
         }
         who_first::in_order(&mut queued, Turn::is_by_person);
         // Read after the queue: a turn made for a new hire has it.

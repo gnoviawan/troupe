@@ -537,13 +537,13 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
             handle_crew_member_upsert(id, &req.payload, acp, refusal).await
         }
         "crew_member_memory" => {
-            handle_crew_member_memory(id, &req.type_, &req.payload)
+            handle_crew_member_memory(id, &req.type_, &req.payload).await
         }
         "crew_member_memory_add" => {
-            handle_crew_member_memory(id, &req.type_, &req.payload)
+            handle_crew_member_memory(id, &req.type_, &req.payload).await
         }
         "crew_member_memory_remove" => {
-            handle_crew_member_memory(id, &req.type_, &req.payload)
+            handle_crew_member_memory(id, &req.type_, &req.payload).await
         }
         "crew_remembered_set" => handle_crew_remembered_set(id, &req.payload).await,
         "crew_member_let_go" => handle_crew_member_let_go(id, &req.payload),
