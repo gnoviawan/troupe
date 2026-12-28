@@ -127,6 +127,13 @@ appId: ${APP_ID}
       - inputText: "claude"
       - runFlow:
           file: hide-keyboard.yaml
+      # Another agent's chat is gone, and the last one of this agent has come up.
+      - extendedWaitUntil:
+          notVisible: "(?s).*Pick the footer for signup, .*"
+          timeout: 15000
+      - extendedWaitUntil:
+          visible: "(?s).*Swap the icon set, .*"
+          timeout: 15000
       - waitForAnimationToEnd:
           timeout: 3000
       - takeScreenshot: home-search-${THEME}
@@ -184,7 +191,3 @@ appId: ${APP_ID}
       - waitForAnimationToEnd:
           timeout: 3000
       - takeScreenshot: t-retry-${THEME}
-- runScript:
-    file: ../scripts/control.js
-    env:
-      PATH_AND_QUERY: /server/start

@@ -5,10 +5,6 @@ appId: ${APP_ID}
     file: ../scripts/control.js
     env:
       PATH_AND_QUERY: /phone?do=${THEME}
-- runScript:
-    file: ../scripts/control.js
-    env:
-      PATH_AND_QUERY: /tour/connectors
 - runFlow:
     label: s-conns s-conn
     commands:

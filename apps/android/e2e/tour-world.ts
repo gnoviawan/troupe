@@ -171,7 +171,7 @@ export type Chat = {
   branch?: string
 }
 
-const done = (say: string, usage?: number): Step[] => (usage ? [{ usage }, { say }] : [{ say }])
+const done = (say: string): Step[] => [{ say }]
 
 /** Chats that ended. Their ages are written into the store while the server is stopped. */
 export const QUIET = {

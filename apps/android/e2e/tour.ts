@@ -82,7 +82,6 @@ function lastWord(chat: Chat): number {
 }
 
 export class Tour {
-  stage: Stage | null = null
   busy = false
   error: string | null = null
   /** Held while turns run: a waiting command belongs to the connection that sent the prompt. */
@@ -95,13 +94,12 @@ export class Tour {
   ) {}
 
   state() {
-    return { stage: this.stage, busy: this.busy, error: this.error, sessions: this.sessions }
+    return { busy: this.busy, error: this.error }
   }
 
   /** Starts over and stops at [stage], without waiting for it. */
   seed(stage: Stage): void {
     this.inBackground(`seed ${stage}`, async () => {
-      this.stage = null
       this.live?.close()
       this.live = null
       this.sessions = {}
@@ -111,7 +109,6 @@ export class Tour {
       await this.writeSettings()
       if (stage !== 'empty') await this.quietChats(stage)
       if (stage === 'full') await this.liveChats()
-      this.stage = stage
     })
   }
 

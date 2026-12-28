@@ -76,7 +76,7 @@
  *                          design's (`tour.ts`), in the background. Only the `tour-*` flows do this
  *   POST /tour/chat?id=links|form|plan|issues   one more chat of the design, in the background
  *   POST /tour/connectors?without=Linear   the design's connectors, all or without that one: {names}
- *   POST /tour/state       {stage, busy, error, sessions}
+ *   POST /tour/state       {busy, error}
  *
  * alpha-app is seeded as a git repository with one commit (README.md, docs/guide.md, src/main.ts)
  * and an `origin` of https://github.com/troupe-e2e/alpha-app.git; beta-service is no repository.

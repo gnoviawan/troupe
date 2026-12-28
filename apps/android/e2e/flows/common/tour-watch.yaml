@@ -1,4 +1,4 @@
-# Connectors on a phone that may only watch, in dark and light. It pairs again, and leaves the app without a computer.
+# Connectors on a phone that may only watch, in dark and light. It pairs again, and stays so.
 appId: ${APP_ID}
 ---
 - runFlow:
@@ -62,5 +62,3 @@ appId: ${APP_ID}
 - waitForAnimationToEnd:
     timeout: 3000
 - takeScreenshot: s-watch-light
-- runFlow:
-    file: launch-fresh.yaml

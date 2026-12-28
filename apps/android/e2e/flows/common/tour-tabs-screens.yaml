@@ -31,6 +31,8 @@ appId: ${APP_ID}
             - inputText: "Add dark mode to settings"
             - runFlow:
                 file: hide-keyboard.yaml
+      # A field that says anything else, as after a second typing, would give a wrong picture in a green run.
+      - assertVisible: "Add dark mode to settings"
       - waitForAnimationToEnd:
           timeout: 3000
       - takeScreenshot: t-files-${THEME}
