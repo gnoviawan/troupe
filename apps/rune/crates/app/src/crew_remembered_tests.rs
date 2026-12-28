@@ -198,7 +198,7 @@ fn an_older_host_shows_nothing_new() {
     s.apply(Output::WatchRefused { watch: WsWatchName::Crew, scope: "remembered".into(), error });
     assert!(s.crew.unavailable.is_none(), "the crew itself is fine");
     let rt = runtime_with(s, DESKTOP);
-    assert!(says(&rt, "Knows about:") && !tells(&rt, "Remembered"));
+    assert!(says(&rt, "Knows what happened in") && !tells(&rt, "Remembered"));
 }
 
 #[test]
