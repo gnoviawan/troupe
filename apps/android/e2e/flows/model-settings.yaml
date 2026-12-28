@@ -1,0 +1,130 @@
+# V58: the effort and the other settings are those of the model that is picked. The fake agent offers three
+# models here: Auto has nothing to set, Opus 5.5 an effort (Low, Medium, High) and Sonnet 5.5 another one
+# (High, Max) with a Speed and a switch. No chat of it has said so, so the phone asks the agent.
+# Pass before a chat: Auto shows no effort (settings-auto.png); each other model shows its own, what is set
+# on one is not carried to the next, and it is still there when the model is picked again
+# (settings-opus.png, settings-sonnet.png).
+# Pass at Send: `[CONTROLS]` has the agent say what it runs on, and that is Sonnet 5.5 on Max
+# (settings-sent.png).
+# Pass in the chat: the effort goes with Auto (settings-chat-auto.png) and comes back with Opus 5.5, on that
+# model's own level (settings-chat-opus.png).
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /agent/start?models=own-settings
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
+- extendedWaitUntil:
+    visible: "New task in alpha-app.*"
+    timeout: 15000
+- runFlow: common/home-agent.yaml
+- tapOn: "Start a task"
+- tapOn: "(?s).+\\. Fake Longrun"
+- extendedWaitUntil:
+    visible: "Sonnet 5.5"
+    timeout: 60000
+- waitForAnimationToEnd
+- assertNotVisible: "Effort"
+- takeScreenshot: settings-auto
+
+- tapOn: "Opus 5.5"
+- extendedWaitUntil:
+    visible: "Opus 5\\.5\\. Medium\\. Fake Longrun"
+    timeout: 30000
+- tapOn: "Opus 5\\.5\\. Medium\\. Fake Longrun"
+- extendedWaitUntil:
+    visible: "Effort"
+    timeout: 10000
+- waitForAnimationToEnd
+- assertNotVisible: "Speed"
+- tapOn: "Low"
+- waitForAnimationToEnd
+- takeScreenshot: settings-opus
+
+# Low is no level of Sonnet, so it comes on its own one.
+- tapOn: "Sonnet 5.5"
+- extendedWaitUntil:
+    visible: "Sonnet 5\\.5\\. High\\. Fake Longrun"
+    timeout: 30000
+- tapOn: "Sonnet 5\\.5\\. High\\. Fake Longrun"
+- extendedWaitUntil:
+    visible: "Max"
+    timeout: 10000
+- waitForAnimationToEnd
+- assertVisible: "Speed"
+- assertVisible: "Ultracode"
+- assertNotVisible: "Low"
+- tapOn: "Max"
+- waitForAnimationToEnd
+- takeScreenshot: settings-sonnet
+- tapOn: "Opus 5.5"
+- extendedWaitUntil:
+    visible: "Opus 5\\.5\\. Low\\. Fake Longrun"
+    timeout: 10000
+- tapOn: "Opus 5\\.5\\. Low\\. Fake Longrun"
+- extendedWaitUntil:
+    visible: "Effort"
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn: "Sonnet 5.5"
+- extendedWaitUntil:
+    visible: "Sonnet 5\\.5\\. Max\\. Fake Longrun"
+    timeout: 10000
+
+- tapOn: "Start a task"
+- inputText: "[CONTROLS] [REPLY:40] V58 own settings"
+- tapOn: "Start chat"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*V58 own settings.*"
+    timeout: 60000
+- extendedWaitUntil:
+    visible: "Dictate"
+    timeout: 30000
+- tapOn: "Message"
+- extendedWaitUntil:
+    visible: "Sonnet 5\\.5\\. Max\\. Fake Longrun"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: settings-sent
+
+- tapOn: "Sonnet 5\\.5\\. Max\\. Fake Longrun"
+- extendedWaitUntil:
+    visible: "Speed"
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn: "Auto"
+- extendedWaitUntil:
+    visible: "Auto\\. Fake Longrun"
+    timeout: 15000
+- tapOn: "Auto\\. Fake Longrun"
+- extendedWaitUntil:
+    visible: "Opus 5.5"
+    timeout: 10000
+- waitForAnimationToEnd
+- assertNotVisible: "Effort"
+- assertNotVisible: "Speed"
+- takeScreenshot: settings-chat-auto
+- tapOn: "Opus 5.5"
+- extendedWaitUntil:
+    visible: "Opus 5\\.5\\. Medium\\. Fake Longrun"
+    timeout: 15000
+- takeScreenshot: settings-chat-opus
+
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /agent/start
+- runFlow: common/home.yaml
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: All chats
+- runFlow:
+    file: common/delete-chat.yaml
+    env:
+      MATCH: V58 own settings

@@ -122,3 +122,6 @@ swipe-archive 5 110
 
 # shard 6 (V08c: shard 8 took 1197 s of its 1200 s)
 never-lost 6 240
+
+# shard 5 (V58)
+model-settings 5 150

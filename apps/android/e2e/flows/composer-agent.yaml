@@ -8,6 +8,11 @@
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
+# Asked in the project's own folder too, the agent offers the same models.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /agent/start?models=composer
 - runScript:
     file: scripts/control.js
     env:
@@ -79,7 +84,7 @@ appId: ${APP_ID}
 - takeScreenshot: chips-plan-high
 # The computer restarts, so the chat has no agent. A model picked now shows at once. The next message
 # starts an agent, which comes up on Opus, Medium and Always ask; `[CONTROLS]` has it say what the
-# message ran on: the pick, and the effort of before.
+# message ran on: the pick, with the effort of that model and not the one Opus was set to.
 - runScript:
     file: scripts/control.js
     env:
@@ -101,8 +106,8 @@ appId: ${APP_ID}
     notVisible: "Fake Second"
     timeout: 5000
 - extendedWaitUntil:
-    visible: "Sonnet 5\\.5\\. High\\. Fake Longrun"
-    timeout: 10000
+    visible: "Sonnet 5\\.5\\. Medium\\. Fake Longrun"
+    timeout: 30000
 - takeScreenshot: resting-pick
 - runFlow:
     file: common/send.yaml
@@ -114,9 +119,13 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Dictate"
     timeout: 30000
-- assertVisible: "Sonnet 5\\.5\\. High\\. Fake Longrun"
+- assertVisible: "Sonnet 5\\.5\\. Medium\\. Fake Longrun"
 - assertVisible: "Mode: Plan mode"
 - takeScreenshot: resting-pick-answered
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /agent/start
 # Dictation (Q3). The CI emulator has Google's recognizer and a silent microphone. The row shows
 # the language it listens in, the sheet offers the phone's own, Indonesian can be picked on this
 # English phone, and the row stays through the silence (a pause used to close it) until the user
