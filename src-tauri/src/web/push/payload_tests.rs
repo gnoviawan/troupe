@@ -1,3 +1,5 @@
+use serde_json::json;
+
 use super::events::{Event, Kind, PermissionDetails};
 use super::payload::{
     build, encode, encode_bounded, encode_with_answer, relative_url, Payload, MAX_PAYLOAD_BYTES, PAYLOAD_VERSION,
@@ -14,6 +16,7 @@ fn sample_event(kind: Kind, chat: Option<&str>, chat_title: Option<&str>) -> Eve
         created: 1_000,
         excluded_device: None,
         permission: None,
+        end: None,
     }
 }
 
@@ -73,6 +76,32 @@ fn hide_content_payload_json_matches_literal_strings_without_chat_title() {
 }
 
 #[test]
+fn a_turn_push_says_how_the_turn_ended_and_other_pushes_do_not() {
+    let push = |name: &str, payload: serde_json::Value| {
+        let event = super::events::agent_event(Some("chat-1"), name, &payload, None).unwrap();
+        String::from_utf8(encode("host-1", &event, true).unwrap()).unwrap()
+    };
+    let turn = |payload| push(crate::acp::events::EVENT_PROMPT_COMPLETE, payload);
+    let done = r#"{"v":1,"eventId":"t1","hostId":"host-1","chatId":"chat-1","kind":"turn-finished","end":"done","url":"/?chat=chat-1","title":"Troupe","body":"An agent finished"}"#;
+    let failed = r#"{"v":1,"eventId":"t1","hostId":"host-1","chatId":"chat-1","kind":"turn-finished","end":"failed","url":"/?chat=chat-1","title":"Troupe","body":"An agent finished"}"#;
+    let limit = r#"{"v":1,"eventId":"t1","hostId":"host-1","chatId":"chat-1","kind":"turn-finished","end":"limit","url":"/?chat=chat-1","title":"Troupe","body":"An agent finished"}"#;
+    for stop_reason in ["end_turn", "max_tokens", "refusal"] {
+        assert_eq!(turn(json!({"turnId": "t1", "stopReason": stop_reason})), done);
+    }
+    for stop_reason in ["error", "timeout", "crashed"] {
+        assert_eq!(turn(json!({"turnId": "t1", "stopReason": stop_reason})), failed);
+    }
+    let error = |code: &str| json!({"turnId": "t1", "stopReason": "error", "error": {"message": "no", "providerCode": code}});
+    assert_eq!(turn(error("provider_request_rejected")), failed);
+    assert_eq!(turn(error("provider_quota_exceeded")), limit);
+    assert_eq!(turn(error("provider_session_limit")), limit);
+    assert_eq!(
+        push(crate::acp::events::EVENT_PERMISSION_REQUEST, json!({"requestId": "p1"})),
+        r#"{"v":1,"eventId":"p1","hostId":"host-1","chatId":"chat-1","kind":"permission-needed","url":"/?chat=chat-1","title":"Troupe","body":"An agent needs you"}"#
+    );
+}
+
+#[test]
 fn visible_content_uses_sanitized_chat_title_and_short_kind_body() {
     let encoded = encode(
         "host-1",
@@ -117,6 +146,7 @@ fn oversized_payload_truncates_title_and_body_to_at_most_3072_bytes() {
         host_id: "host-1".to_string(),
         chat_id: Some("chat-1".to_string()),
         kind: Kind::TurnFinished,
+        end: None,
         url: "/?chat=chat-1".to_string(),
         title: "🚀".repeat(1200),
         body: "b".repeat(4000),

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::events::{Event, Kind};
+use super::events::{Event, Kind, TurnEnd};
 
 pub const PAYLOAD_VERSION: u32 = 1;
 pub const MAX_PAYLOAD_BYTES: usize = 3072;
@@ -23,6 +23,8 @@ pub struct Payload {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_id: Option<String>,
     pub kind: Kind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end: Option<TurnEnd>,
     pub url: String,
     pub title: String,
     pub body: String,
@@ -156,6 +158,7 @@ pub fn build_with_answer(
         host_id: host_id.to_string(),
         chat_id,
         kind: event.kind,
+        end: event.end,
         url,
         title,
         body,

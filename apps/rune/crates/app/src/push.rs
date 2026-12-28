@@ -314,9 +314,13 @@ impl State {
             sent_public_key,
         });
         self.push.hide_content_sync_needed = false;
-        let payload =
-            serde_json::to_value(PushSubscribePayload { subscription, origin, hide_content })
-                .expect("PushSubscribePayload serializes");
+        let payload = serde_json::to_value(PushSubscribePayload {
+            subscription,
+            origin,
+            hide_content,
+            kinds: None,
+        })
+        .expect("PushSubscribePayload serializes");
         self.command(WsRequestType::PushSubscribe, payload, Pending::PushSubscribe(generation));
     }
 

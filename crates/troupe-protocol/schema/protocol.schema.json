@@ -1565,10 +1565,30 @@
       "required": ["p256dh", "auth"],
       "type": "object"
     },
+    "PushKind": {
+      "description": "A kind of push a device can ask for. `turn-failed` is a turn that ended with\n`error`, `timeout` or `crashed`; `turn-finished` is every other end.",
+      "enum": [
+        "permission-needed",
+        "question-waiting",
+        "turn-finished",
+        "turn-failed",
+        "device-paired",
+        "device-changes-requested"
+      ],
+      "type": "string"
+    },
     "PushSubscribePayload": {
       "properties": {
         "hideContent": {
           "type": "boolean"
+        },
+        "kinds": {
+          "description": "The only pushes to send. Absent means every push, empty means none.",
+          "items": {
+            "$ref": "#/$defs/PushKind"
+          },
+          "type": "array",
+          "uniqueItems": true
         },
         "origin": {
           "type": "string"

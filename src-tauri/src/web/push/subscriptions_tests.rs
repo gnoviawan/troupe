@@ -98,6 +98,25 @@ fn p1b_owner_can_update_and_remove_subscription() {
     assert_eq!(service.unsubscribe(&auth, &principal, &id), Err("PUSH_NOT_FOUND"));
 }
 #[test]
+fn subscribing_again_replaces_the_list_of_pushes_and_keeps_the_id() {
+    let (dir, auth, principal) = fixture();
+    let mut service = Subscriptions::default();
+    let mut subscribe = |kinds: Option<serde_json::Value>| {
+        let mut request = serde_json::to_value(valid("https://8.8.8.8/push")).unwrap();
+        if let Some(kinds) = kinds { request["kinds"] = kinds; }
+        let id = service.subscribe(&auth, &principal, serde_json::from_value(request).unwrap()).unwrap();
+        let file: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join("remote/push.json")).unwrap()).unwrap();
+        assert_eq!(file["subscriptions"].as_array().unwrap().len(), 1);
+        assert_eq!(file["subscriptions"][0]["id"], id);
+        (id, file["subscriptions"][0].get("kinds").cloned())
+    };
+    let (id, kinds) = subscribe(Some(serde_json::json!(["permission-needed", "turn-failed"])));
+    assert_eq!(kinds, Some(serde_json::json!(["permission-needed", "turn-failed"])));
+    assert_eq!(subscribe(Some(serde_json::json!(["question-waiting"]))), (id.clone(), Some(serde_json::json!(["question-waiting"]))));
+    assert_eq!(subscribe(Some(serde_json::json!([]))), (id.clone(), Some(serde_json::json!([]))));
+    assert_eq!(subscribe(None), (id, None));
+}
+#[test]
 fn p1b_storage_capacity_failure_preserves_restartable_file() {
     let (dir, auth, principal) = fixture();
     let mut service = Subscriptions::default();

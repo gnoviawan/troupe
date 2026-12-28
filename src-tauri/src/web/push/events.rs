@@ -5,10 +5,12 @@ use std::sync::{Arc, OnceLock, Weak};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use troupe_protocol::ws::PushKind;
 
 use crate::acp::events::{
     EVENT_PERMISSION_REQUEST, EVENT_PROMPT_COMPLETE, EVENT_QUESTION_REQUEST,
 };
+use crate::acp::provider_errors::ProviderErrorKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -28,6 +30,31 @@ impl Kind {
     #[must_use]
     pub fn is_device_notice(self) -> bool {
         matches!(self, Kind::DevicePaired | Kind::DeviceChangesRequested)
+    }
+}
+
+/// How a turn ended, the `end` of its push.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TurnEnd {
+    Done,
+    Failed,
+    /// Failed because the provider's quota or session limit is used up.
+    Limit,
+}
+
+impl TurnEnd {
+    fn of(stop_reason: &str, payload: &serde_json::Value) -> Self {
+        if !matches!(stop_reason, "error" | "timeout" | "crashed") {
+            return Self::Done;
+        }
+        let code = payload.pointer("/error/providerCode").and_then(serde_json::Value::as_str);
+        let limits = [ProviderErrorKind::QuotaExceeded, ProviderErrorKind::SessionLimit];
+        if limits.iter().any(|limit| code == Some(limit.code())) {
+            Self::Limit
+        } else {
+            Self::Failed
+        }
     }
 }
 
@@ -52,6 +79,25 @@ pub struct Event {
     pub created: u64,
     pub excluded_device: Option<String>,
     pub permission: Option<PermissionDetails>,
+    /// Set on [`Kind::TurnFinished`] only.
+    pub end: Option<TurnEnd>,
+}
+
+impl Event {
+    /// The word a subscription asks for this push with.
+    #[must_use]
+    pub fn push_kind(&self) -> PushKind {
+        match self.kind {
+            Kind::TurnFinished => match self.end {
+                Some(TurnEnd::Failed | TurnEnd::Limit) => PushKind::TurnFailed,
+                Some(TurnEnd::Done) | None => PushKind::TurnFinished,
+            },
+            Kind::PermissionNeeded => PushKind::PermissionNeeded,
+            Kind::QuestionWaiting => PushKind::QuestionWaiting,
+            Kind::DevicePaired => PushKind::DevicePaired,
+            Kind::DeviceChangesRequested => PushKind::DeviceChangesRequested,
+        }
+    }
 }
 
 pub trait Listener: Send + Sync {
@@ -135,16 +181,16 @@ fn agent_event_lazy(
     state_dir: Option<PathBuf>,
     chat_title: impl FnOnce() -> Option<String>,
 ) -> Option<Event> {
-    let (kind, key) = match name {
+    let (kind, key, end) = match name {
         EVENT_PROMPT_COMPLETE => {
             let stop_reason = payload.get("stopReason").and_then(|value| value.as_str())?;
             if stop_reason == "cancelled" {
                 return None;
             }
-            (Kind::TurnFinished, "turnId")
+            (Kind::TurnFinished, "turnId", Some(TurnEnd::of(stop_reason, payload)))
         }
-        EVENT_PERMISSION_REQUEST => (Kind::PermissionNeeded, "requestId"),
-        EVENT_QUESTION_REQUEST => (Kind::QuestionWaiting, "questionId"),
+        EVENT_PERMISSION_REQUEST => (Kind::PermissionNeeded, "requestId", None),
+        EVENT_QUESTION_REQUEST => (Kind::QuestionWaiting, "questionId", None),
         _ => return None,
     };
     let id = payload
@@ -190,6 +236,7 @@ fn agent_event_lazy(
         created: now(),
         excluded_device: None,
         permission,
+        end,
     })
 }
 

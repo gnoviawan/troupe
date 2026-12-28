@@ -1598,7 +1598,8 @@
           }
         },
         "origin": "https://phone.example",
-        "hideContent": true
+        "hideContent": true,
+        "kinds": ["permission-needed", "question-waiting", "turn-failed"]
       }
     }
   },

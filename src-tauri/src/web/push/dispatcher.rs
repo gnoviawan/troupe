@@ -427,14 +427,15 @@ impl Dispatcher {
                 .active_at(&registry, now_ms)
                 .into_iter()
                 .filter(|sub| {
-                    device_is_eligible(
-                        &registry,
-                        &host_id,
-                        generation,
-                        &sub.device_id,
-                        event.kind,
-                        event.excluded_device.as_deref(),
-                    )
+                    sub.wants(event.push_kind())
+                        && device_is_eligible(
+                            &registry,
+                            &host_id,
+                            generation,
+                            &sub.device_id,
+                            event.kind,
+                            event.excluded_device.as_deref(),
+                        )
                 })
                 .collect();
             (host_id, generation, eligible)
@@ -563,7 +564,9 @@ impl Dispatcher {
                     .active_at(&registry, now_ms)
                     .into_iter()
                     .find(|sub| {
-                        sub.id == job.subscription.id && sub.device_id == job.subscription.device_id
+                        sub.id == job.subscription.id
+                            && sub.device_id == job.subscription.device_id
+                            && sub.wants(job.event.push_kind())
                     })
             })
     }

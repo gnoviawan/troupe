@@ -762,8 +762,31 @@ export type PushKeys = {
   p256dh: string
 }
 
+/**
+ * A kind of push a device can ask for. `turn-failed` is a turn that ended with
+ * `error`, `timeout` or `crashed`; `turn-finished` is every other end.
+ */
+export type PushKind =
+  | 'permission-needed'
+  | 'question-waiting'
+  | 'turn-finished'
+  | 'turn-failed'
+  | 'device-paired'
+  | 'device-changes-requested'
+
+export const PushKindValues = [
+  'permission-needed',
+  'question-waiting',
+  'turn-finished',
+  'turn-failed',
+  'device-paired',
+  'device-changes-requested'
+] as const
+
 export type PushSubscribePayload = {
   hideContent: boolean
+  /** The only pushes to send. Absent means every push, empty means none. */
+  kinds?: Array<PushKind>
   origin: string
   subscription: PushSubscription
 }
