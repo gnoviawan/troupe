@@ -124,6 +124,7 @@ pub fn code_layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, laye
         editor::layer(s, t, phone.is_some(), layer);
     } else if hire {
         editor::form_menus(s, t, phone.is_some(), layer);
+        crate::settings_accounts_dialogs::dialogs(s, t, layer);
     }
     if hire {
         code_hire_brain::ask_menu(s, t, phone.is_some(), layer);

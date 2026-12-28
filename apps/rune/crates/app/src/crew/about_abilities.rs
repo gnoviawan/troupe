@@ -51,7 +51,7 @@ fn apps_card(s: &State, t: &'static Tokens, m: &CrewMemberView, member_apps: &[S
             says(t, "crew-about-apps-loading", "Loading the apps…", phone)
         });
     } else if acp.mcp_servers.is_empty() {
-        rows.push(says(t, "crew-about-apps-empty", "No apps on this computer yet.", phone));
+        rows.push(says(t, "crew-about-apps-empty", "No apps on your computer yet.", phone));
     }
     rows.extend(acp.mcp_servers.iter().map(|server| app_row(s, t, m, server, member_apps, phone)));
     let member = m.id.clone();

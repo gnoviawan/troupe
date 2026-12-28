@@ -1,10 +1,12 @@
 //! What the hire and edit form holds until it is saved.
 
-use model::crew::suggested_id;
+use model::crew::{CrewMemberView, suggested_id};
+use model::crew_requests::APPROVE_NOT_ALLOWED;
 use rune::TextEdit;
 use troupe_protocol::ws::WsError;
 
 use super::members::{UNFINISHED, UNFINISHED_DETAIL};
+use super::refusals::lasting;
 use crate::State;
 
 /// What the host takes for a name or a job.
@@ -16,6 +18,8 @@ pub struct Editor {
     pub id: Option<String>,
     pub name: TextEdit,
     pub title: TextEdit,
+    /// The job the form filled in. Another pick replaces it only while it is unchanged.
+    pub title_opened: String,
     /// The model picked for the agent. Empty is the agent's own.
     pub model: String,
     /// An edit changes what they think with, not their name and face.
@@ -25,6 +29,8 @@ pub struct Editor {
     /// The words the form filled in. Another pick replaces them only while they are unchanged.
     pub role_opened: String,
     pub agent: String,
+    /// The user chose the AI, so the one they used last leaves it alone when it is read.
+    pub agent_picked: bool,
     pub face: model::crew_face::Face,
     /// The user chose the face, so a job card leaves it alone.
     pub face_picked: bool,
@@ -71,17 +77,23 @@ impl Editor {
         self.thinking = None;
     }
 
-    /// Why a device that may not approve cannot hire them. A copied mode is never why: only one
-    /// known to ask first is copied.
-    pub(super) fn hire_refused(&self) -> Option<&'static str> {
-        if self.id.is_some() {
-            return None;
+    /// Writes the job, unless the user has typed one.
+    pub(super) fn fill_title(&mut self, job: &str) {
+        if self.title.text.trim().is_empty() || self.title.text == self.title_opened {
+            self.title = TextEdit::new(job);
+            self.title_opened = job.to_owned();
         }
-        Some(if self.allow {
-            "This device cannot let a teammate act without asking. Pick Ask me first, or hire from a device that can approve."
-        } else {
-            "This device cannot approve, so it cannot hire a teammate who might act without asking you. Hire from a device that can approve."
-        })
+    }
+
+    /// What a refused save says. One that no second try can cure does not offer one.
+    pub(super) fn refusal(&self, refused: &WsError) -> String {
+        let name = self.name.text.trim();
+        let (verb, not) = if self.id.is_none() { ("hire", "couldn't be hired") } else { ("change", "wasn't changed") };
+        // This one the form can cure.
+        if self.id.is_none() && self.allow && refused.code == APPROVE_NOT_ALLOWED {
+            return format!("This device can't approve, so pick Ask me first, or hire {name} from one that can.");
+        }
+        lasting(refused, verb, name).unwrap_or_else(|| format!("{name} {not}. Try again."))
     }
 
     /// The link closed under the form. A save on its way may have landed.
@@ -101,6 +113,18 @@ impl Editor {
             self.role.amend_text(clipped);
         }
     }
+}
+
+/// Why `name` can't be given to `id`, or to somebody new: another teammate has it, and "@Leo"
+/// reaches only one Leo. A teammate who has shared a name since before keeps it.
+pub(super) fn namesake(members: &[CrewMemberView], id: Option<&str>, name: &str) -> Option<String> {
+    let same = |m: &&CrewMemberView| m.name.trim().to_lowercase() == name.to_lowercase();
+    if members.iter().filter(same).any(|m| Some(m.id.as_str()) == id) {
+        return None;
+    }
+    let other = members.iter().find(same)?.name.trim();
+    let a = if other.starts_with(['A', 'E', 'I', 'O', 'U', 'a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+    Some(format!("You already have {a} {other}. Pick another name."))
 }
 
 impl State {

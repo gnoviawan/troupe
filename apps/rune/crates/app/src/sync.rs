@@ -605,9 +605,9 @@ impl State {
         };
         approvals.relink();
         approval.relink();
-        // The hire half-filled in Code waits for the new link too.
+        // A half-filled hire waits for the new link too, in Code and in Crew.
         let code_tabs = if kept { std::mem::take(&mut self.crew_ui.code_tabs) } else { Default::default() };
-        let mut hiring = self.crew_ui.editor.take().filter(|e| kept && e.id.is_none() && e.in_code);
+        let mut hiring = self.crew_ui.editor.take().filter(|e| kept && e.id.is_none());
         if let Some(e) = &mut hiring {
             e.link_lost();
         }

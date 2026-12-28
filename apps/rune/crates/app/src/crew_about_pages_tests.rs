@@ -92,7 +92,7 @@ fn the_brain_names_the_ai_its_model_and_the_sign_in() {
         let rt = show(crew::about_brain_scene, size);
         assert!(says(&rt, "Thinks with"));
         assert!(says(&rt, "Assistant · its usual model (Large)"));
-        assert!(says(&rt, "Uses the Assistant sign-in on this computer"));
+        assert!(!present(&rt, "crew-brain-signed-out"), "nothing is known about the sign-in of this one");
     }
 }
 

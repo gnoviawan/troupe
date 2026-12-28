@@ -210,13 +210,13 @@ fn a_name_somebody_had_before_is_hired_under_the_id_the_host_offers() {
 }
 
 #[test]
-fn a_name_already_on_the_crew_gets_an_id_of_its_own() {
+fn a_name_that_makes_the_id_of_another_gets_an_id_of_its_own() {
     let mut s = State::default();
     crate::crew::hire_scene(&mut s);
-    s.crew_ui.editor.as_mut().expect("the form").name = rune::TextEdit::new("Mia");
+    s.crew_ui.editor.as_mut().expect("the form").name = rune::TextEdit::new("Mia!");
     s.save_crew_member(false);
     let member = &last_upsert(&s)["member"];
-    assert_eq!((&member["id"], &member["name"]), (&json!("mia-2"), &json!("Mia")));
+    assert_eq!((&member["id"], &member["name"]), (&json!("mia-2"), &json!("Mia!")));
 }
 
 #[test]

@@ -304,8 +304,8 @@ fn a_hire_a_view_only_device_may_not_make_does_not_blame_a_careful_mode() {
     s.save_crew_member(false);
     assert_eq!(hire(&s)["brain"]["mode"], "plan");
     saved(&mut s, Err(APPROVE_NOT_ALLOWED));
-    let error = s.crew_ui.editor.as_ref().and_then(|e| e.error.clone()).expect("an error");
-    assert!(error.contains("Hire from a device that can approve") && !error.contains("plan"), "{error}");
+    let error = s.crew_ui.editor.as_ref().and_then(|e| e.error.as_deref());
+    assert_eq!(error, Some("This device can't approve, so hire Sari from one that can."));
 }
 
 #[test]

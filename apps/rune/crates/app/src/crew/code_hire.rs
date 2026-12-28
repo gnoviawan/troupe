@@ -13,7 +13,7 @@ use ui::paint::shadows;
 use ui::type_::sans;
 
 use super::hire::{line, line_button, quiet};
-use super::members::{Call, Editor, default_agent};
+use super::members::{Call, Editor};
 use super::routines::unknown_read;
 use crate::State;
 use crate::sync::Pending;
@@ -102,7 +102,7 @@ impl State {
     }
 
     pub(crate) fn hire_start(&mut self, start: Start) {
-        let agent = default_agent(&self.session.composer.agents).to_owned();
+        let agent = self.new_hire_agent_id();
         match start {
             Start::Blank => self.crew_job("Custom"),
             Start::Job => {
@@ -128,13 +128,12 @@ impl State {
         let Some(profile) = self.crew_ui.profiles.list().iter().find(|p| p.id == id && p.installed()).cloned() else {
             return;
         };
-        let agent = default_agent(&self.session.composer.agents).to_owned();
+        let agent = self.new_hire_agent_id();
         let Some(e) = self.open_hire() else { return };
         e.leave_profile(&agent);
         e.start = Start::Profile;
-        if e.job.take().is_some_and(|job| job == e.title.text) {
-            e.title = TextEdit::new("");
-        }
+        e.job = None;
+        e.fill_title("");
         e.agent = profile.agent_id.clone();
         e.model.clone_from(&profile.model);
         e.thinking = None;
@@ -181,7 +180,8 @@ impl State {
     }
 
     /// Reads what an open form or Code's Crew page shows and nothing has asked for yet: the
-    /// profiles, and the models of the picked agent. True when the screen changes for it.
+    /// profiles, and the models and the sign-in of the picked agent. True when the screen changes
+    /// for it.
     pub(super) fn hire_reads(&mut self) -> bool {
         if self.session.status != Status::Live {
             return false;
@@ -190,6 +190,7 @@ impl State {
         let hire = editor.is_some_and(|e| e.id.is_none());
         if let Some(agent) = editor.filter(|e| e.brain || e.id.is_none()).map(|e| e.agent.clone()) {
             self.agent_models_read(&agent);
+            self.sign_in_read(&agent);
         }
         let home = self.crew_ui.code_tabs.pick == Start::Profile && self.code_home_on();
         let wanted = (hire || home) && self.crew_ui.profiles == Profiles::Unread;
@@ -266,7 +267,7 @@ fn profile_row(s: &State, t: &'static Tokens, p: &Profile, phone: bool) -> El {
     let locked = super::editor::locked(s) || !p.installed();
     let agent = p.agent_label();
     let about = if !p.installed() {
-        format!("{agent} is not installed on this computer")
+        format!("{agent} is not installed on your computer")
     } else if p.description.is_empty() {
         agent
     } else {

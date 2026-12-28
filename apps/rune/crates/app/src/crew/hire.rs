@@ -403,7 +403,7 @@ impl State {
             return;
         };
         let taken = self.faces_in_use();
-        let agent = super::members::default_agent(&self.session.composer.agents).to_owned();
+        let agent = self.new_hire_agent_id();
         if let Some(e) = &mut self.crew_ui.editor {
             if e.saving || e.id.is_some() {
                 return;
@@ -412,7 +412,7 @@ impl State {
             e.leave_profile(&agent);
             e.start = if blank { Start::Blank } else { Start::Job };
             e.job = Some(title);
-            e.title = rune::TextEdit::new(if blank { "" } else { title });
+            e.fill_title(if blank { "" } else { title });
             e.fill_role(if blank { "" } else { role });
             if !e.face_picked {
                 e.face = face.free(&taken);

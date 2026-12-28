@@ -74,6 +74,15 @@ pub fn brain_scene(s: &mut State) {
     super::about_saved::saved_for_scene(s, "mia", false);
 }
 
+/// `--scene crew-about-brain-signed-out`: the AI Mia thinks with needs a sign-in.
+pub fn brain_signed_out_scene(s: &mut State) {
+    mia(s, AboutTab::Brain);
+    super::scenes::claude_signed_out(s);
+    if let Some(mia) = s.crew.members.iter_mut().find(|m| m.id == "mia") {
+        mia.rest.insert("brain".into(), json!({"agentId": "acp-registry:claude-acp"}));
+    }
+}
+
 /// `--scene crew-about-brain-none`: no AI on this computer yet.
 pub fn brain_none_scene(s: &mut State) {
     mia(s, AboutTab::Brain);

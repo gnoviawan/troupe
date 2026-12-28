@@ -53,7 +53,8 @@ mod about_saved;
 mod about_scenes;
 pub use about_scenes::{
     abilities_empty_scene as about_abilities_empty_scene, abilities_scene as about_abilities_scene,
-    brain_none_scene as about_brain_none_scene, brain_scene as about_brain_scene, job_full_scene as about_job_full_scene,
+    brain_none_scene as about_brain_none_scene, brain_scene as about_brain_scene,
+    brain_signed_out_scene as about_brain_signed_out_scene, job_full_scene as about_job_full_scene,
     memory_detailed_scene as about_memory_detailed_scene, memory_empty_scene as about_memory_empty_scene,
     memory_scene as about_memory_scene, older_scene as about_older_scene, runs_scene as routines_runs_scene,
 };
@@ -102,8 +103,8 @@ mod first_run_ai;
 mod first_run_apps;
 mod first_run_scenes;
 pub use first_run_scenes::{
-    ai_failed_scene, ai_installing_scene, ai_other_scene, ai_ready_scene, first_apps_empty_scene, apps_step_scene, hiring_scene, meet_scene,
-    refused_scene, suggested_scene, unavailable_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
+    ai_failed_scene, ai_installing_scene, ai_other_scene, ai_ready_scene, ai_why_scene, first_apps_empty_scene, apps_step_scene, hiring_scene,
+    meet_scene, refused_all_scene, refused_scene, suggested_scene, unavailable_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
 };
 pub(crate) mod first_run_view;
 mod group_composer;
@@ -130,6 +131,7 @@ mod group_turn;
 pub(crate) mod groups;
 pub(crate) mod handoffs;
 mod hire;
+mod hire_ai;
 mod hire_form;
 pub(crate) mod idea_places;
 mod idea_scenes;
@@ -181,6 +183,7 @@ mod rail_scenes;
 pub use rail_scenes::{
     code_rail_folded_scene, code_rail_scene, rail_folded_scene, rail_phone_scene, rail_scene,
 };
+mod refusals;
 mod room_scenes;
 pub use room_scenes::{
     activity_hand_offs_scene, chat_group_gone_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene,
@@ -225,7 +228,7 @@ pub use scenes::{
     about_scene, approval_rule_scene, approval_settings_empty_scene, approval_settings_scene, code_collapsed_scene,
     code_expanded_scene, detailed_scene, faces_done_scene,
     edit_brain_scene, edit_name_scene, faces_idle_scene, faces_working_scene, first_scene, hire_form_scene, hire_jobs_scene,
-    hire_refused_scene, hire_scene, let_go_scene, member_window_buttons_scene, members_scene,
+    hire_reconnected_scene, hire_refused_scene, hire_scene, hire_signed_out_scene, let_go_scene, member_window_buttons_scene, members_scene,
     pause_scene, paused_scene, phone_scene, simple_scene, switch_scene,
     working_scene,
 };

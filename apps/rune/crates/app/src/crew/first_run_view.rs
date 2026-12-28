@@ -350,7 +350,7 @@ fn foot(s: &State, t: &'static Tokens, phone: bool) -> El {
         reason
     } else if run.unnamed() {
         "Give everyone a name.".to_owned()
-    } else if let Some(agent) = s.crew_run_agent() {
+    } else if let Some(agent) = s.new_hire_agent() {
         format!(
             "Everyone thinks with {} and is set to Ask me first. You can change both for each of them later.",
             model::setup::agents::crew_name(&agent.id, &agent.name)
@@ -404,12 +404,13 @@ fn actions(s: &State, t: &'static Tokens, phone: bool) -> El {
         );
     }
     // One refused person has their own "Try again" and needs no second one here.
-    let refused = run.refused();
-    let only_refused = refused == left;
-    if (left > 0 || run.hired() == 0) && !(refused == 1 && only_refused) {
+    let failed = run.failed();
+    let only_failed = failed == left;
+    let nobody_picked = left == 0 && run.hired() == 0 && run.refused() < run.people.len();
+    if (left > 0 || nobody_picked) && !(failed == 1 && only_failed) {
         let words = match left {
             0 => "Hire".to_owned(),
-            _ if only_refused => "Try again for all".to_owned(),
+            _ if only_failed => "Try again for all".to_owned(),
             _ => format!("Hire {left}"),
         };
         out = out.child(
@@ -456,6 +457,7 @@ fn person_row(s: &State, t: &'static Tokens, at: usize, p: &Candidate, phone: bo
         Hire::Waiting => end.child(state_word(t, StatusTone::Muted, "Waiting", false, phone)),
         Hire::Hiring => end.child(state_word(t, StatusTone::Muted, "Hiring…", true, phone)),
         Hire::Hired => end.child(state_word(t, StatusTone::Success, "Hired", false, phone)),
+        Hire::Refused(_) => end.child(state_word(t, StatusTone::Danger, "Not hired", false, phone)),
         Hire::Failed(_) => end
             .child(state_word(t, StatusTone::Danger, "Not hired", false, phone))
             // A phone has no room for it beside the name.
@@ -472,7 +474,11 @@ fn person_row(s: &State, t: &'static Tokens, at: usize, p: &Candidate, phone: bo
         .child(words)
         .child(end);
     let out = col().key(format!("crew-meet-person-{at}")).w_full().child(line);
-    let Hire::Failed(why) = &p.hire else { return out };
+    let (why, again) = match &p.hire {
+        Hire::Failed(why) => (why, true),
+        Hire::Refused(why) => (why, false),
+        _ => return out,
+    };
     // Under the row, so a phone gives it the whole width.
     let why = text(why.clone()).key("why").font(small(phone, 400.0)).color(c.destructive).role("alert").wrap().w_full();
     out.child(
@@ -484,7 +490,7 @@ fn person_row(s: &State, t: &'static Tokens, at: usize, p: &Candidate, phone: bo
             .pr(14.0)
             .pb(12.0)
             .child(why)
-            .children(phone.then(|| try_again(t, at, phone))),
+            .children((phone && again).then(|| try_again(t, at, phone))),
     )
 }
 

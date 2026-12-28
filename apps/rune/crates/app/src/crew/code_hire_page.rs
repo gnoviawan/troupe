@@ -225,7 +225,7 @@ fn brain(s: &State, t: &'static Tokens) -> El {
         .gap(8.0)
         .child(ui::settings::card(t, "code-hire-brain", rows))
         .children(code_hire_brain::acting_note(s, t, false))
-        .child(editor::runs_on_hint(s, t, false))
+        .children(editor::runs_on_hint(s, t, false))
 }
 
 /// The card the crew shows for them.

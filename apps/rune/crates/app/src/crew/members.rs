@@ -4,13 +4,13 @@ use crate::{
     sync::{CLOSED, Pending},
 };
 use model::crew::{CrewPage, MemberChat};
-use model::crew_requests::APPROVE_NOT_ALLOWED;
 use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
 pub use super::hire_form::Editor;
-use super::hire_form::{MAX_NAME, NO_NAME};
+use super::hire_form::{MAX_NAME, NO_NAME, namesake};
+use super::refusals::lasting;
 
 pub(super) const UNFINISHED: &str = "The change may not have finished";
 pub(super) const UNFINISHED_DETAIL: &str = "It will show when the crew reloads.";
@@ -18,23 +18,6 @@ pub(crate) const PAUSE_REFUSED: &str = "Could not pause the crew";
 pub(crate) const RESUME_REFUSED: &str = "Could not resume the crew";
 pub(crate) const ROLE_TOO_LONG: &str =
     "Role is too long to edit here. The host only sent the start of ROLE.md.";
-
-/// The agent the hire form tags Recommended: the installed Claude agent.
-pub(crate) fn recommended_agent(agents: &[crate::composer::AgentConfig]) -> Option<&str> {
-    agents
-        .iter()
-        .find(|a| {
-            a.id.to_lowercase().contains("claude") || a.name.to_lowercase().contains("claude")
-        })
-        .map(|a| a.id.as_str())
-}
-
-/// A new hire starts on the recommended agent, else the first installed one.
-pub(super) fn default_agent(agents: &[crate::composer::AgentConfig]) -> &str {
-    recommended_agent(agents)
-        .or_else(|| agents.first().map(|a| a.id.as_str()))
-        .unwrap_or_default()
-}
 
 #[derive(Default)]
 pub(crate) struct Feeds {
@@ -259,15 +242,6 @@ impl State {
         );
     }
 
-    pub(crate) fn crew_agents_loaded(&mut self) {
-        let preferred = default_agent(&self.session.composer.agents).to_owned();
-        if let Some(e) = &mut self.crew_ui.editor {
-            if e.agent.is_empty() && !e.saving && e.id.is_none() {
-                e.agent = preferred;
-            }
-        }
-    }
-
     /// The faces on the crew.
     pub(super) fn member_faces(&self) -> Vec<model::crew_face::Face> {
         let avatar = |m: &model::crew::CrewMemberView| {
@@ -309,7 +283,7 @@ impl State {
             .unwrap_or_default()
             .to_owned();
         let agent = if agent.is_empty() {
-            default_agent(&self.session.composer.agents).to_owned()
+            self.new_hire_agent_id()
         } else {
             agent
         };
@@ -330,11 +304,13 @@ impl State {
             id: id.map(str::to_owned),
             name: TextEdit::new(member.map_or("", |m| m.name.as_str())),
             title: TextEdit::new(member.map_or("", |m| m.job.as_str())),
+            title_opened: String::new(),
             model: model.to_owned(),
             brain,
             role: TextEdit::new(""),
             role_opened: String::new(),
             agent,
+            agent_picked: false,
             face,
             face_picked: false,
             face_opened: face,
@@ -382,8 +358,11 @@ impl State {
             return;
         }
         let name = e.name.text.trim().to_owned();
+        let taken_name = (!e.brain).then(|| namesake(&self.crew.members, e.id.as_deref(), &name)).flatten();
         let wrong = if name.is_empty() {
             Some(format!("{NO_NAME}."))
+        } else if let Some(words) = taken_name {
+            Some(words)
         } else if name.chars().count().max(e.title.text.trim().chars().count()) > MAX_NAME {
             Some(format!("A name and a job can have at most {MAX_NAME} letters."))
         } else if e.agent.is_empty() && (e.brain || e.id.is_none()) {
@@ -750,23 +729,19 @@ impl State {
                 }
             }
             Err(e) => {
-                log::warn!("[crew] member change refused: {}", e.code);
+                log::warn!("[crew] member change refused: {}: {}", e.code, e.message);
                 let Some(editor) = self.crew_ui.editor.as_mut().filter(|_| form) else {
-                    self.crew_change_refused(&call, hired);
+                    self.crew_change_refused(&call, hired, &e);
                     self.flush_queued_about_role();
                     return;
                 };
                 editor.saving = false;
                 editor.sent = None;
                 let name = editor.name.text.trim().to_owned();
-                let refused = (e.code == APPROVE_NOT_ALLOWED).then(|| editor.hire_refused()).flatten();
-                editor.error = Some(match refused {
-                    Some(words) => words.to_owned(),
-                    None if editor.id.is_none() => format!("{name} couldn't be hired. Try again."),
-                    None => format!("{name} wasn't changed. Try again."),
-                });
+                editor.error = Some(editor.refusal(&e));
                 if behind {
-                    self.toast_error(&format!("{name} couldn't be hired"), "Open Hire someone to try again.");
+                    let next = lasting(&e, "hire", &name).unwrap_or_else(|| "Open Hire someone to try again.".to_owned());
+                    self.toast_error(&format!("{name} couldn't be hired"), &next);
                 }
             }
         }
@@ -775,10 +750,15 @@ impl State {
 
     /// A change that no form is open for was refused: a toast names who it was about. `hired` is
     /// the name on a hire whose page was left.
-    fn crew_change_refused(&mut self, call: &Call, hired: Option<String>) {
+    fn crew_change_refused(&mut self, call: &Call, hired: Option<String>, refused: &WsError) {
         let name = |id: &str| {
             let member = self.crew.members.iter().find(|m| m.id == id);
             member.map_or_else(|| "Your teammate".to_owned(), |m| m.name.clone())
+        };
+        let next = match (call, &hired) {
+            (Call::Save { .. }, Some(name)) => lasting(refused, "hire", name),
+            (Call::Save { id, .. }, None) => lasting(refused, "change", &name(id)),
+            _ => None,
         };
         let title = match call {
             Call::Pause(true) => PAUSE_REFUSED.to_owned(),
@@ -790,6 +770,6 @@ impl State {
             Call::LetGo(id) => format!("{} wasn't let go", name(id)),
             _ => "That didn't work".to_owned(),
         };
-        self.toast_error(&title, "Try again.");
+        self.toast_error(&title, next.as_deref().unwrap_or("Try again."));
     }
 }

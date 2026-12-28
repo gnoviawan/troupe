@@ -28,6 +28,7 @@ crew-about-abilities
 crew-about-abilities-empty
 crew-about-brain
 crew-about-brain-none
+crew-about-brain-signed-out
 crew-about-job-full
 crew-about-memory
 crew-about-memory-detailed
@@ -89,12 +90,14 @@ crew-first-ai
 crew-first-ai-failed
 crew-first-ai-installing
 crew-first-ai-other
+crew-first-ai-why
 crew-first-apps
 crew-first-apps-empty
 crew-first-chat
 crew-first-hiring
 crew-first-meet
 crew-first-refused
+crew-first-refused-all
 crew-first-suggested
 crew-from-code 1440x900
 crew-group
@@ -133,7 +136,9 @@ crew-hire-form
 crew-hire-jobs
 crew-hire-no-agent
 crew-hire-no-apps
+crew-hire-reconnected
 crew-hire-refused
+crew-hire-signed-out
 crew-idea-marker
 crew-ideas
 crew-ideas-edit

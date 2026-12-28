@@ -26,6 +26,12 @@ pub const OUTDATED: &str = "Crew needs a newer Troupe on your computer";
 /// Shown when the computer gives no crew for any other reason.
 pub const UNAVAILABLE: &str = "Your crew couldn't be opened. Troupe looks again when it reconnects.";
 
+/// What a crew the host only reads says, from the host's reason.
+#[must_use]
+pub fn read_only_words(reason: Option<&str>) -> &'static str {
+    if reason.is_some_and(|why| why.contains("newer Troupe")) { OUTDATED } else { "Your crew can't be changed right now." }
+}
+
 /// ROLE.md as one upsert may write it, mirroring the host's `MAX_ROLE_BYTES`.
 /// The cap is in UTF-8 bytes, not characters.
 pub const MAX_ROLE_BYTES: usize = 64 * 1024;
@@ -387,8 +393,7 @@ impl State {
         }
         if self.read_only {
             // The banner over the page has the computer's own words.
-            let newer = self.read_only_reason.as_deref().is_some_and(|why| why.contains("newer Troupe"));
-            return Some(if newer { OUTDATED } else { "Your crew can't be changed right now." }.into());
+            return Some(read_only_words(self.read_only_reason.as_deref()).into());
         }
         (!self.loaded).then(|| "The crew is still loading.".into())
     }

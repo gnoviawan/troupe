@@ -243,7 +243,7 @@ fn nina_opens_only_once_the_picked_agent_is_saved() {
         s.apply(Output::Reply { call, result });
         if saved {
             assert_eq!(s.first_run.crew.path, Path::Crew(Step::Meet));
-            assert_eq!(s.crew_run_agent().map(|a| a.id.as_str()), Some("acp-registry:codex-acp"));
+            assert_eq!(s.new_hire_agent().map(|a| a.id.as_str()), Some("acp-registry:codex-acp"));
         } else {
             assert_eq!(s.first_run.crew.path, Path::Crew(Step::Ai), "a hire would name an agent the host does not have");
             assert!(s.toasts.visible().iter().any(|t| t.title == "Could not save your AI"));
@@ -836,6 +836,56 @@ fn one_press_on_set_up_installs_an_ai_and_opens_its_sign_in() {
     });
     assert!(rt.state.accounts_ui.add.is_none(), "closed is closed: it does not come back");
     assert!(shows(&rt, "Sign in"));
+}
+
+#[test]
+fn an_install_that_ends_after_the_step_changes_no_pick_and_opens_no_sign_in() {
+    use model::settings::accounts::Provider;
+    let catalog = |codex: &str| {
+        json!({
+            "host": { "os": "linux", "arch": "x86_64", "runtimes": {} },
+            "agents": [
+                { "id": "claude-acp", "name": "Claude Agent", "status": "ready",
+                  "distribution": { "npx": { "package": "@anthropic/claude-agent" } } },
+                { "id": "codex-acp", "name": "Codex", "status": codex,
+                  "distribution": { "npx": { "package": "@zed-industries/codex-acp" } } },
+            ],
+        })
+    };
+    let mut s = onboarding();
+    crew_sent(&mut s, &[]);
+    s.agents_loaded(Some(json!([{ "id": "acp-registry:claude-acp", "name": "Claude Agent", "command": "claude" }])));
+    s.start_first_run();
+    s.acp_catalog_fetched(Ok(catalog("install-required")));
+    for (provider, signed_in) in [(Provider::Claude, true), (Provider::Codex, false)] {
+        let group = s.account_group_mut(provider);
+        group.loading = false;
+        group.snapshot = Some(json!({ "defaultAccountId": "a1", "accounts": [{ "id": "a1", "name": "Home", "signedIn": signed_in }] }));
+    }
+    let mut rt = runtime_with(s, DESKTOP);
+    tap(&mut rt, "onboarding-agent-action-codex-acp");
+    assert!(shows(&rt, "Setting up…"));
+    tap(&mut rt, "onboarding-continue");
+    assert_eq!(rt.state.first_run.crew.path, Path::Crew(Step::Meet));
+    let calm = |s: &State| {
+        assert_eq!(s.new_hire_agent().map(|a| a.id.as_str()), Some("acp-registry:claude-acp"));
+        assert_eq!(s.first_run.agent.as_deref(), Some("acp-registry:claude-acp"));
+        assert!(s.accounts_ui.sign_in.is_none() && s.accounts_ui.add.is_none());
+        assert!(s.first_run.agents_step.sign_in_after_save.is_none());
+    };
+    edit(&mut rt, |s| {
+        s.first_run_tick(1.0);
+        s.onboarding_installed("codex-acp", Ok(None));
+        s.acp_catalog_fetched(Ok(catalog("ready")));
+        s.first_run_tick(2.0);
+        calm(s);
+        // Back on the step it waits with its button, and still nothing opens by itself.
+        s.crew_step_back();
+        s.acp_catalog_fetched(Ok(catalog("ready")));
+        s.first_run_tick(3.0);
+        calm(s);
+    });
+    assert!(present(&rt, "onboarding-agent-action-codex-acp"));
 }
 
 #[test]

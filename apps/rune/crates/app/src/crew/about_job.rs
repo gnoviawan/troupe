@@ -244,7 +244,7 @@ fn works_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) ->
             (Some(path), _) if s.crew.detailed => path.clone(),
             (Some(_), _) => String::new(),
             (None, Some(_)) => "This project has no folder here".to_owned(),
-            (None, None) => "Not on this computer".to_owned(),
+            (None, None) => "Not on your computer".to_owned(),
         };
         let key = format!("crew-about-open-{project_id}");
         let open = path.clone().map(|path| {
