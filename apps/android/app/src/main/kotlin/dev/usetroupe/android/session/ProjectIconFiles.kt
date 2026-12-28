@@ -9,7 +9,6 @@ import java.io.IOException
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 
@@ -49,7 +48,8 @@ class ProjectIconFiles(private val folder: File, private val io: CoroutineContex
         TroupeJson.decodeFromString(kept, file.readText())
     } catch (_: IOException) {
         emptyMap()
-    } catch (_: SerializationException) {
+    } catch (_: IllegalArgumentException) {
+        // Not JSON, or a map that breaks off in its middle, which is no SerializationException.
         emptyMap()
     }
 

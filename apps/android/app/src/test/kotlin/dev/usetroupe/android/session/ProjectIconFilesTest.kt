@@ -33,8 +33,12 @@ class ProjectIconFilesTest {
         assertEquals(emptyMap<String, ProjectIcon>(), files().load("one"))
 
         files().save("one", "docs", found)
-        folder.root.walk().single { it.isFile }.writeText("{\"project\":")
-        assertEquals(emptyMap<String, ProjectIcon>(), files().load("one"))
+        val file = folder.root.walk().single { it.isFile }
+        files().save("one", "web", picked)
+        listOf("", "{\"docs\":", "{\"docs\":{}}", "[1]", "\u0000").forEach {
+            file.writeText(it)
+            assertEquals("the others are there beside <$it>", mapOf("web" to picked), files().load("one"))
+        }
     }
 
     @Test
