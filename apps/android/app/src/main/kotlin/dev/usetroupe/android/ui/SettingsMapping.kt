@@ -2,8 +2,8 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.workspace.AgentSkill
-import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
+import dev.usetroupe.android.core.data.workspace.isTooOld
 import dev.usetroupe.android.feature.chat.composer.spacedCode
 import dev.usetroupe.android.feature.hosts.ChangesRequestStatus
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
@@ -14,11 +14,10 @@ import dev.usetroupe.android.feature.settings.WatchOnly
 import dev.usetroupe.android.feature.settings.projects.SettingsProject
 import dev.usetroupe.android.feature.settings.skills.SettingsSkill
 import dev.usetroupe.android.feature.settings.skills.SkillsList
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapLatest
 
 /** What the computer says, in the words of Settings. */
 object SettingsMapping {
@@ -54,13 +53,15 @@ object SettingsMapping {
     }
 
     /** As many as the page lists. A computer from before the skills route has no row. */
-    @OptIn(ExperimentalCoroutinesApi::class)
     val skillsRow: ComputerRowSource = { ws ->
-        ws.projects.filter { it.loaded }.map { it.activeProject?.path }.distinctUntilChanged().mapLatest { root ->
-            when (val read = ws.files.skills(root)) {
-                is WorkspaceResult.Ok -> SettingsRow(read.value.size.takeIf { it > 0 }?.toString() ?: "None")
-                is WorkspaceResult.Failed -> if (read.code == WorkspaceCodes.ROUTE_REFUSED) null else SettingsRow()
-            }
+        flow {
+            val folder = ws.projects.first { it.loaded }.activeProject?.path
+            emit(
+                when (val read = ws.files.skills(folder)) {
+                    is WorkspaceResult.Ok -> SettingsRow(read.value.size.takeIf { it > 0 }?.toString() ?: "None")
+                    is WorkspaceResult.Failed -> if (read.isTooOld()) null else SettingsRow()
+                },
+            )
         }
     }
 

@@ -46,8 +46,8 @@ data class ProjectsUiState(
     /** Null until the computer has sent its list. */
     val projects: List<SettingsProject>? = null,
     val rename: ProjectRename? = null,
-    /** Why the last change of the default did not happen. */
-    val defaultError: String? = null,
+    /** Why the last change did not happen, when no sheet is open to say it. */
+    val notSaved: String? = null,
 )
 
 sealed interface ProjectsEvent {
@@ -64,6 +64,7 @@ sealed interface ProjectsEvent {
 
 object ProjectsCopy {
     const val TITLE = "Projects"
+    const val PROJECT = "Project"
     const val NONE = "No projects yet. Open a folder in Troupe on {name}."
     const val DEFAULT = "Default"
     const val NAME = "Name"
@@ -106,6 +107,11 @@ private fun ProjectTile(name: String) = RowTile {
     )
 }
 
+/** A project's page before the computer has sent its projects: whose it is, and the way back. */
+@Composable
+fun ProjectNotThereYetScreen(state: ProjectsUiState, onBack: () -> Unit) =
+    SettingsPageFrame(ProjectsCopy.PROJECT, onBack) { state.computer?.let { ComputerLead(it) } }
+
 /** One project: its name, its folder and whether it is the default. */
 @Composable
 fun ProjectScreen(
@@ -131,7 +137,7 @@ fun ProjectScreen(
                     onClick = { onEvent(ProjectsEvent.MakeDefault(project.id)) },
                 )
             }
-            state.defaultError?.let { RowNote(it) }
+            state.notSaved?.let { RowNote(it) }
         }
         SheetHost(state.rename) { RenameSheet(it, onEvent) }
     }

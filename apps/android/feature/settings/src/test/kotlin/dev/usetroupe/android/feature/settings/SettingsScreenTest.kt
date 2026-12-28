@@ -7,6 +7,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
@@ -98,6 +101,14 @@ class SettingsScreenTest {
         )
         val order = words.map { composeRule.onNodeWithText(it).fetchSemanticsNode() }.map { it.positionInRoot.y }
         assertEquals(order.sorted(), order)
+    }
+
+    @Test
+    fun aScreenReaderHearsThatTheComputerIsOnlineAndNoLettersBeforeTheName() {
+        show()
+        composeRule.onNodeWithText("Studio").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Online"))
+        composeRule.onNodeWithText("Online").assertDoesNotExist()
+        composeRule.onNodeWithText("OC").assertDoesNotExist()
     }
 
     @Test

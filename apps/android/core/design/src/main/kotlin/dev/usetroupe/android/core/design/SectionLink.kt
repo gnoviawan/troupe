@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -28,7 +29,8 @@ import androidx.compose.ui.unit.dp
  * size of a row, a heading for a screen reader.
  *
  * @param lamp the 7dp lamp in front: `connection` when the computer is there
- * @param state what the lamp shows, in words, when it is not the normal state ("Offline")
+ * @param state what the lamp shows, in words ("Offline")
+ * @param showState false for the normal state, which only a screen reader says
  * @param action what a tap does, for a screen reader ("Manage computers")
  */
 @Composable
@@ -38,6 +40,7 @@ fun SectionLink(
     modifier: Modifier = Modifier,
     lamp: Color = Color.Unspecified,
     state: String? = null,
+    showState: Boolean = true,
     action: String? = null,
 ) {
     val colors = TroupeTheme.colors
@@ -47,7 +50,10 @@ fun SectionLink(
             .fillMaxWidth()
             .clickable(interactionSource = null, indication = null, onClickLabel = action, role = Role.Button, onClick = onClick)
             .pressFill()
-            .semantics { heading() }
+            .semantics {
+                heading()
+                if (state != null && !showState) stateDescription = state
+            }
             .heightIn(min = TroupeLayout.SheetRow)
             .padding(start = LocalTextEdge.current, end = TroupeLayout.RowEnd, top = 20.dp, bottom = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -62,7 +68,7 @@ fun SectionLink(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
-        if (state != null) Text(state, style = type.listSecond, color = colors.mutedForeground, maxLines = 1)
+        if (state != null && showState) Text(state, style = type.listSecond, color = colors.mutedForeground, maxLines = 1)
         Icon(TroupeIcons.ChevronRight, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(15.dp).mirrorInRtl())
     }
 }

@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.model.DeviceAccess
 import dev.usetroupe.android.core.model.DeviceId
+import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.fakes.FakeDevices
 import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
@@ -86,6 +87,9 @@ class SettingsRowsTest {
         val old = shown(FakeSessions(FakeWorkspace(files = files)))
         assertFalse(SettingsLink.Skills in old())
 
+        files.skillsFailure = WorkspaceResult.Failed("not_implemented", "unknown request type")
+        assertFalse("v0.7.0 has no http.invoke at all", SettingsLink.Skills in shown(FakeSessions(FakeWorkspace(files = files)))())
+
         files.skillsFailure = WorkspaceResult.Failed("TIMEOUT", "no answer")
         assertEquals(SettingsRow(), shown(FakeSessions(FakeWorkspace(files = files)))()[SettingsLink.Skills])
     }
@@ -109,6 +113,48 @@ class SettingsRowsTest {
         assertEquals(2, reads)
         answers.emit(null)
         assertFalse(SettingsLink.Agents in rows())
+    }
+
+    @Test
+    fun aRowTheComputerCannotDoStaysAwayWhileItIsAwayAndUntilItSaysOtherwise() = runTest(main.dispatcher) {
+        val answers = MutableSharedFlow<SettingsRow?>()
+        val sessions = FakeSessions(FakeWorkspace())
+        val rows = shown(sessions, mapOf(SettingsLink.Agents to { answers }))
+        rows()
+        answers.emit(null)
+        assertFalse(SettingsLink.Agents in rows())
+
+        sessions.setLink(LinkState.Connecting)
+        assertFalse("away", SettingsLink.Agents in rows())
+        sessions.setLink(LinkState.Connected(write = true))
+        assertFalse("asked again, no answer yet", SettingsLink.Agents in rows())
+        answers.emit(SettingsRow())
+        assertFalse("the read failed", SettingsLink.Agents in rows())
+
+        answers.emit(SettingsRow("3"))
+        assertEquals("the computer was updated", SettingsRow("3"), rows()[SettingsLink.Agents])
+    }
+
+    @Test
+    fun theSkillsCountIsNeverTheOneOfAnotherProject() = runTest(main.dispatcher) {
+        val files = FakeWorkspaceApi().apply { skillList = listOf(skill("a"), skill("b", "project")) }
+        val computer = FakeWorkspace(files = files)
+        val sessions = FakeSessions(computer)
+        val rows = shown(sessions)
+        assertEquals(SettingsRow("2"), rows()[SettingsLink.Skills])
+
+        sessions.setLink(LinkState.Connecting)
+        computer.projects.value = Fixtures.projects.copy(activeProjectId = ProjectId("p-api"))
+        assertEquals(SettingsRow(), rows()[SettingsLink.Skills])
+        assertEquals(SettingsRow("2"), rows()[SettingsLink.Projects])
+
+        files.skillList = listOf(skill("a"))
+        sessions.setLink(LinkState.Connected(write = true))
+        assertEquals(SettingsRow("1"), rows()[SettingsLink.Skills])
+
+        sessions.setLink(LinkState.Connecting)
+        computer.projects.value = Fixtures.projects
+        assertEquals("what it said for this project", SettingsRow("2"), rows()[SettingsLink.Skills])
     }
 
     @Test

@@ -47,11 +47,17 @@ data class WatchOnly(val line: String = SettingsCopy.WATCH_ONLY, val code: Strin
  * The rows of Settings that open a page of their own, in the order of the page. A row shows once its
  * page is in the app and, for a row of the computer, when that computer can do it.
  */
-enum class SettingsLink(val title: String, val icon: ImageVector, val onThisPhone: Boolean = false) {
+enum class SettingsLink(
+    val title: String,
+    val icon: ImageVector,
+    val onThisPhone: Boolean = false,
+    /** Its value is about the open project too, so another project has another value. */
+    val ofProject: Boolean = false,
+) {
     Connectors("Connectors", TroupeIcons.Plug),
     Agents("Agents", TroupeIcons.Bot),
     Accounts("Accounts and usage", TroupeIcons.KeyRound),
-    Skills("Skills", TroupeIcons.Sparkles),
+    Skills("Skills", TroupeIcons.Sparkles, ofProject = true),
     Subagents("Subagents", TroupeIcons.Layers),
     Projects("Projects", TroupeIcons.Folder),
     Devices("Devices", TroupeIcons.Smartphone),
