@@ -150,4 +150,34 @@ class HostRestartTest {
             world.settle()
         }
     }
+
+    /** With `background` sent, the host and this phone stop checking whether the socket is still there. */
+    @Test
+    fun anAppThatCameBackWhileTheHostWasStoppedIsNotInTheBackgroundForIt() = runTest {
+        val world = SessionWorld(this).apply {
+            saveHost(LAN)
+            reach(LAN)
+        }
+        val manager = world.manager()
+        try {
+            manager.start(hostId)
+            world.settle(500)
+            world.foreground.foreground.value = false
+            world.settle(100)
+            manager.stop(hostId)
+            world.settle(100)
+            world.foreground.foreground.value = true
+            world.settle(100)
+            val before = world.host.connections.size
+
+            manager.start(hostId)
+            world.settle(500)
+
+            assertIs<HostStatus.Connected>(world.state(manager).status)
+            assertEquals(emptyList(), world.host.connections.drop(before).flatMap { it.lifecycle })
+        } finally {
+            manager.close()
+            world.settle()
+        }
+    }
 }
