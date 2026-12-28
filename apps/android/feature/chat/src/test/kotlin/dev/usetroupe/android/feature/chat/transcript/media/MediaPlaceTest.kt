@@ -71,7 +71,7 @@ class MediaPlaceTest {
     @Test
     fun `a missing picture is looked for while the agent works and a little after`() {
         assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L, 15_000L), (0..5).map { retryPause(MediaFailure.NotFound, it, works = true) })
-        assertEquals(listOf(1_000L, 3_000L, 8_000L, null), (0..3).map { retryPause(MediaFailure.NotFound, it, works = false) })
+        assertEquals(listOf(1_000L, 3_000L, 8_000L, 15_000L, 30_000L, null), (0..5).map { retryPause(MediaFailure.NotFound, it, works = false) })
         assertEquals(15_000L, retryPause(MediaFailure.NoAnswer, 40, works = false))
         assertNull(retryPause(MediaFailure.TooLarge(2, 1), 0, works = true))
     }

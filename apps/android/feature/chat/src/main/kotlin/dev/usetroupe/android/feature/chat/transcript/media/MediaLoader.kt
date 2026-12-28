@@ -54,13 +54,13 @@ fun mediaFailureText(name: String, why: MediaFailure, plays: Boolean = false): S
 }
 
 private val WorkingPauses = longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000)
-private val SettledPauses = longArrayOf(1_000, 3_000, 8_000)
+private val SettledPauses = longArrayOf(1_000, 3_000, 8_000, 15_000, 30_000)
 private val OfflinePauses = longArrayOf(2_000, 4_000, 8_000, 15_000)
 
 /**
  * How long to wait before asking again after [tries] earlier tries that ended with [why], or null to
  * leave it. An agent often names a picture a moment before it has written it, so while it [works] a
- * missing one is looked for all the time, and for a few seconds after.
+ * missing one is looked for all the time, and for a minute after.
  */
 fun retryPause(why: MediaFailure, tries: Int, works: Boolean): Long? = when (why) {
     MediaFailure.NotFound, MediaFailure.Broken ->
