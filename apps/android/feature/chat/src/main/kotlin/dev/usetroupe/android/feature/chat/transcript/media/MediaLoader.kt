@@ -1,13 +1,13 @@
 package dev.usetroupe.android.feature.chat.transcript.media
 
-import android.graphics.BitmapFactory
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
+import dev.usetroupe.android.core.design.decodeSampledImage
+import dev.usetroupe.android.core.design.parseDataUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -42,21 +42,6 @@ const val TILE_IMAGE_PX = 1024
 
 /** The long edge the lightbox asks for, so a 4x zoom stays sharp enough. */
 const val FULL_IMAGE_PX = 2048
-
-/**
- * Decodes [bytes] at the smallest power-of-two sample size that still covers [maxPx] on the long
- * edge, so a 4000px photo never lands in memory at full size.
- */
-fun decodeSampledImage(bytes: ByteArray, maxPx: Int): ImageBitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    val longEdge = maxOf(bounds.outWidth, bounds.outHeight)
-    if (longEdge <= 0) return null
-    var sample = 1
-    while (longEdge / (sample * 2) >= maxPx) sample *= 2
-    val options = BitmapFactory.Options().apply { inSampleSize = sample }
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
-}
 
 sealed interface MediaImageState {
     data object Loading : MediaImageState

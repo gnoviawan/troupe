@@ -38,6 +38,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.LocalTextEdge
+import dev.usetroupe.android.core.design.HeaderAction
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeIcons
@@ -85,6 +86,9 @@ internal fun AddToChatSheet(
         onBack = { onAssist(AssistEvent.OpenPage(null)) },
         bodyPadding = PaddingValues(),
         bodySpacing = 0.dp,
+        actions = {
+            if (shownPage == AddPage.Connectors) HeaderAction(TroupeIcons.Settings, "Manage connectors", { onConnectors(ConnectorEvent.Manage) })
+        },
         footer = when {
             restart != null -> {
                 { RestartFooter(restart, onConnectors) }

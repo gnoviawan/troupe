@@ -107,7 +107,7 @@ class FakeConnectors(vararg connectors: Connector) : ComposerConnectors {
         return finishes.removeFirstOrNull() ?: ConnectorAnswer.Ok(Unit)
     }
 
-    override suspend fun signedIn(url: String): ConnectorAnswer<Boolean> = ConnectorAnswer.Ok(holdsSignIn)
+    override suspend fun signedIn(url: String, started: ConnectorSignIn): ConnectorAnswer<Boolean> = ConnectorAnswer.Ok(holdsSignIn)
 
     companion object {
         fun connector(name: String, on: Boolean = true): Connector =

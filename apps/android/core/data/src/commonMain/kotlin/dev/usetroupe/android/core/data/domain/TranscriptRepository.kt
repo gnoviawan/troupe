@@ -479,7 +479,11 @@ class TranscriptRepository(
                 val withElicitations = snapshot.pendingElicitations
                     ?.let { TranscriptFold.restoreElicitations(withQuestions, it, snapshot.headSeq) }
                     ?: withQuestions
-                val withInstalls = TranscriptFold.restoreInstalls(withElicitations, snapshot.pendingMcpInstalls.orEmpty().installRequests())
+                val withInstalls = TranscriptFold.restoreInstalls(
+                    withElicitations,
+                    snapshot.pendingMcpInstalls.orEmpty().installRequests(),
+                    known = entry.state.value.pendingInstalls,
+                )
                 // A reset replaces the log, and the snapshot carries the pending list of the same moment.
                 entry.state.value = TranscriptFold.restorePermissions(withInstalls, snapshot.pendingPermissions.orEmpty()).copy(catchingUp = false)
                 entry.loaded = true

@@ -52,7 +52,7 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.answer
 import dev.usetroupe.android.core.design.hairlineBottom
 import dev.usetroupe.android.core.design.softEnd
-import dev.usetroupe.android.feature.chat.transcript.cards.visible
+import dev.usetroupe.android.core.design.visible
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 

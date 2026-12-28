@@ -83,7 +83,9 @@ class ConnectorServicesTest {
         assertEquals("POST /mcp-servers/oauth/complete" to Fixtures.json("""{"projectId":"","callbackUrl":"https://elsewhere.example"}"""), lastCall())
 
         answers("""{"success":true,"data":{"hasToken":true,"tokenGeneration":4}}""")
-        assertEquals(ConnectorAnswer.Ok(true), services.signedIn("https://mcp.example.com"))
+        assertEquals(ConnectorAnswer.Ok(true), services.signedIn("https://mcp.example.com", started))
+        answers("""{"success":true,"data":{"hasToken":true,"tokenGeneration":3}}""")
+        assertEquals(ConnectorAnswer.Ok(false), services.signedIn("https://mcp.example.com", started), "that is the one from before, which may be expired")
     }
 
     @Test

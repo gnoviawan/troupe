@@ -1,0 +1,110 @@
+# V31: the connectors in Settings. With none there is one sentence and one button. One is added from
+# the computer's catalog after its review, shows in the list and is turned off, and Undo brings it
+# back after it was removed. A link gets the same review before anything is saved.
+# Pass screenshots: conns-none, conns-catalog, conns-review, conns-list, conns-one, conns-removed,
+# conns-link, conns-link-review.
+appId: ${APP_ID}
+onFlowComplete:
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /connectors/seed
+---
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /connectors/seed
+- runFlow: common/workspace.yaml
+- runFlow: common/open-settings.yaml
+- scrollUntilVisible:
+    element: "Connectors"
+    direction: DOWN
+- assertVisible:
+    text: "None"
+    rightOf: "Connectors"
+    above: "Agents"
+- tapOn: "Connectors"
+- extendedWaitUntil:
+    visible: "No connectors yet"
+    timeout: 10000
+- takeScreenshot: conns-none
+- tapOn: "Add a connector"
+- extendedWaitUntil:
+    visible: "Add with a link"
+    timeout: 10000
+- tapOn: "Search the catalog"
+- inputText: "abmeter"
+- extendedWaitUntil:
+    visible: "Add ABMeter"
+    timeout: 20000
+- hideKeyboard
+- takeScreenshot: conns-catalog
+- tapOn: "Add ABMeter"
+- extendedWaitUntil:
+    visible: "Add ABMeter\\?"
+    timeout: 20000
+- assertVisible: "Connects to"
+- assertVisible: "Who can use it"
+- waitForAnimationToEnd
+- takeScreenshot: conns-review
+- tapOn:
+    text: "Add"
+    below: "Who can use it"
+- extendedWaitUntil:
+    visible: "(?s).* is added\\. The next chat can use it\\."
+    timeout: 20000
+- assertVisible: "Added"
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "(?s).*Every agent here can use these\\..*"
+    timeout: 10000
+- takeScreenshot: conns-list
+# "checked" is on the parent of the switch's name. "checked: false" finds only the deepest node that is
+# not checked, which is the name and never the switch, so a switch that is off is one that is not on.
+- assertVisible:
+    checked: true
+    containsChild: "Use abmeter"
+- tapOn: "Use abmeter"
+- extendedWaitUntil:
+    notVisible:
+      checked: true
+      containsChild: "Use abmeter"
+    timeout: 10000
+- assertVisible: "Use abmeter"
+- tapOn: "abmeter"
+- extendedWaitUntil:
+    visible: "Address and keys"
+    timeout: 10000
+- takeScreenshot: conns-one
+- tapOn: "Remove"
+- extendedWaitUntil:
+    visible: "abmeter is removed"
+    timeout: 10000
+- takeScreenshot: conns-removed
+- tapOn: "Undo"
+- extendedWaitUntil:
+    visible: "Use abmeter"
+    timeout: 10000
+- assertNotVisible:
+    checked: true
+    containsChild: "Use abmeter"
+
+- tapOn: "Add a connector"
+- tapOn: "Add with a link"
+- tapOn: "Address"
+- inputText: "mcp.example.com/mcp"
+- hideKeyboard
+- takeScreenshot: conns-link
+- tapOn: "Review"
+- extendedWaitUntil:
+    visible: "Add Example\\?"
+    timeout: 10000
+- assertVisible: "https://mcp.example.com/mcp"
+- takeScreenshot: conns-link-review
+- tapOn: "Cancel"
+- back
+- back
+- extendedWaitUntil:
+    visible: "(?s).*Every agent here can use these\\..*"
+    timeout: 10000
+- assertNotVisible: "mcp.example.com"

@@ -1,8 +1,7 @@
 package dev.usetroupe.android.feature.chat.transcript.media
 
 import androidx.compose.runtime.Immutable
-import java.io.ByteArrayOutputStream
-import java.util.Base64
+import dev.usetroupe.android.core.design.parseDataUrl
 import java.util.Locale
 
 /** What a markdown image destination renders as (`markdownMediaKind`, `chat-markdown-images.ts`). */
@@ -41,32 +40,6 @@ private val EXTENSION_TYPES: Map<String, MediaType> = buildMap {
     add(ReplyMediaKind.Audio, "audio/ogg", "ogg", "oga")
     add(ReplyMediaKind.Audio, "audio/opus", "opus")
     add(ReplyMediaKind.Audio, "audio/flac", "flac")
-}
-
-/** A `data:` URL's mime type and payload; [payload] is still encoded. */
-data class DataUrl(val mime: String, val base64: Boolean, val payload: String) {
-    /** The decoded payload, or null when the base64 is broken. */
-    fun bytes(): ByteArray? = if (base64) {
-        try {
-            Base64.getMimeDecoder().decode(payload)
-        } catch (_: IllegalArgumentException) {
-            null
-        }
-    } else {
-        percentDecode(payload)
-    }
-}
-
-/** Splits `data:<mime>[;param]*,<payload>` (`DATA_URL_MIME_RE`); null for any other URL. */
-fun parseDataUrl(url: String): DataUrl? {
-    val trimmed = url.trim()
-    if (!trimmed.startsWith("data:", ignoreCase = true)) return null
-    val comma = trimmed.indexOf(',')
-    if (comma < 0) return null
-    val params = trimmed.substring(5, comma).split(';')
-    val mime = params.first().trim().lowercase(Locale.ROOT)
-    val base64 = params.drop(1).any { it.trim().equals("base64", ignoreCase = true) }
-    return DataUrl(mime, base64, trimmed.substring(comma + 1))
 }
 
 /** Image unless the data mime or the path's extension says video or audio. */
@@ -226,24 +199,4 @@ fun waveformLevels(seed: Int, count: Int): FloatArray {
         val unit = ((state ushr 11) and 0xFFFF).toFloat() / 0xFFFF
         0.25f + unit * 0.75f
     }
-}
-
-private fun percentDecode(text: String): ByteArray {
-    val out = ByteArrayOutputStream(text.length)
-    var i = 0
-    while (i < text.length) {
-        val c = text[i]
-        if (c == '%' && i + 2 <= text.lastIndex) {
-            val hex = text.substring(i + 1, i + 3).toIntOrNull(16)
-            if (hex != null) {
-                out.write(hex)
-                i += 3
-                continue
-            }
-        }
-        val end = if (c.isHighSurrogate() && i + 1 < text.length) i + 2 else i + 1
-        out.write(text.substring(i, end).toByteArray(Charsets.UTF_8))
-        i = end
-    }
-    return out.toByteArray()
 }
