@@ -344,7 +344,7 @@ fn a_picture_has_its_place_before_it_is_here_and_when_it_never_comes() {
             assert_eq!(rect(&here, &key)[2..], [96.0, 96.0], "{size:?}");
             assert_eq!(rect(&never, &key)[2..], [96.0, 96.0], "{size:?}");
         }
-        assert_eq!((rect(&here, "crew-file-shelf")[3], rect(&never, "crew-file-shelf")[3]), (168.0, 168.0), "alone it is larger");
+        assert_eq!((rect(&here, "crew-file-shelf")[3], rect(&never, "crew-file-shelf")[3]), (168.0, 168.0), "alone it is larger, and a photo fills its place");
         assert!(!says(&here, "1 picture"), "a picture alone needs no words");
         assert!(says(&here, "orders-this-week.csv") && says(&here, "Pak Budi,4,Gayo Wine"));
         assert!(says(&never, files::NOT_READ) && says(&never, ui::chat::picture::NOT_READ));
