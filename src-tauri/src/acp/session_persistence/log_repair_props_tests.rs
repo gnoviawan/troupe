@@ -242,9 +242,12 @@ proptest! {
                 prop_assert_eq!(chat.last_seq, kept.last().copied().unwrap_or(0), "where the chat goes on");
             }
             if beyond {
-                // It is changed to one that can be repaired.
+                // It is changed to one that can be repaired. The host tells two logs apart by length and
+                // time, and both writes can fall into one tick: as many blank lines as the first log
+                // has bytes make this one longer in every case.
+                let blank = vec![b'\n'; logs[0].1.bytes.len()];
                 let lines = [1, 2, 1].map(|seq| [record(0, seq, "message_chunk", CHAT, SESSION_SCHEMA_VERSION), b"\n".to_vec()].concat());
-                fs::write(dir.join(MESSAGES_FILE), lines.concat()).expect("the log");
+                fs::write(dir.join(MESSAGES_FILE), [blank, lines.concat()].concat()).expect("the log");
                 fs::write(dir.join(TOOL_CALLS_FILE), b"").expect("the log");
                 prop_assert_eq!(seqs(&host.replay_after(CHAT, 0).expect("it is repaired")), [1, 2]);
             }
