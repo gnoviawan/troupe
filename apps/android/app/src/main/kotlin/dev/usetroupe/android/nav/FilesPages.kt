@@ -4,7 +4,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import dev.usetroupe.android.feature.chat.files.CommitScreen
 import dev.usetroupe.android.feature.chat.files.FileSearchScreen
 import dev.usetroupe.android.feature.chat.files.FileViewScreen
@@ -87,7 +90,9 @@ internal fun FilesPage(app: NavScope, route: FilesRoute) {
 
 @Composable
 internal fun FilesTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () -> Unit) {
-    LaunchedEffect(Unit) { app.vms.files.follow() }
+    LaunchedEffect(Unit) { app.vms.files.open() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { app.vms.files.follow() } }
     val files by app.vms.files.state.collectAsStateWithLifecycle()
     FilesScreen(state = files, scope = shell.scope(Tab.Files), onEvent = app.vms.files::onEvent, tabBar = tabBar)
 }

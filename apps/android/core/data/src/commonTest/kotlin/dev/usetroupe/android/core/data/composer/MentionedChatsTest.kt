@@ -60,7 +60,7 @@ class MentionedChatsTest {
     }
 
     @Test
-    fun `a photo goes between the words and the transcript, and one chat named twice is read once`() = runTest {
+    fun `a photo goes between the words and the transcript and one chat named twice is read once`() = runTest {
         val photo = PendingAttachment.Image("i1", "shot.jpg", "image/jpeg", "aGk=")
         val prompt = prompt("${login.raw} and ${login.raw}", listOf(photo))
         assertEquals(listOf(login), prompt.chatsToRead)

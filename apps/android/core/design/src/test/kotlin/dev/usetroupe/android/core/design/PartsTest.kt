@@ -95,6 +95,12 @@ class PartsTest {
             .assertHeightIsAtLeast(44.dp)
     }
 
+    @Test
+    fun aSheetRowThatIsOnSaysSoAlsoWhenThereIsNothingToTap() {
+        show { SheetRow("main", Modifier.testTag("row"), subtitle = "1 ahead of origin", selected = true) }
+        composeRule.onNodeWithText("main").assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+    }
+
     /** Past the words, half way down. */
     private fun rowColour() = composeRule.onNodeWithTag("row").captureToImage().toPixelMap().let { it[350, it.height / 2] }
 
