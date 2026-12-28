@@ -99,12 +99,12 @@ internal fun ModelAndMode(picker: ModelPickerState, context: ContextMeter?, onPi
         },
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
     ) { chips, constraints ->
-        // Inside the scroll only the least width still says how wide the line is.
-        val line = constraints.minWidth
+        // Inside the scroll only the least width still says how wide the line is. A parent that asks for a size gives none.
+        val line = if (constraints.minWidth > 0) constraints.minWidth else Constraints.Infinity
         val gap = 2.dp.roundToPx()
         val placed = chips.mapIndexed { i, chip -> chip.measure(if (i == 0) Constraints(maxWidth = line) else Constraints()) }
         val height = placed.maxOf { it.height }
-        layout(maxOf(line, placed.sumOf { it.width } + gap * (placed.size - 1)), height) {
+        layout(maxOf(constraints.minWidth, placed.sumOf { it.width } + gap * (placed.size - 1)), height) {
             var x = 0
             placed.forEach {
                 it.placeRelative(x, (height - it.height) / 2)
