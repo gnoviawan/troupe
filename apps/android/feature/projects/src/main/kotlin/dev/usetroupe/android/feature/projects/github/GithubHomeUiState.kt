@@ -24,7 +24,7 @@ data class GithubRowUi(
     /** "Review asked", "Draft", an issue's labels; the words of [checks] follow. */
     val words: String? = null,
     val checks: ChecksTone? = null,
-    /** "5m", "Yesterday". */
+    /** "5m", "Mon". */
     val time: String,
     /** Merged or closed: it steps back. */
     val old: Boolean = false,
