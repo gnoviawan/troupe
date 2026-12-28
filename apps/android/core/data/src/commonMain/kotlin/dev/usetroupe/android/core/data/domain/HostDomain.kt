@@ -102,6 +102,7 @@ class HostDomain(
             }
         },
         chats = chats,
+        onPermissionSettled = transcript::settlePermission,
         onQuestionSettled = transcript::settleQuestion,
         onElicitationSettled = transcript::settleElicitation,
         connectors = connectorList,

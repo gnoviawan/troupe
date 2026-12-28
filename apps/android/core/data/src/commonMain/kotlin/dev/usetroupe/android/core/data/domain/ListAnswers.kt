@@ -45,15 +45,11 @@ class ListAnswers(private val actions: ChatActions) {
     private fun refusal(code: String?, message: String?): ListAnswer = when (code) {
         null -> ListAnswer.Lost
         in NOT_ALLOWED -> ListAnswer.NotAllowed
-        in NOT_WAITING -> ListAnswer.Gone
         else -> ListAnswer.Refused(message)
     }
 
     private companion object {
         /** View-only (`ws/access.rs` `forbidden_reply`), or approving turned off (`auth/devices.rs`). */
         val NOT_ALLOWED = setOf("forbidden", "APPROVE_NOT_ALLOWED")
-
-        /** A ticket the host dropped, or one this device already answered (`permissions.rs` `RespondError`). */
-        val NOT_WAITING = setOf("stale", "duplicate")
     }
 }

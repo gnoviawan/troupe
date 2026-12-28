@@ -3,6 +3,8 @@ package dev.usetroupe.android.fakes
 import dev.usetroupe.android.connect.SignInPort
 import dev.usetroupe.android.connect.SignInState
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
+import dev.usetroupe.android.core.data.connectors.InstallAnswer
+import dev.usetroupe.android.core.data.connectors.InstallAnswerResult
 import dev.usetroupe.android.core.data.domain.AgentStatus
 import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ChatSummary
@@ -14,6 +16,7 @@ import dev.usetroupe.android.core.data.domain.DevicesApi
 import dev.usetroupe.android.core.data.domain.ElicitationReply
 import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
+import dev.usetroupe.android.core.data.domain.InstallCard
 import dev.usetroupe.android.core.data.domain.ListAnswer
 import dev.usetroupe.android.core.data.domain.MarkAllReadResult
 import dev.usetroupe.android.core.data.domain.NewChatResult
@@ -560,6 +563,21 @@ class FakeWorkspace(
     val newChats = mutableListOf<Pair<Project?, String>>()
     val stops = mutableListOf<String>()
     val answers = mutableListOf<Pair<String, String?>>()
+    var permissionResult: PermissionResult = PermissionResult.Answered
+
+    /** Set: the answers of this phone reach the computer, and its reply waits for this. */
+    var replies: CompletableDeferred<Unit>? = null
+
+    /** `answerInstall` calls as (request id, answer). */
+    val installAnswers = mutableListOf<Pair<String, InstallAnswer>>()
+    var installResult: InstallAnswerResult = InstallAnswerResult.Sent
+
+    override suspend fun answerInstall(card: InstallCard, answer: InstallAnswer): InstallAnswerResult {
+        installAnswers += card.requestId to answer
+        replies?.await()
+        return installResult
+    }
+
     /** `answerQuestion` calls as (question id, values); null values is a cancel. */
     val questionAnswers = mutableListOf<Pair<String, List<String>?>>()
     var questionResult: QuestionResult = QuestionResult.Answered
@@ -780,16 +798,19 @@ class FakeWorkspace(
 
     override suspend fun answerPermission(requestId: String, agentId: AgentId?, optionId: String?): PermissionResult {
         answers += requestId to optionId
-        return PermissionResult.Answered
+        replies?.await()
+        return permissionResult
     }
 
     override suspend fun answerQuestion(questionId: String, agentId: AgentId?, values: List<String>?): QuestionResult {
         questionAnswers += questionId to values
+        replies?.await()
         return questionResult
     }
 
     override suspend fun respondElicitation(requestId: String, agentId: AgentId, reply: ElicitationReply): ElicitationResult {
         elicitationReplies += requestId to reply
+        replies?.await()
         return elicitationResult
     }
 
