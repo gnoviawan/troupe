@@ -55,6 +55,8 @@ pub(super) fn section(s: &State, t: &'static Tokens, m: &CrewMemberView, quiet: 
     } else {
         format!("Turn one off and {name} asks again.")
     };
+    // Over the list once, because it holds for each of them.
+    let note = if count.is_empty() { note } else { format!("These count in your chat and in every group. {note}") };
     let all = button(t, "crew-own-all", &s.app_words("Open Approvals"), phone, false, State::open_crew_approvals);
     rows.push(form_rows::line(t, "Everyone's rules, and what always asks", phone).key("crew-own-link").child(all));
     Some(part(
