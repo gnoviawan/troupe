@@ -1,7 +1,9 @@
 package dev.usetroupe.android.feature.chat.work
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -73,8 +75,8 @@ class TurnHeaderLinesTest {
         var failures by mutableStateOf(20)
         composeRule.setContent {
             TroupeTheme(dark = true, reducedMotion = true) {
-                Box(Modifier.requiredWidth(270.dp)) {
-                    TurnHeaderLines(failures, trailingOptional = false, time = { Text("Worked for 1h 40m 12s", maxLines = 1) }, summary = {}, trailing = {})
+                Box(Modifier.requiredWidth(240.dp)) {
+                    TurnHeaderLines(failures, trailingOptional = false, time = { Spacer(Modifier.size(120.dp, 24.dp)) }, summary = {}, trailing = {})
                 }
             }
         }
