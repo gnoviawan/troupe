@@ -1,8 +1,10 @@
 //! A crew change, or a chat that took a turn, while the store cannot save.
 //! The clock stands still while anything can run, so a short sleep is enough
-//! for all of it.
+//! for all of it. And the chats of a group that is deleted, on a host that
+//! saves its chats.
 
 use super::*;
+use crate::acp::session_persistence::UNASSIGNED_PROJECT_ID;
 
 const A_MOMENT: Duration = Duration::from_millis(5);
 
@@ -74,4 +76,80 @@ async fn a_chat_that_could_not_be_saved_is_saved_with_the_end() {
     assert_eq!(done.state, TurnState::Done);
     assert_eq!(done.chat_id, Some(chat_of("ana")));
     assert_eq!(done.chat_turn_id, Some(chat_turn_id(&turn.id)));
+}
+
+const FOR_GROUP: &str = "ana-launch-chat";
+
+/// Ana works in a saved chat of her own for the group. The queue is closed.
+async fn with_a_chat_for_the_group() -> (Host, Arc<SessionPersistence>) {
+    let dir = tempfile::tempdir().unwrap();
+    let crew = crew(dir.path(), &["ana"], Some("ana"));
+    crew.chat_in_group("ana", GROUP, FOR_GROUP);
+    let saved = SessionPersistence::open(dir.path().join("sessions"));
+    let saved = saved.await.unwrap();
+    let chat = SessionRegistration {
+        session_id: FOR_GROUP.to_string(),
+        runtime_agent_id: Some(agent_of("ana").0),
+        project_id: Some(UNASSIGNED_PROJECT_ID.to_string()),
+        cwd: dir.path().to_path_buf(),
+        ..Default::default()
+    };
+    let home = dir.path().to_path_buf();
+    saved.register_home_session(chat, home).await.unwrap();
+    let host = with_closed_queue(dir, crew, Some(Arc::clone(&saved)), Box::new(|_| None));
+    (host, saved)
+}
+
+async fn until_deleted(crew: &CrewStore, saved: &SessionPersistence) {
+    let began = std::time::Instant::now();
+    while crew.member_of_chat(FOR_GROUP).is_some() {
+        assert!(began.elapsed() < ROUND * 2 / 3, "the chat is still there");
+        tokio::time::sleep(A_MOMENT).await;
+    }
+    assert!(saved.metadata(FOR_GROUP).is_err(), "deleted before its row");
+    assert!(crew.state().place_chats.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_group_is_deleted_at_once_and_its_chats_after_that() {
+    let (host, saved) = with_a_chat_for_the_group().await;
+    let (running, _never, runs) = hold();
+    let agent = agent_of("ana");
+    host.acp
+        .install_scripted_agent(agent.clone(), FOR_GROUP, vec![running]);
+    let blocks = vec![ContentBlock::Text(TextContent::new("Go"))];
+    let chat = SessionId(FOR_GROUP.to_string());
+    let started = host.acp.start_prompt(&agent, chat, blocks, None, None);
+    let _turn = started.await.unwrap();
+    runs.await.unwrap();
+
+    // Nothing deletes yet, as when the host is busy: the save is all it takes,
+    // and the turn that still runs is known as Ana's.
+    host.crew.delete_group(GROUP).unwrap();
+    assert!(host.crew.state().group(GROUP).is_none());
+    assert!(saved.metadata(FOR_GROUP).is_ok());
+    assert!(host.crew.member_working_in(FOR_GROUP).is_some());
+    assert!(host.crew.asks_for_its_place(FOR_GROUP));
+
+    host.engine.start_queue(&tokio::runtime::Handle::current());
+    until_deleted(&host.crew, &saved).await;
+    assert!(host.acp.list_agents().is_empty(), "its agent was stopped");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_that_stopped_while_it_deleted_goes_on_with_it() {
+    let (host, saved) = with_a_chat_for_the_group().await;
+    host.crew.delete_group(GROUP).unwrap();
+    let Host { dir, .. } = host;
+
+    let crew = Arc::new(CrewStore::open(dir.path()));
+    assert!(crew.member_of_chat(FOR_GROUP).is_some());
+    let host = start(dir, Arc::clone(&crew), Some(Arc::clone(&saved)));
+    until_deleted(&crew, &saved).await;
+
+    // Deleted, and stopped before the row was taken out.
+    host.crew.upsert_group(group(&["ana"], None)).unwrap();
+    host.crew.chat_in_group("ana", GROUP, FOR_GROUP);
+    host.crew.delete_group(GROUP).unwrap();
+    until_deleted(&crew, &saved).await;
 }

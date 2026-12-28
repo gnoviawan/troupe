@@ -346,19 +346,8 @@ async fn all_work_keeps_the_rule_of_the_turn_that_began_it() {
         .let_go(MEMBER)
         .expect("let go");
     assert_eq!(room.helper_acts(&helper).await, asks(&group));
-    let asked = room.member.asked.0.lock().len();
-    let acp = room.member.acp.clone();
-    let started = acp.start_prompt(
-        &own_helper.0,
-        own_helper.1.clone(),
-        said("edit"),
-        None,
-        None,
-    );
-    let started = started.await.expect("helper turn");
-    let ended = tokio::time::timeout(Duration::from_secs(30), acp.wait_prompt(started)).await;
-    assert_eq!(ended.expect("not asked"), Ok(StopReason::EndTurn));
-    assert_eq!(room.member.asked.0.lock().len(), asked);
+    // Nobody's policy is left for it, so its own profile does not count either.
+    assert_eq!(room.helper_acts(&own_helper).await, asks("own-1"));
 
     for agent in [
         &room.member.agent,

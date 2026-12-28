@@ -637,6 +637,67 @@ fn the_view_says_how_much_each_member_asks_in_an_asking_group() {
     );
 }
 
+/// A member has a chat of its own and one for its group. What the host saw in
+/// one of them says nothing about the other.
+#[test]
+fn what_a_member_does_for_a_group_does_not_change_what_its_own_chat_says() {
+    let mut ana = test_member("ana");
+    ana.created_at = 7;
+    ana.chat_id = Some("own".into());
+    let shop: CrewGroup =
+        serde_json::from_value(json!({ "id": "shop", "name": "Shop", "members": ["ana"] }))
+            .unwrap();
+    let mut state = CrewState {
+        members: vec![ana],
+        groups: vec![shop],
+        ..CrewState::default()
+    };
+    let asking = Asking::default();
+    let saw = |chat: &str, for_group: bool, mode: &str| {
+        let asks = asks(AskLevel::Some, mode);
+        let seen = Seen { chosen: None, asks };
+        asking.note(chat, for_group, seen);
+    };
+    let modes = |state: &CrewState| {
+        let view = asking.view(state);
+        let own = view.members["ana"].mode.clone();
+        (own, view.groups["shop"]["ana"].mode.clone())
+    };
+    saw("own", false, "own-turn");
+    saw("own", true, "group-turn");
+    let seen = |own: &str, group: &str| (own.to_string(), group.to_string());
+    assert_eq!(modes(&state), seen("own-turn", "group-turn"));
+
+    state.place_chats.push(crate::crew::place::PlaceChat {
+        chat_id: "for-shop".into(),
+        member_id: "ana".into(),
+        hire: 7,
+        place: Place::Group { id: "shop".into() },
+        opened_at: 1,
+        ended_at: None,
+        gone: false,
+    });
+    saw("for-shop", true, "shop-turn");
+    assert_eq!(modes(&state), seen("own-turn", "shop-turn"));
+    asking.forget("for-shop");
+    assert_ne!(modes(&state).1, "group-turn", "that was another chat");
+
+    state.members[0].approvals = SubagentApprovals::AllowAll;
+    let not_set = |mode: &str| NotSet {
+        mode: None,
+        wanted: mode.to_string(),
+    };
+    asking.note_not_set("for-shop", Some(not_set("plan")));
+    asking.note_hooks("for-shop", true);
+    let view = asking.view(&state);
+    assert!(view.own_mode_not_set.is_empty() && view.hooks_still_off.is_empty());
+    asking.note_not_set("own", Some(not_set("edit")));
+    asking.note_hooks("own", true);
+    let view = asking.view(&state);
+    assert_eq!(view.own_mode_not_set["ana"], not_set("edit"));
+    assert_eq!(view.hooks_still_off, ["ana"]);
+}
+
 /// No mode of OpenCode asks about commands, so the member does not run, also
 /// when one is chosen: a hire may have copied it from a sub-agent profile.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
