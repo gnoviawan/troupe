@@ -1,0 +1,44 @@
+# A connector switched in a chat that keeps its old list, in dark and light. This phone starts the chat, since it
+# knows the connectors of its own chats only. The computer's list is as before at the end.
+appId: ${APP_ID}
+---
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=dark
+- runFlow:
+    file: tour-restart.yaml
+- runFlow:
+    file: tour-compose.yaml
+- tapOn: "Start a task"
+- inputText: "Add dark mode to settings."
+- tapOn: "Start chat"
+- extendedWaitUntil:
+    visible: "(?s).*Settings has a theme switch.*"
+    timeout: 60000
+- tapOn: "Add to chat"
+- tapOn: "Connectors"
+- extendedWaitUntil:
+    visible: "(?s)This chat uses the ones that are on\\..*"
+    timeout: 20000
+- tapOn: "Notion"
+- extendedWaitUntil:
+    visible: "This chat keeps the old list until it restarts."
+    timeout: 20000
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: p-restart-dark
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=light
+- extendedWaitUntil:
+    visible: "This chat keeps the old list until it restarts."
+    timeout: 20000
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: p-restart-light
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /tour/connectors

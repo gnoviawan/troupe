@@ -22,3 +22,6 @@ onFlowComplete:
     file: common/tour-chats-screens.yaml
     env:
       THEME: light
+- runFlow:
+    file: common/tour-old-list.yaml
+    optional: true

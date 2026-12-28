@@ -50,30 +50,6 @@ appId: ${APP_ID}
           timeout: 3000
       - takeScreenshot: p-skills-${THEME}
 - runFlow:
-    label: p-restart
-    optional: true
-    commands:
-      - runFlow:
-          file: tour-restart.yaml
-      - runFlow:
-          file: tour-chat.yaml
-          env:
-            TITLE: Add dark mode to settings
-            SAYS: Settings has a theme switch
-      - tapOn: "Add to chat"
-      - tapOn: "Connectors"
-      - extendedWaitUntil:
-          visible: "Notion"
-          timeout: 15000
-      - tapOn: "Notion"
-      - extendedWaitUntil:
-          visible: "This chat keeps the old list until it restarts."
-          timeout: 20000
-      - waitForAnimationToEnd:
-          timeout: 3000
-      - takeScreenshot: p-restart-${THEME}
-      - tapOn: "Notion"
-- runFlow:
     label: c-work t-work
     optional: true
     commands:

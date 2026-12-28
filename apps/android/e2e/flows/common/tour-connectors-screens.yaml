@@ -125,17 +125,22 @@ appId: ${APP_ID}
           timeout: 15000
       - tapOn: "(?s)Locked.*"
       - extendedWaitUntil:
-          visible: "Locked wants you to sign in\\."
+          visible: "Locked wants you to sign in\\.|(?s).*cannot say how a connector does.*"
           timeout: 30000
-      - waitForAnimationToEnd:
-          timeout: 3000
-      - takeScreenshot: s-conn2-${THEME}
-      - tapOn: "Sign in to Locked"
+      # A server from before #3684 has no sign-in for a phone. V31's own pictures stand in then.
       - runFlow:
-          file: provider-page.yaml
-      - waitForAnimationToEnd:
-          timeout: 3000
-      - takeScreenshot: s-signin-${THEME}
+          when:
+            visible: "Locked wants you to sign in\\."
+          commands:
+            - waitForAnimationToEnd:
+                timeout: 3000
+            - takeScreenshot: s-conn2-${THEME}
+            - tapOn: "Sign in to Locked"
+            - runFlow:
+                file: provider-page.yaml
+            - waitForAnimationToEnd:
+                timeout: 3000
+            - takeScreenshot: s-signin-${THEME}
 - runScript:
     file: ../scripts/control.js
     env:

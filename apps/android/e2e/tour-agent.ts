@@ -2,7 +2,8 @@
  * The agent behind the `tour-*` flows. It speaks ACP on stdin and stdout like
  * `tests/e2e/fake-longrun-agent.ts`, but plays the chats of `tour-world.ts`: a prompt `[TOUR:<id>]`
  * runs the steps of that chat. The person's own words go to the host as `displayContent`, so the
- * marker is not in the picture. Any other prompt gets one short reply.
+ * marker is not in the picture. A chat started on the phone has no marker: it plays the chat whose first
+ * words it repeats, and any other prompt gets one short reply.
  *
  * Env TOUR_AGENT: claude, codex or gemini, whose models it lists.
  */
@@ -37,6 +38,10 @@ function request(method: string, params: Json): Promise<Message> {
 const turns = new Map<string, Message['id']>()
 const picks = new Map<string, Record<string, string>>()
 const troupe = new Map<string, Program>()
+
+/** The last plan of each chat, sent again while it works. */
+const plans = new Map<string, Fields>()
+const PLAN_AGAIN_MS = 5_000
 
 const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-')
 
@@ -205,14 +210,16 @@ async function run(sessionId: string, step: Step): Promise<void> {
   } else if ('edits' in step) {
     for (const edit of step.edits) showEdit(sessionId, edit)
   } else if ('plan' in step) {
-    update(sessionId, {
+    const plan: Fields = {
       sessionUpdate: 'plan',
       entries: step.plan.map((content, i) => ({
         content,
         priority: 'medium',
         status: i < step.at ? 'completed' : i === step.at ? 'in_progress' : 'pending'
       }))
-    })
+    }
+    plans.set(sessionId, plan)
+    update(sessionId, plan)
   } else if ('usage' in step) {
     update(sessionId, { sessionUpdate: 'usage_update', used: step.usage, size: 200_000 })
   } else if ('command' in step) {
@@ -279,9 +286,13 @@ async function run(sessionId: string, step: Step): Promise<void> {
     const json = JSON.stringify({ mcpServers: { [name]: { type: 'http', url } } })
     await callTroupe(sessionId, 'mcp_install', { source: { kind: 'import', json } })
   } else if ('work' in step) {
+    // The host does not store a plan, so a phone that opens the chat later sees only one that comes then.
+    if (plans.has(sessionId))
+      setInterval(() => update(sessionId, plans.get(sessionId)!), PLAN_AGAIN_MS)
     await new Promise(() => {})
   } else {
-    write({ id: turns.get(sessionId) ?? null, error: { code: -32000, message: step.crash } })
+    // -32000 would say that the agent wants a sign-in.
+    write({ id: turns.get(sessionId) ?? null, error: { code: -32603, message: step.crash } })
     turns.delete(sessionId)
     // The host calls a chat failed when its agent ended with an error.
     setTimeout(() => process.exit(1), 500)
@@ -339,7 +350,8 @@ function handle({ id, method, params, result, error }: Message): void {
       break
     case 'session/prompt': {
       const text = JSON.stringify(p.prompt)
-      const chat = CHATS[/\[TOUR:(\w+)\]/.exec(text)?.[1] ?? '']
+      const marked = CHATS[/\[TOUR:(\w+)\]/.exec(text)?.[1] ?? '']
+      const chat = marked ?? Object.values(CHATS).find(({ you }) => text.includes(you))
       turns.set(sessionId, id)
       const steps = chat?.steps ?? [{ say: 'Done. The change is small and the tests pass.' }]
       play(sessionId, steps).catch((failure) => {

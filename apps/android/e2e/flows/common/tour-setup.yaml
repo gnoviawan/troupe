@@ -1,5 +1,6 @@
-# Before a tour: STAGE of the mockup's data on the server, then a paired app whose theme follows the phone.
-# The data comes first, since the phone keeps the name the computer has when they pair.
+# Before a tour: STAGE of the mockup's data on the server, then a fresh app, paired, whose theme follows the
+# phone. Fresh, since the seed deletes the chat that an earlier tour left open. The data comes first, since the
+# phone keeps the name the computer has when they pair.
 appId: ${APP_ID}
 ---
 - runScript:
@@ -10,15 +11,9 @@ appId: ${APP_ID}
     file: ../scripts/control.js
     env:
       PATH_AND_QUERY: /phone?do=clock24
-- runFlow: workspace.yaml
+- runFlow: paired.yaml
 - runFlow: open-settings.yaml
-# The second tour of a run finds System picked already.
-- scrollUntilVisible:
-    element: "Appearance.*"
-    direction: DOWN
 - runFlow:
-    when:
-      notVisible: "System"
     file: pick-theme.yaml
     env:
       THEME: System
