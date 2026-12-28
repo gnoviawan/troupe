@@ -155,7 +155,7 @@ pub fn group_approval_scene(s: &mut State) {
 }
 
 /// `--scene crew-group-waiting`: one member writes. The others wait: for Raka, who works in another
-/// group, for Mia, who works where the reader is not told, and for a free place.
+/// group, for Mia, who works where the reader is not told, and for one of six other jobs.
 pub fn group_waiting_scene(s: &mut State) {
     let queued = |waits: Value| {
         let mut turn = json!({"state": "queued", "waiting": "busy", "startedAt": null, "finishedAt": null});
@@ -172,6 +172,24 @@ pub fn group_waiting_scene(s: &mut State) {
         turn(5, "t-bima", "Bima", &full),
     ];
     show(s, &entries, 1);
+}
+
+/// `--scene crew-group-waiting-answer`: Raka waits for the person's answer in another group, and Mia
+/// for one in her own chat.
+pub fn group_waiting_answer_scene(s: &mut State) {
+    group_waiting_scene(s);
+    let mut members = json!(s.crew.members);
+    let raka = members.as_array_mut().expect("members").iter_mut().find(|m| m["id"] == "raka").expect("Raka");
+    raka["chats"] = json!([{"chatId": "launch-raka", "place": {"kind": "group", "id": "launch"}, "ended": false}]);
+    let groups = super::group_scenes::groups();
+    s.crew.apply_watch(json!({"members": members, "groups": groups})).expect("scene crew");
+    let mia = json!({
+        "state": "queued", "waiting": "busy", "startedAt": null, "finishedAt": null, "waitsFor": {"place": {"kind": "personal"}},
+    });
+    let entries = [turn(6, "t-mia", "Mia", &mia)];
+    s.crew_room_watched("group:shop-team", &json!({"groupId": "shop-team", "entries": entries}), true);
+    let waits = json!({"busy": true, "needsYou": true, "unread": false});
+    s.rail.live.activity.replace(json!({"sessions": {"launch-raka": waits, "crew-mia": waits}})).expect("scene activity");
 }
 
 /// The words so far of turns that run, as the host sends them.

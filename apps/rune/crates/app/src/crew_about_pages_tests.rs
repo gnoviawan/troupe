@@ -101,7 +101,7 @@ fn the_brain_names_the_ai_its_model_and_the_sign_in() {
 
 #[test]
 fn the_brain_and_the_apps_say_from_when_a_change_counts() {
-    let everywhere = "Counts from Mia's next answer, in every chat.";
+    let everywhere = "What you change here counts from Mia's next answer, in every chat.";
     for size in [DESKTOP, PHONE] {
         for scene in [crew::about_brain_scene as Scene, crew::about_abilities_scene] {
             assert!(says(&show(scene, size), everywhere), "at {size:?}");
@@ -109,6 +109,38 @@ fn the_brain_and_the_apps_say_from_when_a_change_counts() {
         let rt = show(crew::about_brain_other_ai_scene, size);
         assert!(!says(&rt, everywhere));
         assert!(says(&rt, "Groups use this one from Mia's next answer. Mia's own chat stays with Second assistant."), "at {size:?}");
+    }
+}
+
+fn promises_every_chat(rt: &Runtime<State>) -> bool {
+    on_page(rt).iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains("every chat")))
+}
+
+#[test]
+fn an_own_chat_on_an_ai_nobody_knows_promises_no_more_than_the_next_answer() {
+    let mut s = State::default();
+    crew::about_brain_scene(&mut s);
+    s.session.composer.namespaces.remove("crew-mia");
+    let rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "What you change here counts from Mia's next answer."));
+    assert!(!promises_every_chat(&rt));
+}
+
+/// Its Troupe gives what is picked only to the chats that start later.
+#[test]
+fn an_older_computer_is_not_said_to_change_every_chat() {
+    for (draw, words) in [
+        (crew::about_brain_scene as Scene, "The AI that does Mia's thinking. Switch any time: Mia keeps the job, apps and memory."),
+        (crew::about_abilities_scene, "Mia can only use the apps switched on here."),
+    ] {
+        let mut s = State::default();
+        draw(&mut s);
+        for m in &mut s.crew.members {
+            m.rest.remove(model::crew::ONE_AT_A_TIME);
+        }
+        let rt = runtime_with(s, DESKTOP);
+        assert!(says(&rt, words), "{words}");
+        assert!(!promises_every_chat(&rt), "{words}");
     }
 }
 
@@ -249,7 +281,8 @@ fn one_thing_at_a_time_is_switched_with_all_else_kept() {
     for size in [DESKTOP, PHONE] {
         for on in [false, true] {
             let mut rt = runtime_with(abilities(&json!(on)), size);
-            assert!(says(&rt, "What you write in Mia's own chat never waits."));
+            assert!(says(&rt, "Finish one job before the next"));
+            assert!(says(&rt, "What you write in Mia's own chat doesn't wait for work elsewhere."));
             tap(&mut rt, "crew-about-one-thing-switch");
             let sent = upserts(&rt.state);
             assert_eq!(sent.len(), 1, "{size:?}");

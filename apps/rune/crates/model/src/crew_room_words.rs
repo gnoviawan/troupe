@@ -1,5 +1,7 @@
 //! What a group's turns read as, in plain words. A value this app does not know has words too.
 
+use std::ops::Range;
+
 use troupe_protocol::ws::CrewPlace;
 
 use crate::crew_rooms::{Cause, Turn, TurnState, Waiting, WaitsFor};
@@ -34,38 +36,77 @@ pub fn below_words(asked: &Turn, turn: &Turn, needs: bool) -> String {
     }
 }
 
-/// Why a queued turn has not started. `group` is the name of the group with an id, None for one that
-/// is gone, and `member_paused` says that the member is paused, not only the crew.
-#[must_use]
-pub fn waiting_words<'a>(turn: &Turn, group: impl Fn(&str) -> Option<&'a str>, member_paused: bool) -> String {
-    let name = &turn.member_name;
-    match (&turn.waiting, &turn.waits_for) {
-        (Some(Waiting::Paused), _) if member_paused => format!("Waiting, {name} is paused."),
-        (Some(Waiting::Paused), _) => "Waiting, the crew is paused.".to_owned(),
-        (_, Some(WaitsFor::Host)) => match turn.working {
-            Some(1) => "Waiting for a free place, 1 is working.".to_owned(),
-            Some(working) => format!("Waiting for a free place, {working} are working."),
-            None => "Waiting for a free place. Starts when another teammate is done.".to_owned(),
-        },
-        (_, Some(WaitsFor::Place(place))) => {
-            let works = place.as_ref().and_then(|place| works_in(turn, place, group));
-            format!("Waiting, {name} is {}.", works.unwrap_or_else(|| "working in another chat".to_owned()))
-        }
-        // An older host does not say where.
-        (Some(Waiting::Busy), None) => format!("{name} is with another task. Starts after that."),
-        (Some(Waiting::Other) | None, None) => format!("{name} is next."),
+/// Why a queued turn has not started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitingWords {
+    pub words: String,
+    /// The other group the member is busy in: its id, and where its name stands in `words`.
+    pub way: Option<(String, Range<usize>)>,
+}
+
+impl From<String> for WaitingWords {
+    fn from(words: String) -> Self {
+        Self { words, way: None }
     }
 }
 
-/// What the member of `turn` is on in `place`; None for a group that is gone.
-fn works_in<'a>(turn: &Turn, place: &CrewPlace, group: impl Fn(&str) -> Option<&'a str>) -> Option<String> {
-    Some(match place {
-        CrewPlace::Group { id } if turn.group_id.as_ref() == Some(id) => "still on something here".to_owned(),
-        CrewPlace::Group { id } => format!("working in {}", group(id)?),
-        CrewPlace::Personal => "working in the chat with you".to_owned(),
-        CrewPlace::Teammates => "working for a teammate".to_owned(),
-        CrewPlace::Initiative => "working on an idea".to_owned(),
-    })
+/// What this client knows about the member of a queued turn.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Waiter {
+    /// The member is paused, not only the crew.
+    pub paused: bool,
+    /// A chat of theirs, where the turn says they are busy, waits for the user's answer.
+    pub needs_you: bool,
+}
+
+/// Why a queued turn has not started. `group` is the name of the group with an id, None for one that
+/// is gone.
+#[must_use]
+pub fn waiting_words<'a>(turn: &Turn, group: impl Fn(&str) -> Option<&'a str>, member: Waiter) -> WaitingWords {
+    let name = &turn.member_name;
+    match (&turn.waiting, &turn.waits_for) {
+        (Some(Waiting::Paused), _) if member.paused => format!("Waiting, {name} is paused.").into(),
+        (Some(Waiting::Paused), _) => "Waiting, the crew is paused.".to_owned().into(),
+        (_, Some(WaitsFor::Host)) => full_words(turn.working).into(),
+        (_, Some(WaitsFor::Place(place))) => busy_words(turn, place.as_ref(), group, member.needs_you),
+        // An older host does not say where. A newer one says nothing more when the member's chat for
+        // this very place can't take a turn yet.
+        (Some(Waiting::Busy), None) => format!("{name} is on another job. Starts after that.").into(),
+        (Some(Waiting::Other) | None, None) => format!("{name} is next.").into(),
+    }
+}
+
+/// The computer runs `jobs` turns, and no more at once. None on an older host.
+fn full_words(jobs: Option<u32>) -> String {
+    match jobs {
+        Some(1) => "Waiting, 1 job runs already. Starts when it is done.".to_owned(),
+        Some(jobs) if jobs > 1 => format!("Waiting, {jobs} jobs run already. Starts when one is done."),
+        _ => "Waiting. Starts when another job is done.".to_owned(),
+    }
+}
+
+/// The member of `turn` is busy in `place`: None where the user is not told, and a group can be gone.
+fn busy_words<'a>(turn: &Turn, place: Option<&CrewPlace>, group: impl Fn(&str) -> Option<&'a str>, needs_you: bool) -> WaitingWords {
+    let name = &turn.member_name;
+    let (does, end) = if needs_you { ("needs your answer", " first.") } else { ("is working", ".") };
+    match place {
+        Some(CrewPlace::Group { id }) if turn.group_id.as_ref() == Some(id) => {
+            if needs_you {
+                return format!("Waiting, {name} needs your answer here first.").into();
+            }
+            format!("Waiting, {name} is still on something here.").into()
+        }
+        Some(CrewPlace::Group { id }) => {
+            let Some(group) = group(id) else { return format!("Waiting, {name} {does} in another chat{end}").into() };
+            let before = format!("Waiting, {name} {does} in ");
+            let at = before.len()..before.len() + group.len();
+            WaitingWords { words: format!("{before}{group}{end}"), way: Some((id.clone(), at)) }
+        }
+        Some(CrewPlace::Personal) => format!("Waiting, {name} {does} in the chat with you{end}").into(),
+        Some(CrewPlace::Teammates) if !needs_you => format!("Waiting, {name} is working for a teammate.").into(),
+        Some(CrewPlace::Initiative) if !needs_you => format!("Waiting, {name} is working on an idea.").into(),
+        _ => format!("Waiting, {name} {does} in another chat{end}").into(),
+    }
 }
 
 /// "Raka needs you", at the turn that waits, with [`state_word`]'s care for one that is done.
@@ -102,7 +143,7 @@ pub fn failure_words(turn: &Turn, asked_by: Option<AskedBy<'_>>) -> String {
         Some("not_in_group") => format!("{name} isn't in this group any more."),
         Some("group_deleted") => "This group was deleted.".to_owned(),
         Some("waited_too_long") => format!("{name} was busy for a whole day, so this never started."),
-        Some("no_free_place") => "No place got free for a whole day, so this never started.".to_owned(),
+        Some("no_free_place") => "Other jobs ran for a whole day, so this never started.".to_owned(),
         Some("still_working") if turn.group_id.is_some() => {
             format!("{name} is still working after 2 hours. The answer comes as a new message.")
         }

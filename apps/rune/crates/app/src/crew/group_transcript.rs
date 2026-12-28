@@ -274,7 +274,16 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .child(content)
         .thin_bar(t);
     let jump = s.session.chat.reader.is_away(&session).then(|| ui::chat::latest::scroll_to_latest::<State>(t, &session, 0));
-    el().key("crew-group-transcript").w_full().grow(1.0).min_h(0.0).child(list).children(jump)
+    let out = el().key("crew-group-transcript").w_full().grow(1.0).min_h(0.0).child(list).children(jump);
+    if !s.crew_ui.rooms.reads.is_opening(&group.id) {
+        return out;
+    }
+    let id = group.id.clone();
+    out.on_any_press(move |s: &mut State, _, p: rune::PointerEvent, _: &mut rune::Tx| {
+        if (0.0..=p.w).contains(&p.x) && (0.0..=p.h).contains(&p.y) {
+            s.crew_ui.rooms.reads.touch(&id);
+        }
+    })
 }
 
 /// The way to the page before this one, for a transcript too short to scroll and a read that failed.

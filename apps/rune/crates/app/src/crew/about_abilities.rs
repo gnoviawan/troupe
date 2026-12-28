@@ -29,6 +29,7 @@ fn locked(s: &State) -> bool {
 fn apps_section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
     let member_apps = crew::member_string_list(m, "mcpServers");
     let servers = &s.session.chat.acp.mcp_servers;
+    let counts = super::brain::counts_everywhere(m).unwrap_or_else(|| format!("{} can only use the apps switched on here.", m.name));
     let on = servers.iter().filter(|server| member_apps.iter().any(|id| id == crate::settings_mcp::id_of(server))).count();
     let meta = if on == 0 { String::new() } else { on.to_string() };
     part(
@@ -37,7 +38,7 @@ fn apps_section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) 
         "crew-about-apps",
         "Apps",
         &meta,
-        &super::brain::counts_everywhere(&m.name),
+        &counts,
         vec![apps_card(s, t, m, &member_apps, phone)],
     )
 }
@@ -153,11 +154,11 @@ fn teammates_section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: b
 /// For an app that takes one login: work elsewhere waits until the member is done.
 fn one_thing_section(s: &State, t: &'static Tokens, m: &CrewMemberView, on: bool, phone: bool) -> El {
     let (locked, name, member) = (locked(s), &m.name, m.id.clone());
-    let label = format!("{name} finishes one job before the next");
-    let toggle = Switch::new(on).label(label.clone()).disabled(locked).build(t).key("crew-about-one-thing-switch");
+    let label = "Finish one job before the next";
+    let toggle = Switch::new(on).label(label).disabled(locked).build(t).key("crew-about-one-thing-switch");
     let toggle = pressed(toggle, locked, move |s| s.set_member_field(&member, crew::ONE_AT_A_TIME, Value::from(!on)));
-    let row = shell("crew-about-one-thing-row", phone).child(words(t, &label, "", phone)).child(toggle);
-    let writes = format!("What you write in {name}'s own chat never waits.");
+    let row = shell("crew-about-one-thing-row", phone).child(words(t, label, "", phone)).child(toggle);
+    let writes = format!("What you write in {name}'s own chat doesn't wait for work elsewhere.");
     part(
         t,
         phone,

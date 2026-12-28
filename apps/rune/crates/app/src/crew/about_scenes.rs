@@ -29,6 +29,9 @@ fn mia(s: &mut State, tab: AboutTab) {
     s.crew.roles.insert("mia".into(), "Answers customers on WhatsApp. Asks before a refund, and never promises a delivery day.".into());
     let chat = json!({"sessionId": "crew-mia", "projectId": "__unassigned__", "title": "Mia", "lastActivityAt": 0.0, "cwd": HOME});
     s.session.chats.replace(vec![serde_json::from_value(chat).expect("scene chat")]);
+    for mia in s.crew.members.iter_mut().filter(|m| m.id == "mia") {
+        mia.rest.insert(ONE_AT_A_TIME.into(), json!(false));
+    }
     s.crew.enter(CrewPage::Member { id: "mia".into() });
     s.crew.member_chat = MemberChat::Open { member_id: "mia".into(), chat_id: "crew-mia".into() };
     s.open_crew_about("mia");
@@ -114,9 +117,6 @@ pub fn abilities_empty_scene(s: &mut State) {
     mia(s, AboutTab::Abilities);
     s.session.chat.acp.mcp_servers.clear();
     s.crew.members.retain(|m| m.id == "mia");
-    for mia in &mut s.crew.members {
-        mia.rest.insert(ONE_AT_A_TIME.into(), json!(false));
-    }
 }
 
 /// `--scene crew-about-job-full`: a job as long as it can be, which was just saved.

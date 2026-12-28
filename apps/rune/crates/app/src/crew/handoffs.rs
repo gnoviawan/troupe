@@ -8,8 +8,8 @@ use model::crew::{CrewPage, WorkspaceMode};
 use model::crew_groups::{CrewGroupView, asks_first};
 use model::crew_handoffs::{self, HandOffs, LISTED};
 use model::crew_requests::{Heard, unknown_command};
-use model::crew_room_words::{self as words, AskedBy};
-use model::crew_rooms::{Cause, Turn};
+use model::crew_room_words::{self as words, AskedBy, Waiter, WaitingWords};
+use model::crew_rooms::{Cause, Turn, WaitsFor};
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsError;
 
@@ -347,11 +347,15 @@ impl State {
         self.crew.groups.iter().find(|group| group.id == id)
     }
 
-    /// Why a turn has not started, with the group its member works in and whether they are paused.
-    pub(super) fn waiting_words(&self, turn: &Turn) -> String {
+    /// Why a turn has not started, with what is known of its member.
+    pub(super) fn waiting_words(&self, turn: &Turn) -> WaitingWords {
         let group = |id: &str| self.group_named(id).map(|group| group.name.as_str());
         let paused = self.crew.members.iter().any(|member| member.id == turn.member_id && member.paused);
-        words::waiting_words(turn, group, paused)
+        let needs_you = match &turn.waits_for {
+            Some(WaitsFor::Place(Some(place))) => self.crew.chats_at(&turn.member_id, place).any(|chat| self.chat_needs_you(chat, false)),
+            _ => false,
+        };
+        words::waiting_words(turn, group, Waiter { paused, needs_you })
     }
 
     /// Why a turn did not finish, with the settings that can be the reason.

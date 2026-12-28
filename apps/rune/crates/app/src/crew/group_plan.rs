@@ -180,13 +180,13 @@ fn opened(p: &Page, asked: &Turn) -> El {
     let state = progress(p, asked);
     let why = match asked.state {
         TurnState::Failed => Some(p.s.failure_words(asked)),
-        TurnState::Queued => Some(p.s.waiting_words(asked)),
         TurnState::Running if state.mark != Mark::Needs => Some(format!("{} is {}…", asked.member_name, super::group_turn::now(p, asked).what)),
         // Done, and somebody they asked is not.
         TurnState::Done if state.mark != Mark::Done => Some(format!("{}.", state.words)),
         _ => None,
     };
     let why = why.map(|why| text(why).key("why").font(p.body(400.0)).color(c.muted_foreground).wrap_anywhere());
+    let why = why.or_else(|| (asked.state == TurnState::Queued).then(|| row().key("why").w_full().child(super::waiting_row::line(p, asked))));
     let stop = (asked.open() && !p.locked)
         .then(|| super::group_turn::act(p, asked, Act::Stop, "Stop".to_owned(), ButtonVariant::Secondary));
     col()

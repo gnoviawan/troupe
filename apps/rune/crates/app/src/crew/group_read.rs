@@ -47,10 +47,20 @@ struct Sent {
 pub(crate) struct GroupReads {
     /// The host's marks. None for a group of a host that keeps none.
     marks: BTreeMap<String, Option<GroupRead>>,
+    /// The marks came over this link.
+    told: bool,
     /// The groups whose newest page came since they are watched.
     current: BTreeSet<String>,
     /// The talks on screen whose mark and page are here, and what was new in each.
     open: BTreeMap<String, Option<NewPart>>,
+    /// Those that were open when the link was replaced, until their page is here again.
+    again: BTreeSet<String>,
+    /// The talks that are drawn. One that was not is at its end when it comes.
+    drawn: BTreeSet<String>,
+    /// The talks somebody pressed on before they were open.
+    touched: BTreeSet<String>,
+    /// The talks that go to their line once they are drawn.
+    goes: BTreeSet<String>,
     /// Since when the end of a talk is in view.
     end_since: BTreeMap<String, f64>,
     sent: BTreeMap<String, Sent>,
@@ -60,6 +70,7 @@ impl GroupReads {
     /// A `groups` frame.
     pub fn told(&mut self, value: &Value) {
         self.marks = read_marks(value);
+        self.told = true;
     }
 
     /// The group is watched from here on. What is here of it can be old.
@@ -76,13 +87,17 @@ impl GroupReads {
         self.marks.remove(id);
         self.current.remove(id);
         self.open.remove(id);
+        self.again.remove(id);
+        self.goes.remove(id);
         self.sent.remove(id);
     }
 
     /// The link was replaced. What was not answered on the old one may not have arrived, so it
-    /// goes again on the new one.
+    /// goes again on the new one. An answer that came in between is new to who has the talk open.
     pub fn relink(&mut self) {
+        self.told = false;
         self.current.clear();
+        self.again.extend(self.open.keys().cloned());
         for sent in self.sent.values_mut().filter(|sent| sent.next == Next::Answer) {
             (sent.tries, sent.next) = (0, Next::Again(None));
         }
@@ -90,6 +105,24 @@ impl GroupReads {
 
     fn mark(&self, id: &str) -> Option<GroupRead> {
         self.marks.get(id).copied().flatten()
+    }
+
+    /// How far a group was read, once both that and its newest page came over this link. What this
+    /// window told the host counts before the host has it.
+    fn known(&self, id: &str) -> Option<GroupRead> {
+        let mark = self.mark(id).filter(|_| self.told && self.current.contains(id))?;
+        let sent = self.sent.get(id).map_or(0, |sent| sent.rev);
+        Some(GroupRead { read: mark.read.max(sent), ..mark })
+    }
+
+    /// The talk shows what is kept of it, and can still go to its line.
+    pub fn is_opening(&self, id: &str) -> bool {
+        !self.open.contains_key(id)
+    }
+
+    /// Somebody pressed on the talk, so it does not move under them.
+    pub fn touch(&mut self, id: &str) {
+        self.touched.insert(id.to_owned());
     }
 
     fn is_unread(&self, id: &str) -> bool {
@@ -141,46 +174,76 @@ impl State {
     /// Follows the groups on screen: where the new begins in each, and that they were read. The time
     /// is when to look again.
     pub(crate) fn crew_groups_read_tick(&mut self, now: f64, tx: &mut rune::Tx) -> (bool, Option<f64>) {
-        let (changed, opened) = self.groups_open_tick();
-        for id in opened {
+        let (changed, goes) = self.groups_open_tick();
+        for id in goes {
             // Instant, and never past the end: a new part that fits the screen shows there whole.
             tx.scroll_key_to(format!("{}/crew-talk-new", ui::chat::scroll_key(&crew_rooms::scope(&id))), TOP);
         }
         (changed, self.groups_seen_tick(now))
     }
 
-    /// Whether somebody looks at the talk of a group: nothing is over it, and the window is in front.
+    /// Whether somebody looks at the talk of a group: the window is in front, and nothing is over
+    /// the talk. The last view says whether a menu, a sheet or Settings is.
     fn group_looked_at(&self, id: &str) -> bool {
-        self.window_watched() && self.group_talk_on_screen(id)
+        self.window_watched() && !self.session.strips.overlay_drawn.get() && self.group_talk_on_screen(id)
     }
 
-    /// The talks that opened now with something new to go to.
-    fn groups_open_tick(&mut self) -> (bool, Vec<String>) {
+    /// Keeps the line of each talk on screen, and gives the talks that go to theirs now. Only one
+    /// that is at its end goes: who reads further up stays there.
+    fn groups_open_tick(&mut self) -> (bool, BTreeSet<String>) {
         let shown = self.groups_on_screen();
-        let mut changed = false;
-        let mut opened = Vec::new();
+        let mut changed = self.groups_drawn_tick(&shown);
         for id in &shown {
             let rooms = &self.crew_ui.rooms;
-            let (Some(mark), Some(group)) = (rooms.reads.mark(id), rooms.group(id)) else { continue };
-            if !rooms.reads.current.contains(id) {
-                continue;
-            }
+            let reads = &rooms.reads;
+            let (Some(mark), Some(group)) = (reads.known(id), rooms.group(id)) else { continue };
             let new = NewPart::of(&group.room, mark);
-            let next = match rooms.reads.open.get(id) {
-                None => {
-                    let shows = new.is_some_and(|part| part.begins(&super::group_transcript::reading(self, group)).is_some());
-                    opened.extend(shows.then(|| id.clone()));
-                    new
-                }
+            let at_end = !reads.drawn.contains(id) || !self.session.chat.reader.is_away(&crew_rooms::scope(id));
+            let again = reads.again.contains(id);
+            let open = reads.open.get(id).copied();
+            let line = open.flatten();
+            let next = match open {
+                None => new,
                 // Nobody looks, so the line goes to where the unread begins now.
                 Some(_) if new.is_some() && !self.group_looked_at(id) => new,
+                // Nobody saw it come. A line that somebody reads by stays.
+                Some(_) if new.is_some() && again && (at_end || line.is_none()) => new,
                 // It stays while the talk is open, until the person writes.
-                Some(line) => line.filter(|part| part.is_unanswered(&group.room)),
+                Some(_) => line.filter(|part| part.is_unanswered(&group.room)),
             };
-            changed |= self.crew_ui.rooms.reads.open.insert(id.clone(), next).flatten() != next;
+            let shows = next.is_some_and(|part| part.begins(&super::group_transcript::reading(self, group)).is_some());
+            let held = open.is_none() && reads.touched.contains(id);
+            let goes = shows && next != line && at_end && !held;
+            let reads = &mut self.crew_ui.rooms.reads;
+            reads.again.remove(id);
+            reads.open.insert(id.clone(), next);
+            changed |= next != line;
+            if goes {
+                // It is at another place in a moment, and is looked at from then on.
+                reads.end_since.remove(id);
+                reads.goes.insert(id.clone());
+            }
         }
-        self.crew_ui.rooms.reads.open.retain(|id, _| shown.contains(id));
-        (changed, opened)
+        let reads = &mut self.crew_ui.rooms.reads;
+        reads.open.retain(|id, _| shown.contains(id));
+        reads.again.retain(|id| shown.contains(id));
+        let goes = std::mem::take(&mut reads.goes).into_iter().filter(|id| shown.contains(id));
+        let (now, later): (BTreeSet<String>, BTreeSet<String>) = goes.partition(|id| reads.drawn.contains(id));
+        reads.goes = later;
+        (changed, now)
+    }
+
+    /// Notes which talks are drawn. One that comes on screen is at its end, wherever it was left.
+    fn groups_drawn_tick(&mut self, shown: &[String]) -> bool {
+        let drawn: BTreeSet<String> = shown.iter().filter(|id| self.group_talk_on_screen(id)).cloned().collect();
+        let reads = &mut self.crew_ui.rooms.reads;
+        let mut changed = false;
+        for id in drawn.difference(&reads.drawn) {
+            changed |= self.session.chat.reader.set_at_end(&crew_rooms::scope(id), true);
+            reads.touched.remove(id);
+        }
+        reads.drawn = drawn;
+        changed
     }
 
     /// Tells the host what was read: the talk is on screen, and its end has been in view.
@@ -190,8 +253,9 @@ impl State {
             return None;
         }
         let mut looked = self.groups_on_screen();
-        looked.retain(|id| self.group_looked_at(id) && self.crew_ui.rooms.reads.open.contains_key(id));
+        looked.retain(|id| self.group_looked_at(id));
         let reads = &mut self.crew_ui.rooms.reads;
+        looked.retain(|id| reads.open.contains_key(id) && !reads.again.contains(id));
         let marks = &reads.marks;
         reads.sent.retain(|id, sent| match sent.next {
             Next::Answer => true,

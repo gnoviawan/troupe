@@ -304,7 +304,8 @@ fn the_times_of_every_block_on_today_end_alike() {
     let ends = line[0] + line[2];
     assert!((ends - block[0] - block[2]).abs() < 0.5, "the row is as wide as its block: {line:?} in {block:?}");
     // The button takes a press from 8 pt around what is drawn.
-    assert!(more[0] + 8.0 >= ends && more[0] + more[2] <= DESKTOP.0, "its menu stands beside it: {more:?}");
+    // Edges land on whole pixels, each for itself, so the two can be 1 pt apart.
+    assert!(more[0] + 9.0 >= ends && more[0] + more[2] <= DESKTOP.0, "its menu stands beside it: {more:?}");
 }
 
 #[test]
