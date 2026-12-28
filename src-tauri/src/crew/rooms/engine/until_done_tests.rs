@@ -1,13 +1,13 @@
 //! `crew_until_done`: what starts, changes and ends a job, and what the host
 //! says of the proofs.
 
-use troupe_protocol::ws::{CrewWorkFound, CrewWorkState, CrewWorkWhy};
+use troupe_protocol::ws::{CrewWorkAnswer, CrewWorkFound, CrewWorkState, CrewWorkWhy};
 
 use super::*;
 use crate::acp::orchestrator::WAKE_TURN_PREFIX;
 use crate::crew::rooms::model::{NewTurn, TurnState};
 use crate::crew::rooms::store::Works;
-use crate::crew::rooms::works::{LastLook, TurnEnd, Wish, Work};
+use crate::crew::rooms::works::{LastLook, Press, TurnEnd, Wish, Work};
 use crate::crew::skills::Answering;
 use crate::web::sink::{AcpEvent, EventSink};
 
@@ -44,6 +44,8 @@ impl Crew {
 
     /// `chat` runs `turn` from here on. `said` is what the user wrote for it.
     fn runs(&mut self, chat: &str, turn: &str, origin: TurnOrigin, said: Option<&str>) {
+        // A press just before it is not in the same millisecond.
+        std::thread::sleep(Duration::from_millis(2));
         let sink = &self.host.engine.sink;
         sink.note_prompt_accepted(chat, Some(turn), origin);
         self.answering = Some(self.host.crew.answers(chat, Some(turn), None, said));
@@ -254,6 +256,48 @@ async fn one_word_stops_a_job_but_starts_none() {
     let stopped = crew.call(stop).unwrap().work;
     assert_eq!(stopped.state, CrewWorkState::Ended);
     assert_eq!(stopped.why, Some(CrewWorkWhy::Stopped));
+}
+
+/// The member may call again in the same answer, to repair a proof.
+#[tokio::test]
+async fn a_press_on_the_card_counts_for_the_rest_of_the_answer() {
+    let mut crew = Crew::new();
+    crew.asks("t1", ASKED);
+    for (said, answer) in [
+        (None, CrewWorkAnswer::No),
+        (Some(WORDS), CrewWorkAnswer::Stop),
+    ] {
+        let work = crew.call(call(said)).unwrap().work;
+        let press = Press {
+            work: &work.id,
+            rev: work.rev,
+            answer,
+            rounds: None,
+            command: None,
+        };
+        crew.host.engine.answer_work(&press).unwrap();
+        assert_eq!(crew.refusal(call(said)), "job_over");
+        assert_eq!(crew.refusal(call(Some(WORDS))), "job_over");
+        crew.asks("t2", ASKED);
+    }
+    // "Stop that, look for logos instead": the words end one and begin another.
+    let begun = crew.call(call(Some(WORDS))).unwrap().work;
+    let stop = UntilDone {
+        next: Wish::UserStopped,
+        ..call(Some(WORDS))
+    };
+    let stopped = crew.call(stop).unwrap().work;
+    assert_eq!(
+        (stopped.id, stopped.state),
+        (begun.id, CrewWorkState::Ended)
+    );
+    let logos = UntilDone {
+        goal: "Three logos".to_string(),
+        parts: vec![part("First logo", false, None)],
+        ..call(Some(WORDS))
+    };
+    let logos = crew.call(logos).unwrap().work;
+    assert_eq!(logos.state, CrewWorkState::Working);
 }
 
 #[tokio::test]

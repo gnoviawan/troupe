@@ -101,7 +101,8 @@ impl RoomsEngine {
         };
         let chat = told.chat.clone();
         let mut left_out = Vec::new();
-        let work = self.change_work(Works::Chat(&chat), |works, now| {
+        let since = Works::ChatSince(&chat, told.began_at);
+        let work = self.change_work(since, |works, now| {
             let (at, missing) = hear(works, told, &seat, now)?;
             left_out = missing;
             Ok(Some(at))

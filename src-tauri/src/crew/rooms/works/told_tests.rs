@@ -130,6 +130,26 @@ fn a_stop_in_words_leaves_the_parts_on_the_card() {
 }
 
 #[test]
+fn after_a_press_on_stop_the_same_turn_starts_and_offers_nothing() {
+    for why in [CrewWorkWhy::Stopped, CrewWorkWhy::Declined] {
+        let mut again = told(CHAT, "answer", by_words());
+        again.began_at = 5;
+        let mut works = vec![new_work(again.clone())];
+        works[0].end(why, 7);
+        assert_eq!(refusal(&works, again.clone()), WorkRefused::Over);
+        again.by = TurnBy::Person { words: None };
+        assert_eq!(refusal(&works, again), WorkRefused::Over);
+
+        // The person writes again.
+        let mut next = told(CHAT, "message", by_words());
+        next.began_at = 8;
+        call(&mut works, next).unwrap();
+        assert_eq!(works[0].why, Some(why));
+        assert_eq!(works[1].state, CrewWorkState::Working);
+    }
+}
+
+#[test]
 fn a_part_whose_proof_is_missing_is_not_done() {
     let mut told = offered("answer");
     told.parts[0].found = Some(CrewWorkFound::Missing);

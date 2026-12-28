@@ -163,8 +163,8 @@ impl Told {
     }
 }
 
-/// Changes `works`, all jobs of the chat that are not over, by one call.
-/// Answers which of them it was about, and the parts the member left out.
+/// Changes `works`, all jobs of the chat that are not over and those that ended
+/// since the turn began, by one call. Answers which of them it was about, and the parts the member left out.
 pub(super) fn hear(
     works: &mut Vec<Work>,
     told: Told,
@@ -180,7 +180,9 @@ pub(super) fn hear(
         let left_out = works[at].hear(told, now)?;
         return Ok((at, left_out));
     }
-    if told.by == TurnBy::Round {
+    // A button of the card answers for the whole turn.
+    let was_pressed = |work: &Work| work.was_ended_by_press(told.began_at);
+    if told.by == TurnBy::Round || works.iter().any(was_pressed) {
         return Err(WorkRefused::Over);
     }
     let words = told.words().cloned();
@@ -238,7 +240,7 @@ pub(super) fn hear(
         return Err(WorkRefused::NothingOpen);
     }
     for (other, old) in works.iter_mut().enumerate() {
-        if at != Some(other) {
+        if at != Some(other) && old.state != CrewWorkState::Ended {
             old.end(CrewWorkWhy::Replaced, now);
         }
     }
@@ -255,6 +257,14 @@ impl Work {
     /// Whether `goal` names this job.
     pub fn is_about(&self, goal: &str) -> bool {
         key(&self.goal) == key(goal)
+    }
+
+    /// Whether Stop or No thanks was pressed since `since` (epoch ms). A person
+    /// who said it in words may ask for another job in the same turn.
+    fn was_ended_by_press(&self, since: u64) -> bool {
+        matches!(self.why, Some(CrewWorkWhy::Stopped | CrewWorkWhy::Declined))
+            && self.wish != Some(Wish::UserStopped)
+            && self.ended_at.is_some_and(|at| at >= since)
     }
 
     /// Whether the person's words change this job, not another one: the call
@@ -284,6 +294,7 @@ impl Work {
         if told.next == Wish::UserStopped {
             // Whatever is in the list: what is done stays on the card.
             self.end(CrewWorkWhy::Stopped, now);
+            self.wish = Some(Wish::UserStopped);
             return Ok(Vec::new());
         }
         if told.parts.is_empty() {
