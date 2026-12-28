@@ -297,11 +297,6 @@ impl Picker {
         Some(self.app_now().map(|app| app.name.as_str()).or(self.known_as.as_deref()).unwrap_or(id))
     }
 
-    /// The check in words: "Search mail".
-    pub fn tool_name(&self) -> Option<String> {
-        self.tool.as_deref().map(readable)
-    }
-
     /// A tool of the app in words, with its raw name where another one reads the same.
     pub(super) fn label_of(&self, tool: &str) -> String {
         let words = readable(tool);

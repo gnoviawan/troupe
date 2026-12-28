@@ -190,6 +190,7 @@ fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, phone:
         &["Simple", "Detailed"],
         usize::from(s.crew.detailed),
     )
+    .page(&[])
     .build(t, "crew-mode", false, |s: &mut State, i| {
         s.crew.detailed = i == 1;
         s.persist_crew();

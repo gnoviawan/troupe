@@ -77,6 +77,7 @@ pub(super) fn rows(
         first.extend(d.details(menus));
         first.push(d.look());
         if picker.more {
+            more.extend(d.fault(Part::More).map(|fault| fault.pt(10.0)));
             more.extend(d.other_details(menus));
             more.push(d.paths(menus));
         }
@@ -561,8 +562,7 @@ impl Draw<'_> {
             .child(under(words).pt(10.0))
             .child(self.place(Place::List, "Which list", "messages", lists, menus))
             .child(self.place(Place::Key, "What tells items apart", "id", fields(keys), menus))
-            .child(self.place(Place::Time, "When it arrived", "received_at", arrived, menus))
-            .children(self.fault(Part::More));
+            .child(self.place(Place::Time, "When it arrived", "received_at", arrived, menus));
         if picker.paths_chosen() && !self.locked {
             out = out.child(under(self.button("crew-source-other-lists", "Look for other lists", move |s: &mut State| {
                 if let Some(picker) = (host.get)(s) {

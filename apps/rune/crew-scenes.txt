@@ -102,6 +102,7 @@ crew-routine-app-none
 crew-routine-app-sign-in
 crew-routine-changed
 crew-routine-custom
+crew-routine-delete
 crew-routine-late
 crew-routine-marker-detailed
 crew-routine-marker-simple
@@ -110,6 +111,7 @@ crew-routine-off
 crew-routine-once-failed
 crew-routine-panel
 crew-routine-proposal
+crew-routine-rename
 crew-routine-sign-in
 crew-routines
 crew-routines-empty

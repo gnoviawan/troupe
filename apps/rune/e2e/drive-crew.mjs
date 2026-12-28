@@ -1111,7 +1111,6 @@ async function run() {
     await poll('the routine dialog', { key: 'crew-routine-dialog' }, 10_000)
     await sleep(500)
     await typeInto('crew-routine-message', 'Tell me about the new order')
-    await clickKey('crew-routine-when')
     await clickKey('crew-routine-start/1')
     await openMenu('crew-source-app-pick', 'crew-source-app-menu')
     await clickKey('crew-source-app-item0')

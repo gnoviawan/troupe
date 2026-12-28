@@ -1624,6 +1624,8 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routines-paused", crew::routines_paused_scene),
             ("crew-routines-failing", crew::routines_failing_scene),
             ("crew-routine-new", crew::dialog_new_scene),
+            ("crew-routine-rename", crew::dialog_rename_scene),
+            ("crew-routine-delete", crew::routine_delete_scene),
             ("crew-routine-proposal", crew::dialog_proposal_scene),
             ("crew-routine-late", crew::dialog_late_scene),
             ("crew-routine-custom", crew::dialog_custom_scene),

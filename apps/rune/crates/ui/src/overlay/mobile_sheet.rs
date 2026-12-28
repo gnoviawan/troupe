@@ -125,6 +125,7 @@ pub struct MobileSheet {
     safe_bottom: f32,
     close: Option<Close>,
     back: Option<Box<dyn Fn(El) -> El>>,
+    corner: bool,
     on_drag: Option<Box<dyn FnOnce(El, f32) -> El>>,
 }
 
@@ -142,6 +143,7 @@ impl MobileSheet {
             safe_bottom: synced_safe_bottom(),
             close: None,
             back: None,
+            corner: false,
             on_drag: None,
         }
     }
@@ -209,6 +211,12 @@ impl MobileSheet {
         self
     }
 
+    /// An ✕ at the right of the header, for a sheet whose buttons have no Cancel.
+    pub fn close_button(mut self) -> Self {
+        self.corner = true;
+        self
+    }
+
     /// `window` is the window's size in points: the sheet is at most 85 % of its height.
     pub fn build(self, t: &Tokens, window: (f32, f32), layer: &mut Vec<El>) {
         let (Some(close), true) = (self.close, self.open) else { return };
@@ -270,6 +278,11 @@ impl MobileSheet {
                 None => button,
             };
         }
+        let corner = if self.corner {
+            Some(close.press(super::close_button(t, "Close", 44.0)))
+        } else {
+            (self.depth > 0).then(|| row().w(44.0).h(44.0))
+        };
         let header = col()
             .key("grab")
             .w_full()
@@ -281,11 +294,12 @@ impl MobileSheet {
                     .h(44.0)
                     .px(8.0)
                     .items_center()
-                    // A root view has no Back: its title gets the whole width (a pushed view
-                    // keeps the two 44-point columns that centre the title between them).
-                    .children((self.depth > 0).then_some(back))
+                    // A root view has no Back: its title gets the whole width (a pushed view, and
+                    // one with an ✕, keep the two 44-point columns that centre the title between
+                    // them).
+                    .children((self.depth > 0 || self.corner).then_some(back))
                     .child(row().grow(1.0).shrink().justify_center().child(text(self.title.clone()).key("title").font(sans(16.0, 500.0, 24.0)).color(c.foreground).truncate()))
-                    .children((self.depth > 0).then(|| row().w(44.0).h(44.0))),
+                    .children(corner),
             );
         let header = match self.on_drag {
             Some(f) => f(header, max_h),

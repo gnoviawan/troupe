@@ -144,7 +144,7 @@ fn header(s: &State, t: &'static Tokens, group: &CrewGroupView, side: bool, phon
         .single_line()
         .truncate()
         .min_w(0.0);
-    let modes = ui::Segmented::new("Transcript detail", &["Simple", "Detailed"], usize::from(s.crew.detailed)).build(
+    let modes = ui::Segmented::new("Transcript detail", &["Simple", "Detailed"], usize::from(s.crew.detailed)).page(&[]).build(
         t,
         "crew-mode",
         false,
