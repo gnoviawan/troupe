@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -26,8 +27,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeHairline
@@ -35,106 +36,76 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.core.design.sheet.SheetGroup
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.SheetSearchField
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
-import dev.usetroupe.android.feature.projects.shell.ShellText
 
 /**
- * The branch sheet (mockup `f-branch`): the current branch in the pick-one fill, Create branch (a
- * name field and Create and switch once open), Find a branch, then the local branches that match.
- * A tap switches. Remote branches are counted, not listed.
+ * The branch sheet: the current branch, Create branch (a name field and Create and switch once open),
+ * then the local branches; a tap switches. Remote branches are counted, not listed.
  */
 @Composable
-internal fun BranchSheet(sheet: BranchSheetUi, busy: GitBusy?, readOnly: Boolean, onEvent: (FilesEvent) -> Unit) {
-    val writable = !readOnly && busy == null
+internal fun BranchSheet(sheet: BranchSheetUi, busy: GitBusy?, off: String?, onEvent: (FilesEvent) -> Unit) {
+    val writable = off == null && busy == null
     TroupeMobileSheet(
         visible = true,
         onDismissRequest = { onEvent(FilesEvent.BranchSheet(false)) },
-        title = "Branch",
-        bodySpacing = 10.dp,
+        title = "Switch branch",
+        bodyPadding = PaddingValues(0.dp),
+        bodySpacing = 0.dp,
     ) {
-        sheet.current?.let { current ->
-            val switching: (@Composable () -> Unit)? = if (busy == GitBusy.Switching) {
-                { TroupeSpinner(size = 16.dp, tint = TroupeTheme.colors.mutedForeground) }
-            } else {
-                null
-            }
-            SheetGroup {
-                SheetRow(
-                    title = current,
-                    subtitle = listOfNotNull("Current", sheet.upstream).joinToString(" · "),
-                    icon = TroupeIcons.GitBranch,
-                    leading = switching,
-                    selected = true,
-                )
-            }
-        }
         if (sheet.creating) {
             CreateBranchForm(sheet = sheet, writable = writable, onEvent = onEvent)
         } else {
-            SheetGroup {
-                SheetRow(
-                    title = "Create branch",
-                    icon = TroupeIcons.Plus,
-                    enabled = writable,
-                    onClick = { onEvent(FilesEvent.StartCreateBranch(true)) },
-                )
-            }
+            SheetRow(
+                title = "Create branch",
+                icon = TroupeIcons.Plus,
+                enabled = writable,
+                reason = off,
+                onClick = { onEvent(FilesEvent.StartCreateBranch(true)) },
+            )
         }
         SheetSearchField(
             value = sheet.query,
             onValueChange = { onEvent(FilesEvent.BranchQuery(it)) },
             placeholder = "Find a branch",
             label = "Find a branch",
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
         if (sheet.loading) {
             Box(Modifier.fillMaxWidth().heightIn(min = 96.dp), contentAlignment = Alignment.Center) {
                 TroupeSpinner(size = 20.dp, tint = TroupeTheme.colors.mutedForeground)
             }
         } else {
-            BranchList(sheet = sheet, writable = writable, onEvent = onEvent)
+            BranchList(sheet = sheet, switching = busy == GitBusy.Switching, writable = writable, onEvent = onEvent)
         }
     }
 }
 
 @Composable
-private fun BranchList(sheet: BranchSheetUi, writable: Boolean, onEvent: (FilesEvent) -> Unit) {
-    val colors = TroupeTheme.colors
+private fun BranchList(sheet: BranchSheetUi, switching: Boolean, writable: Boolean, onEvent: (FilesEvent) -> Unit) {
     val query = sheet.query.trim()
-    val matches = sheet.local.filter { it != sheet.current && (query.isEmpty() || it.contains(query, ignoreCase = true)) }
-    when {
-        matches.isNotEmpty() -> SheetGroup(label = "Branches") {
-            matches.forEach { name ->
-                key(name) {
-                    SheetRow(
-                        title = name,
-                        icon = TroupeIcons.GitBranch,
-                        enabled = writable,
-                        onClick = { onEvent(FilesEvent.SwitchBranch(name)) },
-                    )
-                }
-            }
+    val current = sheet.current
+    val spinner: @Composable () -> Unit = { TroupeSpinner(size = 16.dp, tint = TroupeTheme.colors.mutedForeground) }
+    val matches = (listOfNotNull(current) + sheet.local.filter { it != current })
+        .filter { query.isEmpty() || it.contains(query, ignoreCase = true) }
+    matches.forEach { name ->
+        key(name) {
+            SheetRow(
+                title = name,
+                subtitle = sheet.upstream.takeIf { name == current },
+                icon = TroupeIcons.GitBranch,
+                leading = if (switching && name == current) spinner else null,
+                selected = name == current,
+                enabled = writable || name == current,
+                onClick = if (name == current) null else ({ onEvent(FilesEvent.SwitchBranch(name)) }),
+            )
         }
-        query.isNotEmpty() -> SheetNote("No branch matches \"$query\"")
     }
+    if (matches.isEmpty() && query.isNotEmpty()) RowNote("No branch matches \"$query\"")
     if (sheet.remoteCount > 0) {
-        SheetNote(
-            if (sheet.remoteCount == 1) "1 remote branch on the computer" else "${sheet.remoteCount} remote branches on the computer",
-        )
+        RowNote(if (sheet.remoteCount == 1) "1 remote branch on the computer" else "${sheet.remoteCount} remote branches on the computer")
     }
-}
-
-@Composable
-private fun SheetNote(text: String) {
-    Text(
-        text = text,
-        style = ShellText.meta,
-        color = TroupeTheme.colors.mutedForeground,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-    )
 }
 
 /** The open Create branch tile: a name field, focused on entry, and Create and switch. */
@@ -146,7 +117,7 @@ private fun CreateBranchForm(sheet: BranchSheetUi, writable: Boolean, onEvent: (
     val canCreate = writable && sheet.newName.isNotBlank()
     BackHandler { onEvent(FilesEvent.StartCreateBranch(false)) }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(
             Modifier
                 .fillMaxWidth()

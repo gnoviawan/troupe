@@ -1,23 +1,24 @@
 # U02: the shell. The app opens on Home (the Chats tab): the header (what it shows
-# and the computer), search, the avatar, the project chips, one chat list across projects, the composer and the tab
+# and the computer), search, the avatar, one chat list across projects, the composer and the tab
 # bar (Chats, Terminal, Files, GitHub). A chat opens full screen under its own top bar.
 # Pass screenshots:
 # - shell-home; tab-terminal (the Terminal tab, U07b, with its New terminal button),
 #   tab-files (the Files tab, U08), tab-github (the GitHub tab, U09); tab-chats (the Chats
 #   tab is Home again);
+# - search-words (words narrow the list), search-again (the next search starts empty);
 # - settings-avatar (the avatar opens Settings);
 # - needs-you (a chat waiting on a permission heads Home under "Needs you" and the Chats tab
 #   counts it), needs-you-open (its row opens the chat), needs-you-answered (its turn ended,
 #   it leaves the section);
-# - chip-beta (the beta-service chip hides the alpha-app chats), chip-alpha (and the other way
-#   round), chip-all;
+# - show-beta (the sheet behind the header picks beta-service, which hides the alpha-app chats),
+#   show-alpha (and the other way round), show-all;
 # - composer-agent (the composer's agent), composer-typed, composer-reply (Start chat opens
 #   the chat and the fake agent replies);
 # - back-chat (back from a chat returns to Home), back-tab (back on a stub tab returns to
 #   Chats), back-exit (back on Home leaves the app), back-relaunch (a relaunch comes back on the shell;
 #   a reopened last chat is left with Back).
 # The review video (U02-review.mp4, in the logs artifact) covers the tabs, Settings from the
-# avatar, the needs-you chat, the chips and the composer send.
+# avatar, the needs-you chat, the picks and the composer send.
 # The fixture makes a chat in beta-service and one left waiting on a permission. The flow
 # deletes them and its composer chat at the end, so the flows after it find Home as before.
 appId: ${APP_ID}
@@ -64,6 +65,39 @@ appId: ${APP_ID}
     timeout: 10000
 - takeScreenshot: tab-chats
 
+# Search: words narrow the list, and a second search some seconds later starts with an empty
+# field over every chat.
+- tapOn: "Search chats"
+- extendedWaitUntil:
+    visible: "Needs you"
+    timeout: 10000
+- inputText: "needs you"
+- extendedWaitUntil:
+    notVisible: "(?s).*U02 beta chat, .*"
+    timeout: 10000
+- assertVisible: "(?s).*U02 needs you, .*"
+- assertVisible: "Clear search"
+- takeScreenshot: search-words
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Search chats"
+    timeout: 10000
+- runScript:
+    file: scripts/wait.js
+    env:
+      SECONDS: 7
+- tapOn: "Search chats"
+- extendedWaitUntil:
+    visible: "(?s).*U02 beta chat, .*"
+    timeout: 10000
+- assertVisible: "(?s).*U02 needs you, .*"
+- assertNotVisible: "Clear search"
+- takeScreenshot: search-again
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Search chats"
+    timeout: 10000
+
 # Settings from the avatar, and back to Home.
 - tapOn: "Settings"
 - extendedWaitUntil:
@@ -75,8 +109,8 @@ appId: ${APP_ID}
     visible: "Search chats"
     timeout: 10000
 
-# Needs you: the fixture's chat waits on a permission. Its row heads Home and the Chats tab
-# counts it, and the row opens the chat on its permission card (the host restores the request
+# Needs you: the fixture's chat waits on a permission. It heads Home and the Chats tab
+# counts it, and its row opens the chat on its permission card (the host restores the request
 # on subscribe; the log does not carry it). Ending the turn releases the request: the card and
 # Cancel turn go, and the chat leaves the section.
 - extendedWaitUntil:
@@ -112,26 +146,35 @@ appId: ${APP_ID}
     timeout: 15000
 - takeScreenshot: needs-you-answered
 
-# Chips: a project chip lists only that project's chats (and makes it the active project),
-# All lists every chat. alpha-app goes last, so it stays the active project.
-- tapOn: "beta-service, \\d+ chats?"
+# The header's pick: a project lists only its chats (and becomes the active project), All chats
+# lists every chat. alpha-app goes last, so it stays the active project.
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: beta-service
 - extendedWaitUntil:
     visible: "(?s).*U02 beta chat, .*"
     timeout: 10000
 - assertNotVisible: "(?s).*Seeded chat from the fixture, .*"
-- takeScreenshot: chip-beta
-- tapOn: "alpha-app, \\d+ chats?"
+- takeScreenshot: show-beta
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
 - extendedWaitUntil:
     visible: "(?s).*Seeded chat from the fixture, .*"
     timeout: 10000
 - assertNotVisible: "(?s).*U02 beta chat, .*"
-- takeScreenshot: chip-alpha
-- tapOn: "All"
+- takeScreenshot: show-alpha
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: All chats
 - extendedWaitUntil:
     visible: "(?s).*U02 beta chat, .*"
     timeout: 10000
 - assertVisible: "(?s).*Seeded chat from the fixture, .*"
-- takeScreenshot: chip-all
+- takeScreenshot: show-all
 
 # The composer: Start chat opens the new chat full screen and the agent replies.
 - tapOn: "Start a task"

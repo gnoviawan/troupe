@@ -247,7 +247,7 @@ internal fun TerminalSessionContent(
             }
         }
         SessionSheets(state = state, onEvent = onEvent)
-        TerminalToast(state.toast) { events(TerminalSessionEvent.ToastShown) }
+        PageToast(state.toast, onShown = { events(TerminalSessionEvent.ToastShown) }, over = 64.dp)
     }
 }
 

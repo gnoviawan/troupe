@@ -75,6 +75,9 @@ data class ChatStart(
     /** Where the words typed in it wait until it has started. */
     val draftKey: DraftKey.Start get() = DraftKey.Start(hostId, id, chat.projectId?.value)
 
+    /** Where its message waits while the computer is away. Not [draftKey], which the chat's own field shows. */
+    val sentKey: DraftKey.Start get() = draftKey.copy(startId = "$id#sent")
+
     companion object {
         private const val PREFIX = "new:"
         private const val MAX_TITLE = 48

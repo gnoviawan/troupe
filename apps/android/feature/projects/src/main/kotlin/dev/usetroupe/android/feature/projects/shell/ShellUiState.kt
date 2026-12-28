@@ -5,10 +5,10 @@ import dev.usetroupe.android.core.design.AgentLogoSpec
 import java.util.Locale
 
 /*
- * The phone shell's state: the four tabs, Home (one chat list across projects), the project and
- * computer sheets, search and the chat actions. Plain immutable data, no Flows. The app's
- * ShellViewModel maps the session layer onto these types; [HomeLists] and [SearchResults] are pure
- * so tests and screenshots are deterministic.
+ * The phone shell's state: the four tabs, Home (one chat list across projects), the sheet behind
+ * the header, search and the chat actions. Plain immutable data, no Flows. The app's
+ * ShellViewModel maps the session layer onto these types. What Home lists is [HomeUi]; it and
+ * [SearchUi] are pure so tests and screenshots are deterministic.
  */
 
 /** The bottom tab bar, in order. Each tab keeps its own back stack. */
@@ -19,21 +19,18 @@ enum class Tab(val label: String) {
     GitHub("GitHub"),
 }
 
-/** A project as the shell shows it (chips, projects sheet, stub tab chip). */
+/** A project as the shell shows it. */
 @Immutable
 data class ProjectEntry(
     val id: String,
     val name: String,
     val color: ProjectColor = ProjectColor.Blue,
     val isCurrent: Boolean = false,
-    /** The host default: new clients start here. */
+    /** The default project: new devices start here. */
     val isDefault: Boolean = false,
     val archived: Boolean = false,
-    /** A pathless project cannot become the host default. */
+    /** A pathless project cannot become the default one. */
     val hasPath: Boolean = true,
-    val chatCount: Int = 0,
-    val workingCount: Int = 0,
-    val needsYouCount: Int = 0,
 ) {
     val letter: String get() = name.trim().take(1).uppercase(Locale.ROOT)
 }
@@ -62,7 +59,7 @@ data class HostEntry(
  */
 enum class RowStatus { NeedsYou, Working, Failed, Idle }
 
-/** Lines added and removed, when the row's source knows them (a subagent; not the chat list). */
+/** Lines added and removed. */
 @Immutable
 data class DiffStat(val added: Int, val removed: Int)
 
@@ -83,9 +80,13 @@ data class HomeChat(
     val updatedAt: Long = 0L,
     val agentName: String? = null,
     val agentLogo: AgentLogoSpec? = null,
+    val pinned: Boolean = false,
     /** The chat on screen. */
     val open: Boolean = false,
-    /** Out of Home and its counts; search lists it apart. */
+    /** The branch of the chat's own worktree. */
+    val branch: String? = null,
+    val model: String? = null,
+    /** Out of Home and its counts; search shows it under its own filter. */
     val archived: Boolean = false,
     val canRename: Boolean = true,
     val canDelete: Boolean = true,
@@ -100,39 +101,38 @@ data class HomeChat(
             else -> projectName
         }
 
+    /** It stands still until the user does something: a request, or a failure nobody read. */
+    val waits: Boolean get() = status == RowStatus.NeedsYou || (status == RowStatus.Failed && unread)
+
     companion object {
         const val NO_PROJECT: String = "No project"
     }
 }
 
-/**
- * What [ChatRow] draws. Home rows and, from U03, subagent rows share it: the subagent list fills
- * [diff] and a step line in [meta].
- */
+/** What [ChatRow] draws: a chat on Home and in search, and a subagent of a chat. */
 @Immutable
 data class ChatRowUi(
     val id: String,
     val title: String,
-    val agentName: String? = null,
-    val agentLogo: AgentLogoSpec? = null,
     val status: RowStatus = RowStatus.Idle,
     val unread: Boolean = false,
-    /** Plain segments after the status word, joined with a middle dot. */
-    val meta: List<String> = emptyList(),
-    /** The trailing time (`now`, `5m`, `7:23 PM`, `Yesterday`), or null. */
-    val trailing: String? = null,
-    val diff: DiffStat? = null,
+    val pinned: Boolean = false,
+    /** The start of the second line; null where the page already says it. */
+    val place: String? = null,
+    /** What it asks or does, why it failed, what it last said. Without it the row says the state in a word. */
+    val note: String? = null,
+    /** Shown while there is no [note]. */
+    val branch: String? = null,
+    /** `now`, `5m`, `2h`, `14:20`, `Tue` or `20 Dec`. */
+    val time: String? = null,
+    /** Shown where a list mixes agents and asks for it. */
+    val agentName: String? = null,
+    val agentLogo: AgentLogoSpec? = null,
 ) {
     /** TalkBack's one sentence for the row, title first (Maestro flows match on the prefix). */
     val label: String
-        get() = buildList {
-            add(title)
-            statusWord(status)?.let(::add)
-            if (unread) add("unread")
-            addAll(meta)
-            trailing?.let(::add)
-            diff?.let { add("${it.added} added, ${it.removed} removed") }
-        }.joinToString(", ")
+        get() = listOfNotNull(title, statusWord(status), "unread".takeIf { unread }, "pinned".takeIf { pinned }, place, note ?: branch, time)
+            .joinToString(", ")
 }
 
 /** The status word a row says, or null for an idle chat. */
@@ -152,54 +152,31 @@ sealed interface ChatFilter {
     data object Quick : ChatFilter
 }
 
-@Immutable
-data class FilterChip(
-    val filter: ChatFilter,
-    val label: String,
-    /** The project's chat count; null on All and Quick. */
-    val count: Int? = null,
-    val selected: Boolean = false,
-) {
-    val a11yLabel: String
-        get() = when {
-            count == null -> label
-            count == 1 -> "$label, 1 chat"
-            else -> "$label, $count chats"
-        }
+/** How Home is laid out, picked in the sheet behind its header. */
+enum class HomeView(val label: String) {
+    Inbox("Inbox"),
+    ByProject("By project"),
+    Focus("Focus"),
 }
 
-/** Home's groups, in render order. Recent chats are split by the day of their last activity. */
-enum class HomeSectionKind(val label: String) {
+/** Search looks at the chats of one state; [Archived] is the only way to the archived ones. */
+enum class SearchFilter(val label: String) {
     NeedsYou("Needs you"),
     Working("Working"),
-    Today("Today"),
-    Yesterday("Yesterday"),
-    Earlier("Earlier"),
+    Unread("Unread"),
+    Archived("Archived"),
 }
 
+/** The search page: what was asked, and the chats that answer it, newest first. */
 @Immutable
-data class HomeSection(val kind: HomeSectionKind, val rows: List<ChatRowUi>)
-
-/** Home laid out: the sections under the chips, or the first-day welcome. */
-@Immutable
-data class HomeLists(
-    val sections: List<HomeSection> = emptyList(),
-    val chips: List<FilterChip> = emptyList(),
-    /** No chat on this computer yet: the welcome and starters, no chips and no search. */
-    val firstDay: Boolean = false,
-    /** Chats exist but none match the filter. */
-    val emptyMessage: String? = null,
-)
-
-/** Search results grouped by where the chats live. */
-@Immutable
-data class SearchGroup(val label: String, val rows: List<ChatRowUi>)
-
-@Immutable
-data class SearchResults(
-    val groups: List<SearchGroup> = emptyList(),
-    /** A query that matched nothing. */
-    val emptyMessage: String? = null,
+data class SearchUi(
+    val query: String = "",
+    val filter: SearchFilter? = null,
+    val rows: List<ChatRowUi> = emptyList(),
+    /** The chat list arrived: only then can no rows mean nothing matches. */
+    val loaded: Boolean = false,
+    /** Counts the times the page was opened: another one starts with a new field. */
+    val opening: Int = 0,
 )
 
 /** Where a new chat from Home's composer goes: a project, or a quick chat when [projectId] is null. */
@@ -213,18 +190,16 @@ object ShellTitles {
     const val NEW_CHAT = "New chat"
     const val AGENT_CHAT = "Agent Chat"
     const val ALL_CHATS = "All chats"
+    const val QUICK_CHATS = "Quick chats"
 }
 
 /** The sheet in front of the shell, if any. One at a time. */
 sealed interface ShellSheet {
     /**
-     * The projects sheet. [actionsFor] is the long-pressed project's actions view, [addNote] the
-     * Add project note.
+     * What the header of [tab] opens. [actionsFor] is the long-pressed project's actions view;
+     * [renameDraft] its rename view, once that is open.
      */
-    data class Projects(val actionsFor: String? = null, val addNote: Boolean = false) : ShellSheet
-
-    /** The switch-computer sheet from the computer chip. */
-    data object Computers : ShellSheet
+    data class Scope(val tab: Tab = Tab.Chats, val actionsFor: String? = null, val renameDraft: String? = null) : ShellSheet
 
     /** A chat's actions, from a long press on its row or the chat's ⋮. */
     data class ChatActions(
@@ -274,7 +249,7 @@ data class ShellUiState(
     /** The chat on screen's agent: its logo leads the top bar's second line, its name is what TalkBack reads there. */
     val agentName: String? = null,
     val agentLogo: AgentLogoSpec? = null,
-    /** Chats that need the user, other than the one on screen: the amber count on Chats. */
+    /** Chats that wait for the user ([HomeChat.waits]), other than the one on screen: the amber count on Chats. */
     val attentionCount: Int = 0,
     val canNewChat: Boolean = true,
     val chatOnScreen: String? = null,
@@ -287,13 +262,13 @@ data class ShellUiState(
     val projects: List<ProjectEntry> = emptyList(),
     val hosts: List<HostEntry> = emptyList(),
     val chats: List<HomeChat> = emptyList(),
-    /** The chat list arrived; until then Home shows neither the list nor the first-day welcome. */
+    /** The chat list is known, from the computer or from what this phone kept. */
     val loaded: Boolean = false,
     val filter: ChatFilter = ChatFilter.All,
-    val home: HomeLists = HomeLists(),
     val composerTarget: ComposerTarget = ComposerTarget(null, null),
-    val search: String = "",
-    val searchResults: SearchResults = SearchResults(),
+    val homeView: HomeView = HomeView.Inbox,
+    /** The views Home can draw; with one there is nothing to pick. */
+    val homeViews: List<HomeView> = listOf(HomeView.Inbox),
     val sheet: ShellSheet? = null,
     val confirm: ShellConfirm? = null,
     val nowMs: Long = 0L,
@@ -301,4 +276,6 @@ data class ShellUiState(
     val announcement: String? = null,
     /** The toast over the shell, e.g. a rename the host refused. */
     val toast: ShellToast? = null,
+    /** This phone may change things on the computer; false once the connection said view only. */
+    val canWrite: Boolean = true,
 )

@@ -22,9 +22,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.triStateToggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -35,16 +37,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
@@ -107,7 +114,8 @@ private val TickShape = RoundedCornerShape(6.dp)
 
 /**
  * Picks one of many, like the files of a commit: 20dp in neutral ink, 48dp to touch. A pick-one list
- * never gets one. [label] says what it picks ("settings.tsx in the commit").
+ * never gets one. [label] says what it picks ("settings.tsx in the commit"). [partial] is ticked for a
+ * part only and draws a dash.
  */
 @Composable
 fun TickBox(
@@ -116,18 +124,19 @@ fun TickBox(
     label: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    partial: Boolean = false,
 ) {
     val colors = TroupeTheme.colors
     Box(
         modifier
             .size(TroupeTouch.Target)
-            .toggleable(
-                value = checked,
+            .triStateToggleable(
+                state = if (partial) ToggleableState.Indeterminate else ToggleableState(checked),
                 interactionSource = null,
                 indication = null,
                 enabled = enabled,
                 role = Role.Checkbox,
-                onValueChange = onCheckedChange,
+                onClick = { onCheckedChange(!checked) },
             )
             .semantics { contentDescription = label }
             .alpha(if (enabled) 1f else 0.5f),
@@ -141,9 +150,18 @@ fun TickBox(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            if (checked) Icon(TroupeIcons.Check, contentDescription = null, tint = colors.background, modifier = Modifier.size(14.dp))
+            if (checked) Icon(if (partial) TroupeIcons.Minus else TroupeIcons.Check, contentDescription = null, tint = colors.background, modifier = Modifier.size(14.dp))
         }
     }
+}
+
+/** The largest size, from 14 down to 9sp, that fits without breaking a word in two. */
+private data object WholeWords : TextAutoSize {
+    override fun TextAutoSizeLayoutScope.getFontSize(constraints: Constraints, text: AnnotatedString): TextUnit =
+        generateSequence(14f) { it - 0.5f }.takeWhile { it > 9f }.map { it.sp }.firstOrNull { size ->
+            val drawn = performLayout(constraints, text, size)
+            !drawn.hasVisualOverflow && (0 until drawn.lineCount - 1).all { text[drawn.getLineEnd(it) - 1].isWhitespace() }
+        } ?: 9.sp
 }
 
 /** One choice of a [Segment]. [count] follows the word, muted ("Changes 6"). */
@@ -152,7 +170,8 @@ data class SegmentOption<T>(val value: T, val label: String, val count: Int? = n
 
 /**
  * Pick one of two to four short words. The picked one is the neutral keycap, which slides to the next.
- * Words get smaller before they are cut. [label] names the choice for a screen reader ("Effort").
+ * Words get smaller before they are cut. With [wrap], for options of a few words each, they go on a
+ * second line at a large text size. [label] names the choice for a screen reader ("Effort").
  */
 @Composable
 fun <T> Segment(
@@ -162,14 +181,18 @@ fun <T> Segment(
     label: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    wrap: Boolean = false,
 ) {
     val colors = TroupeTheme.colors
+    val twoLines = wrap && LocalDensity.current.fontScale > 1.3f
     val index = options.indexOfFirst { it.value == selected }
     val at = animateFloatAsState(
         index.coerceAtLeast(0).toFloat(),
         if (TroupeTheme.reducedMotion) snap() else tween(TroupeDurations.SEGMENT, easing = TroupeEasing.Out),
         label = "segment",
     )
+    // A segment does not get wider with the text size, so a long word may shrink back to what fits.
+    val smallest = with(LocalDensity.current) { 9.dp.toSp() }
     Box(
         modifier
             .fillMaxWidth()
@@ -190,7 +213,7 @@ fun <T> Segment(
                     .keycap(TroupeRadii.TileShape, raised = true),
             )
         }
-        Row(Modifier.selectableGroup()) {
+        Row(Modifier.selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
             options.forEachIndexed { i, option ->
                 Box(
                     Modifier
@@ -212,10 +235,13 @@ fun <T> Segment(
                             append(option.label)
                             option.count?.let { withStyle(SpanStyle(color = colors.mutedForeground)) { append("  $it") } }
                         },
-                        style = TroupeTheme.typography.control.copy(color = if (i == index) colors.foreground else colors.mutedForeground),
-                        maxLines = 1,
-                        softWrap = false,
-                        autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 14.sp, stepSize = 0.5.sp),
+                        style = TroupeTheme.typography.control.copy(
+                            color = if (i == index) colors.foreground else colors.mutedForeground,
+                            textAlign = TextAlign.Center,
+                        ),
+                        maxLines = if (twoLines) 2 else 1,
+                        softWrap = twoLines,
+                        autoSize = if (twoLines) WholeWords else TextAutoSize.StepBased(minFontSize = smallest, maxFontSize = 14.sp, stepSize = 0.5.sp),
                     )
                 }
             }

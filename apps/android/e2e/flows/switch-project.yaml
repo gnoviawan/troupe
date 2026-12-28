@@ -1,35 +1,40 @@
-# Lane 7: switch project from the Projects sheet (a long press on a project chip, then the
-# project's row). Pass: Home lists only that project's chats, and logcat shows no reconnect
+# Lane 7: switch project in the sheet behind the header. Pass: the header and the composer name
+# it, Home lists only its chats, Files shows it too, and logcat shows no reconnect
 # (switch-project.logcheck; switch-project.png).
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
+- tapOn: "(?s).*\\. Change"
 - extendedWaitUntil:
-    visible: "alpha-app, \\d+ chats?"
-    timeout: 30000
-- longPressOn: "alpha-app, \\d+ chats?"
-- extendedWaitUntil:
-    visible: "Projects"
+    visible: "Show"
     timeout: 10000
 - tapOn:
-    text: "beta-service.*"
-    below: "Projects"
-# The chip's pick shows in the composer's target (UiAutomator does not report a Compose
-# chip's selected state).
+    text: "(?s)beta-service.*"
+    below: "Show"
+- extendedWaitUntil:
+    visible: "(?s)beta-service\\. .*\\. Change"
+    timeout: 15000
 - extendedWaitUntil:
     visible: "New task in beta-service.*"
     timeout: 15000
 - assertNotVisible: "(?s).*Seeded chat from the fixture.*"
 - takeScreenshot: switch-project-beta
-- longPressOn: "beta-service, \\d+ chats?"
+# One choice for the whole app: Files is in the same project, and a pick there moves Home.
+- tapOn: "Files"
 - extendedWaitUntil:
-    visible: "Projects"
+    visible: "(?s)beta-service\\. .*\\. Change"
+    timeout: 15000
+- tapOn: "(?s).*\\. Change"
+- extendedWaitUntil:
+    visible: "Show"
     timeout: 10000
 - tapOn:
-    text: "alpha-app.*"
-    below: "Projects"
-# The chip's pick shows in the composer's target (UiAutomator does not report a Compose
-# chip's selected state).
+    text: "(?s)alpha-app.*"
+    below: "Show"
+- extendedWaitUntil:
+    visible: "(?s)alpha-app\\. .*\\. Change"
+    timeout: 15000
+- tapOn: "Chats.*"
 - extendedWaitUntil:
     visible: "New task in alpha-app.*"
     timeout: 15000

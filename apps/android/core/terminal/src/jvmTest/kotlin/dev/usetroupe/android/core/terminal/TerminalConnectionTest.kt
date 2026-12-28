@@ -99,6 +99,27 @@ class TerminalConnectionTest {
     }
 
     @Test
+    fun onlyOutputThatArrivesNowHasATime() = runTest {
+        val connection = connect()
+        advanceUntilIdle()
+        val session = spawned(connection)
+        assertEquals(null, session.screen.value.lastOutputAtMs)
+        host.emit("ready")
+        advanceUntilIdle()
+        assertTrue(session.screen.value.lastOutputAtMs != null)
+
+        val second = connect(host.device("b"))
+        advanceUntilIdle()
+        val joined = async { second.join("e2e-alpha", session.terminalId, 80, 24) }
+        advanceUntilIdle()
+        val screen = joined.await().ok().also { advanceUntilIdle() }.screen.value
+        assertTrue(screen.lines.any { it.text == "ready" })
+        assertEquals(null, screen.lastOutputAtMs, "nobody knows when replayed output was written")
+        connection.close()
+        second.close()
+    }
+
+    @Test
     fun aRestoredTerminalDrawsItsSavedOutputFirstAndClearKeepsOnlyTheCursorRow() = runTest {
         val connection = connect()
         advanceUntilIdle()

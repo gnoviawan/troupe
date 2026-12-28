@@ -63,7 +63,7 @@ class ComposerLookTest {
     private val photo = MenuFakes.attachments.draft.attachments.filterIsInstance<PendingAttachment.Image>()
     private val levels = List(VOICE_BARS) { i -> listOf(0.2f, 0.5f, 0.9f, 0.35f, 0.7f)[i % 5] }
 
-    /** The words of Home behind the composer, so the dim and the fade show. */
+    /** The words of Home behind the composer, so the dim shows. */
     @Composable
     private fun Home(state: LauncherUiState, open: Boolean, voice: VoicePhase = VoicePhase.Idle) {
         Column(Modifier.fillMaxSize()) {

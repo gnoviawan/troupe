@@ -65,6 +65,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -170,6 +171,8 @@ class LauncherViewModel(
     }
 
     init {
+        // The starts of an earlier window ended with it, also when the app itself went on.
+        if (drafts != null) viewModelScope.launch { drafts.returnStarts() }
         if (targets != null) viewModelScope.launch { targets.keep(local.map { it.field }.distinctUntilChanged()) }
     }
 
@@ -451,6 +454,14 @@ class LauncherViewModel(
         _starts.update { it + (start.id to start) }
         _nav.tryEmit(LauncherNav.Starting(start.id))
         viewModelScope.launch {
+            if (sessions.links.value[ws.hostId] !is LinkState.Connected) {
+                // Home takes a message while the computer is away. It goes out when the computer is back,
+                // and that can be longer than Android lets the app live.
+                drafts?.changed(start.sentKey, restore)
+                drafts?.flush()
+                sessions.links.first { it[ws.hostId] is LinkState.Connected }
+                drafts?.changed(start.sentKey, ComposerDraft())
+            }
             val worktree = when (val made = worktreeFor(ws, project, l.place, shown.workspace)) {
                 is WorkspaceResult.Ok -> made.value
                 is WorkspaceResult.Failed -> {

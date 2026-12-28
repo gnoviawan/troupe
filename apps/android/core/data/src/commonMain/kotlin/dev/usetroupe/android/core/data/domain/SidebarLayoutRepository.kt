@@ -63,10 +63,12 @@ class SidebarLayoutRepository(
     /** Changes shown but not confirmed, oldest first. */
     private val pending = MutableStateFlow<List<SidebarOp>>(emptyList())
     private val writes = Mutex()
+    private val kept = MutableStateFlow(SidebarLayout())
 
     /** The layout with this device's unconfirmed changes on top. */
-    val layout: StateFlow<SidebarLayout> = combine(stored, pending) { value, ops ->
-        val record = StoredLayout.record(value ?: JsonNull) ?: return@combine SidebarLayout()
+    val layout: StateFlow<SidebarLayout> = combine(stored, pending, kept) { value, ops, kept ->
+        if (value == null) return@combine kept
+        val record = StoredLayout.record(value) ?: return@combine SidebarLayout()
         SidebarLayout.read(ops.fold(record) { acc, op -> op.applyTo(acc) })
     }.stateIn(scope, SharingStarted.Eagerly, SidebarLayout())
 
@@ -75,6 +77,11 @@ class SidebarLayoutRepository(
      * [PlaceResult.NoLayoutYet]. The watch says the same of a store it could not read; the call decides.
      */
     val noLayoutYet: StateFlow<Boolean> = stored.map { it is JsonNull }.stateIn(scope, SharingStarted.Eagerly, false)
+
+    /** Shows the pins and the archive this phone kept until the host answers. */
+    internal fun seed(layout: SidebarLayout) {
+        kept.value = layout
+    }
 
     init {
         scope.launch {

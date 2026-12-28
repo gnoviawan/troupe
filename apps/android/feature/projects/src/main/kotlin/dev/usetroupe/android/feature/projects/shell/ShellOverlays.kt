@@ -17,17 +17,17 @@ import dev.usetroupe.android.core.design.sheet.SheetHost
 /**
  * Everything the shell draws over a tab: the sheet [ShellUiState.sheet] names, the delete confirm,
  * the toast and the TalkBack announcement. Place it last in the screen's full-size Box.
- * Each sheet and the confirm register their own back handler, innermost last.
+ * Each sheet and the confirm register their own back handler, innermost last. [changes] is for [ScopeSheet].
  */
 @Composable
 fun BoxScope.ShellOverlays(
     state: ShellUiState,
     onEvent: (ShellEvent) -> Unit,
+    changes: @Composable () -> Map<String, DiffStat> = { emptyMap() },
 ) {
     SheetHost(state.sheet) { sheet ->
         when (sheet) {
-            is ShellSheet.Projects -> ProjectsSheet(sheet = sheet, state = state, onEvent = onEvent)
-            ShellSheet.Computers -> ComputersSheet(state = state, onEvent = onEvent)
+            is ShellSheet.Scope -> ScopeSheet(sheet, state, onEvent, changes)
             is ShellSheet.ChatActions -> ChatActionsSheet(
                 sheet = sheet,
                 chat = state.chats.firstOrNull { it.id == sheet.chatId },
