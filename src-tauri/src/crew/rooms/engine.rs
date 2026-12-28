@@ -185,7 +185,7 @@ impl RoomsEngine {
             began.then_some(End::Failed("host_stopped"))
         });
         match cut_off.and_then(|_| self.queue_again()) {
-            Ok(_) => self.open.store(true, Ordering::Release),
+            Ok(()) => self.open.store(true, Ordering::Release),
             Err(error) => log::error!("[crew-rooms] the queue stays closed: {error}"),
         }
         self.is_open()
