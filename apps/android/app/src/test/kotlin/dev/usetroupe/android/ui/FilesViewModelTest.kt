@@ -315,6 +315,118 @@ class FilesViewModelTest {
         assertFalse("notes.md" in h.host.commits.last().tree)
     }
 
+    private fun Harness.ticks() = ui.changes.rows.associate { it.name to it.tick }
+
+    private suspend fun Harness.staged() = (host.status(root) as WorkspaceResult.Ok).value.filter { it.staged }.map { it.path }
+
+    @Test
+    fun aFileThatArrivesAfterTheFirstTickStaysOut() = runTest(main.dispatcher) {
+        val h = harness()
+        h.host.disk["README.md"] = "edited"
+        h.host.disk["docs/guide.md"] = "edited"
+        h.look()
+        h.vm.onEvent(FilesEvent.TickAll(Tick.Out))
+        h.tick("README.md")
+        h.host.disk["agent.md"] = "written by an agent"
+        h.look()
+        assertEquals(mapOf("README.md" to Tick.In, "agent.md" to Tick.Out, "guide.md" to Tick.Out), h.ticks())
+
+        h.vm.onEvent(FilesEvent.Message("Edit"))
+        h.vm.onEvent(FilesEvent.Commit)
+        assertEquals(mapOf("README.md" to "edited", "docs/guide.md" to "# Guide\n"), h.host.commits.last().tree)
+    }
+
+    @Test
+    fun oneTapLeavesTheOtherTicksAsTheyWere() = runTest(main.dispatcher) {
+        val h = harness()
+        h.host.disk["README.md"] = "edited"
+        h.host.disk["docs/guide.md"] = "edited"
+        h.host.disk["notes.md"] = "mine"
+        h.look()
+        h.tick("notes.md")
+        assertEquals(mapOf("README.md" to Tick.In, "guide.md" to Tick.In, "notes.md" to Tick.Out), h.ticks())
+    }
+
+    @Test
+    fun anUntickedFileStaysOutWhenItIsDeleted() = runTest(main.dispatcher) {
+        val h = harness()
+        h.host.disk["README.md"] = "edited"
+        h.host.disk["docs/guide.md"] = "edited"
+        h.look()
+        h.tick("README.md")
+        h.host.disk.remove("README.md")
+        h.look()
+        assertEquals(mapOf("README.md" to Tick.Out, "guide.md" to Tick.In), h.ticks())
+    }
+
+    @Test
+    fun aCleanFolderStartsTheTicksAgain() = runTest(main.dispatcher) {
+        val h = harness()
+        h.host.disk["notes.md"] = "mine"
+        h.look()
+        h.tick("notes.md")
+        h.host.disk.remove("notes.md")
+        h.look()
+        h.host.disk["README.md"] = "edited"
+        h.look()
+        assertEquals(mapOf("README.md" to Tick.In), h.ticks())
+    }
+
+    @Test
+    fun aCommitStopsWhenTheComputerIsOnAnotherBranch() = runTest(main.dispatcher) {
+        val h = harness()
+        h.host.disk["README.md"] = "edited"
+        h.look()
+        h.vm.onEvent(FilesEvent.Message("Edit"))
+        h.host.branch = "feature"
+        h.vm.onEvent(FilesEvent.Commit)
+        assertEquals(1, h.host.commits.size)
+        assertEquals(emptyList<String>(), h.staged())
+        assertEquals("feature", h.ui.changes.branchLine)
+        assertEquals(GitTrouble("studio-mac is on feature now, so nothing was committed."), h.ui.changes.trouble)
+        assertEquals("Edit", h.ui.changes.message)
+
+        h.vm.onEvent(FilesEvent.Commit)
+        assertEquals("Committed to feature", h.ui.toast?.text)
+    }
+
+    @Test
+    fun aPushStopsWhenTheComputerIsOnAnotherBranch() = runTest(main.dispatcher) {
+        val h = harness()
+        h.host.disk["README.md"] = "edited"
+        h.look()
+        h.vm.onEvent(FilesEvent.Message("Edit"))
+        h.vm.onEvent(FilesEvent.Commit)
+        h.host.branch = "feature"
+        h.host.hasUpstream = false
+        h.vm.onEvent(FilesEvent.Push)
+        assertEquals(0, h.host.pushed)
+        assertFalse(h.host.hasUpstream)
+        assertEquals("feature, 1 ahead", h.ui.changes.branchLine)
+        assertEquals(GitTrouble("studio-mac is on feature now, so nothing was pushed."), h.ui.changes.trouble)
+
+        h.vm.onEvent(FilesEvent.Push)
+        assertEquals("Published feature", h.ui.toast?.text)
+    }
+
+    @Test
+    fun nothingIsStagedWhileTheRootOfTheRepositoryIsUnknown() = runTest(main.dispatcher) {
+        val h = harness(api = FakeWorkspaceApi().apply {
+            disk["README.md"] = "edited"
+            diffStatFailure = WorkspaceResult.Failed("GIT_DIFF_STAT_ERROR", "timed out")
+        })
+        h.vm.onEvent(FilesEvent.Message("Edit"))
+        h.vm.onEvent(FilesEvent.Commit)
+        assertEquals(1, h.host.commits.size)
+        assertEquals(emptyList<String>(), h.staged())
+        assertEquals(GitTrouble("studio-mac did not say where this repository starts, so nothing was committed."), h.ui.changes.trouble)
+
+        h.host.diffStatFailure = null
+        h.look()
+        h.vm.onEvent(FilesEvent.Commit)
+        assertEquals("Committed to main", h.ui.toast?.text)
+    }
+
     @Test
     fun aRefusedPushLeadsToATerminalInTheProject() = runTest(main.dispatcher) {
         val h = harness()

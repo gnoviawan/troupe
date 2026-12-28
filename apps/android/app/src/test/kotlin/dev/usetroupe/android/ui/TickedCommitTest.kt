@@ -106,18 +106,58 @@ class TickedCommitTest {
         assertEquals("new\n", File(git.repo, "src/new.ts").readText())
     }
 
+    /** The person taps the box of [path], as far as the rules let them. */
+    private fun commitWithout(path: String): CommitResult {
+        val shown = shown()
+        val tap = ChosenTick(shown.single { it.path == path }, Tick.Out)
+        return commit(CommitTicks.ticks(shown, mapOf(path to tap)), shown)
+    }
+
     @Test
-    fun `a renamed file that is left out leaves its old name in place`() {
-        git.git("mv", "README.md", "GUIDE.md")
-        git.write("src/a.ts", "changed\n")
-        git.git("add", "src/a.ts")
-        assertEquals(listOf("R  README.md -> GUIDE.md", "M  src/a.ts"), git.porcelain())
+    fun `a renamed file never loses its old name to another new file`() {
+        val lines = List(30) { "line $it of the button\n" }.joinToString("")
+        git.write("Button.kt", lines)
+        git.commitAll("Button")
+        git.git("mv", "Button.kt", "PrimaryButton.kt")
+        git.write("SecondaryButton.kt", lines + "one more\n")
+        git.git("add", "-A")
+        assertEquals(listOf("R  Button.kt -> PrimaryButton.kt", "A  SecondaryButton.kt"), git.porcelain())
 
-        assertEquals(CommitResult.Done, commit(mapOf("GUIDE.md" to Tick.Out)))
+        assertEquals(CommitResult.Done, commitWithout("PrimaryButton.kt"))
 
-        assertEquals(listOf("M src/a.ts"), git.committed())
-        assertEquals(listOf(" D README.md", "?? GUIDE.md"), git.porcelain())
-        assertEquals("one\ntwo\nthree\n", File(git.repo, "GUIDE.md").readText())
+        assertEquals(listOf("D Button.kt", "A PrimaryButton.kt", "A SecondaryButton.kt"), git.committed())
+        assertEquals(emptyList<String>(), git.porcelain())
+    }
+
+    @Test
+    fun `two renamed files with the same text both go in whole`() {
+        git.write("a/i.txt", "same\n")
+        git.write("c/i.txt", "same\n")
+        git.commitAll("Twins")
+        File(git.repo, "b").mkdir()
+        File(git.repo, "d").mkdir()
+        git.git("mv", "a/i.txt", "b/i.txt")
+        git.git("mv", "c/i.txt", "d/i.txt")
+        assertEquals(listOf("R  a/i.txt -> b/i.txt", "R  c/i.txt -> d/i.txt"), git.porcelain())
+
+        assertEquals(CommitResult.Done, commitWithout("b/i.txt"))
+
+        assertEquals(listOf("D a/i.txt", "A b/i.txt", "D c/i.txt", "A d/i.txt"), git.committed())
+        assertEquals(emptyList<String>(), git.porcelain())
+    }
+
+    @Test
+    fun `a tracked file in an ignored folder goes in although git add complains`() {
+        git.write("dist/a.js", "a\n")
+        git.git("add", "-f", "dist/a.js")
+        git.write(".gitignore", "dist/\n")
+        git.commitAll("Built files")
+        git.write("dist/a.js", "changed\n")
+
+        assertEquals(CommitResult.Done, commit())
+
+        assertEquals(listOf("M dist/a.js"), git.committed())
+        assertEquals(emptyList<String>(), git.porcelain())
     }
 
     @Test

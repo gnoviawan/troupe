@@ -33,8 +33,9 @@ class CommitTicksTest {
     }
 
     @Test
-    fun `a renamed file is one row by its new name`() {
+    fun `a renamed file is one row by its new name and cannot be left out`() {
         assertEquals(mapOf("new.ts" to Tick.In), ticks("R  old.ts -> new.ts"))
+        assertEquals(listOf(Tick.In), CommitTicks.choices(changes("R  old.ts -> new.ts").single()))
     }
 
     @Test
@@ -74,11 +75,27 @@ class CommitTicksTest {
         assertEquals(listOf(Tick.Out), CommitTicks.choices(changes[1], inFolder = false))
     }
 
+    private fun chosen(line: String, tick: Tick) = changes(line).single().let { mapOf(it.path to ChosenTick(it, tick)) }
+
     @Test
-    fun `a tap counts until the file changes state`() {
-        val chosen = mapOf("a.ts" to ChosenTick(changes(" M a.ts").single(), Tick.Out))
-        assertEquals(mapOf("a.ts" to Tick.Out, "b.ts" to Tick.In), ticks(" M a.ts", " M b.ts", chosen = chosen))
-        assertEquals("someone staged it since", mapOf("a.ts" to Tick.In, "b.ts" to Tick.Out), ticks("M  a.ts", " M b.ts", chosen = chosen))
+    fun `once the person chose a file that arrives starts unticked`() {
+        val chosen = chosen(" M a.ts", Tick.In)
+        assertEquals(mapOf("a.ts" to Tick.In, "b.ts" to Tick.Out, "new.ts" to Tick.Out), ticks(" M a.ts", " D b.ts", "?? new.ts", chosen = chosen))
+    }
+
+    @Test
+    fun `an unticked file stays unticked until it is staged on the computer`() {
+        val chosen = chosen(" M a.ts", Tick.Out)
+        assertEquals(mapOf("a.ts" to Tick.Out), ticks(" M a.ts", chosen = chosen))
+        assertEquals("deleted since", mapOf("a.ts" to Tick.Out), ticks(" D a.ts", chosen = chosen))
+        assertEquals("staged since", mapOf("a.ts" to Tick.In), ticks("M  a.ts", chosen = chosen))
+        assertEquals("staged in part since", mapOf("a.ts" to Tick.Part), ticks("MM a.ts", chosen = chosen))
+    }
+
+    @Test
+    fun `a ticked file stays ticked until it is taken off the index on the computer`() {
+        assertEquals(mapOf("a.ts" to Tick.In), ticks(" D a.ts", chosen = chosen(" M a.ts", Tick.In)))
+        assertEquals("unstaged since", mapOf("a.ts" to Tick.Out), ticks(" M a.ts", chosen = chosen("M  a.ts", Tick.In)))
     }
 
     @Test

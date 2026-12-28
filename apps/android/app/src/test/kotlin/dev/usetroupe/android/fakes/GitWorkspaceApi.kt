@@ -1,6 +1,7 @@
 package dev.usetroupe.android.fakes
 
 import dev.usetroupe.android.core.data.workspace.GitCommit
+import dev.usetroupe.android.core.data.workspace.GitCommitContext
 import dev.usetroupe.android.core.data.workspace.GitFileStatus
 import dev.usetroupe.android.core.data.workspace.GitStatusEntry
 import dev.usetroupe.android.core.data.workspace.WorkspaceApi
@@ -89,6 +90,10 @@ class GitWorkspaceApi(val repo: File) : WorkspaceApi by FakeWorkspaceApi() {
 
     override suspend fun diff(cwd: String, path: String, staged: Boolean): WorkspaceResult<String> =
         WorkspaceResult.Ok(run("--literal-pathspecs", "diff", *(if (staged) arrayOf("--cached") else emptyArray()), "--", path, dir = File(cwd)).out)
+
+    override suspend fun commitContext(cwd: String): WorkspaceResult<GitCommitContext> = WorkspaceResult.Ok(
+        GitCommitContext(run("symbolic-ref", "--short", "-q", "HEAD").out.trim().ifEmpty { null }, hasUpstream = false, ahead = 0, behind = 0, stagedCount = 0, hasHead = hasHead()),
+    )
 
     private fun hasHead() = run("rev-parse", "--verify", "--quiet", "HEAD").code == 0
 

@@ -50,6 +50,9 @@ class FakeWorkspaceApi(
     /** Set: every read of the folder and of Git fails with it, as when the computer is gone. */
     var readFailure: WorkspaceResult.Failed? = null
 
+    /** Set: only `/git/diff-stat`, which names the repository's root, fails with it. */
+    var diffStatFailure: WorkspaceResult.Failed? = null
+
     /** Holds the answer to a [status] read back. */
     var beforeStatus: suspend () -> Unit = {}
     var remoteBranches = listOf("origin", "origin/main")
@@ -191,7 +194,7 @@ class FakeWorkspaceApi(
     }
 
     override suspend fun diffStat(cwd: String): WorkspaceResult<GitDiffStat> {
-        (readFailure ?: notRepo())?.let { return it }
+        (readFailure ?: diffStatFailure ?: notRepo())?.let { return it }
         val changed = (disk.keys + head.keys).filter { disk[it] != head[it] }
         val files = changed.associateWith { LineCounts(added = disk[it]?.lines()?.size ?: 0, removed = head[it]?.lines()?.size ?: 0) }
         return WorkspaceResult.Ok(GitDiffStat(files.values.sumOf { it.added }, files.values.sumOf { it.removed }, files, root))
