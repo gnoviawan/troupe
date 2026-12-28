@@ -47,6 +47,19 @@
                 <data android:host="pair" />
             </intent-filter>
         </activity>
+        <!-- The end of a connector's sign-in in the browser: <application id>://signed-in. -->
+        <activity
+            android:name=".SignInReturnActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${applicationId}" />
+                <data android:host="signed-in" />
+            </intent-filter>
+        </activity>
     </application>
 
 </manifest>

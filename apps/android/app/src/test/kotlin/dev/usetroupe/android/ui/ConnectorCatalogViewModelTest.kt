@@ -41,8 +41,8 @@ class ConnectorCatalogViewModelTest {
     private lateinit var shared: ConnectorsViewModel
     private lateinit var vm: ConnectorCatalogViewModel
 
-    private fun item(name: String, state: String = "installable", reason: String = "null") =
-        """{"name":"$name","title":null,"description":"About $name","version":"1.2.0","status":"active","state":"$state","reason":$reason,
+    private fun item(name: String, state: String = "installable", reason: String = "null", title: String? = null) =
+        """{"name":"$name","title":${title?.let { "\"$it\"" }},"description":"About $name","version":"1.2.0","status":"active","state":"$state","reason":$reason,
             "defaultOption":${if (state == "installable") """{"kind":"remote","index":0}""" else "null"},"repositoryUrl":null,"hasIcon":false}"""
 
     private fun page(vararg items: String, next: String? = null, sample: Boolean = true) =
@@ -69,7 +69,8 @@ class ConnectorCatalogViewModelTest {
         studio.reply("plan_mcp_install", """{"outcome":"plan","plan":$PLAN}""")
         studio.reply("commit_mcp_install", COMMITTED)
         studio.reply("cancel_mcp_install", "{}")
-        catalog { _, _ -> page(item("io.example/weather")) }
+        // The computer reads the row and the form from one entry, so both have its title.
+        catalog { _, _ -> page(item("io.example/weather", title = "Weather Tools")) }
     }
 
     @Test

@@ -17,9 +17,13 @@ onFlowComplete:
 - runFlow: common/workspace.yaml
 - runFlow: common/open-settings.yaml
 - scrollUntilVisible:
-    element: "(?s)Connectors.*None.*"
+    element: "Connectors"
     direction: DOWN
-- tapOn: "(?s)Connectors.*None.*"
+- assertVisible:
+    text: "None"
+    rightOf: "Connectors"
+    above: "Skills"
+- tapOn: "Connectors"
 - extendedWaitUntil:
     visible: "No connectors yet"
     timeout: 10000

@@ -1,6 +1,7 @@
 package dev.usetroupe.android
 
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
@@ -141,9 +142,8 @@ class MainActivity : ComponentActivity() {
     private fun CoroutineScope.followSignIns(connectors: ConnectorsViewModel) {
         launch { connectors.signInPages.collect(::openCustomTab) }
         launch {
-            connectors.signedIn.collect {
-                startActivity(Intent(this@MainActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-            }
+            // Android refuses this when the browser is in a task of its own; then its page comes back.
+            connectors.signedIn.collect { startActivity(inFront(this@MainActivity)) }
         }
     }
 
@@ -192,5 +192,11 @@ class MainActivity : ComponentActivity() {
         } catch (_: ActivityNotFoundException) {
             // No browser: nothing to open it with.
         }
+    }
+
+    companion object {
+        /** The app as it was, without a browser tab that lies over it. */
+        internal fun inFront(context: Context): Intent = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     }
 }
