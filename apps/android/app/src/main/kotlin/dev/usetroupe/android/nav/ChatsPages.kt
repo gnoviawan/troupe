@@ -7,7 +7,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -190,7 +195,10 @@ private suspend fun onLauncherNav(app: NavScope, nav: LauncherNav) {
             app.vms.shell.setChatOnScreen(nav.startId)
             app.vms.chat.showStart(nav.startId)
             // A reader who went elsewhere in between stays there; the start goes on.
-            if (app.nav.tabs == sentFrom) app.nav.editTab(Tab.Chats) { BackStack.openStart(it, nav.startId) }
+            if (app.nav.tabs == sentFrom) {
+                val project = app.vms.launcher.starts.value[nav.startId]?.chat?.projectId?.value
+                app.nav.editTab(Tab.Chats) { BackStack.openStart(it, nav.startId, project) }
+            }
             settleStarts(app)
         }
         is LauncherNav.OpenChat -> app.nav.openChat(nav.chatId)
@@ -214,7 +222,11 @@ private fun settleStarts(app: NavScope) {
 @Composable
 internal fun HomeTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () -> Unit) {
     val target = shell.composerTarget
-    LaunchedEffect(target.projectId) { app.vms.launcher.open(target.projectId) }
+    val project by rememberUpdatedState(target.projectId)
+    LaunchedEffect(app) {
+        app.vms.launcher.open(project)
+        snapshotFlow { project }.collect(app.vms.launcher::turnHome)
+    }
     LaunchedEffect(Unit) { app.vms.shell.tick() }
     val menuOpen by remember(app) { app.vms.launcher.state.map { it.menu != null }.distinctUntilChanged() }.collectAsStateWithLifecycle(false)
     val settings by app.vms.settings.state.collectAsStateWithLifecycle()
@@ -257,9 +269,17 @@ private fun initials(login: String?): String? =
 
 @Composable
 private fun LauncherPane(launcher: LauncherViewModel, projectId: String?) {
-    LaunchedEffect(projectId) { launcher.open(projectId) }
+    // After a rotation this is still the New chat on the project picked in it.
+    var project by rememberSaveable { mutableStateOf(projectId) }
+    LaunchedEffect(Unit) { launcher.open(project) }
     val state by launcher.state.collectAsStateWithLifecycle()
-    NewChatLauncherScreen(state, launcher::onEvent)
+    NewChatLauncherScreen(
+        state,
+        onEvent = { event ->
+            if (event is LauncherEvent.PickProject) project = event.projectId
+            launcher.onEvent(event)
+        },
+    )
 }
 
 /** The 10 to 30 s reconnect strip (`ReconnectEscalation`): under Home's chip and a chat's top bar. */

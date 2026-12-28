@@ -59,11 +59,9 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -106,6 +104,9 @@ private data class LauncherLocal(
     fun picksOn(agentId: String): LaunchPicks = picks?.takeIf { it.agentId == agentId } ?: LaunchPicks(agentId)
 
     val field: TargetDrafts.Field get() = TargetDrafts.Field(projectId, draft)
+
+    /** Shows [draft], which nobody typed here just now. */
+    fun showing(draft: ComposerDraft): LauncherLocal = copy(draft = draft, assist = assist.copy(untouched = true))
 }
 
 private data class LauncherData(
@@ -156,7 +157,9 @@ class LauncherViewModel(
     drafts: DraftKeeper? = null,
 ) : ViewModel() {
     private val local = MutableStateFlow(LauncherLocal())
-    private val targets = drafts?.let { TargetDrafts(it, { local.value.field }) { draft -> local.update { l -> l.copy(draft = draft) } } }
+    private val targets = drafts?.let {
+        TargetDrafts(it, host = { sessions.activeHostId.value }, field = { local.value.field }) { draft -> local.update { l -> l.showing(draft) } }
+    }
 
     init {
         if (targets != null) viewModelScope.launch { targets.keep(local.map { it.field }.distinctUntilChanged()) }
@@ -196,7 +199,7 @@ class LauncherViewModel(
             val path = projectId?.let { id -> d.projects.projects.firstOrNull { it.id.value == id } }?.path
             AssistTarget(ws, searchRoot = path, skillsRoot = path)
         },
-        local.map { it.draft },
+        local.map { if (it.assist.untouched) ComposerDraft() else it.draft },
     )
 
     /** The picked project's current branch (`POST /git/commit-context`); null off a repository. */
@@ -268,34 +271,43 @@ class LauncherViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LauncherUiState(projectName = null, picker = ChatViewModel.emptyPicker()))
 
     /**
-     * Opens the launcher on [projectId], or a quick chat when null. The draft follows a new target
-     * (Home can type before it picks where), and so do the agent, model, effort and mode picks,
-     * unless the target has its own from last time. A [draft] replaces it, as a starter does.
+     * Opens the launcher on [projectId], or a quick chat when null, with the draft that waits there
+     * ([TargetDrafts]). The agent, model, effort and mode picks follow, unless the target has its own
+     * from last time. A [draft] replaces the waiting one, as a starter does.
      */
     fun open(projectId: String?, draft: String? = null) {
-        if (opened && local.value.projectId == projectId && draft == null) return
+        if (opened && local.value.projectId == projectId && draft == null) {
+            local.update { it.showing(it.draft) }
+            return
+        }
         if (draft != null) targets?.replaced(projectId)
         target(projectId) { kept -> draft?.let(::ComposerDraft) ?: kept }
     }
 
     /**
-     * Opens the launcher on [projectId] with [file] picked after what is already typed. Pills of
-     * another project stay: they carry absolute paths, so they still name the same files.
+     * Home is on screen and now starts chats in [projectId]: its project arrived, or a chip was
+     * tapped. Words typed on Home before that have no project yet, so they go along.
      */
-    fun mention(projectId: String, file: FileMention) {
-        targets?.joined(projectId)
-        target(projectId) { it.pickAtEnd(file.token) }
+    fun turnHome(projectId: String?) {
+        val now = local.value.projectId
+        when {
+            now == projectId -> Unit
+            now == null && targets?.typed == true -> onEvent(LauncherEvent.PickProject(projectId))
+            else -> open(projectId)
+        }
     }
+
+    /** Opens the launcher on [projectId] with [file] picked after what is already typed there. */
+    fun mention(projectId: String, file: FileMention) = target(projectId) { it.pickAtEnd(file.token) }
 
     private fun target(projectId: String?, draft: (ComposerDraft) -> ComposerDraft) {
         opened = true
+        val stays = local.value.projectId == projectId
+        if (!stays) targets?.leave()
         local.update {
-            LauncherLocal(
-                projectId = projectId,
-                agentKey = it.agentKey,
-                picks = it.picks,
-                draft = draft(it.draft),
-            ).recalling(projectId)
+            LauncherLocal(projectId = projectId, agentKey = it.agentKey, picks = it.picks)
+                .showing(draft(if (stays) it.draft else ComposerDraft()))
+                .recalling(projectId)
         }
     }
 
@@ -307,7 +319,7 @@ class LauncherViewModel(
 
     /** [draft] was typed in the composer of a chat that did not start: it joins the launcher's. */
     fun keep(draft: ComposerDraft) {
-        if (!draft.isBlank) local.update { it.copy(draft = it.draft.backBefore(draft)) }
+        if (!draft.isBlank) local.update { it.showing(it.draft.backBefore(draft)) }
     }
 
     fun onEvent(event: LauncherEvent) {
@@ -328,8 +340,11 @@ class LauncherViewModel(
         when (event) {
             is LauncherEvent.Assist -> assistSource.onEvent(event.event)
             LauncherEvent.Close -> _nav.tryEmit(LauncherNav.Close)
-            is LauncherEvent.PickProject -> local.update {
-                if (it.projectId == event.projectId) it else it.copy(projectId = event.projectId, place = PlacePick(), error = null).recalling(event.projectId)
+            is LauncherEvent.PickProject -> {
+                targets?.picked(event.projectId)
+                local.update {
+                    if (it.projectId == event.projectId) it else it.copy(projectId = event.projectId, place = PlacePick(), error = null).recalling(event.projectId)
+                }
             }
             LauncherEvent.OpenProjects, LauncherEvent.OpenWorkspace -> placesRead.update { it + 1 }
             LauncherEvent.UseProjectFolder, is LauncherEvent.UseWorktree, LauncherEvent.UseNewWorktree -> pickPlace(next.workspace)
@@ -497,8 +512,7 @@ class LauncherViewModel(
         val here = sessions.workspace.value?.hostId == ws.hostId
         local.update {
             val folder = here && it.projectId == chosen.projectId && !it.place.picked
-            it.copy(
-                draft = restore.backBefore(it.draft),
+            it.showing(restore.backBefore(it.draft)).copy(
                 error = reason,
                 place = if (folder) chosen.place else it.place,
                 picks = if (folder && it.draft.isBlank && it.picks == chosen.picks?.withoutRisk()) chosen.picks else it.picks,

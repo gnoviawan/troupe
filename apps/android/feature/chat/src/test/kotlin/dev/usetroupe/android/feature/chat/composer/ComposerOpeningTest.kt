@@ -260,6 +260,18 @@ class ComposerOpeningTest {
     }
 
     @Test
+    fun aPickedFileOpensItAndADraftThatComesBackDoesNot() {
+        chat()
+        val files = MenuFakes.attachments.draft.attachments
+        composeRule.runOnIdle {
+            state = state.copy(draft = ComposerDraft("Fix it", attachments = files.take(1)), assist = state.assist.copy(local = AssistLocal(untouched = true)))
+        }
+        assertTrue(!isOpen())
+        composeRule.runOnIdle { state = state.reduce(ComposerEvent.Assist(AssistEvent.Attach(files.last()))) }
+        assertTrue(isOpen())
+    }
+
+    @Test
     fun aFileWithNoRoomForItsStripIsCountedBesideAdd() {
         val files = MenuFakes.attachments.draft.attachments.filterNot { it.mimeType.startsWith("image/") }.take(1)
         state = state.copy(draft = ComposerDraft("Fix the footer", attachments = files))

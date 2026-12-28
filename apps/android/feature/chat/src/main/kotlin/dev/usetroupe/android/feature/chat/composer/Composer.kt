@@ -147,14 +147,14 @@ internal fun Composer(
     )
 }
 
-/** Dictation, a picked file and a refused one are in the open card only, so they open it. */
+/** Dictation, a picked file and a refused one are in the open card only, so they open it. The files of a draft that comes back do not. */
 @Composable
 private fun OpensByItself(opening: ComposerOpening, state: ComposerCardState, listening: Boolean) {
     LaunchedEffect(listening) { if (listening) opening.open() }
     val files = state.draft.attachments.size
     val seen = remember { mutableIntStateOf(files) }
     LaunchedEffect(files) {
-        if (files > seen.intValue) opening.open()
+        if (files > seen.intValue && !state.assist.local.untouched) opening.open()
         seen.intValue = files
     }
     val refused = state.assist.local.notice

@@ -19,6 +19,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -29,6 +30,9 @@ class SteerPromptTest : PlatformTest() {
     private val agent = AgentId(Fixtures.AGENT)
     private val ends = MutableSharedFlow<TurnEnded>(extraBufferCapacity = 8)
     private val recorded = mutableSetOf<String>()
+
+    /** False while the chat cannot be read. */
+    private var readable = true
     private val turn = PromptGate()
     private var hostBusy = false
 
@@ -47,7 +51,7 @@ class SteerPromptTest : PlatformTest() {
             scope = backgroundScope,
             turnEnds = ends,
             hostBusy = { hostBusy },
-            steerLanded = { _, id -> id in recorded },
+            steerLanded = { _, id -> if (readable) id in recorded else null },
         )
         runCurrent()
         actions.submit(chat, agent, "long turn", turnId = TurnId("t1"))
@@ -200,6 +204,30 @@ class SteerPromptTest : PlatformTest() {
         assertEquals(listOf<String?>("long turn"), link.sent())
         assertEquals(emptyList(), actions.steers())
         assertFalse(actions.prompt(chat).value.running)
+    }
+
+    @Test
+    fun `a lost answer waits until the chat can be read so a steer that landed is not sent again`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val actions = running(link)
+        link.failWith(WsRequestType.SteerPrompt, RequestFailure.Closed)
+        val landed = actions.steer(chat, agent, "landed") as SubmitResult.Steering
+        actions.steer(chat, agent, "lost")
+        runCurrent()
+        actions.submit(chat, agent, "waits")
+        recorded += landed.id
+        readable = false
+
+        endTurn()
+        advanceTimeBy(60_000)
+        assertEquals(listOf<String?>("long turn"), link.sent())
+        assertEquals(listOf("landed" to SteerStage.Unconfirmed, "lost" to SteerStage.Unconfirmed), actions.steers())
+
+        readable = true
+        advanceTimeBy(5_000)
+        assertEquals(listOf<String?>("long turn", "lost"), link.sent())
+        assertEquals(listOf("waits"), actions.queue())
+        assertEquals(emptyList(), actions.steers())
     }
 
     @Test

@@ -24,6 +24,7 @@ import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.installRequests
 import dev.usetroupe.android.core.net.ws.SessionCursor
 import dev.usetroupe.android.core.net.ws.SessionUpdate
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -601,7 +602,13 @@ class TranscriptRepository(
 suspend fun HostLink.pageTail(
     chatId: SessionId,
     limit: Int = TranscriptRepository.DEFAULT_PAGE_SIZE,
-): MaterializedSessionPayload? = request(WsMethods.GetSessionPayloadTail, SessionPayloadTailRequest(chatId, limit)).okOrNull()
+): MaterializedSessionPayload? = readTail(chatId, limit).okOrNull()
+
+/** [pageTail] that says why there is no page. */
+suspend fun HostLink.readTail(
+    chatId: SessionId,
+    limit: Int = TranscriptRepository.DEFAULT_PAGE_SIZE,
+): WsResult<MaterializedSessionPayload> = request(WsMethods.GetSessionPayloadTail, SessionPayloadTailRequest(chatId, limit))
 
 /** The chat's cursor, seeded without subscribing (`get_session_cursor`, protocol.md §4.3). */
 suspend fun HostLink.sessionCursor(chatId: SessionId): SessionCursor? {

@@ -52,6 +52,11 @@ data class AssistLocal(
     val notice: String? = null,
     /** The id of the attachment open in its preview. */
     val openAttachment: String? = null,
+    /**
+     * The draft came by itself (a kept draft, a message that did not go out), so its `@` or `/` opens
+     * no menu, and its files do not open the composer, until the user edits it or moves the caret.
+     */
+    val untouched: Boolean = false,
 )
 
 /**
@@ -83,6 +88,7 @@ data class ComposerAssist(
      * option values (Effort, Mode, ...) to the `/` menu.
      */
     fun inlineMenu(draft: ComposerDraft, picker: ModelPickerState): InlineMenu? {
+        if (local.untouched) return null
         val caret = draft.caret ?: return null
         val text = draft.triggerText
         findMentionTrigger(text, caret)?.let { trigger ->
@@ -249,7 +255,7 @@ sealed interface AssistEvent {
 data class AssistResult(val draft: ComposerDraft, val local: AssistLocal)
 
 fun ComposerAssist.reduce(draft: ComposerDraft, event: AssistEvent): AssistResult = when (event) {
-    is AssistEvent.Attach -> AssistResult(draft.copy(attachments = draft.attachments + event.attachment), local.copy(notice = null))
+    is AssistEvent.Attach -> AssistResult(draft.copy(attachments = draft.attachments + event.attachment), local.copy(notice = null, untouched = false))
     is AssistEvent.Refused -> AssistResult(draft, local.copy(notice = event.message))
     is AssistEvent.RemoveAttachment ->
         AssistResult(draft.copy(attachments = draft.attachments.filterNot { it.id == event.id }), local.copy(notice = null))
@@ -271,7 +277,7 @@ fun ComposerAssist.reduce(draft: ComposerDraft, event: AssistEvent): AssistResul
     AssistEvent.StartMention -> {
         val at = draft.selectionStart.coerceIn(0, draft.text.length)
         val spaced = at > 0 && !draft.text[at - 1].isWhitespace()
-        AssistResult(draft.insert(if (spaced) " @" else "@"), local.copy(dismissedAt = null))
+        AssistResult(draft.insert(if (spaced) " @" else "@"), local.copy(dismissedAt = null, untouched = false))
     }
     AssistEvent.DismissMenu -> {
         val at = draft.caret?.let { caret ->
@@ -324,7 +330,7 @@ internal const val ONE_COMMAND = "This message already has a command."
  * attach refusal goes away.
  */
 fun ComposerAssist.afterEdit(draft: ComposerDraft): AssistLocal {
-    val dismissed = local.dismissedAt ?: return local.copy(notice = null)
+    val dismissed = local.dismissedAt ?: return local.copy(notice = null, untouched = false)
     val stillThere = draft.triggerText.getOrNull(dismissed).let { it == '@' || it == '/' }
-    return local.copy(notice = null, dismissedAt = dismissed.takeIf { stillThere })
+    return local.copy(notice = null, dismissedAt = dismissed.takeIf { stillThere }, untouched = false)
 }

@@ -26,7 +26,10 @@ import kotlinx.serialization.json.put
 sealed interface DraftKey {
     val id: String
 
-    data class Chat(val hostId: String, val chatId: String) : DraftKey {
+    /** The computer it belongs to, when the key says it. */
+    val hostId: String? get() = null
+
+    data class Chat(override val hostId: String, val chatId: String) : DraftKey {
         override val id get() = "$PREFIX$hostId/$chatId"
 
         companion object {
@@ -63,12 +66,13 @@ sealed interface DraftKey {
 interface DraftStore {
     suspend fun read(key: DraftKey): ComposerDraft?
 
-    suspend fun write(key: DraftKey, draft: ComposerDraft)
+    /** [host] is the computer the draft was typed for; it goes when that one is removed. */
+    suspend fun write(key: DraftKey, draft: ComposerDraft, host: String? = key.hostId)
 
     suspend fun delete(key: DraftKey)
 
-    /** Every draft there is, after the old ones went. */
-    suspend fun keys(): Set<DraftKey>
+    /** Every draft there is with the computer it was typed for, after the old ones went. */
+    suspend fun hosts(): Map<DraftKey, String?>
 }
 
 /**
@@ -89,13 +93,13 @@ class FileDraftStore(
         draft
     }
 
-    override suspend fun write(key: DraftKey, draft: ComposerDraft) = withContext(io) {
+    override suspend fun write(key: DraftKey, draft: ComposerDraft, host: String?) = withContext(io) {
         val folder = folder(key)
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("No folder for a draft")
         val names = draft.attachments.map { attachment ->
             hash(attachment.id).also { name -> File(folder, name).let { if (!it.exists()) replace(it, content(attachment)) } }
         }
-        replace(File(folder, DRAFT), json(key, draft, names).toString())
+        replace(File(folder, DRAFT), json(key, draft, names, host).toString())
         val kept = names.toSet() + DRAFT
         folder.listFiles().orEmpty().forEach { if (it.name !in kept) it.delete() }
     }
@@ -104,12 +108,13 @@ class FileDraftStore(
         withContext(io) { folder(key).deleteRecursively() }
     }
 
-    override suspend fun keys(): Set<DraftKey> = withContext(io) {
-        dir.listFiles().orEmpty().mapNotNullTo(HashSet()) { folder ->
-            val key = stored(folder)?.string("key")?.let { DraftKey.parse(it) }
+    override suspend fun hosts(): Map<DraftKey, String?> = withContext(io) {
+        dir.listFiles().orEmpty().mapNotNull { folder ->
+            val json = stored(folder)
+            val key = json?.string("key")?.let { DraftKey.parse(it) }
             if (key == null) folder.deleteRecursively()
-            key
-        }
+            key?.let { it to json.string("host") }
+        }.toMap()
     }
 
     /** What `draft.json` says; null when there is none, it is damaged, or it is too old. */
@@ -121,8 +126,9 @@ class FileDraftStore(
         return json.takeIf { clock() - savedAt < MAX_AGE_MS }
     }
 
-    private fun json(key: DraftKey, draft: ComposerDraft, names: List<String>): JsonObject = buildJsonObject {
+    private fun json(key: DraftKey, draft: ComposerDraft, names: List<String>, host: String?): JsonObject = buildJsonObject {
         put("key", key.id)
+        put("host", host)
         put("savedAt", clock())
         put("text", draft.displayText())
         put("selectionStart", draft.selectionStart)

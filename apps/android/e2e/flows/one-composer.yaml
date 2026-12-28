@@ -121,9 +121,13 @@ appId: ${APP_ID}
     timeout: 15000
 - takeScreenshot: one-new-picked-project
 - stopRecording
-# What stays here waits in alpha-app's composer as its draft.
+# What stays here waits in alpha-app's composer as its draft, and the project sheet took the focus.
+- tapOn: "Agent prompt"
 - eraseText: 30
-- pressKey: back
+- extendedWaitUntil:
+    visible: "New task in alpha-app"
+    timeout: 5000
+- hideKeyboard
 - tapOn: "Close new chat"
 - runFlow: common/home.yaml
 - tapOn: "All"
