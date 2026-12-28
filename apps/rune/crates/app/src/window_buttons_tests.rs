@@ -122,7 +122,7 @@ const PLACES: [(&str, Scene); 16] = [
     ("About, Routines", |s| about(s, AboutTab::Routines)),
     ("About, Initiative", |s| about(s, AboutTab::Initiative)),
     ("About, Memory and files", |s| about(s, AboutTab::Memory)),
-    ("Edit job", |s| {
+    ("Edit name and face", |s| {
         crew::about_scene(s);
         s.edit_crew_member(Some("mia"));
         assert!(s.crew_ui.editor.is_some(), "the form is open");

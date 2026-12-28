@@ -384,19 +384,13 @@ async function openMenu(key, menu) {
 
 async function fillHireForm(name = 'Ana') {
   await typeInto('crew-hire-name', name)
-  // The job card is how the page is meant to be filled: one press writes the
-  // title and the role template (and the face). Title and role inputs accept
-  // free text too, but they sit behind "More options" and the role carries a
-  // template; the card is the staffed path and exercises the same validation.
+  // One press on a job card writes the job, what they will do and the face.
   await clickKey('crew-job-Writer')
   await clickKey('crew-runs-on')
-  // The agent rows are a menu overlay without keys; the one installed agent
-  // is the fixture's fake. Its menuitem row reads "Fake Longrun · Agent
-  // default" — the same words the closed Runs-on button shows, so the role
-  // keeps the menu row from the button's inner text.
+  // The one installed agent is the fixture's fake.
   const item = await poll(
     'the fake agent menu item',
-    { text: 'Fake Longrun · Agent default', role: 'menuitemcheckbox' },
+    { text: 'Fake Longrun', role: 'menuitemradio' },
     10_000
   )
   await clickElement(item)
@@ -977,9 +971,8 @@ async function run() {
     await clickKey('crew-pause-all-open')
     await poll('the question', { key: 'crew-pause-all-dialog' }, 10_000)
     await sleep(500)
-    await clickElement(
-      await poll('Pause for 24 hours', { text: 'Pause for 24 hours', role: 'button' }, 10_000)
-    )
+    await clickKey('crew-pause-open')
+    await clickKey('crew-pause-save')
     await poll('the way to resume', { key: 'crew-resume-now' }, 20_000)
     await clickKey('crew-rail-group-shop-team')
     await writeInGroup('ana', '[HANDOFF:bo:when we are back]')
@@ -1033,19 +1026,12 @@ async function run() {
     return confirm
   })
 
-  await step('hire the same name again and see the suggested id', async () => {
+  await step('hire the same name again, which needs a new id and says nothing of it', async () => {
     await openHire()
     await poll('the Hire page again', { key: 'crew-hire-dialog' })
     await fillHireForm()
     await clickKey('crew-hire-save')
-    await poll('the previously-let-go suggested-id error', { contains: 'was let go' }, 10_000)
-    await poll('the retry-as-suggested-id action', { key: 'crew-hire-retry-id' }, 10_000)
-    return await snap('suggested-id')
-  })
-
-  await step('retry with the suggested id so a member exists for the phone pass', async () => {
-    await clickKey('crew-hire-retry-id')
-    await poll('Ana in the rail after the suggested-id retry', { key: 'crew-member-ana-2' }, 20_000)
+    await poll('the second Ana in the rail', { key: 'crew-member-ana-2' }, 20_000)
     await firstTurn('the rehired Ana')
     return await snap('member-rehired')
   })
@@ -1433,7 +1419,10 @@ async function run() {
   await step('hire Budi from a job on the page over Code', async () => {
     await clickKey('code-crew-add-menu-item0')
     await poll('the New member page', { key: 'crew-hire-dialog' }, 10_000)
-    await clickKey('crew-job-Writer')
+    await openMenu('crew-start', 'crew-start-menu')
+    // Blank comes first, then the jobs.
+    await clickKey('crew-start-menu-item1')
+    await poll('the picked job', { key: 'crew-start', contains: 'Writer' }, 10_000)
     await typeInto('crew-hire-name', 'Budi')
     await poll('the Before acting switch', { key: 'crew-hire-ask-first' }, 10_000)
     await poll('the Can ask button', { key: 'crew-hire-can-ask' }, 10_000)

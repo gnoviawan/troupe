@@ -36,6 +36,7 @@ pub(super) fn banner_card(s: &State, t: &Tokens, phone: bool) -> Option<El> {
     let title = s
         .crew
         .paused_until
+        .filter(|until| *until < super::pause::OPEN_END)
         .and_then(|until| until_label(until, now))
         .map_or_else(
             || "Your crew is paused".to_owned(),

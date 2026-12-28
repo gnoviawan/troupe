@@ -181,28 +181,42 @@ fn member_and_hire_scenes_render_on_desktop_and_phone() {
     }
 }
 
+fn refuse_hire(s: &mut State, message: &str) {
+    let call = s.session.sync.last_call();
+    let error = troupe_protocol::ws::WsError { code: "VALIDATION_ERROR".into(), message: message.into(), details: None };
+    s.apply(Output::Reply { call, result: Err(error) });
+}
+
 #[test]
-fn hire_surfaces_host_suggested_id_and_only_uses_it_on_explicit_retry() {
+fn a_name_somebody_had_before_is_hired_under_the_id_the_host_offers() {
     let mut s = State::default();
     crate::crew::hire_scene(&mut s);
     s.save_crew_member(false);
-    let call = s.session.sync.last_call();
-    s.apply(Output::Reply {
-        call,
-        result: Err(troupe_protocol::ws::WsError {
-            code: "VALIDATION_ERROR".into(),
-            message: "nina was let go; hire as nina-2".into(),
-            details: None,
-        }),
-    });
-    let editor = s.crew_ui.editor.as_ref().unwrap();
-    assert_eq!(editor.suggestion.as_deref(), Some("nina-2"));
-    assert!(!editor.saving);
-    assert_eq!(s.session.sync.last_call(), call, "retry is never automatic");
-    s.save_crew_member(true);
-    assert!(
-        matches!(s.session.sync.pending.get(&s.session.sync.last_call()), Some(crate::sync::Pending::Crew(crate::crew::members::Call::Save { id, editor:true })) if id == "nina-2")
-    );
+    let first = last_upsert(&s);
+    refuse_hire(&mut s, "sari was let go and its chat or folder still uses that id; hire as sari-2");
+    let e = s.crew_ui.editor.as_ref().expect("the form");
+    assert!(e.saving && e.error.is_none(), "it goes out again and nothing is said");
+    let again = last_upsert(&s);
+    assert_eq!(again["member"]["id"], "sari-2");
+    assert_eq!((&again["member"]["name"], &again["role"]), (&first["member"]["name"], &first["role"]));
+
+    // Only once: a host that refuses its own offer is told to the user, in words.
+    let sent = s.session.sync.last_call();
+    refuse_hire(&mut s, "sari-2 was let go; hire as sari-3");
+    assert_eq!(s.session.sync.last_call(), sent);
+    let e = s.crew_ui.editor.as_ref().expect("the form");
+    assert!(!e.saving);
+    assert_eq!(e.error.as_deref(), Some("Sari couldn't be hired. Try again."));
+}
+
+#[test]
+fn a_name_already_on_the_crew_gets_an_id_of_its_own() {
+    let mut s = State::default();
+    crate::crew::hire_scene(&mut s);
+    s.crew_ui.editor.as_mut().expect("the form").name = rune::TextEdit::new("Mia");
+    s.save_crew_member(false);
+    let member = &last_upsert(&s)["member"];
+    assert_eq!((&member["id"], &member["name"]), (&json!("mia-2"), &json!("Mia")));
 }
 
 #[test]
@@ -275,23 +289,6 @@ fn reselecting_a_member_while_opening_navigates_without_a_duplicate_request() {
             .count(),
         1
     );
-}
-
-#[test]
-fn a_role_edit_saves_after_the_host_role_becomes_truncated_mid_edit() {
-    let mut s = State::default();
-    crate::crew::members_scene(&mut s);
-    s.edit_crew_member(Some("mia"));
-    s.crew_ui.editor.as_mut().unwrap().role = rune::TextEdit::new("Help everyone.");
-    s.crew.truncated_roles.push("mia".into());
-    let before = s.session.sync.last_call();
-    s.save_crew_member(false);
-    assert!(
-        s.session.sync.last_call() > before,
-        "the complete role in the editor is not blocked by the file's later truncation"
-    );
-    assert_eq!(last_upsert(&s)["role"], json!("Help everyone."));
-    assert_eq!(s.crew_ui.editor.as_ref().unwrap().error, None);
 }
 
 #[test]
