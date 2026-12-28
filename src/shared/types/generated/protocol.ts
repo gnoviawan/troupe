@@ -1973,6 +1973,7 @@ export type WsRequestType =
   | 'crew_group_messages'
   | 'crew_turn_steps'
   | 'crew_group_send'
+  | 'crew_group_mark_read'
   | 'crew_message_take_back'
   | 'crew_turn_stop'
   | 'crew_turn_retry'
@@ -2178,6 +2179,7 @@ export const WsRequestTypeValues = [
   'crew_group_messages',
   'crew_turn_steps',
   'crew_group_send',
+  'crew_group_mark_read',
   'crew_message_take_back',
   'crew_turn_stop',
   'crew_turn_retry',

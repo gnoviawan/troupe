@@ -15,9 +15,9 @@
 //! written ([`live`]).
 //!
 //! Clients read and change it over `/ws` (`crew_group_messages`,
-//! `crew_group_send`, `crew_message_take_back`, `crew_turn_stop`,
-//! `crew_turn_retry`, `crew_turn_continue`, `crew_handoffs`; see
-//! `web::ws::crew_rooms`) and follow it on the `groups` and `group:<id>`
+//! `crew_group_send`, `crew_group_mark_read`, `crew_message_take_back`,
+//! `crew_turn_stop`, `crew_turn_retry`, `crew_turn_continue`,
+//! `crew_handoffs`; see `web::ws::crew_rooms`) and follow it on the `groups` and `group:<id>`
 //! scopes of the `crew` watch ([`watch`]).
 
 pub mod engine;

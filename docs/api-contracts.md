@@ -641,6 +641,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_group_messages` | read | `{groupId, before?, limit?}` → `{entries, hasMore}`, oldest first; `limit` is 1 to 100, default 50. See Crew group chats below. |
 | `crew_turn_steps` | read | `{turnId}` → `{steps}`: the tools the member used in that turn, at most the newest 100, oldest first. |
 | `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions}` posts a person's message and returns `{entries}`: the message and the turns it began. |
+| `crew_group_mark_read` | idempotent | View access; `{groupId, rev}` says that a person has read the group up to `rev` and returns `{groupId, readRev}`, the mark as it stands. See [Reading a group](#reading-a-group). |
 | `crew_message_take_back` | idempotent | Write access; `{groupId, messageId}` takes a person's message out of the group while no member has read it and returns `{takenBack, readBy}`. See [Taking a message back](#taking-a-message-back). |
 | `crew_turn_stop` | idempotent | Write access; exactly one of `{turnId}` and `{requestId}`; returns `{stopped}`, how many turns were still open. |
 | `crew_turn_retry` | command | Write access and `command_id`; `{turnId}` of a `failed` or `stopped` turn queues the same work again and returns `{turn}`. |
@@ -1841,8 +1842,8 @@ answers in its own home chat, with its role, memory, apps and approval rules, an
 what it said there is copied into the group. One piece of work by one member is a
 turn.
 
-`crew_group_messages`, `crew_handoffs` and `crew_turn_steps` need View access, the others
-Write. The three commands (`crew_group_send`, `crew_turn_retry`, `crew_turn_continue`) need an
+`crew_group_messages`, `crew_group_mark_read`, `crew_handoffs` and `crew_turn_steps` need View
+access, the others Write. The three commands (`crew_group_send`, `crew_turn_retry`, `crew_turn_continue`) need an
 envelope `command_id` and replay through the command ledger with their reply;
 clients should send one with `crew_message_take_back` and `crew_turn_stop` too. The same command sent again after a
 host restart, or after a reply over 32 KiB that the ledger does not keep, does nothing
@@ -1948,6 +1949,9 @@ An entry is a message or a turn. `seq` orders a conversation and never changes.
   each once: `{ "kind": "personal" }`, `{ "kind": "group", "id": "grp-ads" }`,
   `{ "kind": "teammates" }` or `{ "kind": "initiative" }`. It is left out when there are none, and
   by older hosts. A client leaves out a place whose `kind` it does not know.
+- `saidRev` is set once a turn has something to read: `text` of a `done` turn, or that it
+  `failed`. A person has read it when the group is read up to there, see
+  [Reading a group](#reading-a-group). It is left out on every other turn, and by older hosts.
 
 While a `running` turn waits for an answer, `question` is the oldest question of its work
 that nobody answered yet (one left in the chat from other work is not shown):
@@ -2176,7 +2180,8 @@ replacement delta:
   "groups": [
     {
       "groupId": "launch", "running": 1, "lastAt": 1766102400000,
-      "last": { "memberId": null, "line": "Draft the launch post, please." }
+      "last": { "memberId": null, "line": "Draft the launch post, please." },
+      "unread": false, "readRev": 6, "saidRev": 5
     }
   ],
   "handoffsRev": 0
@@ -2188,7 +2193,9 @@ read `crew_handoffs` again then. A burst of changes is one delta, at most one ev
 
 `running` counts the turns that run. `last` is the newest message or reply, one line of at
 most 160 characters, with `memberId: null` for a person. A group with no messages has no
-`last` and `lastAt: 0`.
+`last` and `lastAt: 0`. `unread`, `readRev` and `saidRev` are how far the group was read, see
+[Reading a group](#reading-a-group). An older host leaves them out, and so does one that could
+not read its mark: say nothing about a group then.
 
 `watch {watch:"crew", scope:"group:<groupId>"}` starts with the newest 50 entries,
 `{groupId, entries, hasMore, canTakeBack, live}`. A delta is `{groupId, entries}` with only new and
@@ -2210,6 +2217,30 @@ is held back until it is whole, and nothing more is sent once the words hold som
 looks like a secret. All turns of a group share one delta, at most one every 400 ms, with
 `entries: []` for a client that does not know `live`. When the entry of a turn is no longer
 `running`, drop its words: the host sends no `live` for that. The words are never stored.
+
+#### Reading a group
+
+The host keeps one mark for each group, `readRev`: everything up to that `rev` was read, on any
+device. It is saved, so it holds after a host restart. `saidRev` is the newest `saidRev` of the
+group's turns, 0 when no member has said anything, and `unread` is `saidRev > readRev`.
+
+```json
+{ "id": "req-8", "type": "crew_group_mark_read", "payload": { "groupId": "launch", "rev": 12 } }
+```
+
+- `rev` is the highest `saidRev` the person has had in view. The mark only moves forward, so an
+  older `rev`, or the same one again, changes nothing. It never goes past the newest thing that
+  was said or posted.
+- The reply `{ "groupId": "launch", "readRev": 12 }` is the mark as it stands, and every
+  watcher of `groups` gets it. It needs View access only, like `mark_chat_read`. An unknown
+  group is `not_found`; an archived one can be read.
+- A person's own message is never unread, and posting one moves the mark up to it: who writes in
+  a group has read it. That holds for all their devices.
+- A member who works, waits, or asks makes nothing unread. Nor does a turn that was stopped or
+  refused, or that ended without words.
+- What a group held when the host learned to keep the mark counts as read.
+- A turn is new when its `saidRev` is above `readRev`. A client puts its "New" line above the
+  first one, by the mark it had before it told the host that the group was read.
 
 #### Taking a message back
 

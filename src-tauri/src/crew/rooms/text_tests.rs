@@ -229,6 +229,7 @@ fn handed(to: &str, title: &str, state: TurnState, text: Option<&str>) -> Turn {
         retry_of: None,
         follows: None,
         looked_in: Vec::new(),
+        said_rev: None,
         chat_id: None,
         chat_turn_id: None,
         from_chat_turn_id: None,

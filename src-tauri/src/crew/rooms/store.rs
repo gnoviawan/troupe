@@ -30,6 +30,8 @@ pub use late::Late;
 mod look_back;
 pub use look_back::{By, Look, Piece, PieceId};
 mod outside;
+mod read_mark;
+pub use read_mark::ReadMark;
 mod take_back;
 pub use take_back::TakeBack;
 
@@ -148,6 +150,16 @@ ALTER TABLE entry ADD COLUMN waits_for TEXT;
     r#"
 ALTER TABLE entry ADD COLUMN looked_json TEXT;
 "#,
+    // How far each group was read ([`read_mark`]). What is there already counts
+    // as read. `posted_rev` is on failed turns too from here on.
+    r#"
+CREATE TABLE group_read (
+    group_id TEXT PRIMARY KEY,
+    read_rev INTEGER NOT NULL
+);
+INSERT INTO group_read (group_id, read_rev)
+    SELECT DISTINCT group_id, (SELECT value FROM room_rev) FROM entry WHERE group_id IS NOT NULL;
+"#,
 ];
 
 /// The `reason` of a turn that did not fail but began a new chat, see
@@ -248,6 +260,7 @@ impl RoomStore {
                 command
             ],
         )?;
+        read_mark::wrote(&tx, group, &id)?;
         let mut ids = vec![id.clone()];
         for target in targets {
             ids.push(insert_turn(
@@ -485,7 +498,7 @@ impl RoomStore {
             id,
             "state = ?3, text = ?4, truncated = ?5, reason = COALESCE(?6, reason), finished_at = ?7,
              waiting = NULL, waits_for = NULL, question_json = NULL,
-             posted_rev = CASE ?3 WHEN 'done' THEN ?2 END",
+             posted_rev = CASE WHEN ?3 IN ('done', 'failed') THEN ?2 END",
             "state = ?8",
             &[
                 &wire_name(&state),
@@ -506,6 +519,7 @@ impl RoomStore {
     pub fn delete_group(&self, group: &str) -> Result<usize> {
         let db = self.db.lock();
         db.execute("DELETE FROM request WHERE group_id = ?1", params![group])?;
+        read_mark::forget(&db, group)?;
         db.execute("DELETE FROM entry WHERE group_id = ?1", params![group])
     }
 
@@ -787,6 +801,7 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         retry_of: row.get("retry_of")?,
         follows: row.get("follows")?,
         looked_in: look_back::looked_in(row)?,
+        said_rev: read_mark::said_rev(row)?,
         chat_id: row.get("chat_id")?,
         chat_turn_id: row.get("chat_turn_id")?,
         from_chat_turn_id: row.get("from_chat_turn_id")?,

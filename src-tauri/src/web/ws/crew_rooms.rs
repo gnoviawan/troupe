@@ -26,6 +26,13 @@ struct SendPayload {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MarkReadPayload {
+    group_id: String,
+    rev: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StopPayload {
     turn_id: Option<String>,
     request_id: Option<String>,
@@ -58,9 +65,9 @@ pub(super) fn unavailable(id: String) -> WsReply {
     WsReply::err_with_code(id, error.code(), error.to_string())
 }
 
-/// `crew_group_messages`, `crew_group_send`, `crew_message_take_back`,
-/// `crew_turn_stop`, `crew_turn_retry`, `crew_turn_continue` and
-/// `crew_handoffs`. What a command stored keeps its id, so a resend after a
+/// `crew_group_messages`, `crew_group_send`, `crew_group_mark_read`,
+/// `crew_message_take_back`, `crew_turn_stop`, `crew_turn_retry`,
+/// `crew_turn_continue` and `crew_handoffs`. What a command stored keeps its id, so a resend after a
 /// restart does nothing twice.
 pub(super) fn handle_crew_rooms(id: String, request: &WsRequest) -> WsReply {
     let (payload, command) = (&request.payload, request.command_id.as_deref());
@@ -78,6 +85,7 @@ pub(super) fn handle_crew_rooms(id: String, request: &WsRequest) -> WsReply {
     let answer = match request {
         "crew_group_messages" => messages(&crew, &rooms, payload),
         "crew_group_send" => send(&rooms, payload, command),
+        "crew_group_mark_read" => mark_read(&rooms, payload),
         "crew_message_take_back" => take_back(&rooms, payload),
         "crew_turn_stop" => stop(&rooms, payload),
         "crew_turn_retry" => parse(payload, "turnId")
@@ -164,6 +172,12 @@ pub(super) fn stored_reply(request: &str, payload: &Value, command: &str) -> Opt
         _ => rooms.store().retried(turn, command),
     };
     Some(json!({ "turn": entry(turn.ok()??) }))
+}
+
+fn mark_read(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
+    let parsed: MarkReadPayload = parse(payload, "groupId, rev")?;
+    let read_rev = rooms.mark_read(&parsed.group_id, parsed.rev)?;
+    Ok(json!({ "groupId": parsed.group_id, "readRev": read_rev }))
 }
 
 fn take_back(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
