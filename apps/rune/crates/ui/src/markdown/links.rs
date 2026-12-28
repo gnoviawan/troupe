@@ -90,28 +90,65 @@ fn path_char(c: char) -> bool {
 
 const WRAPPERS: [(char, char); 5] = [('`', '`'), ('"', '"'), ('\'', '\''), ('(', ')'), ('[', ']')];
 
-/// `trimTrailingPathPunctuation`: punctuation, and what closes a wrapper that the text does not
-/// open, in any order.
-fn trim_trailing(mut s: &str) -> &str {
-    loop {
-        s = s.trim_end_matches(['.', ',', ';', '!', '?']);
-        match WRAPPERS.into_iter().map(|wrapper| unpaired_at_end(s, wrapper)).find(|&n| n > 0) {
-            Some(n) => s = &s[..s.len() - n],
-            None => return s,
+/// `unwrapPath`: the part of `s` that is left without the punctuation at its end and without the
+/// quotes and brackets around it or around more than it. `(app)/page.tsx` keeps its brackets.
+/// One pass from each side: a reply can hold a very long run of brackets.
+fn unwrap(s: &str) -> std::ops::Range<usize> {
+    let bytes = s.as_bytes();
+    // All wrappers are one byte, and no other character holds such a byte.
+    let mut opens = WRAPPERS.map(|(open, _)| s.matches(open).count());
+    let mut closes = WRAPPERS.map(|(_, close)| s.matches(close).count());
+    let is_quote = |of: usize| WRAPPERS[of].0 == WRAPPERS[of].1;
+    let ends = bracket_ends(bytes);
+    let (mut start, mut end) = (0, bytes.len());
+    while start < end {
+        let last = bytes[end - 1];
+        if b".,;!?".contains(&last) {
+            end -= 1;
+            continue;
+        }
+        if let Some(of) = WRAPPERS.iter().position(|w| w.1 as u8 == last) {
+            // A quote at both ends is a pair, whatever apostrophes the path has.
+            let unpaired = if is_quote(of) { bytes[start] != last && closes[of] % 2 == 1 } else { closes[of] > opens[of] };
+            if unpaired {
+                end -= 1;
+                closes[of] -= 1;
+                continue;
+            }
+        }
+        let Some(of) = WRAPPERS.iter().position(|w| w.0 as u8 == bytes[start]) else { break };
+        let closed = if is_quote(of) { last == bytes[start] && end - start > 1 } else { ends[start] == end - 1 };
+        let unclosed = if is_quote(of) { closes[of] % 2 == 1 } else { ends[start] >= end };
+        if !closed && !unclosed {
+            break;
+        }
+        start += 1;
+        opens[of] -= 1;
+        if is_quote(of) {
+            closes[of] -= 1;
+        }
+        if closed {
+            end -= 1;
+            closes[of] -= 1;
         }
     }
+    start..end
 }
 
-/// How many of the closing characters at the end of `s` close nothing. A quote is its own
-/// opening one. All wrappers are one byte.
-fn unpaired_at_end(s: &str, (open, close): (char, char)) -> usize {
-    let at_end = s.len() - s.trim_end_matches(close).len();
-    if at_end == 0 {
-        return 0;
+/// Where each `(` and `[` closes, by its place; the text's length for one that never does.
+fn bracket_ends(bytes: &[u8]) -> Vec<usize> {
+    let mut ends = vec![bytes.len(); bytes.len()];
+    for (open, close) in [(b'(', b')'), (b'[', b']')] {
+        let mut waiting = Vec::new();
+        for (at, &byte) in bytes.iter().enumerate() {
+            if byte == open {
+                waiting.push(at);
+            } else if byte == close && let Some(opened) = waiting.pop() {
+                ends[opened] = at;
+            }
+        }
     }
-    let count = |of: char| s.matches(of).count();
-    let extra = if open == close { count(close) % 2 } else { count(close).saturating_sub(count(open)) };
-    extra.min(at_end)
+    ends
 }
 
 /// `hasPathEvidence`: a path prefix, a line suffix, a lettered extension, a dot directory, or
@@ -195,31 +232,14 @@ pub fn find_paths(text: &str) -> Vec<std::ops::Range<usize>> {
     out
 }
 
-/// Where the wrapper that `s` starts with closes, if it does.
-fn closes_at(s: &str, (open, close): (char, char)) -> Option<usize> {
-    let mut depth = 0usize;
-    s.char_indices().find_map(|(at, c)| {
-        if c == close && depth > 0 {
-            depth -= 1;
-        } else if c == open {
-            depth += 1;
-        }
-        (depth == 0).then_some(at)
-    })
-}
-
-/// `cand`, starting at byte `from` of the text, as a path when it is one: what wraps it as a
-/// whole and trailing punctuation dropped. `(app)/page.tsx` keeps its brackets.
-fn push_candidate(out: &mut Vec<std::ops::Range<usize>>, mut from: usize, cand: &str) {
-    let mut cand = trim_trailing(cand);
-    while let Some(wrapper) = WRAPPERS.into_iter().find(|w| cand.starts_with(w.0)) {
-        if closes_at(cand, wrapper).is_some_and(|end| end + 1 < cand.len()) {
-            break;
-        }
-        // Without its opening half, the closing one at the end is trimmed.
-        from += 1;
-        cand = trim_trailing(&cand[1..]);
+/// `cand`, starting at byte `from` of the text, as a path when it is one, without what stands
+/// around it.
+fn push_candidate(out: &mut Vec<std::ops::Range<usize>>, from: usize, cand: &str) {
+    if !cand.contains(['/', '\\']) {
+        return;
     }
+    let bare = unwrap(cand);
+    let (from, cand) = (from + bare.start, &cand[bare]);
     // React's pattern needs a segment on each side of a separator: a lone `/` (the one in
     // "Page / board") or `~/` is prose, not a path.
     let segments = cand.split(['/', '\\']).filter(|s| !s.is_empty()).count();

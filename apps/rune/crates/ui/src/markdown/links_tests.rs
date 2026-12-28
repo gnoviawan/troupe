@@ -83,10 +83,13 @@ fn a_lone_slash_in_prose_is_not_a_path() {
 fn a_path_opens_without_what_stands_around_it() {
     for (text, path) in [
         ("Cannot find module './src/a.ts'", "./src/a.ts"),
+        ("open '/tmp/it's/a.ts'", "/tmp/it's/a.ts"),
         ("run 'cat src/a.ts'", "src/a.ts"),
+        ("see ('src/a.ts').", "src/a.ts"),
         ("(see src/a.ts.)", "src/a.ts"),
         ("(src/a.ts for one)", "src/a.ts"),
         ("[app/[slug].tsx]", "app/[slug].tsx"),
+        ("((see app/x/(id)))", "app/x/(id)"),
         ("(C:/src/a.ts)", "C:/src/a.ts"),
         ("--out=C:\\src\\a.ts:3", "C:\\src\\a.ts:3"),
         ("fixed:2024/a.md", "2024/a.md"),
@@ -94,4 +97,22 @@ fn a_path_opens_without_what_stands_around_it() {
     ] {
         assert_eq!(found(text), [path], "{text}");
     }
+}
+
+#[test]
+fn a_command_in_brackets_is_no_path() {
+    assert_eq!(found("(/clear) or '/clear', (/) and (./)"), Vec::<&str>::new());
+}
+
+/// Counting the brackets anew for each one took minutes.
+#[test]
+fn a_very_long_run_of_brackets_is_read_in_one_pass() {
+    let started = std::time::Instant::now();
+    for run in [").", ")'", "(", "'(", "[("] {
+        let run = run.repeat(50_000);
+        for text in [format!("src/a.ts{run}"), format!("{run}src/a.ts"), format!("{run}src/a.ts{run}")] {
+            find_paths(&text);
+        }
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
 }

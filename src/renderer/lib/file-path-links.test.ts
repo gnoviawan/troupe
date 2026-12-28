@@ -130,16 +130,31 @@ describe('file-path-links parsing', () => {
   })
 
   it.each([
-    ["Cannot find module './src/a.ts'", "'./src/a.ts'"],
+    ["Cannot find module './src/a.ts'", './src/a.ts'],
+    ["open '/tmp/it's/a.ts'", "/tmp/it's/a.ts"],
     ["run 'cat src/a.ts'", 'src/a.ts'],
+    ["see ('src/a.ts').", 'src/a.ts'],
     ['(see src/a.ts.)', 'src/a.ts'],
     ['(src/a.ts for one)', 'src/a.ts'],
-    ['[app/[slug].tsx]', '[app/[slug].tsx]'],
+    ['[app/[slug].tsx]', 'app/[slug].tsx'],
+    ['((see app/x/(id)))', 'app/x/(id)'],
     ['(C:/src/a.ts)', 'C:/src/a.ts'],
     ['(app)/page.tsx', '(app)/page.tsx']
   ])('finds the path in %s without what stands around it', (line, path) => {
-    // What wraps the path as a whole stays in the match; opening it takes that off.
-    expect(findFilePathMatches(line)).toEqual([{ text: path, start: line.indexOf(path) }])
+    expect(findFilePathMatches(line)[0]).toEqual({ text: path, start: line.indexOf(path) })
+  })
+
+  it.each([
+    'src/a.ts%',
+    '%src/a.ts',
+    '%src/a.ts%'
+  ])('reads a very long run of brackets at %s in one pass', (around) => {
+    const started = performance.now()
+    for (const run of [').', ")'", '(', "'(", '[(']) {
+      findFilePathMatches(around.replaceAll('%', run.repeat(50_000)))
+    }
+    // Counting them anew for each one took minutes.
+    expect(performance.now() - started).toBeLessThan(2_000)
   })
 
   it('rejects prose slash-pairs without path evidence', () => {
@@ -151,6 +166,7 @@ describe('file-path-links parsing', () => {
   it('rejects a lone slash between words', () => {
     expect(findFilePathMatches('| Page / board | pdf |')).toEqual([])
     expect(findFilePathMatches('Design System / FileField and ~/ alone')).toEqual([])
+    expect(findFilePathMatches("(/clear) or '/clear', (/) and (./)")).toEqual([])
   })
 
   it('emits no terminal Ctrl+Click links for prose slash-pairs', () => {

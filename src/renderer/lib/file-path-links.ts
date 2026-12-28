@@ -112,42 +112,69 @@ export function hasPathEvidence(text: string): boolean {
   return segments.length >= 3 && segments.some((segment) => /[A-Za-z]/.test(segment))
 }
 
-function trimTrailingPathPunctuation(value: string): string {
-  let result = value
-
-  for (;;) {
-    result = result.replace(/[.,;!?]+$/, '')
-    const unpaired = WRAPPER_PAIRS.map((pair) => countUnpairedAtEnd(result, pair)).find(Boolean)
-    if (!unpaired) return result
-    result = result.slice(0, -unpaired)
-  }
-}
-
-/** How many closing characters at the end close nothing. A quote is its own opening one. */
-function countUnpairedAtEnd(value: string, [opening, closing]: [string, string]): number {
-  let atEnd = 0
-  while (value[value.length - 1 - atEnd] === closing) atEnd++
-  if (atEnd === 0) return 0
-
+/**
+ * Drops the punctuation at the end of a path match, and the quotes and brackets around it or
+ * around more than it. `(app)/page.tsx` keeps its brackets. One pass from each side: a reply can
+ * hold a very long run of brackets, and this runs while it renders.
+ */
+function unwrapPath(value: string): { text: string; offset: number } {
   const count = (part: string): number => value.split(part).length - 1
-  const extra = opening === closing ? count(closing) % 2 : count(closing) - count(opening)
-  return Math.max(0, Math.min(extra, atEnd))
+  const opens = WRAPPER_PAIRS.map(([opening]) => count(opening))
+  const closes = WRAPPER_PAIRS.map(([, closing]) => count(closing))
+  const isQuote = (of: number): boolean => WRAPPER_PAIRS[of][0] === WRAPPER_PAIRS[of][1]
+  const ends = findBracketEnds(value)
+  let start = 0
+  let end = value.length
+
+  while (start < end) {
+    const first = value[start]
+    const last = value[end - 1]
+    if ('.,;!?'.includes(last)) {
+      end--
+      continue
+    }
+    const closer = WRAPPER_PAIRS.findIndex(([, closing]) => closing === last)
+    // A quote at both ends is a pair, whatever apostrophes the path has.
+    if (
+      closer >= 0 &&
+      (isQuote(closer)
+        ? first !== last && closes[closer] % 2 === 1
+        : closes[closer] > opens[closer])
+    ) {
+      end--
+      closes[closer]--
+      continue
+    }
+    const opener = WRAPPER_PAIRS.findIndex(([opening]) => opening === first)
+    if (opener < 0) break
+    const closed = isQuote(opener) ? first === last && end - start > 1 : ends.get(start) === end - 1
+    const unclosed = isQuote(opener)
+      ? closes[opener] % 2 === 1
+      : (ends.get(start) ?? value.length) >= end
+    if (!closed && !unclosed) break
+    start++
+    opens[opener]--
+    if (isQuote(opener)) closes[opener]--
+    if (closed) {
+      end--
+      closes[opener]--
+    }
+  }
+
+  return { text: value.slice(start, end), offset: start }
 }
 
-/** How many quotes and brackets at the start are not closed in the text: `(src/a.ts and more)`. */
-function countUnpairedAtStart(value: string): number {
-  let dropped = 0
-  for (;;) {
-    const text = value.slice(dropped)
-    const count = (part: string): number => text.split(part).length - 1
-    const unpaired = WRAPPER_PAIRS.some(
-      ([opening, closing]) =>
-        text.startsWith(opening) &&
-        (opening === closing ? count(opening) % 2 === 1 : count(opening) > count(closing))
-    )
-    if (!unpaired) return dropped
-    dropped++
+/** Where each `(` and `[` that closes does so, by its index. */
+function findBracketEnds(value: string): Map<number, number> {
+  const ends = new Map<number, number>()
+  for (const [opening, closing] of ['()', '[]']) {
+    const waiting: number[] = []
+    for (let at = 0; at < value.length; at++) {
+      if (value[at] === opening) waiting.push(at)
+      else if (value[at] === closing && waiting.length > 0) ends.set(waiting.pop() as number, at)
+    }
   }
+  return ends
 }
 
 function isUrlAdjacentPathMatch(line: string, start: number, text: string): boolean {
@@ -176,15 +203,14 @@ export function findFilePathMatches(line: string): FilePathMatch[] {
   const matches: FilePathMatch[] = []
 
   for (const match of line.matchAll(FILE_PATH_LINK_REGEX)) {
-    let text = trimTrailingPathPunctuation(match[0])
-    let start = match.index ?? -1
-    const opened = countUnpairedAtStart(text)
-    text = text.slice(opened)
-    start += opened
+    const { text, offset } = unwrapPath(match[0])
+    const start = (match.index ?? -1) + offset
 
     if (
       !text ||
       !looksLikeFilePath(text) ||
+      // `(/clear)` and `(./)` have no segment on each side of a separator without the bracket.
+      text.split(/[\\/]/).filter(Boolean).length < 2 ||
       !hasPathEvidence(text) ||
       start < 0 ||
       isUrlAdjacentPathMatch(line, start, text)
