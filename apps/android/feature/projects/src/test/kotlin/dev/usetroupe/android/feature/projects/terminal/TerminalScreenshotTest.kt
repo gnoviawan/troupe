@@ -200,8 +200,8 @@ class TerminalScreenshotTest {
         "terminals-saved" to @Composable { SnapshotsScreen(TerminalSamples.snapshots(), onEvent = {}) },
     )
 
-    /** The last row of a list that is longer than the screen at 150% text. */
-    private val ends = mapOf("terminals" to "Save open terminals", "terminals-saved" to "Clean dev setup")
+    /** The last words of a list that is longer than the screen at 150% text. */
+    private val ends = mapOf("terminals" to "Save open terminals", "terminals-saved" to "1 terminal")
 
     /** The top of each page, and its end. */
     private fun everyPage(size: String, textScale: Float) {
