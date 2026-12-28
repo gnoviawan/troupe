@@ -290,6 +290,32 @@ fn a_kept_hire_says_why_it_opened_and_can_be_thrown_away_for_the_job_that_was_pr
     assert!(present(&rt, "crew-hire-dialog") && !present(&rt, "crew-hire-instead"));
 }
 
+/// What is typed in the form now is no news to who left it.
+#[test]
+fn the_note_about_a_kept_hire_names_them_as_they_were_and_says_what_is_known() {
+    let kept = |sent: Option<&str>| {
+        let mut s = filled();
+        s.crew_ui.editor.as_mut().expect("the hire").sent = sent.map(str::to_owned);
+        s.crew.members.clear();
+        s.open_crew_page(CrewPage::Today);
+        let mut rt = runtime_with(s, PHONE);
+        settle(&mut rt);
+        settle(&mut rt);
+        tap_settled(&mut rt, "crew-zero-job-Orders");
+        rt.update_if(|s, _| {
+            s.crew_ui.editor.as_mut().expect("the hire").name = TextEdit::new("Sa");
+            true
+        });
+        settle(&mut rt);
+        rt
+    };
+    assert!(says(&kept(None), "You were hiring Sari. Finish or throw this away first."));
+    // The link closed on it.
+    let rt = kept(Some("sari"));
+    assert!(says(&rt, "Sari may be hired already. Finish or throw this away first."));
+    assert!(!says(&rt, "You were hiring Sari. Finish or throw this away first."));
+}
+
 #[test]
 fn a_look_at_code_and_back_leaves_the_hire_over_a_teammates_page() {
     let mut s = filled();

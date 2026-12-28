@@ -130,17 +130,31 @@ fn the_row_keeps_its_height_and_a_teammate_without_such_a_chat_has_none() {
     assert!(!present(&rt, ROW) && !present(&rt, "crew-other-work-strip"));
 }
 
+/// A press meant for one never lands on the other.
 #[test]
-fn what_waits_stands_first_and_says_so_where_a_phone_does_not_cut_it() {
-    let mut s = scene(crew::apart_scene);
-    let activity = json!({"sessions": {IDEAS: {"busy": true, "needsYou": true}}});
-    s.rail.live.activity.replace(activity).expect("activity");
-    let rt = runtime_with(s, SMALL);
-    let (ideas, asked) = (rect(&rt, IDEA_LINE), rect(&rt, LINE));
-    assert!(ideas[0] < asked[0], "the ideas wait: {ideas:?} {asked:?}");
-    let words = words_in(&rt, IDEA_LINE);
-    let (_, needs) = words.iter().find(|(words, _)| words == "Needs you").expect("it says so");
-    assert!(needs[0] >= 0.0 && needs[0] + needs[2] <= SMALL.0, "{needs:?}");
+fn the_two_keep_their_places_and_the_row_goes_to_the_one_that_begins_to_wait() {
+    let waits = |s: &mut State| {
+        let activity = json!({"sessions": {IDEAS: {"busy": true, "needsYou": true}}});
+        s.rail.live.activity.replace(activity).expect("activity");
+    };
+    let mut wide = runtime_with(scene(crew::apart_scene), DESKTOP);
+    let before = rect(&wide, LINE);
+    update(&mut wide, waits);
+    assert_eq!(rect(&wide, LINE), before, "nothing moves where both fit");
+
+    let mut opened = scene(crew::apart_scene);
+    waits(&mut opened);
+    let mut small = runtime_with(scene(crew::apart_scene), SMALL);
+    let ideas = rect(&small, IDEA_LINE);
+    assert!(ideas[0] + ideas[2] > SMALL.0, "the row is wider than the page: {ideas:?}");
+    update(&mut small, waits);
+    for rt in [small, runtime_with(opened, SMALL)] {
+        let (asked, ideas) = (rect(&rt, LINE), rect(&rt, IDEA_LINE));
+        assert!(asked[0] + asked[2] <= ideas[0], "{asked:?} {ideas:?}");
+        let words = words_in(&rt, IDEA_LINE);
+        let (_, needs) = words.iter().find(|(words, _)| words == "Needs you").expect("it says so");
+        assert!(needs[0] >= 0.0 && needs[0] + needs[2] <= SMALL.0, "{needs:?}");
+    }
 }
 
 /// A chat that takes no new work has no place in the row, unless something in it is left to do.
@@ -177,7 +191,7 @@ fn the_dock_says_who_waits_and_not_that_they_work() {
         let mut rt = runtime_with(scene(crew::apart_asks_scene), size);
         assert!(present(&rt, CARD), "{size:?}");
         let words: Vec<String> = words_in(&rt, "crew-apart-foot").into_iter().map(|(words, _)| words).collect();
-        assert_eq!(words, ["Bima waits for you", "Stop"], "{size:?}");
+        assert_eq!(words, ["Bima needs you", "Stop"], "{size:?}");
         let (foot, stop) = (rect(&rt, "crew-apart-foot"), rect(&rt, "crew-apart-stop-bima-teammates"));
         assert!(foot[0] >= 0.0 && stop[0] + stop[2] <= size.0 && foot[3] <= 44.5, "one line: {foot:?} {stop:?}");
 

@@ -184,3 +184,7 @@ pub(crate) fn stands_alone(card: El, place: &str, id: &str) -> El {
         tx.live_only();
     })
 }
+
+#[cfg(test)]
+#[path = "card_places_tests.rs"]
+mod tests;

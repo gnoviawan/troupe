@@ -143,3 +143,7 @@ fn earlier(s: &State, t: &'static Tokens, chat: &str, phone: bool) -> Option<El>
         });
     Some(col().w_full().items_center().shrink_by(0.0).pt(4.0).child(line))
 }
+
+#[cfg(test)]
+#[path = "apart_bar_tests.rs"]
+mod tests;
