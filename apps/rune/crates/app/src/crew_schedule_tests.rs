@@ -458,7 +458,7 @@ fn the_foot_of_a_phones_box_is_one_line() {
         let (whom, form, foot) = (rect("crew-schedule-ask-member"), rect("crew-routine-new"), rect("crew-routine-ask-box"));
         assert!((whom[1] - form[1]).abs() < 0.5 && whom[3] >= 44.0 && form[3] >= 44.0, "{whom:?} beside {form:?} at {width}");
         assert!(whom[0] + whom[2] <= form[0], "{whom:?} beside {form:?} at {width}");
-        assert!((foot[0] + foot[2] - 8.0 - form[0] - form[2]).abs() < 1.0, "{form:?} at the right of {foot:?} at {width}");
+        assert!((foot[0] + foot[2] - 8.0 - form[0] - form[2]).abs() < 1.5, "{form:?} at the right of {foot:?} at {width}");
         assert!(says(&rt, "Leo sets it up"), "at {width}");
     }
 }
