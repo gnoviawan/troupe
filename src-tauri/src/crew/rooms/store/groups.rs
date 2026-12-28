@@ -62,6 +62,19 @@ impl RoomStore {
         self.hidden.lock().contains(group)
     }
 
+    /// Every group that something is kept of.
+    pub fn group_ids(&self) -> Result<Vec<String>> {
+        let db = self.db.lock();
+        let mut query = db.prepare_cached(
+            "SELECT group_id FROM entry WHERE group_id IS NOT NULL
+             UNION SELECT group_id FROM request WHERE group_id IS NOT NULL
+             UNION SELECT group_id FROM group_read
+             UNION SELECT group_id FROM file WHERE message_id IS NULL",
+        )?;
+        let groups = query.query_map([], |row| row.get(0))?.collect();
+        groups
+    }
+
     /// Deletes what a group that is gone had, and shows the next one with its id
     /// again.
     pub fn delete_group(&self, group: &str) -> Result<usize> {

@@ -2342,7 +2342,7 @@ what waits, and then the whole file would have to go again.
   a file name may not have, and shortens a long one. Show the name it answers.
 - `CREW_FILE_NOT_FOUND` for `crew_group_send` means that one of the files is not here, or went
   with another message. Send them again under new ids.
-- A file that no message has after a day is deleted. One that was sent goes with its message:
+- A file that no message has a day after a client last sent it is deleted. One that was sent goes with its message:
   when it is taken back, when its group is deleted, and when the oldest entries of a long
   conversation go. While a turn that was given it runs it stays on the host, but is no longer
   served.

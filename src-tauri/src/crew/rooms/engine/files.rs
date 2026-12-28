@@ -36,6 +36,16 @@ pub(super) enum Removing {
     RunsAgain,
 }
 
+/// What became of a file that was dead when it was looked up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Removed {
+    Yes,
+    /// A client sent it again meanwhile, so it stays.
+    CameAgain,
+    /// A turn that runs was given it.
+    InUse,
+}
+
 /// What a turn brings for the files around it.
 #[derive(Default)]
 pub(super) struct Brought {
@@ -232,11 +242,11 @@ impl RoomsEngine {
             return true;
         }
         let dead = self.store.dead_files(waited_since(), 1);
-        let crew = self.crew.state();
-        let is_gone = |member: &String| crew.member(member).is_none();
         let copies = self.store.copy_holders();
         dead.map_or(true, |dead| !dead.is_empty())
-            || copies.map_or(true, |holders| holders.iter().any(is_gone))
+            || copies.map_or(true, |holders| {
+                holders.iter().any(|member| self.was_let_go(member))
+            })
     }
 
     /// Removes the files whose message is gone, and the copies of members who
@@ -258,8 +268,9 @@ impl RoomsEngine {
         let mut left = 0;
         for file in &dead {
             match self.remove_file(file) {
-                Ok(true) => log::info!("[crew-rooms] removed file {}", file.file.id),
-                Ok(false) => left += 1,
+                Ok(Removed::Yes) => log::info!("[crew-rooms] removed file {}", file.file.id),
+                Ok(Removed::CameAgain) => {}
+                Ok(Removed::InUse) => left += 1,
                 Err(error) => {
                     log::warn!("[crew-rooms] file {} is left: {error}", file.file.id);
                     left += 1;
@@ -278,18 +289,25 @@ impl RoomsEngine {
     }
 
     /// Removes one file with its copies, unless a turn that runs was given it.
-    fn remove_file(&self, file: &GroupFile) -> Result<bool, RoomError> {
+    pub(super) fn remove_file(&self, file: &GroupFile) -> Result<Removed, RoomError> {
         let copies = self.store.copies_of(&file.file.id)?;
         if copies.iter().any(|copy| self.is_in_use(copy)) {
-            return Ok(false);
+            return Ok(Removed::InUse);
         }
         for copy in &copies {
             self.remove_copy(copy)?;
         }
-        let files = self.store.files();
-        files.remove(&file.file.id).map_err(RoomError::Disk)?;
-        self.store.file_gone(&file.file.id)?;
-        Ok(true)
+        Ok(if self.forget_dead(&file.file.id)? {
+            Removed::Yes
+        } else {
+            Removed::CameAgain
+        })
+    }
+
+    /// Whether `member` is no longer on the crew. A crew that lost some of its
+    /// record says nothing about who is not in it.
+    fn was_let_go(&self, member: &str) -> bool {
+        self.crew.names_everybody() && self.crew.state().member(member).is_none()
     }
 
     /// The copies of members who are no longer on the crew. Their folders were
@@ -297,15 +315,25 @@ impl RoomsEngine {
     fn remove_let_go_copies(&self) -> Result<bool, RoomError> {
         let mut none_left = true;
         for member in self.store.copy_holders()? {
-            if self.crew.state().member(&member).is_some() {
+            if self.was_let_go(&member) {
+                none_left &= self.remove_copies(&self.store.copies_for(&member)?)?;
+            }
+        }
+        Ok(none_left)
+    }
+
+    /// Removes `copies` as long as who has them is gone: an id may be on the crew
+    /// again since they were looked up.
+    pub(super) fn remove_copies(&self, copies: &[FileCopy]) -> Result<bool, RoomError> {
+        let mut none_left = true;
+        for copy in copies {
+            if !self.was_let_go(&copy.member) {
                 continue;
             }
-            for copy in self.store.copies_for(&member)? {
-                if self.is_in_use(&copy) {
-                    none_left = false;
-                } else {
-                    self.remove_copy(&copy)?;
-                }
+            if self.is_in_use(copy) {
+                none_left = false;
+            } else {
+                self.remove_copy(copy)?;
             }
         }
         Ok(none_left)
@@ -350,7 +378,7 @@ impl RoomsEngine {
 }
 
 /// A file that came before this and has no message yet is not waited for.
-fn waited_since() -> i64 {
+pub(super) fn waited_since() -> i64 {
     now().saturating_sub(MAX_WAIT_MS)
 }
 

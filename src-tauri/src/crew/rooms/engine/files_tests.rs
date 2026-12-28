@@ -4,6 +4,7 @@ use base64::Engine as _;
 
 use super::*;
 use crate::crew::rooms::engine::arriving::MAX_PART_BYTES;
+use crate::crew::rooms::engine::files::{waited_since, Removed};
 use crate::crew::rooms::files::{copy_path, RoomFile, MAX_FILES};
 use crate::crew::rooms::model::Message;
 
@@ -282,6 +283,42 @@ async fn a_file_is_given_and_removed_away_from_the_thread_that_serves_everybody(
     until_gone(&host, &photo).await;
     let removed_on = used_on();
     assert!(!removed_on.is_empty() && !removed_on.contains(&here));
+}
+
+/// It waited in the box of the person for a day. The look of the queue began
+/// before it came again and goes on after that.
+#[tokio::test]
+async fn a_file_that_comes_again_after_a_day_is_there_for_its_message() {
+    let host = host(&["ana"], Some("ana"));
+    let id = uuid::Uuid::new_v4().to_string();
+    let photo = upload(&host, &id, "photo.png", PNG).unwrap();
+    let db = rusqlite::Connection::open(host.dir.path().join(DB_FILE_NAME)).unwrap();
+    db.execute("UPDATE file SET created_at = 1", []).unwrap();
+    let dead = host.engine.store.dead_files(waited_since(), 5).unwrap();
+    assert_eq!(dead.len(), 1);
+
+    assert_eq!(upload(&host, &id, "photo.png", PNG).unwrap(), photo);
+    let removed = host.engine.remove_file(&dead[0]).unwrap();
+    assert_eq!(removed, Removed::CameAgain);
+    assert!(host.engine.remove_files());
+    assert!(has_bytes(&host, &photo));
+    let (message, _) = send(&host, "Look", &[&photo], &[]);
+    assert_eq!(message.files, [photo]);
+}
+
+/// The copies were looked up when nobody had the id.
+#[tokio::test]
+async fn who_is_on_the_crew_again_keeps_its_copies() {
+    let host = host(&["ana"], Some("ana"));
+    host.agent("ana", vec![]);
+    let photo = file(&host, "photo.png", PNG);
+    let (_, turns) = send(&host, "Go", &[&photo], &[]);
+    host.ended(&turns[0].id).await;
+    let copies = host.engine.store.copies_for("ana").unwrap();
+    assert_eq!(copies.len(), 1);
+    assert!(host.engine.remove_copies(&copies).unwrap());
+    assert!(copy_of(&host, "ana", &photo).exists());
+    assert_eq!(host.engine.store.copies_for("ana").unwrap(), copies);
 }
 
 /// What the teammate made of a copy, and what it made itself, stays.

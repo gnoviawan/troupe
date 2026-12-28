@@ -116,7 +116,7 @@ fn a_file_is_dead_once_its_message_is_gone() {
     assert_eq!(dead(&store), ["taken.png"]);
     assert!(store.files_of(&id).unwrap().is_empty());
     assert_eq!(store.sent_file(GROUP, &taken.id).unwrap(), None);
-    store.file_gone(&taken.id).unwrap();
+    assert!(store.forget_dead(&taken.id, 5).unwrap());
 
     waiting(&store, GROUP, "never sent.png", 9);
     assert!(dead(&store).is_empty(), "it may still be sent");
@@ -132,6 +132,26 @@ fn a_file_that_was_never_sent_is_dead_after_a_while() {
     waiting(&store, GROUP, "old.png", 4);
     waiting(&store, GROUP, "new.png", 5);
     assert_eq!(dead(&store), ["old.png"]);
+}
+
+#[test]
+fn a_file_that_came_again_waits_again_and_is_not_forgotten() {
+    let (store, _dir) = store();
+    let old = waiting(&store, GROUP, "old.png", 4);
+    assert_eq!(dead(&store), ["old.png"]);
+    store.waits_again(&old.id, 5).unwrap();
+    assert!(dead(&store).is_empty());
+    assert!(
+        !store.forget_dead(&old.id, 5).unwrap(),
+        "read as dead before"
+    );
+    assert!(store.file(&old.id).unwrap().is_some());
+
+    // One that was sent is as old as it was.
+    send(&store, std::slice::from_ref(&old), None).unwrap();
+    store.waits_again(&old.id, 9).unwrap();
+    store.delete_group(GROUP).unwrap();
+    assert!(store.forget_dead(&old.id, 5).unwrap());
 }
 
 #[test]

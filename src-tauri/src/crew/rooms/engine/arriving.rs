@@ -19,7 +19,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use parking_lot::Mutex;
 
-use super::files::{invalid, MAX_WAIT_MS};
+use super::files::{invalid, waited_since, MAX_WAIT_MS};
 use super::{now, RoomsEngine, ROUND};
 use crate::crew::rooms::files::{clean_name, is_file_id, type_of, RoomFile, MAX_FILE_BYTES};
 use crate::crew::rooms::model::RoomError;
@@ -171,10 +171,11 @@ impl RoomsEngine {
         }
         if let Some(GroupFile { group, file }) = self.store.file(upload.id)? {
             check_same(upload, &group, file.size)?;
-            // It is just being removed.
+            // Somebody took its bytes away.
             if !self.store.files().has(&file.id) {
                 return Err(RoomError::FileNotFound);
             }
+            self.store.waits_again(&file.id, now())?;
             return Ok(Known::Whole(file));
         }
         let coming = Arc::new(Coming {
@@ -209,6 +210,18 @@ impl RoomsEngine {
         files.keep_part(upload.id).map_err(RoomError::Disk)?;
         self.store.add_file(&file, now())?;
         Ok(file.file)
+    }
+
+    /// Forgets the file `id` when it is dead still, and removes its bytes then: it
+    /// may have come again since it was looked up. The list is held, so it cannot
+    /// begin anew in between.
+    pub(super) fn forget_dead(&self, id: &str) -> Result<bool, RoomError> {
+        let _arriving = self.arriving.lock();
+        let is_dead = self.store.forget_dead(id, waited_since())?;
+        if is_dead {
+            self.forget_bytes(id);
+        }
+        Ok(is_dead)
     }
 
     /// Removes what is there of a file that has no row.

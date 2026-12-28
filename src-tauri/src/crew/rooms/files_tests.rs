@@ -191,6 +191,27 @@ fn a_folder_that_holds_only_copies_goes_with_the_last_one() {
     assert!(home.join("groups").is_dir());
 }
 
+/// The host stopped while it wrote the copy, so the copy itself is not there.
+#[test]
+fn a_half_written_copy_goes_and_what_a_member_made_stays() {
+    let (_dir, home) = home();
+    put_copy(&home, "launch", "a.txt", b"as sent").unwrap();
+    let at = |name: &str| home.join(copy_path("launch", name));
+    fs::remove_file(at("a.txt")).unwrap();
+    for name in ["a.txt.12.34.tmp", "a.txt.12.56.tmp", "a.txt.tmp"] {
+        fs::write(at(name), b"as").unwrap();
+    }
+    let old = std::time::SystemTime::now() - HALF_WRITTEN_FOR * 2;
+    for name in ["a.txt.12.34.tmp", "a.txt.tmp"] {
+        let file = fs::OpenOptions::new().write(true).open(at(name)).unwrap();
+        file.set_modified(old).unwrap();
+    }
+    remove_copy(&home, "launch", "a.txt", b"as sent").unwrap();
+    assert!(!at("a.txt.12.34.tmp").exists());
+    assert!(at("a.txt.12.56.tmp").exists(), "it is just being written");
+    assert!(at("a.txt.tmp").exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn nothing_is_written_or_removed_through_a_link() {

@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::{self, ErrorKind, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +36,9 @@ const FOR_AGENTS: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/we
 const MAX_SHOWN_BYTES: u64 = 3_932_160;
 /// The most all pictures of one message may hold that an agent is given as such.
 const MAX_ALL_SHOWN_BYTES: u64 = 15 * 1024 * 1024;
+
+/// A copy takes no longer to write than this.
+const HALF_WRITTEN_FOR: Duration = Duration::from_secs(60);
 
 /// The host's folder, next to the store.
 const FOLDER: &str = "crew-room-files";
@@ -426,18 +430,32 @@ pub fn remove_copy(home: &Path, group: &str, name: &str, bytes: &[u8]) -> io::Re
             Err(error) => return Err(error),
         }
     }
+    remove_half_written(&folders[3], name)?;
     let path = folders[3].join(name);
-    let there = match fs::symlink_metadata(&path) {
-        Ok(there) => there,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+    match fs::symlink_metadata(&path) {
+        Ok(there) => {
+            let is_as_long = there.is_file() && there.len() == bytes.len() as u64;
+            if is_as_long && fs::read(&path)? == bytes {
+                gone_is_fine(fs::remove_file(&path))?;
+            }
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(error),
-    };
-    if there.is_file() && there.len() == bytes.len() as u64 && fs::read(&path)? == bytes {
-        gone_is_fine(fs::remove_file(&path))?;
     }
     // Only what is empty goes.
     if fs::remove_dir(&folders[3]).is_ok() {
         let _ = fs::remove_dir(&folders[2]);
+    }
+    Ok(())
+}
+
+/// Removes what a host that stopped while it wrote the copy `name` left of it.
+fn remove_half_written(folder: &Path, name: &str) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let path = entry?.path();
+        if atomic_file::is_stale_temp(&path, name, HALF_WRITTEN_FOR) {
+            gone_is_fine(fs::remove_file(path))?;
+        }
     }
     Ok(())
 }

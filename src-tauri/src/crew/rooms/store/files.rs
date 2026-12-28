@@ -1,7 +1,7 @@
 //! The files of a group's messages. A file is stored once its bytes are here, waits
 //! for its message, and belongs to it from then on. It has no end of its own: once its
 //! message is gone, however that went, [`RoomStore::dead_files`] has it, and the
-//! host removes the copies, the bytes and the row, in this order.
+//! host removes the copies, the row and the bytes, in this order.
 
 use std::collections::HashSet;
 
@@ -264,11 +264,22 @@ impl RoomStore {
         Ok(())
     }
 
-    /// Forgets the file `id`, whose bytes are gone.
-    pub fn file_gone(&self, id: &str) -> Result<()> {
-        self.db
-            .lock()
-            .execute("DELETE FROM file WHERE id = ?1", params![id])?;
+    /// Forgets the file `id` when it is dead still, as in [`Self::dead_files`].
+    /// Answers whether it was.
+    pub fn forget_dead(&self, id: &str, waited_since: i64) -> Result<bool> {
+        let gone = self.db.lock().execute(
+            &format!("DELETE FROM file WHERE ({DEAD}) AND id = ?2"),
+            params![waited_since, id],
+        )?;
+        Ok(gone > 0)
+    }
+
+    /// The file `id` came again, so it waits for its message from now on.
+    pub fn waits_again(&self, id: &str, now: i64) -> Result<()> {
+        self.db.lock().execute(
+            "UPDATE file SET created_at = ?2 WHERE id = ?1 AND message_id IS NULL",
+            params![id, now],
+        )?;
         Ok(())
     }
 }

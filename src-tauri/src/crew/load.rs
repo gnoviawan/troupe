@@ -173,6 +173,32 @@ fn corrupt(
     }
 }
 
+/// Whether somebody may exist whom the record at `path` does not name, because
+/// some of it was lost: at this start, which did not find it `whole` although
+/// there was a crew, or at an earlier one that copied it aside. The user may put
+/// that copy back, so what is kept for a member or group nobody names stays.
+pub(super) fn may_miss_some(path: &Path, whole: bool, homes: &CrewHomes) -> bool {
+    if !whole && homes.root().exists() {
+        return true;
+    }
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return true;
+    };
+    let name = name.to_string_lossy();
+    let is_copy = |found: &str| {
+        let tag = found
+            .strip_prefix(&*name)
+            .and_then(|rest| rest.strip_prefix('.'));
+        tag.is_some_and(|tag| tag.starts_with("corrupt-") || tag.starts_with("invalid-"))
+    };
+    match std::fs::read_dir(folder) {
+        Ok(entries) => entries
+            .flatten()
+            .any(|entry| is_copy(&entry.file_name().to_string_lossy())),
+        Err(error) => error.kind() != io::ErrorKind::NotFound,
+    }
+}
+
 /// Copy `bytes` to a new `<file>.<tag>-<epoch ms>[-n]` beside `path`,
 /// never replacing a file, synced before it counts.
 pub(super) fn copy_aside(path: &Path, bytes: &[u8], tag: &str) -> io::Result<PathBuf> {

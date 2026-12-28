@@ -19,6 +19,7 @@ impl RoomsEngine {
         });
         match cut_off.and_then(|_| self.queue_again()) {
             Ok(()) => {
+                self.clear_lost_groups();
                 // No file comes before this, so none is just being kept.
                 self.remove_bytes_without_a_file();
                 self.open.store(true, Ordering::Release);
@@ -41,6 +42,26 @@ impl RoomsEngine {
         }
         self.send_changes(&changed);
         Ok(())
+    }
+
+    /// Clears the groups that are gone although what was said there is still kept:
+    /// a host stopped between the two.
+    fn clear_lost_groups(&self) {
+        if !self.crew.names_everybody() {
+            return;
+        }
+        let kept = match self.store.group_ids() {
+            Ok(kept) => kept,
+            Err(error) => {
+                log::warn!("[crew-rooms] the groups could not be read: {error}");
+                return;
+            }
+        };
+        let crew = self.crew.state();
+        let mut uncleared = self.uncleared.lock();
+        for group in kept.iter().filter(|group| crew.group(group).is_none()) {
+            self.clear_group(&mut uncleared, group);
+        }
     }
 
     /// Removes what the folder of the files holds beside them: parts, and what a

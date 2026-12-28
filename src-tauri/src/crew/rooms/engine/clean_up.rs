@@ -143,6 +143,8 @@ impl RoomsEngine {
             return Ok(());
         }
         self.clear_group(&mut self.uncleared.lock(), group);
+        // The look that followed the deletion may be over.
+        self.wake();
         Err(CrewError::UnknownGroup(group.to_string()).into())
     }
 

@@ -68,6 +68,8 @@ pub struct CrewStore {
     read_only: Option<String>,
     /// The record was there at boot and all of it loaded.
     pub(super) whole: bool,
+    /// See [`super::load::may_miss_some`].
+    may_miss_some: bool,
     pub(super) writer: Mutex<()>,
     pub(super) state: Mutex<CrewState>,
     /// `state` counts rule uses the file does not (see [`super::rule_uses`]).
@@ -133,6 +135,7 @@ impl CrewStore {
             read_only,
             whole,
         } = load(&path);
+        let may_miss_some = super::load::may_miss_some(&path, whole, &homes);
         if read_only.is_none()
             && !state.pending_moves.is_empty()
             && matches!(persist(&path, &state), Ok(Durability::Durable))
@@ -169,6 +172,7 @@ impl CrewStore {
             homes,
             read_only,
             whole,
+            may_miss_some,
             writer: Mutex::new(()),
             chats: Mutex::new(ChatIndex::of(&state)),
             opening: OpenLocks::default(),
@@ -241,6 +245,12 @@ impl CrewStore {
                 reason: reason.clone(),
             }),
         }
+    }
+
+    /// Whether a member or group that the record does not name is gone. A record
+    /// that could not be read, or not all of it, names nobody it lost.
+    pub(super) fn names_everybody(&self) -> bool {
+        self.read_only.is_none() && !self.may_miss_some
     }
 
     /// The record to edit, with finished let-go moves cleared. Refused
