@@ -10,7 +10,7 @@
 # - g-issues (Issues: open and recently closed), g-issue (#131 with its comments),
 #   g-comment-kept (the typed text is back after the sheet was closed), g-issue-commented (the
 #   new comment), g-issue-closed ("Issue closed" with Undo);
-# - g-handoff (the New chat launcher with the issue as an editable prompt);
+# - g-handoff (Home's composer with the issue as an editable prompt);
 # - g-pr (#128: checks row, merge disabled while e2e fails, auto-merge switch);
 # - g-checks (#128's failed check with its log and "Hand to an agent");
 # - g-merge (#125's merge sheet), g-merged (#125 after the merge).
@@ -124,20 +124,16 @@ appId: ${APP_ID}
     visible: "Issue reopened"
     timeout: 15000
 
-# Hand to an agent opens New chat with the issue as a prompt the user can edit.
+# Hand to an agent opens Home's composer with the issue as a prompt the user can edit.
 - tapOn: "Hand to an agent"
 - tapOn: "Start working.*"
 - extendedWaitUntil:
     visible: "(?s).*Work on GitHub issue.*"
     timeout: 15000
 - takeScreenshot: g-handoff
-# Back leaves the launcher for Chats; the GitHub tab kept its stack.
+# The first back closes the composer, the second returns to the issue.
 - hideKeyboard
-- back
-- extendedWaitUntil:
-    visible: "GitHub"
-    timeout: 10000
-- tapOn: "GitHub"
+- pressKey: back
 - extendedWaitUntil:
     visible: "Issue #131"
     timeout: 15000
