@@ -120,6 +120,33 @@ async fn members_that_go_on_after_their_turns_still_reach_the_cap() {
     assert_eq!(times(&ana, "They stopped after 3 hand-offs."), 1);
 }
 
+/// Ben's reply went to ana with the end of his turn. What a sub-agent brings
+/// later reaches her only when he hands it over.
+#[tokio::test]
+async fn a_member_may_hand_back_once_its_turn_has_ended() {
+    let host = host(&["ana", "ben"], Some("ana"));
+    let (turns, mut ana_ends) = holds(1);
+    host.agent("ana", turns);
+    let (turns, mut ben_ends) = holds(2);
+    host.agent("ben", turns);
+    let asker = host.send("Go", &[]).remove(0);
+    host.runs(&asker).await;
+    let to_ben = host.asked("ana", "ben");
+    host.runs(&to_ben).await;
+    let refused = host.hand_off("ben", "ana");
+    assert_eq!(refused.refused, Some(Refused::WaitsForYou));
+    release(&mut ben_ends);
+    host.ended(&to_ben.id).await;
+
+    host.goes_on("ben", "subagent-wake-1").await;
+    let back = host.asked("ben", "ana");
+    assert_eq!(back.from_turn_id.as_ref(), Some(&to_ben.id));
+    release(&mut ben_ends);
+    release(&mut ana_ends);
+    host.quiet().await;
+    assert_eq!(host.turn(&back.id).state, TurnState::Done);
+}
+
 #[tokio::test]
 async fn a_turn_that_goes_on_with_unknown_work_hands_nothing_off() {
     let host = host(&["ana", "ben"], None);

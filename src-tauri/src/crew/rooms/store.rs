@@ -110,10 +110,10 @@ CREATE INDEX idx_entry_hand_off_rev ON entry(rev) WHERE cause IN ('handoff', 'ca
 "#,
     // `posted_rev` is the `rev` under which everyone in the group could first
     // read a message or a reply. A later change of the row leaves it alone, so
-    // nobody is told the same thing as new again.
+    // nobody is told the same thing as new again. [`fill_posted_rev`] sets it
+    // on the rows that are there.
     r#"
 ALTER TABLE entry ADD COLUMN posted_rev INTEGER;
-UPDATE entry SET posted_rev = rev WHERE kind = 'message' OR state = 'done';
 DROP INDEX idx_entry_group_rev;
 CREATE INDEX idx_entry_group_posted ON entry(group_id, posted_rev);
 "#,
@@ -172,6 +172,7 @@ impl RoomStore {
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         migrate(&db)?;
+        fill_posted_rev(&db)?;
         log::info!("[crew-rooms] store opened");
         Ok(Self { db: Mutex::new(db) })
     }
@@ -521,6 +522,20 @@ fn migrate(db: &Connection) -> Result<()> {
         tx.pragma_update(None, "user_version", target)?;
         tx.commit()?;
         log::info!("[crew-rooms] store migrated to schema {target}");
+    }
+    Ok(())
+}
+
+/// Gives what was posted without a `posted_rev` its `rev`. At every open: an
+/// older host opens this file too and does not know the column.
+fn fill_posted_rev(db: &Connection) -> Result<()> {
+    let filled = db.execute(
+        "UPDATE entry SET posted_rev = rev
+         WHERE posted_rev IS NULL AND (kind = 'message' OR state = 'done')",
+        [],
+    )?;
+    if filled > 0 {
+        log::info!("[crew-rooms] {filled} entries from an older host can be told");
     }
     Ok(())
 }
