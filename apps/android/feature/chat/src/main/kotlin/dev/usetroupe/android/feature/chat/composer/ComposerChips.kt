@@ -90,7 +90,8 @@ private fun RowScope.ChipWord(text: String, color: Color = TroupeTheme.colors.se
  */
 @Composable
 internal fun ModelAndMode(picker: ModelPickerState, context: ContextMeter?, onPicker: (ModelPickerEvent) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+    val scroll = rememberScrollState()
+    Row(Modifier.fadeEnd(scroll).horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
         ModelChip(picker, context, onClick = { onPicker(ModelPickerEvent.Open) })
         val mode = picker.launcherModes.firstOrNull { it.id == picker.modeId }
         if (mode != null) ModeChip(mode, picker.modeAgent, picker.enabled, onClick = { onPicker(ModelPickerEvent.OpenMode) })
