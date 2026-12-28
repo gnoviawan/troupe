@@ -178,6 +178,22 @@ impl RoomsEngine {
                 return Err(HandOffError::NoTurn);
             }
             let group = group_of(&crew, &from)?;
+            // A turn that ended has no more reply that could say it instead.
+            let answers = from.state == TurnState::Running;
+            if answers && self.store.waits_for(&from)?.as_ref() == Some(&to.id) {
+                log::info!(
+                    "[crew-rooms] turn {} of {} may not go back to {}, who waits for it",
+                    from.id,
+                    asker.id,
+                    to.id
+                );
+                return Ok(HandedOff {
+                    turn: None,
+                    refused: Some(Refused::WaitsForYou),
+                    left: self.store.hand_offs_left(&from, hop_cap(group))?,
+                    dropped: Vec::new(),
+                });
+            }
             let ask = Ask {
                 target: target(&crew, &to.id)?,
                 title,
@@ -425,7 +441,9 @@ impl RoomsEngine {
         self.send_changes(std::slice::from_ref(turn));
     }
 
-    /// What the agent reads, and what the chat's transcript keeps.
+    /// What the agent reads, and what the chat's transcript keeps. The agent
+    /// gets the whole request also when it is tried again, because nobody can
+    /// know what it kept of the first try; the transcript has it already.
     pub(super) fn texts(&self, turn: &Turn) -> Result<(String, String), &'static str> {
         let unreadable = |error: rusqlite::Error| {
             log::warn!("[crew-rooms] turn {} could not be read: {error}", turn.id);
@@ -438,7 +456,10 @@ impl RoomsEngine {
             .store
             .hand_offs_left(turn, hop_cap(group))
             .map_err(unreadable)?;
-        let may_ask = text::may_ask(left, &askable(&crew, group, &turn.member_id));
+        let waits = self.store.waits_for(turn).map_err(unreadable)?;
+        let mut others = askable(&crew, group, &turn.member_id);
+        others.retain(|other| waits.as_ref() != Some(&other.id));
+        let may_ask = text::may_ask(left, &others);
         let (told, record) = match turn.cause {
             Cause::Message => {
                 let message = self
@@ -461,7 +482,7 @@ impl RoomsEngine {
                 (
                     format!(
                         "{}\n{}",
-                        text::hand_offs_block(&[text::ANSWERS_ARE_IN, &may_ask]),
+                        text::hand_offs_block(&[text::answers_are_in(group), &may_ask]),
                         text::answers(&answers)
                     ),
                     text::replies_text(name, &answers),
@@ -484,15 +505,30 @@ impl RoomsEngine {
                 text::go_on_text(name, turn.hop_cap.saturating_sub(turn.hop)),
             ),
         };
-        let Some(group) = group else {
-            return Ok((format!("{told}\n{record}"), record));
+        let about = match group {
+            Some(group) => {
+                let missed = self
+                    .store
+                    .recent(turn, text::MAX_RECENT)
+                    .map_err(unreadable)?;
+                let also_asked = self.store.also_asked(turn).map_err(unreadable)?;
+                format!(
+                    "{}\n",
+                    text::group_block(group, &crew, &missed, &also_asked)
+                )
+            }
+            None => String::new(),
         };
-        let recent = self
-            .store
-            .recent(turn, text::MAX_RECENT)
-            .map_err(unreadable)?;
-        let block = text::group_block(group, &crew, &recent);
-        Ok((format!("{block}\n{told}\n{record}"), record))
+        let content = format!("{about}{told}\n{record}");
+        let tried_in = self.store.tried_in(turn).map_err(unreadable)?;
+        let chat = crew
+            .member(&turn.member_id)
+            .and_then(|member| member.chat_id.as_ref());
+        if tried_in.is_none() || tried_in.as_ref() != chat {
+            return Ok((content, record));
+        }
+        let again = text::hand_offs_block(&[text::TRY_AGAIN]);
+        Ok((format!("{again}\n{content}"), text::tried_again_text(name)))
     }
 }
 

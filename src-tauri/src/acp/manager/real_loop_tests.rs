@@ -205,6 +205,14 @@ for line in sys.stdin:
         if text == "ok":
             chunk("hello")
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        elif text == "say it back":
+            # Some agents send the prompt they got as an update of the turn.
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": msg["params"]["sessionId"], "update": {
+                    "sessionUpdate": "user_message_chunk",
+                    "content": {"type": "text", "text": text}}}})
+            chunk("hello")
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         elif text == "suggest":
             # Claude Agent ACP: the predicted next prompt follows the turn's
             # result, only for a client that advertised the capability.
@@ -843,6 +851,45 @@ async fn normal_turn_orders_user_prompt_chunk_terminator() {
     let done = terminators(&events);
     assert_eq!(done[0]["stopReason"], "end_turn");
     assert_eq!(done[0]["turnId"], "t1");
+    h.finish().await;
+}
+
+/// An agent that sends its prompt back during the turn: the chat has the
+/// prompt once and the answer without it, live and after a reload.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_the_agent_sends_back_is_in_the_chat_once() {
+    let Some(mut h) = Harness::start_with_persistence().await else {
+        return;
+    };
+    let persistence = h.persistence.clone().expect("durable harness");
+    assert_eq!(
+        h.run("say it back", "t1").await.unwrap(),
+        StopReason::EndTurn
+    );
+    let events = h.events_through_terminator().await;
+    assert_eq!(
+        kinds(&events),
+        vec!["user_prompt", "message_chunk", "prompt_complete"]
+    );
+
+    persistence.flush_all().await.unwrap();
+    let records = persistence
+        .replay_after_async(h.session_id.0.clone(), 0)
+        .await
+        .unwrap();
+    let reloaded = crate::acp::session_payload::materialize_session_payload(
+        &persistence.metadata(&h.session_id.0).unwrap(),
+        &records,
+    );
+    let said: Vec<_> = reloaded
+        .messages
+        .iter()
+        .map(|message| (message.role, message.blocks[0]["text"].as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [("user", Some("say it back")), ("agent", Some("hello"))]
+    );
     h.finish().await;
 }
 

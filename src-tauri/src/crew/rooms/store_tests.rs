@@ -42,8 +42,9 @@ fn finish(store: &RoomStore, id: &str, end: End) -> Option<Turn> {
     store.finish(id, TurnState::Running, end, 9).unwrap()
 }
 
-fn texts(posted: &[Posted]) -> Vec<&str> {
-    posted.iter().map(|posted| posted.text.as_str()).collect()
+fn texts(missed: &Missed) -> Vec<&str> {
+    let posted = missed.posted.iter();
+    posted.map(|posted| posted.text.as_str()).collect()
 }
 
 #[test]
@@ -186,9 +187,12 @@ fn a_member_reads_what_it_missed_since_its_last_turn() {
     let turn = run(&store, &ben);
     let missed = store.recent(&turn, 20).unwrap();
     assert_eq!(texts(&missed), ["Hello all", "Ana, draft it", "Here it is"]);
-    assert_eq!(missed[0].member, None);
-    assert_eq!(missed[2].member.as_ref().unwrap().name, "ANA");
-    assert_eq!(texts(&store.recent(&turn, 1).unwrap()), ["Here it is"]);
+    assert_eq!(missed.total, 3);
+    assert_eq!(missed.posted[0].member, None);
+    assert_eq!(missed.posted[2].member.as_ref().unwrap().name, "ANA");
+    let newest = store.recent(&turn, 1).unwrap();
+    assert_eq!(texts(&newest), ["Here it is"]);
+    assert_eq!(newest.total, 3, "it knows that two are left out");
     finish(&store, &ben, End::Done(Some("Looks good".to_string())));
 
     let ana = post(&store, "Ana, send it", &["ana"], 4).remove(1);
@@ -201,7 +205,68 @@ fn a_member_reads_what_it_missed_since_its_last_turn() {
     );
     finish(&store, &ana, End::Stopped);
     let turn = run(&store, &later);
-    assert!(store.recent(&turn, 20).unwrap().is_empty());
+    assert_eq!(store.recent(&turn, 20).unwrap(), Missed::default());
+}
+
+/// Turns queue, so an answer may be there when the next member starts.
+#[test]
+fn who_else_was_asked_is_worked_out_when_a_turn_starts() {
+    let (store, _dir) = store();
+    let ids = post(&store, "Go", &["ana", "ben", "cleo"], 1);
+    let asked = |turn: &Turn| -> Vec<(String, Option<Read>)> {
+        let asked = store.also_asked(turn).unwrap();
+        asked.into_iter().map(|a| (a.name, a.answer)).collect()
+    };
+    let named = |name: &str, answer| (name.to_string(), answer);
+    let ana = run(&store, &ids[1]);
+    assert_eq!(asked(&ana), [named("BEN", None), named("CLEO", None)]);
+
+    let ben = run(&store, &ids[2]);
+    finish(&store, &ids[1], End::Done(Some("Here".to_string())));
+    assert_eq!(
+        asked(&ben),
+        [named("ANA", None), named("CLEO", None)],
+        "it came after ben started"
+    );
+    let cleo = run(&store, &ids[3]);
+    let ana_answered = named("ANA", Some(Read::NotYet));
+    assert_eq!(asked(&cleo), [ana_answered.clone(), named("BEN", None)]);
+    assert_eq!(store.also_asked(&cleo).unwrap()[0].turn, ids[1]);
+
+    finish(&store, &ids[2], End::Failed("turn_failed"));
+    finish(&store, &ids[3], End::Failed("turn_failed"));
+    let again = NewTurn::again(&cleo, target("cleo"), None);
+    let again = store.queue(&again, 3).unwrap();
+    let again = run(&store, &again.id);
+    assert_eq!(
+        asked(&again),
+        [named("ANA", Some(Read::Before))],
+        "read in the first try, and ben never answered"
+    );
+}
+
+#[test]
+fn a_try_is_known_by_the_chat_that_took_it() {
+    let (store, _dir) = store();
+    let first = post(&store, "Go", &["ana"], 1).remove(1);
+    let first = store.claim(&first, 2).unwrap().unwrap();
+    assert_eq!(store.tried_in(&first).unwrap(), None);
+    finish(&store, &first.id, End::Failed("turn_failed"));
+    let retry = |tried: &Turn| {
+        let again = NewTurn::again(tried, target("ana"), None);
+        store.queue(&again, 3).unwrap()
+    };
+    let second = retry(&first);
+    assert_eq!(store.tried_in(&second).unwrap(), None, "no chat took it");
+    run(&store, &second.id);
+    finish(&store, &second.id, End::Failed("turn_failed"));
+    let third = retry(&second);
+    assert_eq!(store.tried_in(&third).unwrap().as_deref(), Some("a-chat"));
+    store
+        .finish(&third.id, TurnState::Queued, End::Failed("turn_failed"), 4)
+        .unwrap();
+    let fourth = retry(&third);
+    assert_eq!(store.tried_in(&fourth).unwrap().as_deref(), Some("a-chat"));
 }
 
 #[test]
