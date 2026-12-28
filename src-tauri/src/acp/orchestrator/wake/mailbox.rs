@@ -509,6 +509,15 @@ impl WakeRegistry {
         mailbox.streak_epoch = mailbox.streak_epoch.wrapping_add(1);
     }
 
+    /// Whether a wake of `root` is on its way, or is tried again by itself. One
+    /// that waits for the chat's next turn is not.
+    pub(crate) fn wakes_soon(&self, root: &str) -> bool {
+        self.mailboxes.lock().get(root).is_some_and(|mailbox| {
+            mailbox.delivery != DeliveryState::Idle
+                || (mailbox.retry.is_some() && !mailbox.pending.is_empty())
+        })
+    }
+
     /// Dispose the root chat's mailbox on chat close.
     pub(crate) fn dispose_root(&self, root: &str) -> bool {
         self.mailboxes.lock().remove(root).is_some()

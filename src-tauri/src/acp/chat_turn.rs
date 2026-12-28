@@ -19,7 +19,7 @@ use crate::web::prompt_turn::{
 use crate::web::WsRelaySink;
 
 mod reopen;
-pub(crate) use reopen::owner_for_send;
+pub(crate) use reopen::{owner_for_send, RecoverError};
 
 /// A chat the host opened on a new agent.
 pub(crate) struct OpenedChat {

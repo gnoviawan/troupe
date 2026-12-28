@@ -183,6 +183,15 @@ fn api_key_shape(meta: Option<&Meta>) -> Option<ApiKeyShape> {
     }
 }
 
+/// How every refusal of a reopen begins that the host gives itself, because the
+/// agent does not advertise the call.
+const REOPEN_UNSUPPORTED_PREFIX: &str = "agent does not support session/";
+
+/// Whether `error`, of a `session/resume` or `session/load`, is such a refusal.
+pub(crate) fn is_reopen_unsupported(error: &str) -> bool {
+    error.starts_with(REOPEN_UNSUPPORTED_PREFIX)
+}
+
 /// Capability gate for `session/load`: requires the agent's `loadSession`
 /// capability. Returns a typed error (without contacting the agent) when it is
 /// absent. Extracted so the real gate can be unit-tested without an AppHandle.
@@ -190,7 +199,9 @@ pub(super) fn gate_load_session(caps: &AgentCapabilities) -> Result<(), String> 
     if caps.load_session {
         Ok(())
     } else {
-        Err("agent does not support session/load (loadSession capability)".to_string())
+        Err(format!(
+            "{REOPEN_UNSUPPORTED_PREFIX}load (loadSession capability)"
+        ))
     }
 }
 
@@ -199,7 +210,7 @@ pub(super) fn gate_resume_session(caps: &AgentCapabilities) -> Result<(), String
     if caps.session_capabilities.resume.is_some() {
         Ok(())
     } else {
-        Err("agent does not support session/resume".to_string())
+        Err(format!("{REOPEN_UNSUPPORTED_PREFIX}resume"))
     }
 }
 

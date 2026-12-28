@@ -10,7 +10,8 @@
 //!
 //! Each member has a personal chat, opened in its home folder ([`chat`]), and
 //! may have more, each for one [`place`] such as a group. [`seats`] answers
-//! whose chat a chat is and what for.
+//! whose chat a chat is and what for, and [`open_agents`] how many of those
+//! others may have an agent at a time.
 //! Every turn of such a chat carries the member's role, and host-started
 //! turns wait while the member or the crew is paused ([`turns`]). A
 //! stopped crew chat reopens in its member's home, or in the parked folder
@@ -49,6 +50,7 @@ mod load;
 pub mod model;
 pub mod memory;
 pub mod offers;
+mod open_agents;
 pub mod place;
 pub mod post;
 pub mod reopen;
@@ -70,6 +72,7 @@ pub use model::{
     CrewError, CrewGroup, CrewGroupEdit, CrewMember, CrewState, Initiative, MemberBrain, MemberId, Notify,
     PendingMove, RetainedChat,
 };
+pub(crate) use open_agents::{is_for_places, room_to_reopen, IDLE_WINDOW as PLACE_IDLE_WINDOW};
 pub use reopen::{reopen_cwd, reopen_home, CrewReopen};
 pub(crate) use seats::is_over;
 pub use seats::{is_place_chat, place_title, NOT_THE_PERSONAL_CHAT, ONLY_THE_HOST_DELETES};
@@ -183,7 +186,7 @@ pub(crate) fn test_member(id: &str) -> CrewMember {
 /// The process-wide store for tests that go through [`installed`], in a
 /// folder kept for the life of the test binary. Tests sharing it use
 /// their own member and chat ids and leave them there, so it has no limit
-/// of members and groups.
+/// of members, groups and open agents.
 #[cfg(test)]
 pub(crate) fn installed_for_test() -> Arc<CrewStore> {
     Arc::clone(INSTALLED.get_or_init(|| {
@@ -191,6 +194,7 @@ pub(crate) fn installed_for_test() -> Arc<CrewStore> {
         let mut store = CrewStore::open(&dir);
         store.max_members = usize::MAX;
         store.max_groups = usize::MAX;
+        store.open_agents.limit = usize::MAX;
         Arc::new(store)
     }))
 }

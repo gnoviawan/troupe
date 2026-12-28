@@ -21,6 +21,7 @@ use super::model::{
     CrewState, MemberId, PendingMove, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
     MAX_PENDING_MOVES,
 };
+use super::open_agents::OpenAgents;
 use super::place::OpenLocks;
 use super::seats::ChatIndex;
 use crate::acp::atomic_file;
@@ -70,6 +71,7 @@ pub struct CrewStore {
     /// Derived from `state` each time it is stored.
     chats: Mutex<ChatIndex>,
     pub(super) opening: OpenLocks,
+    pub(super) open_agents: OpenAgents,
     /// The newest `createdAt` handed out, so a member re-hired in the same
     /// millisecond it was let go still gets a new one: an open bound to the
     /// old hire can never commit to the new one.
@@ -146,6 +148,7 @@ impl CrewStore {
             writer: Mutex::new(()),
             chats: Mutex::new(ChatIndex::of(&state)),
             opening: OpenLocks::default(),
+            open_agents: OpenAgents::here(),
             last_hire: Mutex::new(
                 state
                     .members

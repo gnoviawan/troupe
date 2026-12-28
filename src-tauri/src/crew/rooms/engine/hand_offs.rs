@@ -439,10 +439,12 @@ impl RoomsEngine {
         self.send_changes(std::slice::from_ref(turn));
     }
 
-    /// What the agent reads, and what the chat's transcript keeps. The agent
+    /// What the agent reads in `chat`, and what its transcript keeps. The agent
     /// gets the whole request also when it is tried again, because nobody can
-    /// know what it kept of the first try; the transcript has it already.
-    pub(super) fn texts(&self, turn: &Turn) -> Result<(String, String), &'static str> {
+    /// know what it kept of the first try; the transcript has it already. A chat
+    /// that did not get the first try, or has nothing of the work the turn goes
+    /// on with, is told all of it.
+    pub(super) fn texts(&self, turn: &Turn, chat: &str) -> Result<(String, String), &'static str> {
         let unreadable = |error: rusqlite::Error| {
             log::warn!("[crew-rooms] turn {} could not be read: {error}", turn.id);
             "turn_failed"
@@ -507,9 +509,9 @@ impl RoomsEngine {
             Some(group) => {
                 let missed = self
                     .store
-                    .recent(turn, text::MAX_RECENT)
+                    .recent(turn, chat, text::MAX_RECENT)
                     .map_err(unreadable)?;
-                let also_asked = self.store.also_asked(turn).map_err(unreadable)?;
+                let also_asked = self.store.also_asked(turn, chat).map_err(unreadable)?;
                 format!(
                     "{}\n",
                     text::group_block(group, &crew, &missed, &also_asked)
@@ -517,16 +519,39 @@ impl RoomsEngine {
             }
             None => String::new(),
         };
-        let content = format!("{about}{told}\n{record}");
+        let first = self.store.goes_on_with(turn, chat).map_err(unreadable)?;
+        let first = match first {
+            Some(first) => self.first_request(&first, name).map_err(unreadable)?,
+            None => String::new(),
+        };
+        let content = format!("{about}{first}{told}\n{record}");
         let tried_in = self.store.tried_in(turn).map_err(unreadable)?;
-        let chat = crew
-            .member(&turn.member_id)
-            .and_then(|member| member.chat_id.as_ref());
-        if tried_in.is_none() || tried_in.as_ref() != chat {
+        if tried_in.as_deref() != Some(chat) {
             return Ok((content, record));
         }
         let again = text::hand_offs_block(&[text::TRY_AGAIN]);
         Ok((format!("{again}\n{content}"), text::tried_again_text(name)))
+    }
+
+    /// What `first`, which began the work, was asked, for a chat without it.
+    /// Empty for work of the member's own chat, whose text is only there.
+    fn first_request(&self, first: &Turn, group: Option<&str>) -> rusqlite::Result<String> {
+        let asked = match first.cause {
+            Cause::Handoff => {
+                let from = text::asked_by(first);
+                let block = text::hand_offs_block(&[text::NOT_IN_THIS_CHAT, &from]);
+                format!("{block}\n{}\n", text::hand_off_text(group, first))
+            }
+            _ => match (self.store.message_text(&first.request_id)?, group) {
+                (Some(message), Some(group)) => format!(
+                    "{}\n{}\n",
+                    text::hand_offs_block(&[text::NOT_IN_THIS_CHAT]),
+                    text::message_text(group, &message)
+                ),
+                _ => String::new(),
+            },
+        };
+        Ok(asked)
     }
 }
 
