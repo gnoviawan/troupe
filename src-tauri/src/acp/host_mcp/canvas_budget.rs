@@ -8,12 +8,14 @@
 //! the target layers' bounds times the scale; the bounds come from the
 //! editor through lookups that never count toward the crash timeouts. When
 //! they cannot be read (the editor is busy, or too many layers are named)
-//! the call gets the whole [`MAX_RENDER_BUDGET`].
+//! the call gets the whole [`MAX_RENDER_BUDGET`]. So does a PDF of every
+//! frame of a page, which draws the images and effects of all of them.
 
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::acp::host_mcp::canvas_policy::EXPORT_FRAMES_PDF;
 use crate::acp::host_mcp::presence::Bounds;
 use crate::canvas::persistence::CanvasPersistence;
 
@@ -150,6 +152,11 @@ pub fn render_budget(call_timeout: Duration, pixels: Option<f64>) -> Duration {
     (call_timeout + Duration::from_secs_f64(extra.min(ceiling.as_secs_f64()))).min(ceiling)
 }
 
+fn is_frames_pdf(method: &str, params: &Value) -> bool {
+    method == "engine.execute"
+        && params.get("command").and_then(Value::as_str) == Some(EXPORT_FRAMES_PDF)
+}
+
 /// The wait for `method` with `params` on `project_id`'s canvas: the call
 /// timeout, or a render's budget from its layers' bounds.
 pub async fn call_budget(
@@ -159,6 +166,9 @@ pub async fn call_budget(
     params: Option<&Value>,
     call_timeout: Duration,
 ) -> Duration {
+    if params.is_some_and(|params| is_frames_pdf(method, params)) {
+        return render_budget(call_timeout, None);
+    }
     let Some(render) = params.and_then(|params| render_call(method, params)) else {
         return call_timeout;
     };
