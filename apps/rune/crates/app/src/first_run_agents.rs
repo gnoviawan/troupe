@@ -61,7 +61,7 @@ enum Saved {
     Failed,
 }
 
-pub(crate) fn glyph(name: &str) -> &'static rune::Icon {
+fn glyph(name: &str) -> &'static rune::Icon {
     theme::icons::named(name).unwrap_or(&theme::icons::X)
 }
 

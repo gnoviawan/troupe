@@ -55,13 +55,13 @@ On Windows, and on a Linux desktop that leaves the frame to the app, minimize, m
 
 ## First run
 
-A host with no projects opens on "How do you want to use Troupe?". Crew is picked; **Code** goes on to the three steps both clients share. This screen is Rune-only, part of the same exception: React still opens on "Welcome to Troupe". The Crew card says "Loading…" until the host sends its crew. A host that cannot hire turns the card off with its reason, and Code is picked.
+A host with no projects opens on "How do you want to use Troupe?". Crew is picked; **Code** goes on to the three steps both clients share. This screen is Rune-only, part of the same exception: React still opens on "Welcome to Troupe". The Crew card says "Loading…" until the host sends its crew. A computer that cannot hire turns the card off with its reason, and Code is picked. When its Troupe is from before Crew the reason is "Crew needs a newer Troupe on your computer", with "How to update" beside it, here and on every Crew page. On a phone the way on stays at the bottom edge.
 
-Crew has three steps, drawn under a bar with the mark, "1 of 3" and Back:
+Crew has three steps, drawn under a bar with the mark, Back and "1 of 3". Each starts 112 points from the window's top edge. On a phone an arrow takes the mark's place:
 
-1. **Connect the AI your crew thinks with.** The rows, actions and dialogs of Code's agents step in one card, with the account name beside a ready agent. An agent whose login the host cannot read says "Can't check sign-in". It can be picked, but the crew starts on one that is signed in for sure when there is one, and Continue waits while a sign-in check could still find it. "Set up later" goes to Crew's empty Today, because a hire needs an agent.
-2. **Meet Nina.** She asks what the business is and what eats the day. A word table on the device (English and Indonesian) picks at most four people; no agent reads the answer, and the copy never says one did. An answer that names no job gets "Here's a common start." Hires go out one at a time and each row shows its own state. A refusal does not stop the rest. After a dropped or replaced link the row says it is waiting for the connection. The fresh crew is read before anything is sent again, and a resend keeps the member id, so nobody is hired twice.
-3. **Give your crew their apps.** Who may use each app, then notifications and the phone, each shown only where it works.
+1. **Connect the AI your crew thinks with.** The ones the user has come first, those signed in for sure before the others. Then what is left of Claude, ChatGPT and Gemini, then every other one behind "Other AI". A row has one of three states: "Ready", "Needs sign-in" or "Not set up". "Set up" installs an AI and opens its sign-in by itself. What Troupe cannot install says so behind "Why?". An AI whose sign-in the computer cannot read has no state and says "Troupe can't see if you're signed in". It can be picked. Continue waits while a sign-in check could still find one that is signed in. "Set up later" goes to Crew's empty Today, because a hire needs an AI. There is no way to give an API key here: the host takes one only for an agent that already runs. The rows are Crew's own (`crew/first_run_ai.rs`); the catalog, the accounts and the calls are those of Code's step.
+2. **Meet Nina.** She asks what the business is and what eats the day. A word table on the device (English and Indonesian) picks at most four people; no agent reads the answer, and the copy never says one did. An answer that names no job gets "Here's a common start." Hires go out one at a time and each row shows its own state. A refusal does not stop the rest: the row says "Leo could not join. Try again.", and two or more can be tried again at once. After a dropped or replaced link the row says it is waiting for the connection. The fresh crew is read before anything is sent again, and a resend keeps the member id, so nobody is hired twice.
+3. **Give your crew their apps.** Who may use each app, then notifications and the phone, each shown only where it works. "Routines need this computer on" is a note under them. "Open Crew" is the only way on.
 
 The first hire writes `onboardingCompletedAt`, so closing the app after it never brings first run back. The path ends on Crew's Today.
 
@@ -73,7 +73,7 @@ A face the client picks, here, on the hire form or with Shuffle, is one that no 
 
 Today with nobody hired asks the same question. Its answer opens the same people inside Crew, and Today comes back once they are hired.
 
-Snapshot scenes: `crew-welcome`, `crew-welcome-code`, `crew-welcome-off`, `crew-first-ai`, `crew-first-ai-failed`, `crew-first-ai-installing`, `crew-first-meet`, `crew-first-suggested`, `crew-first-hiring`, `crew-first-apps`, `crew-first-apps-empty`, `crew-zero`. A phone draws the same scenes in a narrow window. The live drive is `apps/rune/e2e/drive-crew-first-run.mjs`.
+Snapshot scenes: `crew-welcome`, `crew-welcome-code`, `crew-welcome-off`, `crew-first-ai`, `crew-first-ai-failed`, `crew-first-ai-installing`, `crew-first-ai-other`, `crew-first-meet`, `crew-first-suggested`, `crew-first-hiring`, `crew-first-refused`, `crew-first-apps`, `crew-first-apps-empty`, `crew-unavailable`, `crew-zero`. A phone draws the same scenes in a narrow window. The live drive is `apps/rune/e2e/drive-crew-first-run.mjs`.
 
 ## Crew inside Code
 

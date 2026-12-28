@@ -106,7 +106,7 @@ async function agentRowsSettled() {
     if (Date.now() >= deadline) throw new Error('the agent rows kept moving for 30 s')
     await sleep(150)
     const rows = JSON.stringify(
-      (await tree()).filter((el) => el.role === 'option').map((el) => [el.key, el.rect])
+      (await tree()).filter((el) => el.key?.startsWith('agent-')).map((el) => [el.key, el.rect])
     )
     if (rows !== last) {
       last = rows
@@ -177,8 +177,8 @@ async function firstRun() {
   await step('connect the fake agent', async () => {
     await clickKey('onboarding-start')
     await poll('the AI step', { key: 'onboarding-ai' })
-    // The runner has other agents ready and Troupe picks one of those, so the
-    // fake one is picked by hand, by key, once the rows hold still.
+    // The runner can have others ready and Troupe may start on one of those, so
+    // the fake one is picked by hand, by key, once the rows hold still.
     await agentRowsSettled()
     await clickKey('agent-fake-longrun')
     await poll('Continue with the fake agent', { text: 'Continue with Fake Longrun' })
@@ -196,7 +196,7 @@ async function firstRun() {
     await poll('the whole answer', { key: 'crew-meet-answer', text: ANSWER })
     await clickKey('crew-meet-suggest')
     await poll('Nina and four people', { text: 'Hire 5' })
-    await poll('the agent they are hired on', { starts: 'Everyone starts on Fake Longrun ' })
+    await poll('the agent they are hired on', { starts: 'Everyone thinks with Fake Longrun ' })
     return `${asked}, ${await snap('suggested')}`
   })
 
