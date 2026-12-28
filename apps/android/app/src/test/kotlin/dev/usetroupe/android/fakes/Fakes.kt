@@ -540,6 +540,13 @@ class FakeWorkspace(
     override val chatsComplete = MutableStateFlow(true)
     override val agentEntries = MutableStateFlow(entries)
     override val agentsLoaded = MutableStateFlow(true)
+    override val agentsUnread = MutableStateFlow(false)
+    var agentRefreshes = 0
+
+    override suspend fun refreshAgents() {
+        agentRefreshes++
+    }
+
     override val cards = MutableStateFlow(false)
     override var composerConnectors: ComposerConnectors? = null
     override var connectors: HostConnectors? = null
