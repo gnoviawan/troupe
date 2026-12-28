@@ -12,6 +12,7 @@ mod remembered;
 mod skills;
 mod ssh;
 mod watch;
+mod works;
 
 pub use agents::*;
 pub use crew::*;
@@ -23,6 +24,7 @@ pub use remembered::*;
 pub use skills::*;
 pub use ssh::*;
 pub use watch::*;
+pub use works::*;
 
 mod push;
 pub use push::*;

@@ -232,6 +232,9 @@ pub(super) fn stored_reply(request: &str, payload: &Value, command: &str) -> Opt
         let entries = rooms.store().sent(id("groupId")?, command).ok()?;
         return (!entries.is_empty()).then(|| json!({ "entries": entries }));
     }
+    if request == "crew_work_answer" {
+        return super::crew_works::stored_answer(&rooms, id("workId")?, command);
+    }
     let turn = id("turnId")?;
     let turn = match request {
         "crew_turn_continue" => rooms.store().went_on(turn, command),

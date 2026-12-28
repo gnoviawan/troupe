@@ -326,6 +326,10 @@ pub struct Turn {
     /// Set once the member's chat took the turn.
     pub chat_turn_id: Option<String>,
     pub from_chat_turn_id: Option<String>,
+    /// Set on a round of a job that goes on until it is done
+    /// ([`super::works`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_id: Option<String>,
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,

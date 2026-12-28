@@ -130,6 +130,7 @@ impl WatchKind {
                         | crate::crew::routine_watch::ROUTINES_SCOPE
                         | crate::crew::initiative::INITIATIVE_SCOPE
                         | crate::crew::rooms::watch::GROUPS_SCOPE
+                        | crate::crew::rooms::works::WORKS_SCOPE
                 ) || crate::crew::rooms::watch::scope_group(scope).is_some()
             }
             Self::Fs | Self::Store | Self::Terminals | Self::BrowserScreencast => {

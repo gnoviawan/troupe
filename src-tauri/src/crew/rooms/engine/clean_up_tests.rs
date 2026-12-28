@@ -5,6 +5,9 @@
 
 use super::*;
 use crate::acp::session_persistence::UNASSIGNED_PROJECT_ID;
+use crate::crew::rooms::store::Works;
+use crate::crew::rooms::works::tests::told;
+use crate::crew::rooms::works::{TurnBy, Work};
 
 const A_MOMENT: Duration = Duration::from_millis(5);
 
@@ -76,6 +79,35 @@ async fn a_let_go_member_is_stopped_at_once_and_its_turn_ended_later() {
     let turn = host.turn(&turn.id);
     assert_eq!(turn.state, TurnState::Failed);
     assert_eq!(turn.reason.as_deref(), Some("member_gone"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_job_ends_with_its_member_its_group_and_a_week_without_an_answer() {
+    use troupe_protocol::ws::CrewWorkWhy;
+
+    let host = host(&["ana", "ben"], Some("ana"));
+    let store = &host.engine.store;
+    let offer = |chat: String| {
+        let told = told(&chat, "answer", TurnBy::Person { words: None });
+        host.engine.tell_work(told).unwrap().work
+    };
+    let in_group = offer(group_chat_of("ana"));
+    assert_eq!(in_group.group_id.as_deref(), Some(GROUP));
+    let (own, old) = (offer(chat_of("ana")), offer(chat_of("ben")));
+    let long_ago = |works: &mut Vec<Work>| -> rusqlite::Result<Option<usize>> {
+        works[0].said = Some("Shall I?".to_string());
+        Ok(None)
+    };
+    let changed = store.change_works(Works::Chat(&old.chat_id), 0, long_ago);
+    assert_eq!(changed.unwrap().1.len(), 1);
+
+    host.crew.delete_group(GROUP).unwrap();
+    host.crew.let_go("ana").unwrap();
+    tokio::time::sleep(ROUND * 2).await;
+    assert_eq!(store.work(&in_group.id).unwrap(), None);
+    let why = |work: &Work| store.work(&work.id).unwrap().unwrap().why;
+    assert_eq!(why(&own), Some(CrewWorkWhy::Left));
+    assert_eq!(why(&old), Some(CrewWorkWhy::Declined));
 }
 
 #[tokio::test(start_paused = true)]

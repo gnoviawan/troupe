@@ -175,6 +175,7 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("crew_turn_stop", CommandClass::idempotent()),
     ("crew_turn_retry", CommandClass::command(Replay::Payload)),
     ("crew_turn_continue", CommandClass::command(Replay::Payload)),
+    ("crew_work_answer", CommandClass::command(Replay::Payload)),
     ("crew_handoffs", CommandClass::read()),
     ("crew_set_paused", CommandClass::idempotent()),
     // Answers the member's one home chat; a repeat finds the chat the first
@@ -457,6 +458,7 @@ fn identifying_fields(request_type: &str) -> &'static [&'static str] {
         "crew_routine_ask" => &["memberId"],
         "crew_group_send" => &["groupId"],
         "crew_turn_retry" | "crew_turn_continue" => &["turnId"],
+        "crew_work_answer" => &["workId", "rev", "answer", "rounds"],
         "crew_initiative_set" => &["memberId", "baseRevision"],
         "crew_look_save" => &["memberId", "lookId", "baseRevision"],
         "crew_idea_start" => &["ideaId"],

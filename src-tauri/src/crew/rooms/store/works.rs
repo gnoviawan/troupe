@@ -1,0 +1,183 @@
+//! The jobs that go on until they are done, each a row that holds the whole
+//! [`Work`] as JSON.
+
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
+use troupe_protocol::ws::{CrewWorkState, CrewWorkWhy};
+
+use super::{next_rev, parse, wire_name, Result, RoomStore};
+use crate::crew::rooms::works::Work;
+
+/// Jobs that are over and that the store keeps, and how many of them a client
+/// is told of.
+const KEPT: i64 = 200;
+const SHOWN: i64 = 50;
+
+/// Which jobs a change is about.
+#[derive(Debug, Clone, Copy)]
+pub enum Works<'a> {
+    /// All of the chat that are not over.
+    Chat(&'a str),
+    /// The job itself, and all of its chat that are not over.
+    OfWork(&'a str),
+}
+
+impl RoomStore {
+    pub fn work(&self, id: &str) -> Result<Option<Work>> {
+        let db = self.db.lock();
+        db.query_row(
+            "SELECT work_json FROM work WHERE id = ?1",
+            params![id],
+            read,
+        )
+        .optional()
+    }
+
+    /// What a client sees: every job that is not over and the newest that are,
+    /// the oldest first.
+    pub fn works(&self) -> Result<Vec<Work>> {
+        let mut works = read_all(
+            &self.db.lock(),
+            "state <> 'ended' OR seq IN (
+                 SELECT seq FROM work WHERE state = 'ended' ORDER BY rev DESC LIMIT ?1)",
+            &SHOWN,
+        )?;
+        works.retain(|work| !work.group_id.as_ref().is_some_and(|id| self.is_hidden(id)));
+        Ok(works)
+    }
+
+    /// Every job that is not over, the oldest first.
+    pub fn open_works(&self) -> Result<Vec<Work>> {
+        read_all(&self.db.lock(), "state <> ?1", &"ended")
+    }
+
+    /// Lets `change` change the jobs `which`, or add one, and saves those that
+    /// differ after it, all or none. Answers the job at the place that `change`
+    /// answers, and every one that was saved.
+    pub fn change_works<E: From<rusqlite::Error>>(
+        &self,
+        which: Works<'_>,
+        now: u64,
+        change: impl FnOnce(&mut Vec<Work>) -> std::result::Result<Option<usize>, E>,
+    ) -> std::result::Result<(Option<Work>, Vec<Work>), E> {
+        let db = self.db.lock();
+        let tx = db.unchecked_transaction()?;
+        let mut works = match which {
+            Works::Chat(chat) => read_all(&tx, "state <> 'ended' AND chat_id = ?1", &chat)?,
+            Works::OfWork(id) => read_all(
+                &tx,
+                "id = ?1 OR (state <> 'ended' AND chat_id = (
+                     SELECT chat_id FROM work WHERE id = ?1))",
+                &id,
+            )?,
+        };
+        let before = works.clone();
+        let named = change(&mut works)?;
+        let mut changed = Vec::new();
+        // The one that goes on last: a chat has only one at any time.
+        for is_running in [false, true] {
+            for (at, work) in works.iter_mut().enumerate() {
+                if work.is_running() == is_running && before.get(at) != Some(&*work) {
+                    work.changed_at = now;
+                    save(&tx, work)?;
+                    changed.push(work.clone());
+                }
+            }
+        }
+        tx.commit()?;
+        Ok((named.map(|at| works[at].clone()), changed))
+    }
+
+    /// `group` is gone. Answers the jobs that went with it.
+    pub fn forget_works(&self, group: &str) -> Result<Vec<String>> {
+        let db = self.db.lock();
+        let mut query = db.prepare_cached("DELETE FROM work WHERE group_id = ?1 RETURNING id")?;
+        let ids = query.query_map(params![group], |row| row.get(0))?.collect();
+        ids
+    }
+
+    /// A screen that draws the card is connected.
+    pub fn works_are_shown(&self, now: u64) -> Result<()> {
+        self.db.lock().execute(
+            "INSERT OR IGNORE INTO work_shown (id, at) VALUES (0, ?1)",
+            params![i64::try_from(now).unwrap_or(i64::MAX)],
+        )?;
+        Ok(())
+    }
+
+    /// Whether a person ever had a screen that draws the card. Until then an
+    /// offer would be seen by nobody.
+    pub fn were_works_shown(&self) -> Result<bool> {
+        self.db
+            .lock()
+            .query_row("SELECT EXISTS (SELECT 1 FROM work_shown)", [], |row| {
+                row.get(0)
+            })
+    }
+}
+
+/// Saves `work` under a new `rev`, and drops the oldest of those that are over.
+fn save(tx: &Transaction<'_>, work: &mut Work) -> Result<()> {
+    let rev = next_rev(tx)?;
+    work.rev = u64::try_from(rev).unwrap_or_default();
+    let json = serde_json::to_string(work)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+    tx.execute(
+        "INSERT INTO work (id, rev, chat_id, group_id, state, work_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (id) DO UPDATE SET rev = excluded.rev, state = excluded.state,
+             work_json = excluded.work_json",
+        params![
+            work.id,
+            rev,
+            work.chat_id,
+            work.group_id,
+            wire_name(&work.state),
+            json
+        ],
+    )?;
+    if work.state == CrewWorkState::Ended {
+        tx.execute(
+            "DELETE FROM work WHERE state = 'ended' AND seq NOT IN (
+                 SELECT seq FROM work WHERE state = 'ended' ORDER BY rev DESC LIMIT ?1)",
+            params![KEPT],
+        )?;
+    }
+    Ok(())
+}
+
+/// Nobody is at work after a start of the host. The time it was off is not
+/// counted, and neither is that of the round it stopped in. Which round that
+/// was stays, for [`RoomsEngine::work_turn_over`](crate::crew::rooms::RoomsEngine::work_turn_over).
+pub(super) fn host_started(db: &Connection) -> Result<()> {
+    let tx = db.unchecked_transaction()?;
+    for mut work in read_all(&tx, "state = ?1", &"working")? {
+        if work.phase.is_some() {
+            work.phase = None;
+            work.working_since = None;
+            save(&tx, &mut work)?;
+        }
+    }
+    tx.commit()
+}
+
+fn read_all(db: &Connection, which: &str, key: &dyn rusqlite::ToSql) -> Result<Vec<Work>> {
+    let mut query = db.prepare_cached(&format!(
+        "SELECT work_json FROM work WHERE {which} ORDER BY seq"
+    ))?;
+    let works = query.query_map(params![key], read)?.collect();
+    works
+}
+
+/// A job a newer host left in a state this one does not know stands still.
+fn read(row: &Row<'_>) -> Result<Work> {
+    let mut work: Work = parse(row, "work_json")?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+    if work.state == CrewWorkState::Unknown {
+        work.state = CrewWorkState::Halted;
+        work.why.get_or_insert(CrewWorkWhy::Unknown);
+    }
+    Ok(work)
+}
+
+#[cfg(test)]
+#[path = "works_tests.rs"]
+mod tests;

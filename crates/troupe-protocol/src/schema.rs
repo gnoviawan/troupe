@@ -188,6 +188,10 @@ pub fn protocol_schema() -> Value {
     add::<ws::CrewSkillFilePayload>(g);
     add::<ws::CrewRemembered>(g);
     add::<ws::CrewRememberedSetPayload>(g);
+    add::<ws::CrewWorksWatchState>(g);
+    add::<ws::CrewWorksWatchDelta>(g);
+    add::<ws::CrewWorkAnswerPayload>(g);
+    add::<ws::CrewWorkReply>(g);
     add::<ws::AccountEnrollmentGrantClaims>(g);
     add::<ws::EphemeralGithubCloneToken>(g);
     add::<ws::EnsureGithubRepoRequest>(g);

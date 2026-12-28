@@ -250,6 +250,7 @@ fn handed(to: &str, title: &str, state: TurnState, text: Option<&str>) -> Turn {
         chat_id: None,
         chat_turn_id: None,
         from_chat_turn_id: None,
+        work_id: None,
         created_at: 0,
         started_at: Some(1),
         finished_at: Some(2),
