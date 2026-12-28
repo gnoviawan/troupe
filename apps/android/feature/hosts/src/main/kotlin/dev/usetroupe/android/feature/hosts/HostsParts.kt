@@ -2,15 +2,12 @@ package dev.usetroupe.android.feature.hosts
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -18,19 +15,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -50,7 +46,6 @@ import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.core.design.TroupeTouch
 import dev.usetroupe.android.core.design.fadeEnd
 import dev.usetroupe.android.core.design.hairlineTop
 import dev.usetroupe.android.core.design.troupeShadow
@@ -172,10 +167,7 @@ fun FormError(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/**
- * `Input` on a coarse pointer (`components/ui/input.tsx:12`): 44dp tall, 8dp radius, 12dp side
- * padding, 1dp `field-border`, 16/24 text, muted placeholder.
- */
+/** The field of a phone page: 48dp tall on `muted`, 14dp corners, 16/24 text. */
 @Composable
 fun HostsTextField(
     value: String,
@@ -193,7 +185,7 @@ fun HostsTextField(
 ) {
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
-    val shape = TroupeRadii.LgShape
+    val shape = RoundedCornerShape(14.dp)
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
@@ -213,11 +205,9 @@ fun HostsTextField(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = if (trailing != null) 48.dp else 44.dp)
-                    .clip(shape)
-                    .background(colors.background)
-                    .border(TroupeHairline.Regular, colors.fieldBorder, shape)
-                    .padding(start = 12.dp, end = if (trailing != null) 2.dp else 12.dp),
+                    .heightIn(min = 48.dp)
+                    .background(colors.muted, shape)
+                    .padding(start = 14.dp, end = if (trailing != null) 2.dp else 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -269,7 +259,7 @@ fun GateButton(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
         variant = variant,
-        size = TroupeButtonSize.Touch,
+        size = TroupeButtonSize.Phone,
         enabled = enabled,
     ) {
         if (busy) {
@@ -287,34 +277,6 @@ fun GateButton(
         }
         Text(text, style = TroupeTheme.typography.button, color = androidx.compose.material3.LocalContentColor.current, maxLines = 1)
     }
-}
-
-/** A pressable full-width row with no chrome (list rows, footer rows). */
-@Composable
-fun QuietRow(
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-    content: @Composable RowScope.() -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = TroupeTouch.Floor)
-            .clip(TroupeRadii.LgShape)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                enabled = enabled,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        content = content,
-    )
 }
 
 /** `OfflineHostChats.tsx:183-199`: title and preview fade at the end instead of ellipsizing. */
@@ -341,5 +303,3 @@ fun FadingLine(
 fun Modifier.cardDivider(color: Color): Modifier = hairlineTop(color, TroupeHairline.Thin)
 
 internal val ScreenContentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)
-
-internal fun clampWidth(width: Dp): Dp = min(width, 364.dp)

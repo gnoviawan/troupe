@@ -21,6 +21,8 @@ data class ChatWorkUiState(
     val plan: List<PlanItem> = emptyList(),
     /** What the strip says about the turn. */
     val status: StripStatus = StripStatus.Idle,
+    /** The running turn in one line; null while nothing runs. */
+    val working: WorkingLine? = null,
     /** The current turn's subagents, in launch order (`useCurrentTurnSubagents`). */
     val subagents: List<SubagentRowState> = emptyList(),
     /** Each subagent's agent logo by dispatch tool call id; a missing one draws the generic Bot. */
@@ -43,6 +45,8 @@ data class ChatWorkUiState(
     val canOpenFiles: Boolean = true,
     /** This screen can send to the agent: a failed step offers Retry and "Ask <agent> to fix". */
     val canReply: Boolean = true,
+    /** The app can go on in the chat's project: Changes offers "Open in Git". */
+    val canOpenGit: Boolean = true,
 ) {
     /** The strip, without the clock: equal while nothing it shows changed, so it skips ticks. */
     val strip: LiveStrip

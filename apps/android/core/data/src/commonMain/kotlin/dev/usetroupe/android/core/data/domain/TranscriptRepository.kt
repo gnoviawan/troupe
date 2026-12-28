@@ -24,6 +24,7 @@ import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.installRequests
 import dev.usetroupe.android.core.net.ws.SessionCursor
 import dev.usetroupe.android.core.net.ws.SessionUpdate
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -169,6 +170,10 @@ class TranscriptRepository(
     private fun TranscriptModel.withHostActivity(): TranscriptModel =
         TranscriptFold.hostActivity(this, idle = busyChats?.contains(chatId.value) == false)
 
+    /** A chat this phone still holds, open or closed lately, shows [key]. */
+    fun shows(chatId: SessionId, key: String): Boolean =
+        (opened[chatId.value]?.state?.value ?: recent[chatId.value])?.items.orEmpty().any { it.key == key }
+
     /** Every open chat, newest open first; for a UI that re-attaches after a recomposition. */
     fun openChats(): Set<String> = opened.keys.toSet()
 
@@ -267,6 +272,8 @@ class TranscriptRepository(
                     // Only the stream that follows ends this: the page may be older than the newest message.
                     catchingUp = current.catchingUp,
                     commands = history.commands ?: current.commands,
+                    // A history page has no usage: the last report stays until the next one.
+                    usage = current.usage,
                 ),
             )
         }
@@ -375,6 +382,18 @@ class TranscriptRepository(
         }
     }
 
+    /** Drops the permission request [requestId] from whichever open chat holds it: the host no longer does, and may have sent no event. */
+    fun settlePermission(requestId: String) {
+        scope.launch {
+            for (entry in opened.values) {
+                val model = entry.state.value
+                if (model.pendingPermissions.any { it.requestId == requestId }) {
+                    entry.state.value = TranscriptFold.settlePermission(model, requestId)
+                }
+            }
+        }
+    }
+
     /** Drops the install request [requestId] from whichever open chat holds it: the host no longer does. */
     fun settleInstall(requestId: String) {
         scope.launch {
@@ -467,7 +486,10 @@ class TranscriptRepository(
                 entry.state.value = TranscriptFold.restoreInstalls(entry.state.value, update.installs)
             is SessionUpdate.CaughtUp -> {
                 val current = entry.state.value.copy(catchingUp = false)
-                entry.state.value = update.permissions?.let { TranscriptFold.dropSettledPermissions(current, it) } ?: current
+                // A turn end in the replay took the restored cards along, also one a later turn asked for.
+                entry.state.value = update.permissions
+                    ?.let { TranscriptFold.restorePermissions(TranscriptFold.dropSettledPermissions(current, it), it) }
+                    ?: current
             }
             SessionUpdate.Gone -> {
                 entry.state.value = entry.state.value.copy(gone = true, catchingUp = false, runState = RunState.Idle, openTurn = null)
@@ -600,7 +622,13 @@ class TranscriptRepository(
 suspend fun HostLink.pageTail(
     chatId: SessionId,
     limit: Int = TranscriptRepository.DEFAULT_PAGE_SIZE,
-): MaterializedSessionPayload? = request(WsMethods.GetSessionPayloadTail, SessionPayloadTailRequest(chatId, limit)).okOrNull()
+): MaterializedSessionPayload? = readTail(chatId, limit).okOrNull()
+
+/** [pageTail] that says why there is no page. */
+suspend fun HostLink.readTail(
+    chatId: SessionId,
+    limit: Int = TranscriptRepository.DEFAULT_PAGE_SIZE,
+): WsResult<MaterializedSessionPayload> = request(WsMethods.GetSessionPayloadTail, SessionPayloadTailRequest(chatId, limit))
 
 /** The chat's cursor, seeded without subscribing (`get_session_cursor`, protocol.md §4.3). */
 suspend fun HostLink.sessionCursor(chatId: SessionId): SessionCursor? {

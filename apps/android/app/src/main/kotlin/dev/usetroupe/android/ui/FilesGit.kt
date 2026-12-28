@@ -106,7 +106,7 @@ internal class FilesGit(
                 trouble = m.changes.trouble.takeIf { read.git.context == m.git.context },
                 chosen = if (read.failure == null && read.git.entries.isEmpty()) emptyMap() else m.changes.chosen,
             )
-            edit(m.copy(git = read.git, changes = changes, segment = if (m.segment == null || m.pickAgain) firstPage(read) ?: m.segment else m.segment, pickAgain = false))
+            edit(m.copy(git = read.git, changes = changes, segment = if (m.segment == null || m.pickAgain && !m.picked) firstPage(read) ?: m.segment else m.segment, pickAgain = false))
         }
     }
 

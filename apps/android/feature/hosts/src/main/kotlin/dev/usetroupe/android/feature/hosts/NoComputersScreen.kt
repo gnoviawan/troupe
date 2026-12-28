@@ -4,15 +4,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -26,25 +24,27 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.SectionLabel
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.SheetRow
 
 /**
- * Your computers, empty (a-no-computers): why the list is empty, the live watch for a new computer,
- * one primary "Add a computer", and the account line with Sign out so a wrong account is never a
- * dead end. Archived computers stay restorable below the empty state.
+ * Your computers, empty (a-no-computers): why the list is empty, one "Add a computer" under it, the
+ * live watch for a new computer, and the account with Sign out so a wrong account is never a dead
+ * end. Archived computers stay restorable below.
  */
 @Composable
 fun NoComputersScreen(state: NoComputersUiState, onEvent: (NoComputersEvent) -> Unit) {
     val colors = TroupeTheme.colors
+    val type = TroupeTheme.typography
     ConnectScaffold(
-        topBar = {
-            Spacer(Modifier.weight(1f))
+        title = ConnectCopy.YOUR_COMPUTERS,
+        actions = {
             Box(
                 Modifier
                     .size(48.dp)
@@ -53,24 +53,18 @@ fun NoComputersScreen(state: NoComputersUiState, onEvent: (NoComputersEvent) -> 
                     .semantics { contentDescription = ConnectCopy.ACCOUNT_AND_SETTINGS },
                 contentAlignment = Alignment.Center,
             ) {
-                Avatar(state.login, size = 36.dp)
+                Avatar(state.login, size = 32.dp)
             }
         },
         footer = {
-            GateButton(
-                text = ConnectCopy.ADD_A_COMPUTER,
-                onClick = { onEvent(NoComputersEvent.AddComputer) },
-                leadingIcon = TroupeIcons.Plus,
-            )
             Row(
-                Modifier.fillMaxWidth().padding(top = 6.dp).padding(start = 2.dp),
+                Modifier.fillMaxWidth().padding(start = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Avatar(state.login, size = 28.dp)
                 Text(
                     text = emphasized(ConnectCopy.signedInAs(state.login)),
-                    style = TroupeTheme.typography.body,
+                    style = type.listSecond,
                     color = colors.mutedForeground,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -79,75 +73,45 @@ fun NoComputersScreen(state: NoComputersUiState, onEvent: (NoComputersEvent) -> 
                 TroupeButton(
                     text = ConnectCopy.SIGN_OUT,
                     onClick = { onEvent(NoComputersEvent.SignOut) },
-                    variant = TroupeButtonVariant.Ghost,
-                    size = TroupeButtonSize.Touch,
+                    variant = TroupeButtonVariant.Secondary,
+                    size = TroupeButtonSize.Phone,
                 )
             }
         },
+        contentPadding = PaddingValues(0.dp),
     ) {
-        Spacer(Modifier.height(8.dp))
-        ConnectHeading(ConnectCopy.YOUR_COMPUTERS, TitleSize.Page)
-        Spacer(Modifier.height(10.dp))
-        ConnectBody(ConnectCopy.YOUR_COMPUTERS_BODY)
-        Spacer(Modifier.weight(1f))
         Column(
-            Modifier.fillMaxWidth().padding(vertical = 24.dp),
+            Modifier.fillMaxWidth().padding(start = 40.dp, end = 40.dp, top = 96.dp, bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            IconTile(TroupeIcons.Monitor)
-            Spacer(Modifier.height(18.dp))
             Text(
                 text = ConnectCopy.NO_COMPUTERS_TITLE,
-                style = TroupeTheme.typography.body.copy(fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+                style = type.listTitle.copy(fontWeight = FontWeight.Medium),
                 color = colors.foreground,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.semantics { heading() },
             )
-            Spacer(Modifier.height(6.dp))
-            ConnectBody(
-                text = ConnectCopy.noComputersBody(state.login),
-                textAlign = TextAlign.Center,
-                modifier = Modifier.widthIn(max = 300.dp),
-            )
+            Spacer(Modifier.height(4.dp))
+            ConnectBody(text = ConnectCopy.noComputersBody(state.login), textAlign = TextAlign.Center)
+            Spacer(Modifier.height(16.dp))
+            TroupeButton(ConnectCopy.ADD_A_COMPUTER, { onEvent(NoComputersEvent.AddComputer) }, size = TroupeButtonSize.Phone)
             if (state.watching) {
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(24.dp))
                 WatchingRow(ConnectCopy.watching(state.login))
             }
         }
-        Spacer(Modifier.weight(1f))
         if (state.archived.isNotEmpty()) {
-            ArchivedComputers(state.archived, onRestore = { onEvent(NoComputersEvent.Restore(it)) })
-        }
-    }
-}
-
-@Composable
-private fun ArchivedComputers(rows: List<HostRowUi>, onRestore: (String) -> Unit) {
-    val colors = TroupeTheme.colors
-    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-        ConnectLabel(ConnectCopy.ARCHIVED, heading = true)
-        rows.forEach { row ->
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(TroupeIcons.Monitor, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(18.dp))
-                Text(
-                    text = row.name,
-                    style = TroupeTheme.typography.body,
-                    color = colors.foreground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                TroupeButton(
-                    text = ConnectCopy.RESTORE,
-                    onClick = { onRestore(row.id) },
-                    variant = TroupeButtonVariant.Secondary,
-                    size = TroupeButtonSize.Touch,
-                    modifier = Modifier.semantics { contentDescription = ConnectCopy.restore(row.name) },
-                )
+            SectionLabel(ConnectCopy.ARCHIVED)
+            state.archived.forEach { row ->
+                SheetRow(row.name, icon = TroupeIcons.Monitor, end = {
+                    TroupeButton(
+                        text = ConnectCopy.RESTORE,
+                        onClick = { onEvent(NoComputersEvent.Restore(row.id)) },
+                        variant = TroupeButtonVariant.Secondary,
+                        size = TroupeButtonSize.Phone,
+                        modifier = Modifier.semantics { contentDescription = ConnectCopy.restore(row.name) },
+                    )
+                })
             }
         }
     }

@@ -227,6 +227,23 @@ class FilesViewModelTest {
     }
 
     @Test
+    fun aPagePickedWhileGitIsStillReadStays() = runTest(main.dispatcher) {
+        val changed = FakeWorkspaceApi().apply { disk["README.md"] = "edited" }
+        val h = harness(api = changed)
+        val answer = CompletableDeferred<Unit>()
+        h.host.beforeStatus = { answer.await() }
+        h.look()
+        h.vm.onEvent(FilesEvent.Segment(FilesSegment.Files))
+        answer.complete(Unit)
+        assertEquals(FilesSegment.Files, h.ui.segment)
+
+        val fromAChat = harness(api = changed)
+        fromAChat.vm.show(FilesSegment.Files)
+        fromAChat.look()
+        assertEquals("the page another tab asked for", FilesSegment.Files, fromAChat.ui.segment)
+    }
+
+    @Test
     fun aCommitHoldsTheTickedFilesThenTheButtonPushes() = runTest(main.dispatcher) {
         val h = harness()
         h.host.disk["README.md"] = "# Alpha\n\nEdited.\n"

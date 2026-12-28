@@ -3,6 +3,7 @@ package dev.usetroupe.android.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.composer.FileMention
+import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.workspace.FsEntry
 import dev.usetroupe.android.core.data.workspace.GitCommit
 import dev.usetroupe.android.core.data.workspace.GitCommitDetail
@@ -48,6 +49,7 @@ import dev.usetroupe.android.feature.projects.files.LoadPhase
 import dev.usetroupe.android.feature.projects.files.NewEntry
 import dev.usetroupe.android.feature.projects.files.TreeUiState
 import dev.usetroupe.android.feature.projects.shell.ScopeLink
+import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.SessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -254,11 +256,13 @@ class FilesViewModel(
     }
 
     private val checkouts: Flow<Checkout?> = sessions.workspace.flatMapLatest { workspace ->
-        workspace?.projects?.map { projects ->
-            val project = projects.projects.firstOrNull { it.id == projects.activeProjectId }
-            project?.path?.let { Checkout(workspace.hostId, project.id.value, project.name, it.trimEnd('/').ifEmpty { "/" }) }
-        } ?: flowOf(null)
+        workspace?.projects?.map { checkoutOf(workspace, it) } ?: flowOf(null)
     }.distinctUntilChanged()
+
+    private fun checkoutOf(workspace: HostWorkspace, projects: ProjectsState): Checkout? {
+        val project = projects.projects.firstOrNull { it.id == projects.activeProjectId }
+        return project?.path?.let { Checkout(workspace.hostId, project.id.value, project.name, it.trimEnd('/').ifEmpty { "/" }) }
+    }
 
     val state: StateFlow<FilesUiState> = combine(model, writable, online) { m, write, on -> rootUi(m, write, away = !on) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FilesUiState())
@@ -270,16 +274,20 @@ class FilesViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryUiState())
 
     init {
-        viewModelScope.launch {
-            checkouts.collect { checkout ->
-                val loaded = model.value.checkout
-                if (checkout != loaded) {
-                    model.value = FilesModel(checkout = checkout, changes = git.start(checkout))
-                    if (checkout != null && opened) reload()
-                }
-            }
-        }
+        viewModelScope.launch { checkouts.collect(::start) }
         viewModelScope.launch { online.drop(1).collect { back -> if (back && showing) reload() } }
+    }
+
+    private fun start(checkout: Checkout?) {
+        if (checkout == model.value.checkout) return
+        model.value = FilesModel(checkout = checkout, changes = git.start(checkout))
+        if (checkout != null && opened) reload()
+    }
+
+    /** Puts [segment] of the app's project on the tab's first page; [checkouts] may not have said the project yet. */
+    fun show(segment: FilesSegment) {
+        sessions.workspace.value?.let { start(checkoutOf(it, it.projects.value)) }
+        model.update { it.copy(segment = segment, picked = true, notice = null) }
     }
 
     private val api: WorkspaceApi? get() = sessions.workspace.value?.files

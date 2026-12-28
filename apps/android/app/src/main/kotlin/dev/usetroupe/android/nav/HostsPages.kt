@@ -7,13 +7,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.usetroupe.android.core.design.SectionLabel
 import dev.usetroupe.android.feature.hosts.AddHostScreen
 import dev.usetroupe.android.feature.hosts.BootLoadingScreen
-import dev.usetroupe.android.feature.hosts.ComputersScreen
 import dev.usetroupe.android.feature.hosts.NoComputersScreen
 import dev.usetroupe.android.feature.hosts.PairedScreen
 import dev.usetroupe.android.feature.hosts.PairingCodeScreen
@@ -23,9 +20,6 @@ import dev.usetroupe.android.feature.hosts.WelcomeScreen
 import dev.usetroupe.android.feature.hosts.openAppSettings
 import dev.usetroupe.android.feature.hosts.rememberCameraPermissionPrompt
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
-import dev.usetroupe.android.feature.settings.AllowPlainLanRow
-import dev.usetroupe.android.feature.settings.SettingsCopy
-import dev.usetroupe.android.feature.settings.SettingsEvent
 import dev.usetroupe.android.ui.HostsNav
 import dev.usetroupe.android.ui.HostsViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -51,8 +45,15 @@ sealed interface HostsRoute : Route {
     /** The connected screen for the shown host, where every way to connect ends. */
     data object Paired : HostsRoute
 
-    /** Settings › Computers (mockup `b-computers`). */
+    /** Settings › Computers (mockup `s-pcs`). */
     data object Computers : HostsRoute
+
+    data class Computer(val hostId: String) : HostsRoute
+
+    /** Who may open the shown computer (mockup `s-devices`). */
+    data object Devices : HostsRoute
+
+    data object AddDevice : HostsRoute
 }
 
 internal val hostsScreens = listOf(
@@ -64,6 +65,9 @@ internal val hostsScreens = listOf(
     screen("pairing-code", HostsRoute.PairingCode),
     screen("paired", HostsRoute.Paired),
     screen("computers", HostsRoute.Computers),
+    screen("computer", { it.hostId }, HostsRoute::Computer),
+    screen("devices", HostsRoute.Devices),
+    screen("add-device", HostsRoute.AddDevice),
 )
 
 @Composable
@@ -97,18 +101,10 @@ internal fun HostsPage(app: NavScope, route: HostsRoute) {
             PairingCodeScreen(state, hosts::onPairingCode)
         }
         HostsRoute.ScanQr -> ScanPane(hosts, app.scanPreview)
-        HostsRoute.Computers -> {
-            val state by hosts.picker.collectAsStateWithLifecycle()
-            val settings by app.vms.settings.state.collectAsStateWithLifecycle()
-            ComputersScreen(
-                state,
-                onBack = app.nav::pop,
-                thisPhone = {
-                    SectionLabel(SettingsCopy.THIS_PHONE, top = 20.dp)
-                    AllowPlainLanRow(settings.allowCleartextDirect, { app.vms.settings.onEvent(SettingsEvent.AllowCleartextDirect(it)) })
-                },
-            ) { hosts.onPicker(it) }
-        }
+        HostsRoute.Computers -> ComputersPage(app)
+        is HostsRoute.Computer -> ComputerPage(app, route.hostId)
+        HostsRoute.Devices -> DevicesPage(app)
+        HostsRoute.AddDevice -> AddDevicePage(app)
     }
 }
 
@@ -125,7 +121,7 @@ internal fun CoroutineScope.collectHosts(app: NavScope) {
                 HostsNav.BackToShell -> app.nav.startOver()
                 HostsNav.Paired -> app.nav.showPaired()
                 HostsNav.AddAnother -> app.nav.edit(BackStack::addAnother)
-                HostsNav.SwitchComputer -> app.vms.shell.onEvent(ShellEvent.OpenComputers)
+                HostsNav.SwitchComputer -> app.vms.shell.onEvent(ShellEvent.OpenScope(app.nav.tabs.current))
             }
         }
     }

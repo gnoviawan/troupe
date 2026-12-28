@@ -162,6 +162,28 @@ class SheetMotionTest {
     }
 
     @Test
+    fun aQuestionTakesNoAnswerUntilItIsAllThere() {
+        val open = mutableStateOf(false)
+        var answers = 0
+        composeRule.setContent {
+            TroupeTheme(dark = true, reducedMotion = false) {
+                TroupePhoneModal(visible = open.value, onDismissRequest = { answers++ }, title = "Approve?", confirmLabel = "Approve", onConfirm = { answers++ })
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.autoAdvance = false
+        open.value = true
+        frames(4)
+        composeRule.onNodeWithText("Approve").performTouchInput { click() }
+        frames(2)
+        assertEquals("the second tap of a double tap", 0, answers)
+        frames(TroupeDurations.DIALOG_IN / FRAME_MS + 6)
+        composeRule.onNodeWithText("Approve").performTouchInput { click() }
+        frames(2)
+        assertEquals(1, answers)
+    }
+
+    @Test
     fun openingTakesFocusFromTheScreenAndAFieldInTheSheetKeepsIt() {
         val open = mutableStateOf(false)
         val withField = mutableStateOf(false)

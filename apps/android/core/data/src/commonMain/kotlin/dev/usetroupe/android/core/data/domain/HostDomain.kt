@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filter
@@ -29,6 +30,7 @@ import kotlinx.coroutines.launch
  * - [chatDetails], [changes] and [answers] are for a chat list: what each chat asks and does, a
  *   project's uncommitted changes, and answering without opening the chat. Pins and the archive are in [chats].
  * - [settings] is what the app settings of every device say on this host.
+ * - [devices] is who may open this host.
  * - [connectors] are the MCP servers of this host: the list, the catalog, installs and sign-ins.
  *   [actions] and [switches] start chats with the ones that are on.
  * - [switches] moves a running chat to another agent; [handoff] builds what the new agent reads.
@@ -74,6 +76,8 @@ class HostDomain(
 
     val settings: AppSettingsRepository = AppSettingsRepository(link, scope)
 
+    val devices: DevicesRepository = DevicesRepository(link, scope)
+
     val transcript: TranscriptRepository =
         TranscriptRepository(link, hostId, scope, cache, clock, pageSize, onHistoryPage = picker::seedFromHistory)
 
@@ -88,7 +92,17 @@ class HostDomain(
         idFactory = idFactory,
         turnEnds = transcript.turnEnds,
         hostBusy = { chatId -> chats.chats.value.any { it.id == chatId && it.busy } },
+        steerLanded = { chatId, steerId ->
+            val key = TranscriptFold.steerKey(steerId)
+            if (transcript.shows(chatId, key)) {
+                true
+            } else {
+                val page = link.readTail(chatId)
+                if (page is WsResult.Failed) null else page.okOrNull()?.messages.orEmpty().any { it.id == key }
+            }
+        },
         chats = chats,
+        onPermissionSettled = transcript::settlePermission,
         onQuestionSettled = transcript::settleQuestion,
         onElicitationSettled = transcript::settleElicitation,
         connectors = connectorList,

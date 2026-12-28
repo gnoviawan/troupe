@@ -112,7 +112,7 @@ enum class HostsNav {
     /** "Add another computer" from the connected screen: the add flow over the workspace root. */
     AddAnother,
 
-    /** The computer picker. */
+    /** The sheet behind the header, which lists the computers. */
     SwitchComputer,
 }
 
@@ -200,14 +200,6 @@ class HostsViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NoComputersUiState())
 
     private val coverLocal = MutableStateFlow(ConnectMapping.CoverLocal())
-
-    private val _coverPicker = MutableStateFlow(false)
-
-    /**
-     * The computer picker over a cover (offline, remote access off). A cover hides the shell, and
-     * with it the shell's own picker, so the cover asks for this one instead.
-     */
-    val coverPicker: StateFlow<Boolean> = _coverPicker.asStateFlow()
 
     /** The cached-chat reader and the archive error of the offline screen. */
     private val offlineLocal = MutableStateFlow(OfflineLocal())
@@ -304,10 +296,7 @@ class HostsViewModel(
                 .collect { (id, kind) ->
                     pendingSince.value = if (id != null && kind == LinkState.Pending::class) id to clock() else null
                     if (kind != LinkState.Pending::class) coverLocal.update { it.copy(otherWayOpen = false) }
-                    if (kind == LinkState.Connected::class) {
-                        coverLocal.update { it.copy(logCopied = false) }
-                        _coverPicker.value = false
-                    }
+                    if (kind == LinkState.Connected::class) coverLocal.update { it.copy(logCopied = false) }
                 }
         }
         viewModelScope.launch {
@@ -357,14 +346,8 @@ class HostsViewModel(
 
     // ---- picker --------------------------------------------------------------------------
 
-    private fun switchComputer() {
-        if (cover.value != HostCover.None) _coverPicker.value = true else _nav.tryEmit(HostsNav.SwitchComputer)
-    }
-
-    /** Returns true when the event closes the picker (the shell owns its visibility). */
-    fun onPicker(event: HostPickerEvent): Boolean = pickerEvent(event).also { closes -> if (closes) _coverPicker.value = false }
-
-    private fun pickerEvent(event: HostPickerEvent): Boolean {
+    /** Returns true when the event leaves the list of computers. */
+    fun onPicker(event: HostPickerEvent): Boolean {
         when (event) {
             HostPickerEvent.Close -> {
                 pickerLocal.update { it.copy(logCopied = false) }
@@ -411,7 +394,18 @@ class HostsViewModel(
         return false
     }
 
-    private fun connectionReport(): String = ConnectionReport.build(hosts, sessions, connectionLog)
+    private fun connectionReport(hostId: String? = sessions.activeHostId.value): String =
+        ConnectionReport.build(hosts, sessions, hostId, connectionLog)
+
+    /** "Copy connection log" on [hostId]'s own page. */
+    fun copyLog(hostId: String) {
+        _clipboard.tryEmit(connectionReport(hostId))
+        pickerLocal.update { it.copy(logCopied = true) }
+    }
+
+    fun devicesModel() = DevicesViewModel(sessions, hosts, clock)
+
+    fun addDeviceModel() = AddDeviceViewModel(sessions, hosts)
 
     private fun saveRename() {
         val local = pickerLocal.value
@@ -470,7 +464,7 @@ class HostsViewModel(
 
     fun onPolicyOff(event: RemotePolicyOffEvent) {
         when (event) {
-            RemotePolicyOffEvent.UseAnotherComputer -> switchComputer()
+            RemotePolicyOffEvent.UseAnotherComputer -> _nav.tryEmit(HostsNav.SwitchComputer)
             RemotePolicyOffEvent.CheckAgain -> {
                 val hostId = sessions.activeHostId.value ?: return
                 viewModelScope.launch {
@@ -492,7 +486,7 @@ class HostsViewModel(
             }
             OfflineHostEvent.Retry -> sessions.activeHostId.value?.let(::openHost)
             OfflineHostEvent.PairAgain -> _nav.tryEmit(HostsNav.AddHost)
-            OfflineHostEvent.SwitchComputer -> switchComputer()
+            OfflineHostEvent.SwitchComputer -> _nav.tryEmit(HostsNav.SwitchComputer)
             OfflineHostEvent.CopyLog -> {
                 _clipboard.tryEmit(connectionReport())
                 coverLocal.update { it.copy(logCopied = true) }
