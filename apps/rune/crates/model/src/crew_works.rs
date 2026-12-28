@@ -336,15 +336,19 @@ pub fn rows(work: &CrewWork) -> Rows {
     Rows { shown, done }
 }
 
-fn is_seen(part: &CrewWorkPart) -> bool {
+/// Whether the host itself found the proof of a part.
+#[must_use]
+pub fn is_seen(part: &CrewWorkPart) -> bool {
     part.found == Some(Found::Seen)
 }
 
-/// The word at the end of a part's row.
+/// The word at the end of a part's row. `short` is for a phone, where the mark before the part says
+/// that it is done.
 #[must_use]
-pub fn part_word(part: &CrewWorkPart) -> &'static str {
+pub fn part_word(part: &CrewWorkPart, short: bool) -> &'static str {
     match (part.done, is_seen(part)) {
         (true, true) => "Done",
+        (true, false) if short => "Not checked",
         (true, false) => "Done · not checked",
         (false, _) => "Open",
     }

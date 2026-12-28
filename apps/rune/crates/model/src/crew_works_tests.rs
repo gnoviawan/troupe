@@ -187,8 +187,15 @@ fn a_proof_opens_only_what_can_be_opened() {
     assert_eq!(proof(&of("missing", "prices.xlsx").parts[0]), Some(Proof::Missing("prices.xlsx")));
     assert_eq!(proof(&of("unchecked", "prices.xlsx").parts[0]), Some(Proof::Words("prices.xlsx")), "the host did not see it");
     assert_eq!(proof(&of("seen", "  ").parts[0]), None);
-    assert_eq!(part_word(&of("unchecked", "x").parts[0]), "Done · not checked");
-    assert_eq!(part_word(&of("seen", "x").parts[0]), "Done");
+}
+
+#[test]
+fn a_part_says_when_nobody_checked_it() {
+    let of = |found: &str, done: bool| read(json!({"parts": [{"text": "A part", "done": done, "found": found}]}));
+    assert_eq!(part_word(&of("seen", true).parts[0], false), "Done");
+    assert_eq!(part_word(&of("unchecked", true).parts[0], false), "Done · not checked");
+    assert_eq!(part_word(&of("unchecked", true).parts[0], true), "Not checked");
+    assert_eq!(part_word(&of("missing", false).parts[0], true), "Open");
 }
 
 #[test]

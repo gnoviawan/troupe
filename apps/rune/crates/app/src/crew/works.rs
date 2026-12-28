@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use model::crew_rooms::Turn;
 use model::crew_works::{self as works, Press, Works};
 use rune::El;
 use serde_json::{Value, json};
@@ -68,14 +69,15 @@ impl WorksUi {
         self.list.under(chat, turn).any(|work| !works::is_over(work))
     }
 
-    /// Why the last press did nothing, as long as that is still so.
-    pub(super) fn trouble(&self, work: &CrewWork, name: &str) -> Option<String> {
+    /// Why the last press did nothing, as long as that is still so, and whether another one would do
+    /// nothing either.
+    pub(super) fn trouble(&self, work: &CrewWork, name: &str) -> Option<(String, bool)> {
         let (_, trouble) = self.trouble.get(&work.id).filter(|(rev, _)| *rev == work.rev)?;
         match trouble {
-            Trouble::Words(words) => Some(words.clone()),
+            Trouble::Words(words) => Some((words.clone(), false)),
             Trouble::OtherRuns => {
                 let runs = self.list.running_in(&work.chat_id).is_some_and(|other| other.id != work.id);
-                runs.then(|| format!("{name} works on another job here. Stop that one first."))
+                runs.then(|| (format!("{name} works on another job here. Stop that one first."), true))
             }
         }
     }
@@ -117,6 +119,12 @@ impl State {
         let WorksUi { list, trouble, picked, .. } = ui;
         trouble.retain(|id, (rev, _)| list.get(id).is_some_and(|work| work.rev == *rev));
         picked.retain(|id, _| list.get(id).is_some());
+    }
+
+    /// Whether a turn of a group has the card of a job under it: then it has a place of its own there.
+    pub(super) fn turn_has_work(&self, turn: &Turn) -> bool {
+        let chat = turn.chat_id.as_deref().zip(turn.chat_turn_id.as_deref());
+        chat.is_some_and(|(chat, own)| self.crew_ui.works.list.under(chat, own).next().is_some())
     }
 
     /// Whether this device may only look.
