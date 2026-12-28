@@ -245,10 +245,17 @@ fn only_the_export_tool_writes_an_export_to_a_file() {
     });
     let file = harness.cwd.join("main.svg");
     std::fs::write(&file, "the user's").unwrap();
-    for command in ["file.export", "file.exportSvg", "file.exportFramesPdf"] {
+    for (command, says) in [
+        ("file.export", "with the `export` tool and its `path`"),
+        ("file.exportSvg", "with the `export` tool and its `path`"),
+        (
+            "file.exportFramesPdf",
+            "with the `export` tool, `framesPdf: true`",
+        ),
+    ] {
         let export = json!({"command": command, "params": {"path": "main.svg"}});
         for (tool, args, says) in [
-            ("run_command", export.clone(), "with the `export` tool"),
+            ("run_command", export.clone(), says),
             ("batch", json!({"commands": [export]}), "export"),
         ] {
             let mut bridge = Bridge::new(configs[0].clone()).with_tool(tool);

@@ -27,20 +27,27 @@ pub(crate) enum Touches {
     Reads,
     /// The chat that calls it: its title, its plan, a question in it.
     OwnChat,
-    /// Automations and routines that Troupe stores.
+    /// Adds to the automations and routines that Troupe stores.
     TroupeData,
+    /// Changes or removes what is stored there.
+    LosesTroupeData,
     /// The project's canvas and the file the canvas saves to.
     Canvas,
     /// Any file in the project.
     ProjectFile,
     /// The work of an agent in another chat, or of a sub-agent.
     OtherAgent,
-    /// The user's apps and windows.
+    /// The user's windows and apps, where nothing gets lost.
     Desktop,
+    /// The same, where something can: a click can do anything in an app.
+    LosesOnDesktop,
     /// Something beyond this machine.
     Outside,
 }
-use Touches::{Canvas, Desktop, OtherAgent, Outside, OwnChat, ProjectFile, Reads, TroupeData};
+use Touches::{
+    Canvas, Desktop, LosesOnDesktop, LosesTroupeData, OtherAgent, Outside, OwnChat, ProjectFile,
+    Reads, TroupeData,
+};
 
 /// `readOnlyHint`, `destructiveHint` and `openWorldHint` as served.
 pub(crate) type Marks = (Option<bool>, Option<bool>, Option<bool>);
@@ -67,7 +74,7 @@ const EXCEPTIONS: [&str; 3] = ["crew_hand_off", "message_parent", "subagent_answ
 
 const HOST_TOOLS: &[Row] = &[
     ("ask_user", OwnChat, CLOSED),
-    ("automation_apply_ops", TroupeData, DESTRUCTIVE),
+    ("automation_apply_ops", LosesTroupeData, DESTRUCTIVE),
     ("automation_capabilities", Reads, READ_ONLY),
     ("automation_create", TroupeData, CLOSED),
     ("automation_get", Reads, READ_ONLY),
@@ -138,29 +145,29 @@ const CHECK_PERMISSIONS: Row = if cfg!(target_os = "macos") {
 const COMU_TOOLS: &[Row] = &[
     ("comu_bring_to_front", Desktop, ALL_CLOSED),
     CHECK_PERMISSIONS,
-    ("comu_click", Desktop, ALL_DESTRUCTIVE_OPEN),
+    ("comu_click", LosesOnDesktop, ALL_DESTRUCTIVE_OPEN),
     ("comu_clipboard_read", Reads, ALL_READ_ONLY),
-    ("comu_clipboard_write", Desktop, ALL_DESTRUCTIVE),
-    ("comu_double_click", Desktop, ALL_DESTRUCTIVE_OPEN),
-    ("comu_drag", Desktop, ALL_DESTRUCTIVE_OPEN),
+    ("comu_clipboard_write", LosesOnDesktop, ALL_DESTRUCTIVE),
+    ("comu_double_click", LosesOnDesktop, ALL_DESTRUCTIVE_OPEN),
+    ("comu_drag", LosesOnDesktop, ALL_DESTRUCTIVE_OPEN),
     ("comu_get_cursor_position", Reads, ALL_READ_ONLY),
     ("comu_get_desktop_state", Reads, ALL_READ_ONLY),
     ("comu_get_screen_size", Reads, ALL_READ_ONLY),
     ("comu_get_window_state", Reads, ALL_READ_ONLY),
-    ("comu_hotkey", Desktop, ALL_DESTRUCTIVE_OPEN),
-    ("comu_invoke_menu", Desktop, ALL_DESTRUCTIVE_OPEN),
-    ("comu_kill_app", Desktop, ALL_DESTRUCTIVE),
+    ("comu_hotkey", LosesOnDesktop, ALL_DESTRUCTIVE_OPEN),
+    ("comu_invoke_menu", LosesOnDesktop, ALL_DESTRUCTIVE_OPEN),
+    ("comu_kill_app", LosesOnDesktop, ALL_DESTRUCTIVE),
     ("comu_launch_app", Desktop, ALL_OPEN),
     ("comu_list_apps", Reads, ALL_READ_ONLY),
     ("comu_list_windows", Reads, ALL_READ_ONLY),
     ("comu_move_cursor", Desktop, ALL_CLOSED),
-    ("comu_press_key", Desktop, ALL_DESTRUCTIVE_OPEN),
-    ("comu_right_click", Desktop, ALL_DESTRUCTIVE_OPEN),
-    ("comu_run_steps", Desktop, ALL_DESTRUCTIVE_OPEN),
+    ("comu_press_key", LosesOnDesktop, ALL_DESTRUCTIVE_OPEN),
+    ("comu_right_click", LosesOnDesktop, ALL_DESTRUCTIVE_OPEN),
+    ("comu_run_steps", LosesOnDesktop, ALL_DESTRUCTIVE_OPEN),
     ("comu_scroll", Desktop, ALL_OPEN),
-    ("comu_set_value", Desktop, ALL_DESTRUCTIVE_OPEN),
+    ("comu_set_value", LosesOnDesktop, ALL_DESTRUCTIVE_OPEN),
     ("comu_set_window_frame", Desktop, ALL_CLOSED),
-    ("comu_type_text", Desktop, ALL_DESTRUCTIVE_OPEN),
+    ("comu_type_text", LosesOnDesktop, ALL_DESTRUCTIVE_OPEN),
     ("comu_verify_state", Reads, ALL_READ_ONLY),
     ("comu_zoom", Reads, ALL_READ_ONLY),
 ];
@@ -180,18 +187,18 @@ pub(crate) const THREAD_TOOLS: &[Row] = &[
 ];
 
 /// Whether `marks`, read as Codex reads them, say what a tool that touches
-/// this does. On the desktop that differs by tool.
+/// this does.
 fn fits(touches: Touches, marks: Marks) -> bool {
     let reads = marks.0.unwrap_or(false);
     let destructive = marks.1.unwrap_or(true);
     let open = marks.2.unwrap_or(true);
     match touches {
         Reads => reads,
-        OwnChat | Canvas => !reads && !destructive && !open,
-        TroupeData => !reads && !open,
-        ProjectFile => !reads && destructive && !open,
+        OwnChat | Canvas | TroupeData => !reads && !destructive && !open,
+        ProjectFile | LosesTroupeData => !reads && destructive && !open,
         OtherAgent | Outside => !reads && open,
-        Desktop => !reads,
+        Desktop => !reads && !destructive,
+        LosesOnDesktop => !reads && destructive,
     }
 }
 
