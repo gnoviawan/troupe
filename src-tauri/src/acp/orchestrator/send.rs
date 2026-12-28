@@ -19,16 +19,9 @@ use crate::acp::orchestrator::run::{
 };
 use crate::acp::orchestrator::sinks::{RerouteFilter, RunWatcher};
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspaceMode};
-use crate::acp::work_turn::WorkTurn;
-use crate::crew::rooms::{asks_first, installed_work_for};
+use crate::acp::work_turn::{More, WorkTurn};
 use crate::crew::session_asking::ask_first;
 use crate::web::EventSink;
-
-/// Whether the work of both turns has a sub-agent ask first, but for different
-/// things. It counts for one turn at a time, so it cannot do both at once.
-fn ask_apart(doing: &str, asking: &str) -> bool {
-    asks_first(doing) && installed_work_for(doing) != installed_work_for(asking)
-}
 
 impl OrchestratorEngine {
     pub async fn send(
@@ -82,9 +75,8 @@ impl OrchestratorEngine {
             None => self.caller_sender_name(&caller),
         };
 
-        // Before the ledger is locked: it reads what a group says.
         let work = self.work_of(&caller);
-        let asking = work.asking();
+        let turn = work.get();
 
         enum Decision {
             Queued {
@@ -97,15 +89,12 @@ impl OrchestratorEngine {
         }
 
         let resume_meta = loop {
-            // What the run does now, also read before the lock below.
+            // Before the lock below: it reads the store of the groups.
             let doing = {
                 let ledger = self.ledger.lock();
                 ledger.runs.get(&run).and_then(|entry| entry.work.get())
             };
-            let is_other_work = asking
-                .as_deref()
-                .zip(doing.as_deref())
-                .is_some_and(|(asking, doing)| ask_apart(doing, asking));
+            let more = More::of(doing.as_deref(), turn.as_deref());
             let decision = {
                 let mut ledger = self.ledger.lock();
                 if ledger.starting.contains_key(&run) {
@@ -152,7 +141,7 @@ impl OrchestratorEngine {
                         if entry.work.get() != doing {
                             continue;
                         }
-                        if is_other_work {
+                        if more == More::Apart {
                             return Err(SendError::Busy(
                                 "the subagent still does other work; \
                                  wait until it is done or start a new one",
@@ -167,8 +156,8 @@ impl OrchestratorEngine {
                             message: req.message.clone(),
                             sender: sender.clone(),
                         });
-                        if let Some(turn) = &asking {
-                            entry.work.ask_as(turn.clone());
+                        if let Some(turn) = turn.as_ref().filter(|_| more == More::Replaces) {
+                            entry.work.becomes(turn.clone());
                         }
                         let (cancel, cleared_permission) = if req.interrupt {
                             let cleared = std::mem::replace(awaiting_permission, false);

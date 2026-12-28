@@ -128,7 +128,7 @@ async fn a_run_works_for_the_turn_that_gave_it_its_work() {
     assert_eq!(test.works_for(&run), own);
     wait_settled(&test.engine, &test.caller, &run).await;
 
-    // One that still works does both, so it asks as soon as one of them asks.
+    // One that still works counts for the group as soon as that has more for it.
     let live = test.starts("gated").await;
     assert_eq!(test.works_for(&live), own);
     sink.note_prompt_accepted(CHAT, Some("crew-1"), TurnOrigin::Host);
@@ -259,10 +259,11 @@ fn turn_of(crew: &CrewStore, rooms: &RoomsEngine, group: &str) -> String {
     turn.unwrap()
 }
 
-/// What a run does counts for one turn, so one that still works takes no work
-/// that asks for something else: its earlier work would count for that too.
+/// What a run does counts for one turn. So one that still works for a group, or
+/// in work begun alone, takes no work for someone else: its earlier work would
+/// count for that too. One that works for no one of them takes it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_run_that_still_works_takes_no_work_that_asks_for_something_else() {
+async fn a_run_that_still_works_for_someone_takes_no_work_for_someone_else() {
     let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
         .lock()
         .await;
@@ -270,9 +271,9 @@ async fn a_run_that_still_works_takes_no_work_that_asks_for_something_else() {
     let crew = Arc::new(CrewStore::open(dir.path()));
     let (engine, sink) = rooms_of(&crew, dir.path(), CHAT);
     let _installed = test_install::install(Arc::clone(&engine));
-    for id in ["one", "two"] {
+    for (id, approvals) in [("one", "ask"), ("two", "ask"), ("free", "allowAll")] {
         let group = serde_json::json!({
-            "id": id, "name": id, "members": ["ana"], "approvals": "ask"
+            "id": id, "name": id, "members": ["ana"], "approvals": approvals
         });
         let group: CrewGroup = serde_json::from_value(group).unwrap();
         crew.upsert_group(group).unwrap();
@@ -280,6 +281,8 @@ async fn a_run_that_still_works_takes_no_work_that_asks_for_something_else() {
     let of_one = turn_of(&crew, &engine, "one");
     let more_of_one = turn_of(&crew, &engine, "one");
     let of_two = turn_of(&crew, &engine, "two");
+    let of_free = turn_of(&crew, &engine, "free");
+    let more_of_free = turn_of(&crew, &engine, "free");
     let takes = |turn: &str| {
         let is_own = turn.starts_with("own-");
         let origin = if is_own {
@@ -297,6 +300,7 @@ async fn a_run_that_still_works_takes_no_work_that_asks_for_something_else() {
         (more_of_one.as_str(), Some(more_of_one.as_str())),
         ("own-2", Some(more_of_one.as_str())),
         (of_two.as_str(), None),
+        (of_free.as_str(), None),
         (alone, None),
     ];
     let begun_alone = [
@@ -304,11 +308,22 @@ async fn a_run_that_still_works_takes_no_work_that_asks_for_something_else() {
         (more_alone, Some(more_alone)),
         ("own-2", Some(more_alone)),
         (of_one.as_str(), None),
+        (of_free.as_str(), None),
+    ];
+    // "Just do it": nobody asks, and it is a group's work all the same.
+    let of_a_free_group = [
+        (of_free.as_str(), Some(of_free.as_str())),
+        (more_of_free.as_str(), Some(more_of_free.as_str())),
+        ("own-2", Some(more_of_free.as_str())),
+        (of_one.as_str(), None),
+        (alone, None),
     ];
     // The host does not know this agent, so work begun alone ends in an error.
     for (began, more, end) in [
         (of_one.as_str(), of_a_group, RunState::Completed),
         ("own-1", begun_alone, RunState::Failed),
+        ("own-1", of_a_free_group, RunState::Completed),
+        (of_free.as_str(), of_a_free_group, RunState::Completed),
     ] {
         let Some(test) = harness_with_modes("default;default") else {
             return;
