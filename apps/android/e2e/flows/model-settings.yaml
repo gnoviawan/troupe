@@ -1,7 +1,7 @@
 # V58: the effort and the other settings are those of the model that is picked. The fake agent offers three
 # models here: Auto has nothing to set, Opus 5.5 an effort (Low, Medium, High) and Sonnet 5.5 another one
 # (High, Max) with a Speed and a switch. No chat of it has said so, so the phone asks the agent.
-# Pass before a chat: Auto shows no effort (settings-auto.png); each other model shows its own, what is set
+# Pass before a chat: Auto shows no level (settings-auto.png); each other model shows its own, what is set
 # on one is not carried to the next, and it is still there when the model is picked again
 # (settings-opus.png, settings-sonnet.png).
 # Pass at Send: `[CONTROLS]` has the agent say what it runs on, and that is Sonnet 5.5 on Max
@@ -24,103 +24,98 @@ appId: ${APP_ID}
     timeout: 15000
 - runFlow: common/home-agent.yaml
 - tapOn: "Start a task"
-- tapOn: "(?s).+\\. Fake Longrun"
+- tapOn: "(?s)(Model, .+,|.+\\.) Fake Longrun"
 - extendedWaitUntil:
     visible: "Sonnet 5.5"
     timeout: 60000
-- extendedWaitUntil:
-    visible: "(This model has no effort levels|Fake Longrun sets the effort itself)"
-    timeout: 30000
-- assertNotVisible: "Effort"
 - waitForAnimationToEnd
+- assertNotVisible: "Effort"
 - takeScreenshot: settings-auto
 
-# A model leaves the sheet open, and its effort closes it.
+# A model leads to its page, and a level there closes the sheet.
 - tapOn: "Opus 5.5"
 - extendedWaitUntil:
-    visible: "Effort"
+    visible: "Low"
     timeout: 30000
+- assertVisible: "Effort"
 - waitForAnimationToEnd
 - assertNotVisible: "Speed"
-- waitForAnimationToEnd
 - takeScreenshot: settings-opus
-- tapOn:
-    text: "Low"
-    childOf:
-      text: "Effort"
+- tapOn: "Low"
 - extendedWaitUntil:
     notVisible: "More agents"
     timeout: 5000
 - extendedWaitUntil:
-    visible: "Opus 5\\.5\\. Low\\. Fake Longrun"
+    visible: "Model, Opus 5\\.5, Fake Longrun"
     timeout: 10000
+- assertVisible: "Effort, Low"
 
-# Low is no level of Sonnet, so it comes on its own one. Its two other settings are behind one line.
-- tapOn: "Opus 5\\.5\\. Low\\. Fake Longrun"
+# Low is no level of Sonnet, so it comes on its own one.
+- tapOn: "Model, Opus 5\\.5, Fake Longrun"
 - extendedWaitUntil:
     visible: "Sonnet 5.5"
     timeout: 10000
 - waitForAnimationToEnd
 - tapOn: "Sonnet 5.5"
 - extendedWaitUntil:
-    visible: "Speed Standard, Ultracode off"
+    visible: "Speed"
     timeout: 30000
-- assertNotVisible:
-    text: "Low"
-    childOf:
-      text: "Effort"
+- assertVisible: "Ultracode"
 - waitForAnimationToEnd
+- assertNotVisible: "Low"
 - takeScreenshot: settings-sonnet
-- tapOn: "More settings"
-- extendedWaitUntil:
-    visible: "Ultracode"
-    timeout: 10000
-- assertVisible: "Speed"
-- waitForAnimationToEnd
-- takeScreenshot: settings-sonnet-more
-- pressKey: back
-- extendedWaitUntil:
-    visible: "More settings"
-    timeout: 10000
-- waitForAnimationToEnd
-- tapOn:
-    text: "Max"
-    childOf:
-      text: "Effort"
+- tapOn: "Max"
 - extendedWaitUntil:
     notVisible: "More agents"
     timeout: 5000
 - extendedWaitUntil:
-    visible: "Sonnet 5\\.5\\. Max\\. Fake Longrun"
+    visible: "Model, Sonnet 5\\.5, Fake Longrun"
     timeout: 10000
-- tapOn: "Sonnet 5\\.5\\. Max\\. Fake Longrun"
+- assertVisible: "Effort, Max"
+- tapOn: "Model, Sonnet 5\\.5, Fake Longrun"
 - extendedWaitUntil:
     visible: "Opus 5.5"
     timeout: 10000
 - waitForAnimationToEnd
 - tapOn: "Opus 5.5"
+- extendedWaitUntil:
+    visible: "Low"
+    timeout: 10000
 - waitForAnimationToEnd
+- pressKey: back
+- extendedWaitUntil:
+    visible: "Auto"
+    timeout: 5000
 - pressKey: back
 - extendedWaitUntil:
     notVisible: "More agents"
     timeout: 5000
 - extendedWaitUntil:
-    visible: "Opus 5\\.5\\. Low\\. Fake Longrun"
+    visible: "Model, Opus 5\\.5, Fake Longrun"
     timeout: 10000
-- tapOn: "Opus 5\\.5\\. Low\\. Fake Longrun"
+- assertVisible: "Effort, Low"
+- tapOn: "Model, Opus 5\\.5, Fake Longrun"
 - extendedWaitUntil:
     visible: "Sonnet 5.5"
     timeout: 10000
 - waitForAnimationToEnd
 - tapOn: "Sonnet 5.5"
+- extendedWaitUntil:
+    visible: "Speed"
+    timeout: 10000
 - waitForAnimationToEnd
+- pressKey: back
+- extendedWaitUntil:
+    visible: "Auto"
+    timeout: 5000
 - pressKey: back
 - extendedWaitUntil:
     notVisible: "More agents"
     timeout: 5000
 - extendedWaitUntil:
-    visible: "Sonnet 5\\.5\\. Max\\. Fake Longrun"
+    visible: "Model, Sonnet 5\\.5, Fake Longrun"
     timeout: 10000
+- assertVisible: "Effort, Max"
 
 - tapOn: "Start a task"
 - inputText: "[CONTROLS] [REPLY:40] V58 own settings"
@@ -133,30 +128,26 @@ appId: ${APP_ID}
     timeout: 30000
 - tapOn: "Message"
 - extendedWaitUntil:
-    visible: "Sonnet 5\\.5\\. Max\\. Fake Longrun"
+    visible: "Model, Sonnet 5\\.5, Fake Longrun"
     timeout: 10000
+- assertVisible: "Effort, Max"
 - waitForAnimationToEnd
 - takeScreenshot: settings-sent
 
-- tapOn: "Sonnet 5\\.5\\. Max\\. Fake Longrun"
+# Auto has nothing to set, so the sheet closes without a second tap.
+- tapOn: "Model, Sonnet 5\\.5, Fake Longrun"
 - extendedWaitUntil:
-    visible: "More settings"
+    visible: "Opus 5.5"
     timeout: 10000
 - waitForAnimationToEnd
 - tapOn: "Auto"
 - extendedWaitUntil:
-    visible: "(This model has no effort levels|Fake Longrun sets the effort itself)"
-    timeout: 15000
-- assertNotVisible: "Effort"
-- waitForAnimationToEnd
-- takeScreenshot: settings-chat-auto
-- pressKey: back
-- extendedWaitUntil:
     notVisible: "More agents"
-    timeout: 5000
+    timeout: 15000
 - extendedWaitUntil:
     visible: "Auto\\. Fake Longrun"
     timeout: 15000
+- takeScreenshot: settings-chat-auto
 - tapOn: "Auto\\. Fake Longrun"
 - extendedWaitUntil:
     visible: "Opus 5.5"
@@ -164,17 +155,22 @@ appId: ${APP_ID}
 - waitForAnimationToEnd
 - tapOn: "Opus 5.5"
 - extendedWaitUntil:
-    visible: "Effort"
+    visible: "Medium"
     timeout: 15000
 - waitForAnimationToEnd
 - takeScreenshot: settings-chat-opus
 - pressKey: back
 - extendedWaitUntil:
+    visible: "Auto"
+    timeout: 5000
+- pressKey: back
+- extendedWaitUntil:
     notVisible: "More agents"
     timeout: 5000
 - extendedWaitUntil:
-    visible: "Opus 5\\.5\\. Medium\\. Fake Longrun"
+    visible: "Model, Opus 5\\.5, Fake Longrun"
     timeout: 15000
+- assertVisible: "Effort, Medium"
 
 - runScript:
     file: scripts/control.js

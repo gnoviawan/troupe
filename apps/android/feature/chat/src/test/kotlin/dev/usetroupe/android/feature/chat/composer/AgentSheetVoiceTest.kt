@@ -101,9 +101,8 @@ class AgentSheetVoiceTest {
     }
 
     @Test
-    fun effortAndUsageAreOnTheSheetAndCompactAsksTheAgent() {
+    fun usageIsOnTheSheetAndCompactAsksTheAgent() {
         show(PickerFakes.agentPicker)
-        composeRule.onNodeWithTag("picker-segment-thought_level", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("5-hour limit, 71% used, resets 18:40", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("Compact").performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(listOf(ComposerEvent.Picker(ModelPickerEvent.Close), ComposerEvent.Compact), events)

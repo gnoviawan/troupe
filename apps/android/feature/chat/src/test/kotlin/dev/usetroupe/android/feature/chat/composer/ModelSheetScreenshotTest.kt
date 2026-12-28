@@ -25,6 +25,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.chat.composer.ModelSheetFakes.page
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,7 +33,7 @@ import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The model sheet in every state of the mockup (`m-*`), and where there is little room, dark and light. */
+/** The model sheet in every state of the mockup (`b-*`), and where there is little room, dark and light. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w412dp-h915dp-xhdpi")
@@ -77,37 +78,41 @@ class ModelSheetScreenshotTest(private val dark: Boolean) {
         ViewCompat.dispatchApplyWindowInsets(view, WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, dp * 2)).setVisible(WindowInsetsCompat.Type.ime(), true).build())
     }
 
-    @Test fun devin() = shoot("m-devin", ModelSheetFakes.devin)
+    @Test fun list() = shoot("b-devin", ModelSheetFakes.devin)
 
-    @Test fun asking() = shoot("m-asking", ModelSheetFakes.devin) { composeRule.runOnIdle { state = state.copy(picker = ModelSheetFakes.asking) } }
+    @Test fun page() = shoot("b-devin-page", ModelSheetFakes.devin.page())
 
-    @Test fun threeLevels() = shoot("m-devin-3-levels", ModelSheetFakes.devinThreeLevels)
+    @Test fun asking() = shoot("b-asking", ModelSheetFakes.asking.page())
 
-    @Test fun end() = shoot("m-devin-end", ModelSheetFakes.devinThreeLevels) {
+    @Test fun threeLevels() = shoot("b-devin-3-levels", ModelSheetFakes.devinThreeLevels.page())
+
+    @Test fun nothing() = shoot("b-nothing", ModelSheetFakes.devinNothing.page())
+
+    @Test fun end() = shoot("b-devin-end", ModelSheetFakes.devinThreeLevels) {
         composeRule.onNodeWithTag("picker-models").performScrollToNode(hasTestTag("picker-model-DeepSeek V4 Pro")).performTouchInput { swipeUp() }
     }
 
-    @Test fun claude() = shoot("m-claude", ModelSheetFakes.claude)
+    @Test fun claude() = shoot("b-claude", ModelSheetFakes.claude)
 
-    @Test fun codex() = shoot("m-codex", ModelSheetFakes.codex)
+    @Test fun claudePage() = shoot("b-claude-page", ModelSheetFakes.claude.page())
 
-    @Test fun cursor() = shoot("m-cursor", ModelSheetFakes.cursor)
+    @Test fun codexPage() = shoot("b-codex-page", ModelSheetFakes.codex.page())
 
-    @Test fun openCodeNone() = shoot("m-opencode-none", ModelSheetFakes.openCode)
+    @Test fun cursor() = shoot("b-cursor", ModelSheetFakes.cursor)
 
-    @Test fun openCodeSevenLevels() = shoot("m-opencode-7", ModelSheetFakes.openCodeSevenLevels)
+    @Test fun openCode() = shoot("b-opencode", ModelSheetFakes.openCode)
 
-    @Test fun recent() = shoot("m-recent", ModelSheetFakes.openCodeSevenLevels) { tap("picker-recent") }
+    @Test fun sevenLevels() = shoot("b-opencode-7", ModelSheetFakes.openCodeSevenLevels.page())
 
-    @Test fun recentWithTheOneThatIsSet() = shoot("x-recent-set", ModelSheetFakes.devin) { tap("picker-recent") }
+    @Test fun recent() = shoot("b-recent", ModelSheetFakes.devin) { tap("picker-recent") }
 
-    @Test fun found() = shoot("m-find", ModelSheetFakes.devin) { find("gpt 6") }
+    @Test fun found() = shoot("b-find", ModelSheetFakes.devin) { find("gpt 6") }
 
-    @Test fun closed() = shoot("m-closed", ModelSheetFakes.devin.copy(sheetOpen = false))
+    @Test fun closed() = shoot("b-closed", ModelSheetFakes.devin.copy(sheetOpen = false))
 
-    @Test fun moreSettings() = shoot("x-more-settings", ModelSheetFakes.moreSettings)
+    @Test fun everything() = shoot("x-everything", ModelSheetFakes.everything.page())
 
-    @Test fun moreSettingsPage() = shoot("x-more-settings-page", ModelSheetFakes.moreSettings.copy(path = listOf(MoreSettings)))
+    @Test fun onlyOthers() = shoot("x-only-others", ModelSheetFakes.onlyOthers.page())
 
     @Test fun moreAgents() = shoot("x-more-agents", ModelSheetFakes.claude.copy(path = listOf(ModelSheetRoute.MoreAgents)))
 
@@ -115,7 +120,7 @@ class ModelSheetScreenshotTest(private val dark: Boolean) {
 
     @Test fun failed() = shoot("x-failed", ModelSheetFakes.failed)
 
-    @Test fun settingsFailed() = shoot("x-settings-failed", ModelSheetFakes.settingsFailed)
+    @Test fun settingsFailed() = shoot("x-settings-failed", ModelSheetFakes.settingsFailed.page())
 
     @Test fun notSetUp() = shoot("x-not-set-up", ModelSheetFakes.notSetUp)
 
@@ -125,13 +130,15 @@ class ModelSheetScreenshotTest(private val dark: Boolean) {
 
     @Test fun bigText() = shoot("x-text-200", ModelSheetFakes.claude, text = 2f)
 
+    @Test fun bigTextPage() = shoot("x-text-200-page", ModelSheetFakes.everything.page(), text = 2f)
+
     @Test
     @Config(qualifiers = "w360dp-h740dp-xhdpi")
     fun narrow() = shoot("x-360", ModelSheetFakes.claude)
 
     @Test
     @Config(qualifiers = "w360dp-h740dp-xhdpi")
-    fun narrowBigText() = shoot("x-360-text-200", ModelSheetFakes.moreSettings, text = 2f)
+    fun narrowPage() = shoot("x-360-page", ModelSheetFakes.everything.page())
 
     @Test
     @Config(qualifiers = "w360dp-h640dp-xhdpi")

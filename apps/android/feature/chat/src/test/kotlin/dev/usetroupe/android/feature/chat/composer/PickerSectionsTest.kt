@@ -49,8 +49,20 @@ class PickerSectionsTest {
     fun aModelThatIsListedTwiceIsThereOnce() = assertEquals(listOf("a", "b"), modelRows(names("a", "b", "a")).words())
 
     @Test
-    fun theSettingsBesidesTheEffortInAFewWords() {
-        assertEquals("Fast mode off", settingsSummary(picker.settings.otherSettings))
+    fun aModelHasAPageWhenThereIsSomethingToSetOrNobodyAskedYet() {
+        val devin = ModelSheetFakes.devin
+        assertEquals(listOf(true, false, null), listOf("SWE-2", "Adaptive", "SWE-2 Flash").map(devin::canSet))
+        fun current(settings: ModelSettings) = devin.copy(settings = settings).canSet("SWE-2.1")
+        assertEquals("the agent's own answer counts for the picked one", true, current(devin.settings))
+        assertEquals(false, current(ModelSettings.None))
+        assertEquals(false, current(ModelSettings.Offered(null)))
+        assertNull(current(ModelSettings.Asking))
+        assertNull("it can be asked again", current(ModelSettings.Unknown("No answer.", canRetry = true)))
+        assertEquals("nobody can be asked", false, current(ModelSettings.Unknown()))
+    }
+
+    @Test
+    fun aSettingWithNothingToPickIsNone() {
         assertTrue(ModelSettings.None.otherSettings.isEmpty())
         assertTrue("nothing to pick from is no setting", ModelSettings.Offered(null, listOf(AgentOption.Choice("x", "X", "", emptyList()))).otherSettings.isEmpty())
     }

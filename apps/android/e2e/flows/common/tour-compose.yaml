@@ -3,7 +3,7 @@ appId: ${APP_ID}
 ---
 - tapOn: "Start a task"
 - extendedWaitUntil:
-    visible: "(?s)(Default model|.+)\\. (Claude Code|Codex|Gemini CLI)"
+    visible: "(?s)(Model, .+,|.+\\.) (Claude Code|Codex|Gemini CLI)"
     timeout: 30000
 - runFlow:
     when:
@@ -21,9 +21,9 @@ appId: ${APP_ID}
           timeout: 15000
 - runFlow:
     when:
-      notVisible: "(?s).+\\. Claude Code"
+      notVisible: "(?s)(Model, .+,|.+\\.) Claude Code"
     commands:
-      - tapOn: "(?s).+\\. (Codex|Gemini CLI)|Default model\\. .*"
+      - tapOn: "(?s)(Model, .+,|.+\\.) (Codex|Gemini CLI)|Default model\\. .*"
       - extendedWaitUntil:
           visible: "More agents"
           timeout: 15000
@@ -34,7 +34,7 @@ appId: ${APP_ID}
           notVisible: "More agents"
           timeout: 5000
 - extendedWaitUntil:
-    visible: "(?s).+\\. Claude Code"
+    visible: "(?s)(Model, .+,|.+\\.) Claude Code"
     timeout: 15000
 - extendedWaitUntil:
     visible: "Branch main, .*"

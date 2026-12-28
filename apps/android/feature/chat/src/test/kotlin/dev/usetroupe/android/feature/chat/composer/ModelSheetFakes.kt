@@ -2,7 +2,7 @@ package dev.usetroupe.android.feature.chat.composer
 
 import dev.usetroupe.android.core.design.AgentLogoSpec
 
-/** What the drawn sheets hold (`m-*` of the mockup): the agents with their models, and what each of them can be set to. */
+/** What the drawn sheets hold (`b-*` of the mockup): the agents with their models, and what each of them can be set to. */
 internal object ModelSheetFakes {
     private val templates = mapOf("claude" to "claude-acp", "codex" to "codex-acp", "cursor" to "cursor", "devin" to "devin", "gemini" to "gemini", "opencode" to "opencode")
     private val names = mapOf("claude" to "Claude Code", "codex" to "Codex", "cursor" to "Cursor", "devin" to "Devin", "gemini" to "Gemini CLI", "opencode" to "OpenCode")
@@ -22,12 +22,19 @@ internal object ModelSheetFakes {
         RecentPick("opencode", "DeepSeek V4.1 Flash", "DeepSeek V4.1 Flash", OptionChoice("max", "Max")),
     )
 
-    private fun of(agent: String, current: String, settings: ModelSettings, models: List<String>, last: Map<String, String> = emptyMap()) = ModelPickerState(
+    private fun of(
+        agent: String,
+        current: String,
+        settings: ModelSettings,
+        models: List<String>,
+        last: Map<String, String> = emptyMap(),
+        hasSettings: (String) -> Boolean? = { true },
+    ) = ModelPickerState(
         agentId = agent,
         agentName = names.getValue(agent),
         label = current,
         agents = agents,
-        models = ModelListState.Loaded(models.map { ModelChoice(it, it, lastEffort = last[it]) }, current),
+        models = ModelListState.Loaded(models.map { ModelChoice(it, it, lastEffort = last[it], hasSettings = hasSettings(it)) }, current),
         settings = settings,
         recent = recent,
         sheetOpen = true,
@@ -42,10 +49,10 @@ internal object ModelSheetFakes {
 
     private fun speed(fast: String) = listOf(choice("speed", "Speed", "standard", "Standard", fast))
 
-    val devin = of("devin", "SWE-2.1", ModelSettings.Offered(effort("high", "Low", "Medium", "High", "XHigh", "Max"), speed("Ultrafast")), devinModels)
-    val asking = devin.with("SWE-2 Flash", ModelSettings.Asking).copy(agentSettings = AgentSettings(hasOthers = true))
+    val devin = of("devin", "SWE-2.1", ModelSettings.Offered(effort("high", "Low", "Medium", "High", "XHigh", "Max"), speed("Ultrafast")), devinModels) { if (it == "Adaptive") false else if (it == "SWE-2 Flash") null else true }
+    val asking = devin.with("SWE-2 Flash", ModelSettings.Asking)
     val devinThreeLevels = devin.with("SWE-2 Flash", ModelSettings.Offered(effort("medium", "Medium", "High", "Max"), speed("Ultrafast")))
-    val devinNothing = devin.with("Adaptive", ModelSettings.None).copy(agentSettings = AgentSettings(hasOthers = true))
+    val devinNothing = devin.with("Adaptive", ModelSettings.None)
 
     val claude = of(
         "claude",
@@ -67,10 +74,11 @@ internal object ModelSheetFakes {
         "Auto",
         ModelSettings.None,
         listOf("Auto", "grok-4.7", "grok-4.6", "composer-2.5", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "gemini-4-neon", "gpt-6.2-sol", "gpt-6.1-sol"),
+        hasSettings = { false },
     ).copy(agentSettings = AgentSettings(setsEffortItself = true))
 
     private val openCodeModels = listOf("Big Pickle", "DeepSeek V4.1 Flash", "Flint 1.1", "Hy4.1 Flash", "Iceman", "MiMo V2.6 Flash", "Muse Ember 1.1", "Nemotron 3.5 Lightning", "Nemotron 3.5 Super VL")
-    val openCode = of("opencode", "Flint 1.1", ModelSettings.None, openCodeModels, last = mapOf("DeepSeek V4.1 Flash" to "Max"))
+    val openCode = of("opencode", "Flint 1.1", ModelSettings.None, openCodeModels, last = mapOf("DeepSeek V4.1 Flash" to "Max")) { it !in listOf("Big Pickle", "Flint 1.1", "Iceman") }
     val openCodeSevenLevels = openCode.with("Muse Ember 1.1", ModelSettings.Offered(effort("default", "Minimal", "Low", "Medium", "High", "Xhigh", "Max", "Default")))
 
     val loading = openCode.copy(models = ModelListState.Loading(), settings = ModelSettings.Asking)
@@ -81,13 +89,17 @@ internal object ModelSheetFakes {
     val notSetUp = untilStart.copy(agentId = "goose", agentName = "Goose")
     val armed = claude.copy(armedId = "codex")
 
-    /** Two settings besides the effort: they are behind a line. */
-    val moreSettings = claude.copy(
-        settings = (claude.settings as ModelSettings.Offered).let { it.copy(others = it.others + choice("agent", "Agent", "default", "Default", "Reviewer", "Scout")) },
+    /** As much as a model can have: seven levels, a switch and a choice. */
+    val everything = claude.copy(
+        settings = ModelSettings.Offered(
+            effort("high", "Default", "Minimal", "Low", "Medium", "High", "Xhigh", "Max"),
+            listOf(AgentOption.Toggle("ultracode", "Ultracode", checked = false), choice("agent", "Agent", "default", "Default", "Reviewer", "Scout", "Planner")),
+        ),
     )
+    val onlyOthers = devin.with("SWE-2", ModelSettings.Offered(null, speed("Ultrafast")))
 
     /** 200 models, the picked one far down. */
-    val twoHundred = devin.copy(models = ModelListState.Loaded(List(200) { ModelChoice("m$it", "Model $it") }, "m150"), label = "Model 150")
+    val twoHundred = devin.copy(models = ModelListState.Loaded(List(200) { ModelChoice("m$it", "Model $it", hasSettings = true) }, "m150"), label = "Model 150")
 
     /** Every agent, and everything an agent or a computer can say. */
     val all: Map<String, ModelPickerState> = mapOf(
@@ -106,8 +118,12 @@ internal object ModelSheetFakes {
         "no choice" to noChoice,
         "until start" to untilStart,
         "two hundred" to twoHundred,
-        "more settings" to moreSettings,
+        "everything" to everything,
+        "only others" to onlyOthers,
     )
+
+    /** The page of the picked model. */
+    fun ModelPickerState.page() = copy(path = listOf(ModelSheetRoute.Model))
 
     private fun ModelPickerState.with(model: String, settings: ModelSettings) =
         copy(label = model, models = (models as ModelListState.Loaded).copy(currentModelId = model), settings = settings)

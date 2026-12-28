@@ -22,9 +22,18 @@ data class AgentSettings(
     val hasOthers: Boolean = false,
 )
 
-/** All the settings of the model besides its effort, when they are too many for one line. */
-data object MoreSettings : ModelSheetRoute {
-    override val key = "more-settings"
+/**
+ * Whether the model [id] has a page of its own: true when there is something to set, null while nobody asked, false
+ * when there is nothing, or nobody who could be asked.
+ */
+internal fun ModelPickerState.canSet(id: String): Boolean? {
+    if (id != model?.id) return (models as? ModelListState.Loaded)?.models?.firstOrNull { it.id == id }?.hasSettings
+    return when (val settings = settings) {
+        is ModelSettings.Offered -> settings.effort != null || settings.otherSettings.isNotEmpty()
+        ModelSettings.Asking -> null
+        ModelSettings.None -> false
+        is ModelSettings.Unknown -> if (settings.canRetry) null else false
+    }
 }
 
 /** One line of the model list. */
@@ -92,17 +101,6 @@ internal fun familyOf(models: List<ModelChoice>, modelId: String?): String? {
 internal val ModelSettings.otherSettings: List<AgentOption>
     get() = (this as? ModelSettings.Offered)?.others.orEmpty().filter { it !is AgentOption.Choice || it.choices.isNotEmpty() }
 
-/** "Ultracode off, Agent Default". */
-internal fun settingsSummary(options: List<AgentOption>): String = options.joinToString(", ") {
-    when (it) {
-        is AgentOption.Choice -> "${it.label} ${it.current?.name ?: it.value}"
-        is AgentOption.Toggle -> "${it.label} ${if (it.checked) "on" else "off"}"
-    }
-}
-
-/** What stands in the track of the effort when there are no levels to pick. */
-internal fun noLevels(picker: ModelPickerState): String = when (val settings = picker.settings) {
-    is ModelSettings.Unknown -> settings.detail ?: "You can set it once the chat runs"
-    else ->
-        if (picker.agentSettings.setsEffortItself || picker.models == ModelListState.NoChoice) "${picker.agentName} sets the effort itself" else "This model has no effort levels"
-}
+/** What the page of a model says when it has no levels to pick. */
+internal fun noLevels(picker: ModelPickerState): String =
+    if (picker.agentSettings.setsEffortItself) "${picker.agentName} sets the effort itself" else "This model has no effort levels"

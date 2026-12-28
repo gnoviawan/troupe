@@ -80,7 +80,7 @@ internal fun ModelSheetHeader(picker: ModelPickerState, recent: Boolean, searchi
 private fun pageTitle(picker: ModelPickerState, page: ModelSheetRoute): String = when (page) {
     ModelSheetRoute.MoreAgents -> MORE_AGENTS
     is ModelSheetRoute.Option -> picker.choice(page.optionId)?.label ?: "Options"
-    else -> "More settings"
+    else -> picker.model?.drawn ?: picker.agentName
 }
 
 @Composable

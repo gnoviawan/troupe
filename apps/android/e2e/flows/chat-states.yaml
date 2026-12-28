@@ -58,7 +58,7 @@ appId: ${APP_ID}
 # The chips show once the composer is open.
 - tapOn: "Message"
 - waitForAnimationToEnd
-- tapOn: "Opus 5\\.5\\. .*"
+- tapOn: "Model, Opus 5\\.5, .*"
 - extendedWaitUntil:
     visible: "Sonnet 5.5"
     timeout: 10000

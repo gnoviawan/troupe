@@ -11,14 +11,19 @@ fun filterModels(models: List<ModelChoice>, query: String): List<ModelChoice> {
  * model is not known the model part says "Default model" rather than the agent's name twice.
  */
 fun pillDescription(picker: ModelPickerState): String = listOfNotNull(
-    when {
-        picker.models == ModelListState.UntilStart -> DEFAULT_MODEL
-        picker.label == picker.model?.drawn -> picker.modelName
-        else -> picker.label
-    },
+    spokenModel(picker),
     picker.note ?: picker.effortLabel,
     picker.agentName,
 ).joinToString(". ")
+
+private fun spokenModel(picker: ModelPickerState): String = when {
+    picker.models == ModelListState.UntilStart -> DEFAULT_MODEL
+    picker.label == picker.model?.drawn -> picker.modelName ?: picker.label
+    else -> picker.label
+}
+
+/** What the half of the chip with the model's name says, when the level beside it is a button of its own. */
+internal fun modelHalfDescription(picker: ModelPickerState): String = "Model, ${spokenModel(picker)}, ${picker.agentName}"
 
 /** What a mode that never asks lets [agentName] do on [computer], said before it is turned on. */
 internal fun neverAsksWords(agentName: String, computer: String?): String =

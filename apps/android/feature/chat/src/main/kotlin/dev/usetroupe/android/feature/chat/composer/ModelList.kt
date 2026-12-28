@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -43,20 +45,38 @@ import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.mirrorInRtl
 import dev.usetroupe.android.core.design.pressFill
 import dev.usetroupe.android.core.design.softEdges
 
 private val ListTop = 4.dp
 private val ListEnd = 20.dp
 
+/** Where a list of models was left, for when the page of a model goes again. */
+internal class ListPlace {
+    var scroll: LazyListState? = null
+    var families by mutableStateOf<Set<String>?>(null)
+}
+
 /**
- * All the models. It opens with the picked one a third down, and while it is searched at its first hit.
+ * All the models. It opens with the picked one a third down, or where [place] has left it, and while it is searched
+ * at its first hit.
  *
  * @param bottom what it keeps free under its last row, when nothing stands under the list
  */
 @Composable
-internal fun ModelList(list: ModelListState.Loaded, query: String, searching: Boolean, enabled: Boolean, bottom: Dp, onPick: (ModelChoice) -> Unit, modifier: Modifier = Modifier) {
-    var open by remember { mutableStateOf(setOfNotNull(familyOf(list.models, list.currentModelId))) }
+internal fun ModelList(
+    picker: ModelPickerState,
+    list: ModelListState.Loaded,
+    searching: Boolean,
+    place: ListPlace,
+    bottom: Dp,
+    onPick: (ModelChoice) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val query = picker.query
+    val first = remember(place) { setOfNotNull(familyOf(list.models, list.currentModelId)) }
+    val open = place.families ?: first
     val rows = remember(list.models, query, open) { modelRows(list.models, query, open) }
     if (rows.isEmpty()) {
         RowNote("No model has that name.", modifier)
@@ -64,9 +84,11 @@ internal fun ModelList(list: ModelListState.Loaded, query: String, searching: Bo
     }
     BoxWithConstraints(modifier) {
         val third = constraints.maxHeight / 3
-        val state = remember(searching) {
-            val at = rows.indexOfFirst { it is ModelRow.Model && it.model.id == list.currentModelId }
-            if (searching || at <= 0) LazyListState() else LazyListState(at, -third)
+        val state = remember(searching, place) {
+            if (searching) return@remember LazyListState()
+            place.scroll ?: rows.indexOfFirst { it is ModelRow.Model && it.model.id == list.currentModelId }
+                .let { at -> if (at <= 0) LazyListState() else LazyListState(at, -third) }
+                .also { place.scroll = it }
         }
         LaunchedEffect(state, query) { if (searching) state.scrollToItem(0) }
         LazyColumn(
@@ -82,17 +104,21 @@ internal fun ModelList(list: ModelListState.Loaded, query: String, searching: Bo
                         color = TroupeTheme.colors.mutedForeground,
                         modifier = Modifier.padding(start = 12.dp, top = 14.dp, end = 12.dp, bottom = 6.dp).semantics { heading() },
                     )
-                    is ModelRow.Family -> FamilyLine(row) { open = if (row.open) open - row.key else open + row.key }
+                    is ModelRow.Family -> FamilyLine(row) { place.families = if (row.open) open - row.key else open + row.key }
                     is ModelRow.Model -> {
                         val picked = row.model.id == list.currentModelId
+                        val can = picker.canSet(row.model.id)
+                        // What nobody asked yet has the level it was last used with, the picked one too.
+                        val level = if (picked && can == true) picker.effortLabel else row.model.lastEffort.takeIf { can != false }
                         PickLine(
                             title = row.model.drawn,
                             about = row.model.description,
-                            level = row.model.lastEffort.takeIf { !picked },
+                            level = level,
+                            chevron = can != false,
                             picked = picked,
-                            enabled = enabled,
+                            enabled = picker.enabled,
                             onClick = { onPick(row.model) },
-                            spoken = row.model.takeIf { it.drawn != it.name }?.let { listOfNotNull(it.name, it.description, it.lastEffort.takeIf { !picked }).joinToString(", ") },
+                            spoken = row.model.takeIf { it.drawn != it.name }?.let { listOfNotNull(it.name, it.description, level).joinToString(", ") },
                             modifier = Modifier.testTag("picker-model-${row.model.id}"),
                         )
                     }
@@ -133,7 +159,8 @@ internal fun RecentList(picker: ModelPickerState, bottom: Dp, onPick: (pick: Rec
 /**
  * Something to pick: from 48dp, the picked one filled with `foreground` at 10% and round corners.
  *
- * @param level the effort it was last used with, at the end
+ * @param level its effort, at the end
+ * @param chevron it has a page of its own
  * @param spoken what a screen reader says in place of the words, when the logo says something too
  */
 @Composable
@@ -145,6 +172,7 @@ internal fun PickLine(
     modifier: Modifier = Modifier,
     about: String? = null,
     level: String? = null,
+    chevron: Boolean = false,
     spoken: String? = null,
     leading: (@Composable () -> Unit)? = null,
 ) {
@@ -164,6 +192,7 @@ internal fun PickLine(
             if (about != null) Text(about, style = TroupeTheme.typography.meta, color = colors.mutedForeground, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (level != null) Text(level, style = TroupeTheme.typography.listSecond, color = colors.mutedForeground, maxLines = 1)
+        if (chevron) EndIcon(TroupeIcons.ChevronRight, Modifier.mirrorInRtl())
     }
 }
 
@@ -181,9 +210,14 @@ private fun FamilyLine(row: ModelRow.Family, onClick: () -> Unit) {
     ) {
         Text(row.word, style = TroupeTheme.typography.listTitle.copy(fontWeight = FontWeight.Normal), color = colors.foreground, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text("${row.count}", style = TroupeTheme.typography.listSecond, color = colors.mutedForeground)
-        Icon(if (row.open) TroupeIcons.ChevronUp else TroupeIcons.ChevronDown, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(18.dp))
+        EndIcon(if (row.open) TroupeIcons.ChevronUp else TroupeIcons.ChevronDown)
     }
 }
+
+/** Its own air makes up for the 4dp it stands closer to the edge than words do. */
+@Composable
+private fun EndIcon(icon: ImageVector, modifier: Modifier = Modifier) =
+    Icon(icon, contentDescription = null, tint = TroupeTheme.colors.mutedForeground, modifier = modifier.offset(x = 4.dp).size(18.dp))
 
 @Composable
 private fun ListLine(modifier: Modifier, content: @Composable RowScope.() -> Unit) = Row(
