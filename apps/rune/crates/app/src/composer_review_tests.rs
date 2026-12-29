@@ -91,7 +91,7 @@ fn a_launch_with_an_image_for_an_agent_without_images_keeps_the_draft() {
 }
 
 #[test]
-fn a_chat_reads_mentions_and_skills_from_its_own_folder() {
+fn a_worktree_chat_reads_mentions_from_its_own_folder_and_skills_from_the_projects() {
     let (mut s, host) = chat();
     let mut list = s.session.chats.list().to_vec();
     list[0].cwd = Some("/w/alpha-wt".into());
@@ -102,6 +102,16 @@ fn a_chat_reads_mentions_and_skills_from_its_own_folder() {
     let view = s.menu_view(&host).expect("menu");
     let explorer = menu::flat(&view.sections).into_iter().find(|i| i.label == "Explorer").expect("row").clone();
     assert_eq!(explorer.description.as_deref(), Some("Files and folders in alpha-wt/"));
+
+    // `.agents` is in no worktree.
+    s.draft_mut(&host).edit = rune::TextEdit::new("/");
+    s.composer_changed(&host);
+    assert!(s.session.composer.skills_loading.contains("/w/alpha"), "{:?}", s.session.composer.skills_loading);
+    let skill: ui::composer::menu::Skill = serde_json::from_value(json!({ "name": "tidy", "description": "", "path": "/w/alpha/.agents/skills/tidy/SKILL.md" })).expect("a skill");
+    s.session.composer.skills.insert("/w/alpha".into(), vec![skill]);
+    let view = s.menu_view(&host).expect("menu");
+    assert!(menu::flat(&view.sections).iter().any(|item| item.label.contains("tidy")));
+    assert_eq!(s.skill_paths(&host).first().map(|(name, _)| name.as_str()), Some("tidy"), "a send finds its file");
 }
 
 #[test]

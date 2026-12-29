@@ -357,7 +357,7 @@ impl State {
         // A skill pill's path comes from the project's skills list, which is otherwise only
         // listed when `/` is typed: list it now so the restored draft can be sent.
         if value.contains(ui::composer::doc::SKILL_START) {
-            self.fetch_skills_for(self.root_of(host).unwrap_or_default());
+            self.fetch_skills_for(self.skills_root(host));
         }
         true
     }
@@ -410,7 +410,7 @@ impl State {
         if !token_text.contains(ui::composer::doc::SKILL_START) {
             return true;
         }
-        let root = self.root_of(host).unwrap_or_default();
+        let root = self.skills_root(host);
         let listed = self.session.composer.skills.contains_key(&root) && !self.session.composer.skills_loading.contains(&root);
         if listed {
             return true;
