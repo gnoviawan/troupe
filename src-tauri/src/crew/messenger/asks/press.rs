@@ -184,7 +184,7 @@ impl Asks<'_> {
         let ask = self.question(wait, asked);
         // What stood there may have said that Troupe is the place to answer.
         let told = self.store.told(&wait.id)?.and_then(|told| told.out);
-        if !told.is_some_and(|told| told.words == ask.out.words) {
+        if told.is_none_or(|told| told.words != ask.out.words) {
             return Ok(false);
         }
         for one in messages {
