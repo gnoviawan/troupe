@@ -2587,7 +2587,8 @@ connection without write access may watch and does not count, because it cannot 
   `turn-finished` when it is over, and `question-waiting` when it is `halted`, also in a group. The
   push has the id of the turn that ended. A stop by the person sends none. The `prompt_complete` of
   each round is sent as ever: a client that notifies on its own has to leave out the turns of a work
-  that is `working` or `waiting`.
+  that is `working`, and the turn that made it `waiting`, and tells the end or the halt from the
+  change of the work.
 - **A restart of the host:** the work reads first what its chat saved. A turn that ended before the
   host did counts as it ended. One that was cut off is never sent again: when the host closed in
   order and all steps of that turn only read or searched, or were refused, the next round goes on and

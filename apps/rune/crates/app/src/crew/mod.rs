@@ -420,6 +420,7 @@ pub use works_halt_scenes::{
 #[cfg(test)]
 pub(crate) use works_halt_scenes::{fourth as until_fourth, still as until_still};
 mod works_halts;
+mod works_notices;
 mod works_rounds;
 pub(crate) use works_rounds::chat_folds;
 mod works_scenes;

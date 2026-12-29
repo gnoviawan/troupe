@@ -150,6 +150,10 @@ impl State {
         }
     }
 
+    pub(crate) fn notifies_finished(&self) -> bool {
+        self.notify_setting("notifyOnAgentChatTurnFinished")
+    }
+
     pub(crate) fn notifies_needs_you(&self) -> bool {
         self.notify_setting(NEEDS_YOU)
     }
@@ -265,6 +269,35 @@ impl State {
         }
         changed |= self.show_pending_terminal();
 
+        let snapshot = chat::snapshot(&self.session.chat.acp, self.watched_chat(), self.notifies_finished(), self.notifies_needs_you());
+        let step = self.notify.chat.step(snapshot, now);
+        if !step.deferred.is_empty() {
+            log::info!("[notify] {} chat finished ping(s) deferred: a background command runs", step.deferred.len());
+        }
+        for event in step.send {
+            if let chat::Event::NeedsApproval { session_id, request_id } = &event
+                && (self.notify.ledger_pinged.contains(request_id) || self.crew_request_listed(session_id, request_id))
+            {
+                continue;
+            }
+            if self.crew_keeps_quiet(&event) || self.crew_job_tells(&event, now) {
+                continue;
+            }
+            self.tell_of_chat(&event);
+        }
+        for event in self.crew_ends_due(now) {
+            self.tell_of_chat(&event);
+        }
+
+        for terminal_id in self.notify.idle.take_quiet(now) {
+            self.terminal_went_quiet(&terminal_id);
+        }
+        let next = [self.notify.chat.next_due(), self.notify.idle.next_due(), self.crew_ends_next()];
+        (changed, next.into_iter().flatten().reduce(f64::min))
+    }
+
+    /// The chat the user looks at.
+    pub(crate) fn watched_chat(&self) -> Option<String> {
         let viewing = match self.notify_active_tab() {
             _ if !self.window_watched() => None,
             // Crew covers Code's tabs.
@@ -277,41 +310,19 @@ impl State {
         // The user looks at a chat in its own window: this one is not in front then.
         #[cfg(not(target_arch = "wasm32"))]
         let viewing = viewing.or_else(|| crate::thread_window::native::watched(self));
-        let snapshot = chat::snapshot(
-            &self.session.chat.acp,
-            viewing,
-            self.notify_setting("notifyOnAgentChatTurnFinished"),
-            self.notifies_needs_you(),
-        );
-        let step = self.notify.chat.step(snapshot, now);
-        if !step.deferred.is_empty() {
-            log::info!("[notify] {} chat finished ping(s) deferred: a background command runs", step.deferred.len());
-        }
-        for event in step.send {
-            if let chat::Event::NeedsApproval { session_id, request_id } = &event
-                && (self.notify.ledger_pinged.contains(request_id) || self.crew_request_listed(session_id, request_id))
-            {
-                continue;
-            }
-            if self.crew_keeps_quiet(&event) {
-                continue;
-            }
-            let session_id = event.session_id();
-            let session = self.session.chat.acp.sessions.get(session_id);
-            let project = session
-                .and_then(|s| s.rest.get("projectId"))
-                .and_then(Value::as_str)
-                .and_then(|id| self.project_name(id));
-            let title = self.crew_chat_name(session_id).or_else(|| self.chat_notice_title(session_id));
-            let notice = crate::push::chat_notice(&event, project.as_deref(), title.as_deref(), self.push.hide_content);
-            self.post_notice(notice);
-        }
+        viewing
+    }
 
-        for terminal_id in self.notify.idle.take_quiet(now) {
-            self.terminal_went_quiet(&terminal_id);
-        }
-        let next = [self.notify.chat.next_due(), self.notify.idle.next_due()].into_iter().flatten().reduce(f64::min);
-        (changed, next)
+    fn tell_of_chat(&mut self, event: &chat::Event) {
+        let session_id = event.session_id();
+        let session = self.session.chat.acp.sessions.get(session_id);
+        let project = session
+            .and_then(|s| s.rest.get("projectId"))
+            .and_then(Value::as_str)
+            .and_then(|id| self.project_name(id));
+        let title = self.crew_chat_name(session_id).or_else(|| self.chat_notice_title(session_id));
+        let notice = crate::push::chat_notice(event, project.as_deref(), title.as_deref(), self.push.hide_content);
+        self.post_notice(notice);
     }
 
     /// Output from terminal `id` (`terminalApi.onData`).
