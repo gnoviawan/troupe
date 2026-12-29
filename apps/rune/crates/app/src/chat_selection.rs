@@ -189,6 +189,10 @@ impl State {
     pub(crate) fn add_selection_context(&mut self, tx: &mut rune::Tx) -> bool {
         self.reread_held(tx);
         let Some(held) = self.session.chat.selection.held.clone() else { return false };
+        if self.composer_locked(&Host::Chat(held.session.clone())) {
+            log::info!("[chat] the composer is locked; the selection stays");
+            return false;
+        }
         if !self.selection_shown(&held) {
             self.session.chat.selection.drop_held();
             return false;

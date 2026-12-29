@@ -486,6 +486,16 @@ fn sending_into_a_switch() -> (Runtime<State>, ui::composer::Attachment) {
     (rt, file)
 }
 
+/// Clicks the field and types, as the user would.
+fn type_a_letter(rt: &mut Runtime<State>) {
+    rt.state.session.host = Some(crate::host::Host::quiet());
+    rt.update_if(|_, _| true);
+    rt.frame(rt.state.now + 0.3);
+    crate::tests::tap(rt, "composer-chat-chat-1-field");
+    rt.key(rune::KeyEvent { key: rune::Key::Text("x".into()), mods: rune::Mods::default() });
+    rt.frame(rt.state.now + 0.6);
+}
+
 #[test]
 fn a_message_for_a_switch_stays_in_the_composer_until_the_switch_fails_and_after() {
     let (mut rt, file) = sending_into_a_switch();
@@ -494,13 +504,39 @@ fn a_message_for_a_switch_stays_in_the_composer_until_the_switch_fails_and_after
         assert_eq!((draft.edit.text.as_str(), &draft.attachments), ("carry on", &vec![file.clone()]), "{what}");
     };
     holds(&rt, "while the new agent starts");
-    assert!(rt.state.composer_locked(&host()), "it can be read, not edited");
+    let temps = |rt: &Runtime<State>| rt.state.session.composer.attach.session_temps.get(CHAT).map_or(0, |paths| paths.len());
+    assert_eq!(temps(&rt), 1, "a chat deleted meanwhile takes its files along");
+    // Whatever writes into a composer leaves this one alone.
+    let queued = json!({ "id": "q-1", "blocks": [{ "type": "text", "text": "later" }] });
+    rt.update_if(|s, _| {
+        s.session.chat.acp.prompt_queues.insert(CHAT.into(), vec![queued.as_object().expect("a prompt").clone().into()]);
+        let earlier = json!({ "id": "m-1", "role": "user", "blocks": [{ "type": "text", "text": "an earlier one" }], "streaming": false, "timestamp": 1.0 });
+        s.session.chat.acp.messages.insert(CHAT.into(), vec![serde_json::from_value(earlier).expect("a message")]);
+        true
+    });
+    rt.frame(0.3);
+    type_a_letter(&mut rt);
+    rt.update_if(|s, tx| {
+        s.composer_queue(&host(), ui::composer::queue::QueueAct::Edit("q-1".into()), tx);
+        s.composer_history_key(&host(), &rune::KeyEvent { key: rune::Key::Up, mods: rune::Mods::default() }, tx);
+        true
+    });
+    holds(&rt, "after keys, a recalled prompt and Edit on a queued one");
+    assert_eq!(rt.state.session.chat.acp.prompt_queues[CHAT].len(), 1, "the queued prompt is still queued");
+    rt.update_if(|s, _| {
+        s.session.chat.acp.prompt_queues.clear();
+        true
+    });
     refuse(&mut rt, WsRequestType::CreateSession);
     // The switch is not over: the agent that was started for it is stopped first.
     send(&mut rt, "");
     assert!(calls(&rt.state, WsRequestType::SendPrompt).is_empty(), "the old agent does not get it meanwhile");
     answer(&mut rt, WsRequestType::KillAgent, Value::Null);
     holds(&rt, "after the switch failed");
+    type_a_letter(&mut rt);
+    assert_ne!(typed(&rt), "carry on", "it can be edited again");
+    rt.state.draft_mut(&host()).edit = rune::TextEdit::new("carry on");
+    assert_eq!(temps(&rt), 0, "the file is the draft's again");
     assert!(!rt.state.composer_locked(&host()));
     send(&mut rt, "");
     let sent = calls(&rt.state, WsRequestType::SendPrompt);
