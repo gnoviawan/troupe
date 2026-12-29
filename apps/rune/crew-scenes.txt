@@ -194,8 +194,8 @@ crew-computer-off-other 390x844 320x640
 crew-done-alone
 crew-done-alone-menu
 crew-done-alone-page
-crew-edit-brain
-crew-edit-name
+crew-edit-brain 1440x900 390x844 320x640
+crew-edit-name 1440x900 390x844 320x640
 crew-faces-done
 crew-faces-idle
 crew-faces-working

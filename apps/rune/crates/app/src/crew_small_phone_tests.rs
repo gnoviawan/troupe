@@ -5,7 +5,7 @@ use rune::Runtime;
 use serde_json::json;
 
 use crate::crew_rooms_tests::{rect, room_delta, scene, turn, update};
-use crate::tests::runtime_with;
+use crate::tests::{present, runtime_with, tap_settled};
 use crate::{State, crew};
 
 const PHONES: [(f32, f32); 2] = [(390.0, 844.0), (320.0, 640.0)];
@@ -34,7 +34,7 @@ fn the_way_back_to_ones_own_answer_stands_whole_under_it() {
 
         // It goes when the hiring begins, and what is under it stays where it is.
         update(&mut rt, |s| s.first_run.crew.running = true);
-        assert!(!crate::tests::present(&rt, "crew-meet-change"), "{size:?}");
+        assert!(!present(&rt, "crew-meet-change"), "{size:?}");
         assert_eq!(words(&rt, "Then I'd start with these.")[1], next[1], "{size:?}");
     }
 }
@@ -117,4 +117,34 @@ fn over_a_talk_the_way_to_another_computer_is_named_and_the_words_are_whole() {
         assert!(said[0] + said[2] <= open[0] && open[0] + open[2] <= size.0, "{size:?}: {said:?} beside {open:?}");
         assert!(button[0] >= open[0] && button[0] + button[2] <= open[0] + open[2], "{size:?}: {button:?} in {open:?}");
     }
+}
+
+/// The sheets that change a teammate were the side sheet of the desktop, turned to the bottom.
+#[test]
+fn a_sheet_that_changes_a_teammate_looks_like_every_other_sheet() {
+    for size in PHONES {
+        for (open, title) in [(crew::edit_brain_scene as fn(&mut State), "What Mia thinks with"), (crew::edit_name_scene, "Edit name and face")] {
+            let mut rt = runtime_with(scene(open), size);
+            rt.settle_all();
+            let said = rt.elements().into_iter().find(|e| e.path.contains("crew-hire-sheet") && e.text.as_deref() == Some(title)).expect(title).rect;
+            let (sheet, form, save) = (rect(&rt, "crew-hire-sheet"), rect(&rt, "crew-edit-form"), rect(&rt, "crew-hire-save"));
+            assert!((said[0] + said[2] / 2.0 - size.0 / 2.0).abs() < 1.0, "{size:?}: {title} is in the middle: {said:?}");
+            assert!((save[2] - (size.0 - 56.0)).abs() < 1.0 && save[3] >= 44.0, "{size:?}: Save fills the foot: {save:?}");
+            assert!(form[1] + form[3] <= save[1] && save[1] + save[3] <= size.1, "{size:?}: under the form: {form:?} {save:?}");
+            assert!(sheet[1] > 0.0 && !present(&rt, "crew-hire-cancel"), "{size:?}: the cross is the way out");
+
+            // While it saves there is no way out, and after it one press is enough, as before.
+            update(&mut rt, |s| s.crew_ui.editor.as_mut().expect("the form").saving = true);
+            tap_settled(&mut rt, "header/close");
+            assert!(rt.state.crew_ui.editor.is_some(), "{size:?}");
+            update(&mut rt, |s| s.crew_ui.editor.as_mut().expect("the form").saving = false);
+            tap_settled(&mut rt, "header/close");
+            assert!(rt.state.crew_ui.editor.is_none() && !present(&rt, "crew-hire-sheet"), "{size:?}");
+        }
+    }
+    let mut rt = runtime_with(scene(crew::edit_brain_scene), (1440.0, 900.0));
+    rt.settle_all();
+    let (side, save) = (rect(&rt, "crew-hire-dialog"), rect(&rt, "crew-hire-save"));
+    assert!(present(&rt, "crew-hire-cancel") && side[1] == 0.0 && side[0] + side[2] == 1440.0, "a desktop keeps its side sheet: {side:?}");
+    assert!(save[2] < side[2] / 2.0, "{save:?}");
 }

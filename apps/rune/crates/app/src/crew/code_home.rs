@@ -122,7 +122,7 @@ pub fn code_layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, laye
     let about = on(|page| matches!(page, CrewTab::About { .. }));
     if home || about {
         // The edit sheet, "Pause everyone" and "Let go".
-        editor::layer(s, t, phone.is_some(), layer);
+        editor::layer(s, t, phone, layer);
     } else if hire {
         editor::form_menus(s, t, phone.is_some(), layer);
         crate::settings_accounts_dialogs::dialogs(s, t, layer);
