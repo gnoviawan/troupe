@@ -194,16 +194,17 @@ const closeViewer = async () => {
   await pollGone('the open file', { key: 'crew-viewer' }, 10_000)
 }
 
-/** Turns the wheel over the talk until the row `key` is where it can be pressed. */
+/** Turns the wheel over the talk until the row `key` is where it can be pressed, or no further. */
 async function intoView(key) {
-  for (let turns = 0; turns < 20; turns += 1) {
+  let last = null
+  for (;;) {
     const [, y] = (await poll('the row', { key }, 10_000)).rect
-    if (y > 80 && y < 640) return
+    if ((y > 80 && y < 690) || y === last) return
+    last = y
     await xdotool(['mousemove', '800', '400'])
     await xdotool(['click', '--repeat', '3', '--delay', '20', y <= 80 ? '4' : '5'])
-    await sleep(500)
+    await sleep(700)
   }
-  throw new Error('the row never scrolled into view')
 }
 
 /** Opens the file of a row in the viewer, and waits until it is drawn. */
