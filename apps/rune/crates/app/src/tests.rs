@@ -504,6 +504,7 @@ fn under_caption(rt: &Runtime<State>) -> Vec<String> {
 fn windows_caption_buttons_sit_over_the_tool_strip_and_cover_no_control() {
     let mut rt = runtime();
     assert_eq!(rect(&rt, "tool-strip-explorer")[1], 6.0, "no caption: the strip starts at the top");
+    assert_eq!(rect(&rt, "tool-strip-changes")[1], 50.0, "the next view clears the top row's hairline");
     assert!(!present(&rt, "titlebar-band"));
     windows_caption(&mut rt);
     assert_eq!(rect(&rt, "tool-strip-explorer")[1], 50.0, "6 below the top row's 44");

@@ -5,7 +5,8 @@
 //!
 //! The desktop frame is rail | main area | side panel | tool strip, edge to edge on the
 //! background surface, split by hairlines. The rail header, the main area's top row and the
-//! side panel header share one 44 px top row. Where it is the window's titlebar (Windows), the
+//! side panel header share one 44 px top row, and one hairline runs under it from the rail to
+//! the tool strip. Where it is the window's titlebar (Windows), the
 //! caption buttons sit over the tool strip's top and the row left of the strip ends with
 //! [`controls_inset`].
 
