@@ -8,6 +8,8 @@ import java.io.File
 import java.io.IOException
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -17,11 +19,20 @@ class ProjectIconFiles(private val folder: File, private val io: CoroutineContex
     /** The one project of a file, by its id. */
     private val kept = MapSerializer(String.serializer(), ProjectIcon.serializer())
 
+    private val lock = Mutex()
+
+    /** The folders of the computers this phone has, null until [keepOnly] said so. */
+    private var folders: Set<String>? = null
+
     override suspend fun load(hostId: String): Map<String, ProjectIcon> = withContext(io) {
         of(hostId).listFiles().orEmpty().filter { it.extension == JSON }.flatMap { read(it).entries }.associate { it.toPair() }
     }
 
-    override suspend fun save(hostId: String, projectId: String, icon: ProjectIcon?) = withContext<Unit>(io) {
+    override suspend fun save(hostId: String, projectId: String, icon: ProjectIcon?) = withContext(io) { lock.withLock { write(hostId, projectId, icon) } }
+
+    private fun write(hostId: String, projectId: String, icon: ProjectIcon?) {
+        // An answer can still come in for a computer that was just removed.
+        if (folders?.contains(fileNameOf(hostId)) == false) return
         val file = File(of(hostId), "${fileNameOf(projectId)}.$JSON")
         try {
             if (icon == null) {
@@ -39,9 +50,12 @@ class ProjectIconFiles(private val folder: File, private val io: CoroutineContex
     }
 
     /** Forgets the computers that were removed from this phone. */
-    suspend fun keepOnly(hostIds: Collection<String>) = withContext<Unit>(io) {
+    suspend fun keepOnly(hostIds: Collection<String>) = withContext(io) {
         val names = hostIds.mapTo(HashSet(), ::fileNameOf)
-        folder.listFiles().orEmpty().filterNot { it.name in names }.forEach { it.deleteRecursively() }
+        lock.withLock {
+            folders = names
+            folder.listFiles().orEmpty().filterNot { it.name in names }.forEach { it.deleteRecursively() }
+        }
     }
 
     private fun read(file: File): Map<String, ProjectIcon> = try {

@@ -49,4 +49,19 @@ class ProjectIconFilesTest {
         assertEquals(emptyMap<String, ProjectIcon>(), files().load("one"))
         assertEquals(mapOf("web" to found), files().load("two"))
     }
+
+    @Test
+    fun anAnswerForARemovedComputerComesTooLate() = runTest {
+        val files = files()
+        files.save("one", "web", found)
+        files.keepOnly(listOf("two"))
+        files.save("one", "web", picked)
+        files.save("two", "web", found)
+        assertEquals(1, folder.root.listFiles()!!.size)
+        assertEquals(mapOf("web" to found), files.load("two"))
+
+        files.keepOnly(listOf("one", "two"))
+        files.save("one", "web", picked)
+        assertEquals("added again", mapOf("web" to picked), files.load("one"))
+    }
 }
