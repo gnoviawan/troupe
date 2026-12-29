@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 use serde_json::{json, Value};
 
-use super::super::has_plain_labels;
+use super::super::{has_more_than_words, has_plain_labels, shows_who};
 use super::{ids_in, Ids};
 
 fn map(arguments: &Value) -> &serde_json::Map<String, Value> {
@@ -156,5 +156,94 @@ fn a_label_is_made_of_plain_signs_and_says_nothing_for_troupe() {
         ),
     ] {
         assert!(!has_plain_labels(map(&bad)), "{bad}");
+    }
+}
+
+/// What the sending tools of common mail and chat apps are called with, with
+/// everything that they need for an answer. Their fields are as published.
+#[test]
+fn an_answer_by_mail_keeps_its_send_and_a_chat_by_its_id_has_none() {
+    let is_seen = |tool: &str, call: &Value| {
+        let call = map(call);
+        shows_who(call) && !has_more_than_words(call) && ids_in(tool, call) == Ids::default()
+    };
+    let (to, text) = ("budi@shop.example", "We take 20 kg.");
+    let mail = json!({ "message": {
+        "subject": "Re: Order", "body": { "contentType": "text", "content": text },
+        "toRecipients": [{ "emailAddress": { "address": to, "name": "Budi" } }]
+    } });
+    for (tool, call) in [
+        (
+            "mcp__gmail__send_email",
+            json!({
+                "to": [to], "subject": "Re: Order", "body": text, "mimeType": "text/plain",
+                "threadId": "18c2f0a1b2c3d4e5", "inReplyTo": "<CAF8x@mail.example>"
+            }),
+        ),
+        (
+            "mcp__google__send_gmail_message",
+            json!({
+                "user_google_email": "dina88@shop.example", "to": to, "subject": "Re: Order",
+                "body": text, "body_format": "plain", "thread_id": "18c2f0a1b2c3d4e5",
+                "in_reply_to": "<CAF8x@mail.example>", "references": "<CAF8x@mail.example>",
+                "include_signature": true
+            }),
+        ),
+        (
+            "mcp__mail__send_email",
+            json!({
+                "account_name": "shop", "to": [to], "subject": "Re: Order", "body": text,
+                "in_reply_to": "<CAF8x@mail.example>", "references": "<CAF8x@mail.example>"
+            }),
+        ),
+        ("mcp__office__send-mail", json!({ "body": mail })),
+        (
+            "mcp__office__reply-mail-message",
+            json!({ "messageId": "AAMkAGI2TG93AAA=", "body": mail }),
+        ),
+        (
+            "mcp__whatsapp__send_message",
+            json!({ "recipient": "6281211112222", "message": text }),
+        ),
+    ] {
+        assert!(is_seen(tool, &call), "{tool}: {call}");
+    }
+    for (tool, call) in [
+        // It names nobody, so it never had one.
+        (
+            "mcp__office__reply-mail-message",
+            json!({ "messageId": "AAMkAGI2TG93AAA=", "body": { "comment": text } }),
+        ),
+        (
+            "mcp__slack__slack_reply_to_thread",
+            json!({ "channel_id": "C0123456789", "thread_ts": "1734567890.123456", "text": text }),
+        ),
+        (
+            "mcp__office__send-chat-message",
+            json!({ "chatId": "19:abc123@thread.v2", "body": { "body": { "content": text } } }),
+        ),
+        (
+            "mcp__discord__send_message",
+            json!({ "channelId": "1234567890", "message": text }),
+        ),
+        (
+            "mcp__whatsapp__send_message",
+            json!({ "recipient": "120363025012345678@g.us", "message": text }),
+        ),
+        // Somebody is named, and an id decides.
+        (
+            "mcp__google__send_gmail_message",
+            json!({ "to": to, "body": text, "forward_message_id": "18c2f0a1b2c3d4e5" }),
+        ),
+        (
+            "mcp__google__send_message",
+            json!({ "space_id": "spaces/AAAA", "message_text": text, "member_emails": [to] }),
+        ),
+        (
+            "mcp__chats__send_contact",
+            json!({ "chat_id": 4002, "phone_number": "+62 812 1111 2222", "first_name": "Budi" }),
+        ),
+    ] {
+        assert!(!is_seen(tool, &call), "{tool}: {call}");
     }
 }

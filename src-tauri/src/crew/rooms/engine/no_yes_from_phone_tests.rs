@@ -318,7 +318,7 @@ async fn an_id_beside_a_name_takes_the_send() {
     ];
     for (at, (field, value)) in talks.into_iter().enumerate() {
         let wants = mail_with(field, value);
-        let (words, buttons) = mia.offers(&format!("r-{at}"), &wants).await;
+        let (words, buttons) = mia.offers(&format!("t-{at}"), &wants).await;
         assert!(words.contains("To: Budi"), "{words}");
         let end = "\n\nTroupe can't see who gets this.\n\nTo say yes, open Troupe.";
         assert!(words.ends_with(end), "{field}: {words}");

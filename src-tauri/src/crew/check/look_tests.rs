@@ -465,9 +465,9 @@ fn an_address_typed_on_the_phone_is_new_until_a_yes_in_troupe() {
         .store
         .answers(CHAT, Some(turn.as_str()), None, Some(said.as_str()));
     assert_eq!(shop.says("gmail.send_email", mail(OFFICE)), is_new);
-    let elsewhere = format!("You wrote {OFFICE}. This goes to sari@tokosari.example.");
+    let elsewhere = format!("You wrote {OFFICE}. This goes to agus@kopilain.example.");
     assert_eq!(
-        shop.says("gmail.send_email", mail("sari@tokosari.example")),
+        shop.says("gmail.send_email", mail("agus@kopilain.example")),
         [elsewhere]
     );
     drop(answering);

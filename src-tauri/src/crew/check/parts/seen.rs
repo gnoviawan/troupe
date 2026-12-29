@@ -61,7 +61,8 @@ const PATHS: [&str; 10] = [
 const LONGEST_ENDING: usize = 5;
 
 /// Whether a field of `arguments` for who gets it shows a name or an address.
-/// The id of a channel, a chat, a thread or a message says that to nobody.
+/// The id of a channel, a chat, a thread or a message says that to nobody, and
+/// `user_id` alone is the mailbox that it goes from.
 pub(in crate::crew) fn shows_who(arguments: &Map<String, Value>) -> bool {
     who_in(arguments, Field::Words, 0)
 }
@@ -71,17 +72,21 @@ fn who_in(map: &Map<String, Value>, outer: Field, depth: usize) -> bool {
     let is_name = |key: &str| NAMES.iter().any(|name| key.eq_ignore_ascii_case(name));
     let mut names = map.iter().filter(|(key, _)| is_name(key));
     let line = names.find_map(|(_, name)| Field::of_line(name.as_str()?));
-    map.iter().any(|(key, value)| {
-        let of_line = line.filter(|_| key.eq_ignore_ascii_case("value"));
-        // `to: {name: "Sari"}`
-        let is_theirs = matches!(outer, Field::To { by_name: true, .. }) && key == "name";
-        let field = match of_line {
-            Some(field) => field,
-            None if is_theirs => outer,
-            None => Field::of(key, outer),
-        };
-        who(value, field, depth + 1)
-    })
+    let is_inside = matches!(outer, Field::To { .. } | Field::InsideTo);
+    let is_sender = |key: &str| !is_inside && word_parts(key).concat() == "userid";
+    map.iter()
+        .filter(|(key, _)| !is_sender(key))
+        .any(|(key, value)| {
+            let of_line = line.filter(|_| key.eq_ignore_ascii_case("value"));
+            // `to: {name: "Sari"}`
+            let is_theirs = matches!(outer, Field::To { by_name: true, .. }) && key == "name";
+            let field = match of_line {
+                Some(field) => field,
+                None if is_theirs => outer,
+                None => Field::of(key, outer),
+            };
+            who(value, field, depth + 1)
+        })
 }
 
 fn who(value: &Value, field: Field, depth: usize) -> bool {
