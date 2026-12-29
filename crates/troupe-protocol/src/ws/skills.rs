@@ -256,7 +256,10 @@ pub struct CrewSkills {
     pub changes: Vec<CrewSkillChange>,
 }
 
-/// Why a change of a skill was refused.
+/// Why a change of a skill was refused. The last three are about giving one:
+/// `onlyInGroup` when it, or the one it would take the place of, counts in one
+/// group only, `memberIsGone` when who was to get it left, and `notSaved` when
+/// their skills could not be written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum CrewSkillRefusal {
@@ -272,6 +275,9 @@ pub enum CrewSkillRefusal {
     ChangedSince,
     OfferClosed,
     UnreadableFile,
+    OnlyInGroup,
+    MemberIsGone,
+    NotSaved,
     #[serde(other)]
     Unknown,
 }
@@ -352,6 +358,65 @@ pub struct CrewSkillUndoPayload {
     /// The `id` of a [`CrewSkillChange`].
     pub change_id: String,
     pub undone: bool,
+}
+
+/// What happens where the other member has a skill with that name already.
+/// `replace`: the words take the place of theirs, as a change that can be
+/// undone. `both`: the new one gets another name, "Monthly invoices (from Ana)".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum CrewSkillOnSame {
+    Replace,
+    Both,
+}
+
+/// Payload of `crew_skill_give`: other members get a copy of a skill. Each copy
+/// is its member's own from then on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CrewSkillGivePayload {
+    /// Whose skill it is.
+    pub member_id: String,
+    pub skill_id: String,
+    /// The members who get it.
+    pub to: Vec<String>,
+    /// Absent, nothing is given to a member who has one with that name, and the
+    /// answer says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_same: Option<CrewSkillOnSame>,
+}
+
+/// What came of giving a skill to one member. `sameName`: they have one with
+/// that name and other words, and nothing was changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum CrewSkillGiftState {
+    Given,
+    SameName,
+    #[serde(other)]
+    Refused,
+}
+
+/// One member's part of the reply to `crew_skill_give`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CrewSkillGift {
+    pub member_id: String,
+    pub state: CrewSkillGiftState,
+    /// Their skill: the copy, or with `sameName` the one that has the name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_id: Option<String>,
+    /// Why they did not get it, with `refused`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<CrewSkillRefusal>,
+}
+
+/// The reply to `crew_skill_give`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CrewSkillGiven {
+    /// One for each member in `to`, in that order.
+    pub gifts: Vec<CrewSkillGift>,
 }
 
 /// Payload of `crew_skill_file`: which words count after the file was changed

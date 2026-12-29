@@ -585,6 +585,47 @@ export type CrewSkillFilePayload = {
   take: boolean
 }
 
+/** One member's part of the reply to `crew_skill_give`. */
+export type CrewSkillGift = {
+  memberId: string
+  /** Why they did not get it, with `refused`. */
+  reason?: CrewSkillRefusal
+  /** Their skill: the copy, or with `sameName` the one that has the name. */
+  skillId?: string
+  state: CrewSkillGiftState
+}
+
+/**
+ * What came of giving a skill to one member. `sameName`: they have one with
+ * that name and other words, and nothing was changed.
+ */
+export type CrewSkillGiftState = 'given' | 'sameName' | 'refused'
+
+export const CrewSkillGiftStateValues = ['given', 'sameName', 'refused'] as const
+
+/**
+ * Payload of `crew_skill_give`: other members get a copy of a skill. Each copy
+ * is its member's own from then on.
+ */
+export type CrewSkillGivePayload = {
+  /** Whose skill it is. */
+  memberId: string
+  /**
+   * Absent, nothing is given to a member who has one with that name, and the
+   * answer says so.
+   */
+  onSame?: CrewSkillOnSame
+  skillId: string
+  /** The members who get it. */
+  to: Array<string>
+}
+
+/** The reply to `crew_skill_give`. */
+export type CrewSkillGiven = {
+  /** One for each member in `to`, in that order. */
+  gifts: Array<CrewSkillGift>
+}
+
 /** One line of a skill: a step, or something to look out for. */
 export type CrewSkillLine = {
   by: CrewSkillLineBy
@@ -632,13 +673,27 @@ export type CrewSkillOfferState = 'open' | 'kept' | 'refused' | 'gone'
 
 export const CrewSkillOfferStateValues = ['open', 'kept', 'refused', 'gone'] as const
 
+/**
+ * What happens where the other member has a skill with that name already.
+ * `replace`: the words take the place of theirs, as a change that can be
+ * undone. `both`: the new one gets another name, "Monthly invoices (from Ana)".
+ */
+export type CrewSkillOnSame = 'replace' | 'both'
+
+export const CrewSkillOnSameValues = ['replace', 'both'] as const
+
 /** Payload of `crew_skill_get` and `crew_skill_delete`. */
 export type CrewSkillPayload = {
   memberId: string
   skillId: string
 }
 
-/** Why a change of a skill was refused. */
+/**
+ * Why a change of a skill was refused. The last three are about giving one:
+ * `onlyInGroup` when it, or the one it would take the place of, counts in one
+ * group only, `memberIsGone` when who was to get it left, and `notSaved` when
+ * their skills could not be written.
+ */
 export type CrewSkillRefusal =
   | 'missing'
   | 'tooLong'
@@ -652,6 +707,9 @@ export type CrewSkillRefusal =
   | 'changedSince'
   | 'offerClosed'
   | 'unreadableFile'
+  | 'onlyInGroup'
+  | 'memberIsGone'
+  | 'notSaved'
   | 'unknown'
 
 export const CrewSkillRefusalValues = [
@@ -667,6 +725,9 @@ export const CrewSkillRefusalValues = [
   'changedSince',
   'offerClosed',
   'unreadableFile',
+  'onlyInGroup',
+  'memberIsGone',
+  'notSaved',
   'unknown'
 ] as const
 
@@ -2629,6 +2690,7 @@ export type WsRequestType =
   | 'crew_skill_answer'
   | 'crew_skill_undo'
   | 'crew_skill_file'
+  | 'crew_skill_give'
   | 'crew_skill_delete'
   | 'crew_member_upsert'
   | 'crew_member_let_go'
@@ -2846,6 +2908,7 @@ export const WsRequestTypeValues = [
   'crew_skill_answer',
   'crew_skill_undo',
   'crew_skill_file',
+  'crew_skill_give',
   'crew_skill_delete',
   'crew_member_upsert',
   'crew_member_let_go',

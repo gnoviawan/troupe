@@ -186,6 +186,8 @@ pub fn protocol_schema() -> Value {
     add::<ws::CrewSkillAnswerPayload>(g);
     add::<ws::CrewSkillUndoPayload>(g);
     add::<ws::CrewSkillFilePayload>(g);
+    add::<ws::CrewSkillGivePayload>(g);
+    add::<ws::CrewSkillGiven>(g);
     add::<ws::CrewRemembered>(g);
     add::<ws::CrewRememberedSetPayload>(g);
     add::<ws::CrewWorksWatchState>(g);
