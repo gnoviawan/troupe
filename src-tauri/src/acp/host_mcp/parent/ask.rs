@@ -196,7 +196,7 @@ impl HostPlanServer {
                 let result = ask_answer_result(&option_labels, values);
                 let typed = result["free_text"].as_str();
                 if let Some((crew, typed)) = crate::crew::installed().zip(typed) {
-                    crew.user_answers(session_id, typed);
+                    crew.user_answers(session_id, &question_id, typed);
                 }
                 FrameReply::ok_with(result)
             }

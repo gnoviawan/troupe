@@ -32,6 +32,13 @@ impl RuleMatch {
             && self.mcp_server.as_ref().is_none_or(|v| request.mcp_server.as_ref() == Some(v))
             && self.kind.as_ref().is_none_or(|v| request.kind.as_ref() == Some(v))
     }
+
+    /// Whether it can cover a request that [`runs_commands`]. A field that it
+    /// leaves open can be anything there.
+    fn covers_commands(&self) -> bool {
+        let is_own = self.mcp_server.is_none() && self.kind.as_deref().is_none_or(|kind| kind == "execute");
+        is_own || self.tool_name.as_deref().is_none_or(names_command)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -506,10 +513,20 @@ fn rule_for(crew: &mut CrewState, request: &ApprovalRequest, label: &str, device
 /// Whether `request` is to run a command on this computer, with the agent's own
 /// tool or one of an app.
 pub(super) fn runs_commands(request: &ApprovalRequest) -> bool {
-    const WORDS: [&str; 9] = ["bash", "shell", "command", "commands", "cmd", "exec", "terminal", "powershell", "script"];
     let is_own = request.mcp_server.is_none() && request.kind.as_deref() == Some("execute");
-    let name = request.tool_name.as_deref().unwrap_or_default();
-    is_own || word_parts(name).iter().any(|word| WORDS.contains(&word.as_str()))
+    is_own || request.tool_name.as_deref().is_some_and(names_command)
+}
+
+/// Whether a tool of this name runs commands.
+fn names_command(tool_name: &str) -> bool {
+    const WORDS: [&str; 9] = ["bash", "shell", "command", "commands", "cmd", "exec", "terminal", "powershell", "script"];
+    word_parts(tool_name).iter().any(|word| WORDS.contains(&word.as_str()))
+}
+
+/// Whether one of `rules` that is on may let a command of `member` through,
+/// whatever its label says: "npm test" can cover every command.
+pub(super) fn lets_commands_through(rules: &[ApprovalRule], member: &str) -> bool {
+    rules.iter().any(|rule| rule.enabled && rule.member_id == member && rule.matcher.covers_commands())
 }
 
 /// The answer that lets `request` of `member` through and the rule it is by,

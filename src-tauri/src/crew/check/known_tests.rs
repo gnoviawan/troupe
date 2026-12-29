@@ -55,6 +55,27 @@ fn what_the_user_wrote_is_known_in_every_chat_and_after_a_restart() {
 }
 
 #[test]
+fn what_was_typed_on_the_phone_is_known_nowhere_and_gone_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let known = open(dir.path(), &two_chats());
+    known.adds_from_phone(MIA, &format!("Write to {SARI} or call {PHONE}"));
+    for typed in [mail(SARI), phone(PHONE)] {
+        assert_eq!(known.heard(MIA, &typed), Heard::OnPhone);
+        assert_eq!(known.heard(RAKA, &typed), Heard::CannotTell);
+    }
+    let known = again(&known, dir.path(), &two_chats());
+    assert_eq!(known.heard(MIA, &mail(SARI)), Heard::CannotTell);
+
+    // What was known before stays so.
+    known.begins(MIA, false, Some(SARI));
+    known.adds_from_phone(MIA, SARI);
+    assert_eq!(known.heard(MIA, &mail(SARI)), Heard::Known);
+    known.adds_from_phone(MIA, PHONE);
+    known.went(MIA, &[phone(PHONE)], &[]);
+    assert_eq!(known.heard(RAKA, &phone(PHONE)), Heard::Known);
+}
+
+#[test]
 fn a_typed_number_is_in_the_file_as_a_hash_until_something_went_there() {
     let dir = tempfile::tempdir().unwrap();
     let known = open(dir.path(), &two_chats());
