@@ -379,6 +379,8 @@ pub enum FindingKind {
     New,
     /// A short link.
     Short,
+    /// The host does not have what the call was asked with.
+    Unread,
 }
 
 /// What of the request to look at.
@@ -390,6 +392,8 @@ pub enum FindingAbout {
     /// A link, an address or an account in the words.
     Words,
     Amount,
+    /// Nothing the host could name.
+    All,
 }
 
 /// Never the address, the amount or the sentence.
@@ -437,6 +441,16 @@ impl std::fmt::Debug for Taught {
 pub const MAX_FINDINGS: usize = 8;
 
 impl Found {
+    /// For a request that the host cannot look into, because what the call was
+    /// asked with is gone. A yes to it makes nothing known.
+    #[must_use]
+    pub fn unread() -> Self {
+        Self {
+            findings: vec![says::unread()],
+            ..Self::default()
+        }
+    }
+
     /// A yes counts only where the whole card is seen, not from a notification
     /// or a messenger.
     #[must_use]
