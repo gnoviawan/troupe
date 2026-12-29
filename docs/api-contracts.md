@@ -608,6 +608,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_rules` | read | `{rules}`: host-owned member approval rules. |
 | `crew_always_asks` | read | Fixed `[{id, label}]` categories; see Crew approvals below. |
 | `crew_request_edit` | command, receipt-only | Write access and `command_id`; `{requestId, text}` rejects the pending tool then queues a replacement user prompt. A signed device must also be allowed to approve (`APPROVE_NOT_ALLOWED` before anything is rejected or saved). Returns `{requests}`; the prompt waits when the chat's agent is not running. The reply can hold drafts, so a resend answers a receipt only; the crew watch has the list. |
+| `crew_request_check` | command, receipt-only | Write access and `command_id`; `{requestId}` refuses the pending request and has its member look again at what is strange in it, in one more turn. A signed device must also be allowed to approve. For a check that is `not_delivered` it is "Try again". Returns `{requests}`. See Crew approvals below. |
 | `crew_rule_set_enabled` | command | Write access and `command_id`; `{ruleId, enabled}` returns `{rules}` and publishes the Crew view. Turning a rule on also needs a device that may approve (`APPROVE_NOT_ALLOWED` before anything is saved); turning it off does not. |
 | `crew_rule_delete` | command | Write access and `command_id`; `{ruleId}` returns `{rules}` and publishes the Crew view. |
 | `crew_rule_from_request` | command | Write access and `command_id`; `{requestId, label?}` saves the host rule, answers allow-once, and turns the rule on once that answer counted. A new rule is off until then, so it lets nothing through in between; a rule that cannot be saved answers nothing, and an answer that did not count leaves no rule and turns none on. A signed device must also be allowed to approve (`APPROVE_NOT_ALLOWED` before a rule is saved or the request is answered). Returns `{rule}`. |
@@ -2914,13 +2915,14 @@ Claude gets no [ask rules](#claudes-own-settings) here and needs none. A headles
 
 These host commands use the existing `/ws` request/reply envelopes on both
 carriers. They are shared by desktop, shared-live, standalone and Rune clients.
-Read commands require View access. All four mutations require Write access and
+Read commands require View access. All five mutations require Write access and
 a valid envelope `command_id` (the client API calls it `commandId`); replay uses the command ledger.
 
 | Request | Payload | Reply payload |
 | --- | --- | --- |
 | `crew_requests` | `{}` | `{requests: ApprovalRequest[]}` |
 | `crew_request_edit` | `{requestId, text}` | `{requests: ApprovalRequest[]}` |
+| `crew_request_check` | `{requestId}` | `{requests: ApprovalRequest[]}` |
 | `crew_rules` | `{}` | `{rules: ApprovalRule[]}` |
 | `crew_rule_set_enabled` | `{ruleId, enabled}` | `{rules: ApprovalRule[]}` |
 | `crew_rule_delete` | `{ruleId}` | `{rules: ApprovalRule[]}` |
@@ -2952,10 +2954,11 @@ nullable `alwaysAsks`, optional `ruleId` (the rule that allowed an `auto_allowed
 the member's own setting did, and from older hosts), `state`, and nullable
 `answer`, and optional `resolvedAt` (expiry/answer ordering time). State is `pending | answered | expired | auto_allowed`. Answer is
 `{optionId: string|null, at, deviceId: string|null, deviceName: string|null,
-edited: boolean, followUp?: "queued" | "delivered" | "not_delivered"}`; `followUp`
-is present only on edits.
-A pending request may also have `findings`, `moreFindings`, `people` and `needsScreen`: what is
-strange in it. Each is left out when it says nothing, and all are gone with the answer. They are
+edited: boolean, checkAt?: number, followUp?: "queued" | "delivered" | "not_delivered"}`; `checkAt`
+is when the member was asked to look again, only with a no, and `followUp` is present only on
+edits and checks.
+A pending request may also have `findings`, `moreFindings`, `people`, `needsScreen`, `canCheck`
+and `lookedAgain`: what is strange in it. Each is left out when it says nothing, and all are gone with the answer. They are
 never saved and never logged. `findings` holds at most 8 of `{kind, about, value?, says}`, the
 most important first: `kind` is `alike | elsewhere | link | account | amount | new | short`,
 `about` (what to look at) is `to | words | amount`, `value` is the address, link or amount as it
@@ -2965,6 +2968,10 @@ whole sentence for the person. Show `says` unchanged, also for a `kind` you do n
 count them. `needsScreen: true` means that a yes counts only where the whole card is seen, not
 from a notification or a messenger. A request without `findings` was not found to be safe, so
 never say that it was checked.
+`canCheck: true` means that `crew_request_check` can be sent for it: it has a finding, a member and
+an answer that refuses it once. It is absent when the member looked at every one of its findings
+before in this chat; `lookedAgain` is then the sentence that says so ("Mia looked again and still
+uses it."), to show unchanged. The host knows that until it stops. An older host sends neither.
 
 The host looks before it tells anybody of the request, in what the call itself has as arguments,
 or in those of its last update when the request has none. For that it keeps the arguments of the
@@ -3046,7 +3053,8 @@ in the group. It stays that turn:
     - None of this changes whom the sender works for.
   - A `subagent_start` one that was done counts for the turn that gives it more, whatever that
     is for;
-- in the turn that delivers an edited draft (`crew_request_edit`).
+- in the turn that delivers an edited draft (`crew_request_edit`) or asks to look again
+  (`crew_request_check`).
 
 A request of a native sub-agent can reach the host before the message that gave it the work.
 So it also asks while the chat runs a turn that asks, or while another native sub-agent of the
@@ -3158,6 +3166,22 @@ successful save loses it. An edit whose chat no longer exists at start is
 set aside is removed after 24 hours when it holds edited text or cannot be read, also
 while the host keeps running. Unknown or
 non-pending ids and invalid fields return `VALIDATION_ERROR`.
+
+A check (`crew_request_check`) goes the way of an edit, with other words. In this order the host
+saves that it is wanted, answers `reject_once`, and queues the turn. So one no and one turn come of
+it, also when two devices press, when the request is refused elsewhere in that moment, or when the
+host stops between two of the steps: once it is saved, whatever ends the wait but a yes is the no
+of the check, and gets `checkAt` and `followUp:"queued"`. After a yes that came first there is no
+turn, and the command fails. The turn names what to look at ("the address
+orders@roaster-pay.example"), never a known address, a rule or that the host looks for such things,
+and tells the member not to send it in another way. The chat shows it as the user's message,
+"Check this first: ...". The host does not count its words as something the user wrote, so the same
+address is new the next time too. `crew-requests.json` gets the kinds of the things alone ("the
+address"), and after a restart the turn says no more. The turn's id is
+`crew-edit-<requestId>~<checkAt>`; a client must not send that message again as the user's own.
+Only a check that is `not_delivered` can be sent for again: it gets a new `checkAt` and a new turn.
+In a group or a hand-off the answer comes back where the request was made, as with an edit. It is
+refused when the member is not in the crew any more.
 
 Host auto-approval checks the fixed guard before rules and member AllowAll.
 Deletes (see below), unassigned MCP apps, payment tools or titles (tool name or original,

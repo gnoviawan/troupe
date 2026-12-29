@@ -587,7 +587,7 @@ impl State {
             ApprovalCall::Rules => match result {
                 Ok(_) => {
                     a.rules = Support::Yes;
-                    // The four mutations ship together on the host (B9).
+                    // These mutations ship together on the host (B9).
                     if a.edit == Support::Unknown {
                         a.edit = Support::Yes;
                     }
