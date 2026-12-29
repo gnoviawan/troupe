@@ -437,6 +437,30 @@ fn who_says_that_an_address_is_wrong_does_not_make_it_right() {
 }
 
 #[test]
+fn an_edit_makes_known_what_the_user_wrote_and_not_what_stood_in_the_draft() {
+    let mut shop = Shop::open();
+    let pay = |account: &str| {
+        let body = format!("Hi Sari\nPlease pay to BCA {account}.");
+        json!({"to": "sari@tokosari.example", "subject": "Invoice", "body": body})
+    };
+    let (members, users) = (pay("7774445556"), pay("3331112224"));
+    let line = shop.says("gmail.send_email", members.clone());
+    assert_eq!(line.len(), 1);
+    assert_eq!(shop.says("gmail.send_email", users.clone()).len(), 1);
+
+    let known = &shop.store.known;
+    let draft = members["body"].as_str().unwrap();
+    known.edits(CHAT, &draft.replace("Hi Sari", "Dear Sari"), Some(draft));
+    known.edits(CHAT, draft, None);
+    assert_eq!(shop.says("gmail.send_email", members.clone()), line);
+
+    let edit = users["body"].as_str().unwrap();
+    shop.store.known.edits(CHAT, edit, Some(draft));
+    assert!(shop.says("gmail.send_email", users).is_empty());
+    assert_eq!(shop.says("gmail.send_email", members), line);
+}
+
+#[test]
 fn a_request_waits_until_all_that_tools_gave_before_it_is_heard() {
     let mut shop = Shop::open();
     let call = json!({

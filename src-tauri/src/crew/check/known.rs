@@ -271,7 +271,22 @@ impl Known {
 
     /// The user wrote `words` for the running answer.
     pub(in crate::crew) fn adds(&self, chat: &str, words: &str) {
-        let words = Words::of(words);
+        self.adds_all(chat, Words::of(words));
+    }
+
+    /// The user sent `edit` instead of the member's `draft`, `None` when that is
+    /// not known any more. Who stood in the draft is as new as before: to leave
+    /// an address in it is not to write it.
+    pub(in crate::crew) fn edits(&self, chat: &str, edit: &str, draft: Option<&str>) {
+        let mut words = Words::of(edit);
+        let old = Words::of(draft.unwrap_or(edit)).addresses;
+        let old: HashSet<u64> = old.iter().map(|old| old.keys.number).collect();
+        let is_new = |new: &New| !old.contains(&new.keys.number);
+        words.addresses.retain(is_new);
+        self.adds_all(chat, words);
+    }
+
+    fn adds_all(&self, chat: &str, words: Words) {
         let mut held = self.held.lock();
         let Some(its) = held.chats.get_mut(chat) else {
             return;

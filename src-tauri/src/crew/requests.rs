@@ -1,7 +1,7 @@
 //! Durable approval history. Never persist raw tool arguments; the only free
 //! text kept is the redacted title, and the text of an edit until it reached
 //! the chat. A pending request also holds the member's draft and what is strange
-//! in it, in memory only.
+//! in it, and a queued edit the draft it replaces, in memory only.
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -195,6 +195,9 @@ pub struct RequestStore {
     /// What the host found in the call of a request, by its id, for a rule that
     /// is turned on while it waits (`super::waiting`). Kept like `entries`.
     checks: Mutex<HashMap<String, GuardContext>>,
+    /// The draft of each request whose edit is queued, by its id. Not saved:
+    /// without it the edit teaches no address (`super::check::Known::edits`).
+    drafts: Mutex<HashMap<String, DraftText>>,
 }
 
 const LEDGER_VERSION: u32 = 1;
@@ -346,7 +349,7 @@ impl RequestStore {
             }
         }
         let lost = give_up_edits(&mut ledger, now_ms());
-        let store = Self { path, ledger: Mutex::new(ledger), writer: Mutex::new(()), listeners: Mutex::new(vec![]), sending: Mutex::new(HashMap::new()), entries: Mutex::default(), checks: Mutex::default() };
+        let store = Self { path, ledger: Mutex::new(ledger), writer: Mutex::new(()), listeners: Mutex::new(vec![]), sending: Mutex::new(HashMap::new()), entries: Mutex::default(), checks: Mutex::default(), drafts: Mutex::default() };
         if expired > 0 || lost > 0 {
             if store.change(|_| Ok(())).is_err() {
                 log::warn!("[crew-approvals] boot expiry could not be saved");
@@ -605,6 +608,19 @@ impl RequestStore {
     /// The text the user sent instead of what the request `id` had.
     pub(super) fn edit_of(&self, id: &str) -> Option<String> {
         self.ledger.lock().edits.get(id).cloned()
+    }
+
+    /// The request `id`, whose edit was just recorded, had `draft`.
+    pub fn keep_draft(&self, id: &str, draft: DraftText) {
+        let ledger = self.ledger.lock();
+        let mut drafts = self.drafts.lock();
+        drafts.insert(id.to_string(), draft);
+        drafts.retain(|id, _| ledger.edits.contains_key(id));
+    }
+
+    /// See [`Self::keep_draft`]. The turn of the edit asks once.
+    pub(super) fn take_draft(&self, id: &str) -> Option<DraftText> {
+        self.drafts.lock().remove(id)
     }
 
     pub(super) fn is_edit_queued(&self, id: &str) -> bool {
