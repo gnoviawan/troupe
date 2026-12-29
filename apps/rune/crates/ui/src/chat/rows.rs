@@ -44,7 +44,8 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             scan_message(ctx, m);
             let steered = is_steered(m);
             let via = model::crew_via::of(m);
-            let inputs = ("user", stamp(ctx, s, *i), last, steered, via, Shown::of(ctx, s, &m.id));
+            let watched = super::watched::is_watched(ctx, s, &m.id);
+            let inputs = ("user", stamp(ctx, s, *i), last, steered, via, watched, Shown::of(ctx, s, &m.id));
             cached_row(ctx, &r.key, inputs, || user(ctx, s, m, last, steered, via))
         }),
         RowKind::Reply { index, tail, turn } => messages.get(*index).map(|m| {

@@ -314,6 +314,7 @@ pub(crate) fn in_code(chat: &str) -> Watched<State> {
     let [list, row, said] = [chat, chat, chat].map(str::to_owned);
     Watched {
         list: Rc::new(move |el: El| stands(el, &list)),
+        is_watched: Rc::new(|s: &State, id: &str| s.crew_ui.rooms.looks.has(&written_as(id))),
         row: Rc::new(move |s: &State, el: El, id: &str| message(s, el, &row, id)),
         words: Rc::new(move |s: &State, el: El, id: &str| words(s, el, &said, id)),
     }

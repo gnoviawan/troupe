@@ -639,8 +639,11 @@ fn words_under_a_photo_are_seen_from_their_first_line() {
             stands_open(&mut rt, 1.0);
             let looks = &rt.state.crew_ui.rooms.looks.places;
             let high = looks.talks.values().next().expect("the talk")[3];
-            let at = looks.messages.values().next().expect("the message");
-            let over = at.words.expect("its words")[1] - at.row.expect("its row")[1];
+            let at = looks.messages.values().next().unwrap_or_else(|| panic!("{size:?} {row}: no message"));
+            let [Some([_, top, ..]), Some([_, words, ..])] = [at.row, at.words] else {
+                panic!("{size:?} {row}: the row is at {:?} and the words at {:?}", at.row, at.words);
+            };
+            let over = words - top;
             assert!(over > LINE, "{size:?} {row}: the photo is only {over} high");
             let goes = |rt: &mut Runtime<State>, at: f32| {
                 rt.update_if(|_, tx| {
