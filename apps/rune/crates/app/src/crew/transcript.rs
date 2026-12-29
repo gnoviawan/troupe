@@ -8,7 +8,7 @@ use super::talk::{self, COLUMN, Look, NameLine, Said, Step, Went};
 use super::talk_seen::Marks;
 use super::works_rounds::{self, Rounds};
 use crate::State;
-use model::acp::types::{Object, Role};
+use model::acp::types::{ChatMessage, Object, Role};
 use model::crew::CrewMemberView;
 use model::crew_posts::{self, Kind, Post};
 use rune::{El, col, el, icon, row, text};
@@ -74,7 +74,7 @@ pub fn view(
         .get(session)
         .map_or(&[][..], Vec::as_slice);
     let tools = super::skill_steps::in_chat(s, session, messages, tools);
-    // Tool calls are placed by their host timestamp, ahead of the next message.
+    // Tool calls stand ahead of the message that came after them.
     let mut next_tool = 0;
     let mut handed = super::transcript_hand_offs::HandedOff::of(s, t, member, session, phone);
     let mut told = super::remembered::Told::of(s, look, session, messages);
@@ -104,7 +104,7 @@ pub fn view(
         folded = folded.filter(|last| n <= *last).or_else(|| rounds.folds(n));
         let mut steps = Vec::new();
         while let Some(tool) = tools.get(next_tool) {
-            if tool_at(tool) > message.timestamp {
+            if came_after(tool, message) {
                 break;
             }
             steps.push(&**tool);
@@ -426,6 +426,16 @@ fn asked(
         None => col().w_full().pl(44.0).child(item.el),
     };
     row.key(format!("crew-approval-place-{}", item.id))
+}
+
+/// Whether a tool call came after a message, by the count of the chat. The call has the time of the
+/// computer the teammate works on and a message the time it arrived here, so the two times alone put
+/// a call that began at once over the message it answers.
+fn came_after(tool: &Object, message: &ChatMessage) -> bool {
+    match (tool.get("seq").and_then(serde_json::Value::as_f64), message.seq) {
+        (Some(call), Some(said)) => call > said,
+        _ => tool_at(tool) > message.timestamp,
+    }
 }
 
 /// A tool call's host timestamp.
