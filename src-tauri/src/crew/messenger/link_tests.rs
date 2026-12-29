@@ -191,7 +191,7 @@ async fn a_disconnect_leaves_nothing_and_says_so_there() {
     assert_eq!(host.keychain.count(), 0);
     assert_eq!(host.store().link().unwrap(), None);
     assert!(texts(&host).is_empty());
-    assert_eq!(host.store().next_out().unwrap(), None);
+    assert_eq!(host.store().next_out(now()).unwrap(), None);
     // The first one was the greeting.
     until(|| telegram.calls_of("sendMessage").len() == 2).await;
     let farewell = &telegram.calls_of("sendMessage")[1];

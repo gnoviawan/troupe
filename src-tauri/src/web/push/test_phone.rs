@@ -10,6 +10,16 @@ use super::payload::Payload;
 use crate::web::auth::principal::RemoteAuth;
 use crate::web::auth::registry::{Access, Approval};
 
+/// A device whose name has `name` in it is paired with the host that keeps its
+/// state in `dir`, and gets its pushes.
+pub(crate) fn pairs(dir: &std::path::Path, name: &str) {
+    let auth = RemoteAuth::shared(dir.to_path_buf()).unwrap();
+    let full = Access::FullControl;
+    add_device(&auth, name, full.clone(), Approval::Approved);
+    let endpoint = format!("https://8.8.8.8/{name}");
+    subscribe_device(&auth, name, full, &endpoint, true);
+}
+
 /// The ids of what a phone is sent when a host pushes `events`, by the rules of
 /// the real queue.
 pub(crate) async fn shows(events: Vec<Event>) -> Vec<String> {
