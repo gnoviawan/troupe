@@ -4,8 +4,10 @@
 //!
 //! Which words those are the model works out when the list comes (`Approvals::changed`).
 
+use std::ops::Range;
+
 use model::crew_requests::{ApprovalRequest, Changed};
-use rune::{Color, El, Span, TextStyle, col, text};
+use rune::{Color, El, Span, TextStyle, col};
 use theme::Tokens;
 
 use super::super::approval_finding::over_buttons;
@@ -30,13 +32,18 @@ pub(super) fn lines(t: &Tokens, r: &ApprovalRequest, changed: &Changed, phone: b
     col().w_full().gap(2.0).child(says).children(also)
 }
 
+/// How the new words at `places` look.
+fn spans(t: &Tokens, places: &[Range<usize>]) -> Vec<Span> {
+    let c = &t.colors;
+    let mark = |at: &Range<usize>| Span::new(at.start, at.end).color(c.foreground).bg(ground(t), PAST).underline(c.muted_foreground);
+    places.iter().map(mark).collect()
+}
+
 /// `words`, which draws `said`, with the new ones marked. A screen reader hears "new" before each
 /// place, and a copy has the text alone.
 pub(super) fn marked(t: &Tokens, words: El, said: &str, changed: &Changed) -> El {
     let Changed::Words(new) = changed else { return words };
-    let c = &t.colors;
-    let mark = |at: &std::ops::Range<usize>| Span::new(at.start, at.end).color(c.foreground).bg(ground(t), PAST).underline(c.muted_foreground);
-    let words = words.spans(new.marks.iter().map(mark).collect::<Vec<_>>());
+    let words = words.spans(spans(t, &new.marks));
     new.marks.iter().fold(words, |words, at| words.a11y_replace(at.clone(), format!("new: {}", &said[at.clone()])))
 }
 

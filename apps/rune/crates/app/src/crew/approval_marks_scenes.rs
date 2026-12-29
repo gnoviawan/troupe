@@ -3,13 +3,13 @@
 
 use serde_json::{Value, json};
 
-use super::approval_more_scenes::LETTER;
+pub(super) use super::approval_more_scenes::LETTER;
 use super::approval_picture_scenes::in_group;
 use super::approval_scenes::{request, waiting};
 use crate::State;
 
 pub(super) const NOW: &str = "Hi Pak Budi,\n\nSorry for the delay. We sent your order again today. It comes on Friday morning.\n\nShipping is free for your next two orders.\n\nBest,\nDina";
-pub(super) const BEFORE: &str = "Hi Pak Budi,\n\nSorry for the delay. We sent your order again today. It comes on Thursday.\n\nShipping is free for your next order.\n\nBest,\nDina";
+const BEFORE: &str = "Hi Pak Budi,\n\nSorry for the delay. We sent your order again today. It comes on Thursday.\n\nShipping is free for your next order.\n\nBest,\nDina";
 const LONGER: &str = "Hi Pak Budi,\n\nSorry for the very long delay. We sent your order again today. It comes on Friday morning.\n\nShipping is free for your next two orders.\n\nBest,\nDina";
 const OTHER: &str = "Dear customer, your parcel 1204 is late because the courier could not read its label. Please wait.";
 
