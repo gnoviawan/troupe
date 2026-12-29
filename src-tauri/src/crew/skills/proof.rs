@@ -12,32 +12,8 @@ use std::sync::Arc;
 use agent_client_protocol::schema::v1::ContentBlock;
 use parking_lot::Mutex;
 
+use super::words::{says_something, typed, CUT};
 use super::CrewStore;
-
-/// What the blocks of one message say in the user's own words: not what an app
-/// put around them, and not the lines the user quotes.
-#[must_use]
-pub fn typed(content: &[ContentBlock]) -> String {
-    let texts = content.iter().filter_map(|block| match block {
-        ContentBlock::Text(text) => Some(own_words(&text.text)),
-        _ => None,
-    });
-    texts.collect::<Vec<_>>().join("\n")
-}
-
-/// [`typed`] of one text.
-#[must_use]
-pub fn own_words(text: &str) -> String {
-    let start = text.trim_start();
-    if ["<troupe-", "<termul-"]
-        .iter()
-        .any(|tag| start.starts_with(tag))
-    {
-        return String::new();
-    }
-    let is_own = |line: &&str| !line.trim_start().starts_with('>');
-    text.lines().filter(is_own).collect::<Vec<_>>().join("\n")
-}
 
 /// The messages of one turn, as [`plain`] makes them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -53,7 +29,7 @@ impl Said {
 
     fn add(&mut self, message: &str) {
         let message = plain(message);
-        if !message.is_empty() {
+        if says_something(&message) {
             self.0.push(message);
         }
     }
@@ -90,7 +66,9 @@ impl Said {
     fn says(&self, words: &str, fewest: usize) -> bool {
         let words = plain(words);
         let words = words.trim_matches(|c: char| !c.is_alphanumeric());
-        has_words(words, fewest) && self.0.iter().any(|message| stands_in(message, words))
+        !words.contains(CUT)
+            && has_words(words, fewest)
+            && self.0.iter().any(|message| stands_in(message, words))
     }
 }
 
@@ -306,7 +284,7 @@ impl CrewStore {
         let more = typed(content);
         let mut chats = self.skills.answers.chats.lock();
         let answer = chats.get_mut(chat).filter(|answer| answer.is_running);
-        if let Some(answer) = answer.filter(|_| !more.trim().is_empty()) {
+        if let Some(answer) = answer.filter(|_| says_something(&more)) {
             answer.said.add(&more);
             answer.has_saved = false;
         }

@@ -7,8 +7,9 @@
 //! A person changes skills over `/ws` (`crate::web::ws::crew_skills`). What a
 //! member learns by itself comes in through [`CrewStore::learn`], which decides
 //! and saves under one lock: [`own`] has the two tools of the member, [`decide`]
-//! what they may do, [`proof`] the words of the user they need, and [`tell`]
-//! what the member reads. No words of a skill go into a log.
+//! what they may do, [`proof`] the words of the user they need, [`words`] which
+//! those are, and [`tell`] what the member reads. No words of a skill go into a
+//! log.
 //!
 //! Locks: the writer of the crew, then the one in here. The second is never
 //! held while a watcher is told.
@@ -42,6 +43,7 @@ mod like;
 mod own;
 mod proof;
 mod tell;
+mod words;
 
 pub use book::{Book, Draft, Skill, MAX_ON, MAX_SKILLS};
 pub use change::{Change, Words};
@@ -49,8 +51,9 @@ pub use decide::{NotDone, Wish};
 use file::OnDisk;
 pub use own::Learned;
 pub(crate) use proof::Answering;
-pub use proof::{own_words, typed, Said};
+pub use proof::Said;
 pub(super) use tell::NONE_ANY_MORE;
+pub use words::{own_words, typed};
 
 /// The watch scope, next to `""` and `"remembered"`.
 pub const SKILLS_SCOPE: &str = "skills";
