@@ -31,7 +31,7 @@ impl AcpManager {
     }
 
     /// Whether `agent` holds a chat that is not `session_id`.
-    pub(super) async fn holds_another_chat(&self, agent: &AgentId, session_id: &str) -> bool {
+    pub(crate) async fn holds_another_chat(&self, agent: &AgentId, session_id: &str) -> bool {
         let held = self.agent_session_ids(agent).await;
         held.is_ok_and(|held| held.iter().any(|other| other != session_id))
     }

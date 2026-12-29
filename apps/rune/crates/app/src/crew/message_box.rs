@@ -15,7 +15,8 @@ impl State {
         let closed = acp
             .sessions
             .get(session)
-            .is_some_and(|x| x.status == model::acp::types::SessionStatus::Closed);
+            .is_some_and(|x| x.status == model::acp::types::SessionStatus::Closed)
+            && !self.goes_on_elsewhere(session);
         let state = if crate::chat_docks::card_waits(self, session) {
             Chat::NeedsYou
         } else if self.chat_resuming_shown(session) {

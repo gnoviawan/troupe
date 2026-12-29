@@ -4,9 +4,9 @@
 //! could not be done here is done again every round.
 //!
 //! A chat is over when its member left the group or was let go, or when a newer
-//! one took its place. Nobody can write there and no list shows it. So its
-//! sub-agents stop: they would work for a report that nobody reads, and what
-//! they ask could not be found. A turn that the group still waits for is not
+//! one took its place, as with another AI. Nobody can write there. So its agent
+//! and its sub-agents stop: they would work for a report that nobody reads, do
+//! again what the newer chat does, and what they ask could not be found. A turn that the group still waits for is not
 //! cut off when its member only left the group; it ends and is posted first.
 
 use std::collections::HashSet;

@@ -109,7 +109,11 @@ fn stays_with(s: &State, m: &CrewMemberView) -> Option<(String, String)> {
 fn own_chat_row(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> Option<El> {
     let (chat, ai) = stays_with(s, m).filter(|(chat, _)| s.takes_another_ai(chat))?;
     let picked = brain_agent(m).to_owned();
-    let says = words(t, &format!("{}'s own chat stays with {ai}", m.name), "", phone);
+    let says = match s.goes_on_with(&chat) {
+        Some(ai) => format!("{} goes on with {ai} in a moment…", m.name),
+        None => format!("{}'s own chat stays with {ai}", m.name),
+    };
+    let says = words(t, &says, "", phone);
     let label = format!("Go on with {} there too", s.ai_name(&picked));
     let going = s.goes_on_elsewhere(&chat);
     let go_on = button(t, "crew-brain-go-on", &label, phone, going, move |s| s.go_on_with(&chat, &picked, false));

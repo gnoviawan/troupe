@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{CrewWork, CrewWorkAnswer as Answer};
 
 use super::{
-    About, News, Press, Proof, Reader, Rows, Works, count, earlier, is_its_turn, is_line, line, news, part_word, presses, proof, rows, stays,
+    About, News, Press, Proof, Reader, Rows, Works, count, earlier, goes_on_from, is_its_turn, is_line, line, news, part_word, presses, proof, rows, stays,
     round_words, took_answer, words,
 };
 
@@ -42,6 +42,21 @@ fn list(rows: &[Value]) -> Works {
     let mut out = Works::default();
     assert!(out.replace(&json!({"works": rows})));
     out
+}
+
+#[test]
+fn a_job_goes_on_from_its_first_turn_with_another_ai() {
+    for (state, why, goes_on) in [
+        ("working", Value::Null, true),
+        ("waiting", json!("ai_limit"), true),
+        ("halted", json!("ai_limit"), true),
+        ("halted", json!("stuck"), false),
+        ("ended", json!("stopped"), false),
+    ] {
+        let work = read(json!({"state": state, "why": why}));
+        assert_eq!(goes_on_from(&work, "u1"), goes_on, "{state} {why}");
+        assert!(!goes_on_from(&work, "u2"));
+    }
 }
 
 #[test]
