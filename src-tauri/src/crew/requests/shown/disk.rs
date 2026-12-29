@@ -16,7 +16,9 @@ use sha2::{Digest, Sha256};
 
 use crate::acp::quick_chat::home_dir;
 use crate::acp::session::is_protected;
-use crate::browser_automation::core::local_files::{names_a_stream, open_regular, OpenedFile};
+use crate::browser_automation::core::local_files::{
+    is_secret, names_a_stream, open_regular, OpenedFile,
+};
 use crate::crew::rooms::files::{private_folder, type_of};
 use crate::media_bytes::{MediaKind, MEDIA_TYPES};
 use crate::web::host_secrets;
@@ -240,8 +242,9 @@ fn open(at: &At) -> Option<OpenedFile> {
     let real = &opened.real;
     let below = home.and_then(|home| real.strip_prefix(home).ok().map(Path::to_path_buf));
     let is_led_out = real.parent() != Some(folder.as_path()) || (!is_whole && below.is_none());
+    let place = below.as_deref().unwrap_or(real);
     let is_closed =
-        host_secrets::snapshot().covers(real) || is_protected(below.as_deref().unwrap_or(real));
+        host_secrets::snapshot().covers(real) || is_protected(place) || is_secret(place);
     (!is_led_out && !is_closed).then_some(opened)
 }
 

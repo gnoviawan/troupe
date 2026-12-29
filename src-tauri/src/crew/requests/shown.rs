@@ -376,7 +376,9 @@ async fn in_time<T: Send + 'static>(
     let until = Instant::now() + limit;
     let work = move || match crash::quietly(move || work(until)) {
         // Nobody may wait any more, and then it is dropped with its copies.
-        Ok(result) => drop(done.send(result)),
+        Ok(result) => {
+            let _ = done.send(result);
+        }
         Err(place) => log::warn!("[crew-approvals] a look at a file broke off: {place}"),
     };
     let thread = std::thread::Builder::new().name("crew-files".into());

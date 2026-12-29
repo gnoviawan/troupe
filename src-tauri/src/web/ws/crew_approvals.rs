@@ -183,3 +183,6 @@ mod tests;
 #[cfg(test)]
 #[path = "crew_look_again_tests.rs"]
 mod look_again_tests;
+#[cfg(test)]
+#[path = "crew_request_files_tests.rs"]
+mod request_files_tests;

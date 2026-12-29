@@ -110,6 +110,25 @@ pub fn uploaded(key: &str, value: &Value) -> Option<String> {
     is_id.then_some(id)
 }
 
+/// Whether the field `key` has a picture or a film itself, as text and without a name.
+#[must_use]
+pub fn holds_bytes(key: &str, value: &Value) -> bool {
+    if holds_files(key).is_none() {
+        return false;
+    }
+    match value {
+        Value::String(words) => {
+            let words = words.trim_start();
+            let starts = |start: &&str| words.get(..start.len()).is_some_and(|words| words.eq_ignore_ascii_case(start));
+            let is_base64 = |b: u8| b.is_ascii_alphanumeric() || b"+/=-_\r\n".contains(&b);
+            ["data:image/", "data:video/", "data:application/pdf"].iter().any(|start| starts(&start))
+                || (holds_media(key) && words.len() > LONGEST && words.bytes().all(is_base64))
+        }
+        Value::Object(map) => holds_media(key) && BYTES.iter().any(|key| map.get(*key).is_some_and(|bytes| !bytes.is_null())),
+        _ => false,
+    }
+}
+
 /// Whether `words` stand for a file and are none themselves. A field that `is_sure` to hold files is
 /// believed, and any other only when they look like a path, an address or the name of a picture.
 fn names_a_file(words: &str, is_sure: bool) -> bool {

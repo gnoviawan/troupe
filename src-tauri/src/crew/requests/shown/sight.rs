@@ -174,5 +174,5 @@ pub(crate) fn may_allow(options: &Value, option: Option<&str>) -> bool {
     let mut options = options.as_array().into_iter().flatten();
     let chosen = options.find(|one| one["optionId"] == option);
     let kind = chosen.and_then(|one| one["kind"].as_str());
-    !kind.is_some_and(|kind| kind.starts_with("reject"))
+    kind.is_none_or(|kind| !kind.starts_with("reject"))
 }

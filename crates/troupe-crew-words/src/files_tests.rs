@@ -64,3 +64,15 @@ fn the_number_of_an_upload_is_told_from_a_count() {
         assert_eq!(uploaded(key, &value), None, "{key}: {value}");
     }
 }
+
+#[test]
+fn a_picture_that_is_the_field_itself_is_noticed() {
+    let bytes = "iVBORw0KGgo=".repeat(100);
+    for value in [json!(bytes), json!("data:image/png;base64,iVBORw0KGgo="), json!({ "data": "iVBORw0KGgo=" })] {
+        assert!(holds_bytes("image", &value));
+        assert_eq!(named("image", &value), None);
+    }
+    for (key, value) in [("image", json!("A cup of coffee")), ("image_alt", json!(bytes)), ("caption", json!(bytes)), ("attachment", json!({ "data": "SGk=" }))] {
+        assert!(!holds_bytes(key, &value), "{key}");
+    }
+}

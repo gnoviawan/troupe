@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use serde_json::Value;
-use troupe_crew_words::files::{holds_a_picture, holds_media, named, uploaded};
+use troupe_crew_words::files::{holds_a_picture, holds_bytes, holds_media, named, uploaded};
 use troupe_crew_words::request_words::sends_or_posts;
 
 use crate::crew::check::goes_to_somebody;
@@ -101,6 +101,12 @@ impl Reader {
         } else if let Some(name) = upload() {
             Wanted {
                 name,
+                place: Place::Unknown,
+                is_picture: true,
+            }
+        } else if holds_bytes(key, value) {
+            Wanted {
+                name: "picture".to_string(),
                 place: Place::Unknown,
                 is_picture: true,
             }
