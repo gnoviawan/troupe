@@ -1053,7 +1053,7 @@ impl State {
     }
 
     /// The message `session` sent into an agent switch is in the new chat: it leaves this one.
-    pub(crate) fn switch_send_arrived(&mut self, session: &str) {
+    fn switch_send_arrived(&mut self, session: &str) {
         let Some((text, sent)) = self.session.composer.switch_sends.remove(session) else { return };
         let host = Host::Chat(session.to_owned());
         // Nothing should have changed it; if something did, that was not sent.
@@ -1062,6 +1062,13 @@ impl State {
             draft.edit.clear();
             draft.attachments.clear();
             self.composer_changed(&host);
+        }
+        // Without a tab to move, nothing else has handed the files over.
+        if let Some(to) = self.session.chat.acp.switched_to(session).map(str::to_owned) {
+            self.move_session_temps(session, &to);
+        }
+        if !self.session.composer.saved.mounted.contains(&host) {
+            self.composer_unmount_seeded(&host);
         }
     }
 

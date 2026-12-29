@@ -410,6 +410,10 @@ impl State {
     /// suppression and any unsent edit seed in memory so reopening the chat saves new drafts
     /// again without leaking the edited message into storage.
     pub(crate) fn composer_unmount_seeded(&mut self, host: &Host) {
+        // The message in it can come back: `switch_send_arrived` comes here again if it doesn't.
+        if matches!(host, Host::Chat(session) if self.session.composer.switch_sends.contains_key(session)) {
+            return;
+        }
         if self
             .session.composer
             .saved

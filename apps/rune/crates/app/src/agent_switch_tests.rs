@@ -578,12 +578,15 @@ fn sending_a_real_file(name: &str) -> (Runtime<State>, std::path::PathBuf) {
 
 #[test]
 fn a_files_message_survives_the_old_chat_closing_during_the_switch_but_not_its_deletion() {
-    let close = model::acp::Effect::DeleteSessionTempFiles { session_id: CHAT.into(), queued: Vec::new() };
     let (mut rt, path) = sending_a_real_file("closed");
-    rt.state.run_agent_command(close.clone());
+    rt.state.run_agent_command(model::acp::Effect::DeleteSessionTempFiles { session_id: CHAT.into(), deleted: false, queued: Vec::new() });
     assert!(path.exists(), "the switch can still fail, and the message come back");
-    rt.state.session.chat.acp.sessions.remove(CHAT);
-    rt.state.run_agent_command(close);
+    event(&mut rt, json!({ "deleteHistorySession": CHAT }));
+    for kind in [WsRequestType::DeleteSession] {
+        if !calls(&rt.state, kind).is_empty() {
+            answer(&mut rt, kind, Value::Null);
+        }
+    }
     assert!(!path.exists(), "nothing comes back to a deleted chat");
 }
 
@@ -597,5 +600,35 @@ fn the_new_chat_keeps_the_files_of_an_edited_message() {
     assert!(path.exists());
     let temps = &rt.state.session.composer.attach.session_temps;
     assert_eq!(temps.get("chat-2").map(|paths| paths.len()), Some(1), "it goes with the new chat");
+    let _ = std::fs::remove_file(path);
+}
+
+/// The tab of an edited message's chat closes while the switch runs.
+fn closing_the_tab_of_an_edited_message(name: &str) -> (Runtime<State>, std::path::PathBuf) {
+    let (mut rt, path) = sending_a_real_file(name);
+    rt.state.composer_draft_seeded(&host());
+    rt.state.session.chat.acp.book.open_chat_tabs.remove(CHAT);
+    rt.state.session.composer.saved.mounted.remove(&host());
+    rt.state.composer_unmount_seeded(&host());
+    (rt, path)
+}
+
+#[test]
+fn an_edited_message_outlives_its_tab_until_the_switch_is_over() {
+    let (mut rt, path) = closing_the_tab_of_an_edited_message("tab-fails");
+    refuse(&mut rt, WsRequestType::CreateSession);
+    answer(&mut rt, WsRequestType::KillAgent, Value::Null);
+    assert!(rt.state.session.composer.switch_sends.is_empty(), "the switch is over");
+    assert_eq!(typed(&rt), "carry on");
+    assert!(path.exists());
+    let _ = std::fs::remove_file(path);
+
+    let (mut rt, path) = closing_the_tab_of_an_edited_message("tab-works");
+    answer(&mut rt, WsRequestType::CreateSession, json!({ "sessionId": "chat-2" }));
+    answer(&mut rt, WsRequestType::RecordAgentSwitch, Value::Null);
+    answer(&mut rt, WsRequestType::SendPrompt, json!({ "receipt": "accepted" }));
+    assert!(rt.state.session.composer.switch_sends.is_empty());
+    assert!(path.exists() && rt.state.draft(&host()).is_none(), "the old draft goes, the file stays");
+    assert!(rt.state.session.composer.attach.session_temps.get("chat-2").is_some_and(|paths| paths.len() == 1), "it goes with the new chat");
     let _ = std::fs::remove_file(path);
 }

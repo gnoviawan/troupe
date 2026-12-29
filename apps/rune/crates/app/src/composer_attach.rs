@@ -631,9 +631,9 @@ impl State {
     /// `deleteSessionTempFiles`: the session closed, so the files its prompts linked go. One a
     /// waiting prompt links (`queued`) stays, for the next close that finds nothing waiting, and
     /// so does one of a message on its way to another agent, unless the chat was deleted.
-    pub(crate) fn delete_session_temps(&mut self, session: &str, queued: &[String]) {
+    pub(crate) fn delete_session_temps(&mut self, session: &str, deleted: bool, queued: &[String]) {
         let on_its_way: Vec<String> = match self.session.composer.switch_sends.get(session) {
-            Some((_, sent)) if self.session.chat.acp.sessions.contains_key(session) => {
+            Some((_, sent)) if !deleted => {
                 sent.iter().filter_map(Attachment::owned_temp).map(str::to_owned).collect()
             }
             _ => Vec::new(),

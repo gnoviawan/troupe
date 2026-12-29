@@ -127,14 +127,12 @@ impl State {
             Effect::RemapChatTab { from, to } => {
                 log::info!("[chat] the tab of {from} now shows {to}");
                 self.move_session_temps(from, to);
-                // Before the old composer goes, which deletes what its draft still holds.
-                self.switch_send_arrived(from);
                 self.move_session_card(from, to);
                 self.session.workspace.step(model::workspace::Event::RemapAgentChatSession(from.clone(), to.clone(), None));
                 return None;
             }
-            Effect::DeleteSessionTempFiles { session_id, queued } => {
-                self.delete_session_temps(session_id, queued);
+            Effect::DeleteSessionTempFiles { session_id, deleted, queued } => {
+                self.delete_session_temps(session_id, *deleted, queued);
                 // The chat closed: its worktree card and finished progress go with it.
                 self.forget_session_card(session_id);
                 return None;
