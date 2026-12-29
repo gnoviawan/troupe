@@ -33,6 +33,9 @@ const USER_WROTE: &str =
 const CUT_OFF: &str =
     "Troupe stopped in the middle of the last round. Look first at what you already did, and do \
      not do it twice.";
+const BROKE_OFF: &str =
+    "The last round broke off with an error. Look first at what you already did, and do not do it \
+     twice.";
 const NO_REPORT: &str =
     "You ended the last round without calling crew_until_done. Without that call Troupe does not \
      know what is done.";
@@ -111,6 +114,7 @@ fn round_with(round: &Round, max_proof: usize) -> String {
     let told = [
         (user_wrote(work), USER_WROTE),
         (round.was_cut_off, CUT_OFF),
+        (!round.was_cut_off && work.counts.failed > 0, BROKE_OFF),
         (work.was_silent, NO_REPORT),
         (is_last_look, LAST_LOOK),
         (!is_last_look && work.rounds >= work.rounds_max, LAST_ROUND),
