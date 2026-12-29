@@ -286,6 +286,22 @@ fn an_overwrite_held_by_a_rename_that_may_have_landed_checks_the_disk_first() {
     assert!(writes[0].2.is_some(), "it is refused if the file has moved");
 }
 
+/// The project on screen asks again; one that was left can't.
+#[test]
+fn an_overwrite_held_in_a_project_that_was_left_is_not_sent_blindly() {
+    let mut s = saving_with_a_rename_on_hold();
+    let content = s.session.editors.docs.docs[SRC_A].saving.clone().expect("saving");
+    s.editor_fetched(Fetch::FileWrite { path: SRC_A.into(), content }, Ok(Value::Null));
+    dirty_editor(&mut s, SRC_A);
+    s.session.editors.step(model::editor::Event::Overwrite { path: SRC_A.into() });
+    s.run_editor_effects();
+    let before = s.session.editor_host.writes.len();
+    s.session.workspace.store.active_project_id = "another".into();
+    s.connect(crate::host::Host::quiet());
+    assert_eq!(s.session.editor_host.writes.len(), before, "the file may be at its new path");
+    assert!(s.toasts.visible().iter().any(|t| t.title == "Failed to save a.md"), "and the user knows");
+}
+
 #[test]
 fn a_replaced_link_ends_a_rename_and_reads_a_loading_file_again() {
     let mut s = saving_with_a_rename_on_hold();

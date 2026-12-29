@@ -166,6 +166,8 @@ impl State {
             let now = self.now;
             if let Some(saved) = self.session.composer.saved.by_host.get_mut(&host)
                 && saved.key.is_some()
+                // The text of a message that is edited is never saved.
+                && !saved.seeded
                 && saved.stored.as_deref() != Some(&text)
             {
                 saved.waiting = Some((text, now));

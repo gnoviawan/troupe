@@ -83,8 +83,18 @@ impl State {
         self.run_editor_effects();
         // The dialog speaks for these saves, so they toast nothing of their own.
         let saving: Vec<String> = self.session.editors.docs.docs.values().filter(|doc| doc.saving.is_some()).map(|doc| doc.path.clone()).collect();
-        let quiet = saving.into_iter().filter(|path| self.session.editor_host.quiet.insert(path.clone())).collect();
+        let held = self.session.editor_host.held_in(&self.session.workspace.store.active_project_id);
+        let quiet = saving.into_iter().chain(held).filter(|path| self.session.editor_host.quiet.insert(path.clone())).collect();
         self.quit = Quit::Saving { files, quiet };
+    }
+
+    /// A file whose save the dialog speaks for has a new path.
+    pub(crate) fn quit_quiet_moved(&mut self, from: &str, to: &str) {
+        if let Quit::Saving { quiet, .. } = &mut self.quit
+            && let Some(path) = quiet.iter_mut().find(|path| *path == from)
+        {
+            to.clone_into(path);
+        }
     }
 
     fn quit_cancel(&mut self) {
@@ -102,11 +112,21 @@ impl State {
     pub fn flush_saves(&mut self) {
         let now = self.now;
         self.flush_own_saves();
-        self.prefs_save_owed();
         for parked in self.fleet.parked.values_mut() {
             parked.now = now;
             parked.flush_own_saves();
-            parked.prefs_save_owed();
+        }
+    }
+
+    /// Sends what waited for an answer that is in now. A computer in the background has no other
+    /// tick that does.
+    pub(crate) fn continue_saves(&mut self, now: f64) {
+        self.composer_drafts_tick();
+        self.terminal_layout_tick();
+        for parked in self.fleet.parked.values_mut() {
+            parked.now = now;
+            parked.composer_drafts_tick();
+            parked.terminal_layout_tick();
         }
     }
 
@@ -116,6 +136,10 @@ impl State {
         self.flush_workspace_record();
         self.flush_composer_drafts();
         self.flush_terminal_layout();
+        if self.prefs_save_held() {
+            self.sidebar_reread_prefs_now();
+        }
+        self.prefs_save_owed();
     }
 
     /// The saves whose answer is still out.
@@ -144,7 +168,9 @@ impl State {
             // Also of a file whose tab closed since.
             s.session.sync.pending.values().filter(saves).count()
                 + s.session.editor_host.writing.values().sum::<usize>()
+                + s.session.editor_host.held_saves()
                 + s.composer_drafts_unsaved()
+                + usize::from(s.prefs_save_held())
                 // The prefs are written once their secrets are stored.
                 + usize::from(s.session.secrets.committing())
         };
@@ -174,6 +200,7 @@ impl State {
                 (true, None)
             }
             Quit::Leaving { until } => {
+                self.continue_saves(now);
                 let left = self.saves_out();
                 if left > 0 && now < until {
                     return (false, Some(until));

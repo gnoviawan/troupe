@@ -69,6 +69,11 @@ impl State {
         (save.owed, save.refused) = (true, true);
     }
 
+    /// A save waits for the prefs to be read.
+    pub(crate) fn prefs_save_held(&self) -> bool {
+        self.session.prefs_save.owed && self.session.sidebar.prefs_unread
+    }
+
     /// Saves what a failed or held save left, now that the host can take it.
     pub(crate) fn prefs_save_owed(&mut self) {
         let save = &mut self.session.prefs_save;

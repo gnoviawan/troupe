@@ -906,6 +906,31 @@ fn a_terminal_name_changed_right_before_quitting_is_saved_without_the_pause() {
     assert_eq!(layout_writes(&s).pop().expect("and written")["terminals"][0]["name"], "api");
 }
 
+/// The first write is on its way when the name changes again, on a computer in the background.
+#[test]
+fn a_terminal_name_changed_during_the_last_save_is_saved_after_it() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    s.session.terms.names.insert("pty-1".into(), "api".into());
+    let mut window = crate::State::default();
+    window.fleet.parked.insert("host-b".into(), Box::new(s));
+    window.flush_saves();
+    let parked = window.fleet.parked.get_mut("host-b").expect("a computer");
+    parked.session.terms.names.insert("pty-1".into(), "web".into());
+    for _ in 0..4 {
+        window.now += 0.3;
+        let now = window.now;
+        window.continue_saves(now);
+        let parked = window.fleet.parked.get_mut("host-b").expect("a computer");
+        let calls: Vec<_> = parked.session.sync.pending.keys().copied().collect();
+        for call in calls {
+            parked.apply(crate::tests::read_reply(call, serde_json::Value::Null));
+        }
+    }
+    let names: Vec<_> = layout_writes(&window.fleet.parked["host-b"]).iter().map(|w| w["terminals"][0]["name"].clone()).collect();
+    assert_eq!(names, ["api", "web"]);
+}
+
 #[test]
 fn a_new_terminal_behind_another_tab_leaves_focus_where_it_is() {
     let mut rt = crate::term_select::tests::shown(b"one");

@@ -95,6 +95,11 @@ impl RenameHold {
 
 impl EditorHost {
     /// The open files of `project` whose save a rename holds.
+    /// How many saves wait for a rename, in any project.
+    pub(crate) fn held_saves(&self) -> usize {
+        self.renames.iter().map(|hold| hold.held.len()).sum()
+    }
+
     pub(crate) fn held_in(&self, project: &str) -> BTreeSet<String> {
         self.renames.iter().flat_map(|hold| hold.held.keys()).filter(|(p, _)| p == project).map(|(_, path)| path.clone()).collect()
     }
@@ -207,11 +212,17 @@ impl State {
         };
         let hold = self.session.editor_host.renames.remove(at);
         let visible = self.session.workspace.store.active_project_id.clone();
-        for ((project, path), held) in hold.held {
-            let path = match crate::explorer_host::under(&path, from) {
+        // Whoever asked for a save and speaks for it still does (`quiet`), under the new path.
+        let mut quiet = Vec::new();
+        for ((project, before), held) in hold.held {
+            let path = match crate::explorer_host::under(&before, from) {
                 Some(rest) if renamed => format!("{to}{rest}"),
-                _ => path,
+                _ => before.clone(),
             };
+            if self.session.editor_host.quiet.remove(&before) {
+                self.quit_quiet_moved(&before, &path);
+                quiet.push(path.clone());
+            }
             if project != visible || !self.session.editors.docs.docs.contains_key(&path) {
                 // Its project was left: the write goes as one already sent would have, even
                 // when the project on screen has the same file open.
@@ -225,6 +236,7 @@ impl State {
             self.session.editors.step(event);
         }
         self.run_editor_effects();
+        self.session.editor_host.quiet.extend(quiet);
     }
 
     /// A file closed in a project drops the saves a rename holds for it in that project: its
@@ -439,9 +451,20 @@ impl State {
             }
         }
         let mut renames = Vec::new();
+        let visible = &self.session.workspace.store.active_project_id;
+        let mut refused = Vec::new();
         for hold in self.session.editor_host.renames.iter_mut().filter(|hold| hold.sent) {
             // The rename may have gone through. An Overwrite would then bring the old file back;
-            // a plain save is refused there, and the user is asked again.
+            // a plain save is refused there, and the user is asked again. A project that was left
+            // can't ask: the text stays with its workspace, unsaved.
+            hold.held.retain(|(project, path), held| {
+                let sent_as_is = project != visible || !self.session.editors.docs.docs.contains_key(path);
+                let refuse = sent_as_is && held.expected.is_none();
+                if refuse {
+                    refused.push(path.clone());
+                }
+                !refuse
+            });
             for held in hold.held.values_mut() {
                 held.overwrite = false;
             }
@@ -452,6 +475,10 @@ impl State {
         }
         if saving.len() + reading.len() + renames.len() > 0 {
             log::warn!("[editor] a new link: {} saves, {} reads and {} renames had no answer yet", saving.len(), reading.len(), renames.len());
+        }
+        for path in refused {
+            log::warn!("[editor] an overwrite held by a rename was not sent: the rename may have gone through");
+            self.toast_error(&format!("Failed to save {}", path.rsplit(['/', '\\']).next().unwrap_or(&path)), "");
         }
         let lost = || HttpError::Network("the connection was replaced".to_owned());
         for (path, content) in saving {

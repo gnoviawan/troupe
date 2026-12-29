@@ -55,6 +55,20 @@ fn answer_all(rt: &mut Runtime<State>) {
     });
 }
 
+/// Answers every call but the ones `kept` names, and what those answers ask for in turn.
+fn answer_all_but(rt: &mut Runtime<State>, kept: fn(&crate::sync::Pending) -> bool) {
+    for _ in 0..4 {
+        rt.update_if(|s, _| {
+            let calls: Vec<_> = s.session.sync.pending.iter().filter(|(_, pending)| !kept(pending)).map(|(call, _)| *call).collect();
+            for call in calls {
+                s.apply(Output::Reply { call, result: Ok(None) });
+            }
+            true
+        });
+        polled(rt);
+    }
+}
+
 fn quit(rt: &mut Runtime<State>) -> QuitStep {
     let mut step = None;
     rt.update_if(|s, tx| {
@@ -341,4 +355,142 @@ fn save_all_waits_for_a_rename_that_holds_the_save() {
     polled(&mut rt);
     assert!(rt.state.session.editors.docs.docs[FILE].saving.is_none(), "the rename holds it");
     assert!(matches!(rt.state.quit, Quit::Saving { .. }), "{:?}", rt.state.quit);
+}
+
+/// [`with_a_dirty_file`], whose rename to `b.md` is on its way and holds what is saved.
+fn with_a_rename() -> Runtime<State> {
+    let mut rt = with_a_dirty_file();
+    rt.update_if(|s, _| {
+        let rename = model::explorer::Op::Rename { from: FILE.into(), to: "/w/alpha/b.md".into() };
+        s.session.explorer.effects.push(model::explorer::Effect::Run(rename));
+        s.run_explorer_effects();
+        true
+    });
+    rt
+}
+
+fn rename_answered(rt: &mut Runtime<State>) {
+    let rename = model::explorer::Op::Rename { from: FILE.into(), to: "/w/alpha/b.md".into() };
+    rt.update_if(|s, _| {
+        s.explorer_fetched(Fetch::ExplorerOp(rename.clone()), Ok(json!({})));
+        true
+    });
+}
+
+fn refuse_the_save(rt: &mut Runtime<State>) -> Vec<String> {
+    let refused = client::http::HttpError::Refused { status: 403, code: "FORBIDDEN".into(), message: "read only".into() };
+    rt.update_if(|s, _| {
+        let (path, content, _) = s.session.editor_host.writes.last().cloned().expect("a write");
+        s.editor_fetched(Fetch::FileWrite { path, content }, Err(refused.clone()));
+        true
+    });
+    polled(rt);
+    rt.state.toasts.visible().iter().map(|t| t.title.clone()).collect()
+}
+
+#[test]
+fn a_save_that_a_rename_held_fails_once_not_twice() {
+    let mut rt = with_a_rename();
+    quit(&mut rt);
+    tap(&mut rt, "confirm");
+    rename_answered(&mut rt);
+    assert_eq!(refuse_the_save(&mut rt), [super::SAVE_FAILED], "the dialog speaks for it");
+
+    let mut rt = with_a_rename();
+    quit(&mut rt);
+    tap(&mut rt, "confirm");
+    rename_answered(&mut rt);
+    tap(&mut rt, "cancel");
+    assert_eq!(refuse_the_save(&mut rt), ["Failed to save b.md"], "after Cancel nobody else does");
+}
+
+#[test]
+fn a_save_that_a_rename_holds_in_a_project_that_was_left_is_waited_for() {
+    let mut rt = with_a_rename();
+    rt.update_if(|s, _| {
+        s.session.editors.save(FILE);
+        s.run_editor_effects();
+        s.select_project("p-b");
+        true
+    });
+    answer_all_but(&mut rt, |_| false);
+    assert_eq!(rt.state.session.editor_host.held_saves(), 1);
+    quit(&mut rt);
+    answer_all_but(&mut rt, |_| false);
+    assert!(leaving(&rt) && !ended(&mut rt), "only the rename is out");
+}
+
+#[test]
+fn a_message_that_is_edited_does_not_hold_the_quit() {
+    let mut rt = window();
+    rt.update_if(|s, _| {
+        let host = Host::Chat(CHAT.into());
+        s.draft_mut(&host).edit.insert("an old message");
+        s.session.composer.saved.by_host.get_mut(&host).expect("a saved draft").seeded = true;
+        true
+    });
+    quit(&mut rt);
+    answer_all(&mut rt);
+    polled(&mut rt);
+    assert!(ended(&mut rt));
+}
+
+/// Settings that can't be saved before the ones on the host are read.
+#[test]
+fn settings_that_wait_for_the_stored_ones_are_waited_for() {
+    let mut rt = window();
+    rt.update_if(|s, _| {
+        s.session.sidebar.prefs_unread = true;
+        s.projects_step(model::projects::Event::PersistProjectPrefs);
+        true
+    });
+    assert!(rt.state.prefs_save_held());
+    quit(&mut rt);
+    assert!(rt.state.session.sync.pending.values().any(|p| matches!(p, crate::sync::Pending::RereadPrefs)), "read now, not after the pause");
+    answer_all_but(&mut rt, |pending| matches!(pending, crate::sync::Pending::RereadPrefs));
+    assert!(!ended(&mut rt), "only the read is out");
+    let before = saves(&rt.state, "project-prefs").len();
+    answer_all(&mut rt);
+    polled(&mut rt);
+    assert_eq!(saves(&rt.state, "project-prefs").len(), before + 1, "read, and then saved");
+    assert!(!ended(&mut rt));
+    answer_all(&mut rt);
+    polled(&mut rt);
+    assert!(ended(&mut rt));
+}
+
+fn answer_parked(rt: &mut Runtime<State>) {
+    rt.update_if(|s, _| {
+        let parked = s.fleet.parked.get_mut("host-b").expect("a computer");
+        let calls: Vec<_> = parked.session.sync.pending.keys().copied().collect();
+        for call in calls {
+            parked.apply(Output::Reply { call, result: Ok(None) });
+        }
+        true
+    });
+    polled(rt);
+}
+
+/// Nothing but the quit itself moves the saves of a computer in the background on.
+#[test]
+fn saves_of_a_computer_in_the_background_go_on_when_what_they_waited_for_is_there() {
+    let mut rt = window();
+    let mut other = std::mem::take(&mut window().state);
+    let host = Host::Chat(CHAT.into());
+    other.session.composer.saved.by_host.clear();
+    other.composer_drafts_tick();
+    other.draft_mut(&host).edit.insert("early");
+    other.composer_draft_edited(&host);
+    rt.state.fleet.parked.insert("host-b".into(), Box::new(other));
+    let sent = |rt: &Runtime<State>| saves(&rt.state.fleet.parked["host-b"], "chat-draft/").pop().map(|(_, text)| text);
+    quit(&mut rt);
+    answer_all(&mut rt);
+    polled(&mut rt);
+    assert_eq!(sent(&rt), None, "the stored copy is unknown");
+    assert!(!ended(&mut rt));
+    answer_parked(&mut rt);
+    assert_eq!(sent(&rt), Some(json!("early")));
+    assert!(!ended(&mut rt), "the write is waited for");
+    answer_parked(&mut rt);
+    assert!(ended(&mut rt));
 }
