@@ -112,7 +112,7 @@ impl RoomsEngine {
                 moved = self.after_move(&root, chat, end, cancel) => moved,
                 () = &mut time_limit => return out_of_time(),
             };
-            if let Some(end) = moved {
+            if let Some((end, _)) = moved {
                 return Outcome::Ended(end);
             }
         }

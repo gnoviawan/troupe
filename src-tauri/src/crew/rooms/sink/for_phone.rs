@@ -1,0 +1,78 @@
+//! What the members say in their own chats after the turn that the messenger on
+//! the phone waited for: a sub-agent reported, the limit of the AI passed, the
+//! agent went on by itself, or a person had another AI answer. The engine finds
+//! out what of it is for the phone (`rooms/engine/for_phone.rs`).
+
+use super::{Chats, How, RoomsSink, Work};
+use crate::crew::from_phone::is_from_phone;
+
+/// A turn that ended well, and may have an answer for the phone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::crew::rooms) struct SaidLater {
+    pub(in crate::crew::rooms) chat: String,
+    pub(in crate::crew::rooms) turn: String,
+    pub(in crate::crew::rooms) of: Later,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::crew::rooms) enum Later {
+    /// It goes on with this turn from the phone.
+    GoesOn(String),
+    /// The agent went on by itself behind this turn, which is `turn` or an
+    /// earlier one of the same work. Its words are in `turn`.
+    Alone(String),
+    /// A person began it in Troupe.
+    ByPerson,
+}
+
+impl SaidLater {
+    pub(super) fn of(work: &Work, chat: &str, how: How) -> Option<Self> {
+        if how != How::Done {
+            return None;
+        }
+        let of = if is_from_phone(work.works_for()) {
+            // The one that waits for the first turn has its answer.
+            (work.turn != work.works_for()).then(|| Later::GoesOn(work.works_for().to_string()))?
+        } else if work.by_person && work.turn == work.root {
+            Later::ByPerson
+        } else {
+            return None;
+        };
+        Some(Self {
+            chat: chat.to_string(),
+            turn: work.turn.clone(),
+            of,
+        })
+    }
+}
+
+impl Chats {
+    /// The agent of `chat`, which is no group's, stopped working without a turn.
+    /// Whether that was for the phone.
+    pub(super) fn went_on_alone(&mut self, chat: &str) -> bool {
+        let is_over = !self.running.contains_key(chat);
+        let work = self.works.get(chat).filter(|work| !work.is_open());
+        let work = work.filter(|work| is_over && is_from_phone(work.works_for()));
+        let Some(work) = work else {
+            return false;
+        };
+        self.later.push(SaidLater {
+            chat: chat.to_string(),
+            turn: work.turn.clone(),
+            of: Later::Alone(work.works_for().to_string()),
+        });
+        true
+    }
+}
+
+impl RoomsSink {
+    pub(in crate::crew::rooms) fn take_said_later(&self) -> Vec<SaidLater> {
+        std::mem::take(&mut self.chats.lock().later)
+    }
+
+    /// Whether the last turn of `chat` ended at the limit of its AI. A turn that
+    /// begins there ends that.
+    pub(in crate::crew::rooms) fn is_limited(&self, chat: &str) -> bool {
+        self.chats.lock().limited.contains(chat)
+    }
+}

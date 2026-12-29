@@ -18,6 +18,9 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 
 mod for_jobs;
+mod for_phone;
+
+pub(super) use for_phone::{Later, SaidLater};
 
 use super::engine::RoomsEngine;
 use super::live::Live;
@@ -239,6 +242,9 @@ struct Chats {
     /// When a chat that reached the limit of its AI goes on by itself (epoch
     /// ms). It is forgotten once a turn begins there.
     resumes: HashMap<String, u64>,
+    /// The chats whose last turn ended at that limit.
+    limited: HashSet<String>,
+    later: Vec<SaidLater>,
 }
 
 /// A sub-agent told a chat what it did for `turn`.
@@ -255,6 +261,7 @@ impl Chats {
             return;
         };
         let late = work.late_work(chat);
+        self.later.extend(SaidLater::of(work, chat, how));
         let is_stopped = work.late.take().is_some_and(|late| late.is_stopped);
         self.ended
             .extend(work.end(chat, how).map(|ended| EndedWork {
@@ -715,6 +722,7 @@ impl RoomsSink {
         let mut chats = self.chats.lock();
         chats.end_unprompted(chat);
         chats.resumes.remove(chat);
+        chats.limited.remove(chat);
         chats
             .running
             .insert(chat.to_string(), turn.map(str::to_string));
@@ -767,7 +775,9 @@ impl RoomsSink {
     /// The agent of `chat` began or ended work without a turn.
     fn works_alone(&self, chat: &str, working: bool) {
         if !working {
-            if self.chats.lock().end_unprompted(chat) {
+            let mut chats = self.chats.lock();
+            if chats.end_unprompted(chat) || chats.went_on_alone(chat) {
+                drop(chats);
                 self.member_chat_freed(chat);
             }
             return;

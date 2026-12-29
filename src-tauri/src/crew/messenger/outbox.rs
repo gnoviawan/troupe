@@ -1,0 +1,384 @@
+//! Brings what waits in the store to the person, one after the other and in
+//! order, as long as they are connected. It runs beside the
+//! [`reader`](super::reader) and ends with it.
+//!
+//! What was sent is noted only after the messenger took it. So a host that is
+//! killed in between sends it a second time, and so does a line that breaks
+//! before the messenger's answer: nobody can tell then whether it arrived. That
+//! is wanted. An answer that comes twice is a small nuisance; one that never
+//! comes leaves the person waiting at the market. A request in two messages is
+//! still answered once, since its buttons are the same.
+//!
+//! Only a message that breaks the line every time, while the reader gets
+//! through, is given up ([`MOST_IN_DOUBT`]): it may have arrived each time, and
+//! it holds up all that is behind it.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::time::Instant;
+
+use super::files_out;
+use super::link::{plain, Messenger};
+use super::routing::To;
+use super::store::{self, About, LinkState, MessengerStore, Outbound, Parcel, WAITS_FOR_MS};
+use super::text::beginning;
+use super::{now, words, Address, Courier, Failed, FileOut, MessageRef, NotTaken, Out, Words};
+use crate::crew::rooms::{self, RoomsEngine};
+use crate::crew::MemberId;
+
+/// Between two tries after the line was lost, and the longest of these times.
+const SHORT: Duration = Duration::from_secs(1);
+const LONG: Duration = Duration::from_secs(60);
+/// The longest that a time from before the last start is waited for. A clock
+/// that was set back since could make it endless.
+const LONGEST: Duration = Duration::from_secs(60 * 60);
+/// How long the news that the computer was off may hold up the rest.
+const HOLDS_FOR: Duration = Duration::from_secs(60);
+/// So often a message may have arrived without anybody knowing.
+const MOST_IN_DOUBT: u32 = 5;
+
+pub(super) struct Sender {
+    messenger: Arc<Messenger>,
+    courier: Arc<dyn Courier>,
+    /// Nothing goes before that. `None` until the first one that waits said.
+    free_at: Option<Instant>,
+    /// The id of the last one that may have arrived, and how often that was.
+    in_doubt: Option<(String, u32)>,
+    began: Instant,
+}
+
+/// What became of one.
+enum Done {
+    /// It is there, as this message if that is known.
+    Sent(Option<MessageRef>),
+    /// Its beginning is there, and this is the rest.
+    GoesOn(MessageRef, Parcel),
+    /// It must not go, or there is nothing to do.
+    Dropped,
+}
+
+impl Sender {
+    pub(super) fn new(messenger: Arc<Messenger>, courier: Arc<dyn Courier>) -> Self {
+        Self {
+            messenger,
+            courier,
+            free_at: None,
+            in_doubt: None,
+            began: Instant::now(),
+        }
+    }
+
+    /// Never ends by itself.
+    pub(super) async fn run(mut self) {
+        let messenger = Arc::clone(&self.messenger);
+        let Ok(store) = messenger.store() else {
+            return std::future::pending().await;
+        };
+        loop {
+            let pause = self.step(store).await.unwrap_or_else(|error| {
+                log::error!("[crew-messenger] what goes out cannot be read or kept: {error:?}");
+                LONG
+            });
+            if pause.is_zero() {
+                continue;
+            }
+            tokio::select! {
+                () = store.has_something() => {}
+                () = tokio::time::sleep(pause) => {}
+            }
+        }
+    }
+
+    /// Sends the next one, if it may go now. Answers when to look again at the
+    /// latest.
+    async fn step(&mut self, store: &MessengerStore) -> store::Result<Duration> {
+        let Some(talk) = self.messenger.talk_now()? else {
+            return Ok(LONG);
+        };
+        let holds = self.messenger.queue.was_off().is_some();
+        if holds && self.began.elapsed() < HOLDS_FOR {
+            return Ok(SHORT);
+        }
+        let Some(next) = store.next_out()? else {
+            return Ok(LONG);
+        };
+        let at = now();
+        if at - next.kept_at > WAITS_FOR_MS {
+            log::info!("[crew-messenger] one that waited for a day is not sent");
+            store.not_sent(&next.id)?;
+            return Ok(Duration::ZERO);
+        }
+        let free_at = *self.free_at.get_or_insert_with(|| {
+            let left = u64::try_from(next.not_before - at).unwrap_or(0);
+            Instant::now() + Duration::from_millis(left).min(LONGEST)
+        });
+        let left = free_at.saturating_duration_since(Instant::now());
+        if !left.is_zero() {
+            return Ok(left);
+        }
+        let rooms = rooms::installed();
+        match is_hushed(&next.about, rooms.as_deref()) {
+            Some(false) => {}
+            Some(true) => {
+                store.not_sent(&next.id)?;
+                return Ok(Duration::ZERO);
+            }
+            // Nobody knows the crew yet.
+            None => return Ok(SHORT),
+        }
+        let done = self.bring(store, &talk, &next, rooms.as_deref()).await?;
+        match done {
+            Ok(done) => self.is_done(store, &next, done, rooms.as_deref())?,
+            Err(failed) => return self.failed(store, &next, failed),
+        }
+        Ok(Duration::ZERO)
+    }
+
+    fn is_done(
+        &mut self,
+        store: &MessengerStore,
+        next: &Outbound,
+        done: Done,
+        rooms: Option<&RoomsEngine>,
+    ) -> store::Result<()> {
+        self.in_doubt = None;
+        match done {
+            Done::Sent(message) => {
+                store.sent(&next.id, message.as_ref(), now())?;
+                if let Some((rooms, read)) = rooms.zip(next.about.read.as_ref()) {
+                    rooms.read_on_phone(read);
+                }
+            }
+            Done::GoesOn(message, rest) => store.goes_on(&next.id, &message, &rest, now())?,
+            Done::Dropped => return store.not_sent(&next.id),
+        }
+        self.free_at = Some(Instant::now() + self.courier.limits().between);
+        Ok(())
+    }
+
+    /// Answers how long to wait.
+    fn failed(
+        &mut self,
+        store: &MessengerStore,
+        next: &Outbound,
+        failed: Failed,
+    ) -> store::Result<Duration> {
+        let state = match failed {
+            Failed::KeyRefused => Some(LinkState::KeyRefused),
+            Failed::Blocked => Some(LinkState::Blocked),
+            _ => None,
+        };
+        if let Some(state) = state {
+            log::warn!("[crew-messenger] stopped sending: {state:?}");
+            if store.set_state(state)? {
+                self.messenger.publish();
+            }
+            // It stays: the person may take it back within a day.
+            return Ok(LONG);
+        }
+        let pause = match failed {
+            Failed::TooMany(wait) => wait,
+            Failed::NotTaken(why) => {
+                log::warn!("[crew-messenger] one was not taken: {why:?}");
+                store.not_sent(&next.id)?;
+                return Ok(Duration::ZERO);
+            }
+            _ => {
+                if self.is_hopeless(store, &next.id, failed)? {
+                    log::warn!("[crew-messenger] one breaks the line each time and is left out");
+                    store.not_sent(&next.id)?;
+                    return Ok(Duration::ZERO);
+                }
+                (SHORT * 2_u32.pow(next.tries.min(6))).min(LONG)
+            }
+        };
+        let wait = i64::try_from(pause.as_millis()).unwrap_or(i64::MAX);
+        store.try_later(&next.id, now().saturating_add(wait))?;
+        self.free_at = Some(Instant::now() + pause);
+        Ok(pause)
+    }
+
+    /// Whether `id` broke the line too often while the messenger answered the
+    /// reader in between.
+    fn is_hopeless(
+        &mut self,
+        store: &MessengerStore,
+        id: &str,
+        failed: Failed,
+    ) -> store::Result<bool> {
+        let is_in_doubt = matches!(failed, Failed::NoLine { maybe_done: true });
+        let heard_at = store.link()?.and_then(|link| link.heard_at);
+        let has_line = heard_at.is_some_and(|at| now() - at <= 2 * WAIT_OF_READER_MS);
+        if !is_in_doubt || !has_line {
+            return Ok(false);
+        }
+        let before = self.in_doubt.take().filter(|(last, _)| last == id);
+        let times = before.map_or(1, |(_, times)| times + 1);
+        self.in_doubt = Some((id.to_string(), times));
+        Ok(times >= MOST_IN_DOUBT)
+    }
+
+    async fn bring(
+        &self,
+        store: &MessengerStore,
+        talk: &Address,
+        next: &Outbound,
+        rooms: Option<&RoomsEngine>,
+    ) -> store::Result<Result<Done, Failed>> {
+        Ok(match &next.parcel {
+            Parcel::Message(out) => self.say(talk, out).await,
+            Parcel::Change(message, out) => self.change(talk, message, out).await,
+            Parcel::ChangeAbout(id, out) => {
+                for message in store.shown_for(id)? {
+                    if let Err(failed) = self.change(talk, &message, out).await {
+                        return Ok(Err(failed));
+                    }
+                }
+                Ok(Done::Sent(None))
+            }
+            Parcel::File {
+                path,
+                name,
+                answers,
+                silent,
+            } => {
+                let most = self.courier.limits().file_out;
+                let bytes = match rooms.zip(whose(&next.about)) {
+                    Some((rooms, member)) => {
+                        let (store, path) = (Arc::clone(rooms.crew_store()), path.clone());
+                        let read = tokio::task::spawn_blocking(move || {
+                            let crew = store.state();
+                            let home = store.homes().checked_home(&member);
+                            let home = home.map_err(|_| files_out::Stays::NotAllowed)?;
+                            files_out::read(&home, &path, &crew, most)
+                        });
+                        read.await.unwrap_or(Err(files_out::Stays::NotAllowed))
+                    }
+                    None => Err(files_out::Stays::NotAllowed),
+                };
+                match bytes {
+                    Ok(bytes) => {
+                        let file = FileOut {
+                            name,
+                            bytes: &bytes,
+                            answers: answers.as_ref(),
+                            silent: *silent,
+                        };
+                        sent(self.courier.send_file(talk, file).await)
+                    }
+                    Err(why) => {
+                        log::info!("[crew-messenger] a file stays here: {why:?}");
+                        self.say(talk, &plain(&words::file_not_sent(name))).await
+                    }
+                }
+            }
+            Parcel::Text {
+                name,
+                text,
+                answers,
+                silent,
+            } => {
+                let file = FileOut {
+                    name,
+                    bytes: text.as_bytes(),
+                    answers: answers.as_ref(),
+                    silent: *silent,
+                };
+                sent(self.courier.send_file(talk, file).await)
+            }
+        })
+    }
+
+    async fn change(
+        &self,
+        talk: &Address,
+        message: &MessageRef,
+        out: &Out,
+    ) -> Result<Done, Failed> {
+        match self.courier.change(talk, message, out).await {
+            // The person deleted it, or it is too old to change.
+            Ok(()) | Err(Failed::NotTaken(_)) => Ok(Done::Sent(None)),
+            Err(failed) => Err(failed),
+        }
+    }
+
+    /// Sends `out`. What a teammate said is never lost because the messenger
+    /// does not take it: then its beginning goes, and all of it as a file.
+    async fn say(&self, talk: &Address, out: &Out) -> Result<Done, Failed> {
+        let said = self.try_to_say(talk, out).await;
+        let Words::Markdown(text) = &out.words else {
+            return said;
+        };
+        if !matches!(&said, Err(Failed::NotTaken(why)) if *why != NotTaken::Empty) {
+            return said;
+        }
+        let first = beginning(text);
+        let words = match first {
+            Some(first) => format!("{first}\n\n{}", words::REST_IN_TROUPE),
+            None => text.to_string(),
+        };
+        let mut cut = Out {
+            words: Words::Markdown(words.as_str().into()),
+            ..out.clone()
+        };
+        let mut said = self.try_to_say(talk, &cut).await;
+        if matches!(said, Err(Failed::NotTaken(_))) {
+            // Letter for letter there is nothing in it that it could refuse.
+            cut.words = Words::Exact(words.into());
+            said = self.try_to_say(talk, &cut).await;
+        }
+        let rest = Parcel::Text {
+            name: words::WHOLE_ANSWER.to_string(),
+            text: text.clone(),
+            answers: None,
+            silent: true,
+        };
+        match said {
+            Ok(Done::Sent(Some(message))) if first.is_some() => Ok(Done::GoesOn(message, rest)),
+            said => said,
+        }
+    }
+
+    async fn try_to_say(&self, talk: &Address, out: &Out) -> Result<Done, Failed> {
+        self.courier.fits(out).map_err(Failed::NotTaken)?;
+        sent(self.courier.send(talk, out).await)
+    }
+}
+
+/// The reader asks at least this often when there is a line.
+const WAIT_OF_READER_MS: i64 = 60 * 1000;
+
+fn sent(answer: Result<MessageRef, Failed>) -> Result<Done, Failed> {
+    match answer {
+        Ok(message) => Ok(Done::Sent(Some(message))),
+        // It is there, and only its number is not known.
+        Err(Failed::NotTaken(NotTaken::Unclear)) => Ok(Done::Sent(None)),
+        Err(failed) => Err(failed),
+    }
+}
+
+/// Whether it is from a group that keeps to itself by now. `None` when that
+/// cannot be told yet.
+fn is_hushed(about: &About, rooms: Option<&RoomsEngine>) -> Option<bool> {
+    let to = about.to.as_deref().map(To::of_key);
+    let Some(To::Group { id, .. }) = to else {
+        return Some(false);
+    };
+    let crew = rooms?.crew_now();
+    // Of one that is deleted nobody can tell any more.
+    Some(crew.group(&id).is_none_or(|group| group.keeps_to_itself))
+}
+
+/// The teammate who said it.
+fn whose(about: &About) -> Option<MemberId> {
+    let member = match To::of_key(about.to.as_deref()?) {
+        To::Member(id) => id,
+        To::Group { members, .. } => members.into_iter().next()?,
+    };
+    MemberId::parse(&member).ok()
+}
+
+#[cfg(test)]
+#[path = "outbox_tests.rs"]
+mod tests;
