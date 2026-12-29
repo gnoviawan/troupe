@@ -423,10 +423,9 @@ async function skills() {
     const about = await snapStill('skill-about')
     const toggle = { keyPrefix: 'crew-skill-switch-', text: 'Shelf labels' }
     const id = (await pollStill('its switch', toggle, 10_000)).key.slice(toggle.keyPrefix.length)
-    // Beside the switch, on the name.
-    await clickElement(
-      await pollWithin('its name', { key: `crew-skill-${id}` }, { text: 'Shelf labels' }, 10_000)
-    )
+    // The name, not the switch that is called the same.
+    const name = { role: 'text', text: 'Shelf labels' }
+    await clickElement(await pollWithin('its name', { key: `crew-skill-${id}` }, name, 10_000))
     await poll('the sheet', { key: 'crew-skill-sheet-dialog' }, 10_000)
     await pollStill('the menu of the skill', { key: 'crew-skill-more' }, 20_000)
     await clickKey('crew-skill-more')

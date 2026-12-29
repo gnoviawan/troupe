@@ -23,7 +23,9 @@ A shop owner reads these pages, not a developer. Every page of Crew, and every p
 | Remembered, Forgot, Forgotten, note | memory file, entry, diff, revert |
 | skill, step, "What to look out for" | playbook, procedure, workflow, prompt |
 | Teach, Learn from our work | train, auto-learn, self-improvement |
-| suggests, Keep it, No thanks | proposal, approve, dismiss |
+| suggests, Check it, Keep it, No thanks | proposal, review, approve, dismiss |
+| Do it like this from now on | save as a skill, set as default, remember this way |
+| not used yet, used 3 times, Earlier versions | usage, stats, revisions, changelog |
 | Learned, Changed, Taken back, Changed back, Learned again | saved skill, updated, reverted, restored |
 | Followed a skill, looking up how to do it | used a tool, invoked, loaded, crew_skill_read |
 | give a skill, a copy of their own, From Mia | share, duplicate, transfer, sync |
@@ -33,8 +35,19 @@ A shop owner reads these pages, not a developer. Every page of Crew, and every p
 | Bima's own idea, "Bima follows 20 skills already" | self-initiated, quota, tooManyOn |
 | Sending photo.png, Stop sending | uploading, transfer, cancel, abort |
 | No connection right now | offline, disconnected, link, socket |
-| job ("6 jobs run already") | turn, run, task, a free place |
-| round ("round 3 of 10"), keep going | turn, run, loop, iteration, attempt |
+| job ("6 jobs run already", "Five suppliers · 2 of 5") | turn, run, task, goal, project, a free place |
+| round ("round 3 of 10", "10 more rounds"), keep going | turn, run, loop, iteration, attempt, budget |
+| part of a job, "2 of 5" | item, subtask, milestone, percent, progress |
+| Done, Done · not checked, "1 is only Bima's word" | verified, unverified, proof, evidence, confidence |
+| Not done yet, Open | incomplete, pending, to do, remaining |
+| "Bima checks it once more", last check | verification, validation, review pass |
+| "What Bima did · 2 earlier rounds" | history, log, previous iterations |
+| goes on after your message | queued, deferred, preempted |
+| Bima is stuck, "3 rounds brought nothing new" | no progress, blocked, stalled |
+| It can't be done, Try anyway | failed, impossible, override |
+| "Bima looks again at 14:00", Look now | scheduled, polling, retry, resume |
+| Stop, Stop here, Stopped by you | cancel, abort, kill, end the run |
+| "Stands still at 4 of 5", "Left at 2 of 5" | halted, idle, declined, expired |
 
 - A name in place of a pronoun: "Mia is paused. Routines wait until you resume Mia."
 - No word that only we know: bytes, JSON, host, record, digest, hand-off, mode, npx, MCP, an error code. What a developer needs stands under "Details" or in Detailed.
