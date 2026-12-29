@@ -111,3 +111,19 @@ fn what_is_missing_is_named_in_the_order_of_the_fields() {
     put(&mut sheet, Field::Line(Part::LookOut, 0), &"x".repeat(MAX_LINE + 1));
     assert_eq!(field(&sheet), Some(Field::Line(Part::LookOut, 0)));
 }
+
+/// A change that Bima suggested closed, and the skill has none of its new lines.
+#[test]
+fn the_lines_of_a_suggestion_that_closed_are_not_the_persons() {
+    let mut suggested = words("Put the total on top.");
+    suggested["steps"][0] = json!({"text": "Take the list from the sheet Sales.", "by": "member"});
+    suggested["steps"][2] = json!({"text": "Put the total at the end.", "by": "member"});
+    let offer = serde_json::from_value(crate::crew::skill_offer("offer-1", &json!({"text": suggested}))).expect("a suggestion");
+    let mut sheet = SkillSheet::offered(1, "bima", &offer);
+    put(&mut sheet, Field::Name, "Invoices");
+    sheet.over_skill("invoices".into());
+    sheet.heard(host(3, "Put the total at the end."));
+    let mine: Vec<bool> = sheet.part(Part::Steps).iter().take(3).map(|row| sheet.mine(row)).collect();
+    // The third one is the person's line in the skill as it is now.
+    assert_eq!((sheet.filled(), mine), (true, vec![false, true, true]));
+}

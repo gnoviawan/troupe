@@ -254,13 +254,22 @@ impl SkillSheet {
         };
     }
 
+    /// The same for words that were typed over something else before. A line that the teammate wrote there
+    /// does not become the person's because it is not in `text`.
+    fn moved_over(&mut self, text: &CrewSkillText) {
+        let before = std::mem::take(&mut self.theirs);
+        self.over(text);
+        let all = text.steps.iter().chain(&text.look_out);
+        self.theirs.extend(before.into_iter().filter(|line| all.clone().all(|now| now.text != *line)));
+    }
+
     /// The host told the skill. What a person typed stays, and is asked about when the words under it
     /// are others now.
     pub fn heard(&mut self, detail: CrewSkillDetail) {
         self.read = Read::Done;
         let known = self.detail.as_ref().map(|known| known.skill.rev);
         if known.is_none() && self.was == Some(Was::Offer) {
-            self.over(&detail.text);
+            self.moved_over(&detail.text);
             // It has these words already.
             if self.filled() {
                 self.detail = Some(detail);
@@ -299,8 +308,7 @@ impl SkillSheet {
 
     /// What was typed over is not there any more. The words stay, as a new skill.
     pub fn went(&mut self, was: Was) {
-        let SkillSheet { opened, theirs, .. } = SkillSheet::new(0, "", Of::New);
-        (self.opened, self.theirs) = (opened, theirs);
+        self.opened = SkillSheet::new(0, "", Of::New).opened;
         (self.of, self.was, self.versions) = (Of::New, Some(was), false);
         (self.detail, self.newer, self.sent, self.fault) = (None, None, None, None);
         self.read = Read::Done;
@@ -327,7 +335,7 @@ impl SkillSheet {
     /// What is typed stays, over the host's newer words.
     pub fn keep_mine(&mut self) {
         if let Some(newer) = self.newer.take() {
-            self.over(&newer.text);
+            self.moved_over(&newer.text);
             self.detail = Some(newer);
             self.fault = None;
         }
