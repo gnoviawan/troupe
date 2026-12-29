@@ -22,6 +22,7 @@ import java.util.Base64
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.math.abs
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -143,11 +144,6 @@ class ProjectTileTest {
             "the same within not()" to svg("<style>rect:not(a ${"g ".repeat(20)}rect){fill:#000}</style>" + "<g>".repeat(40) + rect + "</g>".repeat(40)),
             "a query that swallows the start of a comment" to
                 svg("<title>@media prefers-color-scheme:dark <!-- {</title>" + "<g>".repeat(40) + "<style>a ${"g ".repeat(20)}rect{fill:#000}</style>$rect" + "</g>".repeat(40) + "<title>--></title>"),
-            "tags in UTF-7" to data(
-                "image/svg+xml",
-                ("<?xml version='1.0' encoding='UTF-7'?><svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'>" + "+ADw-g+AD4-".repeat(40) +
-                    "+ADw-style+AD4-a ${"g ".repeat(20)}rect{fill:#000}+ADw-/style+AD4-$rect" + "+ADw-/g+AD4-".repeat(40) + "</svg>").toByteArray(),
-            ),
             "a picture in UTF-16" to data(
                 "image/svg+xml",
                 "<?xml version='1.0' encoding='UTF-16BE'?>".toByteArray() +
@@ -168,6 +164,19 @@ class ProjectTileTest {
         val end = AtomicReference("still busy")
         thread(isDaemon = true) { end.set(if (drawIcon(icon, 96, TroupeColors.Dark) == null) "letter" else "drawn") }.join(8_000)
         return end.get()
+    }
+
+    /** The declaration goes before anything is read, so what would be forty groups and a slow rule in UTF-7 is text that no one draws. */
+    @Test
+    fun tagsInAnotherEncodingAreOnlyWords() {
+        fun file(words: String) = data(
+            "image/svg+xml",
+            ("<?xml version='1.0' encoding='UTF-7'?><svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'>$words<rect width='32' height='16' fill='#ff6600'/></svg>").toByteArray(),
+        )
+        val words = "+ADw-g+AD4-".repeat(40) + "+ADw-style+AD4-a ${"g ".repeat(20)}rect{fill:#000}+ADw-/style+AD4-"
+        assertEquals("drawn", outcome(file(words)))
+        fun pixels(icon: String) = drawIcon(icon, 96, TroupeColors.Dark)!!.image.toPixelMap().buffer
+        assertArrayEquals(pixels(file("")), pixels(file(words)))
     }
 
     @Test
