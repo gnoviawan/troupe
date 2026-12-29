@@ -7,7 +7,7 @@ use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, WsError, WsRequestType, WsWatchName};
 
-use crate::crew::about_state::AboutTab;
+use crate::crew::about_state::{AboutTab, MemoryStatus};
 use crate::crew::{group_silent_scene, remembered_change as change};
 use crate::crew_about_tests::about;
 use crate::crew_groups_tests::{live, page, says, tells};
@@ -322,6 +322,21 @@ fn on_a_phone_use_everywhere_stands_under_the_words() {
     let rt = drawn(crew::memory_kept_scene, DESKTOP);
     let (words, button) = (rect(&rt, "crew-memory-from-note-0"), rect(&rt, "crew-memory-everywhere-note-0"));
     assert!(button[0] >= words[0] + words[2], "a desktop has room for both");
+}
+
+/// Of a list that is too long the host changes no line, but this changes none.
+#[test]
+fn a_note_in_a_list_that_is_too_long_can_count_everywhere() {
+    fn too_long(s: &mut State) {
+        crew::memory_kept_scene(s);
+        let MemoryStatus::Ready(view) = &mut s.crew_ui.memory.status else { panic!("the notes") };
+        view.truncated = true;
+    }
+    let mut rt = drawn(too_long, DESKTOP);
+    tap(&mut rt, "crew-memory-remove-note-0");
+    assert!(calls(&rt.state, "crew_member_memory_remove").is_empty());
+    tap(&mut rt, "crew-memory-everywhere-note-0");
+    assert_eq!(calls(&rt.state, "crew_member_memory_everywhere").len(), 1);
 }
 
 #[test]

@@ -303,3 +303,18 @@ async fn a_line_that_is_cut_is_not_told_as_if_nobody_knew_it() {
     let own = ana.told("own");
     assert!(own.contains("xxxx") && !own.contains("secret plan"));
 }
+
+#[tokio::test]
+async fn a_note_of_a_file_that_is_too_long_can_count_everywhere() {
+    let ana = private_shop();
+    let long = format!("- {}\n", "x".repeat(crate::crew::memory::MAX_MEMORY_BYTES));
+    ana.writes(&long);
+    ana.turn("in-shop", "crew-1", &format!("{long}{FRIDAY}"))
+        .await;
+    assert!(!ana.told("own").contains("Fridays"));
+    let text = "Invoices go out on Fridays";
+    let view = ana.store.note_everywhere("ana", "inv", text).unwrap();
+    assert!(view.truncated);
+    assert!(ana.told("own").contains("Fridays"));
+    assert_eq!(ana.reads(), format!("{long}{FRIDAY}"));
+}
