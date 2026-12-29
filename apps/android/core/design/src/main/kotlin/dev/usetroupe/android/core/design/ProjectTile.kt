@@ -111,13 +111,17 @@ private class Drawn(val picture: ProjectPicture?)
 /** The icons drawn last, so a list that opens again has them in its first frame. */
 private val drawnIcons = LruCache<PictureOf, Drawn>(64)
 
+/** A bad icon can take its full time, and the connection to the computer needs threads too. */
+private val drawing = Dispatchers.Default.limitedParallelism(2)
+
 @Composable
 private fun projectPicture(icon: String?, size: Dp): ProjectPicture? {
     if (icon == null) return null
     val colors = TroupeTheme.colors
     val key = PictureOf(icon, with(LocalDensity.current) { size.roundToPx() }, colors.isDark)
     val drawn by produceState(drawnIcons[key], key) {
-        value = drawnIcons[key] ?: Drawn(withContext(Dispatchers.Default) { drawIcon(icon, key.px, colors) }).also { drawnIcons.put(key, it) }
+        // Kept from in there: a list that closes in between would forget what it cost.
+        value = drawnIcons[key] ?: withContext(drawing) { drawnIcons[key] ?: Drawn(drawIcon(icon, key.px, colors)).also { drawnIcons.put(key, it) } }
     }
     return drawn?.picture
 }

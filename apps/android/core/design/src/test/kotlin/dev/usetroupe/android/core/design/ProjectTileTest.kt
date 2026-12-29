@@ -141,6 +141,21 @@ class ProjectTileTest {
             "clips of clips" to svg("<clipPath id='c40'>$rect</clipPath>" + levels.joinToString("") { "<clipPath id='c$it'>" + "<rect width='32' height='32' clip-path='url(#c${it + 1})'/>".repeat(2) + "</clipPath>" } + "<g clip-path='url(#c0)'>$rect</g>"),
             "a rule that fits in every way but the last" to svg("<style>a ${"g ".repeat(20)}rect{fill:#000}</style>" + "<g>".repeat(40) + rect + "</g>".repeat(40)),
             "the same within not()" to svg("<style>rect:not(a ${"g ".repeat(20)}rect){fill:#000}</style>" + "<g>".repeat(40) + rect + "</g>".repeat(40)),
+            "a query that swallows the start of a comment" to
+                svg("<title>@media prefers-color-scheme:dark <!-- {</title>" + "<g>".repeat(40) + "<style>a ${"g ".repeat(20)}rect{fill:#000}</style>$rect" + "</g>".repeat(40) + "<title>--></title>"),
+            "tags in UTF-7" to data(
+                "image/svg+xml",
+                ("<?xml version='1.0' encoding='UTF-7'?><svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'>" + "+ADw-g+AD4-".repeat(40) +
+                    "+ADw-style+AD4-a ${"g ".repeat(20)}rect{fill:#000}+ADw-/style+AD4-$rect" + "+ADw-/g+AD4-".repeat(40) + "</svg>").toByteArray(),
+            ),
+            "a picture in UTF-16" to data(
+                "image/svg+xml",
+                "<?xml version='1.0' encoding='UTF-16BE'?>".toByteArray() +
+                    "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' viewBox='0 0 32 32'><image width='32' height='32' xlink:href='$orange64'/>$rect</svg>".toByteArray(Charsets.UTF_16BE),
+            ),
+            "a picture under another prefix" to
+                svg("<s:image xmlns:s='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='32' height='32' xlink:href='$orange64'/>$rect"),
+            "a rule for the one beside it" to svg("<style>g+rect{fill:#000}</style>$rect"),
             "too long a file" to svg(rect + " ".repeat(70_000)),
             "a sheet of queries without an end" to svg("<style>${"@media ".repeat(9_000)}</style>"),
         )
@@ -161,6 +176,12 @@ class ProjectTileTest {
         val icons = mapOf(
             "a clip" to svg("<clipPath id='c'><use href='#r'/></clipPath><defs><rect id='r' width='32' height='32'/></defs><g clip-path='url(#c)'>$rect</g>"),
             "a pattern" to svg("<pattern id='p' width='8' height='8' patternUnits='userSpaceOnUse'>$rect</pattern><rect width='32' height='32' fill='url(#p)'/>"),
+            "a name with a plus beside a style" to svg("<title>C++</title><style>rect{fill:#ff6600}</style><rect width='32' height='32'/>"),
+            "a declaration and a doctype" to data(
+                "image/svg+xml",
+                ("<?xml version='1.0' encoding='UTF-8'?><!-- made by hand --><!DOCTYPE svg PUBLIC '-//W3C//DTD SVG 1.1//EN' 'http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd'>" +
+                    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'>$rect</svg>").toByteArray(),
+            ),
             "a rule for a shape in a group" to svg("<style>/* mark */ .a > g rect{fill:#ff6600}</style><g class='a'><g><rect width='32' height='32'/></g></g>"),
         )
         assertEquals(emptyMap<String, String>(), icons.mapValues { (_, icon) -> outcome(icon) }.filterValues { it != "drawn" })
