@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use super::sentence::sentence_with;
 use super::words::{own_words, says_something, typed, CUT};
 use super::CrewStore;
-use crate::crew::follow_up::EDIT_TURN;
+use crate::crew::follow_up::{is_check, request_of};
 
 /// The messages of one turn.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -292,10 +292,17 @@ impl CrewStore {
         drop(chats);
         // The turn of an edited draft says that nobody wrote for it: half of it
         // are words of the host.
-        let edited = turn.and_then(|turn| turn.strip_prefix(EDIT_TURN));
-        let edit = edited.and_then(|request| self.requests.edit_of(request));
-        let edit = edit.map(|edit| own_words(&edit));
-        self.known.begins(chat, goes_on, said.or(edit.as_deref()));
+        let request = turn.and_then(request_of);
+        if turn.is_some_and(is_check) {
+            // All of it are, and what the user wrote before still counts.
+            self.known.begins(chat, true, None);
+            let ids = request.map(|request| self.requests.looked_at_with(request));
+            self.known.looks_again(chat, &ids.unwrap_or_default());
+        } else {
+            let edit = request.and_then(|request| self.requests.edit_of(request));
+            let edit = edit.map(|edit| own_words(&edit));
+            self.known.begins(chat, goes_on, said.or(edit.as_deref()));
+        }
         Answering {
             store: Arc::clone(self),
             chat: chat.to_string(),

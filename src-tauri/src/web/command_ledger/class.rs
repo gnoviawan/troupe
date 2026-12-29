@@ -119,6 +119,7 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     // The reply lists the pending requests with their drafts, which must not
     // outlive them.
     ("crew_request_edit", CommandClass::command(Replay::ReceiptOnly)),
+    ("crew_request_check", CommandClass::command(Replay::ReceiptOnly)),
     ("crew_rule_set_enabled", CommandClass::command(Replay::Payload)),
     ("crew_rule_delete", CommandClass::command(Replay::Payload)),
     ("crew_rule_from_request", CommandClass::command(Replay::Payload)),
@@ -450,7 +451,7 @@ fn identifying_fields(request_type: &str) -> &'static [&'static str] {
             &["agentId", "sessionId", "cwd", "projectId"]
         }
         "record_agent_switch" => &["sessionId", "fromConfigId", "toConfigId", "newSessionId"],
-        "crew_request_edit" | "crew_rule_from_request" => &["requestId"],
+        "crew_request_edit" | "crew_request_check" | "crew_rule_from_request" => &["requestId"],
         "crew_rule_set_enabled" | "crew_rule_delete" => &["ruleId"],
         "crew_rule_offer_answer" => &["offerId", "answer"],
         "crew_routine_save" => &["memberId", "routineId", "baseRevision"],

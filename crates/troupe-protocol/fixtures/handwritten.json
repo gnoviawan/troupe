@@ -3109,6 +3109,20 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_request_check",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_approvals.rs",
+    "frame": {
+      "id": "req-crew_request_check",
+      "type": "crew_request_check",
+      "payload": {
+        "requestId": "approval-one"
+      },
+      "command_id": "cmd-crew_request_check"
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_rules",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_approvals.rs",
@@ -3192,6 +3206,19 @@
     "source": "src-tauri/src/web/ws/crew_approvals.rs",
     "frame": {
       "id": "req-crew_request_edit",
+      "ok": true,
+      "payload": {
+        "requests": []
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_request_check",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_approvals.rs",
+    "frame": {
+      "id": "req-crew_request_check",
       "ok": true,
       "payload": {
         "requests": []

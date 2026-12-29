@@ -162,6 +162,12 @@ async fn an_edited_draft_of_a_groups_turn_hands_nothing_off() {
     let refused = host.may_ana_ask_ben_in(&group_chat).unwrap_err();
     assert_eq!(refused, REFUSED);
     release(&mut ends);
+    // Nor does a member that looks again at a request of it.
+    host.goes_on_in(&group_chat, "ana", "crew-edit-perm-group~5")
+        .await;
+    let refused = host.may_ana_ask_ben_in(&group_chat).unwrap_err();
+    assert_eq!(refused, REFUSED);
+    release(&mut ends);
     // The request is gone, so nobody knows whose draft it was.
     host.ana_runs("crew-edit-gone").await;
     assert_eq!(host.may_ana_ask_ben().unwrap_err(), "no_turn");

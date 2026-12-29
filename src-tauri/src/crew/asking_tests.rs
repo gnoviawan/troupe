@@ -1203,7 +1203,7 @@ fn accept_edit(store: &CrewStore, id: &str, chat: &SessionId) {
     store.requests.insert(request).unwrap();
     let no = Some("no".to_string());
     store.requests.answer(id, no, None, Some("Hi")).unwrap();
-    assert!(store.requests.is_edit_queued(id));
+    assert_eq!(follow_up(store, id), "queued");
 }
 
 /// Wait until the edit of `id` is given up, and for as long as several more
@@ -1216,7 +1216,7 @@ async fn edit_is_given_up(store: &CrewStore, id: &str) {
 
 async fn edit_is_settled(store: &CrewStore, id: &str) {
     let began = std::time::Instant::now();
-    while store.requests.is_edit_queued(id) {
+    while follow_up(store, id) == "queued" {
         assert!(began.elapsed() < Duration::from_secs(10), "still queued");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }

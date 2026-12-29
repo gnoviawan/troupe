@@ -10,8 +10,8 @@ use serde_json::Value;
 
 use super::known::Known;
 use super::{
-    amounts, parts, says, Address, AddressKind, Almost, FindingAbout, FindingKind, Found, Heard,
-    Likeness, Link, Parts, Strange, Taught,
+    again, amounts, parts, says, Address, AddressKind, Again, Almost, FindingAbout, FindingKind,
+    Found, Heard, Likeness, Link, Parts, Strange, Taught,
 };
 use crate::crew::requests::ApprovalRequest;
 use crate::crew::store::now_ms;
@@ -120,6 +120,10 @@ fn find(
     });
     let sources = sources.collect();
     let (findings, more) = says::findings(&strange, who);
+    let looked_at = known.looked_at(chat);
+    let is_left = |one: &&Strange| !looked_at.contains(&again::id_of(one));
+    let again = Again::of(strange.iter().filter(is_left));
+    let has_looked = !strange.is_empty() && again.is_empty();
     let Parts {
         to,
         people,
@@ -136,6 +140,8 @@ fn find(
         more,
         people,
         taught: Arc::new(Taught { addresses, sources }),
+        again,
+        looked_again: has_looked.then(|| says::looked_again(who, strange.len())),
     })
 }
 
