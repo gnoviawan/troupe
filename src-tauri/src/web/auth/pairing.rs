@@ -776,6 +776,7 @@ pub(crate) fn device_notice(
         created,
         excluded_device: Some(device.id.clone()),
         permission: None,
+        end: Default::default(),
     }
 }
 

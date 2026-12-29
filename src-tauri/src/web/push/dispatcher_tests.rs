@@ -160,6 +160,7 @@ fn make_event(id: &str, kind: Kind, chat: Option<&str>, created: u64) -> Event {
         created,
         excluded_device: None,
         permission: None,
+        end: Default::default(),
     }
 }
 
@@ -220,6 +221,7 @@ async fn four_event_kinds_send_once_to_each_eligible_device() {
         created: 10_000,
         excluded_device: Some("new-admin".to_string()),
         permission: None,
+        end: Default::default(),
     });
 
     assert_eq!(dispatcher.process_due().await, 10);
@@ -583,6 +585,7 @@ async fn hide_content_payload_sent_equals_literal_json_without_chat_title() {
         created: 10_000,
         excluded_device: None,
         permission: None,
+        end: Default::default(),
     });
     assert_eq!(dispatcher.process_due().await, 1);
     let sent = sender.sent();
@@ -656,8 +659,19 @@ async fn a_turn_without_words_is_told_by_what_it_made_once_that_is_known() {
     assert_eq!(dispatcher.process_due().await, 0);
     clock.advance(100);
     assert_eq!(dispatcher.process_due().await, 2);
-    let bodies = said().into_iter().map(|(_, body)| body);
-    assert!(bodies.filter(|body| body == "Agent finished").count() == 1);
+    let bodies: Vec<String> = said().into_iter().map(|(_, body)| body).collect();
+    // Nobody knows yet that it made nothing.
+    assert_eq!(bodies.iter().filter(|body| *body == "Mia is done.").count(), 2);
+
+    // The words are looked up when the push goes.
+    let words = "# Done\n\nThe *invoice* is paid.";
+    drop(crate::crew::made::looks_for_test(&crew, MIA, MIA, "turn-3", words));
+    dispatcher.enqueue(make_event("turn-3", Kind::TurnFinished, Some(MIA), 12_200));
+    assert_eq!(dispatcher.process_due().await, 2);
+    let bodies: Vec<String> = said().into_iter().map(|(_, body)| body).collect();
+    for answer in ["Done: The invoice is paid.", "Mia answered."] {
+        assert_eq!(bodies.iter().filter(|body| *body == answer).count(), 1);
+    }
 }
 
 #[tokio::test]
@@ -687,6 +701,7 @@ async fn oversized_visible_payload_stays_within_3072_bytes() {
         created: 10_000,
         excluded_device: None,
         permission: None,
+        end: Default::default(),
     });
     assert_eq!(dispatcher.process_due().await, 1);
     let sent = sender.sent();
@@ -976,6 +991,7 @@ async fn queued_jobs_never_carry_oversized_chat_title_and_short_payload_is_uncha
         created: 10_000,
         excluded_device: None,
         permission: None,
+        end: Default::default(),
     });
 
     // Short title via event conversion -> payload matches exact expected JSON.
@@ -1047,10 +1063,12 @@ async fn permission_pushes_carry_per_device_answer_actions_only_when_the_device_
         excluded_device: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Run tests".to_string()),
+            is_as_written: true,
             allow_once: Some("allow-1".to_string()),
             reject_once: Some("reject-1".to_string()),
             look_first: None,
         }),
+        end: Default::default(),
     });
 
     assert_eq!(dispatcher.process_due().await, 3);
@@ -1106,10 +1124,12 @@ async fn view_only_policy_sends_the_permission_push_without_answer_actions() {
         excluded_device: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Run tests".to_string()),
+            is_as_written: true,
             allow_once: Some("allow-1".to_string()),
             reject_once: Some("reject-1".to_string()),
             look_first: None,
         }),
+        end: Default::default(),
     });
 
     assert_eq!(dispatcher.process_due().await, 1);
@@ -1146,10 +1166,12 @@ async fn a_subscription_on_an_origin_this_host_does_not_serve_gets_no_answer_act
         excluded_device: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Run tests".to_string()),
+            is_as_written: true,
             allow_once: Some("allow-1".to_string()),
             reject_once: Some("reject-1".to_string()),
             look_first: None,
         }),
+        end: Default::default(),
     });
     assert_eq!(dispatcher.process_due().await, 1);
     let payload: serde_json::Value = serde_json::from_slice(&sender.sent()[0].payload).unwrap();
@@ -1183,10 +1205,12 @@ async fn a_host_ticket_push_has_no_answer_actions() {
         excluded_device: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Open a page".to_string()),
+            is_as_written: true,
             allow_once: Some("allow-1".to_string()),
             reject_once: Some("reject-1".to_string()),
             look_first: None,
         }),
+        end: Default::default(),
     });
     assert_eq!(dispatcher.process_due().await, 1);
     let payload: serde_json::Value = serde_json::from_slice(&sender.sent()[0].payload).unwrap();
@@ -1221,10 +1245,12 @@ async fn hidden_content_offers_reject_without_approve() {
         excluded_device: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Run tests".to_string()),
+            is_as_written: true,
             allow_once: Some("allow-1".to_string()),
             reject_once: Some("reject-1".to_string()),
             look_first: None,
         }),
+        end: Default::default(),
     });
     assert_eq!(dispatcher.process_due().await, 1);
     let payload: serde_json::Value = serde_json::from_slice(&sender.sent()[0].payload).unwrap();

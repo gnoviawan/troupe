@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use troupe_protocol::ws::{CrewMadeFile, CrewMadeItem, CrewMadeItems, CrewMadeKind as Kind, CrewMadeLooked, CrewMadeState as Is};
 
+use crate::crew_notice_words::{self as notices, Says};
 use crate::crew_remembered::stands_under;
 use crate::crew_sources::Source;
 use crate::crew_viewer::{Shown, opens_in_own_app};
@@ -206,6 +207,27 @@ pub struct Row {
     pub edited: bool,
 }
 
+/// What a notification says of an answer without words that made `rows`: "Mia made invoice-0412.pdf".
+/// The computer says the same in its push. None when none of them is there any more.
+#[must_use]
+pub fn in_notice(who: &str, rows: &[Row]) -> Option<Says> {
+    let mut there: Vec<&Row> = rows.iter().filter(|row| row.file.state != Is::Gone).collect();
+    // In the order they were made, and what the host made one row of last.
+    there.sort_by_key(|row| (row.file.kind == Kind::List, row.file.from.at));
+    let names: Vec<String> = there.iter().map(|row| called(&row.file)).collect();
+    let is_many = |file: &CrewMadeFile| matches!(file.kind, Kind::Folder | Kind::List);
+    let files = there.iter().map(|row| if is_many(&row.file) { row.file.count.unwrap_or(1) as usize } else { 1 }).sum();
+    notices::made(who, &names, files, there.iter().all(|row| row.edited))
+}
+
+/// [`title`], where a folder also says how much is in it.
+fn called(file: &CrewMadeFile) -> String {
+    match (file.kind, file.count) {
+        (Kind::Folder, Some(count)) => notices::many(count, Some(&file.name)),
+        _ => title(file),
+    }
+}
+
 /// How many of `rows` show before a press, and how many files wait behind it. A list that the host
 /// made of the rest has its own row.
 #[must_use]
@@ -304,8 +326,7 @@ pub enum Room {
 #[must_use]
 pub fn title(file: &CrewMadeFile) -> String {
     match (file.kind, file.count) {
-        (Kind::List, Some(1)) => "1 more file".to_owned(),
-        (Kind::List, Some(count)) => format!("{count} more files"),
+        (Kind::List, Some(count)) => notices::many(count, None),
         (Kind::List, None) => "More files".to_owned(),
         _ => file.name.clone(),
     }

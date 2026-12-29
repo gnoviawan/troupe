@@ -86,6 +86,8 @@ pub struct NotifyUi {
     /// Waiting requests the approvals ledger pinged for (`crew::notices`): the chat notifier
     /// stays quiet about them when their chat loads.
     pub(crate) ledger_pinged: BTreeSet<String>,
+    /// Notices of the crew that wait for what they say (`crew::notices`), each until when at most.
+    pub(crate) crew_waits: Vec<(chat::Event, f64)>,
     /// The shell's last answer about the system permission; none before it answers.
     pub(crate) permission: Option<Permission>,
     /// Reads up to this one are answered or out of date.
@@ -108,6 +110,7 @@ impl Default for NotifyUi {
             pending_terminal: None,
             clicks: Rc::default(),
             ledger_pinged: BTreeSet::new(),
+            crew_waits: Vec::new(),
             permission: None,
             permission_heard: 0,
             #[cfg(test)]
@@ -269,7 +272,18 @@ impl State {
         }
         changed |= self.show_pending_terminal();
 
-        let snapshot = chat::snapshot(&self.session.chat.acp, self.watched_chat(), self.notifies_finished(), self.notifies_needs_you());
+        let mut snapshot = chat::snapshot(&self.session.chat.acp, self.watched_chat(), self.notifies_finished(), self.notifies_needs_you());
+        for (chat, session) in &mut snapshot.sessions {
+            if self.crew.seat(chat).is_none_or(|seat| seat.member.is_none()) {
+                continue;
+            }
+            let acp = &self.session.chat.acp;
+            session.tells_failure = true;
+            session.turn_end_seq += acp.unnoted_ends(chat);
+            if acp.last_failure(chat).is_some() {
+                session.stop_reason = Some("error".to_owned());
+            }
+        }
         let step = self.notify.chat.step(snapshot, now);
         if !step.deferred.is_empty() {
             log::info!("[notify] {} chat finished ping(s) deferred: a background command runs", step.deferred.len());
@@ -283,16 +297,23 @@ impl State {
             if self.crew_keeps_quiet(&event) || self.crew_job_tells(&event, now) {
                 continue;
             }
-            self.tell_of_chat(&event);
+            if !self.crew_notice_waits(&event, now) {
+                self.tell_of_chat(&event);
+            }
         }
         for event in self.crew_ends_due(now) {
+            if !self.crew_notice_waits(&event, now) {
+                self.tell_of_chat(&event);
+            }
+        }
+        for event in self.crew_waits_due(now) {
             self.tell_of_chat(&event);
         }
 
         for terminal_id in self.notify.idle.take_quiet(now) {
             self.terminal_went_quiet(&terminal_id);
         }
-        let next = [self.notify.chat.next_due(), self.notify.idle.next_due(), self.crew_ends_next()];
+        let next = [self.notify.chat.next_due(), self.notify.idle.next_due(), self.crew_ends_next(), self.crew_waits_next()];
         (changed, next.into_iter().flatten().reduce(f64::min))
     }
 
@@ -314,6 +335,9 @@ impl State {
     }
 
     fn tell_of_chat(&mut self, event: &chat::Event) {
+        if let Some(notice) = self.crew_notice(event) {
+            return self.post_notice(notice);
+        }
         let session_id = event.session_id();
         let session = self.session.chat.acp.sessions.get(session_id);
         let project = session

@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use troupe_crew_words::secrets::TOKEN_PREFIXES;
 use troupe_crew_words::talks::Talk;
 
 use super::harmless::{is_plain_argument, known_tool, only_reads, FileArguments, KnownTool};
@@ -386,12 +387,6 @@ fn secret_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     ["token", "secret", "password", "passwd", "key", "auth", "credential", "signature", "session"].iter().any(|s| name.contains(s))
 }
-
-/// How well-known credentials start.
-pub(super) const TOKEN_PREFIXES: [&str; 22] = [
-    "sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "xox", "glpat-", "AKIA", "ASIA",
-    "AIza", "eyJ", "SG.", "ya29.", "npm_", "hf_", "whsec_", "shpat_",
-];
 
 fn looks_like_token(word: &str) -> bool {
     let word = word.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>'));

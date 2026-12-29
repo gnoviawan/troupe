@@ -61,6 +61,13 @@ pub fn arguments<'a>(tool: Option<&str>, raw: &'a Map<String, Value>) -> Option<
     if named.is_some() && named.as_deref() == tool { raw.get("arguments")?.as_object() } else { Some(raw) }
 }
 
+/// Whether a title is a tool's own name and no more, as `mcp__gmail__send_reply` is. A file can have the
+/// same sign in its name: "Edit src/__init__.py".
+#[must_use]
+pub fn is_tool_name(title: &str) -> bool {
+    title.contains("__") && title.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
+}
+
 pub fn runs_commands(tool: &str) -> bool {
     matches!(tool.to_lowercase().as_str(), "bash" | "shell" | "terminal" | "powershell" | "exec" | "exec_command")
 }
@@ -76,4 +83,34 @@ pub fn plain_label(label: &str) -> String {
     let tool = label.split_once(": ").map_or(label, |(_, tool)| tool);
     let is_name = tool.contains('_') && !tool.contains(char::is_whitespace);
     if is_name { plain_tool(tool) } else { label.to_owned() }
+}
+
+/// The lowercase words of an identifier: `sendDirectMessage`,
+/// `send-direct-message` and `SEND_DIRECT_MESSAGE` all give
+/// `send`, `direct`, `message`. Digits are words of their own.
+#[must_use]
+pub fn word_parts(name: &str) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    let mut part = String::new();
+    let mut previous: Option<char> = None;
+    let mut chars = name.chars().peekable();
+    while let Some(c) = chars.next() {
+        let starts_word = previous.is_some_and(|before| {
+            (c.is_uppercase()
+                && (before.is_lowercase()
+                    || (before.is_uppercase() && chars.peek().is_some_and(|next| next.is_lowercase()))))
+                || c.is_numeric() != before.is_numeric()
+        });
+        if (starts_word || !c.is_alphanumeric()) && !part.is_empty() {
+            parts.push(std::mem::take(&mut part));
+        }
+        if c.is_alphanumeric() {
+            part.extend(c.to_lowercase());
+            previous = Some(c);
+        } else {
+            previous = None;
+        }
+    }
+    if !part.is_empty() { parts.push(part); }
+    parts
 }

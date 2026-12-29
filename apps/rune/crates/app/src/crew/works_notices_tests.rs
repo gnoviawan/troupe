@@ -9,8 +9,10 @@ use crate::State;
 use crate::crew::works_group_scenes::{group_until_hand_offs_scene, of_group};
 use crate::crew::works_scenes::{CHAT, at_work, job, talk, works};
 
-const FINISHED: &str = "Bima — finished";
-const QUESTION: &str = "Bima — has a question";
+const FINISHED: &str = "Finished “Five suppliers for Gayo beans”";
+const QUESTION: &str = "Has a question about “Five suppliers for Gayo beans”: Which size?";
+/// An answer that is no part of the job. He says nothing in these tests.
+const ANSWERED: &str = "Bima is done.";
 
 /// What the computer says of Bima's chat.
 fn says(s: &mut State, event: Value) {
@@ -143,7 +145,7 @@ fn the_end_is_told_once_in_whatever_order_it_is_heard() {
 
     // What he answers after that is told as ever.
     answers(&mut s, "u2", 3.0);
-    assert_eq!(bodies(&s), [FINISHED; 2]);
+    assert_eq!(bodies(&s), [FINISHED, ANSWERED]);
 
     // The link was away for two rounds, and the word of the job is the first that comes.
     let mut s = away();
@@ -186,7 +188,7 @@ fn the_answer_to_his_question_waits_for_what_it_did_to_the_job() {
     assert_eq!(bodies(&s).len(), 1);
     s.notify_tick(5.0 + WORD, true);
     s.notify_tick(30.0, true);
-    assert_eq!(bodies(&s), [QUESTION, FINISHED], "nobody said anything of the job");
+    assert_eq!(bodies(&s), [QUESTION, ANSWERED], "nobody said anything of the job");
 
     // In the answer he says that he goes on, so the question is gone before the answer is over.
     let mut s = stands(asks());
@@ -214,7 +216,7 @@ fn an_answer_that_leaves_the_job_as_it_was_is_told() {
     assert!(bodies(&s).is_empty(), "the job may tell more");
     hears(&mut s, waits(41, two_o_clock));
     s.notify_tick(5.1, true);
-    assert_eq!(bodies(&s), [FINISHED]);
+    assert_eq!(bodies(&s), [ANSWERED]);
 
     // The word of the job is here before the end of the answer.
     begins(&mut s, "u3");
@@ -222,12 +224,12 @@ fn an_answer_that_leaves_the_job_as_it_was_is_told() {
     ends(&mut s, "u3");
     s.notify_tick(10.0, true);
     s.notify_tick(10.0 + WORD, true);
-    assert_eq!(bodies(&s), [FINISHED; 2]);
+    assert_eq!(bodies(&s), [ANSWERED; 2]);
 
     answers(&mut s, "u4", 20.0);
     hears(&mut s, waits(43, two_o_clock + 60_000));
     s.notify_tick(30.0, true);
-    assert_eq!(bodies(&s), [FINISHED; 2], "the job waits longer for it, and tells later");
+    assert_eq!(bodies(&s), [ANSWERED; 2], "the job waits longer for it, and tells later");
 }
 
 #[test]
@@ -244,11 +246,11 @@ fn what_a_paused_teammate_answers_is_told_once() {
     hears(&mut s, at_work(&after(3, json!({ "rev": 8, "phase": null }))));
     s.notify_tick(5.1, true);
     s.notify_tick(30.0, true);
-    assert_eq!(bodies(&s), [FINISHED], "no round follows that could tell more");
+    assert_eq!(bodies(&s), [ANSWERED], "no round follows that could tell more");
     pause(&mut s, false);
     answers(&mut s, "u3", 40.0);
     s.notify_tick(60.0, true);
-    assert_eq!(bodies(&s), [FINISHED], "the next round follows, and the job tells at its end");
+    assert_eq!(bodies(&s), [ANSWERED], "the next round follows, and the job tells at its end");
 
     let mut s = paused();
     hears(&mut s, done());
@@ -294,7 +296,7 @@ fn the_answer_to_a_message_that_waited_in_the_app_is_told_beside_the_job() {
     assert_eq!(bodies(&s), [FINISHED], "the job");
     ends(&mut s, "u2");
     s.notify_tick(5.0, true);
-    assert_eq!(bodies(&s), [FINISHED; 2], "and the answer");
+    assert_eq!(bodies(&s), [FINISHED, ANSWERED], "and the answer");
 }
 
 #[test]
@@ -315,9 +317,9 @@ fn a_job_in_a_group_is_told_with_its_group() {
         s.push.hide_content = false;
         show(&mut s);
         hears(&mut s, of_group(&json!({ "rev": 40, "state": "ended", "why": "done" })));
-        s.notify.sent.iter().map(|notice| notice.body.clone()).collect::<Vec<_>>()
+        s.notify.sent.iter().map(|notice| notice.title.clone()).collect::<Vec<_>>()
     };
-    assert_eq!(told(|s| s.open_crew_page(CrewPage::Schedule)), ["Bima in Shop team — finished"]);
+    assert_eq!(told(|s| s.open_crew_page(CrewPage::Schedule)), ["Bima in Shop team"]);
     assert!(told(|_| {}).is_empty(), "the group is on screen");
     assert_eq!(told(|s| s.notify.focused = false).len(), 1, "in a window nobody looks at");
 }
