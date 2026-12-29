@@ -43,6 +43,8 @@ fn a_turn() -> Turn {
         said: None,
         max_wait: Duration::from_secs(10),
         still_wanted: None,
+        from_phone: None,
+        on_taken: None,
     }
 }
 

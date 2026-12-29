@@ -81,6 +81,8 @@ pub async fn ask(
         said: None,
         max_wait,
         still_wanted: None,
+        from_phone: None,
+        on_taken: None,
     };
     store.user_wrote(sentence, "");
     let never = CancellationToken::new();
@@ -137,6 +139,8 @@ impl HostMemberChats {
             said: None,
             max_wait: ROUTINE_BUSY_WAIT,
             still_wanted: None,
+            from_phone: None,
+            on_taken: None,
         };
         let started = start(
             &self.acp,

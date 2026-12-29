@@ -94,6 +94,9 @@ impl CannotAsk {
             Some(AsksFor::Alone) => {
                 format!("{member} asks first in work it starts by itself, so this was not sent")
             }
+            Some(AsksFor::Phone) => format!(
+                "{member} asks first in work that you wrote on your phone, so this was not sent"
+            ),
             Some(AsksFor::Unknown) => format!(
                 "Troupe cannot tell which work this goes on with, so {member} has to ask first, \
                  and this was not sent"
@@ -162,6 +165,7 @@ impl CannotAsk {
             }
             Some(AsksFor::Teammate(name)) => format!("set {name} to \"Just do it\""),
             Some(AsksFor::Helper(_)) => "wait until that sub-agent is done".to_string(),
+            Some(AsksFor::Phone) => format!("write to {member} in Troupe"),
             Some(AsksFor::Alone | AsksFor::Unknown) => format!("send {member} a new message"),
         }
     }

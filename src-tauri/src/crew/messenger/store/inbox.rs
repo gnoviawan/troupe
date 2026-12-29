@@ -8,9 +8,10 @@
 //! | `taken` | is in a turn that has it. The text is gone from here. |
 //! | `done` | is over. Only its mark is left, so it is known when it comes again. |
 
-use rusqlite::{params, Transaction};
+use rusqlite::{params, OptionalExtension, Transaction};
 
-use super::super::{Came, Mark, What};
+use super::super::{Came, Mark, MessageRef, What};
+use super::outbox::{add_out, Say};
 use super::{from_json, json, read_link, MessengerStore, Result, WAITS_FOR_MS};
 
 /// So many messages wait at once.
@@ -74,10 +75,12 @@ impl MessengerStore {
                     continue;
                 }
                 let message = match &one.what {
-                    What::Message(written) => Some(&written.message.0),
+                    What::Message(written) | What::Changed(written) => Some(&written.message.0),
                     _ => None,
                 };
-                let is_too_many = message.is_some() && waiting >= MAX_WAITING;
+                // A change may only take the place of one that waits.
+                let is_message = matches!(one.what, What::Message(_));
+                let is_too_many = is_message && waiting >= MAX_WAITING;
                 let (state, what) = if is_too_many {
                     ("done", None)
                 } else {
@@ -181,15 +184,74 @@ impl MessengerStore {
         Ok(())
     }
 
-    /// The turn ended, or could not start and never will. `true` only the first
-    /// time.
-    pub fn turn_over(&self, turn_id: &str) -> Result<bool> {
-        let changed = self.db.lock().execute(
-            "UPDATE inbox SET state = 'done', what = NULL
-             WHERE turn_id = ?1 AND state IN ('begun', 'taken')",
+    /// The turn could not start yet: its messages wait again, before those that
+    /// came later. Nothing for one that has them already.
+    pub fn wait_again(&self, turn_id: &str) -> Result<()> {
+        self.db.lock().execute(
+            "UPDATE inbox SET state = 'waits', turn_id = NULL
+             WHERE turn_id = ?1 AND state = 'begun'",
             [turn_id],
         )?;
-        Ok(changed > 0)
+        Ok(())
+    }
+
+    /// Whether the turn still is to have its messages. Not any more when the
+    /// connection was ended meanwhile.
+    pub fn is_to_start(&self, turn_id: &str) -> Result<bool> {
+        Ok(self.db.lock().query_row(
+            "SELECT EXISTS (SELECT 1 FROM inbox WHERE turn_id = ?1 AND state = 'begun')",
+            [turn_id],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The turn ended, or could not start and never will, and the person is told
+    /// `say` of it. `true` only the first time, and only then it is said.
+    pub fn turn_over(&self, turn_id: &str, say: Option<&Say>, now: i64) -> Result<bool> {
+        self.in_one_step(|tx| {
+            let changed = tx.execute(
+                "UPDATE inbox SET state = 'done', what = NULL
+                 WHERE turn_id = ?1 AND state IN ('begun', 'taken')",
+                [turn_id],
+            )?;
+            if let Some(say) = say.filter(|_| changed > 0) {
+                add_out(tx, say, now)?;
+            }
+            Ok(changed > 0)
+        })
+    }
+
+    /// [`Self::finish`] for all of `marks`, and the person is told `say` when one
+    /// of them was not over yet.
+    pub fn finish_with(&self, marks: &[Mark], say: Option<&Say>, now: i64) -> Result<bool> {
+        self.in_one_step(|tx| {
+            let mut changed = 0;
+            for mark in marks {
+                changed += tx.execute(
+                    "UPDATE inbox SET state = 'done', what = NULL
+                     WHERE mark = ?1 AND state IN ('new', 'waits')",
+                    [mark.0],
+                )?;
+            }
+            if let Some(say) = say.filter(|_| changed > 0) {
+                add_out(tx, say, now)?;
+            }
+            Ok(changed > 0)
+        })
+    }
+
+    /// Whom the person's own `message` was for, and whether it was in a turn
+    /// with them. `None` when that is not known, or it was for nobody.
+    pub fn went_to(&self, message: &MessageRef) -> Result<Option<(String, bool)>> {
+        let db = self.db.lock();
+        let to = db.query_row(
+            "SELECT goes_to, turn_id IS NOT NULL FROM inbox
+             WHERE message = ?1 AND goes_to IS NOT NULL
+             ORDER BY turn_id IS NULL, seq DESC LIMIT 1",
+            [&message.0],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        );
+        Ok(to.optional()?)
     }
 
     /// The turns that are not over, the oldest first. After a restart: one with
@@ -215,20 +277,13 @@ impl MessengerStore {
         Ok(begun)
     }
 
-    /// Ends what came in more than a day ago and got no turn, and answers it,
-    /// so that the person can be told.
+    /// What came in more than a day ago and got no turn. The caller ends it and
+    /// tells the person.
     pub fn given_up(&self, now: i64) -> Result<Vec<Inbound>> {
-        let all = self.read_inbox(
+        self.read_inbox(
             "state IN ('new', 'waits') AND kept_at < ?1",
             &[&(now - WAITS_FOR_MS)],
-        )?;
-        let mut ended = Vec::with_capacity(all.len());
-        for one in all {
-            if self.finish(one.mark)? {
-                ended.push(one);
-            }
-        }
-        Ok(ended)
+        )
     }
 
     /// One that cannot be read is left out: it must not stop the others.
@@ -263,8 +318,13 @@ fn is_changed_in_time(tx: &Transaction<'_>, one: &Came) -> Result<bool> {
         return Ok(false);
     };
     let changed = tx.execute(
-        "UPDATE inbox SET what = ?2 WHERE message = ?1 AND state IN ('new', 'waits')",
-        params![written.message.0, json(&What::Message(written.clone()))?],
+        "UPDATE inbox SET what = ?2
+         WHERE message = ?1 AND state IN ('new', 'waits') AND mark <> ?3",
+        params![
+            written.message.0,
+            json(&What::Message(written.clone()))?,
+            one.mark.0
+        ],
     )?;
     Ok(changed > 0)
 }

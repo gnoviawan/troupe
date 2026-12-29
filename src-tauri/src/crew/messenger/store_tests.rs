@@ -164,8 +164,8 @@ fn a_turn_has_its_messages_once() {
 
     store.taken("phone-1").unwrap();
     assert!(store.begun().unwrap()[0].messages.is_empty());
-    assert!(store.turn_over("phone-1").unwrap());
-    assert!(!store.turn_over("phone-1").unwrap());
+    assert!(store.turn_over("phone-1", None, NOW).unwrap());
+    assert!(!store.turn_over("phone-1", None, NOW).unwrap());
     assert!(store.begun().unwrap().is_empty());
 }
 
@@ -213,13 +213,64 @@ fn two_hundred_messages_wait_and_not_one_more() {
 }
 
 #[test]
-fn a_message_that_waited_a_day_is_given_up_once() {
+fn a_message_that_waited_a_day_is_given_up_and_the_person_is_told_once() {
     let (store, _dir) = store();
     keep(&store, &[came(1, "still there?")]);
     assert!(store.given_up(NOW + DAY_MS).unwrap().is_empty());
     let given_up = store.given_up(NOW + DAY_MS + 1).unwrap();
     assert_eq!(texts(&given_up), ["still there?"]);
+    let say = Say {
+        id: "late:1".to_string(),
+        parcel: out("write it again"),
+        about: About::default(),
+    };
+    assert!(store.finish_with(&[Mark(1)], Some(&say), NOW).unwrap());
+    assert!(!store.finish_with(&[Mark(1)], Some(&say), NOW).unwrap());
     assert!(store.given_up(NOW + DAY_MS + 1).unwrap().is_empty());
+    assert_eq!(store.next_out().unwrap().unwrap().parcel, say.parcel);
+}
+
+#[test]
+fn after_a_disconnect_a_turn_that_ends_says_nothing_more() {
+    let (store, _dir) = store();
+    keep(&store, &[came(1, "hello")]);
+    store.assign(Mark(1), "mia").unwrap();
+    store.begin(&[Mark(1)], "phone-1").unwrap();
+    assert!(store.is_to_start("phone-1").unwrap());
+    store.disconnect().unwrap();
+    assert!(!store.is_to_start("phone-1").unwrap());
+    let say = Say {
+        id: "end:phone-1".to_string(),
+        parcel: out("that did not work"),
+        about: About::default(),
+    };
+    assert!(!store.turn_over("phone-1", Some(&say), NOW).unwrap());
+    assert!(!store.was_posted("end:phone-1").unwrap());
+}
+
+#[test]
+fn a_turn_that_could_not_start_gives_its_messages_back_in_their_place() {
+    let (store, _dir) = store();
+    keep(&store, &[came(1, "one"), came(2, "two")]);
+    store.assign(Mark(1), "mia").unwrap();
+    store.begin(&[Mark(1)], "phone-1").unwrap();
+    store.assign(Mark(2), "mia").unwrap();
+    store.wait_again("phone-1").unwrap();
+    assert_eq!(texts(&store.waiting_for("mia").unwrap()), ["one", "two"]);
+    // One that has them keeps them.
+    store.begin(&[Mark(1)], "phone-1").unwrap();
+    store.taken("phone-1").unwrap();
+    store.wait_again("phone-1").unwrap();
+    assert_eq!(texts(&store.waiting_for("mia").unwrap()), ["two"]);
+}
+
+#[test]
+fn an_older_message_does_not_change_whom_the_person_wrote_to_last() {
+    let (store, _dir) = store();
+    store.wrote_to("leo", NOW).unwrap();
+    store.wrote_to("mia", NOW - 1).unwrap();
+    let last = store.link().unwrap().unwrap().last_to;
+    assert_eq!(last, Some(("leo".to_string(), NOW)));
 }
 
 #[test]

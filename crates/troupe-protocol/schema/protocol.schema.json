@@ -3832,6 +3832,10 @@
         },
         "turnId": {
           "type": "string"
+        },
+        "via": {
+          "description": "Only on what a person wrote in a messenger on their phone, by its id:\n\"telegram\". A client shows one that it does not know as any other.",
+          "type": "string"
         }
       },
       "required": ["agentId", "sessionId", "content"],

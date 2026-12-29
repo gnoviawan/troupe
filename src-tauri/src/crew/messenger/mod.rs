@@ -10,16 +10,21 @@
 //! there.
 //!
 //! [`link`] connects the person and ends that, [`reader`] reads what they
-//! write. [`start`] begins it all, once nothing is missing any more
+//! write, and [`inbox`] brings it to the teammate it is for, whom [`routing`]
+//! finds. [`start`] begins it all, once nothing is missing any more
 //! ([`IS_OFFERED`]).
 // Sending, files and the buttons have no user before the answers and the
 // requests go out.
 #![allow(dead_code)]
 
 pub mod courier;
+mod files_in;
+mod inbox;
 pub mod key;
+mod letter;
 pub(crate) mod link;
 mod reader;
+mod routing;
 pub mod store;
 mod telegram;
 #[cfg(test)]

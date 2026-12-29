@@ -17,9 +17,9 @@ use parking_lot::Mutex;
 use troupe_protocol::ws::{CrewMessengerCode, CrewMessengerState};
 
 use super::link::{Host, Messenger};
-use super::store::MessengerStore;
+use super::store::{MessengerStore, Parcel};
 use super::test_server::{StandIn, KEY};
-use super::Kind;
+use super::{Does, Kind, Out, Words};
 use crate::secrets::{ProjectSecretStore, SecretError};
 use crate::web::host_policy::RemotePolicy;
 use crate::web::WsRelaySink;
@@ -128,6 +128,42 @@ impl TestHost {
         self.messenger.store().unwrap()
     }
 
+    /// What waits to go out, the oldest first. It counts as sent from then on.
+    pub(crate) fn sends(&self) -> Vec<Out> {
+        let store = self.store();
+        let mut all = Vec::new();
+        while let Some(next) = store.next_out().unwrap() {
+            store.sent(&next.id, None, 0).unwrap();
+            match next.parcel {
+                Parcel::Message(out) | Parcel::Change(_, out) => all.push(out),
+                Parcel::File { .. } => {}
+            }
+        }
+        all
+    }
+
+    /// The words of [`Self::sends`].
+    pub(crate) fn says(&self) -> Vec<String> {
+        let words = self.sends().into_iter().map(|out| match out.words {
+            Words::Exact(words) | Words::Markdown(words) => words.to_string(),
+        });
+        words.collect()
+    }
+
+    /// Waits until the crew says something, and answers all of it.
+    pub(crate) async fn hears(&self) -> Vec<String> {
+        until(|| self.store().next_out().unwrap().is_some()).await;
+        self.says()
+    }
+
+    /// As if everything that came in had come `ms` earlier.
+    pub(crate) fn has_waited(&self, ms: i64) {
+        let file = self.dir.path().join(super::store::DB_FILE_NAME);
+        let db = rusqlite::Connection::open(file).unwrap();
+        let older = "UPDATE inbox SET kept_at = kept_at - ?1";
+        db.execute(older, [ms]).unwrap();
+    }
+
     pub(crate) fn state(&self) -> CrewMessengerState {
         self.messenger.view().unwrap().state
     }
@@ -140,6 +176,14 @@ impl TestHost {
     pub(crate) async fn has_read(&self, telegram: &StandIn) {
         until(|| telegram.unconfirmed() == 0).await;
     }
+}
+
+/// The buttons of `out`, as what stands on them and what a press on them says.
+pub(crate) fn buttons(out: &Out) -> Vec<(String, String)> {
+    let buttons = out.buttons.iter().map(|button| match &button.does {
+        Does::Press(does) | Does::Open(does) => (button.words.clone(), does.to_string()),
+    });
+    buttons.collect()
 }
 
 /// Waits a few seconds for `is_so`, and fails when it does not come.

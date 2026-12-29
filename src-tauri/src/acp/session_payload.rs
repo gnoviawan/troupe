@@ -179,6 +179,9 @@ pub struct MaterializedChatMessage {
     /// for a person's own prompt and in records of older hosts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<PromptOrigin>,
+    /// The messenger a person wrote this in, as its `user_prompt` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
     /// What this turn told a crew member of its work in its other chats, as
     /// its `user_prompt` says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1107,6 +1110,7 @@ pub(crate) fn fold_session_records(
                                 handoff_boundary: true,
                                 steered: false,
                                 origin: None,
+                                via: None,
                                 knows: None,
                             });
                             continue;
@@ -1124,6 +1128,7 @@ pub(crate) fn fold_session_records(
                     handoff_boundary: false,
                     steered: false,
                     origin: prompt_part(&record.payload, "origin"),
+                    via: prompt_part(&record.payload, "via"),
                     knows: prompt_part(&record.payload, "knows"),
                 });
             }
@@ -1156,6 +1161,7 @@ pub(crate) fn fold_session_records(
                     handoff_boundary: false,
                     steered: true,
                     origin: None,
+                    via: None,
                     knows: None,
                 });
             }
@@ -1199,6 +1205,7 @@ pub(crate) fn fold_session_records(
                     handoff_boundary: false,
                     steered: false,
                     origin: None,
+                    via: None,
                     knows: None,
                 });
             }

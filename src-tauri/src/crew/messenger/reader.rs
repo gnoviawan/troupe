@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+use super::inbox::Inbox;
 use super::link::{plain, Messenger, Trouble};
 use super::store::{self, About, LinkState, Parcel};
 use super::{now, words, Address, Came, Courier, Failed, News, Reader as By, What};
@@ -26,7 +27,8 @@ const INSISTS_FOR_MS: i64 = 5 * 60 * 1000;
 const TWICE_WITHIN_MS: i64 = 2 * 60 * 1000;
 /// A lost connection is told after this time. Most come back before.
 const LINE_IS_LOST_AFTER_MS: i64 = 10 * 60 * 1000;
-const TIDY_EVERY_MS: i64 = 60 * 60 * 1000;
+const HOUR_MS: i64 = 60 * 60 * 1000;
+const TIDY_EVERY_MS: i64 = HOUR_MS;
 /// Between two tries, and the least between two looks that brought nothing.
 const SHORT: Duration = Duration::from_secs(1);
 /// The longest between two tries.
@@ -66,12 +68,19 @@ impl Reader {
         }
     }
 
-    /// Ends when nobody may write any more, or the messenger does not let it
-    /// read.
+    /// Reads, and brings what came in to whom it is for. The second goes on when
+    /// nothing more is read, until somebody ends both.
     pub(super) async fn run(mut self) {
         let Some(courier) = self.find_courier().await else {
             return;
         };
+        let inbox = Inbox::new(Arc::clone(&self.messenger), Arc::clone(&courier));
+        tokio::join!(self.read(&*courier), inbox.run());
+    }
+
+    /// Ends when nobody may write any more, or the messenger does not let it
+    /// read.
+    async fn read(&mut self, courier: &dyn Courier) {
         loop {
             let (after, wait) = match self.messenger.next_look(now()) {
                 Ok(Some(look)) => look,
@@ -82,7 +91,7 @@ impl Reader {
                     continue;
                 }
             };
-            self.introduce(&*courier).await;
+            self.introduce(courier).await;
             let began = Instant::now();
             let pause = match courier.receive(after, wait).await {
                 Ok(news) => match self.take(&news, now()) {
@@ -196,6 +205,15 @@ impl Reader {
                 kept.new,
                 kept.too_many
             );
+        }
+        if kept.new > 0 {
+            messenger.queue.look();
+        }
+        if kept.too_many > 0 {
+            // Said once an hour, however many more come.
+            let id = format!("many:{}", now / HOUR_MS);
+            let words = Parcel::Message(plain(words::TOO_MANY));
+            store.post(&id, &words, &About::default(), now)?;
         }
         store.heard(now)?;
         if self.tidied_at.is_none_or(|at| now - at >= TIDY_EVERY_MS) {

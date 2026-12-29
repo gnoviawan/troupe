@@ -37,6 +37,15 @@ pub struct About {
     pub request_id: Option<String>,
 }
 
+/// What the person is told together with a change of what came in. See
+/// [`MessengerStore::post`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Say {
+    pub id: String,
+    pub parcel: Parcel,
+    pub about: About,
+}
+
 /// The next to go out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outbound {
@@ -82,12 +91,42 @@ impl MessengerStore {
     /// Puts `parcel` behind those that wait. `id` says what caused it, such as
     /// `turn:<id>`: the same one is never sent twice, and then this is `false`.
     pub fn post(&self, id: &str, parcel: &Parcel, about: &About, now: i64) -> Result<bool> {
-        let added = self.db.lock().execute(
-            "INSERT OR IGNORE INTO outbox (id, kept_at, state, parcel, about)
-             VALUES (?1, ?2, 'waits', ?3, ?4)",
-            params![id, now, json(parcel)?, json(about)?],
-        )?;
-        Ok(added > 0)
+        let (parcel, about) = (parcel.clone(), about.clone());
+        let say = Say {
+            id: id.to_string(),
+            parcel,
+            about,
+        };
+        add_out(&self.db.lock(), &say, now)
+    }
+
+    /// Whether something was posted as `id`, sent or not.
+    pub fn was_posted(&self, id: &str) -> Result<bool> {
+        Ok(self.db.lock().query_row(
+            "SELECT EXISTS (SELECT 1 FROM outbox WHERE id = ?1)",
+            [id],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Who wrote after `since`, each once, as in [`About::to`].
+    pub fn wrote_since(&self, since: i64) -> Result<Vec<String>> {
+        let abouts: Vec<String> = {
+            let db = self.db.lock();
+            let mut query = db.prepare("SELECT about FROM shown WHERE at > ?1 ORDER BY seq")?;
+            let rows = query.query_map([since], |row| row.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut all = Vec::new();
+        for about in abouts {
+            if let Some(to) = from_json::<About>(&about)?
+                .to
+                .filter(|to| !all.contains(to))
+            {
+                all.push(to);
+            }
+        }
+        Ok(all)
     }
 
     /// The one that waited longest, also when its time has not come yet: those
@@ -209,6 +248,17 @@ impl MessengerStore {
         })
     }
 
+    /// What the button with `code` does, whether it was pressed or not.
+    pub fn button(&self, code: &str) -> Result<Option<PressFor>> {
+        let db = self.db.lock();
+        let what: Option<String> = db
+            .query_row("SELECT what FROM press WHERE code = ?1", [code], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        what.as_deref().map(from_json).transpose()
+    }
+
     /// Takes the press with `code`, and with it all buttons of its message.
     pub fn press(&self, code: &str) -> Result<Pressed> {
         self.in_one_step(|tx| {
@@ -243,6 +293,16 @@ impl MessengerStore {
         )?;
         Ok(())
     }
+}
+
+/// Puts `say` behind what waits, once.
+pub(super) fn add_out(db: &Connection, say: &Say, now: i64) -> Result<bool> {
+    let added = db.execute(
+        "INSERT OR IGNORE INTO outbox (id, kept_at, state, parcel, about)
+         VALUES (?1, ?2, 'waits', ?3, ?4)",
+        params![say.id, now, json(&say.parcel)?, json(&say.about)?],
+    )?;
+    Ok(added > 0)
 }
 
 fn drop_out(db: &Connection, id: &str) -> Result<()> {

@@ -308,6 +308,10 @@ pub struct UserPromptEvent {
     /// hosts have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<PromptOrigin>,
+    /// Only on what a person wrote in a messenger on their phone, by its id:
+    /// "telegram". A client shows one that it does not know as any other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
     /// Only on a turn in a crew member's own chat that told the member of its
     /// work in its other chats.
     #[serde(default, skip_serializing_if = "Option::is_none")]

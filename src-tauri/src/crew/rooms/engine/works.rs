@@ -360,7 +360,7 @@ impl RoomsEngine {
     /// The row of the turn that the next round of `work` goes on with. A turn
     /// that began in the member's own chat gets one here, as with a hand-off.
     fn last_row(&self, crew: &CrewState, work: &Work) -> Result<Option<Turn>, WorkError> {
-        let (chat, last) = (work.chat_id.as_str(), work.last_turn());
+        let (chat, last) = (work.chat_id.as_str(), work.goes_on_from());
         if let Some(turn) = self.turn_of(chat, last)? {
             return Ok(Some(turn));
         }
@@ -478,7 +478,7 @@ impl RoomsEngine {
     /// A person lets `work` go on, also past a hand-off limit that a stop left
     /// untold: there is no other place to allow more.
     pub(in crate::crew::rooms) fn lets_hand_off(&self, work: &Work) -> Result<(), WorkError> {
-        let Some(last) = self.turn_of(&work.chat_id, work.last_turn())? else {
+        let Some(last) = self.turn_of(&work.chat_id, work.goes_on_from())? else {
             return Ok(());
         };
         let more = hop_cap(group_of(&self.crew.state(), &last)?);
@@ -496,7 +496,7 @@ impl RoomsEngine {
             if !work.halted_by_hand_offs() {
                 continue;
             }
-            let last = self.turn_of(&work.chat_id, work.last_turn())?;
+            let last = self.turn_of(&work.chat_id, work.goes_on_from())?;
             if last.is_some_and(|last| last.request_id == request) {
                 self.work_may_hand_off(&work.id)?;
             }

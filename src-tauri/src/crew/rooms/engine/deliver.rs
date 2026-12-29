@@ -109,7 +109,7 @@ impl RoomsEngine {
         let cut_off = !matches!(&ended, Ok(Ok(reason)) if *reason != StopReason::Cancelled);
         if cut_off && !self.is_shutting_down() {
             let moved = tokio::select! {
-                moved = self.after_move(turn, chat, end, cancel) => moved,
+                moved = self.after_move(&root, chat, end, cancel) => moved,
                 () = &mut time_limit => return out_of_time(),
             };
             if let Some(end) = moved {
@@ -198,6 +198,13 @@ impl RoomsEngine {
         if !files.block.is_empty() {
             content.push_str(&format!("\n{}", files.block));
         }
+        let from_phone = self.from_phone(turn).map_err(|error| {
+            log::warn!(
+                "[crew-rooms] where turn {} was written is not known: {error}",
+                turn.id
+            );
+            failed("turn_failed")
+        })?;
         let request = post::Turn {
             content,
             pictures: files.pictures,
@@ -208,6 +215,8 @@ impl RoomsEngine {
             said: self.said(turn),
             max_wait: Duration::ZERO,
             still_wanted: None,
+            from_phone,
+            on_taken: None,
         };
         post::send(
             &self.acp,
