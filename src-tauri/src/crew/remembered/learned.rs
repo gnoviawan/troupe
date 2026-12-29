@@ -6,6 +6,8 @@
 //! be told everywhere. It has only the digests of the lines, never words.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io;
+use std::sync::atomic::Ordering;
 
 use serde::{Deserialize, Serialize};
 use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewRemembered};
@@ -17,7 +19,7 @@ use crate::crew::home::RoleText;
 use crate::crew::memory::line_text;
 use crate::crew::model::CrewState;
 use crate::crew::place::Place;
-use crate::crew::private::Groups;
+use crate::crew::private::{Groups, Retired};
 use crate::crew::store::CrewStore;
 
 /// The groups a line was learned in, by its digest. A line that was learned in
@@ -39,6 +41,17 @@ pub(super) struct Learned {
 impl Learned {
     pub(super) fn is_of(&self, (member, hire): &Hire) -> bool {
         self.member_id == *member && self.hire == *hire
+    }
+
+    fn retire(&mut self, gone: &Retired) -> bool {
+        let mut had = false;
+        for learned_in in self.lines.values_mut().chain(self.removed.values_mut()) {
+            for id in &mut *learned_in {
+                had |= gone.rename(id);
+            }
+            learned_in.sort();
+        }
+        had
     }
 
     /// What the changes say, for a host that kept only those.
@@ -147,6 +160,17 @@ impl Watch {
         let working = works.filter_map(|work| group_of(&work.from));
         working.chain(self.lost_in.iter().cloned()).collect()
     }
+
+    fn retire(&mut self, gone: &Retired) -> bool {
+        let mut had = false;
+        for work in self.works.values_mut() {
+            had |= gone.rename_origin(&mut work.from);
+        }
+        for id in &mut self.lost_in {
+            had |= gone.rename(id);
+        }
+        had
+    }
 }
 
 impl Held {
@@ -222,12 +246,13 @@ impl Held {
     }
 
     /// Makes `change`, and answers the changes a watcher has to hear of again:
-    /// those whose note counts in other places than before.
+    /// those whose note counts in other places than before, or comes from one
+    /// that has another id.
     fn anew(&mut self, change: impl FnOnce(&mut Self)) -> Vec<String> {
-        let before = self.only_in();
+        let before = self.places();
         change(self);
-        let mut anew = self.only_in();
-        anew.retain(|id, only_in| before.get(id).is_some_and(|before| *before != *only_in));
+        let mut anew = self.places();
+        anew.retain(|id, places| before.get(id).is_some_and(|before| *before != *places));
         let saved = &mut self.saved;
         for row in &mut saved.changes {
             if anew.contains_key(&row.id) {
@@ -238,12 +263,40 @@ impl Held {
         anew.into_keys().collect()
     }
 
-    /// Of the changes that watchers have.
-    fn only_in(&self) -> HashMap<String, Vec<String>> {
+    /// Where the note of each change that watchers have counts, and where it
+    /// comes from.
+    fn places(&self) -> HashMap<String, (Vec<String>, Option<Place>)> {
         let newest = self.saved.changes.iter().rev().take(MAX_SENT);
         newest
-            .map(|row| (row.id.clone(), self.view(row).only_in))
+            .map(|row| {
+                let view = self.view(row);
+                (view.id, (view.only_in, view.from.place))
+            })
             .collect()
+    }
+
+    /// What was learned in the group `gone` gets its new id, also what somebody
+    /// who still works there will have learned. Answers like [`Self::anew`],
+    /// `None` when there is nothing of it.
+    fn retire(&mut self, gone: &Retired) -> Option<Vec<String>> {
+        let mut had = false;
+        let anew = self.anew(|held| {
+            let saved = &mut held.saved;
+            had |= saved.groups.retire(gone);
+            for row in &mut saved.changes {
+                had |= gone.rename_origin(&mut row.from);
+            }
+            for learned in saved.learned.iter_mut().flatten() {
+                had |= learned.retire(gone);
+            }
+            for work in &mut saved.at_work {
+                had |= work.retire(gone);
+            }
+            for watch in held.watched.values_mut() {
+                had |= watch.retire(gone);
+            }
+        });
+        had.then_some(anew)
     }
 
     /// The groups are those of `crew` now. Answers like [`Self::anew`], `None`
@@ -260,6 +313,20 @@ impl Remembered {
     /// Which groups keep to themselves, for whatever else a member learns.
     pub(in crate::crew) fn groups(&self) -> Groups {
         self.held.lock().saved.groups.clone()
+    }
+
+    /// See [`Held::retire`]. An error says that the file still has the old id.
+    /// Call it with the writer of the crew locked.
+    pub(in crate::crew) fn retire(&self, gone: &Retired) -> io::Result<()> {
+        let anew = self.held.lock().retire(gone);
+        if anew.is_none() && !self.unsaved.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let written = self.write();
+        if let Some(anew) = anew.filter(|anew| !anew.is_empty()) {
+            self.tell(&anew);
+        }
+        written
     }
 }
 

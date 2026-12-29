@@ -320,8 +320,10 @@ mod skill_give_scenes;
 #[cfg(test)]
 pub(crate) use skill_give_scenes::only_in_group as skill_only_in_group;
 pub use skill_give_scenes::{
-    code_give_scene as code_skill_give_scene, give_failed_scene as skill_give_failed_scene, give_light_scene as skill_give_light_scene,
-    give_nobody_scene as skill_give_nobody_scene, give_older_scene as skill_give_older_scene, give_only_in_group_scene as skill_give_only_in_group_scene,
+    code_give_scene as code_skill_give_scene, give_failed_scene as skill_give_failed_scene, give_has_one_scene as skill_give_has_one_scene,
+    give_light_scene as skill_give_light_scene,
+    give_nobody_scene as skill_give_nobody_scene, give_off_scene as skill_give_off_scene, give_older_scene as skill_give_older_scene,
+    give_only_in_group_scene as skill_give_only_in_group_scene, give_replaced_scene as skill_give_replaced_scene,
     give_same_name_scene as skill_give_same_name_scene, give_scene as skill_give_scene, give_waits_scene as skill_give_waits_scene,
 };
 mod skill_offer;
@@ -396,9 +398,10 @@ mod use_skill_scenes;
 #[cfg(test)]
 pub(crate) use use_skill_scenes::know as skills_to_use;
 pub use use_skill_scenes::{
-    box_add_scene as box_skills_add_scene, box_light_scene as box_skills_light_scene, box_scene as box_skills_scene,
+    box_add_scene as box_skills_add_scene, box_light_scene as box_skills_light_scene, box_long_scene as box_skills_long_scene,
+    box_scene as box_skills_scene,
     box_written_scene as box_skills_written_scene, code_box_scene as code_box_skills_scene, code_group_box_scene as code_group_box_skills_scene,
-    group_box_scene as group_box_skills_scene,
+    group_box_many_scene as group_box_skills_many_scene, group_box_scene as group_box_skills_scene,
 };
 mod waiting_row;
 mod work_scenes;

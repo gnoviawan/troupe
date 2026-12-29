@@ -226,8 +226,7 @@ fn add(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: bool, layer:
     let (side, reach) = if phone { (36.0, TOUCH_TARGET) } else { (32.0, 32.0) };
     let id = group.id.clone();
     let skills = s.box_skills(&Host::Group(id.clone()));
-    let has_skills = !skills.rows.is_empty();
-    let label = if has_skills { "Add to chat" } else { "Add files or photos" };
+    let label = if skills.any { "Add to chat" } else { "Add files or photos" };
     let button = Button::icon_only(&i::PLUS, label, ButtonSize::IconSm)
         .variant(ButtonVariant::Ghost)
         .side(side)
@@ -236,7 +235,7 @@ fn add(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: bool, layer:
         .rest_ink(t.colors.muted_foreground)
         .build(t)
         .key("crew-group-add");
-    if has_skills && !phone {
+    if skills.any && !phone {
         return s.group_add_menu(t, &id, &skills, button, layer);
     }
     button.on_press(move |s: &mut State, tx: &mut rune::Tx| s.add_group_files(&id, phone, tx))

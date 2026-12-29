@@ -49,6 +49,7 @@ impl State {
         self.forget_group_undos();
         self.forget_memory_undos();
         self.forget_skill_undos();
+        self.forget_replaced();
         self.forget_group_not_sent(|_| true);
         self.crew.host = None;
         self.crew_ui = Ui { intro: IntroUi::keep_words(&mut self.crew_ui.intro), ..Ui::default() };

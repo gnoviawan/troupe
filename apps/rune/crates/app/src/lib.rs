@@ -1537,6 +1537,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.crew_skills_tick();
     state.crew_skill_offers_tick();
     state.skill_sheets_tick();
+    state.skill_giving_tick();
     state.crew_works_tick();
     let (talk_changed, next_talk) = state.crew_talk_tick(now);
     changed |= talk_changed;
@@ -2027,15 +2028,20 @@ fn window_spec() -> AppSpec<State> {
             ("crew-box-skills", crew::box_skills_scene),
             ("crew-box-skills-add", crew::box_skills_add_scene),
             ("crew-box-skills-light", crew::box_skills_light_scene),
+            ("crew-box-skills-long", crew::box_skills_long_scene),
             ("crew-box-skills-written", crew::box_skills_written_scene),
             ("crew-group-box-skills", crew::group_box_skills_scene),
+            ("crew-group-box-skills-many", crew::group_box_skills_many_scene),
             ("code-crew-skill-give", crew::code_skill_give_scene),
             ("crew-skill-give", crew::skill_give_scene),
             ("crew-skill-give-failed", crew::skill_give_failed_scene),
+            ("crew-skill-give-has-one", crew::skill_give_has_one_scene),
             ("crew-skill-give-light", crew::skill_give_light_scene),
             ("crew-skill-give-nobody", crew::skill_give_nobody_scene),
+            ("crew-skill-give-off", crew::skill_give_off_scene),
             ("crew-skill-give-older", crew::skill_give_older_scene),
             ("crew-skill-give-only-in-group", crew::skill_give_only_in_group_scene),
+            ("crew-skill-give-replaced", crew::skill_give_replaced_scene),
             ("crew-skill-give-same-name", crew::skill_give_same_name_scene),
             ("crew-skill-give-waits", crew::skill_give_waits_scene),
             ("crew-skill-sheet", crew::skill_sheet_scene),

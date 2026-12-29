@@ -248,9 +248,9 @@ fn what_took_the_place_of_another_can_be_undone() {
     assert_eq!(after.because, None, "it was said of the other words");
     assert_eq!(after.earlier[0].text, before.text);
 
-    let change = crew.all().changes.pop().unwrap();
+    let change = gifts[0].change_id.clone().unwrap();
     let flip = |undone: bool| {
-        let change_id = change.id.clone();
+        let change_id = change.clone();
         let asked = CrewSkillUndoPayload { change_id, undone };
         crew.store.undo_skill(&asked).unwrap();
         crew.reads("ben", &bens)
@@ -261,6 +261,34 @@ fn what_took_the_place_of_another_can_be_undone() {
     assert_eq!(back.skill.given_by, None);
     assert_eq!(back.skill.from, before.skill.from);
     assert_eq!(flip(false).skill.given_by.as_deref(), Some("ana"));
+
+    let again = crew.gives(&anas, &["ben", "eva"], replace).unwrap();
+    let changes: Vec<_> = again.iter().map(|gift| &gift.change_id).collect();
+    assert_eq!(changes, [&None, &None], "nothing went for these");
+}
+
+#[test]
+fn a_gift_says_whether_it_is_followed() {
+    let crew = crew();
+    let anas = crew.writes("ana", None, NAME, "Ana's way").id;
+    let bens = crew.writes("ben", None, NAME, "Ben's way").id;
+    let off = CrewSkillSetPayload {
+        member_id: "ben".to_string(),
+        skill_id: Some(bens),
+        on: Some(false),
+        everywhere: None,
+        learns: None,
+    };
+    crew.store.set_skill(&off).unwrap();
+    let asked = crew.gives(&anas, &["ben", "eva"], None).unwrap();
+    assert_eq!((asked[0].on, asked[1].on), (None, Some(true)));
+
+    let replace = Some(CrewSkillOnSame::Replace);
+    for came in ["over one that is off", "they have these words"] {
+        let gift = crew.gives(&anas, &["ben"], replace).unwrap().remove(0);
+        assert_eq!(gift.state, CrewSkillGiftState::Given, "{came}");
+        assert_eq!(gift.on, Some(false), "{came}");
+    }
 }
 
 #[test]

@@ -13,7 +13,7 @@ use super::learned::{add, Known};
 use super::lines::{digest, lines, words};
 use super::{Held, Hire};
 use crate::crew::model::{CrewState, MemberId};
-use crate::crew::private::can_be_of;
+use crate::crew::private::{can_be_of, Retired};
 use crate::crew::store::CrewStore;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +60,10 @@ impl AtWork {
             }
         }
         all
+    }
+
+    pub(super) fn retire(&mut self, gone: &Retired) -> bool {
+        gone.rename_in(&mut self.groups)
     }
 
     fn has(&self, line: &str) -> bool {

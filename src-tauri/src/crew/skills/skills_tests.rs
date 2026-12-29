@@ -441,8 +441,7 @@ fn a_skill_counts_only_in_the_group_that_keeps_to_itself() {
 
     ana.store.delete_group("shop").unwrap();
     let skill = ana.skills().skills.remove(0);
-    assert!(!skill.on);
-    assert_eq!(skill.only_in.as_deref(), Some("shop"));
+    assert!(!skill.on && skill.only_in.is_some());
     let refused = why(ana.sets(&id, Some(true), None));
     assert_eq!(refused.reason, CrewSkillRefusal::GroupIsGone);
 
@@ -464,8 +463,52 @@ fn an_offer_from_a_private_group_that_is_gone_is_kept_off() {
     ana.store.delete_group("shop").unwrap();
     ana.answers(&offer, true).unwrap();
     let skill = ana.skills().skills.remove(0);
-    assert!(!skill.on);
-    assert_eq!(skill.only_in.as_deref(), Some("shop"));
+    assert!(!skill.on && skill.only_in.is_some());
+}
+
+#[test]
+fn a_later_group_with_the_name_gets_no_skill_of_the_deleted_one() {
+    let shop = || CrewPlace::Group {
+        id: "shop".to_string(),
+    };
+    for is_private in [false, true] {
+        let mut ana = ana();
+        ana.group(true);
+        ana.learns(Lesson::Save(draft(None, &["One"], shop())));
+        let mut stock = draft(None, &["Two"], shop());
+        stock.text.name = "Stock".to_string();
+        let offer = ana.learns(Lesson::Ask(stock, CrewSkillWhy::PrivateGroup, Vec::new()));
+        ana.store.delete_group("shop").unwrap();
+        ana.group(is_private);
+        ana.answers(&offer, true).unwrap();
+        ana.restarts();
+        let all = ana.all();
+        assert_eq!(all.members[0].skills.len(), 2);
+        for skill in &all.members[0].skills {
+            let group = skill.only_in.as_deref();
+            assert!(!skill.on && group.is_some_and(|group| group != "shop"));
+            let refused = why(ana.sets(&skill.id, Some(true), None));
+            assert_eq!(refused.reason, CrewSkillRefusal::GroupIsGone);
+        }
+        let offers = all.members[0].offers.iter().map(|offer| &offer.from);
+        let mut told = offers.chain(all.changes.iter().map(|change| &change.from));
+        assert!(told.all(|from| from.place != Some(shop())));
+    }
+}
+
+#[test]
+fn a_skill_of_a_deleted_open_group_counts_everywhere_also_with_a_later_one() {
+    let mut ana = ana();
+    ana.group(false);
+    let shop = CrewPlace::Group {
+        id: "shop".to_string(),
+    };
+    ana.learns(Lesson::Save(draft(None, &["One"], shop)));
+    ana.store.delete_group("shop").unwrap();
+    ana.group(true);
+    ana.restarts();
+    let skill = ana.skills().skills.remove(0);
+    assert!(skill.on && skill.only_in.is_none());
 }
 
 #[test]

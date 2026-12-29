@@ -45,6 +45,8 @@ pub(crate) enum SkillCall {
     /// The change with this id is taken back under its answer, or put in place again.
     TurnRound(String),
     Give(super::skill_give::Gift),
+    /// A gift that took the place of a skill is taken back.
+    Unreplace(super::skill_give::Replaced),
 }
 
 /// A teammate, and one of their skills. Without one, their learning.
@@ -67,6 +69,8 @@ pub(crate) struct SkillWork {
     next: u64,
     /// Who the skill of a sheet is given to.
     pub(super) giving: Option<super::skill_give::Giving>,
+    /// The gifts that took the place of a skill, by the notice that offers it back.
+    pub(super) replaced: Vec<(u64, super::skill_give::Replaced)>,
     /// Takes a key press that lands after its sheet closed.
     pub scratch: TextEdit,
     /// The switches the host was asked to move.
@@ -523,6 +527,7 @@ impl State {
             },
             SkillCall::TurnRound(id) => self.skill_turned_round(id, read(result)),
             SkillCall::Give(gift) => self.skill_given(&gift, result),
+            SkillCall::Unreplace(new) => self.skill_unreplaced(new, read(result)),
         }
     }
 

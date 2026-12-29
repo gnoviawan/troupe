@@ -55,6 +55,23 @@ fn a_pick_writes_the_words_into_a_teammates_box_and_sends_nothing() {
     assert!(!present(&rt, &format!("{BOX}-add-menu-menu")) && !present(&rt, &format!("{BOX}-skills-menu")));
 }
 
+/// The box is drawn with every key that is typed.
+#[test]
+fn the_rows_are_made_while_the_submenu_is_open() {
+    let mut s = live(crew::group_chat_scene);
+    skills_to_use(&mut s);
+    let shop = Host::Group("shop-team".into());
+    for host in [bimas(), shop] {
+        s.draft_mut(&host).add_open = true;
+        let closed = s.box_skills(&host);
+        assert!(closed.any && closed.rows.is_empty(), "{host:?}");
+        assert!(s.composer_skill(&host, "skills", &mut Tx::default()));
+        assert!(!s.box_skills(&host).rows.is_empty(), "{host:?}");
+        assert!(s.composer_skill(&host, "skills-close", &mut Tx::default()));
+        assert!(s.box_skills(&host).rows.is_empty(), "{host:?}");
+    }
+}
+
 #[test]
 fn the_words_go_after_what_is_written_and_only_once() {
     let mut rt = drawn(crew::chat_learned_scene, DESKTOP);
@@ -104,6 +121,40 @@ fn a_group_asks_the_one_whose_skill_it_is() {
         let (words, mentions) = message(&rt);
         assert_eq!((words.trim_end(), mentions), ("@Bima use your skill \"Monthly invoices\".", vec!["bima".to_owned()]));
     }
+}
+
+/// Two with 20 skills each, on a window that shows about a third of them.
+#[test]
+fn a_long_list_of_a_group_stays_in_the_window() {
+    let mut rt = runtime_with(live(crew::group_box_skills_many_scene), DESKTOP);
+    rt.settle_all();
+    rt.frame(2.0);
+    let menu = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-group-box-shop-team-skills-menu")).expect("the submenu");
+    let [_, top, _, height] = menu.rect;
+    assert!(top >= 0.0 && top + height <= DESKTOP.1, "{top} and {height} tall");
+    // Two names, and what each of them has.
+    assert!(present(&rt, &format!("{GROUP}-skills-item41")), "the last one is there to be scrolled to");
+}
+
+#[test]
+fn a_group_can_ask_two_for_a_skill_with_the_same_name() {
+    let mut rt = drawn(crew::group_chat_scene, DESKTOP);
+    let shop = Host::Group("shop-team".into());
+    update(&mut rt, |s| {
+        let list = &mut s.crew_ui.skills.list;
+        let copy = list.skill("bima", "invoices").cloned().expect("Bima's");
+        list.put_skill("mia", copy);
+        for _ in 0..2 {
+            for skill in ["skill:mia/replies", "skill:bima/invoices", "skill:mia/invoices"] {
+                s.composer_skill(&shop, skill, &mut Tx::default());
+            }
+        }
+    });
+    let (words, mentions) = message(&rt);
+    let asked = [("Mia", "Answer a complaint"), ("Bima", "Monthly invoices"), ("Mia", "Monthly invoices")];
+    let asked = asked.map(|(name, skill)| format!("@{name} use your skill \"{skill}\"."));
+    assert_eq!(words.trim_end(), asked.join(" "), "each once");
+    assert!(mentions.contains(&"mia".to_owned()) && mentions.contains(&"bima".to_owned()));
 }
 
 #[test]

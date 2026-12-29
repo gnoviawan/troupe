@@ -1,6 +1,7 @@
 //! Snapshot scenes of "Use a skill" in each message box. On a desktop the "+" has its menu open, and
 //! on a phone the Add sheet is.
 
+use model::crew_skills::MAX_ON;
 use serde_json::{Value, json};
 
 use super::learned_scenes::{self as learned, known};
@@ -29,6 +30,10 @@ pub(crate) fn know(s: &mut State) {
 
 fn opened(s: &mut State, host: &Host) {
     know(s);
+    open(s, host);
+}
+
+fn open(s: &mut State, host: &Host) {
     let draft = s.draft_mut(host);
     (draft.add_open, draft.skills_open) = (true, true);
     s.open_add_sheet(host);
@@ -65,6 +70,15 @@ pub fn box_written_scene(s: &mut State) {
     s.composer_skill(&host, "skill:bima/invoices", &mut rune::Tx::default());
 }
 
+/// `--scene crew-box-skills-long`: a name and a line of when as long as they can be.
+pub fn box_long_scene(s: &mut State) {
+    learned::learned_scene(s);
+    let name = "Monthly invoices for all the cafes and shops in the old town";
+    let when = "The month ends and the invoices go out to the cafes that have more than one branch and to the two shops beside the river";
+    s.crew_skills_watched(&known(&[skill("long", name, when, &json!({})), invoices(&json!({}))], &[], &json!({})));
+    open(s, &Host::Chat(CHAT.to_owned()));
+}
+
 /// `--scene code-crew-box-skills`: Bima's chat as a tab in Code, whose menu has more.
 pub fn code_box_scene(s: &mut State) {
     learned::code_scene(s);
@@ -75,6 +89,20 @@ pub fn code_box_scene(s: &mut State) {
 pub fn group_box_scene(s: &mut State) {
     super::room_scenes::group_chat_scene(s);
     opened(s, &Host::Group(GROUP.to_owned()));
+}
+
+/// `--scene crew-group-box-skills-many`: two with as many as they can follow, more than a window is high.
+pub fn group_box_many_scene(s: &mut State) {
+    super::room_scenes::group_chat_scene(s);
+    let twenty = |whose: &str| {
+        let one = |n: usize| skill(&format!("{whose}-{n}"), &format!("Price list {n}"), "A price changes", &json!({}));
+        (1..=MAX_ON).map(one).collect::<Vec<_>>()
+    };
+    let mut all = known(&twenty("bima"), &[], &json!({}));
+    let mia = json!({"memberId": "mia", "learns": true, "skills": twenty("mia"), "offers": [], "lastUses": []});
+    all["members"].as_array_mut().expect("members").push(mia);
+    s.crew_skills_watched(&all);
+    open(s, &Host::Group(GROUP.to_owned()));
 }
 
 /// `--scene code-crew-group-box-skills`: the same in a group's tab in Code.
