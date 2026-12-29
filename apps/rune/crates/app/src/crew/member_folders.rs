@@ -375,6 +375,17 @@ impl State {
         }
     }
 
+    /// For a scene: a folder at `path` is on its way, or `refused` is why it did not come.
+    pub(super) fn show_picked_folder(&mut self, member: &str, path: &str, refused: Option<&str>) {
+        let had = self.folders_of(member).into_iter().map(|folder| folder.id).collect();
+        let (member, path) = (member.to_owned(), path.to_owned());
+        let ui = &mut self.crew_ui.folders;
+        match refused {
+            Some(words) => ui.refused = Some(Refused { member, at: None, path, words: words.to_owned() }),
+            None => ui.sent.push(Sent { call: 0, member, change: Change::Give { path, instead: None }, had, hired: false }),
+        }
+    }
+
     /// Another computer opens. A folder of this one is no folder there.
     pub(super) fn forget_folders(&mut self) {
         for (toast, ..) in std::mem::take(&mut self.crew_ui.folders).offered {

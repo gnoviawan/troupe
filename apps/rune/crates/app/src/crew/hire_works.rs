@@ -138,3 +138,7 @@ pub(super) fn menu(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     let Some(e) = s.crew_ui.editor.as_ref().filter(|_| s.overlays.is_open(PROJECT_MENU)) else { return };
     rows::project_menu(s, t, PROJECT_MENU, ADD_PROJECT, &e.works.projects, phone, layer, |s, id| s.hire_project(id, true));
 }
+
+#[cfg(test)]
+#[path = "hire_works_tests.rs"]
+mod tests;

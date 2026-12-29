@@ -15,7 +15,7 @@ const SMALL: (f32, f32) = (320.0, 640.0);
 /// As narrow, and high enough that nothing is under the fold.
 const TALL: (f32, f32) = (320.0, 2400.0);
 
-const PAGES: [(Scene, &str); 30] = [
+const PAGES: [(Scene, &str); 34] = [
     (crew::today_waiting_day_scene, "Today"),
     (crew::today_busy_scene, "a full Today"),
     (crew::approval_chat_scene, "an approval"),
@@ -38,6 +38,10 @@ const PAGES: [(Scene, &str); 30] = [
     (crew::about_job_full_scene, "a full job"),
     (crew::about_job_saved_scene, "the job"),
     (crew::about_job_shared_scene, "a shared folder"),
+    (crew::where_scenes::folders_scene, "folders"),
+    (crew::where_scenes::folders_refused_scene, "a refused folder"),
+    (crew::where_scenes::folders_gone_scene, "a folder that is gone"),
+    (crew::where_scenes::folders_pick_scene, "the picker of a folder"),
     (crew::about_brain_scene, "the brain"),
     (crew::about_brain_account_scene, "the account"),
     (crew::about_brain_account_used_scene, "a used account"),

@@ -15,10 +15,15 @@ type Scene = fn(&mut State);
 const DESKTOP: (f32, f32) = (1440.0, 1600.0);
 const PHONE: (f32, f32) = (390.0, 1600.0);
 
-const PAGES: [(Scene, &str); 17] = [
+const PAGES: [(Scene, &str); 22] = [
     (crew::about_scene, "job"),
     (crew::about_job_full_scene, "a full job"),
     (crew::about_job_shared_scene, "a shared folder"),
+    (crew::where_scenes::folders_scene, "folders"),
+    (crew::where_scenes::folders_adding_scene, "a folder on its way"),
+    (crew::where_scenes::folders_refused_scene, "a refused folder"),
+    (crew::where_scenes::folders_full_scene, "five folders"),
+    (crew::where_scenes::folders_cannot_scene, "folders from another device"),
     (crew::about_brain_scene, "brain"),
     (crew::about_brain_none_scene, "no AI"),
     (crew::about_brain_other_ai_scene, "another AI"),

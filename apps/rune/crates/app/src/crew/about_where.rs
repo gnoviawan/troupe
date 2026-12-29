@@ -6,7 +6,7 @@ use model::crew::CrewMemberView;
 use model::crew_asks::acts_unasked;
 use model::crew_folders::{CrewFolder, FULL, FileChanges, MAX_FOLDERS, folder_name, short_path, what_it_means};
 use model::new_project::picker::host_os;
-use rune::{El, icon, text};
+use rune::{El, el, icon, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::overlay::{Menu, MenuItem, Placement};
@@ -39,7 +39,9 @@ pub(super) fn section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: 
     out.extend(folders.iter().map(|folder| given_folder(s, t, m, folder, phone, layer)));
     let new = coming.filter(|coming| coming.at.is_none()).map(|coming| {
         let status = if asks_first(s) { "Adding… Your computer may ask you first." } else { "Adding…" };
-        new_row(s, coming.path, phone).status(status).row(t, phone)
+        // As wide as the ✕ that a refusal has here.
+        let no_way_out = el().w(if phone { 44.0 } else { 24.0 }).shrink_by(0.0).a11y_hidden();
+        new_row(coming.path).status(status).tail(no_way_out).row(t, phone)
     });
     out.extend(new.or_else(|| refused_row(s, t, m, phone)));
     out.extend(add_row(s, t, m, &projects, folders.len(), phone));
@@ -75,20 +77,8 @@ fn asks_first(s: &State) -> bool {
     s.session.composer.selector.acp_catalog.as_ref().and_then(host_os) == Some("macos")
 }
 
-/// The lines a refusal takes at the most, so that one moves nothing.
-fn refusal_lines(s: &State, phone: bool) -> f32 {
-    let pane = s.crew_ui.pane_width.get();
-    if phone {
-        3.0
-    } else if pane > 0.0 && pane < 1000.0 {
-        2.0
-    } else {
-        1.0
-    }
-}
-
-fn new_row(s: &State, path: &str, phone: bool) -> Place {
-    Place::new("crew-about-folder-new".to_owned(), &folder_name(path)).path(path).room_for(refusal_lines(s, phone), phone)
+fn new_row(path: &str) -> Place {
+    Place::new("crew-about-folder-new".to_owned(), &folder_name(path)).path(path).holds_a_refusal()
 }
 
 /// A folder that was picked and that the computer would not take. The person puts it away.
@@ -96,7 +86,7 @@ fn refused_row(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -
     let refused = s.crew_ui.folders.refused(&m.id).filter(|refused| refused.at.is_none())?;
     let away = rows::drops(t, "crew-about-folder-put-away", "Put this away", phone, false);
     let away = away.on_press(|s: &mut State| s.crew_ui.folders.put_away());
-    Some(new_row(s, &refused.path, phone).status(&refused.words).refused().tail(away).row(t, phone))
+    Some(new_row(&refused.path).status(&refused.words).refused().tail(away).row(t, phone))
 }
 
 fn given_folder(s: &State, t: &'static Tokens, m: &CrewMemberView, folder: &CrewFolder, phone: bool, layer: &mut Vec<El>) -> El {
@@ -106,7 +96,7 @@ fn given_folder(s: &State, t: &'static Tokens, m: &CrewMemberView, folder: &Crew
     let path = short_path(&folder.path, room(phone));
     let mut place = Place::new(format!("crew-about-folder-{}", folder.id), &folder.name).path(&folder.path);
     if coming || ui.is_last(&m.id, &folder.id) {
-        place = place.room_for(refusal_lines(s, phone), phone);
+        place = place.holds_a_refusal();
     }
     place = if coming {
         place.detail(path).status("Adding…")
@@ -253,3 +243,7 @@ fn add_row(s: &State, t: &'static Tokens, m: &CrewMemberView, projects: &[String
     }
     Some(rows::adding("crew-about-where-add", phone, buttons))
 }
+
+#[cfg(test)]
+#[path = "about_where_tests.rs"]
+mod tests;

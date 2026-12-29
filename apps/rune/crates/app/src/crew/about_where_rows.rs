@@ -13,6 +13,9 @@ use crate::State;
 use crate::crew::form_rows::pressed;
 use crate::new_project::PickFor;
 
+/// The longest thing a computer says of a folder it does not take.
+const LONGEST: &str = "This folder belongs to Troupe or holds passwords. Pick another one.";
+
 /// How many letters of a path have room on one line.
 pub(in crate::crew) fn room(phone: bool) -> usize {
     if phone { 30 } else { 60 }
@@ -42,7 +45,7 @@ pub(in crate::crew) struct Place {
     detail: Option<String>,
     status: Option<String>,
     refused: bool,
-    high: f32,
+    holds: bool,
     tail: Vec<El>,
 }
 
@@ -74,10 +77,9 @@ impl Place {
         self
     }
 
-    /// Room for `lines` under the name, whatever is there now.
-    pub(super) fn room_for(mut self, lines: f32, phone: bool) -> Place {
-        let line = if phone { 20.0 } else { 16.0 };
-        self.high = line + 2.0 + lines * line + 16.0;
+    /// The row is as high as with the longest refusal, so one that comes moves nothing.
+    pub(super) fn holds_a_refusal(mut self) -> Place {
+        self.holds = true;
         self
     }
 
@@ -98,22 +100,24 @@ impl Place {
         let name = text(self.name).font(sans(size, 500.0, line)).color(c.foreground).wrap();
         let ink = if self.refused { c.warning } else { c.muted_foreground };
         let status = self.status.map(|words| small(&words, ink, phone).role("status"));
-        let under = match (self.detail, status) {
-            (Some(detail), Some(status)) => Some(
+        // What gives the row its height while something else is said there.
+        let unseen = if self.holds { Some(LONGEST.to_owned()) } else { self.detail.clone().filter(|_| status.is_some()) };
+        let said = status.or_else(|| self.detail.map(|detail| quiet(t, &detail, phone)));
+        let under = match unseen {
+            Some(unseen) => Some(
                 col()
                     .w_full()
-                    .child(quiet(t, &detail, phone).opacity(0.0).a11y_hidden())
-                    .child(status.pin(Some(0.0), Some(0.0), Some(0.0), None)),
+                    .child(quiet(t, &unseen, phone).opacity(0.0).a11y_hidden())
+                    .children(said.map(|said| said.pin(Some(0.0), Some(0.0), Some(0.0), None))),
             ),
-            (Some(detail), None) => Some(quiet(t, &detail, phone)),
-            (None, status) => status,
+            None => said,
         };
         let mut words = col().key("words").grow(1.0).min_w(0.0).gap(2.0).child(name).children(under);
         if let Some(path) = self.path {
             words = words.help(path);
         }
         shell(self.key, phone)
-            .min_h(self.high.max(low))
+            .min_h(low)
             .child(icon(&i::FOLDER, 16.0).color(c.muted_foreground).a11y_hidden())
             .child(words)
             .children(self.tail)
