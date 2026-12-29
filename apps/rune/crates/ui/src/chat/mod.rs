@@ -1027,15 +1027,6 @@ pub fn transcript_mode_on<S: 'static>(
             }
             changed
         });
-    let fade = |top: bool| {
-        let e = el()
-            .key(if top { "chat-fade-top" } else { "chat-fade-bottom" })
-            .w_full()
-            .h(LIST_PADDING_Y)
-            .linear_gradient(if top { std::f32::consts::PI } else { 0.0 }, [(0.0, t.colors.terminal_bg), (1.0, t.colors.terminal_bg.alpha(0.0))])
-            .a11y_hidden();
-        if top { e.pin(Some(0.0), Some(0.0), Some(0.0), None) } else { e.pin(Some(0.0), None, Some(0.0), Some(0.0)) }
-    };
     let session = session_id.to_owned();
     let measured = session.clone();
     let frame = el()
@@ -1074,14 +1065,27 @@ pub fn transcript_mode_on<S: 'static>(
                 .child(col().w_full().pt(LIST_PADDING_Y).pb(LIST_PADDING_Y).child(list))
                 .thin_bar(t),
         )
-        .child(fade(true))
-        .child(fade(false));
+        .children(edges(t));
     let frame = if away { frame.child(latest::scroll_to_latest::<S>(t, session_id, new)) } else { frame };
     let at_start = away && (lenses.reader)(state).at_top.contains(session_id);
     match older_status::older_banner_kind(acp_state, session_id, at_start) {
         Some(kind) => frame.child(older_status::banner(t, kind, session_id, step)),
         None => frame,
     }
+}
+
+/// What a transcript in Code has over its upper and its lower edge, so that rows fade there.
+pub fn edges(t: &Tokens) -> [El; 2] {
+    let ground = t.colors.terminal_bg;
+    [true, false].map(|top| {
+        let e = el()
+            .key(if top { "chat-fade-top" } else { "chat-fade-bottom" })
+            .w_full()
+            .h(LIST_PADDING_Y)
+            .linear_gradient(if top { std::f32::consts::PI } else { 0.0 }, [(0.0, ground), (1.0, ground.alpha(0.0))])
+            .a11y_hidden();
+        if top { e.pin(Some(0.0), Some(0.0), Some(0.0), None) } else { e.pin(Some(0.0), None, Some(0.0), Some(0.0)) }
+    })
 }
 
 /// Whether a chat too short to scroll pages older messages in by itself: its history is cut, and

@@ -75,6 +75,24 @@ fn a_group_in_code_reads_as_a_teammates_chat_beside_it() {
     }
 }
 
+/// The rows go under the edges of both by and by. In Crew they end at the bar and at the box.
+#[test]
+fn a_group_in_code_fades_at_its_edges_as_a_teammates_chat_does() {
+    let fades = |rt: &Runtime<State>, key: &str| -> Vec<[f32; 4]> {
+        let all = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some(key));
+        all.map(|e| e.rect).collect()
+    };
+    let rt = beside(WIDE);
+    let talk = rect(&rt, &group());
+    for (key, y) in [("chat-fade-top", talk[1]), ("chat-fade-bottom", talk[1] + talk[3] - ui::chat::LIST_PADDING_Y)] {
+        let drawn = fades(&rt, key);
+        assert_eq!(drawn.len(), 2, "{key}: {drawn:?}");
+        assert!(drawn.iter().any(|drawn| near(*drawn, [talk[0], y, talk[2], ui::chat::LIST_PADDING_Y])), "{key}: {talk:?} {drawn:?}");
+    }
+    let rt = runtime_with(scene(crew::group_chat_scene), (1440.0, 900.0));
+    assert_eq!(fades(&rt, "chat-fade-top"), Vec::<[f32; 4]>::new());
+}
+
 /// Copy stands beside the bubble and not in it, so the bubble is only as wide as its words.
 #[test]
 fn copy_beside_a_message_in_code_can_be_pressed() {

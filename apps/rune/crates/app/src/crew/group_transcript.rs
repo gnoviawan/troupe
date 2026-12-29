@@ -299,7 +299,8 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .child(content)
         .thin_bar(t);
     let jump = s.session.chat.reader.is_away(&session).then(|| ui::chat::latest::scroll_to_latest::<State>(t, &session, 0));
-    let out = el().key("crew-group-transcript").w_full().grow(1.0).min_h(0.0).child(list).children(jump);
+    let edges = look.code.then(|| ui::chat::edges(t)).into_iter().flatten();
+    let out = el().key("crew-group-transcript").w_full().grow(1.0).min_h(0.0).child(list).children(edges).children(jump);
     if !s.crew_ui.rooms.reads.is_opening(&group.id) {
         return out;
     }
