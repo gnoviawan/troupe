@@ -123,6 +123,19 @@ fn a_group_asks_the_one_whose_skill_it_is() {
     }
 }
 
+/// Two with 20 skills each, on a window that shows about a third of them.
+#[test]
+fn a_long_list_of_a_group_stays_in_the_window() {
+    let mut rt = runtime_with(live(crew::group_box_skills_many_scene), DESKTOP);
+    rt.settle_all();
+    rt.frame(2.0);
+    let menu = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-group-box-shop-team-skills-menu")).expect("the submenu");
+    let [_, top, _, height] = menu.rect;
+    assert!(top >= 0.0 && top + height <= DESKTOP.1, "{top} and {height} tall");
+    // Two names, and what each of them has.
+    assert!(present(&rt, &format!("{GROUP}-skills-item41")), "the last one is there to be scrolled to");
+}
+
 #[test]
 fn a_group_can_ask_two_for_a_skill_with_the_same_name() {
     let mut rt = drawn(crew::group_chat_scene, DESKTOP);
