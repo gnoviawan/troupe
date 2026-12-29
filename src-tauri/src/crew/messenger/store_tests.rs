@@ -425,3 +425,27 @@ fn no_text_shows_in_what_can_be_logged() {
         assert!(!shown.contains(text), "{text} in {shown}");
     }
 }
+
+#[test]
+fn of_our_messages_the_newest_five_thousand_are_known() {
+    let (store, _dir) = store();
+    for id in ["first", "second"] {
+        store
+            .post(id, &out("hello"), &About::default(), NOW)
+            .unwrap();
+        let message = MessageRef(id.to_string());
+        store.sent(id, Some(&message), NOW).unwrap();
+    }
+    // One by one through `sent` this takes minutes on a slow disk.
+    let many = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4999)
+                INSERT INTO shown (message, at, about) SELECT 'm' || i, ?1, '{}' FROM n";
+    store.db.lock().execute(many, [NOW]).unwrap();
+    store.tidy(NOW).unwrap();
+    let is_known = |id: &str| {
+        let message = MessageRef(id.to_string());
+        store.about(&message).unwrap().is_some()
+    };
+    assert!(!is_known("first"));
+    assert!(is_known("second"));
+    assert!(is_known("m4999"));
+}

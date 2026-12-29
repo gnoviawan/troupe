@@ -141,3 +141,28 @@ fn buttons_are_ones_that_telegram_takes() {
     assert!(open("https://app.example/?chat=1").is_ok());
     assert_eq!(open("http://127.0.0.1:1"), Err(NotTaken::BadLink));
 }
+
+#[test]
+fn more_parts_than_telegram_shows_are_not_sent() {
+    let markdown = |text: String| content(&out(Words::Markdown(text.as_str().into())));
+    let table = |columns: usize| format!("{}\n{}", "|a".repeat(columns), "|-".repeat(columns));
+    assert!(markdown(table(MAX_COLUMNS)).is_ok());
+    assert_eq!(markdown(table(MAX_COLUMNS + 1)), Err(NotTaken::TooLong));
+
+    // Code makes it a rich one, and the name and the code are parts too.
+    let parts = |count: usize| format!("```\ncode\n```\n{}", "a\n\n".repeat(count - 2));
+    assert!(markdown(parts(MAX_BLOCKS)).is_ok());
+    assert_eq!(markdown(parts(MAX_BLOCKS + 1)), Err(NotTaken::TooLong));
+
+    let buttons = |count: usize| {
+        let mut out = out(Words::Exact("Which one?".into()));
+        let button = Button {
+            words: "This".to_string(),
+            does: Does::Press("a".into()),
+        };
+        out.buttons = vec![button; count];
+        content(&out).map(|_| ())
+    };
+    assert_eq!(buttons(MAX_BUTTONS), Ok(()));
+    assert_eq!(buttons(MAX_BUTTONS + 1), Err(NotTaken::TooLong));
+}
