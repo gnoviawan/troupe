@@ -191,12 +191,11 @@ impl Work {
         self.round_turns.last().unwrap_or(&self.turn_id)
     }
 
-    /// The turn that the person hears of when the job itself has news.
+    /// The id of the notice that the job itself has news, as it is saved now.
+    /// A device shows each id once, and one turn can halt a job and end it.
     #[must_use]
-    pub fn newest_turn(&self) -> &str {
-        self.ended_turn
-            .as_deref()
-            .unwrap_or_else(|| self.last_turn())
+    pub fn notice_id(&self) -> String {
+        format!("{}:{}", self.id, self.rev)
     }
 
     /// Time at work until `now`.

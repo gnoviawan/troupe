@@ -165,8 +165,12 @@ impl RoomsEngine {
             }
             Ok(at)
         })?;
-        if work.is_some() {
-            self.tell(chat, turn, telling, how);
+        if let Some(work) = &work {
+            let id = match telling {
+                Telling::Over | Telling::Asks => work.notice_id(),
+                Telling::Later | Telling::OfTheTurn => turn.to_string(),
+            };
+            self.tell(chat, id, telling, how);
         }
         Ok(work)
     }
@@ -188,7 +192,7 @@ impl RoomsEngine {
         })?;
         // No turn ended here that has news of its own.
         if let Some(work) = work.filter(|_| telling != Telling::OfTheTurn) {
-            self.tell(&work.chat_id, work.newest_turn(), telling, how);
+            self.tell(&work.chat_id, work.notice_id(), telling, how);
         }
         Ok(())
     }

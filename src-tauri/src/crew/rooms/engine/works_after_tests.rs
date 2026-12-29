@@ -9,6 +9,7 @@ use crate::crew::requests::ApprovalRequest;
 use crate::crew::rooms::works::tests::{part, seen};
 use crate::crew::rooms::works::TurnEnd;
 use crate::web::push::events::{register, Event, Kind, Listener};
+use crate::web::push::test_phone;
 
 /// What a person's devices are sent of one host. Other tests push too.
 struct Pushes {
@@ -39,6 +40,12 @@ impl Pushes {
 
     fn kinds(&self) -> Vec<Kind> {
         self.heard.lock().iter().map(|event| event.kind).collect()
+    }
+
+    /// The ids of the notices that a phone of the person shows.
+    async fn on_a_phone(&self) -> Vec<String> {
+        let heard = self.heard.lock().clone();
+        test_phone::shows(heard).await
     }
 }
 
@@ -272,7 +279,8 @@ async fn ten_rounds_are_one_push_and_one_unread_mark() {
         .await;
     room.host.quiet().await;
     assert_eq!(room.pushes.kinds(), [Kind::TurnFinished]);
-    assert_eq!(room.pushes.heard.lock()[0].id, job.last_turn());
+    let id = room.pushes.heard.lock()[0].id.clone();
+    assert_eq!(id, format!("{}:{}", job.id, job.rev));
     assert!(room.is_unread());
 }
 
@@ -570,6 +578,14 @@ async fn a_limit_nobody_knows_the_end_of_asks_and_the_job_goes_on_with_its_chat(
     room.until("the round", is_in(CrewWorkPhase::Round)).await;
     let job = room.ends_well().await;
     assert_eq!(job.rounds, 1);
+    // The same turn halted the job and ended it, and both are heard.
+    let pushes = Arc::clone(&room.pushes);
+    let both = || pushes.kinds().len() == 2;
+    room.host.wait("the push of the end", both).await;
+    assert_eq!(pushes.kinds(), [Kind::QuestionWaiting, Kind::TurnFinished]);
+    let shown = pushes.on_a_phone().await;
+    assert_eq!(shown.len(), 2);
+    assert_ne!(shown[0], shown[1], "a phone replaces one of the same id");
 }
 
 /// The limit was of the AI that the member had before.

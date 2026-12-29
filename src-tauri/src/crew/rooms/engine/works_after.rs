@@ -110,12 +110,14 @@ impl RoomsEngine {
         })
     }
 
-    /// The person hears of the job in `chat`, or of its turn `turn` that ended
-    /// as `how`: one push and one unread mark for all that was held back.
+    /// The person hears of the job in `chat`, or of its turn that ended as
+    /// `how`: one push and one unread mark for all that was held back. `id` is
+    /// that of the turn, whose local notifications have the same one, or
+    /// [`Work::notice_id`] when the job itself has news.
     pub(in crate::crew::rooms) fn tell(
         &self,
         chat: &str,
-        turn: &str,
+        id: String,
         telling: Telling,
         how: TurnEnd,
     ) {
@@ -135,8 +137,7 @@ impl RoomsEngine {
         };
         let title = self.crew.place_title(chat);
         self.after.unsent.lock().push(Event {
-            // Local notifications of the turn have the same id.
-            id: turn.to_string(),
+            id,
             host_id: None,
             state_dir: self.relay.push_state_dir(),
             chat: Some(chat.to_string()),

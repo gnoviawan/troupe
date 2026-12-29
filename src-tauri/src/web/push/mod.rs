@@ -18,6 +18,8 @@ mod payload_tests;
 #[cfg(test)]
 mod dispatcher_tests;
 #[cfg(test)]
+pub(crate) mod test_phone;
+#[cfg(test)]
 mod lifecycle_tests;
 #[cfg(test)]
 mod sender_tests;

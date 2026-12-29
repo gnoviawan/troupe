@@ -64,7 +64,7 @@ impl RoomsEngine {
                 How::Cancelled => TurnEnd::Stopped,
                 How::Done | How::Failed | How::MoveFailed => TurnEnd::Finished,
             };
-            self.tell(&ended.chat, &ended.root, Telling::OfTheTurn, how);
+            self.tell(&ended.chat, ended.root.clone(), Telling::OfTheTurn, how);
         }
         Ok(true)
     }
@@ -320,9 +320,10 @@ impl RoomsEngine {
         };
         let Some(before) = self.last_row(crew, work)? else {
             log::warn!("[crew-rooms] what work {} goes on with is gone", work.id);
-            self.close_work(&work.id, CrewWorkWhy::ChatGone)?;
-            let (chat, turn) = (&work.chat_id, work.newest_turn());
-            self.tell(chat, turn, Telling::Over, TurnEnd::Finished);
+            if let Some(ended) = self.close_work(&work.id, CrewWorkWhy::ChatGone)? {
+                let id = ended.notice_id();
+                self.tell(&ended.chat_id, id, Telling::Over, TurnEnd::Finished);
+            }
             return Ok(());
         };
         if self.store.is_capped(&before.request_id)? {
