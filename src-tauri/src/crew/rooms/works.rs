@@ -22,11 +22,13 @@ use troupe_protocol::ws::{
 
 mod changes;
 mod decide;
+mod left;
 mod opened;
 mod proofs;
 mod told;
 pub use changes::{Press, WorkError};
 pub use decide::{counts_after, decide, Step, Telling, TurnEnd};
+pub(super) use left::{left, Left};
 pub(super) use opened::Opened;
 pub(super) use proofs::{Judged, Look};
 pub(super) use told::find;
@@ -134,6 +136,9 @@ pub struct Work {
     pub working_since: Option<u64>,
     pub counts: Counts,
     pub last_look: LastLook,
+    /// The host stopped in the middle of the last turn that counted.
+    #[serde(default)]
+    pub was_cut_off: bool,
     /// The last round ended without a word about the job.
     #[serde(default)]
     pub was_silent: bool,
@@ -293,6 +298,7 @@ impl Work {
         if self.open_round.is_some() || self.wish.is_some() {
             self.was_silent = self.wish.is_none() && how == TurnEnd::Finished;
         }
+        self.was_cut_off = matches!(how, TurnEnd::CutOff { .. });
         self.before = self.parts.clone();
         let said = self.said.take();
         self.rest(CrewWorkState::Working, None, now);

@@ -26,8 +26,9 @@ use crate::crew::store::now_ms;
 use crate::crew::CrewState;
 
 /// The host stopped in the middle of a turn. What that turn did by then is not
-/// known, so the person is asked.
-const CUT_OFF: TurnEnd = TurnEnd::CutOff {
+/// known, so the person is asked. After a restart more may be known, see
+/// [`RoomsEngine::knows_what_was_left`].
+pub(super) const CUT_OFF: TurnEnd = TurnEnd::CutOff {
     may_have_acted: true,
 };
 
@@ -110,7 +111,11 @@ impl RoomsEngine {
 
     /// How a turn of a job ended: as its chat said, or without that as its
     /// `row` says. What else is known about an end belongs here.
-    fn how_it_ended(&self, how: Option<How>, row: Option<&Turn>) -> rusqlite::Result<TurnEnd> {
+    pub(super) fn how_it_ended(
+        &self,
+        how: Option<How>,
+        row: Option<&Turn>,
+    ) -> rusqlite::Result<TurnEnd> {
         let state = row.map(|row| row.state);
         let reason = row.and_then(|row| row.reason.as_deref());
         let end = match (how, state) {
@@ -157,6 +162,9 @@ impl RoomsEngine {
     }
 
     fn follow_job(&self, crew: &CrewState, work: &Work) -> Result<Duration, WorkError> {
+        if !self.knows_what_was_left(work)? {
+            return Ok(ROUND);
+        }
         let chat = work.chat_id.as_str();
         let again = self.sink.running(chat).and_then(|running| running.root);
         if again.is_some() && again == work.ended_turn {
@@ -325,7 +333,7 @@ impl RoomsEngine {
         Ok(ended)
     }
 
-    fn take_round_back(&self, work: &Work) -> Result<(), WorkError> {
+    pub(super) fn take_round_back(&self, work: &Work) -> Result<(), WorkError> {
         let Some(turn) = self.store.take_round_back(&work.id, now())? else {
             return Ok(());
         };
@@ -382,11 +390,8 @@ impl RoomsEngine {
         let Some(work) = self.store.work(id)? else {
             return Ok(None);
         };
-        let before = turn.retry_of.as_ref().or(turn.from_turn_id.as_ref());
-        let before = before.map(|id| self.store.turn(id)).transpose()?.flatten();
-        let reason = before.and_then(|before| before.reason);
         Ok(Some(text::Round {
-            was_cut_off: reason.as_deref() == Some("host_stopped"),
+            was_cut_off: work.was_cut_off,
             work,
         }))
     }

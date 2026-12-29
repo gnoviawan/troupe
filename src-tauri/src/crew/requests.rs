@@ -100,6 +100,13 @@ impl ApprovalRequest {
             .and_then(|raw| DraftText::for_call(self.kind.as_deref(), self.tool_name.as_deref(), raw));
     }
 
+    /// Whether a person chose an option that allows it.
+    fn is_allowed(&self) -> bool {
+        let chosen = self.answer.as_ref().and_then(|answer| answer.option_id.as_deref());
+        let chosen = chosen.and_then(|id| self.options.iter().find(|o| o["optionId"] == id));
+        chosen.and_then(|o| o["kind"].as_str()).is_some_and(|kind| kind.starts_with("allow"))
+    }
+
     /// The request as clients see it.
     fn view(&self) -> Value {
         let mut view = serde_json::to_value(self).unwrap_or(Value::Null);
@@ -123,6 +130,16 @@ impl ApprovalRequest {
         self.options.iter().find(|o| o["kind"] == kind)
             .and_then(|o| o["optionId"].as_str()).map(str::to_string)
     }
+}
+
+/// A call that a chat asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Asked {
+    /// See [`ApprovalRequest::turn_id`].
+    pub(crate) turn: Option<String>,
+    pub(crate) call: String,
+    /// It may have run. One that was refused, or that nobody answered, did not.
+    pub(crate) was_let: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -449,12 +466,19 @@ impl RequestStore {
     /// Whether a person refused something that was asked in the turn `turn`.
     /// An edit is not a refusal.
     pub(super) fn refused_in(&self, turn: &str) -> bool {
-        let refused = |r: &ApprovalRequest| r.answer.as_ref().is_some_and(|answer| {
-            let chosen = answer.option_id.as_ref().and_then(|id| r.options.iter().find(|o| o["optionId"] == id.as_str()));
-            let allows = chosen.and_then(|o| o["kind"].as_str()).is_some_and(|kind| kind.starts_with("allow"));
-            !answer.edited && !allows
-        });
+        let refused = |r: &ApprovalRequest| r.answer.as_ref().is_some_and(|answer| !answer.edited && !r.is_allowed());
         self.ledger.lock().requests.iter().any(|r| r.turn_id.as_deref() == Some(turn) && refused(r))
+    }
+
+    /// What the chat `session` asked for, and whether each was let through. An
+    /// edit counts as one that was: its text went out another way.
+    pub(super) fn asked_in(&self, session: &str) -> Vec<Asked> {
+        let asked = |r: &ApprovalRequest| Asked {
+            turn: r.turn_id.clone(),
+            call: r.tool_call_id.clone(),
+            was_let: r.state == RequestState::AutoAllowed || r.is_allowed() || r.answer.as_ref().is_some_and(|answer| answer.edited),
+        };
+        self.ledger.lock().requests.iter().filter(|r| r.session_id == session).map(asked).collect()
     }
 
     /// Notes that a person answered these offers: their ids, each with the

@@ -538,7 +538,7 @@ impl RoomsEngine {
                 return self.store.finish(&turn.id, queued, End::Stopped, now());
             };
             // A person's turn ended there, and what came of it goes first.
-            if self.sink.has_unheard(&work.chat_id) {
+            if self.sink.has_unheard(&work.chat_id) || self.after.is_open(&work.chat_id) {
                 return Ok(None);
             }
         } else if now().saturating_sub(turn.created_at) > MAX_WAIT_MS {

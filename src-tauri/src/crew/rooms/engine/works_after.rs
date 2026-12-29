@@ -1,18 +1,32 @@
-//! What happens around the rounds of a job: when the person hears of it.
+//! What happens around the rounds of a job: when the person hears of it, and
+//! how it goes on after a restart of the host.
 //!
 //! What follows a turn of a job is decided in one place
 //! ([`decide`](crate::crew::rooms::works::decide)), and [`Telling`] is part of
 //! that answer. While another round follows, neither a push nor the unread mark
 //! says that a turn ended ([`tells_later`]). Once none does, the job sends both
 //! ([`RoomsEngine::tell`]).
+//!
+//! A turn the host stopped in is never sent again. Before a job goes on after
+//! a restart, it learns from what its chat saved what that turn did
+//! ([`RoomsEngine::knows_what_was_left`]).
 
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::Mutex;
 
+use troupe_protocol::ws::CrewWorkWhy;
+
+use super::works::CUT_OFF;
 use super::RoomsEngine;
+use crate::acp::host_mcp::chat_reader::{saved_records, ReadChatError};
+use crate::acp::session_persistence::SessionPersistence;
+use crate::crew::requests::Asked;
 use crate::crew::rooms::installed;
-use crate::crew::rooms::works::{Telling, TurnEnd};
+use crate::crew::rooms::model::TurnState;
+use crate::crew::rooms::works::{left, Left, Telling, TurnEnd, Work, WorkError};
 use crate::crew::store::now_ms;
 use crate::web::push::events::{self, Event, Kind};
 
@@ -27,6 +41,33 @@ const PUSH_LOOKS: Duration = Duration::from_secs(2);
 pub(super) struct After {
     /// The pushes that nobody took yet.
     unsent: Mutex<Vec<Event>>,
+    /// The chats in which a job went on when the host before this one stopped,
+    /// until their job knows what was left there.
+    left: Arc<Mutex<HashMap<String, Reading>>>,
+}
+
+impl After {
+    /// Whether the job of `chat` does not know yet what was left there.
+    pub(super) fn is_open(&self, chat: &str) -> bool {
+        self.left.lock().contains_key(chat)
+    }
+}
+
+/// How far the host is with what a chat saved.
+enum Reading {
+    /// Not begun. Holds when this host started: later turns are its own.
+    From(u64),
+    Runs,
+    Read(Found),
+}
+
+#[derive(Clone)]
+enum Found {
+    /// The chat has no turn, or this host keeps none.
+    Nothing,
+    /// It cannot be told.
+    Unknown,
+    Newest(Left),
 }
 
 /// Whether the push and the unread mark of the turn that ends in `chat` now
@@ -103,5 +144,144 @@ impl RoomsEngine {
         let now = now_ms();
         unsent.retain(|event| now.saturating_sub(event.created) < PUSH_WAITS_MS);
         (!unsent.is_empty()).then_some(PUSH_LOOKS)
+    }
+
+    /// The jobs that go on were left by the host before this one.
+    pub(super) fn note_what_was_left(&self) -> rusqlite::Result<()> {
+        let works = self.store.open_works()?;
+        let mut chats = self.after.left.lock();
+        for work in works.into_iter().filter(Work::is_running) {
+            chats.insert(work.chat_id, Reading::From(now_ms()));
+        }
+        Ok(())
+    }
+
+    /// Whether `work` knows what became of the turn that the host before this
+    /// one stopped in. When it hears of it now, or that is still being read, the
+    /// next look goes on.
+    pub(super) fn knows_what_was_left(&self, work: &Work) -> Result<bool, WorkError> {
+        let chat = &work.chat_id;
+        let found = {
+            let mut chats = self.after.left.lock();
+            match chats.get(chat) {
+                None => return Ok(true),
+                Some(Reading::Runs) => return Ok(false),
+                Some(Reading::Read(found)) => found.clone(),
+                Some(Reading::From(started)) => {
+                    let started = *started;
+                    match (self.acp.persistence(), self.runtime.get()) {
+                        (Some(persistence), Some(runtime)) => {
+                            chats.insert(chat.clone(), Reading::Runs);
+                            drop(chats);
+                            self.read_what_was_left(runtime, persistence, chat, started);
+                            return Ok(false);
+                        }
+                        _ => Found::Nothing,
+                    }
+                }
+            }
+        };
+        self.hears_what_was_left(work, &found)?;
+        self.after.left.lock().remove(chat);
+        self.wake();
+        Ok(false)
+    }
+
+    fn read_what_was_left(
+        &self,
+        runtime: &tokio::runtime::Handle,
+        persistence: Arc<SessionPersistence>,
+        chat: &str,
+        started: u64,
+    ) {
+        let asked = self.crew.requests.asked_in(chat);
+        let (chats, due) = (Arc::clone(&self.after.left), Arc::clone(&self.due));
+        let chat = chat.to_string();
+        runtime.spawn(async move {
+            let found = find_what_was_left(&persistence, &chat, started, &asked).await;
+            chats.lock().insert(chat, Reading::Read(found));
+            due.notify_one();
+        });
+    }
+
+    fn hears_what_was_left(&self, work: &Work, found: &Found) -> Result<(), WorkError> {
+        let chat = work.chat_id.as_str();
+        let round = work.open_round.as_deref();
+        let row = round.map(|round| self.turn_of(chat, round)).transpose()?;
+        let row = row.flatten();
+        let waits = row
+            .as_ref()
+            .is_some_and(|row| row.state == TurnState::Queued);
+        if let Some(round) = round.filter(|_| !waits) {
+            let how = match (self.how_it_ended(None, row.as_ref())?, found) {
+                (TurnEnd::CutOff { .. }, Found::Newest(newest)) if newest.root == round => {
+                    newest.how
+                }
+                (how, _) => how,
+            };
+            self.work_turn_over(chat, round, false, how)?;
+            return Ok(());
+        }
+        let newest = match found {
+            Found::Newest(newest) => newest,
+            Found::Nothing => return Ok(()),
+            Found::Unknown => {
+                self.take_round_back(work)?;
+                return self.work_hears(&work.id, CUT_OFF);
+            }
+        };
+        let root = newest.root.as_str();
+        let how = if work.ended_turn.as_deref() == Some(root) {
+            // Heard, but the chat went on with it since. One that the AI's limit
+            // stopped only waits.
+            if !newest.was_running || work.why == Some(CrewWorkWhy::AiLimit) {
+                return Ok(());
+            }
+            self.work_goes_on(&work.id, root)?;
+            newest.how
+        } else if work.wish.is_some() {
+            newest.how
+        } else if newest.was_running && self.is_its_business(work, newest)? {
+            newest.how
+        } else {
+            return Ok(());
+        };
+        self.take_round_back(work)?;
+        self.work_turn_over(chat, root, true, how)?;
+        Ok(())
+    }
+
+    /// Whether `work` hears how a turn like `newest` of its chat ends: one that
+    /// a person began, or the one that told of the job.
+    fn is_its_business(&self, work: &Work, newest: &Left) -> rusqlite::Result<bool> {
+        if newest.root == work.turn_id || !newest.is_from_host {
+            return Ok(true);
+        }
+        let row = self.turn_of(&work.chat_id, &newest.root)?;
+        Ok(row.is_none_or(|row| row.is_by_person()))
+    }
+}
+
+async fn find_what_was_left(
+    persistence: &Arc<SessionPersistence>,
+    chat: &str,
+    started: u64,
+    asked: &[Asked],
+) -> Found {
+    let newest = match saved_records(persistence, chat).await {
+        Ok(mut records) => {
+            records.retain(|record| record.recorded_at <= started);
+            left(&records, asked).map_err(str::to_string)
+        }
+        Err(ReadChatError::NotFound) => Err("it is gone".to_string()),
+        Err(ReadChatError::Failed(error)) => Err(error),
+    };
+    match newest {
+        Ok(Some(newest)) => Found::Newest(newest),
+        Ok(None) => Found::Nothing,
+        Err(error) => {
+            log::warn!("[crew-rooms] what was left in the chat of a work is not known: {error}");
+            Found::Unknown
+        }
     }
 }

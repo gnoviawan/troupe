@@ -263,6 +263,19 @@ pub async fn turn_records(
     Ok((Vec::new(), None))
 }
 
+/// Everything `chat_id` saved. An error also when the newest may be missing.
+pub(crate) async fn saved_records(
+    persistence: &Arc<SessionPersistence>,
+    chat_id: &str,
+) -> Result<Vec<PersistedEventRecord>, ReadChatError> {
+    match load_after(persistence, chat_id, 0).await {
+        Ok(chat) if chat.stale => Err(ReadChatError::Failed("records may be missing".to_string())),
+        Ok(chat) => Ok(chat.records),
+        Err(SessionPersistenceError::SessionNotFound) => Err(ReadChatError::NotFound),
+        Err(error) => Err(ReadChatError::Failed(error.to_string())),
+    }
+}
+
 fn is_prompt(record: &PersistedEventRecord) -> bool {
     record.type_ == "user_prompt"
 }
