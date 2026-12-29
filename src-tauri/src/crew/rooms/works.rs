@@ -181,6 +181,11 @@ impl Work {
         self.worked_ms.saturating_add(running.unwrap_or(0))
     }
 
+    /// Whether it had all the rounds or all the time that the person allowed.
+    fn is_used_up(&self, now: u64) -> bool {
+        self.rounds >= self.rounds_max || self.worked(now) >= self.worked_max_ms
+    }
+
     /// The presses it takes now. The card shows these and the host takes no
     /// other.
     #[must_use]
@@ -319,6 +324,17 @@ impl Work {
         self.counts = Counts::default();
         self.said = None;
         self.ended_at = None;
+    }
+
+    /// The members may hand off again, and nothing else: the rounds and the time
+    /// are as they were.
+    fn may_hand_off(&mut self, now: u64) {
+        if self.is_used_up(now) {
+            self.rest(CrewWorkState::Halted, Some(CrewWorkWhy::Limit), now);
+        } else {
+            self.rest(CrewWorkState::Working, None, now);
+        }
+        self.said = None;
     }
 
     /// The person does not want to wait for `next_at`.

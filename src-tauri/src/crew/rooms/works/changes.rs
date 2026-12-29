@@ -198,7 +198,7 @@ impl RoomsEngine {
         self.change_work(Works::OfWork(id), |works, now| {
             let at = position(works, id)?;
             if works[at].halted_by_hand_offs() {
-                works[at].start(None, now);
+                works[at].may_hand_off(now);
             }
             Ok(Some(at))
         })?;

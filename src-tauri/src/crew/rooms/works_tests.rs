@@ -98,6 +98,26 @@ fn the_chat_is_left_alone_before_a_round_but_not_after_a_press() {
 }
 
 #[test]
+fn three_more_hand_offs_are_no_more_rounds_and_no_more_time() {
+    let mut work = in_round();
+    work.counts.since_new = 1;
+    work.turn_over(TurnEnd::HandOffLimit, MINUTE);
+    assert!(work.halted_by_hand_offs());
+    let (counts, most) = (work.counts, work.worked_max_ms);
+    let mut last = work.clone();
+    work.may_hand_off(MINUTE);
+    assert_eq!((work.state, work.why), (CrewWorkState::Working, None));
+    assert_eq!((work.counts, work.worked_max_ms), (counts, most));
+    assert_eq!((work.rounds, work.rounds_max), (1, ROUNDS));
+
+    last.rounds = last.rounds_max;
+    last.may_hand_off(MINUTE);
+    let halted = (CrewWorkState::Halted, Some(CrewWorkWhy::Limit));
+    assert_eq!((last.state, last.why), halted);
+    assert_eq!(last.rounds_max, ROUNDS);
+}
+
+#[test]
 fn a_yes_after_the_limit_allows_more_rounds_and_time() {
     let mut work = in_round();
     work.rounds = work.rounds_max;
