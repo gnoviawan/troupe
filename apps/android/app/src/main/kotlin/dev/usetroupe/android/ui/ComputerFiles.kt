@@ -66,8 +66,8 @@ class ComputerFiles(
         data class Missing(val why: MediaFailure) : Look
     }
 
-    /** [outdated]: the computer has another file there by now. */
-    private class Kept(val version: Long, val checkedAt: Long, val outdated: Boolean = false)
+    /** [checkedAt] is null for one of an earlier run. [outdated]: the computer had another file there at the last [look]. */
+    private class Kept(val version: Long, val checkedAt: Long?, val outdated: Boolean = false)
 
     private val locks = ConcurrentHashMap<String, Mutex>()
     private val kept = ConcurrentHashMap<String, Kept>()
@@ -154,14 +154,15 @@ class ComputerFiles(
     private suspend fun compare(file: ComputerFile, size: Long) = withContext(Dispatchers.IO) {
         val target = File(folder, nameOf(file))
         val length = target.length()
-        if (length > 0 && length != size) kept[target.name] = Kept(versionOf(target), nanos(), outdated = true)
+        if (length > 0) kept.compute(target.name) { _, seen -> Kept(seen?.version ?: 0, seen?.checkedAt, outdated = length != size) }
     }
 
     /** The answer for the kept [target], or null when it has to be read again. */
     private suspend fun keptOr(file: ComputerFile, target: File): Answer? {
-        val checkedAt = kept[target.name]?.takeUnless { it.outdated }?.checkedAt
+        val seen = kept[target.name]
+        val outdated = seen?.outdated == true
         val got = Answer.Got(target, versionOf(target))
-        if (checkedAt != null && nanos() - checkedAt < CHECKED_FOR_NANOS) return got
+        if (seen?.checkedAt != null && !outdated && nanos() - seen.checkedAt < CHECKED_FOR_NANOS) return got
         val length = target.length()
         val tail = minOf(length, TAIL_BYTES.toLong()).toInt()
         return when (val now = window(file, length - tail, tail)) {
@@ -174,7 +175,7 @@ class ComputerFiles(
                 null
             }
             // What it was is better than nothing while the computer is away.
-            MediaRead.Unreachable -> got
+            MediaRead.Unreachable -> got.takeUnless { outdated }
             // It is being written again.
             MediaRead.Locked -> Answer.Missing(failureOf(now))
             else -> {

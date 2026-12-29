@@ -182,14 +182,21 @@ class ComputerFilesTest {
     @Test
     fun `a copy is not given out any more once the computer has a file of another length`() {
         val files = files()
+        fun afterALookAt(size: Int): Long? {
+            host.files[sales.path] = ByteArray(size)
+            runBlocking { files.look(sales) }
+            return files.kept(sales)?.length()
+        }
         host.files[sales.path] = ByteArray(1_000)
         files.read(sales)
-        runBlocking { files.look(sales) }
-        assertEquals(1_000L, files.kept(sales)?.length())
+        assertEquals(1_000L, afterALookAt(1_000))
+        assertEquals(null, afterALookAt(2_000))
+        assertEquals("that look was in the middle of a write", 1_000L, afterALookAt(1_000))
 
-        host.files[sales.path] = ByteArray(2_000)
-        runBlocking { files.look(sales) }
-        assertEquals(null, files.kept(sales))
+        assertEquals(null, afterALookAt(2_000))
+        host.away = true
+        assertEquals(ComputerFiles.Answer.Missing(MediaFailure.NoAnswer), files.read(sales))
+        host.away = false
         assertEquals("not even right after it was compared", 2_000, bytes(files.read(sales)).size)
         assertEquals(2_000L, files.kept(sales)?.length())
     }
