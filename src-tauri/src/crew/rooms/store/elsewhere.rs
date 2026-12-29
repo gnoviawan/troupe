@@ -222,17 +222,21 @@ pub(super) fn asked_by(db: &Connection, id: &str, row: &Row<'_>) -> Result<Asked
     }
     // Who began the request: a message in a group, or a turn in a chat.
     let request: String = row.get("request_id")?;
-    let first: Option<(String, Option<String>, Option<String>)> = db
-        .prepare_cached("SELECT kind, text, chat_turn_id FROM entry WHERE id = ?1")?
+    let first: Option<(String, Option<String>, Option<String>, bool)> = db
+        .prepare_cached(
+            "SELECT kind, text, chat_turn_id, routine_json IS NOT NULL FROM entry WHERE id = ?1",
+        )?
         .query_row(params![request], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })
         .optional()?;
     let is_report = word(row, "cause")? == Some(Cause::Cap);
     Ok(match first {
-        Some((kind, Some(text), _)) if kind == "message" && !is_report => AskedBy::User(text),
-        Some((kind, text, _)) if kind == "message" => AskedBy::Unknown(text),
-        Some((_, _, Some(turn))) if is_begun_alone(&turn) => AskedBy::Nobody,
+        Some((kind, Some(text), _, false)) if kind == "message" && !is_report => {
+            AskedBy::User(text)
+        }
+        Some((kind, text, ..)) if kind == "message" => AskedBy::Unknown(text),
+        Some((_, _, Some(turn), _)) if is_begun_alone(&turn) => AskedBy::Nobody,
         _ => AskedBy::Unknown(None),
     })
 }

@@ -168,7 +168,7 @@ impl RoomsEngine {
             &member,
             &place,
             self.resolve.as_ref(),
-            turn.cause.origin(),
+            turn.origin(),
         )
         .await
         .map_err(refused)?;
@@ -210,7 +210,7 @@ impl RoomsEngine {
             pictures: files.pictures,
             record,
             turn_id: chat_turn_id(&turn.id),
-            origin: turn.cause.origin(),
+            origin: turn.origin(),
             sent_for: Some(turn.sent_for()),
             said: self.said(turn),
             max_wait: Duration::ZERO,

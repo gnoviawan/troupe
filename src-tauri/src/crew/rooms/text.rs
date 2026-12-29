@@ -40,6 +40,8 @@ const HAND_OFFS: &str = "troupe-hand-offs";
 const TEAMMATE: &str = "troupe-teammate";
 /// How a person's message is signed.
 const USER: &str = "User";
+/// How a routine's message is signed.
+const ROUTINE: &str = "Routine";
 /// How a member's own reply is signed in a chat that does not have it.
 const YOU: &str = "You";
 /// Goes after messages with such a reply.
@@ -261,6 +263,18 @@ pub fn may_ask(left: u32, members: &[&CrewMember]) -> String {
          turn: {}. You get the answers in a new turn, so finish your reply after it.",
         members.join(", ")
     )
+}
+
+/// Tells that a routine posted the message `turn` answers. `None` when a person
+/// did.
+#[must_use]
+pub fn by_routine(turn: &Turn) -> Option<String> {
+    let routine = turn.routine.as_ref()?;
+    Some(format!(
+        "The user's routine \"{}\" posted the message below at its time. The user may not be \
+         here now.",
+        one_line(&routine.name)
+    ))
 }
 
 /// Tells who the text of a hand-off is from.
@@ -490,6 +504,7 @@ fn recent_lines(recent: &[Posted]) -> Vec<String> {
     let mut held = 0;
     for posted in recent.iter().rev().take(MAX_RECENT) {
         let name = match &posted.member {
+            None if posted.by_routine => ROUTINE.to_string(),
             None => USER.to_string(),
             Some(_) if posted.is_own => YOU.to_string(),
             Some(by) => one_line(&by.name),

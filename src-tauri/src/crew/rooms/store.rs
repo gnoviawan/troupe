@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use parking_lot::Mutex;
-use rusqlite::types::Type;
+use rusqlite::types::{Type, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -37,6 +37,7 @@ mod look_back;
 pub use look_back::{By, Look, Piece, PieceId};
 mod outside;
 mod ran_on;
+use ran_on::json;
 mod read_mark;
 pub use read_mark::ReadMark;
 mod take_back;
@@ -49,8 +50,8 @@ pub use works::Works;
 
 use super::files::{RoomFile, RoomFiles};
 use super::model::{
-    chat_turn_id, Cause, End, Entry, Message, NewTurn, Target, Turn, TurnState, Via, Wait,
-    MAX_REPLY_BYTES,
+    chat_turn_id, ByRoutine, Cause, End, Entry, Message, NewTurn, Target, Turn, TurnState, Via,
+    Wait, MAX_REPLY_BYTES,
 };
 use crate::automation::model::wire_name;
 use crate::crew::rooms::works::Work;
@@ -269,6 +270,11 @@ CREATE TABLE unseen_by (
     PRIMARY KEY (member_id, talk)
 );
 "#,
+    // The routine that posted a message, on that message and on the turn that
+    // answers it. A column and no new word, as above.
+    r#"
+ALTER TABLE entry ADD COLUMN routine_json TEXT;
+"#,
 ];
 
 /// The `reason` of a turn that did not fail but began a new chat, see
@@ -313,8 +319,9 @@ pub struct Summary {
 pub struct Posted {
     pub id: String,
     pub at: i64,
-    /// `None` for a person's message.
+    /// `None` for a person's message, and for a routine's.
     pub member: Option<PostedBy>,
+    pub by_routine: bool,
     pub text: String,
     /// The member who reads it said it, in another of its chats.
     pub is_own: bool,
@@ -326,7 +333,7 @@ pub struct PostedBy {
     pub name: String,
 }
 
-/// A person's message to store.
+/// A person's or a routine's message to store.
 #[derive(Debug, Clone, Copy)]
 pub struct Sent<'a> {
     pub group: &'a str,
@@ -338,6 +345,8 @@ pub struct Sent<'a> {
     pub command: Option<&'a str>,
     /// Where it was written, if not in Troupe.
     pub via: Option<Via<'a>>,
+    /// The routine that posts it, if none of a person.
+    pub routine: Option<&'a ByRoutine>,
 }
 
 pub struct RoomStore {
@@ -386,12 +395,13 @@ impl RoomStore {
             only_files: false,
             command,
             via: None,
+            routine: None,
         };
         self.post_message(sent, targets, now)
     }
 
-    /// Stores a person's message and one queued turn per target, in order, or
-    /// answers what its command already stored in the group.
+    /// Stores a message and one queued turn per target, in order, or answers
+    /// what its command already stored in the group.
     pub fn post_message(
         &self,
         sent: Sent<'_>,
@@ -404,6 +414,7 @@ impl RoomStore {
             mentions,
             command,
             via,
+            routine,
             ..
         } = sent;
         let db = self.db.lock();
@@ -417,8 +428,8 @@ impl RoomStore {
         let id = uuid::Uuid::new_v4().to_string();
         tx.execute(
             "INSERT INTO entry (id, rev, kind, group_id, request_id, text, mentions_json, created_at, command_id,
-                 posted_rev, via, written_at)
-             VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6, ?7, ?2, ?8, ?9)",
+                 posted_rev, via, written_at, routine_json)
+             VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6, ?7, ?2, ?8, ?9, ?10)",
             params![
                 id,
                 next_rev(&tx)?,
@@ -428,11 +439,14 @@ impl RoomStore {
                 now,
                 command,
                 via.map(|via| via.messenger),
-                via.map(|via| via.written_at)
+                via.map(|via| via.written_at),
+                json(routine)
             ],
         )?;
         files::attach(&tx, group, &id, sent.files, sent.only_files)?;
-        read_mark::wrote(&tx, group, &id)?;
+        if routine.is_none() {
+            read_mark::wrote(&tx, group, &id)?;
+        }
         if via.is_some() {
             let words = Written {
                 talk: Talk::Group(group.to_string()),
@@ -443,11 +457,11 @@ impl RoomStore {
         }
         let mut ids = vec![id.clone()];
         for target in targets {
-            ids.push(insert_turn(
-                &tx,
-                &NewTurn::on_message(group, &id, target),
-                now,
-            )?);
+            let turn = NewTurn {
+                routine: routine.cloned(),
+                ..NewTurn::on_message(group, &id, target)
+            };
+            ids.push(insert_turn(&tx, &turn, now)?);
         }
         prune(&tx, Some(group))?;
         let entries = read_ids(&tx, &ids)?;
@@ -762,9 +776,10 @@ fn insert_turn(tx: &Transaction<'_>, turn: &NewTurn, now: i64) -> Result<String>
     tx.execute(
         "INSERT INTO entry (id, rev, kind, group_id, request_id, member_id, member_name, hire,
              from_turn_id, from_member_id, from_member_name, from_chat_turn_id, cause, hop,
-             hop_cap, title, ask, state, retry_of, command_id, created_at, work_id, can_continue)
+             hop_cap, title, ask, state, retry_of, command_id, created_at, work_id, routine_json,
+             can_continue)
          VALUES (?1, ?2, 'turn', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-             'queued', ?17, ?18, ?19, ?20, ?12 = 'cap' AND EXISTS (
+             'queued', ?17, ?18, ?19, ?20, ?21, ?12 = 'cap' AND EXISTS (
                  SELECT 1 FROM request WHERE id = ?4 AND capped IS NOT NULL))",
         params![
             id,
@@ -786,7 +801,8 @@ fn insert_turn(tx: &Transaction<'_>, turn: &NewTurn, now: i64) -> Result<String>
             turn.retry_of,
             turn.command_id,
             now,
-            turn.work_id
+            turn.work_id,
+            json(turn.routine.as_ref())
         ],
     )?;
     Ok(id)
@@ -903,6 +919,7 @@ fn read_entry(row: &Row<'_>) -> Result<Entry> {
             files: files::files_in(row)?,
             only_files: row.get("only_files")?,
             via: row.get("via")?,
+            routine: parse(row, "routine_json")?,
         }));
     }
     Ok(Entry::Turn(Box::new(read_turn_row(row)?)))
@@ -950,6 +967,7 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         start_rev: row.get("start_rev")?,
         work_id: row.get("work_id")?,
         ran_on: parse(row, "ran_on_json")?,
+        routine: parse(row, "routine_json")?,
     })
 }
 
@@ -968,9 +986,15 @@ fn read_posted(row: &Row<'_>) -> Result<Posted> {
                 })
             })
             .transpose()?,
+        by_routine: is_by_routine(row)?,
         text: row.get("text")?,
         is_own: false,
     })
+}
+
+/// Whether a routine posted the message in `row`.
+fn is_by_routine(row: &Row<'_>) -> Result<bool> {
+    Ok(row.get_ref("routine_json")? != ValueRef::Null)
 }
 
 /// A column that holds the wire name of a unit enum.

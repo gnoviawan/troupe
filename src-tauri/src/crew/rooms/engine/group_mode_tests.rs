@@ -9,6 +9,7 @@ use super::*;
 use crate::acp::orchestrator::SubagentApprovals;
 use crate::acp::work_turn::WorkTurn;
 use crate::crew::asking::AskLevel;
+use crate::crew::rooms::model::ByRoutine;
 use crate::crew::rooms::{test_install, turn_asks_for, AsksFor};
 
 #[path = "phone_turns_tests.rs"]
@@ -102,6 +103,20 @@ impl Room {
             Entry::Message(_) => None,
         });
         turn.unwrap()
+    }
+
+    /// Posts for the run of a routine. Answers its turn.
+    fn routine_posts(&self, run: &str) -> Turn {
+        let by = ByRoutine {
+            id: "a-routine".to_string(),
+            name: "Plan".to_string(),
+            run_id: run.to_string(),
+        };
+        let posted = self
+            .host
+            .engine
+            .post_routine(&self.group(), None, "Go", &by);
+        posted.unwrap()
     }
 
     /// The mode the member's own chat runs the turn `id` in, which then ends.
@@ -214,6 +229,24 @@ async fn all_work_for_an_asking_group_asks_and_the_members_own_keeps_its_mode() 
     room.set_group(SubagentApprovals::AllowAll);
     let (mode, _) = room.mode_of_a_group_turn().await;
     assert_eq!(mode.as_deref(), OWN);
+}
+
+#[tokio::test]
+async fn a_routines_turn_asks_exactly_when_a_typed_one_does() {
+    let mut room = Room::open("mode-eve", 4).await;
+    for (rule, mode) in [
+        (SubagentApprovals::Ask, ASKING),
+        (SubagentApprovals::AllowAll, OWN),
+    ] {
+        room.set_group(rule);
+        assert_eq!(room.mode_of_a_group_turn().await.0.as_deref(), mode);
+        let turn = room.routine_posts(&format!("run-{rule:?}"));
+        room.host.runs(&turn).await;
+        let chat = room.group_chat();
+        assert_eq!(room.host.mode_in(&chat).await.as_deref(), mode, "{rule:?}");
+        release(&mut room.ends);
+        assert_eq!(room.host.ended(&turn.id).await.state, TurnState::Done);
+    }
 }
 
 /// The rule is looked up before the chat takes the turn, and again for each

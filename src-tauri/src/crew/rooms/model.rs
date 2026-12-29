@@ -270,6 +270,19 @@ pub struct Message {
     /// The messenger the person wrote it in, by its id: "telegram".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
+    /// The routine that posted it. The words are a person's no more than the
+    /// moment is: nobody was there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routine: Option<ByRoutine>,
+}
+
+/// The routine that posted a message, by the name it had then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ByRoutine {
+    pub id: String,
+    pub name: String,
+    pub run_id: String,
 }
 
 /// Where a message was written that did not come from Troupe.
@@ -366,16 +379,30 @@ pub struct Turn {
     /// The store's newest `rev` when the turn last started.
     #[serde(skip)]
     pub start_rev: i64,
+    /// Set on the turn that answers a routine's message, also when it is tried
+    /// again. Clients read it on the message.
+    #[serde(skip)]
+    pub routine: Option<ByRoutine>,
 }
 
 impl Turn {
+    /// Whose turn it is: a routine's message is the host's, though it goes the
+    /// way of a person's.
+    #[must_use]
+    pub const fn origin(&self) -> TurnOrigin {
+        match self.routine {
+            Some(_) => TurnOrigin::Host,
+            None => self.cause.origin(),
+        }
+    }
+
     /// Whether a person asked for it, so it goes before what the host starts by
     /// itself (`super::who_first`). Only a round of a job is tried again by the
     /// host.
     #[must_use]
     pub fn is_by_person(&self) -> bool {
         let is_retry = self.retry_of.is_some() && self.work_id.is_none();
-        self.cause.origin() == TurnOrigin::User || is_retry
+        self.origin() == TurnOrigin::User || is_retry
     }
 
     /// A turn a person or a routine started in the member's own chat. It is
@@ -448,6 +475,8 @@ pub struct NewTurn {
     pub work_id: Option<String>,
     /// The command of the client that asked for it.
     pub command_id: Option<String>,
+    /// See [`Turn::routine`].
+    pub routine: Option<ByRoutine>,
 }
 
 impl NewTurn {
@@ -470,6 +499,7 @@ impl NewTurn {
             retry_of: None,
             work_id: None,
             command_id: None,
+            routine: None,
         }
     }
 
@@ -492,6 +522,7 @@ impl NewTurn {
             retry_of: None,
             work_id: None,
             command_id: None,
+            routine: None,
         }
     }
 
@@ -514,6 +545,7 @@ impl NewTurn {
             retry_of: Some(turn.id.clone()),
             work_id: turn.work_id.clone(),
             command_id: command.map(str::to_string),
+            routine: turn.routine.clone(),
         }
     }
 }
