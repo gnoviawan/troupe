@@ -22,7 +22,9 @@ pub(in crate::crew::rooms) enum Later {
     /// The agent went on by itself behind this turn, which is `turn` or an
     /// earlier one of the same work. Its words are in `turn`.
     Alone(String),
-    /// A person began it in Troupe.
+    /// A person began it in Troupe, as the first in its chat. Only the first can
+    /// be what another AI did not get to, and to find that out takes long: both
+    /// chats are read whole.
     ByPerson,
 }
 
@@ -41,7 +43,7 @@ impl SaidLater {
         if is_from_phone(&work.turn) {
             return None;
         }
-        let of = if work.by_person && work.turn == work.root {
+        let of = if work.by_person && work.is_first && work.turn == work.root {
             Later::ByPerson
         } else if may_be_for_phone(work.works_for()) {
             Later::GoesOn(work.works_for().to_string())
@@ -84,5 +86,20 @@ impl RoomsSink {
     /// begins there ends that.
     pub(in crate::crew::rooms) fn is_limited(&self, chat: &str) -> bool {
         self.chats.lock().limited.contains(chat)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_first_that_a_person_types_in_a_chat_is_looked_up() {
+        let mut typed = Work::begin("typed-1");
+        typed.by_person = true;
+        let of = |work: &Work| SaidLater::of(work, "chat", How::Done).map(|later| later.of);
+        assert_eq!(of(&typed), None);
+        typed.is_first = true;
+        assert_eq!(of(&typed), Some(Later::ByPerson));
     }
 }

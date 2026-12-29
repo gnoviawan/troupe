@@ -123,6 +123,8 @@ struct Work {
     turn: String,
     stage: Stage,
     by_person: bool,
+    /// This host saw no other work in the chat before it.
+    is_first: bool,
     /// See [`EndedWork::followed`].
     followed: bool,
     /// See [`EndedWork::held_back`], for this turn of it.
@@ -150,6 +152,7 @@ impl Work {
             turn: root.to_string(),
             stage: Stage::Runs,
             by_person: false,
+            is_first: false,
             followed: false,
             held_back: None,
             at_limit: None,
@@ -763,6 +766,7 @@ impl RoomsSink {
             Some(turn) => {
                 let mut work = Work::begin(turn);
                 work.by_person = origin == TurnOrigin::User;
+                work.is_first = !chats.works.contains_key(chat);
                 // A draft that the user edited, for example.
                 work.late = (is_groups && !is_engine_turn(turn)).then(Late::default);
                 chats.works.insert(chat.to_string(), work)
