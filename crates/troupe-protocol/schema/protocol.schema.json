@@ -611,6 +611,90 @@
       ],
       "type": "object"
     },
+    "CrewFolder": {
+      "description": "One of the folders a member was given to work in: an entry of `folders` of a\nmember in the Crew view, in the order they were added.",
+      "properties": {
+        "addedAt": {
+          "description": "Epoch ms.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "missing": {
+          "description": "It is not there right now, or cannot be opened. It stays the member's,\nand the field goes by itself once the folder is there again.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "What to call it on a screen, in one line.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Where it really is: absolute, and past every link that led there.",
+          "type": "string"
+        }
+      },
+      "required": ["id", "path", "name", "addedAt"],
+      "type": "object"
+    },
+    "CrewFolderAddPayload": {
+      "description": "Payload of `crew_folder_add`.",
+      "properties": {
+        "insteadOf": {
+          "description": "The `id` of a folder of the member whose place this one takes, for one\nthat is no longer where it was. It also works with five of them.",
+          "type": "string"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "path": {
+          "description": "The folder the person picked: absolute, on the host's computer.",
+          "type": "string"
+        }
+      },
+      "required": ["memberId", "path"],
+      "type": "object"
+    },
+    "CrewFolderRemovePayload": {
+      "description": "Payload of `crew_folder_remove`: a folder is no longer the member's, or it\nis again. Nothing on the disk is touched.",
+      "properties": {
+        "folderId": {
+          "type": "string"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "undone": {
+          "description": "Puts a folder back that was taken away: the same id and date, at the\nplace it had. The host knows them until it ends.",
+          "type": "boolean"
+        }
+      },
+      "required": ["memberId", "folderId"],
+      "type": "object"
+    },
+    "CrewFolders": {
+      "description": "The reply to `crew_folder_add` and `crew_folder_remove`.",
+      "properties": {
+        "folderId": {
+          "description": "The one that was added or put back. A folder the member had already\nkeeps its id.",
+          "type": "string"
+        },
+        "folders": {
+          "description": "All folders of the member, as they are now.",
+          "items": {
+            "$ref": "#/$defs/CrewFolder"
+          },
+          "type": "array"
+        },
+        "memberId": {
+          "type": "string"
+        }
+      },
+      "required": ["memberId", "folders"],
+      "type": "object"
+    },
     "CrewMade": {
       "description": "The `made` scope of the `crew` watch. As a state: the newest rows, the\noldest of them first, and the turns that were looked at last. As a delta:\nonly what is new or changed. The rows of a turn come with its `looked` in one\ndelta, unless the look took too long.",
       "properties": {
@@ -5100,6 +5184,8 @@
         "crew_skill_delete",
         "crew_member_upsert",
         "crew_member_let_go",
+        "crew_folder_add",
+        "crew_folder_remove",
         "crew_group_upsert",
         "crew_group_delete",
         "crew_group_messages",

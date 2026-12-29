@@ -2056,6 +2056,35 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_folder_add",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_folders.rs",
+    "frame": {
+      "id": "req-crew_folder_add",
+      "type": "crew_folder_add",
+      "payload": {
+        "memberId": "ana",
+        "path": "/home/dina/Documents/Invoices 2026"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_folder_remove",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_folders.rs",
+    "frame": {
+      "id": "req-crew_folder_remove",
+      "type": "crew_folder_remove",
+      "payload": {
+        "memberId": "ana",
+        "folderId": "folder-1",
+        "undone": true
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_group_upsert",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew.rs",
@@ -2442,6 +2471,78 @@
   },
   {
     "file": "ws-reply.json",
+    "name": "crew_folder_add",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_folders.rs",
+    "frame": {
+      "id": "req-crew_folder_add",
+      "ok": true,
+      "payload": {
+        "memberId": "ana",
+        "folders": [
+          {
+            "id": "folder-1",
+            "path": "/home/dina/Documents/Invoices 2026",
+            "name": "Invoices 2026",
+            "addedAt": 1766102700000
+          },
+          {
+            "id": "folder-2",
+            "path": "/media/dina/USB/Scans",
+            "name": "Scans",
+            "addedAt": 1766102760000,
+            "missing": true
+          }
+        ],
+        "folderId": "folder-1"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_folder_add.everything",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_folders.rs",
+    "frame": {
+      "id": "req-crew_folder_add",
+      "ok": false,
+      "err": {
+        "code": "CREW_FOLDER_EVERYTHING",
+        "message": "That is everything on this computer. Pick one folder inside it."
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_folder_remove",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_folders.rs",
+    "frame": {
+      "id": "req-crew_folder_remove",
+      "ok": true,
+      "payload": {
+        "memberId": "ana",
+        "folders": [
+          {
+            "id": "folder-1",
+            "path": "/home/dina/Documents/Invoices 2026",
+            "name": "Invoices 2026",
+            "addedAt": 1766102700000
+          },
+          {
+            "id": "folder-2",
+            "path": "/media/dina/USB/Scans",
+            "name": "Scans",
+            "addedAt": 1766102760000,
+            "missing": true
+          }
+        ],
+        "folderId": "folder-1"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
     "name": "crew_group_upsert",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew.rs",
@@ -2701,6 +2802,21 @@
             "approvals": "ask",
             "fromProfile": null,
             "worksIn": ["fixture-proj-a"],
+            "folders": [
+              {
+                "id": "folder-1",
+                "path": "/home/dina/Documents/Invoices 2026",
+                "name": "Invoices 2026",
+                "addedAt": 1766102700000
+              },
+              {
+                "id": "folder-2",
+                "path": "/media/dina/USB/Scans",
+                "name": "Scans",
+                "addedAt": 1766102760000,
+                "missing": true
+              }
+            ],
             "mcpServers": [],
             "canAsk": [],
             "notify": "needsMe",
@@ -2747,6 +2863,7 @@
           "ana": "You answer customer email kindly.\n",
           "ben": ""
         },
+        "takesFolders": true,
         "readOnly": false
       }
     }

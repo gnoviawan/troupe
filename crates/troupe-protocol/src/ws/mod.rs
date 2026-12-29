@@ -4,6 +4,7 @@
 
 mod agents;
 mod crew;
+mod folders;
 mod frames;
 mod knows;
 mod made;
@@ -18,6 +19,7 @@ mod works;
 
 pub use agents::*;
 pub use crew::*;
+pub use folders::*;
 pub use frames::*;
 pub use knows::*;
 pub use made::*;

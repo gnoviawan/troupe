@@ -285,6 +285,63 @@ export type ConnectLinkStatus = {
 }
 
 /**
+ * One of the folders a member was given to work in: an entry of `folders` of a
+ * member in the Crew view, in the order they were added.
+ */
+export type CrewFolder = {
+  /** Epoch ms. */
+  addedAt: number
+  id: string
+  /**
+   * It is not there right now, or cannot be opened. It stays the member's,
+   * and the field goes by itself once the folder is there again.
+   */
+  missing?: boolean
+  /** What to call it on a screen, in one line. */
+  name: string
+  /** Where it really is: absolute, and past every link that led there. */
+  path: string
+}
+
+/** Payload of `crew_folder_add`. */
+export type CrewFolderAddPayload = {
+  /**
+   * The `id` of a folder of the member whose place this one takes, for one
+   * that is no longer where it was. It also works with five of them.
+   */
+  insteadOf?: string
+  memberId: string
+  /** The folder the person picked: absolute, on the host's computer. */
+  path: string
+}
+
+/**
+ * Payload of `crew_folder_remove`: a folder is no longer the member's, or it
+ * is again. Nothing on the disk is touched.
+ */
+export type CrewFolderRemovePayload = {
+  folderId: string
+  memberId: string
+  /**
+   * Puts a folder back that was taken away: the same id and date, at the
+   * place it had. The host knows them until it ends.
+   */
+  undone?: boolean
+}
+
+/** The reply to `crew_folder_add` and `crew_folder_remove`. */
+export type CrewFolders = {
+  /**
+   * The one that was added or put back. A folder the member had already
+   * keeps its id.
+   */
+  folderId?: string
+  /** All folders of the member, as they are now. */
+  folders: Array<CrewFolder>
+  memberId: string
+}
+
+/**
  * The `made` scope of the `crew` watch. As a state: the newest rows, the
  * oldest of them first, and the turns that were looked at last. As a delta:
  * only what is new or changed. The rows of a turn come with its `looked` in one
@@ -3005,6 +3062,8 @@ export type WsRequestType =
   | 'crew_skill_delete'
   | 'crew_member_upsert'
   | 'crew_member_let_go'
+  | 'crew_folder_add'
+  | 'crew_folder_remove'
   | 'crew_group_upsert'
   | 'crew_group_delete'
   | 'crew_group_messages'
@@ -3229,6 +3288,8 @@ export const WsRequestTypeValues = [
   'crew_skill_delete',
   'crew_member_upsert',
   'crew_member_let_go',
+  'crew_folder_add',
+  'crew_folder_remove',
   'crew_group_upsert',
   'crew_group_delete',
   'crew_group_messages',
