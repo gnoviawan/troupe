@@ -88,7 +88,7 @@ fn hears(messenger: &Messenger, event: &Event) -> store::Result<()> {
     let Some(to) = whose(&rooms, chat) else {
         return Ok(());
     };
-    let (what, is_from_there) = if let Some(job) = job_of(&rooms, &event.id) {
+    let (what, is_from_there) = if let Some(job) = rooms.job_told(&event.id) {
         let is_from_there = began_on_phone(job.goes_on_from());
         // What the person wrote there last is answered there, and with that the
         // job is told.
@@ -152,13 +152,6 @@ pub(super) fn whose(rooms: &RoomsEngine, chat: &str) -> Option<To> {
         None if place.is_personal() => Some(To::Member(member)),
         None => None,
     }
-}
-
-/// The job whose news has the id `notice` ([`Work::notice_id`]).
-pub(super) fn job_of(rooms: &RoomsEngine, notice: &str) -> Option<Work> {
-    let (id, rev) = notice.rsplit_once(':')?;
-    rev.parse::<u64>().ok()?;
-    rooms.job(id)
 }
 
 /// What becomes of news whose time has come.

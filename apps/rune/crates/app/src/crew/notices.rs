@@ -2,6 +2,9 @@
 //! crew notice goes. The chat notifier (`crate::notify`) only knows the chats this device has
 //! loaded; the approvals ledger lists every member's requests.
 
+#[path = "notice_words.rs"]
+mod notice_words;
+
 use std::collections::BTreeSet;
 
 use model::crew::{CrewPage, WorkspaceMode};
@@ -22,23 +25,22 @@ impl State {
     /// Pings for each member's request that was not waiting `before` this ledger.
     pub(super) fn crew_notify_new_requests(&mut self, before: Option<BTreeSet<String>>) {
         let Some(before) = before.filter(|_| self.notifies_needs_you()) else { return };
-        let fresh: Vec<(ChatEvent, String)> = self
+        let fresh: Vec<_> = self
             .crew_ui
             .approvals
             .pending()
             .filter(|r| (r.member_id.is_some() || self.crew.only_to_read(&r.session_id)) && !before.contains(&r.request_id) && !self.crew_request_covered(r))
             .map(|r| {
                 let event = ChatEvent::NeedsApproval { session_id: r.session_id.clone(), request_id: r.request_id.clone() };
-                (event, self.crew_chat_name(&r.session_id).unwrap_or_else(|| self.crew_approval_name(r)))
+                let title = self.crew_chat_name(&r.session_id).unwrap_or_else(|| self.crew_approval_name(r));
+                let notice = self.crew_request_notice(&title, r);
+                (r.request_id.clone(), notice.unwrap_or_else(|| crate::push::chat_notice(&event, None, Some(&title), self.push.hide_content)))
             })
             .collect();
         let mut pinged = std::mem::take(&mut self.notify.ledger_pinged);
         pinged.retain(|id| self.crew_ui.approvals.pending().any(|r| r.request_id == *id));
-        for (event, name) in fresh {
-            if let ChatEvent::NeedsApproval { request_id, .. } = &event {
-                pinged.insert(request_id.clone());
-            }
-            let notice = crate::push::chat_notice(&event, None, Some(&name), self.push.hide_content);
+        for (request, notice) in fresh {
+            pinged.insert(request);
             self.post_notice(notice);
         }
         self.notify.ledger_pinged = pinged;

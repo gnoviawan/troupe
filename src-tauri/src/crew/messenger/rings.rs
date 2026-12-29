@@ -96,7 +96,7 @@ fn takes(messenger: &Messenger, event: &Event) -> store::Result<bool> {
     let Some(to) = news::whose(&rooms, chat) else {
         return Ok(false);
     };
-    let job = news::job_of(&rooms, &event.id);
+    let job = rooms.job_told(&event.id);
     let is_from_there = match &job {
         Some(job) => began_on_phone(job.goes_on_from()),
         None => {
