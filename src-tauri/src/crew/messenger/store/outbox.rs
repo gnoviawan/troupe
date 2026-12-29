@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::super::{random_code, Mark, MessageRef, Out, Quiet};
 use super::{from_json, json, MessengerStore, Result, StoreError};
+use crate::crew::made::ByMark;
 
 /// Something to bring to the person.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +23,14 @@ pub enum Parcel {
     #[serde(rename_all = "camelCase")]
     File {
         path: PathBuf,
+        name: String,
+        answers: Option<MessageRef>,
+        silent: bool,
+    },
+    /// A file that a turn made, as it was then.
+    #[serde(rename_all = "camelCase")]
+    Made {
+        file: ByMark,
         name: String,
         answers: Option<MessageRef>,
         silent: bool,

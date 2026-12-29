@@ -7,11 +7,12 @@
 
 use std::path::PathBuf;
 
-use super::files_out::Turns;
-use super::files_later::FilesLater;
+use super::files_later::{self, FilesLater};
+use super::files_out::{Files, Sorted};
 use super::routing::To;
 use super::store::{About, Parcel, ReadUpTo, Say};
-use super::{installed, now, words, MessageRef, Out, Words};
+use super::{now, words, MessageRef, Out, Words};
+use crate::crew::made::{MadeFiles, TurnsOf};
 use crate::crew::model::CrewState;
 use crate::crew::secrets::contains_secret;
 
@@ -38,8 +39,9 @@ pub(super) struct Answer<'a> {
     pub read: Option<ReadUpTo>,
     /// The real path of the teammate's home, if it can be read.
     pub home: Option<PathBuf>,
-    /// Where it was said, for the files that were made there.
-    pub said_in: Turns<'a>,
+    /// The files of the whole crew, and the turns whose files go with it.
+    pub made: &'a MadeFiles,
+    pub said_in: TurnsOf,
 }
 
 impl Answer<'_> {
@@ -77,25 +79,22 @@ impl Answer<'_> {
             Some(group) => words::in_group(self.who, group),
             None => self.who.to_string(),
         };
-        let files = self.said_in.files();
-        let sorted = files
-            .as_ref()
-            .map(|files| files.sort(self.home.as_deref(), &links, crew));
-        if sorted.is_none() {
-            if let Some(messenger) = installed() {
-                messenger.queue.files_later.add(FilesLater {
+        let files = Files::of(self.made, &self.said_in);
+        let sorted = match &files {
+            Some(files) => files.sort(self.home.as_deref(), &links, crew),
+            None => {
+                files_later::expect(FilesLater {
                     answer: self.id.to_string(),
                     answers: self.answers.clone(),
                     about: about(None),
                     links,
                     home: self.home.clone(),
-                    chat: self.said_in.chat.to_string(),
-                    turns: self.said_in.turns.to_vec(),
+                    said_in: self.said_in.clone(),
                     since: now(),
                 });
+                Sorted::default()
             }
-        }
-        let sorted = sorted.unwrap_or_default();
+        };
         let with_stay = |text: &str| match sorted.stay {
             0 => text.to_string(),
             stay => format!("{}\n\n{}", text.trim_end(), words::files_stay(stay)),
@@ -121,9 +120,8 @@ impl Answer<'_> {
             },
         };
         let mut says = vec![first];
-        for (at, file) in sorted.go.into_iter().enumerate() {
-            says.push(file.say(self.id, at, None, about(None)));
-        }
+        let files = sorted.go.into_iter();
+        says.extend(files.map(|file| file.say(self.id, None, about(None))));
         says
     }
 }

@@ -22,6 +22,22 @@ use crate::crew::rooms::files::clean_name;
 use crate::crew::CrewStore;
 use crate::media_bytes::{MediaErrorCode, MediaReadError};
 
+/// The turns that an answer is of, by their ids in the chat `chat`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct TurnsOf {
+    pub chat: String,
+    pub turns: Vec<String>,
+}
+
+impl TurnsOf {
+    pub(crate) fn one(chat: &str, turn: &str) -> Self {
+        Self {
+            chat: chat.to_string(),
+            turns: vec![turn.to_string()],
+        }
+    }
+}
+
 /// A file under an answer, by what stands for it: its row, its number in a row
 /// for many, and the mark of what the answer made. No path is part of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,6 +72,10 @@ pub(crate) struct Under {
 }
 
 impl Under {
+    pub(crate) fn is_nothing(&self) -> bool {
+        self.rows.is_empty()
+    }
+
     /// "Mia made invoice-0412.pdf", or `None` when nothing was made.
     pub(crate) fn sentence(&self, who: &str) -> Option<String> {
         let (last, first) = self.rows.split_last()?;
@@ -144,15 +164,14 @@ fn is_there(file: &One) -> bool {
 }
 
 impl MadeFiles {
-    /// Whether it is still to be found out what the turns `turns` of `chat`
-    /// made.
-    pub(crate) fn is_looked_for(&self, chat: &str, turns: &[String]) -> bool {
+    /// Whether it is still to be found out what these turns made.
+    pub(crate) fn is_looked_for(&self, TurnsOf { chat, turns }: &TurnsOf) -> bool {
         self.works.are_open(chat, turns)
     }
 
-    /// What the turns `turns` of `chat` made, as far as is known. Of a file that
-    /// two of them made, only the later one counts.
-    pub(crate) fn under(&self, chat: &str, turns: &[String]) -> Under {
+    /// What these turns made, as far as is known. Of a file that two of them
+    /// made, only the later one counts.
+    pub(crate) fn under(&self, TurnsOf { chat, turns }: &TurnsOf) -> Under {
         let groups = self.groups();
         let mut rows = self.rows(|record, _| is_of(&record.from, chat, turns));
         rows.retain(|(record, _)| record.only_in(&groups).is_empty());
@@ -245,14 +264,14 @@ impl CrewStore {
         if !self.made.works.said_nothing(chat, turn) {
             return InPush::Nothing;
         }
-        let turns = [turn.to_string()];
-        if self.made.is_looked_for(chat, &turns) {
+        let turns = TurnsOf::one(chat, turn);
+        if self.made.is_looked_for(&turns) {
             return InPush::NotYet;
         }
         let Some(member) = self.member_working_in(chat) else {
             return InPush::Nothing;
         };
-        let under = self.made.under(chat, &turns);
+        let under = self.made.under(&turns);
         let hidden = under.hidden_sentence(&member.name);
         match under.sentence(&member.name).zip(hidden) {
             Some((shown, hidden)) => InPush::Files { shown, hidden },

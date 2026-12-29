@@ -83,7 +83,7 @@ fn what_is_not_only_hers_stays() {
         "../books.md",
     ] {
         home.has(name, "Rp 1");
-        assert_eq!(home.find(name), Found::StaysHere, "{name}");
+        assert!(matches!(home.find(name), Found::StaysHere(_)), "{name}");
     }
 }
 
@@ -93,7 +93,7 @@ fn a_link_is_as_good_as_the_place_it_leads_to() {
     let home = Home::new();
     let outside = home.has("../books.md", "Rp 1");
     std::os::unix::fs::symlink(&outside, home.home.join("year.md")).unwrap();
-    assert_eq!(home.find("year.md"), Found::StaysHere);
+    assert_eq!(home.find("year.md"), Found::StaysHere(outside.clone()));
 
     // It became one after the answer was written down.
     let menu = home.has("menu.md", "Gayo");

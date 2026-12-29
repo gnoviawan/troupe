@@ -8,6 +8,7 @@
 //! nothing works for it any more, and for a while after that.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::in_chat::before_edit;
 use super::works_after::LIMIT_IS_TOLD;
@@ -15,9 +16,17 @@ use super::{now, RoomsEngine, Turn, TurnState};
 use crate::acp::host_mcp::chat_reader::talks;
 use crate::crew::asking::CannotAsk;
 use crate::crew::from_phone::is_from_phone;
+use crate::crew::made::TurnsOf;
 use crate::crew::messenger::{self, store::ReadUpTo};
 use crate::crew::rooms::model::{Entry, RoomError};
 use crate::crew::rooms::sink::{Later, SaidLater};
+
+/// So long an answer waits until it is known what the turn made. The app waits
+/// as long before it says that somebody is done.
+const WAITS_FOR_FILES: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 2_000 });
+const LONGEST_LOOK: Duration = Duration::from_secs(60);
+/// How often to look for that.
+const LOOKS_EVERY: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 50 });
 
 /// How a turn from the phone ended in the member's own chat.
 pub(crate) enum PhoneEnd {
@@ -33,6 +42,8 @@ pub(crate) enum PhoneEnd {
 pub(crate) struct Said {
     /// The chat's turn it said it in.
     pub turn: String,
+    /// The turns whose files go with it.
+    pub said_in: TurnsOf,
     pub text: Option<String>,
     /// How far the user has read the chat with it. `None` when there is
     /// something before it that they have not read.
@@ -65,6 +76,7 @@ pub(crate) struct InGroup {
 
 pub(crate) struct SaidInGroup {
     pub turn: String,
+    pub said_in: TurnsOf,
     pub member: String,
     pub text: Option<String>,
     pub read: Option<ReadUpTo>,
@@ -91,8 +103,9 @@ pub(crate) enum WhyNot {
 }
 
 impl RoomsEngine {
-    /// What `chat` said in `turn`, which is over. `is_read` says that the user
-    /// has read all that was there before it.
+    /// What `chat` said in `turn`, which is over, once it is known what that made
+    /// or that took too long. `is_read` says that the user has read all that was
+    /// there before it.
     pub(super) async fn said_in(&self, chat: &str, turn: &str, is_read: bool) -> Option<Said> {
         if !self.can_read_replies() {
             return None;
@@ -107,11 +120,26 @@ impl RoomsEngine {
         // What the agent says later by itself stands behind this.
         let told = text.as_deref().unwrap_or_default();
         self.sink.set_told(chat, turn, told);
+        let said_in = TurnsOf::one(chat, turn);
+        self.files_are_known(&said_in, WAITS_FOR_FILES).await;
         Some(Said {
             turn: turn.to_string(),
+            said_in,
             text,
             read,
         })
+    }
+
+    /// Waits until it is known what `turns` made, for `most` at the longest.
+    async fn files_are_known(&self, turns: &TurnsOf, most: Duration) {
+        let looked = async {
+            while self.crew.made.is_looked_for(turns) {
+                tokio::time::sleep(LOOKS_EVERY).await;
+            }
+        };
+        if tokio::time::timeout(most, looked).await.is_err() {
+            log::info!("[crew-rooms] what a turn made is not known yet");
+        }
     }
 
     /// Gives the messenger what the members said since the last look, when that
@@ -144,22 +172,23 @@ impl RoomsEngine {
         let Some(mut said) = self.said_in(&chat, &turn, true).await else {
             return;
         };
-        let Some(text) = said.text.as_mut() else {
-            // It went on and said nothing, and the answer is there already.
-            return;
-        };
-        if let Some(before) = before {
+        if let Some((before, text)) = before.zip(said.text.as_mut()) {
             let all = text.len();
             let new = text.strip_prefix(before.as_str()).unwrap_or(text);
             let new = new.trim_start().to_string();
             if new.is_empty() {
-                return;
+                said.text = None;
+            } else {
+                *text = new;
+                // Another answer than that of the turn itself.
+                said.turn = format!("{turn}:{all}");
             }
-            *text = new;
-            // Another answer than that of the turn itself.
-            said.turn = format!("{turn}:{all}");
         }
-        messenger::said_later(&self, &asked_in, &said);
+        if said.text.is_none() {
+            // Then only its files are news, and nobody waits for them.
+            self.files_are_known(&said.said_in, LONGEST_LOOK).await;
+        }
+        messenger::said_later(&self, &asked_in, said);
     }
 
     /// The turn from the phone that the person's `turn` in `chat` answers
@@ -233,7 +262,12 @@ impl RoomsEngine {
                 .chain(of_member)
                 .find(|turn| has_words(turn));
             match answer {
-                Some(turn) => found.said.push(self.said_there(group, turn)),
+                Some(turn) => {
+                    found.said.push(self.said_there(group, turn));
+                    if turn.id != last.id && self.has_only_made(last) {
+                        found.said.push(self.said_there(group, last));
+                    }
+                }
                 None if last.state == TurnState::Done && self.can_read_replies() => {
                     found.said.push(self.said_there(group, last));
                 }
@@ -254,14 +288,36 @@ impl RoomsEngine {
             }
         }
         let later = later.iter().filter(|turn| asked.contains(&turn.member_id));
-        let later = later.filter(|turn| has_words(turn));
-        found.said_later = later.map(|turn| self.said_there(group, turn)).collect();
+        let later: Vec<&Turn> = later.collect();
+        let tells = |turn: &&&Turn| has_words(turn) || self.has_only_made(turn);
+        let told = later.iter().filter(tells);
+        found.said_later = told.map(|turn| self.said_there(group, turn)).collect();
+        let mut all = turns.iter().chain(later);
+        found.is_open |= all.any(|turn| self.is_looked_for(turn));
         Ok(found)
+    }
+
+    /// Whether it ended a moment ago, and what it made is not known yet.
+    fn is_looked_for(&self, turn: &Turn) -> bool {
+        let since = now() - turn.finished_at.unwrap_or(0);
+        let is_new = u128::from(since.unsigned_abs()) < WAITS_FOR_FILES.as_millis();
+        turn.state == TurnState::Done && is_new && self.crew.made.is_looked_for(&said_in(turn))
+    }
+
+    /// Whether `turn` ended without words and made something.
+    fn has_only_made(&self, turn: &Turn) -> bool {
+        let made = &self.crew.made;
+        let turns = said_in(turn);
+        turn.state == TurnState::Done
+            && !has_words(turn)
+            && !made.is_looked_for(&turns)
+            && !made.under(&turns).is_nothing()
     }
 
     fn said_there(&self, group: &str, turn: &Turn) -> SaidInGroup {
         SaidInGroup {
             turn: turn.id.clone(),
+            said_in: said_in(turn),
             member: turn.member_id.clone(),
             text: turn.text.clone().filter(|text| !text.trim().is_empty()),
             read: turn.said_rev.map(|rev| ReadUpTo::Group {
@@ -324,6 +380,14 @@ impl RoomsEngine {
                 }
             }
         }
+    }
+}
+
+/// The turn of the member's chat that `turn` is there.
+fn said_in(turn: &Turn) -> TurnsOf {
+    TurnsOf {
+        chat: turn.chat_id.clone().unwrap_or_default(),
+        turns: turn.chat_turn_id.iter().cloned().collect(),
     }
 }
 

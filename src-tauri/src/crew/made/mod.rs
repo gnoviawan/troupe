@@ -37,13 +37,13 @@ mod rule;
 mod store;
 mod turn_end;
 
-pub(crate) use for_phone::{ByMark, InPush, Under};
+pub(crate) use for_phone::{ByMark, InPush, TurnsOf, Under};
 pub(crate) use hand_out::{hand_out, Handed, Wanted};
 use kind::{told, Kind, Told, HEAD_BYTES};
 pub use store::{MadeFiles, MADE_SCOPE};
+pub use turn_end::look_after_a_cut;
 #[cfg(test)]
 pub(crate) use turn_end::{answer_for_test, answers_for_test, looks_for_test};
-pub use turn_end::look_after_a_cut;
 pub(crate) use turn_end::{hears, Making};
 
 /// A turn that has ended.

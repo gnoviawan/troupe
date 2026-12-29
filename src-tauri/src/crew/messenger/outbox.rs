@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::files_out;
+use super::files_out::{self, Stays};
 use super::link::{plain, Messenger};
 use super::reader::OFF_FROM_MS;
 use super::routing::To;
@@ -48,6 +48,13 @@ pub(super) struct Sender {
     in_doubt: Option<(String, u32)>,
     /// Since then the news that the computer was off is awaited.
     held_at: Option<Instant>,
+}
+
+/// A file on its way, without what is in it.
+struct Named<'a> {
+    name: &'a str,
+    answers: Option<&'a MessageRef>,
+    silent: bool,
 }
 
 /// What became of one.
@@ -266,30 +273,42 @@ impl Sender {
                     Some((rooms, member)) => {
                         let (store, path) = (Arc::clone(rooms.crew_store()), path.clone());
                         let read = tokio::task::spawn_blocking(move || {
+                            if store.made.keeps(&path) {
+                                return Err(Stays::NotAllowed);
+                            }
                             let crew = store.state();
                             let home = store.homes().checked_home(&member);
-                            let home = home.map_err(|_| files_out::Stays::NotAllowed)?;
+                            let home = home.map_err(|_| Stays::NotAllowed)?;
                             files_out::read(&home, &path, &crew, most)
                         });
-                        read.await.unwrap_or(Err(files_out::Stays::NotAllowed))
+                        read.await.unwrap_or(Err(Stays::NotAllowed))
                     }
-                    None => Err(files_out::Stays::NotAllowed),
+                    None => Err(Stays::NotAllowed),
                 };
-                match bytes {
-                    Ok(bytes) => {
-                        let file = FileOut {
-                            name,
-                            bytes: &bytes,
-                            answers: answers.as_ref(),
-                            silent: *silent,
-                        };
-                        sent(self.courier.send_file(talk, file).await)
-                    }
-                    Err(why) => {
-                        log::info!("[crew-messenger] a file stays here: {why:?}");
-                        self.say(talk, &plain(&words::file_not_sent(name))).await
-                    }
-                }
+                let file = Named {
+                    name,
+                    answers: answers.as_ref(),
+                    silent: *silent,
+                };
+                self.send_file(talk, file, bytes).await
+            }
+            Parcel::Made {
+                file,
+                name,
+                answers,
+                silent,
+            } => {
+                let most = self.courier.limits().file_out;
+                let bytes = match rooms {
+                    Some(rooms) => files_out::read_made(rooms.crew_store(), file, most).await,
+                    None => Err(Stays::NotAllowed),
+                };
+                let file = Named {
+                    name,
+                    answers: answers.as_ref(),
+                    silent: *silent,
+                };
+                self.send_file(talk, file, bytes).await
             }
             Parcel::Text {
                 name,
@@ -306,6 +325,39 @@ impl Sender {
                 sent(self.courier.send_file(talk, file).await)
             }
         })
+    }
+
+    /// Sends `file` with its `bytes`, or says that it stays here.
+    async fn send_file(
+        &self,
+        talk: &Address,
+        file: Named<'_>,
+        bytes: Result<Vec<u8>, Stays>,
+    ) -> Result<Done, Failed> {
+        let Named {
+            name,
+            answers,
+            silent,
+        } = file;
+        match bytes {
+            Ok(bytes) => {
+                let file = FileOut {
+                    name,
+                    bytes: &bytes,
+                    answers,
+                    silent,
+                };
+                sent(self.courier.send_file(talk, file).await)
+            }
+            Err(why) => {
+                log::info!("[crew-messenger] a file stays here: {why:?}");
+                let words = match why {
+                    Stays::Changed => words::file_changed(name),
+                    _ => words::file_not_sent(name),
+                };
+                self.say(talk, &plain(&words)).await
+            }
+        }
     }
 
     async fn change(

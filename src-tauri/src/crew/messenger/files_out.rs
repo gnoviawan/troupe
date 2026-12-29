@@ -20,7 +20,7 @@ use percent_encoding::percent_decode_str;
 use super::store::{About, Parcel, Say};
 use super::MessageRef;
 use crate::crew::home::{read_start, MEMORY_FILE};
-use crate::crew::made::{ByMark, MadeFiles, Under};
+use crate::crew::made::{ByMark, MadeFiles, TurnsOf, Under};
 use crate::crew::model::CrewState;
 use crate::crew::secrets::contains_secret;
 use crate::crew::CrewStore;
@@ -54,30 +54,24 @@ pub(super) enum Stays {
     Changed,
 }
 
-/// The turns of a chat that an answer is of, and the rows of the whole crew.
-#[derive(Clone, Copy)]
-pub(super) struct Turns<'a> {
-    pub made: &'a MadeFiles,
-    pub chat: &'a str,
-    pub turns: &'a [String],
-}
-
-impl<'a> Turns<'a> {
-    /// `None` while the host still looks at what they made.
-    pub(super) fn files(self) -> Option<Files<'a>> {
-        let Self { made, chat, turns } = self;
-        let is_known = !made.is_looked_for(chat, turns);
-        is_known.then(|| Files {
-            made,
-            under: made.under(chat, turns),
-        })
-    }
-}
-
 /// What stands under an answer.
 pub(super) struct Files<'a> {
     made: &'a MadeFiles,
     pub under: Under,
+}
+
+impl<'a> Files<'a> {
+    /// `None` while the host still looks at what `turns` made.
+    pub(super) fn of(made: &'a MadeFiles, turns: &TurnsOf) -> Option<Self> {
+        let is_known = !made.is_looked_for(turns);
+        is_known.then(|| Self::so_far(made, turns))
+    }
+
+    /// The same without waiting for the rest.
+    pub(super) fn so_far(made: &'a MadeFiles, turns: &TurnsOf) -> Self {
+        let under = made.under(turns);
+        Self { made, under }
+    }
 }
 
 /// A file that goes.
@@ -85,22 +79,23 @@ pub(super) struct Files<'a> {
 pub(super) enum Goes {
     /// The turn made it. It has this name on the phone.
     Made(ByMark, String),
-    /// The answer only links it.
-    Linked(PathBuf),
+    /// The answer only links it, as the link with this number.
+    Linked(usize, PathBuf),
 }
 
 impl Goes {
-    /// To send it. `of` is the answer it goes with ([`Answer::id`]) and `at` its
-    /// place there. The same file that a turn made goes only once, whichever
-    /// answer it goes with.
+    /// To send it with the answer `of`, see [`Answer::id`]. What a turn made
+    /// goes only once, whichever answer it goes with.
     ///
     /// [`Answer::id`]: super::text::Answer::id
-    pub(super) fn say(self, of: &str, at: usize, answers: Option<MessageRef>, about: About) -> Say {
+    pub(super) fn say(self, of: &str, answers: Option<MessageRef>, about: About) -> Say {
         // The answer rang already.
         let silent = true;
         let (id, parcel) = match self {
             Self::Made(file, name) => {
-                let item = file.item.map_or_else(String::new, |item| format!(":{item}"));
+                let item = file
+                    .item
+                    .map_or_else(String::new, |item| format!(":{item}"));
                 let id = format!("sent-file:{}{item}", file.id);
                 let parcel = Parcel::Made {
                     file,
@@ -110,7 +105,7 @@ impl Goes {
                 };
                 (id, parcel)
             }
-            Self::Linked(path) => {
+            Self::Linked(at, path) => {
                 let parcel = Parcel::File {
                     name: name_of(&path),
                     path,
@@ -158,7 +153,7 @@ impl Files<'_> {
             sorted.add(file, may_go);
             known.push(one.path.clone());
         }
-        for link in links {
+        for (at, link) in links.iter().enumerate() {
             let found = home.map_or(Found::Nothing, |home| find(home, link, crew));
             let (path, may_go) = match found {
                 Found::HasIt(path) => {
@@ -170,7 +165,7 @@ impl Files<'_> {
             };
             if !known.contains(&path) {
                 known.push(path.clone());
-                sorted.add(Goes::Linked(path), may_go);
+                sorted.add(Goes::Linked(at, path), may_go);
             }
         }
         sorted
