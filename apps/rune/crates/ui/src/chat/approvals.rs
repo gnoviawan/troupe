@@ -159,11 +159,10 @@ pub fn permission_prompt<S: 'static>(
             Weight::Secondary
         };
         let mut b = answer(t, choice.name.clone(), weight, phone).wrap();
-        if in_crew {
-            // No other card there has a shield.
-        } else if choice.allows() {
+        // No other card in Crew has a shield.
+        if choice.allows() && !in_crew {
             b = b.icon(&i::SHIELD_CHECK);
-        } else if choice.rejects() {
+        } else if choice.rejects() && !in_crew {
             b = b.icon(&i::SHIELD_ALERT);
         }
         b.build(t).key(format!("permission-option-{}", choice.id)).on_press(respond(Some(choice.id.clone())))

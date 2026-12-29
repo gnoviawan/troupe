@@ -363,9 +363,11 @@ fn account_section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: boo
 
 /// How much of the plan is used, in words: Troupe's chip has "5h 84%", which one has to know.
 fn used_words(view: &AccountChipView) -> Vec<String> {
-    let readings = if view.not_ready.is_some() { &[][..] } else { &view.readings[..] };
-    let last = readings.len().saturating_sub(1);
-    let words = readings.iter().enumerate().map(|(n, r)| {
+    if view.not_ready.is_some() {
+        return Vec::new();
+    }
+    let last = view.readings.len().saturating_sub(1);
+    let words = view.readings.iter().enumerate().map(|(n, r)| {
         let of = match r.short.as_str() {
             "5h" => "of 5 hours",
             "Wk" => "of the week",
