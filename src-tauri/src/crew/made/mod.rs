@@ -5,19 +5,43 @@
 //! [`look`] finds what is new or changed since the turn began, [`names`] what the
 //! answer speaks of, and [`rule`] decides what gets a row. [`kind`] says what a
 //! file is, for whoever opens it.
-
-// Nothing calls it before the records of what was made are there.
-#![allow(dead_code, unused_imports)]
+//!
+//! [`turn_end`] calls it, for the work that [`at_work`] knows of. [`store`] keeps
+//! the rows ([`record`], [`one`]) in `crew-made.json`, next to the crew record,
+//! and tells the watchers of the `made` scope. [`later`] looks at the files again,
+//! and [`hand_out`] gives their bytes to a client.
+//!
+//! Files are looked at on threads of their own with a limit of time, and those of
+//! one member by one of them at a time. A row stands for the bytes that the answer
+//! left: a client asks for them by a mark, never by a path. No name, path or
+//! content of a file goes into a log.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use tokio::runtime::Handle;
+
+use crate::crew::requests::in_time;
+
+mod at_work;
+mod hand_out;
 mod kind;
+mod later;
 mod look;
 mod names;
+mod one;
+mod record;
 mod rule;
+mod store;
+mod turn_end;
 
-pub use kind::{told, Kind, Told, HEAD_BYTES};
+pub(crate) use hand_out::{hand_out, Handed, Wanted};
+use kind::{told, Kind, Told, HEAD_BYTES};
+pub use store::{MadeFiles, MADE_SCOPE};
+#[cfg(test)]
+pub(crate) use turn_end::answer_for_test;
+pub use turn_end::look_after_a_cut;
+pub(crate) use turn_end::{hears, Making};
 
 /// A turn that has ended.
 pub struct Turn<'a> {
@@ -86,6 +110,8 @@ pub struct Made {
     pub rows: Vec<Row>,
     /// Those behind "8 more".
     pub more: Vec<Row>,
+    /// Every file that is new, changed or moved, whether it has a row or not.
+    pub seen: Vec<Stamped>,
 }
 
 /// Looks at what was made in `turn`.
@@ -95,7 +121,22 @@ pub fn made(turn: &Turn) -> Made {
     let tools = turn.tools.iter().filter_map(|tool| tool.to_str());
     let tools: HashSet<PathBuf> = tools.filter_map(|tool| look::full(turn, tool)).collect();
     let named = names::named(turn, &tools, &mut walk.files);
-    rule::rows(&walk, &named, &tools, turn.is_alone)
+    let rows = rule::rows(&walk, &named, &tools, turn.is_alone);
+    Made {
+        seen: walk.files,
+        ..rows
+    }
+}
+
+/// Runs `work`, which reads or writes files, on a thread of its own. Nobody waits
+/// for it.
+fn aside(work: impl FnOnce() + Send + 'static) {
+    match Handle::try_current() {
+        Ok(runtime) => {
+            runtime.spawn(in_time(turn_end::LOOK, move |_| work()));
+        }
+        Err(_) => work(),
+    }
 }
 
 #[cfg(test)]

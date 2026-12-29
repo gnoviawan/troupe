@@ -892,6 +892,7 @@ impl EventSink for RoomsSink {
         };
         crate::crew::told::hears(chat, event);
         crate::crew::remembered::hears(chat, event, || self.newest_turn(chat));
+        crate::crew::made::hears(chat, event, || self.newest_turn(chat));
         self.opened.hears(chat, event, || {
             let engine = self.engine();
             engine.is_some_and(|engine| engine.is_member_chat(chat))

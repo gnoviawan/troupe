@@ -85,7 +85,7 @@ const MAX_SAVED: usize = 2 * 1024 * 1024;
 /// Work without a turn ends when its agent said nothing for
 /// [`UNPROMPTED_STALE`], and that is told. A chat that is silent for longer
 /// than that and a bit does not work, whatever was told of it.
-const SILENT_FOR: Duration = Duration::from_secs(UNPROMPTED_STALE.as_secs() + 60);
+pub(super) const SILENT_FOR: Duration = Duration::from_secs(UNPROMPTED_STALE.as_secs() + 60);
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Saved {
@@ -494,7 +494,7 @@ impl CrewStore {
 
     /// What a member writes in `chat` comes from there. `None` for a chat of no
     /// member.
-    fn origin_in(&self, chat: &str) -> Option<CrewNoteFrom> {
+    pub(super) fn origin_in(&self, chat: &str) -> Option<CrewNoteFrom> {
         Some(CrewNoteFrom {
             chat_id: Some(chat.to_string()),
             place: Some(self.place_of(chat)?),

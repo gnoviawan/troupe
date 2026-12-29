@@ -92,5 +92,9 @@ fn in_one_folder(files: &[&Stamped]) -> Option<Row> {
 
 fn first_ones(mut rows: Vec<Row>) -> Made {
     let more = rows.split_off(rows.len().min(MAX_ROWS));
-    Made { rows, more }
+    Made {
+        rows,
+        more,
+        seen: Vec::new(),
+    }
 }

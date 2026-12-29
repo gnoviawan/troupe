@@ -18,6 +18,7 @@ use super::check::{Known, Looks};
 use super::failed_opens::FailedOpens;
 use super::home::{CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
+use super::made::MadeFiles;
 use super::model::{
     validate_group, validate_member, validate_role, CrewError, CrewGroupEdit, CrewMember,
     CrewState, MemberId, PendingMove, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
@@ -89,6 +90,8 @@ pub struct CrewStore {
     pub(super) looks: Looks,
     /// What the members wrote into their notes, and the way back.
     pub remembered: Remembered,
+    /// The files that the members made with their answers.
+    pub(crate) made: MadeFiles,
     /// What the members know how to do.
     pub skills: Skills,
     /// The addresses the user wrote or allowed something to.
@@ -178,6 +181,7 @@ impl CrewStore {
         let groups = remembered.groups();
         let skills = Skills::open(data_dir, &state, &groups, &homes, is_whole, is_read_only);
         let known = Known::open(data_dir, &state, &groups, is_whole, is_read_only);
+        let made = MadeFiles::open(data_dir, &state, groups, &homes, is_whole);
         let store = Self {
             asking,
             given: super::given::GivenChats::open(data_dir, &state),
@@ -197,6 +201,7 @@ impl CrewStore {
             told: Told::default(),
             looks: Looks::default(),
             remembered,
+            made,
             skills,
             known,
             last_hire: Mutex::new(
@@ -332,8 +337,10 @@ impl CrewStore {
             self.remembered.follow(&view.state);
             self.follow_skills(&view.state);
             let groups = self.remembered.groups();
-            self.known
-                .follow(&view.state, groups, self.names_everybody());
+            let is_whole = self.names_everybody();
+            self.made
+                .follow(&view.state, groups.clone(), is_whole, &self.homes);
+            self.known.follow(&view.state, groups, is_whole);
         }
         for listener in self.listeners.lock().iter() {
             listener(&view);

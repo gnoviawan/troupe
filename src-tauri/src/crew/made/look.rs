@@ -75,12 +75,17 @@ pub fn one(turn: &Turn, name: &str) -> Option<Stamped> {
     let real = path.canonicalize().ok()?;
     let below = real.strip_prefix(turn.home).ok().map(Path::to_path_buf);
     let is_led_out = path.starts_with(turn.home) && below.is_none();
-    let elsewhere = || is_closed_elsewhere(&real, turn.home);
-    let is_closed = below.as_deref().map_or_else(elsewhere, is_left_out);
-    if !file.is_file() || is_led_out || is_closed || host_secrets::exposed(&real) {
+    if !file.is_file() || is_led_out || is_closed(&real, below.as_deref(), turn.home) {
         return None;
     }
     stamp(turn, real, below, &file)
+}
+
+/// Whether the file with this real path is nothing to show or to hand out.
+/// `below` is its path below the home folder, `None` for a file elsewhere.
+pub fn is_closed(real: &Path, below: Option<&Path>, home: &Path) -> bool {
+    let elsewhere = || is_closed_elsewhere(real, home);
+    below.map_or_else(elsewhere, is_left_out) || host_secrets::exposed(real)
 }
 
 /// The whole path that `name` means, whether something is there or not. `None`

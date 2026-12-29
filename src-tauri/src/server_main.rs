@@ -760,6 +760,11 @@ fn main() -> ExitCode {
             &crew_store,
             &tokio::runtime::Handle::current(),
         );
+        termul_manager_lib::crew::look_after_a_cut(
+            &acp,
+            &crew_store,
+            &tokio::runtime::Handle::current(),
+        );
         termul_manager_lib::crew::read_saved_talks(
             &acp,
             &crew_store,

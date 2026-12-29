@@ -371,7 +371,7 @@ impl CrewStore {
 /// Runs `work`, which reads files, on a thread of its own: a disk can hang, and
 /// then only that thread does. `work` is told when to give up. `None` when it is
 /// not done by then.
-async fn in_time<T: Send + 'static>(
+pub(in crate::crew) async fn in_time<T: Send + 'static>(
     limit: Duration,
     work: impl FnOnce(Instant) -> T + Send + 'static,
 ) -> Option<T> {
@@ -382,11 +382,11 @@ async fn in_time<T: Send + 'static>(
         Ok(result) => {
             let _ = done.send(result);
         }
-        Err(place) => log::warn!("[crew-approvals] a look at a file broke off: {place}"),
+        Err(place) => log::warn!("[crew] a look at a file broke off: {place}"),
     };
     let thread = std::thread::Builder::new().name("crew-files".into());
     if thread.spawn(work).is_err() {
-        log::warn!("[crew-approvals] no thread to look at the files of a request");
+        log::warn!("[crew] no thread to look at files");
         return None;
     }
     tokio::time::timeout(limit + GRACE, waits).await.ok()?.ok()

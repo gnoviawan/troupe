@@ -274,7 +274,10 @@ pub fn let_go_stamp(id: &MemberId, name: &str) -> Option<u64> {
     if !is_parked_name(id, name) {
         return None;
     }
-    let mut parts = name.strip_prefix(id.as_str())?.strip_prefix('-')?.split('-');
+    let mut parts = name
+        .strip_prefix(id.as_str())?
+        .strip_prefix('-')?
+        .split('-');
     let stamp = parts.next()?;
     let attempt = parts.next().unwrap_or("");
     if stamp.len() != STAMP_DIGITS || stamp.starts_with('0') || attempt.len() >= STAMP_DIGITS {
@@ -388,7 +391,7 @@ pub(super) fn read_start(path: &Path, cap: usize) -> io::Result<Vec<u8>> {
 /// Open `path` for reading without following a link or waiting on a pipe,
 /// and refuse anything but a regular file: the check before the open can be
 /// raced.
-fn open_regular(path: &Path) -> io::Result<std::fs::File> {
+pub(super) fn open_regular(path: &Path) -> io::Result<std::fs::File> {
     open_checked(path, std::fs::OpenOptions::new().read(true))
 }
 
