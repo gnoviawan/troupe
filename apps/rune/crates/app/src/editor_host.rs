@@ -50,6 +50,8 @@ pub struct EditorHost {
     /// A failed bulk close's other saves still on the wire: React saves one at a time and
     /// stops at the first failure, so their answers toast nothing.
     pub(crate) quiet: BTreeSet<String>,
+    /// The writes on the wire, by path: a file closed meanwhile has none in its `Doc`.
+    pub(crate) writing: std::collections::BTreeMap<String, usize>,
     /// Every write sent: its path, text and precondition.
     #[cfg(test)]
     pub(crate) writes: Vec<(String, String, Option<String>)>,
@@ -360,6 +362,10 @@ impl State {
                         self.toast_error(&message, "");
                     }
                 }
+                Effect::ReloadFailed { path, message } => {
+                    let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
+                    self.toast_error(&format!("Could not reload {name}"), &message);
+                }
                 Effect::ExternalChange { path } => {
                     self.editor_images_forget(&path);
                     self.session.editor_host.closing.remove(&path);
@@ -412,8 +418,41 @@ impl State {
         let command_id = Some(self.session.workspace.ids().next_id());
         let request = HttpRequest { method: Method::Post, path: "/fs/write".into(), body: Some(body), command_id };
         if let Some(host) = &mut self.session.host {
+            *self.session.editor_host.writing.entry(path.clone()).or_default() += 1;
             host.request(request, Fetch::FileWrite { path, content });
         }
+    }
+
+    /// A new link took over, and what the old one still had to answer for files never comes.
+    /// A save may have landed or not (`NETWORK_ERROR`: the model reads the file back), a rename
+    /// counts as failed, and a file that was being read is read again.
+    pub(crate) fn file_calls_link_replaced(&mut self) {
+        self.session.editor_host.writing.clear();
+        let docs = self.session.editors.docs.docs.values();
+        let (mut saving, mut reading) = (Vec::new(), Vec::new());
+        for doc in docs {
+            if let Some(content) = &doc.saving {
+                saving.push((doc.path.clone(), content.clone()));
+            }
+            if doc.load == Load::Loading {
+                reading.push(doc.path.clone());
+            }
+        }
+        let renames: Vec<_> = self.session.editor_host.renames.iter().filter(|hold| hold.sent).map(|hold| (hold.from.clone(), hold.to.clone())).collect();
+        if saving.len() + reading.len() + renames.len() > 0 {
+            log::warn!("[editor] a new link: {} saves, {} reads and {} renames had no answer yet", saving.len(), reading.len(), renames.len());
+        }
+        let lost = || HttpError::Network("the connection was replaced".to_owned());
+        for (path, content) in saving {
+            self.editor_fetched(Fetch::FileWrite { path, content }, Err(lost()));
+        }
+        for path in reading {
+            self.session.editors.effects.push(Effect::Read { path });
+        }
+        for (from, to) in renames {
+            self.explorer_fetched(Fetch::ExplorerOp(model::explorer::Op::Rename { from, to }), Err(lost()));
+        }
+        self.run_editor_effects();
     }
 
     /// An answer to a read or write the editor asked for.
@@ -426,6 +465,12 @@ impl State {
                 self.session.editors.step(Event::Refreshed { path, result: read_body(result) });
             }
             Fetch::FileWrite { path, content } => {
+                if let Some(count) = self.session.editor_host.writing.get_mut(&path) {
+                    *count -= 1;
+                    if *count == 0 {
+                        self.session.editor_host.writing.remove(&path);
+                    }
+                }
                 let result = result.map(|_| ()).map_err(refusal);
                 self.session.editors.step(Event::Written { path, content, result });
             }

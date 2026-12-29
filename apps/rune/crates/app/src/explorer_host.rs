@@ -408,7 +408,9 @@ impl State {
     pub(crate) fn send_renames(&mut self) {
         let mut ready = Vec::new();
         for hold in &mut self.session.editor_host.renames {
-            let writing = self.session.editors.docs.docs.values().any(|doc| doc.saving.is_some() && under(&doc.path, &hold.from).is_some());
+            // `savesInFlight`: also of a file whose tab closed since.
+            let writing = self.session.editors.docs.docs.values().any(|doc| doc.saving.is_some() && under(&doc.path, &hold.from).is_some())
+                || self.session.editor_host.writing.keys().any(|path| under(path, &hold.from).is_some());
             if !hold.sent && !writing {
                 hold.sent = true;
                 ready.push(Op::Rename { from: hold.from.clone(), to: hold.to.clone() });

@@ -281,6 +281,7 @@ impl State {
                 Some(SendOptions {
                     display_blocks: Some(vec![text_block(crew_intro::marker(&member.job))]),
                     record_display: true,
+                    ..Default::default()
                 }),
             ),
             First::Ask(words) => match self.today_message(&chat, &member.name, words) {
