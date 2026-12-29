@@ -99,7 +99,7 @@ fn what_had_no_room_there_is_whole() {
         (crew::ai_ready_scene, &["Uses your ChatGPT plan", "Uses your Google account"]),
         (crew::suggested_scene, &["Nina · Chief of staff", "Mia · Customer chat"]),
         (crew::hire_apps_scene, &["Instagram", "Google Drive"]),
-        (crew::about_brain_account_used_scene, &["Sign-in", "Kopi Arunika", "5h 84%", "Wk 91%"]),
+        (crew::about_brain_account_used_scene, &["Sign-in", "Kopi Arunika", "84% of 5 hours, 91% of the week"]),
         (crew::about_brain_scene, &["Before acting", "Without asking"]),
     ];
     for (scene, words) in pages {

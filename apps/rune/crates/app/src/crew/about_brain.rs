@@ -356,7 +356,24 @@ fn account_section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: boo
     let host = Host::Chat(member_chat_id(s, m)?);
     let view = s.account_view(&host)?;
     let menu = account_menu(t, &host, &view, phone, layer);
-    Some(card(t, "crew-brain-account-card", vec![choice(t, "crew-brain-sign-in", "Sign-in", "", phone, menu)]))
+    // A phone's line has no room for the name and this beside it.
+    let under = if phone { used_words(&view).join(" ") } else { String::new() };
+    Some(card(t, "crew-brain-account-card", vec![choice(t, "crew-brain-sign-in", "Sign-in", &under, phone, menu)]))
+}
+
+/// How much of the plan is used, in words: Troupe's chip has "5h 84%", which one has to know.
+fn used_words(view: &AccountChipView) -> Vec<String> {
+    let readings = if view.not_ready.is_some() { &[][..] } else { &view.readings[..] };
+    let last = readings.len().saturating_sub(1);
+    let words = readings.iter().enumerate().map(|(n, r)| {
+        let of = match r.short.as_str() {
+            "5h" => "of 5 hours",
+            "Wk" => "of the week",
+            _ => "used",
+        };
+        format!("{}% {of}{}", r.percent, if n < last { "," } else { "" })
+    });
+    words.collect()
 }
 
 /// The account with its usage, and the menu that picks another one.
@@ -395,10 +412,10 @@ fn account_menu(t: &'static Tokens, host: &Host, view: &AccountChipView, phone: 
     }
     if let Some(reason) = view.not_ready {
         trigger = trigger.child(text(reason).font(font).color(c.muted_foreground).single_line());
-    } else {
-        for (n, r) in view.readings.iter().enumerate() {
+    } else if !phone {
+        for (n, (r, words)) in view.readings.iter().zip(used_words(view)).enumerate() {
             trigger = trigger.child(
-                text(format!("{} {}%", r.short, r.percent))
+                text(words)
                     .key(format!("reading-{n}"))
                     .font(font.features("'tnum' 1"))
                     .color(reading_ink(t, r.tone))
