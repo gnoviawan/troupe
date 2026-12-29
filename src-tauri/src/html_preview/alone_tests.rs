@@ -347,6 +347,17 @@ async fn nobody_gets_a_link_without_signing_in() {
     assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
 }
 
+/// The frame could not keep the page from leading it into the app.
+#[tokio::test]
+async fn a_page_gets_no_link_where_its_frame_cannot_be_named() {
+    let (_, row) = made("alone-unnamed", "Menu.html", PAGE.as_bytes());
+    for origin in ["http://[::1]:8080", ""] {
+        let answer = wants(&row, origin).await;
+        assert_eq!(answer["code"], "UNSUPPORTED_MEDIA", "{origin}");
+        assert!(answer.get("data").is_none(), "{origin}");
+    }
+}
+
 /// The name is the AI's, too.
 #[cfg(unix)]
 #[tokio::test]
@@ -366,7 +377,7 @@ fn page(until: Instant) -> Page {
         item: None,
         mark: "mark".into(),
         name: "Menu.html".into(),
-        origin: None,
+        origin: HOST.into(),
         claim: None,
         until,
     }
@@ -402,7 +413,7 @@ fn a_policy_gets_an_address_and_nothing_else() {
             "https://troupe.example:443/a?b",
             Some("https://troupe.example"),
         ),
-        // It has no form in a policy: `'self'` stands there then.
+        // It has no form in a policy.
         ("http://[::1]:8080", None),
         ("https://a; script-src *", None),
         ("https://a;b.example", None),
