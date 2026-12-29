@@ -66,13 +66,13 @@ impl CrewStore {
         let taught = self.requests.taught_by(id, option.as_deref());
         let saved = self.requests.answer(id, option, None, None);
         if let Some((chat, taught)) = taught {
-            self.learn(&chat, &taught);
+            self.let_through(&chat, &taught);
         }
         saved
     }
 
     /// A request of `chat` was let through.
-    pub(in crate::crew) fn learn(&self, chat: &str, taught: &Taught) {
+    pub(in crate::crew) fn let_through(&self, chat: &str, taught: &Taught) {
         if !taught.addresses.is_empty() {
             self.known.went(chat, &taught.addresses, &taught.sources);
         }

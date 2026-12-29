@@ -610,7 +610,7 @@ impl CrewStore {
             return Err(error);
         }
         if let Some(rule) = &rule { self.count_rule_use(rule); }
-        self.learn(&request.session_id, &request.found.taught());
+        self.let_through(&request.session_id, &request.found.taught());
         log::info!("[crew-approvals] request allowed once by host policy");
         Ok(Some(option))
     }
