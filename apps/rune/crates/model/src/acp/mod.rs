@@ -21,6 +21,7 @@ pub mod asking;
 #[cfg(test)]
 mod asking_tests;
 mod auth_retry;
+pub(crate) use auth_retry::SIGNED_IN_AGAIN;
 #[cfg(test)]
 mod auth_retry_tests;
 mod chain;

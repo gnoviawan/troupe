@@ -141,6 +141,9 @@ pub enum Effect {
         is_model: bool,
         #[serde(skip_serializing)]
         run: Option<RunId>,
+        /// Sent again after an authenticate on demand (`withAuthRetry`).
+        #[serde(skip_serializing)]
+        retried: bool,
     },
     /// Free the session's transcript once the `PersistSession` before this
     /// effect has read it: send `Event::DropSessionTranscript` before the
@@ -553,6 +556,7 @@ impl Effect {
             self,
             Self::SetMode { retried: true, .. }
                 | Self::SetModel { retried: true, .. }
+                | Self::SetConfigOption { retried: true, .. }
                 | Self::ListSessions { retried: true, .. }
                 | Self::ImportAgentSession { retried: true, .. }
                 | Self::NewSession { retried: true, .. }

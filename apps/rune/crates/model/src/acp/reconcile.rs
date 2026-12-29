@@ -312,6 +312,7 @@ impl State {
             DispatchOutcome::Failed {
                 message,
                 agent_dead,
+                ..
             } => (format!("Error: {message}"), agent_dead),
         };
         self.clear_prompt_reconcile(&session_id);
