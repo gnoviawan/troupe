@@ -3,6 +3,7 @@
 
 use model::crew::WorkspaceMode;
 use model::crew_groups::CrewGroupView;
+use model::settings::accounts::Provider;
 use serde_json::json;
 
 use super::code_hire::{Profiles, Start};
@@ -60,7 +61,8 @@ pub fn code_home_scene(s: &mut State) {
     s.crew.members.push(serde_json::from_value(mia).expect("scene member"));
     for (id, agent) in [("leo", "claude-acp"), ("raka", "codex-acp"), ("bima", "gemini")] {
         let member = s.crew.members.iter_mut().find(|m| m.id == id).expect("a scene member");
-        member.rest.insert("brain".into(), json!({"agentId": format!("acp-registry:{agent}")}));
+        let model = if id == "leo" { json!("Sonnet 5.5") } else { json!(null) };
+        member.rest.insert("brain".into(), json!({"agentId": format!("acp-registry:{agent}"), "model": model}));
     }
     let hour = 3_600_000;
     let next = |id: &str, member: &str, name: &str, at: i64| {
@@ -100,6 +102,17 @@ pub fn code_home_scene(s: &mut State) {
         .replace(json!({"sessions": {"crew-raka": {"busy": true}}}))
         .expect("scene activity");
     s.open_crew_home();
+    plans(s);
+}
+
+/// One plan near its limit and one with room.
+fn plans(s: &mut State) {
+    for (provider, name, percent) in [(Provider::Claude, "Work", 96), (Provider::Codex, "Default", 38)] {
+        let group = s.account_group_mut(provider);
+        group.snapshot = Some(json!({"defaultAccountId": "a1", "accounts": [{"id": "a1", "name": name, "signedIn": true}]}));
+        let windows = json!([{"kind": "session", "group": "session", "scope": null, "percent": percent, "resetsAt": null}]);
+        group.usage.insert("a1".into(), json!({"status": "ok", "windows": windows}));
+    }
 }
 
 /// `--scene code-crew-home-light`: the same in light mode.

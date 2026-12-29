@@ -261,6 +261,18 @@ impl State {
         }
     }
 
+    /// A page that shows the use of these accounts opened: they are read again, as their menu does
+    /// when it opens. What nobody has read yet is asked for by [`Self::account_chips_tick`].
+    pub(crate) fn read_accounts_again(&mut self, providers: &[Provider]) {
+        for provider in providers {
+            let group = self.account_group(*provider);
+            if group.snapshot.is_some() && !group.refreshing {
+                self.accounts_reload(*provider);
+                self.accounts_usage(*provider, false);
+            }
+        }
+    }
+
     fn account_chip_choose(&mut self, host: &Host, provider: Provider, account: Option<String>) {
         let Some((_, project, session)) = self.chip_scope(host) else { return };
         let Some(snapshot) = self.account_group(provider).snapshot.clone() else { return };
@@ -632,11 +644,13 @@ impl State {
         {
             hosts.push(Host::Chat(chat_id.clone()));
         }
-        for host in hosts {
-            if let Some((provider, _, _)) = self.chip_scope(&host)
-                && self.session.composer.account_chips.asked.insert(provider.id())
-                && self.account_group(provider).snapshot.is_none()
-            {
+        let mut providers: Vec<Provider> = hosts.iter().filter_map(|host| self.chip_scope(host)).map(|(provider, _, _)| provider).collect();
+        // Crew's page shows the plans of its teammates.
+        if self.code_home_on() {
+            providers.extend(self.crew_providers());
+        }
+        for provider in providers {
+            if self.session.composer.account_chips.asked.insert(provider.id()) && self.account_group(provider).snapshot.is_none() {
                 self.accounts_reload(provider);
                 self.accounts_usage(provider, false);
             }

@@ -242,6 +242,7 @@ pub(crate) mod pause;
 mod paused_strip;
 mod pausing;
 mod places;
+mod plan_usage;
 mod question;
 mod rail;
 mod rail_marks;
