@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use troupe_crew_words::notices::{self, Says};
 use troupe_protocol::ws::CrewMadeState;
 
 use super::at_work::is_of;
@@ -80,31 +81,13 @@ impl Under {
 
     /// "Mia made invoice-0412.pdf", or `None` when nothing was made.
     pub(crate) fn sentence(&self, who: &str) -> Option<String> {
-        let (last, first) = self.rows.split_last()?;
-        let what = match first {
-            [] => last.clone(),
-            first => format!("{} and {last}", first.join(", ")),
-        };
-        Some(format!("{who} {} {what}", self.verb()))
+        self.says(who).map(|says| says.shown)
     }
 
-    /// The same without a name of a file, for where nothing of the contents may
-    /// be read.
-    fn hidden_sentence(&self, who: &str) -> Option<String> {
-        let what = match self.files.len() + self.more {
-            0 => return None,
-            1 => "a file".to_string(),
-            count => format!("{count} files"),
-        };
-        Some(format!("{who} {} {what}.", self.verb()))
-    }
-
-    fn verb(&self) -> &'static str {
-        if self.is_edited {
-            "changed"
-        } else {
-            "made"
-        }
+    /// The same, and what a device says that hides the contents.
+    fn says(&self, who: &str) -> Option<Says> {
+        let files = self.files.len() + self.more;
+        notices::made(who, &self.rows, files, self.is_edited)
     }
 }
 
@@ -115,11 +98,7 @@ pub(crate) enum InPush {
     Nothing,
     /// It had no words, and what it made is still looked for.
     NotYet,
-    Files {
-        shown: String,
-        /// For a device that hides the contents.
-        hidden: String,
-    },
+    Files(Says),
 }
 
 impl Record {
@@ -147,16 +126,12 @@ impl Record {
     }
 
     fn called(&self) -> String {
-        let files = |count: u32, more: &str| match count {
-            1 => format!("1 {more}file"),
-            count => format!("{count} {more}files"),
-        };
         match &self.what {
             What::File { file, .. } => file.name(),
             What::Folder { below, many, .. } => {
-                format!("{} in {}", files(many.count, ""), clean_name(&name(below)))
+                notices::many(many.count, Some(&clean_name(&name(below))))
             }
-            What::List { many } => files(many.count, "more "),
+            What::List { many } => notices::many(many.count, None),
         }
     }
 }
@@ -290,10 +265,18 @@ impl CrewStore {
         }
     }
 
+    /// How the answer of the turn `turn` of `chat` begins, which ended lately.
+    /// Empty when it has no words, `None` when nobody knows any more. It is for
+    /// a push and for nothing else: no log, no error and no file gets it.
+    pub(crate) fn opening_of(&self, chat: &str, turn: &str) -> Option<String> {
+        self.made.works.opening(chat, turn)
+    }
+
     /// What a push says of the turn `turn` that ended in `chat`, when that said
     /// nothing. A device that hides the contents gets no name of a file.
     pub(crate) fn made_in_push(&self, chat: &str, turn: &str) -> InPush {
-        if !self.made.works.said_nothing(chat, turn) {
+        let is_silent = |opening: String| opening.is_empty();
+        if !self.opening_of(chat, turn).is_some_and(is_silent) {
             return InPush::Nothing;
         }
         let turns = TurnsOf::one(chat, turn);
@@ -304,11 +287,9 @@ impl CrewStore {
             return InPush::Nothing;
         };
         let under = self.made.under(&turns);
-        let hidden = under.hidden_sentence(&member.name);
-        match under.sentence(&member.name).zip(hidden) {
-            Some((shown, hidden)) => InPush::Files { shown, hidden },
-            None => InPush::Nothing,
-        }
+        under
+            .says(&member.name)
+            .map_or(InPush::Nothing, InPush::Files)
     }
 }
 

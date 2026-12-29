@@ -257,14 +257,17 @@ fn examples(t: &'static Tokens, phone: bool) -> El {
 fn whom(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let note = &s.crew_ui.routines.ask_note;
+    let small_phone = phone && page::is_small_phone();
     let words = match note {
         Some(_) => m.name.clone(),
+        // Beside a longer name the sentence has no room there, and half of one says less than the name.
+        None if small_phone && m.name.chars().count() > 5 => m.name.clone(),
         None if phone => format!("{} sets it up", m.name),
         None => first_words(m),
     };
     let label = format!("Who gets this: {}", m.name);
     let out = row()
-        .gap(8.0)
+        .gap(if small_phone { 4.0 } else { 8.0 })
         .items_center()
         .shrink()
         .min_w(0.0)
@@ -525,7 +528,12 @@ fn slot_row(s: &State, t: &'static Tokens, slot: &Slot, day: i64, today: bool, p
     // A phone's row says when it runs under its name, so only today's have a time at the right, and
     // a later day's have words there only when it will not run.
     let held = matches!(slot.went, Went::Held | Went::Often { held: true, .. });
-    let edge = if !phone || today || held { Edge::of(&words, phone) } else { Edge::Beside };
+    let edge = match slot.went {
+        // Its words say what it looks for, how often and between when, which takes the whole width.
+        Went::AllDay { .. } if phone => Edge::Under,
+        _ if !phone || today || held => Edge::of(&words, phone),
+        _ => Edge::Beside,
+    };
     let how = (!phone || today || held).then(|| word(t, words, mark, phone));
     let time = (phone && today).then(|| match slot.went {
         Went::AllDay { .. } => word(t, at.clone(), None, true),
@@ -588,7 +596,7 @@ pub(super) fn line(s: &State, t: &Tokens, m: &CrewMemberView, name: &str, at: St
     let face = |side: f32| super::member_view::avatar(s, m, side, ui::crew_face::Motion::Still);
     let out = row().w_full().gap(10.0).items_center().radius(8.0);
     if phone {
-        let words = col().grow(1.0).min_w(0.0).child(name(15.0)).child(who.wrap().max_lines(2));
+        let words = col().grow(1.0).min_w(0.0).child(name(15.0)).child(who.wrap());
         return out.min_h(56.0).py(6.0).child(face(24.0)).child(words);
     }
     let words = row().grow(1.0).min_w(0.0).gap(8.0).items_baseline().child(name(14.0)).child(who.single_line().shrink_by(0.0));

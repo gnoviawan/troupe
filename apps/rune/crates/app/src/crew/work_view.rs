@@ -6,14 +6,15 @@
 use model::crew_groups::CrewGroupView;
 use model::crew_places::Seat;
 use rune::{col, el, row, text, El};
-use theme::icons as i;
 use theme::Tokens;
 use ui::composer::view::Place;
 use ui::crew_face::Motion;
 use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant};
+use ui::ButtonVariant;
 
+use super::group_parts::back_to;
 use super::group_transcript::Page as Talk;
+use super::member_view::BACK_AT;
 use super::page::Page;
 use super::talk::waits;
 use crate::State;
@@ -126,7 +127,6 @@ pub(super) fn page(
 /// Back, the face, and "Raka's work in Shop team".
 fn top(s: &State, t: &'static Tokens, group: &CrewGroupView, work: &Work, phone: bool) -> El {
     let c = &t.colors;
-    let side = if phone { 44.0 } else { 28.0 };
     let title = s
         .work_title(&work.chat)
         .unwrap_or_else(|| "Chat".to_owned());
@@ -139,22 +139,15 @@ fn top(s: &State, t: &'static Tokens, group: &CrewGroupView, work: &Work, phone:
         } else {
             ui::shell::TOP_ROW
         })
-        .px(8.0)
+        .pl(if phone { BACK_AT } else { 8.0 })
+        .pr(8.0)
         .gap(8.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
         .child(
-            Button::icon_only(
-                &i::CHEVRON_LEFT,
-                format!("Back to {}", group.name),
-                ButtonSize::IconXs,
-            )
-            .variant(ButtonVariant::Ghost)
-            .build(t)
-            .min_w(side)
-            .min_h(side)
-            .key("crew-work-back")
-            .on_press(|s: &mut State| s.close_work()),
+            back_to(t, group, phone)
+                .key("crew-work-back")
+                .on_press(|s: &mut State| s.close_work()),
         )
         .children(s.crew.seat(&work.chat).map(|seat| face(s, t, &seat, 24.0)))
         .child(

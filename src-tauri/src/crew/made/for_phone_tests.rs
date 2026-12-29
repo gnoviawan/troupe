@@ -85,13 +85,12 @@ fn a_sentence_names_each_row_and_the_hidden_one_only_counts() {
         crew.makes(CHAT, "one", &names);
         let under = crew.under("one");
         assert_eq!(under.sentence("Mia").as_deref(), Some(shown));
-        assert_eq!(under.hidden_sentence("Mia").as_deref(), Some(hidden));
+        assert_eq!(under.says("Mia"), Some(Says::new(shown, hidden)));
         assert_eq!(under.files.len(), names.len(), "each by itself");
     }
     let nothing = Crew::new().under("one");
     assert!(nothing.is_nothing());
     assert_eq!(nothing.sentence("Mia"), None);
-    assert_eq!(nothing.hidden_sentence("Mia"), None);
 }
 
 #[test]
@@ -182,9 +181,8 @@ fn a_push_waits_for_the_look_and_speaks_only_for_a_turn_without_words() {
         let after = crew.store.made_in_push(CHAT, turn);
         if words.is_empty() {
             assert_eq!(before, InPush::NotYet);
-            let shown = "Mia made menu.txt".to_string();
-            let hidden = "Mia made a file.".to_string();
-            assert_eq!(after, InPush::Files { shown, hidden });
+            let says = Says::new("Mia made menu.txt", "Mia made a file.");
+            assert_eq!(after, InPush::Files(says));
         } else {
             assert_eq!([before, after], [InPush::Nothing, InPush::Nothing]);
         }

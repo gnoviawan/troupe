@@ -110,8 +110,8 @@ fn a_refusal_says_what_runs_and_how_to_stop_it() {
         );
     };
     runs(&[], false, "something in the background");
-    runs(&[], true, "a sub-agent");
-    runs(&["a\nb", " "], true, "\"a\", a command and a sub-agent");
+    runs(&[], true, "a helper");
+    runs(&["a\nb", " "], true, "\"a\", a command and a helper");
     let four = ["a", "b", "c", "d"];
     runs(&four, false, "\"a\", \"b\", \"c\" and 1 more command");
     let long = "é".repeat(61);

@@ -14,6 +14,7 @@ fn sample_event(kind: Kind, chat: Option<&str>, chat_title: Option<&str>) -> Eve
         created: 1_000,
         excluded_device: None,
         permission: None,
+        end: Default::default(),
     }
 }
 
@@ -193,6 +194,7 @@ fn permission_event(tool_title: Option<&str>) -> Event {
     Event {
         permission: Some(PermissionDetails {
             tool_title: tool_title.map(str::to_owned),
+            is_as_written: true,
             allow_once: Some("allow-1".to_string()),
             reject_once: Some("reject-1".to_string()),
             look_first: None,

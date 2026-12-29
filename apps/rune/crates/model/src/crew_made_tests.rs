@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{CrewMadeFile, CrewMadeItems, CrewMadeState};
 
 use super::{
-    Made, More, Press, Room, Row, Who, first, has_picture, icon_name, look_key, looks_for, more, of_item, other_items, press, press_words,
+    Made, More, Press, Room, Row, Who, first, has_picture, icon_name, in_notice, look_key, looks_for, more, of_item, other_items, press, press_words,
     shown_as, source, title, too_big, words,
 };
 use crate::crew_viewer::Shown;
@@ -387,4 +387,19 @@ fn a_list_that_is_read_again_tells_which_of_its_files_are_others() {
     let told = other_items(&folder, &was, &now);
     let told: Vec<_> = told.iter().map(|(item, was, now)| (*item, was.name.as_str(), now.as_ref().map(|file| file.mark.as_str()))).collect();
     assert_eq!(told, [(0, "0401.pdf", Some("other")), (1, "0402.pdf", None), (2, "0403.pdf", Some("6ea915d0bc4732f8"))]);
+}
+
+#[test]
+fn a_notice_names_what_an_answer_without_words_made() {
+    let says = |rows: &[Row]| in_notice("Bima", rows).map(|says| (says.shown, says.hidden));
+    let told = |shown: &str, hidden: &str| Some((shown.to_owned(), hidden.to_owned()));
+    let one = row(json!({}));
+    assert_eq!(says(std::slice::from_ref(&one)), told("Bima made Invoice 0412.pdf", "Bima made a file."));
+    let changed = row(json!({ "id": "g", "name": "Stock.xlsx", "edited": true }));
+    assert_eq!(says(std::slice::from_ref(&changed)), told("Bima changed Stock.xlsx", "Bima changed a file."));
+    let folder = row(json!({ "id": "h", "name": "Photos", "kind": "folder", "count": 12 }));
+    let rest = row(json!({ "id": "i", "name": "", "kind": "list", "count": 2 }));
+    let all = [rest, one, changed, folder];
+    assert_eq!(says(&all), told("Bima made Invoice 0412.pdf, Stock.xlsx, 12 files in Photos and 2 more files", "Bima made 16 files."));
+    assert_eq!(says(&[row(json!({ "state": "gone" }))]), None);
 }

@@ -158,6 +158,15 @@ fn a_phones_arrow_and_menu_stand_in_one_place() {
     let back = across(&group, "crew-group-back");
     assert_eq!(back, across(&mia, "crew-member-back"));
     assert_eq!(back, across(&page, "crew-phone-back"));
+    let about = runtime_with(live(crew::group_about_scene), PHONE);
+    assert_eq!(back, across(&about, "crew-group-about-back"));
+    let work = runtime_with(live(crew::work_scene), PHONE);
+    assert_eq!(back, across(&work, "crew-work-back"));
+    let title = |rt: &Runtime<State>, words: &str| {
+        let bar = |e: &ElementInfo| !e.exiting && e.text.as_deref() == Some(words) && e.rect[1] < 52.0;
+        rt.elements().into_iter().find(bar).unwrap_or_else(|| panic!("no {words} in the bar")).rect[0]
+    };
+    assert_eq!(title(&about, "About Shop team"), title(&page, "Activity"), "a page's title stands after its arrow");
     assert_eq!(across(&group, "crew-group-more"), across(&mia, "crew-member-more"));
 }
 

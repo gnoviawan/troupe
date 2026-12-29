@@ -129,6 +129,14 @@ pub fn apart_asks_scene(s: &mut State) {
     s.open_chat_in_place(ASKED);
 }
 
+/// `--scene code-crew-apart-asks`: the same in Code.
+pub fn apart_asks_code_scene(s: &mut State) {
+    super::code_tab_scenes::in_code(s, apart_waiting_scene);
+    works(s, ASKED);
+    s.show_home_chat_in_code(OWN);
+    s.open_chat_in_place(ASKED);
+}
+
 /// `--scene crew-apart-earlier`: Bima thinks with another AI now, so the work for teammates goes on
 /// in a new chat, which leads to the old one.
 pub fn apart_earlier_scene(s: &mut State) {
