@@ -459,6 +459,16 @@ fn windows_caption(rt: &mut Runtime<State>) {
     settle_from(rt, 0.05);
 }
 
+/// The app's whole poll, as a window runs it before a frame, then the frame.
+pub(crate) fn polled(rt: &mut Runtime<State>) {
+    let now = rt.state.now + 0.1;
+    rt.update_if(|s, tx| {
+        crate::poll(s, now, tx);
+        true
+    });
+    rt.frame(now);
+}
+
 /// Frames for a second from `start`, so layout springs come to rest.
 fn settle_from(rt: &mut Runtime<State>, start: f64) {
     for n in 0..20 {
@@ -650,4 +660,16 @@ fn a_hovered_toast_stack_holds_its_timers() {
     assert!(rt.state.toasts.contains(1), "the time it had left still runs at 13.914");
     rt.frame(0.2);
     assert!(!rt.state.toasts.contains(1), "leaving the stack starts its clock again: gone by 14.114");
+}
+
+#[test]
+fn the_rail_header_leaves_room_for_the_traffic_lights() {
+    let mut rt = runtime();
+    assert!(!present(&rt, "rail-traffic-lights"));
+    let mut insets = rune::ChromeInsets::default();
+    insets.leading = 82.0;
+    insets.height = 44.0;
+    rt.set_chrome_insets(insets);
+    settle_from(&mut rt, 0.05);
+    assert_eq!(rect(&rt, "rail-traffic-lights")[2], 86.0, "the lights and a gap of 4");
 }
