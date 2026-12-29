@@ -864,3 +864,49 @@ fn the_apps_poll_hands_focus_back_to_the_prompt_after_a_web_pick() {
     crate::tests::polled(&mut rt);
     assert_eq!(focused(&mut rt).as_deref(), Some(field.as_str()));
 }
+
+#[test]
+fn where_two_composers_overlap_the_one_on_top_takes_the_drop() {
+    let zone = |id: &str| super::DropZone { host: Host::Chat(id.into()), epoch: 1, rect: [0.0, 0.0, 400.0, 200.0] };
+    let zones = [zone("below"), zone("above")];
+    assert_eq!(super::zone_at(&zones, 20.0, 20.0).map(|z| z.host.clone()), Some(Host::Chat("above".into())));
+}
+
+#[test]
+fn a_drop_whose_chat_closed_while_it_was_read_is_dropped() {
+    let dir = Scratch::new("drop-closed");
+    let (mut s, host) = chat(true, true);
+    s.waker = Some(std::sync::Arc::new(|| {}));
+    s.draft_mut(&host).edit.insert("kept");
+    s.attach_dropped(&host, &[dir.file("big.png", &png(super::BACKGROUND_READ + 8))]);
+    let mounted = s.host_mount_epoch(&host);
+    s.invalidate_pending_attach_reads(&host);
+    assert_ne!(s.host_mount_epoch(&host), mounted);
+    let started = std::time::Instant::now();
+    while s.session.composer.attach.inbox.borrow().is_empty() && started.elapsed() < std::time::Duration::from_secs(5) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        s.drain_attachments();
+    }
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    s.drain_attachments();
+    assert!(staged(&s, &host).is_empty(), "the kept draft takes nothing");
+}
+
+#[test]
+fn a_tile_of_the_phones_sheet_leaves_the_keyboard_closed() {
+    let mut rt = open_chat((390.0, 844.0));
+    let host = Host::Chat("chat-1".into());
+    rt.update_if(|s, tx| {
+        tx.blur();
+        s.open_add_sheet(&host);
+        true
+    });
+    for n in 1..20 {
+        rt.frame(0.1 * f64::from(n));
+    }
+    crate::tests::tap(&mut rt, "add-tile-files");
+    rt.frame(2.5);
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_ne!(focused, Some(format!("{}-field", host.key())));
+}

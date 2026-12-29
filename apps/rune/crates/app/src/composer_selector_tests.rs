@@ -2081,3 +2081,21 @@ fn the_apps_poll_starts_the_agent_of_a_launcher_on_screen() {
     crate::tests::polled(&mut rt);
     assert_eq!(store_calls_of(&rt.state, WsRequestType::SpawnAgent).len(), 1);
 }
+
+/// Effort follows the model. The warm session knows that, also when nothing is cached.
+#[test]
+fn a_model_pick_drops_the_last_models_effort_with_nothing_cached() {
+    let (mut rt, host) = effort_panel();
+    rt.update_if(|s, _| {
+        s.session.chat.acp.agent_options_cache.clear();
+        true
+    });
+    rt.update_if(|s, tx| {
+        s.selector_act(&host, SelectorAct::SetOption { option_id: "effort".into(), value: "low".into() }, tx);
+        assert_eq!(s.session.composer.selector.launcher_picks[&host].1["configValues"]["effort"], "low");
+        s.selector_act(&host, SelectorAct::PickModel { config_id: None, model_id: "opus".into(), values: None }, tx);
+        true
+    });
+    let picks = &rt.state.session.composer.selector.launcher_picks[&host].1;
+    assert_eq!((&picks["modelId"], picks.get("configValues")), (&json!("opus"), None));
+}

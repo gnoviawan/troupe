@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::{
-    CHOICE_FILE, Classic, EnvFix, Pending, classic_exe, env_fixes, install, launch_pending,
+    CHOICE_FILE, Classic, EnvFix, Pending, classic_exe, env_fixes, install, launch_command, launch_pending,
     prepare, write_react,
 };
 
@@ -325,4 +325,16 @@ fn switch_back_launch_starts_the_exe_detached() {
         std::fs::read_to_string(&marker).unwrap().trim(),
         "1:unset:unset:unset"
     );
+}
+
+#[test]
+fn the_launch_itself_cleans_the_variables_it_inherits() {
+    // Any folder on this process's own PATH stands in for the old mount.
+    let path = std::env::var("PATH").expect("a PATH");
+    let stale = path.split(':').find(|dir| dir.starts_with('/')).expect("a folder on it");
+    let pending = Pending { exe: "/opt/troupe".into(), stale: vec![stale.into()] };
+    let command = launch_command(&pending, &[]);
+    let given = command.get_envs().find(|(name, _)| *name == "PATH").expect("PATH is set anew or removed");
+    let left = given.1.map(|value| value.to_string_lossy().into_owned()).unwrap_or_default();
+    assert!(!left.split(':').any(|dir| dir == stale), "{stale} is still in {left}");
 }

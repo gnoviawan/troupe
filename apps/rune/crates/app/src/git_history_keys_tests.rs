@@ -310,3 +310,33 @@ fn a_click_keeps_the_details_hidden_after_escape() {
     assert!(rt.state.history_filters(CWD).detail_hidden, "a click does not reopen the pane");
     assert!(!present(&rt, "git-commit-detail"));
 }
+
+#[test]
+fn retry_reads_a_commits_failed_diff_again() {
+    let (mut rt, _) = history();
+    let diff_read = |rt: &Runtime<State>| {
+        rt.state.session.history.unsent.iter().find_map(|(_, tag)| match tag {
+            HistoryFetch::FileDiff { tab } => Some(tab.clone()),
+            _ => None,
+        })
+    };
+    rt.update_if(|s, _| {
+        let file = crate::git_history::CommitFile { path: "src/lib.rs".into(), old_path: None, status: "M".into(), added: Some(1), removed: Some(0) };
+        s.open_commit_file(CWD, A, &file);
+        s.history_tick();
+        true
+    });
+    let tab = diff_read(&rt).expect("the patch is read");
+    rt.update_if(|s, _| {
+        s.session.history.unsent.clear();
+        s.session.history.diffs.insert(tab.clone(), crate::git_history::Read::Failed("bad object".into()));
+        true
+    });
+    frames(&mut rt);
+    crate::tests::tap(&mut rt, &format!("diff-retry-{tab}"));
+    rt.update_if(|s, _| {
+        s.history_tick();
+        true
+    });
+    assert_eq!(diff_read(&rt), Some(tab));
+}

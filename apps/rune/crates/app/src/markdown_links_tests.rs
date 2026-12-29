@@ -69,3 +69,34 @@ fn a_note_reads_its_links_as_written() {
     bind_note_links(&mut hooks);
     assert!(hooks.href_as_written, "a digit-led mailto: would otherwise classify as a file");
 }
+
+/// The app with `text` open in a Markdown tab, as a document.
+fn document(text: &str) -> rune::Runtime<State> {
+    const FILE: &str = "/w/alpha/page.md";
+    let mut s = crate::tests::showing_alpha();
+    for call in [8, 9] {
+        s.apply(client::ws::Output::Reply { call, result: Ok(None) });
+    }
+    s.session.workspace.step(model::workspace::Event::AddEditorTab(FILE.into(), None));
+    s.sync_editors();
+    s.editor_fetched(crate::host::Fetch::FileRead(FILE.into()), Ok(serde_json::json!({ "content": text, "modifiedAt": 1.0 })));
+    let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
+    rt.frame(0.1);
+    rt.frame(0.2);
+    rt
+}
+
+#[test]
+fn a_press_on_a_link_of_a_document_on_screen_asks_first() {
+    let mut rt = document("[Docs](https://example.com/docs)\n");
+    crate::tests::tap(&mut rt, "https://example.com/docs");
+    assert_eq!(rt.state.session.chat.link_confirm.as_deref(), Some("https://example.com/docs"));
+}
+
+#[test]
+fn a_diagram_of_a_document_on_screen_zooms() {
+    let mut rt = document("```mermaid\nflowchart LR\n  A --> B\n```\n");
+    crate::tests::tap(&mut rt, "diagram-zoom-in-editor-diagram-/w/alpha/page.md-0-0");
+    let views: Vec<f32> = rt.state.session.editors.diagram_views.values().map(|view| view.zoom).collect();
+    assert_eq!(views, [1.1]);
+}
