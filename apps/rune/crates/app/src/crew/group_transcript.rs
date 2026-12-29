@@ -179,6 +179,7 @@ pub(super) fn reading<'a>(s: &State, room: &'a GroupRoom) -> Reading<'a> {
     if !s.crew.detailed {
         super::works_rounds::leave_out(s, &room.room, &mut out);
     }
+    super::works_group::leave_out(s, room, &mut out);
     out
 }
 
@@ -262,6 +263,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .children(waiting.iter().map(|seat| super::work_view::stray_chat(&page, seat)));
 
     let session = page.talk.clone();
+    let content = super::works_group::watched(content, session.clone());
     let (at_end, top) = (session.clone(), group.id.clone());
     let list = super::card_places::scrolls(col(), &session)
         .key(ui::chat::scroll_key(&session))

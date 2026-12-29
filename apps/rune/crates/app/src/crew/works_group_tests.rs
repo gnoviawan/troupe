@@ -1,0 +1,296 @@
+//! A job that others work for too: what was handed on stands once, in the card, and only where the
+//! job belongs. And the button that leads back to a card that is scrolled away.
+
+use rune::Runtime;
+use serde_json::{Value, json};
+
+use crate::crew::room_scenes::{asked, turn};
+use crate::crew::works_group_scenes::{of_group, rounds};
+use crate::crew::works_scenes::at_work;
+use crate::crew_groups_tests::{live, says, tells, update};
+use crate::tests::{present, runtime_with, tap};
+use crate::{State, crew};
+
+const DESKTOP: (f32, f32) = (1440.0, 900.0);
+const PHONE: (f32, f32) = (390.0, 844.0);
+const CARD: &str = "crew-work-beans";
+const BUTTON: &str = "crew-apart-work-beans";
+
+fn rects(rt: &Runtime<State>, key: &str) -> Vec<[f32; 4]> {
+    rt.elements().into_iter().filter(|e| e.key.as_deref() == Some(key) && !e.exiting).map(|e| e.rect).collect()
+}
+
+fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    *rects(rt, key).first().unwrap_or_else(|| panic!("no element keyed {key}"))
+}
+
+/// Whether the element `key` is drawn once, in the card.
+fn is_in_card(rt: &Runtime<State>, key: &str) -> bool {
+    let card = rect(rt, CARD);
+    let [at] = rects(rt, key)[..] else { return false };
+    at[1] >= card[1] && at[1] + at[3] <= card[1] + card[3] + 0.5 && at[0] >= card[0] && at[0] + at[2] <= card[0] + card[2] + 0.5
+}
+
+fn drawn(s: State, size: (f32, f32)) -> Runtime<State> {
+    let mut rt = runtime_with(s, size);
+    rt.settle_all();
+    rt.frame(0.1);
+    rt
+}
+
+/// What the app's poll does for the row: the test runtime has none of its own.
+fn polls(rt: &mut Runtime<State>) {
+    for _ in 0..6 {
+        rt.update_if(|s, tx| {
+            s.now += 0.1;
+            let moved = s.crew_apart_tick(tx);
+            s.crew_work_way_tick(tx) || moved
+        });
+        rt.frame(0.1);
+    }
+}
+
+fn tells_of(s: &mut State, works: &[Value]) {
+    s.crew_works_watched(&json!({"works": works}), false);
+}
+
+/// Shop team with these entries and no other, of which the computer may have older ones.
+fn room(s: &mut State, entries: &[Value], more: bool) {
+    for (entries, more) in [(&[][..], false), (entries, more)] {
+        s.crew_room_watched("group:shop-team", &json!({"groupId": "shop-team", "entries": entries, "hasMore": more, "canTakeBack": true}), false);
+    }
+}
+
+/// A press on something that may have to be scrolled to first.
+fn press(rt: &mut Runtime<State>, key: &'static str) {
+    rt.update(|_, tx| {
+        tx.instant();
+        tx.scroll_into_view(key);
+    });
+    rt.settle_all();
+    rt.frame(0.1);
+    tap(rt, key);
+    rt.settle_all();
+}
+
+#[test]
+fn what_was_handed_on_in_a_round_is_a_row_of_the_card_and_of_nothing_else() {
+    for size in [DESKTOP, PHONE] {
+        for scene in [crew::group_until_hand_offs_scene as fn(&mut State), crew::group_until_detailed_scene] {
+            let mut rt = drawn(live(scene), size);
+            assert!(is_in_card(&rt, "crew-group-asked-t-mia") && is_in_card(&rt, "crew-group-asked-t-raka"), "at {size:?}");
+            assert!(says(&rt, "Mia: Ask Aceh Highland for prices"), "with the name of who does it");
+            assert!(!present(&rt, "crew-group-plan-t-r1") && !tells(&rt, "Handed to Mia"));
+            // The second round said nothing, so it is only its row.
+            assert!(present(&rt, "crew-group-turn-t-r1") && !present(&rt, "crew-group-turn-t-r2"));
+            assert!(!tells(&rt, "finished without a message"));
+            press(&mut rt, "crew-group-row-t-mia");
+            assert!(is_in_card(&rt, "crew-group-opened-t-mia"), "the row opens as in a plan card");
+        }
+    }
+}
+
+#[test]
+fn what_was_handed_on_in_an_earlier_round_stays_in_the_card_when_the_round_is_folded_away() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(live(crew::group_until_rounds_scene), size);
+        assert!(is_in_card(&rt, "crew-group-asked-t-raka") && !tells(&rt, "Two of them answered me"), "at {size:?}");
+        press(&mut rt, "crew-work-earlier-beans");
+        assert!(tells(&rt, "Two of them answered me") && !present(&rt, "crew-group-plan-r1"), "the answer is read, and the row stands once");
+        assert!(is_in_card(&rt, "crew-group-asked-t-raka"));
+    }
+}
+
+#[test]
+fn without_a_card_the_plan_card_has_the_rows() {
+    let mut s = live(crew::group_until_hand_offs_scene);
+    tells_of(&mut s, &[]);
+    let mut rt = drawn(s, DESKTOP);
+    assert!(present(&rt, "crew-group-plan-t-r1") && present(&rt, "crew-group-turn-t-r2"));
+    // An offer that was left is one line, and has none.
+    let left = json!({"turnId": "crew-t-r1", "roundTurns": [], "rounds": 0, "state": "ended", "why": "declined", "answers": []});
+    update(&mut rt, |s| tells_of(s, &[of_group(&left)]));
+    assert!(present(&rt, CARD) && present(&rt, "crew-group-plan-t-r1"));
+    // The answer with the card is on a page that is not read.
+    let mut s = live(crew::group_until_hand_offs_scene);
+    room(&mut s, &rounds()[2..], true);
+    let rt = drawn(s, DESKTOP);
+    assert!(!present(&rt, CARD) && present(&rt, "crew-group-plan-t-r1"));
+}
+
+#[test]
+fn many_that_are_done_are_one_row() {
+    let mut entries = rounds();
+    entries.extend((7..15).map(|seq| asked(seq, &format!("t-{seq}"), ("t-r1", "Bima"), "Mia", "Ask one more", &json!({"text": "Done."}))));
+    let mut s = live(crew::group_until_hand_offs_scene);
+    room(&mut s, &entries, false);
+    let mut rt = drawn(s, DESKTOP);
+    assert!(says(&rt, "9 done by others") && is_in_card(&rt, "crew-group-asked-t-raka"));
+    assert!(!present(&rt, "crew-group-asked-t-mia"));
+    press(&mut rt, "crew-work-handed-on-beans");
+    assert!(is_in_card(&rt, "crew-group-asked-t-mia"));
+}
+
+#[test]
+fn the_question_about_the_limit_stands_once_and_in_the_talk() {
+    let mut entries = rounds();
+    entries[2]["canContinue"] = json!(true);
+    let mut s = live(crew::group_until_hand_offs_scene);
+    room(&mut s, &entries, false);
+    let rt = drawn(s, DESKTOP);
+    assert_eq!(rects(&rt, "crew-group-continue-t-r1").len(), 1);
+    assert!(!is_in_card(&rt, "crew-group-continue-t-r1"));
+}
+
+#[test]
+fn in_the_own_chat_the_card_has_the_hand_offs_and_the_talk_does_not() {
+    for size in [DESKTOP, PHONE] {
+        let rt = drawn(live(crew::until_hand_offs_scene), size);
+        assert!(is_in_card(&rt, "crew-group-asked-t-price") && is_in_card(&rt, "crew-group-asked-t-farmers"), "at {size:?}");
+        assert!(!present(&rt, "crew-hand-offs-rest"), "what goes on stands under the talk only without a card");
+    }
+}
+
+/// A job of a group is named in that group and in no other place, whatever chat the host gives.
+#[test]
+fn a_job_of_a_group_is_told_of_nowhere_else() {
+    for size in [DESKTOP, PHONE] {
+        // In Bima's own chat, also when the job ran in it, and in Code.
+        for scene in [crew::until_hand_offs_scene as fn(&mut State), crew::until_away_scene, crew::code_until_away_scene] {
+            let mut s = live(scene);
+            tells_of(&mut s, &[at_work(&json!({"groupId": "launch"}))]);
+            let mut rt = drawn(s, size);
+            polls(&mut rt);
+            assert!(!present(&rt, CARD) && !present(&rt, BUTTON) && !tells(&rt, "Five suppliers for Gayo beans"), "at {size:?}");
+        }
+        // In another group, while Bima works there too.
+        for scene in [crew::group_until_hand_offs_scene as fn(&mut State), crew::group_until_away_scene] {
+            let mut s = live(scene);
+            tells_of(&mut s, &[of_group(&json!({"groupId": "launch"}))]);
+            let mut rt = drawn(s, size);
+            polls(&mut rt);
+            assert!(!present(&rt, CARD) && !present(&rt, BUTTON) && !tells(&rt, "Five suppliers for Gayo beans"), "at {size:?}");
+        }
+        // And a job of the own chat is not in a group.
+        let mut s = live(crew::group_until_away_scene);
+        tells_of(&mut s, &[of_group(&json!({"groupId": null}))]);
+        let mut rt = drawn(s, size);
+        polls(&mut rt);
+        assert!(!present(&rt, CARD) && !present(&rt, BUTTON));
+    }
+}
+
+const AWAY: [fn(&mut State); 4] =
+    [crew::until_away_scene, crew::group_until_away_scene, crew::code_until_away_scene, crew::group_until_away_code_scene];
+
+#[test]
+fn a_card_out_of_view_has_a_button_that_leads_back_to_it() {
+    for size in [DESKTOP, PHONE] {
+        for scene in AWAY {
+            let mut rt = drawn(live(scene), size);
+            polls(&mut rt);
+            assert!(says(&rt, "Five suppliers for Gayo beans") && says(&rt, "\u{b7} 2 of 5"), "at {size:?}");
+            let count = rects(&rt, "crew-other-work").len();
+            assert_eq!(count, 1, "one row for all of it");
+            press(&mut rt, BUTTON);
+            polls(&mut rt);
+            let head = rect(&rt, CARD)[1];
+            assert!(head >= 0.0 && head < size.1 - 100.0, "the card's title is in view at {size:?}: {head}");
+            assert!(!present(&rt, BUTTON), "and the button has done its work");
+        }
+    }
+}
+
+#[test]
+fn the_chats_of_the_row_keep_their_places_when_a_job_comes() {
+    let mut rt = drawn(live(crew::until_away_scene), DESKTOP);
+    let chats = ["crew-apart-bima-teammates", "crew-apart-bima-ideas"];
+    let places = |rt: &Runtime<State>| chats.map(|key| rect(rt, key)[0]);
+    polls(&mut rt);
+    let with = places(&rt);
+    assert!(rect(&rt, BUTTON)[0] > with[1]);
+    press(&mut rt, BUTTON);
+    polls(&mut rt);
+    assert_eq!(places(&rt), with);
+}
+
+#[test]
+fn what_is_read_stays_where_it_is_when_the_row_comes_and_goes() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = live(crew::group_until_away_scene);
+        // Its card is on a page that was not read, so nothing but the row comes.
+        let job = of_group(&json!({"turnId": "crew-t-before", "roundTurns": []}));
+        tells_of(&mut s, &[]);
+        let mut rt = drawn(s, size);
+        polls(&mut rt);
+        for _ in 0..4 {
+            rt.wheel(size.0 / 2.0, 400.0, 120.0);
+            rt.frame(0.016);
+        }
+        polls(&mut rt);
+        let place = |rt: &Runtime<State>| rect(rt, "crew-group-turn-t-plan-10")[1];
+        let before = place(&rt);
+        update(&mut rt, |s| tells_of(s, &[job]));
+        polls(&mut rt);
+        assert!(present(&rt, BUTTON) && (place(&rt) - before).abs() <= 1.0, "{before} then {} at {size:?}", place(&rt));
+        update(&mut rt, |s| tells_of(s, &[]));
+        polls(&mut rt);
+        assert!(!present(&rt, BUTTON) && (place(&rt) - before).abs() <= 1.0, "{before} then {} at {size:?}", place(&rt));
+    }
+}
+
+#[test]
+fn a_card_in_view_an_offer_and_a_job_that_is_over_have_no_button() {
+    let mut rt = drawn(live(crew::group_until_hand_offs_scene), DESKTOP);
+    polls(&mut rt);
+    assert!(present(&rt, CARD) && !present(&rt, "crew-other-work"));
+    for state in [json!({"state": "offered", "rounds": 0, "roundTurns": []}), json!({"state": "ended", "why": "done"})] {
+        let mut s = live(crew::group_until_away_scene);
+        tells_of(&mut s, &[of_group(&state)]);
+        let mut rt = drawn(s, DESKTOP);
+        polls(&mut rt);
+        assert!(!present(&rt, "crew-other-work"), "{state}");
+    }
+}
+
+#[test]
+fn a_job_that_stands_still_says_that_it_needs_the_person() {
+    for size in [DESKTOP, PHONE] {
+        for state in [json!({"phase": "needs_you"}), json!({"state": "halted", "phase": null, "why": "stuck", "answers": ["go_on", "stop"]})] {
+            let mut s = live(crew::group_until_away_scene);
+            tells_of(&mut s, &[of_group(&state)]);
+            let mut rt = drawn(s, size);
+            polls(&mut rt);
+            let (row, needs) = (rect(&rt, "crew-other-work"), rect(&rt, BUTTON));
+            assert!(says(&rt, "Needs you") && needs[0] >= row[0] && needs[0] < row[0] + row[2], "at {size:?}");
+        }
+    }
+}
+
+/// The answer the job began with is on a page that was not read yet.
+#[test]
+fn the_button_reads_back_to_the_card_or_says_that_it_could_not() {
+    let later: Vec<Value> = (20..24).map(|seq| turn(seq, &format!("t-{seq}"), "Nina", &json!({"text": "One more thing."}))).collect();
+    let mut s = live(crew::group_until_hand_offs_scene);
+    room(&mut s, &later, true);
+    let mut rt = drawn(s, DESKTOP);
+    polls(&mut rt);
+    press(&mut rt, BUTTON);
+    polls(&mut rt);
+    let reads = |rt: &Runtime<State>| rt.state.crew_ui.rooms.group("shop-team").is_some_and(|room| room.reading_older());
+    assert!(reads(&rt) && !present(&rt, CARD));
+    // It came.
+    let mut all = rounds();
+    all.extend(later.clone());
+    update(&mut rt, |s| room(s, &all, false));
+    polls(&mut rt);
+    assert!(present(&rt, CARD) && !present(&rt, BUTTON));
+
+    let mut s = live(crew::group_until_hand_offs_scene);
+    room(&mut s, &later, false);
+    let mut rt = drawn(s, DESKTOP);
+    polls(&mut rt);
+    press(&mut rt, BUTTON);
+    polls(&mut rt);
+    assert!(tells(&rt, "Could not go there"));
+}

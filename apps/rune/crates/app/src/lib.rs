@@ -1517,7 +1517,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_source_tick();
     changed |= state.crew_initiative_poll(tx);
     state.about_tab_poll(tx);
-    state.crew_apart_tick(tx);
+    changed |= state.crew_apart_tick(tx);
     changed |= state.crew_rooms_tick();
     let (files_changed, next_file_line) = state.crew_outbox_tick(now);
     changed |= files_changed;
@@ -1531,6 +1531,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= read_changed;
     state.crew_rooms_keep(tx);
     changed |= state.crew_activity_poll(tx);
+    changed |= state.crew_work_way_tick(tx);
     changed |= state.crew_intro_tick();
     changed |= state.crew_approvals_tick(now, tx);
     state.crew_approval_settings_tick();
@@ -2023,6 +2024,14 @@ fn window_spec() -> AppSpec<State> {
             ("crew-until-left", crew::until_left_scene),
             ("code-crew-until", crew::code_until_scene),
             ("crew-group-until", crew::group_until_scene),
+            ("crew-group-until-hand-offs", crew::group_until_hand_offs_scene),
+            ("crew-group-until-detailed", crew::group_until_detailed_scene),
+            ("crew-group-until-away", crew::group_until_away_scene),
+            ("crew-group-until-away-light", crew::group_until_away_light_scene),
+            ("code-crew-group-until-away", crew::group_until_away_code_scene),
+            ("crew-until-hand-offs", crew::until_hand_offs_scene),
+            ("crew-until-away", crew::until_away_scene),
+            ("code-crew-until-away", crew::code_until_away_scene),
             ("crew-until-limit", crew::until_limit_scene),
             ("crew-until-stuck", crew::until_stuck_scene),
             ("crew-until-cannot", crew::until_cannot_scene),

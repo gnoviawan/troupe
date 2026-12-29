@@ -363,6 +363,13 @@ pub use work_scenes::{code_work_scene, group_stray_scene, work_asked_scene, work
 mod work_view;
 mod works;
 mod works_card;
+mod works_group;
+pub(crate) use works_group::watched as watched_talk;
+mod works_group_scenes;
+pub use works_group_scenes::{
+    code_until_away_scene, group_until_away_code_scene, group_until_away_light_scene, group_until_away_scene, group_until_detailed_scene,
+    group_until_hand_offs_scene, until_away_scene, until_hand_offs_scene,
+};
 mod works_halt_scenes;
 pub use works_halt_scenes::{
     code_until_rounds_scene, group_until_rounds_scene, until_ai_limit_scene, until_asks_scene, until_cannot_scene, until_failed_scene,

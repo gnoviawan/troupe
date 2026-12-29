@@ -258,6 +258,19 @@ fn more_than_were_asked_for_is_not_more_than_all() {
 }
 
 #[test]
+fn a_turn_belongs_to_the_job_it_was_a_round_of_and_else_to_the_one_it_began() {
+    let first = work(json!({"id": "w1", "state": "ended", "why": "stopped", "rounds": 2, "roundTurns": ["r1", "r2"]}));
+    let next = work(json!({"id": "w2", "turnId": "r2", "state": "working", "rounds": 1, "roundTurns": ["r3"]}));
+    let works = list(&[first, next, work(json!({"id": "left", "turnId": "u9", "state": "ended", "why": "declined"}))]);
+    let of = |turn: &str| works.of_turn("crew-bima", turn).map(|work| work.id.as_str());
+    assert_eq!(["u1", "r1", "r2", "r3"].map(of), [Some("w1"), Some("w1"), Some("w1"), Some("w2")]);
+    assert_eq!((of("u9"), of("u5")), (None, None), "one line has no rows");
+    assert!(works.of_turn("crew-raka", "r1").is_none());
+    let turns = |id: &str| works.turns_of(works.get(id).expect("the job")).collect::<Vec<_>>();
+    assert_eq!((turns("w1"), turns("w2")), (vec!["u1", "r1", "r2"], vec!["r3"]));
+}
+
+#[test]
 fn the_last_answer_there_is_never_stands_behind_the_row() {
     let of = |fields: Value| {
         let mut all = json!({"state": "working", "roundTurns": ["r1", "r2", "r3"]});
