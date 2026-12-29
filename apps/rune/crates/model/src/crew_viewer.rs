@@ -1,0 +1,211 @@
+//! The file a person opens in Crew: what the viewer shows it as, by the ending of its name, how that
+//! name is cut, how much of a long text is shown, and what is said when there is nothing to show.
+
+use crate::chat_media::MAX_INLINE_RESOURCE_TEXT;
+use crate::file_links::{Answer, Failure, read_failure};
+
+/// What the viewer makes of a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Pdf,
+    Picture,
+    /// Words with headings, lists and tables.
+    Markdown,
+    /// Plain words. Also a kind nobody here knows: the computer says whether it is text.
+    Text,
+    /// Nothing here shows it. The computer's own app may.
+    OtherApp,
+    /// Something that runs. Troupe doesn't open one.
+    Program,
+}
+
+const PICTURES: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "ico"];
+const MARKDOWN: [&str; 3] = ["md", "markdown", "mdx"];
+/// Kinds that need an app of their own.
+const OTHER_APPS: [&str; 34] = [
+    "doc", "docx", "odt", "rtf", "pages", "xls", "xlsx", "ods", "numbers", "ppt", "pptx", "odp", "key", "zip", "gz", "tar", "7z",
+    "rar", "mp3", "m4a", "wav", "ogg", "flac", "heic", "tif", "tiff", "psd", "mp4", "m4v", "webm", "mov", "ogv", "avi", "mkv",
+];
+/// Words that a computer opens in an app that shows them. Other text can be a script to it.
+const WORDS: [&str; 5] = ["txt", "md", "markdown", "csv", "log"];
+const PROGRAMS: [&str; 36] = [
+    "exe", "msi", "bat", "cmd", "com", "scr", "pif", "ps1", "vbs", "vbe", "wsf", "wsh", "hta", "cpl", "reg", "lnk", "url", "sh",
+    "bash", "zsh", "fish", "command", "tool", "app", "dmg", "pkg", "deb", "rpm", "appimage", "run", "bin", "jar", "apk", "ipa",
+    "desktop", "msix",
+];
+
+fn ending(name: &str) -> String {
+    let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    // Dots and spaces after an ending do not count to a computer that has them.
+    let name = name.trim_end_matches([' ', '.']);
+    name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()).map(|(_, ending)| ending.to_lowercase()).unwrap_or_default()
+}
+
+#[must_use]
+pub fn shown(name: &str) -> Shown {
+    let ending = ending(name);
+    let ending = ending.as_str();
+    match ending {
+        "pdf" => Shown::Pdf,
+        // It can load and run things, so it is not drawn.
+        "svg" => Shown::OtherApp,
+        _ if PICTURES.contains(&ending) => Shown::Picture,
+        _ if MARKDOWN.contains(&ending) => Shown::Markdown,
+        _ if OTHER_APPS.contains(&ending) => Shown::OtherApp,
+        _ if PROGRAMS.contains(&ending) => Shown::Program,
+        _ => Shown::Text,
+    }
+}
+
+/// Whether the computer's own app may open it from here: only kinds that are looked at. A page, a
+/// script and a kind nobody knows could run something.
+#[must_use]
+pub fn opens_in_own_app(name: &str) -> bool {
+    let ending = ending(name);
+    let ending = ending.as_str();
+    ending == "pdf" || PICTURES.contains(&ending) || OTHER_APPS.contains(&ending) || WORDS.contains(&ending)
+}
+
+/// The most letters of a name that always show.
+const TAIL: usize = 14;
+/// How many letters before the ending stay with it.
+const BEFORE: usize = 4;
+
+/// A name in two parts: the first may be cut, the second always shows, so the ending is seen however
+/// little room there is.
+#[must_use]
+pub fn parts(name: &str) -> (&str, &str) {
+    let letters: Vec<usize> = name.char_indices().map(|(at, _)| at).collect();
+    if letters.len() <= TAIL + BEFORE {
+        return ("", name);
+    }
+    let ending = name.rfind('.').filter(|dot| *dot > 0).map_or(0, |dot| name[dot..].chars().count());
+    let mut keep = (ending + BEFORE).min(TAIL);
+    // A space on either side of the cut would be lost.
+    let is_open = |(head, tail): (&str, &str)| head.ends_with(char::is_whitespace) || tail.starts_with(char::is_whitespace);
+    let cut = |keep: usize| name.split_at(letters[letters.len() - keep]);
+    while keep > 1 && is_open(cut(keep)) {
+        keep -= 1;
+    }
+    cut(keep)
+}
+
+/// The words the viewer shows of `text`, and whether that is all of it. What is cut ends with a whole
+/// line where there is one.
+#[must_use]
+pub fn beginning(text: &str) -> (&str, bool) {
+    if text.len() <= MAX_INLINE_RESOURCE_TEXT {
+        return (text, true);
+    }
+    let mut end = MAX_INLINE_RESOURCE_TEXT;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let cut = &text[..end];
+    let line = cut.rfind('\n').filter(|at| *at > end / 2).unwrap_or(end);
+    (cut[..line].trim_end(), false)
+}
+
+/// Why there is nothing to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// It is not where it was said to be.
+    Missing,
+    Folder,
+    TooBig,
+    /// Nothing here shows this kind.
+    Kind,
+    Program,
+    /// Its ending is that of a PDF, and what is in it is not.
+    NotPdf,
+    /// A PDF that asks for a password.
+    Password,
+    Damaged,
+    /// The computer keeps it from every page and app.
+    Closed,
+    Unread,
+    Offline,
+}
+
+/// Said under what is cut.
+pub const REST: &str = "This is the beginning. Save a copy to see all of it.";
+pub const CHANGED: &str = "This file has changed since you opened it.";
+pub const SHOW_NEW: &str = "Show the new one";
+pub const GONE_SINCE: &str = "This file is not there any more. You see it as it was.";
+pub const SAVE: &str = "Save a copy";
+pub const OWN_APP: &str = "Open in its own app";
+pub const TRY_AGAIN: &str = "Try again";
+
+impl Trouble {
+    /// What the host said to a read.
+    #[must_use]
+    pub fn of(code: &str, message: &str) -> Self {
+        match code {
+            "FILE_TOO_LARGE" => Self::TooBig,
+            "BINARY_FILE" | "UNSUPPORTED_MEDIA" => Self::Kind,
+            "NOT_FOUND" | "STAT_ERROR" => Self::Missing,
+            "FORBIDDEN" | "PATH_TRAVERSAL" => Self::Closed,
+            "NETWORK_ERROR" | "NO_SERVER" => Self::Offline,
+            _ => match read_failure(message) {
+                Answer::ReadMissing => Self::Missing,
+                Answer::ReadFolder => Self::Folder,
+                _ => Self::Unread,
+            },
+        }
+    }
+
+    /// Why a PDF that is here cannot be drawn.
+    #[must_use]
+    pub fn of_pdf(bytes: &[u8]) -> Option<Self> {
+        // Writers put a few bytes before it, and readers look for it in the first part.
+        let start = &bytes[..bytes.len().min(1024)];
+        (!start.windows(5).any(|at| at == b"%PDF-")).then_some(Self::NotPdf)
+    }
+
+    /// What to say. `of` is the teammate in whose folder it is, where that is known.
+    #[must_use]
+    pub fn words(self, of: Option<&str>) -> String {
+        let place = of.map_or_else(|| "on your computer".to_owned(), |name| format!("in {name}'s folder on your computer"));
+        match self {
+            Self::Missing => match of {
+                Some(name) => format!("This file is not in {name}'s folder."),
+                None => "This file is not there.".to_owned(),
+            },
+            Self::Folder => "This is a folder, not a file.".to_owned(),
+            Self::TooBig => format!("This file is too big to bring here. It is {place}."),
+            Self::Kind => format!("Troupe can't show this kind of file. It is {place}."),
+            Self::Program => "This is a program. Troupe doesn't open it.".to_owned(),
+            Self::NotPdf => "It is called PDF, but it is something else.".to_owned(),
+            Self::Password => "This PDF asks for a password. Troupe can't show it.".to_owned(),
+            Self::Damaged => "This PDF is damaged. Troupe can't show it.".to_owned(),
+            Self::Closed => "Your computer doesn't show this file here.".to_owned(),
+            Self::Unread => "This file can't be read right now.".to_owned(),
+            Self::Offline => "No connection right now. The file comes when it is back.".to_owned(),
+        }
+    }
+
+    /// Whether asking once more can help. Without a connection it is asked for again by itself.
+    #[must_use]
+    pub fn is_for_now(self) -> bool {
+        self == Self::Unread
+    }
+
+    /// Whether the file is there, so that there is something to keep a copy of or to open elsewhere.
+    #[must_use]
+    pub fn is_there(self) -> bool {
+        matches!(self, Self::TooBig | Self::Kind | Self::NotPdf | Self::Password | Self::Damaged)
+    }
+}
+
+impl From<Failure> for Trouble {
+    fn from(why: Failure) -> Self {
+        match why {
+            Failure::MissingContext | Failure::NotFound => Self::Missing,
+            Failure::NotFile => Self::Folder,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "crew_viewer_tests.rs"]
+mod tests;
