@@ -309,9 +309,10 @@ pub fn view(
     // It stays so while the card waits: it is pressed where it is drawn.
     let swapped = ui::workspace::swapped("crew-chat-asks", format!("{session} {asks} {over:?} {}", works_rounds::chat_shape(s, session)));
     // The first that comes of an answer lands at once too: it takes the place of the row with the
-    // same face that said what the teammate does, and a row that faded there would show both.
+    // same face that said what the teammate does, and a row that faded there would show both. It
+    // is noted before the answer too, so the first of a second try counts as well.
     let asked = shown.iter().rfind(|m| m.role == Role::User).map_or("", |m| m.id.as_str());
-    let answers = theirs && ui::workspace::swapped("crew-chat-answers", format!("{session} {asked}"));
+    let answers = ui::workspace::swapped("crew-chat-answers", format!("{session} {asked} {theirs}")) && theirs;
     let content = if swapped || answers || s.chat_card_waits(session) { content.instant_changes() } else { content };
     let (id, top) = (session.to_owned(), session.to_owned());
     let list = super::card_places::scrolls(col(), session)

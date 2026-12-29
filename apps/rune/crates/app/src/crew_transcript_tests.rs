@@ -121,7 +121,7 @@ fn says_next(s: &mut State, message: serde_json::Value) {
 }
 
 /// The row that says "Mia is thinking…" has her face, and so have the first words. She is there
-/// once, on each frame.
+/// once, on each frame, also when a second try answers the same message.
 #[test]
 fn the_first_words_take_the_place_of_the_row_that_said_she_thinks() {
     for size in SIZES {
@@ -129,22 +129,26 @@ fn the_first_words_take_the_place_of_the_row_that_said_she_thinks() {
         crew::working_scene(&mut s);
         says_next(&mut s, json!({"id": "u9", "role": "user", "blocks": [{"type": "text", "text": "And the parcel?"}], "streaming": false, "timestamp": 50.0}));
         let mut rt = runtime_with(s, size);
-        rt.settle_all();
-        rt.frame(FRAME);
-        assert!(top(&rt, "crew-working-crew-mia") > 0.0 && !present(&rt, "crew-said-a9"));
-        rt.update_if(|s, _| {
-            says_next(s, json!({"id": "a9", "role": "agent", "blocks": [{"type": "text", "text": words(30)}], "streaming": true, "timestamp": 51.0}));
-            true
-        });
-        for n in 0..20 {
+        for id in ["a9", "a10"] {
+            let said = format!("crew-said-{id}");
+            rt.update(|s, _| s.session.chat.acp.messages.get_mut("crew-mia").expect("the chat").retain(|m| m.id != "a9"));
+            rt.settle_all();
             rt.frame(FRAME);
-            let when = format!("{size:?}, frame {n}");
-            let elements = rt.elements();
-            let rows: Vec<_> = elements.iter().filter(|e| e.key.as_deref() == Some("crew-working-crew-mia")).collect();
-            assert!(rows.len() == 1 && !rows[0].exiting, "one row says what she does: {when}");
-            let said = elements.iter().find(|e| e.key.as_deref() == Some("crew-said-a9")).expect("the answer");
-            assert_eq!(said.opacity, 1.0, "it stands there at once: {when}");
-            assert!(rows[0].rect[1] >= drawn(&rt, "md-a9").0 - 0.5, "the row covers the words: {when}");
+            assert!(top(&rt, "crew-working-crew-mia") > 0.0 && !present(&rt, &said));
+            rt.update_if(|s, _| {
+                says_next(s, json!({"id": id, "role": "agent", "blocks": [{"type": "text", "text": words(30)}], "streaming": true, "timestamp": 51.0}));
+                true
+            });
+            for n in 0..20 {
+                rt.frame(FRAME);
+                let when = format!("{size:?}, {id}, frame {n}");
+                let elements = rt.elements();
+                let rows: Vec<_> = elements.iter().filter(|e| e.key.as_deref() == Some("crew-working-crew-mia")).collect();
+                assert!(rows.len() == 1 && !rows[0].exiting, "one row says what she does: {when}");
+                let said = elements.iter().find(|e| e.key.as_deref() == Some(said.as_str())).expect("the answer");
+                assert_eq!(said.opacity, 1.0, "it stands there at once: {when}");
+                assert!(rows[0].rect[1] >= drawn(&rt, &format!("md-{id}")).0 - 0.5, "the row covers the words: {when}");
+            }
         }
     }
 }
