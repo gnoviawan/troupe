@@ -9,16 +9,15 @@ use rune::{El, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::{CrewSkill, CrewSkillGift, CrewSkillGiftState, CrewSkillGiven, CrewSkillGivePayload, CrewSkillOnSame, CrewSkillRefusal, WsError};
-use ui::overlay::{MenuItem, Sheet, ToastKind};
+use ui::overlay::{MenuItem, ToastKind};
 use ui::{ButtonVariant, git::checkbox};
 
 use super::apps_view::{button, quiet, words};
 use super::form_rows::{error, pressed};
 use super::initiative_settings::Request;
-use super::rule_sheet::{WIDTH, part};
 use super::skill_calls::{MENU, SkillCall, leave, read};
 use super::skill_form::{Of, SkillSheet};
-use super::skill_sheet::FOOT;
+use super::skill_sheet::{FOOT, Frame, part};
 use crate::State;
 use crate::sync::CLOSED;
 
@@ -229,26 +228,15 @@ impl State {
     }
 }
 
-/// Draws the page while it is asked who gets the skill, in the same sheet as the skill, so nothing
-/// slides. Whether it did.
-pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<f32>, layer: &mut Vec<El>) -> bool {
-    let Some((sheet, giving)) = s.shown_giving() else { return false };
-    let Some(skill) = s.skill_of(sheet) else { return false };
-    let touch = phone.is_some();
+/// What stands in the sheet while it is asked who gets the skill. It is the same sheet, so nothing
+/// slides.
+pub(super) fn frame(s: &State, t: &'static Tokens, touch: bool) -> Option<Frame> {
+    let (sheet, giving) = s.shown_giving()?;
+    let skill = s.skill_of(sheet)?;
     let page = Page { s, t, giving, skill, giver: s.crew_name(&sheet.member), touch };
-    let rail = if s.layout.record.rail_expanded { s.layout.record.rail_width as f32 } else { ui::shell::COLLAPSED_RAIL };
     let others: Vec<&CrewMemberView> = s.crew.members.iter().filter(|m| m.id != sheet.member).collect();
     let (body, can) = page.body(&others);
-    Sheet::new("crew-skill-sheet", "Give to a teammate")
-        .pane(phone.unwrap_or(WIDTH))
-        .touch(touch)
-        .page(if touch { 0.0 } else { rail }, ui::shell::TOP_ROW)
-        .child(body)
-        .footer(page.foot(can))
-        .open(true)
-        .on_close(leave)
-        .build(t, layer);
-    true
+    Some(Frame { title: "Give to a teammate".to_owned(), body: vec![body], foot: Some(page.foot(can)), steady: true })
 }
 
 struct Page<'a> {
@@ -268,7 +256,7 @@ impl Page<'_> {
     /// What is given and to whom, and whether it can be.
     fn body(&self, others: &[&CrewMemberView]) -> (El, bool) {
         let name = text(self.skill.name.clone()).font(words(self.touch, 500.0)).color(self.t.colors.foreground).wrap_anywhere();
-        let out = part(self.t, "crew-skill-give-who").child(name);
+        let out = part(self.t, self.touch, "crew-skill-give-who").child(name);
         // Another device can have changed the group while this was open.
         if let Some(group) = &self.skill.only_in {
             let giver = &self.giver;
@@ -362,6 +350,11 @@ impl Page<'_> {
         });
         let back = pressed(button(self.t, "crew-skill-give-back", "Back to the skill", ButtonVariant::Ghost, false, self.touch), false, leave);
         let fault = fault.as_ref().map(|why| error(self.t, why, self.touch).key("crew-skill-give-fault"));
-        col().key(FOOT).w_full().gap(8.0).children(fault).child(row().w_full().gap(8.0).items_center().children(give).child(back))
+        let out = col().key(FOOT).w_full().gap(8.0).children(fault);
+        // As the buttons of the skill are: on a phone each fills a row.
+        if self.touch {
+            return out.children(give.into_iter().chain([back]).map(|button| button.w_full()).collect::<Vec<_>>());
+        }
+        out.child(row().w_full().gap(8.0).items_center().children(give).child(back))
     }
 }

@@ -43,8 +43,8 @@ code-crew-until-rounds
 code-crew-work
 code-crew-working
 crew-about
-crew-about-abilities
-crew-about-abilities-empty
+crew-about-abilities 1440x1100 390x1900
+crew-about-abilities-empty 1440x900 390x1100
 crew-about-brain
 crew-about-brain-none
 crew-about-brain-other-ai
@@ -56,7 +56,7 @@ crew-about-memory-alike
 crew-about-memory-detailed
 crew-about-memory-empty
 crew-about-memory-from
-crew-about-memory-kept
+crew-about-memory-kept 1440x900 390x844 320x640
 crew-about-memory-light
 crew-about-older
 crew-about-routines 390x844
@@ -364,12 +364,14 @@ crew-skill-give-same-name 1440x900 390x844 320x640
 crew-skill-give-waits
 crew-skill-sheet 1440x900 390x844 320x640
 crew-skill-sheet-change
+crew-skill-sheet-change-private 1440x900 390x844 320x640
 crew-skill-sheet-conflict 1440x900 390x844 320x640
-crew-skill-sheet-failed
+crew-skill-sheet-failed 1440x900 390x844 320x640
 crew-skill-sheet-file
 crew-skill-sheet-light
 crew-skill-sheet-new 1440x900 390x844 320x640
-crew-skill-sheet-offer
+crew-skill-sheet-offer 1440x900 390x844 320x640
+crew-skill-sheet-offer-full
 crew-skill-sheet-versions
 crew-skill-sheet-view-only
 crew-stopped
