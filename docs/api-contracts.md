@@ -1286,7 +1286,7 @@ When a turn of a member has ended, the host looks once for the files that are ne
 
 `GET /fs/made-file?id=<id>&mark=<mark>` answers the bytes of a row, with `offset` and `length` for one window as in `GET /fs/raw`, behind the same sign-in. A device that may only look may read them too. No path is taken. The host opens the file and then checks what it opened: that it is where the row says, that the file routes may serve it, and that its bytes are those of `mark`. Links are not followed. A picture and a PDF have their own type; everything else is `application/octet-stream` with `Content-Disposition: attachment`.
 
-For a `folder` or a `list`, `?id=<id>` answers `CrewMadeItems` as JSON: `{count, items: CrewMadeItem[]}`, the first 100 files as they are at that moment. `mark` is not looked at. `?id=<id>&item=<item>&mark=<mark of the item>` answers the bytes of one of them.
+For a `folder` or a `list`, `?id=<id>` answers `{success: true, data: CrewMadeItems}`, which is `{count, items: CrewMadeItem[]}`: the first 100 files as they are at that moment. `mark` is not looked at. `?id=<id>&item=<item>&mark=<mark of the item>` answers the bytes of one of them.
 
 | Status | `code` | When |
 |---|---|---|

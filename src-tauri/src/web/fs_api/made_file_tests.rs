@@ -208,6 +208,9 @@ async fn the_files_of_a_folder_are_listed_and_served_one_by_one() {
     let list = get(&format!("id={}", row.id)).await;
     assert_eq!(list.status(), StatusCode::OK);
     let list: Value = serde_json::from_slice(&bytes(list).await).unwrap();
+    // In the same envelope as every JSON answer, or no client can read it.
+    assert_eq!(list["success"], true);
+    let list = &list["data"];
     assert_eq!(list["count"], 5);
     let items = list["items"].as_array().unwrap();
     let states: Vec<&Value> = items.iter().map(|item| &item["state"]).collect();
