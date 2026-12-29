@@ -13,6 +13,7 @@ use troupe_protocol::ws::{PromptOrigin, PromptOriginKind};
 
 use super::asking::CannotAsk;
 use super::chat::AgentResolver;
+use super::group_routine;
 use super::initiative::IdeaHost;
 use super::model::MemberId;
 use super::place::Place;
@@ -22,7 +23,8 @@ use super::turns::escape_troupe_tags;
 use crate::acp::config::AgentConfig;
 use crate::acp::AcpManager;
 use crate::automation::engine::{
-    LookRule, Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted,
+    GroupPost, LookRule, Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn,
+    TurnStarted,
 };
 use crate::automation::initiative::{Hire, KeptIdea, PlanReading, StartOutcome};
 use crate::web::prompt_turn::{complete_prompt_turn, TurnOrigin};
@@ -102,7 +104,7 @@ pub async fn ask(
         from_phone: None,
         on_taken: None,
     };
-    store.user_wrote(sentence, "");
+    store.user_wrote(None, sentence, "");
     let never = CancellationToken::new();
     let started = start(acp, relay, store, member, resolve, turn, &never).await?;
     if let Some(running) = started.running {
@@ -330,6 +332,26 @@ impl MemberChats for HostMemberChats {
         cancel: CancellationToken,
     ) -> BoxFuture<'_, Result<RoutineTurn, RoutinePostError>> {
         self.run(member.clone(), post, started, cancel).boxed()
+    }
+
+    fn crew_folder(&self) -> Option<PathBuf> {
+        // It may not be made yet: no step of a group's run opens it.
+        Some(super::installed()?.homes().root().to_path_buf())
+    }
+
+    fn post_in_group(
+        &self,
+        to: GroupPost,
+        post: RoutinePost,
+        started: TurnStarted,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'_, Result<RoutineTurn, RoutinePostError>> {
+        async move {
+            let crew = super::installed().ok_or(group_routine::NO_CREW)?;
+            let rooms = super::rooms::installed().ok_or(group_routine::NO_CREW)?;
+            group_routine::run(&rooms, &crew, to, post, started, cancel).await
+        }
+        .boxed()
     }
 }
 

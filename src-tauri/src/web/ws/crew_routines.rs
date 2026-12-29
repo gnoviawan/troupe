@@ -1,4 +1,4 @@
-//! Crew members' routines over `/ws`: a crew-shaped surface over the
+//! The routines of the crew's members and groups over `/ws`: a crew-shaped surface over the
 //! automation service (`crate::automation::routines`). Every id that belongs
 //! to a project's automation answers `not_found`. Changes reach watchers
 //! through the `routines` scope of the `crew` watch.
@@ -11,12 +11,13 @@ use crate::automation::model::{Automation, AutomationId, RunId, Trigger};
 use crate::automation::routines::{
     message_of, RoutineDraft, RoutineRef, RoutineWhen, MAX_RUNS_PAGE,
 };
-use crate::automation::scope::{Missed, Scope};
+use crate::automation::scope::{Missed, Owner, Scope};
 use crate::automation::service::{AutomationService, ServiceError, ServiceResult};
 use crate::crew::asking::CannotAsk;
+use crate::crew::model::validate_slug;
 use crate::crew::post::{host_agent, StartError};
 use crate::crew::routine_chat;
-use crate::crew::routine_watch::{routine_view, routines};
+use crate::crew::routine_watch::{group_routines, routine_view, routines};
 use crate::crew::{CrewStore, MemberId};
 use crate::web::prompt_turn::PromptTurnError;
 
@@ -27,12 +28,14 @@ const MAX_ASK_BYTES: usize = 2 * 1024;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ListPayload {
     member_id: Option<String>,
+    group_id: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RunsPayload {
     member_id: Option<String>,
+    group_id: Option<String>,
     routine_id: Option<String>,
     limit: Option<usize>,
     before: Option<i64>,
@@ -42,7 +45,11 @@ struct RunsPayload {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SavePayload {
-    member_id: String,
+    /// Whose routine it is: one of these two.
+    member_id: Option<String>,
+    group_id: Option<String>,
+    /// The member who answers in the group, when it is not up to the group.
+    answers: Option<String>,
     routine_id: Option<String>,
     base_revision: Option<u64>,
     name: String,
@@ -116,6 +123,10 @@ impl Refusal {
 
     pub(super) fn unknown_member(id: &str) -> Self {
         Self::new("not_found", format!("no crew member is named {id}"))
+    }
+
+    fn unknown_group(id: &str) -> Self {
+        Self::new("not_found", format!("no group has the id {id}"))
     }
 
     /// The message says what helps, and the person reads it.
@@ -203,6 +214,55 @@ pub(super) fn on_crew(crew: &CrewStore, id: &str) -> Result<MemberId, Refusal> {
     Ok(member)
 }
 
+/// `id` as a group the crew has now.
+fn group_there(crew: &CrewStore, id: &str) -> Result<Owner, Refusal> {
+    match crew.state().group(id) {
+        Some(group) => Ok(Owner::Group(group.id.clone())),
+        None => Err(Refusal::unknown_group(id)),
+    }
+}
+
+/// The member or the group a list is for, when it is for one. `find` says who
+/// can be asked for.
+fn of_one(
+    member: Option<&str>,
+    group: Option<&str>,
+    find: impl Fn(&str) -> Result<MemberId, Refusal>,
+) -> Result<Option<Owner>, Refusal> {
+    match (member, group) {
+        (None, None) => Ok(None),
+        (Some(id), None) => Ok(Some(Owner::Member(find(id)?))),
+        // One that was deleted keeps a readable history, as a member does.
+        (None, Some(id)) => validate_slug("group", id)
+            .map(|()| Some(Owner::Group(id.to_string())))
+            .map_err(|_| Refusal::unknown_group(id)),
+        (Some(_), Some(_)) => Err(Refusal::invalid("give memberId or groupId, not both")),
+    }
+}
+
+/// Whose routine a save is for. `answers` has to be somebody of the group.
+fn saved_for(asked: &SavePayload, crew: &CrewStore) -> Result<Owner, Refusal> {
+    match (&asked.member_id, &asked.group_id) {
+        (Some(member), None) if asked.answers.is_none() => {
+            Ok(Owner::Member(on_crew(crew, member)?))
+        }
+        (Some(_), None) => Err(Refusal::invalid("answers needs groupId")),
+        (None, Some(group)) => {
+            let owner = group_there(crew, group)?;
+            let is_in_it = |id: &String| {
+                let state = crew.state();
+                let group = state.group(group);
+                group.is_some_and(|group| group.members.contains(id))
+            };
+            if asked.answers.as_ref().is_some_and(|id| !is_in_it(id)) {
+                return Err(Refusal::invalid("who answers has to be in the group"));
+            }
+            Ok(owner)
+        }
+        _ => Err(Refusal::invalid("give memberId or groupId, one of them")),
+    }
+}
+
 /// Boxed: `crew_routine_ask` opens a chat and waits for a turn, and every
 /// dispatch arm would otherwise hold that whole future in the frame of
 /// `route_request`.
@@ -267,7 +327,11 @@ async fn check_app(
                 return Ok(());
             }
             let watching = current.filter(Automation::armed);
-            (on_crew(crew, &asked.member_id)?, event, watching)
+            // Only a member has apps. The save refuses it for a group.
+            let Some(member) = &asked.member_id else {
+                return Ok(());
+            };
+            (on_crew(crew, member)?, event, watching)
         }
         "crew_routine_approve" | "crew_routine_set_enabled" => {
             let (id, enabled) = if request == "crew_routine_approve" {
@@ -317,21 +381,41 @@ fn answer(
     };
     match request {
         "crew_routines" => {
-            let ListPayload { member_id: member } = parse(payload)?;
-            let member = member.as_deref().map(|id| on_crew(crew, id)).transpose()?;
-            let listed = routines(service, &crew.state(), member.as_ref())?;
-            Ok(json!({ "routines": listed }))
+            let ListPayload {
+                member_id: member,
+                group_id: group,
+            } = parse(payload)?;
+            let one = of_one(member.as_deref(), group.as_deref(), |id| on_crew(crew, id))?;
+            let state = crew.state();
+            let (members, groups) = match &one {
+                None => (
+                    routines(service, &state, None)?,
+                    group_routines(service, &state, None)?,
+                ),
+                Some(Owner::Member(member)) => {
+                    (routines(service, &state, Some(member))?, Vec::new())
+                }
+                Some(Owner::Group(group)) => {
+                    group_there(crew, group)?;
+                    (Vec::new(), group_routines(service, &state, Some(group))?)
+                }
+            };
+            Ok(json!({ "routines": members, "groupRoutines": groups }))
         }
         "crew_routine_runs" => {
             let asked: RunsPayload = parse(payload)?;
             // A member who was let go keeps a readable history.
-            let member = asked.member_id.as_deref().map(member_id).transpose()?;
+            let one = of_one(
+                asked.member_id.as_deref(),
+                asked.group_id.as_deref(),
+                member_id,
+            )?;
             let before_run = asked.before_run_id.map(RunId::from);
             if before_run.is_some() && asked.before.is_none() {
                 return Err(Refusal::invalid("beforeRunId needs before"));
             }
             let runs = service.routine_runs(
-                member.as_ref(),
+                one.as_ref(),
                 asked.routine_id.map(AutomationId::from).as_ref(),
                 asked.before.map(|at| (at, before_run.as_ref())),
                 asked.limit.unwrap_or(DEFAULT_RUNS).clamp(1, MAX_RUNS_PAGE),
@@ -382,7 +466,7 @@ fn save(
     service: &AutomationService,
     crew: &CrewStore,
 ) -> Result<ServiceResult<Automation>, Refusal> {
-    let member = on_crew(crew, &asked.member_id)?;
+    let owner = saved_for(&asked, crew)?;
     let change = match (asked.routine_id, asked.base_revision) {
         (None, _) => None,
         (Some(id), Some(base_revision)) => Some(RoutineRef {
@@ -399,7 +483,8 @@ fn save(
         .as_ref()
         .and_then(|old| service.routine(&old.id).ok());
     let old = old.as_ref().and_then(message_of);
-    crew.user_wrote(&asked.message, old.unwrap_or_default());
+    let group = asked.group_id.as_deref();
+    crew.user_wrote(group, &asked.message, old.unwrap_or_default());
     // An editor that does not know `missed` leaves it as it is.
     let missed = match (asked.missed, &change) {
         (Some(missed), _) => missed,
@@ -411,17 +496,23 @@ fn save(
         message: asked.message,
         when: asked.when,
         missed,
+        answers: asked.answers,
     };
-    let saved = match service.save_routine(&member, change, draft, asked.enabled) {
+    let saved = match service.save_routine(owner.clone(), change, draft, asked.enabled) {
         Ok(saved) => saved,
         Err(error) => return Ok(Err(error)),
     };
-    // Let go while this saved: that cleanup may have missed the routine.
-    if crew.state().member(member.as_str()).is_none() {
-        service.delete_routine(&saved.id, None)?;
-        return Err(Refusal::unknown_member(member.as_str()));
-    }
-    Ok(Ok(saved))
+    // Gone while this saved: that cleanup may have missed the routine.
+    let state = crew.state();
+    let gone = match &owner {
+        Owner::Member(id) if state.member(id.as_str()).is_none() => {
+            Refusal::unknown_member(id.as_str())
+        }
+        Owner::Group(id) if state.group(id).is_none() => Refusal::unknown_group(id),
+        Owner::Member(_) | Owner::Group(_) => return Ok(Ok(saved)),
+    };
+    service.delete_routine(&saved.id, None)?;
+    Err(gone)
 }
 
 async fn ask(payload: &Value, env: &HandlerEnv, crew: &Arc<CrewStore>) -> Result<Value, Refusal> {

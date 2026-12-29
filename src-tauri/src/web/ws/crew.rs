@@ -146,6 +146,19 @@ fn stop_routines(member: &str, ended: u64) {
     }
 }
 
+/// The group is not there, so what is left of its routines stops and is
+/// deleted. A client makes the id of a group from its name: one made later may
+/// have the same.
+fn stop_group_routines(group: &str) {
+    let Some(service) = crate::automation::service::installed() else {
+        return;
+    };
+    let group = crate::automation::scope::Owner::Group(group.to_string());
+    if let Err(error) = service.delete_routines_of(&group, u64::MAX) {
+        log::warn!("[crew] the routines of a deleted group were not all deleted: {error}");
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct GroupUpsertPayload {
@@ -172,6 +185,10 @@ pub(super) fn handle_crew_group_upsert(
         base_revision: parsed.base_revision,
         ..parsed.group
     };
+    let is_new = |crew: &Arc<CrewStore>| crew.state().group(&edit.group.id).is_none();
+    if crate::crew::installed().as_ref().is_some_and(is_new) {
+        stop_group_routines(&edit.group.id);
+    }
     let Some(refusal) = refusal else {
         return with_store(id, "crew_group_upsert", |store| {
             store.upsert_group(edit)
@@ -203,7 +220,11 @@ pub(super) fn handle_crew_group_delete(id: String, payload: &Value) -> WsReply {
         Err(reply) => return *reply,
     };
     with_store(id, "crew_group_delete", |store| {
-        store.delete_group(&parsed.group_id)
+        let deleted = store.delete_group(&parsed.group_id);
+        if deleted.is_ok() {
+            stop_group_routines(&parsed.group_id);
+        }
+        deleted
     })
 }
 

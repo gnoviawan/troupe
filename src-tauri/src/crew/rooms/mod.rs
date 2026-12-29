@@ -38,6 +38,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
+pub(super) use engine::routine::{NotPosted, Stops};
 pub use engine::{
     Answered, HandOffError, LookBack, LookBackError, Quote, Received, RoomsEngine, UntilDone,
     UntilDoneError, UntilDonePart, Upload,

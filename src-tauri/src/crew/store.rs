@@ -422,7 +422,7 @@ impl CrewStore {
             current.truncated || *role != current.text
         });
         if let Some(role) = new_role {
-            self.user_wrote(role, &self.homes.read_role(&id).text);
+            self.user_wrote(None, role, &self.homes.read_role(&id).text);
         }
         match next
             .members

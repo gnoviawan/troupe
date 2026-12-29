@@ -1,6 +1,6 @@
-//! Crew members' routines, over the automation service. A routine is an
-//! automation in a member's scope with one fixed graph: the trigger, then one
-//! `chat` node. Nothing here keeps state of its own.
+//! The crew's routines, over the automation service. A routine is an automation
+//! of a member or a group ([`Owner`]) with one fixed graph: the trigger, then
+//! one `chat` node. Nothing here keeps state of its own.
 
 use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -13,13 +13,14 @@ use super::model::{
 };
 use super::policy::trigger_summary;
 use super::schedule;
-use super::scope::{Missed, Scope, CHAT_DEFAULT_TIMEOUT_MS};
+use super::scope::{Missed, Owner, Scope, CHAT_DEFAULT_TIMEOUT_MS};
 use super::service::{AutomationService, ServiceError, ServiceResult};
 use super::store::{RunFilter, ScopedRun};
 use crate::crew::model::MemberId;
 use troupe_protocol::ws::CrewNoteFrom;
 
-pub const MAX_ROUTINES_PER_MEMBER: usize = 32;
+/// Of one member, and of one group.
+pub const MAX_ROUTINES_PER_OWNER: usize = 32;
 pub const MAX_ROUTINE_NAME_CHARS: usize = 80;
 pub const MAX_ROUTINE_MESSAGE_BYTES: usize = 8 * 1024;
 pub const MAX_RUNS_PAGE: usize = 100;
@@ -107,6 +108,9 @@ pub struct RoutineDraft {
     pub message: String,
     pub when: RoutineWhen,
     pub missed: Missed,
+    /// The member who answers in a group; `None` when the group decides, and
+    /// for a member's routine. The caller checks that the member is in it.
+    pub answers: Option<String>,
 }
 
 /// Which routine a save changes, and the revision the editor read.
@@ -121,9 +125,14 @@ pub struct RoutineRef {
 #[serde(rename_all = "camelCase")]
 pub struct CrewRoutine {
     pub id: AutomationId,
-    pub member_id: String,
+    /// `memberId` or `groupId`.
+    #[serde(flatten)]
+    pub owner: Owner,
+    /// The member who answers in the group, when one was picked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answers: Option<String>,
     pub name: String,
-    /// What the member gets each time.
+    /// What the member gets each time, or the group reads.
     pub message: String,
     pub when: RoutineWhen,
     pub when_label: String,
@@ -182,12 +191,12 @@ impl From<LastRun> for RoutineLastRun {
 
 impl CrewRoutine {
     /// `None` for an automation that is no routine (see [`is_routine`]).
-    /// `member_name` signs a proposal.
+    /// `member_name`, of the member who made it, signs a proposal.
     pub fn of(automation: &Automation, member_name: Option<&str>, now_ms: i64) -> Option<Self> {
         if !is_routine(automation) {
             return None;
         }
-        let member = Scope::member(&automation.project_id)?;
+        let owner = Owner::of(&automation.project_id)?;
         let when = RoutineWhen::of(&automation.trigger)?;
         let message = fixed_message(&automation.graph)?.as_str().to_string();
         let proposed = automation.approved_revision != Some(automation.revision);
@@ -197,7 +206,8 @@ impl CrewRoutine {
         };
         Some(Self {
             id: automation.id.clone(),
-            member_id: member.to_string(),
+            owner,
+            answers: answers_of(automation).map(str::to_string),
             name: automation.name.clone(),
             message,
             when_label: trigger_summary(&automation.trigger),
@@ -237,7 +247,9 @@ pub fn upcoming(when: &Schedule, now_ms: i64) -> Vec<i64> {
 pub struct RoutineRun {
     pub run_id: RunId,
     pub routine_id: AutomationId,
-    pub member_id: String,
+    /// `memberId` or `groupId`.
+    #[serde(flatten)]
+    pub owner: Owner,
     pub routine_name: String,
     pub trigger: RunTrigger,
     pub scheduled_for: i64,
@@ -259,7 +271,7 @@ pub struct RoutineRun {
 impl RoutineRun {
     fn of(project_id: &str, name: String, run: Run) -> Option<Self> {
         Some(Self {
-            member_id: Scope::member(project_id)?.to_string(),
+            owner: Owner::of(project_id)?,
             routine_name: name,
             run_id: run.id,
             routine_id: run.automation_id,
@@ -276,7 +288,7 @@ impl RoutineRun {
     }
 }
 
-fn routine_graph(message: &str) -> ServiceResult<Graph> {
+fn routine_graph(message: &str, answers: Option<String>) -> ServiceResult<Graph> {
     let id = NodeId::parse(CHAT_NODE).map_err(|error| ServiceError::Internal(error.to_string()))?;
     Ok(Graph {
         nodes: vec![Node {
@@ -285,6 +297,7 @@ fn routine_graph(message: &str) -> ServiceResult<Graph> {
             spec: NodeSpec::Chat {
                 message: Template(message.to_string()),
                 timeout_ms: CHAT_DEFAULT_TIMEOUT_MS,
+                answers,
             },
         }],
         edges: vec![Edge {
@@ -308,16 +321,30 @@ pub(super) fn fixed_message(graph: &Graph) -> Option<&Template> {
         .then_some(message)
 }
 
+/// The member who was picked to answer in a group.
+#[must_use]
+pub fn answers_of(automation: &Automation) -> Option<&str> {
+    automation
+        .graph
+        .nodes
+        .iter()
+        .find_map(|node| match &node.spec {
+            NodeSpec::Chat { answers, .. } => answers.as_deref(),
+            _ => None,
+        })
+}
+
 /// What the member gets each time. `None` when `automation` is no routine.
 #[must_use]
 pub fn message_of(automation: &Automation) -> Option<&str> {
     fixed_message(&automation.graph).map(Template::as_str)
 }
 
-/// Whether what Crew shows of `automation` is all that it does: a member's,
-/// on a schedule or an app's events, in the member's home, with the fixed graph.
+/// Whether what Crew shows of `automation` is all that it does: a member's or a
+/// group's, on a schedule or an app's events, in no worktree, with the fixed
+/// graph.
 fn is_routine(automation: &Automation) -> bool {
-    Scope::member(&automation.project_id).is_some()
+    Owner::of(&automation.project_id).is_some()
         && automation.purpose == Purpose::Routine
         && RoutineWhen::of(&automation.trigger).is_some()
         && automation.isolation == Isolation::SharedInRoot
@@ -361,20 +388,18 @@ fn checked(draft: RoutineDraft) -> ServiceResult<RoutineDraft> {
 }
 
 impl AutomationService {
-    /// The routines of every member, oldest first.
+    /// The routines of every member and every group, oldest first.
     pub fn routines(&self) -> ServiceResult<Vec<Automation>> {
-        let mut all = self.engine().store().list_member_scopes()?;
+        let mut all = self.engine().store().list_crew_scopes()?;
         all.retain(|automation| automation.purpose == Purpose::Routine);
         Ok(all)
     }
 
-    /// Refuses the id of a member's routine as not found: the project calls
+    /// Refuses the id of a routine of the crew as not found: the project calls
     /// must not reach one, deleted ones included.
     pub(super) fn refuse_routine(&self, id: &AutomationId) -> ServiceResult<()> {
         match self.engine().store().project_of(id)? {
-            Some(scope) if Scope::member(&scope).is_some() => {
-                Err(ServiceError::NotFound(id.to_string()))
-            }
+            Some(scope) if Scope::is_crews(&scope) => Err(ServiceError::NotFound(id.to_string())),
             _ => Ok(()),
         }
     }
@@ -385,7 +410,7 @@ impl AutomationService {
         let not_found = || ServiceError::NotFound(id.to_string());
         let run = store.get_run(id)?.ok_or_else(not_found)?;
         match store.project_of(&run.automation_id)? {
-            Some(scope) if Scope::member(&scope).is_some() => Err(not_found()),
+            Some(scope) if Scope::is_crews(&scope) => Err(not_found()),
             _ => Ok(run),
         }
     }
@@ -399,22 +424,21 @@ impl AutomationService {
             .ok_or_else(|| ServiceError::NotFound(format!("routine {id}")))
     }
 
-    /// Makes a routine of `member` that waits for a person's approval: the
-    /// only way an automation enters a member's scope. The caller checks
-    /// that the member is on the crew.
+    /// Makes a routine of `owner` that waits for a person's approval. The
+    /// caller checks that the member is on the crew, or that the group is there.
     pub fn create_routine(
         &self,
-        member: &MemberId,
+        owner: impl Into<Owner>,
         draft: RoutineDraft,
     ) -> ServiceResult<Automation> {
-        self.insert_routine(member, draft, None)
+        self.insert_routine(&owner.into(), draft, None)
     }
 
-    /// A routine of `member` that says the same as `draft` and still waits
+    /// A routine of `owner` that says the same as `draft` and still waits
     /// for approval: one it proposed before, or that an earlier try left.
     pub fn waiting_routine(
         &self,
-        member: &MemberId,
+        owner: impl Into<Owner>,
         draft: &RoutineDraft,
     ) -> ServiceResult<Option<Automation>> {
         let trigger = draft.when.clone().into_trigger();
@@ -427,7 +451,7 @@ impl AutomationService {
                 && fixed_message(&routine.graph)
                     .is_some_and(|message| message.as_str() == draft.message.trim())
         };
-        let scope = Scope::member_key(member);
+        let scope = owner.into().key();
         let routines = self.engine().store().list(Some(&scope))?;
         Ok(routines.into_iter().find(same))
     }
@@ -459,16 +483,17 @@ impl AutomationService {
     /// changed one stays on or off as it is stored; a proposal stays off.
     pub fn save_routine(
         &self,
-        member: &MemberId,
+        owner: impl Into<Owner>,
         change: Option<RoutineRef>,
         draft: RoutineDraft,
         enabled: Option<bool>,
     ) -> ServiceResult<Automation> {
+        let owner = owner.into();
         let Some(RoutineRef { id, base_revision }) = change else {
-            return self.insert_routine(member, draft, Some(enabled.unwrap_or(true)));
+            return self.insert_routine(&owner, draft, Some(enabled.unwrap_or(true)));
         };
         let mut next = self.routine(&id)?;
-        if next.project_id != Scope::member_key(member) {
+        if next.project_id != owner.key() {
             return Err(ServiceError::NotFound(format!("routine {id}")));
         }
         if next.revision != base_revision {
@@ -497,16 +522,20 @@ impl AutomationService {
     /// approves it.
     fn insert_routine(
         &self,
-        member: &MemberId,
+        owner: &Owner,
         draft: RoutineDraft,
         approved: Option<bool>,
     ) -> ServiceResult<Automation> {
         let draft = checked(draft)?;
-        let scope = Scope::member_key(member);
+        let scope = owner.key();
         let store = self.engine().store();
-        if store.count(&scope, Some(Purpose::Routine))? >= MAX_ROUTINES_PER_MEMBER {
+        if store.count(&scope, Some(Purpose::Routine))? >= MAX_ROUTINES_PER_OWNER {
+            let who = match owner {
+                Owner::Member(_) => "member",
+                Owner::Group(_) => "group",
+            };
             return Err(ServiceError::InvalidInput(format!(
-                "a member can have at most {MAX_ROUTINES_PER_MEMBER} routines"
+                "a {who} can have at most {MAX_ROUTINES_PER_OWNER} routines"
             )));
         }
         let now = self.engine().now_ms();
@@ -518,8 +547,9 @@ impl AutomationService {
         self.fill_routine(&mut routine, draft, approved != Some(false))?;
         let created = store.create(&routine, now)?;
         log::info!(
-            "[Automation] created routine {} of member {member} (approved: {})",
+            "[Automation] created routine {} of {} (approved: {})",
             created.id,
+            owner.key(),
             approved.is_some()
         );
         self.changed(&created);
@@ -534,7 +564,7 @@ impl AutomationService {
         draft: RoutineDraft,
         must_run: bool,
     ) -> ServiceResult<()> {
-        routine.graph = routine_graph(&draft.message)?;
+        routine.graph = routine_graph(&draft.message, draft.answers)?;
         routine.name = draft.name;
         routine.trigger = draft.when.into_trigger();
         routine.missed = draft.missed;
@@ -603,18 +633,19 @@ impl AutomationService {
         Ok(saved)
     }
 
-    /// Runs of members' routines, newest first, deleted routines included.
+    /// Runs of the crew's routines, or of those of `owner`, newest first,
+    /// deleted routines included.
     /// `before` is the last run of the page before: when it started and,
     /// when known, its id.
     pub fn routine_runs(
         &self,
-        member: Option<&MemberId>,
+        owner: Option<&Owner>,
         routine: Option<&AutomationId>,
         before: Option<(i64, Option<&RunId>)>,
         limit: usize,
     ) -> ServiceResult<Vec<RoutineRun>> {
-        let scope = member.map(Scope::member_key);
-        let runs = self.engine().store().list_member_runs(
+        let scope = owner.map(Owner::key);
+        let runs = self.engine().store().list_crew_runs(
             &RunFilter {
                 project_id: scope.as_deref(),
                 automation_id: routine,
@@ -660,7 +691,7 @@ impl AutomationService {
         let store = self.engine().store();
         let run = store.get_run(run_id)?.ok_or_else(not_found)?;
         store
-            .member_scope_of(&run.automation_id, Purpose::Routine)?
+            .crew_scope_of(&run.automation_id, Purpose::Routine)?
             .ok_or_else(not_found)?;
         Ok(self.engine().cancel_run(run_id))
     }
@@ -672,7 +703,7 @@ impl AutomationService {
     pub fn delete_routine(&self, id: &AutomationId, revision: Option<u64>) -> ServiceResult<()> {
         let store = self.engine().store();
         store
-            .member_scope_of(id, Purpose::Routine)?
+            .crew_scope_of(id, Purpose::Routine)?
             .ok_or_else(|| ServiceError::NotFound(format!("routine {id}")))?;
         let Some(routine) = store.get(id)? else {
             return Ok(());
@@ -686,21 +717,34 @@ impl AutomationService {
     /// The member was let go: every routine and look made before `made_before`
     /// (epoch ms) stops and is deleted, and so are the settings, ideas and
     /// muted topics of earlier hires. A later one is of another hire with the
-    /// same id. One that cannot be deleted does not keep the rest; the first
-    /// error is answered at the end. Otherwise answers how many were deleted.
+    /// same id. See [`Self::delete_routines_of`].
     pub fn delete_member_routines(
         &self,
         member: &MemberId,
         made_before: u64,
     ) -> ServiceResult<usize> {
-        let (store, scope) = (self.engine().store(), Scope::member_key(member));
+        let deleted = self.delete_routines_of(&member.into(), made_before);
+        // Last, so no look that is still there can leave another idea.
+        if let Err(error) = self.engine().store().delete_initiative(member, made_before) {
+            log::error!("[Automation] ideas of a let-go member not deleted: {error}");
+            return deleted.and(Err(error.into()));
+        }
+        deleted
+    }
+
+    /// `owner` is gone: every routine and look it had before `made_before`
+    /// (epoch ms) stops and is deleted. One that cannot be deleted does not keep
+    /// the rest; the first error is answered at the end. Otherwise answers how
+    /// many were deleted.
+    pub fn delete_routines_of(&self, owner: &Owner, made_before: u64) -> ServiceResult<usize> {
+        let (store, scope) = (self.engine().store(), owner.key());
         let live = store.count(&scope, None)?;
         let routines = store.list(Some(&scope))?;
         let unreadable = live.saturating_sub(routines.len());
         if unreadable > 0 {
             log::warn!(
-                "[Automation] {unreadable} automation(s) of a let-go member cannot be read by this \
-                 build and stay stored; they do not run"
+                "[Automation] {unreadable} automation(s) of {scope}, who is gone, cannot be read \
+                 by this build and stay stored; they do not run"
             );
         }
         let mut deleted = 0;
@@ -715,7 +759,7 @@ impl AutomationService {
                 Err(ServiceError::NotFound(_)) => {}
                 Err(error) => {
                     log::error!(
-                        "[Automation] automation {} of a let-go member not deleted: {error}",
+                        "[Automation] automation {} of {scope}, who is gone, not deleted: {error}",
                         routine.id
                     );
                     failed = failed.or(Some(error));
@@ -723,12 +767,7 @@ impl AutomationService {
             }
         }
         if deleted > 0 {
-            log::info!("[Automation] deleted {deleted} automation(s) of a member who was let go");
-        }
-        // Last, so no look that is still there can leave another idea.
-        if let Err(error) = store.delete_initiative(member, made_before) {
-            log::error!("[Automation] ideas of a let-go member not deleted: {error}");
-            failed = failed.or(Some(error.into()));
+            log::info!("[Automation] deleted {deleted} automation(s) of {scope}, who is gone");
         }
         failed.map_or(Ok(deleted), Err)
     }

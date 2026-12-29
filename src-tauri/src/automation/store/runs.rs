@@ -10,7 +10,7 @@ use crate::automation::model::{
     SettledStatus, Step, StepStatus,
 };
 use crate::automation::schedule::backoff_ms;
-use crate::automation::scope::MEMBER_PREFIX;
+use crate::automation::scope::CREW_PREFIX;
 
 pub const STRANDED_REASON: &str = "stranded";
 pub const HOST_STOPPED_REASON: &str = "host_stopped";
@@ -145,8 +145,8 @@ impl AutomationStore {
         )
     }
 
-    /// Runs of members' routines, newest first.
-    pub fn list_member_runs(
+    /// Runs of the routines of members and groups, newest first.
+    pub fn list_crew_runs(
         &self,
         filter: &RunFilter<'_>,
         limit: usize,
@@ -166,8 +166,8 @@ impl AutomationStore {
             limit,
             &mut stmt,
             named_params! {
-                ":prefix_length": MEMBER_PREFIX.len() as i64,
-                ":prefix": MEMBER_PREFIX,
+                ":prefix_length": CREW_PREFIX.len() as i64,
+                ":prefix": CREW_PREFIX,
                 ":scope": filter.project_id,
                 ":automation": filter.automation_id.map(AutomationId::as_str),
                 ":before": filter.before,

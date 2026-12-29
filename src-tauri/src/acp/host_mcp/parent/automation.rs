@@ -453,6 +453,7 @@ async fn read_proposal(
         message: draft.message,
         when: draft.when,
         missed: draft.missed.unwrap_or_default(),
+        answers: None,
     })
 }
 

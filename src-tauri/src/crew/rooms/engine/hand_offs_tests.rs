@@ -13,6 +13,8 @@ mod asking_tests;
 mod from_phone_tests;
 #[path = "group_chats_tests.rs"]
 mod group_chats_tests;
+#[path = "group_routine_tests.rs"]
+mod group_routine_tests;
 #[path = "moves_tests.rs"]
 mod moves_tests;
 #[path = "places_tests.rs"]

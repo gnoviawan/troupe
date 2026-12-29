@@ -51,6 +51,7 @@ pub mod folders;
 pub(crate) mod from_phone;
 mod given;
 mod gone;
+mod group_routine;
 mod harmless;
 pub mod host_tools;
 mod secrets;
