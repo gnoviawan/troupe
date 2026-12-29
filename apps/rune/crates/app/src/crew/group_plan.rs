@@ -212,7 +212,7 @@ fn opened(p: &Page, asked: &Turn) -> El {
             .radius(8.0)
             .fill(c.muted)
     });
-    let steps = super::skill_steps::in_group(p, asked, |step| step_row(p, step));
+    let steps = super::skill_steps::in_group(p, asked, |step| step_row(p, asked, step));
     let steps = (!steps.is_empty()).then(|| {
         col()
             .key("steps")
@@ -260,7 +260,7 @@ fn opened(p: &Page, asked: &Turn) -> El {
 /// Detailed's rows over a turn's words: its tool calls, then everything it asked of others that no
 /// card has.
 pub(super) fn work(p: &Page, turn: &Turn) -> Option<El> {
-    let mut rows = super::skill_steps::in_group(p, turn, |step| step_row(p, step));
+    let mut rows = super::skill_steps::in_group(p, turn, |step| step_row(p, turn, step));
     let on_card = super::works_group::on_card(p, turn);
     let asked = p.reading.asked(&turn.id).filter(|asked| !on_card || asked.state == TurnState::Refused);
     rows.extend(asked_rows(p, asked));
@@ -324,7 +324,7 @@ pub(super) fn step_words(step: &Step) -> String {
     tool.as_object().map(super::doing::call_words).unwrap_or_default()
 }
 
-fn step_row(p: &Page, step: &Step) -> El {
+fn step_row(p: &Page, turn: &Turn, step: &Step) -> El {
     let tool = json!({"kind": step.kind, "title": step.title});
     let known = tool.as_object();
     let went = if step.open() {
@@ -340,7 +340,9 @@ fn step_row(p: &Page, step: &Step) -> El {
         title: known.map(super::doing::step_title).unwrap_or_default(),
         went,
     };
-    talk::step_row(p.look(), row)
+    let member = p.member(&turn.member_id);
+    let app = member.zip(known).and_then(|(member, tool)| super::app_notice::step_tile(p.s, p.look(), member, tool));
+    talk::step_in_app(p.look(), row, app)
 }
 
 fn work_row(p: &Page, key: &str, mark: El, words: String, end: Option<El>) -> El {

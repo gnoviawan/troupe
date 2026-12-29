@@ -1,8 +1,10 @@
 use rune::Runtime;
 use serde_json::json;
 
+use super::step_tile;
 use crate::State;
-use crate::crew::member_app_sign_in_scene;
+use crate::crew::talk::Look;
+use crate::crew::{member_app_sign_in_scene, member_detailed_apps_scene};
 use crate::crew_rooms_tests::update;
 use crate::tests::{present, runtime_with, tap};
 
@@ -65,6 +67,21 @@ fn only_an_app_of_this_teammate_in_their_own_chat_is_told() {
     let mia = s.crew.members.iter_mut().find(|m| m.id == "mia").expect("Mia");
     mia.rest.insert("mcpServers".into(), json!(["sheets"]));
     assert!(!present(&runtime_with(s, SIZES[0]), ROW));
+}
+
+#[test]
+fn a_step_has_the_picture_of_an_app_the_teammate_has() {
+    let mut s = State::default();
+    member_detailed_apps_scene(&mut s);
+    let look = Look { t: theme::tokens("termul", true), phone: false };
+    let pictured = |s: &State| -> Vec<bool> {
+        let mia = s.crew.members.iter().find(|m| m.id == "mia").expect("Mia");
+        s.session.chat.acp.tool_calls[CHAT].iter().map(|tool| step_tile(s, look, mia, tool).is_some()).collect()
+    };
+    assert_eq!(pictured(&s), [true, true, false, true], "Gmail, Sheets, a file, Gmail");
+    let mia = s.crew.members.iter_mut().find(|m| m.id == "mia").expect("Mia");
+    mia.rest.insert("mcpServers".into(), json!(["sheets"]));
+    assert_eq!(pictured(&s), [false, true, false, false]);
 }
 
 /// The states Abilities shows are used as they are. What nobody knows is asked once.

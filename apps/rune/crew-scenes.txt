@@ -296,6 +296,7 @@ crew-member-app-sign-in
 crew-member-arrived
 crew-member-days
 crew-member-detailed
+crew-member-detailed-apps
 crew-member-doing
 crew-member-limit
 crew-member-limit-told

@@ -13,7 +13,7 @@ use ui::chat::tool_names::external_mcp_server;
 
 use super::apps::AppState;
 use super::apps_view::{sign_in, sign_in_error, tile};
-use super::talk::Look;
+use super::talk::{Look, TILE};
 use super::transcript::{FACE, tool_at};
 use crate::State;
 use crate::mcp_icons::normalize;
@@ -28,11 +28,20 @@ pub(super) struct Looks {
     asked: BTreeMap<String, f64>,
 }
 
-/// The app of this computer that a step ran in. None when two have the name.
+/// The app of this computer that a step ran in, by the server it names or by its title: "Gmail ·
+/// Search messages". None when two have the name.
 pub(super) fn app_of<'a>(s: &'a State, tool: &Object) -> Option<&'a Object> {
-    let named = normalize(&external_mcp_server(tool)?);
+    let titled = || Some(tool.get("title")?.as_str()?.split_once(" · ")?.0.trim().to_owned());
+    let named = normalize(&external_mcp_server(tool).or_else(titled)?);
     let mut found = s.mcp_servers().iter().filter(|server| normalize(name_of(server)) == named);
     found.next().filter(|_| found.next().is_none())
+}
+
+/// The picture of the app a step ran in, when `member` has that app.
+pub(super) fn step_tile(s: &State, look: Look, member: &CrewMemberView, tool: &Object) -> Option<El> {
+    let app = app_of(s, tool)?;
+    let theirs = member_string_list(member, "mcpServers").iter().any(|id| id == id_of(app));
+    theirs.then(|| tile(s, look.t, &s.app_title(app), Some(id_of(app)), TILE))
 }
 
 /// The apps of this computer that `member` may use.

@@ -44,6 +44,47 @@ pub fn doing_scene(s: &mut State) {
     s.session.chat.acp.sessions.insert("crew-mia".into(), serde_json::from_value(session).expect("scene session"));
 }
 
+/// Mia thinks with `agent`, and her chat runs on it.
+fn runs_on(s: &mut State, agent: &str, name: &str) {
+    s.session.composer.agents = vec![crate::composer::AgentConfig { id: agent.into(), name: name.into(), raw: json!({"id": agent, "name": name}) }];
+    let mia = s.crew.members.iter_mut().find(|m| m.id == "mia").expect("the scene's teammate");
+    mia.rest.insert("brain".into(), json!({"agentId": agent}));
+    s.session.composer.namespaces.insert("crew-mia".into(), format!("config:{agent}"));
+    s.rail.live.activity.replace(json!({"sessions": {}})).expect("scene activity");
+}
+
+/// `--scene crew-member-detailed-apps`: the steps of two answers, in two apps, a file and one that
+/// failed. The first two were seen to end, so their time is known.
+pub fn detailed_apps_scene(s: &mut State) {
+    let now = crate::ids::now_ms() as i64;
+    let (first, second) = (now - 12 * MINUTE, now - 2 * MINUTE);
+    chat(
+        s,
+        &[
+            ("u1", "user", "Anything urgent from the weekend?", first - 20_000),
+            ("a1", "agent", "Two things: Kopi Senja wants 20 kg by Friday, and Bu Sinta asks where her parcel is.", first),
+            ("u2", "user", "Find Bu Sinta's order and write her a reply.", second - 40_000),
+            ("a2", "agent", "Her order 412 left yesterday. The reply is in your drafts.", second),
+        ],
+        &json!([
+            {"toolCallId": "find", "title": "mcp__gmail__search_messages", "kind": "other", "status": "completed", "timestamp": first - 15_000},
+            {"toolCallId": "orders", "title": "Sheets · read Orders!A1:F40", "kind": "read", "status": "completed", "timestamp": second - 35_000},
+            {"toolCallId": "note", "title": "Read replies.md", "kind": "read", "status": "failed", "timestamp": second - 25_000},
+            {"toolCallId": "draft", "title": "mcp__gmail__create_draft", "kind": "other", "status": "completed", "timestamp": second - 20_000},
+        ]),
+    );
+    s.crew.detailed = true;
+    runs_on(s, "acp-registry:claude-acp", "Claude Code");
+    let mia = s.crew.members.iter_mut().find(|m| m.id == "mia").expect("the scene's teammate");
+    mia.rest.insert("brain".into(), json!({"agentId": "acp-registry:claude-acp", "model": "Sonnet 5.5"}));
+    may_use(s, &["Gmail", "Sheets"]);
+    for (id, ended) in [("find", first - 11_000), ("orders", second - 33_000)] {
+        let key = format!("crew-mia/crew-step-{id}");
+        s.session.chat.reader.tool_settled_at(&key, false, ended as f64);
+        s.session.chat.reader.tool_settled_at(&key, true, ended as f64);
+    }
+}
+
 /// Mia's chat after a question that nobody answered: it runs on `agent`, which failed with `error`.
 fn unanswered(s: &mut State, agent: &str, name: &str, error: &str) {
     let now = crate::ids::now_ms() as i64;
@@ -53,15 +94,11 @@ fn unanswered(s: &mut State, agent: &str, name: &str, error: &str) {
         ("u2", "user", "Find Bu Sinta's order and write her a reply.", now - MINUTE),
     ];
     chat(s, &messages, &json!([]));
-    s.session.composer.agents = vec![crate::composer::AgentConfig { id: agent.into(), name: name.into(), raw: json!({"id": agent, "name": name}) }];
-    let mia = s.crew.members.iter_mut().find(|m| m.id == "mia").expect("the scene's teammate");
-    mia.rest.insert("brain".into(), json!({"agentId": agent}));
+    runs_on(s, agent, name);
     let session = json!({"id": "crew-mia", "agentId": "assistant", "status": "active", "title": null, "activeTurn": false, "openTurnId": null});
     let mut session = serde_json::from_value::<model::acp::types::Session>(session).expect("scene session");
     session.last_error = Some(Some(error.to_owned()));
     s.session.chat.acp.sessions.insert("crew-mia".into(), session);
-    s.session.composer.namespaces.insert("crew-mia".into(), format!("config:{agent}"));
-    s.rail.live.activity.replace(json!({"sessions": {}})).expect("scene activity");
 }
 
 /// Mia thinks with Claude, whose plan is used up for two more hours. `other`: a second account has
