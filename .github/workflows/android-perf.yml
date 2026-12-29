@@ -376,7 +376,7 @@ jobs:
           if-no-files-found: warn
 
       # Open them at ui.perfetto.dev: A1 and A2 are the base's legs, B1 and B2 the head's.
-      - name: Upload the slide's traces
+      - name: Upload the slides' traces
         if: ${{ !cancelled() && steps.harness.outputs.present == 'true' }}
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:

@@ -8,7 +8,7 @@
 # step in `CompilationMode.Partial(Require)` starts from the same state every time.
 #
 # Inputs: BASE_APK HEAD_APK TEST_APK LEGS_DIR BASE_SHA HEAD_SHA
-# Optional: APP_ID WARMUP LEG_TIMEOUT TRACES_DIR (where slideOpenLongChat's Perfetto traces go)
+# Optional: APP_ID WARMUP LEG_TIMEOUT TRACES_DIR (where the Perfetto traces of the two slides go)
 #
 # Log lines are "== leg N of 4: A|B (base|head <sha>) ==" so the ABAB ordering is readable.
 set -euo pipefail
@@ -54,13 +54,13 @@ clear_results() {
   adb shell "find /sdcard/Android \( -name '*benchmarkData.json' -o -name '*.perfetto-trace' \) -exec rm -f {} \; 2>/dev/null" || true
 }
 
-# The slide's frames are few, so a percentile that moves needs its trace to explain it. Only a
+# A slide's frames are few, so a percentile that moves needs its trace to explain it. Only a
 # diagnostic: a trace that does not pull never fails the leg.
 pull_traces() {
   local leg=$1 trace
   [ -n "${TRACES_DIR:-}" ] || return 0
   mkdir -p "$TRACES_DIR"
-  for trace in $(adb shell "find /sdcard/Android -name '*slideOpenLongChat*.perfetto-trace' 2>/dev/null" | tr -d '\r'); do
+  for trace in $(adb shell "find /sdcard/Android -name '*_slide*.perfetto-trace' 2>/dev/null" | tr -d '\r'); do
     adb pull "$trace" "$TRACES_DIR/$leg-$(basename "$trace")" >/dev/null || echo "::warning::Leg $leg: could not pull $trace"
   done
   echo "Leg $leg: $(find "$TRACES_DIR" -name "$leg-*" | wc -l) traces pulled"
