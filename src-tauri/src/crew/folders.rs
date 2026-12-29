@@ -543,9 +543,10 @@ impl CrewStore {
         all
     }
 
-    /// Where the projects of `member` are, those that are there. While a disk
-    /// does not answer, what it said last counts: a session is not opened anew
-    /// because of that.
+    /// Where the projects of `member` are, those that are there and that it could
+    /// be given as folders too: a project can be the whole home folder of the
+    /// user. While a disk does not answer, what it said last counts: a session is
+    /// not opened anew because of that.
     async fn folders_of_projects(
         &self,
         registry: Option<Arc<ProjectRegistry>>,
@@ -558,13 +559,13 @@ impl CrewStore {
         let look = self.folders.begin(format!("projects of {}", member.id));
         if let Some(look) = look {
             let ids = member.works_in.clone();
+            let homes = self.homes.clone();
             let known = Arc::clone(&self.folders.projects);
             in_time(TURN_WAITS, move |_| {
                 let _look = look;
                 for id in ids {
                     let folder = registry.canonical_root(&id);
-                    let folder = folder.map(|folder| strip_verbatim_path(folder).into_os_string());
-                    let folder = folder.and_then(|folder| folder.into_string().ok());
+                    let folder = folder.and_then(|folder| judge(&folder, &homes).ok());
                     let mut known = known.lock();
                     match folder {
                         Some(folder) => known.insert(id, folder),

@@ -410,14 +410,21 @@ fn a_shared_folder_is_no_whole_disk() {
 }
 
 #[tokio::test]
-async fn the_folders_of_a_members_projects_count_while_they_are_there() {
+async fn a_project_that_is_there_and_could_be_a_folder_of_its_own_counts() {
     let desk = desk();
     let registry = Arc::new(ProjectRegistry::new());
     let shop = desk.make("shop");
-    for (id, path) in [("shop", &shop), ("gone", &desk.dir.path().join("gone"))] {
+    let folders = [
+        ("shop", shop.clone()),
+        ("gone", desk.dir.path().join("gone")),
+        ("everything", home_dir().unwrap()),
+        ("troupes", desk.store.homes().root().to_path_buf()),
+        ("keys", desk.make("keys/.ssh")),
+    ];
+    for (id, path) in &folders {
         registry.upsert(ProjectSummary {
-            id: id.to_string(),
-            name: id.to_string(),
+            id: (*id).to_string(),
+            name: (*id).to_string(),
             color: "blue".to_string(),
             path: Some(path.to_string_lossy().into_owned()),
             is_archived: false,
@@ -425,7 +432,8 @@ async fn the_folders_of_a_members_projects_count_while_they_are_there() {
         });
     }
     let mut raka = test_member("raka");
-    raka.works_in = ["shop", "gone", "never"].map(str::to_string).to_vec();
+    raka.works_in = folders.iter().map(|(id, _)| (*id).to_string()).collect();
+    raka.works_in.push("never".to_string());
     let folders = desk.store.folders_of_projects(Some(registry), &raka).await;
     assert_eq!(folders, [real(&shop)]);
 }
