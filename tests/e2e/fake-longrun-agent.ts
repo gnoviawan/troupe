@@ -156,14 +156,22 @@
  * `[REMEMBER:<words>]`: appends `<words>` as a note to `MEMORY.md` in the
  * session's folder, as a crew member's own tools would, and ends the turn.
  *
+ * `[JOB:<name>]`, `[LEARN:<name>]`, `[FOLLOW:<name>]` (only in a crew member's
+ * chat): a job the member goes on with until it is done, and its skills, see
+ * `fake-crew-turns.ts`. The rounds the host begins need no marker.
+ *
+ * `[TOLD:<words>]`: answers whether `<words>` stood in anything the host added to
+ * a prompt of this session since the agent started, and ends the turn at once.
+ *
  * No marker counts inside a `<troupe-…>…</troupe-…>` block. The host writes
  * those, and they quote what others wrote, with the markers of earlier prompts.
  */
 
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, unlinkSync } from 'node:fs'
-import { join } from 'node:path'
+import { appendFileSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { type CrewTurn, crewTurn, hostBlocks, toldOf } from './fake-crew-turns'
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 interface JsonRpcMessage {
@@ -1079,6 +1087,38 @@ function replyRemember(id: number | string | undefined, sessionId: string, words
   respond(id, { stopReason: 'end_turn' })
 }
 
+/** What the host added to the prompts of each session, for `[TOLD:]`. */
+const hostBlocksBySession = new Map<string, string[]>()
+
+/** A turn of `fake-crew-turns.ts`: works a while, writes its files, calls the host and answers. */
+async function runCrewTurn(id: number | string, sessionId: string, turn: CrewTurn): Promise<void> {
+  const inFlight = { id, sessionId, startedAt: Date.now(), chunks: 0, scripted: true }
+  inFlightBySession.set(sessionId, inFlight)
+  const isOver = (): boolean => inFlightBySession.get(sessionId) !== inFlight
+  await new Promise((done) => setTimeout(done, turn.seconds * 1000))
+  if (isOver()) return
+  for (const { path, text } of turn.files) {
+    const at = join(cwdBySession.get(sessionId) ?? '', path)
+    mkdirSync(dirname(at), { recursive: true })
+    writeFileSync(at, text)
+  }
+  const server = troupeMcpBySession.get(sessionId)
+  const result = server ? await callTroupeMcp(server, turn.tool, turn.args) : null
+  // Cancelled meanwhile: the cancel already answered the prompt.
+  if (isOver()) return
+  sayText(sessionId, turn.say(result))
+  if (turn.holds) return
+  inFlightBySession.delete(sessionId)
+  respond(id, { stopReason: 'end_turn' })
+}
+
+function sayText(sessionId: string, text: string): void {
+  notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }
+  })
+}
+
 const NEXT_HEAD = /\[(NEXT):/
 /** The markers a session keeps for its next prompt. */
 const nextMarkersBySession = new Map<string, string>()
@@ -1509,10 +1549,24 @@ function handle(msg: JsonRpcMessage): void {
         respondError(id, -32000, 'turn already in progress for this session')
         return
       }
+      const whole = wholePromptText(p.prompt)
+      const told = [...(hostBlocksBySession.get(sessionId) ?? []), ...hostBlocks(whole)]
+      hostBlocksBySession.set(sessionId, told)
       // First: a nested message may carry any other marker.
       const handOffs = takeHandOffs(sessionId, promptText(p.prompt))
       if (handOffs.length > 0 && id !== undefined) {
         void runHandOffs(id, sessionId, handOffs)
+        return
+      }
+      const crew = crewTurn(promptText(p.prompt), whole)
+      if (crew && id !== undefined) {
+        void runCrewTurn(id, sessionId, crew)
+        return
+      }
+      const toldAnswer = toldOf(promptText(p.prompt), told)
+      if (toldAnswer !== null) {
+        sayText(sessionId, toldAnswer)
+        respond(id, { stopReason: 'end_turn' })
         return
       }
       const lookBack = LOOK_BACK_MARKER.exec(promptText(p.prompt))
