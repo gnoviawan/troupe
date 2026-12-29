@@ -156,3 +156,16 @@ fn a_new_one_comes_under_those_that_are_there() {
     assert_eq!(rect(&rt, ON_TODAY)[1], first, "what one is about to press stays");
     assert!(rect(&rt, "crew-today-skill-offer-3")[1] > rect(&rt, "crew-today-skill-offer-1")[1]);
 }
+
+/// The group that a new skill came from was deleted before the answer, so the computer keeps it switched
+/// off.
+#[test]
+fn a_kept_one_that_is_off_says_that_too() {
+    let mut rt = polled(crew::chat_skill_offer_scene, DESKTOP);
+    let kept = new_offer("offer-2", "u1", &json!({"skillId": "invoices", "state": "kept", "added": []}));
+    let told = |on: bool| known(&[invoices(&json!({"on": on}))], &[], &json!({"offers": [kept.clone()]}));
+    update(&mut rt, |s| s.crew_skills_watched(&told(false)));
+    assert!(says(&rt, "You kept this skill. It is switched off."));
+    update(&mut rt, |s| s.crew_skills_watched(&told(true)));
+    assert!(says(&rt, "You kept this skill."));
+}

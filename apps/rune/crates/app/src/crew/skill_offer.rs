@@ -95,9 +95,12 @@ fn told<'a>(s: &'a State, chat: &str, turn: &str, placed: impl Fn(&str) -> bool)
 }
 
 /// What a row says under its title.
-fn said(offer: &CrewSkillOffer) -> String {
+fn said(s: &State, member: &str, offer: &CrewSkillOffer) -> String {
+    // The group it came from can be gone by now, and then it is off from the start.
+    let off = || offer.skill_id.as_deref().and_then(|id| s.crew_ui.skills.list.skill(member, id)).is_some_and(|skill| !skill.on);
     match offer.state {
         Is::Open => offered_words(offer).unwrap_or_else(|| when_line(&offer.text.when)),
+        Is::Kept if off() => "You kept this skill. It is switched off.".to_owned(),
         Is::Kept => "You kept this skill.".to_owned(),
         Is::Refused => "You said no to this.".to_owned(),
         Is::Gone => "This suggestion isn't open any more.".to_owned(),
@@ -156,7 +159,7 @@ fn offered(s: &State, look: Look, over: &Over, member: &str, offer: &CrewSkillOf
     Offered {
         key: format!("{key}-{}", offer.id),
         title: if changes { format!("{name} wants to change a skill") } else { format!("{name} suggests a skill") },
-        said: vec![offer.text.name.clone(), said(offer)],
+        said: vec![offer.text.name.clone(), said(s, member, offer)],
         waits,
         height: was.filter(|_| !waits).map_or(0.0, |was| was.height),
         press: button(s, look, over, member, offer),
