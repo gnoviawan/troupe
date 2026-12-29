@@ -8,7 +8,7 @@ use troupe_protocol::ws::{
     CrewSkillText, CrewSkillUse, CrewSkillVersion, CrewSkillWhy,
 };
 
-use super::change::{lines, new_lines, Change};
+use super::change::{lines, new_lines, Change, Origin};
 use super::{file, SkillError};
 use crate::crew::private::Groups;
 use crate::crew::secrets::contains_secret;
@@ -18,7 +18,7 @@ pub(super) const VERSION: u32 = 1;
 /// The skills one member can have, and how many of them can be on.
 pub const MAX_SKILLS: usize = 60;
 pub const MAX_ON: usize = 20;
-const MAX_NAME: usize = 60;
+pub(super) const MAX_NAME: usize = 60;
 const MAX_WHEN: usize = 120;
 const MAX_LINE: usize = 240;
 const MAX_STEPS: usize = 12;
@@ -128,6 +128,13 @@ impl Skill {
             .insert(0, CrewSkillVersion { until: now, text });
         self.earlier.truncate(MAX_EARLIER);
         self.rev += 1;
+    }
+
+    /// Says that it comes from `origin`, which then has where it came from.
+    pub(super) fn swap_origin(&mut self, origin: &mut Origin) {
+        std::mem::swap(&mut self.from, &mut origin.from);
+        std::mem::swap(&mut self.because, &mut origin.because);
+        std::mem::swap(&mut self.given_by, &mut origin.given_by);
     }
 
     pub(super) fn view(&self) -> CrewSkill {
