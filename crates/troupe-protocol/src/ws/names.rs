@@ -232,6 +232,13 @@ wire_enum! {
         CrewRuleDelete = "crew_rule_delete",
         CrewRuleFromRequest = "crew_rule_from_request",
         CrewAlwaysAsks = "crew_always_asks",
+        // The addresses Troupe knows. `addresses` `{ query?, after? }` →
+        // `{ addresses: [{ address, how: "wrote" | "went", lastAt, onlyIn?,
+        // stays? }], total, next? }`, newest first, 100 at a time. `forget`
+        // `{ address, undone? }` → `{ total }` takes one out, and with
+        // `undone: true` puts it back as it was: `not_found` after 10 minutes.
+        CrewAddresses = "crew_addresses",
+        CrewAddressForget = "crew_address_forget",
         // A member's routines: `crew_routines` `{ memberId? }` → `{ routines }`,
         // `runs` `{ memberId?, routineId?, limit?, before?, beforeRunId? }` →
         // `{ runs }`, `seen` `{ routineId }` → `{ routine }`,

@@ -57,8 +57,9 @@
 //!       A request was let through. `addresses` is all that was in it, and
 //!       `sources` where those came from that were shown as new. That is one
 //!       yes for each source.
-//!   fn Known::forget(&self, shown: &str) -> bool
-//!       For the list in the settings.
+//!   fn CrewStore::known_addresses(&self, query: &str, after: Option<&str>)
+//!   fn CrewStore::forget_address(&self, address: &str, undone: bool)
+//!       The list in the settings.
 //!
 //! heard.rs      what tools gave, in memory for each chat
 //! words.rs      the addresses in the words that are heard

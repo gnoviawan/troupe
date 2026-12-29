@@ -471,6 +471,8 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_rule_from_request" => {
             super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
         }
+        "crew_addresses" => super::crew_addresses::handle_crew_addresses(id, req.payload).await,
+        "crew_address_forget" => super::crew_addresses::handle_crew_address_forget(id, req.payload).await,
         "crew_rule_offers" => super::crew_offers::handle_crew_offers(id, &req.type_, &req.payload, env),
         "crew_rule_offer_answer" => super::crew_offers::handle_crew_offers(id, &req.type_, &req.payload, env),
         "crew_done_alone" => super::crew_offers::handle_crew_offers(id, &req.type_, &req.payload, env),

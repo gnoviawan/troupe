@@ -498,6 +498,7 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "crew_requests"
         | "crew_rules"
         | "crew_always_asks"
+        | "crew_addresses"
         | "crew_rule_offers"
         | "crew_done_alone"
         | "crew_routines"
