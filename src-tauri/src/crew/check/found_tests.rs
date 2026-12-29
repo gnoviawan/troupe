@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 use serde_json::{json, Value};
 
-use super::says::look_first;
+use super::says::{look_first, to_check};
 use super::{Finding, FindingAbout, FindingKind, Found};
 use crate::crew::requests::{ApprovalRequest, RequestStore};
 
@@ -92,7 +92,7 @@ fn a_request_that_the_host_cannot_read_says_so_and_needs_a_screen() {
 
     let found = Found::unread();
     let first = &found.findings[0];
-    let pushed = look_first("Mia", None, first.kind, first.about);
+    let pushed = look_first("Mia", None, to_check(first.kind, first.about));
     assert_eq!(pushed, "Mia wants to send something. Check this first.");
 }
 

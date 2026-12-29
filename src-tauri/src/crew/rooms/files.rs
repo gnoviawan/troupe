@@ -143,7 +143,7 @@ fn plain_name(name: &str) -> String {
 
 /// Marks that change how a name reads without being seen. A model reads the tag
 /// characters, from U+E0000 on.
-fn is_unseen(c: char) -> bool {
+pub(in crate::crew) fn is_unseen(c: char) -> bool {
     matches!(
         c,
         '\u{ad}' | '\u{61c}' | '\u{e0000}'..='\u{e007f}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}'
@@ -371,7 +371,7 @@ impl RoomFiles {
 
 /// Makes `folder` when it is missing and keeps other users out of it. Refused
 /// when it is a link or a file.
-fn private_folder(folder: &Path) -> io::Result<()> {
+pub(in crate::crew) fn private_folder(folder: &Path) -> io::Result<()> {
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut maker = fs::DirBuilder::new();
     #[cfg(unix)]

@@ -242,7 +242,7 @@ impl RoomsEngine {
         &self.store
     }
 
-    pub(super) fn crew(&self) -> &CrewStore {
+    pub(super) fn crew(&self) -> &Arc<CrewStore> {
         &self.crew
     }
 
