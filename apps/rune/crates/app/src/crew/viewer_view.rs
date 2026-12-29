@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use model::crew_table::{self, Letters};
 use model::crew_viewer::{self as say, Shown, Trouble};
 use rune::{Align, El, ScrollSpec, Transition, Tx, col, el, icon, row, text};
 use theme::Tokens;
@@ -20,6 +21,9 @@ use super::local_time;
 use super::talk::Look;
 use super::viewer::{Open, Since, Stage, VIEWER};
 use crate::{State, explorer_host};
+
+#[path = "viewer_table.rs"]
+mod table;
 
 /// The window on a big screen: at most this wide, and this far from every edge.
 const WIDEST: f32 = 880.0;
@@ -184,6 +188,8 @@ impl Frame<'_> {
                 let shown = ui::viewers::pdf_pages(self.s, pages, pages_mut, self.t, &self.open.page_key(), self.look.phone);
                 body.child(shown.unwrap_or_else(|| self.coming()))
             }
+            Stage::Table(table, _) => body.child(self.table(table)),
+            Stage::Page(_) => body.child(self.web_page()),
             Stage::Not(why) => body.child(self.trouble(*why)),
         }
     }
@@ -212,6 +218,7 @@ impl Frame<'_> {
             .pt(if look.phone { 16.0 } else { 24.0 })
             .pb(48.0)
             .gap(24.0)
+            .children((self.open.letters == Letters::Lost).then(|| quiet(crew_table::LOST).key("crew-viewer-lost")))
             .child(words)
             .children((!is_all).then(|| quiet(say::REST).key("crew-viewer-rest")));
         col()
@@ -261,9 +268,18 @@ impl Frame<'_> {
         }
     }
 
+    /// A web page, which only a browser shows. Once there is another one, this address leads nowhere.
+    fn web_page(&self) -> El {
+        let is_same = self.open.since == Since::Same;
+        let size = if self.look.phone { ButtonSize::Touch } else { ButtonSize::Sm };
+        let open = Button::new(say::OPEN_PAGE).size(size).disabled(!is_same).build(self.t).key("crew-viewer-browser");
+        let open = if is_same { open.on_press(|s: &mut State, tx: &mut Tx| s.open_viewed_page(tx)) } else { open };
+        self.instead("crew-viewer-web-page", say::PAGE.to_owned(), vec![open])
+    }
+
     /// Why there is nothing to show, and what there is to do instead.
     fn trouble(&self, why: Trouble) -> El {
-        let (c, look, open) = (&self.t.colors, self.look, self.open);
+        let (look, open) = (self.look, self.open);
         let button = |words: &str, variant: ButtonVariant, key: &'static str| {
             let size = if look.phone { ButtonSize::Touch } else { ButtonSize::Sm };
             Button::new(words).variant(variant).size(size).build(self.t).key(key)
@@ -287,10 +303,15 @@ impl Frame<'_> {
         let ways: Vec<El> = again.into_iter().chain(new).chain(save).chain(own).chain(folder).collect();
         // Of a file that is asked for by ids `by` says who it is from, and not where it is.
         let folder_of = if open.is_by_ids() { open.path().and_then(|path| self.s.folder_owner(path)) } else { open.file.by.clone() };
-        let words = text(why.words(folder_of.as_deref())).key("crew-viewer-why").role("status").font(look.body(400.0)).color(c.foreground).align(Align::Center).wrap();
-        let picture = icon(i::file(&open.file.name, self.t.dark), 40.0).a11y_hidden();
+        self.instead("crew-viewer-trouble", why.words(folder_of.as_deref()), ways)
+    }
+
+    /// In the middle, instead of the file: what it is, `words`, and the `ways` to go on.
+    fn instead(&self, key: &'static str, words: String, ways: Vec<El>) -> El {
+        let words = text(words).key("crew-viewer-why").role("status").font(self.look.body(400.0)).color(self.t.colors.foreground).align(Align::Center).wrap();
+        let picture = icon(i::file(&self.open.file.name, self.t.dark), 40.0).a11y_hidden();
         col()
-            .key("crew-viewer-trouble")
+            .key(key)
             .w_full()
             .grow(1.0)
             .center()

@@ -552,8 +552,11 @@ crew-viewer-cannot
 crew-viewer-changed
 crew-viewer-coming 1440x900 390x844 320x640
 crew-viewer-failed
+crew-viewer-page 1440x900 390x844 320x640
 crew-viewer-pdf 1440x900 390x844 320x640
 crew-viewer-pdf-light
+crew-viewer-table 1440x900 390x844 320x640
+crew-viewer-table-light
 crew-viewer-text 1440x900 390x844 320x640
 crew-viewer-too-big
 crew-welcome
