@@ -20,6 +20,9 @@ pub fn banner(s: &State, t: &Tokens, phone: bool) -> El {
 /// The banner without the room around it, for a page that draws it in its own column.
 pub(super) fn banner_card(s: &State, t: &Tokens, phone: bool) -> Option<El> {
     let now = crate::ids::now_ms() as u64;
+    if let Some(off) = super::computers::off_card(s, t, phone) {
+        return Some(off);
+    }
     if s.crew.read_only {
         let message = s
             .crew

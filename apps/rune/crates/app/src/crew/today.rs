@@ -116,6 +116,7 @@ pub(super) const COULD_NOT_CHECK: &str = "Could not check what needs you. Troupe
 pub(super) fn checking(s: &State) -> Option<&'static str> {
     match heard(s) {
         Heard::Answer | Heard::HasNone => None,
+        Heard::Nothing | Heard::Old if super::computers::is_off(s) => Some("What needs you shows up here once the computer is back."),
         Heard::Nothing | Heard::Old => Some("Checking what needs you…"),
         Heard::Refused => Some(COULD_NOT_CHECK),
     }

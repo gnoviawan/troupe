@@ -42,6 +42,8 @@ pub(crate) struct Address {
     pub up: bool,
     /// The browser is on its way back, for this long at most.
     leaving: Option<f64>,
+    /// Another computer was opened from this workspace. Its own place for this device waits for that.
+    pub arrive: Option<WorkspaceMode>,
     /// The app was opened on an address of Code, so this device's place in Crew waits.
     code: bool,
     /// The page was read again, and the browser did not keep what was behind it.
