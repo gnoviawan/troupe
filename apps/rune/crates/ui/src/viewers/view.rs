@@ -31,13 +31,25 @@ pub fn view<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, p
         Load::Loading => body.child(col().grow(1.0).w_full().center().child(text("Loading...").font(TEXT_XS).color(c.muted_foreground))),
         Load::Unavailable(why) => body.child(crate::editor::unavailable::<S>(t, path, why, reveal)),
         Load::Ready { size, content: Content::Image(image) } => body.child(image_view(t, lens, path, viewer, image, *size)),
-        Load::Ready { content: Content::Pdf(doc), .. } => body.child(pdf_view(get, lens, t, path, viewer, doc)),
+        Load::Ready { content: Content::Pdf(doc), .. } => body.child(pdf_view(get, lens, t, path, viewer, doc, false)),
         Load::Ready { size, content: Content::Video(player) } => body.child(video_view(t, lens, path, player, *size)),
     })
 }
 
+/// The pages of the PDF under `path` with their count and zoom, for a frame that has a header of its
+/// own. None before they are here. With `touch` the buttons are as big as a finger.
+pub fn pdf_pages<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &str, touch: bool) -> Option<El> {
+    let viewer = get(s).files.get(path)?;
+    let Load::Ready { content: Content::Pdf(doc), .. } = &viewer.load else { return None };
+    Some(pdf_view(get, lens, t, path, viewer, doc, touch))
+}
+
 fn icon_button<S: 'static>(t: &Tokens, glyph: &'static rune::Icon, label: &str, disabled: bool, press: impl Fn(&mut S) + 'static) -> El {
-    IconActionButton::new(glyph, label).size(IconActionSize::Sm).disabled(disabled).build(t).on_press(press)
+    sized_button(t, IconActionSize::Sm, glyph, label, disabled, press)
+}
+
+fn sized_button<S: 'static>(t: &Tokens, size: IconActionSize, glyph: &'static rune::Icon, label: &str, disabled: bool, press: impl Fn(&mut S) + 'static) -> El {
+    IconActionButton::new(glyph, label).size(size).disabled(disabled).build(t).on_press(press)
 }
 
 fn text_button<S: 'static>(t: &'static Tokens, label: &str, title: &str, pressed: bool, press: impl Fn(&mut S) + 'static) -> El {
@@ -121,7 +133,7 @@ fn image_view<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, viewer:
     col().w_full().grow(1.0).min_h(0.0).child(area).child(footer(t, &facts, controls))
 }
 
-fn pdf_view<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &str, viewer: &Viewer, doc: &PdfDoc) -> El {
+fn pdf_view<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &str, viewer: &Viewer, doc: &PdfDoc, touch: bool) -> El {
     let c = &t.colors;
     let fit = doc.fit_scale(viewer.width);
     let scale = match viewer.zoom {
@@ -129,10 +141,11 @@ fn pdf_view<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &s
         Zoom::Scale(z) => z,
     };
     let (out, inn, fitted) = (path.to_owned(), path.to_owned(), path.to_owned());
+    let size = if touch { IconActionSize::Default } else { IconActionSize::Sm };
     let header = row()
         .key("pdf-header")
         .w_full()
-        .h(40.0)
+        .h(if touch { 48.0 } else { 40.0 })
         .px(12.0)
         .items_center()
         .justify_between()
@@ -148,16 +161,16 @@ fn pdf_view<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &s
             row()
                 .gap(4.0)
                 .items_center()
-                .child(icon_button::<S>(t, &i::ZOOM_OUT, "Zoom out", scale <= MIN_SCALE + 0.001, move |s| lens(s).zoom_by(&out, -1, scale)))
+                .child(sized_button::<S>(t, size, &i::ZOOM_OUT, "Zoom out", scale <= MIN_SCALE + 0.001, move |s| lens(s).zoom_by(&out, -1, scale)))
                 .child(text(format!("{}%", (scale * 100.0).round())).font(TEXT_XS).color(c.muted_foreground).min_w(40.0))
-                .child(icon_button::<S>(t, &i::ZOOM_IN, "Zoom in", scale >= MAX_SCALE - 0.001, move |s| lens(s).zoom_by(&inn, 1, scale)))
+                .child(sized_button::<S>(t, size, &i::ZOOM_IN, "Zoom in", scale >= MAX_SCALE - 0.001, move |s| lens(s).zoom_by(&inn, 1, scale)))
                 .child(el().w(1.0).h(16.0).mx(2.0).fill(c.border))
-                .child(icon_button::<S>(t, &i::ARROW_RIGHT_LEFT, "Fit width", false, move |s| lens(s).set_zoom(&fitted, Zoom::Fit)).checked(viewer.zoom == Zoom::Fit)),
+                .child(sized_button::<S>(t, size, &i::ARROW_RIGHT_LEFT, "Fit width", false, move |s| lens(s).set_zoom(&fitted, Zoom::Fit)).checked(viewer.zoom == Zoom::Fit)),
         );
     let (w0, h0) = doc.sizes[0];
     let row_h = (h0 * scale).round() + PAGE_GAP;
     let (rows_path, measured) = (path.to_owned(), path.to_owned());
-    let (label, count) = (doc.label.clone(), doc.pages());
+    let (label, count, place) = (doc.label.clone(), doc.pages(), doc.place.clone());
     let pages = col()
         .key(format!("pdf-pages-{path}"))
         .w_full()
@@ -186,6 +199,10 @@ fn pdf_view<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &s
         .on_scroll_offset(move |at| {
             let page = if at.max[1] > 0.0 && at.offset[1] >= at.max[1] - 1.0 { count } else { ((at.offset[1] - 16.0) / row_h).floor().max(0.0) as usize + 1 };
             label.set(format!("{} / {count}", page.min(count)));
+            place.top.set(page.min(count) - 1);
+            if place.at.replace(at.offset[1]) != at.offset[1] {
+                place.moved.set(true);
+            }
         })
         .child(pages.min_w((w0 * scale).round() + 32.0))
         .thin_bar(t);

@@ -1,9 +1,11 @@
 //! A PDF in the viewer (`PdfViewer.tsx`): its pages' sizes, and each page rasterised by hayro
 //! at the scale it draws at. Pages rasterise on a thread of their own where the target has
-//! threads, and only the pages drawn last stay, within [`BUDGET`] bytes.
+//! threads. In a browser they take turns ([`PdfDoc::take_turn`]), one between two frames. Only the
+//! pages drawn last stay, within [`BUDGET`] bytes.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -28,6 +30,9 @@ const BUDGET: usize = 256 << 20;
 const MIN_KEPT: usize = 4;
 /// Pages waiting for the rasteriser; past this the one drawn longest ago is dropped.
 const MAX_PENDING: usize = 48;
+/// The same where pages take turns: one that is scrolled away holds up those on screen.
+#[cfg(any(target_arch = "wasm32", test))]
+const MAX_WAITING_TURN: usize = 8;
 
 /// The next zoom step past `scale` in `direction` (`nextStep`).
 pub(crate) fn next_step(scale: f32, direction: i32) -> f32 {
@@ -102,11 +107,25 @@ struct Raster {
 
 type Landed = Arc<Mutex<Vec<Raster>>>;
 
-/// Who rasterises: a thread fed jobs in order, or the caller, where there are no threads.
+/// Who rasterises: a thread fed jobs in order, the UI thread one page at a time where there are no
+/// threads, or the caller at once.
 enum Rasteriser {
     #[cfg(not(target_arch = "wasm32"))]
     Thread(std::sync::mpsc::Sender<Job>),
+    #[cfg(any(target_arch = "wasm32", test))]
+    Turns(RefCell<Vec<Job>>),
     Inline,
+}
+
+/// Where the reader is in the pages, told by the scroll.
+#[derive(Default)]
+pub(crate) struct Place {
+    /// The page at the top.
+    pub top: Cell<usize>,
+    /// How far they are scrolled, in points.
+    pub at: Cell<f32>,
+    /// The pages moved since the last turn.
+    pub moved: Cell<bool>,
 }
 
 /// One page's rasterisation: the scale it was last asked for, and the image it shows.
@@ -140,6 +159,7 @@ pub struct PdfDoc {
     budget: usize,
     landed: Landed,
     rasteriser: Rasteriser,
+    pub(crate) place: Rc<Place>,
 }
 
 impl PdfDoc {
@@ -164,7 +184,22 @@ impl PdfDoc {
             budget: BUDGET,
             landed,
             rasteriser,
+            place: Rc::default(),
         }
+    }
+
+    /// As in a browser, where the pages take turns.
+    #[cfg(test)]
+    pub(crate) fn in_turns(bytes: Vec<u8>) -> Result<Self, String> {
+        let mut doc = Self::open(bytes)?;
+        doc.rasteriser = Rasteriser::Turns(RefCell::default());
+        Ok(doc)
+    }
+
+    /// The file itself, to keep a copy of.
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        self.pdf.data().as_ref()
     }
 
     #[cfg(test)]
@@ -219,6 +254,13 @@ impl PdfDoc {
             self.submit(job);
         }
         self.land(cache);
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(self.rasteriser, Rasteriser::Inline)
+            && let Some((_, image, _)) = self.pages.borrow().get(&index).and_then(|p| p.shown.as_ref())
+        {
+            // Whoever draws at once draws all of it, so a picture taken of the window has the page.
+            let _ = image.wait();
+        }
         self.pages.borrow().get(&index).and_then(|p| p.shown.as_ref().map(|(_, image, _)| image.clone()))
     }
 
@@ -230,19 +272,49 @@ impl PdfDoc {
                     run(&self.pdf, &self.landed, job);
                 }
             }
+            #[cfg(any(target_arch = "wasm32", test))]
+            Rasteriser::Turns(waiting) => waiting.borrow_mut().push(job),
             Rasteriser::Inline => run(&self.pdf, &self.landed, job),
         }
     }
 
-    /// Past [`MAX_PENDING`] waiting pages, forgets the ones drawn longest ago.
+    /// Rasterises the page nearest to the one on top, where pages take turns, and none while they
+    /// move. True while more of them wait.
+    pub(crate) fn take_turn(&self) -> bool {
+        #[cfg(any(target_arch = "wasm32", test))]
+        if let Rasteriser::Turns(waiting) = &self.rasteriser {
+            let mut waiting = waiting.borrow_mut();
+            waiting.retain(|job| job.live.load(Ordering::Relaxed));
+            let top = self.place.top.get();
+            let Some(next) = (0..waiting.len()).min_by_key(|n| waiting[*n].index.abs_diff(top)) else { return false };
+            if self.place.moved.replace(false) {
+                return true;
+            }
+            run(&self.pdf, &self.landed, waiting.remove(next));
+            return !waiting.is_empty();
+        }
+        false
+    }
+
+    /// How many pages may wait at once.
+    fn most_waiting(&self) -> usize {
+        #[cfg(any(target_arch = "wasm32", test))]
+        if matches!(self.rasteriser, Rasteriser::Turns(_)) {
+            return MAX_WAITING_TURN;
+        }
+        MAX_PENDING
+    }
+
+    /// Past [`PdfDoc::most_waiting`] pages, forgets the ones drawn longest ago.
     fn drop_stale_jobs(&self) {
+        let most = self.most_waiting();
         let mut pages = self.pages.borrow_mut();
         let mut waiting: Vec<(u64, usize)> = pages.iter().filter(|(_, p)| p.pending.is_some()).map(|(i, p)| (p.used, *i)).collect();
-        if waiting.len() < MAX_PENDING {
+        if waiting.len() < most {
             return;
         }
         waiting.sort_unstable();
-        for (_, index) in &waiting[..=waiting.len() - MAX_PENDING] {
+        for (_, index) in &waiting[..=waiting.len() - most] {
             if let Some(page) = pages.get_mut(index) {
                 page.cancel();
                 page.pending = None;
@@ -341,7 +413,7 @@ fn spawn(pdf: Arc<Pdf>, landed: Landed, wake: Option<Waker>) -> Rasteriser {
 
 #[cfg(target_arch = "wasm32")]
 fn spawn(_pdf: Arc<Pdf>, _landed: Landed, _wake: Option<Waker>) -> Rasteriser {
-    Rasteriser::Inline
+    Rasteriser::Turns(RefCell::default())
 }
 
 /// Seconds on a monotonic clock, where the target has one.

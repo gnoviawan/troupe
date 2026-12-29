@@ -24,7 +24,7 @@ use rune::{Image, ImageCache, Waker};
 
 pub use model::editor::media::viewer_for_path;
 pub use pdf::PdfDoc;
-pub use view::view;
+pub use view::{pdf_pages, view};
 
 /// `ImageViewer`'s zoom: fit the pane, or a scale of the natural size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -135,6 +135,13 @@ impl Viewers {
         self.effects.push(Effect::Read { path: path.to_owned() });
     }
 
+    /// Shows a PDF that is here already.
+    pub fn show_pdf(&mut self, path: &str, doc: PdfDoc) {
+        self.tickets += 1;
+        let load = Load::Ready { size: doc.bytes().len() as u64, content: Content::Pdf(doc) };
+        self.files.insert(path.to_owned(), Viewer { kind: MediaKind::Pdf, load, zoom: Zoom::Fit, width: 0.0, area_h: 0.0, ticket: self.tickets });
+    }
+
     pub fn close(&mut self, path: &str) {
         if let Some(viewer) = self.files.remove(path)
             && let Load::Ready { content: Content::Video(player), .. } = viewer.load
@@ -214,10 +221,16 @@ impl Viewers {
             changed = true;
         }
         if let Some(cache) = &self.images {
+            // One page of one file, and then a frame.
+            let mut waits = false;
             for viewer in self.files.values() {
                 if let Load::Ready { content: Content::Pdf(doc), .. } = &viewer.load {
+                    waits = waits || doc.take_turn();
                     changed |= doc.land(cache);
                 }
+            }
+            if let Some(wake) = self.waker.as_ref().filter(|_| waits) {
+                wake();
             }
         }
         changed
