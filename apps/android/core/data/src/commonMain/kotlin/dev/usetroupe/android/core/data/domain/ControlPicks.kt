@@ -157,7 +157,14 @@ internal fun decidesApproval(optionId: String): Boolean =
     optionId.filterNot { it in "-_ " }.lowercase().let { id -> listOf("permission", "approv", "sandbox").any { it in id } }
 
 /** What the reader has to hear about [pick] before anything is sent: mostly that the agent did not take it. */
-internal class PickProblem(val pick: ControlPick, private val what: String, private val cause: String?, val holds: Boolean = true) {
+internal class PickProblem(
+    val pick: ControlPick,
+    private val what: String,
+    private val cause: String?,
+    val holds: Boolean = true,
+    /** No answer came: nobody refused it. */
+    val unanswered: Boolean = false,
+) {
     val text: String get() = "$what. ${cause.orEmpty()}".trim()
 
     /** [text] for the reader whose new chat was not started because of it. */
@@ -201,7 +208,7 @@ internal class PickSettler(private val picker: PickerRepository, private val age
                     val set = picker.set(chat, agent, pick)
                     if (set is ControlResult.Failed && set.code == ControlResult.NO_REPLY) {
                         val waiting = picker.pending(chat)
-                        waiting.filter { it === next || it.own }.mapTo(problems) { PickProblem(it.pick, "$name did not switch to ${it.words}", set.message, it.holds) }
+                        waiting.filter { it === next || it.own }.mapTo(problems) { PickProblem(it.pick, "$name did not switch to ${it.words}", set.message, it.holds, unanswered = true) }
                         waiting.forEach { picker.settled(chat, it) }
                         return problems
                     }
@@ -209,7 +216,8 @@ internal class PickSettler(private val picker: PickerRepository, private val age
                     // An agent can take a mode and stay in its own.
                     val stayed = pick is ControlPick.Mode && picker.reported(chat).let { it.currentModeId != null && !it.runs(pick) }
                     if (set is ControlResult.Failed || stayed) {
-                        problems += PickProblem(pick, "$name did not switch to ${next.words}", (set as? ControlResult.Failed)?.message, next.holds)
+                        val failed = set as? ControlResult.Failed
+                        problems += PickProblem(pick, "$name did not switch to ${next.words}", failed?.message, next.holds, unanswered = failed != null && failed.code == null)
                     }
                 }
                 next.chosen || (pick is ControlPick.Mode && goesPast(configId, now.currentModeId.orEmpty(), pick.id)) ->

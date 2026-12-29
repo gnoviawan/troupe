@@ -769,8 +769,8 @@ class LauncherViewModel(
                 is NewChatResult.Started -> {
                     _starts.update { all -> all.filterValues { it.startedAs == null } + (start.id to placed.copy(startedAs = result.chatId, refused = result.refused)) }
                     connectors?.started(ws, entry.name, result.connectors)
-                    // Not what was shown at the tap: an agent can refuse a level.
-                    val runsOn = result.runsOn?.takeIf { it.currentModelId != null } ?: controls
+                    // Not what was shown at the tap: an agent can refuse a level. But when no answer came, the reader still likes that one.
+                    val runsOn = result.runsOn?.takeIf { it.currentModelId != null && result.refused?.byAgent != false } ?: controls
                     val use = runsOn.use(ws.hostId, entry.configId, ws.agentCatalogs.value[entry.configId])
                     val had = if (use == null) picks.settings else picks.settings + (use.modelId to use.settings)
                     if (use != null) {
