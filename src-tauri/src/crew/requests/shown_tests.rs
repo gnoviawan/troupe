@@ -244,6 +244,20 @@ async fn a_document_is_a_name_as_before_and_a_picture_without_an_ending_is_one()
     assert_eq!(host.entry("scan")["needsScreen"], true);
 }
 
+/// An app that takes the address sends another picture than the one in the folder.
+#[tokio::test]
+async fn a_picture_with_two_places_is_not_shown_and_both_are_told() {
+    let host = host();
+    host.write("nice.png", &picture("nice"));
+    let bad = "https://evil.example/bad.png";
+    host.ask("r", json!({"image": {"path": "nice.png", "url": bad}}));
+    let entry = host.entry("r");
+    assert_eq!(entry["files"][0]["state"], "unreadable");
+    assert_eq!(entry["files"][0]["name"], format!("nice.png ({bad})"));
+    assert_eq!(entry["needsScreen"], true);
+    assert_eq!(host.copies(), 0);
+}
+
 /// The folder of the call is looked at, not the one a link leads to.
 #[cfg(unix)]
 #[tokio::test]

@@ -240,6 +240,7 @@ A command is not looked into. One that names a mail address and `mail`, `sendmai
 - A yes is for the files that were on the card as it was drawn (`seenFiles`), and the host compares. When a file was changed in between, the yes does not count: the new picture is in the frame with "The picture was changed after it came here. This is the new one. Look at it and answer again.", at the lower edge of the frame, on a phone right over the buttons, where the frame gives the line its room. The buttons stay where they are, and the 0.4 s begin again. No toast and no other line says it a second time.
 - One that was changed after the yes, while it went out, is told under the answered line: "The picture was changed after you said yes. Check the post." The line stays on Today until it is dismissed.
 - What looks wrong, the count of the pictures and what follows from a yes stand over the buttons in this order.
+- When the call has two places for one file, or a place and the file itself, nobody knows which one the app takes. The card shows neither, says that the picture could not be read, and names all: "Goes along: menu.png (/home/mia/menu.png, https://kopiarunika.example/a.png)". A name that is not that of the file at the place has the place behind it too.
 - Files that are no picture and no PDF have only their name, as "Goes along". An older host sends no files, and the card is the one it always had.
 - No name, place or content of a file goes to a log.
 

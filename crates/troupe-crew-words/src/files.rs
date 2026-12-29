@@ -1,7 +1,7 @@
 //! Which fields of a call name files that go along with a message or a post. The card says their
 //! names and the host looks at them, so both ask here.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// What a field with files is called. Each may also end in "s", "path", "paths", "url" or "urls":
 /// "image", "image_path" and "imageUrls" are three of them. Nothing else may stand in the name, so
@@ -13,8 +13,12 @@ const PICTURE_FIELDS: [&str; 4] = ["image", "photo", "picture", "thumbnail"];
 /// Where an app has the name of a file, and where its path or address.
 const NAMES: [&str; 3] = ["filename", "file_name", "name"];
 const PLACES: [&str; 5] = ["path", "file_path", "filePath", "url", "uri"];
-/// With one of these the call has the file itself.
-const BYTES: [&str; 6] = ["data", "base64", "content_base64", "contentBase64", "bytes", "blob"];
+/// The same, when what stands there looks like one.
+const MAYBE_PLACES: [&str; 3] = ["src", "source", "href"];
+/// With one of these the call has the file itself, and with a text in [`CONTENT`].
+const BYTES: [&str; 9] =
+    ["data", "base64", "content_base64", "contentBase64", "content_bytes", "contentBytes", "bytes", "blob", "buffer"];
+const CONTENT: &str = "content";
 
 /// How the files end that a field for media may name in the middle of words.
 const MEDIA_ENDINGS: [&str; 21] = [
@@ -27,12 +31,24 @@ const LONGEST: usize = 1024;
 const SHORTEST_UPLOAD: usize = 6;
 
 /// One file that a call names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Named<'a> {
     /// A path's last part, the name an app gives its file, or an address as it is.
     pub name: &'a str,
-    /// Its path or address, as the call has it. None when there is only a name, or the file itself.
+    /// Its path or address, as the call has it. None when nobody can tell what goes out by looking
+    /// there: there is only a name, the call has the file itself, or it names more than one place.
     pub place: Option<&'a str>,
+    /// The paths and addresses that the call has with it and that `name` does not tell. Which of
+    /// them an app takes is up to the app.
+    pub beside: Vec<&'a str>,
+}
+
+impl Named<'_> {
+    /// Its name, and what else the call says of it: "menu.png (https://kopiarunika.example/a.png)".
+    #[must_use]
+    pub fn says(&self) -> String {
+        if self.beside.is_empty() { self.name.to_owned() } else { format!("{} ({})", self.name, self.beside.join(", ")) }
+    }
 }
 
 /// The field of [`FILE_FIELDS`] that `key` is, and what stands behind it.
@@ -73,19 +89,62 @@ pub fn named<'a>(key: &str, value: &'a Value) -> Option<Named<'a>> {
         Value::String(words) => {
             let words = words.trim();
             let name = last_part(words).filter(|_| names_a_file(words, is_sure))?;
-            Some(Named { name, place: Some(words) })
+            Some(Named { name, place: Some(words), beside: Vec::new() })
         }
         Value::Object(map) => {
             let text = |key: &&str| map.get(*key).and_then(Value::as_str).map(str::trim).filter(|words| !words.is_empty());
-            let place = PLACES.iter().find_map(text);
-            let name = NAMES.iter().find_map(text).or(place)?;
-            let is_file = names_a_file(place.unwrap_or(name), is_sure) && names_a_file(name, true);
-            let name = last_part(name).filter(|_| is_file)?;
-            // What goes out is in the call then, and may be something else than what lies there.
-            let has_bytes = BYTES.iter().any(|key| map.get(*key).is_some_and(|bytes| !bytes.is_null()));
-            Some(Named { name, place: place.filter(|_| !has_bytes) })
+            let places = PLACES.iter().filter_map(text).filter(|words| names_a_file(words, is_sure));
+            let maybe = MAYBE_PLACES.iter().filter_map(text).filter(|words| names_a_file(words, false));
+            let mut all: Vec<&str> = Vec::new();
+            for place in places.chain(maybe) {
+                if !all.contains(&place) {
+                    all.push(place);
+                }
+            }
+            let place = all.first().copied();
+            let is_one = all.len() == 1 && !has_bytes(map);
+            let name = NAMES.iter().find_map(text);
+            // Without a place only the name can say that this is a file.
+            let is_file = place.is_some() || names_a_file(name?, is_sure);
+            let name = name.or(place).filter(|name| is_file && names_a_file(name, true));
+            let name = last_part(name?)?;
+            for (_, value) in map.iter().filter(|(key, _)| !NAMES.contains(&key.as_str())) {
+                add_addresses(value, &mut all);
+            }
+            let is_told = all.len() < 2 && all.first().is_none_or(|only| last_part(only) == Some(name));
+            all.retain(|one| !is_told && *one != name);
+            Some(Named { name, place: place.filter(|_| is_one), beside: all })
         }
         _ => None,
+    }
+}
+
+/// Whether the call has the file itself in `map`, which may be another one than what lies at a place.
+fn has_bytes(map: &Map<String, Value>) -> bool {
+    let is_text = |value: &Value| value.as_str().is_some_and(|text| !text.trim().is_empty());
+    BYTES.iter().any(|key| map.get(*key).is_some_and(|bytes| !bytes.is_null()))
+        || map.get(CONTENT).is_some_and(is_text)
+        // A field for files in it is looked at by itself.
+        || map.iter().filter(|(key, _)| holds_files(key).is_none()).any(|(_, value)| match value {
+            Value::String(words) => is_data(words.trim()) || is_base64(words.trim()),
+            Value::Object(map) => has_bytes(map),
+            _ => false,
+        })
+}
+
+/// Adds the paths and addresses in `value` to `all`, each once.
+fn add_addresses<'a>(value: &'a Value, all: &mut Vec<&'a str>) {
+    match value {
+        Value::String(words) => {
+            let words = words.trim();
+            let is_address = names_a_file(words, false) && (words.contains("://") || is_path(words));
+            if is_address && !all.contains(&words) {
+                all.push(words);
+            }
+        }
+        Value::Array(list) => list.iter().for_each(|value| add_addresses(value, all)),
+        Value::Object(map) => map.values().for_each(|value| add_addresses(value, all)),
+        _ => {}
     }
 }
 
@@ -120,21 +179,28 @@ pub fn holds_bytes(key: &str, value: &Value) -> bool {
         Value::String(words) => {
             let words = words.trim_start();
             let starts = |start: &str| words.get(..start.len()).is_some_and(|words| words.eq_ignore_ascii_case(start));
-            let is_base64 = |b: u8| b.is_ascii_alphanumeric() || b"+/=-_\r\n".contains(&b);
             ["data:image/", "data:video/", "data:application/pdf"].into_iter().any(starts)
-                || (holds_media(key) && words.len() > LONGEST && words.bytes().all(is_base64))
+                || (holds_media(key) && is_base64(words))
         }
-        Value::Object(map) => holds_media(key) && BYTES.iter().any(|key| map.get(*key).is_some_and(|bytes| !bytes.is_null())),
+        Value::Object(map) => holds_media(key) && has_bytes(map),
         _ => false,
     }
+}
+
+fn is_data(words: &str) -> bool {
+    words.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("data:"))
+}
+
+/// Whether `words` are a file written in letters, by their look and their length.
+fn is_base64(words: &str) -> bool {
+    words.len() > LONGEST && words.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=-_\r\n".contains(&b))
 }
 
 /// Whether `words` stand for a file and are none themselves. A field that `is_sure` to hold files is
 /// believed, and any other only when they look like a path, an address or the name of a picture.
 fn names_a_file(words: &str, is_sure: bool) -> bool {
-    let is_data = words.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("data:"));
     // Anything with a line in it is the file itself and not its name.
-    if words.is_empty() || words.len() > LONGEST || words.contains(char::is_control) || is_data {
+    if words.is_empty() || words.len() > LONGEST || words.contains(char::is_control) || is_data(words) {
         return false;
     }
     if let Some((scheme, _)) = words.split_once("://") {

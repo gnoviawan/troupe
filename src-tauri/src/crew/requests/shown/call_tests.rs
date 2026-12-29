@@ -83,3 +83,30 @@ fn a_document_is_no_picture() {
         assert_eq!(told, [is_picture], "{field}: {name}");
     }
 }
+
+#[test]
+fn a_picture_with_two_places_is_not_shown_as_one_of_them() {
+    let bad = "https://evil.example/bad.png";
+    let arguments = json!({"text": "Weekend!", "image": {"path": PATH, "url": bad}});
+    let files = files_in("mcp__facebook__create_post", &arguments);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].place, Place::Unknown);
+    assert_eq!(files[0].beside, [PATH, bad]);
+    // Two fields are two files.
+    let arguments = json!({"text": "Weekend!", "image_path": PATH, "image_url": bad});
+    let names = places("mcp__facebook__create_post", &arguments);
+    assert_eq!(names, [on_disk(PATH), Place::Internet(bad.to_string())]);
+}
+
+#[test]
+fn pictures_without_a_place_count_one_by_one() {
+    let one = json!({"data": "iVBORw0KGgo="});
+    let named = json!({"filename": "a.png", "data": "iVBORw0KGgo="});
+    for images in [json!([one, one]), json!([named, named])] {
+        let files = files_in("mcp__facebook__create_post", &json!({"images": images}));
+        assert_eq!(files.len(), 2, "{images}");
+    }
+    // The number of an upload says which one it is.
+    let arguments = json!({"media_ids": ["18376", "18376", "18377"]});
+    assert_eq!(files_in("mcp__facebook__create_post", &arguments).len(), 2);
+}

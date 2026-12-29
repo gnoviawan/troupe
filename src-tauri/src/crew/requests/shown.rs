@@ -107,6 +107,7 @@ impl ShownFile {
     fn of(wanted: Wanted) -> Self {
         let Wanted {
             name,
+            beside,
             place,
             is_picture,
         } = wanted;
@@ -121,11 +122,15 @@ impl ShownFile {
             Some("pdf") => Kind::Pdf,
             _ => Kind::Picture,
         };
-        let name = if contains_secret(&name) {
+        let mut name = if contains_secret(&name) {
             "file".to_string()
         } else {
             clean_name(&name)
         };
+        if !beside.is_empty() {
+            let beside: Vec<&str> = beside.iter().map(|at| in_words(at)).collect();
+            name.push_str(&format!(" ({})", beside.join(", ")));
+        }
         Self {
             id: new_id(),
             name,
@@ -195,8 +200,20 @@ impl ShownFile {
         let (Place::Disk(at) | Place::Internet(at)) = &self.place else {
             return None;
         };
-        let is_plain = !contains_secret(at) && !at.chars().any(|c| c.is_control() || is_unseen(c));
-        is_plain.then_some(at.as_str())
+        is_plain(at).then_some(at.as_str())
+    }
+}
+
+fn is_plain(at: &str) -> bool {
+    !contains_secret(at) && !at.chars().any(|c| c.is_control() || is_unseen(c))
+}
+
+/// A path or an address, or words for one that may not be shown.
+fn in_words(at: &str) -> &str {
+    if is_plain(at) {
+        at
+    } else {
+        "a place that can't be shown"
     }
 }
 

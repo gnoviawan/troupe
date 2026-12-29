@@ -3571,10 +3571,13 @@ A pending request whose call sends or posts may have `files`, at most 10 of
 `{id, name, kind, state, size?, changed?, at?}`, and `moreFiles` for how many had no room. They are
 never saved and never logged, and gone with the answer. An older host sends neither.
 
-- `kind` is `picture | pdf | file`. `name` is a label without folders.
+- `kind` is `picture | pdf | file`. `name` is a label without folders. Paths and addresses that the
+  call has for the file and that the name does not tell stand behind it: `menu.png
+  (/home/mia/menu.png, https://kopiarunika.example/a.png)`.
 - `state` is `reading` (the host still looks), `ready` (there is a copy to show), `unreadable` (it
   is missing, closed to clients, no picture although the call says so, given as a number from an
-  earlier upload, or there was no room for a copy), `online` (its address is on the internet, where
+  earlier upload, there was no room for a copy, or the call has two places for it or the file itself
+  beside a place, so nobody knows which one the app takes), `online` (its address is on the internet, where
   the host does not look), `tooBig` (over 10 MB) or `nameOnly` (no picture and no PDF, or not known
   to be one).
 - `at` is the path or address as the call has it, for `unreadable`, `online` and `tooBig`. It is
