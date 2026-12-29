@@ -546,6 +546,50 @@ async fn a_job_asks_after_a_restart_in_an_answer_that_may_have_sent_something() 
     }
 }
 
+/// The records of `sessions` that are newer than `since` say an hour more.
+fn say_an_hour_more(sessions: &Path, since: u64) {
+    const TIME: &str = "\"recordedAt\":";
+    for entry in std::fs::read_dir(sessions).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            say_an_hour_more(&path, since);
+        } else if path.extension().is_some_and(|is| is == "jsonl") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let mut pieces = text.split(TIME);
+            let mut changed = pieces.next().unwrap().to_string();
+            for piece in pieces {
+                let (at, rest) = piece.split_at(piece.find([',', '}']).unwrap());
+                let at: u64 = at.parse().unwrap();
+                let at = if at > since { at + 60 * 60 * 1000 } else { at };
+                changed.push_str(&format!("{TIME}{at}{rest}"));
+            }
+            std::fs::write(&path, changed).unwrap();
+        }
+    }
+}
+
+/// The times do not say which turn was the last then.
+#[tokio::test]
+async fn a_job_asks_after_a_restart_when_the_clock_was_set_back() {
+    let (turns, ends) = holds(2);
+    let mut room = Room::new(turns, ends).await;
+    room.host.set_paused("ana", true);
+    room.host.begins_job("ana", &mut room.ends).await;
+    let heard = |job: &Work| job.ended_turn.is_some();
+    room.until("the end of the answer", heard).await;
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let since = now_ms();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let _answer = room.host.writes("ana").await;
+    room.uses("Send the mail", "execute");
+    let dir = room.closed().await;
+    say_an_hour_more(&dir.path().join("sessions"), since);
+
+    let room = Room::again(dir, 1).await;
+    room.halts(CrewWorkWhy::Restarted).await;
+    assert!(room.ana.lock().is_empty());
+}
+
 #[tokio::test]
 async fn a_job_asks_after_a_restart_when_its_chat_cannot_be_read() {
     let (turns, ends) = holds(1);

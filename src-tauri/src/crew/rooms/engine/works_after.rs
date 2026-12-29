@@ -22,7 +22,7 @@ use troupe_protocol::ws::CrewWorkWhy;
 use super::works::CUT_OFF;
 use super::RoomsEngine;
 use crate::acp::host_mcp::chat_reader::{saved_records, ReadChatError};
-use crate::acp::session_persistence::SessionPersistence;
+use crate::acp::session_persistence::{PersistedEventRecord, SessionPersistence};
 use crate::crew::requests::Asked;
 use crate::crew::rooms::installed;
 use crate::crew::rooms::model::TurnState;
@@ -75,10 +75,19 @@ impl After {
 
 /// How far the host is with what a chat saved.
 enum Reading {
-    /// Not begun. Holds when this host started: later turns are its own.
-    From(u64),
+    /// Not begun.
+    From(Start),
     Runs,
     Read(Found),
+}
+
+/// Where a chat stood when this host started. Later turns are its own.
+#[derive(Clone, Copy)]
+struct Start {
+    /// Epoch ms.
+    at: u64,
+    /// The newest record then, by its `seq`. `None` when that is not known.
+    head: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -285,9 +294,14 @@ impl RoomsEngine {
     /// The jobs that go on were left by the host before this one.
     pub(super) fn note_what_was_left(&self) -> rusqlite::Result<()> {
         let works = self.store.open_works()?;
-        let mut chats = self.after.left.lock();
         for work in works.into_iter().filter(Work::is_running) {
-            chats.insert(work.chat_id, Reading::From(now_ms()));
+            let head = self.relay.log_head(&work.chat_id);
+            let start = Start {
+                at: now_ms(),
+                head: head.map(|head| head.head_seq),
+            };
+            let mut chats = self.after.left.lock();
+            chats.insert(work.chat_id, Reading::From(start));
         }
         Ok(())
     }
@@ -328,7 +342,7 @@ impl RoomsEngine {
         runtime: &tokio::runtime::Handle,
         persistence: Arc<SessionPersistence>,
         chat: &str,
-        started: u64,
+        started: Start,
     ) {
         let asked = self.crew.requests.asked_in(chat);
         let (chats, due) = (Arc::clone(&self.after.left), Arc::clone(&self.due));
@@ -401,13 +415,21 @@ impl RoomsEngine {
 async fn find_what_was_left(
     persistence: &Arc<SessionPersistence>,
     chat: &str,
-    started: u64,
+    started: Start,
     asked: &[Asked],
 ) -> Found {
     let newest = match saved_records(persistence, chat).await {
         Ok(mut records) => {
-            records.retain(|record| record.recorded_at <= started);
-            left(&records, asked).map_err(str::to_string)
+            let was_there = |seq| started.head.is_some_and(|head| seq <= head);
+            let is_later = |record: &PersistedEventRecord| record.recorded_at > started.at;
+            // Then the times do not say which turns are this host's own.
+            let was_set_back = records.iter().any(|r| was_there(r.seq) && is_later(r));
+            records.retain(|record| !is_later(record));
+            if was_set_back {
+                Err("the clock was set back".to_string())
+            } else {
+                left(&records, asked).map_err(str::to_string)
+            }
         }
         Err(ReadChatError::NotFound) => Err("it is gone".to_string()),
         Err(ReadChatError::Failed(error)) => Err(error),
