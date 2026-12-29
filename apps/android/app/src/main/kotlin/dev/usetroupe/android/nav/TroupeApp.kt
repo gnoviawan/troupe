@@ -119,18 +119,20 @@ fun TroupeApp(
     CompositionLocalProvider(LocalToastFloor provides remember { ToastFloor() }, LocalProjectLooks provides looks) {
         Box(Modifier.fillMaxSize()) {
             val motion = rememberNavMotion()
-            NavDisplay(
-                backStack = visible,
-                entryDecorators = rememberScreenDecorators(),
-                transitionSpec = motion.change,
-                popTransitionSpec = motion.change,
-                predictivePopTransitionSpec = motion.swipeBack,
-                onBack = {
-                    motion.onBack()
-                    if (!nav.back(gate)) onExit()
-                },
-                entryProvider = { route -> routeEntry(route) { Page(app, route) } },
-            )
+            OwnLocals {
+                NavDisplay(
+                    backStack = visible,
+                    entryDecorators = rememberScreenDecorators(),
+                    transitionSpec = motion.change,
+                    popTransitionSpec = motion.change,
+                    predictivePopTransitionSpec = motion.swipeBack,
+                    onBack = {
+                        motion.onBack()
+                        if (!nav.back(gate)) onExit()
+                    },
+                    entryProvider = { route -> routeEntry(route) { Page(app, route) } },
+                )
+            }
             if (gate == Gate.Shell) {
                 ShellCover(app, covering = top?.inWorkspace == true)
                 val shell by vms.shell.state.collectAsStateWithLifecycle()
