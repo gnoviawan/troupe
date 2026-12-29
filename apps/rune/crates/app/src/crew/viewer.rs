@@ -542,7 +542,9 @@ impl State {
 
     fn view_picture(&mut self, file: Handed) {
         let Some(place) = file.places.first().cloned() else { return };
-        if let Some(store) = &self.session.chat.images {
+        // The files of a request never change under their ids, and are gone once it is answered.
+        let is_asked = matches!(Source::of_key(&place), Some(Source::Asked { .. }));
+        if let Some(store) = self.session.chat.images.as_ref().filter(|_| !is_asked) {
             store.read_anew(&place);
         }
         let image = ChatImage { name: file.name.clone(), source: ImageSource::File(place) };

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
 use crate::State;
+use crate::crew::approvals::with_files;
 use crate::sync::Pending;
 
 impl State {
@@ -18,7 +19,10 @@ impl State {
         let (kind, payload) = match &answer {
             Answer::Permission { pending, option_id } => (
                 WsRequestType::RespondPermission,
-                json!({ "agentId": agent_id, "requestId": pending.request_id, "optionId": option_id }),
+                with_files(
+                    json!({ "agentId": agent_id, "requestId": pending.request_id, "optionId": option_id }),
+                    self.crew_files_answered(&pending.request_id),
+                ),
             ),
             Answer::Question { pending, values } => (
                 WsRequestType::AnswerQuestion,
@@ -39,7 +43,7 @@ impl State {
         log::warn!("[chat] an answer was refused: {}: {}", e.code, e.message);
         let resolved = e.code == "already_resolved";
         let is_permission = matches!(&answer, Answer::Permission { .. });
-        // The link dropped with it, and the crew's card says that the host may have it.
+        // The crew's card says what became of it.
         let mut on_a_card = false;
         if let Answer::Permission { pending, .. } = &answer {
             on_a_card = self.crew_answer_refused(&pending.request_id, &e);
