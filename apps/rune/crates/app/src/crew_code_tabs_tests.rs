@@ -254,6 +254,50 @@ fn the_scenes_of_the_tabs_draw_on_a_desktop_and_a_phone() {
     }
 }
 
+#[test]
+fn a_page_in_a_narrow_pane_has_the_margins_of_a_phone() {
+    // Half of this window is a pane of some 360 px.
+    const SPLIT: (f32, f32) = (1024.0, 768.0);
+    let activity = |s: &mut State| crew::code_activity_narrow_scene(s);
+    let beside = |s: &mut State, open: fn(&mut State)| {
+        crew::code_approval_scene(s);
+        open(s);
+        crew::activity_beside(s);
+    };
+    let home = |s: &mut State| beside(s, |s| s.open_crew_home());
+    let about = |s: &mut State| beside(s, |s| s.open_about_here("mia"));
+    let hire = |s: &mut State| beside(s, |s| s.open_code_hire(Start::Job));
+    let group = |s: &mut State| {
+        beside(s, |s| {
+            crew::group_about_scene(s);
+            s.crew.mode = WorkspaceMode::Code;
+            s.open_group_here("shop-team");
+            s.open_group_about("shop-team");
+        });
+    };
+    let pages: [(&str, &dyn Fn(&mut State), &str, &str); 5] = [
+        ("Activity", &activity, "crew-activity-body", "crew-activity-filters"),
+        ("home", &home, "crew-home-body", "code-crew-home-about"),
+        ("a teammate", &about, "crew-about-body", "crew-about-top"),
+        ("a group's settings", &group, "crew-group-tab-shop-team", "crew-group-members"),
+        ("the hire form", &hire, "crew-hire-body", "crew-start"),
+    ];
+    for (name, open, pane, first) in pages {
+        let mut s = State::default();
+        open(&mut s);
+        let mut rt = runtime_with(s, SPLIT);
+        rt.settle_all();
+        let (pane, first) = (info(&rt, pane).rect, info(&rt, first).rect);
+        assert!(pane[2] < 560.0, "{name} has a narrow pane: {pane:?}");
+        assert!((first[0] - pane[0] - 16.0).abs() < 1.0, "{name}: {first:?} in {pane:?}");
+    }
+    // The filters scroll in the page and are not cut by its edge.
+    let mut rt = runtime_with(scene(crew::code_activity_narrow_scene), SPLIT);
+    rt.settle_all();
+    let (pane, show) = (info(&rt, "crew-activity-body").rect, info(&rt, "crew-activity-filters-scroll").rect);
+    assert!(show[0] + show[2] <= pane[0] + pane[2] - 15.0, "{show:?} in {pane:?}");
+}
+
 /// Crew's page on a window tall enough to show all of it.
 fn home() -> Runtime<State> {
     let mut rt = runtime_with(scene(crew::code_home_scene), (1440.0, 1800.0));

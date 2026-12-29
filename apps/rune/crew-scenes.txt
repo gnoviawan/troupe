@@ -6,6 +6,7 @@ code-crew-about-from-home
 code-crew-about-initiative 1440x1200 390x844
 code-crew-about-skills
 code-crew-activity
+code-crew-activity-narrow 1024x768
 code-crew-activity-told
 code-crew-apart
 code-crew-apart-open

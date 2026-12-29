@@ -15,7 +15,7 @@ use ui::ButtonVariant;
 
 use super::activity_rows;
 use super::handoffs::Of;
-use super::page::Page;
+use super::page::{self, Page};
 use super::rail_marks::member_waiting;
 use super::routine_parts::{choices, hand_offs_failed, picker, read_failed, runs_failed};
 use super::routines::RunsOf;
@@ -37,7 +37,7 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     let no_routines = routines.list.status == Status::Unsupported;
     if no_routines && approvals.unsupported {
         let empty = older(t, "crew-activity-unsupported", "Update it to see what your crew did.", phone);
-        return frame(t, "crew-activity", "Activity", None, vec![empty], phone, GAP);
+        return frame(s, "crew-activity", "Activity", None, vec![empty], phone, GAP);
     }
     // A member who left since takes their filter with them.
     let whose = s.crew_ui.feeds.member.as_deref().filter(|id| s.crew.members.iter().any(|m| m.id == *id));
@@ -139,7 +139,7 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     let found = col().key("crew-activity-found").w_full().gap(GAP).children(body);
     let another = ui::workspace::swapped("crew-activity-found", format!("{filter:?} {whose:?} {query}"));
     let found = if another { found.instant_changes() } else { found };
-    frame(t, "crew-activity", "Activity", None, vec![bar, found], phone, GAP)
+    frame(s, "crew-activity", "Activity", None, vec![bar, found], phone, GAP)
 }
 
 /// "Needs you" without a request. A chat can wait for the user with something that is no request,
@@ -177,8 +177,8 @@ fn segments(t: &'static Tokens, rows: &[Row], filters: &[Filter], filter: Filter
     out.build(t, "crew-activity-filter", false, move |s: &mut State, n| s.crew_ui.feeds.filter = picks[n])
 }
 
-/// The search, what to show, and whose it is: one line, or on a phone the segments under the other
-/// two on a line of their own that scrolls sideways.
+/// The search, what to show, and whose it is: one line, or on a phone and in a narrow pane the segments
+/// under the other two on a line of their own that scrolls sideways.
 fn filters_bar(s: &State, t: &'static Tokens, show: El, whose: Option<&str>, phone: bool, layer: &mut Vec<El>) -> El {
     let search = ui::settings::filter_tall(
         t,
@@ -192,7 +192,7 @@ fn filters_bar(s: &State, t: &'static Tokens, show: El, whose: Option<&str>, pho
         |e| e.on_press(|s: &mut State| s.crew_ui.feeds.activity.search = TextEdit::default()),
     );
     let select = member_picker(s, t, whose, phone, layer);
-    if phone {
+    if phone || page::is_narrow(s.crew_ui.pane_width.get()) {
         let first = row().w_full().gap(8.0).items_center().child(search.grow(1.0)).children(select.map(|e| e.max_w(132.0)));
         let show = row().key("crew-activity-filters-scroll").w_full().scroll_x().scroll_edge_fade(16.0).child(show);
         return col().key("crew-activity-filters").w_full().gap(8.0).child(first).child(show);

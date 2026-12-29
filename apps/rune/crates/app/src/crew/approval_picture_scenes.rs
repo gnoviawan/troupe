@@ -4,7 +4,6 @@
 use std::sync::Arc;
 
 use model::crew_sources::Source;
-use model::workspace::{CrewTab, Direction, Event, Tab};
 use serde_json::{Value, json};
 use ui::viewers::PdfDoc;
 
@@ -176,8 +175,5 @@ pub fn group_scene(s: &mut State) {
 pub fn panel_scene(s: &mut State) {
     super::code_tab_scenes::in_code(s, picture_scene);
     s.show_home_chat_in_code("crew-mia");
-    let pane = s.session.workspace.tree().active_pane_id.clone();
-    let page = CrewTab::Activity;
-    let beside = Tab::CrewPage { id: page.tab_id().to_owned(), page };
-    s.session.workspace.step(Event::SplitPane(pane, Direction::Horizontal, beside, None, None));
+    super::code_tab_scenes::activity_beside(s);
 }

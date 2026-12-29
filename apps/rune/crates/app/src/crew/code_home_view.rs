@@ -38,10 +38,11 @@ const APART: f32 = 14.0;
 
 pub(super) fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
     let width = s.crew_ui.pane_width.get();
-    let (side, top, max) = match (phone, s.crew.members.is_empty()) {
-        (true, _) => (16.0, 16.0, f32::MAX),
-        (false, true) => (SIDE, 56.0, 960.0),
-        (false, false) => (SIDE, 28.0, 1120.0),
+    let side = super::page::side(s, phone, SIDE);
+    let (top, max) = match (phone, s.crew.members.is_empty()) {
+        (true, _) => (16.0, f32::MAX),
+        (false, true) => (56.0, 960.0),
+        (false, false) => (28.0, 1120.0),
     };
     let body = if let Some(reason) = &s.crew.unavailable {
         member_view::unavailable(t, reason, phone)

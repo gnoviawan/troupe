@@ -1,7 +1,7 @@
 //! Snapshot scenes for Crew's pages as tabs in Code, and what the folded section still says.
 
 use model::crew::{CrewPage, WorkspaceMode};
-use model::workspace::CrewTab;
+use model::workspace::{CrewTab, Direction, Event, Tab};
 
 use super::about_state::AboutTab;
 use super::code_rail::FromCode;
@@ -51,6 +51,21 @@ pub fn code_activity_scene(s: &mut State) {
     in_code(s, schedule_scenes::activity_scene);
     s.open_crew_home();
     s.open_code_page(CrewTab::Activity);
+}
+
+/// `--scene code-crew-activity-narrow`: the same in one of two panes.
+pub fn code_activity_narrow_scene(s: &mut State) {
+    in_code(s, schedule_scenes::activity_scene);
+    s.show_home_chat_in_code("crew-raka");
+    activity_beside(s);
+}
+
+/// Splits the pane in front, with Activity in the other half.
+pub fn activity_beside(s: &mut State) {
+    let pane = s.session.workspace.tree().active_pane_id.clone();
+    let page = CrewTab::Activity;
+    let beside = Tab::CrewPage { id: page.tab_id().to_owned(), page };
+    s.session.workspace.step(Event::SplitPane(pane, Direction::Horizontal, beside, None, None));
 }
 
 /// `--scene code-crew-chat-apps`: Mia's chat in Code, whose card counts the apps she may use.

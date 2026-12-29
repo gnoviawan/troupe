@@ -28,6 +28,7 @@ pub(super) fn page(s: &State, t: &'static Tokens) -> El {
     let e = s.crew_ui.editor.as_ref().expect("hire page");
     let width = s.crew_ui.pane_width.get();
     let stacked = width < STACKED;
+    let side = super::page::side(s, false, PAD);
     let locked = editor::locked(s);
     let rule = |group: El| group.border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border);
     let list = (e.start == Start::Profile)
@@ -42,14 +43,14 @@ pub(super) fn page(s: &State, t: &'static Tokens) -> El {
         .child(group(t, "Can use", None, stacked, can_use(s, t, locked)));
     let body = row()
         .w_full()
-        .px(PAD)
+        .px(side)
         .pt(8.0)
         .pb(PAD)
         .gap(28.0)
         .items_start()
         .child(form)
         .children((width >= WITH_ASIDE).then(|| aside(s, t, e)));
-    let problems = editor::problems(s, t, false).map(|words| col().w_full().px(PAD).pt(16.0).child(words));
+    let problems = editor::problems(s, t, false).map(|words| col().w_full().px(side).pt(16.0).child(words));
     col()
         .key("crew-hire-dialog")
         .role("form")
@@ -86,7 +87,7 @@ fn bar(s: &State, t: &'static Tokens, e: &Editor) -> El {
         .key("code-hire-bar")
         .w_full()
         .h(52.0)
-        .px(24.0)
+        .px(super::page::side(s, false, 24.0))
         .gap(10.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)

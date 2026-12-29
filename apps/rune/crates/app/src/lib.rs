@@ -2309,6 +2309,7 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-routine", crew::code_routine_scene),
             ("crew-apps-from-code", crew::apps_from_code_scene),
             ("code-crew-activity", crew::code_activity_scene),
+            ("code-crew-activity-narrow", crew::code_activity_narrow_scene),
             ("code-crew-activity-told", crew::code_activity_told_scene),
             ("code-crew-approval", crew::code_approval_scene),
             ("code-crew-folded", crew::code_folded_scene),
