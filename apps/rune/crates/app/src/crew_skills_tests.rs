@@ -191,6 +191,15 @@ fn an_open_skill_is_not_called_deleted_when_the_list_cannot_be_read() {
     assert!(!tells(&rt, "is deleted"));
 }
 
+#[test]
+fn the_line_about_an_older_troupe_is_whole_on_a_phone() {
+    let rt = drawn(crew::about_skills_older_scene, (320.0, 844.0));
+    let title = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Your computer has an older Troupe")).expect("the line");
+    let button = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-about-skills-retry")).expect("the button");
+    assert!(title.rect[3] >= 40.0, "it takes a second line");
+    assert!(title.rect[0] + title.rect[2] <= button.rect[0]);
+}
+
 /// The picture of the whole tab has skills in it too, and not a page that still loads.
 #[test]
 fn the_tab_of_abilities_shows_the_skills_between_apps_and_teammates() {

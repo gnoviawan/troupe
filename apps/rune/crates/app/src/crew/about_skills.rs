@@ -34,7 +34,16 @@ pub(super) fn section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: 
         ),
         Status::Unsupported => rows.push(
             shell("crew-about-skills-older", phone)
-                .child(words(t, "Your computer has an older Troupe", &format!("Update it to teach {} skills.", m.name), phone))
+                .child(
+                    col()
+                        .key("words")
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        // Beside the button a phone has no room for it on one line.
+                        .child(title(t, "Your computer has an older Troupe", phone).max_lines(3))
+                        .child(detail(t, &format!("Update it to teach {} skills.", m.name), phone)),
+                )
                 .child(again("Check again")),
         ),
         // They are there, so nothing here says that there are none.
