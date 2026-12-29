@@ -2,20 +2,18 @@ package dev.usetroupe.android.core.design
 
 import android.content.Context
 import android.util.LruCache
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
-import com.caverock.androidsvg.RenderOptions
 import com.caverock.androidsvg.SVG
 import org.json.JSONArray
 import org.json.JSONObject
@@ -154,7 +152,7 @@ internal fun sanitizeAgentSvg(svg: String): String? {
  * `currentColor` becomes the brand colour for this theme, else [tint]; a gradient brand fills
  * every path from a bottom-left to top-right gradient.
  */
-private fun paint(svg: String, brand: AgentBrand?, dark: Boolean, tint: Color): String {
+internal fun paint(svg: String, brand: AgentBrand?, dark: Boolean, tint: Color): String {
     val color = brand?.let { if (dark) it.dark else it.light } ?: hex(tint)
     val coloured = svg.replace(Regex(CURRENT_COLOR, RegexOption.IGNORE_CASE), color)
     val stops = brand?.let { if (dark) it.gradientDark else it.gradientLight } ?: return coloured
@@ -190,30 +188,40 @@ fun AgentLogo(
     val context = LocalContext.current
     val dark = TroupeTheme.colors.isDark
     val ink = tint.copy(alpha = 1f)
+    val px = with(LocalDensity.current) { size.roundToPx() }
     val logo = remember(spec, dark, ink, context) {
         val key = Triple(spec, dark, ink)
         readLogos[key] ?: readLogo(context, spec, dark, ink).also { readLogos.put(key, it) }
     }
-    val svg = logo.svg
-    if (svg == null) {
+    val image = remember(logo, px) { logo.picture(px) }
+    if (image == null) {
         placeholder()
         return
     }
-    Canvas(modifier.size(size).alpha(if (logo.tinted) tint.alpha else 1f)) {
-        drawIntoCanvas { canvas ->
-            svg.renderToCanvas(canvas.nativeCanvas, RenderOptions().viewPort(0f, 0f, this.size.width, this.size.height))
-        }
-    }
+    Image(image, contentDescription = null, modifier = modifier.size(size), alpha = if (logo.tinted) tint.alpha else 1f)
 }
 
 /** A logo ready to draw; [svg] is null when there is none or it cannot be read. */
-private class ReadLogo(val svg: SVG?, val tinted: Boolean)
+private class ReadLogo(private val svg: SVG?, val tinted: Boolean) {
+    private val pictures = HashMap<Int, ImageBitmap>()
+    private var failures = 0
 
-/** Every row of a chat list has a logo, and a list has few agents: each one is read once. Only the main thread asks. */
-private val readLogos = LruCache<Triple<AgentLogoSpec, Boolean, Color>, ReadLogo>(32)
+    /** Drawn once for each size. It may fail once, since the phone may only have been busy: a file without an end costs its time in each try. */
+    fun picture(px: Int): ImageBitmap? {
+        pictures[px]?.let { return it }
+        if (svg == null || failures == 2) return null
+        return svg.draw(px).also { if (it == null) failures++ else pictures[px] = it }
+    }
+}
+
+/**
+ * Every row of a chat list has a logo, and a list has few agents: each one is read once, and drawn once for each
+ * size. As shapes it would be drawn again in each frame of a moving page, and a [tinted][ReadLogo.tinted] one, whose
+ * shapes can overlap, in a buffer of its own to fade it. Only the main thread asks.
+ */
+private val readLogos = LruCache<Triple<AgentLogoSpec, Boolean, Color>, ReadLogo>(64)
 
 private fun readLogo(context: Context, spec: AgentLogoSpec, dark: Boolean, ink: Color): ReadLogo {
     val (text, brand) = AgentLogoCatalog.get(context).resolve(spec) ?: return ReadLogo(null, tinted = false)
-    val svg = runCatching { SVG.getFromString(paint(text, brand, dark, ink)).scalable() }.getOrNull()
-    return ReadLogo(svg, tinted = brand == null && text.contains(CURRENT_COLOR, ignoreCase = true))
+    return ReadLogo(readSvg(paint(text, brand, dark, ink)), tinted = brand == null && text.contains(CURRENT_COLOR, ignoreCase = true))
 }
