@@ -21,6 +21,7 @@ use super::post::{host_agent, paused, start, OwnedResolver, StartError, Turn};
 use super::store::CrewStore;
 use super::turns::escape_troupe_tags;
 use crate::acp::config::AgentConfig;
+use crate::acp::provider_errors::{is_in_circles, WENT_IN_CIRCLES};
 use crate::acp::AcpManager;
 use crate::automation::engine::{
     GroupPost, LookRule, Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn,
@@ -213,6 +214,9 @@ impl HostMemberChats {
                 summary: self.summary(&chat_id, turn_id).await,
                 chat_id,
             }),
+            Ok(Err(error)) if is_in_circles(&error) => {
+                Err(RoutinePostError::Unavailable(WENT_IN_CIRCLES))
+            }
             Ok(Err(_)) | Err(_) => Err(RoutinePostError::Unavailable("turn_failed")),
         }
     }

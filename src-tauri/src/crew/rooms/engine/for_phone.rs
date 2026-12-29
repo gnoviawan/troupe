@@ -14,6 +14,7 @@ use super::in_chat::before_edit;
 use super::works_after::LIMIT_IS_TOLD;
 use super::{now, RoomsEngine, Turn, TurnState};
 use crate::acp::host_mcp::chat_reader::talks;
+use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::crew::asking::CannotAsk;
 use crate::crew::from_phone::is_from_phone;
 use crate::crew::made::TurnsOf;
@@ -35,6 +36,8 @@ pub(crate) enum PhoneEnd {
     Stopped,
     /// The host goes down. The next start says so.
     HostStopped,
+    /// Troupe stopped it: the member did the same step again and again.
+    InCircles,
     Failed,
 }
 
@@ -99,6 +102,7 @@ pub(crate) enum WhyNot {
     Gone,
     WaitedTooLong,
     AtLimit(Option<u64>),
+    InCircles,
     Other,
 }
 
@@ -344,6 +348,7 @@ impl RoomsEngine {
             CannotAsk::REASON => return WhyNot::CannotAsk,
             "member_gone" | "not_in_group" => return WhyNot::Gone,
             "waited_too_long" | "no_free_place" => return WhyNot::WaitedTooLong,
+            WENT_IN_CIRCLES => return WhyNot::InCircles,
             _ => {}
         }
         let limit = turn.chat_id.as_deref().map(|chat| self.limit_of(chat));

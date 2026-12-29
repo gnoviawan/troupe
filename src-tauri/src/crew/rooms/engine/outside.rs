@@ -13,6 +13,7 @@ use std::future::Future;
 use super::in_chat::{AsksFor, WorkFor};
 use super::{hire, log_turn, now, target, RoomsEngine, Turn};
 use crate::acp::orchestrator::SubagentApprovals;
+use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::crew::place::Place;
 use crate::crew::rooms::installed;
 use crate::crew::rooms::model::{Cause, End, TurnState, OWN_HOP_CAP};
@@ -122,6 +123,10 @@ impl RoomsEngine {
                 how: How::Cancelled,
                 ..
             }) => End::Stopped,
+            Some(Over {
+                how: How::InCircles,
+                ..
+            }) => End::Failed(WENT_IN_CIRCLES),
             _ if self.is_shutting_down() => End::Failed("host_stopped"),
             _ => End::Failed("turn_failed"),
         };
@@ -171,7 +176,7 @@ pub(crate) fn own_work_in(
         match how? {
             How::Done => Some(false),
             How::Cancelled => Some(true),
-            How::Failed | How::MoveFailed => None,
+            How::Failed | How::InCircles | How::MoveFailed => None,
         }
     }
 }

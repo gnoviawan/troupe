@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use super::{hire, log_turn, now, Outcome, RoomsEngine, Tried};
+use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::crew::rooms::installed;
 use crate::crew::rooms::model::{turn_of_chat_turn, End, Target};
 use crate::crew::rooms::sink::{EndedLate, How, LateWork};
@@ -115,6 +116,7 @@ impl RoomsEngine {
             How::Cancelled => End::Stopped,
             How::Failed if self.is_shutting_down() => End::Failed("host_stopped"),
             How::Failed => End::Failed("turn_failed"),
+            How::InCircles => End::Failed(WENT_IN_CIRCLES),
             How::MoveFailed => End::Failed(super::moves::MOVE_FAILED),
         };
         self.end_entry(entry, end);

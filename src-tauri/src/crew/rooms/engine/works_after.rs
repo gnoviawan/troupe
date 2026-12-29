@@ -173,6 +173,7 @@ impl RoomsEngine {
             end: match how {
                 TurnEnd::Failed | TurnEnd::CutOff { .. } => End::Failed,
                 TurnEnd::AiLimit { .. } => End::AtLimit,
+                TurnEnd::InCircles => End::InCircles,
                 _ => End::Well,
             },
         };

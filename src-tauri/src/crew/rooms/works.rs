@@ -30,7 +30,7 @@ pub use changes::{Press, WorkError};
 pub use decide::{counts_after, decide, Step, Telling, TurnEnd};
 pub(super) use left::{left, Left};
 pub(super) use opened::Opened;
-pub(in crate::crew) use opened::{names_of, repeats};
+pub(in crate::crew) use opened::{is_hosts_own, names_of, repeats};
 pub(in crate::crew) use proofs::{also_named, file_in, in_home};
 pub(super) use proofs::{Judged, Look};
 pub(super) use told::find;
@@ -147,6 +147,10 @@ pub struct Work {
     /// The host stopped in the middle of the last turn that counted.
     #[serde(default)]
     pub was_cut_off: bool,
+    /// Troupe stopped the last turn that counted, because the member did the same
+    /// step again and again.
+    #[serde(default)]
+    pub in_circles: bool,
     /// The last round ended without a word about the job.
     #[serde(default)]
     pub was_silent: bool,
@@ -359,6 +363,7 @@ impl Work {
             self.was_silent = self.wish.is_none() && how == TurnEnd::Finished;
         }
         self.was_cut_off = matches!(how, TurnEnd::CutOff { .. });
+        self.in_circles = how == TurnEnd::InCircles;
         self.before = self.parts.clone();
         let said = self.said.take();
         self.rest(CrewWorkState::Working, None, now);
@@ -444,6 +449,7 @@ impl Work {
             state: self.state,
             phase: self.phase,
             why: self.why,
+            in_circles: self.in_circles && self.why == Some(CrewWorkWhy::Stuck),
             said: self.said.clone(),
             words: self.words.clone(),
             rounds: self.rounds,

@@ -22,6 +22,7 @@ use super::works_after::{begins_at, LIMIT_IS_TOLD};
 use super::{log_turn, now, target, RoomsEngine, Scope, ROUND};
 use crate::acp::chat_turn::live_owner;
 use crate::acp::config::SessionId;
+use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::crew::post::is_paused;
 use crate::crew::rooms::model::{chat_turn_id, is_engine_turn, End, Turn, TurnState, OWN_HOP_CAP};
 use crate::crew::rooms::sink::{EndedWork, How};
@@ -67,6 +68,7 @@ impl RoomsEngine {
             let how = match ended.how {
                 _ if is_stop => TurnEnd::Stopped,
                 _ if ended.at_limit.is_some() => TurnEnd::AiLimit { until: None },
+                How::InCircles => TurnEnd::InCircles,
                 How::Failed | How::MoveFailed => TurnEnd::Failed,
                 How::Done | How::Cancelled => TurnEnd::Finished,
             };
@@ -150,9 +152,11 @@ impl RoomsEngine {
         let end = match (how, state) {
             (Some(How::Done), _) | (None, Some(TurnState::Done)) => TurnEnd::Finished,
             (Some(How::Cancelled), _) | (None, Some(TurnState::Stopped)) => TurnEnd::Stopped,
+            (Some(How::InCircles), _) => TurnEnd::InCircles,
             (Some(How::Failed | How::MoveFailed), _) => TurnEnd::Failed,
             (None, None) => CUT_OFF,
             (None, Some(_)) if matches!(reason, Some("host_stopped" | STILL_WORKING)) => CUT_OFF,
+            (None, Some(_)) if reason == Some(WENT_IN_CIRCLES) => TurnEnd::InCircles,
             (None, Some(_)) => TurnEnd::Failed,
         };
         // The limit also stops the rounds that wait.

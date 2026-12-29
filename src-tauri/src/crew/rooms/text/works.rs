@@ -36,6 +36,10 @@ const CUT_OFF: &str =
 const BROKE_OFF: &str =
     "The last round broke off with an error. Look first at what you already did, and do not do it \
      twice.";
+const IN_CIRCLES: &str =
+    "Troupe stopped the last round, because you did the same step again and again and got the same \
+     answer each time. Do that step another way now, or leave it and say so. Look first at what you \
+     already did, and do not do it twice.";
 const NO_REPORT: &str =
     "You ended the last round without calling crew_until_done. Without that call Troupe does not \
      know what is done.";
@@ -111,10 +115,12 @@ fn round_with(round: &Round, max_proof: usize) -> String {
     if !is_last_look {
         lines.push(DO_THE_OPEN_PARTS.to_string());
     }
+    let broke_off = !round.was_cut_off && !work.in_circles && work.counts.failed > 0;
     let told = [
         (user_wrote(work), USER_WROTE),
         (round.was_cut_off, CUT_OFF),
-        (!round.was_cut_off && work.counts.failed > 0, BROKE_OFF),
+        (work.in_circles, IN_CIRCLES),
+        (broke_off, BROKE_OFF),
         (work.was_silent, NO_REPORT),
         (is_last_look, LAST_LOOK),
         (!is_last_look && work.rounds >= work.rounds_max, LAST_ROUND),

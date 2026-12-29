@@ -10,7 +10,8 @@ use super::{told, Counts, LastLook, Wish, Work, MAX_LATE_MS};
 const MAX_STUCK: u32 = 3;
 /// Times a member may wait without a newly done part.
 const MAX_LOOKS: u32 = 6;
-/// The failed round in a row at which the job halts.
+/// The failed round in a row at which the job halts. One in which the member
+/// went in circles is one too.
 const MAX_FAILED: u32 = 2;
 const MINUTE_MS: u64 = 60 * 1000;
 const MIN_WAIT_MS: u64 = 15 * MINUTE_MS;
@@ -25,6 +26,8 @@ pub enum TurnEnd {
     /// It is still open and waits for a yes or an answer of the person.
     NeedsYou,
     Failed,
+    /// Troupe stopped it: the member did the same step again and again.
+    InCircles,
     /// The AI's limit is reached. `until` when it is known to pass, and the
     /// chat then goes on by itself.
     AiLimit {
@@ -127,7 +130,8 @@ pub fn decide(work: &Work, how: TurnEnd, now: u64) -> Step {
     }
     match how {
         TurnEnd::Failed if counts.failed >= MAX_FAILED => return Step::Halt(CrewWorkWhy::Failed),
-        TurnEnd::Failed => {
+        TurnEnd::InCircles if counts.failed >= MAX_FAILED => return Step::Halt(CrewWorkWhy::Stuck),
+        TurnEnd::Failed | TurnEnd::InCircles => {
             return Step::Again {
                 at: now.saturating_add(MINUTE_MS),
             }
@@ -197,7 +201,7 @@ pub fn counts_after(work: &Work, how: TurnEnd) -> Counts {
                 counts.failed = 0;
             }
         }
-        TurnEnd::Failed if is_round => counts.failed += 1,
+        TurnEnd::Failed | TurnEnd::InCircles if is_round => counts.failed += 1,
         // Only errors in a row are the same round again.
         _ if is_round => counts.failed = 0,
         _ => {}

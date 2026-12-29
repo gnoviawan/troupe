@@ -1,6 +1,7 @@
 //! What the crew says in the messenger by itself.
 
 use chrono::{DateTime, Local, TimeZone};
+use troupe_crew_words::notices;
 
 use super::routing::Nobody;
 use super::{Command, Unreadable};
@@ -130,6 +131,11 @@ pub(super) fn did_not_work(who: &str) -> String {
 
 pub(super) fn did_not_work_in(group: &str) -> String {
     format!("That didn't work. Look at {group} in Troupe.")
+}
+
+/// `who` did the same step again and again, and Troupe stopped it.
+pub(super) fn went_in_circles(who: &str) -> String {
+    notices::in_circles(who).shown
 }
 
 /// The AI of `who` can't ask first, and has to in a turn from here.

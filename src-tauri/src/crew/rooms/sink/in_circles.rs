@@ -1,0 +1,21 @@
+//! The steps of the members' turns, for a member that goes in circles
+//! ([`crate::crew::circles`]).
+
+use super::RoomsSink;
+use crate::web::sink::AcpEvent;
+
+impl RoomsSink {
+    pub(super) fn hears_steps(&self, chat: &str, event: &AcpEvent) {
+        let is_members = || {
+            let engine = self.engine();
+            engine.is_some_and(|engine| engine.is_member_chat(chat))
+        };
+        let has_helper = || !self.helpers_of(chat).is_empty();
+        if !self.circles.hears(chat, event, is_members, has_helper) {
+            return;
+        }
+        if let Some(engine) = self.engine() {
+            engine.stop_in_circles(chat);
+        }
+    }
+}

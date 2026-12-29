@@ -68,6 +68,7 @@ pub(super) fn words_in(
 fn of_turn(crew: &CrewStore, name: &str, chat: &str, event: &Event) -> Words {
     match event.end {
         End::AtLimit => return Words::Are(notices::at_limit(name)),
+        End::InCircles => return Words::Are(notices::in_circles(name)),
         End::Failed => return Words::Are(notices::failed(name)),
         End::Well => {}
     }
