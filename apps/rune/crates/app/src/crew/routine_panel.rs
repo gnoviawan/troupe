@@ -52,7 +52,7 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
         .page(if touch { 0.0 } else { rail }, ui::shell::TOP_ROW)
         .child(about(s, t, routine, member, touch))
         .child(asleep(s, t, routine, touch, menus))
-        .child(last_runs(s, t, routine, member, touch))
+        .child(recent_runs(s, t, routine, member, touch))
         .footer(
             small_button(t, remove, touch)
                 .key("crew-routine-panel-delete")
@@ -245,14 +245,14 @@ fn asleep(s: &State, t: &'static Tokens, routine: &CrewRoutine, touch: bool, men
     )
 }
 
-fn last_runs(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMemberView, touch: bool) -> El {
+fn recent_runs(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMemberView, touch: bool) -> El {
     let out = col()
         .key("crew-routine-panel-runs")
         .w_full()
         .px(20.0)
         .py(16.0)
         .gap(10.0)
-        .child(heading(t, "Last runs", touch));
+        .child(heading(t, "Recent runs", touch));
     let runs = s.crew_ui.routines.runs(&RunsOf::Routine(routine.id.clone()));
     let failed = runs.is_some_and(|runs| runs.failed).then(|| {
         runs_failed(t, "crew-routine-panel-runs-failed", RunsOf::Routine(routine.id.clone()), touch)
