@@ -392,17 +392,13 @@ export async function openMenu(key, menu) {
   }
 }
 
-export async function fillHireForm(name = 'Ana') {
+export async function fillHireForm(name = 'Ana', ai = 'Fake Longrun') {
   await typeInto('crew-hire-name', name)
   // One press on a job card writes the job, what they will do and the face.
   await clickKey('crew-job-Writer')
   await clickKey('crew-runs-on')
-  // The one installed agent is the fixture's fake.
-  const item = await poll(
-    'the fake agent menu item',
-    { text: 'Fake Longrun', role: 'menuitemradio' },
-    10_000
-  )
+  // The installed agents are the fixture's fakes.
+  const item = await poll('the fake agent menu item', { text: ai, role: 'menuitemradio' }, 10_000)
   await clickElement(item)
 }
 

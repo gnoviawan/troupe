@@ -40,6 +40,20 @@ A fifth server and app (four ports up) run `drive-crew-phone.mjs`. `fake-messeng
 
 The journey connects the phone and then has twelve parts: a message without a name, a question, a mail that is allowed on the phone (also when the line breaks right after the request and in the moment of Send), what has no yes there, a teammate who acts without asking, groups, a job and a routine, a server that was off with messages waiting, a contact that goes to another computer and a key that is refused, a quiet week after which the numbers begin anew, Stop and Disconnect, and a stranger who writes all the way through and gets nothing. `summary.md` has what stood on the phone under the pictures of each step.
 
+## What a teammate made
+
+A sixth server and app (five ports up) run `drive-crew-made.mjs`. What Bima makes is in `tests/e2e/fake-made-turns.ts`, by words of the message: real files in his own folder or in one that the person gave. Raka is asked for a file and a post by the second AI, which asks for permission as Codex does.
+
+What leaves the app is caught by stand-ins, and each part looks at what really arrived:
+
+- `posts-app.ts` is the app Posts. It notes a call as it comes in (`made/sent/asked.jsonl`), reads the picture four seconds later, and notes its SHA-256 (`posts.jsonl`). So the drive can change the file before the yes and after it.
+- `fake-portal.py` is the window that asks where to keep a file, on a session bus of its own. It keeps every copy in `made/saved/`.
+- A small `xdg-open`, first in the app's path, notes the address of a page. `made-web.mjs` opens that in the runner's own Chrome and Firefox, over WebDriver.
+
+`tests/e2e/hostile-page.txt` is the page that Bima makes. It asks a server of `made-web.mjs` for something in every way a page can, wants Troupe's own things, and leads its tab away. The same page without Troupe around it runs first, and must reach that server in all of those ways: only then does it say something that nothing comes when Troupe shows it.
+
+The journey has eight parts: an invoice (open, keep, changed, changed while it is open, another name, gone), pictures with a folder and a table, groups, a post with a picture that is swapped before the yes and after it, a post in Codex's shape, a folder of the person, the page, and the rows after an app restart.
+
 ## Artifacts
 
 The workflow always uploads `rune-crew-e2e-artifacts`:
@@ -53,6 +67,7 @@ The workflow always uploads `rune-crew-e2e-artifacts`:
 - `until-done-NN-*.png` and the same logs with `until-done-` before their names, from the third drive; its steps are appended to `summary.md` too.
 - `check-NN-*.png` and the same logs with `check-` before their names, from the fourth drive, and `check/sent/` with what the apps sent.
 - `phone-NN-*.png` and the same logs with `phone-` before their names, from the fifth drive, `phone-messenger.log`, and `phone/sent/`. A part that fails leaves `failure-phone-part-N-talk.json`, with all that the stand-in saw.
+- `made-NN-*.png` and the same logs with `made-` before their names, from the sixth drive, `made-chrome-page*.png` and `made-firefox-page*.png` from the browsers, `made-portal.log`, and `made/sent/`.
 - `failure-tree.json` and `failure-elements.txt` with the accessibility tree when a step fails (`failure-until-done-tree.json` and so on from the third drive).
 
 The app's data dir is not uploaded: it holds the run's throwaway device key.
@@ -75,7 +90,7 @@ VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1500x1200x2
 
 ## How to add a flow
 
-Every step of the main journey lives in `drive-crew.mjs`, one file, as a `step('name', async () => { ... })` block in run order. The helpers are in `drive-lib.mjs`, which the until-done, check and phone journeys use too:
+Every step of the main journey lives in `drive-crew.mjs`, one file, as a `step('name', async () => { ... })` block in run order. The helpers are in `drive-lib.mjs`, which the until-done, check, phone and made journeys use too:
 
 1. Drive with the helpers: `clickKey` for a keyed control (it clicks again while a row that is still moving covers the control), `typeInto` for a keyed field (it verifies the text landed), `keyPress` for a chord, `poll`/`pollGone` for an assertion, `snap` for the screenshot. The wire protocol is serde-tagged `cmd`: `tree`, `click` (by `key` or `x`/`y`), `type`, `key` (`name` + `mods`), `snap`. `tree` answers `{ elements: [...] }` where each element is `{ key, role, label, text, rect: [x, y, w, h], focused }`.
 2. Assert on stable keys and labels, never pixel positions. Crew keys are in `apps/rune/crates/app/src/crew/` (`crew-member-{id}`, `crew-hire-save`, `crew-mode-Simple`, ...); a chat composer's field and send are `composer-chat-{sessionId}-field`/`-send`.

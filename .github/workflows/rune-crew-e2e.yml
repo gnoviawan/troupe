@@ -14,6 +14,8 @@ on:
       - 'tests/e2e/fake-crew-turns.ts'
       - 'tests/e2e/fake-check-turns.ts'
       - 'tests/e2e/fake-phone-turns.ts'
+      - 'tests/e2e/fake-made-*.ts'
+      - 'tests/e2e/hostile-page.txt'
       - 'tests/e2e/seeded-server-args.ts'
   workflow_dispatch:
     inputs:
@@ -24,7 +26,7 @@ on:
       journey:
         description: Which journey to drive
         type: choice
-        options: [all, crew, first-run, until-done, check, phone]
+        options: [all, crew, first-run, until-done, check, phone, made]
         default: all
 
 permissions:
@@ -203,7 +205,10 @@ jobs:
             libxkbcommon-x11-0 \
             xvfb \
             xdotool \
-            xclip
+            xclip \
+            dbus \
+            python3-dbus \
+            python3-gi
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -258,6 +263,7 @@ jobs:
             ${{ runner.temp }}/rune-crew-e2e-artifacts/failure-*
             ${{ runner.temp }}/rune-crew-e2e-artifacts/check/sent/*.jsonl
             ${{ runner.temp }}/rune-crew-e2e-artifacts/phone/sent/*.jsonl
+            ${{ runner.temp }}/rune-crew-e2e-artifacts/made/sent/*.jsonl
             ${{ runner.temp }}/rune-crew-e2e-artifacts/app-logs/
             ${{ runner.temp }}/rune-crew-e2e-artifacts/server/server.log
           retention-days: 14
