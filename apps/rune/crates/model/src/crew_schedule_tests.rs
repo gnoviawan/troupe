@@ -288,3 +288,38 @@ fn daily_rows_go_by_the_time_of_day_and_those_that_run_often_come_last() {
     let often = rows[2];
     assert_eq!((often.ran, often.failed, often.last), (2, 1, Some(&runs[2])), "yesterday's does not count");
 }
+
+#[test]
+fn a_pause_counts_the_starts_it_skips() {
+    let now = 10 * DAY;
+    let until = now + 2 * DAY;
+    let nobody = |_: &str, _: i64| false;
+    let rows = [
+        routine("daily", &[now + HOUR, now + HOUR + DAY, now + HOUR + 2 * DAY]),
+        // The slot at the very end of the pause runs.
+        routine("weekly", &[until]),
+        off(routine("off", &[now + HOUR])),
+        proposed(routine("proposed", &[now + HOUR])),
+    ];
+    assert_eq!(skips(&list(&rows), now, until, nobody), Some(Skips { times: 2, least: false }));
+    assert_eq!(skips(&list(&rows), now, now + MINUTE, nobody), Some(Skips { times: 0, least: false }));
+    assert_eq!(skips(&list(&rows), now, until, |_, _| true), Some(Skips { times: 0, least: false }), "paused already");
+}
+
+#[test]
+fn a_pause_never_says_that_nothing_would_start_when_something_can() {
+    let now = 10 * DAY;
+    let nobody = |_: &str, _: i64| false;
+    let arrives = list(&[event("mail")]);
+    assert_eq!(skips(&arrives, now, now + DAY, nobody), None);
+    let both = list(&[event("mail"), routine("daily", &[now + HOUR])]);
+    assert_eq!(skips(&both, now, now + DAY, nobody), Some(Skips { times: 1, least: false }));
+    // Twenty slots are all the host lists of one routine.
+    let often: Vec<i64> = (1..=20).map(|n| now + n * HOUR).collect();
+    let often = list(&[routine("hourly", &often)]);
+    assert_eq!(skips(&often, now, now + 2 * DAY, nobody), Some(Skips { times: 20, least: true }));
+    assert_eq!(skips(&often, now, now + 10 * HOUR, nobody), Some(Skips { times: 9, least: false }));
+    // Nor does it list a slot more than a week ahead.
+    let later = list(&[routine("weekly", &[])]);
+    assert_eq!(skips(&later, now, now + 7 * DAY + HOUR, nobody), None);
+}

@@ -239,7 +239,9 @@ pub fn faces_done_scene(s: &mut State) {
 
 pub fn pause_scene(s: &mut State) {
     members_scene(s);
+    super::today_scenes::a_week(s);
     s.crew_ui.pause_all = true;
+    s.crew_ui.pause_for = super::pause::PauseFor::Monday;
 }
 pub fn paused_scene(s: &mut State) {
     members_scene(s);

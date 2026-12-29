@@ -72,6 +72,16 @@ pub(super) fn a_day(s: &mut State) {
     s.crew_ui.routines.fill(RunsOf::Today, &ran);
 }
 
+/// Two routines of Mia's on each of the next days.
+pub(super) fn a_week(s: &mut State) {
+    let daily = |id: &str, name: &str, cron: &str, hour: i64| {
+        let mut out = routine(id, "mia", name, cron, 0);
+        out["upcoming"] = json!((1..=6).map(|day| today(day * DAY + hour * HOUR)).collect::<Vec<i64>>());
+        out
+    };
+    show(s, vec![daily("sweep", "Morning inbox sweep", "0 7 * * *", 7), daily("orders", "Check the new orders", "0 16 * * *", 16)]);
+}
+
 /// Nothing planned and nothing done yet.
 pub(super) fn an_empty_day(s: &mut State) {
     show(s, Vec::new());

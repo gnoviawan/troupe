@@ -263,7 +263,7 @@ fn crews_page_pauses_the_crew_starts_a_group_and_lists_the_archived_ones() {
     let mut rt = home();
     tap_settled(&mut rt, "code-crew-home-more");
     tap_settled(&mut rt, "code-crew-home-menu-item1");
-    assert!(present(&rt, "crew-pause-tomorrow"), "it asks until when");
+    assert!(present(&rt, "crew-pause-for/0"), "it asks until when");
     tap_settled(&mut rt, "crew-pause-cancel");
 
     tap_settled(&mut rt, "code-crew-groups-archived");
