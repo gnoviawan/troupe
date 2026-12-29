@@ -97,12 +97,14 @@ impl ClaudeLimitHandle {
         })
     }
 
-    /// Continue the chat at `at`, or cancel its scheduled resume with `None`.
+    /// A person has the chat continue at `at`, or cancels its scheduled resume
+    /// with `None`. A job of a teammate does not go on by itself then either.
     pub async fn set_resume(
         &self,
         session_id: SessionId,
         at: Option<SystemTime>,
     ) -> Result<(), String> {
+        let cancelled = at.is_none().then(|| session_id.0.clone());
         let (reply, answer) = oneshot::channel();
         self.tx
             .send(Input::SetResume {
@@ -113,7 +115,11 @@ impl ClaudeLimitHandle {
             .map_err(|_| "the Claude limit supervisor is not running".to_string())?;
         answer
             .await
-            .map_err(|_| "the Claude limit supervisor stopped".to_string())?
+            .map_err(|_| "the Claude limit supervisor stopped".to_string())??;
+        if let Some(chat) = cancelled {
+            crate::crew::rooms::will_not_resume(&chat);
+        }
+        Ok(())
     }
 
     /// The supervisor was told that the chat reached a limit, and is not done

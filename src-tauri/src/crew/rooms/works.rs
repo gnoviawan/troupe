@@ -187,6 +187,12 @@ impl Work {
         self.state == CrewWorkState::Halted && self.why == Some(CrewWorkWhy::AiLimit)
     }
 
+    /// The limit of its AI is reached, and it goes on once that has passed.
+    #[must_use]
+    pub fn waits_for_limit(&self) -> bool {
+        self.state == CrewWorkState::Waiting && self.why == Some(CrewWorkWhy::AiLimit)
+    }
+
     /// The last round of it, or the turn that told of it when there is none.
     #[must_use]
     pub fn last_turn(&self) -> &str {

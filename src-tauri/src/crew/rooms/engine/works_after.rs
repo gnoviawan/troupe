@@ -97,6 +97,14 @@ pub(crate) fn tells_later(chat: &str) -> bool {
     installed().is_some_and(|rooms| rooms.tells_later(chat))
 }
 
+/// The person cancelled that `chat` goes on by itself after the limit of its AI.
+/// The host drops that for other reasons too, and then a job goes on.
+pub(crate) fn will_not_resume(chat: &str) {
+    if let Some(rooms) = installed() {
+        rooms.will_not_resume(chat);
+    }
+}
+
 /// When the next round of `work` may begin.
 pub(super) fn begins_at(work: &Work) -> Option<u64> {
     let is_limit = work.why == Some(CrewWorkWhy::AiLimit);
@@ -235,6 +243,18 @@ impl RoomsEngine {
                 Ok(())
             }
             None => self.work_hears(&work.id, limit),
+        }
+    }
+
+    fn will_not_resume(&self, chat: &str) {
+        let asks = self.store.open_works().map_err(WorkError::from);
+        let asks = asks.and_then(|works| {
+            let mut works = works.iter().filter(|work| work.chat_id == chat);
+            let waits = works.find(|work| work.waits_for_limit());
+            waits.map_or(Ok(()), |work| self.work_asks_after_limit(&work.id))
+        });
+        if let Err(error) = asks {
+            log::warn!("[crew-rooms] a work goes on after a limit by itself: {error}");
         }
     }
 

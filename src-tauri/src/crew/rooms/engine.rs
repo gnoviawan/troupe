@@ -56,7 +56,7 @@ pub use until_done::{Answered, Quote, UntilDone, UntilDoneError, UntilDonePart};
 mod works;
 pub(crate) use works::job_in;
 mod works_after;
-pub(crate) use works_after::tells_later;
+pub(crate) use works_after::{tells_later, will_not_resume};
 
 use super::files::stand_in;
 use super::live::{self, Live};
