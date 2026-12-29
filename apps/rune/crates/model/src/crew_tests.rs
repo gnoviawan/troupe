@@ -82,6 +82,7 @@ fn hydrate_restores_mode_and_place() {
         group_panel_closed: false,
         last_member: None,
         group_tabs: BTreeMap::new(),
+        messenger_put_away: None,
     });
     assert_eq!(state.mode, WorkspaceMode::Crew);
     assert_eq!(state.open_chat(), Some("mia"));
