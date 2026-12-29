@@ -28,7 +28,9 @@ fn a_heading_leads_to_the_text_under_it() {
 fn a_list_reads_as_a_sentence() {
     assert_eq!(first("I found three\n\n- Gayo\n- Toraja\n* Kintamani\n\nGayo is cheapest"), "I found three: Gayo; Toraja; Kintamani. Gayo is cheapest");
     assert_eq!(first("1. Call Bima.\n2. Send the offer."), "Call Bima. Send the offer.");
-    assert_eq!(first("- [ ] Rice\n- [x] Sugar"), "Rice; Sugar");
+    assert_eq!(first("The plan:\n- [ ] Invoice sent\n- [x] Rice ordered"), "The plan: ☐ Invoice sent; Rice ordered");
+    assert_eq!(first("- [ ] Invoice sent"), "☐ Invoice sent", "nobody has done it");
+    assert_eq!(first("- [ ] ![A picture](a.png)"), "");
     assert_eq!(first("- **Rice**\n  The good one\n- **Sugar**"), "Rice: The good one; Sugar");
     assert_eq!(first("It cost\n12. That is much."), "It cost 12. That is much.");
     assert_eq!(first("Prices rose 1.5 percent - a lot."), "Prices rose 1.5 percent - a lot.");
@@ -42,7 +44,7 @@ fn quotes_and_short_lines_keep_their_words() {
 
 #[test]
 fn marks_go_and_what_only_looks_like_one_stays() {
-    assert_eq!(first("**Bold**, *slanted*, ***both***, __bold__ and ~~gone~~."), "Bold, slanted, both, bold and gone.");
+    assert_eq!(first("**Bold**, *slanted*, ***both*** and __bold__."), "Bold, slanted, both and bold.");
     assert_eq!(first("**_Both_** and `a_name` in `` a `b` ``"), "Both and a_name in a `b`");
     assert_eq!(first("5 * 3 is 15, my_file_name, ~5 to ~6, 2 ** x"), "5 * 3 is 15, my_file_name, ~5 to ~6, 2 ** x");
     assert_eq!(first(r"Not \*bold\* and \# no heading"), "Not *bold* and # no heading");
@@ -54,12 +56,35 @@ fn marks_go_and_what_only_looks_like_one_stays() {
 fn a_link_keeps_its_words_and_an_address_goes() {
     assert_eq!(first("See [the offer](https://shop.example.com/a_(b)) today."), "See the offer today.");
     assert_eq!(first("See [**the offer**][1] today.\n\n[1]: https://shop.example.com \"Shop\""), "See the offer today.");
-    assert_eq!(first("It is at https://shop.example.com/a?b=c. Have a look."), "It is at. Have a look.");
-    assert_eq!(first("Look (https://shop.example.com/a) or **www.example.com** first"), "Look or first");
-    assert_eq!(first("See [https://example.com](https://example.com), it is good"), "See, it is good");
-    assert_eq!(first("Mail <https://example.com> to anna@example.com"), "Mail to anna@example.com");
+    assert_eq!(first("It is at https://shop.example.com/a?b=c. Have a look."), "It is at shop.example.com. Have a look.");
+    assert_eq!(first("Look (https://shop.example.com/a) or **www.example.com** first"), "Look (shop.example.com) or example.com first");
+    assert_eq!(first("See [https://example.com](https://example.com), it is good"), "See example.com, it is good");
+    assert_eq!(first("Mail <https://www.example.com/a/> to anna@example.com"), "Mail example.com to anna@example.com");
+    assert_eq!(first("It runs at http://ana@localhost:3000/a#b!"), "It runs at localhost:3000!");
     assert_eq!(first("It is so[^1] and [so](what they said).\n\n[^1]: A note"), "It is so and [so](what they said).");
     assert_eq!(first("https://example.com"), "");
+    assert_eq!(first("Here it is:\n\n<https://example.com/a>\n\nHave a look."), "Here it is: … Have a look.");
+}
+
+#[test]
+fn struck_words_go() {
+    assert_eq!(first("~~The order is confirmed.~~ The order was cancelled."), "The order was cancelled.");
+    assert_eq!(first("It costs ~~**90**~~ 80, not ~~100~~."), "It costs 80, not.");
+    assert_eq!(first("<del>Paid.</del> Not paid, <s>today</s> tomorrow."), "Not paid, tomorrow.");
+    assert_eq!(first("From ~5 to ~~6 kilos"), "From ~5 to ~~6 kilos", "nothing ends it");
+    assert_eq!(first("~~All of it~~"), "");
+}
+
+#[test]
+fn what_a_table_or_code_stood_for_is_not_the_next_sentence() {
+    let table = "| a | b |\n|---|---|\n| 1 | 2 |";
+    let paid = "All the others are paid.";
+    assert_eq!(first(&format!("These invoices are **unpaid**:\n\n{table}\n\n{paid}")), format!("These invoices are unpaid: … {paid}"));
+    assert_eq!(first(&format!("**Unpaid:**\n{table}\n\n{paid}")), format!("Unpaid: … {paid}"));
+    assert_eq!(first(&format!("## Unpaid\n\n{table}\n\n{paid}")), format!("Unpaid: … {paid}"));
+    assert_eq!(first(&format!("It looks so:\n\n![The chart](a.png)\n\n{paid}")), format!("It looks so: … {paid}"));
+    assert_eq!(first(&format!("These are unpaid:\n{table}")), "These are unpaid: …");
+    assert_eq!(first(&format!("Sales went up.\n\n{table}\n\n{paid}")), format!("Sales went up. {paid}"));
 }
 
 #[test]
@@ -67,7 +92,7 @@ fn code_tables_pictures_and_lines_are_left_out() {
     assert_eq!(first("| Shop | Price |\n|---|---:|\n| Gayo | 5 |\n\nGayo is cheapest."), "Gayo is cheapest.");
     assert_eq!(first("Shop | Price\n--- | ---\nGayo | 5\n\nGayo is cheapest."), "Gayo is cheapest.");
     assert_eq!(first("```sh\nls -la\n```\nThat lists them."), "That lists them.");
-    assert_eq!(first("Do this:\n\n    ls -la\n\nThat lists them."), "Do this: That lists them.");
+    assert_eq!(first("Do this:\n\n    ls -la\n\nThat lists them."), "Do this: … That lists them.");
     assert_eq!(first("![The chart](chart.png)\n\n---\n\nSales went up."), "Sales went up.");
     assert_eq!(first("[![Chart](a.png)](https://example.com) Sales<!-- not this --> went up."), "Sales went up.");
 }

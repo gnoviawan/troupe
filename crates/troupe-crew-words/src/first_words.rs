@@ -1,6 +1,6 @@
 //! The first words of an answer in one line, for a notification. An answer is Markdown and a
-//! notification is not, so its marks go and its words stay. Code, tables, pictures and web addresses
-//! are left out: nobody reads those on a lock screen.
+//! notification is not, so its marks go and its words stay. Code, tables and pictures are left out, and
+//! of a web address only the site stays: nobody reads those on a lock screen.
 //!
 //! It reads Markdown as far as that takes. What it does not know stays as it was written.
 
@@ -27,16 +27,21 @@ pub fn first_words(answer: &str) -> Option<String> {
     let mut out = String::new();
     let mut before: Option<Block> = None;
     for block in blocks(opening(answer)) {
-        let words = visible(&plain(&block.text));
-        if !words.chars().any(is_of_a_word) {
+        let Some(words) = plain(&block.text).map(|words| visible(&words)) else {
+            if let Some(before) = &mut before {
+                before.leaves_out = true;
+            }
             continue;
-        }
+        };
         if let Some(before) = &before {
             let words_between = between(&out, before, &block);
             out.push_str(words_between);
         }
         out.push_str(&words);
         before = Some(block);
+    }
+    if before.is_some_and(|last| last.leaves_out) && leads_on(&out) {
+        out.push_str(" …");
     }
     (!out.is_empty()).then(|| cut(&out, MOST))
 }
@@ -54,14 +59,21 @@ struct Block {
     is_entry: bool,
     /// It names what comes next: a heading, or a line that is all bold.
     is_heading: bool,
+    /// Something stood behind it that is not told here: a table, code, a picture.
+    leaves_out: bool,
 }
 
 /// What stands between two blocks so that they read as one text. `out` ends with the first of them.
 fn between(out: &str, before: &Block, next: &Block) -> &'static str {
-    if ends_itself(out) {
+    // What it leads to is not what comes next, and the two together could say something wrong.
+    if before.leaves_out && leads_on(out) {
+        " … "
+    } else if ends_itself(out) {
         " "
     } else if before.is_entry && next.is_entry {
         "; "
+    } else if before.leaves_out && before.is_heading {
+        ": … "
     } else if before.is_heading || next.is_entry {
         ": "
     } else {
@@ -69,10 +81,17 @@ fn between(out: &str, before: &Block, next: &Block) -> &'static str {
     }
 }
 
+/// The marks that close what stands before them.
+const CLOSES: [char; 9] = ['"', '\'', ')', ']', '”', '’', '»', '*', '_'];
+
+/// Whether `text` promises that something comes next.
+fn leads_on(text: &str) -> bool {
+    text.trim_end_matches(CLOSES).ends_with([':', '：'])
+}
+
 /// Whether `text` needs no sign before what comes next.
 fn ends_itself(text: &str) -> bool {
-    let end = text.trim_end_matches(['"', '\'', ')', ']', '”', '’', '»', '*', '_']);
-    end.ends_with(['.', '!', '?', ':', ';', ',', '…', '。', '！', '？', '：', '；', '、', '،', '؟', '।'])
+    text.trim_end_matches(CLOSES).ends_with(['.', '!', '?', ':', ';', ',', '…', '。', '！', '？', '：', '；', '、', '،', '؟', '।'])
 }
 
 fn blocks(markdown: &str) -> Vec<Block> {
@@ -94,6 +113,9 @@ fn blocks(markdown: &str) -> Vec<Block> {
         in_table = text.contains('|') && (in_table || lines.get(n + 1).is_some_and(|next| is_under_table_head(next)));
         let is_code = after_empty && is_indented(line) && blocks.last().is_none_or(|last| !last.is_entry);
         if text.is_empty() || fence.is_some() || in_table || is_code || is_row(text) {
+            if let Some(last) = blocks.last_mut().filter(|_| !text.is_empty()) {
+                last.leaves_out = true;
+            }
             goes_on = false;
             after_empty = text.is_empty() || is_code;
             continue;
@@ -111,13 +133,13 @@ fn blocks(markdown: &str) -> Vec<Block> {
             continue;
         }
         if let Some(heading) = heading(text) {
-            blocks.push(Block { text: heading.to_owned(), is_entry: false, is_heading: true });
+            blocks.push(Block { text: heading.to_owned(), is_heading: true, ..Block::default() });
             goes_on = false;
             continue;
         }
         let entry = entry(text, goes_on && blocks.last().is_some_and(|last| !last.is_entry));
         let is_entry = entry.is_some();
-        let words = entry.unwrap_or(text);
+        let (is_open, words) = entry.unwrap_or((false, text));
         let is_heading = is_all_bold(words);
         match blocks.last_mut() {
             Some(last) if goes_on && !is_entry => {
@@ -125,7 +147,11 @@ fn blocks(markdown: &str) -> Vec<Block> {
                 last.text.push_str(if leads { ": " } else { " " });
                 last.text.push_str(words.trim_end_matches('\\'));
             }
-            _ => blocks.push(Block { text: words.trim_end_matches('\\').to_owned(), is_entry, is_heading }),
+            _ => {
+                let mark = if is_open { "☐ " } else { "" };
+                let text = format!("{mark}{}", words.trim_end_matches('\\'));
+                blocks.push(Block { text, is_entry, is_heading, leaves_out: false });
+            }
         }
         // A line that ends so is not filled up with the next one.
         goes_on = !(line.ends_with("  ") || text.ends_with('\\'));
@@ -190,9 +216,9 @@ fn heading(text: &str) -> Option<&str> {
     is_heading.then(|| if open.is_empty() || open.ends_with(' ') { open.trim_end() } else { words })
 }
 
-/// The words of an entry of a list. A number in the middle of a paragraph (`in_text`) begins none,
-/// except 1.
-fn entry(text: &str, in_text: bool) -> Option<&str> {
+/// Whether an entry of a list is a task that is still to be done, and its words. A number in the middle
+/// of a paragraph (`in_text`) begins none, except 1.
+fn entry(text: &str, in_text: bool) -> Option<(bool, &str)> {
     let digits = text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
     let after = if (1..=9).contains(&digits) && (!in_text || &text[..digits] == "1") {
         text[digits..].strip_prefix(['.', ')'])?
@@ -203,9 +229,12 @@ fn entry(text: &str, in_text: bool) -> Option<&str> {
         return None;
     }
     let after = after.trim_start();
-    let unticked = ["[ ] ", "[x] ", "[X] "].iter().find_map(|tick| after.strip_prefix(tick)).unwrap_or(after).trim_start();
+    let open = after.strip_prefix("[ ] ");
+    let done = || ["[x] ", "[X] "].iter().find_map(|tick| after.strip_prefix(tick));
+    let words = open.or_else(done).unwrap_or(after).trim_start();
     // An entry may begin with an entry or a heading of its own.
-    Some(entry(unticked, false).or_else(|| heading(unticked)).unwrap_or(unticked))
+    let (is_open, words) = entry(words, false).unwrap_or_else(|| (false, heading(words).unwrap_or(words)));
+    Some((open.is_some() || is_open, words))
 }
 
 /// `**Prices**` alone in its line.
@@ -219,17 +248,27 @@ fn is_all_bold(text: &str) -> bool {
 struct Sign {
     c: char,
     is_mark: bool,
+    /// It is of the site of a web address.
+    is_site: bool,
 }
 
-/// `text` without the marks inside it.
-fn plain(text: &str) -> String {
+impl Sign {
+    fn plain(c: char) -> Self {
+        Self { c, is_mark: false, is_site: false }
+    }
+}
+
+/// `text` without the marks inside it. None when it says nothing, or no more than a web address.
+fn plain(text: &str) -> Option<String> {
     let mut signs = Vec::new();
     read(text, &mut signs);
-    without_marks(&signs)
+    let signs = without_marks(&signs);
+    let says = |sign: &Sign| !sign.is_site && !is_unseen(sign.c) && is_of_a_word(sign.c);
+    signs.iter().any(says).then(|| signs.iter().map(|sign| sign.c).collect())
 }
 
-/// Takes `text` apart into `out`: the words of links stay without their addresses, and what is no
-/// text goes.
+/// Takes `text` apart into `out`: the words of links stay without their addresses, an address that has
+/// no words leaves its site, and what is no text goes.
 fn read(text: &str, out: &mut Vec<Sign>) {
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
@@ -237,7 +276,7 @@ fn read(text: &str, out: &mut Vec<Sign>) {
         let in_word = out.last().is_some_and(|sign| sign.c.is_alphanumeric());
         rest = match c {
             '\\' if after.starts_with(|c: char| c.is_ascii_punctuation()) => {
-                out.push(Sign { c: after.as_bytes()[0].into(), is_mark: false });
+                out.push(Sign::plain(after.as_bytes()[0].into()));
                 &after[1..]
             }
             '`' => code(rest, out),
@@ -254,22 +293,27 @@ fn read(text: &str, out: &mut Vec<Sign>) {
                 }
                 _ => push(c, after, out),
             },
-            '<' => match tag(rest) {
-                Some((is_break, after)) => {
-                    out.extend(is_break.then_some(Sign { c: ' ', is_mark: false }));
+            '<' => {
+                if let Some(after) = struck(after) {
                     leave_out(after, out)
+                } else if let Some((site, after)) = address_in_brackets(after) {
+                    put_site(site, after, out)
+                } else if let Some((is_break, after)) = tag(rest) {
+                    out.extend(is_break.then_some(Sign::plain(' ')));
+                    leave_out(after, out)
+                } else {
+                    push(c, after, out)
                 }
-                None => push(c, after, out),
-            },
+            }
             '&' => match ENTITIES.iter().find_map(|(name, c)| Some((*c, after.strip_prefix(name)?))) {
                 Some((c, after)) => {
-                    out.push(Sign { c, is_mark: false });
+                    out.push(Sign::plain(c));
                     after
                 }
                 None => push(c, after, out),
             },
-            'h' | 'H' | 'w' | 'W' if !in_word => match after_address(rest) {
-                Some(after) => leave_out(after, out),
+            'h' | 'H' | 'w' | 'W' if !in_word => match address(rest) {
+                Some((site, after)) => put_site(site, after, out),
                 None => push(c, after, out),
             },
             _ => push(c, after, out),
@@ -280,7 +324,16 @@ fn read(text: &str, out: &mut Vec<Sign>) {
 const ENTITIES: [(&str, char); 6] = [("amp;", '&'), ("lt;", '<'), ("gt;", '>'), ("quot;", '"'), ("#39;", '\''), ("nbsp;", ' ')];
 
 fn push<'a>(c: char, after: &'a str, out: &mut Vec<Sign>) -> &'a str {
-    out.push(Sign { c, is_mark: matches!(c, '*' | '_' | '~') });
+    out.push(Sign { is_mark: matches!(c, '*' | '_' | '~'), ..Sign::plain(c) });
+    after
+}
+
+/// Puts the `site` of an address into `out`, and goes on with `after`.
+fn put_site<'a>(site: &str, after: &'a str, out: &mut Vec<Sign>) -> &'a str {
+    if site.is_empty() {
+        return leave_out(after, out);
+    }
+    out.extend(site.chars().map(|c| Sign { is_site: true, ..Sign::plain(c) }));
     after
 }
 
@@ -313,12 +366,12 @@ fn code<'a>(text: &'a str, out: &mut Vec<Sign>) -> &'a str {
     while let Some(at) = after[from..].find(mark).map(|at| at + from) {
         let behind = after[at..].trim_start_matches('`');
         if after.len() - at - behind.len() == mark.len() {
-            out.extend(after[..at].trim().chars().map(|c| Sign { c, is_mark: false }));
+            out.extend(after[..at].trim().chars().map(Sign::plain));
             return behind;
         }
         from = after.len() - behind.len();
     }
-    out.extend(mark.chars().map(|c| Sign { c, is_mark: false }));
+    out.extend(mark.chars().map(Sign::plain));
     after
 }
 
@@ -354,8 +407,22 @@ const TAGS: [&str; 34] = [
     "hr", "div", "span", "img", "h1", "h2", "h3", "h4", "ul", "ol", "li", "details", "summary", "center", "blockquote", "picture",
 ];
 
+/// The rest behind words that are struck out, whose tag goes on with `text`.
+fn struck(text: &str) -> Option<&str> {
+    ["s", "del", "strike"].iter().find_map(|name| {
+        let words = text.strip_prefix(name)?.strip_prefix('>')?;
+        words.split_once(&format!("</{name}>")).map(|(_, after)| after)
+    })
+}
+
+/// The site of an address that a `>` ends, and the rest behind that.
+fn address_in_brackets(text: &str) -> Option<(&str, &str)> {
+    let (inside, after) = text.split_once('>')?;
+    address(inside).filter(|(_, more)| more.is_empty()).map(|(site, _)| (site, after))
+}
+
 /// Whether what stands in `<>` at the start of `text` is a break between two lines, and the rest behind
-/// it. None when it is no tag, no comment and no address.
+/// it. None when it is no tag and no comment.
 fn tag(text: &str) -> Option<(bool, &str)> {
     if let Some(comment) = text.strip_prefix("<!--") {
         return Some((false, comment.split_once("-->").map_or("", |(_, after)| after)));
@@ -366,23 +433,24 @@ fn tag(text: &str) -> Option<(bool, &str)> {
     let is_whole = matches!(all[name.len()..].trim(), "" | "/") || all.contains('=');
     let name = name.to_ascii_lowercase();
     let is_block = matches!(name.as_str(), "br" | "p" | "div" | "li" | "hr" | "summary");
-    let is_address = after_address(inside).is_some_and(str::is_empty);
-    (is_address || (is_whole && TAGS.contains(&name.as_str()))).then_some((is_block, after))
+    (is_whole && TAGS.contains(&name.as_str())).then_some((is_block, after))
 }
 
-/// The rest behind a web address at the start of `text`. Marks and full stops at its end are none of it.
-fn after_address(text: &str) -> Option<&str> {
-    let begins = |start: &str| text.get(..start.len()).is_some_and(|had| had.eq_ignore_ascii_case(start)) && text.len() > start.len();
-    if !["https://", "http://", "www."].into_iter().any(begins) {
-        return None;
-    }
+/// The site of a web address at the start of `text`, "shop.example.com", and the rest behind the address.
+/// Marks and full stops at its end are none of it.
+fn address(text: &str) -> Option<(&str, &str)> {
+    let begins = |start: &&str| text.get(..start.len()).is_some_and(|had| had.eq_ignore_ascii_case(start)) && text.len() > start.len();
+    let start = ["https://www.", "http://www.", "https://", "http://", "www."].into_iter().find(begins)?;
     let is_end = |c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '”' | '|' | '。' | '，' | '、' | '）' | '」');
     let all = text.split(is_end).next().unwrap_or(text);
     let mut address = all.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '’', '*', '_', '~', '`', ']', '…']);
     while address.ends_with(')') && address.matches(')').count() > address.matches('(').count() {
         address = address[..address.len() - 1].trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_', '~']);
     }
-    Some(&text[address.len()..])
+    let site = address.get(start.len()..).and_then(|all| all.split(['/', '?', '#']).next()).unwrap_or_default();
+    // A name before the "@" is not of the site.
+    let site = site.rsplit('@').next().unwrap_or(site);
+    Some((site, &text[address.len()..]))
 }
 
 /// A row of the same mark, which may begin and end words that are bold, slanted or struck out.
@@ -392,14 +460,14 @@ struct Run {
     left: usize,
 }
 
-/// The text without each mark that has its other half. The others were written for the reader:
-/// "5 * 3", "a_name".
-fn without_marks(signs: &[Sign]) -> String {
+/// The text without each mark that has its other half, and without the words that are struck out. The
+/// other marks were written for the reader: "5 * 3", "a_name".
+fn without_marks(signs: &[Sign]) -> Vec<Sign> {
     let mut is_gone = vec![false; signs.len()];
     let mut open: Vec<Run> = Vec::new();
     let mut at = 0;
     while at < signs.len() {
-        let Sign { c, is_mark } = signs[at];
+        let Sign { c, is_mark, .. } = signs[at];
         let count = signs[at..].iter().take_while(|sign| is_mark && sign.is_mark && sign.c == c).count();
         if count == 0 {
             at += 1;
@@ -419,8 +487,18 @@ fn without_marks(signs: &[Sign]) -> String {
                     break;
                 }
                 // The inner ones of the first half belong to the outer ones of the second.
-                is_gone[had.at + had.left - both..had.at + had.left].fill(true);
-                is_gone[run.at..run.at + both].fill(true);
+                let (from, to) = (had.at + had.left - both, run.at + both);
+                if c == '~' {
+                    is_gone[from..to].fill(true);
+                    // Nor the space before them, when none is needed any more.
+                    let ends = signs.get(to).is_none_or(|sign| matches!(sign.c, '.' | ',' | ';' | ':' | '!' | '?' | ')'));
+                    if ends && let Some(space) = from.checked_sub(1).filter(|at| signs[*at].c == ' ') {
+                        is_gone[space] = true;
+                    }
+                } else {
+                    is_gone[from..had.at + had.left].fill(true);
+                    is_gone[run.at..to].fill(true);
+                }
                 had.left -= both;
                 run = Run { c, at: run.at + both, left: run.left - both };
                 let is_used_up = had.left == 0;
@@ -432,14 +510,18 @@ fn without_marks(signs: &[Sign]) -> String {
         }
         at += count;
     }
-    signs.iter().zip(is_gone).filter(|(_, is_gone)| !is_gone).map(|(sign, _)| sign.c).collect()
+    signs.iter().zip(is_gone).filter(|(_, is_gone)| !is_gone).map(|(sign, _)| *sign).collect()
 }
 
 /// `text` with one space between its words, and without the letters that nobody sees or that turn the
 /// words around them.
 fn visible(text: &str) -> String {
-    let seen: String = text.chars().filter(|c| c.is_whitespace() || !(c.is_control() || is_hidden(*c))).collect();
+    let seen: String = text.chars().filter(|c| c.is_whitespace() || !is_unseen(*c)).collect();
     seen.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn is_unseen(c: char) -> bool {
+    c.is_control() || is_hidden(c)
 }
 
 /// Signs that nobody sees, among them those for the direction of a text. The two that join and part
@@ -469,7 +551,7 @@ fn is_hidden(c: char) -> bool {
 
 /// Whether `c` says something, unlike a space, a full stop or a line.
 fn is_of_a_word(c: char) -> bool {
-    !(c.is_whitespace() || c.is_ascii_punctuation() || goes_with_the_last(c) || matches!(c, '–' | '—' | '…' | '•' | '·'))
+    !(c.is_whitespace() || c.is_ascii_punctuation() || goes_with_the_last(c) || matches!(c, '–' | '—' | '…' | '•' | '·' | '☐'))
 }
 
 /// At most `most` letters of `text`, with "…" for the rest. It ends between two words, unless one is
