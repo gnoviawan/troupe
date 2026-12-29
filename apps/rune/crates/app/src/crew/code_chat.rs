@@ -238,7 +238,10 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
         .chain(held(false))
         .collect();
     let over = format!("code-crew-card-over-{}", m.id);
-    let half = rune::memo::layout_with(&over, |[_, _, w, _]| w < TWO_LINES).unwrap_or(false);
+    // A tab that comes to the front has no layout yet. The box under the card keeps the width it had.
+    let host = crate::composer::Host::Chat(session.to_owned());
+    let kept = || s.session.composer.widths.get(&host).map(|pane| *pane < TWO_LINES);
+    let half = rune::memo::layout_with(&over, |[_, _, w, _]| w < TWO_LINES).or_else(kept).unwrap_or(false);
     let (id, more) = (m.id.clone(), m.id.clone());
     let menu_open = s.crew_ui.code_tabs.card_menu.as_ref() == Some(&m.id);
     let about_them = format!("About {}", m.name);
@@ -291,7 +294,6 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
         .fill(c.card)
         .border(1.0, c.border);
     // As wide as the composer under it.
-    let host = crate::composer::Host::Chat(session.to_owned());
     let gutter = crate::composer::chat_gutter(s.composer_narrow(&host));
     let out = col().key(over).w_full().items_center().px(gutter).pt(12.0);
     Some(out.child(card.max_w(ui::chat::COLUMN_MAX_W)).children(super::apart_row::under_card(s, t, m, false)))
