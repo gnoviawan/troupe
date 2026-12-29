@@ -83,6 +83,11 @@ pub fn random_code(length: usize) -> Option<String> {
     Some(bytes.into_iter().map(letter).collect())
 }
 
+/// Unix milliseconds, as everything here counts them.
+fn now() -> i64 {
+    i64::try_from(super::store::now_ms()).unwrap_or(i64::MAX)
+}
+
 /// Text of a person or a member, a name, or an address with either in it. Its
 /// `Debug` tells only how long it is.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -182,12 +182,22 @@ fn a_turn_takes_no_half_of_its_messages() {
 #[test]
 fn a_changed_message_is_read_as_changed_until_a_turn_has_it() {
     let (store, _dir) = store();
-    keep(&store, &[came(1, "ten kilos")]);
-    assert!(store.change(&written("m1", "twenty kilos")).unwrap());
+    let changed = |mark: i64, text: &str| Came {
+        what: What::Changed(written("m1", text)),
+        ..came(mark, "")
+    };
+    // Both in one look, and the same look twice.
+    let look = [came(1, "ten kilos"), changed(2, "twenty kilos")];
+    for new in [1, 0] {
+        assert_eq!(keep(&store, &look).new, new);
+        assert_eq!(texts(&store.new_ones().unwrap()), ["twenty kilos"]);
+    }
     store.assign(Mark(1), "mia").unwrap();
-    assert_eq!(texts(&store.waiting_for("mia").unwrap()), ["twenty kilos"]);
     store.begin(&[Mark(1)], "phone-1").unwrap();
-    assert!(!store.change(&written("m1", "thirty kilos")).unwrap());
+    let late = changed(3, "thirty kilos");
+    assert_eq!(keep(&store, std::slice::from_ref(&late)).new, 1);
+    assert_eq!(store.new_ones().unwrap()[0].what, late.what);
+    assert_eq!(texts(&store.begun().unwrap()[0].messages), ["twenty kilos"]);
 }
 
 #[test]
@@ -291,7 +301,6 @@ fn a_new_key_for_the_same_contact_goes_on_and_another_contact_begins_anew() {
     let (store, _dir) = store();
     keep(&store, &[came(1, "wait for me")]);
     store.set_state(LinkState::KeyRefused).unwrap();
-    let before = store.link().unwrap().unwrap().rev;
     let link = store.connect(Kind::Telegram, &contact("1"), NOW).unwrap();
     assert_eq!(link.state, LinkState::On);
     assert_eq!(link.after, Some(Mark(1)));
@@ -300,7 +309,6 @@ fn a_new_key_for_the_same_contact_goes_on_and_another_contact_begins_anew() {
     let link = store.connect(Kind::Telegram, &contact("2"), NOW).unwrap();
     assert_eq!((link.state, link.person), (LinkState::Hello, None));
     assert_eq!(link.after, None);
-    assert!(link.rev > before);
     assert!(store.new_ones().unwrap().is_empty());
 }
 

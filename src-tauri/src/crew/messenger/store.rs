@@ -43,8 +43,7 @@ CREATE TABLE link (
     last_to TEXT,
     last_to_at INTEGER,
     heard_at INTEGER,
-    since INTEGER NOT NULL,
-    rev INTEGER NOT NULL
+    since INTEGER NOT NULL
 );
 CREATE TABLE inbox (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -156,8 +155,6 @@ pub struct Link {
     /// When the messenger last answered.
     pub heard_at: Option<i64>,
     pub since: i64,
-    /// Rises with each change that a screen shows.
-    pub rev: i64,
 }
 
 pub struct MessengerStore {
@@ -211,25 +208,15 @@ impl MessengerStore {
             };
             if known.is_some() {
                 tx.execute(
-                    "UPDATE link SET contact = ?1, state = ?2, rev = rev + 1",
+                    "UPDATE link SET contact = ?1, state = ?2",
                     params![json(contact)?, json(&state)?],
                 )?;
             } else {
-                // The number goes on, so that no screen takes it for older.
-                let rev: Option<i64> = tx
-                    .query_row("SELECT rev FROM link", [], |row| row.get(0))
-                    .optional()?;
                 clear(tx)?;
                 tx.execute(
-                    "INSERT INTO link (id, kind, contact, state, since, rev)
-                     VALUES (0, ?1, ?2, ?3, ?4, ?5)",
-                    params![
-                        json(&kind)?,
-                        json(contact)?,
-                        json(&state)?,
-                        now,
-                        rev.map_or(now, |rev| rev + 1),
-                    ],
+                    "INSERT INTO link (id, kind, contact, state, since)
+                     VALUES (0, ?1, ?2, ?3, ?4)",
+                    params![json(&kind)?, json(contact)?, json(&state)?, now],
                 )?;
             }
             read_link(tx)?.ok_or(StoreError::Unreadable)
@@ -240,7 +227,7 @@ impl MessengerStore {
     /// already, or no contact waits for a hello: the first one wins.
     pub fn meet(&self, person: &Person, talk: &Address, now: i64) -> Result<bool> {
         let changed = self.db.lock().execute(
-            "UPDATE link SET person = ?1, talk = ?2, state = ?3, since = ?4, rev = rev + 1
+            "UPDATE link SET person = ?1, talk = ?2, state = ?3, since = ?4
              WHERE person IS NULL",
             params![json(person)?, talk.0, json(&LinkState::On)?, now],
         )?;
@@ -250,7 +237,7 @@ impl MessengerStore {
     /// Whether that is something new.
     pub fn set_state(&self, state: LinkState) -> Result<bool> {
         let changed = self.db.lock().execute(
-            "UPDATE link SET state = ?1, rev = rev + 1 WHERE state <> ?1",
+            "UPDATE link SET state = ?1 WHERE state <> ?1",
             [json(&state)?],
         )?;
         Ok(changed > 0)
@@ -258,10 +245,9 @@ impl MessengerStore {
 
     /// See [`Link::tells`].
     pub fn set_tells(&self, tells: bool) -> Result<()> {
-        self.db.lock().execute(
-            "UPDATE link SET tells = ?1, rev = rev + 1 WHERE tells <> ?1",
-            [tells],
-        )?;
+        self.db
+            .lock()
+            .execute("UPDATE link SET tells = ?1", [tells])?;
         Ok(())
     }
 
@@ -369,7 +355,6 @@ fn link_of(row: &Row<'_>) -> Result<Link> {
         last_to: last_to.zip(last_to_at),
         heard_at: row.get("heard_at")?,
         since: row.get("since")?,
-        rev: row.get("rev")?,
     })
 }
 
