@@ -235,6 +235,10 @@ fn a_file_is_what_its_bytes_say() {
     check("a.heic", b"\0\0\0\x18ftypheic", Kind::Picture, true);
     check("a.mp4", b"\0\0\0\x18ftypisom", Kind::Video, true);
     check("README", b"Hello", Kind::Text, true);
+    // Letters of two bytes, and no mark that says so.
+    let wide = b"N\0a\0m\0e\0;\0B\0a\0g\0s\0";
+    check("orders.csv", wide, Kind::Table, true);
+    check("orders.txt", wide, Kind::Text, true);
     check("a.pdf", zip, Kind::Packed, false);
     check("a.png", b"<html>", Kind::Text, false);
     check("a.pdf", b"MZ\x90\0\x03\0", Kind::Program, false);

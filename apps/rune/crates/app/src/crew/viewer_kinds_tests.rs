@@ -141,3 +141,19 @@ fn a_csv_in_letters_nobody_can_be_sure_of_is_text_and_its_copy_is_the_file() {
     tap(&mut rt, "crew-viewer-save");
     assert_eq!(fetched(&rt, &key), 2, "what is on screen is not what is in the file");
 }
+
+#[test]
+fn a_text_in_other_letters_opens_and_says_which_of_them_are_lost() {
+    let wide = |mark: &[u8]| [mark, &"Grüße an Pak Budi".encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>()].concat();
+    let table = [(wide(&[0xff, 0xfe]), "Grüße an Pak Budi", false), (wide(&[]), "Grüße an Pak Budi", false), (b"Gr\xfc\xdfe an Pak Budi".to_vec(), "e an Pak Budi", true)];
+    for name in ["Notes.txt", "Notes.md", "Shop.html"] {
+        for (n, (bytes, words, is_lost)) in table.iter().enumerate() {
+            let mut rt = runtime_with(group(name), PHONE);
+            rt.settle_all();
+            tap(&mut rt, "crew-file-f1");
+            reads(&mut rt, &group_files::key("shop-team", "f1"), Ok(bytes.clone()));
+            assert!(says(&rt, words), "text {n}");
+            assert_eq!(present(&rt, "crew-viewer-lost"), *is_lost, "text {n}");
+        }
+    }
+}

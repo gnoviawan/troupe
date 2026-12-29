@@ -2,6 +2,7 @@
 
 use std::ffi::OsStr;
 
+use troupe_crew_words::letters::wide;
 use troupe_crew_words::programs::is_program;
 
 use crate::crew::rooms::files::{clean_name, type_of};
@@ -99,7 +100,7 @@ fn shown(head: &[u8]) -> Kind {
         _ if is_picture && head.contains(&0) => Kind::Picture,
         [_, _, _, _, b'f', b't', b'y', b'p', ..] | [0x1a, 0x45, 0xdf, 0xa3, ..] => Kind::Video,
         _ if head.trim_ascii_start().starts_with(b"%PDF-") => Kind::Pdf,
-        [_, ..] if !head.contains(&0) => Kind::Text,
+        [_, ..] if !head.contains(&0) || wide(head).is_some() => Kind::Text,
         _ => Kind::Other,
     }
 }

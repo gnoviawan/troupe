@@ -555,12 +555,7 @@ impl State {
         };
         open.waits = None;
         if open.kind != Shown::Pdf {
-            let read = if open.kind == Shown::Table {
-                crew_table::words(bytes)
-            } else {
-                String::from_utf8(bytes).ok().filter(|words| !words.contains('\0')).map(|words| (words, Letters::Same))
-            };
-            let stage = read.map_or(Stage::Not(Trouble::Kind), |(words, letters)| open.reads(words, letters));
+            let stage = crew_table::words(bytes).map_or(Stage::Not(Trouble::Kind), |(words, letters)| open.reads(words, letters));
             self.viewer_shows(stage);
         } else if let Some(why) = Trouble::of_pdf(&bytes) {
             self.viewer_shows(Stage::Not(why));
