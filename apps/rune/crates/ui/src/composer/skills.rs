@@ -53,6 +53,7 @@ pub(super) fn item<S: 'static>(key: &str, skills: &Skills, add: &OnAdd<S>) -> Op
     let mut menu = Menu::new(format!("{key}-skills"))
         .name("Skills")
         .width(300.0)
+        .max_height(super::connectors::MENU_MAX_H)
         .placement(Placement::RightEnd)
         .open(skills.open)
         .on_close({

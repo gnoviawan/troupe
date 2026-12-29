@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::DeviceAccess;
 
 use crate::crew::{new_skill_offer as new_offer, skill_invoices as invoices, skill_offer as offer, skills_known as known, until_job as job};
-use crate::crew_groups_tests::{live, says, tells, update};
+use crate::crew_groups_tests::{frame, live, says, shop, tells, update};
 use crate::crew_routines_tests::{answer, calls};
 use crate::crew_skill_sheet_tests::sheet_open;
 use crate::tests::{present, runtime_with, tap, tap_settled};
@@ -130,9 +130,16 @@ fn today_has_a_row_that_opens_the_sheet_and_stays_once_answered() {
         let mut rt = polled(crew::today_skill_offer_scene, size);
         assert!(says(&rt, "Bima suggests a skill") && says(&rt, "Thank a new cafe"));
         let apart = |rt: &Runtime<State>| rect(rt, "crew-today-skill-offer-1")[1] - rect(rt, ON_TODAY)[1];
+        // On a phone it stands below what shows first.
+        rt.update(|_, tx| {
+            tx.instant();
+            tx.scroll_into_view(CHECK);
+        });
+        rt.settle_all();
+        rt.frame(0.1);
         let before = apart(&rt);
         tap_settled(&mut rt, CHECK);
-        assert!(sheet_open(&rt));
+        assert!(sheet_open(&rt), "at {size:?}");
         update(&mut rt, |s| assert!(s.close_crew_sheet()));
         hears(&mut rt, &[new_offer("offer-2", "u1", &json!({"state": "refused", "added": []})), offer("offer-1", &json!({}))]);
         assert!(says(&rt, "You said no to this."));
@@ -173,8 +180,7 @@ fn a_kept_one_that_is_off_says_that_too() {
 #[test]
 fn a_card_says_that_a_new_skill_counts_only_in_its_group() {
     let mut s = live(crew::today_skill_offer_scene);
-    let group = s.crew.groups.iter_mut().find(|group| group.id == "shop-team").expect("Shop team");
-    group.rest.insert("keepsToItself".to_owned(), json!(true));
+    frame(&mut s, &json!([shop(json!({"keepsToItself": true}))]));
     let from = json!({"by": "member", "at": 1, "chatId": "shop-bima", "turnId": "u1", "place": {"kind": "group", "id": "shop-team"}});
     s.crew_skills_watched(&known(&[], &[], &json!({"offers": [new_offer("offer-2", "u1", &json!({"from": from}))]})));
     s.crew_skill_offers_tick();

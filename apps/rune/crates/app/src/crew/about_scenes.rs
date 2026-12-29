@@ -150,6 +150,8 @@ fn remembers(s: &mut State, notes: &[(&str, f64)]) {
     let memory = &mut s.crew_ui.memory;
     memory.member = Some("mia".into());
     memory.status = MemoryStatus::Ready(MemoryView { notes: notes.collect(), file: "MEMORY.md".into(), ..MemoryView::default() });
+    // The page asked for them as it opened.
+    memory.pending = None;
     memory.stale = false;
 }
 

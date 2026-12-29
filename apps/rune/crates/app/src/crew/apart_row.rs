@@ -211,6 +211,8 @@ pub(super) fn under_bar(s: &State, t: &'static Tokens, member: &CrewMemberView, 
 
 /// Under the bar of a group's page, in Crew and in Code.
 pub(super) fn over_group(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: bool) -> Option<El> {
+    // A teammate's chat says so itself. The talk under the row scrolls by the height this gives it.
+    s.session.chat.motion.observe_phone(phone);
     let look = Look { t, phone };
     let jobs = works_group::buttons(s, look, &crew_rooms::scope(&group.id), false);
     strip(look, format!("Work in {}", group.name), jobs, bar_edge(phone)).map(|row| over_talk(t, row))

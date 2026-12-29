@@ -186,8 +186,13 @@ impl State {
         }
         match read::<CrewSkillGiven>(result) {
             Ok(CrewSkillGiven { gifts }) => {
-                let came: Vec<_> = gifts.into_iter().map(|one| self.what_came(gift, one)).collect();
+                let mut replaced = Vec::new();
+                let came: Vec<_> = gifts.into_iter().map(|one| self.what_came(gift, one, &mut replaced)).collect();
                 if shown { self.show_given(came) } else { self.tell_given(gift, &came) }
+                // The newest notice is the one that shows whole, and these have a button.
+                for new in replaced {
+                    self.offer_replaced(new);
+                }
             }
             Err(error) => {
                 log::warn!("[crew.skills] not given: {}", error.code);
@@ -209,7 +214,7 @@ impl State {
         }
     }
 
-    fn what_came(&mut self, gift: &Gift, came: CrewSkillGift) -> (String, Came) {
+    fn what_came(&self, gift: &Gift, came: CrewSkillGift, replaced: &mut Vec<Replaced>) -> (String, Came) {
         let CrewSkillGift { member_id: member, state, on, change_id, reason, .. } = came;
         let is_here = self.crew.members.iter().any(|m| m.id == member);
         if !is_here || reason == Some(CrewSkillRefusal::MemberIsGone) {
@@ -220,7 +225,7 @@ impl State {
                 let (on, told) = (on.unwrap_or(true), change_id.is_some());
                 if let Some(change) = change_id {
                     let (sheet, skill, command) = (gift.sheet, gift.skill.clone(), crate::ids::uuid());
-                    self.offer_replaced(Replaced { sheet, member: member.clone(), skill, on, change, command });
+                    replaced.push(Replaced { sheet, member: member.clone(), skill, on, change, command });
                 }
                 Came::Has { on, told }
             }
@@ -262,12 +267,15 @@ impl State {
             Err(error) => {
                 log::warn!("[crew.skills] a gift was not taken back: {}", error.code);
                 let why = self.skill_fault(&new.member, "", &error).words;
-                self.toast_error(&format!("Could not bring {name}'s old \u{201c}{}\u{201d} back", new.skill), &why);
+                let title = format!("Could not bring {name}'s old \u{201c}{}\u{201d} back", new.skill);
                 // One that is gone or was changed since cannot be turned round, now or later.
-                if error.code != "not_found" && refused(&error).is_none() {
-                    let command = if error.code == CLOSED { new.command.clone() } else { crate::ids::uuid() };
-                    self.offer_replaced(Replaced { command, ..new });
+                if error.code == "not_found" || refused(&error).is_some() {
+                    self.toast_error(&title, &why);
+                    return;
                 }
+                let command = if error.code == CLOSED { new.command.clone() } else { crate::ids::uuid() };
+                let toast = self.toast_try_again(&title, &why);
+                self.crew_ui.skill_work.replaced.push((toast, Replaced { command, ..new }));
             }
         }
     }

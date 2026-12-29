@@ -97,17 +97,16 @@ impl State {
 
     pub(super) fn skill_stays_gone(&mut self, gone: Gone, error: &WsError) {
         let member = self.crew_ui.skills.list.change(&gone.change).map(|change| change.member_id.clone()).unwrap_or_default();
-        let gone_for_good = error.code == "not_found";
-        let mut why = self.skill_fault(&member, "", error).words;
-        if gone_for_good {
-            why.push_str(" A deleted skill is kept for a day.");
-        }
-        self.toast_error(&format!("Could not bring \u{201c}{}\u{201d} back", gone.name), &why);
+        let why = self.skill_fault(&member, "", error).words;
+        let title = format!("Could not bring \u{201c}{}\u{201d} back", gone.name);
         // A change that is gone cannot be turned round, now or later.
-        if !gone_for_good {
-            let command = if error.code == CLOSED { gone.command.clone() } else { crate::ids::uuid() };
-            self.offer_skill_undo(Gone { command, ..gone });
+        if error.code == "not_found" {
+            self.toast_error(&title, &format!("{why} A deleted skill is kept for a day."));
+            return;
         }
+        let command = if error.code == CLOSED { gone.command.clone() } else { crate::ids::uuid() };
+        let toast = self.toast_try_again(&title, &why);
+        self.crew_ui.skill_work.offered.push((toast, Gone { command, ..gone }));
     }
 
     /// Another computer opens, and its teammates can have the same ids.

@@ -1182,6 +1182,14 @@ impl State {
         self.toasts.push(self.now, ToastKind::Error, title, detail);
     }
 
+    /// The same with "Try again", in one notice, since a desktop shows only the newest whole. Whoever
+    /// pushed it knows by its number what the button does.
+    pub(crate) fn toast_try_again(&mut self, title: &str, detail: &str) -> u64 {
+        let toast = self.toasts.push(self.now, ToastKind::Error, title, Some(detail));
+        self.toasts.action(toast, "Try again");
+        toast
+    }
+
     /// A width the drag is moving, else the saved one.
     pub fn width(&self, edge: Edge) -> f64 {
         match self.drag_width {
