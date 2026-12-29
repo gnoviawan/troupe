@@ -5,7 +5,9 @@
 //! takes more words stands under the rows (`works_halts`). While a round runs the talk itself says
 //! who works, so the card does not.
 
+use model::acp::types::Session;
 use model::crew::CrewMemberView;
+use model::crew_rooms::TurnState;
 use model::crew_works::{self as works, About, Press, Proof, Reader, Words};
 use rune::{El, col, icon, row, text};
 use theme::icons as i;
@@ -113,14 +115,23 @@ impl<'a> Card<'a> {
         let c = &self.look.t.colors;
         // Between two rounds nothing in the talk says that it goes on.
         let between = self.work.state == Is::Working && self.work.phase.is_none() && !self.paused && self.live;
-        let mark = if between {
-            talk::spinner(self.look)
+        let mark = if between && !self.talk_turns() {
+            talk::spinner(self.look).key("turns")
         } else if self.work.why == Some(Why::Done) {
             icon(&i::CIRCLE_CHECK, MARK).color(c.success)
         } else {
             icon(&i::LIST_CHECKS, MARK).color(c.muted_foreground)
         };
         row().key("mark").w(MARK).h(20.0).shrink_by(0.0).center().child(mark.a11y_hidden())
+    }
+
+    /// Whether the talk itself says that the teammate works, also for the answer the job began with.
+    fn talk_turns(&self) -> bool {
+        let chat = &self.work.chat_id;
+        match self.spot {
+            Spot::Chat(_) => self.s.session.chat.acp.sessions.get(chat).is_some_and(Session::turn_busy),
+            Spot::Group(p) => p.room.room.turns().any(|turn| turn.state == TurnState::Running && turn.chat_id.as_ref() == Some(chat)),
+        }
     }
 
     /// The title at its whole width, and under it how far the job is beside the button to stop. The

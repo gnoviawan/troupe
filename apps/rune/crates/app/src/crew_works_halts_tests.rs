@@ -387,6 +387,28 @@ fn a_request_of_a_round_stands_once_and_not_in_the_card() {
     }
 }
 
+/// Told in words, a job begins while its first answer is still written.
+#[test]
+fn one_mark_turns_for_one_work() {
+    const TURNS: &str = "turns";
+    let queued = |rev: u64, of: &Value| with(until_at_work(&json!({"phase": null, "rounds": 0})), &with(of.clone(), &json!({"rev": rev})));
+    let own = json!({});
+    let mut rt = drawn(crew::until_between_scene, DESKTOP);
+    assert!(present(&rt, TURNS), "nothing else says that it goes on");
+    update(&mut rt, |s| s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat").active_turn = true);
+    assert!(!present(&rt, TURNS), "the talk says that Bima works");
+    let mut rt = drawn(crew::until_working_scene, DESKTOP);
+    hears(&mut rt, &[queued(20, &own)]);
+    assert!(!present(&rt, TURNS));
+    let group = json!({"groupId": "shop-team", "turnId": "crew-t-bima"});
+    let mut rt = drawn(crew::group_until_rounds_scene, DESKTOP);
+    hears(&mut rt, &[queued(20, &group)]);
+    assert!(!present(&rt, TURNS), "his turn runs in the group");
+    let mut rt = drawn(crew::group_until_asks_scene, DESKTOP);
+    hears(&mut rt, &[queued(20, &group)]);
+    assert!(present(&rt, TURNS));
+}
+
 /// The finger is on Stop while the words beside it change.
 #[test]
 fn stop_stays_where_it_is_while_the_rounds_go_on() {
