@@ -25,6 +25,9 @@ use crate::State;
 
 const OLDER: &str = "Update Troupe on your computer to write with your crew from Telegram.";
 const LEAVES: &str = "What you and your crew write there is kept by Telegram too, not only on your computer. Groups that keep to themselves stay out of it. Don't send passwords there.";
+/// Stands before the key is given, and under the switch for the news.
+const WHOLE: &str = "When somebody needs you, the whole request goes there: the mail, the command or the question. Of a changed file only its name and how many lines go. What a job or a routine brings goes there too, and so do files that an answer links.";
+const GOES_ON: &str = "What was begun from there goes on. Stop it in the chat.";
 const TELLS: &str = "Tell me there when somebody needs me or a routine is done";
 const LOST: &str = "Lost your phone? Press Disconnect here.";
 const LOOKS: &str = "This device can only look.";
@@ -42,6 +45,10 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         head = head.child(note(t, &format!("Ask {name} something in Telegram, and {name} answers there. Your computer has to be on."), phone));
     }
     page = page.child(head);
+    if ui.goes_on {
+        let row = line(t, phone, "words", GOES_ON).role("status");
+        page = page.child(col().key("crew-your-phone-goes-on").w_full().pb(16.0).child(card(t, "card", vec![row])));
+    }
     page = match (&ui.now, ui.support) {
         (_, Support::No) => page.child(card(t, "crew-your-phone-older", vec![line(t, phone, "words", OLDER)])),
         (Some(now), _) => page.children(stands(s, t, now, phone)),
@@ -86,7 +93,8 @@ fn stands(s: &State, t: &'static Tokens, now: &CrewMessenger, phone: bool) -> Ve
     let mut out = Vec::new();
     let steps = now.person.is_none() || ui.just_done;
     if steps {
-        out.push(note(t, LEAVES, phone).key("crew-your-phone-leaves").pb(16.0));
+        let leaves = [note(t, LEAVES, phone).key("kept"), note(t, WHOLE, phone).key("whole")];
+        out.push(col().key("crew-your-phone-leaves").w_full().pb(16.0).gap(8.0).children(leaves));
         out.push(phone_steps::make(s, t, phone));
         out.push(phone_steps::paste(s, t, now, phone));
     }
@@ -172,6 +180,7 @@ fn ends(s: &State, t: &'static Tokens, now: &CrewMessenger, phone: bool) -> El {
         .child(under.w_full())
 }
 
+/// The one switch, and what goes there while it is on.
 fn switch(s: &State, t: &'static Tokens, phone: bool) -> El {
     let ui = &s.crew_ui.phone;
     let on = ui.tells();
@@ -185,8 +194,8 @@ fn switch(s: &State, t: &'static Tokens, phone: bool) -> El {
         .key("crew-your-phone-tells")
         .shrink_by(0.0);
     let says = text(TELLS).font(words(phone, 400.0)).color(t.colors.foreground).wrap().grow(1.0).min_w(0.0);
-    row()
-        .key("tells")
+    let line = row()
+        .key("line")
         .w_full()
         .min_h(if phone { 52.0 } else { 44.0 })
         .px(14.0)
@@ -194,7 +203,9 @@ fn switch(s: &State, t: &'static Tokens, phone: bool) -> El {
         .gap(12.0)
         .items_center()
         .child(says)
-        .child(pressed(toggle, off, move |s| s.phone_set_tells(!on)))
+        .child(pressed(toggle, off, move |s| s.phone_set_tells(!on)));
+    let whole = quiet(t, phone, WHOLE).wrap().w_full();
+    col().key("tells").w_full().child(line).child(col().key("whole").w_full().px(14.0).pb(12.0).child(whole))
 }
 
 fn question(t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {

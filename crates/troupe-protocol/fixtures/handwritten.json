@@ -4952,6 +4952,24 @@
   },
   {
     "file": "ws-reply.json",
+    "name": "crew_messenger_disconnect.goes_on",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/messenger.rs",
+    "frame": {
+      "id": "req-crew_messenger_disconnect",
+      "ok": true,
+      "payload": {
+        "messenger": {
+          "rev": 1766966600000,
+          "state": "none",
+          "tells": true
+        },
+        "goesOn": true
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
     "name": "crew_handoffs",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_rooms.rs",

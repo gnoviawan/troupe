@@ -4,9 +4,10 @@
 use serde_json::{Map, Value};
 use troupe_crew_words::request_words::{Missing, Verb, Words as CardWords};
 
-use super::{Ask, Asks, Card, Cut, Wait};
+use super::{file_change, Ask, Asks, Card, Cut, Wait};
 use crate::crew::addresses::is_unseen;
 use crate::crew::approvals::{fired_guard, runs_commands};
+use crate::crew::check::{has_more_than_words, shows_who};
 use crate::crew::messenger::store::{self, PressFor};
 use crate::crew::messenger::{link::plain, words, Out};
 use crate::crew::secrets::{contains_secret, names_secret};
@@ -32,7 +33,10 @@ impl Asks<'_> {
         if holds_secret(card, &card_words, &call) {
             return Some(self.only_says(wait, Some(self.who(wait)), words::HOLDS_SECRET));
         }
+        let of_file = file_change::told_of(card, &wait.member.name, &call);
+        let card_words = of_file.unwrap_or(card_words);
         let takes_yes = self.takes_yes(wait, card, &card_words, &call);
+        let hides_who = hides_who(card, &call);
         Some(self.as_much_as_fits(|cut| {
             let mut cuts = false;
             let said = says(wait, card, &card_words, cut, &mut cuts);
@@ -41,6 +45,7 @@ impl Asks<'_> {
             let is_all = !cuts && card_words.missing == Missing::Nothing;
             let mut parts = vec![said];
             parts.extend((!is_all).then(|| words::NOT_ALL.to_string()));
+            parts.extend(hides_who.then(|| words::WHO_UNSEEN.to_string()));
             let hint = match answers.len() {
                 0 => Some(words::ANSWER_IN_TROUPE),
                 1 => Some(words::OPEN_TROUPE),
@@ -128,7 +133,8 @@ impl Asks<'_> {
         let is_of_app = request.mcp_server.is_some();
         let is_of_a_kind = match card.verb() {
             Verb::Send => {
-                is_of_app && request.kind.as_deref() == Some("other") && sends_message(tool)
+                let is_send = request.kind.as_deref() == Some("other") && sends_message(tool);
+                is_of_app && is_send && shows_who(raw) && !has_more_than_words(raw)
             }
             Verb::Allow if is_of_app => checks.is_harmless(request) || checks.only_reads(request),
             Verb::Allow => checks.only_reads(request) && is_open_file(raw),
@@ -138,6 +144,13 @@ impl Asks<'_> {
         let people: usize = raw.values().map(|value| people_in(value, text)).sum();
         is_of_a_kind && people <= MOST_PEOPLE && reads_as_it_is(card_words)
     }
+}
+
+/// Whether `card` sends something and nobody can tell to whom: it goes to the id
+/// of a channel or a talk, and the host found no address either.
+fn hides_who(card: &Card, call: &Map<String, Value>) -> bool {
+    let raw = call.get("rawInput").and_then(Value::as_object);
+    card.verb() == Verb::Send && card.people.is_none() && !raw.is_some_and(shows_who)
 }
 
 /// The call that the request is for, as the agent sent it. Without its title:
@@ -258,13 +271,13 @@ fn reads_as_it_is(card_words: &CardWords) -> bool {
         && !text.is_some_and(|text| hides_something(&text))
 }
 
-fn one_kind_of_line_end(text: &str) -> String {
+pub(super) fn one_kind_of_line_end(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
 /// Whether there is a sign in `text` that nobody sees. The two that belong to a
 /// picture sign are fine behind one.
-fn hides_something(text: &str) -> bool {
+pub(super) fn hides_something(text: &str) -> bool {
     let mut before = '\0';
     text.chars().any(|c| {
         let last = std::mem::replace(&mut before, c);

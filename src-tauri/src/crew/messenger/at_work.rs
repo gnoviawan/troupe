@@ -194,7 +194,7 @@ impl Shows {
 }
 
 /// The id of the line that a turn takes long.
-fn line_of(turn_id: &str) -> String {
+pub(super) fn line_of(turn_id: &str) -> String {
     format!("still:{turn_id}")
 }
 

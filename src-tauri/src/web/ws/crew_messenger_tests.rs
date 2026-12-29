@@ -80,7 +80,7 @@ async fn the_page_connects_sets_and_ends_it() {
     let ended = send(&env, "crew_messenger_disconnect", json!({})).await;
     let ended = ended.payload.unwrap();
     assert_eq!(ended["messenger"]["state"], "none");
-    assert_eq!(ended.get("keyLeft"), None);
+    assert_eq!((ended.get("keyLeft"), ended.get("goesOn")), (None, None));
 }
 
 #[tokio::test]

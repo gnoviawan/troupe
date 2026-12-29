@@ -120,6 +120,30 @@ fn a_lower_number_is_not_an_older_message() {
     assert_eq!(texts(&all), ["before the holidays", "after them"]);
 }
 
+/// Within six days the messenger is asked for what comes after the last one.
+/// Later it may have begun with any number, and then it is asked for all.
+#[test]
+fn after_six_quiet_days_all_is_asked_for_until_something_comes() {
+    const LAST: i64 = 6 * DAY_MS - 1;
+    let (store, _dir) = store();
+    let after = |now: i64| store.link().unwrap().unwrap().looks_after(now);
+    assert_eq!(after(NOW), None, "nothing came yet");
+    keep(&store, &[came(900, "before the holidays")]);
+    assert_eq!(after(NOW), Some(Mark(900)));
+    assert_eq!(after(NOW + LAST), Some(Mark(900)));
+    assert_eq!(after(NOW + LAST + 1), None);
+    // The clock was set back: nobody knows how long it was quiet.
+    assert_eq!(after(NOW - 1), None);
+
+    // The same again and a lower one, as the messenger gives them then.
+    let later = NOW + 9 * DAY_MS;
+    let look = [came(900, "before the holidays"), came(12, "after them")];
+    let kept = store.keep(&look, Some(Mark(12)), later).unwrap();
+    assert_eq!(kept.new, 1);
+    assert_eq!(after(later), Some(Mark(12)));
+    assert_eq!(after(later + LAST + 1), None);
+}
+
 #[test]
 fn a_stranger_leaves_no_trace_but_what_they_sent_counts_as_seen() {
     let (store, dir) = store();

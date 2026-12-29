@@ -147,6 +147,11 @@ pub(super) fn in_group(who: &str, group: &str) -> String {
     format!("{who} in {group}")
 }
 
+/// Stands over a question of `who`, so that nobody takes it for one of ours.
+pub(super) fn asks(who: &str) -> String {
+    format!("{who} asks:")
+}
+
 /// Instead of an answer with something in it that must not leave Troupe.
 pub(super) fn has_secret(who: &str) -> String {
     format!("There is something like a password in {who}'s answer. Read it in Troupe.")
@@ -345,6 +350,8 @@ pub(super) const SOMEBODY: &str = "Somebody on your crew needs you. Open Troupe.
 
 /// Under a request that does not stand there whole.
 pub(super) const NOT_ALL: &str = "This is not all of it.";
+/// Under a message that goes to an id nobody can read.
+pub(super) const WHO_UNSEEN: &str = "Troupe can't see who gets this.";
 /// Instead of a request or a question with something like a password in it.
 pub(super) const HOLDS_SECRET: &str =
     "needs your answer. There is something like a password in it, so read it in Troupe.";

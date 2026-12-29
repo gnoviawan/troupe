@@ -182,6 +182,11 @@ impl Asks<'_> {
             return Ok(false);
         }
         let ask = self.question(wait, asked);
+        // What stood there may have said that Troupe is the place to answer.
+        let told = self.store.told(&wait.id)?.and_then(|told| told.out);
+        if told.is_none_or(|told| told.words != ask.out.words) {
+            return Ok(false);
+        }
         for one in messages {
             let Some(said) = self.said_to_it(wait, one)? else {
                 continue;
@@ -351,7 +356,7 @@ impl UnderWay {
             return Ok(());
         };
         if let Some(message) = message {
-            store.finish_with(&[message], None, now)?;
+            store.was_answer(message)?;
         }
         store.ask_is_over(&self.id, last, now)
     }

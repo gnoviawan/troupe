@@ -43,6 +43,9 @@
 //! parts.rs      what is in a request
 //!   fn of(tool_name: Option<&str>, arguments: &Value) -> Option<Parts>
 //!       `None` for a call that goes to nobody.
+//!   fn shows_who(arguments: &Map<String, Value>) -> bool
+//!   fn has_more_than_words(arguments: &Map<String, Value>) -> bool
+//!       What a person sees who has only the words of a call, as on a phone.
 //!
 //! known.rs      what the user wrote and where things went, in a file
 //!   struct Known            one for the crew, a field of `CrewStore`
@@ -97,6 +100,7 @@ mod words;
 pub(super) use again::{Again, OPENS as CHECK_OPENS};
 pub(super) use known::Known;
 pub(super) use look::Looks;
+pub(super) use parts::{has_more_than_words, shows_who};
 pub use saved_talks::read_saved_talks;
 
 /// Where something can go.

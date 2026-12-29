@@ -397,6 +397,11 @@ export type CrewMessengerReply = {
    */
   code?: CrewMessengerCode
   /**
+   * Only after `crew_messenger_disconnect`: work that was begun from the
+   * messenger is not over. It goes on, and is stopped in its chat.
+   */
+  goesOn?: boolean
+  /**
    * Only after `crew_messenger_disconnect`: this computer's keychain did not
    * give the key up. Only a new key made in the messenger ends the old one
    * for sure then.

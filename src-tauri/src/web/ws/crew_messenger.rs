@@ -48,7 +48,10 @@ pub(super) async fn handle_connect(id: String, payload: &Value, env: &HandlerEnv
         return invalid(id, "this messenger is not known here");
     };
     match messenger.connect(kind, asked.key.as_deref()).await {
-        Ok((view, code)) => done(id, view, code, false),
+        Ok((view, code)) => {
+            let reply = CrewMessengerReply { code, ..told(view) };
+            done(id, reply)
+        }
         Err(why) => refusal(id, why),
     }
 }
@@ -67,7 +70,7 @@ pub(super) fn handle_set(id: String, payload: &Value, env: &HandlerEnv) -> WsRep
         }
     }
     match messenger.set_tells(tells) {
-        Ok(view) => done(id, view, None, false),
+        Ok(view) => done(id, told(view)),
         Err(why) => refusal(id, why),
     }
 }
@@ -78,22 +81,29 @@ pub(super) async fn handle_disconnect(id: String) -> WsReply {
         return not_offered(id);
     };
     match messenger.disconnect().await {
-        Ok((view, is_key_left)) => done(id, view, None, is_key_left),
+        Ok(ended) => done(
+            id,
+            CrewMessengerReply {
+                key_left: ended.is_key_left,
+                goes_on: ended.goes_on,
+                ..told(ended.view)
+            },
+        ),
         Err(why) => refusal(id, why),
     }
 }
 
-fn done(
-    id: String,
-    messenger: CrewMessenger,
-    code: Option<CrewMessengerCode>,
-    key_left: bool,
-) -> WsReply {
-    let reply = CrewMessengerReply {
+/// How it stands now, and nothing that only one request tells.
+fn told(messenger: CrewMessenger) -> CrewMessengerReply {
+    CrewMessengerReply {
         messenger,
-        code,
-        key_left,
-    };
+        code: None,
+        key_left: false,
+        goes_on: false,
+    }
+}
+
+fn done(id: String, reply: CrewMessengerReply) -> WsReply {
     WsReply::ok(id, Some(json!(reply)))
 }
 

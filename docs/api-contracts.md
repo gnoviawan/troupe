@@ -653,7 +653,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_work_answer` | command | Write access and `command_id`; `{workId, rev, answer, rounds?}` (`CrewWorkAnswerPayload`) is a press on the card of a job that goes on until it is done and returns `{work}`. See [Work until it is done](#work-until-it-is-done). |
 | `crew_messenger_connect` | command, never replayed | Write access and a device that may approve; `{kind: "telegram", key?}` connects a messenger on the phone, or with the kept key makes a new code or takes the contact back. Returns `{messenger, code?}`. Neither the key nor the code is in the ledger. See [Writing with the crew from a messenger](#writing-with-the-crew-from-a-messenger). |
 | `crew_messenger_set` | idempotent | Write access; `{tells}` says whether the crew tells there what nobody asked for there. `tells: true` needs a device that may approve. Returns `{messenger}`. |
-| `crew_messenger_disconnect` | idempotent | Write access; `{}` ends the connection, takes the key and all that was kept out of the host and returns `{messenger, keyLeft?}`. |
+| `crew_messenger_disconnect` | idempotent | Write access; `{}` ends the connection, takes the key and all that was kept out of the host and returns `{messenger, keyLeft?, goesOn?}`. |
 | `crew_handoffs` | read | `{memberId?, before?, limit?}` → `{turns}`: hand-offs and reached limits, in groups and outside them, newest first; `before` is epoch ms, `limit` is 1 to 100, default 50. |
 | `crew_set_paused` | idempotent | Payload `{ pausedUntil }` (epoch ms, or `null` to resume). Replies the new view. Every Crew change also reaches each `crew` watcher; a change to a read-only record is `CREW_READ_ONLY`, a failed write `CREW_WRITE_FAILED`. |
 | `crew_member_memory` | read | `{memberId}`: reads MEMORY.md afresh as `{notes:[{id,text,addedAt?,from?,onlyIn?}],file:"MEMORY.md",truncated}`. `addedAt` is Unix seconds. `from` (`CrewNoteFrom`) says who wrote the note as it is now, when and in which chat; it is left out when the host did not see it written, and by older hosts (see [What a member remembers](#what-a-member-remembers)). `onlyIn` has the groups that keep the note to themselves (see [Notes of a group that keeps to itself](#notes-of-a-group-that-keeps-to-itself)). Unmarked nonblank lines (including headings) are notes with a stable text-derived id and no timestamp. Ids are normalized in one pass over the file, so every id in the view is unique; a repeated marker or text-derived id receives the first free `<id>#<n>` suffix. Reads and injected memory are capped at 64 KiB; when the file is longer, `truncated` is true and the view and injection use its newest end. Bytes that are not UTF-8 read as replacement characters. Unknown members return `not_found`; unsafe files return `CREW_WRITE_FAILED`. |
@@ -2733,7 +2733,7 @@ A person can write with the crew from Telegram on the phone. The host reads ther
 - A new key for the same contact keeps the person and what waits. Another contact begins from nothing.
 - While `state` is `hello` the host reads only until the code ends.
 - To end a connection with somebody else ("That's not me"), disconnect and make a new key in the messenger: whoever has the key can still write as the contact.
-- `crew_messenger_disconnect` succeeds also when nothing is connected. `keyLeft: true` says that the host's keychain did not give the key up; then only a new key made in the messenger ends the old one for sure.
+- `crew_messenger_disconnect` succeeds also when nothing is connected. `keyLeft: true` says that the host's keychain did not give the key up; then only a new key made in the messenger ends the old one for sure. `goesOn: true` says that work which was begun from there is not over: it goes on, and is stopped in its chat. After the answer the host takes the buttons off the messages there that were still open, as many as it can in a few seconds.
 
 | Error | Means |
 |---|---|
@@ -2766,8 +2766,8 @@ A group that keeps to itself takes nothing from there.
 
 - **It is an ordinary turn of the chat**, with the text as the person wrote it. Its `user_prompt` and the user message of `get_session_payload` have `via: "telegram"`, and so has the entry of a message to a group.
 - **It asks first**, whatever the teammate or the group is set to, in the work it hands on and in a job that begins or changes with it too. A saved rule counts, but none for a command. A teammate whose AI cannot ask first takes no work from there.
-- **Only what the person typed proves anything** (what a member learns, what starts a job). What they forwarded or quoted stands in the text with `> ` before each line.
-- **Once.** The turn id is made of the contact and the number of the message, so the same message never begins two turns. A message that waited goes on after a restart; a turn that was cut off does not, and the person is told.
+- **Only what the person typed proves anything** (what a member learns, what starts a job). What they forwarded or quoted, or another program put in for them, stands in the text with `> ` before each line.
+- **Once.** The turn id is made of the contact and the number of the message, so the same message never begins two turns. That holds also after a week without news, when the messenger may count from another number: the host then asks for all there is, and leaves out what it had. A message that waited goes on after a restart; a turn that was cut off does not, and the person is told.
 - **One at a time.** What comes while the teammate works is one turn after that, a paragraph for each message. What waited for a day is given up, and the person is told.
 - **Files** up to 10 MB lie in `phone/` of the teammate's home folder.
 
@@ -2791,6 +2791,14 @@ While `tells` is on, three things come that nobody asked for there: a job that i
 - **It waits 30 seconds.** What was read or answered in Troupe by then does not come, and neither does what was switched off, or is from somebody who was let go since. A request that was only looked at still waits for its answer, so it comes. News that are 10 minutes old when they can go, because the computer slept or had no line, say from when they are. After 12 hours they are not told any more.
 - **One thing rings.** For what was written there the messenger rings, and the push waits: it goes only when the messenger cannot bring the answer, or did not within 30 seconds. For everything else the push goes at once. When a phone gets that push, the message there makes no sound. A phone is a device whose name has "iPhone" or "Android" in it. Of the routines one rings in 10 minutes.
 - **It does not count as read.** An answer to what was written there does. News stay unread until the person opens them in Troupe or writes back to that teammate.
+
+#### What can be answered there
+
+What the crew asks the person comes there as a message, with buttons as far as these rules allow. They count when the message is made, and again at the press or the typed answer. Where one does not allow it, the message says "To say yes, open Troupe." or "To answer, open Troupe.".
+
+- **A question** has its answers as buttons, and takes the person's next words, only when the work asks before it acts anyway: the teammate or the place asks first, or the work was begun from the messenger. One with signs in it that nobody sees has none.
+- **A yes to a message that is to be sent** stands there only when all of it can be read there. It has to say who gets it, by a name or an address: the id of a channel, a talk or a message is neither, and then the message says "Troupe can't see who gets this.". Nothing may go along: no file, no path or address of one, and no id of something that was uploaded.
+- **A change of a file** never has a yes there. Of the file only the name and the number of lines that change leave the computer, not the text and not the folder. Every other request goes there whole, also a command, which never has a yes there either.
 
 ### Devices that may not approve
 
