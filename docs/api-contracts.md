@@ -1604,8 +1604,8 @@ a message a person typed there without a mention.
 - **A host that stops** in the middle ends the run, and its next start the turn, with
   `host_stopped`. Neither is tried again by itself.
 - **Deleting the group** deletes its routines and cancels their runs. One a crash left is
-  deleted at the next start, when `crew.json` was read whole, and before a new group of
-  the same id is made. Runs that ended stay listed until they are pruned.
+  deleted at the next start, when `crew.json` was read whole, and then also before a
+  new group of the same id is made. Runs that ended stay listed until they are pruned.
 
 Errors: `VALIDATION_ERROR` (validator issues are in `err.details.issues`),
 `REVISION_CONFLICT` (`err.details.currentRevision`), `not_found` (also for every id

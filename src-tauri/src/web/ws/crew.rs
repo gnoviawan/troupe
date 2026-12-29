@@ -146,9 +146,7 @@ fn stop_routines(member: &str, ended: u64) {
     }
 }
 
-/// The group is not there, so what is left of its routines stops and is
-/// deleted. A client makes the id of a group from its name: one made later may
-/// have the same.
+/// The group was deleted, so its routines stop and are deleted.
 fn stop_group_routines(group: &str) {
     let Some(service) = crate::automation::service::installed() else {
         return;
@@ -185,9 +183,11 @@ pub(super) fn handle_crew_group_upsert(
         base_revision: parsed.base_revision,
         ..parsed.group
     };
-    let is_new = |crew: &Arc<CrewStore>| crew.state().group(&edit.group.id).is_none();
-    if crate::crew::installed().as_ref().is_some_and(is_new) {
-        stop_group_routines(&edit.group.id);
+    if let (Some(service), Some(crew)) = (
+        crate::automation::service::installed(),
+        crate::crew::installed(),
+    ) {
+        crate::crew::routine_watch::before_group(&service, &crew, &edit.group.id);
     }
     let Some(refusal) = refusal else {
         return with_store(id, "crew_group_upsert", |store| {

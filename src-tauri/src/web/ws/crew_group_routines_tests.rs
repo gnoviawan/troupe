@@ -208,7 +208,10 @@ async fn routines_of_a_group_that_is_gone_are_deleted_at_start_when_the_record_i
     edit_record(dir.path(), |record| {
         record["groups"][0]["id"] = json!("Not An Id")
     });
-    routine_watch::delete_orphans(&service, &CrewStore::open(dir.path()));
+    let crew = CrewStore::open(dir.path());
+    routine_watch::delete_orphans(&service, &crew);
+    // Nor when somebody makes the lost group again.
+    routine_watch::before_group(&service, &crew, "desk");
     assert_eq!(scopes(&service), ["crew:group:desk", "crew:group:gone"]);
 }
 

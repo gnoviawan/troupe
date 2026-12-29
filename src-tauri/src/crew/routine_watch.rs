@@ -157,6 +157,18 @@ pub fn delete_orphans(service: &AutomationService, crew: &CrewStore) {
     }
 }
 
+/// Deletes what a deleted group left before `group` is made with its id: a
+/// client makes the id from the name, so a later group may have the same. Does
+/// nothing for a group that is there, or while the crew's record may miss one.
+pub fn before_group(service: &AutomationService, crew: &CrewStore, group: &str) {
+    if crew.state().group(group).is_some() || !crew.names_everybody() {
+        return;
+    }
+    if let Err(error) = service.delete_routines_of(&Owner::Group(group.to_string()), u64::MAX) {
+        log::warn!("[crew-routines] leftover routines were not all deleted: {error}");
+    }
+}
+
 /// The state and every delta of the `routines` scope. An empty list for an
 /// error would say that there are none.
 pub fn watch_value(service: &AutomationService, crew: &CrewState) -> ServiceResult<Value> {
