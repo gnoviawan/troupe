@@ -8,7 +8,8 @@ A shop owner reads these pages, not a developer. Every page of Crew, and every p
 
 | Say | Do not say |
 |---|---|
-| teammate | member, helper, assistant, agent |
+| teammate | member, assistant, agent |
+| helper, "1 update from a helper", "Started helper Count the cups" | sub-agent, background agent, worker |
 | Hire someone | New member, Hire a teammate |
 | Needs you | Waiting on you, needs your attention |
 | Ask me first | Ask first, Set to ask first |

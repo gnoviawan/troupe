@@ -155,7 +155,7 @@ pub fn view(
         if message.role == Role::User
             && let Some(update) = model::acp::subagent_update::parse(&message.blocks)
         {
-            let name = ui::chat::subagent_update::label(update.items.len());
+            let name = doing::helper_updates(update.items.len());
             let body = ui::chat::subagent_update::plain(&update.items);
             let post = Post { kind: Kind::SubAgents, name: &name, body: &body };
             content = content.child(post_marker(s, look, &post, &message.id, &clock(message.timestamp), all)).children(knows);
