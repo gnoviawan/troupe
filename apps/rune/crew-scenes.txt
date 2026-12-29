@@ -386,8 +386,8 @@ crew-today-until-light
 crew-today-until-needs
 crew-today-waiting
 crew-unavailable
-crew-until-away
 crew-until-ai-limit
+crew-until-away
 crew-until-asks
 crew-until-between
 crew-until-cannot
