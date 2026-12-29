@@ -619,6 +619,7 @@ impl State {
         self.settle_manual_catalog_refreshes();
         self.agent_auth_prune();
         self.arm_when_turn_cleared();
+        self.settle_switch_sends();
         self.mcp_cards_sync();
     }
 

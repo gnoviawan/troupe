@@ -887,6 +887,12 @@ function isAlreadyResolved(err: unknown): boolean {
   return err instanceof AcpTransportError && err.code === WS_ERROR_CODES.ALREADY_RESOLVED
 }
 
+/** A send that went into an agent switch is refused when no new chat came of it: the
+ * composer keeps the draft, and the chat's banner has the reason. */
+function requireSwitched(newSessionId: SessionId | null): void {
+  if (newSessionId === null) throw new Error('the agent switch did not happen')
+}
+
 export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState> = (set, get) => ({
   pendingPermissions: {},
   pendingQuestions: {},
@@ -916,7 +922,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
           wireBlocks: [{ type: 'text', text }],
           displayBlocks: [{ type: 'text', text }]
         })
-        .then(() => undefined)
+        .then(requireSwitched)
     }
     return runPromptTurn(set, get, sessionId, [{ type: 'text', text }], (session, turnId) =>
       acpApi.sendPrompt(session.agentId, sessionId, text, turnId)
@@ -942,7 +948,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
           wireBlocks: blocks,
           displayBlocks: options?.displayBlocks ?? blocks
         })
-        .then(() => undefined)
+        .then(requireSwitched)
     }
     return runPromptTurn(
       set,

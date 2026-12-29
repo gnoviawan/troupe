@@ -222,6 +222,19 @@ impl State {
         due
     }
 
+    /// Write each changed draft now rather than after its pause (the app is quitting). One whose
+    /// saved copy is not read yet goes right after that.
+    pub(crate) fn flush_group_drafts(&mut self) {
+        let now = self.now;
+        for room in self.crew_ui.rooms.groups.values_mut() {
+            let text = stored(room);
+            if room.saved.stored.as_deref() != Some(text.as_str()) {
+                room.saved.waiting = Some((text, now));
+            }
+        }
+        self.group_drafts_tick();
+    }
+
     /// Save what is here without the pause, before the host is asked for something that ends it
     /// elsewhere.
     pub(super) fn group_draft_save_now(&mut self, id: &str) {

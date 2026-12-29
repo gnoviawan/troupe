@@ -516,6 +516,8 @@ mod offline_chat_cache;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod offline_chat_cache_tests;
 mod push;
+mod quit;
+pub use quit::{FLUSH_SECS as QUIT_FLUSH_SECS, QuitStep};
 mod push_deep_link;
 mod push_move;
 mod push_platform;
@@ -874,6 +876,8 @@ pub struct State {
     pub(crate) popout_blocked: std::collections::BTreeMap<u64, String>,
     pub shortcuts: shortcuts::State,
     pub toasts: Toasts,
+    /// Whether the app is quitting (`quit`).
+    pub(crate) quit: quit::Quit,
     /// The frame clock (seconds) `poll` last saw: toasts expire on it.
     pub now: f64,
     pub rail: rail::RailUi,
@@ -1064,6 +1068,7 @@ impl Default for State {
             popout_blocked: std::collections::BTreeMap::new(),
             shortcuts: shortcuts::State::new(keys::platform()),
             toasts: Toasts::default(),
+            quit: quit::Quit::default(),
             now: 0.0,
             rail: rail::RailUi::default(),
             crew: model::crew::State::default(),
@@ -1653,6 +1658,12 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.session.workspace.reveal_active_tabs(tx);
     state.persist_workspace();
     if let Some(due) = state.pages_wake() {
+        tx.wake_at(due);
+    }
+    // After every save of this poll.
+    let (quit_changed, next_quit) = state.quit_tick(now, tx);
+    changed |= quit_changed;
+    if let Some(due) = next_quit {
         tx.wake_at(due);
     }
     // Last among the host work: requests held for the `/ws` sign-in this poll start their clock.

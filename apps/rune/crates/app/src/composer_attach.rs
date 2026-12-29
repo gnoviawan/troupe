@@ -649,6 +649,14 @@ impl State {
         self.session.composer.attach.session_temps.entry(session.to_owned()).or_default().extend(paths);
     }
 
+    /// What [`Self::register_sent_temps`] noted for a prompt that came back: its files are the
+    /// draft's again.
+    pub(crate) fn unregister_sent_temps(&mut self, session: &str, sent: &[Attachment]) {
+        if let Some(paths) = self.session.composer.attach.session_temps.get_mut(session) {
+            paths.retain(|path| !sent.iter().filter_map(Attachment::owned_temp).any(|own| own == path));
+        }
+    }
+
     /// `deleteSessionTempFiles`: the session closed, so the files its prompts linked go. One a
     /// waiting prompt links (`queued`) stays, for the next close that finds nothing waiting.
     pub(crate) fn delete_session_temps(&mut self, session: &str, queued: &[String]) {

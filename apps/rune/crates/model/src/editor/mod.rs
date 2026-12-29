@@ -181,6 +181,11 @@ impl Doc {
         (self.load == Load::Ready || self.reloading) && *self.editor.rope() != self.saved
     }
 
+    /// The file may have moved since the user chose Overwrite: the next save checks the disk.
+    pub fn check_again(&mut self) {
+        self.overwrite = false;
+    }
+
     /// Unsaved work the unsaved-changes dialog guards: dirty, or a conflicted draft.
     #[must_use]
     pub fn needs_attention(&self) -> bool {

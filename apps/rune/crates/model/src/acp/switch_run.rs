@@ -34,6 +34,8 @@ const FAILURE: &str = "acp.switchAgent.failure";
 const SUCCESS: &str = "acp.switchAgent.success";
 const SPLICE: &str = "acp.switchAgent.splice";
 const ROLLBACK: &str = "acp.switchAgent.rollback";
+/// Why a send that went into a switch comes back; the chat's banner has the reason.
+const NOT_SWITCHED: &str = "the agent switch did not happen";
 
 /// What the composer hands the switch: the draft, and the wire and display
 /// blocks its submit seam built from it.
@@ -91,6 +93,8 @@ pub(crate) struct SwitchBook {
     runs: BTreeMap<SwitchId, SwitchRun>,
     /// Sessions whose switch runs (`inFlightAgentSwitches`).
     pub(crate) in_flight: BTreeSet<String>,
+    /// Chats whose send went into a switch that made no new chat.
+    returned: BTreeSet<String>,
     /// Per target, the source a live switch spliced into it and its marker
     /// (`liveSwitchSources`), which a later reinstall splices again.
     pub(crate) live_sources: BTreeMap<String, (String, Value)>,
@@ -161,12 +165,13 @@ impl State {
             return fx.push(Effect::rejected(format!("unknown session {session_id}")));
         };
         let resolve_null = |fx: &mut Vec<Effect>| {
-            if let Some(request) = request {
-                fx.push(Effect::ActionResolved {
+            fx.push(match request {
+                Some(request) => Effect::ActionResolved {
                     request,
                     value: Value::Null,
-                });
-            }
+                },
+                None => Effect::rejected(NOT_SWITCHED),
+            });
         };
         if self.book.switch.in_flight.contains(&session_id) {
             return resolve_null(fx);
@@ -255,12 +260,6 @@ impl State {
             let summary = json!({ "type": "text", "text": handoff.summary_text });
             [vec![summary], sanitize_wire_blocks(&pending_wire)].concat()
         };
-        fx.push(Effect::DeletePersisted {
-            key: format!(
-                "chat-draft/{}/{session_id}",
-                project_id.as_deref().unwrap_or("undefined")
-            ),
-        });
         self.book.switch.in_flight.insert(session_id.clone());
         let book = &mut self.book.switch;
         book.seq += 1;
@@ -360,6 +359,14 @@ impl State {
         if let Some(run) = self.book.switch.runs.get_mut(&id) {
             run.new_session_id = Some(new_session_id.clone());
         }
+        // The draft went along with the switch; before this a failure gives it back.
+        fx.push(Effect::DeletePersisted {
+            key: format!(
+                "chat-draft/{}/{}",
+                run.project_id.as_deref().unwrap_or("undefined"),
+                run.session_id
+            ),
+        });
         let armed = self
             .sessions
             .get(&run.session_id)
@@ -705,7 +712,21 @@ impl State {
                 request,
                 value: json!(new_session_id),
             });
+        } else if new_session_id.is_none() {
+            self.book.switch.returned.insert(run.session_id);
+            fx.push(Effect::rejected(NOT_SWITCHED));
         }
+    }
+
+    /// Whether `session_id`'s switch runs; a send that went into it is still undecided.
+    #[must_use]
+    pub fn switch_in_flight(&self, session_id: &str) -> bool {
+        self.book.switch.in_flight.contains(session_id)
+    }
+
+    /// The chats that get back what they sent into a switch.
+    pub fn take_returned_sends(&mut self) -> BTreeSet<String> {
+        std::mem::take(&mut self.book.switch.returned)
     }
 
     /// `detachOldAgentForSwitch`: every canonical key of the old process for

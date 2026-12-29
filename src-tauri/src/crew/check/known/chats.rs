@@ -2,7 +2,7 @@
 //! AI. That one is told what was said before, so what the user wrote and what
 //! tools gave counts there too.
 
-use super::{Chat, Held};
+use super::Held;
 use crate::crew::model::CrewState;
 use crate::crew::place::Place;
 

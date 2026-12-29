@@ -52,6 +52,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let mut layer = Vec::new();
     let root = screen(s, t, cx, caption, &mut layer);
+    crate::quit::dialog(s, t, &mut layer);
     if s.draws_caption {
         layer.push(crate::window_caption::drawn(t));
     }
