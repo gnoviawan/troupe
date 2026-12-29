@@ -230,6 +230,8 @@ mod imp {
         /// The output bytes in `backlog`.
         backlog_bytes: usize,
         armed: Option<f64>,
+        /// When the page was hidden, in milliseconds by the wall clock.
+        hidden_at: Option<f64>,
     }
 
     impl TermHost {
@@ -248,6 +250,7 @@ mod imp {
                 backlog: VecDeque::new(),
                 backlog_bytes: 0,
                 armed: None,
+                hidden_at: None,
             }
         }
 
@@ -261,6 +264,13 @@ mod imp {
             if !self.started {
                 self.started = true;
                 outputs.extend(self.driver.pump(Some(Event::Start), now));
+            }
+            // `/ws` wakes the page for both (`host_web`).
+            if crate::host::page_hidden() {
+                self.hidden_at.get_or_insert_with(js_sys::Date::now);
+            } else if let Some(at) = self.hidden_at.take() {
+                let away_s = (js_sys::Date::now() - at) / 1000.0;
+                outputs.extend(self.driver.pump(Some(Event::Command(Command::Returned { away_s })), now));
             }
             for command in std::mem::take(&mut self.queued) {
                 outputs.extend(self.driver.pump(Some(Event::Command(command)), now));

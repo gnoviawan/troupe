@@ -74,7 +74,7 @@ impl Drop for VisibilityListener {
     }
 }
 
-fn page_hidden() -> bool {
+pub(crate) fn page_hidden() -> bool {
     web_sys::window().and_then(|w| w.document()).is_some_and(|d| d.hidden())
 }
 
