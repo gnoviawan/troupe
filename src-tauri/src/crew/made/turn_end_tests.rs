@@ -450,13 +450,14 @@ fn what_got_no_row_of_its_own_is_counted_in_one() {
 }
 
 #[test]
-fn the_rows_of_a_member_who_was_let_go_stay_with_their_files() {
+fn the_rows_of_a_member_who_was_let_go_stay_also_when_it_is_hired_again() {
     let shop = shop();
     shop.write("Invoice.pdf", "%PDF-1.7", 0);
     // The folder moves while the turn ends.
     let ended = shop.ended("bima", "1", 0, "`Invoice.pdf`");
     let hire = shop.hire("bima");
     let before = shop.path("Invoice.pdf");
+    let from = ended.from.clone();
     shop.look(&ended);
     shop.told.lock().clear();
     shop.store.let_go("bima").unwrap();
@@ -484,7 +485,34 @@ fn the_rows_of_a_member_who_was_let_go_stay_with_their_files() {
     });
     assert_eq!(shop.names("2"), ["Late.pdf"]);
 
-    // Another hire with this id would have other files.
+    // The one who is hired anew has other files, also when they are called so.
+    let old = shop.only("1").path;
+    shop.store.upsert_member(test_member("bima"), None).unwrap();
+    let new = shop.hire("bima");
+    assert_ne!(new, hire);
+    shop.write("Invoice.pdf", "%PDF-1.7", 0);
+    let from = CrewNoteFrom {
+        turn_id: Some("3".into()),
+        ..from
+    };
+    shop.look(&Ended {
+        hire: new,
+        from,
+        since: shop.began,
+        now: shop.began + 60_000,
+        answer: "`Invoice.pdf`".into(),
+        tools: Vec::new(),
+        is_alone: true,
+    });
+    assert_eq!(shop.only("3").path.as_deref(), before.to_str());
+    fs::remove_file(&before).unwrap();
+    shop.watches();
+    shop.store.look_at_made_by(&hire);
+    assert_eq!(shop.only("3").state, CrewMadeState::Gone);
+    let row = shop.only("1");
+    assert_eq!((row.state, row.path), (CrewMadeState::Here, old));
+
+    // Nobody knows of this one.
     let (homes, crew) = (shop.store.homes(), shop.store.state());
     let other = ("bima".to_string(), hire.1 + 1_000 * HOUR);
     assert!(!home_of(homes, &crew, &other).exists());
