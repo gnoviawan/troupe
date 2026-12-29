@@ -90,6 +90,20 @@ fn a_finger_reaches_every_control() {
 }
 
 #[test]
+fn a_switch_is_small_for_a_pointer_and_a_fingers_on_a_phone() {
+    for (size, track) in [(DESKTOP, (28.0, 16.0)), (PHONE, (36.0, 20.0))] {
+        for (scene, name) in [(crew::about_scene as Scene, "job"), (crew::about_abilities_scene, "abilities")] {
+            let rt = show(scene, size);
+            let switches: Vec<_> = on_page(&rt).into_iter().filter(|e| e.role == "switch").collect();
+            assert!(!switches.is_empty(), "{name} has switches");
+            for e in switches {
+                assert_eq!((e.rect[2], e.rect[3]), track, "{name} at {size:?}: {:?}", e.label);
+            }
+        }
+    }
+}
+
+#[test]
 fn the_brain_names_the_ai_its_model_and_the_sign_in() {
     for size in [DESKTOP, PHONE] {
         let rt = show(crew::about_brain_scene, size);

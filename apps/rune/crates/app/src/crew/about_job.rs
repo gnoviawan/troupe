@@ -13,7 +13,7 @@ use ui::{Button, ButtonSize, ButtonVariant, Switch, Textarea};
 
 use crate::State;
 
-use super::rows::{button, part, shell, title, words};
+use super::rows::{button, part, shell, switch_size, title, words};
 use super::{folder_actions_offered, member_file_path, member_home_path};
 use crate::crew::about_folder;
 use crate::crew::about_saved;
@@ -307,7 +307,8 @@ fn tell_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, lay
     };
     let works = format!("{name} is working");
     let id = m.id.clone();
-    let toggle = Switch::new(!m.paused).label(works.clone()).disabled(locked).build(t).key("crew-member-pause-switch");
+    let toggle =
+        Switch::new(!m.paused).label(works.clone()).size(switch_size(phone)).disabled(locked).build(t).key("crew-member-pause-switch");
     let working = shell("crew-member-pause", phone)
         .role("group")
         .label(works.clone())
