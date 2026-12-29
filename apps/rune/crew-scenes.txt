@@ -172,7 +172,13 @@ crew-first-ai-installing
 crew-first-ai-other
 crew-first-ai-why
 crew-first-apps
+crew-first-apps-added
+crew-first-apps-connect
 crew-first-apps-empty
+crew-first-apps-loading
+crew-first-apps-offer
+crew-first-apps-offers
+crew-first-apps-offers-light
 crew-first-apps-waiting
 crew-first-chat
 crew-first-hiring

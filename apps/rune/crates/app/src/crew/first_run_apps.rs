@@ -34,6 +34,9 @@ pub(super) fn step(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     who_menu(s, t, phone, layer);
     // Moving push from another computer asks first; the settings page that asks is not here.
     crate::push_view::move_confirm(s, t, layer);
+    // Adding an app and signing in to one, as on the Apps page.
+    crate::settings_mcp_dialog::paste_dialog(s, t, layer);
+    crate::mcp_install_view::install_dialog(s, t, phone, s.rail.window_height.get(), layer);
     let head = heading(
         t,
         "Give your crew their apps",
@@ -88,20 +91,23 @@ fn app_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
         }
         return vec![row().key("crew-apps-loading").w_full().min_h(52.0).px(14.0).items_center().child(note(t, "Loading the apps…", phone))];
     }
-    if acp.mcp_servers.is_empty() {
-        return vec![line(
-            "crew-apps-empty",
-            None,
-            named(t, "No apps yet", phone).wrap(),
-            Some(note(t, "Add email, chat or a sheet, then choose who may use it.", phone)),
-            Some(small_button(t, "crew-apps-add", "Add apps", phone, |s| s.finish_crew_for_apps())),
-            phone,
-        )];
+    if let Some(rows) = super::first_run_offers::rows(s, t, phone) {
+        return rows;
     }
     acp.mcp_servers.iter().map(|server| app_row(s, t, server, phone)).collect()
 }
 
-fn app_row(s: &State, t: &'static Tokens, server: &mcp::Object, phone: bool) -> El {
+/// Nothing is in. `compact` under the place of the list, where the row is as tall as the one to
+/// all apps that takes its place.
+pub(super) fn nothing_yet(t: &'static Tokens, phone: bool, compact: bool) -> El {
+    let beside = phone && compact;
+    let detail = (!beside).then(|| note(t, "Add email, chat or a sheet, then choose who may use it.", phone));
+    let add = small_button(t, "crew-apps-add", "Add apps", phone, |s| s.finish_crew_for_apps());
+    let out = line("crew-apps-empty", None, named(t, "No apps yet", phone).wrap(), detail, Some(add), phone && !beside);
+    if beside { out.min_h(64.0) } else { out }
+}
+
+pub(super) fn app_row(s: &State, t: &'static Tokens, server: &mcp::Object, phone: bool) -> El {
     let acp = &s.session.chat.acp;
     let id = id_of(server).to_owned();
     let name = s.app_title(server);

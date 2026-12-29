@@ -3,12 +3,15 @@
 use model::crew::{OUTDATED, WorkspaceMode};
 use model::crew_requests::APPROVE_NOT_ALLOWED;
 use model::settings::accounts::Provider;
+use model::settings::mcp_catalog::Search;
 use model::setup::Decision;
 use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsError;
 
+use super::apps_scenes::{connect_from_first_run, from_the_shelf, shelf_is_here};
 use super::first_run::{Hire, Path, Step};
+use super::first_run_offers::Room;
 use crate::State;
 use crate::composer::AgentConfig;
 
@@ -182,8 +185,10 @@ pub fn apps_waiting_scene(s: &mut State) {
     s.mcp_ui.sign_in_errors.insert("sheets".into(), "Sign-in was cancelled or denied by the authorization server.".into());
 }
 
+/// `--scene crew-first-apps-empty`: no app is in, and the list of apps could not be read.
 pub fn first_apps_empty_scene(s: &mut State) {
     first_run(s);
+    s.mcp_ui.catalog.search = Search::Failed;
     s.crew
         .apply_watch(json!({"members": [
             {"id":"leo","name":"Leo","avatar":"face2:3.2.2.0.0","title":"Inbox","brain":{"agentId":"assistant"},"mcpServers":["mail"]},
@@ -200,6 +205,64 @@ pub fn first_apps_empty_scene(s: &mut State) {
     env.push_manager = true;
     env.notification = true;
     env.permission = crate::push_state::PermissionState::Default;
+}
+
+/// `--scene crew-first-apps-loading`: the list of apps is on its way, and its place is kept.
+pub fn first_apps_loading_scene(s: &mut State) {
+    four_hired(s);
+    s.mcp_ui.catalog.search = Search::Loading { previous: None };
+    s.crew_apps.room = Room::Kept;
+}
+
+/// `--scene crew-first-apps-offer`: Leo and Mia are hired, and one app suits them.
+pub fn first_apps_offer_scene(s: &mut State) {
+    first_apps_empty_scene(s);
+    offered(s);
+}
+
+/// `--scene crew-first-apps-offers`: no app is in, and four suit the crew.
+pub fn first_apps_offers_scene(s: &mut State) {
+    four_hired(s);
+    offered(s);
+}
+
+pub fn first_apps_offers_light_scene(s: &mut State) {
+    first_apps_offers_scene(s);
+    s.dark = false;
+}
+
+/// `--scene crew-first-apps-connect`: Add was pressed, and Zapier asks over the page.
+pub fn first_apps_connect_scene(s: &mut State) {
+    first_apps_offers_scene(s);
+    connect_from_first_run(s);
+}
+
+/// `--scene crew-first-apps-added`: Zapier is in, where its offer was.
+pub fn first_apps_added_scene(s: &mut State) {
+    first_apps_offers_scene(s);
+    for m in s.crew.members.iter_mut().filter(|m| m.id == "leo" || m.id == "bima") {
+        m.rest.insert("mcpServers".into(), json!(["zapier"]));
+    }
+    let acp = &mut s.session.chat.acp;
+    acp.mcp_servers = vec![from_the_shelf("zapier", "com.zapier/mcp", "Zapier")];
+    acp.mcp_probe_status.insert("zapier".into(), json!("connected"));
+}
+
+fn offered(s: &mut State) {
+    shelf_is_here(s);
+    s.crew_apps.room = Room::Taken;
+}
+
+fn four_hired(s: &mut State) {
+    first_apps_empty_scene(s);
+    s.crew
+        .apply_watch(json!({"members": [
+            {"id":"leo","name":"Leo","avatar":"face2:3.2.2.0.0","title":"Inbox","brain":{"agentId":"assistant"}},
+            {"id":"mia","name":"Mia","avatar":"face2:0.1.0.1.1","title":"Customer chat","brain":{"agentId":"assistant"}},
+            {"id":"raka","name":"Raka","avatar":"face2:2.6.0.0.3","title":"Instagram","brain":{"agentId":"assistant"}},
+            {"id":"bima","name":"Bima","avatar":"face2:3.1.0.2.0","title":"Bookkeeping","brain":{"agentId":"assistant"}}
+        ]}))
+        .expect("scene crew");
 }
 
 /// `--scene crew-zero`: Today with nobody hired, ready to hire.
