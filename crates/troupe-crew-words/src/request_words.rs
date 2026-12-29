@@ -561,6 +561,11 @@ impl ApprovalRequest {
             }
         } else if !self.is_command() {
             words.missing = self.unseen(shape.as_ref(), &mut words.text);
+            if let Some(files) = self.files_fact() {
+                words.facts.push(files);
+                words.hides = true;
+                words.missing = self.beside_files(words.missing, shape.as_ref());
+            }
         }
         words
     }
@@ -582,6 +587,17 @@ impl ApprovalRequest {
             // it hides, so only a host that counts those is believed.
             (Some(shape), _) if shape.hidden == Some(0) && shape.fields == 0 => Missing::Nothing,
             _ => Missing::All,
+        }
+    }
+
+    /// What is `missing` besides the files, which the card has. The ledger counts the fields of the
+    /// call and does not say which of them the files came in, so a number would count too many.
+    fn beside_files(&self, missing: Missing, shape: Option<&Shape>) -> Missing {
+        let has_more = |fields: usize| if fields > self.files.len() { Missing::Rest } else { Missing::Maybe };
+        match missing {
+            Missing::More(others) => has_more(others),
+            Missing::All if self.framed().any(|file| !file.is_out_of_sight()) => shape.map_or(Missing::Rest, |shape| has_more(shape.all())),
+            missing => missing,
         }
     }
 

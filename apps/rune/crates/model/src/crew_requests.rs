@@ -13,6 +13,8 @@ pub use troupe_crew_words::requests::{
     AlwaysAsk, ApprovalRequest, CHECK_FIRST, Finding, FindingAbout, FindingKind, MAX_EDIT_BYTES, Offer, RequestAnswer,
     RequestOption, RequestState, Support,
 };
+pub use troupe_crew_words::shown_files::{FileKind, FileState, RequestFile};
+use troupe_crew_words::shown_files::{FILE_CHANGED, FILE_UNREADABLE};
 
 /// Host error code: an edit was answered (the tool rejected) but its replacement prompt was
 /// not sent because the chat's agent is not running.
@@ -288,6 +290,13 @@ pub fn unknown_command(code: &str, message: &str) -> bool {
         || code == "UNKNOWN_COMMAND"
         || message.to_lowercase().contains("unknown command")
         || message.to_lowercase().contains("unknown request")
+}
+
+/// Whether a yes did not count because a file of the request is another one by now, or is gone. The
+/// card says so itself, with the new file in it.
+#[must_use]
+pub fn file_was_another(code: &str) -> bool {
+    code == FILE_CHANGED || code == FILE_UNREADABLE
 }
 
 /// "8 min ago" style age, for the card's muted line.
