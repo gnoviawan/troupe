@@ -113,6 +113,27 @@ fn a_tick_outlives_the_answer_to_a_question() {
 }
 
 #[test]
+fn who_has_it_switched_off_is_told_as_such() {
+    let off = || json!({"gifts": [
+        {"memberId": "mia", "state": "given", "skillId": "skill-9", "on": true},
+        {"memberId": "raka", "state": "given", "skillId": "skill-8", "on": false},
+    ]});
+    let mut rt = drawn(crew::skill_give_scene, DESKTOP);
+    tap(&mut rt, GO);
+    reply(&mut rt, Ok(off()));
+    assert!(says(&rt, "Mia and Raka have it too.") && says(&rt, "Raka has it switched off."));
+
+    // Somebody else has no room, so the page stays.
+    let mut rt = drawn(crew::skill_give_scene, DESKTOP);
+    tap(&mut rt, "crew-skill-give-to-leo");
+    tap(&mut rt, GO);
+    let mut came = off();
+    came["gifts"].as_array_mut().expect("a list").push(json!({"memberId": "leo", "state": "refused", "reason": "full"}));
+    reply(&mut rt, Ok(came));
+    assert!(says(&rt, "Has it too") && says(&rt, "Has it, switched off"));
+}
+
+#[test]
 fn a_skill_for_one_group_is_not_given_and_the_sheet_says_why() {
     let mut rt = drawn(crew::skill_give_only_in_group_scene, DESKTOP);
     assert!(says(&rt, "Bima uses this only for Board team.") && says(&rt, "Press “Use everywhere” first"));

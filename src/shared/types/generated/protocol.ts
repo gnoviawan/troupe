@@ -588,6 +588,11 @@ export type CrewSkillFilePayload = {
 /** One member's part of the reply to `crew_skill_give`. */
 export type CrewSkillGift = {
   memberId: string
+  /**
+   * Whether they follow it, with `given`. One that they had before stays
+   * switched off when it was off.
+   */
+  on?: boolean
   /** Why they did not get it, with `refused`. */
   reason?: CrewSkillRefusal
   /** Their skill: the copy, or with `sameName` the one that has the name. */

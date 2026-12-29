@@ -6102,7 +6102,8 @@
           {
             "memberId": "ben",
             "state": "given",
-            "skillId": "skill-7"
+            "skillId": "skill-7",
+            "on": false
           },
           {
             "memberId": "eva",

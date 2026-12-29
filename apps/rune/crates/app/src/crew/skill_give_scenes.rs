@@ -39,7 +39,14 @@ pub fn give_waits_scene(s: &mut State) {
 pub fn give_same_name_scene(s: &mut State) {
     giving(s, &["leo"]);
     let full = "Leo has no room for another skill. Delete one first.";
-    let came = [("leo", Came::Not(full.to_owned())), ("mia", Came::Has), ("raka", Came::Same)];
+    let came = [("leo", Came::Not(full.to_owned())), ("mia", Came::Has { on: true }), ("raka", Came::Same)];
+    s.show_given(came.map(|(id, came)| (id.to_owned(), came)).into());
+}
+
+/// `--scene crew-skill-give-off`: Raka had it before and has it switched off, and Leo is next.
+pub fn give_off_scene(s: &mut State) {
+    giving(s, &["leo"]);
+    let came = [("mia", Came::Has { on: true }), ("raka", Came::Has { on: false })];
     s.show_given(came.map(|(id, came)| (id.to_owned(), came)).into());
 }
 

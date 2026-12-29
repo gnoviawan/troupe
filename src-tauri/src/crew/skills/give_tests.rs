@@ -264,6 +264,30 @@ fn what_took_the_place_of_another_can_be_undone() {
 }
 
 #[test]
+fn a_gift_says_whether_it_is_followed() {
+    let crew = crew();
+    let anas = crew.writes("ana", None, NAME, "Ana's way").id;
+    let bens = crew.writes("ben", None, NAME, "Ben's way").id;
+    let off = CrewSkillSetPayload {
+        member_id: "ben".to_string(),
+        skill_id: Some(bens),
+        on: Some(false),
+        everywhere: None,
+        learns: None,
+    };
+    crew.store.set_skill(&off).unwrap();
+    let asked = crew.gives(&anas, &["ben", "eva"], None).unwrap();
+    assert_eq!((asked[0].on, asked[1].on), (None, Some(true)));
+
+    let replace = Some(CrewSkillOnSame::Replace);
+    for came in ["over one that is off", "they have these words"] {
+        let gift = crew.gives(&anas, &["ben"], replace).unwrap().remove(0);
+        assert_eq!(gift.state, CrewSkillGiftState::Given, "{came}");
+        assert_eq!(gift.on, Some(false), "{came}");
+    }
+}
+
+#[test]
 fn a_gift_does_not_take_the_place_of_a_groups_skill() {
     let crew = crew();
     let anas = crew.writes("ana", None, NAME, "Ana's way").id;

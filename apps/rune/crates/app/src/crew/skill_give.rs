@@ -26,7 +26,8 @@ const FACE: f32 = 28.0;
 /// What came of it for one teammate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Came {
-    Has,
+    /// They have it, and follow it when it is on.
+    Has { on: bool },
     /// They have another skill with this name, and the person picks.
     Same,
     /// Why they did not get it.
@@ -87,6 +88,15 @@ fn listed(names: &[String]) -> String {
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
         [] => String::new(),
     }
+}
+
+/// Those who have it, and whether it is on.
+fn who_has<'a>(came: impl IntoIterator<Item = (&'a String, &'a Came)>) -> Vec<(String, bool)> {
+    let has = came.into_iter().filter_map(|(id, came)| match came {
+        Came::Has { on } => Some((id.clone(), *on)),
+        Came::Same | Came::Not(_) => None,
+    });
+    has.collect()
 }
 
 impl State {
@@ -175,7 +185,7 @@ impl State {
 
     fn what_came(&self, gift: CrewSkillGift) -> (String, Came) {
         let came = match gift.state {
-            CrewSkillGiftState::Given => Came::Has,
+            CrewSkillGiftState::Given => Came::Has { on: gift.on.unwrap_or(true) },
             CrewSkillGiftState::SameName => Came::Same,
             CrewSkillGiftState::Refused => {
                 Came::Not(self.skill_refusal(&gift.member_id, gift.reason.unwrap_or(CrewSkillRefusal::Unknown)))
@@ -194,10 +204,10 @@ impl State {
             giving.came.insert(id, came);
         }
         // Somebody still has a question, a reason or a tick.
-        if !giving.picked.is_empty() || giving.came.values().any(|came| *came != Came::Has) {
+        if !giving.picked.is_empty() || giving.came.values().any(|came| !matches!(came, Came::Has { .. })) {
             return;
         }
-        let have: Vec<String> = giving.came.keys().cloned().collect();
+        let have = who_has(&giving.came);
         self.crew_ui.skill_work.giving = None;
         self.say_who_has("it", &have);
     }
@@ -205,10 +215,9 @@ impl State {
     /// The answer came after the page was left.
     fn tell_given(&mut self, gift: &Gift, came: &[(String, Came)]) {
         let skill = format!("\u{201c}{}\u{201d}", gift.skill);
-        let have: Vec<String> = came.iter().filter(|(_, came)| *came == Came::Has).map(|(id, _)| id.clone()).collect();
-        self.say_who_has(&skill, &have);
+        self.say_who_has(&skill, &who_has(came.iter().map(|(id, came)| (id, came))));
         let not = came.iter().filter_map(|(id, came)| match came {
-            Came::Has => None,
+            Came::Has { .. } => None,
             Came::Same => Some(self.skill_refusal(id, CrewSkillRefusal::NameTaken)),
             Came::Not(why) => Some(why.clone()),
         });
@@ -218,14 +227,16 @@ impl State {
         }
     }
 
-    fn say_who_has(&mut self, what: &str, have: &[String]) {
+    /// Who has it now, and with whom it is switched off.
+    fn say_who_has(&mut self, what: &str, have: &[(String, bool)]) {
         if have.is_empty() {
             return;
         }
-        let names: Vec<String> = have.iter().map(|id| self.crew_name(id)).collect();
-        let has = if names.len() == 1 { "has" } else { "have" };
-        let title = format!("{} {has} {what} too.", listed(&names));
-        self.toasts.push(self.now, ToastKind::Message, title, None);
+        let say = |names: Vec<String>, what: &str| format!("{} {} {what}.", listed(&names), if names.len() == 1 { "has" } else { "have" });
+        let title = say(have.iter().map(|(id, _)| self.crew_name(id)).collect(), &format!("{what} too"));
+        let off: Vec<String> = have.iter().filter(|(_, on)| !on).map(|(id, _)| self.crew_name(id)).collect();
+        let off = (!off.is_empty()).then(|| say(off, "it switched off"));
+        self.toasts.push(self.now, ToastKind::Message, title, off.as_deref());
     }
 }
 
@@ -299,7 +310,7 @@ impl Page<'_> {
             .child(super::member_view::avatar_on_page(self.s, m, FACE, ui::crew_face::Motion::Still))
             .child(who);
         let out = match came {
-            Some(Came::Has) => out.child(quiet(t, touch, "Has it too").shrink_by(0.0)),
+            Some(Came::Has { on }) => out.child(quiet(t, touch, if *on { "Has it too" } else { "Has it, switched off" }).shrink_by(0.0)),
             Some(Came::Same) => out,
             Some(Came::Not(_)) | None => {
                 let out = out.role("checkbox").label(label).checked(picked).child(checkbox(t, picked, self.giving.busy).a11y_hidden());

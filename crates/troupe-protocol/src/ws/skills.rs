@@ -410,6 +410,10 @@ pub struct CrewSkillGift {
     /// Their skill: the copy, or with `sameName` the one that has the name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_id: Option<String>,
+    /// Whether they follow it, with `given`. One that they had before stays
+    /// switched off when it was off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
     /// Why they did not get it, with `refused`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<CrewSkillRefusal>,

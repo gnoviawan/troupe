@@ -42,17 +42,23 @@ impl CrewStore {
         };
         let give = |to: &String| {
             let taken = self.change_skills(to, |book| book.take(&gift, asked.on_same));
-            let (state, skill_id, reason) = match taken {
-                Ok(((state, skill), _)) => (state, Some(skill), None),
+            let (state, skill_id, on, reason) = match taken {
+                Ok(((state, id), book)) => {
+                    let is_given = state == CrewSkillGiftState::Given;
+                    let skill = book.skill(&id).ok().filter(|_| is_given);
+                    (state, Some(id), skill.map(|skill| skill.on), None)
+                }
                 Err(error) => {
                     log::info!("[crew] {to} was not given a skill ({})", error.code());
-                    (CrewSkillGiftState::Refused, None, Some(why_not(&error)))
+                    let why = why_not(&error);
+                    (CrewSkillGiftState::Refused, None, None, Some(why))
                 }
             };
             CrewSkillGift {
                 member_id: to.clone(),
                 state,
                 skill_id,
+                on,
                 reason,
             }
         };

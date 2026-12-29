@@ -2030,6 +2030,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-skill-give-failed", crew::skill_give_failed_scene),
             ("crew-skill-give-light", crew::skill_give_light_scene),
             ("crew-skill-give-nobody", crew::skill_give_nobody_scene),
+            ("crew-skill-give-off", crew::skill_give_off_scene),
             ("crew-skill-give-older", crew::skill_give_older_scene),
             ("crew-skill-give-only-in-group", crew::skill_give_only_in_group_scene),
             ("crew-skill-give-same-name", crew::skill_give_same_name_scene),

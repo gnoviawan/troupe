@@ -360,6 +360,7 @@ crew-skill-give 1440x900 390x844 320x640
 crew-skill-give-failed
 crew-skill-give-light
 crew-skill-give-nobody
+crew-skill-give-off
 crew-skill-give-older
 crew-skill-give-only-in-group
 crew-skill-give-same-name 1440x900 390x844 320x640

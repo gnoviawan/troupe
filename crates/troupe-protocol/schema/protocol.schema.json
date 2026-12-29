@@ -1100,6 +1100,10 @@
         "memberId": {
           "type": "string"
         },
+        "on": {
+          "description": "Whether they follow it, with `given`. One that they had before stays\nswitched off when it was off.",
+          "type": "boolean"
+        },
         "reason": {
           "$ref": "#/$defs/CrewSkillRefusal",
           "description": "Why they did not get it, with `refused`."

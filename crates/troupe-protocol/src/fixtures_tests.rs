@@ -658,6 +658,7 @@ fn the_skills_of_members_keep_every_field() {
     let given = round_trip::<CrewSkillGiven>("given", reply("crew_skill_give"));
     let to: Vec<_> = given.gifts.iter().map(|gift| &gift.member_id).collect();
     assert_eq!(to, give.to.iter().collect::<Vec<_>>());
+    assert_eq!(given.gifts[0].on, Some(false));
     assert_eq!(given.gifts[1].state, CrewSkillGiftState::SameName);
     assert_eq!(given.gifts[2].reason, Some(CrewSkillRefusal::Full));
     round_trip::<CrewSkillChange>("a deleted skill", reply("crew_skill_delete"));
