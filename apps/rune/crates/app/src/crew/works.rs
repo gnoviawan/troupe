@@ -34,6 +34,14 @@ enum Trouble {
     Words(String),
 }
 
+/// The open menu with how many rounds an offer allows.
+struct RoundsMenu {
+    /// The offer.
+    id: String,
+    /// A talk was on screen since it opened. Before the first drawing none is.
+    seen: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct WorksUi {
     pub list: Works,
@@ -47,8 +55,7 @@ pub(crate) struct WorksUi {
     trouble: BTreeMap<String, (u64, Trouble)>,
     /// How many rounds the person picked for an offer.
     picked: BTreeMap<String, u32>,
-    /// The offer whose menu is open.
-    menu: Option<String>,
+    menu: Option<RoundsMenu>,
     pub(super) row: super::works_group::RowUi,
 }
 
@@ -96,11 +103,12 @@ impl State {
     /// The menu goes with its offer.
     pub(crate) fn crew_works_tick(&mut self) {
         let talk = self.crew_talk_on();
-        if let Some(id) = &self.crew_ui.works.menu
-            && (!talk || !self.offers_rounds(id))
-        {
-            self.crew_ui.works.menu = None;
-            self.close(ROUNDS_MENU);
+        if let Some(menu) = self.crew_ui.works.menu.take() {
+            if (menu.seen && !talk) || !self.offers_rounds(&menu.id) {
+                self.close(ROUNDS_MENU);
+            } else {
+                self.crew_ui.works.menu = Some(RoundsMenu { seen: menu.seen || talk, ..menu });
+            }
         }
         if !(talk || self.jobs_on_page()) || self.crew_ui.works.watched || self.session.status != client::link::Status::Live || !self.crew.loaded {
             return;
@@ -155,7 +163,7 @@ impl State {
     }
 
     pub(super) fn open_work_rounds(&mut self, id: &str) {
-        self.crew_ui.works.menu = Some(id.to_owned());
+        self.crew_ui.works.menu = Some(RoundsMenu { id: id.to_owned(), seen: false });
         self.overlays.open(ROUNDS_MENU);
     }
 
@@ -210,7 +218,8 @@ impl State {
 
 /// The menu of an offer, over the page in Crew and in Code.
 pub(super) fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
-    let Some(id) = s.crew_ui.works.menu.clone().filter(|id| s.offers_rounds(id)) else { return };
+    let menu = s.crew_ui.works.menu.as_ref().filter(|menu| s.offers_rounds(&menu.id));
+    let Some(id) = menu.map(|menu| menu.id.clone()) else { return };
     let options = works::ROUNDS.map(works::rounds);
     let names = options.each_ref().map(String::as_str);
     let picked = works::ROUNDS.iter().position(|rounds| *rounds == s.crew_ui.works.picked(&id));

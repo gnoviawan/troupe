@@ -2,7 +2,7 @@
 //! chat, what its buttons ask of the computer, and that it says nothing the computer did not.
 
 use client::ws::{Command, Output};
-use model::crew::WorkspaceMode;
+use model::crew::{CrewPage, WorkspaceMode};
 use model::crew_requests::Heard;
 use rune::Runtime;
 use serde_json::{Value, json};
@@ -161,6 +161,23 @@ fn the_picked_number_of_rounds_goes_with_the_yes() {
         assert!(says(&rt, "5 rounds") && !says(&rt, "25 rounds"), "the menu closed and the offer has the number");
         tap(&mut rt, GO);
         assert_eq!(asked(&rt.state)[0].1["rounds"], json!(5));
+    }
+}
+
+/// The first tick is before the first drawing, when no talk is on screen yet.
+#[test]
+fn an_open_menu_of_rounds_waits_for_its_talk_and_goes_with_it() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = live(crew::until_offer_rounds_scene);
+        s.crew_works_tick();
+        let mut rt = runtime_with(s, size);
+        rt.settle_all();
+        update(&mut rt, State::crew_works_tick);
+        let last = place(&rt, "25 rounds");
+        assert!(last[0] >= 0.0 && last[0] + last[2] <= size.0 && last[1] + last[3] <= size.1, "{last:?} at {size:?}");
+        update(&mut rt, |s| s.crew.enter(CrewPage::Today));
+        update(&mut rt, State::crew_works_tick);
+        assert!(!rt.state.overlays.is_open("crew-work-rounds-menu"), "at {size:?}");
     }
 }
 
