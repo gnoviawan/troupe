@@ -3,7 +3,9 @@
 
 use std::ops::Range;
 
-use super::forms::{account, clean, cut, digits, iban_length, is_date, phone, places, Place};
+use super::forms::{
+    account, clean, cut, digits, iban_length, is_clear_phone, is_date, phone, places, Place,
+};
 use crate::crew::check::{amounts, Address, Amount, Link};
 use crate::crew::tool_name::{holds, word_parts};
 
@@ -230,8 +232,7 @@ impl Words {
             if digits.len() < 6 || is_date(shown) {
                 continue;
             }
-            let is_phone = has_plus
-                || (digits.len() >= 9 && ["0", "62"].iter().any(|p| digits.starts_with(*p)));
+            let is_phone = is_clear_phone(has_plus, &digits);
             let before = near(&text[..number.start]);
             let is_account = match named_by(before) {
                 Some(Name::Bank) => !has_plus && !is_money(before, shown),
@@ -368,7 +369,7 @@ fn without_styles(text: &str) -> String {
 }
 
 /// The words of `text`, each with the sign that ends it.
-fn pieces(text: &str) -> impl Iterator<Item = &str> {
+pub(super) fn pieces(text: &str) -> impl Iterator<Item = &str> {
     let ends_word = |c: char| c.is_whitespace() || matches!(c, ',' | ';' | '<' | '>');
     text.split_inclusive(ends_word).flat_map(|word| {
         let mut rest = word;

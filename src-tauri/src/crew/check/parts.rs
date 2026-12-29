@@ -13,7 +13,7 @@ use crate::crew::approvals::{
 };
 use crate::crew::tool_name::{
     deletes, holds, on_public_network, posts_as, posts_publicly, sends_message, split, word_parts,
-    POST_MAKERS, READ_WORDS,
+    CONTROL_SERVERS, POST_MAKERS, READ_WORDS, SEND_WORDS,
 };
 
 mod forms;
@@ -53,6 +53,15 @@ const TALKS: [&str; 5] = ["channel", "chat", "conversation", "group", "jid"];
 const NOT_TO: [&str; 9] = [
     "body", "from", "name", "reply", "sender", "source", "subject", "template", "type",
 ];
+/// Fields for where answers go.
+const REPLY_TO: [&str; 6] = [
+    "replyto",
+    "replytoaddress",
+    "replytoaddresses",
+    "replytoemail",
+    "replytoemailaddress",
+    "replytoemails",
+];
 /// The address the user signs in with, and ids that look like a mail address.
 const PASSED_OVER: [&str; 3] = ["inreplyto", "references", "usergoogleemail"];
 /// What holds the address in an object for somebody: `{name, address}`.
@@ -65,18 +74,43 @@ const INSIDE_TO: [&str; 7] = [
     "user",
     "value",
 ];
+/// What an object for somebody says of them besides where they are. What stands
+/// in it is no address of theirs.
+const ABOUT_THEM: [&str; 18] = [
+    "at",
+    "caption",
+    "comment",
+    "content",
+    "date",
+    "description",
+    "html",
+    "message",
+    "note",
+    "order",
+    "pesan",
+    "status",
+    "text",
+    "time",
+    "timestamp",
+    "title",
+    "topic",
+    "variable",
+];
 
 const ACCOUNTS: [&str; 4] = ["iban", "norek", "rek", "rekening"];
 /// "account" alone may be what somebody signs in to.
-const WITH_ACCOUNT: [&str; 8] = [
+const WITH_ACCOUNT: [&str; 11] = [
     "bank",
     "beneficiary",
+    "creditor",
     "destination",
     "no",
     "nr",
     "number",
+    "payee",
     "recipient",
     "to",
+    "virtual",
 ];
 const AMOUNTS: [&str; 7] = [
     "amount", "harga", "jumlah", "nominal", "price", "subtotal", "total",
@@ -103,6 +137,8 @@ const MESSAGES: [&str; 4] = ["body", "message", "pesan", "subject"];
 
 /// Names of calls that let somebody in.
 const SHARES: [&str; 5] = ["collaborator", "grant", "invite", "permission", "share"];
+/// Words for sending, next to [`SEND_WORDS`].
+const PASSES_ON: [&str; 4] = ["forward", "kirim", "notify", "teruskan"];
 /// Names of calls that go to nobody, next to those that read or delete.
 const GOES_NOWHERE: [&str; 4] = ["check", "revoke", "suggest", "unshare"];
 /// What only holds things. A call that adds to one sends nothing.
@@ -141,6 +177,11 @@ enum Field {
         /// By a name of [`TO`], not only of [`SOMEBODY`].
         is_sure: bool,
     },
+    /// In an object for who gets it, under a name that says nothing. An address
+    /// there gets it too.
+    InsideTo,
+    /// Who gets the answers to it.
+    ReplyTo,
     Account,
     Amount,
     Files,
@@ -157,12 +198,18 @@ impl Field {
         let is = |names: &[&str]| names.contains(&name.as_str());
         let has = |words: &[&str]| parts.iter().any(|part| holds(words, part));
         let is_id = parts.last().is_some_and(|last| holds(&["id", "jid"], last));
+        let is_sure_outside = matches!(outer, Self::To { is_sure: true, .. } | Self::InsideTo);
         match outer {
-            Self::To { is_sure, .. } if is(&INSIDE_TO) => {
+            Self::To { .. } | Self::InsideTo if is(&INSIDE_TO) => {
                 let by_id = is_id || is(&["user"]);
-                return Self::To { by_id, is_sure };
+                return Self::To {
+                    by_id,
+                    is_sure: is_sure_outside,
+                };
             }
-            Self::Account | Self::Amount if is(&["number", "value"]) => return outer,
+            Self::Account | Self::Amount if is(&["no", "nr", "number", "value"]) => return outer,
+            Self::ReplyTo if !is_id && !has(&NOT_TO) => return outer,
+            _ if is(&REPLY_TO) => return Self::ReplyTo,
             _ => {}
         }
         let is_talk = has(&TALKS);
@@ -173,7 +220,7 @@ impl Field {
             return Self::Nothing;
         }
         let not_to = has(&NOT_TO);
-        let is_account = has(&["account"]) && (parts.len() == 1 || has(&WITH_ACCOUNT));
+        let is_account = has(&["account", "acct"]) && (parts.len() == 1 || has(&WITH_ACCOUNT));
         if (is_account || has(&ACCOUNTS)) && !is_id && !not_to {
             Self::Account
         } else if is(&FILES) {
@@ -183,8 +230,10 @@ impl Field {
         } else if is_somebody && !not_to {
             let by_id = is_id || is_talk || has(&["member", "user"]);
             // `attendees: [{email}]`
-            let is_sure = is_to || matches!(outer, Self::To { is_sure: true, .. });
+            let is_sure = is_to || is_sure_outside;
             Self::To { by_id, is_sure }
+        } else if is_sure_outside && !not_to && !has(&ABOUT_THEM) {
+            Self::InsideTo
         } else {
             Self::Words
         }
@@ -208,6 +257,12 @@ struct Reader {
     paths: Vec<String>,
     /// Not looked at before it is clear that the call goes to somebody.
     left: Vec<Left>,
+    /// Who gets the answers.
+    replies: Vec<Address>,
+    /// Numbers of who gets it that don't look like one of a phone, by their
+    /// keys, and those that are none. In a call that pays they are accounts.
+    bare: HashSet<String>,
+    no_phones: Vec<Address>,
     /// How much text is in `left`, and how much was read for who gets it.
     words_read: usize,
     to_read: usize,
@@ -309,7 +364,14 @@ impl Reader {
             }
         };
         match field {
-            Field::To { by_id, is_sure } => self.read_to(text, by_id, is_sure),
+            Field::To { by_id, is_sure } => {
+                let is_found = self.read_to(text, by_id, is_sure);
+                self.is_open |= is_sure && !is_found && !text.trim().is_empty();
+            }
+            Field::InsideTo => {
+                self.read_to(text, false, true);
+            }
+            Field::ReplyTo => self.read_reply_to(text),
             Field::Account => match forms::account(text) {
                 Some(account) => self.add_account(account),
                 None => self.keep_words(text),
@@ -326,32 +388,93 @@ impl Reader {
         }
     }
 
-    /// One address or several: "Sari <sari@shop.example>, budi@shop.example".
-    fn read_to(&mut self, text: &str, by_id: bool, is_sure: bool) {
+    /// Every address in `text` gets it: "Sari <sari@shop.example>, 0812 1111
+    /// 2222". Answers whether there is one. What else stands there is read as
+    /// words.
+    fn read_to(&mut self, text: &str, by_id: bool, is_sure: bool) -> bool {
         let all = &text[..forms::cut(text, MAX_TEXT - self.to_read)];
         self.to_read += all.len();
         let all = forms::clean(all);
-        let entries = all.split([',', ';', '\n']).map(str::trim);
-        let entries: Vec<&str> = entries.filter(|entry| !entry.is_empty()).collect();
-        // Nobody has so long a name: these are words.
-        if entries.iter().any(|entry| entry.split(' ').count() > 8) {
-            return self.keep_words(text);
-        }
-        let mut is_found = false;
-        for entry in &entries {
-            for address in addresses_of(entry, by_id) {
-                is_found = true;
-                self.is_sure |= is_sure && (by_id || address.kind == AddressKind::Mail);
-                if self.seen.is_new(&address) {
-                    self.parts.to.push(address);
+        let mut entries = all.split([',', ';', '\n']);
+        // Nobody has so long a name, but somebody may stand behind it.
+        let is_long = entries.any(|entry| entry.split_whitespace().count() > 8);
+        let mut found = Vec::new();
+        let mut has_link = false;
+        let mut left = String::with_capacity(all.len());
+        for word in words::pieces(&all) {
+            let places = forms::places_of_to(word);
+            // The digits of an address or of the id of a group are no number.
+            let is_edge = |c: char| !c.is_alphanumeric();
+            let is_taken = !places.is_empty() || word.trim_matches(is_edge).contains('@');
+            left.push_str(if is_taken { "\n" } else { word });
+            for place in places {
+                match place {
+                    forms::Place::Person(person) => found.push(person),
+                    forms::Place::Link { .. } => has_link = true,
                 }
             }
         }
-        if !is_found && !entries.is_empty() {
-            self.is_open |= is_sure;
-            if !by_id {
-                self.keep_words(text);
+        let numbers = match (by_id, is_long && !is_sure) {
+            (true, _) => forms::Numbers::NoIds,
+            (_, true) => forms::Numbers::Clear,
+            _ => forms::Numbers::All,
+        };
+        found.extend(forms::phones(&left, numbers));
+        let is_found = !found.is_empty();
+        if is_sure && !by_id {
+            let is_bare =
+                |to: &&Address| to.kind == AddressKind::Phone && !forms::is_mobile(&to.shown);
+            let bare = found.iter().filter(is_bare);
+            self.bare.extend(bare.map(|to| to.key.clone()));
+            if !is_found {
+                self.no_phones.extend(forms::account(&all));
             }
+        }
+        for address in found {
+            self.is_sure |= is_sure && (by_id || address.kind == AddressKind::Mail);
+            if self.seen.is_new(&address) {
+                self.parts.to.push(address);
+            }
+        }
+        if is_long || (!by_id && (has_link || !is_found)) {
+            self.keep_words(text);
+        }
+        is_found
+    }
+
+    fn read_reply_to(&mut self, text: &str) {
+        let all = &text[..forms::cut(text, MAX_TEXT - self.to_read)];
+        self.to_read += all.len();
+        let before = self.replies.len();
+        for word in words::pieces(&forms::clean(all)) {
+            for place in forms::places_of_to(word) {
+                if let forms::Place::Person(person) = place {
+                    self.replies.push(person);
+                }
+            }
+        }
+        if self.replies.len() == before {
+            self.keep_words(text);
+        }
+    }
+
+    /// The numbers in a field for who gets money are accounts, but for those of
+    /// a phone, which some apps pay to as well.
+    fn take_payees(&mut self) {
+        let to = std::mem::take(&mut self.parts.to);
+        let (accounts, to): (Vec<Address>, Vec<Address>) = to
+            .into_iter()
+            .partition(|to| to.kind == AddressKind::Phone && self.bare.contains(&to.key));
+        self.parts.to = to;
+        for account in accounts {
+            self.add_account(Address {
+                kind: AddressKind::Account,
+                key: forms::digits(&account.shown),
+                shown: account.shown,
+            });
+        }
+        for account in std::mem::take(&mut self.no_phones) {
+            self.add_account(account);
         }
     }
 
@@ -381,6 +504,11 @@ impl Reader {
     fn goes_to_somebody(&self, tool_name: &str) -> bool {
         let tool = split(tool_name).1;
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        let mut sending = std::iter::once(tool).chain(names.iter().copied());
+        // Nothing else that is said takes that back: the AI says it.
+        if !self.parts.to.is_empty() && !is_control(tool_name) && sending.any(sends_by_name) {
+            return true;
+        }
         let says = if names.is_empty() {
             vec![tool]
         } else {
@@ -413,6 +541,21 @@ impl Reader {
     }
 
     fn finish(mut self, tool_name: &str) -> Parts {
+        let pays = self.all_names(split(tool_name).1).any(moves_money_out);
+        if pays {
+            self.take_payees();
+        }
+        // They are read as a link is: it does not go there, but what comes back
+        // does.
+        for goes_to in std::mem::take(&mut self.replies) {
+            if self.seen.is_new(&goes_to) {
+                self.add_link(Link {
+                    goes_to,
+                    is_short: false,
+                    says: None,
+                });
+            }
+        }
         for left in std::mem::take(&mut self.left) {
             let found = match left {
                 Left::Words(text) => words::read(&text),
@@ -435,7 +578,6 @@ impl Reader {
             }
             self.parts.amounts.extend(found.amounts);
         }
-        let pays = self.all_names(split(tool_name).1).any(moves_money_out);
         let in_cents = amounts::counts_in_cents(tool_name)
             || self.names.iter().any(|name| amounts::counts_in_cents(name));
         // One person may be there with a mail address and a phone number.
@@ -459,26 +601,6 @@ fn unpacked(text: &str) -> Option<Value> {
     value.flatten()
 }
 
-/// Who `entry` of a list names, "Sari <sari@shop.example>" or "0812 1111 2222".
-fn addresses_of(entry: &str, by_id: bool) -> Vec<Address> {
-    let inside = entry
-        .rsplit_once('<')
-        .and_then(|(_, rest)| rest.split_once('>'));
-    let address = inside.map_or(entry, |(address, _)| address).trim();
-    if address.contains('@') {
-        let words = address.split(' ').filter(|word| word.len() <= 1024);
-        let places = words.flat_map(forms::places);
-        return places
-            .filter_map(|place| match place {
-                forms::Place::Person(person) => Some(person),
-                forms::Place::Link { .. } => None,
-            })
-            .collect();
-    }
-    let phone = if by_id { None } else { forms::phone(address) };
-    phone.into_iter().collect()
-}
-
 /// Whether a call of this name only looks at something or takes it away.
 fn goes_nowhere(name: &str) -> bool {
     let parts = word_parts(name);
@@ -486,6 +608,31 @@ fn goes_nowhere(name: &str) -> bool {
     let does_more = has(&["and", "or", "then"]);
     let reads = has(&READ_WORDS) && !has(&POST_MAKERS) && !shares(name);
     !does_more && (reads || deletes(name) || has(&GOES_NOWHERE))
+}
+
+/// Whether a call of this name sends, whatever its other words say:
+/// "send_file", "send_check" and "reply_to_query". "get_reply" and
+/// "cancel_send" don't. [`sends_message`] is for calls whose words may be
+/// changed, and says no when it is unsure.
+fn sends_by_name(name: &str) -> bool {
+    let parts = word_parts(name);
+    let mut words = parts.iter().map(String::as_str);
+    let Some(at) = words.position(|word| SEND_WORDS.contains(&word) || PASSES_ON.contains(&word))
+    else {
+        return false;
+    };
+    let before = &parts[..at];
+    let has = |words: &[&str]| before.iter().any(|part| words.contains(&part.as_str()));
+    let does_other =
+        has(&READ_WORDS) || has(&GOES_NOWHERE) || has(&["undo"]) || deletes(&before.join("_"));
+    !does_other || has(&["and", "or", "then"])
+}
+
+/// Whether the app types into a page or runs commands: "send_keys".
+fn is_control(tool_name: &str) -> bool {
+    let app = word_parts(split(tool_name).0);
+    app.iter()
+        .any(|word| CONTROL_SERVERS.contains(&word.as_str()))
 }
 
 fn shares(name: &str) -> bool {
