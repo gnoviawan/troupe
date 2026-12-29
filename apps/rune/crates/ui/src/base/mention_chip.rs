@@ -9,15 +9,16 @@ use crate::type_::sans;
 use crate::Avatar;
 
 /// The chip inside running text: a pill in a paragraph, a message field or a member's Markdown,
-/// with the portrait as its image. It breaks over lines with the words around it.
+/// with the portrait as its image. It breaks over lines with the words around it. Its ground is
+/// tight, or "Leo's" and a full stop after a name stand apart from it.
 #[must_use]
 pub fn mention_pill(t: &Tokens) -> PillStyle {
     PillStyle::new()
         .bg(t.colors.foreground.alpha(0.11))
         .fg(t.colors.foreground)
         .radius(6.0)
-        .pad_x(4.0)
-        .margin_x(1.0)
+        .pad_x(2.0)
+        .margin_x(0.0)
 }
 
 /// A mention chip sized in `em`s from its surrounding text. The default 14 pt text matches
