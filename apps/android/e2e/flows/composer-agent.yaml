@@ -1,6 +1,7 @@
-# V11: the model sheet from the model chip. The user's own agents are on top and the plus
-# leads to all others; the models, the effort and the context of the current one are on the same page,
-# and a model closes it. The mode chip opens the modes.
+# V59: the model sheet from the model chip. The user's own agents stand at the side and the plus
+# leads to all others; the models of the current one are beside them.
+# A model leads to its page, and a level there closes the sheet. The level in the chip opens that page at once.
+# The mode chip opens the modes.
 # Then the mic, with the microphone revoked: refusing the system prompt shows the
 # warning banner with Allow. The chat runs in a `composer-row-e2e` folder, where the fake agent
 # offers two modes, a model and an effort option, and `[CONTROLS]` has the host hold the model and
@@ -8,6 +9,11 @@
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
+# Asked in the project's own folder too, the agent offers the same models.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /agent/start?models=composer
 - runScript:
     file: scripts/control.js
     env:
@@ -25,8 +31,8 @@ appId: ${APP_ID}
 - tapOn: "Message"
 - waitForAnimationToEnd
 - takeScreenshot: composer-idle
-# The chip's spoken label ends with the agent's name.
-- tapOn: "(?s).*\\. Fake Longrun"
+# The name of the model leads to the list, its level to its page.
+- tapOn: "(?s)(Model, .+,|.+\\.) Fake Longrun"
 - waitForAnimationToEnd
 - extendedWaitUntil:
     visible: "Fake Second"
@@ -51,17 +57,38 @@ appId: ${APP_ID}
       AGENT: "Fake Longrun"
       TILE: "Fake Second"
 - waitForAnimationToEnd
-- tapOn: "High"
-- waitForAnimationToEnd
-- takeScreenshot: b1-effort-high
-# A model is the second tap, and it closes the sheet.
 - tapOn: "Opus 5.5"
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "Medium"
+    timeout: 15000
+- assertVisible: "Effort"
+- assertVisible: "Fake Second"
+- takeScreenshot: b1-model-opus
+# Its level is the second tap, and it closes the sheet.
+- tapOn: "High"
 - extendedWaitUntil:
     notVisible: "Fake Second"
     timeout: 5000
 - extendedWaitUntil:
-    visible: "Opus 5\\.5\\. High\\. Fake Longrun"
+    visible: "Model, Opus 5\\.5, Fake Longrun"
     timeout: 10000
+- assertVisible: "Effort, High"
+# The level alone is one tap less: its page, and Back leads to the models.
+- tapOn: "Effort, High"
+- extendedWaitUntil:
+    visible: "Medium"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: b1-level
+- pressKey: back
+- extendedWaitUntil:
+    visible: "Sonnet 5.5"
+    timeout: 5000
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "Fake Second"
+    timeout: 5000
 # The modes the host sent, in words. A pick closes the sheet.
 - tapOn: "Mode: Always ask"
 - extendedWaitUntil:
@@ -78,7 +105,7 @@ appId: ${APP_ID}
 - takeScreenshot: chips-plan-high
 # The computer restarts, so the chat has no agent. A model picked now shows at once. The next message
 # starts an agent, which comes up on Opus, Medium and Always ask; `[CONTROLS]` has it say what the
-# message ran on: the pick, and the effort of before.
+# message ran on: the pick, with the effort of that model and not the one Opus was set to.
 - runScript:
     file: scripts/control.js
     env:
@@ -89,15 +116,28 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     notVisible: "Reconnecting"
     timeout: 90000
-- tapOn: "Opus 5\\.5\\. High\\. Fake Longrun"
+- tapOn: "Model, Opus 5\\.5, Fake Longrun"
 - extendedWaitUntil:
     visible: "Fake Second"
     timeout: 10000
 - waitForAnimationToEnd
 - tapOn: "Sonnet 5.5"
+- waitForAnimationToEnd
+# Its page, then the list. A model that is known to have nothing to set has closed the sheet by itself.
+- repeat:
+    times: 2
+    while:
+      visible: "More agents"
+    commands:
+      - pressKey: back
+      - waitForAnimationToEnd
 - extendedWaitUntil:
-    visible: "Sonnet 5\\.5\\. High\\. Fake Longrun"
-    timeout: 10000
+    notVisible: "Fake Second"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "Model, Sonnet 5\\.5, Fake Longrun"
+    timeout: 30000
+- assertVisible: "Effort, Medium"
 - takeScreenshot: resting-pick
 - runFlow:
     file: common/send.yaml
@@ -109,9 +149,14 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Dictate"
     timeout: 30000
-- assertVisible: "Sonnet 5\\.5\\. High\\. Fake Longrun"
+- assertVisible: "Model, Sonnet 5\\.5, Fake Longrun"
+- assertVisible: "Effort, Medium"
 - assertVisible: "Mode: Plan mode"
 - takeScreenshot: resting-pick-answered
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /agent/start
 # Dictation (Q3). The CI emulator has Google's recognizer and a silent microphone. The row shows
 # the language it listens in, the sheet offers the phone's own, Indonesian can be picked on this
 # English phone, and the row stays through the silence (a pause used to close it) until the user

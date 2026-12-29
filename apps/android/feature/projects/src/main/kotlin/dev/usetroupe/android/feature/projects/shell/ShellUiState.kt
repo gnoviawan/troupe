@@ -254,6 +254,8 @@ data class ShellUiState(
     val link: HostLink = HostLink(),
     val projects: List<ProjectEntry> = emptyList(),
     val hosts: List<HostEntry> = emptyList(),
+    /** How many projects the fullest of [hosts] had when this phone saw it last. */
+    val mostProjects: Int = 0,
     val chats: List<HomeChat> = emptyList(),
     /** The chat list is known, from the computer or from what this phone kept. */
     val loaded: Boolean = false,

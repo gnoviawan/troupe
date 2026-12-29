@@ -40,6 +40,8 @@ internal fun GithubMenuSheet(state: GithubHomeUiState, onDismiss: () -> Unit, on
         onBack = { page = null },
         bodyPadding = PaddingValues(0.dp),
         bodySpacing = 0.dp,
+        // The labels come late.
+        tall = { route -> route == GithubFilterKind.Label.name },
     ) { route ->
         val filters = state.filters
         val kind = GithubFilterKind.entries.firstOrNull { it.name == route }

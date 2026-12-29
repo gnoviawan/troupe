@@ -7,6 +7,7 @@ import dev.usetroupe.android.core.data.randomUuid
 import dev.usetroupe.android.core.data.session.SignInAgents
 import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
 import dev.usetroupe.android.core.data.workspace.ProjectIconApi
+import dev.usetroupe.android.core.model.SessionConfigOption
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WsMethods
@@ -33,7 +34,7 @@ import kotlinx.coroutines.launch
  *   and [TranscriptRepository.turnEnds].
  * - [actions] mutates: new chat, send and queue, stop, permission and question answers, reopen,
  *   and a chat's rename, delete and close, which show in [chats] at once.
- * - [catalogs] is what each agent offers before it has a chat.
+ * - [catalogs] is what each agent offers before it has a chat, and [asker] asks it.
  * - [chatDetails], [changes] and [answers] are for a chat list: what each chat asks and does, a
  *   project's uncommitted changes, and answering without opening the chat. Pins and the archive are in [chats].
  * - [settings] is what the app settings of every device say on this host.
@@ -57,7 +58,7 @@ import kotlinx.coroutines.launch
  */
 class HostDomain(
     link: HostLink,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     hostId: String,
     cache: TranscriptCache? = null,
     pageSize: Int = TranscriptRepository.DEFAULT_PAGE_SIZE,
@@ -89,7 +90,7 @@ class HostDomain(
 
     val agents: AgentsRepository = AgentsRepository(link, scope)
 
-    val picker: PickerRepository = PickerRepository(link, scope)
+    val picker: PickerRepository = PickerRepository(link, scope, onModelSettings = ::learn)
 
     val catalogs: AgentCatalogs = AgentCatalogs(link, deviceId, clock)
 
@@ -131,6 +132,8 @@ class HostDomain(
         connectors = connectorList,
         onAgentControls = catalogs::keep,
     )
+
+    val asker: ModelAsker = ModelAsker(link, actions, catalogs, scope)
 
     val connectors: HostConnectors = HostConnectors(link, scope, connectorList, agents, picker, actions, transcript::settleInstall)
 
@@ -180,6 +183,11 @@ class HostDomain(
         }
         scope.launch { chats.workStarts.filter { it > 0 }.collect { agents.refresh() } }
         if (snapshots != null) scope.launch { keepList(hostId, snapshots) }
+    }
+
+    private fun learn(chatId: SessionId, modelId: String, options: List<SessionConfigOption>) {
+        val config = agents.agentFor(chatId)?.configId ?: return
+        scope.launch { catalogs.learn(picker.entryForConfig(config)?.configId ?: config, modelId, options) }
     }
 
     private suspend fun keepList(hostId: String, snapshots: HostSnapshots) {

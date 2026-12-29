@@ -60,7 +60,6 @@ import dev.usetroupe.android.core.design.ListRow
 import dev.usetroupe.android.core.design.PageLoading
 import dev.usetroupe.android.core.design.PageNote
 import dev.usetroupe.android.core.design.RowMark
-import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.RowWeight
 import dev.usetroupe.android.core.design.SectionLabel
 import dev.usetroupe.android.core.design.Segment
@@ -75,6 +74,7 @@ import dev.usetroupe.android.core.design.WordsField
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.feature.projects.shell.ScopeHeader
 import dev.usetroupe.android.feature.projects.shell.ScopeUi
+import dev.usetroupe.android.feature.projects.shell.TabNote
 
 /**
  * The GitHub tab: the header with search and the dots, the segment, then flat rows. What narrows the
@@ -125,6 +125,8 @@ fun GithubHomeScreen(
                 )
             }
             Box(Modifier.weight(1f).fillMaxWidth()) { HomeBody(state, onEvent) }
+            // How old the list is.
+            if (state.body != GithubHomeBody.Loading) (state.away ?: state.notice)?.let { TabNote(it) }
             HiddenWhileTyping(tabBar)
         }
         SheetHost(menuOpen.takeIf { it }) {
@@ -217,10 +219,9 @@ private fun HomeBody(state: GithubHomeUiState, onEvent: (GithubHomeEvent) -> Uni
     }
 }
 
-/** What the reader has to know about the list below: how old it is, and what narrows it. */
+/** What narrows the list below. */
 @Composable
 private fun OverTheList(state: GithubHomeUiState, onEvent: (GithubHomeEvent) -> Unit) {
-    (state.away ?: state.notice)?.let { RowNote(it) }
     if (state.filterLine != null) {
         SectionLabel(
             text = state.filterLine,

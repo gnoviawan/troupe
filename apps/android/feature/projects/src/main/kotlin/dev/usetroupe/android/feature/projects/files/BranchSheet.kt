@@ -53,25 +53,29 @@ internal fun BranchSheet(sheet: BranchSheetUi, busy: GitBusy?, off: String?, onE
         title = "Switch branch",
         bodyPadding = PaddingValues(0.dp),
         bodySpacing = 0.dp,
-    ) {
-        if (sheet.creating) {
-            CreateBranchForm(sheet = sheet, writable = writable, onEvent = onEvent)
-        } else {
-            SheetRow(
-                title = "Create branch",
-                icon = TroupeIcons.Plus,
-                enabled = writable,
-                reason = off,
-                onClick = { onEvent(FilesEvent.StartCreateBranch(true)) },
+        // The branches come late, and a search leaves only some of them.
+        tall = { true },
+        pinned = {
+            if (sheet.creating) {
+                CreateBranchForm(sheet = sheet, writable = writable, onEvent = onEvent)
+            } else {
+                SheetRow(
+                    title = "Create branch",
+                    icon = TroupeIcons.Plus,
+                    enabled = writable,
+                    reason = off,
+                    onClick = { onEvent(FilesEvent.StartCreateBranch(true)) },
+                )
+            }
+            SheetSearchField(
+                value = sheet.query,
+                onValueChange = { onEvent(FilesEvent.BranchQuery(it)) },
+                placeholder = "Find a branch",
+                label = "Find a branch",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
-        }
-        SheetSearchField(
-            value = sheet.query,
-            onValueChange = { onEvent(FilesEvent.BranchQuery(it)) },
-            placeholder = "Find a branch",
-            label = "Find a branch",
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
+        },
+    ) {
         if (sheet.loading) {
             Box(Modifier.fillMaxWidth().heightIn(min = 96.dp), contentAlignment = Alignment.Center) {
                 TroupeSpinner(size = 20.dp, tint = TroupeTheme.colors.mutedForeground)

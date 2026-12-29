@@ -62,12 +62,12 @@ class NoticeTapRouteTest {
     private fun start() {
         val lastPlace = InMemoryLastPlaceStore(LastPlace(hostId = HOST_A, chatId = "c1"))
         val hostsVm = HostsViewModel(hosts, sessions, FakeSignIn(), lastPlace, clock = { Fixtures.NOW }, askedFor = { taps.pending.value?.hostId })
-        val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW })
+        val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate)
         val shell = ShellViewModel(sessions, hosts, lastPlace, clock = { Fixtures.NOW }, starts = launcher.starts)
         val vms = AppViewModels(
             hosts = hostsVm,
             shell = shell,
-            home = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
+            home = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, shell.seen, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
             chat = ChatViewModel(sessions, lastPlace, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate, starts = launcher.starts),
             launcher = launcher,
             connectors = ConnectorsViewModel(sessions),

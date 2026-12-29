@@ -107,9 +107,7 @@ class ComposerLogicTest {
         assertEquals(listOf("haiku"), filterModels(models, "fast").map { it.id })
         assertEquals(2, filterModels(models, "OPUS").size)
         assertEquals(models, filterModels(models, " "))
-        val many = List(40) { ModelChoice("m$it", "Model $it") }
-        assertEquals(listOf("m0", "m1", "m2", "m3", "m4"), firstModels(many, "m2").map { it.id })
-        assertEquals("the current one is always there", listOf("m0", "m1", "m2", "m3", "m39"), firstModels(many, "m39").map { it.id })
+        assertEquals("every word, in any order", listOf("haiku"), filterModels(models, "fast HAI").map { it.id })
     }
 
     @Test
@@ -134,7 +132,7 @@ class ComposerLogicTest {
         p = p.reduce(ModelPickerEvent.SetOption("context", "1m"))
         assertTrue(p.path.isEmpty())
         assertTrue("an option goes back to the sheet", p.sheetOpen)
-        assertEquals("1m", (p.options[3] as AgentOption.Choice).value)
+        assertEquals("1m", (p.settings.options[2] as AgentOption.Choice).value)
         p = p.reduce(ModelPickerEvent.QueryChanged("son"))
         assertEquals("son", p.query)
         p = p.reduce(ModelPickerEvent.PickAgent("codex"))
@@ -142,14 +140,16 @@ class ComposerLogicTest {
         assertTrue("another agent changes the sheet and does not close it", p.sheetOpen)
         assertEquals("", p.query)
         p = p.reduce(ModelPickerEvent.ToggleOption("fast", true))
-        assertTrue((p.options[2] as AgentOption.Toggle).checked)
+        assertTrue((p.settings.options[1] as AgentOption.Toggle).checked)
         p = p.reduce(ModelPickerEvent.SelectModel("sonnet"))
-        assertFalse(p.sheetOpen)
+        assertTrue("its page comes, so it leaves the sheet open", p.sheetOpen)
+        assertEquals(listOf<ModelSheetRoute>(ModelSheetRoute.Model), p.path)
+        assertEquals("sonnet", (p.models as ModelListState.Loaded).currentModelId)
         p = p.reduce(ModelPickerEvent.OpenMode)
         assertTrue(p.sheetOpen)
         assertEquals(listOf<ModelSheetRoute>(ModelSheetRoute.Mode), p.path)
         p = p.reduce(ModelPickerEvent.SetOption("mode", "plan"))
-        assertEquals("plan", (p.options[1] as AgentOption.Choice).value)
+        assertEquals("plan", p.modeId)
         assertFalse("a mode is one tap", p.sheetOpen)
         assertFalse(ComposerFakes.claude.copy(enabled = false).reduce(ModelPickerEvent.Open).sheetOpen)
     }

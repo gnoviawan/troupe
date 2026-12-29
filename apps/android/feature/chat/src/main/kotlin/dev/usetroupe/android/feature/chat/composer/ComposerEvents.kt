@@ -12,6 +12,9 @@ sealed interface ModelPickerEvent {
 
     data object OpenMoreAgents : ModelPickerEvent
 
+    /** The page of the picked model, from its row and from the level in the chip. */
+    data object OpenModel : ModelPickerEvent
+
     /** The Agents page, where one is installed or signed in. */
     data object OpenAgents : ModelPickerEvent
 
@@ -26,8 +29,14 @@ sealed interface ModelPickerEvent {
     /** Another agent's row. A new chat starts on it; a running chat hands over on the next message. */
     data class PickAgent(val agentId: String) : ModelPickerEvent
     data class SelectModel(val modelId: String) : ModelPickerEvent
+
+    /** The agent, the model and the effort of [pick], all at once. */
+    data class PickRecent(val pick: RecentPick) : ModelPickerEvent
     data class SetOption(val optionId: String, val value: String) : ModelPickerEvent
     data class ToggleOption(val optionId: String, val checked: Boolean) : ModelPickerEvent
+
+    /** Try again on [ModelSettings.Unknown]: the agent is asked what the picked model can be set to. */
+    data object AskSettings : ModelPickerEvent
 
     /** A risky mode was tapped: the sheet asks first, and only its confirm sends [SetOption]. */
     data class RequestBypass(val optionId: String, val value: String) : ModelPickerEvent
@@ -169,26 +178,38 @@ fun ModelPickerState.reduce(event: ModelPickerEvent): ModelPickerState = when (e
     ModelPickerEvent.Open -> if (enabled) copy(sheetOpen = true, path = emptyList(), query = "") else this
     ModelPickerEvent.Close, ModelPickerEvent.OpenAgents, ModelPickerEvent.OpenAccounts -> copy(sheetOpen = false, path = emptyList())
     ModelPickerEvent.Back -> copy(path = path.dropLast(1))
-    ModelPickerEvent.OpenMoreAgents -> copy(path = path + ModelSheetRoute.MoreAgents)
+    ModelPickerEvent.OpenMoreAgents -> copy(path = listOf(ModelSheetRoute.MoreAgents), query = "")
+    ModelPickerEvent.OpenModel -> if (enabled) copy(sheetOpen = true, path = listOf(ModelSheetRoute.Model), query = if (sheetOpen) query else "") else this
     is ModelPickerEvent.OpenOption -> copy(path = path + ModelSheetRoute.Option(event.optionId))
     ModelPickerEvent.OpenMode -> {
         if (enabled && modeOption != null) copy(sheetOpen = true, path = listOf(ModelSheetRoute.Mode), query = "") else this
     }
     is ModelPickerEvent.QueryChanged -> copy(query = event.query)
     is ModelPickerEvent.PickAgent -> copy(path = emptyList(), query = "")
-    is ModelPickerEvent.SelectModel -> copy(sheetOpen = false, path = emptyList())
+    // On the sheet its page comes. `/` picks a model too.
+    is ModelPickerEvent.SelectModel -> copy(models = models.picking(event.modelId)).let {
+        if (!sheetOpen || canSet(event.modelId) == false) it.copy(path = emptyList()) else it.copy(path = listOf(ModelSheetRoute.Model))
+    }
     is ModelPickerEvent.SetOption -> copy(
-        options = options.map { if (it is AgentOption.Choice && it.id == event.optionId) it.copy(value = event.value) else it },
-        // A mode is one tap; the effort and the like stand beside the models, which may be next.
+        mode = mode?.let { if (it.id == event.optionId) it.copy(value = event.value) else it },
+        settings = settings.changed(event.optionId) { if (it is AgentOption.Choice) it.copy(value = event.value) else it },
+        // A mode is one tap. The model sheet closes itself after an effort, and stays for the others.
         sheetOpen = sheetOpen && ModelSheetRoute.Mode !in path,
-        path = emptyList(),
+        path = when {
+            ModelSheetRoute.Mode in path -> emptyList()
+            path.lastOrNull() is ModelSheetRoute.Option -> path.dropLast(1)
+            else -> path
+        },
     )
     is ModelPickerEvent.RequestBypass -> copy(path = path + ModelSheetRoute.ConfirmBypass(event.optionId, event.value))
     is ModelPickerEvent.ToggleOption -> copy(
-        options = options.map { if (it is AgentOption.Toggle && it.id == event.optionId) it.copy(checked = event.checked) else it },
+        settings = settings.changed(event.optionId) { if (it is AgentOption.Toggle) it.copy(checked = event.checked) else it },
     )
-    is ModelPickerEvent.ListAction -> this
+    is ModelPickerEvent.ListAction, is ModelPickerEvent.PickRecent, ModelPickerEvent.AskSettings -> this
 }
+
+private fun ModelListState.picking(modelId: String): ModelListState =
+    if (this is ModelListState.Loaded && models.any { it.id == modelId }) copy(currentModelId = modelId) else this
 
 fun AgentQuestion.reduce(event: QuestionEvent): AgentQuestion {
     val step = steps.getOrNull(index) ?: return this

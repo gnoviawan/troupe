@@ -11,11 +11,13 @@ import dev.usetroupe.android.core.data.domain.AccountsState
 import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.MoveResult
 import dev.usetroupe.android.core.data.domain.Recorded
+import dev.usetroupe.android.core.data.domain.RefusedSetting
 import dev.usetroupe.android.core.data.domain.SteerStage
 import dev.usetroupe.android.core.data.domain.SwitchAttempt
 import dev.usetroupe.android.core.data.domain.SwitchStep
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
 import dev.usetroupe.android.core.data.domain.AgentStatus
+import dev.usetroupe.android.core.data.domain.AgentCatalog
 import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ListAnswer
 import dev.usetroupe.android.core.data.domain.MarkAllReadResult
@@ -69,6 +71,7 @@ import dev.usetroupe.android.core.data.domain.StoredAgentConfig
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.data.domain.modelSettings
 import dev.usetroupe.android.core.data.host.SavedHost
 import dev.usetroupe.android.core.data.host.StoredRoute
 import dev.usetroupe.android.core.data.workspace.BugReportApi
@@ -118,6 +121,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -837,6 +842,7 @@ class FakeWorkspace(
     }
 
     private val switchFlows = mutableMapOf<String, MutableStateFlow<SwitchState>>()
+    override val refusedSettings = MutableSharedFlow<RefusedSetting>(extraBufferCapacity = 8)
     override val switchOutcomes = MutableSharedFlow<SwitchOutcome>(extraBufferCapacity = 8)
 
     /** Each switch send that reached the gate, as (chat id, draft). */
@@ -938,8 +944,8 @@ class FakeWorkspace(
     /** The blocks each [newChat] carried, in [newChats]'s order. */
     val newChatBlocks = mutableListOf<PromptBlocks?>()
 
-    /** The (model id, effort) each [newChat] asked for, in [newChats]'s order. */
-    val newChatPicks = mutableListOf<Pair<String?, Pair<String, JsonPrimitive>?>>()
+    /** The model id and its settings each [newChat] asked for, in [newChats]'s order. */
+    val newChatPicks = mutableListOf<Pair<String?, List<Pair<String, JsonPrimitive>>>>()
 
     /** The (folder, mode id) each [newChat] asked for; a null folder is the project's own. */
     val newChatPlaces = mutableListOf<Pair<String?, String?>>()
@@ -950,16 +956,52 @@ class FakeWorkspace(
     /** The project's worktrees, over whatever the test answers; null is a computer without the routes. */
     override var worktrees: WorktreeApi? = null
 
-    override val agentCatalogs = MutableStateFlow<Map<String, SessionControls>>(emptyMap())
+    override val agentCatalogs = MutableStateFlow<Map<String, AgentCatalog>>(emptyMap())
 
     /** What the agent answers when it is asked for what it offers; null is a computer that cannot ask. */
     var askResult: AskResult? = null
-    val asked = mutableListOf<String>()
 
-    override suspend fun askAgent(project: Project, entry: ComposerAgentEntry): AskResult? {
-        asked += entry.configId
+    /** What the agent answers when it is asked for one model, by the model's id; [askResult] for any other. */
+    val askResults = mutableMapOf<String, AskResult>()
+
+    /** The config id and the model of each question. */
+    val asked = mutableListOf<Pair<String, String?>>()
+
+    /** Set: one question after the other, and of those that wait only the last one is answered, as by the app's own asker. */
+    var asksOneAtATime = false
+    private val askTurn = Mutex()
+
+    override suspend fun askAgent(project: Project, entry: ComposerAgentEntry, modelId: String?): AskResult? = ask(entry.configId, modelId)
+
+    override suspend fun askSettings(chat: ChatSummary, modelId: String): AskResult? = ask(chat.agentConfigId.orEmpty(), modelId).also { answer ->
+        if (answer is AskResult.Offered) liveControls[chat.id.value]?.update { if (it.currentModelId == modelId) answer.controls else it }
+    }
+
+    private suspend fun ask(configId: String, modelId: String?): AskResult? {
+        asked += configId to modelId
+        val mine = asked.size
+        if (!asksOneAtATime) return answer(configId, modelId)
+        return askTurn.withLock { if (mine == asked.size) answer(configId, modelId) else AskResult.Overtaken }
+    }
+
+    private suspend fun answer(configId: String, modelId: String?): AskResult? {
         agentStart()
-        return askResult.also { if (it is AskResult.Offered) agentCatalogs.value += entry.configId to it.controls }
+        val answer = askResults[modelId] ?: askResult
+        if (answer is AskResult.Offered) {
+            val known = agentCatalogs.value[configId] ?: AgentCatalog()
+            agentCatalogs.value += configId to when {
+                modelId == null || known == AgentCatalog() -> known.startedWith(answer.controls, Fixtures.NOW)
+                else -> known.learned(modelId, answer.controls.modelSettings, Fixtures.NOW)
+            }
+        }
+        return answer
+    }
+
+    /** Each time the session for the questions was allowed to stay, or not any more. */
+    val keptAsking = mutableListOf<Boolean>()
+
+    override fun keepAsking(open: Boolean) {
+        keptAsking += open
     }
 
     override suspend fun newChat(
@@ -968,7 +1010,7 @@ class FakeWorkspace(
         draft: String,
         modelId: String?,
         blocks: PromptBlocks?,
-        effort: Pair<String, JsonPrimitive>?,
+        settings: List<Pair<String, JsonPrimitive>>,
         turnId: TurnId,
         cwd: String?,
         modeId: String?,
@@ -979,7 +1021,7 @@ class FakeWorkspace(
         newChatModesPicked += modePicked
         newChats += project to draft
         newChatBlocks += blocks
-        newChatPicks += modelId to effort
+        newChatPicks += modelId to settings
         agentStart()
         (newChatResult as? NewChatResult.Started)?.let { onCreated(it.chatId) }
         return newChatResult.also { if (it is NewChatResult.Started) run(it.chatId.value, it.agentId, turnId) }
@@ -1008,8 +1050,12 @@ class FakeWorkspace(
     /** What the agent says to a [pick]. */
     var pickResult: ControlResult = ControlResult.Ok
 
-    override suspend fun pick(chatId: SessionId, pick: ControlPick): ControlResult {
+    /** What came along with each model that was picked. */
+    val pickedAlong = mutableListOf<List<ControlPick.Option>>()
+
+    override suspend fun pick(chatId: SessionId, pick: ControlPick, settings: List<ControlPick.Option>): ControlResult {
         picks += chatId.value to pick
+        if (pick is ControlPick.Model) pickedAlong += settings
         if (pickResult == ControlResult.Ok && pick is ControlPick.Model) {
             liveControls[chatId.value]?.update { it.copy(models = it.models?.copy(currentModelId = pick.id)) }
         }

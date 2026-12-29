@@ -22,6 +22,7 @@ import dev.usetroupe.android.feature.projects.shell.Said
 import dev.usetroupe.android.feature.projects.shell.ScopeLink
 import dev.usetroupe.android.feature.projects.shell.ShellUiState
 import dev.usetroupe.android.session.HostWorkspace
+import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +71,7 @@ class HomeViewModel(
     shell: Flow<ShellUiState>,
     projectChanges: Flow<Map<String, DiffStat>>,
     private val failures: KnownFailures,
+    private val seen: SeenComputers,
     private val clock: () -> Long = System::currentTimeMillis,
     /** A list of 500 chats is laid out off the main thread. */
     compute: CoroutineContext = Dispatchers.Default,
@@ -77,13 +79,28 @@ class HomeViewModel(
     private val answers = MutableStateFlow<Map<String, HomeAnswer>>(emptyMap())
     private val now = MutableStateFlow(clock())
 
-    private val details: Flow<Map<String, ChatDetail>> = sessions.workspace.flatMapLatest { ws ->
+    private class Details(val byChat: Map<String, ChatDetail>, val coming: Boolean)
+
+    private val details: Flow<Details> = sessions.workspace.flatMapLatest { ws ->
         if (ws == null) {
-            flowOf(emptyMap())
+            flowOf(Details(emptyMap(), coming = false))
         } else {
-            combine(ws.chatDetails, ws.chats, ::Pair)
-                .onEach { (details, chats) -> failures.learn(details, chats) }
-                .map { (details, _) -> details.mapKeys { it.key.value } }
+            val patient = flow {
+                // Room for what never comes would be one more thing that moves: only for a computer that said it before.
+                if (seen.of(ws.hostId).saysWhatChatsAsk) {
+                    emit(true)
+                    sessions.links.first { it[ws.hostId] is LinkState.Connected }
+                    delay(DETAILS_MS)
+                    if (ws.chatDetails.value.isEmpty() && ws.chats.value.any { it.needsYou }) seen.learn(ws.hostId) { it.copy(saysWhatChatsAsk = false) }
+                }
+                emit(false)
+            }
+            combine(ws.chatDetails, ws.chats, patient, ::Triple)
+                .onEach { (details, chats) ->
+                    if (details.isNotEmpty()) seen.learn(ws.hostId) { it.copy(saysWhatChatsAsk = true) }
+                    failures.learn(details, chats)
+                }
+                .map { (details, _, waits) -> Details(details.mapKeys { it.key.value }, coming = waits && details.isEmpty()) }
         }
     }
 
@@ -109,7 +126,8 @@ class HomeViewModel(
                     computer = shell.host?.name,
                     away = shell.link.state in AWAY,
                     canAnswer = canAnswer,
-                    details = details,
+                    details = details.byChat,
+                    detailsComing = details.coming,
                     answers = answers,
                 )
             }
@@ -193,6 +211,9 @@ class HomeViewModel(
         const val READ_MS = 800L
         const val READ_LONG_MS = 1_800L
         const val SLOW_MS = 3_000L
+
+        /** What a chat asks is here in a moment, or it does not come. */
+        const val DETAILS_MS = 3_000L
 
         /** The chat's way down to Working. */
         const val MOVE_MS = 400L

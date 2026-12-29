@@ -1,13 +1,13 @@
 # Opens the open chat's agent sheet from the open composer's model chip and waits for TILE in it. The chip
-# reads "<model or agent>. ... . <chat's agent>"; AGENT is that agent, TILE one that is ready.
+# reads "Model, <model>, <chat's agent>", or "<model or agent>. ... . <chat's agent>" without an effort; AGENT is that agent, TILE one that is ready.
 appId: ${APP_ID}
 ---
 - runFlow:
     when:
-      notVisible: "(?s).+\\. ${AGENT}"
+      notVisible: "(?s)(Model, .+,|.+\\.) ${AGENT}"
     commands:
       - tapOn: "Message"
-- tapOn: "(?s).+\\. ${AGENT}"
+- tapOn: "(?s)(Model, .+,|.+\\.) ${AGENT}"
 - extendedWaitUntil:
     visible: "${TILE}"
     timeout: 10000

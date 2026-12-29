@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -169,7 +170,8 @@ fun ScopeHeader(scope: ScopeUi, onOpen: () -> Unit, modifier: Modifier = Modifie
 internal fun ScopeLamp(link: ScopeLink) {
     val colors = TroupeTheme.colors
     if (link == ScopeLink.Connecting || link == ScopeLink.Reconnecting) {
-        TroupeSpinner(size = 9.dp, tint = colors.warning)
+        // It turns round the place of the dot, so the name after it stays.
+        Box(Modifier.size(7.dp).wrapContentSize(unbounded = true)) { TroupeSpinner(size = 9.dp, tint = colors.warning) }
         return
     }
     val fill = when (link) {
@@ -221,7 +223,8 @@ private fun ScopeLine(scope: ScopeUi) {
 /**
  * The same for large text, where one line has no room for all of it: the name on a line of its own,
  * then the words of the link and the branch over at most two. What does not fit is cut from the end,
- * so a long name or branch never costs the words.
+ * so a long name or branch never costs the words. The second line has its room before it says
+ * something: the link drops and the branch comes while the page is read.
  */
 @Composable
 private fun ScopeLines(scope: ScopeUi) = Column {
@@ -235,7 +238,7 @@ private fun ScopeLines(scope: ScopeUi) = Column {
     )
     Line(scope.computer ?: ScopeUi.NO_COMPUTER, maxLines = 1)
     val rest = (scope.linkWords + scope.branchWords).trimStart(',', ' ', '\u00B7')
-    if (rest.isNotEmpty()) Line(rest, maxLines = 2)
+    if (rest.isNotEmpty() || scope.computer != null) Line(rest, maxLines = 2)
 }
 
 /** The press fill starts this much before the text, which stays on the text edge. */

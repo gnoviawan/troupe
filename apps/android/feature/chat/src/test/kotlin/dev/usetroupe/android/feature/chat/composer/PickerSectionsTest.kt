@@ -10,50 +10,83 @@ import org.junit.Test
 class PickerSectionsTest {
     private val picker = PickerFakes.chat
 
-    @Test
-    fun settingsShowEffortThenFastInTheAgentsOwnIds() {
-        val rows = settingRows(picker.options)
-        val effort = rows[0] as SettingRow.Segmented
-        assertEquals("thought_level", effort.optionId)
-        assertEquals(listOf("Low", "Medium", "High", "Max"), effort.segments.map { it.label })
-        assertEquals("high", effort.value)
+    private fun names(vararg names: String) = names.map { ModelChoice(it, it) }
 
-        assertEquals(SettingRow.Toggle("fast", "Fast replies", checked = false), rows[1])
-        assertEquals("the mode has its own sheet", 2, rows.size)
+    private fun List<ModelRow>.words() = map {
+        when (it) {
+            is ModelRow.Heading -> "# ${it.title}"
+            is ModelRow.Family -> "${it.word} ${it.count}"
+            is ModelRow.Model -> it.model.name
+        }
     }
 
     @Test
-    fun settingsTheAgentDoesNotOfferAreHidden() {
-        assertTrue(settingRows(emptyList()).isEmpty())
-        val onlyFast = settingRows(listOf(AgentOption.Toggle("fast", "Fast replies", true)))
-        assertEquals(listOf<SettingRow>(SettingRow.Toggle("fast", "Fast replies", true)), onlyFast)
+    fun moreThanTwelvePairsFoldAtTheirPlace() {
+        val pairs = List(13) { "Fusion (A$it + B)" }
+        val models = names("One", *pairs.toTypedArray(), "Two")
+        val folded = modelRows(models)
+        assertEquals(listOf("One", "Fusion 13", "Two"), folded.words())
+        assertEquals(listOf("One", "Fusion 13") + pairs + "Two", modelRows(models, open = setOf(folded[1].key)).words())
+        assertEquals("the search looks inside", listOf("Fusion (A7 + B)"), modelRows(models, "a7").words())
+        assertEquals("the picked one is in it", folded[1].key, familyOf(models, "Fusion (A7 + B)"))
+        assertNull(familyOf(models, "One"))
     }
 
     @Test
-    fun aLongChoiceListFallsBackToARowThatOpensIt() {
-        val context = AgentOption.Choice(
-            id = "context",
-            label = "Context window",
-            value = "200k",
-            choices = listOf("50k", "100k", "200k", "500k", "1m").map { OptionChoice(it, it.uppercase()) },
-        )
-        assertEquals(listOf<SettingRow>(SettingRow.Choices("context", "Context window", "200K")), settingRows(listOf(context)))
+    fun twelvePairsAndWordsWithoutABracketStayAsTheyAre() {
+        val models = names(*Array(12) { "Fusion (A$it + B)" }, *Array(20) { "GPT $it" }, "Default (recommended)")
+        assertEquals(models.map { it.name }, modelRows(models).words())
+    }
+
+    @Test
+    fun theGroupsOfTheAgentAreHeadings() {
+        val models = names("a", "b").map { it.copy(group = "Free") } + names("c").map { it.copy(group = "Paid") }
+        assertEquals(listOf("# Free", "a", "b", "# Paid", "c"), modelRows(models).words())
+        assertEquals("one group says nothing", listOf("a", "b"), modelRows(models.take(2)).words())
+    }
+
+    @Test
+    fun aModelThatIsListedTwiceIsThereOnce() = assertEquals(listOf("a", "b"), modelRows(names("a", "b", "a")).words())
+
+    @Test
+    fun aModelHasAPageWhenThereIsSomethingToSetOrNobodyAskedYet() {
+        val devin = ModelSheetFakes.devin
+        assertEquals(listOf(true, false, null), listOf("SWE-2", "Adaptive", "SWE-2 Flash").map(devin::canSet))
+        fun current(settings: ModelSettings) = devin.copy(settings = settings).canSet("SWE-2.1")
+        assertEquals("the agent's own answer counts for the picked one", true, current(devin.settings))
+        assertEquals(false, current(ModelSettings.None))
+        assertEquals(false, current(ModelSettings.Offered(null)))
+        assertNull(current(ModelSettings.Asking))
+        assertNull("it can be asked again", current(ModelSettings.Unknown("No answer.", canRetry = true)))
+        assertEquals("nobody can be asked", false, current(ModelSettings.Unknown()))
+    }
+
+    @Test
+    fun aSettingWithNothingToPickIsNone() {
+        assertTrue(ModelSettings.None.otherSettings.isEmpty())
+        assertTrue("nothing to pick from is no setting", ModelSettings.Offered(null, listOf(AgentOption.Choice("x", "X", "", emptyList()))).otherSettings.isEmpty())
+    }
+
+    @Test
+    fun theWordsOfAnAccountGetShorterAndKeepHowMuchAndUntilWhen() {
+        assertEquals(listOf("5-hour limit, 71% used, resets 18:40", "71% used, resets 18:40", "71%, resets 18:40"), accountWords("5-hour limit, 71% used, resets 18:40"))
+        assertEquals(listOf("Signed out. Sign in again."), accountWords("Signed out. Sign in again."))
     }
 
     @Test
     fun bypassAsksBeforeItIsApplied() {
-        val mode = picker.options[1] as AgentOption.Choice
+        val mode = picker.mode!!
         assertEquals(ModelPickerEvent.RequestBypass("mode", "bypassPermissions"), optionPick(mode, "bypassPermissions", picker.agentId))
         assertEquals(ModelPickerEvent.SetOption("mode", "plan"), optionPick(mode, "plan", picker.agentId))
         assertNull("the current value changes nothing", optionPick(mode, "default", picker.agentId))
 
         var p = picker.reduce(ModelPickerEvent.OpenMode).reduce(ModelPickerEvent.RequestBypass("mode", "bypassPermissions"))
         assertEquals(listOf(ModelSheetRoute.Mode, ModelSheetRoute.ConfirmBypass("mode", "bypassPermissions")), p.path)
-        assertEquals("default", (p.options[1] as AgentOption.Choice).value)
+        assertEquals("default", p.modeId)
         assertEquals("cancel goes back without a change", listOf<ModelSheetRoute>(ModelSheetRoute.Mode), p.reduce(ModelPickerEvent.Back).path)
 
         p = p.reduce(ModelPickerEvent.SetOption("mode", "bypassPermissions"))
-        assertEquals("bypassPermissions", (p.options[1] as AgentOption.Choice).value)
+        assertEquals("bypassPermissions", p.modeId)
         assertFalse("a picked mode closes its sheet", p.sheetOpen)
     }
 
@@ -144,7 +177,7 @@ class PickerSectionsTest {
         assertEquals("Goes fast", modeDetail("acp-registry:claude-acp", "acceptEdits", "Goes fast"))
         val picker = picker.copy(
             agentId = "acp-registry:somebody",
-            options = listOf(AgentOption.Choice("mode", "Mode", "turbo", listOf(OptionChoice("turbo", "Turbo")), isMode = true)),
+            mode = AgentOption.Choice("mode", "Mode", "turbo", listOf(OptionChoice("turbo", "Turbo")), isMode = true),
         )
         assertEquals("Sonnet 4.5. High. Claude Code", pillDescription(picker))
         assertEquals("May not ask first", modeWarning(picker.agentId, "turbo"))

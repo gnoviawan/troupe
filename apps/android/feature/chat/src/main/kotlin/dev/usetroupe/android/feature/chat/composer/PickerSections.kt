@@ -3,34 +3,7 @@ package dev.usetroupe.android.feature.chat.composer
 import androidx.compose.runtime.Immutable
 import dev.usetroupe.android.core.data.domain.ModeReach
 import dev.usetroupe.android.core.data.domain.modeReach
-import dev.usetroupe.android.core.design.SegmentOption
 import java.text.Collator
-
-/** A segmented control holds at most this many choices; a longer list falls back to a row that opens it. */
-const val SEGMENT_MAX = 4
-
-/** One control of the model sheet, in the agent's own option ids and values. */
-@Immutable
-sealed interface SettingRow {
-    val optionId: String
-    val label: String
-
-    /** Short choices beside each other under their [label] (Effort). */
-    @Immutable
-    data class Segmented(
-        override val optionId: String,
-        override val label: String,
-        val value: String,
-        val segments: List<SegmentOption<String>>,
-    ) : SettingRow
-
-    @Immutable
-    data class Toggle(override val optionId: String, override val label: String, val checked: Boolean) : SettingRow
-
-    /** Too many choices for a segment: the row shows the value and opens the list. */
-    @Immutable
-    data class Choices(override val optionId: String, override val label: String, val valueName: String?) : SettingRow
-}
 
 /** The agents of the model sheet. */
 @Immutable
@@ -49,7 +22,7 @@ data class PickerAgents(
 fun pickerAgents(picker: ModelPickerState): PickerAgents {
     val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
     val ordered = picker.agents.sortedWith(compareBy<AgentChoice> { it.group.ordinal }.thenComparator { a, b -> collator.compare(a.name, b.name) })
-    val (ready, more) = ordered.partition { it.group == AgentGroup.Ready || it.id == picker.agentId }
+    val (ready, more) = ordered.partition { it.group == AgentGroup.Ready || it.id == picker.agentId || it.id == picker.armedId }
     return PickerAgents(ready, more)
 }
 
@@ -59,18 +32,6 @@ fun agentHint(agent: AgentChoice): String? = when (agent.group) {
     AgentGroup.Install -> "It is not on this computer yet."
     AgentGroup.Setup -> "It is on this computer and not set up yet."
 }
-
-/** Effort-like choices, then switches. The mode has its own sheet. */
-fun settingRows(options: List<AgentOption>): List<SettingRow> =
-    options.filterIsInstance<AgentOption.Choice>().filter { !it.isMode && it.choices.isNotEmpty() }.map(::choiceRow) +
-        options.filterIsInstance<AgentOption.Toggle>().map { SettingRow.Toggle(it.id, it.label, it.checked) }
-
-private fun choiceRow(option: AgentOption.Choice): SettingRow =
-    if (option.choices.size <= SEGMENT_MAX && option.choices.none { it.unavailable }) {
-        SettingRow.Segmented(option.id, option.label, option.value, option.choices.map { SegmentOption(it.value, it.name) })
-    } else {
-        SettingRow.Choices(option.id, option.label, option.current?.name)
-    }
 
 /** The agent runs everything without asking in this mode, by the host's list ([modeReach]). */
 fun isRiskyMode(agentId: String?, modeId: String?): Boolean = modeId != null && modeReach(agentId, modeId) == ModeReach.NeverAsks

@@ -28,11 +28,20 @@ enum class AgentGroup {
 @Immutable
 data class ModelChoice(
     val id: String,
+    /** The agent's own name: what a screen reader says and the search looks in. */
     val name: String,
     val description: String? = null,
+    /** The name on screen ([drawnModelNames]). */
+    val drawn: String = name,
+    /** The group the agent's own option puts it in. */
+    val group: String? = null,
+    /** The name of the effort it last ran with; null when nothing is remembered. */
+    val lastEffort: String? = null,
+    /** Whether there is something to set on it; null while nobody asked the agent and it can be asked. */
+    val hasSettings: Boolean? = null,
 )
 
-/** A radio option of the agent (Effort, Mode, Context window, ...) or a toggle (Fast). */
+/** A choice between values (Effort, Mode, Speed, ...), or a switch: a boolean option, or a choice between On and Off. */
 @Immutable
 sealed interface AgentOption {
     val id: String
@@ -98,6 +107,11 @@ sealed interface ModelSheetRoute {
         override val key = "mode"
     }
 
+    /** What the picked model can be set to: its levels, then its other settings. */
+    data object Model : ModelSheetRoute {
+        override val key = "model"
+    }
+
     /** The agents that could run a new chat although nobody saved them yet, and the way to all others. */
     data object MoreAgents : ModelSheetRoute {
         override val key = "more-agents"
@@ -127,17 +141,17 @@ data class ModelPickerState(
     val agentLogo: AgentLogoSpec? = null,
     /** The pill label: the model name, `Loading model…`, `→ {armed}` or an error. */
     val label: String,
-    val effortLabel: String? = null,
     /** Muted words after the label in place of the effort, such as `next message` while a switch is armed. */
     val note: String? = null,
-    /** The current permission mode id. */
-    val modeId: String? = null,
     val pending: Boolean = false,
     val enabled: Boolean = true,
     /** Every agent the host lists, installed or not. */
     val agents: List<AgentChoice> = emptyList(),
     val models: ModelListState = ModelListState.NoChoice,
-    val options: List<AgentOption> = emptyList(),
+    /** What the current model of [models] can be set to. */
+    val settings: ModelSettings = ModelSettings.None,
+    /** The mode the agent is in and the others it has; null while it offers none. */
+    val mode: AgentOption.Choice? = null,
     val query: String = "",
     val sheetOpen: Boolean = false,
     val path: List<ModelSheetRoute> = emptyList(),
@@ -149,6 +163,9 @@ data class ModelPickerState(
     val account: AccountUse? = null,
     /** The name of the computer the agent runs on. */
     val computer: String? = null,
+    /** The newest things chats ran on, at most five. In a chat only those of its agent. */
+    val recent: List<RecentPick> = emptyList(),
+    val agentSettings: AgentSettings = AgentSettings(),
 ) {
     /** The agent the sheet shows as picked. */
     val pickedId: String get() = armedId ?: agentId
@@ -156,9 +173,22 @@ data class ModelPickerState(
     val agent: AgentChoice? get() = agents.firstOrNull { it.id == agentId }
     val logo: AgentLogoSpec? get() = agentLogo ?: agent?.logo
 
+    private val offered: ModelSettings.Offered? get() = settings as? ModelSettings.Offered
+
+    /** All there is to set besides the model: the effort, the mode, then the other settings of the model. */
+    val options: List<AgentOption> get() = listOfNotNull(offered?.effort, mode) + offered?.others.orEmpty()
+
+    val effortLabel: String? get() = offered?.effort?.current?.name
+
+    /** The current permission mode id. */
+    val modeId: String? get() = mode?.value
+
+    /** The current model, or null while no model is known. */
+    val model: ModelChoice?
+        get() = (models as? ModelListState.Loaded)?.let { list -> list.models.firstOrNull { it.id == list.currentModelId } }
+
     /** The current model's name, or null while no model is known. */
-    val modelName: String?
-        get() = (models as? ModelListState.Loaded)?.let { list -> list.models.firstOrNull { it.id == list.currentModelId }?.name }
+    val modelName: String? get() = model?.name
 }
 
 /** One queued prompt (`QueuedPrompt`). */

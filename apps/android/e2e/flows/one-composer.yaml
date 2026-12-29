@@ -13,6 +13,11 @@
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
+# Asked in the project's own folder too, the agent offers the same models.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /agent/start?models=composer
 - runScript:
     file: scripts/control.js
     env:
@@ -32,8 +37,9 @@ appId: ${APP_ID}
 - takeScreenshot: one-home-rest
 - tapOn: "Start a task"
 - extendedWaitUntil:
-    visible: "(?s)(Opus|Sonnet) 5\\.5\\. .+\\. Fake Longrun"
+    visible: "Model, (Opus|Sonnet) 5\\.5, Fake Longrun"
     timeout: 15000
+- assertVisible: "Effort, .+"
 - assertVisible: "Project alpha-app, change"
 - assertVisible: "Branch main, .*"
 - takeScreenshot: one-home-chips
@@ -59,7 +65,7 @@ appId: ${APP_ID}
     timeout: 10000
 - tapOn: "Sonnet 5\\.5(, current)?"
 - extendedWaitUntil:
-    visible: "(?s)Sonnet 5\\.5\\. .+\\. Fake Longrun"
+    visible: "Model, Sonnet 5\\.5, Fake Longrun"
     timeout: 10000
 - inputText: "Read @guide"
 - extendedWaitUntil:
@@ -172,3 +178,7 @@ appId: ${APP_ID}
     file: common/delete-chat.yaml
     env:
       MATCH: Q1 last chat
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /agent/start

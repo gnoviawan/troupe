@@ -1356,7 +1356,7 @@ class ViewModelsTest {
     @Test
     fun theLauncherCreatesNothingUntilSend() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
-        val vm = LauncherViewModel(FakeSessions(ws))
+        val vm = LauncherViewModel(FakeSessions(ws), compute = main.dispatcher)
         val navs = mutableListOf<LauncherNav>()
         backgroundScope.launch { vm.state.collect {} }
         backgroundScope.launch { vm.nav.collect { navs += it } }
@@ -1381,7 +1381,7 @@ class ViewModelsTest {
     fun aMessageSentWhileTheComputerIsAwayGoesOutWhenItIsBack() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
         val sessions = FakeSessions(ws, LinkState.Offline)
-        val vm = LauncherViewModel(sessions)
+        val vm = LauncherViewModel(sessions, compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()
@@ -1398,7 +1398,7 @@ class ViewModelsTest {
     @Test
     fun aFailedStartShowsTheSetupBannerAndKeepsTheDraft() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { newChatResult = NewChatResult.Failed("spawn_failed", "npx not found") }
-        val vm = LauncherViewModel(FakeSessions(ws))
+        val vm = LauncherViewModel(FakeSessions(ws), compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open(null)
         vm.onEvent(LauncherEvent.DraftChanged(ComposerDraft("hello")))
@@ -1412,7 +1412,7 @@ class ViewModelsTest {
     @Test
     fun homesComposerTakesItsDraftToThePickedProjectAndSaysWhyAStartFailed() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { newChatResult = NewChatResult.Failed("spawn_failed", "npx not found") }
-        val vm = LauncherViewModel(FakeSessions(ws))
+        val vm = LauncherViewModel(FakeSessions(ws), compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         vm.onEvent(LauncherEvent.DraftChanged(ComposerDraft("Fix the login test")))

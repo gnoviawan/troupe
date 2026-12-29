@@ -65,6 +65,7 @@ import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.feature.projects.shell.ScopeHeader
 import dev.usetroupe.android.feature.projects.shell.ScopeUi
 import dev.usetroupe.android.feature.projects.shell.ShellText
+import dev.usetroupe.android.feature.projects.shell.TabNote
 import dev.usetroupe.android.feature.projects.shell.selectableRowFill
 
 /** Recent commands the New terminal sheet offers at most. */
@@ -112,20 +113,22 @@ fun TerminalsScreen(
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
                 )
             }
+            if (ready && !state.nothing) state.away?.let { TabNote(it) }
             tabBar()
         }
         SheetHost(state.newTerminal) { NewTerminalSheet(sheet = it, onEvent = onEvent) }
     }
 }
 
+private val TerminalListUiState.nothing: Boolean get() = rows.isEmpty() && savedCount == 0
+
 @Composable
 private fun ReadyList(state: TerminalListUiState, onEvent: (TerminalListEvent) -> Unit) {
-    if (state.rows.isEmpty() && state.savedCount == 0) {
+    if (state.nothing) {
         EmptyTerminals(state, onEvent)
         return
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
-        state.away?.let { words -> item(key = "away", contentType = "note") { RowNote(words) } }
         if (state.rows.isEmpty()) item(key = "none", contentType = "note") { RowNote(noTerminals(state)) }
         items(state.rows, key = { it.id }, contentType = { "terminal" }) { row ->
             TerminalRow(row, away = state.away != null, onClick = { onEvent(TerminalListEvent.Open(row.id)) })

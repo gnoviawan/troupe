@@ -115,7 +115,7 @@ class LaunchAgentTest {
     private val picks = InMemoryLaunchPicksStore()
 
     private fun TestScope.launcher(ws: FakeWorkspace, projectId: String? = "p-web"): LauncherViewModel {
-        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW }, lastPicks = picks)
+        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW }, lastPicks = picks, compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open(projectId)
         runCurrent()

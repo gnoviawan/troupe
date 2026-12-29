@@ -130,7 +130,7 @@ class ComposerMenusViewModelTest {
     @Test
     fun newChatListsSkillsOnlyAndSendsAPhotoWithTheFirstPrompt() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { files.skillList = listOf(skill) }
-        val vm = LauncherViewModel(FakeSessions(ws))
+        val vm = LauncherViewModel(FakeSessions(ws), compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()
@@ -154,7 +154,7 @@ class ComposerMenusViewModelTest {
     @Test
     fun retryReadsTheSkillsAgain() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { files.skillsFailure = WorkspaceResult.Failed("HTTP_500", "boom") }
-        val vm = LauncherViewModel(FakeSessions(ws))
+        val vm = LauncherViewModel(FakeSessions(ws), compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()
@@ -191,7 +191,7 @@ class ComposerMenusViewModelTest {
     @Test
     fun aQuickChatSaysItHasNoFolderAndAPickedProjectSearches() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
-        val vm = LauncherViewModel(FakeSessions(ws))
+        val vm = LauncherViewModel(FakeSessions(ws), compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open(null)
         vm.onEvent(LauncherEvent.DraftChanged(ComposerDraft("@guide")))
@@ -212,7 +212,7 @@ class ComposerMenusViewModelTest {
     @Test
     fun anotherProjectNeverListsThisOnesSkills() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { files.skillList = listOf(skill) }
-        val vm = LauncherViewModel(FakeSessions(ws))
+        val vm = LauncherViewModel(FakeSessions(ws), compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()
@@ -234,7 +234,7 @@ class ComposerMenusViewModelTest {
     @Test
     fun aFileMentionedFromFilesIsAPillAndSendsItsLink() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
-        val vm = LauncherViewModel(FakeSessions(ws))
+        val vm = LauncherViewModel(FakeSessions(ws), compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         val guide = FileMention("docs/guide.md", "/src/troupe-web/docs/guide.md")
         vm.mention("p-web", guide)
@@ -366,7 +366,7 @@ class ComposerMenusViewModelTest {
     @Test
     fun newChatSendsAPickedSkillThroughTheSameComposer() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { files.skillList = listOf(skill) }
-        val vm = LauncherViewModel(FakeSessions(ws))
+        val vm = LauncherViewModel(FakeSessions(ws), compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         vm.onEvent(LauncherEvent.DraftChanged(ComposerDraft("/bm")))
@@ -384,7 +384,7 @@ class ComposerMenusViewModelTest {
 
     @Test
     fun aMentionFromFilesGoesAfterWhatIsAlreadyInTheDraft() = runTest(main.dispatcher) {
-        val vm = LauncherViewModel(FakeSessions(FakeWorkspace()))
+        val vm = LauncherViewModel(FakeSessions(FakeWorkspace()), compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         val guide = FileMention("docs/guide.md", "/src/troupe-web/docs/guide.md")
         val readme = FileMention("README.md", "/src/troupe-web/README.md")
@@ -410,7 +410,7 @@ class ComposerMenusViewModelTest {
     @Test
     fun aMentionAfterAnotherProjectWasPickedKeepsBothLinks() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
-        val vm = LauncherViewModel(FakeSessions(ws))
+        val vm = LauncherViewModel(FakeSessions(ws), compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.mention("p-web", FileMention("docs/guide.md", "/src/troupe-web/docs/guide.md"))
         runCurrent()

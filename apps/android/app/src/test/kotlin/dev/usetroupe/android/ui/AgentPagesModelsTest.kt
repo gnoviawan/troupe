@@ -73,6 +73,23 @@ class AgentPagesModelsTest {
     }
 
     @Test
+    fun withEveryAgentSignedInItsRowHasNothingToSay() = runTest(main.dispatcher) {
+        agents(AccountFrames.studio())
+        assertEquals(SettingsRow.Nothing, AccountsMapping.agentsRow(workspace.value!!).first { it?.known == true })
+    }
+
+    @Test
+    fun withNobodySignedInTheAccountsHaveNothingToSay() = runTest(main.dispatcher) {
+        val host = AccountFrames.studio()
+        AccountProvider.entries.forEach {
+            host.answer(it.methods.listAccounts.type.value, AccountFrames.accounts(AccountFrames.account("default", "Default", signedIn = false)))
+            host.answer(it.methods.listUsage.type.value, """{"usage":[]}""")
+        }
+        agents(host)
+        assertEquals(SettingsRow.Nothing, AccountsMapping.accountsRow(workspace.value!!).first { it?.known == true })
+    }
+
+    @Test
     fun aSignedOutAgentAsksOnlyWhenItIsUsed() = runTest(main.dispatcher) {
         val host = AccountFrames.studio()
         val codex = AccountProvider.Codex.methods.listAccounts.type.value
