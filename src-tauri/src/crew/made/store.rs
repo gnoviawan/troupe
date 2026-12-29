@@ -499,3 +499,7 @@ fn load(path: &Path) -> (Saved, bool) {
     }
     (Saved::default(), copy.is_err())
 }
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod tests;

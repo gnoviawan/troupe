@@ -46,6 +46,9 @@ fn a_session_is_told_once_what_it_means_and_each_time_when_it_was_written() {
     let late = "Written at 06:40. The computer only got it at 07:02.";
     let whole = from(Some(late)).block(false);
     assert!(whole.starts_with("<troupe-from-phone app=\"Telegram\">\nThe user wrote this"));
+    // How to link a file stands in the role.
+    assert!(whole.contains("Only files in your home folder reach their phone."));
+    assert!(!whole.contains("link"), "{whole}");
     assert!(whole.ends_with(&format!("\n{late}\n</troupe-from-phone>")));
     assert_eq!(
         from(None).block(true),

@@ -38,6 +38,8 @@ mod turn_end;
 pub(crate) use hand_out::{hand_out, Handed, Wanted};
 use kind::{told, Kind, Told, HEAD_BYTES};
 pub use store::{MadeFiles, MADE_SCOPE};
+#[cfg(test)]
+pub(crate) use turn_end::answer_for_test;
 pub use turn_end::look_after_a_cut;
 pub(crate) use turn_end::{hears, Making};
 

@@ -125,8 +125,9 @@ const IMAGES: &[&str] = &["image/png", "image/jpeg", "image/webp", "image/gif", 
 const CHAT_IMAGE: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/x-icon", "image/svg+xml"];
 
 /// Pictures as such, everything else as bytes.
-const MADE_FILE: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/x-icon", "application/pdf", "application/octet-stream", "application/json"];
 const GROUP_FILE: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/x-icon", "image/svg+xml", "application/octet-stream"];
+/// Pictures and PDFs as such, everything else as bytes. The files of a folder as JSON.
+const MADE_FILE: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/x-icon", "application/pdf", "application/octet-stream", "application/json"];
 
 pub(super) const MEDIA: &[&str] = &[
     "image/png",
