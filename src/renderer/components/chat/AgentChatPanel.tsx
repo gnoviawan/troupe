@@ -80,6 +80,7 @@ import { PlanPanel } from './PlanPanel'
 import { PromptReconcileNotice } from './PromptReconcileNotice'
 import { ReloadChatConfirmDialog } from './ReloadChatConfirmDialog'
 import { StoppedChatDock } from './StoppedChatDock'
+import { trackComposerSend } from './track-composer-send'
 import { useAdoptedLaunchSession } from './use-adopted-launch-session'
 import { useApprovalDock } from './use-approval-dock'
 import { useChatRehydrate } from './use-chat-rehydrate'
@@ -161,6 +162,7 @@ export function AgentChatPanel({
   const { skills: availableSkills } = useAgentSkills(skillsProjectRoot)
   const switching = session?.switching ?? null
   const switchToConfigId = switching?.toConfigId ?? null
+  const switchArmed = switching !== null
   const switchPreparedSessionId = useAcpStore((s) =>
     switchToConfigId && session
       ? (s.preparedSessions[prepareChatKey(switchToConfigId, session.cwd, undefined)] ?? null)
@@ -482,12 +484,9 @@ export function AgentChatPanel({
       if (start === 'blocked') return false
       if (start === 'restarted') return
       startAutoResume()
-      void sendPrompt(sessionId, text).catch((err) => {
-        if (isAgentDeadError(err)) return
-        toast.error('Could not send your message. Try again.')
-      })
+      return trackComposerSend(switchArmed, () => sendPrompt(sessionId, text))
     },
-    [sendPrompt, sessionId, startAutoResume]
+    [sendPrompt, sessionId, startAutoResume, switchArmed]
   )
 
   const handleSendBlocks = useCallback(
@@ -499,12 +498,11 @@ export function AgentChatPanel({
       if (start === 'blocked') return false
       if (start === 'restarted') return
       startAutoResume()
-      void sendPromptBlocks(sessionId, blocks, { displayBlocks }).catch((err) => {
-        if (isAgentDeadError(err)) return
-        toast.error('Could not send your message. Try again.')
-      })
+      return trackComposerSend(switchArmed, () =>
+        sendPromptBlocks(sessionId, blocks, { displayBlocks })
+      )
     },
-    [sendPromptBlocks, sessionId, startAutoResume]
+    [sendPromptBlocks, sessionId, startAutoResume, switchArmed]
   )
 
   const handleCancel = useCallback(() => {

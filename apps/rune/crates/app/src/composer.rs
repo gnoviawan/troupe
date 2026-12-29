@@ -15,7 +15,7 @@ use ui::composer::field::{self, Trigger, TriggerKind};
 use ui::composer::menu::{self, ChatRef, Item, Listing, NoteRef, Panel, Row, Skill};
 
 use ui::composer::view::{Hooks, MenuView, QueueAct, QueueRow};
-use ui::composer::{Attachment, Pill, Send};
+use ui::composer::{Attachment, Part, Pill, Send};
 
 use crate::composer_mention_contexts::MentionContexts;
 use crate::composer_mentions::{MentionRecents, MentionSearch};
@@ -213,6 +213,8 @@ pub struct ComposerUi {
     pub picked_read: bool,
     /// The model refused the send this step (`ActionRejected`): the draft goes back.
     pub(crate) rejected: bool,
+    /// What a chat sent into an agent switch that still runs: it comes back if that fails.
+    pub(crate) switch_sends: BTreeMap<String, (TextEdit, Vec<Attachment>)>,
     /// Per session, the agent namespace its history names.
     pub namespaces: BTreeMap<String, String>,
     /// The project and folder of each chat the launcher started, until the chat list names it.
@@ -1020,7 +1022,35 @@ impl State {
             self.draft_mut(host).history = Default::default();
             // The agent reads them during the turn: they go when the session closes.
             self.register_sent_temps(session, &kept.1);
+            if self.session.chat.acp.switch_in_flight(session) {
+                self.session.composer.switch_sends.insert(session.clone(), kept);
+            }
         }
+    }
+
+    /// Gives back what a chat sent into an agent switch that failed, ahead of what was typed
+    /// since, and lets go of it once the switch is through.
+    pub(crate) fn settle_switch_sends(&mut self) {
+        let returned = self.session.chat.acp.take_returned_sends();
+        for session in returned {
+            let Some((edit, mut attachments)) = self.session.composer.switch_sends.remove(&session) else { continue };
+            log::info!("[composer] the message of a failed agent switch goes back into {session}");
+            let host = Host::Chat(session);
+            let draft = self.draft_mut(&host);
+            let mut doc = field::doc_of(&edit);
+            let since = field::doc_of(&draft.edit);
+            if !since.is_blank() {
+                doc.parts.push(Part::Text("\n\n".into()));
+                doc.parts.extend(since.parts);
+            }
+            field::set_doc(&mut draft.edit, &doc);
+            attachments.append(&mut draft.attachments);
+            draft.attachments = attachments;
+            self.composer_changed(&host);
+        }
+        let Self { session, .. } = self;
+        let acp = &session.chat.acp;
+        session.composer.switch_sends.retain(|chat, _| acp.switch_in_flight(chat));
     }
 
     /// The prompt command an `Effect::DispatchPrompt` asked for.

@@ -229,6 +229,8 @@ fn the_next_send_runs_the_switch_and_the_tab_follows_the_new_session() {
     let id = switches[0]["id"].as_str().expect("marker id").to_owned();
     rt.frame(0.3);
     assert!(crate::tests::present(&rt, &format!("{id}-toggle")), "the transcript draws the separator {id}");
+    answer(&mut rt, WsRequestType::SendPrompt, json!({ "receipt": "accepted" }));
+    assert!(rt.state.session.composer.switch_sends.is_empty() && typed(&rt).is_empty(), "nothing comes back");
 }
 
 fn payload(id: &str, config: &str, switches: Value) -> Value {
@@ -424,4 +426,76 @@ fn an_armed_switchs_fast_mode_and_context_follow_the_picks_it_holds() {
     assert_eq!(held(&rt, "context"), "1m");
     let model::selector::ChoiceSection::Radio { value, .. } = shown(&rt, "context") else { panic!("Context is a choice") };
     assert_eq!(value.as_deref(), Some("1m"), "the held window is marked at once");
+}
+
+fn send(rt: &mut Runtime<State>, text: &str) {
+    rt.update_if(|s, _| {
+        s.draft_mut(&host()).edit.insert(text);
+        s.composer_send(&host());
+        true
+    });
+    rt.frame(0.1);
+}
+
+fn typed(rt: &Runtime<State>) -> String {
+    rt.state.draft(&host()).map(|draft| draft.edit.text.clone()).unwrap_or_default()
+}
+
+/// Refuses every call of `kind` that is out.
+fn refuse(rt: &mut Runtime<State>, kind: WsRequestType) {
+    let (call, _) = calls(&rt.state, kind).pop().unwrap_or_else(|| panic!("no {kind:?} sent"));
+    rt.update_if(|s, _| {
+        let error = WsError { code: "failed".into(), message: "no".into(), details: None };
+        s.apply(Output::Reply { call, result: Err(error) });
+        true
+    });
+    rt.frame(0.2);
+}
+
+#[test]
+fn a_message_for_a_switch_that_is_refused_stays_in_the_composer() {
+    let mut rt = armed_to_gemini();
+    // Another device was faster.
+    let theirs = json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "theirs", "content": [{ "type": "text", "text": "hi" }] });
+    event(&mut rt, json!({ "_onUserPrompt": [theirs, null] }));
+    send(&mut rt, "carry on");
+    assert_eq!(typed(&rt), "carry on");
+    assert!(calls(&rt.state, WsRequestType::SendPrompt).is_empty());
+}
+
+#[test]
+fn a_message_for_a_switch_that_fails_comes_back_ahead_of_what_was_typed_since() {
+    let mut rt = armed_to_gemini();
+    // No warm session to take over: the switch has to make its own.
+    if !calls(&rt.state, WsRequestType::CreateSession).is_empty() {
+        refuse(&mut rt, WsRequestType::CreateSession);
+    }
+    let file = |name: &str| ui::composer::Attachment::FileRef {
+        id: name.into(),
+        name: name.into(),
+        mime_type: "text/plain".into(),
+        path: format!("/work/{name}"),
+        preview_url: None,
+        app_owned_temp: false,
+    };
+    rt.update_if(|s, _| {
+        s.draft_mut(&host()).attachments.push(file("one.txt"));
+        true
+    });
+    send(&mut rt, "carry on");
+    assert_eq!(typed(&rt), "", "it is on its way");
+    rt.update_if(|s, _| {
+        let draft = s.draft_mut(&host());
+        draft.edit.insert("and this");
+        draft.attachments.push(file("two.txt"));
+        true
+    });
+    refuse(&mut rt, WsRequestType::CreateSession);
+    // The agent that was started for the switch is stopped first.
+    answer(&mut rt, WsRequestType::KillAgent, Value::Null);
+    assert_eq!(typed(&rt), "carry on\n\nand this");
+    let draft = rt.state.draft(&host()).expect("a draft");
+    assert_eq!(draft.attachments, [file("one.txt"), file("two.txt")]);
+    assert!(rt.state.session.composer.switch_sends.is_empty());
+    assert!(calls(&rt.state, WsRequestType::SendPrompt).is_empty());
 }

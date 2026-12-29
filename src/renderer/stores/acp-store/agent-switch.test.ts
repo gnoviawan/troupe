@@ -534,6 +534,29 @@ describe('switchAgent (story 3)', () => {
     )
   })
 
+  it.each([
+    ['the new agent does not start', false],
+    ['another turn started meanwhile', true]
+  ])('SEND_REFUSED: a message for a switch is refused, not lost, when %s', async (_, busy) => {
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === 'acp_spawn_agent') throw new Error('spawn exploded')
+      throw new Error(`unexpected invoke command: ${command}`)
+    })
+    await useAcpStore.getState().armAgentSwitch('s-old', 'cfg-new')
+    if (busy) {
+      useAcpStore.setState((s) => ({
+        sessions: { ...s.sessions, 's-old': { ...s.sessions['s-old'], activeTurn: true } }
+      }))
+    }
+    await expect(useAcpStore.getState().sendPrompt('s-old', 'draft')).rejects.toThrow(
+      'the agent switch did not happen'
+    )
+    const session = useAcpStore.getState().sessions['s-old']
+    expect(session.lastError).toContain('Could not switch agent')
+    // The saved copy of the draft stays too.
+    expect(mockPersistenceApi.delete).not.toHaveBeenCalledWith('chat-draft/p1/s-old')
+  })
+
   it('NEW_SESSION_FAIL: a session/new failure kills the just-spawned agent only when unused', async () => {
     vi.mocked(invoke).mockImplementation(async (command: string) => {
       if (command === 'acp_spawn_agent')
