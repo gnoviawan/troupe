@@ -145,9 +145,9 @@ impl State {
         }
     }
 
-    /// The files on screen show the line they were opened at.
+    /// The files on screen show the line they were opened at, or what Find selected.
     pub(crate) fn revealed_line_tick(&mut self, tx: &mut rune::Tx) -> bool {
-        if !self.session.editors.panes.values().any(|pane| pane.jumped) {
+        if !self.session.editors.panes.values().any(|pane| pane.show.is_some()) {
             return false;
         }
         let on_screen: Vec<String> = model::workspace::leaves(self.session.workspace.root())
