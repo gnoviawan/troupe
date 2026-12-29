@@ -351,6 +351,7 @@ impl State {
         if self.collector_failed(session_id, &event, "The ACP agent reported an error") {
             return;
         }
+        self.note_failing(&event.agent_id, session_id);
         self.end_prompt_tracking(&event.agent_id, session_id);
         let detail = ErrorDetail::of(&event);
         let Some(id) = session_id else {
@@ -412,6 +413,7 @@ impl State {
         if self.collector_failed(session_id, &event, "The ACP agent crashed") {
             return;
         }
+        self.note_failing(agent_id, session_id);
         self.end_prompt_tracking(agent_id, session_id);
         let detail = ErrorDetail::of(&event);
         self.agent_status

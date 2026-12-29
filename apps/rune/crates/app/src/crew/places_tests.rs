@@ -446,8 +446,8 @@ fn told(page: CrewPage) -> State {
 #[test]
 fn a_notice_names_the_group_and_its_click_opens_it() {
     let mut s = told(CrewPage::Schedule);
-    let bodies: Vec<&str> = s.notify.sent.iter().map(|n| n.body.as_str()).collect();
-    assert_eq!(bodies, ["Raka in Shop team — needs approval"]);
+    let told: Vec<_> = s.notify.sent.iter().map(|n| (n.title.as_str(), n.body.as_str())).collect();
+    assert_eq!(told, [("Raka in Shop team", "Raka wants to post the weekend promo on Instagram")]);
     s.notification_clicked(&Target::Chat(CHAT.into()).encode());
     assert_eq!(s.crew.crew_page, CrewPage::Group { id: GROUP.into() });
     // His own chat still opens at him.

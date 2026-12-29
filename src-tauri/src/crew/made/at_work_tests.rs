@@ -110,3 +110,39 @@ fn a_clock_that_goes_back_leaves_the_turn_as_long_as_it_was() {
     assert!(ended.since <= ended.now);
     assert_eq!(ended.from.at, ended.now);
 }
+
+#[test]
+fn the_opening_of_an_answer_is_kept_for_a_while() {
+    const TURN: &str = "turn of own";
+    let works = Works::default();
+    assert_eq!(works.opening("own", TURN), None);
+    let (number, _) = begin(&works, "own", true).unwrap();
+    says(&works, "agent", " \n");
+    let opening = |turn: &str| works.opening("own", turn);
+    assert_eq!(opening(TURN).as_deref(), Some(""), "it ends now");
+    says(
+        &works,
+        "agent",
+        &format!("Half of it. {}", "more ".repeat(5000)),
+    );
+    works.end(number).unwrap();
+    let kept = opening(TURN).unwrap();
+    assert!(kept.starts_with("Half of it.") && kept.len() <= 4096);
+    assert_eq!(
+        (opening("another"), works.opening("shop", TURN)),
+        (None, None)
+    );
+
+    // Its AI had reached a limit, and the host went on with the turn.
+    let from = CrewNoteFrom {
+        chat_id: Some("own".to_string()),
+        turn_id: Some("claude-limit-1".to_string()),
+        goes_on_with: Some(TURN.to_string()),
+        ..plain(CrewNoteBy::Member, 0)
+    };
+    let hire = ("bima".to_string(), 1);
+    let (number, _) = works.begin(&hire, "own", from, true).unwrap();
+    says(&works, "agent", "All of it.");
+    works.end(number).unwrap();
+    assert_eq!(opening(TURN).as_deref(), Some("All of it."));
+}

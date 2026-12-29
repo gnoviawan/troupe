@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use super::*;
+use crate::crew::in_push::{words_in, Words};
 use crate::crew::requests::ApprovalRequest;
 use crate::crew::rooms::store::Works;
 use crate::crew::rooms::works::tests::{part, seen};
@@ -43,6 +44,19 @@ impl Pushes {
 
     fn kinds(&self) -> Vec<Kind> {
         self.heard.lock().iter().map(|event| event.kind).collect()
+    }
+
+    /// What the push `at` says now, on a phone that shows the contents and on one
+    /// that hides them.
+    fn says(&self, host: &Host, at: usize) -> [String; 2] {
+        let event = self.heard.lock()[at].clone();
+        let chat = event.chat.clone().unwrap();
+        match words_in(&host.crew, Some(&host.engine), &chat, &event) {
+            Words::Are(says) | Words::Waits(says) => {
+                [false, true].map(|hides| says.on(hides).to_string())
+            }
+            Words::AsEver => panic!("ana is on the crew"),
+        }
     }
 
     /// The ids of the notices that a phone of the person shows.
@@ -303,6 +317,11 @@ async fn ten_rounds_are_one_push_and_one_unread_mark() {
     assert_eq!(room.pushes.kinds(), [Kind::TurnFinished]);
     let id = room.pushes.heard.lock()[0].id.clone();
     assert_eq!(id, format!("{}:{}", job.id, job.rev));
+    let done = [
+        format!("Finished “{}”", job.goal),
+        "Member ana finished a job.".into(),
+    ];
+    assert_eq!(room.pushes.says(&room.host, 0), done);
     assert!(room.is_unread());
 }
 
@@ -339,6 +358,14 @@ async fn the_rounds_in_a_group_are_one_push_with_its_name_and_one_unread_mark() 
     let title = room.pushes.heard.lock()[0].chat_title.clone();
     assert_eq!(title.as_deref(), Some("Member ana in Launch"));
     assert!(is_unread(&room));
+
+    let [shown, hidden] = room.pushes.says(&room.host, 0);
+    assert!(shown.starts_with("Finished “"), "{shown}");
+    let mut group = room.host.crew.state().group(GROUP).unwrap().clone();
+    group.keeps_to_itself = true;
+    room.host.crew.upsert_group(group).unwrap();
+    let kept = room.pushes.says(&room.host, 0);
+    assert_eq!(kept, [hidden.clone(), hidden], "it stays in the group");
 }
 
 /// Each halt is told once. An answer is, too, unless a round follows it.
@@ -353,12 +380,24 @@ async fn a_job_that_needs_the_person_is_told_and_what_a_round_follows_is_not() {
     let heard = |count: usize| move |room: &Room| room.pushes.kinds().len() == count;
     room.host.wait("the push", || heard(1)(&room)).await;
     assert_eq!(room.pushes.kinds(), [Kind::QuestionWaiting]);
+    let says = |at: usize| room.pushes.says(&room.host, at);
+    let goal = room.job().goal;
+    let [shown, hidden] = says(0);
+    let asks = format!("Has a question about “{goal}”");
+    assert!(shown.starts_with(&asks), "{shown}");
+    assert_eq!(hidden, "Member ana needs you.");
 
     let answer = room.host.writes("ana").await;
     release(&mut room.ends);
     answer.await.unwrap();
     room.host.in_round("ana", 2).await;
     assert_eq!(room.pushes.kinds().len(), 1, "a round follows the answer");
+    let works = [
+        format!("Is working on “{goal}”"),
+        "Member ana works on a job.".into(),
+    ];
+    let waited = room.pushes.says(&room.host, 0);
+    assert_eq!(waited, works, "a push that waited tells the truth");
     room.host.reports(&chat, TurnBy::Round, 2, Wish::Wait);
     release(&mut room.ends);
     let waits = |job: &Work| job.state == CrewWorkState::Waiting;

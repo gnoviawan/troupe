@@ -360,6 +360,12 @@ pub struct Book {
     /// Per session, the host's id of the last turn that ended and was not only the rest of another.
     #[serde(skip)]
     pub last_ended_turns: BTreeMap<String, String>,
+    /// Chats whose turn an error ended, until the end of that turn comes.
+    #[serde(skip)]
+    pub(crate) failing: BTreeSet<String>,
+    /// How the last turn of a chat failed, for those where one did.
+    #[serde(skip)]
+    pub(crate) failed: BTreeMap<String, turn::Failed>,
     /// The newest host report per (session, agent).
     #[serde(skip)]
     pub host_reports: BTreeMap<(String, String), HostReports>,

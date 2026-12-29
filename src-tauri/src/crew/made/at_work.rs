@@ -9,6 +9,7 @@ use std::time::Instant;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use troupe_crew_words::first_words::opening;
 use troupe_protocol::ws::CrewNoteFrom;
 
 use super::look::CLOCK_STEP_MS;
@@ -120,7 +121,8 @@ impl Work {
 /// Work that is over, and whose files somebody looks for or has looked for.
 struct Over {
     from: CrewNoteFrom,
-    said_nothing: bool,
+    /// How its answer begins, for a push. It is never written anywhere.
+    opening: String,
     is_looked_at: bool,
 }
 
@@ -138,7 +140,7 @@ impl Running {
         let ended = self.all.swap_remove(at).end();
         self.over.push_back(Over {
             from: ended.from.clone(),
-            said_nothing: ended.answer.trim().is_empty(),
+            opening: opening_of(&ended.answer),
             is_looked_at: false,
         });
         if self.over.len() > MAX_OVER {
@@ -146,6 +148,10 @@ impl Running {
         }
         ended
     }
+}
+
+fn opening_of(answer: &str) -> String {
+    opening(answer.trim()).to_string()
 }
 
 /// Whether work from `from` is one of the turns `turns` of `chat`, or goes on
@@ -242,18 +248,26 @@ impl Works {
             || over.any(|over| is_of(&over.from, chat, turns))
     }
 
-    /// Whether the turn `turn` of `chat`, which ended lately or ends now, said
-    /// nothing.
-    pub fn said_nothing(&self, chat: &str, turn: &str) -> bool {
-        let is_it = |from: &CrewNoteFrom| {
+    /// How the answer of the turn `turn` of `chat` begins, which ended lately or
+    /// ends now, with what went on with it since: the newest words. Empty when it
+    /// has none, `None` when nobody knows any more.
+    pub fn opening(&self, chat: &str, turn: &str) -> Option<String> {
+        let running = self.0.lock();
+        let is_it = |work: &&Work| {
+            let from = &work.from;
             from.chat_id.as_deref() == Some(chat) && from.turn_id.as_deref() == Some(turn)
         };
-        let running = self.0.lock();
-        let mut works = running.all.iter().filter(|work| is_it(&work.from));
-        let mut over = running.over.iter().rev().filter(|over| is_it(&over.from));
-        match works.next() {
-            Some(work) => work.answer.trim().is_empty(),
-            None => over.next().is_some_and(|over| over.said_nothing),
+        let ends_now = running.all.iter().filter(is_it);
+        let ends_now = ends_now.map(|work| opening_of(&work.answer));
+        let turns = [turn.to_string()];
+        let over = running.over.iter().rev();
+        let over = over.filter(|over| is_of(&over.from, chat, &turns));
+        let mut all = ends_now.chain(over.map(|over| over.opening.clone()));
+        let newest = all.next()?;
+        if newest.is_empty() {
+            all.find(|before| !before.is_empty()).or(Some(newest))
+        } else {
+            Some(newest)
         }
     }
 

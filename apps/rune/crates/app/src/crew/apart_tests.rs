@@ -219,7 +219,8 @@ fn a_chat_apart_in_code_says_once_who_needs_the_person() {
         update(&mut rt, |s| {
             s.crew_ui.approvals.apply(&json!({"requests": []})).expect("the request is gone");
         });
-        assert_eq!((said(&rt, "Bima needs you"), said(&rt, "Bima is working")), (0, 1), "{size:?}");
+        // The words of who works shine, which draws them twice in one place.
+        assert!(said(&rt, "Bima needs you") == 0 && says(&rt, "Bima is working"), "{size:?}");
     }
 }
 
@@ -278,8 +279,8 @@ fn what_that_work_needs_is_at_the_teammate_on_today_and_in_a_notice() {
     s.apply(requests_frame(again.clone()));
     again[0]["requestId"] = json!("perm-new");
     s.apply(requests_frame(again));
-    let bodies: Vec<&str> = s.notify.sent.iter().map(|n| n.body.as_str()).collect();
-    assert_eq!(bodies, ["Bima for teammates — needs approval"]);
+    let told: Vec<_> = s.notify.sent.iter().map(|n| (n.title.as_str(), n.body.as_str())).collect();
+    assert_eq!(told, [("Bima for teammates", "Bima wants to send the receipt to Toko Rasa")]);
     s.notification_clicked(&Target::Chat(ASKED.into()).encode());
     assert_eq!(s.crew.crew_page, chat(ASKED));
 

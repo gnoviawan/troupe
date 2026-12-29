@@ -1,6 +1,7 @@
 //! Privacy-safe JSON push payload builder bounded to RFC 8291's 3 KB cap.
 
 use serde::{Deserialize, Serialize};
+use troupe_crew_words::notices::Says;
 
 use super::events::{Event, Kind};
 
@@ -260,39 +261,48 @@ pub fn encode(host_id: &str, event: &Event, hide_content: bool) -> Result<Vec<u8
     encode_bounded(build(host_id, event, hide_content), MAX_PAYLOAD_BYTES)
 }
 
-/// The same with `body` for the words of its kind. It has to say nothing of the
-/// contents for a device that hides them.
-pub fn encode_saying(
-    host_id: &str,
-    event: &Event,
-    hide_content: bool,
-    body: String,
-) -> Result<Vec<u8>, &'static str> {
-    let payload = Payload {
-        body,
-        ..build(host_id, event, hide_content)
-    };
-    encode_bounded(payload, MAX_PAYLOAD_BYTES)
-}
-
-/// Encode a permission push with answer actions. `mint` issues the token for
-/// the offered choices: `mint(true)` may approve or reject, `mint(false)` may
-/// only reject. Approve is offered only when the notification shows, in full,
-/// the tool it would approve; hidden content, a request without a tool title,
-/// a title [`sanitize_title`] cut short, a body cut to fit the cap and a
-/// request that needs a screen get Reject alone.
+/// [`encode_saying`] with the words of its kind.
 pub fn encode_with_answer(
     host_id: &str,
     event: &Event,
     hide_content: bool,
     mint: impl Fn(bool) -> Option<String>,
 ) -> Result<Vec<u8>, &'static str> {
+    encode_saying(host_id, event, hide_content, None, mint)
+}
+
+/// Encode a push that says what `says` has for this device, or else the words of
+/// its kind. A permission push gets answer actions. `mint` issues the token for
+/// the offered choices: `mint(true)` may approve or reject, `mint(false)` may
+/// only reject. Approve is offered only when the notification shows, in full,
+/// the tool it would approve; hidden content, a request without a tool title,
+/// a title [`sanitize_title`] cut short, words that leave something out
+/// ([`Says::is_all`]), a body cut to fit the cap and a request that needs a
+/// screen get Reject alone.
+pub fn encode_saying(
+    host_id: &str,
+    event: &Event,
+    hide_content: bool,
+    says: Option<&Says>,
+    mint: impl Fn(bool) -> Option<String>,
+) -> Result<Vec<u8>, &'static str> {
+    let payload = |token: Option<String>, include_approve: bool| {
+        let payload = build_with_answer(host_id, event, hide_content, token, include_approve);
+        match says {
+            Some(says) => Payload {
+                body: says.on(hide_content).to_string(),
+                ..payload
+            },
+            None => payload,
+        }
+    };
+    let without_answer = || encode_bounded(payload(None, false), MAX_PAYLOAD_BYTES);
     let Some(permission) = event
         .permission
         .as_ref()
         .filter(|_| event.kind == Kind::PermissionNeeded)
     else {
-        return encode(host_id, event, hide_content);
+        return without_answer();
     };
     // A cut title always ends in an ellipsis. One that ends so by itself is
     // treated the same: what it leaves out is not on show either.
@@ -300,21 +310,21 @@ pub fn encode_with_answer(
         .tool_title
         .as_deref()
         .is_some_and(|title| !title.ends_with('…'));
-    if !hide_content && whole_title && permission.look_first.is_none() {
+    let is_all = whole_title && says.is_none_or(|says| says.is_all);
+    if !hide_content && is_all && permission.look_first.is_none() {
         if let Some(token) = mint(true) {
-            let payload = build_with_answer(host_id, event, hide_content, Some(token), true);
-            let bytes = serde_json::to_vec(&payload).map_err(|_| "PUSH_PAYLOAD_ENCODE")?;
+            let bytes = serde_json::to_vec(&payload(Some(token), true))
+                .map_err(|_| "PUSH_PAYLOAD_ENCODE")?;
             if bytes.len() <= MAX_PAYLOAD_BYTES {
                 return Ok(bytes);
             }
         }
     }
     let Some(token) = mint(false) else {
-        return encode(host_id, event, hide_content);
+        return without_answer();
     };
-    let payload = build_with_answer(host_id, event, hide_content, Some(token), false);
-    match encode_bounded(payload, MAX_PAYLOAD_BYTES) {
-        Err("PUSH_PAYLOAD_TOO_LARGE") => encode(host_id, event, hide_content),
+    match encode_bounded(payload(Some(token), false), MAX_PAYLOAD_BYTES) {
+        Err("PUSH_PAYLOAD_TOO_LARGE") => without_answer(),
         encoded => encoded,
     }
 }

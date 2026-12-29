@@ -273,7 +273,7 @@ crew-from-code 1440x900
 crew-group
 crew-group-about
 crew-group-about-asks
-crew-group-about-asks-older
+crew-group-about-asks-older 1440x900 390x1400
 crew-group-approval
 crew-group-archive-undo
 crew-group-archived

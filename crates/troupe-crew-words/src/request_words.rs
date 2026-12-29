@@ -5,7 +5,7 @@
 use serde_json::{Map, Value};
 
 use crate::finding_words::goes_along;
-use crate::names::{act, arguments, file_work, humanize, plain_label, plain_tool, runs_commands};
+use crate::names::{act, arguments, file_work, humanize, is_tool_name, plain_label, plain_tool, runs_commands};
 use crate::requests::{ApprovalRequest, CHECK_FIRST, MAX_EDIT_BYTES, RequestState};
 
 /// What the buttons say, and what they allow.
@@ -347,7 +347,7 @@ fn holds_secret(key: &str, value: &Value) -> bool {
 
 /// Whether the host neither cut `title` nor masked something in it (`redact_title` in its
 /// `crew/approvals.rs`).
-fn is_whole(title: &str) -> bool {
+pub(crate) fn is_whole(title: &str) -> bool {
     !title.ends_with('…') && !title.contains("[redacted]")
 }
 
@@ -611,7 +611,7 @@ impl ApprovalRequest {
         let own = of_app.map_or(title, |(_, tool)| tool);
         let same = |tool: &str| title == tool || humanize(own) == plain_tool(tool);
         if title.is_empty()
-            || title.contains("__")
+            || is_tool_name(title)
             || known(self.tool_name.as_ref()).is_some_and(same)
         {
             return None;

@@ -64,10 +64,11 @@ impl RoomsEngine {
         if !is_its && ended.held_back {
             // The job was over before it heard of it.
             let is_stop = ended.how == How::Cancelled || self.is_of_a_stopped_job(&ended.root)?;
-            let how = if is_stop {
-                TurnEnd::Stopped
-            } else {
-                TurnEnd::Finished
+            let how = match ended.how {
+                _ if is_stop => TurnEnd::Stopped,
+                _ if ended.at_limit.is_some() => TurnEnd::AiLimit { until: None },
+                How::Failed | How::MoveFailed => TurnEnd::Failed,
+                How::Done | How::Cancelled => TurnEnd::Finished,
             };
             self.tell(&ended.chat, ended.root.clone(), Telling::OfTheTurn, how);
         }
