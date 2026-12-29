@@ -9,6 +9,7 @@ use rune::{El, Span, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::type_::sans;
+use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::approval_settings_view::choice_option;
 use super::groups::Draft;
@@ -27,6 +28,15 @@ pub(super) const HOPS_NOTE: &str = "Then it waits until you say go on.";
 pub(super) const TOLD: &str = "Teammates may bring this up in their own chat";
 pub(super) const TOLD_NOTE: &str =
     "Troupe tells them there what they did here. Off, it tells them neither that nor what they learned here. On again, earlier work counts too.";
+
+/// The arrow back to the group's talk. On a phone it is the arrow of the talk's own bar.
+pub(super) fn back_to(t: &Tokens, group: &CrewGroupView, phone: bool) -> El {
+    let words = format!("Back to {}", group.name);
+    if phone {
+        return ui::mobile::icon_button(t, &i::CHEVRON_LEFT, &words).shrink_by(0.0);
+    }
+    Button::icon_only(&i::CHEVRON_LEFT, words, ButtonSize::IconXs).variant(ButtonVariant::Ghost).build(t).min_w(28.0).min_h(28.0)
+}
 
 /// Who can answer a message that mentions nobody: each teammate, then nobody.
 pub(super) struct Answerers {
