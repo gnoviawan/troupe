@@ -23,7 +23,7 @@ async fn call(config: ChildConfig, tool: &str, arguments: Value) -> Result<Strin
     });
     let (tx, rx) = tokio::sync::oneshot::channel();
     let config = ChildConfig {
-        skills: true,
+        member: true,
         ..config
     };
     with_mcp_session(config, |mut writer, mut reader| async move {
@@ -59,21 +59,23 @@ fn invoices() -> Value {
 }
 
 #[tokio::test]
-async fn only_a_chat_that_has_skills_is_offered_the_tools_for_them() {
+async fn only_a_members_chat_is_offered_the_tools_for_skills_and_for_jobs() {
     let offered = |tools: Vec<Value>| {
         let names = tools.iter().filter_map(|tool| tool["name"].as_str());
-        let of_skills = names.filter(|name| name.starts_with("crew_skill_"));
-        let mut of_skills: Vec<String> = of_skills.map(str::to_string).collect();
-        of_skills.sort();
-        of_skills
+        let of_members =
+            names.filter(|name| name.starts_with("crew_skill_") || *name == "crew_until_done");
+        let mut of_members: Vec<String> = of_members.map(str::to_string).collect();
+        of_members.sort();
+        of_members
     };
     assert!(offered(list_tools(handshake_config()).await).is_empty());
     let config = ChildConfig {
-        skills: true,
+        member: true,
         ..handshake_config()
     };
-    let with_skills = offered(list_tools(config).await);
-    assert_eq!(with_skills, ["crew_skill_read", "crew_skill_save"]);
+    let of_a_member = offered(list_tools(config).await);
+    let all = ["crew_skill_read", "crew_skill_save", "crew_until_done"];
+    assert_eq!(of_a_member, all);
 }
 
 #[test]

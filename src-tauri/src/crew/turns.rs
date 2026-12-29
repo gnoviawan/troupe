@@ -145,14 +145,13 @@ const UNTIL_DONE: &str = "When you end a reply and parts of the job are still mi
 
 /// Whether the members are told of [`UNTIL_DONE`].
 fn offers_to_go_on() -> bool {
-    crate::acp::host_mcp::crew_until_done::IS_ON
-        && super::rooms::installed().is_some_and(|rooms| {
-            let shown = rooms.store().were_works_shown();
-            shown.unwrap_or_else(|error| {
-                log::warn!("[crew] whether a screen shows jobs is not known: {error}");
-                false
-            })
+    super::rooms::installed().is_some_and(|rooms| {
+        let shown = rooms.store().were_works_shown();
+        shown.unwrap_or_else(|error| {
+            log::warn!("[crew] whether a screen shows jobs is not known: {error}");
+            false
         })
+    })
 }
 
 /// The hidden block that carries `role` on a turn of `member`'s chat.

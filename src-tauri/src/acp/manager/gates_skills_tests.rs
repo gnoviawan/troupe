@@ -5,7 +5,7 @@
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
 use super::*;
-use crate::acp::host_mcp::ENV_SKILLS;
+use crate::acp::host_mcp::ENV_MEMBER;
 
 /// An agent that hands over the server list of each session it is to open, and
 /// then opens none.
@@ -57,7 +57,7 @@ fn gives_skill_tools(servers: &[McpServer]) -> bool {
     let Some(McpServer::Stdio(host)) = servers.first() else {
         panic!("the host's own server comes first");
     };
-    host.env.iter().any(|var| var.name == ENV_SKILLS)
+    host.env.iter().any(|var| var.name == ENV_MEMBER)
 }
 
 fn a_sub_agent() -> ChildOrigin {

@@ -89,7 +89,7 @@ pub const ENV_AGENT_ID: &str = "TERMUL_PLAN_AGENT_ID";
 /// Set to `1` when the chat may write cards (`cards_guide`).
 pub const ENV_CARDS: &str = "TERMUL_PLAN_CARDS";
 /// Set to `1` when the chat runs in a crew member's home (`skill_tools`).
-pub const ENV_SKILLS: &str = "TERMUL_PLAN_SKILLS";
+pub const ENV_MEMBER: &str = "TERMUL_PLAN_MEMBER";
 
 /// Opens the session `instructions`: names the host tools an agent should
 /// reach for. Claude Code defers MCP tools behind tool search and shows only

@@ -12,7 +12,7 @@ use crate::acp::host_mcp::{FrameKind, FrameRequest};
 /// The host looks at the files and saves the job before it answers.
 const ROUND_TRIP: std::time::Duration = std::time::Duration::from_secs(20);
 
-#[tool_router(router = until_done_tool_router, vis = "pub(super)")]
+#[tool_router(router = until_done_tool_router, vis = "pub(in crate::acp::host_mcp::child)")]
 impl TermulPlanServer {
     // Closed: it changes a card in the member's own chat, and only the user's
     // words or a press let the member go on. What it then does is asked about

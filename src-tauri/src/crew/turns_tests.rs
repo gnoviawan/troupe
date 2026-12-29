@@ -226,10 +226,10 @@ fn a_member_uses_its_routines_for_work_that_repeats() {
     );
 }
 
-/// The sentence goes with every chat, so it stays short. While the tool is off
-/// no member hears of it.
+/// The sentence goes with every chat, so it stays short. While no screen shows
+/// jobs no member hears of it.
 #[test]
-fn a_member_is_told_to_offer_to_go_on_only_when_it_has_the_tool() {
+fn a_member_is_told_to_offer_to_go_on_only_when_a_screen_can_show_it() {
     let told = role_block(&id("ana"), "Be kind.", true);
     assert!(told.contains("call crew_until_done: the user then gets a button"));
     assert!(told.ends_with("\nBe kind.\n</troupe-role>"), "{told}");

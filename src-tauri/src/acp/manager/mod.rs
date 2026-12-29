@@ -1930,11 +1930,16 @@ impl AcpManager {
                     self.host_plan_server
                         .route_cards_to_chat(&token, &origin.root_session_id);
                 }
-                // A sub-agent works in the home of its member, and has no
-                // skills of its own.
-                let skills = context.child_origin.is_none() && has_skills(&cwd);
-                let internal =
-                    build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid, skills);
+                // A sub-agent works in the home of its member, and has neither
+                // skills nor jobs of its own.
+                let is_members = context.child_origin.is_none() && is_members_chat(&cwd);
+                let internal = build_internal_plan_stdio(
+                    &agent_id.0,
+                    port,
+                    &token,
+                    &provisional_sid,
+                    is_members,
+                );
                 // Prepend so the internal server is first in the agent's tool list.
                 let mut combined = internal;
                 combined.extend(only_the_hosts(mcp_servers));
@@ -2398,9 +2403,9 @@ impl AcpManager {
                 (port, token.clone(), provisional_sid, Some(token))
             }
         };
-        let skills = has_skills(cwd);
+        let is_members = is_members_chat(cwd);
         let mut combined =
-            build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid, skills);
+            build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid, is_members);
         combined.extend(only_the_hosts(mcp_servers));
         // Count before OAuth injection. `inject_oauth_tokens` returns servers
         // that can carry bearer tokens. Logging that value, including its

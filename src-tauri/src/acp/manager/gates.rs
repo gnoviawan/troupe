@@ -115,7 +115,7 @@ pub(super) fn build_internal_plan_stdio(
     port: u16,
     token: &str,
     provisional_sid: &str,
-    skills: bool,
+    is_members: bool,
 ) -> Vec<McpServer> {
     let exe = std::env::current_exe().unwrap_or_else(|e| {
         log::warn!("[host-mcp] current_exe() failed ({e}); falling back to PATH lookup");
@@ -133,8 +133,8 @@ pub(super) fn build_internal_plan_stdio(
     if crate::acp::host_mcp::cards_guide::enabled() {
         env.push(EnvVariable::new(crate::acp::host_mcp::ENV_CARDS, "1".to_string()));
     }
-    if skills {
-        env.push(EnvVariable::new(crate::acp::host_mcp::ENV_SKILLS, "1".to_string()));
+    if is_members {
+        env.push(EnvVariable::new(crate::acp::host_mcp::ENV_MEMBER, "1".to_string()));
     }
     let stdio = McpServerStdio::new("troupe".to_string(), exe)
         .args(vec![crate::acp::host_mcp::CHILD_ARG.to_string()])
@@ -142,9 +142,9 @@ pub(super) fn build_internal_plan_stdio(
     vec![McpServer::Stdio(stdio)]
 }
 
-/// Whether a chat that runs in `cwd` is a crew member's, which gets the tools
-/// for its skills: all of those run in the member's home, and nothing else.
-pub(super) fn has_skills(cwd: &str) -> bool {
+/// Whether a chat that runs in `cwd` is a crew member's, which gets tools of its
+/// own: all of those run in the member's home, and nothing else.
+pub(super) fn is_members_chat(cwd: &str) -> bool {
     let cwd = std::path::Path::new(cwd);
     crate::crew::installed().is_some_and(|crew| crew.homes().holds_path(cwd))
 }

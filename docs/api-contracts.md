@@ -1163,7 +1163,7 @@ The reply has one entry for each member in `to`, in that order: `{memberId, stat
 
 A skill with `onlyIn` is not given at all: the whole request is a `VALIDATION_ERROR` with the reason `onlyInGroup`.
 
-**What the member does.** The host tools `crew_skill_read` and `crew_skill_save` are only offered to a session that runs in a member's home, and not to its sub-agents: the host starts its MCP server there with `TERMUL_PLAN_SKILLS=1`. Both work only while the member answers in the chat that calls, and only when it is the one chat of that agent at work.
+**What the member does.** The host tools `crew_skill_read` and `crew_skill_save` are only offered to a session that runs in a member's home, and not to its sub-agents: the host starts its MCP server there with `TERMUL_PLAN_MEMBER=1`. Both work only while the member answers in the chat that calls, and only when it is the one chat of that agent at work.
 
 - `crew_skill_read {skill?}` answers with the skill whole, in a `<troupe-skill name base>` block, or without a name with the list. Opening one counts in `uses`, `lastUsedAt` and `lastUses`, once for each answer.
 - `crew_skill_save {skill?, base?, name, when, steps, lookOut?, because?, otherWork?}` answers `saved`, or `waits for the user's yes; go on without it`. A change names the `skill` and the `base` that reading it gave.
@@ -2576,8 +2576,9 @@ connection without write access may watch and does not count, because it cannot 
   nothing changed. Without words of the person in `user_said` it can only offer a work and report
   on one, neither start, shrink nor stop it. A message of a word or two counts only to stop it or
   make it smaller. Work a teammate handed on is `not_yours`, a member's
-  own idea is `not_here`, and until a client has watched `works` it is `not_shown`. The tool is off
-  (`IS_ON` in `host_mcp/crew_until_done.rs`) until the rounds run: no agent is told of it.
+  own idea is `not_here`, and until a client has watched `works` it is `not_shown`, and no member is
+  told to use it. Only a session that runs in a member's home has the tool, as with
+  `crew_skill_save`.
 - **A paused member or crew** starts no round. The work stays `working` or `waiting`; the Crew view
   says who is paused. One that waits takes no `look_now` until then, and keeps its `nextAt`.
 - **Push and unread:** while another round follows, the end of a turn of the work sends no push and

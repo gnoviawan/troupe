@@ -102,7 +102,7 @@ pub(super) fn handshake_config() -> ChildConfig {
         session_id: "sess".to_string(),
         agent_id: "agent".to_string(),
         cards: false,
-        skills: false,
+        member: false,
     }
 }
 
@@ -454,7 +454,7 @@ async fn a_client_cancelled_ask_user_ends_the_parked_call_in_the_parent() {
         session_id: provisional,
         agent_id: "agent-1".to_string(),
         cards: false,
-        skills: false,
+        member: false,
     };
 
     let (server_io, client_io) = tokio::io::duplex(64 * 1024);
@@ -555,7 +555,7 @@ fn the_browser_tool_is_served_from_the_parents_describe_reply() {
         session_id: provisional,
         agent_id: "agent-1".to_string(),
         cards: false,
-        skills: false,
+        member: false,
     }));
     let browser = tools
         .iter()
@@ -628,7 +628,7 @@ fn without_a_host_the_browser_tool_is_advertised_fail_closed() {
         session_id: provisional,
         agent_id: "agent-1".to_string(),
         cards: false,
-        skills: false,
+        member: false,
     };
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
@@ -1105,7 +1105,7 @@ async fn canvas_tools_answer_canvas_closed_with_the_way_to_open_it() {
         session_id: provisional,
         agent_id: "agent-1".to_string(),
         cards: false,
-        skills: false,
+        member: false,
     };
     with_mcp_session(config, |mut writer, mut reader| async move {
         send_line(
@@ -1164,7 +1164,7 @@ async fn mcp_install_lists_and_a_declined_call_returns_declined() {
         session_id: provisional,
         agent_id: "agent-1".to_string(),
         cards: false,
-        skills: false,
+        member: false,
     };
     let parent_for_call = std::sync::Arc::clone(&parent);
     with_mcp_session(config, move |mut writer, mut reader| async move {

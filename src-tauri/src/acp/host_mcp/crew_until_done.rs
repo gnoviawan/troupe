@@ -3,10 +3,6 @@
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 
-/// Whether agents are told of the tool and have it. Off until the rounds and
-/// the card of a job are there: an offer nobody can press only confuses.
-pub const IS_ON: bool = false;
-
 pub const DESCRIPTION: &str = "For Troupe Crew members only: go on with a job over several rounds \
 until it is done. Call it when you end your reply and parts of the job are missing, and again in \
 every round. List all parts each time, the finished ones too, with a proof the user can check: a \
