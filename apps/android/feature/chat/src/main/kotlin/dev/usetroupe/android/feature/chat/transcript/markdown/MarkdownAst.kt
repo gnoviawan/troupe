@@ -94,9 +94,12 @@ data class MdLink(val href: String, val children: List<MdInline>, val incomplete
 @Immutable
 data class MdUrlChip(val url: String) : MdInline
 
-/** A local path in prose or a link to one (`#L42` becomes [line] 42): opens the editor. */
+/**
+ * A local path in prose, or with [linked] a link to one (`#L42` becomes [line] 42): opens the
+ * editor. A linked picture also shows under the text.
+ */
 @Immutable
-data class MdFilePath(val path: String, val line: Int?, val label: String) : MdInline
+data class MdFilePath(val path: String, val line: Int?, val label: String, val linked: Boolean = false) : MdInline
 
 /** `![alt](url)`. */
 @Immutable

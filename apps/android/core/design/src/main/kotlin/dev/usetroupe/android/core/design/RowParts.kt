@@ -137,10 +137,12 @@ fun Modifier.pressFill(enabled: Boolean = true): Modifier = composed {
         }
 }
 
-/** A 32dp square at the start of a row, for a project's letter or a connector's mark. */
+internal val RowTileSize = 32.dp
+
+/** A 32dp square at the start of a row, for a connector's or an agent's mark. A project has its [ProjectTile]. */
 @Composable
-fun RowTile(modifier: Modifier = Modifier, size: Dp = 32.dp, content: @Composable () -> Unit) {
-    Box(modifier.size(size).background(TroupeTheme.colors.muted, TroupeRadii.TileShape), contentAlignment = Alignment.Center) { content() }
+fun RowTile(modifier: Modifier = Modifier, size: Dp = RowTileSize, ground: Color = TroupeTheme.colors.muted, content: @Composable () -> Unit) {
+    Box(modifier.size(size).background(ground, TroupeRadii.TileShape), contentAlignment = Alignment.Center) { content() }
 }
 
 /** A sentence between rows: what a list is for, or why it is empty. */

@@ -67,9 +67,9 @@ import dev.usetroupe.android.core.model.BackgroundCommandState
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.drafts.DraftKeeper
-import dev.usetroupe.android.drafts.Outbox
 import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.DraftStay
+import dev.usetroupe.android.drafts.Outbox
 import dev.usetroupe.android.drafts.sameAs
 import dev.usetroupe.android.feature.chat.composer.AddPage
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
@@ -107,6 +107,7 @@ import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import dev.usetroupe.android.feature.chat.transcript.cards.CardHooks
 import dev.usetroupe.android.feature.chat.transcript.cards.CardStore
 import dev.usetroupe.android.feature.chat.transcript.cards.CardToolCalls
+import dev.usetroupe.android.feature.chat.transcript.media.MediaPlace
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
 import dev.usetroupe.android.feature.chat.work.FileDiffUiState
@@ -416,6 +417,8 @@ class ChatViewModel(
     private val connectors: ConnectorsViewModel? = null,
     /** What the models were last set to, here and in new chats. */
     private val modelUses: ModelUsesStore = InMemoryModelUsesStore(),
+    /** The app's own, which forgets the computers that go; without one the chats have theirs. */
+    media: ReplyMediaLoader? = null,
     /** The card of a question. A computer's question has one step today; a test asks several. */
     private val questionOf: (QuestionCard) -> AgentQuestion = ChatMapping::question,
     project: (TranscriptModel) -> WorkProjection = WorkMapping::project,
@@ -506,7 +509,7 @@ class ChatViewModel(
     val linkPreviews = HostLinkPreviews { sessions.workspace.value?.linkPreviews }
 
     /** Images, posters and durations of replies and attachments, cached across chats and composers. */
-    val mediaLoader = ReplyMediaLoader()
+    val mediaLoader = media ?: replyMediaLoader(sessions)
 
     /** The tool calls of [cardStore]'s cards, which end with it. A card's chat is found again for each call. */
     private val cardCalls = CardToolCalls(
@@ -560,7 +563,7 @@ class ChatViewModel(
             chatTitle = i.chat?.displayTitle,
             agentNames = agentNames(i.entries),
             cardOnTurn = cardOnTurn(i, l),
-        ).copy(editing = l.editing, chatId = i.id)
+        ).copy(editing = l.editing, chatId = i.id, place = i.workspace?.let { MediaPlace(it.hostId, i.chat?.cwd) })
     }.flowOn(compute)
 
     /**
@@ -706,6 +709,7 @@ class ChatViewModel(
             agentName = agentName,
             transcript = transcript.copy(
                 editEnabled = false,
+                place = i.workspace?.let { MediaPlace(it.hostId, i.model?.let { chat -> SubagentLens.folder(chat, dispatchId) } ?: i.chat?.cwd) },
                 rows = transcript.rows.map { row -> if (row is TranscriptRow.User) row.copy(from = agentName ?: PARENT_AGENT) else row },
             ),
             work = work,

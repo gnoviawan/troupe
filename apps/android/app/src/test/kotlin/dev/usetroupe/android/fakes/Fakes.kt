@@ -53,6 +53,7 @@ import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.OlderResult
 import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.Project
+import dev.usetroupe.android.core.data.domain.ProjectIcon
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.PromptRoute
@@ -73,6 +74,7 @@ import dev.usetroupe.android.core.data.domain.modelSettings
 import dev.usetroupe.android.core.data.host.SavedHost
 import dev.usetroupe.android.core.data.host.StoredRoute
 import dev.usetroupe.android.core.data.workspace.BugReportApi
+import dev.usetroupe.android.core.data.workspace.MediaApi
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ConfigOptionCategory
 import dev.usetroupe.android.core.model.ConfigSelectEntry
@@ -557,6 +559,7 @@ class FakeWorkspace(
     override var composerConnectors: ComposerConnectors? = null
     override var connectors: HostConnectors? = null
     override var devices: DevicesApi? = null
+    override var media: MediaApi? = null
     override var accounts: AccountsRepository? = null
     override val cardsKnown = MutableStateFlow(true)
 
@@ -570,6 +573,10 @@ class FakeWorkspace(
     /** The uncommitted changes of each folder. */
     val changes = mutableMapOf<String, MutableStateFlow<GitDiffStat?>>()
     override fun changesIn(folder: String): StateFlow<GitDiffStat?> = changes.getOrPut(folder) { MutableStateFlow(null) }
+
+    /** By project id. */
+    val icons = mutableMapOf<String, MutableStateFlow<ProjectIcon?>>()
+    override fun projectIcon(project: ProjectId): StateFlow<ProjectIcon?> = icons.getOrPut(project.value) { MutableStateFlow(null) }
 
     override val noLayoutYet = MutableStateFlow(false)
     override val newerLayout = MutableStateFlow(false)
