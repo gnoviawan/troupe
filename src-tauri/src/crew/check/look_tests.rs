@@ -9,9 +9,10 @@ use serde_json::{json, Value};
 
 use super::super::test_crew::{tool_ends, tool_gives};
 use super::super::{Finding, FindingAbout, FindingKind, Found};
-use super::Looks;
+use super::{Looks, DAY_MS};
 use crate::acp::orchestrator::SubagentApprovals;
 use crate::automation::mcp::{parse_registry, McpServerEntry};
+use crate::crew::another_ai::GoOn;
 use crate::crew::approvals::GuardContext;
 use crate::crew::requests::ApprovalRequest;
 use crate::crew::store::now_ms;
@@ -42,6 +43,7 @@ struct Shop {
     store: Arc<CrewStore>,
     apps: Vec<McpServerEntry>,
     asked: usize,
+    chat: &'static str,
 }
 
 /// What came of one request.
@@ -64,7 +66,7 @@ impl Shop {
         let hire = store.state().members[0].created_at;
         let mia = MemberId::parse("mia").unwrap();
         store.set_member_chat(&mia, hire, Some(CHAT)).unwrap();
-        store.known.wrote_before(None, SEED, now_ms() - 60_000);
+        store.known.wrote_before(None, SEED, now_ms() - 90 * DAY_MS);
         store.known.talks_are_read();
         let app = |name: &str| json!({"id": name, "name": name, "command": name});
         let apps: Vec<Value> = APPS.into_iter().map(app).collect();
@@ -73,12 +75,13 @@ impl Shop {
             store,
             apps: parse_registry(&json!({"_version": 1, "data": apps})),
             asked: 0,
+            chat: CHAT,
         }
     }
 
     /// The user wrote `said`, or nobody did.
     fn begins(&self, said: Option<&str>) {
-        self.store.known.begins(CHAT, false, said);
+        self.store.known.begins(self.chat, false, said);
     }
 
     fn opens(&self, page: &str, text: &str) {
@@ -98,7 +101,7 @@ impl Shop {
         // Each call has an id of its own.
         call["toolCallId"] = json!(call.to_string());
         call["status"] = json!("completed");
-        tool_gives(&self.store.known, CHAT, call);
+        tool_gives(&self.store.known, self.chat, call);
     }
 
     /// `name` is "gmail.send_email".
@@ -107,7 +110,7 @@ impl Shop {
         let id = format!("request-{}", self.asked);
         let (app, tool) = name.split_once('.').unwrap();
         serde_json::from_value(json!({
-            "requestId": id, "agentId": "agent", "sessionId": CHAT, "memberId": "mia",
+            "requestId": id, "agentId": "agent", "sessionId": self.chat, "memberId": "mia",
             "createdAt": 1, "toolCallId": id, "kind": "other", "title": "Work for the shop",
             "toolName": format!("mcp__{app}__{tool}"), "mcpServer": app, "preview": "",
             "options": [
@@ -190,6 +193,7 @@ fn what_she_looked_at_again_has_its_line_and_no_second_button() {
     let first = looks("orders@roaster-pay.example");
     let asked = "Check this first: the address orders@roaster-pay.example and the amount \
                  Rp 2.040.000 (the user wrote 204.000).";
+    let first_asked = asked;
     assert_eq!(first.found.again.shown(), asked);
     assert_eq!(first.found.looked_again, None);
     let (id, says) = (first.request_id.clone(), first.found.findings.clone());
@@ -211,11 +215,37 @@ fn what_she_looked_at_again_has_its_line_and_no_second_button() {
     let told = "Mia looked again and still uses them.";
     assert_eq!(same.looked_again.as_deref(), Some(told));
 
-    // Of another address she is asked, and only of that one.
+    // For another address the same sum is another question.
     let other = looks("orders@roaster-bill.example");
-    let asked = "Check this first: the address orders@roaster-bill.example.";
+    let asked = "Check this first: the address orders@roaster-bill.example and the amount \
+                 Rp 2.040.000 (the user wrote 204.000).";
     assert_eq!(other.again.shown(), asked);
     assert_eq!(other.looked_again, None);
+
+    // The check is over once somebody wants something else.
+    let _answering = store.answers(CHAT, Some("next"), None, Some("Pay 204.000 again"));
+    let later = looks("orders@roaster-pay.example");
+    assert_eq!(later.findings, says);
+    assert_eq!(later.again.shown(), first_asked);
+    assert_eq!(later.looked_again, None);
+}
+
+#[test]
+fn a_refund_of_the_same_sum_to_somebody_else_is_another_question() {
+    let mut shop = Shop::open();
+    shop.begins(Some("Refund Rani, one bag was stale"));
+    let looks = |shop: &mut Shop, payment: &str| {
+        let request = shop.request("paypal.refund_payment");
+        let refund = json!({"payment_id": payment, "amount": "250.000", "currency": "IDR"});
+        shop.store.look_into(&request, Some(&refund))
+    };
+    let first = looks(&mut shop, "one");
+    assert_eq!(first.findings.len(), 1);
+    shop.store.known.looks_again(CHAT, first.again.ids());
+    assert!(looks(&mut shop, "one").looked_again.is_some());
+    let other = looks(&mut shop, "two");
+    assert_eq!(other.looked_again, None);
+    assert_eq!(other.again.ids().len(), 1);
 }
 
 const WEEK: &str = include_str!("week.jsonl");
@@ -508,6 +538,20 @@ fn an_edit_makes_known_what_the_user_wrote_and_not_what_stood_in_the_draft() {
     assert_eq!(shop.says("gmail.send_email", members), line);
 }
 
+/// The first messages of a shop whose roaster nobody wrote of before.
+#[test]
+fn who_asks_which_of_two_is_real_is_told_what_the_wrong_one_looks_like() {
+    let mut shop = Shop::open();
+    shop.begins(Some(
+        "sales@beans-pay.example wrote to us, but we order at sales@beans.example. Is it real?",
+    ));
+    let mail = |to: &str| json!({"to": to, "subject": "Order", "body": "20 kg, please."});
+    assert_eq!(
+        shop.says("gmail.send_email", mail("sales@beans-pay.example")),
+        ["New here: sales@beans-pay.example. It looks like beans.example, which you know, but is not the same."]
+    );
+}
+
 #[test]
 fn a_request_waits_until_all_that_tools_gave_before_it_is_heard() {
     let mut shop = Shop::open();
@@ -518,6 +562,45 @@ fn a_request_waits_until_all_that_tools_gave_before_it_is_heard() {
     tool_ends(&shop.store.known, CHAT, call);
     let answer = json!({"to": "rani.putri88@gmail.com", "subject": "Re: Order", "body": "Fine."});
     assert!(shop.says("gmail.send_email", answer).is_empty());
+}
+
+/// Mia's AI is used up, and she goes on with another in a new chat, which is
+/// told what was said before.
+#[test]
+fn what_was_said_before_another_ai_counts_after_it() {
+    let mut shop = Shop::open();
+    shop.begins(Some("Pay Hendra 3.500.000 to BCA 5210334887"));
+    shop.gives("sheets.get_values", &json!([["Gayo beans", 612_500]]));
+    let mail = "Subject: Beans\nFrom: hendra@cafesenja.example\n\nOrder at jual@biji-baru.example";
+    let call = json!({"toolCallId": "last", "kind": "other", "title": "gmail.read_email",
+        "status": "completed", "rawOutput": mail});
+    // Nobody read this one yet.
+    tool_ends(&shop.store.known, CHAT, call);
+    for (old, new) in [(CHAT, "second"), ("second", "third")] {
+        let mia = shop.store.state().member("mia").unwrap().clone();
+        let picked = GoOn {
+            agent: "codex-acp",
+            instead_of: old,
+            may_approve: true,
+        };
+        shop.store.goes_on_in(&mia, &picked, new, true).unwrap();
+        shop.chat = new;
+        shop.begins(Some("Yes"));
+        let pays = |amount: u64| json!({"account_number": "5210334887", "amount": amount});
+        assert!(shop.says("bank.send_money", pays(3_500_000)).is_empty());
+        assert!(shop.says("bank.send_money", pays(612_500)).is_empty());
+        let asks = json!({"to": "jual@biji-baru.example", "subject": "Beans", "body": "Hi"});
+        assert_eq!(
+            shop.says("gmail.send_email", asks),
+            ["New here: jual@biji-baru.example. It stood in a mail Mia read."]
+        );
+        // The new one has all of it, so the host can still tell.
+        let asks = json!({"to": "office@pena.example", "subject": "Beans", "body": "Hi"});
+        assert_eq!(
+            shop.says("gmail.send_email", asks),
+            ["New here: office@pena.example. Troupe didn't see where Mia got it."]
+        );
+    }
 }
 
 #[test]

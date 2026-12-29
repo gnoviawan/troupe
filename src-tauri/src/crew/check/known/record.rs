@@ -32,10 +32,9 @@ pub(super) struct Saved {
     pub(super) own_missed: Option<u64>,
     #[serde(default)]
     pub(super) yeses: Vec<Yes>,
-    /// What a person took out of the list while the saved talks are still to be
-    /// read. Empty after that.
+    /// What a person took out of the list, with the day it was last heard.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) kept_out: Vec<Row<()>>,
+    pub(super) removed: Vec<Row<u64>>,
 }
 
 /// What every version of the file has.

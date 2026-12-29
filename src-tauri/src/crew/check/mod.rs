@@ -495,7 +495,7 @@ pub(crate) fn one_to_check() -> Found {
         about: FindingAbout::To,
     };
     Found {
-        again: Again::of([&strange].into_iter()),
+        again: Again::of([&strange].into_iter(), 0),
         ..one_finding()
     }
 }

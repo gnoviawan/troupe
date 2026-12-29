@@ -2,12 +2,13 @@
 //! page and its agent waits meanwhile. A request that follows needs all of it, so
 //! it first reads what is still waiting ([`Known::catch_up`]).
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use parking_lot::Mutex;
 
-use super::{Held, Known, Row, Table, MAX_OWN, OWN_DAYS};
+use super::{Held, Known, Row, Table, MAX_OWN, MAX_REMOVED, OWN_DAYS, REMOVED_DAYS};
 use crate::crew::check::heard::{Call, Gave};
+use crate::crew::check::SourcePlace;
 use crate::crew::store::now_ms;
 use crate::telemetry::crash;
 use crate::web::sink::AcpEvent;
@@ -67,6 +68,42 @@ impl Known {
 }
 
 impl Held {
+    /// Takes those out of `gave` that a person took out of the list, and whom a
+    /// mail of one of these names: who sends that may not be who it was. Answers
+    /// whether something changed.
+    pub(super) fn lacks_removed(&mut self, gave: &mut Gave, today: u64) -> bool {
+        if self.removed.len() == 0 {
+            return false;
+        }
+        let named = gave.stood.iter().filter(|(_, source)| {
+            source.place == SourcePlace::Mail && self.removed.row(source.id).is_some()
+        });
+        let named: HashSet<u64> = named.map(|(keys, _)| keys.number).collect();
+        let mut heard = Vec::new();
+        for people in [&mut gave.senders, &mut gave.people] {
+            people.retain(|keys| {
+                let day = self.removed.get(keys);
+                if day.is_some_and(|day| *day != today) {
+                    heard.push(keys.clone());
+                }
+                day.is_none() && !named.contains(&keys.number)
+            });
+        }
+        let has_changed = !heard.is_empty();
+        for keys in heard {
+            self.removed.take(&keys);
+            self.removed.put(Row { keys, value: today });
+        }
+        has_changed
+    }
+
+    pub(super) fn drop_old_removed(&mut self, today: u64) {
+        let since = today.saturating_sub(REMOVED_DAYS);
+        for number in self.removed.old(since, MAX_REMOVED, |day| *day) {
+            self.removed.take_number(number);
+        }
+    }
+
     /// Notes the people an app named on the day `today`, but for those that a
     /// member put there itself. Answers whether something changed.
     pub(super) fn meets(&mut self, gave: Gave, today: u64) -> bool {

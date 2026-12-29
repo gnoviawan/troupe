@@ -83,6 +83,7 @@ async fn what_the_person_typed_is_known_and_what_the_host_sent_is_not() {
             "crew-edit-r1~5",
             "Check this first: the address asked@x.example.",
         ),
+        prompt("crew-edit-r2", "Dear Sari\nWrite to drafted@x.example"),
         prompt("t2", "<troupe-note>note@x.example</troupe-note>"),
     ]) {
         host.was_sent("mia", seq, 1_000, sent).await;
@@ -94,6 +95,7 @@ async fn what_the_person_typed_is_known_and_what_the_host_sent_is_not() {
         "routine@x.example",
         "other@x.example",
         "asked@x.example",
+        "drafted@x.example",
         "note@x.example",
     ] {
         assert!(!host.knows(not_typed), "{not_typed}");
