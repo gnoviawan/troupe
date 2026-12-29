@@ -362,7 +362,7 @@ fn table(s: &State, t: &'static Tokens, wide: bool, phone: bool) -> El {
         rule(row().w_full().h(32.0).px(16.0).gap(10.0).items_center())
             .child(el().w(24.0))
             .child(word("Name").grow(1.0).flex_basis(0.0))
-            .child(word("Runs on").w(RUNS_ON))
+            .child(word("Thinks with").w(RUNS_ON))
             .child(word("Today").w(TODAY).align(rune::Align::End).mr(APART))
             .child(word("Status").grow(1.2).flex_basis(0.0).align(rune::Align::End))
     });
