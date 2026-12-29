@@ -519,12 +519,12 @@ fn the_rows_of_a_member_who_was_let_go_stay_also_when_it_is_hired_again() {
         },
         ..ended
     };
-    fs::write(path.with_file_name("Late.pdf"), "%PDF-1.7").unwrap();
+    fs::write(path.with_file_name("Late.csv"), "Gayo,95000").unwrap();
     shop.look(&Ended {
-        answer: "`Late.pdf`".into(),
+        answer: "`Late.csv`".into(),
         ..late
     });
-    assert_eq!(shop.names("2"), ["Late.pdf"]);
+    assert_eq!(shop.names("2"), ["Late.csv"]);
 
     // The one who is hired anew, under the next id, has other files, also when
     // they are called so.

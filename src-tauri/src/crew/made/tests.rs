@@ -83,16 +83,16 @@ fn many(count: usize, name: impl Fn(usize) -> String) -> String {
 /// The files of a turn | its answer | what stands under it.
 const TABLE: &str = r#"
 Invoice 0412.pdf, notes.txt | It is ready: Invoice 0412.pdf. | Invoice 0412.pdf
-send.py, notes.txt | Run `send.py`. | send.py
+send.py, notes.txt | Run `send.py`. | notes.txt, send.py
 a.pdf, b.pdf | First b.pdf, then a.pdf | b.pdf, a.pdf
 Faktur Pak Budi.pdf, x.csv | Faktur Pak Budi.pdf sudah siap ya. | Faktur Pak Budi.pdf
 0412.pdf, x.csv | 发票0412.pdf已完成 | 0412.pdf
 Rechnung.pdf, x.csv | Die Rechnung.pdf-Datei ist da | Rechnung.pdf
 Invoice (2).pdf, x.csv | [It](Invoice%20(2).pdf "It") is here | Invoice (2).pdf
 out/My plan.md, x.csv | [It](My%20plan.md#prices) is here | out/My plan.md
-Old a.pdf, a.pdf | Old a.pdf is what you wanted | Old a.pdf
-new/a.pdf, old/a.pdf | It is `old\a.pdf` | old/a.pdf
-a.pdf, old/a.pdf | It is a.pdf | a.pdf
+Old a.pdf, a.pdf, a.csv | Old a.pdf is what you wanted | Old a.pdf, +1
+new/a.pdf, old/a.pdf, new/b.pdf | It is `old\a.pdf` | old/a.pdf, +1
+a.pdf, old/a.pdf | It is a.pdf | a.pdf, +1
 Invoices/1.pdf, Invoices/2.pdf, x.csv | They are in Invoices | Invoices/1.pdf, Invoices/2.pdf
 a.pdf, b.csv, c.png, d.css | I made what you asked for | a.pdf, b.csv, c.png
 a.txt, b.csv, c.png, d.pdf | I made what you asked for | b.csv, c.png, d.pdf, +1
@@ -101,10 +101,15 @@ a.md, b.txt, c.html, d.md | I made what you asked for | a.md, b.txt, c.html, +1
 out/1.js, out/2.json, lock | I made what you asked for |
 contract.docx, contract.pdf, notes.txt | It is contract.docx | contract.docx, contract.pdf
 logo-v1.png, logo-v2.png, logo-v12.png, x.csv | I like logo-v2.png | logo-v2.png, logo-v1.png, logo-v12.png
+logo.png, Logo (2).png, logo-3.png | I like logo.png | logo.png, Logo (2).png, logo-3.png
+menu-1.html, menu-2.html, menu-3.html | I like menu-2.html | menu-2.html, menu-1.html, menu-3.html
+posts/mon.png, posts/tue.png, posts/wed.png, x.csv | I like posts/mon.png | posts/mon.png, +2
+mail-budi.txt, mail-sari.txt, x.csv | Begin with mail-sari.txt | mail-sari.txt, +1
 Umsatz.xlsx, umsatz.png, old/umsatz.pdf | Die Tabelle ist Umsatz.xlsx | Umsatz.xlsx, umsatz.png
 offer.pdf, offer.html, offer.md | offer.pdf is ready | offer.pdf
 index.html, style.css, app.js | index.html, with style.css and app.js | index.html, +2
-make.py, offer.pdf, notes.txt | make.py wrote the offer | offer.pdf, +1
+make.py, offer.pdf, notes.txt | make.py wrote the offer | offer.pdf, +2
+make.py, offer.md | make.py wrote the offer | offer.md, make.py
 make.py, offer.pdf | make.py wrote offer.pdf | offer.pdf, +1
 a.pdf, b.pdf | It looks like https://shop.id/a.pdf | a.pdf, b.pdf
 chart.png | ![Prices](chart.png) |
@@ -134,6 +139,11 @@ fn an_answer_has_the_rows_a_person_would_look_for() {
     check(&posts, "ig-4.png first", "ig-4.png, ig-1.png, ig-2.png, +2");
     let photos = many(20, |n| format!("Photos/{n}.png"));
     check(&photos, "![](Photos/1.png) ![](Photos/2.png)", "Photos/ 20");
+    check(
+        &photos,
+        "I like 1.png, 4.png, 9.png and 12.png",
+        "Photos/ 20",
+    );
     check("a.pdf, b.pdf", "```\na.pdf\n```", "a.pdf, b.pdf");
 }
 
@@ -164,7 +174,7 @@ fn a_file_from_right_before_the_turn_counts_only_by_name_when_others_worked() {
     turn.answer = "Done.";
     assert_eq!(rows(&turn), "Books/menu.pdf");
     turn.answer = "It is `Books/year.pdf`";
-    assert_eq!(rows(&turn), "Books/year.pdf");
+    assert_eq!(rows(&turn), "Books/year.pdf, +1");
 }
 
 #[test]

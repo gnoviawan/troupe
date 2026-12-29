@@ -54,7 +54,7 @@ What leaves the app is caught by stand-ins, and each part looks at what really a
 
 The journey has nine parts: an invoice (open, keep, changed, changed while it is open, another name, gone), pictures with a folder and a table, groups, a post with a picture that is swapped before the yes and after it, a post in Codex's shape, a folder of the person, the page, the rows after an app restart, and thirty answers.
 
-`tests/e2e/made-answers.json` has those: made up in the manner of real AIs, in four languages, each with the files that such a turn leaves and the rows a person would look for. `made-answers.md` has what the host found beside it. The part doesn't fail when they differ, because four differ today: a script that the answer names waits behind "1 more file", and a note that nobody asked for has a row.
+`tests/e2e/made-answers.json` has those: made up in the manner of real AIs, in four languages, each with the files that such a turn leaves and the rows a person would look for. `made-answers.md` has what the host found beside it. The part doesn't fail when they differ, because five differ today: a script that the answer names and a draft that it doesn't wait behind "1 more file", and a note that nobody asked for has a row.
 
 ## Artifacts
 

@@ -60,9 +60,9 @@ async fn what_she_made_comes_in_the_order_of_the_rows_and_then_what_she_only_lin
     let (shop, mut held) = Shop::talks(1).await;
     shop.has("invoice.txt", "Rp 90");
     shop.has("list.txt", "Gayo");
-    shop.has("old.txt", "Rp 80");
+    shop.has("old.csv", "Rp 80");
     let asked = shop.asks("Mia, the invoice");
-    let text = "It is ready. See [the old one](old.txt) and [the list](list.txt).";
+    let text = "It is ready. See [the old one](old.csv) and [the list](list.txt).";
     let named = "invoice.txt and list.txt";
     shop.makes(&chat_of("mia"), &mut held, named, text).await;
     let shown = shop.dina.sees().await;
@@ -71,7 +71,7 @@ async fn what_she_made_comes_in_the_order_of_the_rows_and_then_what_she_only_lin
     let expected = [
         ("invoice.txt", "Rp 90"),
         ("list.txt", "Gayo"),
-        ("old.txt", "Rp 80"),
+        ("old.csv", "Rp 80"),
     ];
     assert_eq!(files(&shown), expected);
     assert!(shown[1..].iter().all(|file| file.silent));
@@ -146,12 +146,12 @@ async fn an_answer_without_words_says_what_was_made() {
     assert_eq!(files(&shown), [("invoice.txt", "Rp 90")]);
 
     // So does one that comes later, when a helper reported.
-    shop.has("list.txt", "Gayo");
+    shop.has("list.csv", "Gayo");
     shop.host.goes_on_in(&chat, "mia", "subagent-wake-1").await;
-    shop.makes(&chat, &mut held, "list.txt", "").await;
+    shop.makes(&chat, &mut held, "list.csv", "").await;
     let shown = shop.dina.sees().await;
-    assert_eq!(shown[0].text, "Mia made list.txt");
-    assert_eq!(files(&shown), [("list.txt", "Gayo")]);
+    assert_eq!(shown[0].text, "Mia made list.csv");
+    assert_eq!(files(&shown), [("list.csv", "Gayo")]);
 }
 
 #[tokio::test]
