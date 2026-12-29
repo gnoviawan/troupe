@@ -6,7 +6,7 @@
 //! address nobody wrote, a skill the user took back. Everything else asks.
 //! This decides from what it is given and changes nothing.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 use troupe_protocol::ws::{
     CrewNoteBy, CrewNoteFrom, CrewSkillChangeKind, CrewSkillFields, CrewSkillLine, CrewSkillLineBy,
@@ -16,6 +16,7 @@ use troupe_protocol::ws::{
 use super::addresses::addresses;
 use super::book::{checked, A_WHILE_MS, MAX_ON, MAX_SKILLS};
 use super::change::lines;
+use super::like::{is_like, long_words};
 use super::proof::Said;
 use super::tell::opened;
 use super::{Book, Draft, Lesson, Skill, SkillError};
@@ -381,20 +382,6 @@ fn may_suggest(
         && !is_careful(book, moment)
 }
 
-/// Whether two skills are nearly the same: half or more of the words of the
-/// one with fewer are in both. Short words say nothing.
-fn is_like(one: &CrewSkillText, other: &CrewSkillText) -> bool {
-    let words = |text: &CrewSkillText| -> HashSet<String> {
-        let all = format!("{} {}", text.name, text.when).to_lowercase();
-        let words = all.split(|c: char| !c.is_alphanumeric());
-        let long = words.filter(|word| word.chars().count() > 3);
-        long.map(str::to_string).collect()
-    };
-    let (one, other) = (words(one), words(other));
-    let fewest = one.len().min(other.len());
-    fewest > 0 && one.intersection(&other).count() * 2 >= fewest
-}
-
 /// Whether `text` brings in an address that is neither in the user's message
 /// nor in the skill as it was.
 fn has_new_address(old: Option<&Skill>, text: &CrewSkillText, said: &Said) -> bool {
@@ -422,28 +409,37 @@ fn touches_the_users(skill: &Skill, text: &CrewSkillText, said: &Said) -> bool {
 
 /// Whether each of the user's lines in `old` is in `new`, in the same order. In
 /// the place of one, between the lines that stay, there may be another of the
-/// user's own.
+/// user's own about the same.
 fn keeps_the_users(old: &[CrewSkillLine], new: &[CrewSkillLine]) -> bool {
-    let is_new = |line: &&CrewSkillLine| {
-        line.by == CrewSkillLineBy::User && !old.iter().any(|old| old.text == line.text)
+    let replaces = |new: &[CrewSkillLine], missing: &[&str]| {
+        let is_new = |line: &&CrewSkillLine| {
+            line.by == CrewSkillLineBy::User && !old.iter().any(|old| old.text == line.text)
+        };
+        let mut new: Vec<_> = new.iter().filter(is_new).collect();
+        missing.iter().all(|missing| {
+            let words = long_words(missing);
+            let is_about_it = |line: &&CrewSkillLine| !words.is_disjoint(&long_words(&line.text));
+            let found = new.iter().position(is_about_it);
+            found.map(|at| new.remove(at)).is_some()
+        })
     };
-    let (mut at, mut missing) = (0, 0);
+    let (mut at, mut missing) = (0, Vec::new());
     for line in old {
         let is_it = |new: &CrewSkillLine| new.text == line.text;
         match new[at..].iter().position(is_it) {
             Some(next) => {
-                if new[at..at + next].iter().filter(is_new).count() < missing {
+                if !replaces(&new[at..at + next], &missing) {
                     return false;
                 }
-                missing = 0;
+                missing.clear();
                 at += next + 1;
             }
             None if line.by == CrewSkillLineBy::Member => {}
             None if new.iter().any(is_it) => return false,
-            None => missing += 1,
+            None => missing.push(line.text.as_str()),
         }
     }
-    new[at..].iter().filter(is_new).count() >= missing
+    replaces(&new[at..], &missing)
 }
 
 #[cfg(test)]

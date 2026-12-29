@@ -331,7 +331,12 @@ fn a_line_of_the_users_asks_unless_the_user_wrote_the_new_one() {
     ] {
         assert_eq!(change(steps).asks(), CrewSkillWhy::YourLine, "{steps:?}");
     }
-    let replaced = change(&["Put the total on top", OURS]);
+    // What the user wrote about other work replaces nothing.
+    let mut replaced = change(&["Put the total on top", OURS]);
+    assert_eq!(replaced.asks(), CrewSkillWhy::YourLine);
+    replaced.said = Said::of("From now on take the list from the mail");
+    replaced.wish.because = Some("take the list from the mail".to_string());
+    replaced.wish.fields.steps[0] = "Take the list from the mail".to_string();
     replaced.saves();
     // Around it the member may change its own.
     change(&["Open the shop", THEIRS, "Close it"]).saves();
@@ -341,19 +346,26 @@ fn a_line_of_the_users_asks_unless_the_user_wrote_the_new_one() {
 fn the_users_lines_keep_their_order() {
     let user = |text| line(text, CrewSkillLineBy::User);
     let member = |text| line(text, CrewSkillLineBy::Member);
-    let old = [user("a"), member("x"), user("b"), user("c")];
+    let (a, b, c) = (user("Count apples"), user("Weigh bread"), user("Pack milk"));
+    let (new_a, new_b, new_c) = (user("Count pears"), user("Weigh rice"), user("Pack eggs"));
+    let (x, not_theirs) = (member("Rest"), member("Weigh rice"));
+    let two_in_one = user("Count and weigh");
+    let old = [a.clone(), x.clone(), b.clone(), c.clone()];
     for (new, keeps) in [
-        (vec![user("a"), user("b"), user("c")], true),
-        (vec![user("a"), user("c"), user("b")], false),
-        (vec![user("a"), user("new"), user("c")], true),
-        (vec![user("new"), user("a"), user("c")], false),
-        (vec![user("a"), member("new"), user("c")], false),
-        (vec![user("new"), user("newer"), user("c")], true),
-        (vec![user("a"), user("b"), user("new")], true),
-        (vec![user("a"), user("b")], false),
-        (vec![member("x"), user("new"), user("b"), user("c")], false),
-        (vec![user("new"), member("x"), user("b"), user("c")], true),
+        (vec![&a, &b, &c], true),
+        (vec![&a, &c, &b], false),
+        (vec![&a, &new_b, &c], true),
+        (vec![&a, &new_a, &c], false),
+        (vec![&new_b, &a, &c], false),
+        (vec![&a, &not_theirs, &c], false),
+        (vec![&new_a, &new_b, &c], true),
+        (vec![&two_in_one, &c], false),
+        (vec![&a, &b, &new_c], true),
+        (vec![&a, &b], false),
+        (vec![&x, &new_a, &b, &c], false),
+        (vec![&new_a, &x, &b, &c], true),
     ] {
+        let new: Vec<CrewSkillLine> = new.into_iter().cloned().collect();
         assert_eq!(keeps_the_users(&old, &new), keeps, "{new:?}");
     }
 }

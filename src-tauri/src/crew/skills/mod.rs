@@ -38,6 +38,7 @@ mod book;
 mod change;
 mod decide;
 mod file;
+mod like;
 mod own;
 mod proof;
 mod tell;
