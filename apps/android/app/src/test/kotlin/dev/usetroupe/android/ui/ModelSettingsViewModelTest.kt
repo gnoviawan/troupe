@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
@@ -216,10 +217,44 @@ class ModelSettingsViewModelTest {
         ws.agentStart = { answer.await() }
         val vm = launcher()
         val gemini = ModelPickerEvent.PickAgent(Fixtures.gemini.configId)
-        on(vm, ModelPickerEvent.Open, gemini, ModelPickerEvent.PickAgent(third.configId), gemini)
+        on(vm, ModelPickerEvent.Open)
+        for (tap in listOf(gemini, ModelPickerEvent.PickAgent(third.configId), gemini)) {
+            on(vm, tap)
+            advanceTimeBy(LauncherViewModel.PICK_SETTLES_MS + 1)
+        }
+        assertEquals(listOf(agent, Fixtures.gemini.configId, third.configId, Fixtures.gemini.configId), ws.asked.map { it.first })
         answer.complete(Unit)
         runCurrent()
         assertEquals("Opus 5.6. Low. Gemini CLI", pillDescription(vm.state.value.picker))
+    }
+
+    @Test
+    fun anAgentThatIsOnlyPassedByIsNotAskedAndOneThatStaysIs() = runTest(main.dispatcher) {
+        val third = Fixtures.gemini.copy(id = "third", configId = "acp-registry:third", name = "Third")
+        ws.agentEntries.value = listOf(Fixtures.claude, Fixtures.gemini, third)
+        ws.askResult = AskResult.Offered(on("opus"))
+        val vm = launcher()
+        val tapped = on(vm, ModelPickerEvent.PickAgent(Fixtures.gemini.configId), ModelPickerEvent.PickAgent(third.configId))
+        assertTrue("it says at once that it loads", tapped.models is ModelListState.Loading)
+        assertTrue(ws.asked.isEmpty())
+        advanceTimeBy(LauncherViewModel.PICK_SETTLES_MS + 1)
+        assertEquals(listOf(third.configId to null), ws.asked)
+        assertEquals("Opus 5.6. Low. Third", pillDescription(vm.state.value.picker))
+    }
+
+    @Test
+    fun aSlowReadForOneAgentDoesNotEndTheQuestionToTheNext() = runTest(main.dispatcher) {
+        val third = Fixtures.gemini.copy(id = "third", configId = "acp-registry:third", name = "Third")
+        ws.agentEntries.value = listOf(Fixtures.claude, Fixtures.gemini, third)
+        ws.chats.value += Fixtures.chat("c9", "Plan the release", ageMs = 7_200_000).copy(stableAgentNamespace = "config:${Fixtures.gemini.configId}")
+        val vm = launcher()
+        val read = CompletableDeferred<Unit>()
+        ws.beforeStoredControls = { read.await() }
+        on(vm, ModelPickerEvent.PickAgent(Fixtures.gemini.configId), ModelPickerEvent.PickAgent(third.configId))
+        advanceTimeBy(LauncherViewModel.PICK_SETTLES_MS + 1)
+        read.complete(Unit)
+        advanceTimeBy(LauncherViewModel.PICK_SETTLES_MS + 1)
+        assertEquals(listOf(third.configId to null), ws.asked)
     }
 
     @Test
