@@ -29,8 +29,8 @@ use parking_lot::Mutex;
 
 use super::alike::{self, Sites};
 use super::heard::{Calls, Gave};
-use super::words::addresses_in;
-use super::{amounts, Address, AddressKind, Almost, Amount, Heard, Likeness, Source, Talk};
+use super::words::{addresses_in, heard_in};
+use super::{Address, AddressKind, Almost, Amount, Heard, Likeness, Source, Talk};
 use crate::crew::model::CrewState;
 use crate::crew::place::Place;
 use crate::crew::private::Groups;
@@ -139,19 +139,16 @@ impl Words {
         };
         for line in text.lines() {
             let has_secret = contains_secret(line);
-            let mut found = addresses_in(line);
-            found.retain(|address| {
-                !has_secret || matches!(address.kind, AddressKind::Mail | AddressKind::Site)
-            });
-            // In the order in which they are written.
-            let line_low = line.to_lowercase();
-            found.sort_by_key(|address| line_low.find(&address.key));
+            let (found, amounts) = heard_in(line);
             for address in found {
+                let is_number = matches!(address.kind, AddressKind::Phone | AddressKind::Account);
+                if is_number && has_secret {
+                    continue;
+                }
                 if address.kind == AddressKind::Mail {
                     words.named.push(address.clone());
                 }
-                let is_short = matches!(address.kind, AddressKind::Phone | AddressKind::Account)
-                    && address.key.len() < FEWEST_DIGITS;
+                let is_short = is_number && address.key.len() < FEWEST_DIGITS;
                 let stays_here = is_short || contains_secret(&address.shown);
                 words.addresses.push(New {
                     keys: Keys::of(&address),
@@ -160,7 +157,7 @@ impl Words {
                 });
             }
             if !has_secret {
-                words.amounts.extend(amounts::read(line));
+                words.amounts.extend(amounts);
             }
         }
         words

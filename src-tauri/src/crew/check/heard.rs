@@ -18,7 +18,7 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value};
 
 use super::known::Keys;
-use super::words::addresses_in;
+use super::words::{addresses_in, heard_in, of_number};
 use super::{alike, amounts, Address, AddressKind, Amount, Source, SourcePlace};
 use crate::acp::events;
 use crate::crew::rooms::works::{names_of, repeats};
@@ -460,7 +460,14 @@ impl Reader {
                     None => self.words(text, mail),
                 }
             }
-            Value::Number(_) => {
+            Value::Number(number) => {
+                let digits = number.to_string();
+                if self.has_people && is_for_people(&field) {
+                    return self.people(&digits, mail);
+                }
+                for address in of_number(&digits) {
+                    self.stands(&address, mail);
+                }
                 let last = name.map(word_parts).and_then(|mut words| words.pop());
                 if last.is_some_and(|last| NO_NUMBER.contains(&last.as_str())) {
                     return;
@@ -506,13 +513,14 @@ impl Reader {
             return;
         };
         self.left = left;
-        for address in addresses_in(text) {
+        let (addresses, amounts) = heard_in(text);
+        for address in addresses {
             if mail.is_some_and(|mail| mail.is_of_sender(&address)) {
                 self.person(&address);
             }
             self.stands(&address, mail);
         }
-        for amount in amounts::read(text) {
+        for amount in amounts {
             self.amount(amount);
         }
     }

@@ -57,8 +57,13 @@
 //!       A request was let through. `addresses` is all that was in it, and
 //!       `sources` where those came from that were shown as new. That is one
 //!       yes for each source.
+//!   fn Known::forget(&self, shown: &str) -> bool
+//!       For the list in the settings.
 //!
 //! heard.rs      what tools gave, in memory for each chat
+//! words.rs      the addresses in the words that are heard
+//! saved_talks.rs
+//!               what the user wrote before the first start with all this
 //! ```
 //!
 //! `Known::heard`, `almost` and `talk` read memory only, and take no lock that
@@ -402,3 +407,5 @@ impl Found {
 #[cfg(test)]
 #[path = "found_tests.rs"]
 mod found_tests;
+#[cfg(test)]
+mod test_crew;

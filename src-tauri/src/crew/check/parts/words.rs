@@ -33,15 +33,15 @@ const OTHER_NUMBERS: [&str; 24] = [
 ];
 
 #[derive(Default)]
-pub(super) struct Words {
-    pub(super) links: Vec<Link>,
+pub(in crate::crew::check) struct Words {
+    pub(in crate::crew::check) links: Vec<Link>,
     /// Mail addresses and phone numbers.
-    pub(super) people: Vec<Address>,
-    pub(super) accounts: Vec<Address>,
-    pub(super) amounts: Vec<Amount>,
+    pub(in crate::crew::check) people: Vec<Address>,
+    pub(in crate::crew::check) accounts: Vec<Address>,
+    pub(in crate::crew::check) amounts: Vec<Amount>,
 }
 
-pub(super) fn read(text: &str) -> Words {
+pub(in crate::crew::check) fn read(text: &str) -> Words {
     let mut words = Words::default();
     let text = words.take_marks(without_styles(&clean(text)));
     let text = words.take_places(&text);
