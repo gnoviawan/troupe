@@ -333,6 +333,17 @@ impl SkillSheet {
         }
     }
 
+    /// The same, each line with whose it is, to be read.
+    pub fn typed_words(&self) -> CrewSkillText {
+        let whose = |part: Part| -> Vec<CrewSkillLine> {
+            let lines = lines(self.part(part)).into_iter();
+            let by = |text: &String| if self.theirs.contains(text) { CrewSkillLineBy::Member } else { CrewSkillLineBy::User };
+            lines.map(|text| CrewSkillLine { by: by(&text), text }).collect()
+        };
+        let CrewSkillFields { name, when, .. } = self.fields();
+        CrewSkillText { name, when, steps: whose(Part::Steps), look_out: whose(Part::LookOut) }
+    }
+
     /// Something was typed that the host does not have.
     pub fn filled(&self) -> bool {
         self.fields() != self.opened

@@ -275,3 +275,19 @@ fn a_skill_that_was_just_deleted_does_not_open_as_one_that_could_not_be_loaded()
     assert!(!says(&rt, "Could not load the skill") && !sheet_open(&rt) && !present(&rt, "crew-skill-late"));
     assert!(rt.state.toasts.visible().iter().any(|toast| toast.title == "“Late payers” is deleted"));
 }
+
+#[test]
+fn what_was_being_written_stays_in_sight_when_the_device_may_only_look() {
+    let locked = |scene: fn(&mut State)| {
+        let mut rt = drawn(scene, DESKTOP);
+        write(&mut rt, "crew-skill-name", "Invoices for cafes");
+        write(&mut rt, "crew-skill-step-0", "Take the list from the sheet Orders");
+        update(&mut rt, |s| s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly));
+        rt
+    };
+    let rt = locked(crew::skill_sheet_new_scene);
+    assert!(says(&rt, "Invoices for cafes") && says(&rt, "Take the list from the sheet Orders"));
+    assert!(says(&rt, "This device can only look, so what you wrote can't be saved here."));
+    assert!(!present(&rt, "crew-skill-save") && !present(&rt, "crew-skill-name"));
+    assert!(tells(&locked(crew::skill_sheet_scene), "Invoices for cafes"), "over a skill too");
+}

@@ -200,12 +200,10 @@ impl Page<'_> {
         out.extend(self.file());
         out.extend(self.only_in());
         if self.locked {
-            let read = match (&sheet.detail, &sheet.of) {
-                (Some(detail), _) => Some(&detail.text),
-                (None, Of::Offer(id)) => self.s.crew_ui.skills.list.offer(&self.m.id, id).map(|offer| &offer.text),
-                (None, _) => None,
-            };
-            out.extend(read.map(|read| self.part("crew-skill-words").child(self.reading(read))));
+            // It can have become one that may only look while something was being written.
+            let there = sheet.of != Of::New || sheet.filled();
+            let typed = sheet.filled().then(|| self.quiet("This device can only look, so what you wrote can't be saved here.").role("status"));
+            out.extend(there.then(|| self.part("crew-skill-words").gap(12.0).children(typed).child(self.reading(&sheet.typed_words()))));
         } else {
             out.push(self.fields());
         }
@@ -467,10 +465,12 @@ impl Page<'_> {
         };
         let steps = list(&format!("How {} does it", self.m.name), words.steps.iter().enumerate().map(line(Part::Steps)).collect());
         let look_out = list("What to look out for", words.look_out.iter().enumerate().map(line(Part::LookOut)).collect());
-        let name = text(words.name.clone()).font(super::apps_view::words(self.touch, 500.0)).color(c.foreground).wrap_anywhere();
-        let when = self.quiet(super::about::when_line(&words.when));
-        let head = col().w_full().gap(2.0).child(name).children(self.stranger(Field::Name, &words.name));
-        let head = head.child(when).children(self.stranger(Field::When, &words.when));
+        let there = |words: &str| !words.is_empty();
+        let name = there(&words.name)
+            .then(|| text(words.name.clone()).font(super::apps_view::words(self.touch, 500.0)).color(c.foreground).wrap_anywhere());
+        let when = there(&words.when).then(|| self.quiet(super::about::when_line(&words.when)));
+        let head = col().w_full().gap(2.0).children(name).children(self.stranger(Field::Name, &words.name));
+        let head = head.children(when).children(self.stranger(Field::When, &words.when));
         col().w_full().gap(12.0).child(head).children(steps).children(look_out)
     }
 
