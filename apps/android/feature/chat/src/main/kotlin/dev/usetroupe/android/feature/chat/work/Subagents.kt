@@ -145,7 +145,7 @@ fun SubagentRow(
     val pressFill = colors.foreground.copy(alpha = if (popover) 0.06f else 0.03f)
     val word = subagentStatusWord(row.status, row.waiting)
     val time = row.elapsedMs?.let(::formatStepDuration)
-    // Large letters leave the name no room beside a time, so it goes under it; the avatar's mark says the state.
+    // Large letters leave the name no room beside a time, so it goes under it, after the state in a word.
     val large = largeText()
     Row(
         modifier = modifier
@@ -161,13 +161,13 @@ fun SubagentRow(
         SubagentAvatar(row.status, row.waiting, ring = ring, logo = row.agentLogo)
         Column(Modifier.weight(1f)) {
             Text(row.title, style = type.row.copy(fontWeight = FontWeight.Medium), color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val detail = if (large) listOfNotNull(time, row.detail).joinToString(" · ").ifEmpty { null } else row.detail
+            val detail = if (large) listOfNotNull(word, time, row.detail?.takeIf { it != word }).joinToString(" · ") else row.detail
             if (detail != null) {
                 Text(
                     detail,
                     style = type.row,
                     color = if (row.detailFailed) colors.destructive else colors.mutedForeground,
-                    maxLines = 1,
+                    maxLines = if (large) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

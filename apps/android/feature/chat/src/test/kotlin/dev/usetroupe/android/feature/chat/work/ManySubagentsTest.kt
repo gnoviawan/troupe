@@ -132,6 +132,7 @@ abstract class ManySubagentsScreenshots(private val look: String, private val da
         val name = mutableListOf<TextLayoutResult>()
         composeRule.onNode(hasText("Task 122"), useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(name) }
         assertFalse("the name of a row is whole", name.single().isLineEllipsized(0))
+        if (large) composeRule.onAllNodes(hasText("Failed · 42h 54m", substring = true), useUnmergedTree = true).assertCountEquals(5)
 
         composeRule.onNodeWithText("Show 20 more").performScrollTo().performClick()
         composeRule.waitForIdle()

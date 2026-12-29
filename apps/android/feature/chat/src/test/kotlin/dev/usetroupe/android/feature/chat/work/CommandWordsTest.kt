@@ -44,6 +44,7 @@ class CommandWordsTest {
             "bun run build && bun test src/upload/limits",
             "test -f apps/web/dist/index.html && echo present",
             "docker run --rm -v data:/data my-test-image sh | tail",
+            "python3 -c \"raise Exception('test fixture missing in the folder')\"",
             "./gradlew testDebugUnitTest lintDebug --continue 2>&1 | tail -20",
         )
         others.forEach { assertEquals(it, "Command failed", failedCommandText(it)) }

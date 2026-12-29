@@ -47,7 +47,8 @@ private fun commandKinds(script: String): List<CommandKind> =
         val program = words.firstOrNull()?.substringAfterLast('/').orEmpty()
         if (program.isEmpty() || program in PREPARING) return@flatMap emptyList()
         if (program == "git") return@flatMap listOf(CommandKind.Git)
-        val tasks = if (program in RUNNERS) words.drop(1).filterNot { it.startsWith("-") || '/' in it || '.' in it }.take(3) else emptyList()
+        // What follows `-c` or `-e` is source code.
+        val tasks = if (program in RUNNERS) words.drop(1).takeWhile { it != "-c" && it != "-e" }.filterNot { it.startsWith("-") || '/' in it || '.' in it }.take(3) else emptyList()
         val names = listOf(program).filterNot { it in NOT_A_TASK } + tasks
         names.mapNotNull { name -> KIND_NAMES.firstOrNull { (_, pattern) -> pattern.containsMatchIn(name) }?.first }.ifEmpty { listOf(CommandKind.Other) }
     }
