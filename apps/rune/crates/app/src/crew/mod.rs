@@ -401,10 +401,10 @@ mod use_skill_scenes;
 #[cfg(test)]
 pub(crate) use use_skill_scenes::know as skills_to_use;
 pub use use_skill_scenes::{
-    box_add_scene as box_skills_add_scene, box_light_scene as box_skills_light_scene, box_long_scene as box_skills_long_scene,
+    box_add_scene as box_skills_add_scene, box_ask_scene, box_light_scene as box_skills_light_scene, box_long_scene as box_skills_long_scene,
     box_scene as box_skills_scene,
     box_written_scene as box_skills_written_scene, code_box_scene as code_box_skills_scene, code_group_box_scene as code_group_box_skills_scene,
-    group_box_many_scene as group_box_skills_many_scene, group_box_scene as group_box_skills_scene,
+    group_box_ask_scene, group_box_many_scene as group_box_skills_many_scene, group_box_scene as group_box_skills_scene,
 };
 mod waiting_row;
 mod work_scenes;

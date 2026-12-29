@@ -12,11 +12,13 @@ use crate::State;
 use crate::composer::Host;
 use crate::composer_attach::PickKind;
 
-/// The sheet's overlay key, and its Troupe tools, Connectors and skills sub-views' above it.
+/// The sheet's overlay key, and those of its sub-views above it: Troupe tools, Connectors, the
+/// skills, and who can be asked.
 pub const ADD_SHEET: &str = "composer-add-sheet";
 pub const ADD_TOOLS: &str = "composer-add-tools";
 pub const ADD_CONNECTORS: &str = "composer-add-connectors";
 pub const ADD_SKILLS: &str = "composer-add-skills";
+pub const ADD_PEOPLE: &str = "composer-add-people";
 
 impl State {
     /// The phone's +: the sheet for `host`'s composer.
@@ -143,15 +145,15 @@ fn root_view(s: &State, t: &Tokens) -> Vec<El> {
         .child(tile(t, &i::CAMERA, "Camera", PickKind::Camera, can_pick_images))
         .child(tile(t, &i::IMAGE_ICON, "Photos", PickKind::Photos, can_pick_images))
         .child(tile(t, &i::FILE_TEXT, "Files", PickKind::Files, can_pick));
-    let skills = host.and_then(|host| crate::crew::use_skill::sheet_entry(s, t, host));
-    // A teammate in Crew and a group are given files, and skills to use. The other rows are Code's.
+    // A teammate in Crew and a group have files and the rows of the crew. The other rows are Code's.
     let is_crew = match host {
         Some(Host::Chat(id)) => s.crew_member_for_chat(id).is_some(),
         Some(Host::Group(_)) => true,
         _ => false,
     };
     if is_crew {
-        return std::iter::once(tiles).chain(skills.map(|skills| group(t, vec![skills]))).collect();
+        let entries = host.map(|host| crate::crew::use_skill::sheet_entries(s, t, host));
+        return std::iter::once(tiles).chain(entries.into_iter().flatten()).collect();
     }
     let mut rows = vec![
         tiles,
@@ -173,6 +175,7 @@ fn root_view(s: &State, t: &Tokens) -> Vec<El> {
         ),
     ];
     // The chat of a teammate in Code.
+    let skills = host.and_then(|host| crate::crew::use_skill::sheet_entry(s, t, host));
     rows.extend(skills.map(|skills| group(t, vec![skills])));
     rows
 }
@@ -191,12 +194,16 @@ fn tools_view(t: &Tokens) -> Vec<El> {
 
 /// The sheet, when it is open.
 pub fn add_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) {
-    let sub = [ADD_TOOLS, ADD_CONNECTORS, ADD_SKILLS].into_iter().find(|k| s.overlays.is_open(k));
+    let sub = [ADD_TOOLS, ADD_CONNECTORS, ADD_SKILLS, ADD_PEOPLE].into_iter().find(|k| s.overlays.is_open(k));
     let (title, depth, body) = match sub {
         Some(ADD_TOOLS) => ("Troupe tools", 1, tools_view(t)),
         Some(ADD_SKILLS) => {
             let host = s.session.composer.sheet_host.as_ref();
             ("Use a skill", 1, host.map(|host| crate::crew::use_skill::sheet_view(s, t, host)).unwrap_or_default())
+        }
+        Some(ADD_PEOPLE) => {
+            let host = s.session.composer.sheet_host.as_ref();
+            ("Ask a teammate", 1, host.map(|host| crate::crew::use_skill::people_view(s, t, host)).unwrap_or_default())
         }
         Some(_) => ("Connectors", 1, crate::composer_connectors::sheet_view(s, t)),
         None => ("Add to chat", 0, root_view(s, t)),

@@ -38,6 +38,9 @@ pub(crate) struct TalkUi {
     /// brings none is no reason to ask again: the person comes back to the top for that.
     pub(super) older_than: Option<String>,
     pub(super) apps: super::app_notice::Looks,
+    /// The list that is open in the "+" menu of a box is the one of who can be asked, and not the
+    /// one of the skills.
+    pub(super) asks: bool,
     beat: f64,
 }
 
