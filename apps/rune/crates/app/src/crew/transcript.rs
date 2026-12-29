@@ -195,7 +195,11 @@ pub fn view(
             }
             continue;
         }
-        let linked = model::crew_mentions::linked(&words, &crew);
+        let via = model::crew_via::of(message);
+        let mut linked = model::crew_mentions::linked(&words, &crew);
+        if via.is_some() {
+            linked = model::crew_via::as_written(&linked);
+        }
         let prose = ui::markdown::prose(
             t,
             &format!("md-{}", message.id),
@@ -217,7 +221,7 @@ pub fn view(
         let copy = (can_copy && !phone).then(|| super::skill_press::beside(s, look, own, talk::copy(s, look, own)));
         if message.role == Role::User {
             let body = (media.is_none() || !words.trim().is_empty()).then(|| col().w_full().child(prose));
-            let written = talk::written(look, COLUMN, media, copy, body);
+            let written = talk::written(look, COLUMN, via, media, copy, body);
             content = content.child(talk::held(look, written.key(key), own, false)).children(knows);
             continue;
         }
@@ -309,9 +313,10 @@ pub fn view(
     // It stays so while the card waits: it is pressed where it is drawn.
     let swapped = ui::workspace::swapped("crew-chat-asks", format!("{session} {asks} {over:?} {}", works_rounds::chat_shape(s, session)));
     // The first that comes of an answer lands at once too: it takes the place of the row with the
-    // same face that said what the teammate does, and a row that faded there would show both.
+    // same face that said what the teammate does, and a row that faded there would show both. It
+    // is noted before the answer too, so the first of a second try counts as well.
     let asked = shown.iter().rfind(|m| m.role == Role::User).map_or("", |m| m.id.as_str());
-    let answers = theirs && ui::workspace::swapped("crew-chat-answers", format!("{session} {asked}"));
+    let answers = ui::workspace::swapped("crew-chat-answers", format!("{session} {asked} {theirs}")) && theirs;
     let content = if swapped || answers || s.chat_card_waits(session) { content.instant_changes() } else { content };
     let (id, top) = (session.to_owned(), session.to_owned());
     let list = super::card_places::scrolls(col(), session)
