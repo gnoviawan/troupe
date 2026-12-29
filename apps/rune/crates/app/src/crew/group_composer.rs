@@ -298,8 +298,8 @@ fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom,
             false
         })
         .on_submit(move |s: &mut State, tx: &mut rune::Tx| send(s, &submit, tx));
-    // An empty field keeps its hint on one line.
-    let input = if room.draft.text.is_empty() { input.nowrap() } else { input };
+    // An empty field keeps its hint on one line. A word longer than the line, a link say, breaks.
+    let input = if room.draft.text.is_empty() { input.nowrap() } else { input.wrap_anywhere() };
     let input = rune::auto_grow(input, 1, 8).min_h(24.0).max_h(if phone { 120.0 } else { 22.75 * 6.0 });
     // A press anywhere around the words types.
     let focus = s.group_field(&group.id);

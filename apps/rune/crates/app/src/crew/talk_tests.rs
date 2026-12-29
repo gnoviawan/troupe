@@ -10,6 +10,11 @@ use crate::crew_rooms_tests::{rect, scene, update};
 use crate::tests::{runtime_with, tap};
 use crate::{State, crew};
 
+/// A link of 300 signs: one word that no line has room for.
+fn link() -> String {
+    format!("https://example.com/{}", "a1b2c3d4e5".repeat(28))
+}
+
 /// High enough for all of both talks, since Code draws only the rows on screen. In the second both
 /// message boxes are narrow.
 const WIDE: (f32, f32) = (1440.0, 1800.0);
@@ -99,8 +104,9 @@ fn a_card_that_waits_is_as_wide_in_both() {
 fn the_box_of_a_group_in_code_stands_where_a_teammates_does() {
     const SHORT: &str = "Take the other one.";
     const LONG: &str = "Take the other one, please, the one with the two cups on the bench by the window, and say in the first line that we stand in the square this week and that the shop is closed until noon.";
+    let link = link();
     for size in [WIDE, NARROW] {
-        for words in ["", SHORT, LONG] {
+        for words in ["", SHORT, LONG, &link] {
             let mut rt = beside(size);
             update(&mut rt, |s| {
                 s.draft_mut(&Host::Chat("crew-mia".into())).edit = TextEdit::new(words);
@@ -124,6 +130,23 @@ fn the_box_of_a_group_in_code_stands_where_a_teammates_does() {
             let (hers, theirs) = (line("Mia's folder"), line("Nina picks who answers"));
             assert!((hers.rect[1] - theirs.rect[1]).abs() < 1.5 && (hers.rect[3] - theirs.rect[3]).abs() < 0.5, "{:?} {:?}", hers.rect, theirs.rect);
         }
+    }
+}
+
+/// In the Crew workspace, where no other box stands beside it.
+#[test]
+fn a_long_link_breaks_inside_the_box() {
+    for size in [(1440.0, 900.0), (390.0, 844.0)] {
+        let mut s = scene(crew::group_chat_scene);
+        s.session.host = Some(crate::host::Host::quiet());
+        let mut rt = runtime_with(s, size);
+        let mut card = |words: &str| {
+            update(&mut rt, |s| s.crew_ui.rooms.group_mut("shop-team").draft = TextEdit::new(words));
+            rect(&rt, "crew-group-composer-card")
+        };
+        let (short, long) = (card("https://example.com"), card(&link()));
+        assert!(long[3] > short[3] + 40.0, "{size:?}: {short:?} {long:?}");
+        assert!((long[0] - short[0]).abs() < 0.5 && (long[2] - short[2]).abs() < 0.5, "{size:?}: {short:?} {long:?}");
     }
 }
 
