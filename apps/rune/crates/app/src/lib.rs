@@ -1318,6 +1318,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= tables_changed;
     changed |= state.github_reap_owner();
     let next_github = state.github_tick();
+    state.mcp_open_sign_in(tx);
     let next_mcp = state.mcp_tick(now);
     let next_catalog = state.catalog_tick(now);
     let next_troupe_mcp = state.troupe_mcp_tick(now);
