@@ -183,7 +183,9 @@ async fn open_chat(
         acp,
         config,
         SpawnScope {
-            project_id: None,
+            // As when the chat is reopened. Without one the limit of an account
+            // is not followed, and the chat never goes on by itself.
+            project_id: Some(UNASSIGNED_PROJECT_ID.to_string()),
             chat: shares_account.clone().map_or(LaunchChat::None, |chat| {
                 LaunchChat::Existing(SessionId(chat))
             }),

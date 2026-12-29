@@ -20,15 +20,23 @@ use tokio::sync::Notify;
 use super::{RoomsEngine, Turn, Wait};
 use crate::crew::place::Place;
 use crate::crew::rooms::installed;
+use crate::crew::rooms::model::turn_of_chat_turn;
 use crate::crew::rooms::who_first::{may_start, Ask, AtWork, Blocked};
 use crate::crew::{CrewMember, CrewState, MemberId};
 
 /// Whose turn, and where. A member has one open chat per place.
 type Key = (String, Place);
 
-/// The places of turns that start, and by how many callers. The last one takes
-/// its place while it holds the lock, so two never get the same.
-type Held = Arc<Mutex<HashMap<Key, usize>>>;
+/// Who holds a place for a turn that starts.
+#[derive(Debug, Default)]
+struct Holders {
+    callers: usize,
+    is_round: bool,
+}
+
+/// The places of turns that start. The last one takes its place while it holds
+/// the lock, so two never get the same.
+type Held = Arc<Mutex<HashMap<Key, Holders>>>;
 
 #[derive(Default)]
 pub(super) struct Places {
@@ -54,9 +62,9 @@ impl Drop for Taken {
     fn drop(&mut self) {
         {
             let mut held = self.held.lock();
-            if let Some(callers) = held.get_mut(&self.key) {
-                *callers -= 1;
-                if *callers == 0 {
+            if let Some(holders) = held.get_mut(&self.key) {
+                holders.callers -= 1;
+                if holders.callers == 0 {
                     held.remove(&self.key);
                 }
             }
@@ -69,49 +77,71 @@ impl Drop for Taken {
 
 impl RoomsEngine {
     /// What works now, or is about to.
-    fn at_work(&self, held: &HashMap<Key, usize>) -> Vec<AtWork> {
+    fn at_work(&self, held: &HashMap<Key, Holders>) -> Vec<AtWork> {
         // By place: a chat that a new one replaced may still end its turn.
-        let mut at_work: HashMap<Key, bool> = HashMap::new();
+        let mut at_work: HashMap<Key, AtWork> = HashMap::new();
         for chat in self.sink.at_work() {
             let Some((member, place)) = self.crew.member_and_place(&chat) else {
                 continue;
             };
-            let waits = self.relay.waits_for_user(&chat);
+            let waits_for_person = self.relay.waits_for_user(&chat);
+            // Elsewhere it makes no difference.
+            let is_round = place.is_personal() && self.is_in_round(&chat);
             at_work
-                .entry((member.to_string(), place))
-                .and_modify(|all_wait| *all_wait &= waits)
-                .or_insert(waits);
+                .entry((member.to_string(), place.clone()))
+                .and_modify(|work| {
+                    work.waits_for_person &= waits_for_person;
+                    work.is_round |= is_round;
+                })
+                .or_insert_with(|| AtWork {
+                    member: member.to_string(),
+                    place,
+                    waits_for_person,
+                    is_round,
+                });
         }
-        for key in held.keys() {
-            at_work.entry(key.clone()).or_insert(false);
+        for (key, holders) in held {
+            at_work.entry(key.clone()).or_insert_with(|| AtWork {
+                member: key.0.clone(),
+                place: key.1.clone(),
+                waits_for_person: false,
+                is_round: holders.is_round,
+            });
         }
-        let at_work = at_work.into_iter();
-        at_work
-            .map(|((member, place), waits_for_person)| AtWork {
-                member,
-                place,
-                waits_for_person,
-            })
-            .collect()
+        at_work.into_values().collect()
     }
 
+    /// Whether `chat` is on a round of a job.
+    fn is_in_round(&self, chat: &str) -> bool {
+        let root = self.sink.open_root(chat);
+        let turn = root.as_deref().and_then(turn_of_chat_turn);
+        let turn = turn.and_then(|id| self.store.turn(id).transpose());
+        turn.is_some_and(|turn| turn.is_ok_and(|turn| turn.work_id.is_some()))
+    }
+
+    /// A place for `turn` of the queue, or for one that did not come from it,
+    /// which the host starts by itself.
     fn take(
         &self,
         member: &CrewMember,
         place: &Place,
-        by_person: bool,
+        turn: Option<&Turn>,
         queue: Option<Arc<Notify>>,
     ) -> Result<Taken, Blocked> {
+        let is_round = turn.is_some_and(|turn| turn.work_id.is_some());
         let mut held = self.places.held.lock();
         let ask = Ask {
             member: &member.id,
             place,
-            by_person,
+            by_person: turn.is_some_and(Turn::is_by_person),
             one_at_a_time: member.one_at_a_time,
+            is_round,
         };
         may_start(&ask, &self.at_work(&held), self.crew.turns_at_once)?;
         let key = (member.id.clone(), place.clone());
-        *held.entry(key.clone()).or_default() += 1;
+        let holders = held.entry(key.clone()).or_default();
+        holders.callers += 1;
+        holders.is_round |= is_round;
         Ok(Taken {
             held: Arc::clone(&self.places.held),
             key,
@@ -131,7 +161,7 @@ impl RoomsEngine {
         let taken = if chat.is_some_and(|chat| self.sink.is_busy(chat)) {
             Err(Blocked::Member(place.clone()))
         } else {
-            self.take(member, place, turn.is_by_person(), None)
+            self.take(member, place, Some(turn), None)
         };
         taken.map_err(|blocked| match blocked {
             Blocked::Host { working } => Wait::for_the_host(working),
@@ -165,7 +195,7 @@ impl RoomsEngine {
             return Ok(None);
         }
         let queue = Some(Arc::clone(&self.due));
-        self.take(member, place, false, queue).map(Some)
+        self.take(member, place, None, queue).map(Some)
     }
 
     /// Whether `chat` waits for the person may have changed. One that does gave

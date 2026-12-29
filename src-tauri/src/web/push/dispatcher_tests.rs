@@ -43,7 +43,7 @@ impl Clock for FakeClock {
     }
 }
 
-struct FakeSender {
+pub(super) struct FakeSender {
     outcomes: Mutex<VecDeque<Result<Outcome, &'static str>>>,
     sent: Mutex<Vec<SendRequest>>,
     notify: tokio::sync::Notify,
@@ -58,11 +58,11 @@ impl FakeSender {
         })
     }
 
-    fn delivered() -> Arc<Self> {
+    pub(super) fn delivered() -> Arc<Self> {
         Self::new([])
     }
 
-    fn sent(&self) -> Vec<SendRequest> {
+    pub(super) fn sent(&self) -> Vec<SendRequest> {
         self.sent.lock().clone()
     }
 }
@@ -80,7 +80,7 @@ impl PushSender for FakeSender {
     }
 }
 
-fn add_device(auth: &RemoteAuth, id: &str, access: Access, approval: Approval) {
+pub(super) fn add_device(auth: &RemoteAuth, id: &str, access: Access, approval: Approval) {
     auth.registry
         .write()
         .upsert(
@@ -105,7 +105,7 @@ fn add_device(auth: &RemoteAuth, id: &str, access: Access, approval: Approval) {
         .unwrap();
 }
 
-fn subscribe_device(
+pub(super) fn subscribe_device(
     auth: &RemoteAuth,
     device_id: &str,
     access: Access,
@@ -163,7 +163,7 @@ fn make_event(id: &str, kind: Kind, chat: Option<&str>, created: u64) -> Event {
     }
 }
 
-fn policy_unrestricted() -> super::dispatcher::PolicyFn {
+pub(super) fn policy_unrestricted() -> super::dispatcher::PolicyFn {
     Arc::new(|| RemotePolicy::Unrestricted)
 }
 

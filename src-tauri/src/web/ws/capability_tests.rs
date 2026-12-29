@@ -45,9 +45,17 @@ const MUTATIONS: &[&str] = &[
     "record_agent_switch",
     "crew_member_upsert",
     "crew_member_memory_add",
+    "crew_member_memory_everywhere",
     "crew_member_memory_remove",
     "crew_remembered_set",
     "crew_member_let_go",
+    "crew_skill_write",
+    "crew_skill_set",
+    "crew_skill_answer",
+    "crew_skill_undo",
+    "crew_skill_file",
+    "crew_skill_give",
+    "crew_skill_delete",
     "crew_member_open_chat",
     "crew_group_file",
     "crew_group_send",
@@ -55,6 +63,7 @@ const MUTATIONS: &[&str] = &[
     "crew_turn_stop",
     "crew_turn_retry",
     "crew_turn_continue",
+    "crew_work_answer",
 ];
 
 /// A view-only peer on the `/ws` carrier: non-loopback, no opt-in.
@@ -102,6 +111,7 @@ fn view_only_connection_keeps_reads_ping_and_subscribe() {
         ("crew_group_messages", json!({ "groupId": "launch" })),
         ("crew_group_mark_read", json!({ "groupId": "launch", "rev": 1 })),
         ("crew_handoffs", json!({})),
+        ("crew_skill_get", json!({ "memberId": "ana", "skillId": "missing" })),
         ("watch", json!({ "watch": "crew", "scope": "group:launch" })),
         ("store_read", json!({ "key": "settings/theme" })),
         ("subscribe", json!({ "sessionId": "missing" })),

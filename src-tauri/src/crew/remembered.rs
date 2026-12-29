@@ -22,6 +22,9 @@
 //! like a secret are not saved, and those a person took out go after
 //! [`row::WAY_BACK_MS`]. No words go into a log.
 //!
+//! What was learned in a group that keeps to itself is told only there: see
+//! [`learned`], and [`at_work`] for a host that is killed.
+//!
 //! Locks: the writer of the crew, then the one in here. The second is never
 //! held while a watcher is told. A reading holds the writer, also in [`hears`]:
 //! what a person writes between the reading and the comparison would look like
@@ -30,6 +33,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -39,22 +43,33 @@ use serde_json::{json, Value};
 use tokio::time::Instant;
 use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewRemembered};
 
-use super::memory::fits;
+use super::memory::{fits, Rewritten};
 use super::model::{CrewError, CrewState, MemberId};
+use super::private::Groups;
 use super::store::{now_ms, CrewStore};
 use super::turns::AdmittedTurn;
+use crate::acp::events;
 use crate::acp::session::UNPROMPTED_STALE;
-use crate::acp::{atomic_file, events};
 use crate::web::sink::AcpEvent;
 
+mod at_work;
+mod file;
+mod learned;
 mod lines;
 mod row;
+use at_work::AtWork;
+use file::{load, Found};
+use learned::{group_of, Learned};
 use lines::{changes, digest, swapped, Change, Line};
 use row::Row;
+pub(super) use row::WAY_BACK_MS;
 
 /// The watch scope, next to `""` and `"requests"`.
 pub const REMEMBERED_SCOPE: &str = "remembered";
 const FILE_NAME: &str = "crew-remembered.json";
+/// A Troupe that raises it has to read the files of the versions before it. One
+/// it cannot read counts as lost, and then every note is kept to the groups of
+/// [`super::private::can_be_of`].
 const VERSION: u32 = 1;
 
 /// The changes one member keeps, the newest ones.
@@ -78,6 +93,13 @@ struct Saved {
     rev: u64,
     /// The oldest first.
     changes: Vec<Row>,
+    /// `None` in a file of an older Troupe, which drops it.
+    #[serde(default)]
+    learned: Option<Vec<Learned>>,
+    #[serde(default)]
+    groups: Groups,
+    #[serde(default)]
+    at_work: Vec<AtWork>,
 }
 
 /// One chat a member works in now.
@@ -103,14 +125,18 @@ struct Watch {
     works: HashMap<String, Work>,
     /// Work went away since, and nobody saw it end.
     lost: bool,
+    /// The groups that work was in.
+    lost_in: Vec<String>,
 }
 
 impl Watch {
     /// Work without a turn that nobody heard of for so long is over.
     fn forget_silent(&mut self) {
-        let before = self.works.len();
+        let silent = self.works.values().filter(|work| work.is_silent());
+        let silent: Vec<_> = silent.map(|work| group_of(&work.from)).collect();
         self.works.retain(|_, work| !work.is_silent());
-        self.lost |= self.works.len() != before;
+        self.lost |= !silent.is_empty();
+        self.lost_in.extend(silent.into_iter().flatten());
     }
 
     /// Whose the changes are that this reading finds.
@@ -126,7 +152,7 @@ impl Watch {
     }
 }
 
-fn plain(by: CrewNoteBy, at: u64) -> CrewNoteFrom {
+pub(super) fn plain(by: CrewNoteBy, at: u64) -> CrewNoteFrom {
     CrewNoteFrom {
         by,
         at,
@@ -206,7 +232,7 @@ impl Held {
     fn views(&self, ids: &[String]) -> Vec<CrewRemembered> {
         let rows = self.saved.changes.iter();
         rows.filter(|row| ids.contains(&row.id))
-            .map(Row::view)
+            .map(|row| self.view(row))
             .collect()
     }
 }
@@ -216,22 +242,46 @@ type Listener = Box<dyn Fn(&Value) + Send + Sync>;
 /// The changes of the notes, and who works now.
 pub struct Remembered {
     path: PathBuf,
+    /// See [`Found::stays`].
+    stays: bool,
+    /// The file does not have all of what is held.
+    unsaved: AtomicBool,
     held: Mutex<Held>,
     listeners: Mutex<Vec<Listener>>,
 }
 
 impl Remembered {
-    pub(super) fn open(data_dir: &Path) -> Self {
+    pub(super) fn open(data_dir: &Path, crew: &CrewState, is_read_only: bool) -> Self {
         let path = data_dir.join(FILE_NAME);
+        let Found {
+            mut saved,
+            is_lost,
+            stays,
+        } = load(&path);
+        if is_lost {
+            saved.at_work = AtWork::of_everybody(crew);
+        }
+        if saved.learned.is_none() {
+            saved.learned = Some(Learned::from_changes(&saved.changes));
+        }
+        saved.groups.follow(crew);
         let held = Held {
-            saved: load(&path),
+            saved,
             ..Held::default()
         };
-        Self {
+        let remembered = Self {
             path,
+            // Such a crew does not say which groups there are.
+            stays: stays || (is_lost && is_read_only),
+            unsaved: AtomicBool::new(false),
             held: Mutex::new(held),
             listeners: Mutex::default(),
+        };
+        if is_lost {
+            // Else the next start would not know that something was lost.
+            remembered.save();
         }
+        remembered
     }
 
     /// Call `listener` with every delta of the scope. The writer of the crew
@@ -246,7 +296,7 @@ impl Remembered {
         let held = self.held.lock();
         let rows = &held.saved.changes;
         let newest = rows.iter().skip(rows.len().saturating_sub(MAX_SENT));
-        json!({ "changes": newest.map(Row::view).collect::<Vec<_>>() })
+        json!({ "changes": newest.map(|row| held.view(row)).collect::<Vec<_>>() })
     }
 
     /// Where the lines of `text`, the notes of this hire, were learned. In the
@@ -270,30 +320,16 @@ impl Remembered {
     /// Saves what is held and tells the watchers of `ids`. Call it with the
     /// writer of the crew locked.
     fn publish(&self, ids: &[String]) {
-        if ids.is_empty() {
-            return;
-        }
-        self.save();
-        let delta = json!({ "changes": self.held.lock().views(ids) });
-        for listener in self.listeners.lock().iter() {
-            listener(&delta);
+        if !ids.is_empty() {
+            self.save();
+            self.tell(ids);
         }
     }
 
-    fn save(&self) {
-        let bytes = {
-            let held = self.held.lock();
-            serde_json::to_vec(&Saved {
-                version: VERSION,
-                rev: held.saved.rev,
-                changes: held.saved.changes.iter().map(Row::on_disk).collect(),
-            })
-        };
-        let written = bytes
-            .map_err(std::io::Error::other)
-            .and_then(|bytes| atomic_file::replace_private(&self.path, &bytes));
-        if let Err(error) = written {
-            log::warn!("[crew] what the members remembered was not saved: {error}");
+    fn tell(&self, ids: &[String]) {
+        let delta = json!({ "changes": self.held.lock().views(ids) });
+        for listener in self.listeners.lock().iter() {
+            listener(&delta);
         }
     }
 
@@ -328,9 +364,11 @@ impl Remembered {
     }
 
     /// Drops the changes of members who are no longer on the crew, and what
-    /// they still worked on. Call it with the writer of the crew locked.
+    /// they still worked on, and tells the watchers of the notes that count in
+    /// other places since a group keeps to itself, or no longer does. Call it
+    /// with the writer of the crew locked.
     pub(super) fn follow(&self, crew: &CrewState) {
-        let dropped = {
+        let (is_new, anew) = {
             let is_there = |member: &str, hire: u64| {
                 let member = crew.member(member);
                 member.is_some_and(|member| member.created_at == hire)
@@ -342,31 +380,20 @@ impl Remembered {
             held.saved
                 .changes
                 .retain(|row| is_there(&row.member_id, row.hire));
-            held.saved.changes.len() != before
+            if let Some(learned) = &mut held.saved.learned {
+                learned.retain(|learned| is_there(&learned.member_id, learned.hire));
+            }
+            held.saved
+                .at_work
+                .retain(|work| is_there(&work.member_id, work.hire));
+            let dropped = held.saved.changes.len() != before;
+            let anew = held.follow_groups(crew);
+            (dropped || anew.is_some(), anew.unwrap_or_default())
         };
-        if dropped {
+        if is_new && anew.is_empty() {
             self.save();
         }
-    }
-}
-
-/// History only, so a file that cannot be used never keeps the crew from
-/// opening.
-fn load(path: &Path) -> Saved {
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Saved::default(),
-        Err(error) => {
-            log::warn!("[crew] what the members remembered could not be read: {error}");
-            return Saved::default();
-        }
-    };
-    match serde_json::from_slice::<Saved>(&bytes) {
-        Ok(saved) if saved.version == VERSION => saved,
-        _ => {
-            log::warn!("[crew] what the members remembered cannot be used; starting anew");
-            Saved::default()
-        }
+        self.publish(&anew);
     }
 }
 
@@ -408,17 +435,19 @@ impl Remembering {
         let Some(watch) = held.watched.get_mut(&self.hire) else {
             return;
         };
-        if watch
-            .works
-            .get(&self.chat)
-            .is_some_and(|work| work.number == self.number)
-        {
-            watch.works.remove(&self.chat);
+        let is_it = |work: &Work| work.number == self.number;
+        if watch.works.get(&self.chat).is_some_and(is_it) {
+            let work = watch.works.remove(&self.chat);
             watch.lost |= lost;
+            let group = work.filter(|_| lost).and_then(|work| group_of(&work.from));
+            watch.lost_in.extend(group);
         }
-        if watch.works.is_empty() {
+        // What was written in a group may be its own, so the next reading still
+        // has to find it.
+        if watch.works.is_empty() && watch.lost_in.is_empty() {
             held.watched.remove(&self.hire);
         }
+        held.keep_at_work(&self.hire);
     }
 }
 
@@ -545,9 +574,6 @@ impl CrewStore {
         self.look(hire, |held| {
             if let Some(watch) = held.watched.get_mut(hire) {
                 watch.works.remove(chat);
-                if watch.works.is_empty() {
-                    held.watched.remove(hire);
-                }
             }
         });
     }
@@ -558,27 +584,44 @@ impl CrewStore {
         let notes = MemberId::parse(&hire.0)
             .ok()
             .and_then(|id| self.homes().notes(&id));
-        let found = {
+        let (found, is_new) = {
             let mut held = self.remembered.held.lock();
             let now = now_ms();
+            let learned = notes.as_deref().map(|notes| held.learned(hire, notes));
             let watch = held.watched.get_mut(hire).map(|watch| {
                 watch.forget_silent();
                 let was = std::mem::replace(&mut watch.notes, notes.clone());
                 let from = watch.told_by(now);
                 watch.lost = false;
+                watch.lost_in.clear();
                 (was, from)
             });
             let found = match (watch, &notes) {
                 (Some((Some(was), from)), Some(now)) => held.add(hire, &from, changes(&was, now)),
                 _ => Vec::new(),
             };
+            let learned = learned.zip(notes.as_deref());
+            let mut is_new =
+                learned.is_some_and(|(known, notes)| held.keep_learned(hire, notes, known));
+            let was_read = notes.is_some();
             next(&mut held);
-            // It may just have begun.
+            // It may just have begun, or nobody works any more.
             if let Some(watch) = held.watched.get_mut(hire) {
                 watch.notes = notes;
             }
-            found
+            let watch = held.watched.get(hire);
+            if watch.is_some_and(|watch| watch.works.is_empty()) {
+                held.watched.remove(hire);
+            }
+            // What was not read now is still to be found.
+            if was_read {
+                is_new |= held.keep_at_work(hire);
+            }
+            (found, is_new)
         };
+        if is_new && found.is_empty() {
+            self.remembered.save();
+        }
         if !found.is_empty() {
             log::info!(
                 "[crew] {} notes of {} are not as they were",
@@ -621,7 +664,12 @@ impl CrewStore {
             change.below.as_deref(),
         );
         let from = plain(CrewNoteBy::User, now_ms());
-        let added = self.remembered.held.lock().add(&hire, &from, vec![change]);
+        let added = {
+            let mut held = self.remembered.held.lock();
+            let added = held.add(&hire, &from, vec![change]);
+            held.reads(&hire, now);
+            added
+        };
         self.remembered.publish(&added);
         added.into_iter().next()
     }
@@ -639,6 +687,7 @@ impl CrewStore {
         let to = to.and_then(|to| to.raw.as_deref());
         if let Some(next) = swapped(notes, from, to, below) {
             *notes = next;
+            held.keep_at_work(hire);
         }
     }
 
@@ -654,7 +703,7 @@ impl CrewStore {
         };
         let row = row.ok_or(CrewError::NoteChanged)?;
         if row.undone == undone {
-            return Ok(row.view());
+            return Ok(self.remembered.held.lock().view(&row));
         }
         let member = MemberId::parse(&row.member_id)?;
         let hire = (row.member_id.clone(), row.hire);
@@ -664,7 +713,7 @@ impl CrewStore {
         let (from, to) = row.swap();
         let raw = to.and_then(|to| to.raw.as_deref());
         let below = row.below.as_deref();
-        self.rewrite_memory(
+        let Rewritten { text, .. } = self.rewrite_memory(
             &member,
             || {},
             |text| {
@@ -682,6 +731,7 @@ impl CrewStore {
                 row.rev = rev;
                 row.taken_out_at = to.is_none().then(now_ms);
             }
+            held.reads(&hire, &text);
         }
         log::info!(
             "[crew] a change of the notes of {member} was {}",

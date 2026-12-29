@@ -15,6 +15,8 @@ pub(crate) enum FakeTurn {
     Stop(StopReason),
     /// The agent RPC fails: `agent_error` + an `error` terminator.
     Fail(String),
+    /// [`Self::Fail`] with the error of a provider whose limit is reached.
+    AtLimit,
     /// The idle/hard deadline elapses: `agent_error` + a `timeout` terminator.
     Timeout,
     /// The connection closes mid-turn: the teardown appends `crashed`, and
@@ -258,6 +260,10 @@ impl FakeDriver {
             let outcome: Result<StopReason, events::AcpErrorDetail> = match turn {
                 FakeTurn::Stop(stop_reason) => Ok(stop_reason),
                 FakeTurn::Fail(message) => Err(message.into()),
+                FakeTurn::AtLimit => Err(events::AcpErrorDetail {
+                    code: Some(-32603),
+                    ..events::AcpErrorDetail::from("Session limit reached".to_string())
+                }),
                 FakeTurn::Timeout => Err(timeouts::TurnTimeout {
                     message: "turn idle timeout: no agent activity".to_string(),
                 }

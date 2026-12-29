@@ -73,6 +73,9 @@ fn a_suggestion_stands_under_its_answer_and_opens_the_dialog() {
         let mut rt = polled(crew::chat_routine_offer_scene, size);
         let (said, card) = (rect(&rt, "crew-said-a1"), rect(&rt, CARD));
         assert!(said[1] + said[3] <= card[1] && card[1] + card[3] <= rect(&rt, "crew-message-turn:u2")[1]);
+        // On a wide window it begins where the words do, and nothing of that place is left blank in it.
+        assert!(size != DESKTOP || card[0] == rect(&rt, "crew-message-a1")[0]);
+        assert!(rect(&rt, ROW)[0] - card[0] <= 1.0);
         assert!(says(&rt, "Weekend promo post") && tells(&rt, "17:00"));
         let button = rect(&rt, CHECK);
         assert!(button[0] + button[2] <= card[0] + card[2] && card[0] + card[2] <= size.0);

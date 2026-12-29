@@ -14,7 +14,8 @@
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use super::{
-    change_turn, insert_turn, prune, read_turn, read_turn_row, word, Result, RoomStore, Scope,
+    change_turn, insert_turn, prune, read_turn, read_turn_row, word, works, Result, RoomStore,
+    Scope,
 };
 use crate::automation::model::wire_name;
 use crate::crew::rooms::model::{
@@ -153,6 +154,7 @@ impl RoomStore {
                 title: Some(ask.title.to_string()),
                 ask: Some(ask.message.to_string()),
                 retry_of: None,
+                work_id: None,
                 command_id: None,
             };
             let id = insert_turn(&tx, &new, now)?;
@@ -257,38 +259,24 @@ impl RoomStore {
     }
 
     /// Queues the turn that tells `asker`, as `target`, how its hand-offs
-    /// ended. `None` when there is nothing to tell any more.
+    /// ended. It is the next round when `asker` works at a job that goes on.
+    /// `None` when there is nothing to tell any more.
     pub fn queue_replies(&self, asker: &Turn, target: Target, now: i64) -> Result<Option<Turn>> {
         let db = self.db.lock();
         let tx = db.unchecked_transaction()?;
         if askers_to_tell(&tx, Some(&asker.id))?.is_empty() {
             return Ok(None);
         }
-        let (hop, hop_cap) = tx.query_row(
-            &format!(
-                "{BELOW} SELECT MAX(hop), (SELECT hop_cap FROM request WHERE id = ?2) FROM entry
-                 WHERE id IN (SELECT id FROM below) AND state <> 'refused'"
-            ),
-            params![asker.id, asker.request_id],
-            |row| Ok((row.get(0)?, row.get::<_, Option<u32>>(1)?)),
-        )?;
+        let work = works::next_round_of(&tx, asker)?;
+        let (hop, hop_cap) = hops_after(&tx, asker)?;
         let new = NewTurn {
-            group_id: asker.group_id.clone(),
-            request_id: asker.request_id.clone(),
-            target,
-            from_turn_id: Some(asker.id.clone()),
-            from_member_id: Some(asker.member_id.clone()),
-            from_member_name: Some(asker.member_name.clone()),
-            from_chat_turn_id: asker.chat_turn_id.clone(),
-            cause: Cause::Replies,
-            hop,
-            hop_cap: hop_cap.unwrap_or(asker.hop_cap),
-            title: None,
-            ask: None,
-            retry_of: None,
-            command_id: None,
+            work_id: work.as_ref().map(|work| work.id.clone()),
+            ..NewTurn::after(asker, target, hop, hop_cap)
         };
         let id = insert_turn(&tx, &new, now)?;
+        if let Some(work) = work {
+            works::begin_round(&tx, work, &id, now)?;
+        }
         prune(&tx, asker.group_id.as_deref())?;
         let queued = read_turn(&tx, &id)?;
         tx.commit()?;
@@ -580,13 +568,16 @@ impl RoomStore {
 }
 
 /// `turn` was claimed: what it tells about is decided, and with it its hop.
-/// A replies turn that has nothing to tell is stopped.
+/// A replies turn that has nothing to tell is stopped, unless it is a round.
 pub(super) fn begin_report(tx: &Transaction<'_>, turn: &Turn, now: i64) -> Result<()> {
     let taken = take(tx, turn)?;
     if turn.cause != Cause::Replies {
         return Ok(());
     }
     if taken == 0 {
+        if turn.work_id.is_some() {
+            return Ok(());
+        }
         tx.execute(
             "UPDATE entry SET state = 'stopped', finished_at = ?2 WHERE id = ?1",
             params![turn.id, now],
@@ -603,6 +594,20 @@ pub(super) fn begin_report(tx: &Transaction<'_>, turn: &Turn, now: i64) -> Resul
         params![turn.id, turn.request_id],
     )?;
     Ok(())
+}
+
+/// The hops of a turn that goes on with `turn` and all it led to: how many
+/// there were, and how many there may be.
+pub(super) fn hops_after(db: &Connection, turn: &Turn) -> Result<(u32, u32)> {
+    let (hop, hop_cap) = db.query_row(
+        &format!(
+            "{BELOW} SELECT MAX(hop), (SELECT hop_cap FROM request WHERE id = ?2) FROM entry
+             WHERE id IN (SELECT id FROM below) AND state <> 'refused'"
+        ),
+        params![turn.id, turn.request_id],
+        |row| Ok((row.get(0)?, row.get::<_, Option<u32>>(1)?)),
+    )?;
+    Ok((hop, hop_cap.unwrap_or(turn.hop_cap)))
 }
 
 /// Has `turn` tell about every hand-off that is its to tell and that is

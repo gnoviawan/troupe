@@ -1,10 +1,13 @@
 //! The Activity feed: what the crew asked, sent, finished and failed at over the last days, read
-//! from the approval ledger, the routine runs and the hand-offs.
+//! from the approval ledger, the routine runs, the hand-offs and the jobs.
+
+use troupe_protocol::ws::{CrewWork, CrewWorkWhy};
 
 use crate::crew_handoffs::{Capped, HandOffs, Handed, failed_words};
 use crate::crew_requests::{ApprovalRequest, RequestState};
 use crate::crew_rooms::Turn;
 use crate::crew_routines::{RoutineRun, RunStatus};
+use crate::crew_works_told::{self as works, Stand};
 
 /// How far back the feed goes.
 pub const KEEP_MS: i64 = 7 * 24 * 3_600_000;
@@ -41,9 +44,13 @@ impl Filter {
     pub fn takes(self, row: &Row) -> bool {
         match self {
             Filter::All => true,
-            Filter::NeedsYou => matches!(row.what, What::Waiting(_)),
+            Filter::NeedsYou => matches!(row.what, What::Waiting(_) | What::Job(_, Stand::NeedsYou)),
             Filter::Sent => matches!(row.what, What::Auto(_)),
-            Filter::Failed => matches!(row.what, What::Failed(_) | What::NotDone(_)),
+            Filter::Failed => match row.what {
+                What::Job(work, Stand::NeedsYou) => work.why == Some(CrewWorkWhy::Failed),
+                What::Failed(_) | What::NotDone(_) => true,
+                _ => false,
+            },
         }
     }
 }
@@ -69,6 +76,8 @@ pub enum What<'a> {
     Capped(&'a Capped<'a>),
     /// A hand-off that failed.
     NotDone(&'a Turn),
+    /// What a teammate goes on with, round after round, until it is done.
+    Job(&'a CrewWork, Stand),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -86,6 +95,7 @@ impl<'a> Row<'a> {
             What::Handed(handed) => &handed.first().id,
             What::Capped(capped) => &capped.turn.id,
             What::NotDone(turn) => &turn.id,
+            What::Job(work, _) => &work.id,
         }
     }
 }
@@ -162,6 +172,36 @@ pub fn feed<'a>(
     out
 }
 
+/// `rows` with a row for each of `jobs`, and without the rows its rounds would add beside it: the
+/// routine's run it began in, what a round handed on and the limit that stopped it. What failed and
+/// what was asked for keep theirs. `turns` are the hand-offs the rows were read from.
+#[must_use]
+pub fn with_jobs<'a>(mut rows: Vec<Row<'a>>, jobs: &[(&'a CrewWork, Stand)], turns: &[Turn], now: i64) -> Vec<Row<'a>> {
+    let turns = works::oldest_first(turns);
+    for (work, stand) in jobs {
+        let at = match stand {
+            Stand::Quiet => continue,
+            Stand::Done | Stand::Left => work.ended_at.unwrap_or(work.created_at),
+            _ => work.created_at,
+        };
+        let row = Row { at: works::ms(at), what: What::Job(*work, *stand) };
+        if matches!(stand, Stand::Done | Stand::Left) && row.at < now - KEEP_MS {
+            continue;
+        }
+        let handed_on = works::handed_on(&turns, work);
+        let of_round = |turn: &Turn| handed_on.contains(turn.id.as_str()) || turn.chat_turn_id.as_deref().is_some_and(|id| works::has_turn(work, id));
+        rows.retain(|row| match row.what {
+            What::Done(run) => !works::began_in_run(work, &run.run_id),
+            What::Handed(handed) => !of_round(handed.first()),
+            What::Capped(capped) => !of_round(capped.turn),
+            _ => true,
+        });
+        rows.push(row);
+    }
+    rows.sort_by_key(|row| std::cmp::Reverse(row.at));
+    rows
+}
+
 /// Whether each word of `query` stands in one of `texts`, in any case.
 #[must_use]
 pub fn matches(query: &str, texts: &[&str]) -> bool {
@@ -219,7 +259,7 @@ enum Same<'a> {
     Auto(Option<&'a str>, &'a str, Option<&'a str>),
 }
 
-/// None for what a person did or has to do, and for a hand-off: each of those is its own line.
+/// None for what a person did or has to do, for a hand-off and for a job: each of those is its own line.
 fn same<'a>(what: &What<'a>) -> Option<Same<'a>> {
     match *what {
         What::Done(run) => Some(Same::Done(&run.member_id, &run.routine_id)),
@@ -227,7 +267,7 @@ fn same<'a>(what: &What<'a>) -> Option<Same<'a>> {
         What::Skipped(run) => Some(Same::Skipped(&run.member_id, &run.routine_id, run.stop_reason.as_deref())),
         What::Auto(r) => Some(Same::Auto(r.member_id.as_deref(), &r.title, r.rule_id.as_deref())),
         What::Waiting(_) | What::Answered(_) | What::Expired(_) | What::Stopped(_) => None,
-        What::Handed(_) | What::Capped(_) | What::NotDone(_) => None,
+        What::Handed(_) | What::Capped(_) | What::NotDone(_) | What::Job(..) => None,
     }
 }
 
@@ -295,6 +335,7 @@ impl What<'_> {
             What::Handed(handed) => handed.title(),
             What::Capped(capped) => capped.title(),
             What::NotDone(turn) => failed_words(turn),
+            What::Job(work, stand) => works::title(work, *stand, name),
         }
     }
 }

@@ -8,12 +8,17 @@
 //! the talk is read, the talk stays where it is. What does not fit beside each other is a swipe
 //! away. Before the counts are read, and a week after the last of it, a
 //! chat goes by its title.
+//!
+//! After the chats stands a job that a teammate goes on with, while its card is scrolled away, and
+//! leads back to it (`works_group`). A group's page has the row for its jobs alone.
 
 use std::collections::BTreeMap;
 
 use model::crew::CrewMemberView;
 use model::crew_apart::Did;
+use model::crew_groups::CrewGroupView;
 use model::crew_places::{Place, Seat};
+use model::crew_rooms;
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -21,6 +26,7 @@ use theme::icons as i;
 use super::handoffs::own_room;
 use super::local_time::{days_from, weekday};
 use super::talk::{self, Look};
+use super::works_group;
 use crate::{Route, State};
 
 const ROW: &str = "crew-other-work";
@@ -53,13 +59,18 @@ fn button_key(chat: &str) -> String {
 impl State {
     /// A talk that is read further up stays where it is when the row comes over it, or goes: it
     /// begins that much lower or higher, and scrolls by as much. One at its end is held there.
-    pub(crate) fn crew_apart_tick(&mut self, tx: &mut rune::Tx) {
+    pub(crate) fn crew_apart_tick(&mut self, tx: &mut rune::Tx) -> bool {
+        let changed = self.crew_works_away(tx);
         let viewing = self.viewing();
         let own = self.crew.members.iter().filter_map(|m| Some((m.chat_id.as_ref().filter(|chat| viewing.contains(*chat))?, m)));
-        let rows: BTreeMap<String, bool> = own.map(|(chat, m)| (chat.clone(), !chats(self, m).is_empty())).collect();
+        let jobs = |talk: &str| works_group::away(self, talk).next().is_some();
+        let own = own.map(|(chat, m)| (chat.clone(), !chats(self, m).is_empty() || jobs(chat)));
+        let groups = self.groups_on_screen().into_iter().map(|id| crew_rooms::scope(&id));
+        let rows: BTreeMap<String, bool> = own.chain(groups.map(|talk| (talk.clone(), jobs(&talk)))).collect();
         let before = std::mem::replace(&mut self.crew_ui.apart_rows, rows);
-        let row = height(self.session.chat.motion.phone()) + if self.in_crew() { 0.0 } else { OVER };
+        let height = height(self.session.chat.motion.phone());
         for (chat, has) in &self.crew_ui.apart_rows {
+            let row = height + if self.in_crew() || crew_rooms::scope_group(chat).is_some() { 0.0 } else { OVER };
             let changed = before.get(chat).is_some_and(|had| had != has);
             if changed && self.session.chat.reader.is_away(chat) {
                 let by = f64::from(if *has { row } else { -row });
@@ -67,6 +78,7 @@ impl State {
                 tx.scroll_by_f64(ui::chat::scroll_key(chat), None, Some(by));
             }
         }
+        changed
     }
 }
 
@@ -94,8 +106,8 @@ fn words(s: &State, member: &CrewMemberView, seat: &Seat<'_>) -> String {
     counted.or_else(|| s.work_title(seat.chat)).unwrap_or_default()
 }
 
-/// "Needs you", with a dot, as wide as its words. The row goes to the chat `first` as this comes.
-fn needs_you(look: Look, first: Option<String>) -> El {
+/// "Needs you", with a dot, as wide as its words. The row goes to the button `first` as this comes.
+pub(super) fn needs_you(look: Look, first: Option<String>) -> El {
     let c = &look.t.colors;
     let out = row()
         .key("needs")
@@ -108,10 +120,10 @@ fn needs_you(look: Look, first: Option<String>) -> El {
         .fill(c.warning.alpha(0.10))
         .child(el().size(6.0, 6.0).radius(3.0).fill(c.warning))
         .child(text("Needs you").font(look.small(500.0)).color(c.warning).single_line());
-    let Some(chat) = first else { return out };
+    let Some(button) = first else { return out };
     out.on_mount(move |_: &mut State, tx: &mut rune::Tx| {
         tx.instant();
-        tx.scroll_into_view_in(ROW, button_key(&chat));
+        tx.scroll_into_view_in(ROW, button.clone());
     })
 }
 
@@ -121,7 +133,7 @@ fn button(s: &State, look: Look, member: &CrewMemberView, seat: &Seat<'_>, first
     let c = &look.t.colors;
     let words = words(s, member, seat);
     let (state, lead) = if s.chat_waiting(seat.chat) > 0 {
-        (", needs you", needs_you(look, first.then(|| seat.chat.to_owned())))
+        (", needs you", needs_you(look, first.then(|| button_key(seat.chat))))
     } else if s.busy_in(seat.chat) {
         (", working", talk::spinner(look))
     } else {
@@ -129,7 +141,16 @@ fn button(s: &State, look: Look, member: &CrewMemberView, seat: &Seat<'_>, first
         ("", icon(glyph, 14.0).color(c.muted_foreground).a11y_hidden())
     };
     let chat = seat.chat.to_owned();
-    // The drawing is lower than what a finger can hit.
+    let label = format!("{words}{state}. Open to read");
+    let words = text(words).font(look.small(400.0)).color(c.secondary_foreground).single_line();
+    pill(look, button_key(seat.chat), label, lead, words).on_press(move |s: &mut State| {
+        s.open_chat_in_place(&chat);
+    })
+}
+
+/// A button of the row. The drawing is lower than what a finger can hit.
+pub(super) fn pill(look: Look, key: String, label: String, lead: El, words: El) -> El {
+    let c = &look.t.colors;
     let face = row()
         .h(if look.phone { 32.0 } else { 24.0 })
         .px(GAP)
@@ -138,11 +159,11 @@ fn button(s: &State, look: Look, member: &CrewMemberView, seat: &Seat<'_>, first
         .radius(8.0)
         .fill(c.muted)
         .child(lead)
-        .child(text(words.clone()).font(look.small(400.0)).color(c.secondary_foreground).single_line());
+        .child(words);
     row()
-        .key(button_key(seat.chat))
+        .key(key)
         .role("button")
-        .label(format!("{words}{state}. Open to read"))
+        .label(label)
         .focusable(true)
         .focus_ring(2.0, -2.0, c.focus_ring)
         .radius(8.0)
@@ -152,20 +173,24 @@ fn button(s: &State, look: Look, member: &CrewMemberView, seat: &Seat<'_>, first
         .shrink_by(0.0)
         .items_center()
         .child(face)
-        .on_press(move |s: &mut State| {
-            s.open_chat_in_place(&chat);
-        })
 }
 
-/// None for a teammate without such a chat.
+/// None for a teammate without such a chat, and while the talk shows the card of each job.
 fn view(s: &State, look: Look, member: &CrewMemberView, edge: f32) -> Option<El> {
     let chats = chats(s, member);
     let first = chats.iter().find(|seat| s.chat_waiting(seat.chat) > 0).map(|seat| seat.chat);
-    (!chats.is_empty()).then(|| {
+    let buttons = chats.iter().map(|seat| button(s, look, member, seat, first == Some(seat.chat)));
+    // The jobs stand last: one that comes or goes moves no other button.
+    let jobs = member.chat_id.as_deref().map(|chat| works_group::buttons(s, look, chat, first.is_some())).unwrap_or_default();
+    strip(look, format!("Other work of {}", member.name), buttons.chain(jobs).collect(), edge)
+}
+
+fn strip(look: Look, label: String, buttons: Vec<El>, edge: f32) -> Option<El> {
+    (!buttons.is_empty()).then(|| {
         row()
             .key(ROW)
             .role("group")
-            .label(format!("Other work of {}", member.name))
+            .label(label)
             .w_full()
             .h(height(look.phone))
             .shrink_by(0.0)
@@ -175,14 +200,30 @@ fn view(s: &State, look: Look, member: &CrewMemberView, edge: f32) -> Option<El>
             .scroll_x()
             .scroll_x_wheel(true)
             .scroll_edge_fade(16.0)
-            .children(chats.iter().map(|seat| button(s, look, member, seat, first == Some(seat.chat))))
+            .children(buttons)
     })
 }
 
 /// Under the bar of a teammate's own chat, in Crew.
 pub(super) fn under_bar(s: &State, t: &'static Tokens, member: &CrewMemberView, phone: bool) -> Option<El> {
-    let row = view(s, Look { t, phone }, member, if phone { GAP } else { 16.0 })?;
-    Some(col().key("crew-other-work-strip").w_full().shrink_by(0.0).border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border).child(row))
+    view(s, Look { t, phone }, member, bar_edge(phone)).map(|row| over_talk(t, row))
+}
+
+/// Under the bar of a group's page, in Crew and in Code.
+pub(super) fn over_group(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: bool) -> Option<El> {
+    // A teammate's chat says so itself. The talk under the row scrolls by the height this gives it.
+    s.session.chat.motion.observe_phone(phone);
+    let look = Look { t, phone };
+    let jobs = works_group::buttons(s, look, &crew_rooms::scope(&group.id), false);
+    strip(look, format!("Work in {}", group.name), jobs, bar_edge(phone)).map(|row| over_talk(t, row))
+}
+
+fn bar_edge(phone: bool) -> f32 {
+    if phone { GAP } else { 16.0 }
+}
+
+fn over_talk(t: &'static Tokens, row: El) -> El {
+    col().key("crew-other-work-strip").w_full().shrink_by(0.0).border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border).child(row)
 }
 
 /// Under the card of a teammate's own chat, in Code.

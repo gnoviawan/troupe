@@ -10,6 +10,7 @@ use model::crew_requests::ApprovalRequest;
 use model::crew_room_words;
 use model::crew_rooms::Turn;
 use model::crew_routines::RoutineRun;
+use model::crew_works_told::Stand;
 use rune::{Color, El, Icon, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -70,6 +71,8 @@ enum Go {
     Routine(String),
     /// A group, at one of its turns.
     Group(String, String),
+    /// The card of a job.
+    Job(String),
 }
 
 impl Go {
@@ -94,6 +97,7 @@ impl Go {
             What::Handed(handed) => Go::hand_off(s, handed.first()),
             What::Capped(capped) => Go::hand_off(s, capped.turn),
             What::NotDone(turn) => Go::hand_off(s, turn),
+            What::Job(work, _) => s.way_to_chat(&work.chat_id).map(|_| Go::Job(work.id.clone())),
         }
     }
 
@@ -134,6 +138,7 @@ impl Go {
                 s.open_group_here(id);
                 s.jump_to_turn(Some(turn.clone()));
             }
+            Go::Job(id) => s.open_job(id),
         }
     }
 }
@@ -285,7 +290,7 @@ fn button(s: &State, t: &'static Tokens, entry: &Row, title: &str, phone: bool) 
             .key(format!("crew-activity-do-{}", key(entry)))
     };
     match entry.what {
-        What::Waiting(_) => {
+        What::Waiting(_) | What::Job(_, Stand::NeedsYou) => {
             let go = Go::of(s, entry)?;
             Some(build("Look").on_press(move |s: &mut State| go.run(s)))
         }
@@ -332,14 +337,15 @@ fn face(s: &State, t: &'static Tokens, entry: &Row) -> El {
 fn glyph(t: &Tokens, entry: &Row) -> (&'static Icon, Color) {
     let c = &t.colors;
     match entry.what {
-        What::Waiting(_) => (&i::HAND, c.warning),
+        What::Waiting(_) | What::Job(_, Stand::NeedsYou) => (&i::HAND, c.warning),
         What::Auto(_) => (&i::SEND, c.muted_foreground),
         What::Answered(r) if r.allowed() => (&i::CIRCLE_CHECK, c.muted_foreground),
         What::Answered(_) => (&i::CIRCLE_MINUS, c.muted_foreground),
         What::Expired(_) | What::Skipped(_) => (&i::CLOCK, c.muted_foreground),
-        What::Stopped(_) => (&i::CIRCLE_MINUS, c.muted_foreground),
+        What::Stopped(_) | What::Job(_, Stand::Left) => (&i::CIRCLE_MINUS, c.muted_foreground),
         What::Failed(_) | What::NotDone(_) => (&i::XCIRCLE, c.destructive),
-        What::Done(_) => (&i::CIRCLE_CHECK, c.muted_foreground),
+        What::Done(_) | What::Job(_, Stand::Done) => (&i::CIRCLE_CHECK, c.muted_foreground),
+        What::Job(..) => (&i::LIST_CHECKS, c.muted_foreground),
         What::Handed(_) | What::Capped(_) => (&i::ARROW_RIGHT_LEFT, c.muted_foreground),
     }
 }
@@ -357,6 +363,7 @@ fn who<'a>(s: &'a State, entry: &Row) -> Option<&'a CrewMemberView> {
         What::Handed(handed) => handed.first().from_member_id.as_deref().and_then(named),
         What::Capped(capped) => named(&capped.turn.member_id),
         What::NotDone(turn) => named(&turn.member_id),
+        What::Job(work, _) => named(&work.member_id),
     }
 }
 
@@ -398,6 +405,9 @@ fn detail(s: &State, entry: &Row, name: &str) -> (String, bool) {
             let group = turn.group_id.as_deref().and_then(|id| s.group_named(id));
             let why = s.failure_words(turn);
             (placed(group.map(|group| group.name.as_str()), why.trim_end_matches('.')), false)
+        }
+        What::Job(work, _) => {
+            (s.job_now(work).map(|job| placed(job.group.map(|group| group.name.as_str()), &job.line(s))).unwrap_or_default(), false)
         }
     }
 }

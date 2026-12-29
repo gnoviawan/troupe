@@ -474,6 +474,30 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_rule_offers" => super::crew_offers::handle_crew_offers(id, &req.type_, &req.payload, env),
         "crew_rule_offer_answer" => super::crew_offers::handle_crew_offers(id, &req.type_, &req.payload, env),
         "crew_done_alone" => super::crew_offers::handle_crew_offers(id, &req.type_, &req.payload, env),
+        "crew_skill_get" => {
+            super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
+        }
+        "crew_skill_write" => {
+            super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
+        }
+        "crew_skill_set" => {
+            super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
+        }
+        "crew_skill_answer" => {
+            super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
+        }
+        "crew_skill_undo" => {
+            super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
+        }
+        "crew_skill_file" => {
+            super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
+        }
+        "crew_skill_give" => {
+            super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
+        }
+        "crew_skill_delete" => {
+            super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
+        }
         "crew_routines" => {
             super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
         }
@@ -542,6 +566,9 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_member_memory_add" => {
             handle_crew_member_memory(id, &req.type_, &req.payload).await
         }
+        "crew_member_memory_everywhere" => {
+            handle_crew_member_memory(id, &req.type_, &req.payload).await
+        }
         "crew_member_memory_remove" => {
             handle_crew_member_memory(id, &req.type_, &req.payload).await
         }
@@ -561,6 +588,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_turn_stop" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_turn_retry" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_turn_continue" => super::crew_rooms::handle_crew_rooms(id, &req),
+        "crew_work_answer" => super::crew_works::handle_crew_work_answer(id, &req),
         "crew_handoffs" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_set_paused" => handle_crew_set_paused(id, &req.payload),
         "crew_member_open_chat" => handle_crew_member_open_chat(id, &req.payload, acp).await,

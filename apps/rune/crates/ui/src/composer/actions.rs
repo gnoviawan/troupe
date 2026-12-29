@@ -6,6 +6,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use super::controls::CHIP_OPEN;
+use super::skills;
 use super::view::{Hooks, Place, Spec, TOOLS_CLOSE, TOOLS_HOVER, tool_icon, waits};
 use crate::overlay::{Menu, MenuItem, Placement};
 use crate::pointer::TOUCH_TARGET;
@@ -67,7 +68,7 @@ pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Ho
     // `text-muted-foreground hover:text-foreground` on the ghost's wash. A closed session keeps the
     // button (and its menu's attach rows) and only drops it from the tab order.
     let add = |side: f32, reach: f32, glyph: f32| {
-        let label = if spec.talk.is_some() { "Add files or photos" } else { "Add to chat" };
+        let label = if spec.talk.is_some() && !spec.skills.any { "Add files or photos" } else { "Add to chat" };
         let button = Button::icon_only(&i::PLUS, label, ButtonSize::IconSm)
             .variant(ButtonVariant::Ghost)
             // It keeps its place while the chat takes nothing.
@@ -90,7 +91,10 @@ pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Ho
         let sheet = hooks.add_sheet.clone();
         return add(36.0, TOUCH_TARGET, 20.0).on_press(move |s: &mut S, tx: &mut rune::Tx| sheet(s, tx));
     }
-    // A teammate is given files. The menu's other rows are Code's.
+    // A teammate is given files, and skills to use. The menu's other rows are Code's.
+    if spec.talk.is_some() && spec.skills.any {
+        return skills::add_menu(t, &spec.key, spec.add_open, &spec.skills, &hooks.into(), add(32.0, 32.0, 18.0), layer);
+    }
     if spec.talk.is_some() {
         let pick = hooks.add.clone();
         return add(32.0, 32.0, 18.0).help("Add files or photos").on_press(move |s: &mut S, tx: &mut Tx| pick(s, "attach", tx));
@@ -120,7 +124,7 @@ pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Ho
         );
     }
     let close = hooks.add_menu.clone();
-    Menu::new(format!("{}-add-menu", spec.key))
+    let menu = Menu::new(format!("{}-add-menu", spec.key))
         .name("Add to chat")
         .width(256.0)
         .panel()
@@ -141,7 +145,10 @@ pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Ho
                 .on_select_tx(pick("tools"))
                 // The pointer opens it without taking focus into it, as Radix's `SubTrigger`.
                 .on_hover_open(pick(TOOLS_HOVER)),
-        )
+        );
+    skills::item(&spec.key, &spec.skills, &hooks.add)
+        .into_iter()
+        .fold(menu, Menu::item)
         .open(spec.add_open)
         .on_close(move |s: &mut S| close(s, false))
         .build(t, layer, trigger)

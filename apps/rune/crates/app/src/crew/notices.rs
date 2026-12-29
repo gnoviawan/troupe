@@ -71,9 +71,9 @@ impl State {
         self.crew_lists_requests() || (self.window_watched() && on_screen())
     }
 
-    /// The user is looking at the list of waiting requests: Today, or Crew's page in Code. That
+    /// The user is looking at the list of what waits for them: Today, or Crew's page in Code. That
     /// page has no list before the crew loads, and Today has none under the people Nina suggests.
-    fn crew_lists_requests(&self) -> bool {
+    pub(super) fn crew_lists_requests(&self) -> bool {
         let home = || {
             self.code_home_on()
                 && self.crew.code_rail_visible()

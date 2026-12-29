@@ -7,7 +7,7 @@ use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, WsError, WsRequestType, WsWatchName};
 
-use crate::crew::about_state::AboutTab;
+use crate::crew::about_state::{AboutTab, MemoryStatus};
 use crate::crew::{group_silent_scene, remembered_change as change};
 use crate::crew_about_tests::about;
 use crate::crew_groups_tests::{live, page, says, tells};
@@ -222,6 +222,7 @@ fn memory_says_where_a_note_comes_from_and_opens_that_answer() {
         assert!(says(&rt, "From Shop team, yesterday"));
         assert!(tells(&rt, "Added by you, "));
         assert!(!present(&rt, "crew-memory-from-note-2"), "nobody knows which of two chats wrote it");
+        assert!(!present(&rt, "crew-memory-everywhere-note-0"), "an older computer keeps no note to a group");
         tap(&mut rt, "crew-memory-from-note-0");
         assert_eq!(page(&rt.state), Some("shop-team"));
     }
@@ -253,6 +254,104 @@ fn an_origin_that_is_gone_is_named_and_opens_nothing() {
     assert!(says(&rt, "From a group that is gone, yesterday"));
     tap(&mut rt, "crew-memory-from-note-0");
     assert!(matches!(rt.state.crew.crew_page, CrewPage::Member { .. }));
+}
+
+#[test]
+fn a_note_of_a_group_that_keeps_to_itself_says_where_it_counts() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(crew::group_remembered_kept_scene, size);
+        assert!(says(&rt, "Remembered: “We roast on Thursday” · only for Shop team"));
+        assert!(says(&rt, "Remembered 2 things · only for Shop team"));
+        assert!(says(&rt, "Remembered: “The rent is due on the 5th”"), "the line over it said it for both");
+        // The person made one of them count everywhere.
+        let of = json!({"memberId": "bima", "text": "The rent is due on the 5th"});
+        rt.update_if(|s, _| {
+            delta(s, &[change("c3", 9, "crew-bima", "crew-t-bima", &of)]);
+            true
+        });
+        redraw(&mut rt);
+        assert!(says(&rt, "Remembered 2 things") && says(&rt, "Remembered: “The rent is due on the 5th”"));
+        assert!(says(&rt, "Remembered: “Invoices go out on Fridays” · only for Shop team"));
+    }
+}
+
+#[test]
+fn memory_says_where_a_note_counts_and_can_let_it_count_everywhere() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(crew::memory_kept_scene, size);
+        assert!(says(&rt, "Only for Shop team, yesterday"));
+        assert!(tells(&rt, "From a group that is gone, ") && tells(&rt, " · used nowhere"));
+        assert!(!present(&rt, "crew-memory-everywhere-note-1"), "the person's own note counts everywhere");
+        assert!(present(&rt, "crew-memory-everywhere-note-2") && present(&rt, "crew-memory-remove-note-2"));
+        let button = rect(&rt, "crew-memory-everywhere-note-0");
+        assert!(button[0] + button[2] <= rect(&rt, "crew-memory-remove-note-0")[0], "clear of the cross");
+
+        tap(&mut rt, "crew-memory-everywhere-note-0");
+        tap(&mut rt, "crew-memory-everywhere-note-0");
+        let sent = calls(&rt.state, "crew_member_memory_everywhere");
+        assert_eq!(sent.len(), 1, "one press, one request");
+        assert_eq!(sent[0].1, json!({"memberId": "mia", "noteId": "note-0", "text": "The shop closes at 17:00 on Friday."}));
+        assert!(says(&rt, "Only for Shop team, yesterday"), "until the computer did it");
+
+        let at = crate::ids::now_ms() as i64 - 24 * 60 * 60 * 1000;
+        let from = json!({"by": "member", "at": at, "chatId": "shop-mia", "place": {"kind": "group", "id": "shop-team"}});
+        let notes = json!([{"id": "note-0", "text": "The shop closes at 17:00 on Friday.", "from": from}]);
+        rt.update_if(|s, _| {
+            answer(s, "crew_member_memory_everywhere", Ok(json!({"notes": notes, "file": "MEMORY.md", "truncated": false})));
+            true
+        });
+        redraw(&mut rt);
+        assert!(says(&rt, "From Shop team, yesterday") && !present(&rt, "crew-memory-everywhere-note-0"));
+    }
+}
+
+/// Beside the words there is no room for them on a phone.
+#[test]
+fn on_a_phone_use_everywhere_stands_under_the_words() {
+    for width in [320.0, 390.0] {
+        let rt = drawn(crew::memory_kept_scene, (width, PHONE.1));
+        for note in ["note-0", "note-2"] {
+            let words = rect(&rt, &format!("crew-memory-from-{note}"));
+            let button = rect(&rt, &format!("crew-memory-everywhere-{note}"));
+            assert!(button[1] >= words[1] + words[3], "{note} at {width}");
+            assert!((button[0] + 16.0 - words[0]).abs() < 1.0, "it begins where the words do");
+            assert!(button[3] >= 44.0 && words[0] + words[2] <= rect(&rt, &format!("crew-memory-remove-{note}"))[0]);
+        }
+        assert!(rect(&rt, "crew-memory-from-note-2")[3] <= 60.0, "no column of four lines");
+    }
+    let rt = drawn(crew::memory_kept_scene, DESKTOP);
+    let (words, button) = (rect(&rt, "crew-memory-from-note-0"), rect(&rt, "crew-memory-everywhere-note-0"));
+    assert!(button[0] >= words[0] + words[2], "a desktop has room for both");
+}
+
+/// Of a list that is too long the host changes no line, but this changes none.
+#[test]
+fn a_note_in_a_list_that_is_too_long_can_count_everywhere() {
+    fn too_long(s: &mut State) {
+        crew::memory_kept_scene(s);
+        let MemoryStatus::Ready(view) = &mut s.crew_ui.memory.status else { panic!("the notes") };
+        view.truncated = true;
+    }
+    let mut rt = drawn(too_long, DESKTOP);
+    tap(&mut rt, "crew-memory-remove-note-0");
+    assert!(calls(&rt.state, "crew_member_memory_remove").is_empty());
+    tap(&mut rt, "crew-memory-everywhere-note-0");
+    assert_eq!(calls(&rt.state, "crew_member_memory_everywhere").len(), 1);
+}
+
+#[test]
+fn a_note_that_could_not_be_made_to_count_everywhere_stays_and_the_page_says_so() {
+    let mut rt = drawn(crew::memory_kept_scene, DESKTOP);
+    let reads = |rt: &Runtime<State>| calls(&rt.state, "crew_member_memory").len();
+    let before = reads(&rt);
+    tap(&mut rt, "crew-memory-everywhere-note-0");
+    rt.update_if(|s, _| {
+        answer(s, "crew_member_memory_everywhere", Err(("CREW_NOTE_CHANGED", "the note is gone or was changed since")));
+        true
+    });
+    redraw(&mut rt);
+    assert!(says(&rt, "Only for Shop team, yesterday") && says(&rt, GONE));
+    assert_eq!(reads(&rt), before + 1, "the list may be an old one, so it is read again");
 }
 
 /// Mia's Memory with one note, on a live link.
@@ -291,6 +390,6 @@ fn a_removed_note_goes_back_to_its_place_when_the_host_can() {
     assert!(calls(&s, "crew_member_memory_add").is_empty());
 
     answer(&mut s, "crew_remembered_set", Err(("CREW_NOTE_CHANGED", "")));
-    let offered = s.toasts.visible().iter().any(|t| t.action.as_deref() == Some("Undo"));
+    let offered = s.toasts.visible().iter().any(|t| t.action.is_some());
     assert!(!offered, "a second try would fail the same way");
 }

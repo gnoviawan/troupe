@@ -107,8 +107,8 @@ pub(super) struct Said<'a> {
     pub words: &'a str,
 }
 
-/// The icon of Copy, across.
-const GLYPH: f32 = 14.0;
+/// The icon of Copy, and of a press beside it, across.
+pub(super) const GLYPH: f32 = 14.0;
 /// The height of Copy on a phone.
 pub(super) const COPY_PHONE: f32 = 44.0;
 
@@ -120,13 +120,27 @@ pub(super) fn copy(s: &State, look: Look, said: Said<'_>) -> El {
     let copied = s.session.chat.copy_ticks.get(&key).is_some_and(|until| *until > s.now);
     let (glyph, state, ink) = if copied { (&i::CHECK, "copied", c.success) } else { (&i::COPY, "copy", c.muted_foreground) };
     let label = if copied { "Copied" } else { "Copy" };
-    let side = if look.phone { COPY_PHONE } else { 28.0 };
     let words = said.words.to_owned();
-    let button = row()
-        .key(format!("crew-copy-{}", said.id))
+    let icon = icon_swap(glyph, state, GLYPH, ink);
+    let button = quiet_icon(look, format!("crew-copy-{}", said.id), label, icon).on_press(move |s: &mut State, tx: &mut rune::Tx| {
+        let copy = crate::chat_view::on_copy();
+        copy(s, &key, words.clone(), tx);
+    });
+    let rest = if copied || look.phone { 1.0 } else { 0.0 };
+    let out = row().shrink_by(0.0).group_opacity(rest, 1.0).child(button);
+    // On a phone it stands under the words: its glyph starts where they do, not its box.
+    if look.phone { out.ml((GLYPH - COPY_PHONE) / 2.0) } else { out }
+}
+
+/// A press that is only an icon, in the line with the name.
+pub(super) fn quiet_icon(look: Look, key: String, label: &str, icon: El) -> El {
+    let c = &look.t.colors;
+    let side = if look.phone { COPY_PHONE } else { 28.0 };
+    row()
+        .key(key)
         .role("button")
-        .label(label)
-        .help(label)
+        .label(label.to_owned())
+        .help(label.to_owned())
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .size(side, side)
@@ -134,15 +148,7 @@ pub(super) fn copy(s: &State, look: Look, said: Said<'_>) -> El {
         .justify_center()
         .radius(6.0)
         .hover(c.row_hover)
-        .child(icon_swap(glyph, state, GLYPH, ink).a11y_hidden())
-        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
-            let copy = crate::chat_view::on_copy();
-            copy(s, &key, words.clone(), tx);
-        });
-    let rest = if copied || look.phone { 1.0 } else { 0.0 };
-    let out = row().shrink_by(0.0).group_opacity(rest, 1.0).child(button);
-    // On a phone it stands under the words: its glyph starts where they do, not its box.
-    if look.phone { out.ml((GLYPH - side) / 2.0) } else { out }
+        .child(icon.a11y_hidden())
 }
 
 /// A ghost button that begins a line. Its words start where those over it do, not its box: it goes

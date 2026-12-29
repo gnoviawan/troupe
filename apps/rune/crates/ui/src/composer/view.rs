@@ -46,8 +46,8 @@ pub(super) type OnKey<S> = Rc<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;
 type OnPaste<S> = Rc<dyn Fn(&mut S, &ClipboardContent, &mut Tx) -> bool>;
 type OnPick<S> = Rc<dyn Fn(&mut S, &Item, &mut Tx)>;
 type OnIndex<S> = Rc<dyn Fn(&mut S, usize)>;
-type OnFlag<S> = Rc<dyn Fn(&mut S, bool)>;
-type OnAdd<S> = Rc<dyn Fn(&mut S, &str, &mut Tx)>;
+pub type OnFlag<S> = Rc<dyn Fn(&mut S, bool)>;
+pub type OnAdd<S> = Rc<dyn Fn(&mut S, &str, &mut Tx)>;
 type OnWidth<S> = Rc<dyn Fn(&mut S, f32, &mut Tx)>;
 pub type OnAttachment<S> = Rc<dyn Fn(&mut S, AttachAct)>;
 
@@ -93,7 +93,7 @@ pub struct Hooks<S> {
     pub add_sheet: Act<S>,
     /// An add-menu row: `@`, `/`, a tool id, or `attach`; `tools` opens the Troupe tools
     /// submenu with focus in it, [`TOOLS_HOVER`] opens it under the pointer, [`TOOLS_CLOSE`]
-    /// closes it.
+    /// closes it. The words of [`super::skills`] do so for its submenu.
     pub add: OnAdd<S>,
     /// The agent chip: open its menu (true) or close it.
     pub agent: OnFlag<S>,
@@ -221,6 +221,8 @@ pub struct Spec<'a> {
     pub menu_in_page: bool,
     pub add_open: bool,
     pub tools_open: bool,
+    /// What the teammate that gets the words knows how to do. Empty for everybody else.
+    pub skills: super::skills::Skills,
     /// The shared-element id the tray flies under: the launcher's composer and the chat it
     /// starts carry the same one, so the card moves from the start block to the chat's dock.
     pub matched: Option<String>,

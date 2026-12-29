@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::acp::types::ChatMessage;
-use model::crew::CrewMemberView;
+use model::crew::{CrewMemberView, MemoryNote};
 use model::crew_places::Place;
 use model::crew_posts::turn_id;
 use model::crew_remembered::{self as notes, Remembered};
@@ -13,7 +13,7 @@ use model::crew_rooms::Turn;
 use rune::{El, Span, col, icon, row, text};
 use serde_json::{Value, json};
 use theme::icons as i;
-use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewRemembered, DeviceAccess, WsError, WsRequestType, WsWatchName};
+use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewRemembered, CrewRememberedKind as Kind, DeviceAccess, WsError, WsRequestType, WsWatchName};
 use ui::markdown::Noted;
 use ui::{Button, ButtonSize, ButtonVariant};
 
@@ -22,14 +22,16 @@ use super::group_transcript::Page;
 use super::local_time;
 use super::members::Call;
 use super::talk::Look;
+use super::works_group::Spot;
 use crate::State;
 use crate::sync::Pending;
 
 /// The host left the note as it is: it is not what the change made of it any more.
 pub(super) const NOTE_CHANGED: &str = "CREW_NOTE_CHANGED";
-const GONE: &str = "That note is gone or was changed since, so nothing was done.";
-/// The words of a line start here, right of its icon.
-const INDENT: f32 = 20.0;
+pub(super) const GONE: &str = "That note is gone or was changed since, so nothing was done.";
+/// The words of a line start here, and those under it: its icon, and the gap of 2 after that.
+pub(super) const INDENT: f32 = 22.0;
+const IN_NOTES: &str = "What changed in the notes";
 
 #[derive(Default)]
 pub(crate) struct RememberedUi {
@@ -132,12 +134,20 @@ impl State {
     }
 }
 
-/// What the turn with the chat's own id `turn` left behind, for under its answer: a routine it
-/// suggested, which waits for the person, then what it left in the notes. None when it left nothing.
-fn under(s: &State, look: Look, chat: &str, turn: &str, placed: impl Fn(&str) -> bool) -> Option<El> {
+/// What the turn with the chat's own id `turn` left behind, for under its answer: the job it goes on
+/// with, a routine or a skill it suggested, what the teammate learned to do, then what it left in the
+/// notes. None when it left nothing. One question at a time: the suggestions wait until the job is
+/// over. `folds` is whether the page folds the earlier rounds of a job away.
+fn under(s: &State, look: Look, chat: &str, turn: &str, spot: Spot<'_>, folds: bool, placed: impl Fn(&str) -> bool) -> Option<El> {
     let noted = in_notes(s, look, chat, turn, &placed);
-    let Some(suggested) = super::suggested::under(s, look, chat, turn, placed) else { return noted };
-    Some(col().key(format!("crew-left-{chat}-{turn}")).w_full().gap(6.0).child(suggested).children(noted))
+    let works = super::works_card::under(s, look, chat, turn, spot, folds);
+    let learned = super::learned::under(s, look, chat, turn, &placed);
+    let asks = s.works_here(chat, turn, spot.group()).any(|work| !model::crew_works::is_over(work));
+    let suggested = if asks { None } else { super::suggested::under(s, look, chat, turn, &placed) };
+    let skills = if asks { None } else { super::skill_offer::under(s, look, chat, turn, placed) };
+    let left: Vec<El> = [works, suggested, skills, learned, noted].into_iter().flatten().collect();
+    // One alone has the column too: what indents it is no space inside a card.
+    (!left.is_empty()).then(|| col().key(format!("crew-left-{chat}-{turn}")).w_full().gap(6.0).children(left))
 }
 
 /// What a turn left in the notes.
@@ -147,42 +157,49 @@ fn in_notes(s: &State, look: Look, chat: &str, turn: &str, placed: impl Fn(&str)
     let key = format!("crew-remembered-{chat}-{turn}");
     let toggled = s.session.chat.reader.is_tool_open(&key);
     if more.is_empty() {
-        let arrow = notes::has_more(first).then(|| arrow(look, key.clone(), toggled));
-        return Some(change(s, look, first, toggled, true, arrow).key(key));
+        let arrow = notes::has_more(first).then(|| arrow(look, IN_NOTES, key.clone(), toggled));
+        return Some(change(s, look, first, toggled, true, kept_words(s, &first.only_in), arrow).key(key));
     }
     // What may be a password is not behind a press.
     let open = toggled != first.secret;
+    // What holds for all that is in the notes now is said once.
+    let there = changes.iter().filter(|change| change.kind == Kind::Changed || change.undone == (change.kind == Kind::Removed));
+    let mut kept: Vec<Option<String>> = there.map(|change| kept_words(s, &change.only_in)).collect();
+    kept.dedup();
+    let all = if let [all] = kept.as_slice() { all.clone() } else { None };
     let line = row()
         .w_full()
         .gap(2.0)
         .items_start()
-        .child(mark(look))
-        .child(words(look, notes::several_words(&changes)))
-        .child(arrow(look, key.clone(), open));
+        .child(mark(look, &i::BRAIN))
+        .child(words(look, with(notes::several_words(&changes), all.as_deref())))
+        .child(arrow(look, IN_NOTES, key.clone(), open));
     let list = open.then(|| {
-        let rows: Vec<El> = changes.iter().map(|one| change(s, look, one, true, false, None).role("listitem")).collect();
-        col().key("list").role("list").label("What changed in the notes").w_full().pl(INDENT).children(rows)
+        let kept = |one: &CrewRemembered| kept_words(s, &one.only_in).filter(|_| all.is_none());
+        let rows: Vec<El> = changes.iter().map(|one| change(s, look, one, true, false, kept(one), None).role("listitem")).collect();
+        col().key("list").role("list").label(IN_NOTES).w_full().pl(INDENT).children(rows)
     });
     Some(col().key(key).w_full().child(line).children(list))
 }
 
-fn side(look: Look) -> f32 {
+/// How high a line and its buttons are.
+pub(super) fn side(look: Look) -> f32 {
     if look.phone { 44.0 } else { 28.0 }
 }
 
-fn mark(look: Look) -> El {
-    let glyph = icon(&i::BRAIN, 14.0).color(look.t.colors.muted_foreground).a11y_hidden();
-    row().shrink_by(0.0).w(INDENT).min_h(side(look)).items_center().child(glyph)
+pub(super) fn mark(look: Look, glyph: &'static rune::Icon) -> El {
+    let glyph = icon(glyph, 14.0).color(look.t.colors.muted_foreground).a11y_hidden();
+    row().shrink_by(0.0).w(INDENT - 2.0).min_h(side(look)).items_center().child(glyph)
 }
 
-fn words(look: Look, words: String) -> El {
+pub(super) fn words(look: Look, words: String) -> El {
     let words = text(words).font(look.small(400.0)).color(look.t.colors.muted_foreground).wrap_anywhere().min_w(0.0).shrink();
     row().min_w(0.0).shrink().min_h(side(look)).items_center().child(words.role("status"))
 }
 
-fn arrow(look: Look, key: String, open: bool) -> El {
+pub(super) fn arrow(look: Look, label: &str, key: String, open: bool) -> El {
     let glyph = if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT };
-    Button::icon_only(glyph, "What changed in the notes", ButtonSize::IconXs)
+    Button::icon_only(glyph, label, ButtonSize::IconXs)
         .variant(ButtonVariant::Ghost)
         .rest_ink(look.t.colors.muted_foreground)
         .side(side(look))
@@ -193,8 +210,22 @@ fn arrow(look: Look, key: String, open: bool) -> El {
         .on_press(move |s: &mut State| s.session.chat.reader.toggle_tool(&key))
 }
 
-/// One change with its Undo. `whole` shows every word of it.
-fn change(s: &State, look: Look, change: &CrewRemembered, whole: bool, marked: bool, arrow: Option<El>) -> El {
+/// Where a note counts that the groups `only_in` keep to themselves. None when it counts everywhere.
+pub(super) fn kept_words(s: &State, only_in: &[String]) -> Option<String> {
+    let names: Vec<Option<&str>> = only_in.iter().map(|id| s.group_named(id).map(|group| group.name.as_str())).collect();
+    notes::kept_words(&names)
+}
+
+pub(super) fn with(said: String, kept: Option<&str>) -> String {
+    match kept {
+        Some(kept) => format!("{said} \u{b7} {kept}"),
+        None => said,
+    }
+}
+
+/// One change with its Undo. `whole` shows every word of it, and `kept` is where the note counts when
+/// that is not everywhere.
+fn change(s: &State, look: Look, change: &CrewRemembered, whole: bool, marked: bool, kept: Option<String>, arrow: Option<El>) -> El {
     let c = &look.t.colors;
     let ui = &s.crew_ui.remembered;
     let gone = ui.gone.get(&change.id) == Some(&change.rev);
@@ -217,8 +248,8 @@ fn change(s: &State, look: Look, change: &CrewRemembered, whole: bool, marked: b
         .w_full()
         .gap(2.0)
         .items_start()
-        .children(marked.then(|| mark(look)))
-        .child(words(look, said))
+        .children(marked.then(|| mark(look, &i::BRAIN)))
+        .child(words(look, with(said, kept.as_deref())))
         .children(undo)
         .children(arrow);
     let other = notes::other(change).filter(|_| whole && !change.secret).map(|other| format!("It was \u{201c}{other}\u{201d}."));
@@ -229,12 +260,12 @@ fn change(s: &State, look: Look, change: &CrewRemembered, whole: bool, marked: b
     col().key(format!("crew-remembered-one-{}", change.id)).w_full().child(line).children(under.collect::<Vec<_>>())
 }
 
-fn has_turn(messages: &[ChatMessage], turn: &str) -> bool {
+pub(super) fn has_turn(messages: &[ChatMessage], turn: &str) -> bool {
     messages.iter().any(|message| turn_id(&message.id).as_deref() == Some(turn))
 }
 
 /// Whether the agent took this message into the turn that ran, whose answer goes on.
-fn steered(message: &ChatMessage) -> bool {
+pub(super) fn steered(message: &ChatMessage) -> bool {
     message.rest.get("steered").and_then(Value::as_bool) == Some(true)
 }
 
@@ -269,20 +300,23 @@ impl<'a> Told<'a> {
     }
 
     fn line(&self, turn: &str) -> Option<El> {
-        let line = under(self.s, self.look, self.chat, turn, |id| has_turn(self.messages, id))?;
+        let folds = !self.s.crew.detailed && !self.s.crew.only_to_read(self.chat);
+        let spot = Spot::chat(self.s, self.chat);
+        let line = under(self.s, self.look, self.chat, turn, spot, folds, |id| has_turn(self.messages, id))?;
         Some(line.pl(if self.look.phone { 0.0 } else { super::transcript::FACE + 12.0 }))
     }
 }
 
 /// The entry of a group that the chat's turn `turn` is.
-fn entry(turn: &str) -> Option<&str> {
+pub(super) fn entry(turn: &str) -> Option<&str> {
     turn.strip_prefix("crew-")
 }
 
 /// The line under a teammate's answer in a group.
 pub(super) fn in_group(p: &Page, turn: &Turn) -> Option<El> {
     let (chat, own) = turn.chat_id.as_deref().zip(turn.chat_turn_id.as_deref())?;
-    under(p.s, p.look(), chat, own, |id| entry(id).is_some_and(|id| p.room.room.turn(id).is_some()))
+    let placed = |id: &str| entry(id).is_some_and(|id| p.room.room.turn(id).is_some());
+    under(p.s, p.look(), chat, own, Spot::Group(p), !p.detailed(), placed)
 }
 
 impl State {
@@ -300,7 +334,8 @@ pub(crate) fn member_noted(s: &State, session: Option<&str>) -> Option<Noted<Sta
     s.crew_chat_member(&session)?;
     Some(std::rc::Rc::new(move |s: &State, t: &'static theme::Tokens, asked: &str, phone: bool| {
         let messages = s.session.chat.acp.messages.get(&session).map_or(&[][..], Vec::as_slice);
-        under(s, Look { t, phone }, &session, &turn_id(asked)?, |id| has_turn(messages, id))
+        let (spot, folds) = (Spot::chat(s, &session), !s.crew.only_to_read(&session));
+        under(s, Look { t, phone }, &session, &turn_id(asked)?, spot, folds, |id| has_turn(messages, id))
     }))
 }
 
@@ -325,22 +360,36 @@ fn way(s: &State, from: &CrewNoteFrom) -> Option<Way> {
     })
 }
 
-/// Where and when a note of `member` was learned. None when nobody knows more than the date.
-pub(super) fn origin_words(s: &State, member: &CrewMemberView, from: &CrewNoteFrom, now: i64) -> Option<String> {
-    let group = from.place.as_ref().and_then(|place| s.group_named(place.group()?));
-    let when = local_time::since(i64::try_from(from.at).unwrap_or(i64::MAX), now);
-    notes::origin_words(from, &member.name, group.map(|group| group.name.as_str()), &when)
+/// Where and when a note of `member` was learned, and where it counts when a group keeps it to itself.
+/// None when nobody knows more than the date.
+pub(super) fn origin_words(s: &State, member: &CrewMemberView, note: &MemoryNote, now: i64) -> Option<String> {
+    let from = note.from.as_ref();
+    let when = from.map(|from| local_time::since(i64::try_from(from.at).unwrap_or(i64::MAX), now));
+    let group = from.and_then(|from| s.group_named(from.place.as_ref()?.group()?));
+    let origin = from.zip(when.as_deref()).and_then(|(from, when)| {
+        notes::origin_words(from, &member.name, group.map(|group| group.name.as_str()), when)
+    });
+    let Some(kept) = kept_words(s, &note.only_in) else { return origin };
+    let learned_there = group.is_some_and(|group| note.only_in == [group.id.as_str()]);
+    Some(notes::kept_origin(&kept, origin.as_deref(), learned_there, when.as_deref()))
 }
 
 /// These words under a note in About → Memory, a link to the answer it was learned in while there is
-/// one.
-pub(super) fn origin(s: &State, look: Look, note: &str, from: &CrewNoteFrom, words: String) -> El {
+/// one. `more` stands after them, and on a phone under them, so that they keep the width.
+pub(super) fn origin(s: &State, look: Look, note: &MemoryNote, words: String, more: Option<El>) -> El {
     let c = &look.t.colors;
     let label = text(words.clone()).font(look.small(400.0)).color(c.muted_foreground).wrap_anywhere().min_w(0.0).shrink();
     let whole = Span::new(0, words.len()).underline(c.muted_foreground);
-    let line = row().key(format!("crew-memory-from-{note}")).min_w(0.0).shrink().items_center();
-    let way = way(s, from).filter(|_| from.by == CrewNoteBy::Member);
-    let Some(way) = way else { return row().w_full().child(line.child(label)) };
+    let line = row().key(format!("crew-memory-from-{}", note.id)).min_w(0.0).shrink().items_center();
+    let around = |line: El| {
+        let line = row().w_full().gap(4.0).items_center().child(line);
+        match more {
+            Some(more) if look.phone => col().w_full().child(line).child(row().w_full().child(more)),
+            more => line.children(more),
+        }
+    };
+    let from = note.from.as_ref().filter(|from| from.by == CrewNoteBy::Member);
+    let Some(way) = from.and_then(|from| way(s, from)) else { return around(line.child(label)) };
     let line = line
         .role("button")
         .label(format!("{words}. Open it"))
@@ -350,20 +399,24 @@ pub(super) fn origin(s: &State, look: Look, note: &str, from: &CrewNoteFrom, wor
         .min_h(if look.phone { 44.0 } else { 20.0 })
         .hover(c.row_hover)
         .child(label.spans(vec![whole]))
-        .on_press(move |s: &mut State| match &way {
-            Way::Group(id, turn) => {
-                s.open_group_here(id);
-                if let Some(turn) = turn {
-                    s.jump_to_group_turn(id, turn.clone());
+        .on_press(move |s: &mut State| {
+            // The sheet of a skill can stand over the very answer that this leads to.
+            s.close_unchanged_skill_sheet();
+            match &way {
+                Way::Group(id, turn) => {
+                    s.open_group_here(id);
+                    if let Some(turn) = turn {
+                        s.jump_to_group_turn(id, turn.clone());
+                    }
+                }
+                Way::Own(id, turn) => {
+                    s.open_member_here(id);
+                    s.jump_to_turn(turn.clone());
+                }
+                Way::Work(chat) => {
+                    s.open_chat_in_place(chat);
                 }
             }
-            Way::Own(id, turn) => {
-                s.open_member_here(id);
-                s.jump_to_turn(turn.clone());
-            }
-            Way::Work(chat) => {
-                s.open_chat_in_place(chat);
-            }
         });
-    row().w_full().child(line)
+    around(line)
 }

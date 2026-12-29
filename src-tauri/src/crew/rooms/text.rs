@@ -12,6 +12,8 @@ mod files;
 pub use files::{files_block, names_line, Given};
 mod look_back;
 pub use look_back::{list_text, piece_text, Listed};
+mod works;
+pub use works::{job_block, round_block, round_text, Round};
 
 use super::model::{Turn, TurnState};
 use super::store::{cut, Asked, Missed, Posted, Read};

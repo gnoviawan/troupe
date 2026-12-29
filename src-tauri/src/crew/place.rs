@@ -14,6 +14,7 @@ use troupe_protocol::ws::CrewMemberChat;
 pub use troupe_protocol::ws::CrewPlace as Place;
 
 use super::model::{CrewError, CrewMember, CrewState, MemberId, RetainedChat, MAX_RETAINED_CHATS};
+use super::private::{PrivateWork, Retired};
 use super::store::{now_ms, CrewStore, CrewView};
 
 /// One chat of a member that is not its personal one. A member has at most one
@@ -163,17 +164,46 @@ impl CrewState {
         }
     }
 
-    /// The group `id` is deleted: its chats go, also those of members who were
-    /// let go. A group made later with the same id never finds them.
-    pub(super) fn group_deleted(&mut self, id: &str, now: u64) {
+    /// Deletes the group `gone`, or what is left of one that is not there: its
+    /// chats go too, also those of members who were let go. A group made later
+    /// with the same id never finds them.
+    pub(super) fn group_deleted(&mut self, gone: &Retired, now: u64) {
+        let id = gone.id.as_str();
+        let group = self.group(id);
+        // Of one that is not there nobody knows whether it was open.
+        let was_private = group.is_none_or(|group| group.keeps_to_itself);
+        self.groups.retain(|group| group.id != id);
         for chat in &mut self.place_chats {
-            if chat.place.group() == Some(id) {
-                chat.end(now);
-                chat.gone = true;
+            if chat.place.group() != Some(id) {
+                continue;
+            }
+            chat.end(now);
+            chat.gone = true;
+            let work = PrivateWork {
+                member_id: chat.member_id.clone(),
+                hire: chat.hire,
+                group: id.to_string(),
+            };
+            if was_private && !self.private_work.contains(&work) {
+                self.private_work.push(work);
             }
         }
         for kept in &mut self.retained_chats {
             kept.gone |= kept.place.group() == Some(id);
+        }
+        self.retire(gone);
+    }
+
+    /// What is left of the group `gone` gets its new id.
+    pub(super) fn retire(&mut self, gone: &Retired) {
+        for work in &mut self.private_work {
+            gone.rename(&mut work.group);
+        }
+        let placed = self.place_chats.iter_mut().filter(|chat| chat.gone);
+        let placed = placed.map(|chat| &mut chat.place);
+        let kept = self.retained_chats.iter_mut().filter(|chat| chat.gone);
+        for place in placed.chain(kept.map(|chat| &mut chat.place)) {
+            gone.rename_place(place);
         }
     }
 
@@ -184,6 +214,7 @@ impl CrewState {
             .into_iter()
             .partition(|chat| chat.member_id == member.id);
         self.place_chats = others;
+        self.private_work.retain(|work| work.member_id != member.id);
         let personal = member
             .chat_id
             .iter()

@@ -1930,8 +1930,16 @@ impl AcpManager {
                     self.host_plan_server
                         .route_cards_to_chat(&token, &origin.root_session_id);
                 }
-                let internal =
-                    build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid);
+                // A sub-agent works in the home of its member, and has neither
+                // skills nor jobs of its own.
+                let is_members = context.child_origin.is_none() && is_members_chat(&cwd);
+                let internal = build_internal_plan_stdio(
+                    &agent_id.0,
+                    port,
+                    &token,
+                    &provisional_sid,
+                    is_members,
+                );
                 // Prepend so the internal server is first in the agent's tool list.
                 let mut combined = internal;
                 combined.extend(only_the_hosts(mcp_servers));
@@ -2108,7 +2116,7 @@ impl AcpManager {
         // unknown agent returns without leaving a registered token behind.
         let tx = self.command_tx(agent_id)?;
         let (mcp_servers, plan_token) = self
-            .prepare_reopen_mcp(agent_id, &session_id.0, &caps, mcp_servers)
+            .prepare_reopen_mcp(agent_id, &session_id.0, &cwd, &caps, mcp_servers)
             .await?;
         let saved = self.saved_options(&session_key).await;
         let restoring = (!saved.is_empty()).then(|| self.begin_restoring(agent_id, &session_id));
@@ -2178,7 +2186,8 @@ impl AcpManager {
             .route_cards_to_chat(&token, &origin.root_session_id);
         self.host_plan_server
             .bind_reopen_session(&token, &session_id.0);
-        let mut combined = build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid);
+        let mut combined =
+            build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid, false);
         combined.extend(only_the_hosts(inherited));
         let combined = inject_oauth_tokens(combined).await;
         if let Err(error) = gate_mcp_servers(&caps, &combined) {
@@ -2310,7 +2319,7 @@ impl AcpManager {
         // unknown agent returns without leaving a registered token behind.
         let tx = self.command_tx(agent_id)?;
         let (mcp_servers, plan_token) = self
-            .prepare_reopen_mcp(agent_id, &session_id.0, &caps, mcp_servers)
+            .prepare_reopen_mcp(agent_id, &session_id.0, &cwd, &caps, mcp_servers)
             .await?;
         let saved = self.saved_options(&session_key).await;
         let restoring = (!saved.is_empty()).then(|| self.begin_restoring(agent_id, &session_id));
@@ -2371,6 +2380,7 @@ impl AcpManager {
         &self,
         agent_id: &AgentId,
         session_id: &str,
+        cwd: &str,
         caps: &AgentCapabilities,
         mcp_servers: Option<Vec<McpServer>>,
     ) -> Result<(Option<Vec<McpServer>>, Option<String>), String> {
@@ -2393,7 +2403,9 @@ impl AcpManager {
                 (port, token.clone(), provisional_sid, Some(token))
             }
         };
-        let mut combined = build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid);
+        let is_members = is_members_chat(cwd);
+        let mut combined =
+            build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid, is_members);
         combined.extend(only_the_hosts(mcp_servers));
         // Count before OAuth injection. `inject_oauth_tokens` returns servers
         // that can carry bearer tokens. Logging that value, including its

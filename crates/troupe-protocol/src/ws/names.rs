@@ -288,6 +288,23 @@ wire_enum! {
         CrewRuleOffers = "crew_rule_offers",
         CrewRuleOfferAnswer = "crew_rule_offer_answer",
         CrewDoneAlone = "crew_done_alone",
+        // A member's skills (`super::skills`): `get` and `delete`
+        // ([`super::CrewSkillPayload`]), `write`, `set`, `answer`, `undo`,
+        // `file` and `give`, each with its own `CrewSkill…Payload`. `give`
+        // answers a [`super::CrewSkillGiven`], `get`, `write` and
+        // `file` answer a [`super::CrewSkillDetail`], `set` the
+        // [`super::CrewMemberSkills`], `answer` the [`super::CrewSkillOffer`],
+        // `undo` and `delete` the [`super::CrewSkillChange`]. A refusal is
+        // `not_found`, or `VALIDATION_ERROR` or `REVISION_CONFLICT` with
+        // [`super::CrewSkillRefused`] as its `err.details`.
+        CrewSkillGet = "crew_skill_get",
+        CrewSkillWrite = "crew_skill_write",
+        CrewSkillSet = "crew_skill_set",
+        CrewSkillAnswer = "crew_skill_answer",
+        CrewSkillUndo = "crew_skill_undo",
+        CrewSkillFile = "crew_skill_file",
+        CrewSkillGive = "crew_skill_give",
+        CrewSkillDelete = "crew_skill_delete",
         CrewMemberUpsert = "crew_member_upsert",
         CrewMemberLetGo = "crew_member_let_go",
         CrewGroupUpsert = "crew_group_upsert",
@@ -317,6 +334,12 @@ wire_enum! {
         CrewTurnStop = "crew_turn_stop",
         CrewTurnRetry = "crew_turn_retry",
         CrewTurnContinue = "crew_turn_continue",
+        // A press on the card of a job that goes on until it is done
+        // ([`super::CrewWorkAnswerPayload`]) → [`super::CrewWorkReply`].
+        // `not_found`, `VALIDATION_ERROR`, `CREW_WORK_CHANGED` or
+        // `CREW_WORK_OTHER_RUNS` (both with the job in `err.details`),
+        // `CREW_READ_ONLY`, `CREW_WRITE_FAILED` or `CREW_ROOMS_UNAVAILABLE`.
+        CrewWorkAnswer = "crew_work_answer",
         CrewHandoffs = "crew_handoffs",
         CrewSetPaused = "crew_set_paused",
         // `{ memberId }` → `{ memberId, chatId }`: the member's one home chat,
@@ -326,6 +349,9 @@ wire_enum! {
         CrewMemberOpenChat = "crew_member_open_chat",
         CrewMemberMemory = "crew_member_memory",
         CrewMemberMemoryAdd = "crew_member_memory_add",
+        // `{ memberId, noteId }` → the notes: this one counts in every chat,
+        // also when a group that keeps to itself had it to itself.
+        CrewMemberMemoryEverywhere = "crew_member_memory_everywhere",
         CrewMemberMemoryRemove = "crew_member_memory_remove",
         CrewRememberedSet = "crew_remembered_set",
         // Claude Accounts (ADR-0004): list `{}` → `ClaudeAccountsSnapshot`; choose
@@ -564,8 +590,11 @@ wire_enum! {
         BrowserScreencast = "browser_screencast",
         ChatActivity = "chat_activity",
         // The Crew view (host-wide, empty scope); state and every delta are
-        // the whole view. Scope `requests` carries the approval requests and
-        // scope `routines` every member's routines.
+        // the whole view. Scope `requests` carries the approval requests,
+        // scope `routines` every member's routines and scope `skills`
+        // ([`super::CrewSkills`]) every member's skills. Scope `works` carries
+        // the jobs that go on until they are done
+        // ([`super::CrewWorksWatchState`], [`super::CrewWorksWatchDelta`]).
         Crew = "crew",
     }
 }

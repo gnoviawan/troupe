@@ -15,6 +15,7 @@ use super::asking::CannotAsk;
 use super::chat::AgentResolver;
 use super::initiative::IdeaHost;
 use super::model::MemberId;
+use super::place::Place;
 use super::post::{host_agent, paused, start, OwnedResolver, StartError, Turn};
 use super::store::CrewStore;
 use super::turns::escape_troupe_tags;
@@ -77,6 +78,7 @@ pub async fn ask(
         turn_id: format!("routine-ask-{}", uuid::Uuid::new_v4()),
         origin: TurnOrigin::User,
         sent_for: None,
+        said: None,
         max_wait,
         still_wanted: None,
     };
@@ -131,6 +133,7 @@ impl HostMemberChats {
                 kind: PromptOriginKind::Routine,
                 id: post.routine_id.to_string(),
             }),
+            said: None,
             max_wait: ROUTINE_BUSY_WAIT,
             still_wanted: None,
         };
@@ -248,16 +251,16 @@ impl MemberChats for HostMemberChats {
         let Some(store) = super::installed() else {
             return Notes::default();
         };
-        let memory = store.homes().read_memory(member).map_or_else(
-            |error| {
-                log::warn!("[crew] the memory of {member} was not read: {error}");
-                String::new()
-            },
-            |memory| memory.text,
-        );
+        let memory = store.homes().read_memory(member).inspect_err(|error| {
+            log::warn!("[crew] the memory of {member} was not read: {error}");
+        });
+        // A look is no chat, so it is told what every place is told.
+        let memory = memory.ok().zip(store.hire_of(member));
+        let memory =
+            memory.map(|(memory, hire)| store.tellable(&hire, &Place::Initiative, &memory).0);
         Notes {
             role: store.homes().read_role(member).text,
-            memory,
+            memory: memory.unwrap_or_default(),
         }
     }
 

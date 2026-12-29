@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use crate::State;
 use crate::crew::about_state::AboutTab;
+use crate::crew::rooms::NOT_ANSWERED;
 use crate::crew_about_tests::about;
 use crate::crew_routines_tests::{answer, calls};
 use crate::sync::CLOSED;
@@ -44,6 +45,15 @@ fn undo(s: &mut State) {
     s.run_memory_undo(toast);
 }
 
+/// Presses "Try again" on the notice that says why it did not work.
+fn again(s: &mut State, why: &str) {
+    let failed = s.toasts.visible().last().expect("a notice");
+    assert_eq!((failed.title.as_str(), failed.description.as_deref()), ("Could not put it back", Some(why)));
+    assert_eq!(failed.action.as_deref(), Some("Try again"));
+    let toast = failed.id;
+    s.run_memory_undo(toast);
+}
+
 /// The words and the command id of each add on the wire.
 fn added(s: &State) -> Vec<(Value, String)> {
     calls(s, ADD).into_iter().map(|(_, payload, id)| (payload, id.expect("a write has a command id"))).collect()
@@ -80,12 +90,13 @@ fn an_undo_the_host_did_not_take_is_offered_again() {
 
     undo(&mut s);
     answer(&mut s, ADD, Err((CLOSED, "the link closed")));
-    undo(&mut s);
+    assert!(notice(&s).is_none(), "one notice says that it failed and offers it again");
+    again(&mut s, NOT_ANSWERED);
     let sent = added(&s);
     assert_eq!(sent[0], sent[1], "it may have landed, so it is the same command");
 
     answer(&mut s, ADD, Err(("CREW_MEMORY_WRITE", "The disk is full.")));
-    undo(&mut s);
+    again(&mut s, "The disk is full.");
     let sent = added(&s);
     assert_eq!(sent[2].0, sent[1].0);
     assert_ne!(sent[2].1, sent[1].1, "a refused command is over");
@@ -107,6 +118,35 @@ fn only_a_note_that_went_is_offered_back() {
         answer(&mut s, READ, Ok(notes(&after)));
         assert_eq!(notice(&s).is_some(), gone);
     }
+}
+
+#[test]
+fn a_note_a_group_keeps_to_itself_does_not_come_back_as_the_persons_own() {
+    let kept = |change: Option<&str>| {
+        let mut s = memory(&[]);
+        s.crew_ui.memory.stale = true;
+        s.crew_about_tick(None);
+        let note = json!({"id": "a", "text": "The board meets on Monday", "onlyIn": ["board"]});
+        answer(&mut s, READ, Ok(json!({"notes": [note], "file": "MEMORY.md", "truncated": false})));
+        s.remove_about_memory("mia", "a");
+        let Some(change) = change else {
+            answer(&mut s, REMOVE, Err((CLOSED, "the link closed")));
+            answer(&mut s, READ, Ok(notes(&[])));
+            return s;
+        };
+        let mut left = notes(&[]);
+        left["changeId"] = json!(change);
+        answer(&mut s, REMOVE, Ok(left));
+        s
+    };
+    let (_, words, offered) = notice(&kept(None)).expect("it still says what went");
+    assert!(!offered && words == "The board meets on Monday");
+
+    // The change knows which group it was of.
+    let mut s = kept(Some("c7"));
+    undo(&mut s);
+    assert!(added(&s).is_empty());
+    assert_eq!(calls(&s, "crew_remembered_set")[0].1, json!({"changeId": "c7", "undone": true}));
 }
 
 #[test]

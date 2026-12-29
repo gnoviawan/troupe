@@ -48,6 +48,8 @@ impl State {
         }
         self.forget_group_undos();
         self.forget_memory_undos();
+        self.forget_skill_undos();
+        self.forget_replaced();
         self.forget_group_not_sent(|_| true);
         self.crew.host = None;
         self.crew_ui = Ui { intro: IntroUi::keep_words(&mut self.crew_ui.intro), ..Ui::default() };
@@ -70,6 +72,7 @@ impl State {
             || ui.routines.unsaved()
             || ui.groups.unsaved()
             || ui.rooms.unsaved()
+            || ui.skill_work.unsaved()
             || self.group_files_wait()
             || !ui.approval.editing.is_empty()
             || run.people.iter().any(|p| p.on && p.hire != Hire::Hired)
@@ -100,6 +103,7 @@ impl State {
             || !settings.rule_changes.is_empty()
             || !settings.approve_changes.is_empty()
             || ui.offers.unanswered()
+            || ui.skill_work.waits()
     }
 
     /// The computer opened as `was` told its id. It is the same one, so what was typed stays.

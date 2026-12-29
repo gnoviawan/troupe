@@ -99,7 +99,7 @@ pub fn brain_none_scene(s: &mut State) {
     s.session.composer.agents.clear();
 }
 
-/// `--scene crew-about-abilities`: apps in every state, one with a long name, the teammates, and one
+/// `--scene crew-about-abilities`: apps in every state, one with a long name, three skills, the teammates, and one
 /// thing at a time switched on.
 pub fn abilities_scene(s: &mut State) {
     mia(s, AboutTab::Abilities);
@@ -109,14 +109,16 @@ pub fn abilities_scene(s: &mut State) {
     let long = json!({"id": "long", "name": "Warehouse stock and wholesale price lists", "enabled": true,
         "description": "What is on the shelves of every shop, and what each customer pays for it", "transport": "http", "url": "https://stock.example.com/mcp"});
     s.session.chat.acp.mcp_servers.push(long.as_object().expect("scene app").clone());
+    super::skill_scenes::three_of_mia(s);
 }
 
-/// `--scene crew-about-abilities-empty`: no apps on the computer, nobody else works here, and one
+/// `--scene crew-about-abilities-empty`: no apps on the computer, no skills, nobody else works here, and one
 /// thing at a time is off.
 pub fn abilities_empty_scene(s: &mut State) {
     mia(s, AboutTab::Abilities);
     s.session.chat.acp.mcp_servers.clear();
     s.crew.members.retain(|m| m.id == "mia");
+    super::skill_scenes::of_mia(s, &[]);
 }
 
 /// `--scene crew-about-job-full`: a job as long as it can be, which was just saved.
@@ -143,11 +145,13 @@ fn remembers(s: &mut State, notes: &[(&str, f64)]) {
         id: format!("note-{n}"),
         text: (*text).to_owned(),
         added_at: Some(now - ago * DAY),
-        from: None,
+        ..MemoryNote::default()
     });
     let memory = &mut s.crew_ui.memory;
     memory.member = Some("mia".into());
     memory.status = MemoryStatus::Ready(MemoryView { notes: notes.collect(), file: "MEMORY.md".into(), ..MemoryView::default() });
+    // The page asked for them as it opened.
+    memory.pending = None;
     memory.stale = false;
 }
 

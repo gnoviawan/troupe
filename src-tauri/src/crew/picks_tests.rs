@@ -435,6 +435,7 @@ async fn send_as_the_queue(
         turn_id: format!("client-turn-{}", uuid::Uuid::new_v4()),
         origin,
         sent_for: None,
+        said: None,
         max_wait: Duration::ZERO,
         still_wanted: None,
     };

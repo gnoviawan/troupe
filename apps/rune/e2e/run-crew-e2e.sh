@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Starts the isolated troupe-server fixture and the real Rune desktop app,
 # then drives the Crew journey through RUNE_DRIVE_SOCK. After it, a second
-# server and app start clean and drive Crew's first run. A failure in either
-# fails the script. The caller normally runs this under xvfb-run. Usage:
+# server and app start clean and drive Crew's first run, and a third pair
+# drives a teammate that goes on until it is done and learns skills. A failure
+# in any fails the script. The caller normally runs this under xvfb-run. Usage:
 #   apps/rune/e2e/run-crew-e2e.sh <troupe-server-bin> <troupe-rune-bin> <out-dir>
+# E2E_JOURNEY=crew, first-run or until-done drives only that one.
 set -uo pipefail
 
 SERVER_BIN=${1:?troupe-server binary path required}
@@ -11,6 +13,14 @@ APP_BIN=$(realpath "${2:?troupe-rune binary path required}")
 OUT=$(realpath -m "${3:?artifact output directory required}")
 REPO_ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 PORT=${E2E_PORT:-8288}
+JOURNEY=${E2E_JOURNEY:-all}
+case "$JOURNEY" in
+  all | crew | first-run | until-done) ;;
+  *)
+    echo "unknown E2E_JOURNEY: $JOURNEY" >&2
+    exit 2
+    ;;
+esac
 TOKEN=rune-crew-e2e-token
 
 mkdir -p "$OUT"
@@ -56,16 +66,19 @@ stop_all() {
 keep_logs() {
   mkdir -p "$OUT/app-logs"
   if [[ -d "$OUT/app-data/logs" ]]; then cp -a "$OUT/app-data/logs/." "$OUT/app-logs/" 2>/dev/null || true; fi
-  if [[ -d "$OUT/first-run/app-data/logs" ]]; then
-    mkdir -p "$OUT/app-logs/first-run"
-    cp -a "$OUT/first-run/app-data/logs/." "$OUT/app-logs/first-run/" 2>/dev/null || true
-  fi
-  if [[ -f "$OUT/first-run/server/server.log" ]]; then
-    cp "$OUT/first-run/server/server.log" "$OUT/first-run-server.log" 2>/dev/null || true
-  fi
-  if [[ -f "$OUT/first-run-summary.md" ]]; then
-    cat "$OUT/first-run-summary.md" >>"$OUT/summary.md" || true
-  fi
+  local name
+  for name in first-run until-done; do
+    if [[ -d "$OUT/$name/app-data/logs" ]]; then
+      mkdir -p "$OUT/app-logs/$name"
+      cp -a "$OUT/$name/app-data/logs/." "$OUT/app-logs/$name/" 2>/dev/null || true
+    fi
+    if [[ -f "$OUT/$name/server/server.log" ]]; then
+      cp "$OUT/$name/server/server.log" "$OUT/$name-server.log" 2>/dev/null || true
+    fi
+    if [[ -f "$OUT/$name-summary.md" ]]; then
+      cat "$OUT/$name-summary.md" >>"$OUT/summary.md" || true
+    fi
+  done
 }
 
 cleanup() {
@@ -147,10 +160,32 @@ drive_first_run() {
   node "$drive" "$dir/driver.sock" "$OUT" --restarted
 }
 
-drive_crew
-main=$?
-stop_all
-drive_first_run
-first_run=$?
-if [[ $main -eq 0 && $first_run -eq 0 ]]; then status=0; fi
-echo "crew drive: $main, first run drive: $first_run"
+# A teammate that goes on with a job until it is done, and what it learns. Two
+# AIs are there, so that a teammate can get the other one.
+drive_until_done() {
+  local dir="$OUT/until-done" port=$((PORT + 2))
+  rm -f "$OUT/until-done-summary.md"
+  export E2E_SECOND_AGENT=1
+  start_fixture "$dir/server" "$port" "$OUT/until-done-fixture.log" 0 || return 1
+  start_app "$dir/app-data" "$port" "$dir/driver.sock" "$OUT/until-done-app-stdout.log"
+  # The drive restarts the app in the middle, and ends that one itself.
+  env "${app_env[@]}" E2E_APP_BIN="$APP_BIN" E2E_APP_PID="$app_pid" \
+    node "$REPO_ROOT/apps/rune/e2e/drive-crew-until-done.mjs" "$dir/driver.sock" "$OUT"
+}
+
+# journey <name> <function>: drives it on a clean start, unless another one was asked for.
+failed=0
+journey() {
+  local name=$1 drive=$2
+  if [[ "$JOURNEY" != all && "$JOURNEY" != "$name" ]]; then return 0; fi
+  "$drive"
+  local drove=$?
+  stop_all
+  echo "journey $name: $drove"
+  if [[ $drove -ne 0 ]]; then failed=1; fi
+}
+
+journey crew drive_crew
+journey first-run drive_first_run
+journey until-done drive_until_done
+status=$failed

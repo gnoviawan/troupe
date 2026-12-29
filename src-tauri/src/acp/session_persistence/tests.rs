@@ -794,6 +794,7 @@ async fn interrupted_marker_never_reuses_seq_of_unterminated_tail() {
         &shared,
         &mut TailState::default(),
         Some(&FloorSeqAuthority),
+        true,
     );
     let seqs: Vec<(u64, String)> = fs::read(&log)
         .unwrap()
@@ -838,7 +839,7 @@ async fn interrupted_marker_seq_uses_authority_when_installed_else_floor() {
         let mut tails = TailState::default();
         append_record(&store, &shared, &mut tails, record(1, "user_prompt")).unwrap();
 
-        writer::append_interrupted_marker_if_open(&store, &shared, &mut tails, authority);
+        writer::append_interrupted_marker_if_open(&store, &shared, &mut tails, authority, true);
         let last = fs::read(&log)
             .unwrap()
             .split(|b| *b == b'\n')
@@ -3324,6 +3325,7 @@ async fn shutdown_marks_open_turn_with_interrupted_prompt_complete() {
         .expect("interrupted marker appended");
     assert_eq!(marker.payload["stopReason"], "interrupted");
     assert_eq!(marker.payload["turnId"], "turn-2");
+    assert_eq!(marker.payload["atClose"], true);
     assert_eq!(marker.seq, 5);
 
     // Reopen: the marker is durable and only ONE marker exists (turn-1's

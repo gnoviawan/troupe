@@ -130,6 +130,18 @@ pub(super) fn names_with(db: &Connection, asked: &AskedBy, row: &Row<'_>) -> Res
 }
 
 impl RoomStore {
+    /// The text a person wrote as the message `id`. One that only holds files
+    /// has a text too, but nobody wrote that.
+    pub fn typed_text(&self, id: &str) -> Result<Option<String>> {
+        let db = self.db.lock();
+        let text = db.query_row(
+            "SELECT text FROM entry WHERE id = ?1 AND kind = 'message' AND only_files = 0",
+            params![id],
+            |row| row.get(0),
+        );
+        text.optional()
+    }
+
     #[must_use]
     pub fn files(&self) -> &RoomFiles {
         &self.files

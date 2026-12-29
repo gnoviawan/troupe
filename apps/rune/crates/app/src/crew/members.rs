@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
 pub use super::hire_form::Editor;
+use super::about_state::MemoryPending;
 use super::hire_form::{MAX_NAME, NO_NAME, namesake};
 use super::refusals::lasting;
 
@@ -40,6 +41,12 @@ pub struct Ui {
     pub(crate) memory_undo: super::memory_undo::MemoryUndo,
     /// What the members wrote into their notes.
     pub(crate) remembered: super::remembered::RememberedUi,
+    /// What the members know how to do.
+    pub(crate) skills: super::skills::SkillsUi,
+    /// What a person changes about it.
+    pub(crate) skill_work: super::skill_calls::SkillWork,
+    /// The jobs they go on with until they are done.
+    pub(crate) works: super::works::WorksUi,
     /// The member change the host took a moment ago, while About says so.
     pub(crate) saved: Option<super::about_saved::Saved>,
     /// What is in the folder of the member whose About page is open.
@@ -118,11 +125,14 @@ pub(crate) enum Call {
     LetGo(String),
     /// A Job-tab ROLE.md save, with the text accepted once the host answers.
     Role { id: String, role: String },
-    MemoryRead(String, u64),
-    MemoryAdd(String, u64),
-    MemoryRemove(String, u64),
+    /// A read or a change of a member's notes, with its call id.
+    Memory(MemoryPending, String, u64),
     /// A change of the notes that is taken back or put in place again, by its id.
     Remembered(String),
+    /// A teammate's skills.
+    Skill(super::skill_calls::SkillCall),
+    /// A press on the card of a job, by its id.
+    Work(String),
     /// The sub-agent profiles, for a hire that copies one.
     Profiles,
     /// A routine request, with a read's call id or a command's fingerprint.
@@ -146,17 +156,6 @@ pub(crate) enum Call {
 }
 
 impl State {
-    pub(crate) fn crew_pause_tick(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
-        let wall = crate::ids::now_ms() as u64;
-        let paused = self.crew.paused_at(wall);
-        if let Some(until) = self.crew.paused_until.filter(|_| paused) {
-            tx.wake_at(now + (until - wall).min(60_000) as f64 / 1000.0);
-        }
-        let changed = self.crew_ui.pause_banner_shown != paused;
-        self.crew_ui.pause_banner_shown = paused;
-        changed
-    }
-
     pub(crate) fn crew_watched(&mut self, value: Value) {
         let before = self.crew.members.clone();
         self.crew_rules_learned(&value);
@@ -474,42 +473,6 @@ impl State {
         );
     }
 
-    pub fn set_crew_paused(&mut self, paused: bool) {
-        if self.crew.read_only || self.crew_ui.mutation_pending {
-            return;
-        }
-        self.crew_ui.mutation_pending = true;
-        self.crew_ui.pause_all = false;
-        log::info!("[crew] changing whole crew pause");
-        let until = paused.then(|| self.crew_ui.pause_for.until(crate::ids::now_ms() as i64));
-        self.call(
-            WsRequestType::CrewSetPaused,
-            json!({ "pausedUntil": until }),
-            Pending::Crew(Call::Pause(paused)),
-        );
-    }
-
-    pub fn pause_crew_member(&mut self, id: &str) {
-        if self.crew.read_only || self.crew_ui.mutation_pending {
-            return;
-        }
-        let Some(m) = self.crew.members.iter().find(|m| m.id == id) else {
-            return;
-        };
-        let mut value = serde_json::to_value(m).unwrap_or(Value::Null);
-        value["paused"] = json!(!m.paused);
-        self.crew_ui.mutation_pending = true;
-        log::info!("[crew] changing member pause");
-        self.call(
-            WsRequestType::CrewMemberUpsert,
-            json!({"member": value}),
-            Pending::Crew(Call::Save {
-                id: id.into(),
-                editor: false,
-            }),
-        );
-    }
-
     pub fn let_go_crew_member(&mut self) {
         if self.crew.read_only || self.crew_ui.mutation_pending {
             return;
@@ -559,25 +522,20 @@ impl State {
                 self.crew_hire_reply(id, result);
                 return;
             }
-            Call::MemoryRead(id, call) => {
-                self.settle_lost_notes(id, &result);
-                self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Read, *call, result);
-                return;
-            }
-            Call::MemoryAdd(id, call) => {
-                if self.memory_note_returned(*call, &result) {
-                    return;
-                }
-                self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Add, *call, result);
-                return;
-            }
-            Call::MemoryRemove(id, call) => {
-                self.memory_note_left(*call, &result);
-                self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Remove, *call, result);
+            Call::Memory(asked, id, call) => {
+                self.memory_answered(*asked, id, *call, result);
                 return;
             }
             Call::Remembered(id) => {
                 self.crew_remembered_reply(id, result);
+                return;
+            }
+            Call::Skill(call) => {
+                self.crew_skill_reply(call.clone(), result);
+                return;
+            }
+            Call::Work(id) => {
+                self.crew_work_reply(id, result);
                 return;
             }
             Call::Approval(approval) => {

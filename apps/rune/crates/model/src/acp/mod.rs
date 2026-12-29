@@ -355,6 +355,9 @@ pub struct Book {
     /// Turn ids whose end already applied, oldest first, capped.
     #[serde(skip)]
     pub ended_prompt_turns: VecDeque<String>,
+    /// Per session, the host's id of the last turn that ended and was not only the rest of another.
+    #[serde(skip)]
+    pub last_ended_turns: BTreeMap<String, String>,
     /// The newest host report per (session, agent).
     #[serde(skip)]
     pub host_reports: BTreeMap<(String, String), HostReports>,

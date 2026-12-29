@@ -6,6 +6,7 @@ use super::doing::{self, Doing};
 use super::group_runs;
 use super::talk::{self, COLUMN, Look, NameLine, Said, Step, Went};
 use super::talk_seen::Marks;
+use super::works_rounds::{self, Rounds};
 use crate::State;
 use model::acp::types::{Object, Role};
 use model::crew::CrewMemberView;
@@ -72,6 +73,7 @@ pub fn view(
         .tool_calls
         .get(session)
         .map_or(&[][..], Vec::as_slice);
+    let tools = super::skill_steps::in_chat(s, session, messages, tools);
     // Tool calls are placed by their host timestamp, ahead of the next message.
     let mut next_tool = 0;
     let mut handed = super::transcript_hand_offs::HandedOff::of(s, t, member, session, phone);
@@ -86,6 +88,7 @@ pub fn view(
     let mut theirs = false;
     // What was said in a group is in the group: here one line opens it. Detailed shows all of it.
     let runs = if all { BTreeMap::new() } else { group_runs::runs(handed.posts, &shown) };
+    let rounds = if all { Rounds::default() } else { Rounds::of(s, session, &shown) };
     // The last message of the run that is left out.
     let mut folded: Option<usize> = None;
     let mut marks = Marks::of(s, look, session);
@@ -96,13 +99,13 @@ pub fn view(
     for (n, message) in shown.iter().enumerate() {
         // The steps and the hand-offs before this message are the run's too.
         let after_run = folded.is_some();
-        folded = folded.filter(|last| n <= *last);
+        folded = folded.filter(|last| n <= *last).or_else(|| rounds.folds(n));
         let mut steps = Vec::new();
         while let Some(tool) = tools.get(next_tool) {
             if tool_at(tool) > message.timestamp {
                 break;
             }
-            steps.push(tool);
+            steps.push(&**tool);
             next_tool += 1;
         }
         if after_run {
@@ -160,6 +163,10 @@ pub fn view(
         if message.role == Role::User
             && let Some(post) = crew_posts::read(&message.id, &words).or_else(|| crew_posts::notice(&message.id, &words))
         {
+            if rounds.begins(n) {
+                content = content.children(knows);
+                continue;
+            }
             let time = clock(message.timestamp);
             let Some(marker) = handed.marker(&post, &message.id, &time) else {
                 content = content.child(post_marker(s, look, &post, &message.id, &time, all)).children(knows);
@@ -204,7 +211,7 @@ pub fn view(
         let key = format!("crew-message-{}", message.id);
         let own = Said { session, id: &message.id, words: &words };
         let can_copy = !message.streaming && !words.trim().is_empty();
-        let copy = (can_copy && !phone).then(|| talk::copy(s, look, own));
+        let copy = (can_copy && !phone).then(|| super::skill_press::beside(s, look, own, talk::copy(s, look, own)));
         if message.role == Role::User {
             let body = (media.is_none() || !words.trim().is_empty()).then(|| col().w_full().child(prose));
             let written = talk::written(look, COLUMN, media, copy, body);
@@ -226,7 +233,7 @@ pub fn view(
         let id = with.first().map_or(message.id.as_str(), |first| ui::chat::timeline::tool_id(first));
         content = content.child(said(s, look, member, session, message.timestamp, copy, parts.collect()).key(format!("crew-said-{id}")));
     }
-    let now_in = folded.and_then(|_| runs.values().next_back()).map(|run| run.group.name.as_str());
+    let now_in = runs.values().next_back().filter(|run| folded == Some(run.last)).map(|run| run.group.name.as_str());
     let mut later = Vec::new();
     if now_in.is_some() {
         handed.skip(None);
@@ -236,7 +243,7 @@ pub fn view(
         [next, handed.rest(), if now_in.is_none() { told.last() } else { None }]
     });
     if now_in.is_none() {
-        let mut steps: Vec<&Object> = tools[next_tool..].iter().collect();
+        let mut steps: Vec<&Object> = tools[next_tool..].iter().map(|tool| &**tool).collect();
         // What they did since the answer goes under it.
         let since = item.as_ref().map_or(steps.len(), |i| steps.partition_point(|tool| tool_at(tool) <= i.at));
         later = steps.split_off(since);
@@ -286,7 +293,7 @@ pub fn view(
     }
     // Nothing that holds a card grows or fades: it and the rows by it take their places at once.
     // It stays so while the card waits: it is pressed where it is drawn.
-    let swapped = ui::workspace::swapped("crew-chat-asks", format!("{session} {asks} {over:?}"));
+    let swapped = ui::workspace::swapped("crew-chat-asks", format!("{session} {asks} {over:?} {}", works_rounds::chat_shape(s, session)));
     let content = if swapped || s.chat_card_waits(session) { content.instant_changes() } else { content };
     let (id, top) = (session.to_owned(), session.to_owned());
     let list = super::card_places::scrolls(col(), session)
@@ -381,7 +388,7 @@ fn asked(
 }
 
 /// A tool call's host timestamp.
-fn tool_at(tool: &Object) -> f64 {
+pub(super) fn tool_at(tool: &Object) -> f64 {
     tool.get("timestamp").and_then(serde_json::Value::as_f64).unwrap_or(0.0)
 }
 
@@ -569,6 +576,9 @@ fn step(s: &State, look: Look, session: &str, tool: &Object, now: f64) -> El {
         _ if !settled => Went::Working,
         _ => Went::Done(seen.map(|at| (at - tool_at(tool)) as i64)),
     };
-    let glyph = ui::chat::tool_call::glyph(tool);
-    talk::step_row(look, Step { key: format!("crew-step-{session}-{id}"), glyph, title: doing::step_title(tool), went })
+    let (glyph, title) = match super::skill_steps::followed(tool) {
+        Some(name) => (&i::SPARKLES, super::skill_steps::title(name)),
+        None => (ui::chat::tool_call::glyph(tool), doing::step_title(tool)),
+    };
+    talk::step_row(look, Step { key: format!("crew-step-{session}-{id}"), glyph, title, went })
 }

@@ -34,8 +34,8 @@ use crate::acp::host_mcp::canvas_skill::{self, GetCanvasStyleInput, ReadCanvasGu
 use crate::acp::host_mcp::canvas_tools;
 use crate::acp::host_mcp::comu_tools::{self, ReadComuGuideInput};
 use crate::acp::host_mcp::{
-    session_instructions, FrameKind, FrameReply, FrameRequest, TermulAskUserInput,
-    TermulPlanInput, TermulSetTitleInput, ENV_AGENT_ID, ENV_CARDS, ENV_PORT, ENV_SESSION_ID, ENV_TOKEN,
+    session_instructions, FrameKind, FrameReply, FrameRequest, TermulAskUserInput, TermulPlanInput,
+    TermulSetTitleInput, ENV_AGENT_ID, ENV_CARDS, ENV_MEMBER, ENV_PORT, ENV_SESSION_ID, ENV_TOKEN,
 };
 
 mod automation;
@@ -43,6 +43,7 @@ mod cards;
 mod crew;
 mod mcp_install;
 mod read_chat;
+mod skills;
 mod subagents;
 mod worker_chats;
 
@@ -56,6 +57,9 @@ pub struct ChildConfig {
     pub agent_id: String,
     /// Whether to teach the agent cards.
     pub cards: bool,
+    /// Whether the chat is a crew member's, which has skills and goes on with a
+    /// job until it is done.
+    pub member: bool,
 }
 
 /// Parse the child's env (`TERMUL_PLAN_PORT` / `_TOKEN` / `_SESSION_ID` /
@@ -83,6 +87,7 @@ pub fn parse_env() -> Result<ChildConfig, String> {
         session_id,
         agent_id,
         cards: std::env::var(ENV_CARDS).is_ok_and(|v| v == "1"),
+        member: std::env::var(ENV_MEMBER).is_ok_and(|v| v == "1"),
     })
 }
 
@@ -152,6 +157,10 @@ impl TermulPlanServer {
             + Self::crew_tool_router();
         if config.cards {
             tool_router += Self::cards_tool_router();
+        }
+        if config.member {
+            tool_router += Self::skills_tool_router();
+            tool_router += Self::until_done_tool_router();
         }
         for tool in canvas_tools::tools() {
             tool_router.add_route(canvas_route(tool));

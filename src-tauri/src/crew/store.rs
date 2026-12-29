@@ -24,9 +24,11 @@ use super::model::{
 };
 use super::open_agents::OpenAgents;
 use super::place::OpenLocks;
+use super::private::Retired;
 use super::remembered::Remembered;
 use super::rooms::who_first;
 use super::seats::ChatIndex;
+use super::skills::Skills;
 use super::told::Told;
 use crate::acp::atomic_file;
 use crate::acp::orchestrator::SubagentApprovals;
@@ -85,6 +87,8 @@ pub struct CrewStore {
     pub(super) told: Told,
     /// What the members wrote into their notes, and the way back.
     pub remembered: Remembered,
+    /// What the members know how to do.
+    pub skills: Skills,
     /// The newest `createdAt` handed out, so a member re-hired in the same
     /// millisecond it was let go still gets a new one: an open bound to the
     /// old hire can never commit to the new one.
@@ -163,7 +167,13 @@ impl CrewStore {
         let asking = Asking::open(data_dir, &state);
         let asks = asking.view(&state);
         let committed_view = Mutex::new(build_view(&state, &homes, &read_only, asks));
-        Self {
+        let is_read_only = read_only.is_some();
+        let is_whole = !is_read_only && !may_miss_some;
+        // First, because they say where a skill counts.
+        let remembered = Remembered::open(data_dir, &state, is_read_only);
+        let groups = remembered.groups();
+        let skills = Skills::open(data_dir, &state, &groups, &homes, is_whole, is_read_only);
+        let store = Self {
             asking,
             given: super::given::GivenChats::open(data_dir, &state),
             committed_view,
@@ -180,7 +190,8 @@ impl CrewStore {
             turns_at_once: turns_at_once(),
             failed_opens: FailedOpens::default(),
             told: Told::default(),
-            remembered: Remembered::open(data_dir),
+            remembered,
+            skills,
             last_hire: Mutex::new(
                 state
                     .members
@@ -194,7 +205,10 @@ impl CrewStore {
             listeners: Mutex::new(Vec::new()),
             max_members: MAX_MEMBERS,
             max_groups: MAX_GROUPS,
-        }
+        };
+        store.retire_older();
+        store.read_after_a_cut();
+        store
     }
 
     #[must_use]
@@ -309,6 +323,7 @@ impl CrewStore {
         let view = self.view();
         if self.read_only.is_none() {
             self.remembered.follow(&view.state);
+            self.follow_skills(&view.state);
         }
         for listener in self.listeners.lock().iter() {
             listener(&view);
@@ -605,9 +620,17 @@ impl CrewStore {
         if changes {
             group.touch();
         }
+        let is_new = stored.is_none();
         let before = stored.map_or_else(Vec::new, |group| group.members.clone());
         let id = group.id.clone();
         let full = next.groups.len() >= self.max_groups;
+        if is_new && !full {
+            // Before the group is there, so nothing of an earlier one with its
+            // id can ever be taken for its own.
+            let gone = Retired::new(&id);
+            next.group_deleted(&gone, now_ms());
+            self.retire(&gone)?;
+        }
         match next.groups.iter_mut().find(|stored| stored.id == group.id) {
             Some(stored) => *stored = group,
             None if full => {
@@ -628,9 +651,17 @@ impl CrewStore {
     pub fn delete_group(&self, id: &str) -> Result<CrewView, CrewError> {
         let _writer = self.writer.lock();
         let mut next = self.prepare()?;
-        next.groups.retain(|group| group.id != id);
-        next.group_deleted(id, now_ms());
-        self.finish(next)
+        let gone = Retired::new(id);
+        next.group_deleted(&gone, now_ms());
+        let view = self.finish(next)?;
+        if let Err(error) = self.retire(&gone) {
+            log::warn!(
+                "[crew] what was learned in a deleted group keeps its id until another \
+                 group gets it ({})",
+                error.code()
+            );
+        }
+        Ok(view)
     }
 
     /// Pause the whole crew until `until` (epoch ms), or resume it (`None`).

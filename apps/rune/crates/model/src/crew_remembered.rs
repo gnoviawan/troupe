@@ -176,6 +176,31 @@ pub fn origin_words(from: &CrewNoteFrom, name: &str, group: Option<&str>, when: 
     Some(format!("{place}, {when}"))
 }
 
+/// Where a note counts that groups keep to themselves: "only for Board team". `names` has one for each
+/// of them, None for one that is gone. None when the note counts everywhere.
+#[must_use]
+pub fn kept_words(names: &[Option<&str>]) -> Option<String> {
+    match names {
+        [] => None,
+        [Some(name)] => Some(format!("only for {name}")),
+        // It is told in a group only when no other one keeps it.
+        _ => Some("used nowhere".to_owned()),
+    }
+}
+
+/// What stands under a note that is `kept` ([`kept_words`]): "Only for Board team, Tuesday" when it was
+/// learned there, else where it comes from too: "From a group that is gone, Tuesday · used nowhere".
+#[must_use]
+pub fn kept_origin(kept: &str, origin: Option<&str>, learned_there: bool, when: Option<&str>) -> String {
+    if let Some(origin) = origin.filter(|_| !learned_there) {
+        return format!("{origin} \u{b7} {kept}");
+    }
+    let mut letters = kept.chars();
+    let first = letters.next().map(|first| first.to_uppercase().to_string()).unwrap_or_default();
+    let when = when.map(|when| format!(", {when}")).unwrap_or_default();
+    format!("{first}{}{when}", letters.as_str())
+}
+
 /// [`origin_words`] once for `notes` notes that follow each other: "3 notes from Shop team, Tuesday".
 #[must_use]
 pub fn origin_of_several(words: &str, notes: usize) -> String {

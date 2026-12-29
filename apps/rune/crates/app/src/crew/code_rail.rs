@@ -239,9 +239,8 @@ fn folded_mark(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     if waiting > 0 {
         return Some(rail::count_pill(t, waiting, "code-crew-count", phone).shrink_by(0.0));
     }
-    let busy = |chat: &str| s.rail.live.activity.get(chat).is_some_and(|record| record.busy);
-    let works = s.crew.members.iter().any(|m| m.chat_id.as_deref().is_some_and(busy))
-        || super::group_rail::listed(s).iter().any(|group| s.crew_ui.rooms.running(&group.id) > 0);
+    let works = s.crew.members.iter().any(|m| s.member_works(m))
+        || super::group_rail::listed(s).iter().any(|group| s.group_works(&group.id));
     works.then(|| {
         ui::Spinner::new()
             .size(12.0)

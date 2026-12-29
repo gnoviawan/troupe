@@ -1,6 +1,7 @@
 //! A member that goes on with a group's work in its own chat hands nothing off
 //! from there: the new turn would leave the group. A group has a chat of its own
 //! by now, so that is work from before the update, of which a sub-agent reports.
+//! An edited draft leaves the group from its chat of today too.
 
 use super::*;
 use crate::acp::session::DriverState;
@@ -134,24 +135,32 @@ async fn a_wake_after_another_turn_of_the_group_hands_off_in_the_group() {
     host.ended(&replies.id).await;
 }
 
+/// The turn that hands it over is stored without a group, so what is handed off
+/// from there would leave the group.
 #[tokio::test]
 async fn an_edited_draft_of_a_groups_turn_hands_nothing_off() {
     let (host, mut ends) = ana_asks_ben();
-    let group = host.old_group_turn_ended(&mut ends).await;
-    let raised_in = |id: &str, turn: &str| {
+    let turn = host.send("Go", &[]).remove(0);
+    host.runs(&turn).await;
+    release(&mut ends);
+    host.ended(&turn.id).await;
+    let (group_chat, own_chat) = (group_chat_of("ana"), chat_of("ana"));
+    let raised_in = |id: &str, chat: &str, turn: &str| {
         let entry = json!({
-            "requestId": id, "agentId": "ana-agent", "sessionId": chat_of("ana"),
+            "requestId": id, "agentId": "ana-agent", "sessionId": chat,
             "turnId": turn, "memberId": "ana", "createdAt": 1, "toolCallId": "call",
             "title": "Send", "options": [], "preview": "", "state": "pending"
         });
         let entry = serde_json::from_value(entry).unwrap();
         host.crew.requests.insert(entry).unwrap();
     };
-    raised_in("perm-group", &group);
-    raised_in("perm-own", "own-1");
+    raised_in("perm-group", &group_chat, &chat_turn_id(&turn.id));
+    raised_in("perm-own", &own_chat, "own-1");
 
-    host.ana_runs("crew-edit-perm-group").await;
-    assert_eq!(host.may_ana_ask_ben().unwrap_err(), REFUSED);
+    let edit = "crew-edit-perm-group";
+    host.goes_on_in(&group_chat, "ana", edit).await;
+    let refused = host.may_ana_ask_ben_in(&group_chat).unwrap_err();
+    assert_eq!(refused, REFUSED);
     release(&mut ends);
     // The request is gone, so nobody knows whose draft it was.
     host.ana_runs("crew-edit-gone").await;

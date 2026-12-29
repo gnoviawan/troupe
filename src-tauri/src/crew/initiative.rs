@@ -314,6 +314,7 @@ async fn reach_chat(
             kind: PromptOriginKind::Idea,
             id: idea.id.clone(),
         }),
+        said: None,
         max_wait: host.busy_wait,
         still_wanted: idea.body.by_member.then(|| still_acts(host, idea)),
     };

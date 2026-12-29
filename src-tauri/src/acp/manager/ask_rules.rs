@@ -390,7 +390,13 @@ impl AcpManager {
         };
         let tx = self.command_tx(agent)?;
         let (mcp_servers, token) = self
-            .prepare_reopen_mcp(agent, &chat.0, &caps, saved.or(recipe.mcp_servers))
+            .prepare_reopen_mcp(
+                agent,
+                &chat.0,
+                &recipe.cwd,
+                &caps,
+                saved.or(recipe.mcp_servers),
+            )
             .await?;
         let opening = self.begin_opening(agent, chat, apps);
         let outcome = send_command(&tx, |reply| AcpCommand::ResumeSession {

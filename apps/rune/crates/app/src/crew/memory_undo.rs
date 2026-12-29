@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::WsError;
 use ui::overlay::ToastKind;
 
-use super::about_state::MemoryStatus;
+use super::about_state::{MemoryPending, MemoryStatus};
 use super::members::Call;
 use super::rooms::NOT_ANSWERED;
 use crate::State;
@@ -80,7 +80,7 @@ impl State {
             Ok(value) => {
                 let went = leaving.remove(at);
                 let change = value.as_ref().and_then(|value| parse_memory(value).ok()?.change_id);
-                self.offer_memory_undo(went.member, went.note.text, change);
+                self.offer_memory_undo(went.member, went.note, change);
             }
         }
     }
@@ -94,22 +94,22 @@ impl State {
         for Leaving { member, note, .. } in settled {
             // An older note can be out of a list that shows only the newest.
             if !view.truncated && view.notes.iter().all(|now| now.id != note.id) {
-                self.offer_memory_undo(member, note.text, None);
+                self.offer_memory_undo(member, note, None);
             }
         }
     }
 
-    fn offer_memory_undo(&mut self, member: String, text: String, change: Option<String>) {
+    /// Without `change` the words go back as a note of the person, which counts everywhere. So there is no
+    /// way back for one that a group keeps to itself.
+    fn offer_memory_undo(&mut self, member: String, note: MemoryNote, change: Option<String>) {
+        let MemoryNote { text, only_in, .. } = note;
         let title = format!("Removed from what {} remembers", self.crew_name(&member));
         let toast = self.toasts.push(self.now, ToastKind::Message, title, Some(&short(&text)));
-        if change.is_some() || fits(&text) {
-            self.put_memory_undo_on(toast, Gone { member, text, change, command: crate::ids::uuid() });
+        if change.is_some() || (only_in.is_empty() && fits(&text)) {
+            self.toasts.action(toast, "Undo");
+            let gone = Gone { member, text, change, command: crate::ids::uuid() };
+            self.crew_ui.memory_undo.offered.push((toast, gone));
         }
-    }
-
-    fn put_memory_undo_on(&mut self, toast: u64, gone: Gone) {
-        self.toasts.action(toast, "Undo");
-        self.crew_ui.memory_undo.offered.push((toast, gone));
     }
 
     /// A notice's button was pressed; it does something here when the notice is one of these.
@@ -132,7 +132,7 @@ impl State {
         };
         let member = gone.member.clone();
         let call = self.raw_call_with_command_id(kind, payload, gone.command.clone(), |call| {
-            Pending::Crew(Call::MemoryAdd(member, call))
+            Pending::Crew(Call::Memory(MemoryPending::Add, member, call))
         });
         self.crew_ui.memory_undo.returning.push((call, gone));
     }
@@ -156,10 +156,8 @@ impl State {
             if e.code != CLOSED {
                 gone.command = crate::ids::uuid();
             }
-            self.toast_error(REFUSED, &why);
-            let title = format!("Removed from what {} remembers", self.crew_name(&gone.member));
-            let toast = self.toasts.push(self.now, ToastKind::Message, title, Some(&short(&gone.text)));
-            self.put_memory_undo_on(toast, gone);
+            let toast = self.toast_try_again(REFUSED, &why);
+            self.crew_ui.memory_undo.offered.push((toast, gone));
         }
         true
     }

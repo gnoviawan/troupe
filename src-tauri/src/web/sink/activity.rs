@@ -32,6 +32,12 @@ impl WsRelaySink {
             event,
             ActivityEvent::Prompt { .. } | ActivityEvent::TurnEnded | ActivityEvent::Closed { .. }
         );
+        let event = match event {
+            ActivityEvent::TurnEnded if crate::crew::rooms::tells_later(sid) => {
+                ActivityEvent::TurnEndedQuietly
+            }
+            event => event,
+        };
         let changed = self
             .chat_activity
             .observe(sid, seq, event, || self.activity_inputs(sid));
@@ -39,6 +45,23 @@ impl WsRelaySink {
         if questions_changed {
             announce_question(sid);
         }
+    }
+
+    /// What `sid` did is there to read now, after turns whose end was held back
+    /// ([`crate::crew::rooms::tells_later`]).
+    pub(crate) fn tell_turn_end(&self, sid: &str) {
+        let Some(head) = self.log_head(sid) else {
+            return;
+        };
+        let changed = self
+            .chat_activity
+            .tell_turn_end(sid, head.head_seq, || self.activity_inputs(sid));
+        self.announce_activity(sid, changed);
+    }
+
+    /// The title that the chat `sid` is saved with.
+    pub(crate) fn saved_title(&self, sid: &str) -> Option<String> {
+        self.persistence()?.metadata(sid).ok()?.title
     }
 
     /// Re-derive the activity of `sid` (its read marker moved, its log

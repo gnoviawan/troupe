@@ -186,11 +186,18 @@ async fn steer_with_no_running_turn_needs_a_prompt_and_records_nothing() {
     let Some(h) = SteerHarness::start(true).await else {
         return;
     };
+    let crew = crate::crew::installed_for_test();
+    let _answering = crew.answers(&h.session_id.0, Some("turn-1"), None, None);
     assert_eq!(
-        h.steer("hello").await.unwrap(),
+        h.steer("put the total on top").await.unwrap(),
         SteerResult::PromptRequired {
             reason: Some("noRunningTurn".to_string())
         }
+    );
+    let said = crew.said_in(&h.session_id.0).unwrap();
+    assert!(
+        !said.proves("put the total on top"),
+        "the agent never had it"
     );
     h.persistence.flush_all().await.unwrap();
     let records = h
@@ -234,13 +241,19 @@ async fn steer_joins_the_running_turn_and_replays_as_a_steered_bubble() {
         Ok(PromptAdmission::Running(running)) => running,
         _ => panic!("the prompt starts"),
     };
+    // As when a crew member answers in this chat.
+    let crew = crate::crew::installed_for_test();
+    let (chat, turn) = (h.session_id.0.as_str(), Some("turn-1"));
+    let _answering = crew.answers(chat, turn, None, Some("count to 200"));
 
     assert_eq!(
-        h.steer("PINEAPPLE").await.unwrap(),
+        h.steer("say PINEAPPLE").await.unwrap(),
         SteerResult::Injected {
             turn_id: Some("turn-1".to_string())
         }
     );
+    let said = crew.said_in(&h.session_id.0).unwrap();
+    assert!(said.proves("say PINEAPPLE"), "the user wrote that too");
     let stop = complete_prompt_turn(&h.acp, running).await.unwrap();
     assert_eq!(stop, StopReason::EndTurn);
 
@@ -275,7 +288,7 @@ async fn steer_joins_the_running_turn_and_replays_as_a_steered_bubble() {
     assert_eq!(steer["steerId"], json!("steer-a"));
     assert_eq!(
         steer["content"],
-        json!([{ "type": "text", "text": "PINEAPPLE" }])
+        json!([{ "type": "text", "text": "say PINEAPPLE" }])
     );
 
     // Reopen: the steer is a user bubble of its own between the two replies,

@@ -80,6 +80,33 @@ pub fn group_remembered_scene(s: &mut State) {
     );
 }
 
+/// `--scene crew-group-remembered-kept`: the same two in a Shop team that keeps to itself. Bima left two
+/// notes, and their list is open.
+pub fn group_remembered_kept_scene(s: &mut State) {
+    group_remembered_scene(s);
+    keeps_to_itself(s);
+    let only = |fields: Value| {
+        let mut fields = fields;
+        fields["onlyIn"] = json!(["shop-team"]);
+        fields
+    };
+    let bima = |text: &str| only(json!({"memberId": "bima", "text": text}));
+    told(
+        s,
+        &[
+            change("c1", 1, "crew-raka", "crew-t-raka", &only(json!({"text": "We roast on Thursday"}))),
+            change("c2", 2, "crew-bima", "crew-t-bima", &bima("Invoices go out on Fridays")),
+            change("c3", 3, "crew-bima", "crew-t-bima", &bima("The rent is due on the 5th")),
+        ],
+    );
+    s.session.chat.reader.toggle_tool("crew-remembered-crew-bima-crew-t-bima");
+}
+
+fn keeps_to_itself(s: &mut State) {
+    let group = s.crew.groups.iter_mut().find(|group| group.id == "shop-team").expect("Shop team");
+    group.rest.insert("keepsToItself".to_owned(), Value::Bool(true));
+}
+
 /// `--scene crew-work-remembered`: the whole chat behind Raka's turn in Shop team.
 pub fn work_remembered_scene(s: &mut State) {
     super::work_scene(s);
@@ -106,6 +133,19 @@ pub fn memory_from_scene(s: &mut State) {
     for (note, from) in view.notes.iter_mut().zip(from) {
         note.from = serde_json::from_value(from).ok();
     }
+}
+
+/// `--scene crew-about-memory-kept`: a note that only Shop team is told, one of Mia's user, and one of a
+/// group that kept to itself and is gone.
+pub fn memory_kept_scene(s: &mut State) {
+    memory_from_scene(s);
+    keeps_to_itself(s);
+    let at = crate::ids::now_ms() as i64 - 20 * DAY;
+    let gone = json!({"by": "member", "at": at, "chatId": "board-mia", "place": {"kind": "group", "id": "board"}});
+    let MemoryStatus::Ready(view) = &mut s.crew_ui.memory.status else { return };
+    view.notes[0].only_in = vec!["shop-team".to_owned()];
+    view.notes[2].only_in = vec!["board".to_owned()];
+    view.notes[2].from = serde_json::from_value(gone).ok();
 }
 
 /// `--scene crew-about-memory-alike`: three notes from the same group and day.

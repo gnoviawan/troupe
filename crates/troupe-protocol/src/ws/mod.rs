@@ -9,8 +9,10 @@ mod knows;
 mod names;
 mod payloads;
 mod remembered;
+mod skills;
 mod ssh;
 mod watch;
+mod works;
 
 pub use agents::*;
 pub use crew::*;
@@ -19,8 +21,10 @@ pub use knows::*;
 pub use names::*;
 pub use payloads::*;
 pub use remembered::*;
+pub use skills::*;
 pub use ssh::*;
 pub use watch::*;
+pub use works::*;
 
 mod push;
 pub use push::*;

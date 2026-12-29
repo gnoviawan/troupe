@@ -104,6 +104,9 @@ pub async fn steer_turn(
     let SteerResult::Injected { turn_id } = &result else {
         return Ok(result);
     };
+    if let Some(crew) = crate::crew::installed() {
+        crew.user_adds(&session_id.0, &content);
+    }
     let Some(hold) = hold else {
         return Ok(result);
     };

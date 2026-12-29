@@ -135,6 +135,7 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
         menu_in_page: false,
         add_open: matches!(s.open, "add" | "tools"),
         tools_open: s.open == "tools",
+        skills: crate::composer::skills::Skills::default(),
         matched: None,
         queue: Vec::new(),
         queue_open: true,

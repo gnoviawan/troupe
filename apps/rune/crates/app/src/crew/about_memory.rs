@@ -71,8 +71,8 @@ fn memory_body(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -
 }
 
 fn ready_card(s: &State, t: &'static Tokens, m: &CrewMemberView, view: &crew::MemoryView, phone: bool) -> El {
-    // The host refuses every memory edit while the file is truncated, so do not offer one.
-    let pending = s.crew.read_only || s.crew_ui.memory.pending.is_some() || view.truncated;
+    // The host refuses every edit of the file while it is truncated, so do not offer one.
+    let pending = s.notes_busy() || view.truncated;
     let now_ms = crate::ids::now_ms();
     let (shown, hidden) = crew::visible_memory_notes(&view.notes, s.crew_ui.memory.show_all);
     let mut rows: Vec<El> = Vec::new();
@@ -82,13 +82,14 @@ fn ready_card(s: &State, t: &'static Tokens, m: &CrewMemberView, view: &crew::Me
     }
     let origins: Vec<Option<String>> = shown
         .iter()
-        .map(|note| crate::crew::remembered::origin_words(s, m, note.from.as_ref()?, now_ms as i64))
+        .map(|note| crate::crew::remembered::origin_words(s, m, note, now_ms as i64))
         .collect();
     let mut alike = 0;
     for (n, note) in shown.iter().enumerate() {
         alike += 1;
-        // Notes that share where they come from say it once, under the last of them.
-        let goes_on = origins[n].is_some() && origins.get(n + 1) == Some(&origins[n]);
+        // Notes that share where they come from say it once, under the last of them. One that a group
+        // keeps to itself says it alone: its button is for this note only.
+        let goes_on = note.only_in.is_empty() && origins[n].is_some() && origins.get(n + 1) == Some(&origins[n]);
         let origin = match &origins[n] {
             None => Origin::Unknown,
             Some(_) if goes_on => Origin::Below,
@@ -148,21 +149,24 @@ fn note_row(
     let c = &t.colors;
     let look = crate::crew::talk::Look { t, phone };
     // The words under the note say when, too.
-    let date = if matches!(origin, Origin::Unknown) { note_date(note.added_at, now_ms) } else { String::new() };
-    let from = match (origin, &note.from) {
-        (Origin::Here(words), Some(from)) => Some(crate::crew::remembered::origin(s, look, &note.id, from, words)),
+    let is_dated = note.from.is_some() && !matches!(origin, Origin::Unknown);
+    let date = if is_dated { String::new() } else { note_date(note.added_at, now_ms) };
+    let from = match origin {
+        Origin::Here(words) => {
+            let everywhere = (!note.only_in.is_empty()).then(|| use_everywhere(t, m, note, s.notes_busy(), phone));
+            Some(crate::crew::remembered::origin(s, look, note, words, everywhere))
+        }
         _ => None,
     };
     let (member, id) = (m.id.clone(), note.id.clone());
-    let side = if phone { 44.0 } else { 28.0 };
-    let remove = Button::icon_only(&i::X, format!("Remove \u{201c}{}\u{201d}", note.text), ButtonSize::IconXs)
+    let size = if phone { ButtonSize::IconLg } else { ButtonSize::IconXs };
+    let remove = Button::icon_only(&i::X, format!("Remove \u{201c}{}\u{201d}", note.text), size)
         .variant(ButtonVariant::Ghost)
         .rest_ink(c.muted_foreground)
         .disabled(pending)
         .build(t)
-        .key(format!("crew-memory-remove-{}", note.id))
-        .min_w(side)
-        .min_h(side);
+        .key(format!("crew-memory-remove-{}", note.id));
+    let remove = if phone { remove } else { remove.min_w(28.0).min_h(28.0) };
     shell(format!("crew-memory-note-{}", note.id), phone)
         .child(
             col()
@@ -181,6 +185,22 @@ fn note_row(
             text(date).font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 18.0)).color(c.muted_foreground).single_line()
         }))
         .child(pressed(remove, pending, move |s| s.remove_about_memory(&member, &id)))
+}
+
+/// Under a note that a group keeps to itself: from then on it counts in every chat.
+fn use_everywhere(t: &'static Tokens, m: &CrewMemberView, note: &crew::MemoryNote, busy: bool, phone: bool) -> El {
+    let (member, note_seen) = (m.id.clone(), note.clone());
+    let button = Button::new("Use everywhere")
+        .variant(ButtonVariant::Ghost)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+        .disabled(busy)
+        .build(t)
+        .label(format!("Use everywhere: \u{201c}{}\u{201d}", note.text))
+        .shrink_by(0.0)
+        .key(format!("crew-memory-everywhere-{}", note.id));
+    // On a phone it stands under the words, and begins where they do.
+    let button = if phone { button.ml(-16.0) } else { button };
+    pressed(button, busy, move |s| s.use_note_everywhere(&member, &note_seen))
 }
 
 /// "Today", "Yesterday" or "8 Dec", in the user's zone.

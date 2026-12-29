@@ -14,6 +14,7 @@ use crate::sync::{CLOSED, Pending};
 
 pub(crate) use super::about_tab::AboutTab;
 use super::members::Call;
+use super::remembered::{GONE, NOTE_CHANGED};
 
 pub(crate) const ROLE_KEY: &str = "crew-about-role";
 
@@ -74,6 +75,8 @@ pub(crate) enum MemoryPending {
     Read,
     Add,
     Remove,
+    /// A note counts everywhere from now on.
+    Everywhere,
 }
 
 /// The memory list's read state.
@@ -127,6 +130,8 @@ pub(crate) fn memory_failure(error: &WsError) -> MemoryStatus {
         || error.message.to_lowercase().contains("unknown command");
     if unknown {
         MemoryStatus::Unsupported
+    } else if error.code == NOTE_CHANGED {
+        MemoryStatus::Error(GONE.to_owned())
     } else if error.message.is_empty() {
         MemoryStatus::Error(error.code.clone())
     } else {
@@ -594,11 +599,19 @@ impl State {
         self.open_about_memory(&id);
     }
 
-    pub(crate) fn add_about_memory(&mut self, id: &str) {
-        if self.crew.read_only
-            || self.crew_ui.memory.pending.is_some()
+    /// Whether the crew is only to read, or another command about the notes is on its way.
+    pub(super) fn notes_busy(&self) -> bool {
+        self.crew.read_only || self.crew_ui.memory.pending.is_some()
+    }
+
+    /// Whether no note can be added or removed now: the host has not all of them, or [`Self::notes_busy`].
+    fn notes_wait(&self) -> bool {
+        self.notes_busy()
             || matches!(&self.crew_ui.memory.status, MemoryStatus::Ready(view) if view.truncated)
-        {
+    }
+
+    pub(crate) fn add_about_memory(&mut self, id: &str) {
+        if self.notes_wait() {
             return;
         }
         let text = self.crew_ui.memory.add.text.clone();
@@ -632,11 +645,17 @@ impl State {
         );
     }
 
+    /// A note that a group had to itself counts everywhere from now on, if it still says what `seen` does.
+    /// The file stays as it is, so it can be too long to change.
+    pub(crate) fn use_note_everywhere(&mut self, id: &str, seen: &crew::MemoryNote) {
+        if !self.notes_busy() {
+            let note = json!({"memberId": id, "noteId": seen.id, "text": seen.text});
+            self.memory_call("crew_member_memory_everywhere", note, id, MemoryPending::Everywhere, Some(crate::ids::uuid()));
+        }
+    }
+
     pub(crate) fn remove_about_memory(&mut self, id: &str, note_id: &str) {
-        if self.crew.read_only
-            || self.crew_ui.memory.pending.is_some()
-            || matches!(&self.crew_ui.memory.status, MemoryStatus::Ready(view) if view.truncated)
-        {
+        if self.notes_wait() {
             return;
         }
         let command_id = match &self.crew_ui.memory.remove_command {
@@ -669,24 +688,23 @@ impl State {
             self.crew_ui.memory.add_error = None;
         }
         log::info!("[crew.about] memory command {kind}");
-        let call = if let Some(command_id) = command_id {
-            self.raw_call_with_command_id(kind, payload, command_id, |call| {
-                Pending::Crew(match pending {
-                    MemoryPending::Read => Call::MemoryRead(id.into(), call),
-                    MemoryPending::Add => Call::MemoryAdd(id.into(), call),
-                    MemoryPending::Remove => Call::MemoryRemove(id.into(), call),
-                })
-            })
-        } else {
-            self.raw_call_with(kind, payload, |call| {
-                Pending::Crew(match pending {
-                    MemoryPending::Read => Call::MemoryRead(id.into(), call),
-                    MemoryPending::Add => Call::MemoryAdd(id.into(), call),
-                    MemoryPending::Remove => Call::MemoryRemove(id.into(), call),
-                })
-            })
+        let asked = |call| Pending::Crew(Call::Memory(pending, id.into(), call));
+        let call = match command_id {
+            Some(command_id) => self.raw_call_with_command_id(kind, payload, command_id, asked),
+            None => self.raw_call_with(kind, payload, asked),
         };
         self.crew_ui.memory.pending = Some((id.to_owned(), pending, call));
+    }
+
+    /// The host answered the memory command `call`, whatever is on screen by now.
+    pub(super) fn memory_answered(&mut self, asked: MemoryPending, id: &str, call: u64, result: Result<Option<Value>, WsError>) {
+        match asked {
+            MemoryPending::Read => self.settle_lost_notes(id, &result),
+            MemoryPending::Add if self.memory_note_returned(call, &result) => return,
+            MemoryPending::Remove => self.memory_note_left(call, &result),
+            MemoryPending::Add | MemoryPending::Everywhere => {}
+        }
+        self.crew_memory_reply(id.to_owned(), asked, call, result);
     }
 
     /// Settle one memory command. Replies for a member or request the user has since left are

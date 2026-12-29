@@ -8,7 +8,10 @@
 use proptest::prelude::*;
 use serde_json::{json, Value};
 
-use super::{ConnectLinkStatus, DeleteSessionPayload};
+use super::{
+    ConnectLinkStatus, CrewWork, CrewWorkAnswer, CrewWorkFound, CrewWorkPhase, CrewWorkState,
+    CrewWorkWhy, DeleteSessionPayload,
+};
 
 fn opt<T: std::fmt::Debug + Clone + 'static>(
     inner: impl Strategy<Value = T> + 'static,
@@ -126,4 +129,55 @@ proptest! {
         let back: DeleteSessionPayload = serde_json::from_value(wire).unwrap();
         prop_assert!(!back.only_if_empty);
     }
+}
+
+/// A newer host may stand a job still for a reason this reader has no words
+/// for. What the card says of any job is still there: how far it is and which
+/// buttons it has.
+#[test]
+fn a_job_with_words_of_a_newer_host_still_gives_a_card() {
+    let work: CrewWork = serde_json::from_value(json!({
+        "id": "work-1", "rev": 7, "memberId": "bima", "chatId": "chat-1", "turnId": "turn-1",
+        "goal": "Five suppliers", "total": 5,
+        "parts": [
+            { "text": "Koperasi", "done": true, "found": "seen_by_a_teammate" },
+            { "text": "Second supplier", "done": false }
+        ],
+        "state": "handed_over", "phase": "sleeping", "why": "too_expensive",
+        "rounds": 3, "roundsMax": 10, "roundTurns": [], "workedMs": 1000,
+        "answers": ["go_on", "stop", "ask_someone_else"], "createdAt": 1, "mood": "fine"
+    }))
+    .unwrap();
+    assert_eq!(work.progress(), (1, 5));
+    assert_eq!(
+        work.answers,
+        [
+            CrewWorkAnswer::GoOn,
+            CrewWorkAnswer::Stop,
+            CrewWorkAnswer::Unknown
+        ]
+    );
+    assert_eq!(
+        (work.state, work.phase, work.why),
+        (
+            CrewWorkState::Unknown,
+            Some(CrewWorkPhase::Unknown),
+            Some(CrewWorkWhy::Unknown)
+        )
+    );
+    assert_eq!(work.parts[0].found, Some(CrewWorkFound::Unknown));
+}
+
+/// "2 of 5": never more than there have to be, and without a number all parts.
+#[test]
+fn how_far_a_job_is_counts_its_done_parts() {
+    let parts = |done: &[bool]| -> Vec<super::CrewWorkPart> {
+        let part = |done: &bool| json!({ "text": "a part", "done": done });
+        serde_json::from_value(Value::Array(done.iter().map(part).collect())).unwrap()
+    };
+    let far = |done: &[bool], total| super::work_progress(&parts(done), total);
+    assert_eq!(far(&[true, true, false], Some(5)), (2, 5));
+    assert_eq!(far(&[true, true, false], None), (2, 3));
+    assert_eq!(far(&[true, true, true], Some(2)), (2, 2));
+    assert_eq!(far(&[], None), (0, 0));
 }

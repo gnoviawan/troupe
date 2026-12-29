@@ -23,7 +23,7 @@ pub(super) struct Line {
 }
 
 impl Line {
-    fn of(raw: &str) -> Self {
+    pub(super) fn of(raw: &str) -> Self {
         Self {
             raw: Some(raw.to_string()),
             digest: digest(raw),
@@ -45,15 +45,21 @@ impl Line {
 
     /// The words as a person reads them.
     pub(super) fn said(&self) -> Option<String> {
-        let text = note(self.raw.as_deref()?).text;
-        let text = text.trim();
-        let marks = ["- ", "* ", "+ "];
-        let text = marks
-            .iter()
-            .find_map(|mark| text.strip_prefix(mark))
-            .unwrap_or(text);
-        Some(text.trim_start().chars().take(MAX_SAID).collect())
+        let words = words(self.raw.as_deref()?);
+        Some(words.chars().take(MAX_SAID).collect())
     }
+}
+
+/// The words of a line, whatever list mark, id and date it has.
+pub(super) fn words(raw: &str) -> String {
+    let text = note(raw).text;
+    let text = text.trim();
+    let marks = ["- ", "* ", "+ "];
+    let text = marks
+        .iter()
+        .find_map(|mark| text.strip_prefix(mark))
+        .unwrap_or(text);
+    text.trim_start().to_string()
 }
 
 pub(super) fn digest(raw: &str) -> String {
@@ -75,9 +81,18 @@ fn is_note(line: &str) -> bool {
     !line.starts_with('#') && line.chars().any(char::is_alphanumeric)
 }
 
-fn lines(text: &str) -> Vec<&str> {
+pub(super) fn lines(text: &str) -> Vec<&str> {
     let lines = text.split_inclusive('\n').map(line_text);
     lines.filter(|line| !line.trim().is_empty()).collect()
+}
+
+/// What a line is known by: the id that is written in it, and its words. Two
+/// that have one of them in common are the same note.
+pub(super) fn names(raw: &str) -> Vec<String> {
+    let found = note(raw);
+    let id = found.added_at.map(|_| format!("id {}", found.id));
+    let words = Line::of(raw).said().map(|words| format!("words {words}"));
+    id.into_iter().chain(words).collect()
 }
 
 /// The id of the line above the one at `at`.

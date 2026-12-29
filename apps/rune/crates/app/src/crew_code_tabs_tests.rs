@@ -239,7 +239,7 @@ fn home() -> Runtime<State> {
 #[test]
 fn the_table_says_what_a_free_teammate_did_and_which_ai_they_use() {
     let rt = home();
-    assert!(says(&rt, "Finished Answer the inbox, 5 h ago"));
+    assert!(says(&rt, "Finished “Answer the inbox”, 5 h ago"));
     assert!(says(&rt, "Needs you"));
     assert!(!says(&rt, "Idle") && says(&rt, "Teammates"));
     let ai = |id: &str| info(&rt, &format!("code-crew-ai-{id}")).text;

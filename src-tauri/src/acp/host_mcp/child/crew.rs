@@ -12,6 +12,8 @@ use crate::acp::host_mcp::crew_tools::{
 };
 use crate::acp::host_mcp::{FrameKind, FrameRequest};
 
+mod until_done;
+
 /// The host only stores the hand-off before it answers.
 const ROUND_TRIP: std::time::Duration = std::time::Duration::from_secs(20);
 

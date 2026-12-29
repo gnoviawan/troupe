@@ -63,6 +63,11 @@ pub(super) fn work_for(
 }
 
 /// [`WorkFor`] of the work the chat turn `turn_id` began. It reads the store.
+///
+/// A group's turn in a member's own chat is from before groups had chats of
+/// their own: what its sub-agents still do there asks as the group says. That
+/// case is kept for one release from 2026-12-29. The others stay: the chat for
+/// teammates does work of many, so who asks there goes by the turn.
 pub(crate) fn installed_work_for(turn_id: &str) -> WorkFor {
     let rooms = installed();
     let crew = rooms.as_ref().map(|rooms| Arc::clone(&rooms.crew));

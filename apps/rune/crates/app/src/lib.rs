@@ -260,7 +260,23 @@ mod crew_knows_tests;
 #[cfg(test)]
 mod crew_remembered_tests;
 #[cfg(test)]
+mod crew_learned_tests;
+#[cfg(test)]
+mod crew_skill_give_tests;
+#[cfg(test)]
+mod crew_skill_offer_tests;
+#[cfg(test)]
+mod crew_skill_press_tests;
+#[cfg(test)]
+mod crew_skill_sheet_tests;
+#[cfg(test)]
+mod crew_skill_states_tests;
+#[cfg(test)]
+mod crew_skills_tests;
+#[cfg(test)]
 mod crew_suggested_tests;
+#[cfg(test)]
+mod crew_use_skill_tests;
 #[cfg(test)]
 mod crew_look_hours_tests;
 #[cfg(test)]
@@ -275,6 +291,12 @@ mod crew_hire_keep_tests;
 mod crew_routines_tests;
 #[cfg(test)]
 mod crew_schedule_tests;
+#[cfg(test)]
+mod crew_works_tests;
+#[cfg(test)]
+mod crew_works_halts_tests;
+#[cfg(test)]
+mod crew_works_today_tests;
 #[cfg(test)]
 mod crew_activity_tests;
 #[cfg(test)]
@@ -514,6 +536,9 @@ mod poll_idle_tests;
 mod pointer_cursor_tests;
 mod privacy;
 mod privacy_notice;
+mod prefs_save;
+#[cfg(test)]
+mod prefs_save_tests;
 mod project_secrets;
 mod project_accounts;
 #[cfg(test)]
@@ -1003,6 +1028,7 @@ impl Default for State {
                 worktrees: worktrees::WorktreesUi::default(),
                 busy: project_busy::BusyUi::default(),
                 secrets: project_secrets::Gate::default(),
+                prefs_save: prefs_save::PrefsSave::default(),
                 project_ui: project_settings::ProjectSettingsUi::default(),
                 snapshots: snapshots::SnapshotsUi::default(),
                 sidebar: sidebar_sync::SidebarSync::default(),
@@ -1152,6 +1178,14 @@ impl State {
     pub fn toast_error(&mut self, title: &str, detail: &str) {
         let detail = (!detail.is_empty()).then_some(detail);
         self.toasts.push(self.now, ToastKind::Error, title, detail);
+    }
+
+    /// The same with "Try again", in one notice, since a desktop shows only the newest whole. Whoever
+    /// pushed it knows by its number what the button does.
+    pub(crate) fn toast_try_again(&mut self, title: &str, detail: &str) -> u64 {
+        let toast = self.toasts.push(self.now, ToastKind::Error, title, Some(detail));
+        self.toasts.action(toast, "Try again");
+        toast
     }
 
     /// A width the drag is moving, else the saved one.
@@ -1330,6 +1364,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_worktrees = state.worktree_reconcile_tick(now);
     let next_prefs = state.sidebar_prefs_tick(now);
     let next_import = state.sidebar_import_tick(now);
+    let next_prefs_save = state.prefs_save_tick(now);
     changed |= state.pump_viewers();
     state.sync_terminal_close_setting();
     changed |= state.pump_terminals(now);
@@ -1507,17 +1542,23 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_source_tick();
     changed |= state.crew_initiative_poll(tx);
     state.about_tab_poll(tx);
-    state.crew_apart_tick(tx);
+    changed |= state.crew_apart_tick(tx);
     changed |= state.crew_rooms_tick();
     let (files_changed, next_file_line) = state.crew_outbox_tick(now);
     changed |= files_changed;
     state.crew_remembered_tick();
+    state.crew_skills_tick();
+    state.crew_skill_offers_tick();
+    state.skill_sheets_tick();
+    state.skill_giving_tick();
+    state.crew_works_tick();
     let (talk_changed, next_talk) = state.crew_talk_tick(now);
     changed |= talk_changed;
     let (read_changed, next_group_read) = state.crew_groups_read_tick(now, tx);
     changed |= read_changed;
     state.crew_rooms_keep(tx);
     changed |= state.crew_activity_poll(tx);
+    changed |= state.crew_work_way_tick(tx);
     changed |= state.crew_intro_tick();
     changed |= state.crew_approvals_tick(now, tx);
     state.crew_approval_settings_tick();
@@ -1539,6 +1580,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_worktrees,
         next_prefs,
         next_import,
+        next_prefs_save,
         state.toasts.next_expiry(),
         next_retry,
         state.next_icon_retry(),
@@ -1963,17 +2005,125 @@ fn window_spec() -> AppSpec<State> {
             ("crew-chat-knows-many", crew::chat_knows_many_scene),
             ("crew-chat-knows-detailed", crew::chat_knows_detailed_scene),
             ("code-crew-chat-knows", crew::code_chat_knows_scene),
+            ("code-crew-chat-learned", crew::code_chat_learned_scene),
+            ("crew-chat-followed", crew::chat_followed_scene),
+            ("crew-chat-learning", crew::chat_learning_scene),
+            ("crew-chat-learned", crew::chat_learned_scene),
+            ("crew-chat-learned-changed", crew::chat_learned_changed_scene),
+            ("crew-chat-learned-open", crew::chat_learned_open_scene),
+            ("crew-chat-learned-since", crew::chat_learned_since_scene),
+            ("crew-chat-learned-undone", crew::chat_learned_undone_scene),
+            ("crew-group-learned", crew::group_learned_scene),
+            ("crew-chat-skill-kept", crew::chat_skill_kept_scene),
+            ("crew-chat-skill-offer", crew::chat_skill_offer_scene),
+            ("crew-chat-skill-offer-light", crew::chat_skill_offer_light_scene),
+            ("crew-chat-teach", crew::chat_teach_scene),
+            ("crew-group-skill-answered", crew::group_skill_answered_scene),
+            ("crew-today-skill-offer", crew::today_skill_offer_scene),
             ("crew-chat-remembered", crew::chat_remembered_scene),
             ("crew-chat-remembered-undone", crew::chat_remembered_undone_scene),
             ("code-crew-chat-remembered", crew::code_chat_remembered_scene),
             ("crew-group-remembered", crew::group_remembered_scene),
+            ("crew-group-remembered-kept", crew::group_remembered_kept_scene),
             ("crew-work-remembered", crew::work_remembered_scene),
+            ("code-crew-about-skills", crew::code_about_skills_scene),
+            ("crew-about-skills", crew::about_skills_scene),
+            ("crew-about-skills-detailed", crew::about_skills_detailed_scene),
+            ("crew-about-skills-empty", crew::about_skills_empty_scene),
+            ("crew-about-skills-failed", crew::about_skills_failed_scene),
+            ("crew-about-skills-full", crew::about_skills_full_scene),
+            ("crew-about-skills-light", crew::about_skills_light_scene),
+            ("crew-about-skills-loading", crew::about_skills_loading_scene),
+            ("crew-about-skills-long", crew::about_skills_long_scene),
+            ("crew-about-skills-older", crew::about_skills_older_scene),
+            ("crew-about-skills-unreadable", crew::about_skills_unreadable_scene),
+            ("crew-about-skills-view-only", crew::about_skills_view_only_scene),
+            ("code-crew-box-skills", crew::code_box_skills_scene),
+            ("code-crew-group-box-skills", crew::code_group_box_skills_scene),
+            ("crew-box-skills", crew::box_skills_scene),
+            ("crew-box-skills-add", crew::box_skills_add_scene),
+            ("crew-box-skills-light", crew::box_skills_light_scene),
+            ("crew-box-skills-long", crew::box_skills_long_scene),
+            ("crew-box-skills-written", crew::box_skills_written_scene),
+            ("crew-group-box-skills", crew::group_box_skills_scene),
+            ("crew-group-box-skills-many", crew::group_box_skills_many_scene),
+            ("code-crew-skill-give", crew::code_skill_give_scene),
+            ("crew-skill-give", crew::skill_give_scene),
+            ("crew-skill-give-failed", crew::skill_give_failed_scene),
+            ("crew-skill-give-has-one", crew::skill_give_has_one_scene),
+            ("crew-skill-give-light", crew::skill_give_light_scene),
+            ("crew-skill-give-nobody", crew::skill_give_nobody_scene),
+            ("crew-skill-give-off", crew::skill_give_off_scene),
+            ("crew-skill-give-older", crew::skill_give_older_scene),
+            ("crew-skill-give-only-in-group", crew::skill_give_only_in_group_scene),
+            ("crew-skill-give-replaced", crew::skill_give_replaced_scene),
+            ("crew-skill-give-same-name", crew::skill_give_same_name_scene),
+            ("crew-skill-give-waits", crew::skill_give_waits_scene),
+            ("crew-skill-sheet", crew::skill_sheet_scene),
+            ("crew-skill-sheet-change", crew::skill_sheet_change_scene),
+            ("crew-skill-sheet-change-private", crew::skill_sheet_change_private_scene),
+            ("crew-skill-sheet-conflict", crew::skill_sheet_conflict_scene),
+            ("crew-skill-sheet-failed", crew::skill_sheet_failed_scene),
+            ("crew-skill-sheet-file", crew::skill_sheet_file_scene),
+            ("crew-skill-sheet-light", crew::skill_sheet_light_scene),
+            ("crew-skill-sheet-long", crew::skill_sheet_long_scene),
+            ("crew-skill-sheet-new", crew::skill_sheet_new_scene),
+            ("crew-skill-sheet-off", crew::skill_sheet_off_scene),
+            ("crew-skill-sheet-offer", crew::skill_sheet_offer_scene),
+            ("crew-skill-sheet-offer-closed", crew::skill_sheet_offer_closed_scene),
+            ("crew-skill-sheet-offer-closed-private", crew::skill_sheet_offer_closed_private_scene),
+            ("crew-skill-sheet-offer-full", crew::skill_sheet_offer_full_scene),
+            ("crew-skill-sheet-versions", crew::skill_sheet_versions_scene),
+            ("crew-skill-sheet-view-only", crew::skill_sheet_view_only_scene),
             ("crew-chat-routine-offer", crew::chat_routine_offer_scene),
             ("crew-chat-routine-on", crew::chat_routine_on_scene),
             ("code-crew-chat-routine", crew::code_chat_routine_scene),
             ("crew-group-routine", crew::group_routine_scene),
             ("crew-today-routine-offer", crew::today_routine_offer_scene),
+            ("crew-today-until", crew::today_until_scene),
+            ("crew-today-until-light", crew::today_until_light_scene),
+            ("crew-today-until-needs", crew::today_until_needs_scene),
+            ("crew-until-offer", crew::until_offer_scene),
+            ("crew-until-offer-light", crew::until_offer_light_scene),
+            ("crew-until-offer-rounds", crew::until_offer_rounds_scene),
+            ("crew-until-working", crew::until_working_scene),
+            ("crew-until-between", crew::until_between_scene),
+            ("crew-until-working-many", crew::until_working_many_scene),
+            ("crew-until-proof", crew::until_proof_scene),
+            ("crew-until-last-look", crew::until_last_look_scene),
+            ("crew-until-done", crew::until_done_scene),
+            ("crew-until-done-unchecked", crew::until_done_unchecked_scene),
+            ("crew-until-left", crew::until_left_scene),
+            ("code-crew-until", crew::code_until_scene),
+            ("crew-group-until", crew::group_until_scene),
+            ("crew-group-until-hand-offs", crew::group_until_hand_offs_scene),
+            ("crew-group-until-detailed", crew::group_until_detailed_scene),
+            ("crew-group-until-away", crew::group_until_away_scene),
+            ("crew-group-until-away-light", crew::group_until_away_light_scene),
+            ("code-crew-group-until-away", crew::group_until_away_code_scene),
+            ("crew-until-hand-offs", crew::until_hand_offs_scene),
+            ("crew-until-away", crew::until_away_scene),
+            ("code-crew-until-away", crew::code_until_away_scene),
+            ("crew-until-limit", crew::until_limit_scene),
+            ("crew-until-stuck", crew::until_stuck_scene),
+            ("crew-until-cannot", crew::until_cannot_scene),
+            ("crew-until-asks", crew::until_asks_scene),
+            ("crew-until-needs-yes", crew::until_needs_yes_scene),
+            ("crew-until-waits", crew::until_waits_scene),
+            ("crew-until-ai-limit", crew::until_ai_limit_scene),
+            ("crew-until-failed", crew::until_failed_scene),
+            ("crew-until-restarted", crew::until_restarted_scene),
+            ("crew-until-paused", crew::until_paused_scene),
+            ("crew-until-stopped", crew::until_stopped_scene),
+            ("crew-until-by-words", crew::until_by_words_scene),
+            ("crew-until-rounds", crew::until_rounds_scene),
+            ("crew-until-rounds-open", crew::until_rounds_open_scene),
+            ("code-crew-until-rounds", crew::code_until_rounds_scene),
+            ("crew-group-until-rounds", crew::group_until_rounds_scene),
+            ("crew-group-until-asks", crew::group_until_asks_scene),
+            ("crew-group-until-asked-often", crew::group_until_asked_often_scene),
             ("crew-about-memory-from", crew::memory_from_scene),
+            ("crew-about-memory-kept", crew::memory_kept_scene),
             ("crew-about-memory-alike", crew::memory_alike_scene),
             ("crew-group-kept", crew::group_kept_scene),
             ("crew-group-looked", crew::group_looked_scene),

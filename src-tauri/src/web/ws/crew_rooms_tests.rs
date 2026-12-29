@@ -20,6 +20,8 @@ mod read_tests;
 mod take_back_tests;
 #[path = "crew_rooms_turn_tests.rs"]
 mod turn_tests;
+#[path = "crew_works_tests.rs"]
+mod works_tests;
 
 struct Host {
     env: HandlerEnv,

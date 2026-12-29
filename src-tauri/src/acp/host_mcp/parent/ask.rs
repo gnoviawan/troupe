@@ -193,7 +193,12 @@ impl HostPlanServer {
         self.pending_asks.lock().remove(&question_id);
         match outcome {
             AskOutcome::Answered(values) => {
-                FrameReply::ok_with(ask_answer_result(&option_labels, values))
+                let result = ask_answer_result(&option_labels, values);
+                let typed = result["free_text"].as_str();
+                if let Some((crew, typed)) = crate::crew::installed().zip(typed) {
+                    crew.user_answers(session_id, typed);
+                }
+                FrameReply::ok_with(result)
             }
             AskOutcome::Cancelled => FrameReply::ok_with(serde_json::json!({
                 "answers": [],

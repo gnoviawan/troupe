@@ -602,6 +602,12 @@ impl State {
         hand_offs.relink();
         let mut remembered = if kept { std::mem::take(&mut self.crew_ui.remembered) } else { Default::default() };
         remembered.relink();
+        let mut skills = if kept { std::mem::take(&mut self.crew_ui.skills) } else { Default::default() };
+        skills.relink();
+        let mut skill_work = if kept { std::mem::take(&mut self.crew_ui.skill_work) } else { Default::default() };
+        skill_work.relink();
+        let mut works = if kept { std::mem::take(&mut self.crew_ui.works) } else { Default::default() };
+        works.relink();
         let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
         let intro = std::mem::take(&mut self.crew_ui.intro);
         // Half-typed edits, switches and the last ledger stay while the link comes back.
@@ -629,6 +635,9 @@ impl State {
             memory,
             memory_undo,
             remembered,
+            skills,
+            skill_work,
+            works,
             routines,
             initiative,
             offers,
@@ -1162,6 +1171,7 @@ impl State {
                     self.unread_reconnected();
                     self.reread_lost_writes();
                     self.sidebar_reconnected();
+                    self.prefs_save_owed();
                     self.crew_link_back();
                     // Authentication has established the device partition. A legacy copy
                     // finishes before its first snapshot is read.
@@ -1182,10 +1192,17 @@ impl State {
             Output::WatchDelta { watch: WsWatchName::Crew, scope, delta } if scope == model::crew_remembered::SCOPE => {
                 self.crew_remembered_watched(&delta, true);
             }
+            Output::WatchState { watch: WsWatchName::Crew, scope, state } if scope == model::crew_works::SCOPE => {
+                self.crew_works_watched(&state, false);
+            }
+            Output::WatchDelta { watch: WsWatchName::Crew, scope, delta } if scope == model::crew_works::SCOPE => {
+                self.crew_works_watched(&delta, true);
+            }
             Output::WatchState { watch: WsWatchName::Crew, scope, state }
             | Output::WatchDelta { watch: WsWatchName::Crew, scope, delta: state } => match scope.as_str() {
                 model::crew_routines::SCOPE => self.crew_routines_watched(&state),
                 model::crew_initiative::SCOPE => self.crew_initiative_watched(&state),
+                model::crew_skills::SCOPE => self.crew_skills_watched(&state),
                 crate::crew::approvals::SCOPE => self.crew_requests_watched(&state),
                 crew_rooms::GROUPS_SCOPE => self.crew_rooms_activity(&state),
                 _ => {
@@ -1290,9 +1307,11 @@ impl State {
                     match scope.as_str() {
                         model::crew_routines::SCOPE => self.crew_routines_refused(&error),
                         model::crew_initiative::SCOPE => self.crew_initiative_refused(&error),
+                        model::crew_skills::SCOPE => self.crew_skills_refused(&error),
                         crate::crew::approvals::SCOPE => self.crew_requests_refused(&error),
                         // An older host has none of this, and nothing is shown.
                         model::crew_remembered::SCOPE => {}
+                        model::crew_works::SCOPE => self.crew_works_refused(&error),
                         // Only the crew's own watch says that there is no crew.
                         scope if scope == crew_rooms::GROUPS_SCOPE || crew_rooms::scope_group(scope).is_some() => {
                             self.crew_room_refused(scope, &error);
@@ -1402,6 +1421,7 @@ impl State {
                 let recovered = self.session.sidebar.prefs_unread && !unread;
                 self.session.sidebar.prefs_unread = unread;
                 if recovered && self.session.projects.store.is_loaded {
+                    self.prefs_fill_projects(record.as_ref());
                     // A new link read the prefs an earlier one could not: their groups and order
                     // join the store before anything imports it.
                     self.sidebar_merge_recovered(record.as_ref());
@@ -1410,6 +1430,7 @@ impl State {
                 self.session.sync.prefs = Read::Read(());
                 self.release_held();
                 self.hydrate_project_secrets();
+                self.prefs_save_owed();
             }
             Pending::RereadPrefs => self.sidebar_prefs_reread(result),
             Pending::ReadRecentCommands => match result {
@@ -1705,6 +1726,7 @@ impl State {
                     );
                     self.projects_step(ProjectEvent::PrefsWriteFailed(signature));
                 }
+                self.prefs_saved(result.is_ok());
                 self.prefs_write_settled(drops, result.is_ok(), generation);
             }
             Pending::ProjectCommand(command, resent) => {
@@ -1806,13 +1828,17 @@ impl State {
     }
 
     pub fn projects_step(&mut self, event: ProjectEvent) {
-        if self.session.sidebar.prefs_unread && matches!(event, ProjectEvent::ReorderProjects(_) | ProjectEvent::MoveProjectToGroup(..)) {
-            self.session.sidebar.reordered_unread = true;
-        }
         let active = self.session.projects.store.active_project_id.clone();
         // What the step changed, not how the store differs from the record, makes an edit.
         let arrangement = crate::sidebar_sync::store_arrangement(&self.session.projects.store).1;
+        let ids = |s: &Self| s.session.projects.store.projects.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+        let before = if self.session.sidebar.prefs_unread && self.session.projects.store.is_loaded { ids(self) } else { Vec::new() };
         let out = projects::step(&mut self.session.projects, event, &mut Uuid);
+        // A move into a group, or a project that came or went, keeps the others' order.
+        let mut kept = ids(self).into_iter().filter(|id| before.contains(id)).peekable();
+        if kept.peek().is_some() && !before.iter().filter(|id| self.session.projects.store.projects.iter().any(|p| p.id == **id)).cloned().eq(kept) {
+            self.session.sidebar.reordered_unread = true;
+        }
         self.run(out.effects);
         if self.session.projects.store.active_project_id != active {
             // `useAcpAgents` runs again on a project switch.
@@ -2239,7 +2265,7 @@ impl State {
                     );
                 }
                 Effect::WritePrefs { record, signature, drop_secrets } => {
-                    self.commit_project_prefs(record, signature, drop_secrets);
+                    self.prefs_save(record, signature, drop_secrets);
                 }
                 Effect::UpdateProjectOnHost { project_id, patch } => {
                     let moves = patch.path.is_some();

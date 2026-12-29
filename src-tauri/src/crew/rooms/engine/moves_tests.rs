@@ -26,7 +26,7 @@ impl Host {
         self.goes_on_in(&self.works_in(member), member, id).await;
     }
 
-    async fn goes_on_in(&self, chat: &str, member: &str, id: &str) {
+    pub(super) async fn goes_on_in(&self, chat: &str, member: &str, id: &str) {
         drop(self.start_going_on(chat, member, id));
         self.wait("the turn that goes on", || {
             self.engine.sink.running_turn(chat).as_deref() == Some(id)
