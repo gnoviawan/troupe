@@ -1043,20 +1043,25 @@ impl State {
         let over: Vec<String> =
             self.session.composer.switch_sends.keys().filter(|chat| !self.session.chat.acp.switch_in_flight(chat)).cloned().collect();
         for session in over {
-            let Some((text, sent)) = self.session.composer.switch_sends.remove(&session) else { continue };
-            if returned.contains(&session) {
+            if !returned.contains(&session) {
+                self.switch_send_arrived(&session);
+            } else if let Some((_, sent)) = self.session.composer.switch_sends.remove(&session) {
                 log::info!("[composer] an agent switch failed; {session} keeps its message");
                 self.unregister_sent_temps(&session, &sent);
-                continue;
             }
-            let host = Host::Chat(session);
-            // Nothing should have changed it; if something did, that was not sent.
-            if self.draft(&host).is_some_and(|draft| draft.edit.text == text && draft.attachments == sent) {
-                let draft = self.draft_mut(&host);
-                draft.edit.clear();
-                draft.attachments.clear();
-                self.composer_changed(&host);
-            }
+        }
+    }
+
+    /// The message `session` sent into an agent switch is in the new chat: it leaves this one.
+    pub(crate) fn switch_send_arrived(&mut self, session: &str) {
+        let Some((text, sent)) = self.session.composer.switch_sends.remove(session) else { return };
+        let host = Host::Chat(session.to_owned());
+        // Nothing should have changed it; if something did, that was not sent.
+        if self.draft(&host).is_some_and(|draft| draft.edit.text == text && draft.attachments == sent) {
+            let draft = self.draft_mut(&host);
+            draft.edit.clear();
+            draft.attachments.clear();
+            self.composer_changed(&host);
         }
     }
 

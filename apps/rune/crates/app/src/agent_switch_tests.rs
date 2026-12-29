@@ -522,6 +522,11 @@ fn a_message_for_a_switch_stays_in_the_composer_until_the_switch_fails_and_after
         true
     });
     holds(&rt, "after keys, a recalled prompt and Edit on a queued one");
+    rt.update_if(|s, tx| {
+        s.seed_composer(CHAT, "an earlier one", tx);
+        true
+    });
+    holds(&rt, "after Edit on an earlier message");
     assert_eq!(rt.state.session.chat.acp.prompt_queues[CHAT].len(), 1, "the queued prompt is still queued");
     rt.update_if(|s, _| {
         s.session.chat.acp.prompt_queues.clear();
@@ -553,4 +558,44 @@ fn a_message_whose_switch_worked_leaves_the_old_chats_composer() {
     let draft = rt.state.draft(&host()).expect("a draft");
     assert!(draft.edit.text.is_empty() && draft.attachments.is_empty());
     assert!(!rt.state.composer_locked(&host()));
+}
+
+/// [`sending_into_a_switch`] with a file that is on this disk.
+fn sending_a_real_file(name: &str) -> (Runtime<State>, std::path::PathBuf) {
+    let path = std::path::PathBuf::from(crate::composer_attach::write_temp(b"x", name).expect("a file"));
+    let (mut rt, file) = sending_into_a_switch();
+    let ui::composer::Attachment::FileRef { id, name, mime_type, .. } = file else { panic!("a file") };
+    let real = ui::composer::Attachment::FileRef { id, name, mime_type, path: path.display().to_string(), preview_url: None, app_owned_temp: true };
+    rt.update_if(|s, _| {
+        s.draft_mut(&host()).attachments = vec![real.clone()];
+        s.session.composer.switch_sends.insert(CHAT.into(), ("carry on".into(), vec![real.clone()]));
+        s.session.composer.attach.session_temps.clear();
+        s.register_sent_temps(CHAT, std::slice::from_ref(&real));
+        true
+    });
+    (rt, path)
+}
+
+#[test]
+fn a_files_message_survives_the_old_chat_closing_during_the_switch_but_not_its_deletion() {
+    let close = model::acp::Effect::DeleteSessionTempFiles { session_id: CHAT.into(), queued: Vec::new() };
+    let (mut rt, path) = sending_a_real_file("closed");
+    rt.state.run_agent_command(close.clone());
+    assert!(path.exists(), "the switch can still fail, and the message come back");
+    rt.state.session.chat.acp.sessions.remove(CHAT);
+    rt.state.run_agent_command(close);
+    assert!(!path.exists(), "nothing comes back to a deleted chat");
+}
+
+/// The composer of an edited message takes its files along when its chat leaves the screen.
+#[test]
+fn the_new_chat_keeps_the_files_of_an_edited_message() {
+    let (mut rt, path) = sending_a_real_file("edited");
+    rt.state.composer_draft_seeded(&host());
+    rt.state.run_agent_command(model::acp::Effect::RemapChatTab { from: CHAT.into(), to: "chat-2".into() });
+    rt.state.composer_unmount_seeded(&host());
+    assert!(path.exists());
+    let temps = &rt.state.session.composer.attach.session_temps;
+    assert_eq!(temps.get("chat-2").map(|paths| paths.len()), Some(1), "it goes with the new chat");
+    let _ = std::fs::remove_file(path);
 }
