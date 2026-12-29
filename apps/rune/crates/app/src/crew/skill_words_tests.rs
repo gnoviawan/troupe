@@ -187,3 +187,14 @@ fn a_skill_that_waits_for_two_reasons_says_both() {
     assert_eq!(both, ["Bima wants to change this skill. It is Bima's own idea.", file]);
     assert!(waits(&s, "bima", &skill(NEW, 0, None, &json!({})), None).is_empty());
 }
+
+#[test]
+fn a_skill_made_anew_from_its_file_is_not_called_unused() {
+    let anew = |days: i64| json!({"from": {"by": "unclear", "at": now() - days * DAY}});
+    let lost = skill(NEW, 0, None, &anew(NEW));
+    assert_eq!(used(&lost, now()), "how often it was used isn't known");
+    let s = live(about_skills_scene);
+    assert!(under(&s, &lost, true, now()).contains("ow often it was used isn't known"));
+    assert_eq!(under(&s, &skill(OLD, 0, None, &anew(OLD)), false, now()), "", "and it is no reason to throw it out");
+    assert_eq!(used(&skill(NEW, 0, None, &json!({})), now()), "not used yet");
+}

@@ -114,7 +114,7 @@ fn use_words(skill: &CrewSkill, whole: bool, now: i64) -> Option<String> {
     // One that is off is not used because it is off.
     let long_ago = |ms: u64| skill.on && now - at(ms) > LONG_UNUSED;
     if skill.uses == 0 {
-        return (whole || long_ago(skill.from.at)).then(|| "not used yet".to_owned());
+        return (whole || !uses_lost(skill) && long_ago(skill.from.at)).then(|| times(skill));
     }
     match skill.last_used_at.filter(|last| long_ago(*last)) {
         Some(_) if whole => Some(used(skill, now)),
@@ -132,8 +132,15 @@ pub(super) fn used(skill: &CrewSkill, now: i64) -> String {
     }
 }
 
+/// The computer lost its record and made the skill anew from its file. Nobody knows who wrote it then,
+/// or how often it was used before.
+fn uses_lost(skill: &CrewSkill) -> bool {
+    skill.uses == 0 && skill.from.by == CrewNoteBy::Unclear
+}
+
 fn times(skill: &CrewSkill) -> String {
     match skill.uses {
+        _ if uses_lost(skill) => "how often it was used isn't known".to_owned(),
         0 => "not used yet".to_owned(),
         1 => "used once".to_owned(),
         n => format!("used {n} times"),
