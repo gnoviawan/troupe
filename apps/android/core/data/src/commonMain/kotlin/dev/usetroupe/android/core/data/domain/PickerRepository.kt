@@ -356,6 +356,11 @@ class PickerRepository(
     /** The agent has [next], or never will. A newer pick in its place stays. */
     internal fun settled(chatId: SessionId, next: PendingPick) = drop(chatId) { it === next }
 
+    /** [ChatControls.settingsOfPick], where nothing else waits in their place. */
+    internal fun addSettingsOfPick(chatId: SessionId) = held(chatId).update { held ->
+        held.settingsOfPick().filterNot { new -> held.pending.any { it.pick.replaces(new.pick) } }.fold(held, ChatControls::with)
+    }
+
     internal fun dropShownOptions(chatId: SessionId) = drop(chatId) { !it.own && it.pick is ControlPick.Option }
 
     private fun drop(chatId: SessionId, which: (PendingPick) -> Boolean) =
@@ -374,7 +379,7 @@ class PickerRepository(
         val shown = had.picks().filterNot { changesModel && it is ControlPick.Option }.map {
             PendingPick(it, own = false, unseen = it is ControlPick.Mode && seen != null && goesPast(configId, it.id, shown = seen))
         }
-        (shown + held.pending.filter { it.own }).fold(ChatControls(had, seq = page?.controlsSeq ?: held.seq, offered = held.offered), ChatControls::with)
+        (shown + held.settingsOfPick() + held.pending.filter { it.own }).fold(ChatControls(had, seq = page?.controlsSeq ?: held.seq, offered = held.offered), ChatControls::with)
     }
 
     /** Whether [chatId] is about to go on in a mode the reader did not see. */

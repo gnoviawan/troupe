@@ -23,7 +23,7 @@ private val ControlPick.rank: Int
         is ControlPick.Option -> 2
     }
 
-private fun ControlPick.replaces(other: ControlPick): Boolean =
+internal fun ControlPick.replaces(other: ControlPick): Boolean =
     rank == other.rank && (this as? ControlPick.Option)?.id == (other as? ControlPick.Option)?.id
 
 /** A pick the agent does not have yet. */
@@ -68,6 +68,16 @@ internal data class ChatControls(
         val before = pending.firstNotNullOfOrNull { (it.pick as? ControlPick.Model)?.id } ?: reported.currentModelId
         if (model == null || model == before) return with(next)
         return copy(pending = pending.mapNotNull { if (it.pick !is ControlPick.Option) it else if (it.own) it.copy(optional = true) else null }).with(next)
+    }
+
+    /**
+     * What [shown] says the model that was picked is set to. An agent can stay on the values of the model before,
+     * so it has to be told these as well.
+     */
+    fun settingsOfPick(): List<PendingPick> {
+        val model = pending.firstOrNull { it.own && it.pick is ControlPick.Model && !reported.runs(it.pick) } ?: return emptyList()
+        val known = offered[(model.pick as ControlPick.Model).id].orEmpty()
+        return SessionControls(configOptions = known).picks().map { PendingPick(it, own = false, unreported = model.unreported) }
     }
 
     /** With [next] in place of what it replaces. */
@@ -171,6 +181,7 @@ internal class PickSettler(private val picker: PickerRepository, private val age
             when {
                 now.runs(pick) && !next.unreported -> Unit
                 now.offers(pick) -> {
+                    if (next.own && pick is ControlPick.Model) picker.addSettingsOfPick(chat)
                     val set = picker.set(chat, agent, pick)
                     if (set is ControlResult.Failed && set.code == ControlResult.NO_REPLY) {
                         val waiting = picker.pending(chat)
@@ -190,6 +201,8 @@ internal class PickSettler(private val picker: PickerRepository, private val age
                 // Its options belong to it.
                 pick is ControlPick.Model -> picker.dropShownOptions(chat)
             }
+            // They were for a model that does not run now.
+            if (next.own && pick is ControlPick.Model && problems.size > before) picker.dropShownOptions(chat)
             if (next.unseen && problems.size == before) problems += PickProblem(pick, MODE_CHANGED, LOOK_AT_THE_MODE)
             picker.settled(chat, next)
         }
