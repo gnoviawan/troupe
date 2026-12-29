@@ -157,7 +157,8 @@ fn a_card_that_stands_still_says_what_it_wants_and_why() {
     let in_group = card(json!({"state": "halted", "why": "asks", "groupId": "shop-team"}), &about(None), true);
     assert_eq!(in_group.1.as_deref(), Some("Bima has a question. Answer with @Bima and the work goes on."));
     assert_eq!(of("ai_limit"), pair("Stands still at 2 of 5", "ChatGPT's limit is reached."));
-    assert_eq!(of("hand_offs"), pair("Stands still at 2 of 5", "They asked each other as often as you allow."));
+    let often = "They asked each other as often as you allow. Say below whether they may go on.";
+    assert_eq!(of("hand_offs"), pair("Stands still at 2 of 5", often));
     assert_eq!(of("restarted").0, "Stands still at 2 of 5");
     assert!(of("restarted").1.is_some_and(|more| more.ends_with("Look before you go on.")));
     assert_eq!(of("bored"), pair("Stands still at 2 of 5", ""), "a reason of a newer host");
@@ -186,6 +187,8 @@ fn who_may_only_look_is_asked_for_nothing() {
     let limit = json!({"state": "halted", "why": "limit", "rounds": 10});
     assert_eq!(of(limit), pair("Stands still at 2 of 5", "10 rounds used. 2 of 5 so far."));
     assert_eq!(of(json!({"state": "halted", "why": "asks"})), pair("Needs you: 2 of 5 so far", "Bima has a question."));
+    let often = "They asked each other as often as you allow.";
+    assert_eq!(of(json!({"state": "halted", "why": "hand_offs"})), pair("Stands still at 2 of 5", often));
 }
 
 #[test]

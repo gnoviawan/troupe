@@ -231,6 +231,7 @@ crew-group-unread
 crew-group-unread-long
 crew-group-unsupported
 crew-group-until
+crew-group-until-asked-often
 crew-group-until-asks
 crew-group-until-away
 crew-group-until-away-light

@@ -190,7 +190,11 @@ pub fn words(work: &CrewWork, about: &About<'_>, asks: bool) -> Words {
             plain(line, Some(if asks { halted(work, about) } else { format!("{name} has a question.") }))
         }
         (Is::Halted, Some(Why::AiLimit)) => plain(stands_still(work), Some(limit_reached(about))),
-        (Is::Halted, Some(Why::HandOffs)) => plain(stands_still(work), Some(AS_OFTEN.to_owned())),
+        (Is::Halted, Some(Why::HandOffs)) => {
+            // The question about it stands in the talk, where it always does.
+            let more = if asks { format!("{AS_OFTEN} Say below whether they may go on.") } else { AS_OFTEN.to_owned() };
+            plain(stands_still(work), Some(more))
+        }
         (Is::Halted, why) => {
             let heading = match why {
                 Some(Why::Limit) if asks => Some("Keep going?".to_owned()),

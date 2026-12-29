@@ -3,7 +3,7 @@
 use model::crew::WorkspaceMode;
 use serde_json::{Value, json};
 
-use super::room_scenes::{message, show, turn};
+use super::room_scenes::{asked, message, show, turn};
 use super::works_scenes::{CHAT, FOUND_TWO, MINUTE, at_work, done, five, job, talk, works};
 use crate::State;
 
@@ -172,11 +172,11 @@ fn in_group() -> Vec<Value> {
         let from = json!({"cause": "replies", "fromTurnId": before, "fromMemberId": "bima", "fromMemberName": "Bima", "text": words});
         turn(2 + n, &format!("r{n}"), "Bima", &from)
     }));
-    let asked = json!({
+    let helped = json!({
         "cause": "handoff", "hop": 1, "fromTurnId": "r1", "fromMemberId": "bima", "fromMemberName": "Bima",
         "title": "Raka asks the shops on Instagram", "text": "Two of them answered me with a price.",
     });
-    entries.push(turn(6, "t-raka", "Raka", &asked));
+    entries.push(turn(6, "t-raka", "Raka", &helped));
     entries
 }
 
@@ -189,6 +189,22 @@ pub fn group_until_rounds_scene(s: &mut State) {
     entries.push(turn(7, "r4", "Bima", &runs));
     show(s, &entries, 1);
     works(s, &[fourth(&json!({"groupId": "shop-team", "turnId": "crew-t-bima"}))]);
+}
+
+/// `--scene crew-group-until-asked-often`: Raka and Mia asked each other as often as the group lets
+/// them, so the job stands still and Nina asks whether they may go on.
+pub fn group_until_asked_often_scene(s: &mut State) {
+    let mut entries = in_group();
+    let mut hand = |id: &str, from: (&str, &str), name: &str, title: &str, hop: i64| {
+        entries.push(asked(6 + hop, id, from, name, title, &json!({"hop": hop, "text": "I can't find it."})));
+    };
+    hand("t-mia", ("r3", "Bima"), "Mia", "Ask the last shop for its price", 1);
+    hand("t-raka-2", ("t-mia", "Mia"), "Raka", "Look on their Instagram", 2);
+    hand("t-mia-2", ("t-raka-2", "Raka"), "Mia", "Write to them there", 3);
+    let limit = json!({"cause": "cap", "canContinue": true, "text": "Mia and Raka asked each other for the last price, and neither has it."});
+    entries.push(turn(10, "t-cap", "Nina", &limit));
+    show(s, &entries, 0);
+    works(s, &[still(&json!({"why": "hand_offs", "answers": ["stop"], "groupId": "shop-team", "turnId": "crew-t-bima"}))]);
 }
 
 /// `--scene crew-group-until-asks`: Bima asked something in words, and Nina leads the group.

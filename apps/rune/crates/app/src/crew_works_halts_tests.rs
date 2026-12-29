@@ -95,6 +95,20 @@ fn a_question_in_a_group_says_whose_name_the_answer_needs() {
     }
 }
 
+/// The way on is the usual question of the talk, and "Stop here" ends the job.
+#[test]
+fn a_job_whose_teammates_asked_too_often_says_where_it_goes_on() {
+    const MORE: &str = "crew-group-continue-t-cap";
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(crew::group_until_asked_often_scene, size);
+        assert!(says(&rt, "They asked each other as often as you allow. Say below whether they may go on."), "at {size:?}");
+        let card = rect(&rt, CARD);
+        assert!(rect(&rt, MORE)[1] >= card[1] + card[3], "the question stands below at {size:?}");
+        update(&mut rt, |s| s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly));
+        assert!(says(&rt, "They asked each other as often as you allow.") && !tells(&rt, "Say below"));
+    }
+}
+
 #[test]
 fn a_press_asks_for_what_its_words_say() {
     assert_eq!(asks_for(crew::until_limit_scene, GO), json!({"answer": "go_on", "rounds": 10}));
