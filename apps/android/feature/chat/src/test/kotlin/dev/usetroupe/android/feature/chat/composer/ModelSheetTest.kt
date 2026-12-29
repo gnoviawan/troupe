@@ -6,6 +6,7 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -13,6 +14,8 @@ import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -65,6 +68,9 @@ class ModelSheetTest {
     /** What the phone was told to give somebody who needs longer. */
     private var moreTime: Long? = null
 
+    /** The other tests tap one thing after another with the clock standing still. */
+    private var doubleTapMs = 0L
+
     private fun show(picker: ModelPickerState, still: Boolean = true, text: Float = 1f, context: ContextMeter? = null) {
         state = ComposerUiState(picker = picker, context = context)
         composeRule.setContent {
@@ -76,7 +82,12 @@ class ModelSheetTest {
                     override fun calculateRecommendedTimeoutMillis(originalTimeoutMillis: Long, containsIcons: Boolean, containsText: Boolean, containsControls: Boolean) = maxOf(originalTimeoutMillis, more)
                 }
             }
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, text), LocalAccessibilityManager provides (timeouts ?: usual)) {
+            val touch = LocalViewConfiguration.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, text),
+                LocalAccessibilityManager provides (timeouts ?: usual),
+                LocalViewConfiguration provides remember { object : ViewConfiguration by touch { override val doubleTapTimeoutMillis get() = doubleTapMs } },
+            ) {
                 TroupeTheme(dark = true, reducedMotion = still) {
                     ComposerScreen(
                         state,
@@ -581,22 +592,38 @@ class ModelSheetTest {
     }
 
     @Test
-    fun theSecondTapOfADoubleTapOnAModelSetsNoLevel() {
-        show(ModelSheetFakes.devin, still = false)
+    fun theSecondTapOfADoubleTapOnAModelSetsNoLevel() = doubleTapOnAModel(still = false)
+
+    @Test
+    fun norDoesItWhereThePageIsThereAtOnce() {
+        doubleTapMs = 300
+        doubleTapOnAModel(still = true)
+    }
+
+    @Test
+    fun theSecondTapOfADoubleTapOnBackOpensNoAccounts() = doubleTapOnBack(still = false)
+
+    @Test
+    fun norDoesItWhereTheListIsThereAtOnce() {
+        doubleTapMs = 300
+        doubleTapOnBack(still = true)
+    }
+
+    private fun doubleTapOnAModel(still: Boolean) {
+        show(ModelSheetFakes.devin, still)
         val picked = ModelPickerEvent.SelectModel("SWE-2 Medium Priority")
         // The lines of the page stand half a line lower than those of the list.
         val at = place("picker-model-SWE-2 Medium Priority").center + Offset(0f, 16f)
         doubleTapAndOneLater(at) { assertEquals(listOf<ModelPickerEvent>(picked), events) }
-        assertEquals("a tap after the slide counts", 2, events.size)
+        assertEquals("a tap a moment later counts", 2, events.size)
         assertTrue("${events.last()}", events.last() is ModelPickerEvent.SetOption)
     }
 
-    @Test
-    fun theSecondTapOfADoubleTapOnBackOpensNoAccounts() {
-        show(ModelSheetFakes.claude.page(), still = false)
+    private fun doubleTapOnBack(still: Boolean) {
+        show(ModelSheetFakes.claude.page(), still)
         val arrow = composeRule.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot.center
         doubleTapAndOneLater(arrow) { assertEquals(listOf<ModelPickerEvent>(ModelPickerEvent.Back), events) }
-        assertEquals("a tap after the slide counts", listOf(ModelPickerEvent.Back, ModelPickerEvent.OpenAccounts), events)
+        assertEquals("a tap a moment later counts", listOf(ModelPickerEvent.Back, ModelPickerEvent.OpenAccounts), events)
     }
 
     @Test

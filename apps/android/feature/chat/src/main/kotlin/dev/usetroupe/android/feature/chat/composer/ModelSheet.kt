@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -198,10 +199,18 @@ internal fun ModelSheet(picker: ModelPickerState, context: ContextMeter?, onEven
             },
         ) {
             if (AgentRailSide == RailSide.Start) rail()
-            val pages = updateTransition(last.path.lastOrNull(), label = "model-sheet-page")
+            val page = last.path.lastOrNull()
+            val pages = updateTransition(page, label = "model-sheet-page")
+            // The page that takes touches. Without motion a new one is there at once, and the second tap would land on it.
+            var ready by remember { mutableStateOf(page) }
+            val doubleTap = if (TroupeTheme.reducedMotion) LocalViewConfiguration.current.doubleTapTimeoutMillis else 0L
+            LaunchedEffect(page) {
+                if (page != ready) delay(doubleTap)
+                ready = page
+            }
             Column(
-                // The second tap of a quick double tap is not meant for what slides in under the finger.
-                Modifier.weight(1f).fillMaxHeight().blockTouches(pages) { pages.currentState != pages.targetState }
+                // The second tap of a quick double tap is not meant for what comes in under the finger.
+                Modifier.weight(1f).fillMaxHeight().blockTouches(pages) { pages.currentState != pages.targetState || ready != pages.targetState }
                     .padding(if (AgentRailSide == RailSide.Start) PaddingValues(end = 12.dp) else PaddingValues(start = 12.dp)),
             ) {
                 ModelSheetHeader(
