@@ -68,6 +68,22 @@ fn use_everywhere_switches_a_skill_on_that_went_off_with_its_group() {
     assert!(tells(&rt, "Bima can follow 20 skills at a time. Switch one off first."));
 }
 
+/// The person switched it off, or it has to be looked at first.
+#[test]
+fn use_everywhere_leaves_a_skill_off_that_did_not_go_off_with_its_group() {
+    for (group, file_changed) in [("board-team", false), ("board-team", true), ("old-team", true)] {
+        let mut s = live(crew::about_skills_scene);
+        s.crew_skills_watched(&frame(&[invoices(&json!({"on": false, "onlyIn": group, "fileChanged": file_changed}))], &[]));
+        s.open_skill("bima", "invoices");
+        crew::skill_heard(&mut s);
+        let mut rt = runtime_with(s, DESKTOP);
+        tap(&mut rt, "crew-skill-everywhere");
+        reply(&mut rt, SET, Ok(frame(&[invoices(&json!({"on": false, "fileChanged": file_changed}))], &[])["members"][0].clone()));
+        assert_eq!(calls(&rt.state, SET).len(), 1, "{group}, file changed: {file_changed}");
+        assert!(says(&rt, OFF) && !present(&rt, "crew-skill-only-in"));
+    }
+}
+
 /// The computer did it, and the link broke before it could say so.
 #[test]
 fn an_answer_that_did_land_closes_its_sheet_once_the_list_says_so() {

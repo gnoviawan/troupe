@@ -471,7 +471,15 @@ impl State {
 
     /// The skill was learned in a group that keeps to itself, and counts everywhere from now on.
     pub(super) fn use_skill_everywhere(&mut self) {
-        self.ask_sheet("crew_skill_set", Doing::Everywhere, |sheet| {
+        let list = &self.crew_ui.skills.list;
+        let skill = self.shown_skill_sheet().and_then(|sheet| if let Of::Skill(id) = &sheet.of { list.skill(&sheet.member, id) } else { None });
+        // The host switched it off when its group was deleted, so who wants it everywhere wants it on.
+        // One that the person switched off stays off, and so does one whose file has to be looked at.
+        let on_too = skill.is_some_and(|skill| {
+            let gone = skill.only_in.as_deref().is_some_and(|group| self.group_named(group).is_none());
+            gone && !skill.on && !skill.file_changed
+        });
+        self.ask_sheet("crew_skill_set", Doing::Everywhere(on_too), |sheet| {
             let Of::Skill(skill_id) = sheet.of.clone() else { return None };
             let (on, learns) = (None, None);
             Some(json!(CrewSkillSetPayload { member_id: sheet.member.clone(), skill_id: Some(skill_id), on, everywhere: Some(true), learns }))
@@ -578,7 +586,7 @@ impl State {
                 list.put_offer(member, offer);
                 None
             }),
-            Doing::Everywhere => read::<CrewMemberSkills>(result).map(|now| {
+            Doing::Everywhere(_) => read::<CrewMemberSkills>(result).map(|now| {
                 list.put(now);
                 None
             }),
@@ -593,25 +601,17 @@ impl State {
                     closed(self);
                 }
             }
-            (Ok(detail), Doing::Take(_) | Doing::Everywhere) => {
+            (Ok(detail), Doing::Take(_) | Doing::Everywhere(_)) => {
                 if let Some(sheet) = sheet {
                     sheet.sent = None;
                     if let Some(detail) = detail {
                         sheet.heard(detail);
                     }
                 }
-                if doing == Doing::Everywhere {
-                    self.switch_on_too(of);
+                if doing == Doing::Everywhere(true) {
+                    self.set_skill(of, true);
                 }
             }
-        }
-    }
-
-    /// Who wants a skill everywhere wants it used. The host switched it off when its group was deleted.
-    fn switch_on_too(&mut self, of: &Which) {
-        let (member, Some(skill)) = of else { return };
-        if self.crew_ui.skills.list.skill(member, skill).is_some_and(|skill| !skill.on) {
-            self.set_skill(of, true);
         }
     }
 

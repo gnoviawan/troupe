@@ -99,7 +99,8 @@ pub(crate) enum Doing {
     Refuse,
     /// Which words count after the file was changed outside: the file's, or ours.
     Take(bool),
-    Everywhere,
+    /// Use it outside its group too, and whether it is switched on for that.
+    Everywhere(bool),
 }
 
 /// Why something did not happen.
