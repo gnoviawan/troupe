@@ -76,21 +76,10 @@ pub(crate) fn openers_offered(set: bool, host_is_local: bool) -> bool {
     set && host_is_local
 }
 
-/// `openMatch`: the file opens with the caret on the match's line; a Markdown file opens as
-/// source so the line shows.
+/// `openMatch`: the file opens at the match.
 fn open_match(s: &mut State, path: &str, line: usize) {
     s.session.explorer.step(Event::Select(path.to_owned()));
-    s.open_file(path);
-    if ui::editor::is_markdown(path) {
-        s.session.editors.set_preview(path, false);
-        if let Some(file) = s.session.workspace.files.open.iter_mut().find(|f| f.file_path == path) {
-            file.view_mode = model::persistence::ViewMode::Code;
-        }
-    }
-    // Only a file that opens as text takes the caret (an image or a canvas has no doc).
-    if ui::viewers::viewer_for_path(path).is_none() && !ui::canvas::is_canvas_doc_path(path) {
-        s.session.editors.reveal_line(path, line);
-    }
+    s.open_file_at(path, line);
     s.run_explorer_effects();
 }
 

@@ -18,8 +18,8 @@ pub enum LinkTarget {
     Fragment(String),
 }
 
-/// `localLinkPath`, reduced: a `termul-file:` link, a `file:` URL, or a target with no URI
-/// scheme names a file; `#x` is a fragment; anything else is a URL.
+/// A `termul-file:` link or the address of a local file names a file; `#x` is a fragment;
+/// anything else is a URL.
 pub fn classify(url: &str) -> LinkTarget {
     let url = url.trim();
     if let Some(inner) = url.strip_prefix(crate::markdown::EXPLICIT_SCHEME) {
@@ -31,36 +31,10 @@ pub fn classify(url: &str) -> LinkTarget {
     if let Some(fragment) = url.strip_prefix('#') {
         return LinkTarget::Fragment(fragment.to_owned());
     }
-    if let Some(rest) = url.strip_prefix("file://").or_else(|| url.strip_prefix("file:")) {
-        let rest = rest.strip_prefix("localhost").unwrap_or(rest);
-        return LinkTarget::File(percent_decode(rest));
+    match model::file_links::local_link_path(url) {
+        Some(path) => LinkTarget::File(path),
+        None => LinkTarget::Url(url.to_owned()),
     }
-    let drive = url.len() > 2 && url.as_bytes()[0].is_ascii_alphabetic() && url.as_bytes()[1] == b':';
-    if !drive && has_scheme(url) {
-        return LinkTarget::Url(url.to_owned());
-    }
-    let (path, fragment) = url.split_once('#').unwrap_or((url, ""));
-    let path = percent_decode(path.split('?').next().unwrap_or(path));
-    let line = fragment
-        .strip_prefix(['L', 'l'])
-        .map(|f| f.chars().take_while(char::is_ascii_digit).collect::<String>())
-        .filter(|n| !n.is_empty());
-    LinkTarget::File(match line {
-        Some(n) => format!("{path}:{n}"),
-        None => path,
-    })
-}
-
-fn has_scheme(url: &str) -> bool {
-    let Some(colon) = url.find(':') else {
-        return false;
-    };
-    let scheme = &url[..colon];
-    let mut chars = scheme.chars();
-    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-        && chars.all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
-        // `App.tsx:12` is a path with a line, not a scheme.
-        && !url[colon + 1..].chars().next().is_some_and(|c| c.is_ascii_digit())
 }
 
 fn percent_decode(s: &str) -> String {
@@ -168,6 +142,8 @@ fn has_path_evidence(text: &str) -> bool {
     if line {
         return true;
     }
+    // An `#L12` alone says nothing: "2.5/3.0#L4".
+    let bare = model::file_links::strip_line_position(bare);
     let segments: Vec<&str> = bare.split('/').filter(|s| !s.is_empty()).collect();
     let last = segments.last().copied().unwrap_or("");
     if let Some(dot) = last.rfind('.')
