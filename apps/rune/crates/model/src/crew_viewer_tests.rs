@@ -57,7 +57,8 @@ fn a_long_text_shows_its_beginning_up_to_a_whole_line() {
     assert!(cut.len() <= MAX_INLINE_RESOURCE_TEXT);
     assert!(cut.ends_with("Kaffee"));
     // One line without an end is cut between two letters.
-    let (cut, all) = beginning(&"ü".repeat(MAX_INLINE_RESOURCE_TEXT));
+    let one_line = "ü".repeat(MAX_INLINE_RESOURCE_TEXT);
+    let (cut, all) = beginning(&one_line);
     assert!(!all && cut.len() > MAX_INLINE_RESOURCE_TEXT - 4);
 }
 

@@ -15,10 +15,12 @@ const SMALL: (f32, f32) = (320.0, 640.0);
 /// As narrow, and high enough that nothing is under the fold.
 const TALL: (f32, f32) = (320.0, 2400.0);
 
-const PAGES: [(Scene, &str); 28] = [
+const PAGES: [(Scene, &str); 30] = [
     (crew::today_waiting_day_scene, "Today"),
     (crew::today_busy_scene, "a full Today"),
     (crew::approval_chat_scene, "an approval"),
+    (crew::approval_marks_scenes::marks_scene, "an approval with new words"),
+    (crew::approval_marks_scenes::long_scene, "an approval with new words further down"),
     (crew::hire_scene, "a hire"),
     (crew::hire_jobs_scene, "the jobs"),
     (crew::hire_form_scene, "an empty hire"),

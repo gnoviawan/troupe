@@ -297,6 +297,17 @@ impl ApprovalRequest {
         changed(self.before.as_deref()?, self.drafted()?.trim())
     }
 
+    /// The quiet line under what is `changed` in the words, when something besides them is new. None
+    /// where a file on the card says already that it is another one.
+    #[must_use]
+    pub fn also_new(&self, changed: &Changed) -> Option<&'static str> {
+        let is_said = self.framed().any(|file| file.new_words().is_some());
+        (self.also_changed && !is_said).then_some(match changed {
+            Changed::Nothing => "Something besides the words is new.",
+            Changed::Words(_) | Changed::NewText => "Something besides the words is new too.",
+        })
+    }
+
     /// Option mapping. Only `allow_once` and `reject_once` are buttons; `allow_always`
     /// and `reject_always` never are.
     #[must_use]

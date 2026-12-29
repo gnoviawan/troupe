@@ -2,6 +2,7 @@
 //! drawn, and what the card can't show it says.
 
 use client::ws::{Command, Output};
+use model::crew_sources::Source;
 use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};

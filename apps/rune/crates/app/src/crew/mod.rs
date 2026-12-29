@@ -57,6 +57,7 @@ pub(crate) use approval_card::{after_prompt as after_approval_prompt, dock_card 
 mod approval_check;
 mod approval_contents;
 mod approval_finding;
+pub mod approval_marks_scenes;
 mod approval_picture;
 pub mod approval_picture_scenes;
 pub(crate) use approval_finding::over_prompt as over_approval_prompt;

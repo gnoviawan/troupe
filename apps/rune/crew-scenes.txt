@@ -10,6 +10,7 @@ code-crew-activity-told
 code-crew-apart
 code-crew-apart-open
 code-crew-approval
+code-crew-approval-marks
 code-crew-approval-own-answers
 code-crew-box-skills
 code-crew-chat-apps 1440x900 1024x768
@@ -112,6 +113,15 @@ crew-approval-long
 crew-approval-lost
 crew-approval-many
 crew-approval-many-light
+crew-approval-marks 1440x900 390x844 320x640
+crew-approval-marks-check
+crew-approval-marks-gone
+crew-approval-marks-group
+crew-approval-marks-light
+crew-approval-marks-long
+crew-approval-marks-new
+crew-approval-marks-same
+crew-approval-marks-today
 crew-approval-own-answers
 crew-approval-panel 1024x768
 crew-approval-payment
