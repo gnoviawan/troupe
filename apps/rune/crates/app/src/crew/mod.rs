@@ -23,6 +23,7 @@ pub use apart_scenes::{
     apart_scene, apart_waiting_scene,
 };
 pub(crate) mod apps;
+mod app_notice;
 mod app_sheet;
 pub(crate) use app_sheet::layer as apps_layer;
 pub(crate) mod app_shelf;
@@ -377,7 +378,7 @@ mod take_back;
 mod talk;
 mod talk_scenes;
 pub use talk_scenes::{
-    arrived_scene as member_arrived_scene, days_scene as member_days_scene, doing_scene as member_doing_scene, group_left_scene,
+    app_sign_in_scene as member_app_sign_in_scene, arrived_scene as member_arrived_scene, days_scene as member_days_scene, doing_scene as member_doing_scene, group_left_scene,
     group_long_words_scene, group_new_line_scene, group_unread_long_scene, group_unread_scene, limit_scene as member_limit_scene,
     limit_told_scene as member_limit_told_scene, limit_wait_scene as member_limit_wait_scene,
 };

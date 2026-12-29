@@ -292,6 +292,7 @@ crew-initiative-quiet
 crew-initiative-unasked
 crew-let-go
 crew-looking-around
+crew-member-app-sign-in
 crew-member-arrived
 crew-member-days
 crew-member-detailed

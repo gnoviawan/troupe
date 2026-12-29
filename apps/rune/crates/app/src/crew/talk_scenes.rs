@@ -87,6 +87,40 @@ fn claude_used_up(s: &mut State, other: bool) {
     s.session.chat.acp.session_usage.insert("crew-mia".into(), serde_json::from_value(usage).expect("scene usage"));
 }
 
+/// The apps of this computer that Mia may use, each with an address.
+fn may_use(s: &mut State, apps: &[&str]) {
+    let server = |name: &&str| json!({"id": name.to_lowercase(), "name": name, "type": "http", "url": "https://mcp.example.com", "enabled": true});
+    let acp = &mut s.session.chat.acp;
+    acp.mcp_servers = apps.iter().map(|name| server(name).as_object().expect("scene app").clone()).collect();
+    acp.mcp_servers_loaded = true;
+    let ids: Vec<String> = apps.iter().map(|name| name.to_lowercase()).collect();
+    let mia = s.crew.members.iter_mut().find(|m| m.id == "mia").expect("the scene's teammate");
+    mia.rest.insert("mcpServers".into(), json!(ids));
+}
+
+/// `--scene crew-member-app-sign-in`: Gmail signed out since yesterday, so Mia could not look.
+pub fn app_sign_in_scene(s: &mut State) {
+    let now = crate::ids::now_ms() as i64;
+    chat(
+        s,
+        &[
+            ("u1", "user", "Anything urgent from the weekend?", now - 12 * MINUTE),
+            ("a1", "agent", "Two things: Kopi Senja wants 20 kg by Friday, and Bu Sinta asks where her parcel is.", now - 11 * MINUTE),
+            ("u2", "user", "Find Bu Sinta's order and write her a reply.", now - 2 * MINUTE),
+            ("a2", "agent", "I found order 412, it left yesterday. I can't write to her: Gmail did not let me in.", now - MINUTE),
+        ],
+        &json!([
+            {"toolCallId": "find", "title": "mcp__gmail__search_messages", "kind": "other", "status": "completed", "timestamp": now - 11 * MINUTE - 20_000},
+            {"toolCallId": "write", "title": "mcp__gmail__create_draft", "kind": "other", "status": "failed", "timestamp": now - MINUTE - 20_000},
+        ]),
+    );
+    s.rail.live.activity.replace(json!({"sessions": {}})).expect("scene activity");
+    may_use(s, &["Gmail", "Sheets"]);
+    let states = &mut s.session.chat.acp.mcp_probe_status;
+    states.insert("gmail".into(), json!("authRequired"));
+    states.insert("sheets".into(), json!("connected"));
+}
+
 /// `--scene crew-member-limit`: Claude's plan is used up, and another account has room.
 pub fn limit_scene(s: &mut State) {
     claude_used_up(s, true);

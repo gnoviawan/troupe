@@ -1991,6 +1991,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-member-limit", crew::member_limit_scene),
             ("crew-member-limit-told", crew::member_limit_told_scene),
             ("crew-member-limit-wait", crew::member_limit_wait_scene),
+            ("crew-member-app-sign-in", crew::member_app_sign_in_scene),
             ("crew-member-arrived", crew::member_arrived_scene),
             ("crew-group-long-words", crew::group_long_words_scene),
             ("crew-group-left", crew::group_left_scene),

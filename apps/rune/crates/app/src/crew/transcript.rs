@@ -270,6 +270,9 @@ pub fn view(
     if busy && !waiting && !question {
         content = content.child(working(s, look, member, session, now_in, theirs));
     }
+    if !messages.is_empty() && !busy && !waiting && !question {
+        content = content.children(super::app_notice::rows(s, look, member, session));
+    }
     // Nobody says hello in a chat that is not the teammate's own.
     if messages.is_empty() && !busy && !waiting && !question && s.crew_home_member(session).is_none() {
         let words = text("Nothing here yet.").key("crew-chat-empty").font(look.body(400.0)).color(t.colors.muted_foreground);
