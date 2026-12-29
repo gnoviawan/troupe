@@ -4,7 +4,7 @@ use model::crew::WorkspaceMode;
 use serde_json::{Value, json};
 
 use super::room_scenes::{asked, message, show, turn};
-use super::works_scenes::{CHAT, FOUND_TWO, MINUTE, at_work, done, five, job, talk, works};
+use super::works_scenes::{CHAT, FOUND_TWO, MINUTE, at_work, done, five, talk, works};
 use crate::State;
 
 /// What Bima said at the end of each round.
