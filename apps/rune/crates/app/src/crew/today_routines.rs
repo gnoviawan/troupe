@@ -16,7 +16,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::handoffs::{HandOffsUi, Of};
 use super::local_time;
-use super::routine_parts::{hand_offs_failed, held, read_failed, runs_failed, time};
+use super::routine_parts::{NOT_READ, hand_offs_failed, held, read_failed, runs_failed, time};
 use super::routines::{Runs, RunsOf};
 use crate::State;
 
@@ -304,8 +304,7 @@ fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
     let runs_missing = refused || never_asked;
     let handed_missing = s.crew_ui.hand_offs.failed(&Of::Everyone);
     if never_asked {
-        let words = "Could not read the runs.";
-        out = out.child(read_failed(t, "crew-today-done-failed", words, phone, State::retry_routines));
+        out = out.child(read_failed(t, "crew-today-done-failed", NOT_READ, phone, State::retry_routines));
     } else if refused {
         out = out.child(runs_failed(t, "crew-today-done-failed", RunsOf::Today, phone));
     }

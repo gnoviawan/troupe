@@ -75,9 +75,13 @@ pub(super) fn paused_note(s: &State, t: &Tokens, m: &CrewMemberView, phone: bool
     )
 }
 
+/// "Runs" is no word for somebody who reads what the crew did.
+pub(super) const NOT_READ: &str = "Could not read what the routines did.";
+
 /// The host refused to list runs: say so, with the way to ask again.
 pub(super) fn runs_failed(t: &'static Tokens, key: &str, of: RunsOf, phone: bool) -> El {
-    read_failed(t, key, "Could not read the runs.", phone, move |s| s.retry_runs(&of))
+    let words = if matches!(of, RunsOf::Routine(_)) { "Could not read what this routine did." } else { NOT_READ };
+    read_failed(t, key, words, phone, move |s| s.retry_runs(&of))
 }
 
 /// The same for the work teammates gave each other.

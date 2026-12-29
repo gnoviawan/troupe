@@ -397,7 +397,7 @@ fn routines_that_could_not_be_read_can_be_asked_for_again() {
     for size in [DESKTOP, PHONE] {
         for again in ["crew-today-routines-failed-retry", "crew-today-done-failed-retry"] {
             let mut rt = open(crew::today_routines_failed_scene, size);
-            assert!(says(&rt, "Could not read the routines.") && says(&rt, "Could not read the runs."));
+            assert!(says(&rt, "Could not read the routines.") && says(&rt, "Could not read what the routines did."));
             assert!(!says(&rt, NOTHING_PLANNED) && !says(&rt, NOTHING_DONE));
             let tall = |words: &str| {
                 let all = rt.elements();
@@ -446,7 +446,7 @@ fn half_of_what_was_done_is_no_number() {
     for size in [DESKTOP, PHONE] {
         let mut rt = open(crew::today_runs_failed_scene, size);
         let date = |rt: &Runtime<State>| text_of(rt, "crew-today-date").expect("the date");
-        assert!(says(&rt, "Could not read the runs.") || present(&rt, "crew-today-done-failed"), "{size:?}");
+        assert!(says(&rt, "Could not read what the routines did.") || present(&rt, "crew-today-done-failed"), "{size:?}");
         assert!(present(&rt, "crew-today-done-t-bima"), "{size:?}: what was handed on is read");
         assert!(!date(&rt).contains("done today") && done_beside(&rt).is_none(), "{size:?}: {}", date(&rt));
 

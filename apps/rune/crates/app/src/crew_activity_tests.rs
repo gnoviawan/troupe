@@ -100,7 +100,7 @@ fn an_empty_filter_leads_back_to_everything() {
 fn a_list_that_could_not_be_read_never_says_that_nothing_failed() {
     for size in [DESKTOP, PHONE] {
         let mut rt = open(crew::activity_unread_scene, size);
-        assert!(says(&rt, "Could not read the runs.") && present(&rt, "crew-activity-runs-failed-retry"));
+        assert!(says(&rt, "Could not read what the routines did.") && present(&rt, "crew-activity-runs-failed-retry"));
         assert!(!present(&rt, "crew-activity-empty"), "nobody knows whether anything failed: {size:?}");
         // What was read is still there.
         rt.state.crew_ui.feeds.filter = Filter::All;
