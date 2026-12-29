@@ -167,9 +167,26 @@ pub struct Words {
     pub more: Option<String>,
 }
 
-/// The words of the card. Someone who may only look (`asks` is false) is not asked for anything.
+/// Who the card is for.
+#[derive(Clone, Copy, Debug)]
+pub struct Reader {
+    /// False for someone who may only look: that person is not asked for anything.
+    pub asks: bool,
+    /// On a phone the line has the width that Stop leaves in an answer: how far it is and the round.
+    pub phone: bool,
+}
+
+/// The words of the card.
 #[must_use]
-pub fn words(work: &CrewWork, about: &About<'_>, asks: bool) -> Words {
+pub fn words(work: &CrewWork, about: &About<'_>, reader: Reader) -> Words {
+    let mut out = whole(work, about, reader);
+    if reader.phone {
+        out.line = unbroken(&out.line);
+    }
+    out
+}
+
+fn whole(work: &CrewWork, about: &About<'_>, Reader { asks, phone }: Reader) -> Words {
     let name = about.name;
     let plain = |line: String, more: Option<String>| Words { line, heading: false, more };
     match (work.state, work.why) {
@@ -177,7 +194,9 @@ pub fn words(work: &CrewWork, about: &About<'_>, asks: bool) -> Words {
             let count = count(work).map(|count| format!(", {count}")).unwrap_or_default();
             plain(format!("Not done yet{count}."), asks.then(|| format!("{name} can keep going until it is done.")))
         }
+        (Is::Working, _) => plain(at_work(work, about, phone), by_words(work, about)),
         (Is::Waiting, _) if about.paused => plain(at(work, "Paused"), said(work).map(Cow::into_owned)),
+        (Is::Waiting, _) if phone => plain(beside_count(work, "waits"), Some(waiting(work, about))),
         (Is::Waiting, why) => {
             let next = about.next.unwrap_or("later");
             let limit = why == Some(Why::AiLimit);
@@ -190,7 +209,11 @@ pub fn words(work: &CrewWork, about: &About<'_>, asks: bool) -> Words {
             plain(line, Some(if asks { halted(work, about) } else { format!("{name} has a question.") }))
         }
         (Is::Halted, Some(Why::AiLimit)) => plain(stands_still(work), Some(limit_reached(about))),
-        (Is::Halted, Some(Why::HandOffs)) => plain(stands_still(work), Some(AS_OFTEN.to_owned())),
+        (Is::Halted, Some(Why::HandOffs)) => {
+            // The question about it stands in the talk, where it always does.
+            let more = if asks { format!("{AS_OFTEN} Say below whether they may go on.") } else { AS_OFTEN.to_owned() };
+            plain(stands_still(work), Some(more))
+        }
         (Is::Halted, why) => {
             let heading = match why {
                 Some(Why::Limit) if asks => Some("Keep going?".to_owned()),
@@ -223,6 +246,27 @@ pub fn line(work: &CrewWork, about: &About<'_>) -> String {
     }
 }
 
+/// `line` with each number tied to its unit, so that it breaks between no two of them.
+fn unbroken(line: &str) -> String {
+    let number = |word: &str| word.starts_with(|c: char| c.is_ascii_digit());
+    let unit = |word: &str| matches!(word, "of" | "round" | "rounds" | "h" | "min");
+    let mut out = String::with_capacity(line.len());
+    let mut before = "";
+    for word in line.split(' ') {
+        if !out.is_empty() {
+            out.push(if (number(before) && unit(word)) || (unit(before) && number(word)) { '\u{a0}' } else { ' ' });
+        }
+        out.push_str(word);
+        before = word;
+    }
+    out
+}
+
+/// `2 of 5 · words`, or the words alone as a sentence.
+fn beside_count(work: &CrewWork, words: &str) -> String {
+    count(work).map_or_else(|| capital(words), |count| format!("{count} · {words}"))
+}
+
 /// `lead at 2 of 5`, or `lead` alone when nothing can be counted.
 fn at(work: &CrewWork, lead: &str) -> String {
     count(work).map_or_else(|| lead.to_owned(), |count| format!("{lead} at {count}"))
@@ -244,37 +288,44 @@ fn capital(words: &str) -> String {
 }
 
 fn working(work: &CrewWork, about: &About<'_>) -> String {
+    by_words(work, about).unwrap_or_else(|| at_work(work, about, false))
+}
+
+/// How far a job at work is and what it does now. `short` leaves out the minutes.
+fn at_work(work: &CrewWork, about: &About<'_>, short: bool) -> String {
     let name = about.name;
     // What a round does, it does also while the teammate is paused: a pause only holds back the next.
     let now = match work.phase {
         Some(Phase::NeedsYou) => return count(work).map_or_else(|| "Needs you".to_owned(), |count| format!("Needs you: {count} so far")),
+        Some(Phase::LastLook) if short => "last check".to_owned(),
         Some(Phase::LastLook) => format!("{name} checks it once more"),
         Some(Phase::FreePlace | Phase::YourMessage) | None if about.paused => return at(work, "Paused"),
+        Some(Phase::FreePlace) if short => format!("waits for {name}"),
         Some(Phase::FreePlace) => format!("waits until {name} is free"),
+        Some(Phase::YourMessage) if short => "your message first".to_owned(),
         Some(Phase::YourMessage) => "goes on after your message".to_owned(),
-        Some(Phase::Round | Phase::Unknown) | None => {
-            if let Some(words) = began_by(work) {
-                return format!("You wrote: \u{201c}{words}\u{201d}");
-            }
-            rounds_now(work, about.now)
-        }
+        Some(Phase::Round | Phase::Unknown) | None => rounds_now(work, about.now, short),
     };
-    let parts = count(work).into_iter().chain(Some(now).filter(|now| !now.is_empty()));
-    let words = parts.collect::<Vec<_>>().join(" · ");
-    if words.is_empty() { "Working on it".to_owned() } else { capital(&words) }
+    if now.is_empty() { count(work).unwrap_or_else(|| "Working on it".to_owned()) } else { beside_count(work, &now) }
 }
 
 /// The person's words that began the job, while its first round runs.
-fn began_by(work: &CrewWork) -> Option<&str> {
-    work.words.as_deref().filter(|words| work.rounds <= 1 && !words.is_empty())
+fn by_words(work: &CrewWork, about: &About<'_>) -> Option<String> {
+    let runs = match work.phase {
+        Some(Phase::Round | Phase::Unknown) => true,
+        None => !about.paused,
+        _ => false,
+    };
+    let words = work.words.as_deref().filter(|words| runs && work.rounds <= 1 && !words.is_empty());
+    words.map(|words| format!("You wrote: \u{201c}{words}\u{201d}"))
 }
 
 /// "round 3 of 10 · 6 min".
-fn rounds_now(work: &CrewWork, now: i64) -> String {
+fn rounds_now(work: &CrewWork, now: i64, short: bool) -> String {
     // The last look may be one more than was allowed.
     let round = work.rounds.min(work.rounds_max);
     let round = (round > 0).then(|| format!("round {round} of {}", work.rounds_max));
-    round.into_iter().chain(minutes(work, now)).collect::<Vec<_>>().join(" · ")
+    round.into_iter().chain(minutes(work, now).filter(|_| !short)).collect::<Vec<_>>().join(" · ")
 }
 
 /// The time at work, once it is a minute.
@@ -316,6 +367,8 @@ fn halted(work: &CrewWork, about: &About<'_>) -> String {
             said(work).map_or_else(|| words.clone(), |said| format!("{words} {said}"))
         }
         Some(Why::Cannot) => so_far(work, &said(work).unwrap_or_else(|| format!("{name} can't do this.").into())),
+        // In a group words without a name go to whoever leads it.
+        Some(Why::Asks) if work.group_id.is_some() => format!("{name} has a question. Answer with @{name} and the work goes on."),
         Some(Why::Asks) => format!("{name} has a question. Answer below and the work goes on."),
         Some(Why::AiLimit) => so_far(work, &limit_reached(about)),
         Some(Why::Failed) => so_far(work, "Two rounds in a row ended with an error."),
@@ -361,11 +414,11 @@ pub fn rounds(n: u32) -> String {
 }
 
 /// The rounds whose answers stand behind one row of the card, the oldest first: all but the last.
-/// While a round runs the one before it shows too, because its answer is the last there is.
+/// While the job is at work the one before it shows too: the last may only wait for its turn, and
+/// then the answer before it is the newest there is.
 #[must_use]
 pub fn earlier(work: &CrewWork) -> &[String] {
-    let holds = matches!(work.phase, None | Some(Phase::FreePlace | Phase::YourMessage));
-    let shown = if work.state == Is::Working && !holds { 2 } else { 1 };
+    let shown = if work.state == Is::Working { 2 } else { 1 };
     &work.round_turns[..work.round_turns.len().saturating_sub(shown)]
 }
 

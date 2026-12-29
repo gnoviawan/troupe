@@ -4,11 +4,13 @@
 //! is. What a person wrote between two rounds is never folded away.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::mem::discriminant;
 use std::rc::Rc;
 
 use model::acp::types::{ChatMessage, Role};
 use model::crew_posts;
-use model::crew_rooms::{Item, Reading, Room, Turn};
+use model::crew_rooms::{Cause, Item, Reading, Room, Turn};
 use model::crew_works as works;
 use rune::{El, el, icon, text};
 use theme::Tokens;
@@ -17,8 +19,13 @@ use troupe_protocol::ws::CrewWork;
 use ui::chat::folds::Folds;
 
 use super::group_runs;
+use super::handoffs::own_room;
+use super::remembered::has_turn;
+use super::routine_parts::held;
 use super::works_card::{Card, MARK};
+use super::works_group::Spot;
 use crate::State;
+use crate::ids::now_ms;
 
 fn key(id: &str) -> String {
     format!("crew-work-earlier-{id}")
@@ -42,21 +49,39 @@ impl Card<'_> {
     }
 }
 
-/// The rounds that the cards of `chat` fold away now, by the chat's own ids of their turns.
-fn folded<'a>(s: &'a State, chat: &str) -> BTreeSet<&'a str> {
-    let closed = |id: &str| !s.session.chat.reader.is_tool_open(&key(id));
-    let works = s.crew_ui.works.list.all().iter().filter(|work| work.chat_id == chat && closed(&work.id));
-    works.flat_map(works::earlier).map(String::as_str).collect()
+/// The rounds that the cards of `works` fold away now, by the chat's own ids of their turns.
+fn folded<'a>(s: &State, works: impl Iterator<Item = &'a CrewWork>) -> BTreeSet<&'a str> {
+    let closed = works.filter(|work| !s.session.chat.reader.is_tool_open(&key(&work.id)));
+    closed.flat_map(works::earlier).map(String::as_str).collect()
 }
 
-/// What gives the cards of jobs, and the talk under them, another height.
-pub(super) fn shapes(s: &State) -> String {
-    let open = |id: &str| s.session.chat.reader.is_tool_open(&key(id));
-    let shape = |work: &CrewWork| {
-        let (halt, rounds) = ((work.state, work.why, work.parts.len()), works::earlier(work).len());
-        format!("{} {halt:?} {rounds} {}\n", work.id, open(&work.id))
-    };
-    s.crew_ui.works.list.all().iter().map(shape).collect()
+/// What gives the cards of a teammate's chat, and the talk under them, another height.
+pub(super) fn chat_shape(s: &State, chat: &str) -> String {
+    let group = Spot::chat(s, chat).group();
+    shape(s, |work| work.chat_id == chat && work.group_id.as_deref() == group)
+}
+
+/// The same in the conversations of groups. Code can have two side by side, so all of them count.
+pub(super) fn group_shape(s: &State) -> String {
+    shape(s, |work| work.group_id.is_some())
+}
+
+/// One number for all of it, since every drawing asks.
+fn shape(s: &State, here: impl Fn(&CrewWork) -> bool) -> String {
+    let ui = &s.crew_ui.works;
+    let now = now_ms() as i64;
+    let mut out = DefaultHasher::new();
+    for work in ui.list.all().iter().filter(|work| here(work)) {
+        // Whatever the host changes in a job gives it another `rev`.
+        (&work.id, work.rev, s.session.chat.reader.is_tool_open(&key(&work.id))).hash(&mut out);
+        (ui.trouble(work, ""), s.works_locked(), held(s, &work.member_id, now)).hash(&mut out);
+        let room = work.group_id.clone().unwrap_or_else(|| own_room(&work.member_id));
+        let turns = s.crew_ui.rooms.group(&room).into_iter().flat_map(|room| room.room.turns());
+        for asked in turns.filter(|turn| turn.cause == Cause::Handoff) {
+            (&asked.id, discriminant(&asked.state)).hash(&mut out);
+        }
+    }
+    format!("{:x}", out.finish())
 }
 
 /// The rounds in a chat whose messages are `shown`.
@@ -70,13 +95,17 @@ pub(super) struct Rounds {
 
 impl Rounds {
     pub fn of(s: &State, chat: &str, shown: &[&ChatMessage]) -> Self {
-        let works = s.crew_ui.works.list.all().iter().filter(|work| work.chat_id == chat);
-        let all: BTreeSet<&str> = works.flat_map(|work| &work.round_turns).map(String::as_str).collect();
+        // A job of a group is told of in that group alone.
+        let group = Spot::chat(s, chat).group();
+        let works = s.crew_ui.works.list.all().iter().filter(|work| work.chat_id == chat && work.group_id.as_deref() == group);
+        let all: BTreeSet<&str> = works.clone().flat_map(|work| &work.round_turns).map(String::as_str).collect();
         let mut out = Self::default();
         if all.is_empty() {
             return out;
         }
-        let folded = folded(s, chat);
+        // While the answer with the card is on an older page, nothing would say what is gone.
+        let read = s.session.chat.acp.messages.get(chat).map_or(&[][..], Vec::as_slice);
+        let folded = folded(s, works.filter(|work| has_turn(read, &work.turn_id)));
         let mut open = None;
         for (n, message) in shown.iter().enumerate() {
             // A notice after a limit goes on with the round it interrupted.
@@ -132,19 +161,29 @@ pub(crate) fn chat_folds(s: &State, session: &str) -> Option<Folds<State>> {
 }
 
 /// Leave the rounds that a card folds away out of a group's conversation, and what was handed on in
-/// them. Work that still goes on or waits for the person stays.
+/// them. Work that still goes on or waits for the person stays, and so does all of a job whose answer
+/// with the card is not read yet.
 pub(super) fn leave_out(s: &State, room: &Room, reading: &mut Reading<'_>) {
-    let chats: BTreeSet<&str> = room.turns().filter_map(|turn| turn.chat_id.as_deref()).collect();
-    let folded: BTreeSet<&str> = chats.iter().flat_map(|chat| folded(s, chat)).collect();
+    let began = |work: &CrewWork, turn: &Turn| {
+        let ids = (turn.chat_id.as_deref(), turn.chat_turn_id.as_deref());
+        turn.group_id == work.group_id && ids == (Some(work.chat_id.as_str()), Some(work.turn_id.as_str()))
+    };
+    let works = s.crew_ui.works.list.all().iter().filter(|work| !works::earlier(work).is_empty());
+    let folded = folded(s, works.filter(|work| room.turns().any(|turn| began(work, turn))));
     if folded.is_empty() {
         return;
     }
     let mut oldest_first: Vec<&Turn> = room.turns().collect();
     oldest_first.sort_by_key(|turn| (turn.created_at, turn.seq));
+    // Each round comes from the one before it, so a round goes by its own id alone.
+    let rounds: BTreeSet<&str> = s.crew_ui.works.list.all().iter().flat_map(|work| &work.round_turns).map(String::as_str).collect();
     let mut out: BTreeSet<&str> = BTreeSet::new();
     for turn in oldest_first {
-        let is_round = turn.chat_turn_id.as_deref().is_some_and(|own| folded.contains(own));
-        if is_round || turn.from_turn_id.as_deref().is_some_and(|from| out.contains(from)) {
+        let goes = match turn.chat_turn_id.as_deref().filter(|own| rounds.contains(own)) {
+            Some(own) => folded.contains(own),
+            None => turn.from_turn_id.as_deref().is_some_and(|from| out.contains(from)),
+        };
+        if goes {
             out.insert(&turn.id);
         }
     }
