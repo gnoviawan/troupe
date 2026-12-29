@@ -101,6 +101,14 @@ class ReplyMediaLoaderTest {
     }
 
     @Test
+    fun `a picture that Windows keeps locked while it is written shows once it is free`() = runTest {
+        host.files[sales.path] = png(300, 100)
+        host.locked = sales.path
+        val states = untilShown(works = false) { if (it is MediaImageState.Failed) host.locked = null }
+        assertEquals("$states", 300 to 100, (states.last() as? MediaImageState.Ready)?.let(::size))
+    }
+
+    @Test
     fun `a picture written over is not shown as it was`() = runTest {
         host.files[sales.path] = png(40, 40)
         untilShown(works = false)

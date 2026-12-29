@@ -235,6 +235,29 @@ class MarkdownParserTest {
         }
     }
 
+    /** No letter or digit can be escaped, so a backslash before one is a folder's end, also with no drive in front. */
+    @Test
+    fun aRelativeWindowsPathKeepsItsBackslashes() {
+        listOf("""out\_new\a.png""", """out\(new)\1.png""", """shots\.tmp\-old\my a.png""").forEach { path ->
+            assertEquals(listOf(para(MdImage("Sales", path))), parseMarkdown("![Sales]($path)"))
+            assertEquals(listOf(para(MdImage("Sales", path))), parseMarkdown("![Sales](<$path> \"May\")"))
+        }
+        assertEquals(listOf(para(MdImage("a", "docs/plan(1).png"), text(""" and a\b"""))), parseMarkdown("""![a](docs/plan\(1\).png) and a\b"""))
+    }
+
+    @Test
+    fun anAddressOfTheWebEndsAtItsFirstSpace() {
+        listOf("""https://x.test/p "say \"hi\""""", "https://x.test/p (a (b) c)", "https://x.test/p =300x200", "https://x.test/p 'May' ", "HTTP://x.test/p and more").forEach {
+            val address = it.substringBefore(' ')
+            assertEquals(it, listOf(para(MdLink(address, listOf(text("a"))))), parseMarkdown("[a]($it)"))
+            assertEquals(it, listOf(para(MdImage("a", address))), parseMarkdown("![a]($it)"))
+        }
+        assertEquals(listOf(para(MdImage("a", "data:image/png;base64,AA=="))), parseMarkdown("![a](data:image/png;base64,AA== =30x20)"))
+        assertEquals(listOf(para(MdImage("a", "https://x.test/a_b.png"))), parseMarkdown("""![a](https://x.test/a\_b.png)"""))
+        assertEquals(listOf(para(MdImage("a", "charts/my plot.png"))), parseMarkdown("""![a](charts/my plot.png "say \"hi\"")"""))
+        assertEquals(listOf(para(MdImage("a", "charts/my plot.png"))), parseMarkdown("![a](charts/my plot.png =300x200)"))
+    }
+
     @Test
     fun anEscapeElsewhereIsStillOne() {
         assertEquals(listOf(para(MdImage("a", "docs/my_chart.png"))), parseMarkdown("""![a](docs/my\_chart.png)"""))

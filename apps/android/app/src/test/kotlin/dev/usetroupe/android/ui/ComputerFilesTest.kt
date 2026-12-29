@@ -5,9 +5,15 @@ import dev.usetroupe.android.feature.chat.transcript.media.ComputerFile
 import dev.usetroupe.android.feature.chat.transcript.media.MediaFailure
 import java.io.File
 import kotlin.random.Random
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,6 +56,27 @@ class ComputerFilesTest {
         got.forEach { assertArrayEquals(picture, bytes(it)) }
         assertEquals(listOf(0L, 524_288L, 1_048_576L), host.asked.map { it.second })
         assertEquals(listOf(524_288L to 1_300_000L, 1_048_576L to 1_300_000L, 1_300_000L to 1_300_000L), steps)
+    }
+
+    /** Nothing tells the computer to stop, so a place that is free too early puts one more picture before the chat's words. */
+    @Test
+    fun `a row that goes keeps its place until the computer has answered`() = runBlocking {
+        val files = files()
+        val rows = List(3) { sales.copy(path = "/work/alpha/$it.png") }
+        rows.forEach { host.files[it.path] = ByteArray(1_000) }
+        val answers = CompletableDeferred<Unit>().also { host.answers = it }
+        val gone = rows.take(2).map { launch(Dispatchers.IO) { files.get(it) } }
+        withTimeout(10_000) { while (host.asked.size < 2) delay(5) }
+        gone.forEach { it.cancel() }
+
+        val third = async(Dispatchers.IO) { files.get(rows[2]) }
+        delay(300)
+        assertEquals(2, host.asked.size)
+
+        answers.complete(Unit)
+        assertEquals(1_000, bytes(third.await()).size)
+        gone.joinAll()
+        assertEquals("what still came for them is kept", 2, rows.take(2).count { files.kept(it) != null })
     }
 
     @Test

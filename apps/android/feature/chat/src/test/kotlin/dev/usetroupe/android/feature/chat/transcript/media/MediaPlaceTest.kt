@@ -1,6 +1,7 @@
 package dev.usetroupe.android.feature.chat.transcript.media
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -33,6 +34,30 @@ class MediaPlaceTest {
         assertEquals("d:/shots/a.png", path("d:\\shots\\a.png", windows))
         assertEquals("C:/proj/_out/.tmp/a.png", path("C:\\proj\\_out\\.tmp\\a.png", windows))
         assertEquals("C:/a.png", path("..\\..\\..\\..\\a.png", windows))
+    }
+
+    @Test
+    fun `an escaped backslash is one on the way to a file`() {
+        listOf("file:///C:%5CUsers%5Cme%5Cmy%20a.png", "C:%5CUsers%5Cme%5Cmy%20a.png", "file:///C%3a%5cUsers%5cme%5cmy%20a.png")
+            .forEach { assertEquals(it, "C:/Users/me/my a.png", path(it, MediaPlace("host-a", "C:\\work"))) }
+    }
+
+    @Test
+    fun `a chat in a folder of a share finds its pictures there`() {
+        listOf("\\\\wsl.localhost\\Ubuntu\\home\\me\\proj", "//wsl.localhost/Ubuntu/home/me/proj/").map { MediaPlace("host-a", it) }.forEach { wsl ->
+            listOf("out/a.png", "out\\a.png", ".\\out\\a.png", "../proj/out/a.png")
+                .forEach { assertEquals(it, "//wsl.localhost/Ubuntu/home/me/proj/out/a.png", path(it, wsl)) }
+            assertEquals("nothing climbs over the share", "//wsl.localhost/Ubuntu/a.png", path("../../../../../../a.png", wsl))
+        }
+        assertEquals("//server/share/a.png", path("a.png", MediaPlace("host-a", "\\\\server\\share")))
+    }
+
+    @Test
+    fun `a share an agent names itself stays out of reach`() {
+        val share = MediaPlace("host-a", "\\\\server\\share\\proj")
+        listOf("\\\\server\\share\\proj\\a.png", "%5C%5Cserver%5Cshare%5Ca.png", "/%5Cserver/share/a.png", "file://%5C%5Cserver/share/a.png", "file:////server/share/a.png").forEach {
+            assertFalse(it, path(it, share).orEmpty().startsWith("//"))
+        }
     }
 
     @Test
