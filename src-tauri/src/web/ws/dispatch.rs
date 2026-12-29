@@ -460,7 +460,10 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_always_asks" => {
             super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
         }
-        "crew_request_edit" | "crew_request_check" => {
+        "crew_request_edit" => {
+            super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
+        }
+        "crew_request_check" => {
             super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
         }
         "crew_rule_set_enabled" => {
