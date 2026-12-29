@@ -123,6 +123,8 @@ pub struct Doc {
     /// Milliseconds since the epoch: the disk file's time, or the last save's.
     pub modified_at: f64,
     pub load: Load,
+    /// The user asked for the disk version again: the buffer stays until it is read.
+    reloading: bool,
     /// A write is in flight with this content.
     pub saving: Option<String>,
     /// An earlier tab's save that landed while this one was read, with the text it replaced.
@@ -159,6 +161,7 @@ impl Doc {
             hash: None,
             modified_at: 0.0,
             load: Load::Loading,
+            reloading: false,
             saving: None,
             landed: None,
             queued: false,
@@ -175,7 +178,7 @@ impl Doc {
     /// The buffer differs from the disk text.
     #[must_use]
     pub fn is_dirty(&self) -> bool {
-        self.load == Load::Ready && *self.editor.rope() != self.saved
+        (self.load == Load::Ready || self.reloading) && *self.editor.rope() != self.saved
     }
 
     /// Unsaved work the unsaved-changes dialog guards: dirty, or a conflicted draft.
@@ -263,6 +266,8 @@ pub enum Effect {
     /// is on disk, so a tab waiting to close may close. `wrote`: a write landed (false when
     /// there was nothing to write), so the watcher's next change to this path is our own.
     Saved { path: String, clean: bool, wrote: bool },
+    /// The disk version could not be read again; the buffer is as it was.
+    ReloadFailed { path: String, message: String },
     /// A save failed; the buffer stays dirty.
     SaveFailed { path: String, message: String },
     /// The write's reply was lost: read the file to learn whether it landed.
@@ -333,6 +338,16 @@ fn run(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
                         let read_at = doc.modified_at;
                         fx.extend(take_saved(doc, content, read_at));
                     }
+                    fx
+                }
+                Err((code, message)) if std::mem::take(&mut doc.reloading) => {
+                    // The text and its edits stay, with the conflict that made the user ask.
+                    doc.load = Load::Ready;
+                    let mut fx = vec![log(Level::Warn, format!("editor reload of {} failed ({code})", name(&path)))];
+                    if std::mem::take(&mut doc.queued) {
+                        fx.extend(save(doc, false));
+                    }
+                    fx.push(Effect::ReloadFailed { path, message });
                     fx
                 }
                 Err((code, message)) => {
@@ -420,7 +435,7 @@ fn run(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
             let Some(doc) = docs.docs.get_mut(&path) else {
                 return Vec::new();
             };
-            doc.external_conflict = false;
+            doc.reloading |= doc.load == Load::Ready;
             doc.load = Load::Loading;
             vec![Effect::Read { path }]
         }
@@ -465,6 +480,9 @@ fn run(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
 /// The read landed: the buffer takes the disk text, then a kept draft is reconciled with it.
 fn load(doc: &mut Doc, read: Read) -> Vec<Effect> {
     let reloading = doc.load == Load::Loading && doc.editor.rope().len_chars() > 0;
+    if std::mem::take(&mut doc.reloading) {
+        doc.external_conflict = false;
+    }
     let caret = doc.editor.selection();
     doc.bom = read.content.starts_with(BOM);
     doc.editor = Editor::new(read.content.strip_prefix(BOM).unwrap_or(&read.content));

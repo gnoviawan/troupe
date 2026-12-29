@@ -405,7 +405,8 @@ impl State {
             self.session.chat.follows.link_replaced(old.config(), host.config());
         }
         let mut project_loading = false;
-        if self.session.host.is_some() {
+        let replaced = self.session.host.is_some();
+        if replaced {
             let lost = |pending: &Pending| {
                 matches!(pending, Pending::ReadShared(_) | Pending::ReadWorkspace(_) | Pending::ReadTerminals { .. })
             };
@@ -421,6 +422,9 @@ impl State {
         self.follow_chats_again();
         self.settle_orphaned_calls(orphaned);
         self.reread_lost_writes();
+        if replaced {
+            self.file_calls_link_replaced();
+        }
         if project_loading {
             // Its record was being read on the old link.
             self.show_active_project();
@@ -943,6 +947,7 @@ impl State {
                     self.unread_reconnected();
                     self.reread_lost_writes();
                     self.sidebar_reconnected();
+                    self.prefs_save_owed();
                 }
             }
             Output::WatchState {
@@ -1133,6 +1138,7 @@ impl State {
                 let recovered = self.session.sidebar.prefs_unread && !unread;
                 self.session.sidebar.prefs_unread = unread;
                 if recovered && self.session.projects.store.is_loaded {
+                    self.prefs_fill_projects(record.as_ref());
                     // A new link read the prefs an earlier one could not: their groups and order
                     // join the store before anything imports it.
                     self.sidebar_merge_recovered(record.as_ref());
@@ -1141,6 +1147,7 @@ impl State {
                 self.session.sync.prefs = Read::Read(());
                 self.release_held();
                 self.hydrate_project_secrets();
+                self.prefs_save_owed();
             }
             Pending::RereadPrefs => self.sidebar_prefs_reread(result),
             Pending::ReadRecentCommands => match result {
@@ -1436,6 +1443,7 @@ impl State {
                     );
                     self.projects_step(ProjectEvent::PrefsWriteFailed(signature));
                 }
+                self.prefs_saved(result.is_ok());
                 self.prefs_write_settled(drops, result.is_ok(), generation);
             }
             Pending::ProjectCommand(command, resent) => {
@@ -1537,13 +1545,17 @@ impl State {
     }
 
     pub fn projects_step(&mut self, event: ProjectEvent) {
-        if self.session.sidebar.prefs_unread && matches!(event, ProjectEvent::ReorderProjects(_) | ProjectEvent::MoveProjectToGroup(..)) {
-            self.session.sidebar.reordered_unread = true;
-        }
         let active = self.session.projects.store.active_project_id.clone();
         // What the step changed, not how the store differs from the record, makes an edit.
         let arrangement = crate::sidebar_sync::store_arrangement(&self.session.projects.store).1;
+        let ids = |s: &Self| s.session.projects.store.projects.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+        let before = if self.session.sidebar.prefs_unread && self.session.projects.store.is_loaded { ids(self) } else { Vec::new() };
         let out = projects::step(&mut self.session.projects, event, &mut Uuid);
+        // A move into a group, or a project that came or went, keeps the others' order.
+        let mut kept = ids(self).into_iter().filter(|id| before.contains(id)).peekable();
+        if kept.peek().is_some() && !before.iter().filter(|id| self.session.projects.store.projects.iter().any(|p| p.id == **id)).cloned().eq(kept) {
+            self.session.sidebar.reordered_unread = true;
+        }
         self.run(out.effects);
         if self.session.projects.store.active_project_id != active {
             // `useAcpAgents` runs again on a project switch.
@@ -1962,7 +1974,7 @@ impl State {
                     );
                 }
                 Effect::WritePrefs { record, signature, drop_secrets } => {
-                    self.commit_project_prefs(record, signature, drop_secrets);
+                    self.prefs_save(record, signature, drop_secrets);
                 }
                 Effect::UpdateProjectOnHost { project_id, patch } => {
                     let moves = patch.path.is_some();
