@@ -51,7 +51,8 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             scan_message(ctx, m);
             let streaming = m.streaming && last;
             let retry = (ctx.lenses.can_retry)(s, &ctx.session);
-            let tail = *tail && !m.streaming;
+            let ends = *tail && !m.streaming;
+            let tail = ends && !(last && ctx.hooks.end_open);
             // The tail's Copy takes the whole turn's text, so its version holds the turn's stamps.
             let turn_stamps: Vec<u64> = if tail { turn.iter().filter(|&&i| i < messages.len()).map(|&i| stamp(ctx, s, i)).collect() } else { Vec::new() };
             let taught = ctx.hooks.taught.as_ref().filter(|_| tail && last && !ctx.phone).and_then(|draw| draw(s, ctx.t, &m.id));
@@ -64,7 +65,7 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             };
             // What the answer left behind stands close under its words, over its actions. It has
             // presses and states of its own, which the kept row knows nothing of.
-            match left.take_if(|_| tail) {
+            match left.take_if(|_| ends) {
                 Some(left) => draw(Some(left)),
                 None => cached_row(ctx, &r.key, inputs, || draw(None)),
             }

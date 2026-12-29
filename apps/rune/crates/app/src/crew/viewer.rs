@@ -292,7 +292,6 @@ impl State {
 
     /// The file `was` is another one by now, or gone. One that is open stays as it is and says so, and
     /// "Show the new one" shows `now`.
-    #[allow(dead_code, reason = "the rows under an answer (C13-M3) tell it")]
     pub(crate) fn viewed_file_changed(&mut self, was: &Source, now: Option<Handed>) {
         let ui = &mut self.crew_ui.viewer;
         let is_it = |file: &Handed| file.source().is_some_and(|source| source.is_same_file(was));
@@ -543,7 +542,11 @@ impl State {
     fn view_picture(&mut self, file: Handed) {
         let Some(place) = file.places.first().cloned() else { return };
         if let Some(store) = &self.session.chat.images {
-            store.read_anew(&place);
+            match file.source() {
+                // Its key stands for its very bytes, and its row may have them.
+                Some(Source::Made { .. }) => store.ask_again(&place),
+                _ => store.read_anew(&place),
+            }
         }
         let image = ChatImage { name: file.name.clone(), source: ImageSource::File(place) };
         self.crew_ui.viewer.picture = Some(file);

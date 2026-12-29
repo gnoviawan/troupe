@@ -85,13 +85,23 @@ pub(super) fn files(p: &Page, message: &Message) -> Option<El> {
 /// as large before. A talk that opens is laid out from its top first, and only then goes to its end,
 /// so what is near its top is not near the screen.
 fn is_near(p: &Page, key: &str) -> bool {
+    near(p.s, &p.talk, super::group_transcript::ENTRIES, key)
+}
+
+/// The same in the talk `talk`, whose rows are in the element `rows`.
+pub(super) fn near(s: &State, talk: &str, rows: &str, key: &str) -> bool {
     let Some([_, window]) = rune::memo::layout_size("overlay-root") else { return false };
     let ends = move |[_, y, _, h]: [f32; 4]| y + h < 2.0 * window;
-    let talk = ui::chat::scroll_key(&p.talk);
-    let follows = !p.s.session.chat.reader.is_away(&p.talk);
-    if follows && rune::memo::window_layout_in_with(&talk, "crew-group-entries", ends) != Some(true) {
+    let follows = !s.session.chat.reader.is_away(talk);
+    if follows && rune::memo::window_layout_in_with(&ui::chat::scroll_key(talk), rows, ends) != Some(true) {
         return false;
     }
+    near_window(key)
+}
+
+/// Whether an element is less than a window away from being seen.
+pub(super) fn near_window(key: &str) -> bool {
+    let Some([_, window]) = rune::memo::layout_size("overlay-root") else { return false };
     let near = move |[_, y, _, h]: [f32; 4]| y + h > -window && y < 2.0 * window;
     rune::memo::window_layout_with(key, near) == Some(true)
 }

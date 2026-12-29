@@ -115,6 +115,7 @@ pub fn code_layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, laye
     add_menu(s, t, phone.is_some(), layer);
     code_chat::card_menu(s, t, phone.is_some(), layer);
     super::works::layer(s, t, phone.is_some(), layer);
+    super::made::layer(s, t, phone, layer);
     s.group_layer(t, phone, layer);
     let shown = s.code_crew_on_screen();
     let on = |wanted: fn(&CrewTab) -> bool| shown.iter().any(|shown| matches!(shown, Shown::Page(page) if wanted(page)));

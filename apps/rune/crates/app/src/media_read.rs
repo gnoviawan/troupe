@@ -39,12 +39,15 @@ impl MediaRead {
     /// The request for the next window.
     pub(crate) fn window_path(&self) -> String {
         use ui::composer::encode_query as encoded;
-        let of = match model::crew_sources::Source::of_key(&self.path) {
+        // Whether a file can be reached now, one byte says as well.
+        let looks = model::crew_made::looks_for(&self.path);
+        let length = if looks.is_some() { 1 } else { MEDIA_WINDOW_BYTES };
+        let of = match looks.or_else(|| model::crew_sources::Source::of_key(&self.path)) {
             Some(source) => source.route(encoded),
             None => format!("raw?path={}", encoded(&self.path)),
         };
         let offset = self.offset;
-        format!("/fs/{of}&offset={offset}&length={MEDIA_WINDOW_BYTES}")
+        format!("/fs/{of}&offset={offset}&length={length}")
     }
 
     /// End the read with `error`.

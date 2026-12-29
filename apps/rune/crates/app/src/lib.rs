@@ -270,6 +270,8 @@ mod crew_via_tests;
 #[cfg(test)]
 mod crew_remembered_tests;
 #[cfg(test)]
+mod crew_made_tests;
+#[cfg(test)]
 mod crew_learned_tests;
 #[cfg(test)]
 mod crew_skill_give_tests;
@@ -1568,6 +1570,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let (files_changed, next_file_line) = state.crew_outbox_tick(now);
     changed |= files_changed;
     state.crew_remembered_tick();
+    let (made_changed, next_made) = state.crew_made_tick(now, tx);
+    changed |= made_changed;
     state.crew_skills_tick();
     state.crew_skill_offers_tick();
     state.skill_sheets_tick();
@@ -1601,6 +1605,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_read,
         next_talk,
         next_file_line,
+        next_made,
         next_group_read,
         next_html_preview,
         next_worktrees,
@@ -2133,6 +2138,20 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-remembered", crew::group_remembered_scene),
             ("crew-group-remembered-kept", crew::group_remembered_kept_scene),
             ("crew-work-remembered", crew::work_remembered_scene),
+            ("crew-made-one", crew::made_scenes::one_scene),
+            ("crew-made-one-light", crew::made_scenes::one_light_scene),
+            ("crew-made-one-indonesian", crew::made_scenes::one_indonesian_scene),
+            ("crew-made-three", crew::made_scenes::three_scene),
+            ("crew-made-folder", crew::made_scenes::folder_scene),
+            ("crew-made-list", crew::made_scenes::list_scene),
+            ("crew-made-changed", crew::made_scenes::changed_scene),
+            ("crew-made-gone", crew::made_scenes::gone_scene),
+            ("crew-made-picture-coming", crew::made_scenes::picture_coming_scene),
+            ("crew-made-group-simple", crew::made_scenes::group_simple_scene),
+            ("crew-made-group-detailed", crew::made_scenes::group_detailed_scene),
+            ("crew-made-hand-off", crew::made_scenes::hand_off_scene),
+            ("crew-made-job", crew::made_scenes::job_scene),
+            ("crew-made-code", crew::made_scenes::code_scene),
             ("code-crew-about-skills", crew::code_about_skills_scene),
             ("crew-about-skills", crew::about_skills_scene),
             ("crew-about-skills-detailed", crew::about_skills_detailed_scene),
