@@ -48,7 +48,7 @@ fn each_message_from_the_phone_says_so_once_and_covers_nothing() {
             assert_eq!(marks.len(), 2, "{size:?}: the first message was written here");
             for [x, y, w, h] in marks {
                 assert!(x >= 0.0 && x + w <= size.0, "{size:?}: {x} + {w}");
-                let over = |[ox, oy, ow, oh]: &[f32; 4]| ox + 0.5 < x + w && x + 0.5 < ox + ow && oy + 0.5 < y + h && y + 0.5 < oy + oh;
+                let over = |&[ox, oy, ow, oh]: &[f32; 4]| ox + 0.5 < x + w && x + 0.5 < ox + ow && oy + 0.5 < y + h && y + 0.5 < oy + oh;
                 assert_eq!(others(&rt).iter().find(|other| over(other)), None, "{size:?}: under the mark at {x}, {y}");
             }
         }
