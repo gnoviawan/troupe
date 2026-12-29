@@ -155,13 +155,13 @@ fun TroupeMobileSheet(
     val wasOpen = rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(wanted) { if (!wanted) wasOpen.value = false }
     OverPage(wanted) { shown, onClosed ->
-        OpenSheet(shown, wasOpen, onClosed, onDismissRequest, title, modifier, path, onBack, bodyPadding, bodySpacing, tall, actions, pinned, footer, content, tallHeight)
+        OpenSheet(shown, wasOpen, onClosed, onDismissRequest, title, modifier, path, onBack, bodyPadding, bodySpacing, tall, actions, pinned, footer, content, tallHeight = tallHeight)
     }
 }
 
 /** The sheet from its first frame until its close has played, which it tells with [onClosed]. */
 @Composable
-private fun OpenSheet(
+internal fun OpenSheet(
     shown: Boolean,
     wasOpen: MutableState<Boolean>,
     onClosed: () -> Unit,
@@ -177,6 +177,8 @@ private fun OpenSheet(
     pinned: (@Composable (route: String?) -> Unit)?,
     footer: (@Composable (route: String?) -> Unit)?,
     content: @Composable ColumnScope.(route: String?) -> Unit,
+    /** Takes the place of the views, and says how tall the sheet is. */
+    frame: SheetFrame? = null,
     tallHeight: SheetHeight = SheetHeight.Frame(),
 ) {
     val colors = TroupeTheme.colors
@@ -249,6 +251,7 @@ private fun OpenSheet(
         BoxWithConstraints(Modifier.fillMaxSize().then(overKeyboard)) {
             val most = maxHeight * MAX_HEIGHT
             val spare = most - sheetFrameHeight(room = maxHeight, screen = screen)
+            val tallness = if (frame == null) Modifier.heightIn(max = most) else Modifier.height(frame.height(maxHeight, screen))
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -257,7 +260,7 @@ private fun OpenSheet(
                         typing = it.hasFocus
                         if (it.hasFocus) keyboardIsOurs = true
                     }
-                    .heightIn(max = most)
+                    .then(tallness)
                     .onSizeChanged { drag.heightPx = it.height.toFloat() }
                     .graphicsLayer {
                         translationY = (1f - openness.value) * size.height + drag.offsetPx
@@ -273,22 +276,35 @@ private fun OpenSheet(
                         SheetHeader(title = last.title, showBack = last.path.isNotEmpty(), onBack = onBack, actions = actions)
                     }
                 }
-                SheetViews(
-                    path = last.path,
-                    bodyPadding = bodyPadding,
-                    bodySpacing = bodySpacing,
-                    tall = tall,
-                    tallHeight = tallHeight,
-                    spare = spare,
-                    pinned = pinned,
-                    footer = footer,
-                    touch = drag.touch,
-                    content = content,
-                    modifier = Modifier.weight(1f, fill = false).watchBody(drag).nestedScroll(drag),
-                )
+                val pulls = Modifier.watchBody(drag).nestedScroll(drag)
+                if (frame != null) {
+                    FrameBody(frame, drag.touch, Modifier.weight(1f).then(pulls))
+                } else {
+                    SheetViews(
+                        path = last.path,
+                        bodyPadding = bodyPadding,
+                        bodySpacing = bodySpacing,
+                        tall = tall,
+                        tallHeight = tallHeight,
+                        spare = spare,
+                        pinned = pinned,
+                        footer = footer,
+                        touch = drag.touch,
+                        content = content,
+                        modifier = Modifier.weight(1f, fill = false).then(pulls),
+                    )
+                }
             }
         }
     }
+}
+
+/** The height of the three buttons under a sheet, zero with gesture navigation; and what its last row keeps free above that. */
+@Composable
+internal fun sheetBottom(): Pair<Dp, Dp> {
+    val bar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val buttons = WindowInsets.tappableElement.asPaddingValues().calculateBottomPadding()
+    return buttons to max(12.dp, bar - buttons)
 }
 
 /** Fills the gap under a sheet that is pulled up past its rest place. */
@@ -378,10 +394,7 @@ private fun SheetViews(
 ) {
     val colors = TroupeTheme.colors
     val motion = TroupeTheme.motion
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    // Zero with gesture navigation, the bar's height with buttons.
-    val buttons = WindowInsets.tappableElement.asPaddingValues().calculateBottomPadding()
-    val bottomPadding = max(12.dp, navBottom - buttons)
+    val (buttons, bottomPadding) = sheetBottom()
     val pathTransition = updateTransition(targetState = path, label = "sheet-views")
     pathTransition.AnimatedContent(
         modifier = modifier.padding(bottom = buttons),

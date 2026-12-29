@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.shiftsBetween
+import dev.usetroupe.android.feature.chat.composer.AccountUse
 import dev.usetroupe.android.core.design.shiftsWhen
 import dev.usetroupe.android.feature.chat.composer.AddPage
 import dev.usetroupe.android.feature.chat.composer.AddToChatSheet
@@ -193,6 +194,13 @@ class ChatStillTest {
 
     @Test
     fun aQueuedMessageMovesNothingInTheComposer() = assertEquals(none, chat(PickerFakes.working, PickerFakes.working.copy(queue = ComposerFakes.composerQueue.queue)))
+
+    /** The line of the context makes the list shorter at its end, and nothing in it moves. */
+    @Test
+    fun theModelSheetStaysWhenItsAccountAndContextArrive() = assertEquals(
+        listOf("picker-models: 76 shorter"),
+        chat(PickerFakes.agentPicker.copy(context = null, picker = PickerFakes.agentPicker.picker.copy(account = AccountUse("Account", "Reading how much is left\u2026"))), PickerFakes.agentPicker),
+    )
 
     @Test
     fun anotherTabOfTheWorkSheetLeavesTheTabsUnderTheFinger() {

@@ -91,7 +91,7 @@ class PickerScreenshotTest {
     @Test fun settingsFailed() = settings("failed", PickerFakes.Settings.failed, dark = false)
 
     private fun settings(name: String, picker: ModelPickerState, dark: Boolean = true) =
-        composer("c-settings-$name", ComposerUiState(picker = picker.copy(sheetOpen = true)), dark)
+        composer("c-settings-$name", ComposerUiState(picker = picker.copy(sheetOpen = true, path = listOf(ModelSheetRoute.Model))), dark)
 
     @Test fun armedSheet() = composer("c-model-armed", PickerFakes.agentPickerArmed)
 
