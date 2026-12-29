@@ -103,6 +103,12 @@ pub fn brain_other_ai_scene(s: &mut State) {
     s.session.composer.namespaces.insert("crew-mia".into(), "config:second-assistant".into());
 }
 
+/// `--scene crew-about-brain-go-on`: the same on a computer that lets that chat go on with it too.
+pub fn brain_go_on_scene(s: &mut State) {
+    brain_other_ai_scene(s);
+    s.crew.takes_another_ai = true;
+}
+
 /// `--scene crew-about-brain-signed-out`: the AI Mia thinks with needs a sign-in.
 pub fn brain_signed_out_scene(s: &mut State) {
     mia(s, AboutTab::Brain);

@@ -353,7 +353,7 @@ impl State {
             }
             LimitAct::CancelResume => self.limit_resume(ctx.provider, session, None),
             LimitAct::AddAccount => self.open_settings(Some(crate::settings_accounts::PAGE)),
-            LimitAct::PickAi => self.pick_another_ai(session, format!("limit-{}-{session}-pick-ai", ctx.provider.id())),
+            LimitAct::PickAi => self.ask_which_ai(session, format!("limit-{}-{session}-pick-ai", ctx.provider.id())),
         }
     }
 

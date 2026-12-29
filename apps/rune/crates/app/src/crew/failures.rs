@@ -139,7 +139,7 @@ impl State {
     pub(crate) fn fix_member_failure(&mut self, member: &str, chat: &str, failure: Failure, button: String) {
         match failure {
             Failure::SignedOut => self.open_settings(Some(crate::settings_accounts::PAGE)),
-            Failure::AiLimit | Failure::SignedOutElsewhere => self.pick_another_ai(chat, button),
+            Failure::AiLimit | Failure::SignedOutElsewhere => self.ask_which_ai(chat, button),
             _ => self.open_member_brain(member),
         }
     }

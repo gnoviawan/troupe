@@ -2,6 +2,7 @@
 //! long words, and somebody who left.
 
 use model::crew::{CrewPage, MemberChat};
+use model::settings::accounts::Provider;
 use serde_json::{Value, json};
 
 use super::room_scenes::{message, show, turn};
@@ -107,7 +108,7 @@ fn claude_used_up(s: &mut State, other: bool) {
     unanswered(s, "acp-registry:claude-acp", "Claude Agent", "Internal error: You've hit your session limit");
     let place = crate::composer::Launched { project_id: "__unassigned__".into(), cwd: "/crew/mia".into() };
     s.session.composer.launched.insert("crew-mia".into(), place);
-    let group = s.account_group_mut(model::settings::accounts::Provider::Claude);
+    let group = s.account_group_mut(Provider::Claude);
     group.snapshot = Some(json!({
         "accounts": [
             {"id": "shop", "name": "Shop", "builtin": true, "signedIn": true},
@@ -171,6 +172,82 @@ pub fn limit_wait_scene(s: &mut State) {
 /// `--scene crew-member-limit-told`: an AI whose accounts Troupe does not have says it in its error.
 pub fn limit_told_scene(s: &mut State) {
     unanswered(s, "assistant", "Assistant", "Internal error: usage limit");
+}
+
+/// `--scene crew-member-limit-pick`: the same, with the list of the AIs that can go on with it open.
+/// One of them needs a sign-in first.
+pub fn limit_pick_scene(s: &mut State) {
+    limit_wait_scene(s);
+    others_set_up(s);
+    s.crew_ui.other_ai.open = Some(("crew-mia".into(), "limit-claude-crew-mia-pick-ai".into()));
+}
+
+/// Two more AIs on the computer, which can let a teammate go on with another one.
+pub(crate) fn others_set_up(s: &mut State) {
+    let agent = |id: &str, name: &str| crate::composer::AgentConfig { id: id.into(), name: name.into(), raw: json!({"id": id, "name": name}) };
+    s.session.composer.agents.extend([agent("acp-registry:codex-acp", "Codex CLI"), agent("acp-registry:antigravity-acp", "Antigravity")]);
+    for (provider, signed_in) in [(Provider::Codex, true), (Provider::Antigravity, false)] {
+        let account = json!({"id": "shop", "name": "Shop", "builtin": true, "signedIn": signed_in});
+        let accounts = json!({"accounts": [account], "defaultAccountId": "shop", "projectAccounts": {}, "chatAccounts": {}, "autoSwitch": false});
+        s.account_group_mut(provider).snapshot = Some(accounts);
+    }
+    s.crew.takes_another_ai = true;
+}
+
+/// The chat `to` as the computer makes it for Mia with `agent`: what was said in `crew-mia` is read
+/// in front of it.
+pub(crate) fn new_chat(s: &mut State, to: &str, agent: &str) {
+    let acp = &mut s.session.chat.acp;
+    let mut before = acp.messages.get("crew-mia").cloned().unwrap_or_default();
+    for message in &mut before {
+        message.id = format!("switch-splice:crew-mia:{}", message.id);
+    }
+    acp.messages.insert(to.into(), before);
+    let switch = json!({"id": format!("switch-splice:{to}"), "seq": 1, "fromConfigId": "acp-registry:claude-acp", "toConfigId": agent, "newSessionId": to, "summaryText": ""});
+    acp.agent_switches.insert(to.into(), vec![switch]);
+    let session = json!({"id": to, "agentId": "other", "status": "active", "title": null, "activeTurn": false, "openTurnId": null});
+    acp.sessions.insert(to.into(), serde_json::from_value(session).expect("scene session"));
+    s.session.chat.loaded.insert(to.into());
+}
+
+/// The crew as the computer has it once `to` is Mia's chat and `agent` is what they think with.
+pub(crate) fn with_new_chat(s: &State, to: &str, agent: &str) -> Value {
+    let mut crew = json!({"members": s.crew.members, "takesAnotherAi": true});
+    let members = crew["members"].as_array_mut().expect("scene crew");
+    let mia = members.iter_mut().find(|m| m["id"] == "mia").expect("the scene's teammate");
+    mia["brain"] = json!({"agentId": agent});
+    mia["chatId"] = json!(to);
+    mia["chats"] = json!([
+        {"chatId": to, "place": {"kind": "personal"}, "ended": false},
+        {"chatId": "crew-mia", "place": {"kind": "personal"}, "ended": true},
+    ]);
+    crew
+}
+
+/// `--scene crew-member-went-over`: Mia went on with another AI. What was said before stays over the
+/// line, and the message that got no answer has one now.
+pub fn went_over_scene(s: &mut State) {
+    const TO: &str = "crew-mia-2";
+    const AGENT: &str = "acp-registry:codex-acp";
+    limit_wait_scene(s);
+    others_set_up(s);
+    new_chat(s, TO, AGENT);
+    let crew = with_new_chat(s, TO, AGENT);
+    s.crew.apply_watch(crew).expect("scene crew");
+    s.crew.member_chat = MemberChat::Open { member_id: "mia".into(), chat_id: TO.into() };
+    s.session.composer.namespaces.insert(TO.into(), format!("config:{AGENT}"));
+    let now = crate::ids::now_ms() as i64;
+    let said = [
+        ("u3", "user", "Find Bu Sinta's order and write her a reply.", now - 40_000),
+        ("a3", "agent", "Order 412 left on Thursday, and the reply to Bu Sinta is in your drafts.", now - 5_000),
+    ];
+    let said = said.map(|(id, role, words, at)| {
+        let blocks = json!([{"type": "text", "text": words}]);
+        serde_json::from_value(json!({"id": id, "role": role, "blocks": blocks, "streaming": false, "timestamp": at})).expect("scene message")
+    });
+    s.session.chat.acp.messages.get_mut(TO).expect("the new chat").extend(said);
+    let toast = s.toasts.push(s.now, ui::overlay::ToastKind::Message, "Mia thinks with ChatGPT now, in every chat.", None);
+    s.toasts.action(toast, "Undo");
 }
 
 /// `--scene crew-member-days`: a talk over two days, with what came in since the person last looked.

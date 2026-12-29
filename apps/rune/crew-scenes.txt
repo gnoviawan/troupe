@@ -49,6 +49,7 @@ crew-about-abilities 1440x1100 390x1900
 crew-about-abilities-empty 1440x900 390x1100
 crew-about-brain
 crew-about-brain-account
+crew-about-brain-go-on
 crew-about-brain-none
 crew-about-brain-other-ai
 crew-about-brain-signed-out
@@ -331,11 +332,13 @@ crew-member-detailed
 crew-member-detailed-apps
 crew-member-doing
 crew-member-limit
+crew-member-limit-pick
 crew-member-limit-told
 crew-member-limit-wait
 crew-member-menu 390x844 320x640
 crew-member-queued
 crew-member-simple
+crew-member-went-over
 crew-member-window-buttons 1440x900 390x844 1024x768
 crew-member-working
 crew-members

@@ -123,7 +123,7 @@ impl State {
 
     /// "Pick another AI", the button `anchor` of a chat's notice: the list of them there, or Brain
     /// where this chat cannot change.
-    pub(crate) fn pick_another_ai(&mut self, chat: &str, anchor: String) {
+    pub(crate) fn ask_which_ai(&mut self, chat: &str, anchor: String) {
         if !self.takes_another_ai(chat) {
             if let Some(id) = self.crew_member_for_chat(chat).map(|m| m.id.clone()) {
                 self.open_member_brain(&id);

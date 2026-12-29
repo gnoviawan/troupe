@@ -82,7 +82,7 @@ mod about_saved;
 mod about_scenes;
 pub use about_scenes::{
     abilities_empty_scene as about_abilities_empty_scene, abilities_scene as about_abilities_scene,
-    brain_account_scene as about_brain_account_scene, brain_none_scene as about_brain_none_scene, brain_other_ai_scene as about_brain_other_ai_scene, brain_scene as about_brain_scene,
+    brain_account_scene as about_brain_account_scene, brain_go_on_scene as about_brain_go_on_scene, brain_none_scene as about_brain_none_scene, brain_other_ai_scene as about_brain_other_ai_scene, brain_scene as about_brain_scene,
     brain_signed_out_scene as about_brain_signed_out_scene, job_full_scene as about_job_full_scene,
     job_saved_scene as about_job_saved_scene, job_shared_scene as about_job_shared_scene,
     let_go_since_scene,
@@ -396,10 +396,13 @@ pub(crate) use suggested_scenes::{promo as suggested_promo, turned_on as suggest
 mod take_back;
 mod talk;
 mod talk_scenes;
+#[cfg(test)]
+pub(crate) use talk_scenes::{new_chat, others_set_up, with_new_chat};
 pub use talk_scenes::{
     app_sign_in_scene as member_app_sign_in_scene, arrived_scene as member_arrived_scene, days_scene as member_days_scene,
     detailed_apps_scene as member_detailed_apps_scene, doing_scene as member_doing_scene, group_left_scene, group_long_words_scene, group_new_line_scene, group_unread_long_scene, group_unread_scene, limit_scene as member_limit_scene,
     limit_told_scene as member_limit_told_scene, limit_wait_scene as member_limit_wait_scene,
+    limit_pick_scene as member_limit_pick_scene, went_over_scene as member_went_over_scene,
 };
 mod talk_seen;
 mod today;
