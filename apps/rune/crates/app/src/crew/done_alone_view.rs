@@ -71,7 +71,7 @@ pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
             under: Some(group.times()),
             at: local_time::clock(group.last_at),
         };
-        let line = line(s, t, format!("crew-done-{}", group.key()), m, said, phone);
+        let line = line(s, t, format!("crew-done-{}", group.key()), *m, said, phone);
         let line = line.w(0.0).grow(1.0).min_w(0.0).on_press(move |s: &mut State| s.open_crew_member(&member));
         // The button is beside the column, so that the time ends where the times of the other
         // blocks do. The row reaches over it: the pointer on the button shows it too, and what is
