@@ -32,9 +32,10 @@ const NO_ANSWER: &str = "Your computer did not answer.";
 pub(crate) enum SkillCall {
     /// The whole skill, for the sheet with this number.
     Read(u64),
+    /// Something about the sheet with this number, and whose it is.
     Sheet {
         id: u64,
-        member: String,
+        of: Which,
         doing: Doing,
     },
     /// A skill's switch, or without one whether the teammate learns.
@@ -309,7 +310,8 @@ impl State {
         let request = Request::new(payload.clone(), sheet.sent.take());
         let command = request.command.clone();
         (sheet.sent, sheet.doing, sheet.fault) = (Some(request), Some(doing), None);
-        let call = SkillCall::Sheet { id: sheet.id, member: sheet.member.clone(), doing };
+        let skill = if let Of::Skill(id) = &sheet.of { Some(id.clone()) } else { None };
+        let call = SkillCall::Sheet { id: sheet.id, of: (sheet.member.clone(), skill), doing };
         self.send_skill(kind, payload, command, call);
     }
 
@@ -407,7 +409,7 @@ impl State {
     pub(super) fn crew_skill_reply(&mut self, call: SkillCall, result: Result<Option<Value>, WsError>) {
         match call {
             SkillCall::Read(id) => self.skill_read(id, read(result)),
-            SkillCall::Sheet { id, member, doing } => self.skill_sheet_reply(id, &member, doing, result),
+            SkillCall::Sheet { id, of, doing } => self.skill_sheet_reply(id, &of, doing, result),
             SkillCall::Set(of) => {
                 self.crew_ui.skill_work.asked.remove(&of);
                 match read::<CrewMemberSkills>(result) {
@@ -446,7 +448,8 @@ impl State {
         }
     }
 
-    fn skill_sheet_reply(&mut self, id: u64, member: &str, doing: Doing, result: Result<Option<Value>, WsError>) {
+    fn skill_sheet_reply(&mut self, id: u64, of: &Which, doing: Doing, result: Result<Option<Value>, WsError>) {
+        let member = of.0.as_str();
         if let Some(sheet) = self.crew_ui.skill_work.sheet(id) {
             sheet.doing = None;
         }
@@ -482,7 +485,18 @@ impl State {
                         sheet.heard(detail);
                     }
                 }
+                if doing == Doing::Everywhere {
+                    self.switch_on_too(of);
+                }
             }
+        }
+    }
+
+    /// Who wants a skill everywhere wants it used. The host switched it off when its group was deleted.
+    fn switch_on_too(&mut self, of: &Which) {
+        let (member, Some(skill)) = of else { return };
+        if self.crew_ui.skills.list.skill(member, skill).is_some_and(|skill| !skill.on) {
+            self.set_skill(of, true);
         }
     }
 

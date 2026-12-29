@@ -4,13 +4,15 @@
 use serde_json::json;
 
 use crate::crew::{skill_frame as frame, skill_invoices as invoices, skill_late as late};
-use crate::crew_groups_tests::{says, tells};
-use crate::crew_skill_sheet_tests::{drawn, rect, update};
-use crate::tests::present;
+use crate::crew_groups_tests::{live, says, tells};
+use crate::crew_routines_tests::calls;
+use crate::crew_skill_sheet_tests::{drawn, rect, refuse, reply, sheet_open, update};
+use crate::tests::{present, runtime_with, tap};
 use crate::crew;
 
 const DESKTOP: (f32, f32) = (1440.0, 1400.0);
 const PHONE: (f32, f32) = (390.0, 844.0);
+const SET: &str = "crew_skill_set";
 const OFF: &str = "Switched off, so Bima doesn't use it.";
 
 #[test]
@@ -34,4 +36,30 @@ fn nobody_is_said_to_follow_a_skill_that_is_off() {
     update(&mut rt, |s| s.crew_skills_watched(&frame(&[off], &[])));
     assert!(says(&rt, "The skill still has the words below. The file says this now:") && says(&rt, OFF));
     assert!(!tells(&rt, "still follows"));
+}
+
+/// The computer switched it off when its group was deleted, and "Use everywhere" alone leaves it so.
+#[test]
+fn use_everywhere_switches_a_skill_on_that_went_off_with_its_group() {
+    let pressed = || {
+        let mut s = live(crew::about_skills_scene);
+        s.crew_skills_watched(&frame(&[invoices(&json!({"on": false, "onlyIn": "old-team"}))], &[]));
+        s.open_skill("bima", "invoices");
+        crew::skill_heard(&mut s);
+        let mut rt = runtime_with(s, DESKTOP);
+        assert!(says(&rt, "Learned in a group that is gone, so Bima uses it nowhere.") && !says(&rt, OFF), "once is enough");
+        tap(&mut rt, "crew-skill-everywhere");
+        reply(&mut rt, SET, Ok(frame(&[invoices(&json!({"on": false}))], &[])["members"][0].clone()));
+        assert_eq!(calls(&rt.state, SET)[1].1, json!({"memberId": "bima", "skillId": "invoices", "on": true}));
+        assert!(says(&rt, "Switching it on…") && !says(&rt, OFF));
+        rt
+    };
+    let mut rt = pressed();
+    reply(&mut rt, SET, Ok(frame(&[invoices(&json!({}))], &[])["members"][0].clone()));
+    assert!(sheet_open(&rt) && !present(&rt, "crew-skill-off"));
+
+    let mut rt = pressed();
+    refuse(&mut rt, SET, "VALIDATION_ERROR", json!({"reason": "tooManyOn"}));
+    assert!(says(&rt, OFF) && present(&rt, "crew-skill-off-fault"));
+    assert!(tells(&rt, "Bima can follow 20 skills at a time. Switch one off first."));
 }

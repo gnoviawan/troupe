@@ -228,8 +228,15 @@ impl Page<'_> {
         if skill.only_in.as_deref().is_some_and(|group| self.s.group_named(group).is_none()) {
             return None;
         }
-        let words = format!("Switched off, so {} doesn't use it.", self.m.name);
-        Some(self.part("crew-skill-off").child(self.quiet(words).role("status")))
+        let work = &self.s.crew_ui.skill_work;
+        let of = (self.m.id.clone(), Some(skill.id.clone()));
+        let words = if work.switching(&of) {
+            "Switching it on\u{2026}".to_owned()
+        } else {
+            format!("Switched off, so {} doesn't use it.", self.m.name)
+        };
+        let fault = work.fault(&of).map(|why| error(self.t, why, self.touch).key("crew-skill-off-fault"));
+        Some(self.part("crew-skill-off").child(self.quiet(words).role("status")).children(fault))
     }
 
     /// The skill is on its way, or did not come.
