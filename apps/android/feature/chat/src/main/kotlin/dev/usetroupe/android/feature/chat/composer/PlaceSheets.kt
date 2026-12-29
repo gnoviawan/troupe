@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -18,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.ProjectTile
 import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.RowTile
 import dev.usetroupe.android.core.design.SectionLabel
@@ -85,7 +85,7 @@ private fun StartIn(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit) {
             SheetRow(
                 title = project.name,
                 subtitle = project.branch,
-                leading = { RowTile { Text(project.letter, style = TroupeTheme.typography.control, color = colors.secondaryForeground) } },
+                leading = { ProjectTile(project.id, project.name) },
                 selected = project.id == state.projectId,
                 onClick = { onEvent(LauncherEvent.PickProject(project.id)) },
             )

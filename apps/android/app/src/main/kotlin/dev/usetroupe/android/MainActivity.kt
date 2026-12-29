@@ -120,6 +120,7 @@ class MainActivity : ComponentActivity() {
                             computerName = computerName,
                             connectors = connectorsVm,
                             modelUses = c.modelUses,
+                            media = c.media,
                         )
                     },
                     launcher = launcherVm,

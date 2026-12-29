@@ -141,7 +141,7 @@ class ChatSwipeTest {
     @Test
     fun aScreenReaderGetsTheMenuAndArchiveAsActions() {
         show()
-        val actions = composeRule.onNodeWithContentDescription("$REGEX, Quick chat", substring = true).fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        val actions = composeRule.onNodeWithContentDescription("$REGEX, Claude Code, Quick chat", substring = true).fetchSemanticsNode().config[SemanticsActions.CustomActions]
         assertEquals(listOf("More actions", "Archive"), actions.map { it.label })
         composeRule.runOnUiThread { actions.forEach { it.action() } }
         assertEquals(listOf(ShellEvent.OpenChatMenu("regex")) + archivedRegex, events)

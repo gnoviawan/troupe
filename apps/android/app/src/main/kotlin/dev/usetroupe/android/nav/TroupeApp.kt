@@ -18,6 +18,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation3.ui.NavDisplay
+import dev.usetroupe.android.core.design.LocalProjectLooks
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeToast
 import dev.usetroupe.android.feature.hosts.DevicePendingScreen
@@ -113,7 +114,8 @@ fun TroupeApp(
     }
     // NavDisplay owns back above a root.
     BackHandler(enabled = gate == Gate.Shell && nav.tabs.rootGoesBack && nav.tabs.visible.size == 1) { nav.back(gate) }
-    CompositionLocalProvider(LocalToastFloor provides remember { ToastFloor() }) {
+    val looks by vms.shell.projectLooks.collectAsStateWithLifecycle()
+    CompositionLocalProvider(LocalToastFloor provides remember { ToastFloor() }, LocalProjectLooks provides looks) {
         Box(Modifier.fillMaxSize()) {
             val motion = rememberNavMotion()
             NavDisplay(

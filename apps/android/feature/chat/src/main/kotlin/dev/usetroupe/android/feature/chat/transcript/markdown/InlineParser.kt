@@ -26,6 +26,12 @@ internal class InlineParser(private val options: MarkdownOptions) {
         var i = from
         while (i < to) {
             val c = s[i]
+            val pathEnd = windowsPathEnd(s, i, to)
+            if (pathEnd > i) {
+                out.text(s.substring(i, pathEnd))
+                i = pathEnd
+                continue
+            }
             val formula = math(s, i, to)
             i = when {
                 formula != null -> {
@@ -137,24 +143,15 @@ internal class InlineParser(private val options: MarkdownOptions) {
             if (local != null) {
                 val (path, line) = FilePaths.splitLinkPath(local)
                 val text = label.plainText().trim()
-                out.node(MdFilePath(path, line, text.ifEmpty { local }))
+                out.node(MdFilePath(path, line, text.ifEmpty { local }, linked = true))
                 return
             }
         }
         out.node(MdLink(href, label, incomplete))
     }
 
-    /** `url` or `<url>`, then an optional title that is dropped. */
-    private fun destination(inner: String): String {
-        val t = inner.trim()
-        if (t.startsWith("<")) {
-            val end = t.indexOf('>')
-            return unescape(if (end < 0) t.substring(1) else t.substring(1, end))
-        }
-        var k = 0
-        while (k < t.length && !t[k].isWhitespace()) k++
-        return unescape(t.substring(0, k))
-    }
+    /** A Windows path keeps its backslashes: strict markdown makes `C:\proj_out` of `C:\proj\_out`. */
+    private fun destination(inner: String): String = written(inner).let { if (isWindowsPath(it)) it else unescape(it) }
 
     private fun unescape(value: String): String {
         if (!value.contains('\\')) return value
@@ -432,7 +429,41 @@ internal class InlineParser(private val options: MarkdownOptions) {
     }
 
     companion object {
+        /** `"May"`, `'May'`, `(May)`, or a size as some write it after a picture: `=300x200`. */
+        private val TITLE = Regex("""\s+(?:"[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*'|\([^()]*\)|=\d*x\d*)$""")
         private val SCHEME = Regex("^[a-zA-Z][a-zA-Z0-9+.-]{1,31}:")
+
+        /** `C:\` or `..\`: what follows is a path of Windows, and its backslashes escape nothing. */
+        private val WINDOWS_PATH = Regex("""(?:[A-Za-z]:|\.{1,2})\\""")
+
+        /** No letter or digit can be escaped, so in `out\_new\a.png` a backslash ends a folder's name. */
+        private val FOLDER_END = Regex("""\\[\p{L}\p{N}]""")
+
+        private fun isWindowsPath(destination: String): Boolean = '\\' in destination &&
+            (WINDOWS_PATH.matchesAt(destination, 0) || !isAddress(destination) && FOLDER_END.containsMatchIn(destination))
+
+        private fun isAddress(destination: String): Boolean = SCHEME.containsMatchIn(destination) && !destination.startsWith("file:", ignoreCase = true)
+
+        /**
+         * The destination in `(url)` or `(<url>)` as it is written, without the title after it. An agent
+         * often writes a file name with spaces as it is, which strict markdown would not take for a link
+         * at all; here it is the name. An address has none, so it ends at the first.
+         */
+        private fun written(inner: String): String {
+            val t = inner.trim()
+            if (t.startsWith("<")) return t.substring(1).substringBefore('>')
+            if (isAddress(t)) return t.takeWhile { !it.isWhitespace() }
+            return TITLE.replace(t, "").substringBefore('\n').trimEnd()
+        }
+
+        /** The end of the path with a drive that starts at [i] in running text, or [i] when there is none. */
+        fun windowsPathEnd(s: String, i: Int, to: Int): Int {
+            if (i + 2 >= to || s[i + 1] != ':' || s[i + 2] != '\\' || !(s[i] in 'a'..'z' || s[i] in 'A'..'Z')) return i
+            if (i > 0 && s[i - 1].isLetterOrDigit()) return i
+            var end = i
+            while (end < to && !s[end].isWhitespace() && s[end] !in "*?\"<>|`") end++
+            return end
+        }
 
         fun isAsciiPunctuation(c: Char): Boolean = c in "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 
@@ -495,11 +526,19 @@ internal class InlineParser(private val options: MarkdownOptions) {
         }
 
         fun findParenClose(s: String, open: Int, to: Int): Int {
+            val plain = parenClose(s, open, to, escapes = false)
+            val slash = s.indexOf('\\', open)
+            if (slash < 0 || slash >= (if (plain < 0) to else plain)) return plain
+            if (plain >= 0 && isWindowsPath(written(s.substring(open + 1, plain)))) return plain
+            return parenClose(s, open, to, escapes = true)
+        }
+
+        private fun parenClose(s: String, open: Int, to: Int, escapes: Boolean): Int {
             var depth = 0
             var k = open
             while (k < to) {
                 val ch = s[k]
-                if (ch == '\\') {
+                if (ch == '\\' && escapes) {
                     k += 2
                     continue
                 }

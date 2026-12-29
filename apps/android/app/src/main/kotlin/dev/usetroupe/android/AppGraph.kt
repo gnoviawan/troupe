@@ -20,6 +20,7 @@ import dev.usetroupe.android.session.SessionPort
 import dev.usetroupe.android.terminal.InMemoryTerminalNotes
 import dev.usetroupe.android.terminal.TerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
+import dev.usetroupe.android.ui.ReplyMediaLoader
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -48,6 +49,9 @@ interface AppGraph {
 
     /** Keeps unsent messages while the app is closed; the benchmark graphs keep none. */
     val drafts: DraftKeeper? get() = null
+
+    /** Pictures and videos of the chats; without it each window has its own. */
+    val media: ReplyMediaLoader? get() = null
 
     /** Light or dark, from Preferences. */
     val appearance: AppearanceSettings get() = DefaultAppearance

@@ -1,7 +1,6 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.runtime.Immutable
-import java.util.Locale
 
 /** A status banner at the top of the launcher card (`launcher/banners.tsx`). */
 @Immutable
@@ -47,9 +46,7 @@ data class LauncherProject(
     val name: String,
     /** What its folder has checked out; null off a repository, and until the computer has said. */
     val branch: String? = null,
-) {
-    val letter: String get() = name.trim().take(1).uppercase(Locale.ROOT)
-}
+)
 
 /** Sheets the composer opens. */
 enum class LauncherSheet { Add, Projects, Workspace }

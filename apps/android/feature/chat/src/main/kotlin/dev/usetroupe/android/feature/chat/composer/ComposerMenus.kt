@@ -64,8 +64,10 @@ import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
 import dev.usetroupe.android.feature.chat.transcript.media.AttachmentCard
+import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaPlace
 import dev.usetroupe.android.feature.chat.transcript.media.MediaImageState
 import dev.usetroupe.android.feature.chat.transcript.media.fileKind
+import dev.usetroupe.android.feature.chat.transcript.media.mediaAddress
 import dev.usetroupe.android.feature.chat.transcript.media.rememberMediaImage
 
 private val MenuShape = RoundedCornerShape(16.dp)
@@ -406,7 +408,7 @@ private fun AttachmentChip(attachment: PendingAttachment, enabled: Boolean, onOp
     Box {
         Box(Modifier.padding(top = 12.dp, end = 20.dp)) {
             when (val sent = remember(attachment) { attachment.sent() }) {
-                is SentAttachment.Image -> PhotoChip(attachment.name, sent.media.url, onOpen)
+                is SentAttachment.Image -> PhotoChip(attachment.name, sent.media.address?.let { mediaAddress(it, LocalMediaPlace.current) } ?: sent.media.url, onOpen)
                 is SentAttachment.TextFile, is SentAttachment.Video -> FileChip(attachment.name, detailOf(attachment), onOpen)
                 is SentAttachment.Audio, is SentAttachment.File -> FileChip(attachment.name, detailOf(attachment), onOpen = null)
             }

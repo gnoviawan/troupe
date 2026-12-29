@@ -51,10 +51,12 @@ import dev.usetroupe.android.session.AppSessions
 import dev.usetroupe.android.session.HostSnapshotFiles
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.PendingEnrollments
+import dev.usetroupe.android.session.ProjectIconFiles
 import dev.usetroupe.android.terminal.DataStoreTerminalNotes
 import dev.usetroupe.android.terminal.HostTerminals
 import dev.usetroupe.android.terminal.TerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
+import dev.usetroupe.android.ui.replyMediaLoader
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -91,6 +93,7 @@ class AppContainer(context: Context) : AppGraph {
     private val chatCache = ChatCache(db)
     override val offlineChats = CachedOfflineChats(chatCache)
     private val snapshots = HostSnapshotFiles.create(app)
+    private val projectIcons = ProjectIconFiles.create(app)
     override val appState = AppStateStore.create(app)
 
     /** One small DataStore read at start: the socket needs the install id before any connect. */
@@ -154,9 +157,12 @@ class AppContainer(context: Context) : AppGraph {
         manager = manager,
         cacheFor = { hostId -> ChatCacheTranscriptCache(chatCache, hostId) },
         snapshots = snapshots,
+        projectIcons = projectIcons,
         signIns = runBlocking(Dispatchers.IO) { SignInAgents.create(app) },
         scope = appScope,
     )
+
+    override val media = replyMediaLoader(sessions)
 
     override val drafts = DraftKeeper(FileDraftStore(File(app.noBackupFilesDir, "drafts")), appScope, drop = manager::drop).also { it.follow(sessions.workspace) }
 
@@ -190,8 +196,10 @@ class AppContainer(context: Context) : AppGraph {
         appScope.launch {
             hosts.hosts.filterNotNull().map { saved -> saved.map { it.hostId } }.distinctUntilChanged().collect {
                 snapshots.keepOnly(it)
+                projectIcons.keepOnly(it)
                 launchPicks.keepOnly(it)
                 modelUses.keepOnly(it)
+                media.keepOnly(it)
             }
         }
         appScope.launch { hostRepository.followLastSeen(sessions.links.map { links -> links.filterValues { it is LinkState.Connected }.keys }) }

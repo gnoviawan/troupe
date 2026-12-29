@@ -125,3 +125,6 @@ never-lost 6 240
 
 # shard 5 (V58)
 model-settings 5 192
+
+# shard 9 (V57)
+pictures 9 90

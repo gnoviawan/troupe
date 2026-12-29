@@ -24,13 +24,17 @@ sealed interface SentAttachment {
 }
 
 /**
- * Where a picture or clip comes from: base64 bytes the message carries, or an `https:` address.
+ * Where a picture or clip comes from: base64 bytes the message carries, an `https:` address, or the
+ * `file:` address of one on the computer's disk.
  *
  * A photo is megabytes of base64, and a screen compares its rows on every update. So two sources are
  * equal by length and hash, which a string keeps once computed, [url] is built only for a tile that
  * is drawn, and [toString] never holds the bytes.
  */
 class SentMedia private constructor(private val mimeType: String?, private val source: String) {
+    /** The address as it was written; null for bytes. A `file:` one means the disk of the chat's computer. */
+    val address: String? get() = source.takeIf { mimeType == null }
+
     /** The address a loader takes: `https:`, or a `data:` URL around the bytes. */
     val url: String by lazy { if (mimeType == null) source else "data:$mimeType;base64,$source" }
 
@@ -183,7 +187,7 @@ private fun shownMimeType(address: String): String? = when {
 
 private fun kindOf(mimeType: String?): Kind? = Kind.entries.firstOrNull { mimeType?.startsWith(it.mime) == true }
 
-/** The media itself, or null when only its name can be shown: too big, or on the computer's own disk. */
+/** The media itself, or null when only its name can be shown: too big, or a clip that is not in the message. */
 private fun mediaOf(source: BlockSource, kind: Kind): SentMedia? {
     val data = source.base64?.trim().orEmpty()
     val inline = if (data.startsWith("data:", ignoreCase = true)) data else source.uri?.takeIf { data.isEmpty() && it.startsWith("data:", ignoreCase = true) }
@@ -191,10 +195,12 @@ private fun mediaOf(source: BlockSource, kind: Kind): SentMedia? {
         inline != null -> parseDataUrl(inline, kind)
         data.isNotEmpty() -> sized(source.mimeType?.takeIf { it.startsWith(kind.mime) } ?: kind.fallback, data, kind)
         // An audio address stays a card, as on the web.
-        kind != Kind.Audio && source.uri?.startsWith("https:", ignoreCase = true) == true -> SentMedia.url(source.uri)
+        kind != Kind.Audio && source.uri != null && ADDRESSES.any { source.uri.startsWith(it, ignoreCase = true) } -> SentMedia.url(source.uri)
         else -> null
     }
 }
+
+private val ADDRESSES = listOf("https:", "file:")
 
 private fun parseDataUrl(url: String, kind: Kind): SentMedia? {
     val comma = url.indexOf(',')
