@@ -1,7 +1,7 @@
 use rune::Runtime;
 use serde_json::json;
 
-use super::step_tile;
+use super::{Looks, step_tile};
 use crate::State;
 use crate::crew::talk::Look;
 use crate::crew::{member_app_sign_in_scene, member_detailed_apps_scene};
@@ -64,6 +64,16 @@ fn an_app_that_signed_out_stands_under_the_last_answer_until_it_works() {
     }
 }
 
+/// The picture of the scene is the row, and not a second question about the app.
+#[test]
+fn the_scene_asks_nothing_more() {
+    let mut s = scene();
+    for now in 1..4 {
+        s.crew_talk_tick(f64::from(now));
+    }
+    assert_eq!(posted(&s, "/mcp-servers/probe"), 0);
+}
+
 /// An app whose state nobody knows yet needs nothing of the person.
 #[test]
 fn a_first_check_draws_no_row() {
@@ -108,6 +118,7 @@ fn a_step_has_the_picture_of_an_app_the_teammate_has() {
 fn the_host_is_asked_once_and_again_after_the_app_failed() {
     const PROBE: &str = "/mcp-servers/probe";
     let mut s = scene();
+    s.crew_ui.talk.apps = Looks::default();
     s.session.chat.acp.mcp_probe_status.clear();
     let tools = s.session.chat.acp.tool_calls.get_mut(CHAT).expect("her steps");
     let failed = tools.pop().expect("the failed step");
