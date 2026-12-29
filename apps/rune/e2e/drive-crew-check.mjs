@@ -171,9 +171,13 @@ async function hasNoLine(id) {
   if (said.length > 0) throw new Error(`a line on a right one: ${JSON.stringify(said)}`)
 }
 
+/**
+ * Presses `what` on the card of `id`. The line that takes its place is folded into "What I did" as soon
+ * as she goes on, so what counts is that the card is gone.
+ */
 const answered = async (id, what) => {
   await clickKey(`crew-approval-${what}-${id}`)
-  await poll('the answer in one line', { key: `crew-approval-result-${id}` }, 20_000)
+  await pollGone('the card that was answered', { key: SEND + id }, 20_000)
 }
 const allow = (id) => answered(id, 'send')
 const refuse = (id) => answered(id, 'reject')
@@ -273,21 +277,20 @@ async function askToCheck() {
     async () => {
       await openChat('ana')
       const id = await card(5_000)
+      const before = sent('mail').length
       const press = { key: `crew-approval-check-ask-${id}`, text: 'Ask Ana to check' }
       await stands('the button under the line', press, 10_000)
       await clickKey(press.key)
-      const checks = { key: `crew-approval-result-${id}`, contains: 'Not sent. Ana checks it.' }
-      await poll('that it was not sent', checks, 20_000)
       const told = `Check this first: the address ${ALMOST}.`
       await poll('what she is asked', { contains: told }, 30_000)
       await poll('why it was wrong', { contains: 'I wrote one letter too many' }, 60_000)
       const next = await card()
       if (next === id) throw new Error('the same request asks again')
       await hasNoLine(next)
-      await stillSent('mail', 1)
+      await stillSent('mail', before)
       const shot = await snapStill('ana-checked')
       await allow(next)
-      await wasSent('mail', 2, [`"to":"${RIGHT}"`, 'decaf'])
+      await wasSent('mail', before + 1, [`"to":"${RIGHT}"`, 'decaf'])
       return `${shot}, ${await snapStill('ana-checked-sent')}`
     }
   )
@@ -298,6 +301,7 @@ async function savedRule() {
     'let Ana send with Mail without asking, and see the next one go by itself',
     async () => {
       const base = await openChat('ana')
+      const before = sent('mail').length
       await sendComposer(base, 'And 2 kg of Toraja please')
       const id = await card()
       await hasNoLine(id)
@@ -305,10 +309,10 @@ async function savedRule() {
       await sleep(500)
       const shot = await snapSettled('without-asking')
       await allow(id)
-      await wasSent('mail', 3, [`"to":"${RIGHT}"`, 'Toraja'])
+      await wasSent('mail', before + 1, [`"to":"${RIGHT}"`, 'Toraja'])
       await poll('that it is out', { contains: 'The order for 2 kg of Toraja is out.' }, 20_000)
       await sendComposer(base, 'And 3 kg of Kintamani')
-      await wasSent('mail', 4, [`"to":"${RIGHT}"`, 'Kintamani'])
+      await wasSent('mail', before + 2, [`"to":"${RIGHT}"`, 'Kintamani'])
       await poll('that it is out', { contains: 'The order for 3 kg of Kintamani is out.' }, 20_000)
       if (await countElements({ keyPrefix: SEND })) throw new Error('it asked in spite of the rule')
       return `${shot}, ${await snapStill('went-without-asking')}`
@@ -316,14 +320,15 @@ async function savedRule() {
   )
 
   await step('see the almost right one ask in spite of the rule', async () => {
+    const before = sent('mail').length
     await sendComposer(await waitForComposerReady(), 'And 1 kg of Bajawa')
     const id = await card()
     await hasLine(id)
-    await stillSent('mail', 4)
+    await stillSent('mail', before)
     const shot = await snapStill('rule-does-not-cover')
     await refuse(id)
     await poll('that it stays here', { contains: 'All right, I did not send it.' }, 20_000)
-    await stillSent('mail', 4)
+    await stillSent('mail', before)
     return shot
   })
 }
@@ -449,16 +454,19 @@ async function knownAddresses() {
       if (refused.length > 0) throw new Error(`what was refused is known: ${refused.join(', ')}`)
       const list = await snapStill('known-addresses')
       await remove()
-      const undo = await stands('Undo', { role: 'button', text: 'Undo' }, 10_000)
-      const removed = await snapSettled('known-removed')
-      await clickElement(undo)
+      // The notice goes after 6 s, which are a few frames of a slow runner: no picture before the press.
+      const press = { role: 'button', text: 'Undo' }
+      await poll('Undo', press, 10_000)
+      await sleep(400)
+      await clickElement(await poll('Undo at its place', press, 2_000))
       await poll('the row again', row, 15_000)
-      return `${all.join(', ')} ${page}, ${list}, ${removed}, ${await snapSettled('known-undone')}`
+      return `${all.join(', ')} ${page}, ${list}, ${await snapSettled('known-undone')}`
     }
   )
 
   await step('remove it for good, and see that a mail there is new again', async () => {
     await remove()
+    const removed = await snapSettled('known-removed')
     await keyPress('Escape')
     await pollGone('the list', { key: 'crew-known-sheet-dialog' }, 10_000)
     await sendComposer(await openChat('ana'), 'Order 2 kg of Bali from the roaster')
@@ -472,7 +480,7 @@ async function knownAddresses() {
     // A yes makes it known once more, which the parts after this one go by.
     await allow(id)
     await wasSent('mail', before + 1, [`"to":"${RIGHT}"`, 'Bali'])
-    return `${said.join(' ')} ${shot}`
+    return `${said.join(' ')} ${removed}, ${shot}`
   })
 }
 
@@ -514,12 +522,19 @@ async function anotherAi() {
       const waited = { contains: 'Kintamani, roasted light.' }
       await poll('the answer to the message that waited', waited, 60_000)
       const went = await snapStill('went-over')
-      const twice = []
-      for (const contains of [whole.contains, waited.contains, MILK, FILTER]) {
+      // Only the message that got no whole answer stands there again, under the line that says who goes on.
+      const wrong = []
+      const often = [
+        [MILK, 2],
+        [FILTER, 1],
+        [whole.contains, 1],
+        [waited.contains, 1]
+      ]
+      for (const [contains, times] of often) {
         const count = await countElements({ contains, role: 'text' })
-        if (count > 1) twice.push(`${count}x “${contains}”`)
+        if (count !== times) wrong.push(`${count}x “${contains}”`)
       }
-      if (twice.length > 0) throw new Error(`more than once in the talk: ${twice.join(', ')}`)
+      if (wrong.length > 0) throw new Error(`it stands in the talk ${wrong.join(', ')}`)
       return `${used}, ${list}, ${went}`
     }
   )
