@@ -155,6 +155,15 @@ fn every_kind_has_its_sentence() {
             "New here: a link to pay.arunika-kopi.example. It stood in a mail Mia read.",
         ),
         (
+            Strange::New {
+                address: mail("jual@biji.example"),
+                from: Heard::Nowhere,
+                about: FindingAbout::Words,
+            },
+            "jual@biji.example",
+            "New here: answers go to jual@biji.example. Troupe didn't see where Mia got it.",
+        ),
+        (
             Strange::Short {
                 address: site("bit.ly/3kopi"),
             },
@@ -243,6 +252,24 @@ fn many_new_addresses_are_one_line() {
     );
     let mixed = |at: usize| [Heard::Nowhere, Heard::CannotTell][at % 2];
     assert_eq!(from(mixed), begins);
+}
+
+#[test]
+fn many_links_are_addresses_when_one_is_where_answers_go() {
+    let says = |last: Address| {
+        let site = |at: usize| address(AddressKind::Site, &format!("x{at}.example"));
+        let new = [site(0), site(1), last].map(|address| Strange::New {
+            address,
+            from: Heard::CannotTell,
+            about: FindingAbout::Words,
+        });
+        findings(&new, "Mia").0.remove(0).says
+    };
+    let ends = "are new here, such as x0.example and x1.example.";
+    let link = address(AddressKind::Site, "x2.example");
+    assert_eq!(says(link), format!("3 links {ends}"));
+    let answers = mail("jual@biji.example");
+    assert_eq!(says(answers), format!("3 addresses {ends}"));
 }
 
 #[test]

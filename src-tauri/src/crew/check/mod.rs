@@ -154,7 +154,8 @@ struct Parts {
 #[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 struct Link {
-    /// Where it goes: a site, or the phone number of a "wa.me" link.
+    /// Where it goes: a site, the phone number of a "wa.me" link, or the mail
+    /// address that answers go to.
     goes_to: Address,
     /// `goes_to` is a short link (`alike::is_short_link`).
     is_short: bool,
