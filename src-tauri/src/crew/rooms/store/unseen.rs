@@ -32,6 +32,16 @@ pub struct Written {
     pub message: String,
 }
 
+/// What a look at a talk had to see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    /// Nothing that was still unseen.
+    Nothing,
+    /// The first of the unseen words. More came after them.
+    Part,
+    All,
+}
+
 /// How a talk is written in the tables. An id has no colon.
 fn key(talk: &Talk) -> String {
     match talk {
@@ -219,9 +229,8 @@ impl RoomStore {
         Ok(())
     }
 
-    /// A person looked at the words of a talk up to this `rev`. Answers whether
-    /// that was all there is.
-    pub fn talk_seen(&self, at: &UnseenTalk) -> Result<bool> {
+    /// A person looked at the words of a talk up to this `rev`.
+    pub fn talk_seen(&self, at: &UnseenTalk) -> Result<Look> {
         let key = key(&at.talk);
         let db = self.db.lock();
         let tx = db.unchecked_transaction()?;
@@ -242,7 +251,11 @@ impl RoomStore {
             [],
         )?;
         tx.commit()?;
-        Ok(seen > 0 && is_all)
+        Ok(match seen {
+            0 => Look::Nothing,
+            _ if is_all => Look::All,
+            _ => Look::Part,
+        })
     }
 
     /// Forgets the members that are not there any more, and their own chats.

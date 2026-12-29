@@ -42,7 +42,7 @@ pub use read_mark::ReadMark;
 mod take_back;
 pub use take_back::TakeBack;
 mod unseen;
-pub use unseen::{Told, Written};
+pub use unseen::{Look as Seen, Told, Written};
 mod waits;
 mod works;
 pub use works::Works;

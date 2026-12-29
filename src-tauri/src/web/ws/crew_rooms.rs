@@ -269,8 +269,8 @@ fn talk_seen(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
         (None, Some(group)) => Talk::Group(group),
         _ => return Err(RoomError::Invalid(format!("send {what}"))),
     };
-    let rev = parsed.rev;
-    Ok(json!({ "seen": rooms.talk_seen(&UnseenTalk { talk, rev })? }))
+    let at = UnseenTalk::up_to(talk, parsed.rev);
+    Ok(json!({ "seen": rooms.talk_seen(&at)? }))
 }
 
 fn take_back(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {

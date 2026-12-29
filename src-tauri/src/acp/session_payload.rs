@@ -1161,7 +1161,7 @@ pub(crate) fn fold_session_records(
                     handoff_boundary: false,
                     steered: true,
                     origin: None,
-                    via: None,
+                    via: prompt_part(&record.payload, "via"),
                     knows: None,
                 });
             }

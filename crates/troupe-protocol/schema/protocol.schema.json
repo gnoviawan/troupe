@@ -1556,7 +1556,7 @@
       "type": "object"
     },
     "CrewSkillWhy": {
-      "description": "Why the host asks before it saves what a member wants to keep. `tooManyOn`:\nit is a new one and as many are on as can be. `secondToday`: the member\nlearned a new one in this chat today already. `fromPhone`: what the user\nwrote in a messenger on their phone began the work.",
+      "description": "Why the host asks before it saves what a member wants to keep. `tooManyOn`:\nit is a new one and as many are on as can be. `secondToday`: the member\nlearned a new one in this chat today already. `fromPhone`: what the user\nwrote in a messenger on their phone began the work. `unseenWords`: the member\nknows of such words that the user has not seen in Troupe.",
       "enum": [
         "ownIdea",
         "yourLine",
@@ -1564,6 +1564,7 @@
         "afterUndo",
         "privateGroup",
         "fromPhone",
+        "unseenWords",
         "tooManyOn",
         "secondToday",
         "unknown"
@@ -3865,6 +3866,10 @@
         },
         "turnId": {
           "description": "The running turn the input joined (`None` for a turnless prompt).",
+          "type": "string"
+        },
+        "via": {
+          "description": "The messenger a person wrote it in, `telegram`: what they typed there\ninto a question of the running turn. Absent for what came from Troupe.",
           "type": "string"
         }
       },

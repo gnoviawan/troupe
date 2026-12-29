@@ -859,7 +859,7 @@ pub(super) async fn drive_connection(
                     && (place_asks || turn_id.is_none() && for_a_teammate
                         || turn_id.iter().chain(&beside).any(|turn| crate::crew::rooms::asks_first(turn)));
                 let unseen = turn_id.iter().chain(&beside).find_map(|turn| crate::crew::rooms::unseen_in(turn))
-                    .or_else(|| turn_id.is_none().then(|| crate::crew::rooms::unseen_without_a_turn(&session_string)).flatten())
+                    .or_else(|| crate::crew::rooms::unseen_without_a_turn(&session_string))
                     .filter(|_| member_id.is_some());
                 let asks_first = asks_anyway || unseen.is_some();
                 let (kind, tool_name, title, mut guard_context) = {
