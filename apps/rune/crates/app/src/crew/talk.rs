@@ -62,9 +62,21 @@ pub(super) struct NameLine {
     pub copy: Option<El>,
 }
 
-/// Name, time, what follows it, and Copy at the end. As high with Copy as without.
+/// Name, time, what follows it, and Copy at the end. As high with Copy as without. What follows has
+/// only the room that is left, so it gives way first, from its end, and the name last.
 pub(super) fn name_line(look: Look, line: NameLine) -> El {
     let c = &look.t.colors;
+    let quiet = |words: String| text(words).font(look.small(400.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0);
+    let follows = (line.so_far.is_some() || line.after.is_some()).then(|| {
+        row()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(6.0)
+            .items_center()
+            .children(line.so_far.map(|so_far| quiet(so_far.to_owned()).key("so-far").shrink()))
+            .children(line.after.map(|after| quiet(after).grow(1.0)))
+    });
+    let is_full = follows.is_some();
     row()
         .key("header")
         .w_full()
@@ -73,13 +85,8 @@ pub(super) fn name_line(look: Look, line: NameLine) -> El {
         .items_center()
         .child(text(line.name).font(look.small(500.0)).color(c.foreground).single_line().truncate().shrink().min_w(0.0))
         .child(text(line.time).font(look.time()).color(c.muted_foreground).single_line().shrink_by(0.0))
-        .children(line.so_far.map(|so_far| {
-            text(so_far).key("so-far").font(look.small(400.0)).color(c.muted_foreground).single_line().shrink_by(0.0)
-        }))
-        .children(line.after.map(|after| {
-            text(after).font(look.small(400.0)).color(c.muted_foreground).single_line().truncate().shrink().min_w(0.0)
-        }))
-        .children(line.copy.map(|copy| row().grow(1.0).justify_end().child(copy)))
+        .children(follows)
+        .children(line.copy.map(|copy| if is_full { copy.shrink_by(0.0) } else { row().grow(1.0).justify_end().child(copy) }))
 }
 
 /// The face, the name and under it all that somebody did and said at once.

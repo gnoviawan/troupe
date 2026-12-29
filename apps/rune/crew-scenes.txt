@@ -233,7 +233,7 @@ crew-group-box-skills-many
 crew-group-changed
 crew-group-command
 crew-group-delete-working
-crew-group-detailed
+crew-group-detailed 1440x900 390x844 320x640
 crew-group-draft
 crew-group-empty
 crew-group-empty-rail

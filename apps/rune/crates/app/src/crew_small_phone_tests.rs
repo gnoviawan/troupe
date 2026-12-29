@@ -2,8 +2,9 @@
 //! covered or pushed over the edge.
 
 use rune::Runtime;
+use serde_json::json;
 
-use crate::crew_rooms_tests::{rect, scene, update};
+use crate::crew_rooms_tests::{rect, room_delta, scene, turn, update};
 use crate::tests::runtime_with;
 use crate::{State, crew};
 
@@ -64,5 +65,41 @@ fn what_a_person_sent_keeps_the_margin_of_the_page() {
                 assert!(keeps_the_margin(one.rect, size.0), "scene {n} at {size:?}: {:?} at {:?}", one.key, one.rect);
             }
         }
+    }
+}
+
+/// Half of "Bima" was cut so that the name of his AI had room.
+#[test]
+fn a_name_over_an_answer_is_cut_last() {
+    let over = |rt: &Runtime<State>, words: &str| -> Vec<[f32; 4]> {
+        let named = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("header") && e.text.as_deref() == Some(words));
+        named.map(|e| e.rect).collect()
+    };
+    for size in PHONES {
+        let mut rt = runtime_with(scene(crew::group_detailed_scene), size);
+        let tight = ["Nina", "Bima", "Raka"].map(|name| over(&rt, name));
+        assert!(tight.iter().all(|found| !found.is_empty()), "{size:?}: {tight:?}");
+        assert!(crate::crew_rooms_tests::says(&rt, "· Second assistant · Swift · for"));
+        // Simple says none of it, so there each name has all the room it wants.
+        update(&mut rt, |s| s.crew.detailed = false);
+        for (name, tight) in ["Nina", "Bima", "Raka"].into_iter().zip(tight) {
+            let free = over(&rt, name)[0][2];
+            assert!(tight.iter().all(|rect| (rect[2] - free).abs() < 0.5), "{size:?}: {name} is {free} wide and got {tight:?}");
+        }
+
+        // A name that is longer than the line gives way itself, and the time stays.
+        let long = json!({
+            "memberId": "gone", "memberName": "Somebody with a name as long as two of the others", "state": "done",
+            "text": "Done.", "finishedAt": 2, "ranOn": {"agentId": "assistant", "model": "large"},
+        });
+        update(&mut rt, |s| {
+            s.crew.detailed = true;
+            s.apply(room_delta(&json!([turn("t-gone", 90, &long)])));
+        });
+        let name = words(&rt, "Somebody with a name");
+        let time = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("t-gone") && e.path.contains("header"));
+        let time = time.filter(|e| e.text.as_deref().is_some_and(|text| text.len() == 5 && text.contains(':'))).map(|e| e.rect).next().expect("the time");
+        assert!(keeps_the_margin(name, size.0) && keeps_the_margin(time, size.0), "{size:?}: {name:?} {time:?}");
+        assert!(time[2] > 25.0 && time[0] >= name[0] + name[2], "{size:?}: {name:?} {time:?}");
     }
 }
