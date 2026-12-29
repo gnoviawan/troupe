@@ -54,16 +54,32 @@ pub(super) fn why_asked(s: &State, member: &str, offer: &CrewSkillOffer) -> Vec<
     let own = offer.because.is_none() || offer.why == CrewSkillWhy::OwnIdea;
     let why = match offer.why {
         CrewSkillWhy::YourLine => Some("It changes or takes out a line of yours.".to_owned()),
-        CrewSkillWhy::PrivateGroup => Some(format!("It comes from a group that keeps to itself, and {name} uses this skill elsewhere too.")),
         CrewSkillWhy::AfterUndo => Some("You took back or turned down something like it before.".to_owned()),
         CrewSkillWhy::SecondToday => Some("It is the second new skill from one chat in a day.".to_owned()),
-        // The first two are said below, for as long as they are so.
-        CrewSkillWhy::OwnIdea | CrewSkillWhy::TooManyOn | CrewSkillWhy::NewAddress | CrewSkillWhy::Unknown => None,
+        // These are said here for as long as they are so, whatever the reason was.
+        CrewSkillWhy::OwnIdea | CrewSkillWhy::PrivateGroup | CrewSkillWhy::TooManyOn | CrewSkillWhy::NewAddress | CrewSkillWhy::Unknown => None,
     };
     // Whatever the reason was then, a new one cannot be kept while so many are on.
     let full = offer.skill_id.is_none() && follows_enough(s, member);
     let full = full.then(|| format!("{name} follows {MAX_ON} skills already. Switch one off before you keep it."));
-    own.then(|| format!("It is {name}'s own idea.")).into_iter().chain(why).chain(full).collect()
+    let own = own.then(|| format!("It is {name}'s own idea."));
+    gets_out(s, member, offer).into_iter().chain(own).chain(why).chain(full).collect()
+}
+
+/// The words come from a group that keeps to itself, and would count in every chat. A new skill does
+/// not: it stays in its group, as one that was learned there.
+fn gets_out(s: &State, member: &str, offer: &CrewSkillOffer) -> Option<String> {
+    let skill = s.crew_ui.skills.list.skill(member, offer.skill_id.as_deref()?);
+    if skill.is_some_and(|skill| skill.only_in.is_some()) {
+        return None;
+    }
+    let group = offer.from.place.as_ref().and_then(CrewPlace::group).and_then(|id| s.group_named(id));
+    let group = match group.filter(|group| group.told_elsewhere() == Some(false)) {
+        Some(group) => format!("{}, which keeps to itself", group.name),
+        None if offer.why == CrewSkillWhy::PrivateGroup => "a group that keeps to itself".to_owned(),
+        None => return None,
+    };
+    Some(format!("This comes from {group}. Keep it and {} uses it in every chat.", s.crew_name(member)))
 }
 
 /// Whether a teammate follows as many skills as is possible at a time.

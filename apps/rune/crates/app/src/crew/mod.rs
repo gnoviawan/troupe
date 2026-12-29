@@ -331,6 +331,7 @@ pub use skill_scenes::{
     view_only_scene as about_skills_view_only_scene,
     sheet_scene as skill_sheet_scene,
     sheet_change_scene as skill_sheet_change_scene,
+    sheet_change_private_scene as skill_sheet_change_private_scene,
     sheet_conflict_scene as skill_sheet_conflict_scene,
     sheet_failed_scene as skill_sheet_failed_scene,
     sheet_file_scene as skill_sheet_file_scene,

@@ -100,7 +100,6 @@ fn every_reason_to_ask_is_said_in_words() {
     let s = live(about_skills_scene);
     for (why, words) in [
         ("yourLine", "It changes or takes out a line of yours."),
-        ("privateGroup", "It comes from a group that keeps to itself, and Bima uses this skill elsewhere too."),
         ("afterUndo", "You took back or turned down something like it before."),
         ("secondToday", "It is the second new skill from one chat in a day."),
         ("newAddress", "There is an address in it that you never wrote."),
@@ -112,6 +111,36 @@ fn every_reason_to_ask_is_said_in_words() {
     for why in ["tooManyOn", "somethingNew"] {
         assert_eq!(offered(&s, "bima", &asks(&json!({"why": why}))), "Bima wants to change this skill");
     }
+}
+
+/// A change of a skill that counts everywhere, learned in Board team.
+fn from_the_board(why: &str) -> CrewSkillOffer {
+    let from = json!({"by": "member", "at": now(), "chatId": "board-bima", "turnId": "u1", "place": {"kind": "group", "id": "board-team"}});
+    asks(&json!({"why": why, "from": from}))
+}
+
+const EVERY_CHAT: &str = "This comes from Board team, which keeps to itself. Keep it and Bima uses it in every chat.";
+
+#[test]
+fn words_of_a_group_that_keeps_to_itself_say_that_they_will_count_in_every_chat() {
+    let mut s = live(about_skills_scene);
+    assert_eq!(why_asked(&s, "bima", &from_the_board("privateGroup")), [EVERY_CHAT]);
+    s.crew.groups.clear();
+    let gone = "This comes from a group that keeps to itself. Keep it and Bima uses it in every chat.";
+    assert_eq!(why_asked(&s, "bima", &from_the_board("privateGroup")), [gone]);
+}
+
+#[test]
+fn another_reason_does_not_hide_that_they_will_count_in_every_chat() {
+    let s = live(about_skills_scene);
+    assert_eq!(why_asked(&s, "bima", &from_the_board("yourLine")), [EVERY_CHAT, "It changes or takes out a line of yours."]);
+    assert!(offered(&s, "bima", &from_the_board("newAddress")).ends_with(&format!("{EVERY_CHAT} There is an address in it that you never wrote.")));
+    // They stay in the group when the skill does, and when it is a new one.
+    let mut stays = from_the_board("yourLine");
+    stays.skill_id = Some("numbers".to_owned());
+    assert_eq!(why_asked(&s, "bima", &stays), ["It changes or takes out a line of yours."]);
+    stays.skill_id = None;
+    assert_eq!(why_asked(&s, "bima", &stays).len(), 1);
 }
 
 #[test]

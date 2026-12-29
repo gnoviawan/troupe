@@ -348,6 +348,7 @@ crew-settings-list 390x844 320x640
 crew-shell
 crew-skill-sheet 1440x900 390x844 320x640
 crew-skill-sheet-change
+crew-skill-sheet-change-private 1440x900 390x844 320x640
 crew-skill-sheet-conflict 1440x900 390x844 320x640
 crew-skill-sheet-failed 1440x900 390x844 320x640
 crew-skill-sheet-file

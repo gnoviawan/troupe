@@ -452,3 +452,14 @@ fn the_sheet_of_a_skill_does_not_grow_when_its_words_come() {
     assert!(present(&rt, "crew-skill-save"));
     assert_eq!(rect(&rt, "crew-skill-sheet-sheet"), before);
 }
+
+#[test]
+fn the_sheet_says_that_a_groups_words_will_count_in_every_chat_before_the_other_reason() {
+    let place = |rt: &Runtime<State>, key: &str| rect(rt, key)[1];
+    for size in [DESKTOP, PHONE] {
+        let rt = drawn(crew::skill_sheet_change_private_scene, size);
+        assert!(says(&rt, "This comes from Board team, which keeps to itself. Keep it and Bima uses it in every chat."));
+        assert!(says(&rt, "It changes or takes out a line of yours."));
+        assert!(place(&rt, "crew-skill-why-0") < place(&rt, "crew-skill-why-1"));
+    }
+}

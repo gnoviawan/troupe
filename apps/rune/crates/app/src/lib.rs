@@ -2016,6 +2016,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-skills-view-only", crew::about_skills_view_only_scene),
             ("crew-skill-sheet", crew::skill_sheet_scene),
             ("crew-skill-sheet-change", crew::skill_sheet_change_scene),
+            ("crew-skill-sheet-change-private", crew::skill_sheet_change_private_scene),
             ("crew-skill-sheet-conflict", crew::skill_sheet_conflict_scene),
             ("crew-skill-sheet-failed", crew::skill_sheet_failed_scene),
             ("crew-skill-sheet-file", crew::skill_sheet_file_scene),

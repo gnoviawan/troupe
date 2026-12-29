@@ -15,6 +15,9 @@ use crate::State;
 use crate::crew::form_rows::pressed;
 use crate::crew::skill_words;
 
+/// Why something waits is never cut short.
+const REASON: usize = 10;
+
 pub(super) fn section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
     let list = &s.crew_ui.skills.list;
     let work = &s.crew_ui.skill_work;
@@ -91,7 +94,7 @@ fn skill_row(s: &State, t: &'static Tokens, m: &CrewMemberView, skill: &CrewSkil
     let whole = s.crew.detailed || s.crew.mode == WorkspaceMode::Code;
     let offer = s.crew_ui.skills.list.waiting(&m.id).find(|offer| offer.skill_id.as_deref() == Some(skill.id.as_str()));
     let waits = skill_words::waits(s, &m.id, skill, offer).into_iter().enumerate();
-    let waits = waits.map(|(n, why)| detail(t, &why, phone).key(format!("waits-{n}")));
+    let waits = waits.map(|(n, why)| detail(t, &why, phone).max_lines(REASON).key(format!("waits-{n}")));
     let meta = skill_words::under(s, skill, whole, crate::ids::now_ms() as i64);
     let fault = work.fault(&of).map(|why| detail(t, why, phone).role("alert").color(t.colors.destructive).max_lines(4));
     let said = col()
@@ -133,7 +136,7 @@ fn offer_row(s: &State, t: &'static Tokens, m: &CrewMemberView, offer: &CrewSkil
         let (member, id) = (m.id.clone(), offer.id.clone());
         move |s: &mut State| s.open_skill_offer(&member, &id)
     };
-    let said = words(t, &offer.text.name, &when_line(&offer.text.when), phone).child(detail(t, &skill_words::offered(s, &m.id, offer), phone).key("meta"));
+    let said = words(t, &offer.text.name, &when_line(&offer.text.when), phone).child(detail(t, &skill_words::offered(s, &m.id, offer), phone).max_lines(REASON).key("meta"));
     let out = shell(format!("crew-skill-offer-{}", offer.id), phone).child(glyph(t)).child(said);
     let check = (!locked).then(|| button(t, format!("crew-skill-offer-check-{}", offer.id), "Check it", phone, false, open.clone()));
     opens(t, out.children(check), &format!("Open {}", offer.text.name), open)

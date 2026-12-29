@@ -249,6 +249,15 @@ pub fn sheet_offer_scene(s: &mut State) {
     s.open_skill_offer("bima", "offer-2");
 }
 
+/// `--scene crew-skill-sheet-change-private`: words of a group that keeps to itself, for a skill that
+/// counts everywhere, and they change a line of the person's.
+pub fn sheet_change_private_scene(s: &mut State) {
+    bima(s);
+    let group = json!({"by": "member", "at": ago(1), "chatId": "board-bima", "turnId": "crew-t2", "place": {"kind": "group", "id": "board-team"}});
+    told(s, &[invoices(&json!({}))], &[offer("offer-1", &json!({"from": group}))]);
+    s.open_skill_offer("bima", "offer-1");
+}
+
 /// `--scene crew-skill-sheet-offer-full`: a skill that Bima thought of, while Bima follows as many as
 /// is possible.
 pub fn sheet_offer_full_scene(s: &mut State) {
