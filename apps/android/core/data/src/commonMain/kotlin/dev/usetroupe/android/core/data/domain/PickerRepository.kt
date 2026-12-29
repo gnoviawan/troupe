@@ -46,6 +46,9 @@ const val ACP_AGENTS_STORE_KEY: String = "shared/lww/acp/agents"
 sealed interface ControlResult {
     data object Ok : ControlResult
 
+    /** The agent has the pick, but nobody answered for a setting that came with it: the chat can show another one than the reader likes. */
+    data object SettingUnanswered : ControlResult
+
     data class Failed(val code: String?, val message: String?) : ControlResult
 
     companion object {

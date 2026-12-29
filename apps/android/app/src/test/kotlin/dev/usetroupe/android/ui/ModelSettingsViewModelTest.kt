@@ -3,6 +3,7 @@ package dev.usetroupe.android.ui
 import dev.usetroupe.android.core.data.domain.AgentCatalog
 import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ControlPick
+import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.RefusedPick
 import dev.usetroupe.android.core.data.domain.RefusedSetting
@@ -517,6 +518,33 @@ class ModelSettingsViewModelTest {
         assertEquals("there is no message to send again", false, notice.canRetry)
         assertEquals("Next", vm.composer.value.draft.text)
         assertEquals("Low", uses.uses.value.single().effort)
+    }
+
+    @Test
+    fun aLevelThatGotNoAnswerInAChatIsStillTheRememberedOne() = runTest(main.dispatcher) {
+        ws.liveControls["c2"] = MutableStateFlow(on("opus"))
+        uses.used(ModelUse(ws.hostId, agent, "opus", "Opus 5.6", "Medium", "effort", mapOf("effort" to JsonPrimitive("medium"))))
+        val vm = chat()
+        val unanswered = RefusedPick(ControlPick.Option("effort", JsonPrimitive("medium")), "Claude Code did not switch to the setting shown.", byAgent = false)
+        ws.refusedSettings.emit(RefusedSetting(SessionId("c2"), unanswered))
+        runCurrent()
+        assertEquals("The setting was not changed.", (vm.composer.value.notice as ComposerNotice.TurnError).title)
+        assertEquals("Medium", uses.uses.value.single().effort)
+
+        ws.pickResult = ControlResult.SettingUnanswered
+        on(vm, ModelPickerEvent.SelectModel("opus"))
+        assertEquals("Medium", uses.uses.value.single().effort)
+    }
+
+    @Test
+    fun aLevelThatGotNoAnswerInANewChatIsRemembered() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("swe")
+        val unanswered = RefusedPick(ControlPick.Option("effort", JsonPrimitive("medium")), "Claude Code did not switch to the setting shown.", byAgent = false)
+        ws.newChatResult = NewChatResult.Started(SessionId("c-new"), AgentId("agent-new"), cwd = null, prompt = null, runsOn = on("opus"), refused = unanswered)
+        val vm = launcher()
+        on(vm, ModelPickerEvent.SelectModel("opus"), ModelPickerEvent.SetOption("effort", "medium"))
+        send(vm)
+        assertEquals("Medium", uses.uses.value.single().effort)
     }
 
     @Test

@@ -66,8 +66,8 @@ sealed interface NewChatResult {
     data class Failed(val code: String?, val message: String?) : NewChatResult
 }
 
-/** [message] says why the agent did not take [pick]. */
-data class RefusedPick(val pick: ControlPick, val message: String)
+/** [message] says why the agent did not take [pick]. Not [byAgent]: the answer never came, so the agent may well take it the next time. */
+data class RefusedPick(val pick: ControlPick, val message: String, val byAgent: Boolean = true)
 
 /** The agent of [chatId] did not take a setting that came with its model. The chat goes on with the one it runs on. */
 data class RefusedSetting(val chatId: SessionId, val refused: RefusedPick)
@@ -286,6 +286,9 @@ class ChatActions(
         val result = ReopenResult.Failed(PICK_REFUSED, problems.joinToString(" ") { it.text }, reopened = reopened)
     }
 
+    /** By chat: the last of [refusedSettings]. */
+    private val lastSetting = ConcurrentMap<SessionId, RefusedSetting>()
+
     private val _refusedSettings = MutableSharedFlow<RefusedSetting>(extraBufferCapacity = 16)
 
     /** What a chat has to say although nothing was held back for it. */
@@ -483,6 +486,7 @@ class ChatActions(
         }
         renames.remove(chatId.value)
         refusals.remove(chatId)
+        lastSetting.remove(chatId)
         queue.forget(chatId)
         chats?.forget(chatId)
         return DeleteResult.Deleted
@@ -588,7 +592,7 @@ class ChatActions(
         val hasPrompt = !draft.isNullOrBlank() || blocks?.wire?.isNotEmpty() == true
         if (hasPrompt) onCreated(created.sessionId)
         val prompt = if (hasPrompt) submit(created.sessionId, agentId, draft.orEmpty(), blocks, turnId) else null
-        return NewChatResult.Started(created.sessionId, agentId, created.cwd, prompt, launch, picker.reported(created.sessionId), notTaken?.let { RefusedPick(it.pick, it.text) })
+        return NewChatResult.Started(created.sessionId, agentId, created.cwd, prompt, launch, picker.reported(created.sessionId), notTaken?.let { RefusedPick(it.pick, it.text, byAgent = !it.unanswered) })
     }
 
     /**
@@ -712,7 +716,8 @@ class ChatActions(
     /** [problems] when one of them holds a message back. Else none, and the chat says them ([refusedSettings]). */
     private fun holding(chat: SessionId, problems: List<PickProblem>): List<PickProblem> {
         if (problems.isEmpty() || problems.any { it.holds }) return problems
-        _refusedSettings.tryEmit(RefusedSetting(chat, RefusedPick(problems.first().pick, problems.joinToString(" ") { it.text })))
+        val refused = RefusedPick(problems.first().pick, problems.joinToString(" ") { it.text }, byAgent = problems.none { it.unanswered })
+        _refusedSettings.tryEmit(RefusedSetting(chat, refused).also { lastSetting[chat] = it })
         return emptyList()
     }
 
@@ -729,6 +734,7 @@ class ChatActions(
     suspend fun pick(chat: SessionId, pick: ControlPick, settings: List<ControlPick.Option> = emptyList()): ControlResult {
         // Before the wait: whoever has the right now sets this one along with their own.
         val known = refusals[chat]
+        val knownSetting = lastSetting[chat]
         fun refusal() = refusals[chat]?.takeIf { it !== known }?.problems?.firstOrNull { it.pick === pick }
         picker.pick(chat, pick)
         settings.forEach { picker.pickAlong(chat, it) }
@@ -738,7 +744,12 @@ class ChatActions(
                     live(chat, known = refusals[chat])
                     refusal()
                 }
-                if (refused == null) ControlResult.Ok else ControlResult.Failed(PICK_REFUSED, refused.text)
+                val setting = lastSetting[chat]?.takeIf { it !== knownSetting }?.refused
+                when {
+                    refused != null -> ControlResult.Failed(PICK_REFUSED, refused.text)
+                    setting?.byAgent == false -> ControlResult.SettingUnanswered
+                    else -> ControlResult.Ok
+                }
             }.await()
         }.awaitOrNull() ?: ControlResult.Failed(null, NO_ANSWER)
     }

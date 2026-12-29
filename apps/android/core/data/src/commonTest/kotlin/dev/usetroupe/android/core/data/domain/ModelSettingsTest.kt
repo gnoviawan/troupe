@@ -15,6 +15,7 @@ import dev.usetroupe.android.core.model.StoreWritePayload
 import dev.usetroupe.android.core.model.StoreWriteReply
 import dev.usetroupe.android.core.model.WsAgentSummary
 import dev.usetroupe.android.core.model.WsRequestType
+import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -513,6 +514,31 @@ class ModelSettingsTest : PlatformTest() {
         assertIs<ReopenResult.AlreadyLive>(host.type("go on"))
         runCurrent()
         assertEquals("say go on", host.told.last())
+    }
+
+    @Test
+    fun `a level without an answer is not one the agent refused`() = runTest(UnconfinedTestDispatcher()) {
+        for (failure in listOf(null, RequestFailure.Timeout, RequestFailure.Closed)) {
+            for (running in listOf(true, false)) {
+                val host = PicksHost(backgroundScope).apply { knowsSonnet() }
+                val said = mutableListOf<RefusedSetting>()
+                backgroundScope.launch { host.actions.refusedSettings.collect { said += it } }
+                if (running) {
+                    host.runs()
+                    host.agents.refresh()
+                }
+                if (failure == null) host.link.refuse(WsRequestType.SetConfigOption, "acp_error") else host.link.failWith(WsRequestType.SetConfigOption, failure)
+
+                val picked = host.actions.pick(host.chat, ControlPick.Model("sonnet-5-5"))
+                host.type("go on")
+                runCurrent()
+
+                val told = "$failure, running: $running"
+                assertEquals(if (running && failure != null) ControlResult.SettingUnanswered else ControlResult.Ok, picked, told)
+                assertEquals(listOf(failure == null), said.map { it.refused.byAgent }, told)
+                assertEquals("say go on", host.told.last(), told)
+            }
+        }
     }
 
     @Test

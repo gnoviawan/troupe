@@ -1538,7 +1538,7 @@ class ChatViewModel(
             val result = ws.pick(id, pick, along.orEmpty().map { (option, value) -> ControlPick.Option(option, value) })
             if (result is ControlResult.Failed) return@launch giveBack(id.value, Returned(notChanged(pick), result.message ?: TRY_AGAIN))
             if (pick is ControlPick.Model) askSettings(ws, id)
-            if (pick !is ControlPick.Mode) remember(ws, id)
+            if (pick !is ControlPick.Mode && result == ControlResult.Ok) remember(ws, id)
         }
     }
 
@@ -1553,8 +1553,8 @@ class ChatViewModel(
 
     private fun onRefusedSetting(ws: HostWorkspace, setting: RefusedSetting) {
         giveBack(setting.chatId.value, Returned(notChanged(setting.refused.pick), setting.refused.message))
-        // Else the level it was refused comes along with the model again.
-        remember(ws, setting.chatId)
+        // Else the level it was refused comes along with the model again. One without an answer is still the one the reader likes.
+        if (setting.refused.byAgent) remember(ws, setting.chatId)
     }
 
     /** A chat whose agent does not run shows what the model it was put on can be set to once some agent said it. */
