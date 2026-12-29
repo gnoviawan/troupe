@@ -204,9 +204,14 @@ fun AgentLogo(
 /** A logo ready to draw; [svg] is null when there is none or it cannot be read. */
 private class ReadLogo(private val svg: SVG?, val tinted: Boolean) {
     private val pictures = HashMap<Int, ImageBitmap>()
+    private var failures = 0
 
-    /** Drawn once for each size. One that failed is tried again the next time: the phone may only have been busy. */
-    fun picture(px: Int): ImageBitmap? = pictures[px] ?: svg?.draw(px)?.also { pictures[px] = it }
+    /** Drawn once for each size. It may fail once, since the phone may only have been busy: a file without an end costs its time in each try. */
+    fun picture(px: Int): ImageBitmap? {
+        pictures[px]?.let { return it }
+        if (svg == null || failures == 2) return null
+        return svg.draw(px).also { if (it == null) failures++ else pictures[px] = it }
+    }
 }
 
 /**

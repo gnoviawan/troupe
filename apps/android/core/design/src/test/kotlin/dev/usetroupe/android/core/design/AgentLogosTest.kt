@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -26,8 +27,10 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
@@ -133,6 +136,26 @@ class AgentLogosTest {
     private fun farthest(one: IntArray, other: IntArray): Int {
         assertEquals(one.size, other.size)
         return one.indices.maxOf { i -> listOf(0, 8, 16).maxOf { abs((one[i] shr it and 0xFF) - (other[i] shr it and 0xFF)) } }
+    }
+
+    /** Copies of copies. Each try to draw them takes half a second of the main thread. */
+    @Test
+    fun aLogoWithoutAnEndDoesNotHoldEachRow() {
+        val copies = (0 until 40).joinToString("") { "<g id='u$it'><use href='#u${it + 1}'/><use href='#u${it + 1}'/></g>" }
+        val shape = "<g id='u40'><rect width='32' height='32'/></g>"
+        val logo = AgentLogoSpec(null, customSvg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><defs>$shape$copies</defs><use href='#u0'/></svg>")
+        var rows by mutableIntStateOf(0)
+        composeRule.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) {
+                Column { repeat(rows) { AgentLogo(logo, (10 + it).dp) { Text("A") } } }
+            }
+        }
+        composeRule.waitForIdle()
+        val start = System.nanoTime()
+        rows = 10
+        composeRule.onAllNodesWithText("A").assertCountEquals(10)
+        val millis = (System.nanoTime() - start) / 1_000_000
+        assertTrue("ten rows in ten sizes took $millis ms", millis < 3_000)
     }
 
     @OptIn(ExperimentalLayoutApi::class)
