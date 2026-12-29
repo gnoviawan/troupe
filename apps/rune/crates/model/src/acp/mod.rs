@@ -990,6 +990,7 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
         Event::SessionPayloadRead(read, outcome) => {
             state.on_session_payload_read(read, outcome, &mut fx);
         }
+        Event::AgentConfigsRead(open) => state.find_history_agent(open, &mut fx),
         Event::RespondPermission(request_id, option_id) => {
             state.respond_permission(&request_id, option_id, &mut fx);
         }

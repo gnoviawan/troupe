@@ -85,6 +85,8 @@ pub(crate) struct Open {
     turn_live: bool,
     keep_error: bool,
     owner_connected: bool,
+    /// The agent configs were read again for this open.
+    configs_read: bool,
     live_agent: String,
     /// `hostReportSeq()` when the agent was looked for.
     report_seq: u64,
@@ -149,6 +151,14 @@ fn text(value: &Value, key: &str) -> Option<String> {
 /// `isReopenTurnActiveError`.
 fn turn_active(error: &HostError) -> bool {
     error_text(error).contains("ACP_REOPEN_TURN_ACTIVE")
+}
+
+/// The live agent an `ACP_SESSION_OWNED_BY_OTHER` refusal names: it runs the chat's turn.
+fn owner_named(error: &HostError) -> Option<String> {
+    let text = error_text(error);
+    let (_, refusal) = text.split_once("ACP_SESSION_OWNED_BY_OTHER")?;
+    let (_, owner) = refusal.split_once("owned by live agent ")?;
+    owner.split_whitespace().next().map(str::to_owned)
 }
 
 impl State {
@@ -260,6 +270,7 @@ impl State {
                 turn_live: false,
                 keep_error: false,
                 owner_connected: false,
+                configs_read: false,
                 live_agent: String::new(),
                 report_seq: 0,
                 capabilities: Value::Null,
@@ -478,6 +489,21 @@ impl State {
         // The host's owner listing is not ported, so it never vouches; the
         // persisted agent, still connected, may still run the turn.
         let owner_connected = !force && open.turn_live && connected(self, &agent_id);
+        // Another device added the agent, or the list is still on its way.
+        if !owner_connected
+            && !open.configs_read
+            && let Some(config_id) = text(&meta, "agentConfigId")
+            && super::spawn_env::find_stored_agent_config(&self.agent_configs, &config_id).is_none()
+        {
+            if let Some(open) = self.book.history.opens.get_mut(&id) {
+                open.configs_read = true;
+            }
+            fx.push(Effect::info(
+                SOURCE,
+                format!("Agent config {config_id} of session {} is not here; reading the configs again", open.session_id),
+            ));
+            return fx.push(Effect::ReadAgentConfigs { open: id });
+        }
         if open.turn_live && !owner_connected {
             fx.push(Effect::warn(
                 SOURCE,
@@ -569,7 +595,7 @@ impl State {
         let connected = self.agent_status.get(&live) == Some(&json!("connected"));
         if !open.options.force_new_agent && open.turn_live && open.owner_connected {
             if connected {
-                return self.attach_live_turn(id, fx);
+                return self.attach_live_turn(id, true, fx);
             }
             fx.push(Effect::warn(
                 SOURCE,
@@ -693,8 +719,9 @@ impl State {
     }
 
     /// `attachLiveTurn`: the host still runs the turn, so the chat takes its
-    /// events as they come instead of reopening.
-    fn attach_live_turn(&mut self, id: OpenId, fx: &mut Vec<Effect>) {
+    /// events as they come instead of reopening. `running` is false when only the host's
+    /// refusal speaks of a turn.
+    fn attach_live_turn(&mut self, id: OpenId, running: bool, fx: &mut Vec<Effect>) {
         let Some(open) = self.open_of(id).cloned() else {
             return;
         };
@@ -728,9 +755,9 @@ impl State {
         session.last_error_code = Some(None);
         session.last_error_data = None;
         session.replaying = Some(Some(Replaying::Streaming));
-        session.active_turn = true;
-        if session.open_turn_id.is_none() {
-            session.open_turn_id = Some("turn:live".into());
+        if running {
+            session.active_turn = true;
+            session.open_turn_id.get_or_insert_with(|| "turn:live".into());
         }
         fx.push(Effect::info(
             "acp.attachLiveTurn",
@@ -833,7 +860,21 @@ impl State {
             return self.finish_open(id, None, fx);
         }
         if turn_active(&error) {
-            return self.attach_live_turn(id, fx);
+            return self.attach_live_turn(id, true, fx);
+        }
+        if let Some(owner) = owner_named(&error)
+            && self.agent_status.get(&owner) == Some(&json!("connected"))
+        {
+            fx.push(Effect::info(
+                SOURCE,
+                format!("Session {} is owned by live agent {owner}; attaching instead of failing the reopen", open.session_id),
+            ));
+            if let Some(open) = self.book.history.opens.get_mut(&id) {
+                open.live_agent = owner;
+            }
+            // The host refuses while it still gets the turn ready, too, and that turn can be
+            // stopped before the agent has it: only its prompt in the log shows a turn.
+            return self.attach_live_turn(id, open.turn_live, fx);
         }
         let session_id = open.session_id.clone();
         if let Effect::ResumeSession {

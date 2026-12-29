@@ -201,7 +201,7 @@ const GEMINI: &str = "acp-registry:gemini";
 
 fn with_catalog() -> (crate::State, Host) {
     let mut s = loaded();
-    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
+    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents(None));
     read_agents(&mut s, serde_json::from_str(SAVED).unwrap());
     s.session.composer.selector.acp_catalog = Some(json!({ "agents": [
         { "id": "gemini", "name": "Gemini", "status": "ready", "installed": { "command": "gemini", "args": ["--acp"] } }
@@ -1272,7 +1272,7 @@ fn a_launcher_on_screen_starts_its_saved_agent_without_opening_the_picker() {
     let mut s = crate::tests::showing_alpha();
     s.apply(Output::Reply { call: 8, result: Ok(None) });
     s.apply(Output::Reply { call: 9, result: Ok(None) });
-    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
+    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents(None));
     read_agents(&mut s, serde_json::from_str(SAVED).unwrap());
     s.last_agent_loaded(Some(json!({ "agentId": "agent-1" })));
     let host = Host::Launcher("p-a".into());
@@ -1708,7 +1708,7 @@ pub(super) fn live_chat_panel_with(extra: &[Value]) -> (rune::Runtime<crate::Sta
     let mut s = crate::tests::showing_alpha();
     s.apply(Output::Reply { call: 8, result: Ok(None) });
     s.apply(Output::Reply { call: 9, result: Ok(None) });
-    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
+    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents(None));
     read_agents(&mut s, serde_json::from_str(SAVED).unwrap());
     s.install_new_chat("chat-1", "agent-a");
     let mut options = vec![json!(
@@ -2109,7 +2109,7 @@ fn the_apps_poll_starts_the_agent_of_a_launcher_on_screen() {
     let mut s = crate::tests::showing_alpha();
     s.apply(Output::Reply { call: 8, result: Ok(None) });
     s.apply(Output::Reply { call: 9, result: Ok(None) });
-    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
+    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents(None));
     read_agents(&mut s, serde_json::from_str(SAVED).unwrap());
     s.last_agent_loaded(Some(json!({ "agentId": "agent-1" })));
     s.open_new_chat(None, None, "test");

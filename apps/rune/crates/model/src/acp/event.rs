@@ -451,6 +451,9 @@ pub enum Event {
     /// What an [`Effect::ReadSessionPayload`] read.
     #[serde(skip_deserializing)]
     SessionPayloadRead(Effect, PayloadReadOutcome),
+    /// An [`Effect::ReadAgentConfigs`] for this history open is over.
+    #[serde(skip_deserializing)]
+    AgentConfigsRead(super::history::OpenId),
     /// The user picked a permission option; none cancels the request.
     #[serde(rename = "respondPermission")]
     RespondPermission(String, #[serde(default)] Option<String>),

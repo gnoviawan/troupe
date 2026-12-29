@@ -309,3 +309,69 @@ fn words_of_a_sub_agent_the_transcript_already_holds_are_not_added_twice() {
     let said: String = call["subagentMessages"].as_array().into_iter().flatten().filter_map(|m| m["text"].as_str()).collect();
     assert_eq!(said, "looked around");
 }
+
+fn last_call(s: &State, wanted: WsRequestType) -> u64 {
+    let call = |command: &Command| match command {
+        Command::Call { call, kind, .. } if *kind == wanted => Some(*call),
+        _ => None,
+    };
+    s.session.sync.sent.iter().rev().find_map(call).expect("the call went out")
+}
+
+/// This device read the list of agents before another one added the chat's, or has not read
+/// it yet.
+#[test]
+fn a_chat_whose_agent_is_not_in_the_list_reads_the_list_again_before_it_opens() {
+    let (mut s, call) = reopening();
+    hear(&mut s, ended_turn(call, Some("claude")));
+    assert_eq!(asked(&s, WsRequestType::SpawnAgent), 0);
+    let call = last_call(&s, WsRequestType::StoreRead);
+    let list = json!({ "exists": true, "revision": 2, "value": [{ "id": "claude", "name": "Claude", "command": "claude" }] });
+    hear(&mut s, Output::Reply { call, result: Ok(Some(list)) });
+    assert_eq!(asked(&s, WsRequestType::SpawnAgent), 1, "its agent starts");
+
+    // Once per open: a list without the agent, or no list, leaves the chat to be read.
+    for result in [Ok(Some(json!({ "exists": false }))), Err(WsError { code: "closed".into(), message: "gone".into(), details: None })] {
+        let (mut s, call) = reopening();
+        hear(&mut s, ended_turn(call, Some("claude")));
+        let reads = asked(&s, WsRequestType::StoreRead);
+        let call = last_call(&s, WsRequestType::StoreRead);
+        hear(&mut s, Output::Reply { call, result });
+        assert_eq!(asked(&s, WsRequestType::StoreRead), reads);
+        assert!(!s.session.chat.acp.history_opening(CHAT));
+        assert!(text_of(&s).contains("first answer"));
+    }
+}
+
+/// The open found the chat's old agent, and the host refuses it: another one has the chat.
+fn refused_for(owner: &str) -> State {
+    let (mut s, call) = reopening();
+    let acp = &mut s.session.chat.acp;
+    acp.agents.insert("agent-1".into(), json!({ "id": "agent-1", "capabilities": { "sessionCapabilities": { "resume": {} } } }));
+    acp.agent_status.insert("agent-2".into(), json!("connected"));
+    hear(&mut s, ended_turn(call, None));
+    let call = last_call(&s, WsRequestType::ResumeSession);
+    let message = format!("ACP_SESSION_OWNED_BY_OTHER: session {CHAT} is owned by live agent {owner} with a turn in flight; stop that agent or wait");
+    hear(&mut s, Output::Reply { call, result: Err(WsError { code: "session_owned_by_other".into(), message, details: None }) });
+    s
+}
+
+#[test]
+fn a_chat_that_another_live_agent_has_opens_on_that_agent() {
+    let mut s = refused_for("agent-2");
+    let session = &s.session.chat.acp.sessions[CHAT];
+    assert_eq!((session.agent_id.as_str(), session.status), ("agent-2", SessionStatus::Active));
+    assert!(session.last_error.clone().flatten().is_none(), "{:?}", session.last_error);
+    // The host may still get the turn ready, and it can be stopped before the agent has it.
+    assert!(!working(&s), "its prompt is not in the log yet");
+    hear(&mut s, prompt(4, "t-2", "second ask"));
+    assert!(working(&s));
+    hear(&mut s, words(5, "on it"));
+    hear(&mut s, done(6, "t-2"));
+    assert!(!working(&s) && text_of(&s).ends_with("second ask\non it"));
+
+    let s = refused_for("agent-3");
+    let session = &s.session.chat.acp.sessions[CHAT];
+    assert_eq!(session.agent_id, "agent-1", "an agent this client has never heard of");
+    assert!(session.last_error.clone().flatten().is_some(), "the chat says why it did not open");
+}

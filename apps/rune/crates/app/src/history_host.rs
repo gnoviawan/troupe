@@ -62,6 +62,10 @@ impl State {
             }
             // The web transport keeps no cache of its own: the host's copy is the one read.
             Effect::ReloadSessionPayload { .. } => self.session.chat.deferred.push(Event::SessionPayloadRead(effect, Ok(None))),
+            Effect::ReadAgentConfigs { open } => {
+                let key = json!({ "key": crate::sync::Shared::AcpAgents.host_key() });
+                self.call(WsRequestType::StoreRead, key, Pending::ReadAgents(Some(*open)));
+            }
             Effect::EndReplay { .. } => self.session.chat.deferred.push(Event::ReplayEnd(effect)),
             Effect::LoadSession { agent_id, session_id, cwd, additional_directories, mcp_servers, .. }
             | Effect::ResumeSession { agent_id, session_id, cwd, additional_directories, mcp_servers, .. } => {
