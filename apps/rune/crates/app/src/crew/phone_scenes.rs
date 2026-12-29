@@ -110,3 +110,8 @@ pub fn today_phone_broken_scene(s: &mut State) {
     super::today_quiet_scene(s);
     s.crew_phone_watched(&told(1, "refused", &dina()), false);
 }
+
+pub fn today_phone_broken_light_scene(s: &mut State) {
+    today_phone_broken_scene(s);
+    s.dark = false;
+}

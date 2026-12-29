@@ -32,6 +32,9 @@ pub struct UserPromptEvent {
     /// What a crew member was told with it of their work elsewhere (`crew_knows`).
     #[serde(default)]
     pub knows: Option<Value>,
+    /// The messenger on the person's phone it was written in (`crew_via`).
+    #[serde(default)]
+    pub via: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -490,10 +493,12 @@ impl State {
             // The bubble this client drew when it sent the prompt cannot have it.
             if let Some(row) = self.messages.get_mut(&session_id).and_then(|rows| rows.get_mut(at)) {
                 crate::crew_knows::keep(&mut row.rest, event.knows);
+                crate::crew_via::keep(&mut row.rest, event.via);
             }
             return;
         }
         crate::crew_knows::keep(&mut message.rest, event.knows);
+        crate::crew_via::keep(&mut message.rest, event.via);
         self.messages
             .entry(session_id.clone())
             .or_default()
