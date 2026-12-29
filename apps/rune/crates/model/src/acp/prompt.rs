@@ -483,7 +483,7 @@ impl State {
                                 "Queued prompt on session {session_id} failed to send: {message}"
                             ),
                         ));
-                        fx.push(Effect::Toast {
+                        rejection = Some(Effect::Toast {
                             level: "error".into(),
                             message: format!("Failed to send queued message: {message}"),
                             detail: None,
