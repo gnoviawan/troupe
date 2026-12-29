@@ -833,6 +833,59 @@ async function page() {
   if (tried === 0) throw new Error('no real browser opened the page')
 }
 
+// ---- Thirty answers
+
+const ANSWERS = JSON.parse(
+  readFileSync(new URL('../../../tests/e2e/made-answers.json', import.meta.url), 'utf8')
+)
+
+/** The titles of the rows under the question `words`, from the top, and how many more there are. */
+async function rowsUnder(words) {
+  const elements = await tree()
+  // The rail on the left can have the same words.
+  const talk = elements.filter((el) => el.rect[0] > 320)
+  const asked = findElement(talk, { text: words })
+  if (!asked) return null
+  const rows = elements.filter((el) => el.key?.startsWith(ROW) && el.rect[1] > asked.rect[1])
+  rows.sort((a, b) => a.rect[1] - b.rect[1])
+  const titles = rows.filter((el) => el.key.endsWith('-press')).map((el) => visible(el.label))
+  const rest = rows.find((el) => el.key.endsWith('-rest'))
+  const more = rest && `+${Number.parseInt(visible(rest.label ?? rest.text), 10)}`
+  return [...titles.map((title) => title.replace(/^[^:]*: /, '')), ...(more ? [more] : [])]
+}
+
+const alike = (a, b) => String([...a].sort()) === String([...b].sort())
+
+async function thirtyAnswers() {
+  await step('see which files thirty answers in four languages get a row for', async () => {
+    await openChat('bima')
+    const base = await waitForComposerReady()
+    const lines = []
+    let others = 0
+    for (const [n, { in: language, files, wants }] of ANSWERS.entries()) {
+      const words = `Answer number ${n + 1}`
+      await sendComposer(base, words)
+      await poll('the question', { text: words }, 20_000)
+      await sleep(2_500)
+      await pollGone('his work', { keyPrefix: 'crew-working-' }, 30_000)
+      let found = null
+      for (let last = ''; found === null || String(found) !== last; ) {
+        last = String(found)
+        await sleep(800)
+        found = await rowsUnder(words)
+      }
+      const isAlike = alike(found, wants)
+      if (!isAlike) others += 1
+      const cells = [files, found, wants].map((names) => names.join(', ') || 'none')
+      lines.push(`| ${n + 1} | ${language} | ${cells.join(' | ')} | ${isAlike ? '' : 'other'} |`)
+    }
+    const head =
+      '| | Language | Files of the turn | Rows | A person expects | |\n|---|---|---|---|---|---|'
+    writeFileSync(join(resolve(outArg), 'made-answers.md'), `${head}\n${lines.join('\n')}\n`)
+    return `${ANSWERS.length - others} of ${ANSWERS.length} are as a person expects; the table is made-answers.md. ${await snapStill('thirty-answers')}`
+  })
+}
+
 async function again() {
   await step('start the app anew, and find the rows where they were', async () => {
     await restartApp()
@@ -885,6 +938,7 @@ async function journey() {
   await part('a folder of the person', folder)
   await part('a page in the browser', page)
   await part('the app again', again)
+  await part('thirty answers', thirtyAnswers)
   if (failed.length > 0) throw new Error(`${failed.length} part(s) failed. ${failed.join('; ')}`)
 }
 

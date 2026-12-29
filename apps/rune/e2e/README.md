@@ -52,7 +52,9 @@ What leaves the app is caught by stand-ins, and each part looks at what really a
 
 `tests/e2e/hostile-page.txt` is the page that Bima makes. It asks a server of `made-web.mjs` for something in every way a page can, wants Troupe's own things, and leads its tab away. The same page without Troupe around it runs first, and must reach that server in all of those ways: only then does it say something that nothing comes when Troupe shows it.
 
-The journey has eight parts: an invoice (open, keep, changed, changed while it is open, another name, gone), pictures with a folder and a table, groups, a post with a picture that is swapped before the yes and after it, a post in Codex's shape, a folder of the person, the page, and the rows after an app restart.
+The journey has nine parts: an invoice (open, keep, changed, changed while it is open, another name, gone), pictures with a folder and a table, groups, a post with a picture that is swapped before the yes and after it, a post in Codex's shape, a folder of the person, the page, the rows after an app restart, and thirty answers.
+
+`tests/e2e/made-answers.json` has those: made up in the manner of real AIs, in four languages, each with the files that such a turn leaves and the rows a person would look for. `made-answers.md` has what the host found beside it. The part doesn't fail when they differ, because some differ today.
 
 ## Artifacts
 

@@ -16,6 +16,7 @@ on:
       - 'tests/e2e/fake-phone-turns.ts'
       - 'tests/e2e/fake-made-*.ts'
       - 'tests/e2e/hostile-page.txt'
+      - 'tests/e2e/made-answers.json'
       - 'tests/e2e/seeded-server-args.ts'
   workflow_dispatch:
     inputs:

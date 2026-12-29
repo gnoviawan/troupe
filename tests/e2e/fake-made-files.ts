@@ -103,3 +103,15 @@ export function sales(count: number): string {
   })
   return `day,coffee,bags,price\n${lines.join('\n')}\n`
 }
+
+/** Something that begins as a file called `name` does. */
+export function ofKind(name: string): Buffer {
+  const ending = name.split('.').at(-1)
+  if (ending === 'pdf') return pdf([name])
+  if (ending === 'png') return label([90, 90, 90])
+  if (ending === 'jpg')
+    return Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64)])
+  if (ending === 'docx' || ending === 'xlsx' || ending === 'zip')
+    return Buffer.concat([Buffer.from('PK\x03\x04'), Buffer.alloc(64, 7)])
+  return Buffer.from(`${name}\n`)
+}

@@ -7,10 +7,11 @@
  * told of as Claude's adapter tells of its tool Write.
  */
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { AsksLike, CheckStep, CheckWire } from './fake-check-turns'
-import { cross, type Ground, label, pdf, sales } from './fake-made-files'
+import { cross, type Ground, label, ofKind, pdf, sales } from './fake-made-files'
+import ANSWERS from './made-answers.json'
 
 /** What a turn knows. */
 interface At {
@@ -254,9 +255,25 @@ const SECOND: typeof SCENES = [
   }
 ]
 
+/**
+ * Answer `number` of `made-answers.json`: thirty, as real AIs write them, with the files that such a turn
+ * leaves. Those of the ones before are put away first.
+ */
+const answers = (at: At, number: number): CheckStep[] => {
+  const { files, answer } = ANSWERS[number - 1]
+  const run = (make: Make): void => {
+    for (const name of ANSWERS.flatMap((one) => one.files))
+      rmSync(join(at.home, name.split('/')[0]), { recursive: true, force: true })
+    for (const name of files) make(name, ofKind(name))
+  }
+  return [makes(at, run), { say: answer.replaceAll('{home}', at.home) }]
+}
+
 /** What to do for a prompt, null when it is no turn of this file. */
 export function madeTurn(text: string, at: At): CheckStep[] | null {
   const said = text.toLowerCase()
+  const number = Number(/\banswer number (\d+)/.exec(said)?.[1])
+  if (number >= 1 && number <= ANSWERS.length) return answers(at, number)
   const scenes = at.asksLike === 'codex' ? SECOND : SCENES
   return scenes.find(({ words }) => said.includes(words))?.steps(at) ?? null
 }
