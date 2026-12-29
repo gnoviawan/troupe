@@ -185,7 +185,7 @@ impl State {
     /// A new terminal in the active working copy. `shell` is a detected shell
     /// path; `None` lets the host resolve the saved default.
     pub(crate) fn open_terminal(&mut self, pane: Option<String>, shell: Option<String>) {
-        self.leave_ssh_workspace_if_open();
+        self.show_workspace();
         // No working copy path: the spawn's own default folder, as `getDefaultCwdForProject`.
         let Ok(cwd) = self.working_copy_cwd("Opening a terminal") else { return };
         self.leave_quick_view("new-terminal");

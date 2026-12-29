@@ -22,14 +22,12 @@ impl State {
     /// is gone opens the chat in place. A chat of another project, or of none, does not open,
     /// and nothing is placed while the project's workspace record is still loading.
     pub(crate) fn open_chat_placed(&mut self, session_id: &str, pane: &str, position: Position, source: &str) {
-        self.leave_ssh_workspace_if_open();
         let owner = self.session.chats.get(session_id).and_then(|c| c.project().map(str::to_owned));
         let Some(owner) = owner else {
             log::info!("[rail] {source}: rejected placement of a chat with no project");
             self.toasts.push(self.now, ToastKind::Info, "A chat with no project cannot open in a pane.", None);
             return;
         };
-        self.leave_quick_view(source);
         // The open project's chat only. While a just-selected project's record loads, the tree
         // on screen is still the previous project's; that is the settled guard below, not a
         // foreign chat (once settled, the tree is the active project's).
@@ -44,6 +42,9 @@ impl State {
             log::info!("[rail] {source}: placement dropped: the workspace has not settled");
             return;
         }
+        // Only now: a placement that is turned down leaves the screen as it is.
+        self.show_workspace();
+        self.leave_quick_view(source);
         self.chat_open_asked(session_id);
         // A stopped chat reopens from its history, as a press on its row does.
         self.open_stopped_chat(session_id);
