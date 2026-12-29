@@ -67,6 +67,22 @@ fn fetched(rt: &Runtime<State>, key: &str) -> usize {
     rt.state.session.host.as_ref().expect("a host").asked(key).len()
 }
 
+/// One row, whose file has these `fields`. `at_home` on the computer that has it.
+fn row_of(fields: &Value, at_home: bool, size: (f32, f32)) -> Runtime<State> {
+    let mut s = live(invoice_talk);
+    s.session.host = Some(crate::host::Host::quiet());
+    if at_home {
+        crate::explorer_host_tests::install_openers();
+        s.host_switcher.active_host_id = model::remote_cache::LOCAL_HOST_ID.to_owned();
+        s.host_switcher.is_local_supervised = true;
+    }
+    host_tells(&mut s, &[file(fields)]);
+    let mut rt = runtime_with(s, size);
+    rt.settle_all();
+    rt.frame(0.1);
+    rt
+}
+
 /// The key under which the bytes of the invoice are read.
 fn invoice_key() -> String {
     format!("crew-made:{INVOICE}/-/5f1c2a90b7d34e68")
@@ -200,6 +216,31 @@ fn open_shows_the_file_over_the_talk() {
     tap_settled(&mut rt, OPEN);
     assert!(present(&rt, VIEWER) && rt.state.in_crew());
     assert_eq!(fetched(&rt, &invoice_key()), 1, "asked for by its id");
+}
+
+#[test]
+fn a_program_is_only_kept_on_every_device_and_the_viewer_offers_the_same() {
+    for (size, at_home) in [(DESKTOP, true), (DESKTOP, false), (PHONE, false)] {
+        let mut rt = row_of(&json!({"name": "start.fish", "kind": "program"}), at_home, size);
+        assert!(says(&rt, "A program. Troupe doesn't open it.") && !says(&rt, "Open"));
+        tap_settled(&mut rt, OPEN);
+        assert_eq!(fetched(&rt, &invoice_key()), 1, "a copy of it is fetched");
+
+        let mut open = row_of(&json!({"name": "start.fish", "kind": "program"}), at_home, size);
+        update(&mut open, |s| {
+            let source = model::crew_sources::Source::of_key(&invoice_key()).expect("its key");
+            s.view_file(crew::viewer::Handed::of(&source, "start.fish"));
+        });
+        assert!(says(&open, "This is a program. Troupe doesn't open it.") && says(&open, "Save a copy"));
+        assert!(!says(&open, "Open in its own app"));
+    }
+}
+
+#[test]
+fn a_kind_the_viewer_keeps_from_the_computers_apps_is_kept_from_them_in_its_row() {
+    for (name, kind, button) in [("Prices.xlsm", "table", "Save a copy"), ("Prices.xlsx", "table", "Open"), ("Book.epub", "document", "Open")] {
+        assert!(says(&row_of(&json!({"name": name, "kind": kind}), true, DESKTOP), button), "{kind}: {button}");
+    }
 }
 
 #[test]

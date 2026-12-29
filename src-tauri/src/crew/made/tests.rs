@@ -239,6 +239,8 @@ fn a_file_is_what_its_bytes_say() {
     check("a.png", b"<html>", Kind::Text, false);
     check("a.pdf", b"MZ\x90\0\x03\0", Kind::Program, false);
     check("run", b"#!/bin/sh", Kind::Program, true);
+    check("start.fish", b"echo Hello", Kind::Program, true);
+    check("clean up.wsh", b"[ScriptFile]", Kind::Program, true);
     // A mark that nobody sees hides the ending.
     check("a.pdf.exe\u{200b}", b"%PDF-1.7", Kind::Program, true);
 }

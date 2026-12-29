@@ -8,7 +8,7 @@ use troupe_protocol::ws::{CrewMadeFile, CrewMadeItem, CrewMadeKind as Kind, Crew
 
 use crate::crew_remembered::stands_under;
 use crate::crew_sources::Source;
-use crate::crew_viewer::Shown;
+use crate::crew_viewer::{Shown, opens_in_own_app};
 
 pub const SCOPE: &str = "made";
 /// Stands before the key of a file when the question is only whether it can be reached now.
@@ -346,7 +346,7 @@ pub enum Press {
 #[must_use]
 pub fn press(file: &CrewMadeFile, here: bool) -> Option<Press> {
     match (file.state, file.kind) {
-        (Is::Gone, _) | (_, Kind::Program) => return None,
+        (Is::Gone, _) => return None,
         (Is::Away, _) => return Some(Press::Again),
         (_, Kind::List) => return Some(Press::List),
         (_, Kind::Folder) => return Some(if here { Press::Show } else { Press::List }),
@@ -358,9 +358,9 @@ pub fn press(file: &CrewMadeFile, here: bool) -> Option<Press> {
         Kind::Pdf if file.size <= PDF_SHOWS => Press::Open,
         Kind::Picture | Kind::Text | Kind::Page => Press::Open,
         Kind::Table if is_words(&file.name) => Press::Open,
-        // It can load and run things, and nobody looked at what a kind without a name is.
-        Kind::Drawing | Kind::Other => Press::Copy,
-        _ if here => Press::OwnApp,
+        // These run things or can load some, and nobody looked at what a kind without a name is.
+        Kind::Program | Kind::Drawing | Kind::Other => Press::Copy,
+        _ if here && opens_in_own_app(&file.name) => Press::OwnApp,
         _ => Press::Copy,
     })
 }
@@ -401,7 +401,7 @@ pub fn more(file: &CrewMadeFile, here: bool, asks: bool) -> Vec<More> {
         return Vec::new();
     }
     let press = press(file, here);
-    let brings = file.size <= BRINGS && !matches!(file.kind, Kind::Folder | Kind::Program);
+    let brings = file.size <= BRINGS && file.kind != Kind::Folder;
     let copy = (brings && press != Some(Press::Copy)).then_some(More::Copy);
     let show = (here && file.path.is_some() && press != Some(Press::Show)).then_some(More::Show);
     [copy, asks.then_some(More::Ask), show].into_iter().flatten().collect()

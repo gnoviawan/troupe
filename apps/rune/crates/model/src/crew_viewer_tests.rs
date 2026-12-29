@@ -18,7 +18,7 @@ fn the_ending_says_what_a_file_is_shown_as() {
 
 #[test]
 fn a_program_is_a_program_whatever_stands_before_or_after_its_ending() {
-    for name in ["invoice.pdf.exe", "Setup.MSI", "invoice.pdf.exe. .", "go.sh"] {
+    for name in ["invoice.pdf.exe", "Setup.MSI", "invoice.pdf.exe. .", "go.sh", "report.py", "page.js", "start.fish"] {
         assert_eq!(shown(name), Shown::Program, "{name}");
         assert!(!opens_in_own_app(name), "{name}");
     }
@@ -26,13 +26,14 @@ fn a_program_is_a_program_whatever_stands_before_or_after_its_ending() {
 
 #[test]
 fn only_what_is_looked_at_opens_in_the_computers_own_app() {
-    for name in ["a.pdf", "a.png", "a.docx", "a.csv", "a.txt"] {
+    for name in ["a.pdf", "a.png", "a.docx", "a.csv", "a.txt", "a.epub", "a.aac", "a.tgz"] {
         assert!(opens_in_own_app(name), "{name}");
     }
     // Each of these can run something.
-    for name in ["a.html", "a.svg", "a.py", "a.js", "a.xyz", "a"] {
+    for name in ["a.html", "a.svg", "a.py", "a.js", "a.xlsm", "a.xyz", "a"] {
         assert!(!opens_in_own_app(name), "{name}");
     }
+    assert_eq!(shown("a.xlsm"), Shown::OtherApp);
 }
 
 #[test]

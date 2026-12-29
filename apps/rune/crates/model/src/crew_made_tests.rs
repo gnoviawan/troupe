@@ -212,13 +212,20 @@ fn the_button_does_what_this_device_can_do() {
         (json!({"kind": "table", "name": "Prices.csv"}), Some(Press::Open), Some(Press::Open)),
         (json!({"kind": "table", "name": "Prices.xlsx"}), Some(Press::OwnApp), Some(Press::Copy)),
         (json!({"kind": "document"}), Some(Press::OwnApp), Some(Press::Copy)),
+        (json!({"kind": "document", "name": "Book.epub"}), Some(Press::OwnApp), Some(Press::Copy)),
+        (json!({"kind": "sound", "name": "Call.aac"}), Some(Press::OwnApp), Some(Press::Copy)),
+        (json!({"kind": "packed", "name": "Photos.tgz"}), Some(Press::OwnApp), Some(Press::Copy)),
+        // The viewer's rule keeps these from the computer's own apps, so the row does too.
+        (json!({"kind": "table", "name": "Prices.xlsm"}), Some(Press::Copy), Some(Press::Copy)),
+        (json!({"kind": "packed", "name": "extension.xyz"}), Some(Press::Copy), Some(Press::Copy)),
         (json!({"kind": "drawing"}), Some(Press::Copy), Some(Press::Copy)),
         (json!({"kind": "other"}), Some(Press::Copy), Some(Press::Copy)),
         (json!({"size": 60 * 1024 * 1024}), Some(Press::OwnApp), Some(Press::Copy)),
         (json!({"size": 200 * 1024 * 1024}), Some(Press::Show), None),
         (json!({"kind": "folder", "count": 11}), Some(Press::Show), Some(Press::List)),
         (json!({"kind": "list", "count": 8}), Some(Press::List), Some(Press::List)),
-        (json!({"kind": "program"}), None, None),
+        (json!({"kind": "program", "name": "setup.exe"}), Some(Press::Copy), Some(Press::Copy)),
+        (json!({"kind": "program", "fits": false}), None, None),
         (json!({"fits": false}), None, None),
         (json!({"state": "gone"}), None, None),
         (json!({"state": "away"}), Some(Press::Again), Some(Press::Again)),
@@ -244,7 +251,7 @@ fn the_menu_has_nothing_that_does_not_work() {
     assert_eq!(more(&file(json!({})), false, true), [More::Copy, More::Ask]);
     assert_eq!(more(&file(json!({"kind": "document"})), false, true), [More::Ask], "the button is the copy");
     assert_eq!(more(&file(json!({"fits": false})), false, false), [More::Copy]);
-    assert_eq!(more(&file(json!({"kind": "program"})), true, true), [More::Ask, More::Show]);
+    assert_eq!(more(&file(json!({"kind": "program"})), true, true), [More::Ask, More::Show], "the button is the copy");
     assert_eq!(more(&file(json!({"kind": "folder"})), true, true), [More::Ask]);
     assert!(more(&file(json!({"state": "gone"})), true, true).is_empty());
     assert!(more(&file(json!({"state": "away"})), true, true).is_empty());
@@ -276,7 +283,7 @@ fn the_viewer_shows_what_the_host_found_and_not_what_the_name_says() {
     assert_eq!(shown_as(&file(json!({}))), Shown::Pdf);
     assert_eq!(shown_as(&file(json!({"kind": "program", "fits": false}))), Shown::Program);
     assert_eq!(shown_as(&file(json!({"kind": "text", "name": "Notes.md"}))), Shown::Markdown);
-    assert_eq!(shown_as(&file(json!({"kind": "table", "name": "Prices.csv"}))), Shown::Text);
+    assert_eq!(shown_as(&file(json!({"kind": "table", "name": "Prices.csv"}))), Shown::Table);
 }
 
 #[test]

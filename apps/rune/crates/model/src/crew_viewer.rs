@@ -1,6 +1,8 @@
 //! The file a person opens in Crew: what the viewer shows it as, by the ending of its name, how that
 //! name is cut, how much of a long text is shown, and what is said when there is nothing to show.
 
+use troupe_crew_words::programs::is_program;
+
 use crate::chat_media::MAX_INLINE_RESOURCE_TEXT;
 use crate::file_links::{Answer, Failure, read_failure};
 
@@ -28,17 +30,15 @@ const MARKDOWN: [&str; 3] = ["md", "markdown", "mdx"];
 const TABLES: [&str; 2] = ["csv", "tsv"];
 const PAGES: [&str; 2] = ["html", "htm"];
 /// Kinds that need an app of their own.
-const OTHER_APPS: [&str; 34] = [
-    "doc", "docx", "odt", "rtf", "pages", "xls", "xlsx", "ods", "numbers", "ppt", "pptx", "odp", "key", "zip", "gz", "tar", "7z",
-    "rar", "mp3", "m4a", "wav", "ogg", "flac", "heic", "tif", "tiff", "psd", "mp4", "m4v", "webm", "mov", "ogv", "avi", "mkv",
+const OTHER_APPS: [&str; 38] = [
+    "doc", "docx", "odt", "rtf", "pages", "epub", "xls", "xlsx", "ods", "numbers", "ppt", "pptx", "odp", "key", "zip", "gz", "tgz",
+    "tar", "7z", "rar", "mp3", "m4a", "aac", "wav", "ogg", "flac", "heic", "heif", "tif", "tiff", "psd", "mp4", "m4v", "webm", "mov",
+    "ogv", "avi", "mkv",
 ];
+/// Office files that bring a program of their own, which their app may run.
+const WITH_PROGRAMS: [&str; 3] = ["docm", "xlsm", "pptm"];
 /// Words that a computer opens in an app that shows them. Other text can be a script to it.
 const WORDS: [&str; 5] = ["txt", "md", "markdown", "csv", "log"];
-const PROGRAMS: [&str; 36] = [
-    "exe", "msi", "bat", "cmd", "com", "scr", "pif", "ps1", "vbs", "vbe", "wsf", "wsh", "hta", "cpl", "reg", "lnk", "url", "sh",
-    "bash", "zsh", "fish", "command", "tool", "app", "dmg", "pkg", "deb", "rpm", "appimage", "run", "bin", "jar", "apk", "ipa",
-    "desktop", "msix",
-];
 
 fn ending(name: &str) -> String {
     let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
@@ -59,8 +59,8 @@ pub fn shown(name: &str) -> Shown {
         _ if MARKDOWN.contains(&ending) => Shown::Markdown,
         _ if TABLES.contains(&ending) => Shown::Table,
         _ if PAGES.contains(&ending) => Shown::Page,
-        _ if OTHER_APPS.contains(&ending) => Shown::OtherApp,
-        _ if PROGRAMS.contains(&ending) => Shown::Program,
+        _ if OTHER_APPS.contains(&ending) || WITH_PROGRAMS.contains(&ending) => Shown::OtherApp,
+        _ if is_program(ending) => Shown::Program,
         _ => Shown::Text,
     }
 }
@@ -86,7 +86,7 @@ impl Shown {
 }
 
 /// Whether the computer's own app may open it from here: only kinds that are looked at. A page, a
-/// script and a kind nobody knows could run something.
+/// script, an office file with a program in it and a kind nobody knows could run something.
 #[must_use]
 pub fn opens_in_own_app(name: &str) -> bool {
     let ending = ending(name);
@@ -240,7 +240,10 @@ impl Trouble {
     /// Whether the file is there, so that there is something to keep a copy of or to open elsewhere.
     #[must_use]
     pub fn is_there(self) -> bool {
-        matches!(self, Self::TooBig | Self::TooLong | Self::Kind | Self::NotPdf | Self::Password | Self::Damaged | Self::NoWay)
+        matches!(
+            self,
+            Self::TooBig | Self::TooLong | Self::Kind | Self::Program | Self::NotPdf | Self::Password | Self::Damaged | Self::NoWay
+        )
     }
 }
 

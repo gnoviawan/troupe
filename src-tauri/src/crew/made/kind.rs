@@ -2,6 +2,8 @@
 
 use std::ffi::OsStr;
 
+use troupe_crew_words::programs::is_program;
+
 use crate::crew::rooms::files::{clean_name, type_of};
 
 /// The word clients get. What they call it is theirs.
@@ -41,13 +43,6 @@ const ENDINGS: &[(&str, Kind, &[Kind])] = {
     ]
 };
 
-/// Endings that make some computer run the file when it is opened.
-const PROGRAMS: [&str; 30] = [
-    "exe", "msi", "com", "scr", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "wsf", "hta",
-    "reg", "lnk", "sh", "bash", "zsh", "command", "app", "dmg", "pkg", "deb", "rpm", "appimage",
-    "desktop", "jar", "apk", "py", "pyw",
-];
-
 /// The ending of `name` in small letters, without marks that nobody sees.
 fn ending(name: &str) -> Option<String> {
     Some(clean_name(name).rsplit_once('.')?.1.to_lowercase())
@@ -74,7 +69,7 @@ pub fn told(name: &str, head: &[u8]) -> Told {
     // What runs in a shell is a text too, and opens as one when it is called so.
     let is_script = head.starts_with(b"#!") && promised.is_none();
     let (kind, fits) = match promised {
-        _ if is_script || PROGRAMS.contains(&&*ending) => (Kind::Program, true),
+        _ if is_script || is_program(&ending) => (Kind::Program, true),
         Some((kind, may_show)) if may_show.contains(&shown) => (kind, true),
         promised => (shown, promised.is_none()),
     };
