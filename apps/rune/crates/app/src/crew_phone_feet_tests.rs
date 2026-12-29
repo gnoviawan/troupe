@@ -106,3 +106,37 @@ fn over_a_keyboard_the_button_and_the_field_in_use_are_seen() {
         }
     }
 }
+
+/// "Connect" and "Cancel" stood small at the right, and other questions had them in other forms.
+#[test]
+fn a_question_on_a_phone_has_its_button_over_cancel_each_as_wide_as_the_other() {
+    let questions: [(Scene, &str, &str); 5] = [
+        (crew::pause_scene, "crew-pause-save", "crew-pause-cancel"),
+        (crew::apps_connect_scene, "approve", "cancel"),
+        (crew::apps_who_scene, "done", "later"),
+        (crew::where_scenes::folders_pick_scene, "picker-select", "picker-cancel"),
+        (crew::computer_off_scene, "crew-computer-open", "crew-computer-try"),
+    ];
+    for (open, main, quiet) in questions {
+        for size in PHONES {
+            let rt = settled(open, size);
+            let (main_at, quiet_at) = (rect(&rt, main), rect(&rt, quiet));
+            assert!(main_at[1] + main_at[3] <= quiet_at[1], "{size:?}: {main} {main_at:?} over {quiet_at:?}");
+            assert!((main_at[0] - quiet_at[0]).abs() < 0.5 && (main_at[2] - quiet_at[2]).abs() < 0.5, "{size:?}: {main} {main_at:?} as {quiet_at:?}");
+            assert!(main_at[2] >= size.0 * 0.7 && main_at[3] >= 44.0 && quiet_at[3] >= 44.0, "{size:?}: {main} {main_at:?}, {quiet_at:?}");
+            assert!(quiet_at[1] + quiet_at[3] <= size.1, "{size:?}: {quiet} {quiet_at:?} is in the window");
+        }
+        let rt = settled(open, DESKTOP);
+        let (main_at, quiet_at) = (rect(&rt, main), rect(&rt, quiet));
+        assert!(quiet_at[0] + quiet_at[2] <= main_at[0] && (main_at[1] - quiet_at[1]).abs() < 2.0, "{main} stays beside {quiet} on a desktop");
+    }
+}
+
+#[test]
+fn the_folder_one_is_in_is_as_high_as_up() {
+    for size in PHONES {
+        let rt = settled(crew::where_scenes::folders_pick_scene, size);
+        let (up, path) = (rect(&rt, "picker-up"), rect(&rt, "picker-path"));
+        assert!((up[3] - 44.0).abs() < 0.5 && (path[3] - 44.0).abs() < 0.5 && (up[1] - path[1]).abs() < 0.5, "{size:?}: {up:?} beside {path:?}");
+    }
+}
