@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use super::ensure::{Caller, EnsureOptions, Holder};
 use super::history::OpenId;
 use super::reuse_key::agent_reuse_key;
-use super::spawn_env::resolve_spawn_project;
+use super::spawn_env::{find_stored_agent_config, resolve_spawn_project};
 use super::{js, Effect, State};
 
 const SOURCE: &str = "acp.openHistorySession.hostOwner";
@@ -191,6 +191,29 @@ impl State {
                 && open.turn_live
                 && !open.disconnected.contains(&agent_id)
                 && self.agent_status.get(&agent_id) == Some(&json!("connected")));
+        let queue = self.prompt_queues.get(&open.session_id);
+        // A message that waits for the chat needs an agent after all.
+        let only_attaches = open.options.attach_only && queue.is_none_or(Vec::is_empty);
+        // Another device added the agent, or the list is still on its way.
+        if !owner_connected
+            && !only_attaches
+            && !open.owner_refused
+            && !open.configs_read
+            && let Some(config_id) = text(meta, "agentConfigId")
+            && find_stored_agent_config(&self.agent_configs, &config_id).is_none()
+        {
+            if let Some(open) = self.book.history.opens.get_mut(&id) {
+                open.configs_read = true;
+            }
+            fx.push(Effect::info(
+                "acp.openHistorySession",
+                format!(
+                    "Agent config {config_id} of session {} is not here; reading the configs again",
+                    open.session_id
+                ),
+            ));
+            return fx.push(Effect::ReadAgentConfigs { open: id });
+        }
         if (open.turn_live && !owner_connected) || open.options.force_new_agent {
             if open.turn_live {
                 fx.push(Effect::warn(
@@ -207,9 +230,7 @@ impl State {
             open.owner_connected = owner_connected;
             open.live_agent = agent_id;
         }
-        // A message that waits for the chat needs an agent after all.
-        let queue = self.prompt_queues.get(&open.session_id);
-        if open.options.attach_only && !owner_connected && queue.is_none_or(Vec::is_empty) {
+        if only_attaches && !owner_connected {
             return self.finish_open(id, None, fx);
         }
         match (
