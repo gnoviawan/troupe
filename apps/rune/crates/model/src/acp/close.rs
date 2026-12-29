@@ -31,6 +31,7 @@ impl State {
     fn finish_close(&mut self, session_id: &str, fx: &mut Vec<Effect>) {
         fx.push(Effect::DeleteSessionTempFiles {
             session_id: session_id.to_owned(),
+            deleted: false,
             queued: Vec::new(),
         });
         if let Some(session) = self.sessions.get_mut(session_id) {
@@ -128,6 +129,7 @@ impl State {
         });
         fx.push(Effect::DeleteSessionTempFiles {
             session_id: session_id.to_owned(),
+            deleted: true,
             queued: Vec::new(),
         });
     }

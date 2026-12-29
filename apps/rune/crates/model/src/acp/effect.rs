@@ -278,8 +278,11 @@ pub enum Effect {
     },
     /// Delete the files the app staged for the session (pasted images), except
     /// the ones a prompt that still waits links (`queued`, as `file://` URIs).
+    /// `deleted` when the chat itself is gone, not only closed.
     DeleteSessionTempFiles {
         session_id: String,
+        #[serde(default, skip_serializing)]
+        deleted: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         queued: Vec<String>,
     },
