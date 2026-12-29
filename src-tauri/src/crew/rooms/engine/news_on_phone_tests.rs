@@ -300,7 +300,10 @@ async fn what_a_routine_brings_in_a_group_comes_once_from_there() {
         assert_eq!(shown[0].text, told);
     }
     shop.is_quiet().await;
-    assert_eq!(*pushes.ids.lock(), ["routine-run-1", "routine-run-2"]);
+    // The ends of the turns are pushes too where no crew is installed.
+    let ids = pushes.ids.lock();
+    let runs: Vec<_> = ids.iter().filter(|id| id.starts_with("routine-")).collect();
+    assert_eq!(runs, ["routine-run-1", "routine-run-2"]);
 }
 
 #[tokio::test]

@@ -32,13 +32,23 @@ impl Room {
         self.host.ended(&turn.id).await
     }
 
-    /// Waits until `count` pushes went, and for one more that is wrong.
-    async fn has_pushed(&self, count: usize) {
-        let is_there = || self.pushes.heard.lock().len() >= count;
-        self.host.wait("the push", is_there).await;
+    /// Waits until `count` runs were told, and for one more that is wrong. The end
+    /// of a turn in a group's chat is a push too here: that it is none is known to
+    /// the crew that is installed (`is_place_chat`), and a test has none.
+    async fn has_told(&self, count: usize) {
+        let told = || {
+            let heard = self.pushes.heard.lock();
+            let runs = heard.iter().filter(|it| it.id.starts_with("routine-"));
+            runs.count()
+        };
+        self.host.wait("the push", || told() >= count).await;
         self.host.quiet().await;
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(self.pushes.heard.lock().len(), count);
+        assert_eq!(told(), count);
+        self.pushes
+            .heard
+            .lock()
+            .retain(|it| it.id.starts_with("routine-"));
     }
 
     fn keeps_to_itself(&self, does: bool) {
@@ -63,11 +73,11 @@ async fn a_run_is_one_push_that_says_what_it_brought() {
     room.host.say("ana", "Yes.");
     release(&mut room.ends);
     room.host.ended(&typed.id).await;
-    room.has_pushed(0).await;
+    room.has_told(0).await;
     assert_eq!(room.last_run(), Value::Null, "nothing ran yet");
 
     let ended = room.brings("run-1", "**Monday:** the shop window.").await;
-    room.has_pushed(1).await;
+    room.has_told(1).await;
     let event = room.pushes.heard.lock()[0].clone();
     assert_eq!(event.id, "routine-run-1");
     assert_eq!(event.kind, Kind::TurnFinished);
@@ -94,7 +104,7 @@ async fn a_run_that_fails_is_told_and_its_second_try_is_the_persons() {
     let turn = room.runs("run-1").await;
     let failed = room.host.ended(&turn.id).await;
     assert_eq!(failed.state, TurnState::Failed);
-    room.has_pushed(1).await;
+    room.has_told(1).await;
     let wrong = [
         "Plan for the week: Something went wrong while Member ana was working.",
         "Member ana couldn't answer.",
@@ -104,7 +114,7 @@ async fn a_run_that_fails_is_told_and_its_second_try_is_the_persons() {
 
     let again = room.host.engine.retry(&turn.id, None).unwrap();
     assert_eq!(room.host.ended(&again.id).await.state, TurnState::Done);
-    room.has_pushed(1).await;
+    room.has_told(1).await;
     assert_eq!(room.last_run()["how"], "failed", "the run is over");
 }
 
@@ -113,7 +123,7 @@ async fn a_run_at_the_limit_of_the_ai_says_that() {
     let room = Room::new(vec![FakeTurn::AtLimit], VecDeque::new()).await;
     let turn = room.runs("run-1").await;
     room.host.ended(&turn.id).await;
-    room.has_pushed(1).await;
+    room.has_told(1).await;
     let limit = [
         "Plan for the week: The AI's limit is reached.",
         "Member ana couldn't answer.",
@@ -128,7 +138,7 @@ async fn a_private_group_and_a_run_that_was_stopped_send_nothing() {
     room.keeps_to_itself(true);
     let ended = room.brings("run-1", "Nobody else may know this.").await;
     assert_eq!(ended.state, TurnState::Done);
-    room.has_pushed(0).await;
+    room.has_told(0).await;
     assert_eq!(room.last_run(), Value::Null);
 
     room.keeps_to_itself(false);
@@ -136,7 +146,7 @@ async fn a_private_group_and_a_run_that_was_stopped_send_nothing() {
     room.host.runs(&turn).await;
     room.host.engine.stop_turn(&turn.id).unwrap();
     room.host.ended(&turn.id).await;
-    room.has_pushed(0).await;
+    room.has_told(0).await;
     let last = room.last_run();
     assert_eq!(
         (&last["runId"], &last["how"]),
@@ -154,5 +164,5 @@ async fn a_run_that_went_with_the_host_sends_nothing() {
     let room = room.restarted(0).await;
     let is_over = || room.last_run()["how"] == "failed";
     room.host.wait("the end of the run", is_over).await;
-    room.has_pushed(0).await;
+    room.has_told(0).await;
 }
