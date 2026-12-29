@@ -11,7 +11,7 @@
 //! goes to whom it is for by the [`inbox`](super::inbox).
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -22,14 +22,16 @@ use troupe_protocol::ws::{
     CrewMessengerWatchState,
 };
 
+use super::asks::ended;
+use super::at_work::line_of;
 use super::inbox::Queue;
 use super::key::{KeyError, KeyPlace};
 use super::reader::Reader;
 use super::store::{self, Link, LinkState, MessengerStore, StoreError};
 use super::troupe_at::troupe_at;
 use super::{
-    now, random_code, words, Address, Contact, Courier, Failed, Key, Kind, Mark, Out, Reader as By,
-    Words,
+    now, random_code, words, Address, Contact, Courier, Failed, Key, Kind, Mark, MessageRef, Out,
+    Reader as By, Words,
 };
 use crate::automation::mcp::McpServerEntry;
 use crate::secrets::ProjectSecretStore;
@@ -44,6 +46,9 @@ pub const SCOPE: &str = "messenger";
 /// once in 18 million times.
 const CODE_LENGTH: usize = 8;
 pub(super) const CODE_WORKS_FOR_MS: i64 = 10 * 60 * 1000;
+/// So long the messages that wait for an answer are told that it is over, after
+/// a disconnect. Nobody knows of those that are left then.
+const ENDS_WITHIN: Duration = Duration::from_secs(10);
 /// How long one look for news stays open.
 const LOOK_FOR: Duration = Duration::from_secs(50);
 
@@ -135,6 +140,29 @@ fn unsaved(error: StoreError) -> Refused {
 struct Hello {
     code: String,
     until: i64,
+    /// The same, whatever is done to the clock. It may stand still while the
+    /// computer sleeps, so the earlier of the two counts.
+    ends: Instant,
+}
+
+impl Hello {
+    /// `None` when it works no more.
+    fn left(&self, now: i64) -> Option<Duration> {
+        let by_clock = u64::try_from(self.until - now).ok()?;
+        let left = self.ends.saturating_duration_since(Instant::now());
+        let left = left.min(Duration::from_millis(by_clock));
+        (!left.is_zero()).then_some(left)
+    }
+}
+
+/// A connection that was ended.
+#[derive(Debug)]
+pub(crate) struct LetGo {
+    pub view: CrewMessenger,
+    /// The key may still be in the keychain.
+    pub is_key_left: bool,
+    /// Something that was begun from there is not over.
+    pub goes_on: bool,
 }
 
 /// What is wrong right now. It is not kept: it is found out anew.
@@ -288,6 +316,7 @@ impl Messenger {
         let hello = (!has_person).then(|| Hello {
             code,
             until: now() + CODE_WORKS_FOR_MS,
+            ends: Instant::now() + Duration::from_millis(CODE_WORKS_FOR_MS.unsigned_abs()),
         });
         let shown = hello.as_ref().map(|hello| CrewMessengerCode {
             link: checked.courier.hello_link(&checked.contact, &hello.code),
@@ -302,9 +331,8 @@ impl Messenger {
         Ok((self.view()?, shown))
     }
 
-    /// Ends the connection and takes out all that was kept of it. The second
-    /// answer is whether the key may still be in the keychain.
-    pub(crate) async fn disconnect(self: &Arc<Self>) -> Result<(CrewMessenger, bool), Refused> {
+    /// Ends the connection and takes out all that was kept of it.
+    pub(crate) async fn disconnect(self: &Arc<Self>) -> Result<LetGo, Refused> {
         let messenger = Arc::clone(self);
         let done = self
             .host
@@ -313,7 +341,7 @@ impl Messenger {
         done.await.map_err(|_| Refused::NotSaved)?
     }
 
-    async fn let_go(self: Arc<Self>) -> Result<(CrewMessenger, bool), Refused> {
+    async fn let_go(self: Arc<Self>) -> Result<LetGo, Refused> {
         let mut reading = self.reading.lock().await;
         let store = self.store()?;
         stop(&mut reading).await;
@@ -330,6 +358,9 @@ impl Messenger {
             Ok(None) => false,
             Err(_) => true,
         };
+        // A turn that has its messages is not stopped by this.
+        let turns = store.begun().unwrap_or_default();
+        let goes_on = turns.iter().any(|turn| turn.messages.is_empty());
         if let Err(error) = store.disconnect() {
             // The key is gone, so nothing is read, and the page has to say so.
             *self.trouble.lock() = Some(Trouble::NoKey);
@@ -338,10 +369,15 @@ impl Messenger {
         }
         log::info!("[crew-messenger] disconnected, with the key left: {is_key_left}");
         self.publish();
-        Ok((self.view()?, is_key_left))
+        Ok(LetGo {
+            view: self.view()?,
+            is_key_left,
+            goes_on,
+        })
     }
 
-    /// Tells the person there that it is over, if that works at once.
+    /// Tells the person there that it is over, if that works at once. After that
+    /// the messages that wait for an answer say so too.
     async fn say_farewell(&self, link: &Link) {
         let Some((_, talk)) = &link.person else {
             return;
@@ -356,11 +392,47 @@ impl Messenger {
             return;
         };
         let talk = talk.clone();
+        let open = self.open_messages(&*courier).unwrap_or_else(|error| {
+            log::error!("[crew-messenger] what waits cannot be read: {error:?}");
+            Vec::new()
+        });
         self.host.runtime.spawn(async move {
             if let Err(failed) = courier.send(&talk, &plain(words::FAREWELL)).await {
                 log::info!("[crew-messenger] no farewell was said: {failed}");
             }
+            let count = open.len();
+            let changes = async {
+                for (message, last) in open {
+                    tokio::time::sleep(courier.limits().between).await;
+                    if let Err(failed) = courier.change(&talk, &message, &last).await {
+                        log::info!("[crew-messenger] a message keeps its buttons: {failed}");
+                    }
+                }
+            };
+            if tokio::time::timeout(ENDS_WITHIN, changes).await.is_err() {
+                log::info!("[crew-messenger] of {count} messages some keep their buttons");
+            }
         });
+    }
+
+    /// Our messages with a button that does something, and what each is to say
+    /// without it: first what was asked, the newest before the others.
+    fn open_messages(&self, courier: &dyn Courier) -> store::Result<Vec<(MessageRef, Out)>> {
+        let Ok(store) = self.store() else {
+            return Ok(Vec::new());
+        };
+        let mut all = Vec::new();
+        for told in store.open_asks()?.iter().rev() {
+            let last = ended(courier, told, words::NOT_WAITING);
+            let shown = store.shown_for(&told.id)?.into_iter();
+            all.extend(shown.map(|message| (message, last.clone())));
+        }
+        for turn in store.begun()? {
+            let line = plain(words::FAREWELL);
+            let shown = store.shown_for(&line_of(&turn.turn_id))?.into_iter();
+            all.extend(shown.map(|message| (message, line.clone())));
+        }
+        Ok(all)
     }
 
     /// See [`Link::tells`].
@@ -450,7 +522,7 @@ impl Messenger {
     /// The code of the hello, as long as it works.
     pub(super) fn code(&self, now: i64) -> Option<String> {
         let hello = self.hello.lock();
-        let hello = hello.as_ref().filter(|hello| now < hello.until);
+        let hello = hello.as_ref().filter(|hello| hello.left(now).is_some());
         hello.map(|hello| hello.code.clone())
     }
 
@@ -471,17 +543,16 @@ impl Messenger {
         let wait = match (link.state, &link.person) {
             (LinkState::On | LinkState::Blocked, Some(_)) => LOOK_FOR,
             (LinkState::Hello, None) => {
-                let until = self.hello.lock().as_ref().map(|hello| hello.until);
-                let Some(left) = until.map(|until| until - now).filter(|left| *left > 0) else {
+                let left = self.hello.lock().as_ref().and_then(|hello| hello.left(now));
+                let Some(left) = left else {
                     return Ok(None);
                 };
                 // Whole seconds are asked for, and none would not wait at all.
-                let left = Duration::from_millis(left.unsigned_abs());
                 left.clamp(Duration::from_secs(1), LOOK_FOR)
             }
             _ => return Ok(None),
         };
-        Ok(Some((link.after, wait)))
+        Ok(Some((link.looks_after(now), wait)))
     }
 
     /// Starts the one reader, if there is something to read. With `courier` it

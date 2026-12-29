@@ -113,6 +113,10 @@ pub struct CrewMessengerReply {
     /// for sure then.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub key_left: bool,
+    /// Only after `crew_messenger_disconnect`: work that was begun from the
+    /// messenger is not over. It goes on, and is stopped in its chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub goes_on: bool,
 }
 
 /// Payload of `crew_messenger_set`.

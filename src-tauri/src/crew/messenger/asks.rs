@@ -23,11 +23,13 @@ use super::link::{plain, Messenger};
 use super::routing::To;
 use super::store::{self, Ask, Link, LinkState, MessengerStore, Told, CODE_LENGTH};
 use super::{words, Courier, Kind, Out, Words};
+use crate::acp::orchestrator::SubagentApprovals;
 use crate::crew::place::Place;
 use crate::crew::requests::{ApprovalRequest, RequestState};
-use crate::crew::rooms::{chat_turn_of, installed_work_for, RoomsEngine, WorkFor};
+use crate::crew::rooms::{asks_first, chat_turn_of, installed_work_for, RoomsEngine, WorkFor};
 use crate::crew::{CrewMember, CrewState, CrewStore};
 
+mod file_change;
 mod press;
 mod question;
 mod request;
@@ -229,6 +231,15 @@ impl Asks<'_> {
     /// Whom the work is for that `wait` came up in.
     fn work(wait: &Wait) -> Option<WorkFor> {
         wait.turn_id.as_deref().map(installed_work_for)
+    }
+
+    /// Whether the work that `wait` came up in asks before it acts. Then an
+    /// answer from a phone decides nothing alone. Of a teammate who acts without
+    /// asking, the host has to know what the work is.
+    fn asks_before_it_acts(&self, wait: &Wait) -> bool {
+        wait.member.approvals != SubagentApprovals::AllowAll
+            || wait.turn_id.as_deref().is_some_and(asks_first)
+            || self.rooms.crew_store().asks_for_its_place(&wait.chat)
     }
 
     /// What may be told of `wait`, which came up in `work`.
@@ -435,42 +446,46 @@ impl Asks<'_> {
         })
     }
 
-    /// What `told` says in the end: the same, with `outcome` under it. What to do
-    /// about it is not said any more. When that is too long for one message only
-    /// its first line stays.
     fn ends(&self, told: &Told, outcome: &str) -> Out {
-        let Some(out) = &told.out else {
-            return plain(outcome);
-        };
-        let (Words::Exact(said) | Words::Markdown(said)) = &out.words;
-        let mut said = said.trim_end();
-        let hints = [
-            words::OPEN_TROUPE,
-            words::ANSWER_IN_TROUPE,
-            words::own_words(true),
-            words::own_words(false),
-        ];
-        while let Some(left) = hints.iter().find_map(|hint| said.strip_suffix(hint)) {
-            said = left.trim_end();
-        }
-        let with = |said: &str| Out {
-            words: Words::Exact(format!("{said}\n\n{outcome}").into()),
-            buttons: Vec::new(),
-            ..out.clone()
-        };
-        let whole = with(said);
-        if self.courier.fits(&whole).is_ok() {
-            return whole;
-        }
-        let first: String = said
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .chars()
-            .take(200)
-            .collect();
-        with(&first)
+        ended(&**self.courier, told, outcome)
     }
+}
+
+/// What `told` says in the end: the same, with `outcome` under it. What to do
+/// about it is not said any more. When that is too long for one message only its
+/// first line stays.
+pub(super) fn ended(courier: &dyn Courier, told: &Told, outcome: &str) -> Out {
+    let Some(out) = &told.out else {
+        return plain(outcome);
+    };
+    let (Words::Exact(said) | Words::Markdown(said)) = &out.words;
+    let mut said = said.trim_end();
+    let hints = [
+        words::OPEN_TROUPE,
+        words::ANSWER_IN_TROUPE,
+        words::own_words(true),
+        words::own_words(false),
+    ];
+    while let Some(left) = hints.iter().find_map(|hint| said.strip_suffix(hint)) {
+        said = left.trim_end();
+    }
+    let with = |said: &str| Out {
+        words: Words::Exact(format!("{said}\n\n{outcome}").into()),
+        buttons: Vec::new(),
+        ..out.clone()
+    };
+    let whole = with(said);
+    if courier.fits(&whole).is_ok() {
+        return whole;
+    }
+    let first: String = said
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(200)
+        .collect();
+    with(&first)
 }
 
 /// The request `id` when it waits no more, and as the screens get it.

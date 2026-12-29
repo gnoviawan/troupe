@@ -762,6 +762,10 @@
           "$ref": "#/$defs/CrewMessengerCode",
           "description": "Only after `crew_messenger_connect`, and only while nobody is\nconnected. It is in no other answer: whoever lost it asks for a new one."
         },
+        "goesOn": {
+          "description": "Only after `crew_messenger_disconnect`: work that was begun from the\nmessenger is not over. It goes on, and is stopped in its chat.",
+          "type": "boolean"
+        },
         "keyLeft": {
           "description": "Only after `crew_messenger_disconnect`: this computer's keychain did not\ngive the key up. Only a new key made in the messenger ends the old one\nfor sure then.",
           "type": "boolean"

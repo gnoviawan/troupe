@@ -27,6 +27,8 @@ struct Message {
     text: Option<String>,
     caption: Option<String>,
     forward_origin: Option<Origin>,
+    /// Another program wrote it for them, by its name in the field.
+    via_bot: Option<User>,
     quote: Option<Quote>,
     reply_to_message: Option<Answered>,
     media_group_id: Option<String>,
@@ -227,7 +229,7 @@ impl Message {
         let own_words = self
             .text
             .as_deref()
-            .filter(|_| self.forward_origin.is_none());
+            .filter(|_| self.forward_origin.is_none() && self.via_bot.is_none());
         let message = MessageRef(self.message_id.to_string());
         if let Some(what) = own_words.and_then(|text| command(text, &message)) {
             // A command that is changed is none any more, and does nothing.
@@ -255,10 +257,18 @@ impl Message {
             // A note of Telegram's own, such as that a message was pinned.
             return None;
         }
+        if is_changed && text.is_empty() && files.is_empty() {
+            // Such as a place that is shared while they move. That nobody can
+            // read it was said of the first one.
+            return None;
+        }
+        let by_other = self.via_bot.map(|bot| Forwarded {
+            from: Some(bot.full_name().into()),
+        });
         let written = Written {
             message,
             text: text.into(),
-            forwarded: self.forward_origin.map(Origin::forwarded),
+            forwarded: self.forward_origin.map(Origin::forwarded).or(by_other),
             quoted: self
                 .quote
                 .filter(|quote| !quote.text.is_empty())

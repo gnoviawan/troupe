@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use parking_lot::Mutex;
 use serde_json::Value;
 
+use super::request::{hides_something, one_kind_of_line_end};
 use super::{Ask, Asks, Wait};
 use crate::crew::messenger::store::{self, PressFor};
 use crate::crew::messenger::{link::plain, words, Out};
@@ -123,6 +124,16 @@ impl Asked {
         (1..=MOST_ANSWERS).contains(&self.choices.len()) && self.choices.iter().all(fits)
     }
 
+    /// Whether a person reads in it what the teammate wrote: no sign that shows
+    /// nothing or turns others around, and no answer with a line of its own.
+    fn reads_as_it_is(&self) -> bool {
+        let choices = self.choices.iter();
+        let mut lines = choices.flat_map(|one| [Some(&one.label), one.about.as_ref()]);
+        let is_plain = |text: &String| !text.contains(['\n', '\r']) && !hides_something(text);
+        !hides_something(&one_kind_of_line_end(&self.question))
+            && lines.all(|line| line.is_none_or(is_plain))
+    }
+
     fn asks_for_secret(&self) -> bool {
         let choices = self.choices.iter();
         let mut said = choices.flat_map(|one| [Some(&one.label), one.about.as_ref()]);
@@ -137,11 +148,11 @@ impl Asks<'_> {
         if asked.asks_for_secret() {
             return self.only_says(wait, Some(self.who(wait)), words::HOLDS_SECRET);
         }
-        let is_open = policy_refusal(self.messenger.host.policy).is_none() && !asked.takes_several;
+        let is_open = self.is_answered_here(wait, asked);
         self.as_much_as_fits(|cut| {
             let mut cuts = false;
             let mut parts = vec![cut.cut(&asked.question, &mut cuts)];
-            let has_buttons = asked.has_buttons();
+            let has_buttons = asked.has_buttons() && is_open;
             let is_told = |choice: &&Choice| !has_buttons || choice.about.is_some();
             let lines = asked.choices.iter().filter(is_told).take(cut.parts);
             let lines = lines.map(|choice| {
@@ -157,7 +168,7 @@ impl Asks<'_> {
             parts.push(lines.join("\n"));
             parts.retain(|part| !part.is_empty());
 
-            let presses = has_buttons && is_open && !cuts;
+            let presses = has_buttons && !cuts;
             let press = |choice: &Choice| {
                 let does = PressFor::Question {
                     question_id: wait.id.clone(),
@@ -178,7 +189,7 @@ impl Asks<'_> {
                 id: wait.id.clone(),
                 asks: store::Asks::Question,
                 out: Out {
-                    who: Some(self.who(wait).into()),
+                    who: Some(words::asks(&self.who(wait)).into()),
                     ..plain(&parts.join("\n\n"))
                 },
                 answers,
@@ -192,7 +203,13 @@ impl Asks<'_> {
     /// Whether the next message of the person can answer `asked`. In a group it
     /// is a message to the group.
     pub(super) fn takes_words(&self, wait: &Wait, asked: &Asked) -> bool {
-        let is_open = policy_refusal(self.messenger.host.policy).is_none();
-        is_open && asked.takes_words && !asked.takes_several && wait.place.is_personal()
+        self.is_answered_here(wait, asked) && asked.takes_words && wait.place.is_personal()
+    }
+
+    /// Whether any answer to `asked` counts from a phone.
+    fn is_answered_here(&self, wait: &Wait, asked: &Asked) -> bool {
+        let is_allowed = policy_refusal(self.messenger.host.policy).is_none();
+        let is_plain = !asked.takes_several && asked.reads_as_it_is();
+        is_allowed && is_plain && self.asks_before_it_acts(wait)
     }
 }

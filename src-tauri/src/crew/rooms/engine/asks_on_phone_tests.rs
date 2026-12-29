@@ -12,6 +12,8 @@ use crate::crew::requests::ApprovalRequest;
 use crate::web::permissions::PermissionRendezvous;
 use crate::web::sink::ClientId;
 
+#[path = "just_does_it_on_phone_tests.rs"]
+mod just_does_it_on_phone_tests;
 #[path = "no_yes_from_phone_tests.rs"]
 mod no_yes_from_phone_tests;
 
@@ -464,12 +466,12 @@ async fn an_answer_to_a_question_is_a_button() {
         &["Basic", "Pro"],
         false,
     );
-    mia.shows(1, &format!("Mia\nWhich plan?\n[Basic]\n[Pro]{OPEN}"))
+    mia.shows(1, &format!("Mia asks:\nWhich plan?\n[Basic]\n[Pro]{OPEN}"))
         .await;
     let pro = mia.phone.button(0, "Pro");
     mia.presses(&pro);
     mia.presses(&pro);
-    mia.shows(1, "Mia\nWhich plan?\n\nYou answered: Pro").await;
+    mia.shows(1, "Mia asks:\nWhich plan?\n\nYou answered: Pro").await;
     let mut notices = mia.notices(2).await;
     notices.sort_unstable();
     assert_eq!(notices, ["No longer waiting", "You answered: Pro"]);
@@ -486,10 +488,10 @@ async fn her_next_words_answer_what_mia_asks_and_begin_no_turn() {
         &["Basic", "Pro"],
         true,
     );
-    let open = format!("Mia\nWhich plan?\n\nOr just write your answer.\n[Basic]\n[Pro]{OPEN}");
+    let open = format!("Mia asks:\nWhich plan?\n\nOr just write your answer.\n[Basic]\n[Pro]{OPEN}");
     mia.shows(1, &open).await;
     mia.hears("Mia, the one for a year").await;
-    let ended = "Mia\nWhich plan?\n\nYou answered: Mia, the one for a year";
+    let ended = "Mia asks:\nWhich plan?\n\nYou answered: Mia, the one for a year";
     mia.shows(1, ended).await;
     mia.asks(
         "q-2",
@@ -502,7 +504,7 @@ async fn her_next_words_answer_what_mia_asks_and_begin_no_turn() {
         .shows(&mia.shop.dina, |talk| talk.len() == 2)
         .await;
     mia.hears("Mia, blue").await;
-    mia.shows(2, "Mia\nAnd the colour?\n\nYou answered: Mia, blue")
+    mia.shows(2, "Mia asks:\nAnd the colour?\n\nYou answered: Mia, blue")
         .await;
     let got = [
         json!({ "answer": ["Mia, the one for a year"] }),
@@ -530,7 +532,7 @@ async fn what_the_phone_cannot_answer_says_so() {
     assert!(talk[0].ends_with(&format!("read it in Troupe.{OPEN}")));
 
     mia.asks("q-2", &group_chat_of("mia"), "Which one?", &[], true);
-    mia.shows(2, &format!("Mia in Launch\nWhich one?\n\n{in_troupe}"))
+    mia.shows(2, &format!("Mia in Launch asks:\nWhich one?\n\n{in_troupe}"))
         .await;
 
     let form = json!({
