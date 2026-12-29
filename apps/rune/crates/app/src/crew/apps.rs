@@ -221,7 +221,8 @@ impl State {
         self.crew_apps.asking = None;
     }
 
-    /// The teammate from whose Abilities the page on screen was opened. Its way back goes there.
+    /// The teammate for whom the page on screen adds apps. Without a page before it, its way back
+    /// goes to their Abilities.
     pub(super) fn apps_opened_for(&self) -> Option<String> {
         let shown = self.in_crew() && self.crew.crew_page == CrewPage::Settings && self.crew_apps.page == SettingsPage::Apps;
         let member = self.crew_apps.member.as_ref().filter(|_| shown)?;
