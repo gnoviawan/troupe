@@ -47,6 +47,8 @@ pub(crate) mod approvals;
 mod approval_card;
 pub(crate) use approval_card::{after_prompt as after_approval_prompt, dock_card as approval_dock_card};
 mod approval_contents;
+mod approval_finding;
+pub(crate) use approval_finding::over_prompt as over_approval_prompt;
 mod ask_scenes;
 pub use ask_scenes::{code_own_answers_scene, lost_scene as approval_lost_scene, own_answers_scene, work_question_scene};
 pub(crate) mod approval_guard;
