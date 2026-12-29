@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use troupe_protocol::ws::{CrewMadeFile, CrewMadeItem, CrewMadeItems, CrewMadeKind as Kind, CrewMadeLooked, CrewMadeState as Is};
 
-use crate::crew_notice_words::Says;
+use crate::crew_notice_words::{self as notices, Says};
 use crate::crew_remembered::stands_under;
 use crate::crew_sources::Source;
 use crate::crew_viewer::{Shown, opens_in_own_app};
@@ -215,20 +215,15 @@ pub fn in_notice(who: &str, rows: &[Row]) -> Option<Says> {
     // In the order they were made, and what the host made one row of last.
     there.sort_by_key(|row| (row.file.kind == Kind::List, row.file.from.at));
     let names: Vec<String> = there.iter().map(|row| called(&row.file)).collect();
-    let (last, first) = names.split_last()?;
-    let what = if first.is_empty() { last.clone() } else { format!("{} and {last}", first.join(", ")) };
     let is_many = |file: &CrewMadeFile| matches!(file.kind, Kind::Folder | Kind::List);
-    let files: u64 = there.iter().map(|row| if is_many(&row.file) { row.file.count.unwrap_or(1).into() } else { 1 }).sum();
-    let count = if files == 1 { "a file".to_owned() } else { format!("{files} files") };
-    let does = if there.iter().all(|row| row.edited) { "changed" } else { "made" };
-    Some(Says::new(format!("{who} {does} {what}"), format!("{who} {does} {count}.")))
+    let files = there.iter().map(|row| if is_many(&row.file) { row.file.count.unwrap_or(1) as usize } else { 1 }).sum();
+    notices::made(who, &names, files, there.iter().all(|row| row.edited))
 }
 
 /// [`title`], where a folder also says how much is in it.
 fn called(file: &CrewMadeFile) -> String {
     match (file.kind, file.count) {
-        (Kind::Folder, Some(1)) => format!("1 file in {}", file.name),
-        (Kind::Folder, Some(count)) => format!("{count} files in {}", file.name),
+        (Kind::Folder, Some(count)) => notices::many(count, Some(&file.name)),
         _ => title(file),
     }
 }
@@ -331,8 +326,7 @@ pub enum Room {
 #[must_use]
 pub fn title(file: &CrewMadeFile) -> String {
     match (file.kind, file.count) {
-        (Kind::List, Some(1)) => "1 more file".to_owned(),
-        (Kind::List, Some(count)) => format!("{count} more files"),
+        (Kind::List, Some(count)) => notices::many(count, None),
         (Kind::List, None) => "More files".to_owned(),
         _ => file.name.clone(),
     }

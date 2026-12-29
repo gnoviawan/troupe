@@ -49,6 +49,16 @@ fn a_password_far_down_changes_no_word() {
 }
 
 #[test]
+fn what_was_made_is_named_and_only_counted_where_it_is_hidden() {
+    let rows = [many(12, Some("Photos")), "menu.txt".to_owned(), many(1, None)];
+    let says = made("Mia", &rows, 14, false).unwrap();
+    assert_eq!(both(&says), ("Mia made 12 files in Photos, menu.txt and 1 more file", "Mia made 14 files."));
+    let says = made("Mia", &rows[1..2], 1, true).unwrap();
+    assert_eq!(both(&says), ("Mia changed menu.txt", "Mia changed a file."));
+    assert_eq!(made("Mia", &[], 0, false), None);
+}
+
+#[test]
 fn a_turn_without_an_answer_says_what_became_of_it() {
     assert_eq!(both(&silent("Mia")), ("Is done, but wrote no answer.", "Mia is done."));
     assert_eq!(both(&unknown("Mia")), ("Mia is done.", "Mia is done."));

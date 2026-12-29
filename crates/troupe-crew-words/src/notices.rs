@@ -86,6 +86,28 @@ pub fn answer(name: &str, said: &str) -> Option<Says> {
     Some(Says::new(shown, answered))
 }
 
+/// An answer without words that made `files` files, of which each of `rows` is called so in a sentence:
+/// "Mia made invoice-0412.pdf". With `is_edited` all of them were there before. None without a row.
+#[must_use]
+pub fn made(name: &str, rows: &[String], files: usize, is_edited: bool) -> Option<Says> {
+    let (last, first) = rows.split_last()?;
+    let what = if first.is_empty() { last.clone() } else { format!("{} and {last}", first.join(", ")) };
+    let count = if files <= 1 { "a file".to_owned() } else { format!("{files} files") };
+    let does = if is_edited { "changed" } else { "made" };
+    Some(Says::new(format!("{name} {does} {what}"), format!("{name} {does} {count}.")))
+}
+
+/// What a row for `count` files is called in [`made`]: those of a `folder`, or else those that the
+/// other rows do not name.
+#[must_use]
+pub fn many(count: u32, folder: Option<&str>) -> String {
+    let files = if count == 1 { "file" } else { "files" };
+    match folder {
+        Some(folder) => format!("{count} {files} in {folder}"),
+        None => format!("{count} more {files}"),
+    }
+}
+
 /// A turn that ended well and left no words and no files.
 #[must_use]
 pub fn silent(name: &str) -> Says {

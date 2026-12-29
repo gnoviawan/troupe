@@ -79,7 +79,7 @@ fn of_turn(crew: &CrewStore, name: &str, chat: &str, event: &Event) -> Words {
     }
     match crew.made_in_push(chat, &event.id) {
         InPush::NotYet => Words::Waits(notices::unknown(name)),
-        InPush::Files { shown, hidden } => Words::Are(Says::new(shown, hidden)),
+        InPush::Files(says) => Words::Are(says),
         InPush::Nothing => Words::Are(notices::silent(name)),
     }
 }
