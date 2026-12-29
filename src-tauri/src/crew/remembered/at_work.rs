@@ -13,6 +13,7 @@ use super::learned::{add, Known};
 use super::lines::{digest, lines, words};
 use super::{Held, Hire};
 use crate::crew::model::{CrewState, MemberId};
+use crate::crew::private::can_be_of;
 use crate::crew::store::CrewStore;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,21 +47,17 @@ impl AtWork {
         self.member_id == *member && self.hire == *hire
     }
 
-    /// For a host that lost what it knew of the notes: each of them can be of
-    /// any group its member has a chat for.
+    /// For a host that lost what it knew of the notes, by [`can_be_of`].
     pub(super) fn of_everybody(crew: &CrewState) -> Vec<Self> {
-        let mut all: Vec<Self> = Vec::new();
-        for chat in &crew.place_chats {
-            let Some(group) = chat.place.group() else {
-                continue;
-            };
-            let hire = (chat.member_id.clone(), chat.hire);
-            let at = all.iter().position(|work| work.is_of(&hire));
-            let at = at.unwrap_or_else(|| {
-                all.push(Self::new(&hire));
-                all.len() - 1
-            });
-            all[at].groups.insert(group.to_string());
+        let mut all = Vec::new();
+        for member in &crew.members {
+            let groups = can_be_of(crew, &member.id, member.created_at);
+            if !groups.is_empty() {
+                all.push(Self {
+                    groups: groups.into_iter().collect(),
+                    ..Self::new(&(member.id.clone(), member.created_at))
+                });
+            }
         }
         all
     }

@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use troupe_protocol::ws::{CrewSkillChange, CrewSkillOfferState, WsError};
+use troupe_protocol::ws::{CrewSkill, CrewSkillChange, CrewSkillOfferState, WsError};
 
 use super::{Skills, Status};
 
@@ -99,4 +99,17 @@ fn a_skill_that_was_answered_is_there_before_the_next_frame() {
     assert_eq!(skills.list("ben").len(), 1);
     skills.drop_skill("ana", "skill-1");
     assert!(skills.skill("ana", "skill-1").is_none() && skills.skill("ana", "skill-2").is_some());
+}
+
+#[test]
+fn a_skill_can_be_asked_for_where_it_counts() {
+    let mut skills = known();
+    let one = skills.skill("ana", "skill-1").expect("the skill").clone();
+    for (id, on, only_in) in [("everywhere", true, None), ("off", false, None), ("shops", true, Some("shop".to_owned()))] {
+        skills.put_skill("ben", CrewSkill { id: id.into(), on, only_in, ..one.clone() });
+    }
+    let usable = |group| skills.usable("ben", group).map(|skill| skill.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(usable(None), ["everywhere"], "their own chat");
+    assert_eq!(usable(Some("launch")), ["everywhere"]);
+    assert_eq!(usable(Some("shop")), ["everywhere", "shops"]);
 }

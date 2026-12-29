@@ -14,6 +14,7 @@ use troupe_protocol::ws::CrewMemberChat;
 pub use troupe_protocol::ws::CrewPlace as Place;
 
 use super::model::{CrewError, CrewMember, CrewState, MemberId, RetainedChat, MAX_RETAINED_CHATS};
+use super::private::PrivateWork;
 use super::store::{now_ms, CrewStore, CrewView};
 
 /// One chat of a member that is not its personal one. A member has at most one
@@ -163,13 +164,24 @@ impl CrewState {
         }
     }
 
-    /// The group `id` is deleted: its chats go, also those of members who were
+    /// Deletes the group `id`: its chats go too, also those of members who were
     /// let go. A group made later with the same id never finds them.
     pub(super) fn group_deleted(&mut self, id: &str, now: u64) {
+        let was_private = self.group(id).is_some_and(|group| group.keeps_to_itself);
+        self.groups.retain(|group| group.id != id);
         for chat in &mut self.place_chats {
-            if chat.place.group() == Some(id) {
-                chat.end(now);
-                chat.gone = true;
+            if chat.place.group() != Some(id) {
+                continue;
+            }
+            chat.end(now);
+            chat.gone = true;
+            let work = PrivateWork {
+                member_id: chat.member_id.clone(),
+                hire: chat.hire,
+                group: id.to_string(),
+            };
+            if was_private && !self.private_work.contains(&work) {
+                self.private_work.push(work);
             }
         }
         for kept in &mut self.retained_chats {
@@ -184,6 +196,7 @@ impl CrewState {
             .into_iter()
             .partition(|chat| chat.member_id == member.id);
         self.place_chats = others;
+        self.private_work.retain(|work| work.member_id != member.id);
         let personal = member
             .chat_id
             .iter()

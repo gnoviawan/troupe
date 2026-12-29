@@ -71,8 +71,8 @@ fn memory_body(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -
 }
 
 fn ready_card(s: &State, t: &'static Tokens, m: &CrewMemberView, view: &crew::MemoryView, phone: bool) -> El {
-    // The host refuses every memory edit while the file is truncated, so do not offer one.
-    let pending = s.crew.read_only || s.crew_ui.memory.pending.is_some() || view.truncated;
+    // The host refuses every edit of the file while it is truncated, so do not offer one.
+    let pending = s.notes_busy() || view.truncated;
     let now_ms = crate::ids::now_ms();
     let (shown, hidden) = crew::visible_memory_notes(&view.notes, s.crew_ui.memory.show_all);
     let mut rows: Vec<El> = Vec::new();
@@ -153,7 +153,7 @@ fn note_row(
     let date = if is_dated { String::new() } else { note_date(note.added_at, now_ms) };
     let from = match origin {
         Origin::Here(words) => {
-            let everywhere = (!note.only_in.is_empty()).then(|| use_everywhere(t, m, note, pending, phone));
+            let everywhere = (!note.only_in.is_empty()).then(|| use_everywhere(t, m, note, s.notes_busy(), phone));
             Some(crate::crew::remembered::origin(s, look, note, words, everywhere))
         }
         _ => None,
@@ -188,19 +188,19 @@ fn note_row(
 }
 
 /// Under a note that a group keeps to itself: from then on it counts in every chat.
-fn use_everywhere(t: &'static Tokens, m: &CrewMemberView, note: &crew::MemoryNote, pending: bool, phone: bool) -> El {
+fn use_everywhere(t: &'static Tokens, m: &CrewMemberView, note: &crew::MemoryNote, busy: bool, phone: bool) -> El {
     let (member, note_seen) = (m.id.clone(), note.clone());
     let button = Button::new("Use everywhere")
         .variant(ButtonVariant::Ghost)
         .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
-        .disabled(pending)
+        .disabled(busy)
         .build(t)
         .label(format!("Use everywhere: \u{201c}{}\u{201d}", note.text))
         .shrink_by(0.0)
         .key(format!("crew-memory-everywhere-{}", note.id));
     // On a phone it stands under the words, and begins where they do.
     let button = if phone { button.ml(-16.0) } else { button };
-    pressed(button, pending, move |s| s.use_note_everywhere(&member, &note_seen))
+    pressed(button, busy, move |s| s.use_note_everywhere(&member, &note_seen))
 }
 
 /// "Today", "Yesterday" or "8 Dec", in the user's zone.

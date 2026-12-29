@@ -310,6 +310,9 @@ pub struct CrewState {
     /// older host drops the list when it writes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub place_chats: Vec<PlaceChat>,
+    /// Who worked in the deleted groups that kept to themselves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub private_work: Vec<super::private::PrivateWork>,
 }
 
 impl Default for CrewState {
@@ -323,6 +326,7 @@ impl Default for CrewState {
             pending_moves: Vec::new(),
             retained_chats: Vec::new(),
             place_chats: Vec::new(),
+            private_work: Vec::new(),
         }
     }
 }

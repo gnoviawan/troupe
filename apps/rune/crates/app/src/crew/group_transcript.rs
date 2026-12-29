@@ -249,7 +249,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     }
     // Nothing that holds a card grows or fades: it and the rows by it take their places at once. All
     // requests count, not only this group's, since Code can have two groups side by side.
-    let asks = ui::workspace::swapped("crew-group-asks", super::approval_card::shapes(s) + &super::works_rounds::shapes(s));
+    let asks = ui::workspace::swapped("crew-group-asks", super::approval_card::shapes(s) + &super::works_rounds::group_shape(s));
     // The talk opens at the "New" line, so the line does not grow in either.
     let news = ui::workspace::swapped("crew-group-new", s.crew_ui.rooms.reads.lines());
     // While a card waits it is pressed where it is drawn, so an answer above it lands at once too.

@@ -3,7 +3,7 @@
 use model::crew::WorkspaceMode;
 use serde_json::{Value, json};
 
-use super::room_scenes::{message, show, turn};
+use super::room_scenes::{asked, message, show, turn};
 use super::works_scenes::{CHAT, FOUND_TWO, MINUTE, at_work, done, five, job, talk, works};
 use crate::State;
 
@@ -24,14 +24,23 @@ fn four() -> Vec<Value> {
     parts
 }
 
+/// The host's words that begin round `n`.
+fn opening(n: i64) -> (String, &'static str, String, i64) {
+    let at = crate::ids::now_ms() as i64 - (8 - 2 * n) * MINUTE;
+    (format!("turn:crew-r{n}"), "user", format!("Round {n} of 10: Five suppliers for Gayo beans"), at)
+}
+
 /// The host's words that began each round, and what Bima answered.
 fn said(s: &mut State) {
-    let now = crate::ids::now_ms() as i64;
     let rows = ROUNDS.iter().zip(1..).flat_map(|(words, n)| {
-        let at = now - (8 - 2 * n) * MINUTE;
-        let opening = format!("Round {n} of 10: Five suppliers for Gayo beans");
-        [(format!("turn:crew-r{n}"), "user", opening, at), (format!("b{n}"), "agent", (*words).to_owned(), at + MINUTE)]
+        let opening = opening(n);
+        let at = opening.3 + MINUTE;
+        [opening, (format!("b{n}"), "agent", (*words).to_owned(), at)]
     });
+    writes(s, rows);
+}
+
+fn writes(s: &mut State, rows: impl Iterator<Item = (String, &'static str, String, i64)>) {
     let messages = rows.map(|(id, role, words, at)| {
         let row = json!({"id": id, "role": role, "blocks": [{"type": "text", "text": words}], "streaming": false, "timestamp": at});
         serde_json::from_value(row).expect("scene message")
@@ -124,9 +133,27 @@ pub fn until_stopped_scene(s: &mut State) {
     stands(s, &json!({"state": "ended", "why": "stopped", "answers": ["go_on"]}));
 }
 
-/// `--scene crew-until-rounds`: three rounds are over. The first two stand behind their row.
+/// The job while its fourth round runs, but for `fields`.
+pub(crate) fn fourth(fields: &Value) -> Value {
+    let mut out = at_work(&json!({"rev": 10, "rounds": 4, "parts": four(), "roundTurns": ["crew-r1", "crew-r2", "crew-r3", "crew-r4"]}));
+    out.as_object_mut().expect("a job").extend(fields.as_object().expect("fields").clone());
+    out
+}
+
+/// `--scene crew-until-by-words`: the person's own words began the job, and its first round runs.
+pub fn until_by_words_scene(s: &mut State) {
+    talk(s, true);
+    let words = "Find five suppliers for Gayo beans, with their prices.";
+    works(s, &[at_work(&json!({"rounds": 1, "roundTurns": ["crew-r1"], "words": words}))]);
+}
+
+/// `--scene crew-until-rounds`: three rounds are over and the fourth runs. The first two stand
+/// behind their row.
 pub fn until_rounds_scene(s: &mut State) {
-    stands(s, &json!({"state": "working", "answers": ["stop"]}));
+    talk(s, true);
+    said(s);
+    writes(s, [opening(4)].into_iter());
+    works(s, &[fourth(&json!({}))]);
 }
 
 /// `--scene crew-until-rounds-open`
@@ -144,15 +171,53 @@ pub fn code_until_rounds_scene(s: &mut State) {
     s.show_home_chat_in_code(CHAT);
 }
 
-/// `--scene crew-group-until-rounds`: the same rounds in Shop team, where Raka helped in the first.
-pub fn group_until_rounds_scene(s: &mut State) {
+/// The three rounds in Shop team, where Raka helped in the first.
+fn in_group() -> Vec<Value> {
     let mut entries = vec![message("@Bima find five suppliers for Gayo beans.", &json!(["bima"])), turn(2, "t-bima", "Bima", &json!({"text": FOUND_TWO}))];
-    entries.extend(ROUNDS.iter().zip(1..).map(|(words, n)| turn(2 + n, &format!("r{n}"), "Bima", &json!({"cause": "replies", "text": words}))));
-    let asked = json!({
+    // The host gives each round the turn before it.
+    entries.extend(ROUNDS.iter().zip(["t-bima", "r1", "r2"]).zip(1..).map(|((words, before), n)| {
+        let from = json!({"cause": "replies", "fromTurnId": before, "fromMemberId": "bima", "fromMemberName": "Bima", "text": words});
+        turn(2 + n, &format!("r{n}"), "Bima", &from)
+    }));
+    let helped = json!({
         "cause": "handoff", "hop": 1, "fromTurnId": "r1", "fromMemberId": "bima", "fromMemberName": "Bima",
         "title": "Raka asks the shops on Instagram", "text": "Two of them answered me with a price.",
     });
-    entries.push(turn(6, "t-raka", "Raka", &asked));
+    entries.push(turn(6, "t-raka", "Raka", &helped));
+    entries
+}
+
+/// `--scene crew-group-until-rounds`: the same rounds in Shop team, while the fourth runs.
+pub fn group_until_rounds_scene(s: &mut State) {
+    let mut entries = in_group();
+    let runs = json!({
+        "cause": "replies", "fromTurnId": "r3", "fromMemberId": "bima", "fromMemberName": "Bima", "state": "running", "finishedAt": null,
+    });
+    entries.push(turn(7, "r4", "Bima", &runs));
+    show(s, &entries, 1);
+    works(s, &[fourth(&json!({"groupId": "shop-team", "turnId": "crew-t-bima"}))]);
+}
+
+/// `--scene crew-group-until-asked-often`: Raka and Mia asked each other as often as the group lets
+/// them, so the job stands still and Nina asks whether they may go on.
+pub fn group_until_asked_often_scene(s: &mut State) {
+    let mut entries = in_group();
+    let mut hand = |id: &str, from: (&str, &str), name: &str, title: &str, hop: i64| {
+        entries.push(asked(6 + hop, id, from, name, title, &json!({"hop": hop, "text": "I can't find it."})));
+    };
+    hand("t-mia", ("r3", "Bima"), "Mia", "Ask the last shop for its price", 1);
+    hand("t-raka-2", ("t-mia", "Mia"), "Raka", "Look on their Instagram", 2);
+    hand("t-mia-2", ("t-raka-2", "Raka"), "Mia", "Write to them there", 3);
+    let limit = json!({"cause": "cap", "canContinue": true, "text": "Mia and Raka asked each other for the last price, and neither has it."});
+    entries.push(turn(10, "t-cap", "Nina", &limit));
     show(s, &entries, 0);
-    works(s, &[still(&json!({"state": "working", "answers": ["stop"], "groupId": "shop-team", "turnId": "crew-t-bima"}))]);
+    works(s, &[still(&json!({"why": "hand_offs", "answers": ["stop"], "groupId": "shop-team", "turnId": "crew-t-bima"}))]);
+}
+
+/// `--scene crew-group-until-asks`: Bima asked something in words, and Nina leads the group.
+pub fn group_until_asks_scene(s: &mut State) {
+    let mut entries = in_group();
+    entries[4]["text"] = json!("The last shop sells only by the sack of 50 kg. Does it count?");
+    show(s, &entries, 0);
+    works(s, &[still(&json!({"why": "asks", "answers": ["stop"], "groupId": "shop-team", "turnId": "crew-t-bima"}))]);
 }

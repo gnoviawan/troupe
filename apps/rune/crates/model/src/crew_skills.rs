@@ -99,6 +99,13 @@ impl Skills {
         self.list(member).iter().find(|skill| skill.id == id)
     }
 
+    /// Those that the teammate follows in their own chat, or in `group`: one that was learned in a
+    /// group that keeps to itself counts there and nowhere else.
+    pub fn usable<'a>(&'a self, member: &str, group: Option<&'a str>) -> impl Iterator<Item = &'a CrewSkill> {
+        let here = move |skill: &&CrewSkill| skill.on && (skill.only_in.is_none() || skill.only_in.as_deref() == group);
+        self.list(member).iter().filter(here)
+    }
+
     /// Those that wait for the person's answer, the oldest first.
     pub fn waiting(&self, member: &str) -> impl Iterator<Item = &CrewSkillOffer> {
         self.of(member).into_iter().flat_map(|one| &one.offers).filter(|offer| offer.state == Offered::Open)
@@ -185,6 +192,14 @@ impl Skills {
             None => offers.push(offer),
         }
     }
+}
+
+/// The words that ask for a skill. The host tells each teammate their skills by name, and to use one
+/// that the person names. After the name of who is asked they go on in the same sentence.
+#[must_use]
+pub fn ask_for(skill: &str, after_name: bool) -> String {
+    let start = if after_name { "use" } else { "Use" };
+    format!("{start} your skill \"{skill}\".")
 }
 
 #[cfg(test)]

@@ -24,7 +24,7 @@ use super::talk::Look;
 use crate::State;
 
 /// What keeps the buttons in sight. A notice stays over it (`toast_corner`).
-const FOOT: &str = "crew-skill-foot";
+pub(super) const FOOT: &str = "crew-skill-foot";
 /// How much of a changed file shows before it scrolls.
 const FILE: f32 = 220.0;
 
@@ -41,14 +41,17 @@ struct Page<'a> {
 
 /// Draws the sheet on screen. `phone` is the window on a phone.
 pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, layer: &mut Vec<El>) {
+    if let Some(giving) = super::skill_give::frame(s, t, phone.is_some()) {
+        giving.draw(s, t, phone, layer);
+        return;
+    }
     let Some(sheet) = s.shown_skill_sheet() else { return };
     let Some(m) = s.crew.members.iter().find(|m| m.id == sheet.member) else { return };
     let touch = phone.is_some();
     let page = Page { s, t, m, sheet, touch, locked: s.skills_locked() };
-    match phone {
-        Some(window) => page.at_the_bottom(window, layer),
-        None => page.at_the_side(layer),
-    }
+    // One that has to be read first is as tall before its words are there as with them.
+    let steady = matches!(sheet.of, Of::Skill(_));
+    Frame { title: page.title(), body: page.body(), foot: page.foot(), steady }.draw(s, t, phone, layer);
     page.menu(layer);
     question(s, t, &FORM, touch, layer);
 }
@@ -74,24 +77,39 @@ fn strange(line: &str) -> bool {
     ["@", "://", "www."].iter().any(|mark| line.contains(mark)) || line.chars().filter(char::is_ascii_digit).count() >= 6
 }
 
-impl Page<'_> {
-    fn at_the_side(&self, layer: &mut Vec<El>) {
-        let shell = &self.s.layout.record;
+/// The sheet itself, around a skill or around who it is given to.
+pub(super) struct Frame {
+    pub title: String,
+    pub body: Vec<El>,
+    pub foot: Option<El>,
+    /// On a phone it is always as tall.
+    pub steady: bool,
+}
+
+impl Frame {
+    fn draw(self, s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, layer: &mut Vec<El>) {
+        match phone {
+            Some(window) => self.at_the_bottom(t, window, layer),
+            None => self.at_the_side(s, t, layer),
+        }
+    }
+
+    fn at_the_side(self, s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+        let shell = &s.layout.record;
         let rail = if shell.rail_expanded { shell.rail_width as f32 } else { ui::shell::COLLAPSED_RAIL };
-        let mut out = Sheet::new("crew-skill-sheet", self.title()).pane(WIDTH).page(rail, ui::shell::TOP_ROW);
-        for part in self.body() {
+        let mut out = Sheet::new("crew-skill-sheet", self.title).pane(WIDTH).page(rail, ui::shell::TOP_ROW);
+        for part in self.body {
             out = out.child(part);
         }
-        if let Some(foot) = self.foot() {
+        if let Some(foot) = self.foot {
             out = out.footer(foot);
         }
-        out.open(true).on_close(leave).build(self.t, layer);
+        out.open(true).on_close(leave).build(t, layer);
     }
 
     /// As "New routine" is on a phone.
-    fn at_the_bottom(&self, window: (f32, f32), layer: &mut Vec<El>) {
-        // One that has to be read first is as tall before its words are there as with them.
-        let steady = matches!(self.sheet.of, Of::Skill(_));
+    fn at_the_bottom(self, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) {
+        let steady = self.steady;
         let fills = |part: El| if steady { part.grow(1.0) } else { part };
         let form = fills(col().key("crew-skill-form"))
             .w_full()
@@ -102,24 +120,30 @@ impl Page<'_> {
             .pt(4.0)
             .pb(16.0)
             .scroll(ScrollSpec { stick_bottom: false })
-            .children(self.body())
-            .thin_bar(self.t);
+            .children(self.body)
+            .thin_bar(t);
         // Under the form, not in it: a long one scrolls and these stay in reach.
-        let foot = self.foot().map(|foot| {
-            let rule = el().h(0.5).w_full().fill(self.t.colors.border).a11y_hidden();
+        let foot = self.foot.map(|foot| {
+            let rule = el().h(0.5).w_full().fill(t.colors.border).a11y_hidden();
             [rule, foot.px(28.0).pt(12.0)]
         });
-        let sheet = MobileSheet::new("crew-skill-sheet", self.title()).open(true).fill().close_button();
+        let sheet = MobileSheet::new("crew-skill-sheet", self.title).open(true).fill().close_button();
         let sheet = if steady { sheet.height(window.1 * 0.85) } else { sheet };
         sheet
             .child(fills(col()).w_full().shrink().min_h(0.0).child(form).children(foot.into_iter().flatten()))
             .on_close(leave)
-            .build(self.t, window, layer);
+            .build(t, window, layer);
     }
+}
 
-    /// A part of the sheet. A side sheet has a line under each, and a phone more room between them.
+/// A part of the sheet. A side sheet has a line under each, and a phone more room between them.
+pub(super) fn part(t: &Tokens, touch: bool, key: &str) -> El {
+    if touch { col().key(key.to_owned()).w_full().gap(8.0) } else { rule_sheet::part(t, key) }
+}
+
+impl Page<'_> {
     fn part(&self, key: &str) -> El {
-        if self.touch { col().key(key.to_owned()).w_full().gap(8.0) } else { rule_sheet::part(self.t, key) }
+        part(self.t, self.touch, key)
     }
 
     /// A small button with a picture, as big as a finger on a phone.
@@ -554,7 +578,7 @@ impl Page<'_> {
                 }
             }));
         }
-        menu.item(MenuItem::new("Delete").destructive().on_select(|s: &mut State| {
+        menu.item(super::skill_give::item(self.s, self.sheet)).item(MenuItem::new("Delete").destructive().on_select(|s: &mut State| {
             s.close(MENU);
             s.delete_skill();
         }))

@@ -145,7 +145,7 @@ fn later(s: &State, t: &'static Tokens, now: i64, phone: bool) -> Vec<(i64, El)>
         let row = line(s, t, format!("crew-today-later-{id}"), job.member, said, phone);
         Some((at, row.on_press(move |s: &mut State| s.open_job(&id))))
     };
-    s.jobs().into_iter().filter_map(row).collect()
+    s.jobs().filter_map(row).collect()
 }
 
 /// What runs next, or one line on why there is nothing. Today and Crew's page in Code show these.
@@ -219,7 +219,7 @@ struct Done<'a> {
 fn done_rows(s: &State, now: f64) -> Vec<Done<'_>> {
     let midnight = crate::ids::day_start(now) as i64;
     let runs = s.crew_ui.routines.runs(&RunsOf::Today).map_or(&[][..], |runs| runs.rows.as_slice());
-    let jobs = s.jobs();
+    let jobs: Vec<_> = s.jobs().collect();
     // Work of a member who left has no row here, so it does not count or fill the list.
     let ran = done_since(runs, midnight).into_iter().filter_map(|run| {
         let job = jobs.iter().find(|job| began_in_run(job.work, &run.run_id));

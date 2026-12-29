@@ -177,6 +177,7 @@ pub fn feed<'a>(
 /// what was asked for keep theirs. `turns` are the hand-offs the rows were read from.
 #[must_use]
 pub fn with_jobs<'a>(mut rows: Vec<Row<'a>>, jobs: &[(&'a CrewWork, Stand)], turns: &[Turn], now: i64) -> Vec<Row<'a>> {
+    let turns = works::oldest_first(turns);
     for (work, stand) in jobs {
         let at = match stand {
             Stand::Quiet => continue,
@@ -187,7 +188,7 @@ pub fn with_jobs<'a>(mut rows: Vec<Row<'a>>, jobs: &[(&'a CrewWork, Stand)], tur
         if matches!(stand, Stand::Done | Stand::Left) && row.at < now - KEEP_MS {
             continue;
         }
-        let handed_on = works::handed_on(turns, work);
+        let handed_on = works::handed_on(&turns, work);
         let of_round = |turn: &Turn| handed_on.contains(turn.id.as_str()) || turn.chat_turn_id.as_deref().is_some_and(|id| works::has_turn(work, id));
         rows.retain(|row| match row.what {
             What::Done(run) => !works::began_in_run(work, &run.run_id),

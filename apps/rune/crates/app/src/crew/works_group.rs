@@ -8,11 +8,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use model::acp::queries::opens_turn;
 use model::acp::types::Role;
+use model::crew::CrewPage;
 use model::crew_groups::CrewGroupView;
 use model::crew_handoffs::by_chat_turn;
 use model::crew_posts::turn_id;
 use model::crew_rooms::{self, Item, Reading, Turn, TurnState};
 use model::crew_works::{self as works, MANY};
+use model::crew_works_told::{self as told, Stand};
 use rune::{El, IntersectionEntry, IntersectionSpec, Tx, col, icon, row, text};
 use theme::icons as i;
 use troupe_protocol::ws::{CrewWork, CrewWorkPhase as Phase, CrewWorkState as Is};
@@ -28,8 +30,11 @@ use super::works_card::Card;
 use crate::State;
 use crate::ids::now_ms;
 
-/// A card that was only just heard of is drawn first, and then says whether it shows.
-const SETTLES: f64 = 0.1;
+/// A job that was only just heard of, while its talk is on screen, is drawn there before its card can
+/// say that it shows.
+const DRAWN: f64 = 0.1;
+/// How long a talk that was opened for a card may take to come on screen and to be read.
+const COMES: f64 = 10.0;
 /// How many older pages the way to a card reads before it gives up.
 const PAGES: u32 = 20;
 
@@ -145,8 +150,10 @@ struct Way {
     id: String,
     /// How many older pages it asked for.
     pages: u32,
-    /// Code draws only the rows near what shows. Its row was asked for, so the card is there.
-    near: bool,
+    /// Until when it waits for the talk. None before the first look.
+    until: Option<f64>,
+    /// The answer is in the talk, which has drawn it by now, and the card with it.
+    drawn: bool,
 }
 
 /// What the row over a talk knows of the cards in it.
@@ -154,11 +161,21 @@ struct Way {
 pub(crate) struct RowUi {
     /// The talks and the cards that show, also in part, by their keys. No page is drawn from this.
     on_screen: BTreeSet<String>,
+    /// The jobs whose talk was here to be read at the last look. A talk that comes on screen has
+    /// their cards in it from its first drawing on.
+    known: BTreeSet<String>,
     /// Since when a job on screen has not had its card in view.
     hidden: BTreeMap<String, f64>,
     /// The jobs that have a button.
     away: BTreeSet<String>,
     way: Option<Way>,
+}
+
+impl RowUi {
+    /// Show the card of the job `id`, once its talk is on screen and read that far.
+    pub(super) fn go(&mut self, id: String) {
+        self.way = Some(Way { id, pages: 0, until: None, drawn: false });
+    }
 }
 
 pub(super) fn card_key(id: &str) -> String {
@@ -192,22 +209,22 @@ pub(super) fn away<'a>(s: &'a State, talk: &'a str) -> impl Iterator<Item = &'a 
     ui.list.all().iter().filter(move |work| ui.row.away.contains(&work.id) && talk_of(work) == talk)
 }
 
-/// The card of `id` is scrolled away, for a scene that is drawn before anything was laid out.
-pub(super) fn set_away(s: &mut State, id: &str) {
-    s.crew_ui.works.row.away.insert(id.to_owned());
-}
-
 /// A button for each of them. The row goes to the first that needs the person, unless it goes to
 /// another button already.
 pub(super) fn buttons(s: &State, look: Look, talk: &str, mut goes: bool) -> Vec<El> {
     away(s, talk)
         .map(|work| {
-            let waits = works::needs_you(work);
+            let waits = needs_answer(work);
             let first = waits && !goes;
             goes |= waits;
             button(s, look, work, first)
         })
         .collect()
+}
+
+/// Whether the job stands still until the person does something, as Today counts it.
+fn needs_answer(work: &CrewWork) -> bool {
+    works::needs_you(work) || told::stand(work, false, now_ms() as i64) == Stand::NeedsYou
 }
 
 fn button(s: &State, look: Look, work: &CrewWork, first: bool) -> El {
@@ -219,7 +236,7 @@ fn button(s: &State, look: Look, work: &CrewWork, first: bool) -> El {
             None => !super::routine_parts::held(s, &work.member_id, now_ms() as i64),
             _ => false,
         };
-    let (state, lead) = if works::needs_you(work) {
+    let (state, lead) = if needs_answer(work) {
         (", needs you", needs_you(look, first.then(|| key.clone())))
     } else if runs && super::today::link_live(s) {
         (", working", talk::spinner(look))
@@ -233,7 +250,7 @@ fn button(s: &State, look: Look, work: &CrewWork, first: bool) -> El {
     let words = row().gap(4.0).items_center().child(title).children(count.map(|count| words(format!("\u{b7} {count}")).shrink_by(0.0)));
     let id = work.id.clone();
     pill(look, key, format!("{label}{state}. Show it"), lead, words)
-        .on_press(move |s: &mut State| s.crew_ui.works.row.way = Some(Way { id: id.clone(), pages: 0, near: false }))
+        .on_press(move |s: &mut State| s.crew_ui.works.row.go(id.clone()))
 }
 
 /// The row in Code's transcript that the card under the answer of `turn` is a part of.
@@ -258,50 +275,92 @@ impl State {
     /// Which jobs have a button over their talk. True when that changed.
     pub(super) fn crew_works_away(&mut self, tx: &mut Tx) -> bool {
         let now = self.now;
-        let loaded = &self.session.chat.loaded;
+        let (loaded, rooms) = (&self.session.chat.loaded, &self.crew_ui.rooms);
+        let is_read = |work: &&CrewWork| match &work.group_id {
+            Some(id) => rooms.group(id).is_some_and(|group| group.room.loaded),
+            None => loaded.contains(&work.chat_id),
+        };
         let ui = &mut self.crew_ui.works;
+        let known: BTreeSet<String> = ui.list.all().iter().filter(is_read).map(|work| work.id.clone()).collect();
         let on_screen = &ui.row.on_screen;
         let is_away = |work: &&CrewWork| {
-            let talk = talk_of(work);
-            let shows = on_screen.contains(&talk) && (work.group_id.is_some() || loaded.contains(&talk));
-            works::is_begun(work) && shows && !on_screen.contains(&card_key(&work.id))
+            works::is_begun(work) && known.contains(&work.id) && on_screen.contains(&talk_of(work)) && !on_screen.contains(&card_key(&work.id))
         };
-        let hidden = ui.list.all().iter().filter(is_away);
-        let hidden: BTreeMap<String, f64> =
-            hidden.map(|work| (work.id.clone(), ui.row.hidden.get(&work.id).copied().unwrap_or(now))).collect();
-        let away: BTreeSet<String> = hidden.iter().filter(|(_, since)| *since + SETTLES <= now).map(|(id, _)| id.clone()).collect();
-        if let Some(at) = hidden.values().map(|since| since + SETTLES).filter(|at| *at > now).reduce(f64::min) {
+        let since = |work: &CrewWork| {
+            let new = if ui.row.known.contains(&work.id) { f64::NEG_INFINITY } else { now };
+            ui.row.hidden.get(&work.id).copied().unwrap_or(new)
+        };
+        let hidden: BTreeMap<String, f64> = ui.list.all().iter().filter(is_away).map(|work| (work.id.clone(), since(work))).collect();
+        let away: BTreeSet<String> = hidden.iter().filter(|(_, since)| *since + DRAWN <= now).map(|(id, _)| id.clone()).collect();
+        if let Some(at) = hidden.values().map(|since| since + DRAWN).filter(|at| *at > now).reduce(f64::min) {
             tx.wake_at(at);
         }
         ui.row.hidden = hidden;
+        ui.row.known = known;
         let changed = away != ui.row.away;
         ui.row.away = away;
         changed
     }
 
-    /// Goes to the card whose button was pressed, once its answer is read. True when it moved.
+    /// Whether the talk of `work` is what the person has open now, or what opens for them.
+    fn talk_is_open(&self, work: &CrewWork) -> bool {
+        if let Some(group) = &work.group_id {
+            return self.groups_on_screen().contains(group) || (!self.in_crew() && !self.workspace_settled());
+        }
+        if self.viewing().contains(&work.chat_id) {
+            return true;
+        }
+        if !self.in_crew() {
+            return self.code_shows_member(&work.member_id);
+        }
+        matches!(&self.crew.crew_page, CrewPage::Member { id } if *id == work.member_id)
+    }
+
+    /// Goes to the card of the job that was pressed in a row of it, once the talk is on screen and
+    /// its answer is read. True when it moved.
     pub(crate) fn crew_work_way_tick(&mut self, tx: &mut Tx) -> bool {
         let Some(way) = self.crew_ui.works.row.way.take() else { return false };
         let Some(work) = self.crew_ui.works.list.get(&way.id) else { return false };
-        let talk = talk_of(work);
         // They went on to another page.
-        if !self.crew_ui.works.row.on_screen.contains(&talk) {
+        if !self.talk_is_open(work) {
             return false;
         }
-        let group = work.group_id.clone();
+        let (talk, group) = (talk_of(work), work.group_id.clone());
         let row = match &group {
             Some(id) => self.crew_ui.rooms.group(id).and_then(|room| answer(room, work)).map(|turn| turn.id.clone()),
             None => code_row(self, &talk, &work.turn_id),
         };
+        let is_read = match &group {
+            Some(id) => self.crew_ui.rooms.group(id).is_some_and(|room| room.room.loaded),
+            None => self.session.chat.loaded.contains(&talk),
+        };
+        let head = if works::is_line(work) { card_key(&way.id) } else { format!("{}/head", card_key(&way.id)) };
+        if !self.crew_ui.works.row.on_screen.contains(&talk) || (row.is_none() && !is_read) {
+            let until = way.until.unwrap_or(self.now + COMES);
+            if self.now < until {
+                if way.until.is_none() {
+                    tx.wake_at(until);
+                }
+                self.crew_ui.works.row.way = Some(Way { until: Some(until), ..way });
+            } else {
+                // The page itself says what it waits for.
+                log::info!("[crew.works] the talk of {} did not open in time", way.id);
+            }
+            return false;
+        }
         let scroller = ui::chat::scroll_key(&talk);
         if let Some(row) = row {
-            if group.is_none() && !self.in_crew() && !way.near {
-                tx.scroll_center_in_instant(scroller, row);
-                self.crew_ui.works.row.way = Some(Way { near: true, ..way });
-            } else {
+            if way.drawn {
                 // The head, since a long card in the middle would have its title over the top.
-                tx.scroll_center_in_instant(scroller, format!("{}/head", card_key(&way.id)));
+                tx.scroll_center_in_instant(scroller, head);
+                return true;
             }
+            // Code draws only the rows near what shows.
+            if group.is_none() && !self.in_crew() {
+                tx.scroll_center_in_instant(scroller, row);
+            }
+            self.crew_ui.works.row.way = Some(Way { drawn: true, ..way });
+            tx.wake_at(self.now);
             return true;
         }
         let acp = &self.session.chat.acp;

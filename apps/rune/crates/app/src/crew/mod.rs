@@ -315,6 +315,15 @@ mod settings_rail;
 mod skills;
 mod skill_calls;
 mod skill_form;
+mod skill_give;
+mod skill_give_scenes;
+#[cfg(test)]
+pub(crate) use skill_give_scenes::only_in_group as skill_only_in_group;
+pub use skill_give_scenes::{
+    code_give_scene as code_skill_give_scene, give_failed_scene as skill_give_failed_scene, give_light_scene as skill_give_light_scene,
+    give_nobody_scene as skill_give_nobody_scene, give_older_scene as skill_give_older_scene, give_only_in_group_scene as skill_give_only_in_group_scene,
+    give_same_name_scene as skill_give_same_name_scene, give_scene as skill_give_scene, give_waits_scene as skill_give_waits_scene,
+};
 mod skill_offer;
 pub(crate) mod skill_press;
 mod skill_scenes;
@@ -376,6 +385,15 @@ pub use today_scenes::{
 mod transcript;
 mod transcript_hand_offs;
 mod turn_asks;
+pub(crate) mod use_skill;
+mod use_skill_scenes;
+#[cfg(test)]
+pub(crate) use use_skill_scenes::know as skills_to_use;
+pub use use_skill_scenes::{
+    box_add_scene as box_skills_add_scene, box_light_scene as box_skills_light_scene, box_scene as box_skills_scene,
+    box_written_scene as box_skills_written_scene, code_box_scene as code_box_skills_scene, code_group_box_scene as code_group_box_skills_scene,
+    group_box_scene as group_box_skills_scene,
+};
 mod waiting_row;
 mod work_scenes;
 pub use work_scenes::{code_work_scene, group_stray_scene, work_asked_scene, work_scene, work_waiting_scene};
@@ -391,12 +409,13 @@ pub use works_group_scenes::{
 };
 mod works_halt_scenes;
 pub use works_halt_scenes::{
-    code_until_rounds_scene, group_until_rounds_scene, until_ai_limit_scene, until_asks_scene, until_cannot_scene, until_failed_scene,
-    until_limit_scene, until_needs_yes_scene, until_paused_scene, until_restarted_scene, until_rounds_open_scene, until_rounds_scene,
-    until_stopped_scene, until_stuck_scene, until_waits_scene,
+    code_until_rounds_scene, group_until_asked_often_scene, group_until_asks_scene, group_until_rounds_scene, until_ai_limit_scene,
+    until_asks_scene, until_by_words_scene, until_cannot_scene, until_failed_scene, until_limit_scene, until_needs_yes_scene,
+    until_paused_scene, until_restarted_scene, until_rounds_open_scene, until_rounds_scene, until_stopped_scene, until_stuck_scene,
+    until_waits_scene,
 };
 #[cfg(test)]
-pub(crate) use works_halt_scenes::still as until_still;
+pub(crate) use works_halt_scenes::{fourth as until_fourth, still as until_still};
 mod works_halts;
 mod works_rounds;
 pub(crate) use works_rounds::chat_folds;
