@@ -25,6 +25,8 @@ use super::rooms::GroupRoom;
 use crate::State;
 use crate::composer::Host;
 
+/// How wide a file is at most.
+const CHIP: f32 = 260.0;
 /// What the host calls a picture that came without a name.
 const OF_THE_HOST: [&str; 4] = ["picture.jpg", "picture.png", "picture.webp", "picture.gif"];
 
@@ -84,7 +86,7 @@ pub(super) fn files(p: &Page, message: &Message) -> Option<El> {
     let named = pictures.iter().filter(|file| message.via.is_some() && !OF_THE_HOST.contains(&file.name.as_str()));
     let named = named.map(|file| {
         let words = text(file.name.clone()).font(p.small(400.0)).color(p.t.colors.muted_foreground).wrap_anywhere();
-        words.key(format!("crew-file-{}-name", file.id))
+        words.max_w(CHIP).key(format!("crew-file-{}-name", file.id))
     });
     let shown = shown.into_iter().chain(named);
     let others = others.into_iter().map(|file| other(p, file, message.via.is_some()));
@@ -132,6 +134,7 @@ fn chip(p: &Page, file: &GroupFile, opened: Option<&Opened>, whole: bool) -> El 
     };
     let name = text(file.name.clone()).font(p.small(500.0)).color(c.foreground);
     let words = col()
+        .shrink()
         .min_w(0.0)
         .child(if whole { name.wrap_anywhere() } else { name.single_line().truncate() })
         .child(text(size.clone()).font(p.small(400.0)).color(c.muted_foreground).single_line());
@@ -144,7 +147,7 @@ fn chip(p: &Page, file: &GroupFile, opened: Option<&Opened>, whole: bool) -> El 
         .expanded(matches!(opened, Some(Opened::Here(_))))
         .focusable(true)
         .focus_ring(2.0, 2.0, c.focus_ring)
-        .max_w(260.0)
+        .max_w(CHIP)
         .min_h(if p.phone { 48.0 } else { 44.0 })
         .px(10.0)
         .py(4.0)
