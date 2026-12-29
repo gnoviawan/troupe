@@ -221,3 +221,19 @@ fn the_jobs_of_an_empty_crew_fill_the_line_two_by_two() {
         assert!((send[2] - 44.0).abs() < 0.5 && (send[3] - 44.0).abs() < 0.5, "{size:?}: a finger reaches {send:?}");
     }
 }
+
+/// After short words it stood in the middle of the line, after long ones at its end.
+#[test]
+fn try_again_stands_at_the_edge_after_short_words_too() {
+    for (open, key) in [(crew::activity_unread_scene as Scene, "crew-activity-"), (crew::activity_requests_refused_scene, "crew-activity-requests-failed")] {
+        for size in PHONES {
+            let rt = settled(open, size);
+            let retries: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with(key) && k.ends_with("-retry"))).collect();
+            assert!(!retries.is_empty(), "{key} at {size:?}");
+            for retry in retries {
+                let [x, _, w, h] = retry.rect;
+                assert!((x + w - (size.0 - 16.0)).abs() < 0.5 && h >= 44.0, "{size:?}: {:?} at {:?}", retry.key, retry.rect);
+            }
+        }
+    }
+}

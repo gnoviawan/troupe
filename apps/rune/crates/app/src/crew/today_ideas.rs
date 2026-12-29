@@ -14,7 +14,7 @@ use ui::{Button, ButtonSize, ButtonVariant, Textarea};
 
 use super::form_rows::phone_form;
 use super::initiative::{Answer, Doing, Edit, IDEAS, Said};
-use super::routine_parts::time;
+use super::routine_parts::{before_retry, row_words, time};
 use super::today_routines::{self, button, under};
 use super::{local_time, member_view};
 use crate::State;
@@ -453,12 +453,7 @@ pub(super) fn looking_around(s: &State, t: &'static Tokens, phone: bool) -> Opti
     let rows: Vec<El> = match &list.status {
         Status::Error(_) => {
             let retry = button(t, "crew-looking-retry", "Try again", phone).on_press(|s: &mut State| s.retry_initiative());
-            let words = text("Could not read your crew's ideas.")
-                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
-                .color(c.muted_foreground)
-                .wrap()
-                .shrink()
-                .min_w(0.0);
+            let words = before_retry(row_words("Could not read your crew's ideas.".to_owned(), phone).color(c.muted_foreground), phone);
             let out = row().key("crew-looking-failed").role("status").w_full().min_h(if phone { 44.0 } else { 36.0 });
             vec![out.gap(8.0).items_center().child(words).child(retry)]
         }

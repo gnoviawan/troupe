@@ -100,19 +100,18 @@ pub(super) fn read_failed(t: &'static Tokens, key: &str, words: &str, phone: boo
         .min_h(if phone { 44.0 } else { 36.0 })
         .gap(8.0)
         .items_center()
-        .child(
-            text(words.to_owned())
-                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
-                .color(t.colors.muted_foreground)
-                .wrap()
-                .shrink()
-                .min_w(0.0),
-        )
+        .child(before_retry(row_words(words.to_owned(), phone).color(t.colors.muted_foreground), phone))
         .child(
             small(t, "Try again", ButtonVariant::Ghost, phone)
                 .key(format!("{key}-retry"))
                 .on_press(move |s: &mut State| retry(s)),
         )
+}
+
+/// The words before a "Try again", which stands at the edge of a phone whether they are short or long.
+pub(super) fn before_retry(words: El, phone: bool) -> El {
+    let words = words.wrap().shrink().min_w(0.0);
+    if phone { words.grow(1.0) } else { words }
 }
 
 /// What stops when a member leaves: how many routines, and the next thing that won't happen.
