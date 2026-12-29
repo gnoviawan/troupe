@@ -176,11 +176,9 @@ fn standing(s: &State, routine: &CrewRoutine) -> String {
     if held(s, &routine.member_id, now) {
         return "on, but your crew is paused".to_owned();
     }
-    // The next one of what an app starts is only its next check.
-    let slots = routine.next_run_at.iter().chain(&routine.upcoming).copied();
-    match slots.filter(|at| *at > now && !routine.is_event()).min() {
+    match routine.slots(now).first() {
         Some(at) => {
-            let slot = local_time::slot(at, now).replace("Today", "today").replace("Tomorrow", "tomorrow");
+            let slot = local_time::slot(*at, now).replace("Today", "today").replace("Tomorrow", "tomorrow");
             format!("on, next run {slot}")
         }
         None => "on".to_owned(),

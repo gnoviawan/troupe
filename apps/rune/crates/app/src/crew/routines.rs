@@ -21,6 +21,9 @@ use crate::State;
 use crate::ids::now_ms;
 use crate::sync::{CLOSED, Pending};
 
+#[path = "routines_in_code.rs"]
+pub(crate) mod in_code;
+
 /// How long after a sentence a member's proposal still counts as the answer to it.
 const ANSWER_MS: f64 = 30.0 * 60_000.0;
 
@@ -159,6 +162,8 @@ pub(crate) struct RoutinesUi {
     pub(super) unanswered: Vec<(String, i64)>,
     /// The host refused a change from this device.
     pub(super) view_only: bool,
+    /// Which lists Code's Automations tab shows.
+    pub(super) in_code: in_code::Show,
 }
 
 impl RoutinesUi {
@@ -267,14 +272,15 @@ impl State {
             || self.device_trust.list.current_device_access == Some(DeviceAccess::ViewOnly)
     }
 
-    /// Today, Schedule, Activity, About, Crew's page in Code, the panel and the talks, where a
-    /// teammate suggests one, read routines while they are on screen.
+    /// Today, Schedule, Activity, About, Crew's page and the Automations tab in Code, the panel and
+    /// the talks, where a teammate suggests one, read routines while they are on screen.
     /// Never at boot.
     pub(crate) fn crew_routines_tick(&mut self) -> bool {
         let crew = self.in_crew();
         let home = self.code_home_on();
         let talk = self.crew_talk_on();
-        let code = !self.code_crew_on_screen().is_empty();
+        let automations = self.code_automations_on();
+        let code = automations || !self.code_crew_on_screen().is_empty();
         if self.session.status != client::link::Status::Live || !(crew || code || talk) || !self.crew.loaded {
             return false;
         }
@@ -283,7 +289,7 @@ impl State {
         // Crew's page in Code has the latest of Activity under it.
         let week = crew && matches!(self.crew.crew_page, CrewPage::Schedule | CrewPage::Activity) || home || self.code_activity_on();
         let panel = self.crew_ui.routines.panel.clone();
-        if about.is_none() && !today && !week && !home && panel.is_none() && !talk {
+        if about.is_none() && !today && !week && !home && panel.is_none() && !talk && !automations {
             return false;
         }
         let mut changed = self.watch_routines();
@@ -582,7 +588,7 @@ impl State {
     pub(super) fn show_changed(&mut self, id: &str) {
         let ui = &self.crew_ui.routines;
         let member = ui.list.get(id).map(|r| r.member_id.clone());
-        let listed = member.is_some() && (self.about_member_id() == member || self.on_schedule());
+        let listed = member.is_some() && (self.about_member_id() == member || self.on_schedule() || self.code_automations_on());
         if ui.dialog.is_none() && ui.panel.is_none() && listed {
             self.open_routine(id);
         }

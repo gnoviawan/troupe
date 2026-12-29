@@ -137,7 +137,7 @@ pub use code_home::code_layer;
 mod code_tab_scenes;
 pub use code_tab_scenes::{
     apps_from_code_scene, code_about_scene, code_activity_scene, code_approval_scene, code_chat_apps_scene, code_folded_scene, code_initiative_scene,
-    activity_beside, code_activity_narrow_scene, code_group_beside_scene, code_palette_scene, code_routine_scene, code_settings_scene, code_unasked_scene, code_working_scene,
+    activity_beside, code_activity_narrow_scene, code_group_beside_scene, code_palette_scene, code_routine_scene, code_settings_scene, code_unasked_scene, code_working_scene, code_automations_filter_scene, code_automations_first_scene, code_automations_light_scene, code_automations_none_light_scene, code_automations_none_scene, code_automations_scene,
 };
 pub(crate) mod code_tabs;
 mod code_home_parts;

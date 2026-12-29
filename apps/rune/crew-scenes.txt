@@ -1,6 +1,12 @@
 # The Crew scenes that rune.yml draws on Linux, one per line and sorted by name.
 # Without sizes a scene is drawn at 1440x900 and 390x844. Sizes after the name replace both.
 # 320 is the narrowest phone, 1024x768 a narrow window with the window's own buttons.
+code-automations-crew 1440x900 390x844 320x1400
+code-automations-crew-first
+code-automations-crew-light
+code-automations-crew-only
+code-automations-none
+code-automations-none-light
 code-crew-about
 code-crew-about-folders 1440x900 390x1400 320x1600
 code-crew-about-from-home

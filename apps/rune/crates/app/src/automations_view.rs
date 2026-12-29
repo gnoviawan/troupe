@@ -17,6 +17,7 @@ use ui::{Button, ButtonSize, ButtonVariant, Switch};
 use crate::State;
 use crate::automation_canvas::{Marks, cards_and_wires, look};
 use crate::automations::DELETE_CONFIRM;
+use crate::crew::routines::in_code;
 
 /// `EMPTY_EXAMPLE`.
 const EMPTY_EXAMPLE: &str = "every weekday at 9, summarize open PRs";
@@ -75,11 +76,22 @@ fn panel(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El 
     if let Some(run) = ui.open_run() {
         return crate::automation_run_view::run_view(s, t, run, phone);
     }
-    // `listView`: the Suggested section above the list or its loading and error words.
-    let list = col()
-        .w_full()
-        .children(crate::automation_suggestions::section(s, t, phone))
-        .child(list_view(s, t, phone));
+    if in_code::waits(s) {
+        return message(t, "Loading…");
+    }
+    let none = ui.list.data.as_ref().is_some_and(Vec::is_empty);
+    if none && !phone && !in_code::listed(s) {
+        return none_yet(s, t).key("automations").fill(c.background);
+    }
+    // `listView`: the Suggested section above the list or its loading and error words. A desktop
+    // window says beside the crew's list that there is none.
+    let own = (phone || !none).then(|| {
+        col()
+            .w_full()
+            .children(crate::automation_suggestions::section(s, t, phone))
+            .child(list_view(s, t, phone))
+    });
+    let (filter, list) = in_code::lists(s, t, phone, own);
     let detail = detail_view(s, t, phone);
     if phone {
         let mut page = col()
@@ -88,7 +100,7 @@ fn panel(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El 
             .h_full()
             .fill(c.background);
         let Some(detail) = detail.filter(|_| ui.chosen.is_some()) else {
-            return page.child(scroll(t, "automations-list-scroll", list));
+            return page.children(filter).child(scroll(t, "automations-list-scroll", list));
         };
         page = page.child(
             row()
@@ -113,21 +125,6 @@ fn panel(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El 
             col().w_full().padding(16.0).child(detail),
         ));
     }
-    if ui.list.data.as_ref().is_some_and(Vec::is_empty) {
-        return col()
-            .key("automations")
-            .w_full()
-            .h_full()
-            .fill(c.background)
-            .items_center()
-            .justify_center()
-            // `max-w-md`: the Suggested section above the empty state.
-            .children(
-                crate::automation_suggestions::section(s, t, phone)
-                    .map(|section| col().w_full().max_w(448.0).child(section)),
-            )
-            .child(empty(t));
-    }
     let aside = col()
         .w(288.0)
         .h_full()
@@ -147,6 +144,7 @@ fn panel(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El 
                         .color(c.foreground),
                 ),
         )
+        .children(filter)
         .child(scroll(t, "automations-list-scroll", list));
     let main = col()
         .w_full()
@@ -154,21 +152,37 @@ fn panel(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El 
         .padding(24.0)
         .gap(16.0)
         .children(detail);
+    let main = if none {
+        none_yet(s, t)
+    } else {
+        scroll(
+            t,
+            "automations-detail-scroll",
+            row().w_full().justify_center().child(main),
+        )
+    };
     row()
         .key("automations")
         .w_full()
         .h_full()
         .fill(c.background)
         .child(aside)
-        .child(
-            scroll(
-                t,
-                "automations-detail-scroll",
-                row().w_full().justify_center().child(main),
-            )
-            .grow(1.0)
-            .min_w(0.0),
+        .child(main.grow(1.0).min_w(0.0))
+}
+
+/// The project has no automation of its own: how one is made, in the middle.
+fn none_yet(s: &State, t: &'static Tokens) -> El {
+    col()
+        .w_full()
+        .h_full()
+        .items_center()
+        .justify_center()
+        // `max-w-md`: the Suggested section above the empty state.
+        .children(
+            crate::automation_suggestions::section(s, t, false)
+                .map(|section| col().w_full().max_w(448.0).child(section)),
         )
+        .child(empty(s, t))
 }
 
 fn scroll(t: &Tokens, key: &str, content: El) -> El {
@@ -177,8 +191,14 @@ fn scroll(t: &Tokens, key: &str, content: El) -> El {
         .min_h(0.0)
 }
 
-fn empty(t: &Tokens) -> El {
+fn empty(s: &State, t: &Tokens) -> El {
     let c = &t.colors;
+    // The crew's routines beside it are automations too.
+    let title = if in_code::listed(s) {
+        "You have no automations of your own yet"
+    } else {
+        "No automations yet"
+    };
     col()
         .key("automations-empty")
         .px(24.0)
@@ -191,7 +211,7 @@ fn empty(t: &Tokens) -> El {
                 .max_w(320.0)
                 .gap(4.0)
                 .items_center()
-                .child(text("No automations yet").font(TEXT_SM_MEDIUM).color(c.foreground))
+                .child(text(title).font(TEXT_SM_MEDIUM).color(c.foreground))
                 .child(
                     text(format!(
                         "Automations are built in chat. Ask an agent, for example: “{EMPTY_EXAMPLE}”. It shows up here for you to review and approve."
@@ -213,7 +233,7 @@ fn list_view(s: &State, t: &'static Tokens, phone: bool) -> El {
         return message(t, &words);
     };
     if list.is_empty() {
-        return empty(t);
+        return empty(s, t);
     }
     let selected = if phone {
         ui.chosen.as_deref()

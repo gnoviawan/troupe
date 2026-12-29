@@ -168,6 +168,16 @@ impl CrewRoutine {
         once && gone && !self.proposed && !self.armed
     }
 
+    /// Its slots after `now`, soonest first. One that an app starts has none: its next check is not a run.
+    #[must_use]
+    pub fn slots(&self, now: i64) -> Vec<i64> {
+        let slots = self.next_run_at.iter().chain(&self.upcoming).copied();
+        let mut out: Vec<i64> = slots.filter(|at| *at > now && !self.is_event()).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// What of its app is used to look for something new: "Search mail".
     #[must_use]
     pub fn tool_words(&self) -> Option<String> {

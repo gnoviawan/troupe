@@ -232,6 +232,8 @@ mod crew_code_home_tests;
 #[cfg(test)]
 mod crew_code_stay_tests;
 #[cfg(test)]
+mod crew_code_automations_tests;
+#[cfg(test)]
 mod crew_code_tabs_tests;
 #[cfg(test)]
 mod crew_approval_settings_tests;
@@ -2337,6 +2339,12 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-about-from-home", crew::code_about_from_home_scene),
             ("code-crew-about-initiative", crew::code_initiative_scene),
             ("code-crew-routine", crew::code_routine_scene),
+            ("code-automations-crew", crew::code_automations_scene),
+            ("code-automations-crew-first", crew::code_automations_first_scene),
+            ("code-automations-crew-light", crew::code_automations_light_scene),
+            ("code-automations-crew-only", crew::code_automations_filter_scene),
+            ("code-automations-none", crew::code_automations_none_scene),
+            ("code-automations-none-light", crew::code_automations_none_light_scene),
             ("crew-apps-from-code", crew::apps_from_code_scene),
             ("code-crew-activity", crew::code_activity_scene),
             ("code-crew-activity-narrow", crew::code_activity_narrow_scene),

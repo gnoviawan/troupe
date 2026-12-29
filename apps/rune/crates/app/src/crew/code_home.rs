@@ -137,7 +137,7 @@ pub fn code_layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, laye
     if home {
         code_home_parts::more_menu(s, t, phone.is_some(), layer);
     }
-    if home || about || on(|page| *page == CrewTab::Activity) || s.routine_over_its_answer() {
+    if home || about || on(|page| *page == CrewTab::Activity) || s.routine_over_its_answer() || s.code_automations_on() {
         routine_panel::layer(s, t, phone, layer);
     }
     if about {
