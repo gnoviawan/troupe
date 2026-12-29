@@ -196,7 +196,7 @@ impl State {
     /// `useProjectChats`: the project's chats, newest first, scoped by the worktree pick (a
     /// picked worktree keeps its own chats; the project folder keeps all of them).
     pub(crate) fn rail_project_chats<'a>(&'a self, project: &Project) -> Vec<Cow<'a, Chat>> {
-        let scoped = self.worktree_scoped(project, self.session.chats.list().iter().filter(|c| c.project_id.as_deref() == Some(project.id.as_str())));
+        let scoped = self.worktree_scoped(project, self.session.chats.list().iter().filter(|c| !c.discovered && c.project_id.as_deref() == Some(project.id.as_str())));
         self.fold_switched(scoped)
     }
 
@@ -387,7 +387,7 @@ impl<'a> RailIndex<'a> {
         let mut by_project: HashMap<&'a str, Vec<&'a Chat>> = HashMap::new();
         let mut chats: HashMap<&'a str, &'a Chat> = HashMap::new();
         for chat in s.session.chats.list() {
-            if let Some(project) = chat.project_id.as_deref() {
+            if let Some(project) = chat.project_id.as_deref().filter(|_| !chat.discovered) {
                 by_project.entry(project).or_default().push(chat);
             }
             chats.entry(chat.session_id.as_str()).or_insert(chat);
