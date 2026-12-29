@@ -1,21 +1,21 @@
-//! The side sheet of one skill, a whole page on a phone: its words in fields, where it comes from,
-//! what a teammate suggests, and its earlier versions. A device that may only look reads the same
-//! words without a field. `skill_form` has what is typed, and `skill_calls` what is done with it.
+//! The sheet of one skill, at the side of a desktop window and at the bottom of a phone: its words in
+//! fields, where it comes from, what a teammate suggests, and its earlier versions. A device that may
+//! only look reads the same words without a field. `skill_form` has what is typed, and `skill_calls` what is done with it.
 
 use model::crew::{CrewMemberView, MemoryNote};
-use rune::{El, TextEdit, Tx, col, el, row, text};
+use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use troupe_protocol::ws::{CrewNoteFrom, CrewSkillLine, CrewSkillLineBy, CrewSkillOffer, CrewSkillOfferState, CrewSkillText, CrewSkillWhy};
 use ui::ThinBar as _;
-use ui::overlay::{FieldMenu, Menu, MenuItem, Placement, Sheet};
+use ui::overlay::{FieldMenu, Menu, MenuItem, MobileSheet, Placement, Sheet};
 use ui::{Button, ButtonSize, ButtonVariant, Input, Textarea};
 
 use super::apps_view::{button, quiet, words};
 use super::form_rows::{error, note, pressed, ringed};
 use super::keep_draft::question;
 use super::local_time;
-use super::rule_sheet::{WIDTH, part};
+use super::rule_sheet::{self, WIDTH};
 use super::skill_calls::{FORM, MENU, SkillWork, leave};
 use super::skill_words;
 use super::skill_form::{Doing, Field, Of, Part, Read, SkillSheet};
@@ -38,24 +38,16 @@ struct Page<'a> {
     locked: bool,
 }
 
-/// Draws the sheet on screen. `phone` is a phone's width.
-pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<f32>, layer: &mut Vec<El>) {
+/// Draws the sheet on screen. `phone` is the window on a phone.
+pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, layer: &mut Vec<El>) {
     let Some(sheet) = s.shown_skill_sheet() else { return };
     let Some(m) = s.crew.members.iter().find(|m| m.id == sheet.member) else { return };
     let touch = phone.is_some();
     let page = Page { s, t, m, sheet, touch, locked: s.skills_locked() };
-    let rail = if s.layout.record.rail_expanded { s.layout.record.rail_width as f32 } else { ui::shell::COLLAPSED_RAIL };
-    let mut out = Sheet::new("crew-skill-sheet", page.title())
-        .pane(phone.unwrap_or(WIDTH))
-        .touch(touch)
-        .page(if touch { 0.0 } else { rail }, ui::shell::TOP_ROW);
-    for part in page.body() {
-        out = out.child(part);
+    match phone {
+        Some(window) => page.at_the_bottom(window, layer),
+        None => page.at_the_side(layer),
     }
-    if let Some(foot) = page.foot() {
-        out = out.footer(foot);
-    }
-    out.open(true).on_close(leave).build(t, layer);
     page.menu(layer);
     question(s, t, &FORM, touch, layer);
 }
@@ -82,6 +74,70 @@ fn strange(line: &str) -> bool {
 }
 
 impl Page<'_> {
+    fn at_the_side(&self, layer: &mut Vec<El>) {
+        let shell = &self.s.layout.record;
+        let rail = if shell.rail_expanded { shell.rail_width as f32 } else { ui::shell::COLLAPSED_RAIL };
+        let mut out = Sheet::new("crew-skill-sheet", self.title()).pane(WIDTH).page(rail, ui::shell::TOP_ROW);
+        for part in self.body() {
+            out = out.child(part);
+        }
+        if let Some(foot) = self.foot() {
+            out = out.footer(foot);
+        }
+        out.open(true).on_close(leave).build(self.t, layer);
+    }
+
+    /// As "New routine" is on a phone.
+    fn at_the_bottom(&self, window: (f32, f32), layer: &mut Vec<El>) {
+        // One that has to be read first is as tall before its words are there as with them.
+        let steady = matches!(self.sheet.of, Of::Skill(_));
+        let fills = |part: El| if steady { part.grow(1.0) } else { part };
+        let form = fills(col().key("crew-skill-form"))
+            .w_full()
+            .shrink()
+            .min_h(0.0)
+            .gap(24.0)
+            .px(28.0)
+            .pt(4.0)
+            .pb(16.0)
+            .scroll(ScrollSpec { stick_bottom: false })
+            .children(self.body())
+            .thin_bar(self.t);
+        // Under the form, not in it: a long one scrolls and these stay in reach.
+        let foot = self.foot().map(|foot| {
+            let rule = el().h(0.5).w_full().fill(self.t.colors.border).a11y_hidden();
+            [rule, foot.px(28.0).pt(12.0)]
+        });
+        let sheet = MobileSheet::new("crew-skill-sheet", self.title()).open(true).fill().close_button();
+        let sheet = if steady { sheet.height(window.1 * 0.85) } else { sheet };
+        sheet
+            .child(fills(col()).w_full().shrink().min_h(0.0).child(form).children(foot.into_iter().flatten()))
+            .on_close(leave)
+            .build(self.t, window, layer);
+    }
+
+    /// A part of the sheet. A side sheet has a line under each, and a phone more room between them.
+    fn part(&self, key: &str) -> El {
+        if self.touch { col().key(key.to_owned()).w_full().gap(8.0) } else { rule_sheet::part(self.t, key) }
+    }
+
+    /// A small button with a picture, as big as a finger on a phone.
+    fn icon_button(&self, glyph: &'static rune::Icon, label: String, key: String, press: impl Fn(&mut State) + 'static) -> El {
+        let busy = self.sheet.busy();
+        let out = Button::icon_only(glyph, label, if self.touch { ButtonSize::IconLg } else { ButtonSize::IconXs })
+            .variant(ButtonVariant::Ghost)
+            .rest_ink(self.t.colors.muted_foreground)
+            .disabled(busy)
+            .build(self.t)
+            .key(key);
+        pressed(if self.touch { out } else { out.min_w(28.0).min_h(28.0) }, busy, press)
+    }
+
+    /// The buttons of the foot that stand beside each other. On a phone they fill it.
+    fn filled(&self, buttons: Vec<El>) -> Vec<El> {
+        if self.touch { buttons.into_iter().map(|button| button.grow(1.0)).collect() } else { buttons }
+    }
+
     fn title(&self) -> String {
         let name = &self.m.name;
         match &self.sheet.of {
@@ -126,7 +182,7 @@ impl Page<'_> {
                 (None, Of::Offer(id)) => self.s.crew_ui.skills.list.offer(&self.m.id, id).map(|offer| &offer.text),
                 (None, _) => None,
             };
-            out.extend(read.map(|read| part(self.t, "crew-skill-words").child(self.reading(read))));
+            out.extend(read.map(|read| self.part("crew-skill-words").child(self.reading(read))));
         } else {
             out.push(self.fields());
         }
@@ -136,7 +192,7 @@ impl Page<'_> {
 
     /// The skill is on its way, or did not come.
     fn unread(&self) -> El {
-        let out = part(self.t, "crew-skill-unread");
+        let out = self.part("crew-skill-unread");
         if self.sheet.read != Read::Failed {
             return out.child(self.quiet("Loading the skill\u{2026}").role("status"));
         }
@@ -148,7 +204,7 @@ impl Page<'_> {
 
     /// What a teammate wants to keep: why, and what would be another line than now.
     fn offered(&self, offer: &CrewSkillOffer) -> El {
-        let mut out = part(self.t, "crew-skill-offer").children(self.origin(&offer.id, &offer.from));
+        let mut out = self.part("crew-skill-offer").children(self.origin(&offer.id, &offer.from));
         out = out.children(self.because(offer.because.as_deref()));
         let why = skill_words::why_asked(self.s, &self.m.id, offer).into_iter().enumerate();
         out = out.children(why.map(|(n, why)| self.quiet(why).key(format!("crew-skill-why-{n}"))).collect::<Vec<_>>());
@@ -183,7 +239,7 @@ impl Page<'_> {
         let c = &self.t.colors;
         let name = &self.m.name;
         let title = text("Its file was changed on your computer").font(words(self.touch, 500.0)).color(c.foreground).wrap();
-        let mut out = part(self.t, "crew-skill-file").items_start().child(title);
+        let mut out = self.part("crew-skill-file").items_start().child(title);
         out = match &detail.file_text {
             Some(now) => out
                 .child(self.quiet(format!("{name} still follows the words below. The file says this now:")))
@@ -223,7 +279,7 @@ impl Page<'_> {
         };
         let everywhere = (!self.locked)
             .then(|| self.button("crew-skill-everywhere", "Use everywhere", ButtonVariant::Secondary, State::use_skill_everywhere));
-        Some(part(self.t, "crew-skill-only-in").items_start().child(self.quiet(words)).children(everywhere))
+        Some(self.part("crew-skill-only-in").items_start().child(self.quiet(words)).children(everywhere))
     }
 
     fn fields(&self) -> El {
@@ -231,7 +287,7 @@ impl Page<'_> {
         let sheet = self.sheet;
         let mine = [Part::Steps, Part::LookOut].iter().any(|part| sheet.part(*part).iter().any(|line| sheet.mine(line)));
         let help = mine.then(|| format!("{name} never changes a line marked You without asking."));
-        part(self.t, "crew-skill-fields")
+        self.part("crew-skill-fields")
             .gap(16.0)
             .child(self.labelled("Name", Field::Name, "Monthly invoices"))
             .child(self.labelled(&format!("When does {name} use it?"), Field::When, "The month ends and the invoices go out"))
@@ -325,15 +381,8 @@ impl Page<'_> {
         let there = !edit.text.trim().is_empty();
         let side = if touch { 44.0 } else { 28.0 };
         let lead = lead(t, touch, (part == Part::Steps).then_some(n), self.sheet.mine(edit)).pt(if touch { 12.0 } else { 11.0 });
-        let out = Button::icon_only(&i::X, format!("Take out \u{201c}{}\u{201d}", edit.text.trim()), ButtonSize::IconXs)
-            .variant(ButtonVariant::Ghost)
-            .rest_ink(t.colors.muted_foreground)
-            .disabled(self.sheet.busy())
-            .build(t)
-            .key(format!("{}-out", Field::Line(part, n).key()))
-            .min_w(side)
-            .min_h(side);
-        let out = pressed(out, self.sheet.busy(), move |s| {
+        let called = format!("Take out \u{201c}{}\u{201d}", edit.text.trim());
+        let out = self.icon_button(&i::X, called, format!("{}-out", Field::Line(part, n).key()), move |s| {
             if let Some(sheet) = s.crew_ui.skill_work.sheet(id) {
                 sheet.remove(part, n);
             }
@@ -356,7 +405,7 @@ impl Page<'_> {
             }
             None => self.origin(&skill.id, &skill.from),
         };
-        let out = part(self.t, "crew-skill-about").children(from).child(self.quiet(skill_words::first_big(&skill_words::used(skill, now))).key("crew-skill-used"));
+        let out = self.part("crew-skill-about").children(from).child(self.quiet(skill_words::first_big(&skill_words::used(skill, now))).key("crew-skill-used"));
         Some(out.children(self.because(detail.because.as_deref())))
     }
 
@@ -403,7 +452,7 @@ impl Page<'_> {
         let version = |(n, version): (usize, &troupe_protocol::ws::CrewSkillVersion)| {
             let when = text(format!("Before {}", local_time::since(version.until as i64, now)));
             let when = when.font(words(self.touch, 500.0)).color(self.t.colors.foreground).role("heading");
-            let mut out = part(self.t, &format!("crew-skill-version-{n}")).gap(12.0).items_start().child(when).child(self.reading(&version.text));
+            let mut out = self.part(&format!("crew-skill-version-{n}")).gap(12.0).items_start().child(when).child(self.reading(&version.text));
             if !self.locked {
                 out = out.child(self.button(&format!("crew-skill-use-{n}"), "Use this one", ButtonVariant::Secondary, move |s| s.use_skill_version(n)));
             }
@@ -421,7 +470,7 @@ impl Page<'_> {
         let foot = || col().key(FOOT).w_full().gap(8.0);
         if sheet.versions {
             let back = self.button("crew-skill-versions-back", "Back to the skill", ButtonVariant::Ghost, leave);
-            return Some(foot().items_start().child(back));
+            return Some(if self.touch { foot().child(back.w_full()) } else { foot().items_start().child(back) });
         }
         let deleted = sheet.deleted.then(|| note(self.t, "This skill was deleted meanwhile. Save adds it again.", self.touch));
         let fault = sheet.fault.as_ref().map(|fault| {
@@ -433,7 +482,7 @@ impl Page<'_> {
             row().w_full().gap(8.0).items_center().child(why).children(open)
         });
         let out = foot().children(deleted).children(fault);
-        Some(if sheet.newer.is_some() { out.children(self.newer()) } else { out.child(self.buttons()) })
+        Some(out.children(if sheet.newer.is_some() { Vec::from(self.newer()) } else { self.buttons() }))
     }
 
     /// The skill has other words since the sheet was opened.
@@ -445,16 +494,18 @@ impl Page<'_> {
         let words = if by_them { format!("{} changed this skill meanwhile.", self.m.name) } else { "This skill was changed meanwhile.".to_owned() };
         let theirs = self.button("crew-skill-newer", "Show the new one", ButtonVariant::Secondary, |s| s.settle_newer_skill(false));
         let mine = self.button("crew-skill-mine-stays", "Keep mine", ButtonVariant::Secondary, |s| s.settle_newer_skill(true));
-        [note(self.t, &words, self.touch).key("crew-skill-changed").role("alert"), row().w_full().gap(8.0).flex_wrap().child(theirs).child(mine)]
+        [note(self.t, &words, self.touch).key("crew-skill-changed").role("alert"), row().w_full().gap(8.0).flex_wrap().children(self.filled(vec![theirs, mine]))]
     }
 
-    fn buttons(&self) -> El {
+    /// On a phone the main button fills the row, and "No thanks" has one of its own.
+    fn buttons(&self) -> Vec<El> {
         let sheet = self.sheet;
         let line = row().w_full().gap(8.0).items_center();
         let label = |doing: Doing, label: &'static str| if sheet.doing == Some(doing) { "Saving\u{2026}" } else { label };
         let primary = |key: &str, label: &str| {
             let busy = sheet.busy();
             let out = button(self.t, key, label, ButtonVariant::Default, busy, self.touch);
+            let out = if self.touch { out.grow(1.0) } else { out };
             if busy { out } else { out.on_press(|s: &mut State, tx: &mut Tx| save(s, tx)) }
         };
         match &sheet.of {
@@ -463,24 +514,17 @@ impl Page<'_> {
                 if !sheet.busy() && offer.is_none_or(|offer| offer.state != CrewSkillOfferState::Open) {
                     // A refused answer has said it already.
                     let said = sheet.fault.is_none().then(|| self.quiet("This suggestion isn't open any more.").role("status"));
-                    return line.children(said);
+                    return vec![line.children(said)];
                 }
                 let no = self.button("crew-skill-refuse", "No thanks", ButtonVariant::Ghost, |s| s.answer_skill_offer(false));
-                line.child(primary("crew-skill-keep", label(Doing::Keep, "Keep it"))).child(no)
+                let keep = line.child(primary("crew-skill-keep", label(Doing::Keep, "Keep it")));
+                if self.touch { vec![keep, no.w_full()] } else { vec![keep.child(no)] }
             }
-            Of::New => line.child(primary("crew-skill-save", label(Doing::Save, "Save"))),
+            Of::New => vec![line.child(primary("crew-skill-save", label(Doing::Save, "Save")))],
             Of::Skill(_) => {
-                let side = if self.touch { 44.0 } else { 28.0 };
-                let more = Button::icon_only(&i::MORE_HORIZONTAL, "More for this skill", ButtonSize::IconXs)
-                    .variant(ButtonVariant::Ghost)
-                    .rest_ink(self.t.colors.muted_foreground)
-                    .disabled(sheet.busy())
-                    .build(self.t)
-                    .key("crew-skill-more")
-                    .min_w(side)
-                    .min_h(side);
-                let more = pressed(more, sheet.busy(), |s| s.overlays.open(MENU));
-                line.child(primary("crew-skill-save", label(Doing::Save, "Save"))).child(el().grow(1.0)).child(more)
+                let more = self.icon_button(&i::MORE_HORIZONTAL, "More for this skill".to_owned(), "crew-skill-more".to_owned(), |s| s.overlays.open(MENU));
+                let save = primary("crew-skill-save", label(Doing::Save, "Save"));
+                vec![if self.touch { line.child(more).child(save) } else { line.child(save).child(el().grow(1.0)).child(more) }]
             }
         }
     }
@@ -495,7 +539,7 @@ impl Page<'_> {
             .name("Skill")
             .touch(self.touch)
             .open(true)
-            .placement(Placement::TopEnd)
+            .placement(if self.touch { Placement::TopStart } else { Placement::TopEnd })
             .on_close(|s: &mut State| s.close(MENU));
         if !detail.earlier.is_empty() {
             let mut item = MenuItem::new("Earlier versions");

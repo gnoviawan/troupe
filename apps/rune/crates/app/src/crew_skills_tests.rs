@@ -10,6 +10,7 @@ use troupe_protocol::ws::{WsError, WsWatchName};
 use crate::crew_groups_tests::{disabled, live, says, tells};
 use crate::crew_routines_tests::{answer, calls};
 use crate::sync::CLOSED;
+use crate::crew_skill_sheet_tests::sheet_open;
 use crate::tests::{present, runtime_with, tap};
 use crate::{State, crew};
 use crate::crew::{skill_frame as frame, skill_invoices as invoices, skill_row};
@@ -83,7 +84,7 @@ fn a_switch_moves_when_the_host_did_it() {
     tap(&mut rt, "crew-skill-switch-invoices");
     let sent = calls(&rt.state, SET);
     assert_eq!(sent[0].1, json!({"memberId": "bima", "skillId": "invoices", "on": false}));
-    assert!(!present(&rt, "crew-skill-sheet-dialog"), "the switch does not open the skill");
+    assert!(!sheet_open(&rt), "the switch does not open the skill");
     assert!(disabled(&rt, "crew-skill-switch-invoices"));
     tap(&mut rt, "crew-skill-switch-invoices");
     assert_eq!(calls(&rt.state, SET).len(), 1, "one press, one request");

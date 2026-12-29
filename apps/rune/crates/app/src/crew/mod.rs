@@ -342,7 +342,7 @@ pub use skill_scenes::{
     sheet_view_only_scene as skill_sheet_view_only_scene,
 };
 #[cfg(test)]
-pub(crate) use skill_scenes::{detail as skill_detail, frame as skill_frame, invoices as skill_invoices, offer as skill_offer, skill as skill_row, words as skill_words};
+pub(crate) use skill_scenes::{detail as skill_detail, frame as skill_frame, heard_invoices as skill_heard, invoices as skill_invoices, offer as skill_offer, skill as skill_row, words as skill_words};
 mod skill_sheet;
 mod skill_words;
 mod skill_steps;
