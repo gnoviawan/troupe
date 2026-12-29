@@ -198,7 +198,7 @@ impl RoomsEngine {
         if !files.block.is_empty() {
             content.push_str(&format!("\n{}", files.block));
         }
-        let from_phone = self.from_phone(turn).map_err(|error| {
+        let from_phone = self.written_on_phone(turn).map_err(|error| {
             log::warn!(
                 "[crew-rooms] where turn {} was written is not known: {error}",
                 turn.id
