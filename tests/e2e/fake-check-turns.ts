@@ -44,8 +44,6 @@ export interface CheckWire {
   update: (update: Fields) => void
   /** Sends `session/request_permission` and gives the option that was picked. */
   ask: (params: Fields) => Promise<string | null>
-  /** Sends `_session/question` and gives the answers, null when there are none. */
-  question: (params: Fields) => Promise<string[] | null>
   callApp: (app: string, tool: string, args: Fields) => Promise<JsonValue>
   callHost: (tool: string, args: Fields) => Promise<JsonValue>
 }
@@ -176,7 +174,7 @@ export function checkTurn(text: string, whole: string, asksLike: AsksLike): Chec
 let calls = 0
 
 /** The words of an MCP answer, and whether it is one of a call that failed. */
-function answerOf(result: JsonValue): { words: string; failed: boolean } {
+export function answerOf(result: JsonValue): { words: string; failed: boolean } {
   const fields =
     result !== null && typeof result === 'object' && !Array.isArray(result) ? result : {}
   const content = Array.isArray(fields.content) ? fields.content : []

@@ -33,6 +33,7 @@ import {
   log,
   openHire,
   poll,
+  pollCount,
   pollGone,
   pollWithin,
   resizeWindow,
@@ -41,6 +42,7 @@ import {
   snapSettled,
   snapStill,
   step,
+  TURN_END,
   tree,
   type,
   typeInto,
@@ -312,12 +314,35 @@ async function offFor(what, minutes, meanwhile) {
 
 // The parts.
 
-const hire = async (name) => {
+const hire = async (name, runsOn) => {
   await openHire()
-  await fillHireForm(name)
+  await fillHireForm(name, runsOn)
   await clickKey('crew-hire-save')
   await poll(`${name} in the crew rail`, { key: `crew-member-${name.toLowerCase()}` }, 20_000)
   await firstTurn(name)
+}
+
+/** Lets `names` use the app Mail, and leaves its sheet open. */
+async function giveMail(...names) {
+  await clickKey('crew-settings')
+  await clickKey('crew-settings-nav-apps')
+  await clickKey('crew-app-mail')
+  for (const name of names) {
+    const toggle = `crew-app-member-${name.toLowerCase()}-switch`
+    await stands(`the switch for ${name}`, { key: toggle }, 15_000)
+    await clickKey(toggle)
+    await pollWithin(
+      `${name} on the card behind the sheet`,
+      { key: 'crew-app-mail' },
+      { contains: name },
+      15_000
+    )
+  }
+}
+
+async function closeSheet() {
+  await keyPress('Escape')
+  await pollGone('the sheet', { key: 'crew-app-sheet-dialog' }, 10_000)
 }
 
 async function group(name, id, keepsToItself) {
@@ -345,24 +370,9 @@ async function setUp() {
     await toCrew()
     await hire('Ana')
     await hire('Bo')
-    await clickKey('crew-settings')
-    await clickKey('crew-settings-nav-apps')
-    await clickKey('crew-app-mail')
-    for (const member of ['ana', 'bo']) {
-      const toggle = `crew-app-member-${member}-switch`
-      await stands(`the switch for ${member}`, { key: toggle }, 15_000)
-      await clickKey(toggle)
-      const name = member === 'ana' ? 'Ana' : 'Bo'
-      await pollWithin(
-        `${name} on the card behind the sheet`,
-        { key: 'crew-app-mail' },
-        { contains: name },
-        15_000
-      )
-    }
+    await giveMail('Ana', 'Bo')
     const shot = await snapSettled('both-have-mail')
-    await keyPress('Escape')
-    await pollGone('the sheet', { key: 'crew-app-sheet-dialog' }, 10_000)
+    await closeSheet()
     return shot
   })
 
@@ -480,6 +490,14 @@ async function question() {
 }
 
 async function mail() {
+  await step('write the address of the roaster in Troupe', async () => {
+    // A new address has no Send on the phone, also when it was typed there.
+    const base = await openChat('ana')
+    await sendComposer(base, `We buy our beans from ${RIGHT}`)
+    await pollCount('the end of her turn', TURN_END, 2, 60_000)
+    return await snapStill('address-in-troupe')
+  })
+
   await both('allow a mail on the phone, and see it go out once as it stood there', async () => {
     await openChat('ana')
     const count = sent('mail').length
@@ -685,7 +703,7 @@ async function groups() {
     has(crew, 'Ana', 'Bo', 'Front desk')
     hasNot(crew, 'Payroll')
     await clickKey('crew-rail-group-payroll')
-    await poll('the page of Payroll', { key: 'crew-group-field' }, 20_000)
+    await poll('Payroll with nothing in it', { contains: 'Say what you need.' }, 20_000)
     if (await countElements({ contains: 'what is new in the shop?' }))
       throw new Error('the message is in Payroll')
     return await snapStill('payroll-has-nothing')
@@ -700,6 +718,28 @@ async function groups() {
     }
     same('what was said there', await talkOf(talk), [])
     return 'It left, and said nothing.'
+  })
+}
+
+async function anotherAi() {
+  await both('allow a mail of Cy, whose AI asks in another way', async () => {
+    await toCrew()
+    await hire('Cy', 'Fake Second')
+    await giveMail('Cy')
+    await closeSheet()
+    await openChat('cy')
+    const count = sent('mail').length
+    const what = '2 kg of Toraja'
+    await writes(`Cy, send our order for ${what}`)
+    const asks = await hears('request', asksWith(what))
+    same('its buttons', words(asks.buttons), ['Send', "Don't send"])
+    has(asks, 'Cy\n', ...Object.values(order(what)))
+    await stands('the card in Troupe', { keyPrefix: SEND }, 20_000)
+    const card = await snapStill('cy-asks')
+    await presses(asks, 'Send')
+    same('what went out', await wasSent(count + 1), order(what))
+    await hears('that it is out', `The order for ${what} is out.`)
+    return card
   })
 }
 
@@ -939,6 +979,7 @@ async function journey() {
   await part('no yes there', noYesThere)
   await part('without asking', withoutAsking)
   await part('groups', groups)
+  await part('another AI', anotherAi)
   await part('until it is done', untilDone)
   await part('the computer was off', wasOff)
   await part('another computer', anotherComputer)

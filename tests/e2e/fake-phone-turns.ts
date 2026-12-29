@@ -6,7 +6,7 @@
  * the phone reads as one. What it asks for with its own tools has the shapes of claude-agent-acp.
  */
 
-import type { CheckStep, CheckWire } from './fake-check-turns'
+import { answerOf, type CheckStep, type CheckWire } from './fake-check-turns'
 
 const NOT_DONE = 'All right, I left it as it is.'
 
@@ -58,18 +58,21 @@ const changes = (path: string, oldText: string, newText: string): CheckStep => (
     })
 })
 
-const asks = (question: string, options: string[], answered: (value: string) => string) => ({
+/** Asks with the host's own tool, as every AI does that has a question. */
+const asks = (question: string, options: string[], answered: (answer: string) => string) => ({
   no: 'Then I wait with that.',
   by: async (wire: CheckWire, say: (text: string) => void) => {
-    const values = await wire.question({
-      sessionId: wire.sessionId,
-      question,
-      options: options.map((label) => ({ value: label.toLowerCase(), label })),
-      allowFreeText: true
-    })
+    const { words, failed } = answerOf(
+      await wire.callHost('ask_user', { question, options: options.map((label) => ({ label })) })
+    )
     if (wire.isOver()) return 'over' as const
-    if (values === null) return 'no' as const
-    say(answered(values.join(', ')))
+    if (failed || !words.startsWith('{')) {
+      say(`CALL_FAILED=ask_user ${words}`)
+      return 'yes' as const
+    }
+    const { answers, free_text, cancelled } = JSON.parse(words)
+    if (cancelled) return 'no' as const
+    say(answered(free_text ?? answers.join(', ')))
     return 'yes' as const
   }
 })

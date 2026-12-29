@@ -295,8 +295,8 @@ async function main(): Promise<void> {
       process.exit(1)
     })
   })
-  // Keep the fixture process alive; the runner owns its lifetime.
-  await new Promise<void>(() => {})
+  // The runner owns its lifetime. While the server is off, nothing else keeps this process alive.
+  setInterval(() => {}, 60_000)
 }
 
 if (import.meta.main) {
