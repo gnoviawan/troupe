@@ -45,7 +45,7 @@ use rune::{PointerPress, TextEdit, Tx};
 
 pub use browser_mark::{BrowserTab, TabStop};
 pub use bulk_close::BulkClose;
-pub use chrome::tab_identity;
+pub use chrome::{open_tab_fill, tab_identity};
 use closing::ClosingTab;
 pub use chat_drag::ChatDrag;
 pub use dnd::{DropTarget, Geometry, Side, zone_at, zone_rect};

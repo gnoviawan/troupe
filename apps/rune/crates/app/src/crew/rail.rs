@@ -9,7 +9,7 @@ use theme::Tokens;
 use theme::icons as i;
 use ui::ThinBar as _;
 use ui::overlay::{Menu, MenuItem};
-use ui::shell::{self, COLLAPSED_RAIL, TOP_ROW};
+use ui::shell::{self, COLLAPSED_RAIL};
 use ui::type_::sans;
 
 use super::SWITCH_MENU;
@@ -214,7 +214,7 @@ fn header_with_mark(
 ) -> El {
     let clear = !collapsed && lights > 0.0;
     let mark = mark_button(s, t, layer, false);
-    let mut header = row().key("rail-header").w_full().h(TOP_ROW).items_center();
+    let mut header = shell::rail_header_row(t, toggle.is_some());
     if clear {
         header = header.child(
             el().key("rail-traffic-lights")

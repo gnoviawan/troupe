@@ -370,6 +370,13 @@ pub const TRAFFIC_LIGHT_GAP: f32 = 4.0;
 /// The mark's box after the traffic lights (`ShellBrandMark`, `size-7`).
 const MARK_BOX: f32 = 28.0;
 
+/// The empty row of a rail's header. With `line` it draws the top row's hairline, so the line runs
+/// on from the main area; the phone drawer has none.
+pub fn rail_header_row(t: &Tokens, line: bool) -> El {
+    let line = if line { 1.0 } else { 0.0 };
+    row().key("rail-header").w_full().h(TOP_ROW).items_center().border_sides([0.0, 0.0, line, 0.0], t.colors.border)
+}
+
 /// The rail's part of the top row: the Troupe mark centred on the icon column, drag space,
 /// then the collapse toggle 16 px from the edge (expanded only). `lights` is how far the macOS
 /// traffic lights reach from the window's left edge (0 elsewhere, in full screen, and while
@@ -378,14 +385,13 @@ const MARK_BOX: f32 = 28.0;
 ///
 /// A collapsed rail given a `toggle` (and no traffic lights over its header) shows the toggle in
 /// the mark's place, so the control that expands the rail stays in the rail.
+///
+/// The desktop rail (one with a `toggle`) draws the top row's hairline ([`rail_header_row`]).
 pub fn rail_header(t: &Tokens, collapsed: bool, toggle: Option<El>, lights: f32) -> El {
+    let line = toggle.is_some();
     let toggle = match toggle {
         Some(toggle) if collapsed && lights <= 0.0 => {
-            return row()
-                .key("rail-header")
-                .w_full()
-                .h(TOP_ROW)
-                .items_center()
+            return rail_header_row(t, line)
                 .child(row().key("rail-header-toggle").w(COLLAPSED_RAIL).h_full().center().child(toggle))
                 .child(el().grow(1.0).h_full().window_drag());
         }
@@ -397,7 +403,7 @@ pub fn rail_header(t: &Tokens, collapsed: bool, toggle: Option<El>, lights: f32)
             .color(t.colors.foreground)
             .label("Troupe"),
     );
-    let mut header = row().key("rail-header").w_full().h(TOP_ROW).items_center();
+    let mut header = rail_header_row(t, line);
     if clear {
         header = header.child(el().key("rail-traffic-lights").w(lights + TRAFFIC_LIGHT_GAP).h_full().window_drag());
     }

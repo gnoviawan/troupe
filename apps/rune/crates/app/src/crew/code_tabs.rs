@@ -655,7 +655,7 @@ pub(crate) fn view_name(s: &State, t: &'static Tokens) -> Option<El> {
             .gap(8.0)
             .items_center()
             .radius(8.0)
-            .fill(c.keycap_fill)
+            .fill(ui::workspace::open_tab_fill(t))
             .child(icon(mark, 14.0).color(c.muted_foreground).a11y_hidden())
             .child(
                 text(name.clone())
