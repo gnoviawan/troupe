@@ -175,6 +175,10 @@ impl AcpManager {
                         captured_driver.lock().push(serde_json::json!({"permission": outcome}));
                         let _ = reply.send(Ok(()));
                     }
+                    AcpCommand::AnswerQuestion { values, reply, .. } => {
+                        captured_driver.lock().push(serde_json::json!({"answer": values}));
+                        let _ = reply.send(Ok(()));
+                    }
                     AcpCommand::SendPrompt { session_id, content, turn_id, on_accept, accepted, reply } => {
                         captured_driver.lock().push(serde_json::json!({"prompt":content}));
                         driver.send_prompt(session_id, turn_id, on_accept, accepted, reply);

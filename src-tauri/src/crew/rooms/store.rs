@@ -25,6 +25,7 @@ mod elsewhere;
 pub use elsewhere::{AskedBy, Did, Elsewhere, MAX_QUOTED};
 mod files;
 pub use files::{FileCopy, GroupFile, Waits};
+mod from_phone;
 mod groups;
 mod hand_offs;
 pub use hand_offs::Ask;
@@ -45,7 +46,7 @@ pub use works::Works;
 
 use super::files::{RoomFile, RoomFiles};
 use super::model::{
-    chat_turn_id, Cause, End, Entry, Message, NewTurn, Target, Turn, TurnState, Wait,
+    chat_turn_id, Cause, End, Entry, Message, NewTurn, Target, Turn, TurnState, Via, Wait,
     MAX_REPLY_BYTES,
 };
 use crate::automation::model::wire_name;
@@ -228,6 +229,11 @@ ALTER TABLE entry ADD COLUMN work_id TEXT;
     r#"
 ALTER TABLE entry ADD COLUMN ran_on_json TEXT;
 "#,
+    // `via` is the messenger the person wrote a message in, `written_at` when.
+    r#"
+ALTER TABLE entry ADD COLUMN via TEXT;
+ALTER TABLE entry ADD COLUMN written_at INTEGER;
+"#,
 ];
 
 /// The `reason` of a turn that did not fail but began a new chat, see
@@ -295,6 +301,8 @@ pub struct Sent<'a> {
     /// The text only stands for the files.
     pub only_files: bool,
     pub command: Option<&'a str>,
+    /// Where it was written, if not in Troupe.
+    pub via: Option<Via<'a>>,
 }
 
 pub struct RoomStore {
@@ -342,6 +350,7 @@ impl RoomStore {
             files: &[],
             only_files: false,
             command,
+            via: None,
         };
         self.post_message(sent, targets, now)
     }
@@ -359,6 +368,7 @@ impl RoomStore {
             text,
             mentions,
             command,
+            via,
             ..
         } = sent;
         let db = self.db.lock();
@@ -372,8 +382,8 @@ impl RoomStore {
         let id = uuid::Uuid::new_v4().to_string();
         tx.execute(
             "INSERT INTO entry (id, rev, kind, group_id, request_id, text, mentions_json, created_at, command_id,
-                 posted_rev)
-             VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6, ?7, ?2)",
+                 posted_rev, via, written_at)
+             VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6, ?7, ?2, ?8, ?9)",
             params![
                 id,
                 next_rev(&tx)?,
@@ -381,7 +391,9 @@ impl RoomStore {
                 text,
                 Value::from(mentions.to_vec()).to_string(),
                 now,
-                command
+                command,
+                via.map(|via| via.messenger),
+                via.map(|via| via.written_at)
             ],
         )?;
         files::attach(&tx, group, &id, sent.files, sent.only_files)?;
@@ -845,6 +857,7 @@ fn read_entry(row: &Row<'_>) -> Result<Entry> {
             mentions: parse(row, "mentions_json")?.unwrap_or_default(),
             files: files::files_in(row)?,
             only_files: row.get("only_files")?,
+            via: row.get("via")?,
         }));
     }
     Ok(Entry::Turn(Box::new(read_turn_row(row)?)))

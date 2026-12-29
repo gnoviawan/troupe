@@ -590,6 +590,9 @@ impl State {
         // What is typed in its search stays, and so does what it offers to put back.
         let mut known = if kept { std::mem::take(&mut self.crew_ui.known) } else { Default::default() };
         known.relink();
+        // The key that is typed stays in its field.
+        let mut phone = if kept { std::mem::take(&mut self.crew_ui.phone) } else { Default::default() };
+        phone.relink();
         let mut routines = if kept {
             std::mem::take(&mut self.crew_ui.routines)
         } else {
@@ -644,6 +647,7 @@ impl State {
             memory,
             memory_undo,
             known,
+            phone,
             remembered,
             skills,
             skill_work,
@@ -1209,6 +1213,12 @@ impl State {
             Output::WatchDelta { watch: WsWatchName::Crew, scope, delta } if scope == model::crew_works::SCOPE => {
                 self.crew_works_watched(&delta, true);
             }
+            Output::WatchState { watch: WsWatchName::Crew, scope, state } if scope == model::crew_messenger::SCOPE => {
+                self.crew_phone_watched(&state, false);
+            }
+            Output::WatchDelta { watch: WsWatchName::Crew, scope, delta } if scope == model::crew_messenger::SCOPE => {
+                self.crew_phone_watched(&delta, true);
+            }
             Output::WatchState { watch: WsWatchName::Crew, scope, state }
             | Output::WatchDelta { watch: WsWatchName::Crew, scope, delta: state } => match scope.as_str() {
                 model::crew_routines::SCOPE => self.crew_routines_watched(&state),
@@ -1323,6 +1333,7 @@ impl State {
                         // An older host has none of this, and nothing is shown.
                         model::crew_remembered::SCOPE => {}
                         model::crew_works::SCOPE => self.crew_works_refused(&error),
+                        model::crew_messenger::SCOPE => self.crew_phone_refused(&error),
                         // Only the crew's own watch says that there is no crew.
                         scope if scope == crew_rooms::GROUPS_SCOPE || crew_rooms::scope_group(scope).is_some() => {
                             self.crew_room_refused(scope, &error);

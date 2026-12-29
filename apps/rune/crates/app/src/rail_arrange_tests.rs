@@ -546,3 +546,41 @@ fn which_rows_can_move_matches_the_move_plans() {
         assert_eq!((arrange.can_move_up, arrange.can_move_down), (plan(-1), plan(1)), "{}", chat.id);
     }
 }
+
+/// Both ways to open the menu of a row in the peek know where they were pressed.
+#[test]
+fn a_peek_rows_own_buttons_open_the_menu_without_pin_and_move() {
+    use crate::rail_peek_view::tests::rest_on;
+    for by_button in [true, false] {
+        let mut rt = with_shared_layout(3);
+        rt.update_if(|s, _| {
+            s.layout.record.rail_expanded = false;
+            true
+        });
+        rt.frame(0.1);
+        rest_on(&mut rt, "rail-chat-chat-0", 5.0);
+        rt.frame(0.3);
+        let row = "rail-peek-chat-chat-1";
+        let (x, y) = rt.find(row).expect("a row of the peek");
+        rt.pointer_move(x, y);
+        rt.frame(0.1);
+        if by_button {
+            let more = rt.elements().into_iter().find(|e| {
+                let mine = e.rect[1] <= y && y <= e.rect[1] + e.rect[3];
+                mine && !e.exiting && e.label.as_deref().is_some_and(|l| l.starts_with("More actions for"))
+            });
+            let more = more.expect("the row's More button");
+            let (x, y) = (more.rect[0] + more.rect[2] / 2.0, more.rect[1] + more.rect[3] / 2.0);
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+        } else {
+            rt.secondary_down(x, y);
+            rt.secondary_up(x, y);
+        }
+        rt.frame(0.1);
+        rt.frame(0.1);
+        assert!(menu_has(&rt, "Reload this chat"), "the menu is open, by button: {by_button}");
+        assert!(!menu_has(&rt, "Pin") && !menu_has(&rt, "Move up"), "by button: {by_button}");
+    }
+}

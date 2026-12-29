@@ -81,6 +81,7 @@ mod crew_addresses;
 mod crew_app_checks;
 mod crew_approvals;
 mod crew_initiative;
+mod crew_messenger;
 mod crew_offers;
 mod crew_rooms;
 mod crew_routines;

@@ -195,12 +195,13 @@ fn hand_offs(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
 
 fn send(rooms: &RoomsEngine, payload: &Value, command: Option<&str>) -> Result<Value, RoomError> {
     let parsed: SendPayload = parse(payload, "groupId, text, mentions, files?")?;
-    let entries = rooms.send_with(
+    let entries = rooms.send_via(
         &parsed.group_id,
         &parsed.text,
         &parsed.mentions,
         &parsed.files,
         command,
+        None,
     )?;
     Ok(json!({ "entries": entries }))
 }

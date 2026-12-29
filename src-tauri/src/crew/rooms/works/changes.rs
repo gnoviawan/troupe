@@ -9,7 +9,7 @@ use super::{send_works, Telling, TurnEnd, Work, ROUNDS_TO_PICK, UNANSWERED_MS};
 use crate::crew::place::Place;
 use crate::crew::rooms::model::RoomError;
 use crate::crew::rooms::store::Works;
-use crate::crew::rooms::RoomsEngine;
+use crate::crew::rooms::{began_on_phone, RoomsEngine};
 use crate::crew::store::now_ms;
 use crate::crew::CrewError;
 
@@ -138,6 +138,7 @@ impl RoomsEngine {
     ) -> Result<Option<Work>, WorkError> {
         let mut telling = Telling::Later;
         let mut is_answer = false;
+        let on_phone = began_on_phone(turn);
         let work = self.change_work(Works::Chat(chat), |works, now| {
             let at = works
                 .iter()
@@ -160,6 +161,11 @@ impl RoomsEngine {
                 let is_over = how != TurnEnd::NeedsYou;
                 if is_over {
                     work.ended_turn = Some(turn.to_string());
+                }
+                // Before the end takes both back.
+                let is_changed = work.wish.is_some() || work.is_asking();
+                if on_phone && is_changed && work.open_round.is_none() {
+                    work.changed_on_phone = Some((turn.to_string(), work.round_turns.len()));
                 }
                 let of_it = work.turn_over(how, now);
                 if is_over {

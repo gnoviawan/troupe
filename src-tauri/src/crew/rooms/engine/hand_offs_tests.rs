@@ -9,6 +9,8 @@ use crate::crew::rooms::store::Ask;
 
 #[path = "asking_tests.rs"]
 mod asking_tests;
+#[path = "from_phone_tests.rs"]
+mod from_phone_tests;
 #[path = "group_chats_tests.rs"]
 mod group_chats_tests;
 #[path = "moves_tests.rs"]

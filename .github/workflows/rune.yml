@@ -35,6 +35,7 @@ on:
       - 'scripts/rune/**'
       - 'scripts/ci/native-legs*'
       - 'scripts/ci/pr-base.sh'
+      - 'crates/troupe-crew-words/**'
       - 'crates/troupe-fuzzy/**'
       - 'tools/parity/vectors/**'
       # The TypeScript sources the store vectors pin (both manifests in
@@ -197,6 +198,7 @@ on:
       - 'scripts/rune/**'
       - 'scripts/ci/native-legs*'
       - 'scripts/ci/pr-base.sh'
+      - 'crates/troupe-crew-words/**'
       - 'crates/troupe-fuzzy/**'
       - 'crates/troupe-protocol/**'
       - 'crates/troupe-update/**'
@@ -327,7 +329,7 @@ jobs:
           while IFS= read -r -d '' file; do
             [ -n "$file" ] || continue
             case "$file" in
-              apps/rune/*|scripts/rune/*|crates/troupe-protocol/*|crates/troupe-update/*|crates/troupe-fuzzy/*|.github/workflows/rune.yml)
+              apps/rune/*|scripts/rune/*|crates/troupe-protocol/*|crates/troupe-update/*|crates/troupe-crew-words/*|crates/troupe-fuzzy/*|.github/workflows/rune.yml)
                 echo "rune code path: $file"
                 rune_code=true
                 ;;

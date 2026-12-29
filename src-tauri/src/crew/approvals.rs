@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::harmless::{is_plain_argument, known_tool, FileArguments, KnownTool};
+use super::harmless::{is_plain_argument, known_tool, only_reads, FileArguments, KnownTool};
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
 use super::tool_name::{bare_delete_verb, deletes, deletes_as, on_public_network, posts_as, posts_publicly, split, word_parts};
@@ -105,6 +105,10 @@ pub struct GuardContext {
     /// ([`began_alone`](super::rooms::began_alone)): only a rule counts, and
     /// only for what the host recognises as harmless.
     pub began_alone: bool,
+    /// The user wrote it on their phone
+    /// ([`began_on_phone`](super::rooms::began_on_phone)): no rule for a
+    /// command counts.
+    pub on_phone: bool,
     /// Every file the call names is in the folder of the chat, and none can
     /// allow commands or steer the member (`acp::session::tool_policy`).
     pub in_own_folder: bool,
@@ -208,6 +212,21 @@ impl GuardContext {
             Some(KnownTool::App) => !self.holds_unknown,
             None => false,
         }
+    }
+
+    /// Whether the call only reads: one file that it names, or what an app has.
+    pub(super) fn only_reads(&self, request: &ApprovalRequest) -> bool {
+        let tool_name = request.tool_name.as_deref().unwrap_or_default();
+        self.known && match known_tool(request.kind.as_deref(), tool_name, &self.actions) {
+            Some(KnownTool::File) => self.file == FileArguments::OneFile && request.kind.as_deref() == Some("read"),
+            Some(KnownTool::App) => only_reads(tool_name, &self.actions),
+            None => false,
+        }
+    }
+
+    /// Whether the arguments choose what the tool does, whatever they say.
+    pub(super) fn names_action(&self) -> bool {
+        self.names_action
     }
 
     fn posts(&self, tool_name: &str) -> bool {
@@ -484,6 +503,15 @@ fn rule_for(crew: &mut CrewState, request: &ApprovalRequest, label: &str, device
     Ok(crew.rules.len() - 1)
 }
 
+/// Whether `request` is to run a command on this computer, with the agent's own
+/// tool or one of an app.
+pub(super) fn runs_commands(request: &ApprovalRequest) -> bool {
+    const WORDS: [&str; 9] = ["bash", "shell", "command", "commands", "cmd", "exec", "terminal", "powershell", "script"];
+    let is_own = request.mcp_server.is_none() && request.kind.as_deref() == Some("execute");
+    let name = request.tool_name.as_deref().unwrap_or_default();
+    is_own || word_parts(name).iter().any(|word| WORDS.contains(&word.as_str()))
+}
+
 /// The answer that lets `request` of `member` through and the rule it is by,
 /// `None` for the member's own setting. Nothing when the user is to be asked.
 pub(super) fn allowed_by(rules: &[ApprovalRule], member: &CrewMember, request: &mut ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry], asks_first: bool) -> Option<(String, Option<String>)> {
@@ -496,7 +524,9 @@ pub(super) fn allowed_by(rules: &[ApprovalRule], member: &CrewMember, request: &
     // `other` says nothing about what the tool does: only a rule made for that
     // exact kind, or AllowAll, covers it.
     let other = request.kind.as_deref() == Some("other");
+    let no_rule = context.on_phone && runs_commands(request);
     let rule = rules.iter()
+        .filter(|_| !no_rule)
         .find(|r| r.matches(request) && (!other || r.matcher.kind.as_deref() == Some("other")))
         .map(|r| r.id.clone());
     if rule.is_none() && !allow_all { return None; }

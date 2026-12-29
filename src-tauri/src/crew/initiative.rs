@@ -317,6 +317,8 @@ async fn reach_chat(
         said: None,
         max_wait: host.busy_wait,
         still_wanted: idea.body.by_member.then(|| still_acts(host, idea)),
+        from_phone: None,
+        on_taken: None,
     };
     let never = CancellationToken::new();
     let member = &idea.hire.member;

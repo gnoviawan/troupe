@@ -18,6 +18,7 @@ fn every_page_reads_back_from_its_address() {
         Place::Approvals,
         Place::Apps,
         Place::Initiative,
+        Place::YourPhone,
     ];
     for place in places {
         assert_eq!(Place::of(&place.hash()), Some(place.clone()), "{}", place.hash());

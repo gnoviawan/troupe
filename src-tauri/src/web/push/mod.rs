@@ -5,6 +5,7 @@ pub mod events;
 pub mod payload;
 pub mod dispatcher;
 pub mod lifecycle;
+pub(crate) mod phones;
 pub mod crypto;
 pub mod sender;
 pub mod vapid;

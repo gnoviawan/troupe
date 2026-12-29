@@ -43,8 +43,9 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             }
             scan_message(ctx, m);
             let steered = is_steered(m);
-            let inputs = ("user", stamp(ctx, s, *i), last, steered, Shown::of(ctx, s, &m.id));
-            cached_row(ctx, &r.key, inputs, || user(ctx, s, &m.id, &message_text(m), &m.blocks, last, steered))
+            let via = model::crew_via::of(m);
+            let inputs = ("user", stamp(ctx, s, *i), last, steered, via, Shown::of(ctx, s, &m.id));
+            cached_row(ctx, &r.key, inputs, || user(ctx, s, m, last, steered, via))
         }),
         RowKind::Reply { index, tail, turn } => messages.get(*index).map(|m| {
             scan_message(ctx, m);
@@ -329,7 +330,9 @@ pub(crate) fn is_steered(m: &model::acp::types::ChatMessage) -> bool {
 
 /// The user's turn: its attachments, then a tinted bubble at the end of the row,
 /// `max-w-[85%]`, with its actions.
-fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_json::Value], last: bool, steered: bool) -> El {
+fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: bool, via: Option<&'static str>) -> El {
+    let id = m.id.as_str();
+    let words = &message_text(m);
     // Edit keeps the raw token text, so the composer re-seeds with its chips inline.
     let edit = if words.is_empty() { Second::None } else { Second::Edit(words.to_owned()) };
     let copy = crate::composer::wire::copy_text(words);
@@ -359,11 +362,15 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
             text(STEERED_LABEL).key(format!("steered-{id}")).font(TEXT_XS).color(ctx.t.colors.muted_foreground).px(4.0),
         );
     }
-    content = content.children(media(ctx, id, blocks, Stands::Own));
+    content = content.children(media(ctx, id, &m.blocks, Stands::Own));
     if !words.is_empty() {
         content = content.child(bubble);
     }
-    let content = content.child(actions(ctx, id, copy, edit, last, sheet.clone()));
+    let bar = actions(ctx, id, copy, edit, last, sheet.clone());
+    let content = content.child(match via {
+        Some(via) => super::via::beside(ctx.t, ctx.phone, bar, via),
+        None => bar,
+    });
     let mut out = col().w_full().py(8.0).items_end().hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, true) {
         out = out.child(hint);

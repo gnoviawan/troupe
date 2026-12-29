@@ -118,6 +118,7 @@ fn only_the_members_own_rule_sends_the_user_to_the_members_setting() {
         AsksFor::Helper(None),
         AsksFor::Teammate("Nina".to_string()),
         AsksFor::Alone,
+        AsksFor::Phone,
         AsksFor::Unknown,
     ];
     for asks_for in of_others {

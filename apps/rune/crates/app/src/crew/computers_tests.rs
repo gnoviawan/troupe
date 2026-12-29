@@ -104,3 +104,29 @@ fn over_a_talk_it_is_one_line_with_one_button() {
         assert!(!again && other, "{size:?}");
     }
 }
+
+/// The pill that a chat has in Code lay over the person's message and said the same again.
+#[test]
+fn a_talk_says_only_once_that_its_computer_is_off() {
+    const PILL: &str = "chat-transport-crew-mia";
+    for size in [DESKTOP, PHONE] {
+        let mut s = scene(crew::computer_off_chat_scene);
+        s.lifecycle_tick(1.0);
+        assert_eq!(s.transport_pill_shown(), Some(true), "a chat in Code has it");
+        let rt = runtime_with(s, size);
+        assert!(present(&rt, "crew-computer-off") && !present(&rt, PILL), "{size:?}");
+
+        // In the first seconds the line is not there yet, and the pill does not come in its place.
+        let mut s = rt.state;
+        s.session.connection = Default::default();
+        assert!(!is_off(&s));
+        let rt = runtime_with(s, size);
+        assert!(!present(&rt, "crew-computer-off") && !present(&rt, PILL), "{size:?}");
+
+        // A link that is tried again says so, until the line does.
+        let mut s = rt.state;
+        s.session.status = Status::Reconnecting { tries: 1, delay_s: 1.0 };
+        s.now += 10.0;
+        assert!(present(&runtime_with(s, size), PILL), "{size:?}");
+    }
+}

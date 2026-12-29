@@ -430,7 +430,7 @@ fn dialog(
                     .px(16.0)
                     .pb(16.0)
                     .children(body)
-                    .child(row().w_full().gap(8.0).justify_end().child(cancel).child(start)),
+                    .child(row().key("crew-idea-edit-foot").w_full().gap(8.0).justify_end().child(cancel).child(start)),
             )
             .on_close(close)
             .build(t, window, layer),

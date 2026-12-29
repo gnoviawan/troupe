@@ -96,8 +96,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 219 request types, including Crew approvals, known addresses, routines, skills, group chats and taking a message back, hand-offs, initiative and per-device approve', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(219)
+  it('exports exactly 222 request types, including Crew approvals, known addresses, routines, skills, group chats and taking a message back, hand-offs, initiative, the messenger and per-device approve', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(222)
     const expected = [
       'connect.status',
       'connect.link',
@@ -267,6 +267,9 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'crew_turn_retry',
       'crew_turn_continue',
       'crew_work_answer',
+      'crew_messenger_connect',
+      'crew_messenger_set',
+      'crew_messenger_disconnect',
       'crew_handoffs',
       'crew_set_paused',
       'crew_member_open_chat',
@@ -644,6 +647,7 @@ describe('web-protocol.types — command classes (AD-5)', () => {
   it('keeps secret-bearing install and pairing commands out of the ledger', () => {
     expect(WS_COMMAND_CLASSES.commit_mcp_install).toEqual(['command', 'never'])
     expect(WS_COMMAND_CLASSES['pairing.create']).toEqual(['command', 'never'])
+    expect(WS_COMMAND_CLASSES.crew_messenger_connect).toEqual(['command', 'never'])
     expect(WS_COMMAND_CLASSES['devices.approve']).toEqual(['command', 'never'])
     expect(WS_COMMAND_CLASSES['devices.request_changes']).toEqual(['command', 'never'])
   })

@@ -111,6 +111,11 @@ impl WsRelaySink {
         self.forget_activity(sid);
     }
 
+    /// Whether something in `sid` ended that no surface has read.
+    pub(crate) fn has_unread(&self, sid: &str) -> bool {
+        self.chat_activity.get(sid).unread
+    }
+
     /// Whether `sid` asked the user something that has no answer yet.
     pub(crate) fn waits_for_user(&self, sid: &str) -> bool {
         let permission = self
@@ -163,4 +168,5 @@ fn announce_question(sid: &str) {
     if let Some(rooms) = crate::crew::rooms::installed() {
         rooms.question_changed(sid);
     }
+    crate::crew::messenger::look();
 }

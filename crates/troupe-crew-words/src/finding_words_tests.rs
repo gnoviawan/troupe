@@ -1,7 +1,7 @@
 use serde_json::{Map, json};
 
 use super::*;
-use crate::crew_requests::{AlwaysAsk, Support};
+use crate::requests::{AlwaysAsk, Support};
 
 /// A mail that `findings` were found in, as the computer sends it.
 fn request(findings: Value) -> ApprovalRequest {

@@ -9,6 +9,7 @@ on:
       - 'apps/rune/**'
       - 'scripts/rune/**'
       - 'src-tauri/src/crew/**'
+      - 'crates/troupe-crew-words/**'
       - 'tests/e2e/fake-longrun-agent.ts'
       - 'tests/e2e/fake-crew-turns.ts'
       - 'tests/e2e/fake-check-turns.ts'
@@ -51,7 +52,7 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: src-tauri/target/debug/troupe-server
-          key: linux-rune-crew-server-${{ hashFiles('src-tauri/**', 'crates/troupe-protocol/**') }}
+          key: linux-rune-crew-server-${{ hashFiles('src-tauri/**', 'crates/**') }}
 
       - name: Install Linux dependencies
         if: steps.compiled.outputs.cache-hit != 'true'

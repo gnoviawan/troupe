@@ -216,6 +216,38 @@ fn the_chats_own_copy_shows_who_gets_it_and_hides_what_is_secret() {
 }
 
 #[test]
+fn words_that_stand_for_something_else_do_not_tell_all() {
+    let tells = |title: &str, more: Value| {
+        let mut r = request(title, "mcp__gmail__send_email", Some("gmail"), "other");
+        r.preview = "[]".into();
+        let mut raw = json!({"to": "a@toko.id", "body": "Halo semua"});
+        let fields = raw.as_object_mut().expect("an object");
+        fields.extend(more.as_object().expect("an object").clone());
+        let words = r.words("Mia", Some(&call("", raw)));
+        assert_eq!(words.missing, Missing::Nothing, "the card says it once");
+        words.tell_all()
+    };
+    assert!(tells("Send the newsletter", json!({})));
+    assert!(tells(
+        "Send the newsletter",
+        json!({"options": {"copies": [1, 2]}})
+    ));
+    for hidden in [
+        json!({"apiKey": "abc"}),
+        json!({"options": [{"auth": {"access_token": "abc"}}]}),
+        json!({"attachments": ["/home/dina/prices.pdf"]}),
+        json!({"attachments": [{"filename": "a.pdf", "content": "JVBERi0"}]}),
+    ] {
+        assert!(!tells("Send the newsletter", hidden.clone()), "{hidden}");
+    }
+    assert!(!tells("Send the newsletter to all of the …", json!({})));
+    assert!(!tells("Send [redacted] to Budi", json!({})));
+    // Without the call at hand nothing says that this is all.
+    let r = request("Send it", "mcp__gmail__send_email", Some("gmail"), "other");
+    assert!(!r.words("Mia", None).tell_all());
+}
+
+#[test]
 fn the_ledgers_copy_says_what_it_leaves_out() {
     let mut r = request(
         "Send the reply",
@@ -381,11 +413,17 @@ fn the_rule_says_all_it_covers() {
         covers,
         "Covers every \"Send reply\" in Gmail, in your chat and in every group, whoever gets it and whatever it says. You can change this in About Mia."
     );
-    assert_eq!(brief, "Covers every \"Send reply\" in Gmail, in any chat or group, to anyone.");
+    assert_eq!(
+        brief,
+        "Covers every \"Send reply\" in Gmail, in any chat or group, to anyone."
+    );
     let (switch, covers, brief) = rule("Bash", None, "execute");
     assert_eq!(switch, "Let Mia run any command without asking");
     assert!(covers.starts_with("Covers every command Mia runs, in your chat and in every group."));
-    assert_eq!(brief, "Covers every command Mia runs, in any chat or group.");
+    assert_eq!(
+        brief,
+        "Covers every command Mia runs, in any chat or group."
+    );
     let (switch, covers, _) = rule("Edit", None, "edit");
     assert_eq!(switch, "Let Mia change any file without asking");
     assert!(

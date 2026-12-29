@@ -6,8 +6,8 @@ use std::ops::Range;
 
 use serde_json::Value;
 
-use crate::crew_request_words::Verb;
-use crate::crew_requests::{ApprovalRequest, Finding, FindingAbout, FindingKind};
+use crate::request_words::Verb;
+use crate::requests::{ApprovalRequest, Finding, FindingAbout, FindingKind};
 
 /// How many findings a card shows before the rest is one press away.
 pub const FIRST_CHECKS: usize = 3;
@@ -198,5 +198,5 @@ pub fn may_send(command: &str) -> bool {
 }
 
 #[cfg(test)]
-#[path = "crew_finding_words_tests.rs"]
+#[path = "finding_words_tests.rs"]
 mod tests;

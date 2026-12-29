@@ -62,9 +62,21 @@ pub(super) struct NameLine {
     pub copy: Option<El>,
 }
 
-/// Name, time, what follows it, and Copy at the end. As high with Copy as without.
+/// Name, time, what follows it, and Copy at the end. As high with Copy as without. What follows has
+/// only the room that is left, so it gives way first, from its end, and the name last.
 pub(super) fn name_line(look: Look, line: NameLine) -> El {
     let c = &look.t.colors;
+    let quiet = |words: String| text(words).font(look.small(400.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0);
+    let follows = (line.so_far.is_some() || line.after.is_some()).then(|| {
+        row()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(6.0)
+            .items_center()
+            .children(line.so_far.map(|so_far| quiet(so_far.to_owned()).key("so-far").shrink()))
+            .children(line.after.map(|after| quiet(after).grow(1.0)))
+    });
+    let is_full = follows.is_some();
     row()
         .key("header")
         .w_full()
@@ -73,13 +85,8 @@ pub(super) fn name_line(look: Look, line: NameLine) -> El {
         .items_center()
         .child(text(line.name).font(look.small(500.0)).color(c.foreground).single_line().truncate().shrink().min_w(0.0))
         .child(text(line.time).font(look.time()).color(c.muted_foreground).single_line().shrink_by(0.0))
-        .children(line.so_far.map(|so_far| {
-            text(so_far).key("so-far").font(look.small(400.0)).color(c.muted_foreground).single_line().shrink_by(0.0)
-        }))
-        .children(line.after.map(|after| {
-            text(after).font(look.small(400.0)).color(c.muted_foreground).single_line().truncate().shrink().min_w(0.0)
-        }))
-        .children(line.copy.map(|copy| row().grow(1.0).justify_end().child(copy)))
+        .children(follows)
+        .children(line.copy.map(|copy| if is_full { copy.shrink_by(0.0) } else { row().grow(1.0).justify_end().child(copy) }))
 }
 
 /// The face, the name and under it all that somebody did and said at once.
@@ -174,7 +181,8 @@ pub(super) fn held(look: Look, el: El, said: Said<'_>, reply: bool) -> El {
     el.on_secondary_press(move |s: &mut State, _: rune::PointerPress, _: &mut rune::Tx| s.open_message_sheet(sheet.clone()))
 }
 
-/// A person's message on the right, with Copy left of it. `column` is the width of the talk.
+/// A person's message on the right, with Copy left of it. `column` is the width of the talk. The
+/// narrowest phone has less room than the bubble may take, so it gives way.
 pub(super) fn bubble(look: Look, column: f32, copy: Option<El>, words: El) -> El {
     row()
         .w_full()
@@ -185,6 +193,8 @@ pub(super) fn bubble(look: Look, column: f32, copy: Option<El>, words: El) -> El
         .children(copy)
         .child(
             col()
+                .key("bubble")
+                .shrink()
                 .min_w(0.0)
                 .max_w(if look.phone { 300.0 } else { column * 0.75 })
                 .px(14.0)
@@ -196,16 +206,31 @@ pub(super) fn bubble(look: Look, column: f32, copy: Option<El>, words: El) -> El
 }
 
 /// A person's message: its pictures and files, and under them the words in their bubble. Without
-/// words there is no bubble.
-pub(super) fn written(look: Look, column: f32, files: Option<El>, copy: Option<El>, words: Option<El>) -> El {
-    let Some(files) = files else { return bubble(look, column, copy, words.unwrap_or_else(el)) };
-    // Three squares on a phone, four on a desktop.
-    let files = files.min_w(0.0).max_w(if look.phone { 304.0 } else { column * 0.75 });
+/// words there is no bubble. `via` is where it was written, when that was not here.
+pub(super) fn written(look: Look, column: f32, via: Option<&'static str>, files: Option<El>, copy: Option<El>, words: Option<El>) -> El {
+    let under = if via.is_some() { UNDER_VIA } else { 0.0 };
+    let via = via.map(|via| from_there(look, via));
+    let Some(files) = files else { return bubble(look, column, copy, words.unwrap_or_else(el)).children(via).pb(under) };
+    // Three squares on a phone, four on a desktop. The narrowest phone has two on a line.
+    let files = files.shrink().min_w(0.0).max_w(if look.phone { 304.0 } else { column * 0.75 });
     col()
         .w_full()
         .gap(8.0)
         .child(row().w_full().justify_end().child(files))
         .children(words.map(|words| bubble(look, column, copy, words)))
+        .children(via)
+        .pb(under)
+}
+
+/// What a message with "from Telegram" under it keeps free besides, so that the words are not on the
+/// next name.
+const UNDER_VIA: f32 = 8.0;
+
+/// "from Telegram", small, close under a person's message. It is as high as the space before the next
+/// row, and that begins below [`UNDER_VIA`].
+fn from_there(look: Look, via: &'static str) -> El {
+    let font = if look.phone { sans(13.0, 400.0, look.gap()) } else { sans(12.0, 400.0, look.gap()) };
+    text(via).key("via").font(font).color(look.t.colors.muted_foreground).single_line().pin(None, None, Some(14.0), Some(UNDER_VIA - look.gap()))
 }
 
 /// "Yesterday", between two days.

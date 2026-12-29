@@ -120,6 +120,7 @@ pub(crate) use code_chat::{member_card, member_face, member_speaker};
 pub(crate) use remembered::member_noted;
 pub(crate) mod computer;
 mod computers;
+pub(crate) use computers::told_over_talk;
 pub(crate) mod code_address;
 pub(crate) mod code_hire;
 mod code_hire_brain;
@@ -264,7 +265,17 @@ mod own_rules;
 mod page;
 pub(crate) mod page_swap;
 pub(crate) mod palette_rows;
+mod phone;
 mod phone_lists;
+mod phone_scenes;
+pub use phone_scenes::{
+    phone_blocked_scene, phone_disconnect_scene, phone_elsewhere_scene, phone_goes_on_scene, phone_hello_scene, phone_key_refused_scene,
+    phone_no_line_scene, phone_not_allowed_scene, phone_on_light_scene, phone_on_scene, phone_steps_light_scene, phone_steps_scene,
+    phone_turned_off_scene,
+    today_phone_broken_light_scene, today_phone_broken_scene,
+};
+mod phone_steps;
+mod phone_view;
 pub(crate) mod pause;
 mod paused_strip;
 mod pausing;
@@ -275,7 +286,7 @@ mod rail;
 mod rail_marks;
 mod rail_scenes;
 pub use rail_scenes::{
-    code_rail_folded_scene, code_rail_scene, computer_off_chat_scene, computer_off_light_scene, computer_off_scene, rail_folded_scene, rail_phone_scene,
+    code_rail_folded_scene, code_rail_scene, computer_off_chat_scene, computer_off_light_scene, computer_off_other_scene, computer_off_scene, rail_folded_scene, rail_phone_scene,
     rail_light_scene, rail_scene, switch_computers_scene,
 };
 mod ran_on;
@@ -438,6 +449,13 @@ pub use use_skill_scenes::{
     box_scene as box_skills_scene,
     box_written_scene as box_skills_written_scene, code_box_scene as code_box_skills_scene, code_group_box_scene as code_group_box_skills_scene,
     group_box_ask_scene, group_box_many_scene as group_box_skills_many_scene, group_box_scene as group_box_skills_scene,
+};
+mod via_scenes;
+#[cfg(test)]
+pub(crate) use via_scenes::FORWARDED;
+pub use via_scenes::{
+    approval_answered_there_light_scene, approval_answered_there_scene, chat_via_light_scene, chat_via_scene, code_chat_via_light_scene,
+    code_chat_via_scene, group_via_light_scene, group_via_scene,
 };
 mod waiting_row;
 mod work_scenes;

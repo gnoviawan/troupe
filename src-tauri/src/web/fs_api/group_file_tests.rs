@@ -65,6 +65,7 @@ impl Host {
                 files: std::slice::from_ref(&stored.file),
                 only_files: false,
                 command: None,
+                via: None,
             };
             store.post_message(sent, vec![], 1).unwrap();
         }

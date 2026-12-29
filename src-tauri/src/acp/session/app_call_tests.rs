@@ -142,6 +142,36 @@ fn a_request_for_a_call_nobody_can_name_is_no_command_and_was_not_read() {
     }
 }
 
+/// Every device shows what stands in the request, and a yes counts for that.
+#[test]
+fn a_request_gets_the_arguments_of_its_call_when_they_are_whole() {
+    let filled = |state: &DriverState, mut call: ToolCallUpdate| {
+        state.fill_in_arguments(CHAT, &mut call);
+        call.fields.raw_input
+    };
+    let mut state = DriverState::new();
+    report(&mut state, "tool_call", like_codex(mail()));
+    assert_eq!(filled(&state, sparse()), Some(mail()));
+    let own = json!({ "serverName": "My Mail" });
+    let mut says = sparse();
+    says.fields.raw_input = Some(own.clone());
+    assert_eq!(filled(&state, says), Some(own), "what it says itself stays");
+
+    // Too long to be kept whole. The check reads what there is of it, and
+    // nobody gets a part of a letter as all of it.
+    let mut long = mail();
+    long["body"] = json!("Twelve bags. ".repeat(30_000));
+    report(&mut state, "tool_call_update", like_codex(long));
+    assert!(state.crew_arguments(CHAT, &sparse()).arguments.is_some());
+    assert_eq!(filled(&state, sparse()), None);
+
+    // Of a command nobody knows whether the report had all of it.
+    let mut state = DriverState::new();
+    let command = json!({ "title": "ls", "kind": "execute", "rawInput": { "command": "ls" } });
+    report(&mut state, "tool_call", command);
+    assert_eq!(filled(&state, sparse()), None);
+}
+
 #[test]
 fn a_request_for_a_known_call_takes_nothing_from_it() {
     let mut state = DriverState::new();

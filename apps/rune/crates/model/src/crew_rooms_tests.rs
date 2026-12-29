@@ -494,3 +494,15 @@ fn a_picture_alone_has_no_words_of_the_persons() {
     room.newest(&json!({"entries": []}));
     assert!(!room.takes_files, "an older computer does not say so");
 }
+
+#[test]
+fn a_message_keeps_where_it_was_written() {
+    let from = |id: &str, seq: i64, via: Value| {
+        let mut row = message(id, seq);
+        row["via"] = via;
+        row
+    };
+    let room = room(&[message("m1", 1), from("m2", 2, json!("telegram")), from("m3", 3, json!({"kind": "telegram"}))]);
+    let kept: Vec<Option<&str>> = room.messages().iter().map(|m| m.via.as_deref()).collect();
+    assert_eq!(kept, [None, Some("telegram"), None], "a value nobody here can read loses no message");
+}

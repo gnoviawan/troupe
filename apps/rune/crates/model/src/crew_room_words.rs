@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+pub use troupe_crew_words::work_words::duration;
 use troupe_protocol::ws::CrewPlace;
 
 use crate::crew_rooms::{Cause, Turn, TurnState, Waiting, WaitsFor};
@@ -262,18 +263,6 @@ pub fn title(turn: &Turn) -> String {
     let title = turn.title.as_deref().map(str::trim).filter(|title| !title.is_empty());
     let ask = || turn.ask.as_deref().and_then(|ask| ask.lines().map(str::trim).find(|line| !line.is_empty()));
     title.or_else(ask).map_or_else(|| asked_words(turn), str::to_owned)
-}
-
-/// "1 s", "41 s", "2 min", "1 h 5 min". What took no time at all took a second.
-#[must_use]
-pub fn duration(ms: i64) -> String {
-    let secs = (ms.max(0) / 1000).max(1);
-    match (secs / 3600, secs / 60 % 60) {
-        (0, 0) => format!("{secs} s"),
-        (0, minutes) => format!("{minutes} min"),
-        (hours, 0) => format!("{hours} h"),
-        (hours, minutes) => format!("{hours} h {minutes} min"),
-    }
 }
 
 /// How long something goes on, once that is worth a word: nothing in the first 20 seconds, then in

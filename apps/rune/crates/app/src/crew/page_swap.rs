@@ -44,6 +44,7 @@ pub(crate) fn place(s: &State) -> String {
         CrewPage::Settings if s.crew_apps.page == SettingsPage::Initiative => {
             format!("settings initiative {loaded} {:?}", ui.initiative.list.status)
         }
+        CrewPage::Settings if s.crew_apps.page == SettingsPage::Phone => format!("settings phone {}", ui.phone.place()),
         CrewPage::Settings => format!("settings {:?} {:?}", s.crew_apps.page, s.crew_apps.tab),
         CrewPage::Member { id } if ui.about => about(s, id),
         CrewPage::Member { id } => {

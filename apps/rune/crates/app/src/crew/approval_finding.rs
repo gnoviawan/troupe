@@ -111,6 +111,7 @@ fn more(t: &'static Tokens, id: &str, rest: usize, phone: bool) -> El {
     let more = Button::new(format!("{rest} more to check"))
         .variant(ButtonVariant::Ghost)
         .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+        .trailing(icon(&i::CHEVRON_RIGHT, 14.0).color(t.colors.muted_foreground).a11y_hidden())
         .build(t)
         .key(format!("crew-approval-checks-more-{id}"));
     under_words(more, phone).on_press(move |s: &mut State| {

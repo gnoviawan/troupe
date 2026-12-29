@@ -651,6 +651,9 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_turn_retry` | command | Write access and `command_id`; `{turnId}` of a `failed` or `stopped` turn queues the same work again and returns `{turn}`. |
 | `crew_turn_continue` | command | Write access and `command_id`; `{turnId}` of a turn with `canContinue` lets the members hand off again after they reached the limit and returns the new `{turn}`. |
 | `crew_work_answer` | command | Write access and `command_id`; `{workId, rev, answer, rounds?}` (`CrewWorkAnswerPayload`) is a press on the card of a job that goes on until it is done and returns `{work}`. See [Work until it is done](#work-until-it-is-done). |
+| `crew_messenger_connect` | command, never replayed | Write access and a device that may approve; `{kind: "telegram", key?}` connects a messenger on the phone, or with the kept key makes a new code or takes the contact back. Returns `{messenger, code?}`. Neither the key nor the code is in the ledger. See [Writing with the crew from a messenger](#writing-with-the-crew-from-a-messenger). |
+| `crew_messenger_set` | idempotent | Write access; `{tells}` says whether the crew tells there what nobody asked for there. `tells: true` needs a device that may approve. Returns `{messenger}`. |
+| `crew_messenger_disconnect` | idempotent | Write access; `{}` ends the connection, takes the key and all that was kept out of the host and returns `{messenger, keyLeft?, goesOn?}`. |
 | `crew_handoffs` | read | `{memberId?, before?, limit?}` → `{turns}`: hand-offs and reached limits, in groups and outside them, newest first; `before` is epoch ms, `limit` is 1 to 100, default 50. |
 | `crew_set_paused` | idempotent | Payload `{ pausedUntil }` (epoch ms, or `null` to resume). Replies the new view. Every Crew change also reaches each `crew` watcher; a change to a read-only record is `CREW_READ_ONLY`, a failed write `CREW_WRITE_FAILED`. |
 | `crew_member_memory` | read | `{memberId}`: reads MEMORY.md afresh as `{notes:[{id,text,addedAt?,from?,onlyIn?}],file:"MEMORY.md",truncated}`. `addedAt` is Unix seconds. `from` (`CrewNoteFrom`) says who wrote the note as it is now, when and in which chat; it is left out when the host did not see it written, and by older hosts (see [What a member remembers](#what-a-member-remembers)). `onlyIn` has the groups that keep the note to themselves (see [Notes of a group that keeps to itself](#notes-of-a-group-that-keeps-to-itself)). Unmarked nonblank lines (including headings) are notes with a stable text-derived id and no timestamp. Ids are normalized in one pass over the file, so every id in the view is unique; a repeated marker or text-derived id receives the first free `<id>#<n>` suffix. Reads and injected memory are capped at 64 KiB; when the file is longer, `truncated` is true and the view and injection use its newest end. Bytes that are not UTF-8 read as replacement characters. Unknown members return `not_found`; unsafe files return `CREW_WRITE_FAILED`. |
@@ -800,7 +803,7 @@ A session log event has one of three delivery tiers (`tier_of` in `src-tauri/src
 | `acp:session_created` | session | Session log event (reliable). |
 | `acp:session_closed` | session | Session log event (reliable). `reason` is `killed`, `reaped`, `crashed` or `closed`. |
 | `acp:session_info_update` | session | Session log event (reliable). Carries the agent-supplied title and metadata. |
-| `acp:user_prompt` | session | Session log event (reliable). Host-authored record of an accepted prompt, `{agentId, sessionId, turnId, content, origin?, knows?}`. `origin` says what the host sent a crew member's turn for, see [What a turn is for](#what-a-turn-is-for). `knows` says what the turn told the member of its work in other chats, see [What a member knows from its other chats](#what-a-member-knows-from-its-other-chats). |
+| `acp:user_prompt` | session | Session log event (reliable). Host-authored record of an accepted prompt, `{agentId, sessionId, turnId, content, origin?, via?, knows?}`. `origin` says what the host sent a crew member's turn for, see [What a turn is for](#what-a-turn-is-for). `via` says that the person wrote it in a messenger, see [What reaches the crew](#what-reaches-the-crew). `knows` says what the turn told the member of its work in other chats, see [What a member knows from its other chats](#what-a-member-knows-from-its-other-chats). |
 | `acp:user_steer` | session | Session log event (reliable). Host-authored record of input the agent took into its running turn (`steer_prompt`), `{agentId, sessionId, turnId, steerId, content}`. Opens no turn. |
 | `acp:message_chunk` | session | Session log event (lossy). One streamed message or thought chunk. |
 | `acp:tool_call` | session | Session log event (reliable). A tool call the agent started. |
@@ -1046,7 +1049,7 @@ The `send_prompt` handler persists the prompt so a transport failure can never e
 1. verifies authoritative session ownership (`AcpManager::owns_session`) — rejects a cross-agent session id before any durable write;
 2. claims the turn by `turnId` (above);
 3. resolves the ephemeral flag (`AcpManager::is_ephemeral_session`) — backend-ephemeral utility sessions never get a `user_prompt` record (no durable history or sidebar row);
-4. starts the prompt on the driver with a one-shot accept hook: the driver thread runs it the moment it ACCEPTS the prompt, before the turn task exists, and the hook sequences + fans out the durable `user_prompt` (`WsRelaySink::record_user_prompt`; payload `{agentId, sessionId, turnId, content, origin?, knows?}`) — so it can never be delivered after a chunk of its own turn, and a prompt the driver rejects (`ACP_TURN_IN_PROGRESS`) leaves no `user_prompt`;
+4. starts the prompt on the driver with a one-shot accept hook: the driver thread runs it the moment it ACCEPTS the prompt, before the turn task exists, and the hook sequences + fans out the durable `user_prompt` (`WsRelaySink::record_user_prompt`; payload `{agentId, sessionId, turnId, content, origin?, via?, knows?}`) — so it can never be delivered after a chunk of its own turn, and a prompt the driver rejects (`ACP_TURN_IN_PROGRESS`) leaves no `user_prompt`;
 5. awaits the durable flush (`WsRelaySink::flush_prompt_record`) after acceptance; a flush failure is logged with session context only (never prompt content) and does not unwind the accepted turn.
 
 A reopened chat materializes the user bubble (from the durable `user_prompt` record) and derives the title, even for agents (e.g. OpenCode) that do not reliably send a live `session_info_update` title.
@@ -1086,6 +1089,7 @@ The agent of a member's chat keeps what it was told, so the host tells it only w
 | `<troupe-memory>` | `MEMORY.md`, how to save a note and what is worth one, which is less for a member that learns skills | The notes that were added and the ids of those that are gone, when that is shorter and says all of the change. Whole otherwise |
 | `<troupe-skills>` | The name of each skill that counts in this chat and when it is used, and how to follow and to save one. The part about saving only for a member that learns, and nothing at all when it has no skill and does not learn | Whole, when it changed |
 | `<troupe-place name="<group>">` | In a group's chat: the brief, the members, how to answer, the folder for its files | Whole, when it changed |
+| `<troupe-from-phone app="Telegram">` | In each turn the person wrote in a messenger: that they read the answer on their phone, that lines with `> ` are not their words, and that commands, money, posts and deleting wait for a screen of Troupe. When the message came late, also when it was written | Its name alone, and when it was written |
 
 A group's message still has its own `<troupe-group>` block before it, with what was said meanwhile.
 
@@ -1246,7 +1250,7 @@ Every session subscription holds a bounded channel (256 items, plus room for the
 
 The project list, the chat-history index, the agent roster, a project's file changes, shared store keys and a project's terminal set are state, not session logs. They reach a client through `watch` instead of `seq = 0` broadcasts, which a client could miss, receive twice or never receive on a socket without a session subscription.
 
-- `watch{watch, scope?}` with `watch` one of `projects`, `chat_history`, `agents`, `chat_activity`, `crew` (scope `""` for the crew itself, `requests`, `routines`, `initiative`, `remembered`, `skills`, `works`, `groups` or `group:<groupId>`), `fs` and `terminals` (scope = a project id) or `store` (scope = a store key: `shared/...`, or `device/<deviceId>/...` of the connection's own device; any other key is refused with `STORE_KEY_SCOPE`). The host queues one top-level frame `{"type":"watch","watch","scope","revision":{"hostEpoch","n":1},"reset":true,"state":...}` and then replies `{watch, scope, revision}`, so the client holds the state when the reply arrives. `unwatch{watch, scope?}` is idempotent. View-only connections may watch. An unknown watch or scope is `unsupported`; an `fs` watch of an unknown or archived project is `not_found`; a `store` watch on a host without a store is `STORE_UNAVAILABLE`; a full connection queue is `rate_limited`. `watch_project` and `unwatch_project` no longer exist.
+- `watch{watch, scope?}` with `watch` one of `projects`, `chat_history`, `agents`, `chat_activity`, `crew` (scope `""` for the crew itself, `requests`, `routines`, `initiative`, `remembered`, `skills`, `works`, `messenger`, `groups` or `group:<groupId>`), `fs` and `terminals` (scope = a project id) or `store` (scope = a store key: `shared/...`, or `device/<deviceId>/...` of the connection's own device; any other key is refused with `STORE_KEY_SCOPE`). The host queues one top-level frame `{"type":"watch","watch","scope","revision":{"hostEpoch","n":1},"reset":true,"state":...}` and then replies `{watch, scope, revision}`, so the client holds the state when the reply arrives. `unwatch{watch, scope?}` is idempotent. View-only connections may watch. An unknown watch or scope is `unsupported`; an `fs` watch of an unknown or archived project is `not_found`; a `store` watch on a host without a store is `STORE_UNAVAILABLE`; a full connection queue is `rate_limited`. `watch_project` and `unwatch_project` no longer exist.
 - Each change is a delta frame `{"type":"watch","watch","scope","revision":{"hostEpoch","n"},"delta":...}`. `n` counts per connection and watch, and a socket receives each watch once, whatever sessions it subscribed to. A second `watch` of the same watch replaces the subscription and restarts at `n = 1` with fresh state.
 - State and deltas: `projects` — state `{projects, defaultProjectId}` (what `GET /projects` returns), delta the replacement state; `chat_history` — state the persisted-session index (what `list_persisted_sessions` returns, empty without durable history), delta `{changed: [sessionId]}` (empty list: changed in bulk) which the client answers by refetching; `agents` — state the live agent summaries, delta `{event, payload}` for `agent_spawned`, `agent_crashed`, `agent_error` and `agent_disconnected` (a kill or an idle reap arrives as `agent_disconnected` with a `reason`; applying one is idempotent). `agents` also carries the transient `{event: "browser_open_request", payload: {agentId, url}}`, which is not roster state, so a delta lost to a gap is lost. `chat_history` also carries `{changed: [], event: "worktree_branch_renamed", payload: {worktreePath, oldBranch, newBranch}}` for a branch rename. `fs` — state `{root}` (a state after the first one tells the client to refresh its trees), delta `{root, paths}` for one debounced batch of changes, and a last delta `{ended: true, reason}` when the project is no longer watchable (the host then releases the subscription; the client asks again). `store` — state and delta `{exists, value?}`, the value the key holds after a write or delete from any connection. `terminals` — state and delta `{terminals: [{terminalId, projectId, cwd, attached}]}`, the project's terminals including detached ones, replaced after each spawn, kill, reap, first attach or last detach, with no claim credential (`list_preserved` still issues claims). `chat_activity` — state `{sessions: {sessionId: {busy, needsYou, unread, turnEnd, projectId}}}`, delta `{sessionId, busy, needsYou, unread, turnEnd, projectId}`, one chat's record as it stands. The relay derives the record from the session events it numbers, so a connection with no subscription to the session gets it too: `busy` while a prompt turn is open (`user_prompt` without its `prompt_complete`) or `agent_working` is true, cleared by `session_closed` and by the agent's `agent_crashed` or `agent_disconnected`; `needsYou` while the relay holds a pending permission, question or elicitation of the session (host `host:` tickets are not counted); `unread` while the newest `prompt_complete` the host saw (`turnEnd`, `{seq, logEpoch}`) is past the session's last-read marker (`mark_chat_read`), and never for a chat a crew member has besides its personal one; `projectId` is the project in the session's persisted record (`null` without one), so a surface counts a chat it never opened under its project. A record with every flag false means the chat has nothing to show and leaves the state (a read turn end is not kept, so `turnEnd` is `null` then). Records live in memory, and a deleted session's record is dropped along with any later event of it. A host restart starts with no records: the agents it ran are gone, so nothing is busy or needs the user, and the New activity of turns that ended before the restart is lost, because the last-read markers it is compared with live in memory too (rebuilding the turn ends from the session logs without them would flag every chat ever answered). Every chat list (the desktop Chats panel and tab chrome, the phone drawer) and every project-level count (the rail's Needs you badges and activity marks, the status bar pill, the phone's Needs you count and its screen-reader announcements) reads this watch; a surface showing an unread chat sends `mark_chat_read` at `turnEnd`. `crew` — state and delta the Crew view (what `crew_list` returns), the whole view after each change.
 - The host never waits to queue a delta. A delta that finds the connection queue full is dropped but keeps its `n`, so the next frame shows the hole. A `{"resync":true}` marker then takes the next `n` and is queued as soon as there is room, so a hole shows even when no later change comes.
@@ -2045,9 +2049,10 @@ An entry is a message or a turn. `seq` orders a conversation and never changes.
 }
 ```
 
-`files` is left out when the message has none. `onlyFiles: true` says that the person wrote
-nothing: `text` is then words like `1 picture` for a client that does not know files, and one
-that does shows only the files.
+`via` is the messenger the person wrote the message in, such as `telegram`, and is left out for
+one written in Troupe. `files` is left out when the message has none. `onlyFiles: true` says
+that the person wrote nothing: `text` is then words like `1 picture` for a client that does not
+know files, and one that does shows only the files.
 
 ```json
 {
@@ -2675,6 +2680,126 @@ over answers as it is.
 
 A group's turn that is a round has `workId`.
 
+### Writing with the crew from a messenger
+
+A person can write with the crew from Telegram on the phone. The host reads there itself; no server of Troupe is in between. One contact, one messenger and one person for each host.
+
+**Not offered yet.** Every host answers the three requests and the watch scope with `unsupported` until the last part of the feature is in. An older host does the same, so a client shows then that the computer needs an update.
+
+`watch {watch: "crew", scope: "messenger"}` sends `{messenger}` as its state and with every delta. View-only connections may watch it.
+
+```json
+{
+  "messenger": {
+    "rev": 1766966460000, "state": "on", "kind": "telegram",
+    "contact": { "name": "Kopi Arunika crew", "username": "kopi_arunika_crew_bot" },
+    "person": { "name": "Dina", "username": "dina_kopi" },
+    "since": 1766966455000, "tells": true
+  }
+}
+```
+
+| `state` | Means | What helps |
+|---|---|---|
+| `none` | Nothing is connected. `kind`, `contact`, `person` and `since` are absent. | `crew_messenger_connect` with a key |
+| `hello` | The key is good, and nobody said hello yet. `person` is absent. | the hello, or a new code |
+| `on` | `person` can write with the crew. | |
+| `refused` | The messenger does not take the key any more. | a new key |
+| `elsewhere` | Another computer, or a service, reads what comes in. The host stopped reading and does not begin again by itself. | `crew_messenger_connect` without a key |
+| `blocked` | The person blocked the contact in the messenger. The host goes on reading and says `on` once it is unblocked. | unblocking there |
+| `no_key` | The host cannot read the key it kept: its keychain does not answer, or the key is gone. While the keychain does not answer it is asked again every minute. | waiting, or a new key |
+| `no_line` | No connection for 10 minutes. `since` says since when. It goes on by itself. | |
+| `turned_off` | The administrator's policy is `off`: the host reads nothing there. `kind`, `contact` and `person` are there when something is connected, so it can be disconnected. | the administrator |
+
+- `rev` is higher for each later change, also after a restart. A reply and a delta may cross: of two the higher one counts.
+- `since` is epoch ms. Except in `no_line` it says since when `person` is connected.
+- A word for `state` that a client does not know is a connection that does not work.
+
+**Connecting.** The key that the person pasted goes in `key`, also as the whole message that it stands in. The host asks the messenger whether it is good before anything is changed: when it refuses, or cannot be asked, what was connected before stays so.
+
+```json
+{ "id": "req-1", "type": "crew_messenger_connect", "payload": { "kind": "telegram", "key": "<key>" } }
+```
+
+```json
+{
+  "messenger": { "rev": 1766966400000, "state": "hello", "kind": "telegram", "contact": { "name": "Kopi Arunika crew", "username": "kopi_arunika_crew_bot" }, "tells": true },
+  "code": { "link": "https://t.me/kopi_arunika_crew_bot?start=K7QM3XPD", "typed": "K7QM3XPD", "until": 1766967000000 }
+}
+```
+
+- The first private message with the code makes its sender the one who may write. The code works once, and until `until`, which is 10 minutes away. It is only in this answer: not in the watch, which view-only devices read too, and it is gone when the host is started again.
+- Without `key` the host uses the one it keeps. While nobody is connected that gives a new code, and the old one ends. With a person it gives no code: it takes the contact back from another computer, and tries again after any other trouble.
+- A new key for the same contact keeps the person and what waits. Another contact begins from nothing.
+- While `state` is `hello` the host reads only until the code ends.
+- To end a connection with somebody else ("That's not me"), disconnect and make a new key in the messenger: whoever has the key can still write as the contact.
+- `crew_messenger_disconnect` succeeds also when nothing is connected. `keyLeft: true` says that the host's keychain did not give the key up; then only a new key made in the messenger ends the old one for sure. `goesOn: true` says that work which was begun from there is not over: it goes on, and is stopped in its chat. After the answer the host takes the buttons off the messages there that were still open, as many as it can in a few seconds.
+
+| Error | Means |
+|---|---|
+| `VALIDATION_ERROR` | `kind` is not known, `key` has no key in it, or the payload has another form. The messenger was not asked. |
+| `CREW_MESSENGER_KEY_REFUSED` | The messenger does not know the key. |
+| `CREW_MESSENGER_IN_USE` | A service already uses the contact. The host changes nothing there. |
+| `CREW_MESSENGER_NO_LINE` | The messenger could not be asked right now. |
+| `CREW_MESSENGER_NOT_CONNECTED` | No `key` was given and none is kept, or `crew_messenger_set` while nothing is connected. |
+| `CREW_MESSENGER_NO_KEY` | The keychain did not give the kept key. A new one can be given. |
+| `CREW_MESSENGER_UNAVAILABLE` | The host's records of the messenger cannot be read, for example since a newer Troupe wrote them. The watch scope answers this too. |
+| `CREW_WRITE_FAILED` | The host could not save. |
+| `REMOTE_POLICY_OFF`, `REMOTE_POLICY_VIEW_ONLY` | An administrator turned remote access off, or allows looking only. Only `crew_messenger_connect` and `tells: true` answer this. |
+| `APPROVE_NOT_ALLOWED` | See [Devices that may not approve](#devices-that-may-not-approve). |
+
+Under the policy `off` the host does not read there (`turned_off`). Under `view-only` nothing that is written there reaches the crew.
+
+The key is in no answer, error or log line, and no error or log line holds a name or what somebody wrote. Somebody else who writes to the contact gets no answer and is not kept or counted.
+
+#### What reaches the crew
+
+Each message goes to one teammate's own chat or to one group. Nothing asks an AI for whom it is. The first of these that is true counts:
+
+1. It answers a message there: whoever that was from or for, in the same place.
+2. It begins with the name of a teammate or a group.
+3. There is only one teammate.
+4. It goes on with the one the person wrote to last, less than 12 hours ago, when nobody else was shown there since.
+5. Otherwise the person is asked "For whom is this?" with the names as buttons.
+
+A group that keeps to itself takes nothing from there.
+
+- **It is an ordinary turn of the chat**, with the text as the person wrote it. Its `user_prompt` and the user message of `get_session_payload` have `via: "telegram"`, and so has the entry of a message to a group.
+- **It asks first**, whatever the teammate or the group is set to, in the work it hands on and in a job that begins or changes with it too. A saved rule counts, but none for a command. A teammate whose AI cannot ask first takes no work from there.
+- **Only what the person typed proves anything** (what a member learns, what starts a job). What they forwarded or quoted, or another program put in for them, stands in the text with `> ` before each line.
+- **Once.** The turn id is made of the contact and the number of the message, so the same message never begins two turns. That holds also after a week without news, when the messenger may count from another number: the host then asks for all there is, and leaves out what it had. A message that waited goes on after a restart; a turn that was cut off does not, and the person is told.
+- **One at a time.** What comes while the teammate works is one turn after that, a paragraph for each message. What waited for a day is given up, and the person is told.
+- **Files** up to 10 MB lie in `phone/` of the teammate's home folder.
+
+#### What goes back to the phone
+
+Whatever a teammate answers to a message from there is sent there as an answer to that message, with the teammate's name over it, or "Mia in Shop" for a group. Of a group the last answer of each one it was for comes when nobody works on that message any more. What a teammate says later for the same message, because a sub-agent reported or the limit of its AI passed, comes too. No AI is asked for any of it.
+
+- **What stays.** An answer with something like a password or a key in it is not sent, and a sentence says so. A group that keeps to itself never sends, also not what waited when it began to. Files come along when the answer links them and they really lie in the teammate's home: up to 5, each up to 50 MB, none that is hidden, holds a password, is the teammate's notes or is of such a group. The file is looked at again when it goes.
+- **How it looks.** Up to 4,096 characters are a plain message. A longer one, or one with a table or code, goes out in blocks. What is too long for that comes as its beginning with the whole answer as a file. An answer with an address of the internet in it is always plain: only for that one the messenger can be told to fetch no preview.
+- **Order and doubt.** One goes after the other, and each cause is told once. What waits is tried for a day. When the line breaks before the messenger's answer, the message is sent again: it may come twice, and never not at all.
+- **While somebody works** the messenger shows that they write, for two minutes, and then a line with **Stop**. Nothing is shown for a message that waits.
+- **After more than 10 minutes** without the messenger, the first thing said is from when to when the computer was off or had no connection, when messages came in that time.
+- **It counts as read.** The chat or the group is marked as read up to an answer once that arrived, unless the chat had something unread before it.
+
+Under `off` nothing is sent.
+
+#### What comes there without being asked for
+
+While `tells` is on, three things come that nobody asked for there: a job that is over or stands still, what a routine brought, and what the crew asks the person. A job says it with the words of its card, and all its rounds are one message. What was typed in Troupe is answered in Troupe. A job that the person began there is an answer to them: it comes at once, also when `tells` is off.
+
+- **It waits 30 seconds.** What was read or answered in Troupe by then does not come, and neither does what was switched off, or is from somebody who was let go since. A request that was only looked at still waits for its answer, so it comes. News that are 10 minutes old when they can go, because the computer slept or had no line, say from when they are. After 12 hours they are not told any more.
+- **One thing rings.** For what was written there the messenger rings, and the push waits: it goes only when the messenger cannot bring the answer, or did not within 30 seconds. For everything else the push goes at once. When a phone gets that push, the message there makes no sound. A phone is a device whose name has "iPhone" or "Android" in it. Of the routines one rings in 10 minutes.
+- **It does not count as read.** An answer to what was written there does. News stay unread until the person opens them in Troupe or writes back to that teammate.
+
+#### What can be answered there
+
+What the crew asks the person comes there as a message, with buttons as far as these rules allow. They count when the message is made, and again at the press or the typed answer. Where one does not allow it, the message says "To say yes, open Troupe." or "To answer, open Troupe.".
+
+- **A question** has its answers as buttons, and takes the person's next words, only when the work asks before it acts anyway: the teammate or the place asks first, or the work was begun from the messenger. One with signs in it that nobody sees has none.
+- **A yes to a message that is to be sent** stands there only when all of it can be read there. It has to say who gets it, by a name or an address: the id of a channel, a talk or a message is neither, and then the message says "Troupe can't see who gets this.". Nothing may go along: no file, no path or address of one, and no id of something that was uploaded.
+- **A change of a file** never has a yes there. Of the file only the name and the number of lines that change leave the computer, not the text and not the folder. Every other request goes there whole, also a command, which never has a yes there either.
+
 ### Devices that may not approve
 
 A signed full-control device whose approving is off keeps write access, but the host refuses with `APPROVE_NOT_ALLOWED` a change that lets an agent act with fewer questions. It refuses before anything is saved and does not record the refusal in the command ledger, so the same `command_id` works once approving is on. Changes that make approval stricter, or leave it alone, stay open.
@@ -2690,6 +2815,8 @@ A signed full-control device whose approving is off keeps write access, but the 
 | `subagent_settings_set` | a profile becomes `allowAll`, or its mode or approval options ask less, compared with the profile it replaces (a disabled profile counts as asking; the start mode of another agent is no excuse when it never asks); `enabled: true` while an enabled profile is `allowAll` or its mode asks less than its agent's start mode | every other edit |
 | `set_mode`, `set_config_option` | a mode or approval option that asks less | one that asks as much or more, and options that are not about approval |
 | `connect.link`, `POST /connect/link` | always | `connect.unlink`, `connect.settings` |
+| `crew_messenger_connect` | always | `crew_messenger_disconnect` |
+| `crew_messenger_set` | `tells: true` | `tells: false` |
 | `devices.forget` | a removed or rejected device whose approving is explicitly off | every other removed or rejected device |
 | `POST /host/troupe-mcp/settings` | `allowApprovals` turned on; `enabled` turned on while `allowApprovals` is saved on | turning either off, `port` |
 | `POST /host/browser-policy/*`, `POST /host/comu/policy/*` | `add_origin`, `add_preapproval`, `add_app`; `set_ask_before_*` with `enabled: false`; Computer Use `set_enabled` with `enabled: true` | every other operation |
@@ -2964,8 +3091,9 @@ initial state and each replacement delta, with the existing watch revisions.
 Changes publish only at permission lifecycle boundaries. Scope `routines` is
 described under Crew routines, `initiative` under Crew initiative, `skills` under
 [What a member knows how to do](#what-a-member-knows-how-to-do), `remembered` under
-[What a member remembers](#what-a-member-remembers), and `works` under
-[Work until it is done](#work-until-it-is-done). The unscoped `crew`
+[What a member remembers](#what-a-member-remembers), `works` under
+[Work until it is done](#work-until-it-is-done), and `messenger` under
+[Writing with the crew from a messenger](#writing-with-the-crew-from-a-messenger). The unscoped `crew`
 watch continues to publish the Crew view, now schema 2 with `rules` in
 `crew.json`. Version 1 records load with an empty rules list.
 
@@ -2989,7 +3117,9 @@ is when the member was asked to look again, only with a no, and `followUp` is pr
 edits and checks.
 The call of an app's tool has the same `toolName` (`mcp__<server>__<tool>`), `mcpServer` and
 `kind` (`other`) whichever agent makes it. Codex's adapter reports it as `execute`, with
-`{server, tool, arguments}` as its input, and the host knows it by `_meta.is_mcp_tool_call`. When
+`{server, tool, arguments}` as its input, and the host knows it by `_meta.is_mcp_tool_call`. Its
+permission request has no input, so for a crew member the host puts the arguments of the call into
+`toolCall.rawInput` of `acp:permission_request`, unless they were too long to keep whole. When
 two calls of one app run at once, that adapter can't tell which one its request is for: then
 `toolName` and `mcpServer` are null, `title` is Codex's own question, and `findings` says that
 nobody could read it.

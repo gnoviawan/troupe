@@ -29,6 +29,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use serde_json::Value;
 
+use super::from_phone::FromPhone;
 use super::memory::note;
 use super::model::MemberId;
 use super::skills::told_again;
@@ -136,6 +137,8 @@ struct Mark {
     notes: Option<NotesMark>,
     skills: Option<u64>,
     place: Option<u64>,
+    /// What a message from the user's phone means.
+    phone: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +182,7 @@ impl Briefing {
             notes: self.notes.as_ref().map(Notes::mark),
             skills: self.skills.as_deref().map(hash),
             place: self.place.as_deref().map(hash),
+            phone: told.is_some_and(|told| told.phone),
         };
         ((!blocks.is_empty()).then(|| blocks.join("\n")), mark)
     }
@@ -450,13 +454,14 @@ impl Telling {
 impl CrewStore {
     /// What the turn `admitted`, for which its chat is claimed, tells `session`.
     /// One that `is_command` may be one that compacts or clears the session, so
-    /// the next turn tells everything. `None` when the chat is no longer the
-    /// member's.
+    /// the next turn tells everything. With `from_phone` the user wrote it there.
+    /// `None` when the chat is no longer the member's.
     pub(crate) async fn tell(
         self: &Arc<Self>,
         admitted: AdmittedTurn,
         session: AgentSession,
         is_command: bool,
+        from_phone: Option<&FromPhone>,
     ) -> Option<Telling> {
         let chat = admitted.chat.clone();
         let store = Arc::clone(self);
@@ -469,7 +474,8 @@ impl CrewStore {
             self.told.forget(&chat);
             return None;
         };
-        let ((text, mark), number) = self.told.begin(&chat, |told| briefing.since(told, session));
+        let ((mut text, mut mark), number) =
+            self.told.begin(&chat, |told| briefing.since(told, session));
         if let Some(text) = &text {
             log::info!(
                 "[crew] a turn of chat {} tells {} its role, notes, skills or place ({} bytes, turn {} \
@@ -479,6 +485,11 @@ impl CrewStore {
                 text.len(),
                 mark.turns
             );
+        }
+        if let Some(from) = from_phone {
+            let block = from.block(mark.phone);
+            text = Some(text.map_or(block.clone(), |text| format!("{text}\n{block}")));
+            mark.phone = true;
         }
         if is_command {
             self.told.forget(&chat);

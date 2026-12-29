@@ -160,7 +160,7 @@ impl RoomsEngine {
             return;
         };
         let title = self.crew.place_title(chat);
-        self.after.unsent.lock().push(Event {
+        let event = Event {
             id,
             host_id: None,
             state_dir: self.relay.push_state_dir(),
@@ -170,7 +170,9 @@ impl RoomsEngine {
             created: now_ms(),
             excluded_device: None,
             permission: None,
-        });
+        };
+        events::tell(&event);
+        self.after.unsent.lock().push(event);
         self.send_pushes();
     }
 
@@ -180,10 +182,10 @@ impl RoomsEngine {
         if unsent.is_empty() {
             return None;
         }
-        if events::has_listeners() {
+        if events::somebody_pushes() {
             let all = std::mem::take(&mut *unsent);
             drop(unsent);
-            all.into_iter().for_each(events::publish);
+            all.into_iter().for_each(events::push_once);
             return None;
         }
         let now = now_ms();

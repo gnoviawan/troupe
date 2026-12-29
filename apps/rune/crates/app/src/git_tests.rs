@@ -876,3 +876,34 @@ fn the_branch_switch_and_stash_dialogs_are_sentence_case() {
     let rt = runtime_with(s, (1280.0, 800.0));
     assert!(says(&rt, "Stash changes"), "the stash dialog title");
 }
+
+#[test]
+fn a_file_in_the_phones_git_sheet_can_be_shown_inline_or_split() {
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    s.open_git_sheet(Some("/w/alpha".into()));
+    s.git_step(model::git::Event::SetSelectedFile(Some("src/a.rs".into())));
+    s.session.git.selected_cwd = Some("/w/alpha".into());
+    answer_all(&mut s, host);
+    assert!(s.sheet_diff().is_some());
+    let rt = crate::tests::runtime_with(s, (390.0, 844.0));
+    let track = rt.elements().into_iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("diff-mode-"))).filter_map(|e| e.label);
+    let track: Vec<String> = track.collect();
+    assert!(track.iter().any(|l| l == "Inline") && track.iter().any(|l| l == "Split"), "{track:?}");
+}
+
+#[test]
+fn on_a_short_phone_the_git_sheet_scrolls_to_commit() {
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    s.open_git_sheet(Some("/w/alpha".into()));
+    answer_all(&mut s, host);
+    let mut rt = crate::tests::runtime_with(s, (390.0, 400.0));
+    for n in 1..12 {
+        rt.wheel(195.0, 300.0, -400.0);
+        rt.frame(0.1 * f64::from(n));
+    }
+    let (commit, _) = rt.presented("git-commit").expect("the commit button");
+    assert!(commit[1] >= 0.0 && commit[1] + commit[3] <= 400.5, "{commit:?}");
+    assert!(commit[3] >= 40.0, "the whole button: {commit:?}");
+}

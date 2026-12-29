@@ -161,6 +161,8 @@ struct CallArguments {
     session: String,
     call: String,
     arguments: serde_json::Value,
+    /// Nothing in them was cut.
+    are_whole: bool,
 }
 
 /// Calls whose arguments are kept.
@@ -369,7 +371,18 @@ impl ToolPolicies {
         self.crew_arguments.retain(|kept| kept.session != session || kept.call != id);
         let Some(arguments) = fitting(raw) else { return };
         if self.crew_arguments.len() >= MOST_ARGUMENTS { self.crew_arguments.pop_front(); }
-        self.crew_arguments.push_back(CallArguments { session: session.to_string(), call: id.to_string(), arguments });
+        let are_whole = arguments == *raw;
+        self.crew_arguments.push_back(CallArguments { session: session.to_string(), call: id.to_string(), arguments, are_whole });
+    }
+
+    /// The arguments of the app's call that the request `call` is for, when it says none itself and
+    /// they are here as the agent sent them. Codex reports such a call whole and then asks. What
+    /// another agent reports may be a part of what it asks for in the end.
+    pub(super) fn arguments_left_out(&self, session: &str, call: &ToolCallUpdate) -> Option<serde_json::Value> {
+        let id = call.tool_call_id.0.as_ref();
+        if call.fields.raw_input.is_some() || !self.is_app_call(session, id) { return None; }
+        let kept = self.crew_arguments.iter().find(|kept| kept.session == session && kept.call == id)?;
+        kept.are_whole.then(|| kept.arguments.clone())
     }
 
     /// What `call` is asked with: its own arguments, or those of the last

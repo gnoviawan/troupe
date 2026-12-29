@@ -113,13 +113,17 @@ fn own_chat_row(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) 
         Some(ai) => format!("{} goes on with {ai} in a moment…", m.name),
         None => format!("{}'s own chat stays with {ai}", m.name),
     };
-    let says = words(t, &says, "", phone);
     let label = format!("Go on with {} there too", s.ai_name(&picked));
     let going = s.goes_on_elsewhere(&chat);
     let go_on = button(t, "crew-brain-go-on", &label, phone, going, move |s| s.go_on_with(&chat, &picked, false));
     let row = shell("crew-brain-own-chat", phone);
-    // Beside the button of a phone the words have no room.
-    Some(if phone { row.child(col().w_full().gap(8.0).items_start().child(says.w_full()).child(go_on)) } else { row.child(says).child(go_on) })
+    if !phone {
+        return Some(row.child(words(t, &says, "", phone)).child(go_on));
+    }
+    // Beside the button of a phone the words have no room. They stand over it, so they are no
+    // `words`: those take the room that is left, and in a column that is none.
+    let says = title(t, &says, phone).max_lines(2).w_full();
+    Some(row.child(col().w_full().gap(8.0).items_start().child(says).child(go_on)))
 }
 
 fn brain(m: &CrewMemberView) -> &Value {

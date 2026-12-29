@@ -159,6 +159,10 @@ pub struct Work {
     /// job go on, and is not for that.
     #[serde(default)]
     pub stopped_by: Option<String>,
+    /// The turn in which the user changed the job from their phone, and how many
+    /// rounds there were before it.
+    #[serde(default)]
+    pub changed_on_phone: Option<(String, usize)>,
     pub created_at: u64,
     pub changed_at: u64,
     pub ended_at: Option<u64>,
@@ -213,6 +217,17 @@ impl Work {
     #[must_use]
     pub fn last_turn(&self) -> &str {
         self.round_turns.last().unwrap_or(&self.turn_id)
+    }
+
+    /// The turn that the next round goes on with, and for whom it is with it. The
+    /// first one after a change from the phone goes on with that, so that it asks
+    /// first, and all after it do so too.
+    #[must_use]
+    pub fn goes_on_from(&self) -> &str {
+        match &self.changed_on_phone {
+            Some((turn, rounds)) if self.round_turns.len() <= *rounds => turn,
+            _ => self.last_turn(),
+        }
     }
 
     /// The id of the notice that the job itself has news, as it is saved now.

@@ -128,6 +128,12 @@ fn every_ws_request_round_trips() {
             WsRequestType::CrewWorkAnswer => {
                 drop(round_trip::<CrewWorkAnswerPayload>(&label, body));
             }
+            WsRequestType::CrewMessengerConnect => {
+                drop(round_trip::<CrewMessengerConnectPayload>(&label, body));
+            }
+            WsRequestType::CrewMessengerSet => {
+                drop(round_trip::<CrewMessengerSetPayload>(&label, body));
+            }
             WsRequestType::SshSessionRespondHostKey => {
                 drop(round_trip::<SshHostKeyAnswer>(&label, body));
             }
@@ -175,6 +181,9 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         "watch" => drop(round_trip::<WsWatchReply>(label, body)),
         "mark_chat_read" => drop(round_trip::<ChatReadMarkReply>(label, body)),
         "crew_work_answer" => drop(round_trip::<CrewWorkReply>(label, body)),
+        "crew_messenger_connect" | "crew_messenger_set" | "crew_messenger_disconnect" => {
+            drop(round_trip::<CrewMessengerReply>(label, body));
+        }
         "canvas_mount" => drop(round_trip::<WsCanvasMountReply>(label, body)),
         "http.invoke" => drop(round_trip::<HttpInvokeReply>(label, body)),
         _ => {}
@@ -314,6 +323,9 @@ fn check_watch_body(name: &str, label: &str, body: &Value) {
         }
         "crew.works.state" => drop(round_trip::<CrewWorksWatchState>(label, body)),
         "crew.works.delta" => drop(round_trip::<CrewWorksWatchDelta>(label, body)),
+        "crew.messenger.state" | "crew.messenger.delta" => {
+            drop(round_trip::<CrewMessengerWatchState>(label, body));
+        }
         "ssh.state" => drop(round_trip::<SshWatchState>(label, body)),
         ssh if ssh.starts_with("ssh.delta.") => {
             let delta: SshWatchDelta = round_trip(label, body);

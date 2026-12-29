@@ -56,6 +56,11 @@ calls = {
     "codex-tool": {"kind": "execute", "title": "mcp.troupe.crew_hand_off",
                   "rawInput": {"server": "troupe", "tool": "crew_hand_off", "arguments": {}},
                   "_meta": {"is_mcp_tool_call": True}},
+    "codex-mail": {"kind": "execute", "title": "My Mail: send_email",
+                  "rawInput": {"server": "My Mail", "tool": "send_email",
+                               "arguments": {"to": "orders@roaster.example",
+                                             "body": "Twelve bags, please."}},
+                  "_meta": {"is_mcp_tool_call": True}},
 }
 homes = {}
 
@@ -402,6 +407,28 @@ async fn a_hand_off_the_host_cannot_place_asks_in_a_groups_turn() {
         let _ = member.acp.kill(&member.agent).await;
         turn.abort();
     }
+}
+
+/// Codex says in the request for an app's call only that there is one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_letter_that_codex_asks_to_send_goes_to_every_device() {
+    if super::real_loop_tests::find_python().is_none() {
+        return;
+    }
+    let _serial = super::real_loop_tests::TIMEOUT_TEST_LOCK.lock().await;
+    let member = Member::start("loop-codex-mail").await;
+    let turn = member.prompt("codex-mail", &format!("crew-{}", uuid::Uuid::new_v4()));
+    let request = member.asked().await;
+    let letter = json!({ "to": "orders@roaster.example", "body": "Twelve bags, please." });
+    assert_eq!(request["toolCall"]["rawInput"], letter);
+    let view = crate::crew::installed_for_test().requests.view();
+    let requests = view["requests"].as_array().expect("requests");
+    let kept = requests
+        .iter()
+        .find(|one| one["requestId"] == request["requestId"]);
+    assert_eq!(kept.expect("the request")["draft"], letter["body"]);
+    let _ = member.acp.kill(&member.agent).await;
+    turn.abort();
 }
 
 /// Hold the ledger file, as a slow disk does, until the returned sender is

@@ -3,6 +3,7 @@
 //! page's bar. Code has no bar for a chat, so there it is a line over the talk. Both are outside
 //! what a question or a request covers.
 
+use model::acp::splice_origin;
 use model::crew::{CrewMemberView, WorkspaceMode};
 use model::crew_places::{Place, Seat};
 use model::crew_route;
@@ -29,8 +30,9 @@ impl State {
         }
     }
 
-    /// The chat that had the work or the talk of this one before it, and takes nothing new now. The
-    /// host lists a teammate's chats in the order they began.
+    /// The chat that had the work or the talk of this one before it, takes nothing new now, and has
+    /// what cannot be read here. The host lists a teammate's chats in the order they began. A talk
+    /// that went on with another AI has the newest of them in front of it (`another_ai_view`).
     fn earlier_chat(&self, chat: &str) -> Option<Seat<'_>> {
         let here = self.crew.seat(chat)?;
         let member = here.member?;
@@ -40,8 +42,20 @@ impl State {
             place => place,
         };
         let same = |seat: &Seat<'_>| seat.place == of && seat.member.is_some_and(|m| m.id == member.id);
-        let before = self.crew.seats().filter(same).take_while(|seat| seat.chat != chat);
-        before.filter(|seat| seat.ended).last()
+        let before: Vec<Seat<'_>> = self.crew.seats().filter(same).take_while(|seat| seat.chat != chat).filter(|seat| seat.ended).collect();
+        // Until the talk is read nobody knows, and a row that goes again would move it.
+        if of == Place::Earlier && (!self.session.chat.loaded.contains(chat) || self.session.chat.acp.history_opening(chat)) {
+            return None;
+        }
+        let here = before.iter().position(|seat| self.has_in_front(chat, seat.chat)).unwrap_or(before.len());
+        before[..here].last().copied()
+    }
+
+    /// Whether what was said in `before` stands in the talk of `chat`.
+    fn has_in_front(&self, chat: &str, before: &str) -> bool {
+        let messages = self.session.chat.acp.messages.get(chat).into_iter().flatten();
+        let mut from = messages.filter_map(|message| splice_origin(&message.id));
+        from.any(|origin| origin.source_id == before)
     }
 
     /// This chat, when it is apart from a teammate's own or was that one before.
@@ -88,8 +102,8 @@ pub(super) fn way_back(s: &State, t: &'static Tokens, chat: &str, phone: bool) -
     here.then(|| button(t, chat, s.leave_crew_page_words().to_owned(), false).on_press(|s: &mut State| s.leave_crew_page()))
 }
 
-/// What stands over the talk of a chat apart: its bar in Code, then the way to the older chat. A
-/// teammate's own chat has only the second.
+/// What stands over the talk of a chat apart: its bar in Code, then the way to the older chat, when
+/// that has more than this page. A teammate's own chat has only the second.
 /// A window of the chat alone opens nothing else, so it has neither.
 pub(crate) fn top(s: &State, t: &'static Tokens, chat: &str, phone: bool) -> Vec<El> {
     if s.route != Route::Workspace {
