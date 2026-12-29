@@ -174,7 +174,8 @@ pub(super) fn held(look: Look, el: El, said: Said<'_>, reply: bool) -> El {
     el.on_secondary_press(move |s: &mut State, _: rune::PointerPress, _: &mut rune::Tx| s.open_message_sheet(sheet.clone()))
 }
 
-/// A person's message on the right, with Copy left of it. `column` is the width of the talk.
+/// A person's message on the right, with Copy left of it. `column` is the width of the talk. The
+/// narrowest phone has less room than the bubble may take, so it gives way.
 pub(super) fn bubble(look: Look, column: f32, copy: Option<El>, words: El) -> El {
     row()
         .w_full()
@@ -185,6 +186,8 @@ pub(super) fn bubble(look: Look, column: f32, copy: Option<El>, words: El) -> El
         .children(copy)
         .child(
             col()
+                .key("bubble")
+                .shrink()
                 .min_w(0.0)
                 .max_w(if look.phone { 300.0 } else { column * 0.75 })
                 .px(14.0)
@@ -200,8 +203,8 @@ pub(super) fn bubble(look: Look, column: f32, copy: Option<El>, words: El) -> El
 pub(super) fn written(look: Look, column: f32, via: Option<&'static str>, files: Option<El>, copy: Option<El>, words: Option<El>) -> El {
     let via = via.map(|via| from_there(look, via));
     let Some(files) = files else { return bubble(look, column, copy, words.unwrap_or_else(el)).children(via) };
-    // Three squares on a phone, four on a desktop.
-    let files = files.min_w(0.0).max_w(if look.phone { 304.0 } else { column * 0.75 });
+    // Three squares on a phone, four on a desktop. The narrowest phone has two on a line.
+    let files = files.shrink().min_w(0.0).max_w(if look.phone { 304.0 } else { column * 0.75 });
     col()
         .w_full()
         .gap(8.0)

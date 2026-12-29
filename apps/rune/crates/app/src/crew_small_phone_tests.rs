@@ -37,3 +37,32 @@ fn the_way_back_to_ones_own_answer_stands_whole_under_it() {
         assert_eq!(words(&rt, "Then I'd start with these.")[1], next[1], "{size:?}");
     }
 }
+
+/// A long message, a quote, a file or a picture of the person's began 4 px from the edge at 320.
+#[test]
+fn what_a_person_sent_keeps_the_margin_of_the_page() {
+    let talks: [fn(&mut State); 8] = [
+        crew::simple_scene,
+        crew::check_asked_scene,
+        crew::chat_via_scene,
+        crew::chat_pictures_scene,
+        crew::group_via_scene,
+        crew::group_files_scene,
+        crew::group_pictures_scene,
+        crew::group_pictures_mixed_scene,
+    ];
+    for size in PHONES {
+        for (n, talk) in talks.into_iter().enumerate() {
+            let rt = runtime_with(scene(talk), size);
+            // Not what is inside: the words of an opened file scroll sideways in their frame, a
+            // picture is cut by its own, and the box of a quiet button goes out by its padding.
+            let is_inside = |key: &str| key.contains("-text") || key.ends_with("-picture") || key.ends_with("-save");
+            let sent = |key: &str| key == "bubble" || ((key.starts_with("media-") || key.starts_with("crew-file")) && !is_inside(key));
+            let shown: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(sent)).collect();
+            assert!(!shown.is_empty(), "scene {n} has something from the person");
+            for one in shown {
+                assert!(keeps_the_margin(one.rect, size.0), "scene {n} at {size:?}: {:?} at {:?}", one.key, one.rect);
+            }
+        }
+    }
+}

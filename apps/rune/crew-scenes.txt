@@ -264,7 +264,7 @@ crew-group-paused
 crew-group-picture
 crew-group-picture-words
 crew-group-picture-words-light
-crew-group-pictures
+crew-group-pictures 1440x900 390x844 320x640
 crew-group-pictures-coming
 crew-group-pictures-coming-light
 crew-group-pictures-missing
