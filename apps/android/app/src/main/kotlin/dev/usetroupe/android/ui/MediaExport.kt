@@ -13,6 +13,7 @@ import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
+import dev.usetroupe.android.feature.chat.transcript.media.ComputerFile
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaKind
 import dev.usetroupe.android.feature.chat.transcript.media.mediaMime
@@ -33,13 +34,13 @@ private const val SHARE_DIR = "composer/share"
  * Android 10 that needs the storage permission, which this app doesn't ask for, so it answers
  * false there.
  */
-suspend fun saveMedia(context: Context, item: ReplyMediaItem): Boolean = withContext(Dispatchers.IO) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) insertIntoMediaStore(context.applicationContext, item) else false
+suspend fun saveMedia(context: Context, item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean = withContext(Dispatchers.IO) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) insertIntoMediaStore(context.applicationContext, item, loader) else false
 }
 
 @RequiresApi(Build.VERSION_CODES.Q)
-private fun insertIntoMediaStore(context: Context, item: ReplyMediaItem): Boolean {
-    val source = openMediaSource(replyMediaHttp, item.url) ?: return false
+private suspend fun insertIntoMediaStore(context: Context, item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean {
+    val source = loader.open(item.url) ?: return false
     return source.use { src ->
         val mime = exportMime(item, src.mime)
         val volume = MediaStore.VOLUME_EXTERNAL_PRIMARY
@@ -79,9 +80,9 @@ private fun insertIntoMediaStore(context: Context, item: ReplyMediaItem): Boolea
  * FileProvider. False when the bytes couldn't be fetched or nothing can receive them. The
  * previous share's file is dropped first, so the folder holds one file at most.
  */
-suspend fun shareMedia(context: Context, item: ReplyMediaItem): Boolean {
+suspend fun shareMedia(context: Context, item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean {
     val app = context.applicationContext
-    val (file, mime) = withContext(Dispatchers.IO) { writeShareFile(app, item) } ?: return false
+    val (file, mime) = withContext(Dispatchers.IO) { writeShareFile(app, item, loader) } ?: return false
     val uri = FileProvider.getUriForFile(app, "${app.packageName}.composer.files", file)
     val send = Intent(Intent.ACTION_SEND).apply {
         type = mime
@@ -100,11 +101,11 @@ suspend fun shareMedia(context: Context, item: ReplyMediaItem): Boolean {
     }
 }
 
-private fun writeShareFile(context: Context, item: ReplyMediaItem): Pair<File, String>? {
+private suspend fun writeShareFile(context: Context, item: ReplyMediaItem, loader: ReplyMediaLoader): Pair<File, String>? {
     val dir = File(context.cacheDir, SHARE_DIR)
     dir.deleteRecursively()
     if (!dir.mkdirs() && !dir.isDirectory) return null
-    val source = openMediaSource(replyMediaHttp, item.url) ?: return null
+    val source = loader.open(item.url) ?: return null
     return source.use { src ->
         val mime = exportMime(item, src.mime)
         val file = File(dir, exportFileName(item, mime))
@@ -140,16 +141,12 @@ private fun exportMime(item: ReplyMediaItem, served: String?): String {
         }
 }
 
-/** The url's own file name when it has a usable one, else `troupe-<time>`; the extension follows [mime]. */
+/** The file's or the url's own name when it has a usable one, else `troupe-<time>`; the extension follows [mime]. */
 private fun exportFileName(item: ReplyMediaItem, mime: String): String {
     val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: mime.substringAfter('/').substringBefore('+')
-    val stem = if (item.url.trim().startsWith("https://", ignoreCase = true)) {
-        item.url.trim().substringBefore('#').substringBefore('?').substringAfterLast('/').substringBeforeLast('.')
-            .replace(Regex("[^A-Za-z0-9._-]"), "_")
-            .take(64)
-    } else {
-        ""
-    }
+    val own = ComputerFile.of(item.url)?.name
+        ?: item.url.trim().takeIf { it.startsWith("https://", ignoreCase = true) }?.substringBefore('#')?.substringBefore('?')?.substringAfterLast('/')
+    val stem = own.orEmpty().substringBeforeLast('.').replace(Regex("[^A-Za-z0-9._-]"), "_").take(64)
     val name = stem.trim('.', '_').ifEmpty { "troupe-${System.currentTimeMillis()}" }
     return "$name.$ext"
 }

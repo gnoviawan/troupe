@@ -72,6 +72,12 @@ object SubagentLens {
         )
     }
 
+    /** The worktree of its own the subagent works in (`subagents/mod.rs` `SubagentWorkspace.path`); null when it shares the chat's folder. */
+    fun folder(parent: TranscriptModel, dispatchId: String): String? {
+        val dispatch = parent.items.firstOrNull { it is TranscriptItem.ToolCall && it.toolCallId == dispatchId } as? TranscriptItem.ToolCall
+        return (record(dispatch?.meta)?.get("workspace") as? JsonObject)?.text("path")
+    }
+
     private fun record(meta: JsonElement?): JsonObject? = (meta as? JsonObject)?.get(WorkMapping.SUBAGENT_META) as? JsonObject
 
     private fun parentToolUseId(meta: JsonElement?): String? =

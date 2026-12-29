@@ -44,6 +44,10 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
+import dev.usetroupe.android.feature.chat.transcript.media.CellPictures
+import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaPlace
+import dev.usetroupe.android.feature.chat.transcript.media.lightboxItems
+import dev.usetroupe.android.feature.chat.transcript.media.replyMediaItem
 
 /**
  * A GFM table per v2 E2 (`table.t`): no frame, 14/20 cells with 8dp padding and a 0.5dp `border`
@@ -213,6 +217,11 @@ internal fun TableGrid(table: MdTable, minWidth: Dp, cellPadding: PaddingValues,
     val lines = remember { TableLines() }
     val numericCols = remember(table) { numericColumns(table) }
     val divider = colors.border
+    val place = LocalMediaPlace.current
+    val pictures = remember(table, place) {
+        allRows.map { row -> row.map { cell -> cellPictures(cell).map { replyMediaItem(it.url, it.alt, place) } } }
+    }
+    val gallery = remember(pictures) { pictures.flatten().flatten() }
     Layout(
         modifier = modifier.drawBehind {
             val stroke = TroupeHairline.Thin.toPx()
@@ -223,7 +232,12 @@ internal fun TableGrid(table: MdTable, minWidth: Dp, cellPadding: PaddingValues,
         content = {
             allRows.forEachIndexed { rowIndex, row ->
                 for (col in 0 until columns) {
-                    val inlines = row.getOrNull(col) ?: emptyList()
+                    val cell = row.getOrNull(col) ?: emptyList()
+                    val inlines = remember(cell) {
+                        val words = cell.filterNot { it is MdImage && it.url.isNotBlank() }
+                        if (words.size == cell.size) cell else trimmed(words)
+                    }
+                    val shown = pictures[rowIndex].getOrNull(col).orEmpty()
                     val header = rowIndex == 0
                     val prose = remember(inlines, colors, actions) { buildProse(inlines, colors, actions) }
                     val numeric = col in numericCols
@@ -232,8 +246,13 @@ internal fun TableGrid(table: MdTable, minWidth: Dp, cellPadding: PaddingValues,
                         MdAlign.Center -> TextAlign.Center
                         MdAlign.End -> TextAlign.End
                     }
-                    Box(Modifier.padding(cellPadding)) {
-                        ProseText(
+                    Column(Modifier.padding(cellPadding), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (shown.isNotEmpty()) {
+                            CellPictures(shown) { item ->
+                                actions.onMedia(lightboxItems(gallery), lightboxItems(gallery.take(gallery.indexOfFirst { it === item })).size)
+                            }
+                        }
+                        if (shown.isEmpty() || inlines.isNotEmpty()) ProseText(
                             prose,
                             TroupeTheme.typography.body.copy(
                                 fontSize = 14.sp,

@@ -44,8 +44,9 @@ fun WorkspaceResult.Failed.isReadOnly(): Boolean =
     code == WorkspaceCodes.READ_ONLY || code == WorkspaceCodes.FORBIDDEN
 
 /** A computer older than the app: it does not bridge the route, or has no `http.invoke` at all (v0.7.0). */
-fun WorkspaceResult.Failed.isTooOld(): Boolean =
-    code == WorkspaceCodes.ROUTE_REFUSED || code == WsErrorCode.NotImplemented.value
+fun WorkspaceResult.Failed.isTooOld(): Boolean = isTooOld(code)
+
+internal fun isTooOld(code: String): Boolean = code == WorkspaceCodes.ROUTE_REFUSED || code == WsErrorCode.NotImplemented.value
 
 /** One `/fs/ls` entry (`fs_api.rs:86-97` `DirectoryEntry`). [path] is absolute on the host. */
 data class FsEntry(

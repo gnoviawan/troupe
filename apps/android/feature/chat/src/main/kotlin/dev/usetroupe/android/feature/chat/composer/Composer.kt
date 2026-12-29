@@ -68,6 +68,8 @@ import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.raised
 import dev.usetroupe.android.feature.chat.transcript.media.AttachmentPreviewHost
+import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaPlace
+import dev.usetroupe.android.feature.chat.transcript.media.at
 import dev.usetroupe.android.feature.chat.transcript.media.previewOf
 
 /** What [Composer] draws. Chat, New chat and Home each map their own state onto it. */
@@ -531,9 +533,10 @@ internal fun ComposerSheets(
     })
     ModeSheet(picker, onEvent = onPicker)
     val open = assist.local.openAttachment
-    val preview = remember(draft.attachments, open) {
+    val place = LocalMediaPlace.current
+    val preview = remember(draft.attachments, open, place) {
         val index = draft.attachments.indexOfFirst { it.id == open }
-        if (index < 0) null else previewOf(draft.attachments.map { it.sent() }, index)
+        if (index < 0) null else previewOf(draft.attachments.map { it.sent() }.at(place), index)
     }
     AttachmentPreviewHost(preview, onDismiss = { onAssist(AssistEvent.CloseAttachment) })
 }
