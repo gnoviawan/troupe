@@ -179,6 +179,7 @@ crew-check-rtl
 crew-check-several 1440x900 390x844 320x640
 crew-check-today
 crew-computer-off
+crew-computer-off-chat
 crew-computer-off-light
 crew-done-alone
 crew-done-alone-menu

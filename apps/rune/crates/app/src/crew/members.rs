@@ -78,8 +78,9 @@ pub struct Ui {
     pub(crate) groups: super::groups::GroupsUi,
     /// The groups' conversations.
     pub(crate) rooms: super::rooms::RoomsUi,
-    /// Whether the talks of teammates on screen have the row for their other work.
-    pub(crate) apart_rows: std::collections::BTreeMap<String, bool>,
+    /// How much stands between the bar and each talk on screen: the row for other work, and the
+    /// line of a pause.
+    pub(crate) over_talks: std::collections::BTreeMap<String, f32>,
     /// How far the talks on screen were read.
     pub(crate) talk: super::talk_seen::TalkUi,
     /// What the members handed to each other.

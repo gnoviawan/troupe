@@ -1734,6 +1734,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-switch", crew::switch_scene),
             ("crew-switch-computers", crew::switch_computers_scene),
             ("crew-computer-off", crew::computer_off_scene),
+            ("crew-computer-off-chat", crew::computer_off_chat_scene),
             ("crew-computer-off-light", crew::computer_off_light_scene),
             ("crew-rail", crew::rail_scene),
             ("crew-rail-light", crew::rail_light_scene),
