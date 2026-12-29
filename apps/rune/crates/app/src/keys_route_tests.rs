@@ -224,3 +224,40 @@ fn a_file_opened_at_a_line_shows_that_line() {
     settle(&mut rt);
     assert!(stands_at(&rt, 300) < 40.0, "also when it is open already");
 }
+
+/// The match can be far below what is drawn: typing the query, the buttons and Replace go there.
+#[test]
+fn find_scrolls_to_a_match_that_is_far_away() {
+    let path = "/w/alpha/long.rs";
+    let mut rt = crate::tests::runtime_with(shown(), (1280.0, 800.0));
+    rt.state.session.host = Some(crate::host::Host::quiet());
+    let line = "let x = 1;\n".repeat(300);
+    let text = format!("{line}needle\n{line}needle\n{line}needle\n{line}");
+    rt.update_if(|s, _| {
+        s.open_file(path);
+        true
+    });
+    crate::tests::polled(&mut rt);
+    rt.state.session.editors.step(Event::Loaded { path: path.into(), result: Ok(Read { content: text, modified_at: 1.0, content_hash: None }) });
+    let shows = |rt: &mut rune::Runtime<State>, line: usize| {
+        for _ in 0..20 {
+            crate::tests::polled(rt);
+        }
+        let found = rt.elements();
+        let rect = |key: String| found.iter().find(|e| !e.exiting && e.key.as_deref() == Some(&key)).map(|e| e.rect);
+        let view = rect(format!("editor-viewport-{path}")).expect("the editor");
+        let row = rect(format!("editor-line-{path}-{line}")).unwrap_or_else(|| panic!("line {line} is not drawn"));
+        assert!(row[1] >= view[1] && row[1] + row[3] <= view[1] + view[3], "line {line}: {row:?} in {view:?}");
+    };
+    rt.update(|s, _| {
+        s.session.editors.key(path, &KeyEvent { key: Key::Command('f'), mods: Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Mods::default() } });
+        *s.session.editors.field(path, ui::editor::Field::Query) = rune::TextEdit::new("needle".to_owned());
+    });
+    shows(&mut rt, 300);
+    crate::tests::tap(&mut rt, &format!("editor-find-next-{path}"));
+    shows(&mut rt, 601);
+    rt.update(|s, _| s.session.editors.replace_next(path));
+    shows(&mut rt, 902);
+    crate::tests::tap(&mut rt, &format!("editor-find-prev-{path}"));
+    shows(&mut rt, 300);
+}
