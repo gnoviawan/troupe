@@ -377,15 +377,21 @@ pub(super) fn origin_words(s: &State, member: &CrewMemberView, note: &MemoryNote
 }
 
 /// These words under a note in About → Memory, a link to the answer it was learned in while there is
-/// one. `more` stands after them.
+/// one. `more` stands after them, and on a phone under them, so that they keep the width.
 pub(super) fn origin(s: &State, look: Look, note: &MemoryNote, words: String, more: Option<El>) -> El {
     let c = &look.t.colors;
     let label = text(words.clone()).font(look.small(400.0)).color(c.muted_foreground).wrap_anywhere().min_w(0.0).shrink();
     let whole = Span::new(0, words.len()).underline(c.muted_foreground);
     let line = row().key(format!("crew-memory-from-{}", note.id)).min_w(0.0).shrink().items_center();
-    let around = row().w_full().gap(4.0).items_center();
+    let around = |line: El| {
+        let line = row().w_full().gap(4.0).items_center().child(line);
+        match more {
+            Some(more) if look.phone => col().w_full().child(line).child(row().w_full().child(more)),
+            more => line.children(more),
+        }
+    };
     let from = note.from.as_ref().filter(|from| from.by == CrewNoteBy::Member);
-    let Some(way) = from.and_then(|from| way(s, from)) else { return around.child(line.child(label)).children(more) };
+    let Some(way) = from.and_then(|from| way(s, from)) else { return around(line.child(label)) };
     let line = line
         .role("button")
         .label(format!("{words}. Open it"))
@@ -410,5 +416,5 @@ pub(super) fn origin(s: &State, look: Look, note: &MemoryNote, words: String, mo
                 s.open_chat_in_place(chat);
             }
         });
-    around.child(line).children(more)
+    around(line)
 }

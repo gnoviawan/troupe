@@ -240,6 +240,7 @@ pub(crate) mod palette_rows;
 mod phone_lists;
 pub(crate) mod pause;
 mod paused_strip;
+mod pausing;
 mod places;
 mod question;
 mod rail;
@@ -330,18 +331,21 @@ pub use skill_scenes::{
     view_only_scene as about_skills_view_only_scene,
     sheet_scene as skill_sheet_scene,
     sheet_change_scene as skill_sheet_change_scene,
+    sheet_change_private_scene as skill_sheet_change_private_scene,
     sheet_conflict_scene as skill_sheet_conflict_scene,
     sheet_failed_scene as skill_sheet_failed_scene,
     sheet_file_scene as skill_sheet_file_scene,
     sheet_light_scene as skill_sheet_light_scene,
     sheet_new_scene as skill_sheet_new_scene,
     sheet_offer_scene as skill_sheet_offer_scene,
+    sheet_offer_full_scene as skill_sheet_offer_full_scene,
     sheet_versions_scene as skill_sheet_versions_scene,
     sheet_view_only_scene as skill_sheet_view_only_scene,
 };
 #[cfg(test)]
-pub(crate) use skill_scenes::{detail as skill_detail, frame as skill_frame, invoices as skill_invoices, offer as skill_offer, skill as skill_row, words as skill_words};
+pub(crate) use skill_scenes::{detail as skill_detail, frame as skill_frame, heard_invoices as skill_heard, invoices as skill_invoices, offer as skill_offer, skill as skill_row, words as skill_words};
 mod skill_sheet;
+mod skill_words;
 mod skill_steps;
 mod shell;
 mod suggested;

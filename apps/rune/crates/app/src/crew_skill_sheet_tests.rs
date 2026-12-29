@@ -17,13 +17,21 @@ use crate::{State, crew};
 
 const DESKTOP: (f32, f32) = (1440.0, 1400.0);
 const PHONE: (f32, f32) = (390.0, 844.0);
-const SHEET: &str = "crew-skill-sheet-dialog";
 const QUESTION: &str = "crew-skill-throw-away-dialog";
 const WRITE: &str = "crew_skill_write";
 const TOTAL: &str = "Put the total on top.";
 
 fn drawn(scene: fn(&mut State), size: (f32, f32)) -> Runtime<State> {
-    runtime_with(live(scene), size)
+    let mut rt = runtime_with(live(scene), size);
+    // On a phone it slides up first.
+    rt.settle_all();
+    rt.frame(0.048);
+    rt
+}
+
+/// The sheet of a skill is on screen, at the side or at the bottom of a phone.
+pub(crate) fn sheet_open(rt: &Runtime<State>) -> bool {
+    present(rt, "crew-skill-sheet-dialog") || present(rt, "crew-skill-sheet-sheet")
 }
 
 fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
@@ -84,7 +92,7 @@ fn a_skill_that_is_taught_stands_in_the_list() {
         let mut taught = invoices(&json!({"uses": 0}));
         taught["id"] = json!("taught");
         reply(&mut rt, WRITE, Ok(detail(&taught, &words(TOTAL))));
-        assert!(!present(&rt, SHEET) && present(&rt, "crew-skill-taught"));
+        assert!(!sheet_open(&rt) && present(&rt, "crew-skill-taught"));
     }
 }
 
@@ -127,20 +135,20 @@ fn a_form_with_something_in_it_asks_before_it_goes() {
     update(&mut rt, |s| assert!(s.close_crew_sheet()));
     assert!(present(&rt, QUESTION) && says(&rt, "Throw this away?"));
     update(&mut rt, |s| assert!(s.close_crew_sheet()));
-    assert!(!present(&rt, QUESTION) && present(&rt, SHEET));
+    assert!(!present(&rt, QUESTION) && sheet_open(&rt));
 
     // Another page, and back.
     update(&mut rt, |s| {
         s.open_crew_page(CrewPage::Today);
         s.skill_sheets_tick();
     });
-    assert!(!present(&rt, SHEET));
+    assert!(!sheet_open(&rt));
     update(&mut rt, |s| {
         s.open_crew_page(CrewPage::Member { id: "bima".into() });
         s.open_crew_about("bima");
         s.select_about_tab(AboutTab::Abilities);
     });
-    assert!(present(&rt, SHEET));
+    assert!(sheet_open(&rt));
     assert_eq!(typed(&rt).as_deref(), Some("Monthly"));
 }
 
@@ -148,7 +156,7 @@ fn a_form_with_something_in_it_asks_before_it_goes() {
 fn a_skill_nobody_changed_closes_at_once_and_does_not_wait_on_another_page() {
     let mut rt = drawn(crew::skill_sheet_scene, DESKTOP);
     tap(&mut rt, "crew-skill-save");
-    assert!(!present(&rt, SHEET) && calls(&rt.state, WRITE).is_empty());
+    assert!(!sheet_open(&rt) && calls(&rt.state, WRITE).is_empty());
 
     let mut rt = drawn(crew::skill_sheet_scene, DESKTOP);
     update(&mut rt, |s| {
@@ -234,7 +242,7 @@ fn a_suggestion_is_kept_as_it_is_or_as_the_person_changed_it() {
     assert!(calls(&rt.state, "crew_skill_answer")[0].1["fields"]["steps"].is_array());
     let kept = offer("offer-2", &json!({"state": "kept"}));
     reply(&mut rt, "crew_skill_answer", Ok(kept));
-    assert!(!present(&rt, SHEET) && !present(&rt, "crew-skill-offer-offer-2"));
+    assert!(!sheet_open(&rt) && !present(&rt, "crew-skill-offer-offer-2"));
 }
 
 #[test]
@@ -284,14 +292,14 @@ fn a_skill_of_one_group_is_used_everywhere_with_one_press() {
     tap(&mut rt, "crew-skill-everywhere");
     assert_eq!(calls(&rt.state, "crew_skill_set")[0].1, json!({"memberId": "bima", "skillId": "invoices", "everywhere": true}));
     reply(&mut rt, "crew_skill_set", Ok(frame(&[invoices(&json!({}))], &[])["members"][0].clone()));
-    assert!(!present(&rt, "crew-skill-everywhere") && present(&rt, SHEET));
+    assert!(!present(&rt, "crew-skill-everywhere") && sheet_open(&rt));
 }
 
 #[test]
 fn a_deleted_skill_goes_at_once_and_comes_back() {
     let mut rt = drawn(crew::skill_sheet_scene, DESKTOP);
     update(&mut rt, State::delete_skill);
-    assert!(!present(&rt, SHEET) && !present(&rt, "crew-skill-invoices"));
+    assert!(!sheet_open(&rt) && !present(&rt, "crew-skill-invoices"));
     assert!(rt.state.toasts.visible().is_empty(), "nobody knows yet that it is deleted");
     let from = json!({"by": "user", "at": 1});
     let change = |undone: bool, rev: u64| {
@@ -307,6 +315,11 @@ fn a_deleted_skill_goes_at_once_and_comes_back() {
     update(&mut rt, |s| s.run_skill_undo(again));
     let sent = calls(&rt.state, "crew_skill_undo");
     assert_eq!(sent[0].2, sent[1].2, "the host does it once");
+    reply(&mut rt, "crew_skill_undo", Err(("not_found", "")));
+    let shown = rt.state.toasts.visible();
+    let why = shown.iter().find(|t| t.title == "Could not bring “Monthly invoices” back").and_then(|t| t.description.clone());
+    assert_eq!(why.as_deref(), Some("It isn't there any more. A deleted skill is kept for a day."));
+    assert!(!shown.iter().any(|t| t.title == "“Monthly invoices” is deleted"), "there is no way back any more");
 }
 
 /// With 20 others on there is room for it only when it is off.
@@ -345,7 +358,7 @@ fn a_skill_deleted_elsewhere_closes_its_sheet_unless_something_is_typed() {
     };
     let mut rt = drawn(crew::skill_sheet_scene, DESKTOP);
     update(&mut rt, gone);
-    assert!(!present(&rt, SHEET));
+    assert!(!sheet_open(&rt));
     assert!(rt.state.toasts.visible().iter().any(|t| t.title == "“Monthly invoices” is deleted"));
 
     let mut rt = drawn(crew::skill_sheet_scene, DESKTOP);
@@ -373,5 +386,80 @@ fn a_finger_finds_every_button_and_nothing_runs_out_of_a_narrow_phone() {
         }
         let [x, _, w, h] = rect(&rt, "crew-skill-step-0");
         assert!(x >= 0.0 && x + w <= width && h >= 44.0);
+    }
+}
+
+/// What is wrong, in the foot, and what stands under a line.
+#[test]
+fn a_long_line_of_the_sheet_wraps_on_a_narrow_phone() {
+    for width in [320.0, 390.0] {
+        for (scene, key) in [
+            (crew::skill_sheet_offer_scene as fn(&mut State), "crew-skill-strange"),
+            (crew::skill_sheet_failed_scene, "crew-skill-fault"),
+        ] {
+            let rt = drawn(scene, (width, 844.0));
+            let [x, _, w, h] = rect(&rt, key);
+            assert!(x >= 0.0 && x + w <= width - 16.0, "{key} ends at {} of {width}", x + w);
+            assert!(width > 320.0 || h >= 30.0, "{key} has more than one line");
+        }
+    }
+}
+
+#[test]
+fn whose_a_line_is_stands_free_of_its_field() {
+    for size in [DESKTOP, PHONE] {
+        let rt = drawn(crew::skill_sheet_scene, size);
+        let [you, _, wide, _] = rect(&rt, "you");
+        let [field, ..] = rect(&rt, "crew-skill-step-1");
+        assert!(you + wide + 6.0 <= field, "{} and {field} at {}", you + wide, size.0);
+    }
+}
+
+/// The same form as "New routine": a title in the middle, the buttons under the words, and the one that
+/// matters as wide as they are.
+#[test]
+fn on_a_phone_the_sheet_comes_from_the_bottom_and_its_button_fills_the_foot() {
+    for width in [320.0, 390.0] {
+        for (scene, main) in [
+            (crew::skill_sheet_scene as fn(&mut State), "crew-skill-save"),
+            (crew::skill_sheet_new_scene, "crew-skill-save"),
+            (crew::skill_sheet_offer_scene, "crew-skill-keep"),
+            (crew::skill_sheet_versions_scene, "crew-skill-versions-back"),
+        ] {
+            let rt = drawn(scene, (width, 844.0));
+            assert!(present(&rt, "crew-skill-sheet-sheet") && !present(&rt, "crew-skill-sheet-dialog"));
+            let sheet = rect(&rt, "crew-skill-sheet-sheet");
+            assert!(sheet[1] > 844.0 * 0.1 && sheet[2] == width, "it leaves the page in sight");
+            let [x, y, w, h] = rect(&rt, main);
+            assert!(w >= width - 56.0 - 52.0 - 1.0 && h >= 44.0, "{main} is {w} of {width}");
+            assert!(x >= 28.0 && x + w <= width - 27.0 && y + h <= 844.0);
+        }
+        let rt = drawn(crew::skill_sheet_offer_scene, (width, 844.0));
+        assert!(rect(&rt, "crew-skill-refuse")[1] > rect(&rt, "crew-skill-keep")[1], "the no is not beside the yes");
+    }
+}
+
+#[test]
+fn the_sheet_of_a_skill_does_not_grow_when_its_words_come() {
+    let mut s = live(crew::about_skills_scene);
+    s.open_skill("bima", "invoices");
+    let mut rt = runtime_with(s, PHONE);
+    rt.settle_all();
+    rt.frame(0.048);
+    assert!(says(&rt, "Loading the skill…"));
+    let before = rect(&rt, "crew-skill-sheet-sheet");
+    update(&mut rt, crew::skill_heard);
+    assert!(present(&rt, "crew-skill-save"));
+    assert_eq!(rect(&rt, "crew-skill-sheet-sheet"), before);
+}
+
+#[test]
+fn the_sheet_says_that_a_groups_words_will_count_in_every_chat_before_the_other_reason() {
+    let place = |rt: &Runtime<State>, key: &str| rect(rt, key)[1];
+    for size in [DESKTOP, PHONE] {
+        let rt = drawn(crew::skill_sheet_change_private_scene, size);
+        assert!(says(&rt, "This comes from Board team, which keeps to itself. Keep it and Bima uses it in every chat."));
+        assert!(says(&rt, "It changes or takes out a line of yours."));
+        assert!(place(&rt, "crew-skill-why-0") < place(&rt, "crew-skill-why-1"));
     }
 }

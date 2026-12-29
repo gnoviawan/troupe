@@ -6,17 +6,17 @@ use model::crew_skills::Status;
 use rune::{El, col, icon, row};
 use theme::Tokens;
 use theme::icons as i;
-use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewPlace, CrewSkill, CrewSkillOffer};
+use troupe_protocol::ws::{CrewSkill, CrewSkillOffer};
 use ui::settings::card;
 use ui::{Switch, SwitchSize};
 
 use super::rows::{button, detail, leads, part, says, shell, title, words};
 use crate::State;
 use crate::crew::form_rows::pressed;
-use crate::crew::local_time;
+use crate::crew::skill_words;
 
-/// A skill that was not used for so long says so.
-const LONG_UNUSED: i64 = 90 * 86_400_000;
+/// Why something waits is never cut short.
+const REASON: usize = 10;
 
 pub(super) fn section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
     let list = &s.crew_ui.skills.list;
@@ -34,7 +34,16 @@ pub(super) fn section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: 
         ),
         Status::Unsupported => rows.push(
             shell("crew-about-skills-older", phone)
-                .child(words(t, "Your computer has an older Troupe", &format!("Update it to teach {} skills.", m.name), phone))
+                .child(
+                    col()
+                        .key("words")
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        // Beside the button a phone has no room for it on one line.
+                        .child(title(t, "Your computer has an older Troupe", phone).max_lines(3))
+                        .child(detail(t, &format!("Update it to teach {} skills.", m.name), phone)),
+                )
                 .child(again("Check again")),
         ),
         // They are there, so nothing here says that there are none.
@@ -46,7 +55,7 @@ pub(super) fn section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: 
             // A change that a teammate suggests waits on the row of its skill.
             let new = list.waiting(&m.id).filter(|offer| offer.skill_id.as_deref().is_none_or(|id| shown.iter().all(|skill| skill.id != id)));
             rows.extend(shown.iter().map(|skill| skill_row(s, t, m, skill, locked, phone)));
-            rows.extend(new.map(|offer| offer_row(t, m, offer, locked, phone)));
+            rows.extend(new.map(|offer| offer_row(s, t, m, offer, locked, phone)));
             if rows.is_empty() {
                 let none = if locked {
                     "No skills yet.".to_owned()
@@ -92,7 +101,10 @@ fn skill_row(s: &State, t: &'static Tokens, m: &CrewMemberView, skill: &CrewSkil
     let of = (m.id.clone(), Some(skill.id.clone()));
     // Code has the line of Detailed: who works there wants to know where it comes from.
     let whole = s.crew.detailed || s.crew.mode == WorkspaceMode::Code;
-    let meta = meta(s, skill, whole, crate::ids::now_ms() as i64);
+    let offer = s.crew_ui.skills.list.waiting(&m.id).find(|offer| offer.skill_id.as_deref() == Some(skill.id.as_str()));
+    let waits = skill_words::waits(s, &m.id, skill, offer).into_iter().enumerate();
+    let waits = waits.map(|(n, why)| detail(t, &why, phone).max_lines(REASON).key(format!("waits-{n}")));
+    let meta = skill_words::under(s, skill, whole, crate::ids::now_ms() as i64);
     let fault = work.fault(&of).map(|why| detail(t, why, phone).role("alert").color(t.colors.destructive).max_lines(4));
     let said = col()
         .key("words")
@@ -101,9 +113,9 @@ fn skill_row(s: &State, t: &'static Tokens, m: &CrewMemberView, skill: &CrewSkil
         .gap(2.0)
         .child(title(t, &skill.name, phone))
         .child(detail(t, &when_line(&skill.when), phone))
+        .children(waits.collect::<Vec<_>>())
         .children((!meta.is_empty()).then(|| detail(t, &meta, phone).key("meta")))
         .children(fault);
-    let offer = s.crew_ui.skills.list.waiting(&m.id).find(|offer| offer.skill_id.as_deref() == Some(skill.id.as_str()));
     let (member, id) = (m.id.clone(), skill.id.clone());
     let check = |press: Box<dyn Fn(&mut State)>| button(t, format!("crew-skill-check-{}", skill.id), "Check it", phone, false, press);
     let end = match offer {
@@ -128,12 +140,12 @@ fn toggle(t: &'static Tokens, key: String, label: &str, on: bool, locked: bool, 
 }
 
 /// A skill that a teammate would like to have.
-fn offer_row(t: &'static Tokens, m: &CrewMemberView, offer: &CrewSkillOffer, locked: bool, phone: bool) -> El {
+fn offer_row(s: &State, t: &'static Tokens, m: &CrewMemberView, offer: &CrewSkillOffer, locked: bool, phone: bool) -> El {
     let open = {
         let (member, id) = (m.id.clone(), offer.id.clone());
         move |s: &mut State| s.open_skill_offer(&member, &id)
     };
-    let said = words(t, &offer.text.name, &when_line(&offer.text.when), phone).child(detail(t, &format!("{} suggests this skill", m.name), phone).key("meta"));
+    let said = words(t, &offer.text.name, &when_line(&offer.text.when), phone).child(detail(t, &skill_words::offered(s, &m.id, offer), phone).max_lines(REASON).key("meta"));
     let out = shell(format!("crew-skill-offer-{}", offer.id), phone).child(glyph(t)).child(said);
     let check = (!locked).then(|| button(t, format!("crew-skill-offer-check-{}", offer.id), "Check it", phone, false, open.clone()));
     opens(t, out.children(check), &format!("Open {}", offer.text.name), open)
@@ -171,54 +183,4 @@ pub(in crate::crew) fn when_line(when: &str) -> String {
     }
     let Some(start) = STARTS.iter().find(|start| when.starts_with(**start)) else { return when.to_owned() };
     format!("When {}{}", start.to_lowercase(), &when[start.len()..])
-}
-
-/// What stands under a skill: what a person has to know of it always, and with `whole` where it was
-/// learned, how often it was used and its folder too.
-fn meta(s: &State, skill: &CrewSkill, whole: bool, now: i64) -> String {
-    let at = |ms: u64| i64::try_from(ms).unwrap_or(i64::MAX);
-    let day = |ms: u64| local_time::day_date(at(ms));
-    let mut out = Vec::new();
-    if skill.file_changed {
-        out.push("Its file was changed on your computer".to_owned());
-    }
-    if let Some(giver) = &skill.given_by {
-        out.push(format!("From {} \u{b7} {}", s.skill_giver(giver), day(skill.from.at)));
-    } else if whole && skill.only_in.is_none() {
-        out.extend(learned(s, &skill.from).map(|place| format!("{place} \u{b7} {}", day(skill.from.at))));
-    }
-    if let Some(group) = &skill.only_in {
-        out.push(s.group_named(group).map_or_else(|| "Learned in a group that is gone".to_owned(), |group| format!("Only for {}", group.name)));
-    }
-    let last = skill.last_used_at.unwrap_or(skill.from.at);
-    if skill.on && now - at(last) > LONG_UNUSED {
-        out.push(format!("Not used since {}", local_time::ended(at(last), now)));
-    }
-    if whole {
-        out.push(match skill.uses {
-            0 => "not used yet".to_owned(),
-            1 => "used once".to_owned(),
-            n => format!("used {n} times"),
-        });
-        out.push(skill.path.clone());
-    }
-    out.join(" \u{b7} ")
-}
-
-/// Where a skill was learned. None when nobody knows.
-fn learned(s: &State, from: &CrewNoteFrom) -> Option<String> {
-    match from.by {
-        CrewNoteBy::Unclear => return None,
-        CrewNoteBy::User => return Some("Added by you".to_owned()),
-        CrewNoteBy::Member => {}
-    }
-    let place = from.place.as_ref()?;
-    Some(match place {
-        CrewPlace::Personal => "Taught in chat".to_owned(),
-        CrewPlace::Group { .. } => {
-            let group = place.group().and_then(|id| s.group_named(id));
-            group.map_or_else(|| "Learned in a group".to_owned(), |group| format!("Learned in {}", group.name))
-        }
-        CrewPlace::Teammates | CrewPlace::Initiative => "Learned at work".to_owned(),
-    })
 }
