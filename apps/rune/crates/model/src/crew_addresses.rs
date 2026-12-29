@@ -45,7 +45,7 @@ impl KnownAddress {
     pub fn origin(&self, when: Option<&str>) -> String {
         let how = match self.how {
             How::Wrote => Some("You wrote it"),
-            How::Went => Some("Sent to it"),
+            How::Went => Some("You allowed it"),
             How::Other => None,
         };
         how.into_iter().chain(when).collect::<Vec<_>>().join(" \u{b7} ")
@@ -195,7 +195,7 @@ mod tests {
     fn a_row_says_how_it_came_to_be_known() {
         let row = |how| KnownAddress { address: "roaster.example".into(), how, last_at: 0, only_in: Vec::new(), stays: false };
         assert_eq!(row(How::Wrote).origin(Some("12 Dec")), "You wrote it \u{b7} 12 Dec");
-        assert_eq!(row(How::Went).origin(Some("Yesterday")), "Sent to it \u{b7} Yesterday");
+        assert_eq!(row(How::Went).origin(Some("Yesterday")), "You allowed it \u{b7} Yesterday");
         assert_eq!(row(How::Other).origin(Some("12 Dec")), "12 Dec");
         assert_eq!(row(How::Wrote).origin(None), "You wrote it");
     }

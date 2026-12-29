@@ -180,7 +180,7 @@ fn address_row(s: &State, t: &'static Tokens, touch: bool, known: &KnownAddress,
         let press = address.clone();
         button(t, &format!("{key}-remove"), "Remove", ButtonVariant::Secondary, false, touch)
             .label(format!("Remove {address}"))
-            .on_press(move |s: &mut State| s.remove_known_address(&press))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.remove_known_address(&press, tx.clock()))
     });
     row()
         .key(key)

@@ -192,7 +192,7 @@ fn what_she_looked_at_again_has_its_line_and_no_second_button() {
     };
     let first = looks("orders@roaster-pay.example");
     let asked = "Check this first: the address orders@roaster-pay.example and the amount \
-                 Rp 2.040.000 (the user wrote 204.000).";
+                 Rp 2.040.000 (I wrote 204.000).";
     let first_asked = asked;
     assert_eq!(first.found.again.shown(), asked);
     assert_eq!(first.found.looked_again, None);
@@ -218,7 +218,7 @@ fn what_she_looked_at_again_has_its_line_and_no_second_button() {
     // For another address the same sum is another question.
     let other = looks("orders@roaster-bill.example");
     let asked = "Check this first: the address orders@roaster-bill.example and the amount \
-                 Rp 2.040.000 (the user wrote 204.000).";
+                 Rp 2.040.000 (I wrote 204.000).";
     assert_eq!(other.again.shown(), asked);
     assert_eq!(other.looked_again, None);
 

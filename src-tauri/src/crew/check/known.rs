@@ -597,7 +597,7 @@ impl Held {
             key: address.key,
             shown: address.shown,
         };
-        let text = Some(text).filter(|_| how == How::Went || !is_number);
+        let text = (how == How::Went || !is_number).then_some(text);
         let only_in = group.map(str::to_string).into_iter().collect();
         let mut row = Row {
             keys,

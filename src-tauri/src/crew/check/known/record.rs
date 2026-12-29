@@ -15,7 +15,7 @@ const VERSION: u32 = 1;
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Saved {
-    version: u32,
+    pub(super) version: u32,
     /// The saved talks were read to the end, so they never are again.
     #[serde(default)]
     pub(super) talks_read: bool,

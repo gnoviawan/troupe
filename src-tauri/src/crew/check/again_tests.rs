@@ -74,7 +74,9 @@ fn it_names_each_thing_and_nothing_that_the_host_knows() {
                   wrote 204.000), the amount Rp 90.000, the address agus@kopi.example, the link \
                   to pay.example, the link to shop.example, the phone number 0813 2222 3333 and \
                   the account number 8877 001 223";
-    assert_eq!(again.shown(), format!("Check this first: {things}."));
+    // The bubble is the user's own.
+    let theirs = things.replace("the user wrote", "I wrote");
+    assert_eq!(again.shown(), format!("Check this first: {theirs}."));
     let prompt = again.prompt();
     assert!(prompt.starts_with(&format!(
         "The user has not allowed this yet. Check this first: {things}. Look where"

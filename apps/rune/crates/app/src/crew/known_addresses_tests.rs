@@ -158,7 +158,7 @@ fn remove_acts_at_once_and_undo_brings_the_row_back_as_it_was() {
     let s = &mut rt.state;
     assert_eq!(listed(s), [SITE], "gone before the answer");
     assert!(s.toasts.visible().is_empty(), "nothing is said before the host did it");
-    s.remove_known_address(MAIL);
+    s.remove_known_address(MAIL, 0.0);
     assert_eq!(changes(s).len(), 1, "a second press is for nothing");
     assert_eq!(changes(s)[0].0, json!({"address": MAIL}));
 
@@ -180,7 +180,7 @@ fn remove_acts_at_once_and_undo_brings_the_row_back_as_it_was() {
 #[test]
 fn a_change_the_host_did_not_do_is_offered_again() {
     let mut s = opened();
-    s.remove_known_address(MAIL);
+    s.remove_known_address(MAIL, 0.0);
     answer(&mut s, FORGET, Err((CLOSED, "the link closed")));
     assert_eq!(listed(&s), [MAIL, SITE], "it may still be there");
     press(&mut s, "Could not remove it", "Try again");
@@ -263,11 +263,32 @@ fn the_end_of_the_list_asks_for_the_next_hundred() {
     }
 }
 
+/// The row under the one that goes moves up, and its Remove comes to stand under the finger.
+#[test]
+fn a_double_press_on_remove_takes_out_one_address() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(opened(), size);
+        rt.settle_all();
+        rt.frame(0.1);
+        let remove = |address: &str| format!("{}-remove", row_key(address));
+        tap(&mut rt, &remove(MAIL));
+        rt.frame(0.1);
+        tap(&mut rt, &remove(SITE));
+        assert_eq!(listed(&rt.state), [SITE], "{size:?}");
+        assert_eq!(changes(&rt.state).len(), 1);
+
+        rt.frame(0.4);
+        tap(&mut rt, &remove(SITE));
+        assert!(listed(&rt.state).is_empty(), "a press of its own counts: {size:?}");
+        assert_eq!(changes(&rt.state).len(), 2);
+    }
+}
+
 #[test]
 fn a_device_that_may_only_look_removes_nothing() {
     let mut s = opened();
     s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly);
-    s.remove_known_address(MAIL);
+    s.remove_known_address(MAIL, 0.0);
     assert!(changes(&s).is_empty());
     let rt = runtime_with(s, DESKTOP);
     assert!(present(&rt, &row_key(MAIL)), "it sees the list");
@@ -277,7 +298,7 @@ fn a_device_that_may_only_look_removes_nothing() {
 #[test]
 fn another_computer_gets_nothing_of_it() {
     let mut s = opened();
-    s.remove_known_address(MAIL);
+    s.remove_known_address(MAIL, 0.0);
     answer(&mut s, FORGET, Ok(json!({"total": 1})));
     s.leave_crew();
     assert!(s.toasts.visible().iter().all(|toast| toast.title != REMOVED), "its Undo would go to the other one");
