@@ -95,6 +95,7 @@ fn what_a_group_keeps_to_itself_is_not_listed() {
     let skill = json!({"id": "invoices", "rev": 1, "name": "Monthly invoices", "when": "", "on": true, "from": from,
         "onlyIn": "gone", "uses": 0, "fileChanged": false, "path": "skills/invoices"});
     s.crew_skills_watched(&crew::skills_known(&[skill], &[learned], &json!({})));
+    assert_eq!((s.crew_ui.remembered.list.all().len(), s.crew_ui.skills.list.changes().len()), (1, 1));
     let rt = runtime_with(s, DESKTOP);
     assert!(!present(&rt, "crew-activity-k1") && !present(&rt, "crew-activity-k2"), "the note and the skill say it");
 }
