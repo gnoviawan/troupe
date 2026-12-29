@@ -2717,7 +2717,7 @@ A person can write with the crew from Telegram on the phone. The host reads ther
 | `REMOTE_POLICY_OFF`, `REMOTE_POLICY_VIEW_ONLY` | An administrator turned remote access off, or allows looking only. Only `crew_messenger_connect` and `tells: true` answer this. |
 | `APPROVE_NOT_ALLOWED` | See [Devices that may not approve](#devices-that-may-not-approve). |
 
-Under the policy `off` the host does not read there. Under `viewOnly` nothing that is written there reaches the crew.
+Under the policy `off` the host does not read there. Under `view-only` nothing that is written there reaches the crew.
 
 The key is in no answer, error or log line, and no error or log line holds a name or what somebody wrote. Somebody else who writes to the contact gets no answer and is not kept or counted.
 

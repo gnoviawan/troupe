@@ -383,17 +383,20 @@ fn blank_and_padded_ids_normalize_like_the_handlers_do() {
 }
 
 #[test]
-fn the_mcp_install_commit_is_a_command_kept_out_of_the_ledger() {
-    let (_, class) = class_of("commit_mcp_install").unwrap();
-    assert_eq!(
-        (
-            class.kind,
-            class.replay,
-            class.ledgered(),
-            class.stores_payload()
-        ),
-        (ClassKind::Command, Some(Replay::Never), false, false)
-    );
+fn a_command_that_carries_a_secret_is_kept_out_of_the_ledger() {
+    for name in ["commit_mcp_install", "crew_messenger_connect"] {
+        let (_, class) = class_of(name).unwrap();
+        assert_eq!(
+            (
+                class.kind,
+                class.replay,
+                class.ledgered(),
+                class.stores_payload()
+            ),
+            (ClassKind::Command, Some(Replay::Never), false, false),
+            "{name}"
+        );
+    }
 }
 
 #[test]
