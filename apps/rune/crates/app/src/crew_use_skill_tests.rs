@@ -55,6 +55,23 @@ fn a_pick_writes_the_words_into_a_teammates_box_and_sends_nothing() {
     assert!(!present(&rt, &format!("{BOX}-add-menu-menu")) && !present(&rt, &format!("{BOX}-skills-menu")));
 }
 
+/// The box is drawn with every key that is typed.
+#[test]
+fn the_rows_are_made_while_the_submenu_is_open() {
+    let mut s = live(crew::group_chat_scene);
+    skills_to_use(&mut s);
+    let shop = Host::Group("shop-team".into());
+    for host in [bimas(), shop] {
+        s.draft_mut(&host).add_open = true;
+        let closed = s.box_skills(&host);
+        assert!(closed.any && closed.rows.is_empty(), "{host:?}");
+        assert!(s.composer_skill(&host, "skills", &mut Tx::default()));
+        assert!(!s.box_skills(&host).rows.is_empty(), "{host:?}");
+        assert!(s.composer_skill(&host, "skills-close", &mut Tx::default()));
+        assert!(s.box_skills(&host).rows.is_empty(), "{host:?}");
+    }
+}
+
 #[test]
 fn the_words_go_after_what_is_written_and_only_once() {
     let mut rt = drawn(crew::chat_learned_scene, DESKTOP);
