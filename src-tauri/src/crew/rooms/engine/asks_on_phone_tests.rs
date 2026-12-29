@@ -410,7 +410,7 @@ async fn a_group_that_keeps_to_itself_is_told_once_and_without_a_name() {
     mia.presses(&send);
     assert_eq!(mia.notices(1).await, ["To say yes, open Troupe."]);
 
-    let private = format!("Somebody needs you in a group that keeps to itself. Open Troupe.{OPEN}");
+    let private = "Somebody needs you in a group that keeps to itself. Open Troupe.";
     let talk = mia.phone.shows(&mia.shop.dina, |talk| {
         talk.len() == 2 && talk[0] == "The group of this keeps to itself now."
     });
@@ -529,10 +529,7 @@ async fn what_the_phone_cannot_answer_says_so() {
         .host
         .chat_event(events::EVENT_ELICITATION_REQUEST, form);
     // Nothing tells for whom the work in that chat is.
-    mia.shows(
-        3,
-        &format!("Somebody on your crew needs you. Open Troupe.{OPEN}"),
-    )
-    .await;
+    mia.shows(3, "Somebody on your crew needs you. Open Troupe.")
+        .await;
     assert!(mia.got.lock().is_empty());
 }

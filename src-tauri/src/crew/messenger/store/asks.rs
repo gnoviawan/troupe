@@ -205,14 +205,23 @@ fn over(tx: &Transaction<'_>, id: &str) -> Result<Option<Option<Out>>> {
 }
 
 /// `message` is to become `last`: once, and again when that was given up. It
-/// stays about what it was, so an answer to it still finds its way.
+/// stays about what it was, so an answer to it still finds its way. But without
+/// a name over it, it is for nobody any more: then it also goes out when what it
+/// was for is a group that keeps to itself by now.
 fn change(tx: &Transaction<'_>, message: &MessageRef, last: &Out, now: i64) -> Result<()> {
     let parcel = Parcel::Change(message.clone(), last.clone());
     let sql = "SELECT about FROM shown WHERE message = ?1";
     let about: Option<String> = tx
         .query_row(sql, [&message.0], |row| row.get(0))
         .optional()?;
-    let about = about.map_or_else(|| json(&About::default()), Ok)?;
+    let about = match about {
+        Some(about) if last.who.is_none() => json(&About {
+            to: None,
+            ..from_json(&about)?
+        })?,
+        Some(about) => about,
+        None => json(&About::default())?,
+    };
     tx.execute(
         "INSERT INTO outbox (id, kept_at, state, parcel, about) VALUES (?1, ?2, 'waits', ?3, ?4)
          ON CONFLICT (id) DO UPDATE

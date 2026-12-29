@@ -353,18 +353,19 @@ impl Asks<'_> {
         }
     }
 
-    /// A message that only leads to Troupe. Without `who` it tells nobody's name.
+    /// A message that only leads to Troupe. Without `who` it tells nobody's name
+    /// and has no button either.
     fn only_says(&self, wait: &Wait, who: Option<String>, says: &str) -> Ask {
         Ask {
             id: wait.id.clone(),
             asks: store::Asks::InTroupe,
             to: who.is_some().then(|| self.to(wait).key()),
+            opens: who.as_ref().and_then(|_| self.opens()),
             out: Out {
                 who: who.map(Into::into),
                 ..plain(says)
             },
             answers: Vec::new(),
-            opens: self.opens(),
             turn_id: None,
         }
     }

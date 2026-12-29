@@ -34,6 +34,14 @@ fn message() -> MessageRef {
     MessageRef("77".to_string())
 }
 
+/// What it says in the end, with the name still over it.
+fn end() -> Out {
+    Out {
+        who: Some("Mia".to_string().into()),
+        ..plain("Not sent")
+    }
+}
+
 fn next(store: &MessengerStore) -> Option<Parcel> {
     store.next_out().unwrap().map(|next| next.parcel)
 }
@@ -55,13 +63,30 @@ fn a_message_that_was_on_its_way_says_the_end_when_it_arrives() {
     let (store, _dir) = store();
     store.ask(&ask(), NOW).unwrap();
     let on_its_way = store.next_out().unwrap().unwrap();
-    store.ask_is_over("r-1", &plain("Not sent"), NOW).unwrap();
+    store.ask_is_over("r-1", &end(), NOW).unwrap();
     store
         .sent(&on_its_way.id, Some(&message()), NOW + 5)
         .unwrap();
-    let change = Parcel::Change(message(), plain("Not sent"));
-    assert_eq!(next(&store), Some(change));
     assert_eq!(store.arrived_at("r-1").unwrap(), Some(NOW + 5));
+    let change = store.next_out().unwrap().unwrap();
+    assert_eq!(change.parcel, Parcel::Change(message(), end()));
+    store.sent(&change.id, Some(&message()), NOW + 6).unwrap();
+    let about = store.about(&message()).unwrap().unwrap();
+    assert_eq!(about.to.as_deref(), Some("mia"));
+    assert_eq!(next(&store), None, "it is changed once");
+}
+
+#[test]
+fn a_message_that_becomes_one_without_a_name_is_for_nobody() {
+    let (store, _dir) = store();
+    store.ask(&ask(), NOW).unwrap();
+    store.sent("ask:r-1", Some(&message()), NOW).unwrap();
+    store.ask_is_over("r-1", &plain("Private"), NOW).unwrap();
+    let change = store.next_out().unwrap().unwrap();
+    store.sent(&change.id, Some(&message()), NOW).unwrap();
+    let about = store.about(&message()).unwrap().unwrap();
+    assert_eq!(about.to, None);
+    assert_eq!(about.request_id.as_deref(), Some("r-1"));
 }
 
 #[test]
@@ -82,6 +107,4 @@ fn a_change_that_was_given_up_is_tried_again_at_a_press() {
         .unwrap();
     let change = Parcel::Change(message(), plain("Over"));
     assert_eq!(next(&store), Some(change), "nobody knows the text any more");
-    let about = store.about(&message()).unwrap().unwrap();
-    assert_eq!(about.to.as_deref(), Some("mia"));
 }
