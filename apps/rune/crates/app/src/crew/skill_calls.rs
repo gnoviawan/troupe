@@ -10,8 +10,8 @@ use rune::TextEdit;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{
-    CrewMemberSkills, CrewSkillAnswerPayload, CrewSkillChange, CrewSkillDetail, CrewSkillFilePayload, CrewSkillOffer, CrewSkillPayload,
-    CrewSkillRefusal, CrewSkillRefused, CrewSkillSetPayload, CrewSkillUndoPayload, CrewSkillWritePayload, WsError,
+    CrewMemberSkills, CrewSkillAnswerPayload, CrewSkillChange, CrewSkillDetail, CrewSkillFilePayload, CrewSkillOffer, CrewSkillOfferState as Offered,
+    CrewSkillPayload, CrewSkillRefusal, CrewSkillRefused, CrewSkillSetPayload, CrewSkillUndoPayload, CrewSkillWritePayload, WsError,
 };
 use ui::overlay::ToastKind;
 
@@ -226,6 +226,9 @@ impl State {
             let here = !loaded || members.iter().any(|member| member.id == sheet.member);
             here && (Some(sheet.id) == shown || sheet.filled() || sheet.busy())
         });
+        if let Some(id) = shown {
+            self.follow_skill_offer(id);
+        }
         if self.session.status != client::link::Status::Live {
             return;
         }
@@ -250,6 +253,23 @@ impl State {
             sheet.read = Read::Asked;
             let (id, payload) = (sheet.id, json!(CrewSkillPayload { member_id: sheet.member.clone(), skill_id: skill.clone() }));
             self.raw_call_with("crew_skill_get", payload, |_| Pending::Crew(Call::Skill(SkillCall::Read(id))));
+        }
+    }
+
+    /// The sheet on screen is of a suggestion that is not open any more.
+    fn follow_skill_offer(&mut self, id: u64) {
+        let ui = &mut self.crew_ui;
+        let Some(sheet) = ui.skill_work.sheet(id).filter(|sheet| !sheet.busy()) else { return };
+        let Of::Offer(offer) = &sheet.of else { return };
+        let Some(state) = ui.skills.list.offer(&sheet.member, offer).map(|offer| offer.state) else { return };
+        if state == Offered::Open {
+            return;
+        }
+        let Some((doing, _)) = sheet.sent.take_if(|(_, sent)| sent.lost) else { return };
+        // Only its answer was lost.
+        sheet.fault = None;
+        if matches!((doing, state), (Doing::Keep, Offered::Kept) | (Doing::Refuse, Offered::Refused)) {
+            self.close_skill_sheet();
         }
     }
 
@@ -307,9 +327,9 @@ impl State {
         let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
         let Some(sheet) = shown.and_then(|id| self.crew_ui.skill_work.sheet(id)).filter(|sheet| !sheet.busy()) else { return };
         let Some(payload) = payload(&*sheet) else { return };
-        let request = Request::new(payload.clone(), sheet.sent.take());
+        let request = Request::new(payload.clone(), sheet.sent.take().map(|(_, before)| before));
         let command = request.command.clone();
-        (sheet.sent, sheet.doing, sheet.fault) = (Some(request), Some(doing), None);
+        (sheet.sent, sheet.doing, sheet.fault) = (Some((doing, request)), Some(doing), None);
         let skill = if let Of::Skill(id) = &sheet.of { Some(id.clone()) } else { None };
         let call = SkillCall::Sheet { id: sheet.id, of: (sheet.member.clone(), skill), doing };
         self.send_skill(kind, payload, command, call);
@@ -519,7 +539,7 @@ impl State {
             return;
         }
         // The same request goes again under the same id only when nobody knows what became of it.
-        sheet.sent = sheet.sent.take().filter(|_| error.code == CLOSED).map(|sent| Request { lost: true, ..sent });
+        sheet.sent = sheet.sent.take().filter(|_| error.code == CLOSED).map(|(doing, sent)| (doing, Request { lost: true, ..sent }));
         sheet.fault = Some(fault);
     }
 

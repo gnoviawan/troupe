@@ -3,10 +3,11 @@
 
 use serde_json::json;
 
-use crate::crew::{skill_frame as frame, skill_invoices as invoices, skill_late as late};
+use crate::crew::{skill_frame as frame, skill_invoices as invoices, skill_late as late, skill_offer as offer};
 use crate::crew_groups_tests::{live, says, tells};
 use crate::crew_routines_tests::calls;
 use crate::crew_skill_sheet_tests::{drawn, rect, refuse, reply, sheet_open, update};
+use crate::sync::CLOSED;
 use crate::tests::{present, runtime_with, tap};
 use crate::crew;
 
@@ -62,4 +63,26 @@ fn use_everywhere_switches_a_skill_on_that_went_off_with_its_group() {
     refuse(&mut rt, SET, "VALIDATION_ERROR", json!({"reason": "tooManyOn"}));
     assert!(says(&rt, OFF) && present(&rt, "crew-skill-off-fault"));
     assert!(tells(&rt, "Bima can follow 20 skills at a time. Switch one off first."));
+}
+
+/// The computer did it, and the link broke before it could say so.
+#[test]
+fn an_answer_that_did_land_closes_its_sheet_once_the_list_says_so() {
+    for (press, state) in [("crew-skill-keep", "kept"), ("crew-skill-refuse", "refused")] {
+        let after = |state: &str| {
+            let mut rt = drawn(crew::skill_sheet_offer_scene, DESKTOP);
+            tap(&mut rt, press);
+            reply(&mut rt, "crew_skill_answer", Err((CLOSED, "")));
+            assert!(present(&rt, "crew-skill-fault") && present(&rt, press), "it can be pressed again");
+            let answered = offer("offer-2", &json!({"skillId": null, "state": state, "added": []}));
+            update(&mut rt, |s| {
+                s.crew_skills_watched(&frame(&[], &[answered]));
+                s.skill_sheets_tick();
+            });
+            rt
+        };
+        assert!(!sheet_open(&after(state)), "{press}");
+        let rt = after("gone");
+        assert!(says(&rt, "This suggestion isn't open any more.") && !present(&rt, "crew-skill-fault"), "nothing is saved, and nothing failed");
+    }
 }

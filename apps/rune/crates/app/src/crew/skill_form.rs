@@ -125,8 +125,8 @@ pub(crate) struct SkillSheet {
     theirs: Vec<String>,
     /// Somebody changed the skill while something was typed here.
     pub newer: Option<CrewSkillDetail>,
-    /// The save that has no yes yet.
-    pub(super) sent: Option<Request>,
+    /// What was asked for and has no yes yet.
+    pub(super) sent: Option<(Doing, Request)>,
     pub doing: Option<Doing>,
     pub fault: Option<Fault>,
     /// Shows the earlier versions in place of the fields.
