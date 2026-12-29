@@ -263,3 +263,15 @@ fn keep_mine_saves_only_what_was_to_be_saved() {
     tap(&mut rt, "crew-skill-save");
     assert_eq!(calls(&rt.state, "crew_skill_write")[0].1["base"], json!(4));
 }
+
+/// The list can be a moment behind. The computer did answer, and there is nothing to try again.
+#[test]
+fn a_skill_that_was_just_deleted_does_not_open_as_one_that_could_not_be_loaded() {
+    let mut rt = drawn(crew::about_skills_scene, DESKTOP);
+    tap_settled(&mut rt, "crew-skill-late");
+    reply(&mut rt, "crew_skill_get", Err(("not_found", "")));
+    rt.settle_all();
+    rt.frame(0.048);
+    assert!(!says(&rt, "Could not load the skill") && !sheet_open(&rt) && !present(&rt, "crew-skill-late"));
+    assert!(rt.state.toasts.visible().iter().any(|toast| toast.title == "“Late payers” is deleted"));
+}

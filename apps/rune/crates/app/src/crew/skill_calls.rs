@@ -284,7 +284,8 @@ impl State {
                 }
             }
             None if list.status == Status::Ready && !list.unreadable(&sheet.member) && sheet.detail.is_some() && !sheet.busy() => {
-                self.skill_went(shown);
+                let id = sheet.id;
+                self.skill_went(id);
                 return;
             }
             None => {}
@@ -336,15 +337,24 @@ impl State {
         }
     }
 
-    /// Somebody deleted the skill whose sheet is open.
-    fn skill_went(&mut self, shown: Option<u64>) {
-        let Some(sheet) = shown.and_then(|id| self.crew_ui.skill_work.sheet(id)) else { return };
+    /// Somebody deleted the skill of the sheet with this number.
+    fn skill_went(&mut self, id: u64) {
+        let ui = &mut self.crew_ui;
+        let Some(sheet) = ui.skill_work.sheet(id) else { return };
+        let (member, of) = (sheet.member.clone(), sheet.of.clone());
+        let Of::Skill(skill) = of else { return };
+        let listed = ui.skills.list.skill(&member, &skill).map(|skill| skill.name.clone());
+        ui.skills.list.drop_skill(&member, &skill);
         if sheet.filled() {
             sheet.went(Was::Skill);
             return;
         }
-        let name = sheet.detail.as_ref().map(|detail| detail.text.name.clone());
-        self.close_skill_sheet();
+        let name = sheet.detail.as_ref().map(|detail| detail.text.name.clone()).or(listed);
+        if self.shown_skill_sheet().is_some_and(|sheet| sheet.id == id) {
+            self.close_skill_sheet();
+        } else {
+            self.crew_ui.skill_work.sheets.retain(|sheet| sheet.id != id);
+        }
         let title = name.map_or_else(|| "That skill is deleted".to_owned(), |name| format!("\u{201c}{name}\u{201d} is deleted"));
         self.toasts.push(self.now, ToastKind::Message, title, None);
     }
@@ -526,6 +536,7 @@ impl State {
             }
             // The next link asks again.
             Err(error) if error.code == CLOSED => sheet.read = Read::Wanted,
+            Err(error) if error.code == "not_found" => self.skill_went(id),
             Err(error) => {
                 log::warn!("[crew.skills] a skill could not be read: {}", error.code);
                 sheet.read = Read::Failed;
