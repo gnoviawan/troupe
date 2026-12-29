@@ -6,8 +6,7 @@
 //! quotes any of it.
 
 use troupe_protocol::ws::{
-    CrewMessenger, CrewMessengerCode, CrewMessengerConnectPayload, CrewMessengerReply,
-    CrewMessengerSetPayload,
+    CrewMessenger, CrewMessengerConnectPayload, CrewMessengerReply, CrewMessengerSetPayload,
 };
 
 use super::dispatch::approve_capability_refusal;

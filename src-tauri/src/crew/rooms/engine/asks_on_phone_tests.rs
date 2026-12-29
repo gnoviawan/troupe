@@ -564,6 +564,9 @@ async fn a_request_waits_half_a_minute_for_her_at_the_computer() {
     mia.wants("r-1", &mail("We take 20 kg."));
     mia.wants("r-2", &mail("We take 30 kg."));
     assert!(mia.still_shows().await.is_empty());
+    let requests = mia.shop.host.relay.rendezvous().unwrap();
+    let given = requests.try_respond(ClientId::new(), "r-1", Some("no"));
+    given.await.unwrap();
     let ledger = &mia.shop.host.crew.requests;
     ledger
         .answer("r-1", Some("no".to_string()), None, None)

@@ -353,8 +353,9 @@ const PHONE_FEET: [&str; 11] = [
 ];
 
 /// The corner toasts sit in, `[right, bottom]`: the desktop clears the tool strip. Both shells rise
-/// above a composer docked under the stack ([`ui::overlay::toast::inset_clear_of`]) and above the
-/// foot of a page ([`PAGE_FEET`]), a phone above its [`PHONE_FEET`] too, from last frame's layout.
+/// above a composer docked under the stack ([`ui::overlay::toast::inset_clear_of`]) or the card that
+/// stands in its place, and above the foot of a page ([`PAGE_FEET`]), a phone above its
+/// [`PHONE_FEET`] too, from last frame's layout.
 /// The phone's drawer covers all of that, so the toasts in it keep the plain inset.
 fn toast_corner(s: &State, desktop: bool) -> [f32; 2] {
     use ui::overlay::toast::{INSET, inset_clear_of};
@@ -365,6 +366,7 @@ fn toast_corner(s: &State, desktop: bool) -> [f32; 2] {
     }
     if desktop || s.session.privacy.notice.open || !crate::phone::toasts_in_drawer(s) {
         under.extend(s.session.composer.attach.shown.borrow().iter().filter_map(|host| rune::memo::window_layout(&format!("{}-tray", host.key()))));
+        under.extend(crate::chat_docks::in_a_boxs_place(s).iter().filter_map(|key| rune::memo::window_layout(key)));
     }
     let right = if desktop { INSET + ui::shell::TOOL_STRIP } else { INSET };
     inset_clear_of(window, right, &under)

@@ -130,6 +130,7 @@ fn a_group_gets_it_for_whom_it_names_or_for_its_lead() {
     for (text, to) in [
         ("Shop team, how was it?", "#shop"),
         ("shop team: Leo, how was it?", "#shop/leo"),
+        ("Shop team, Leo, how was it?", "#shop/leo"),
         ("@Shop team @Leo and Bima, look", "#shop/leo,bima"),
         ("Shop team how is Leo", "#shop"),
         ("Market Mia, prices please", "#market/mia"),

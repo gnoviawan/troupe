@@ -292,7 +292,7 @@ fn disconnect_asks_first_and_that_is_not_me_ends_it_at_once() {
     assert!(calls(&rt.state, DISCONNECT).is_empty() && present(&rt, "crew-your-phone-ask-dialog"));
     assert!(rt.state.close_crew_sheet() && !rt.state.crew_ui.phone.asking, "Back answers no");
     update(&mut rt, |s| s.crew_ui.phone.asking = true);
-    tap_settled(&mut rt, "crew-your-phone-ask-confirm");
+    tap_settled(&mut rt, "confirm");
     assert_eq!(calls(&rt.state, DISCONNECT).len(), 1);
     let mut left = told(4, "none", &json!({}));
     left["keyLeft"] = json!(true);

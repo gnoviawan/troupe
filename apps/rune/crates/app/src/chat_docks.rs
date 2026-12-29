@@ -46,7 +46,7 @@ pub(crate) fn bottom(s: &State, t: &'static Tokens, session_id: &str, place: Pla
     // same column and as wide; opened, it grows upward over the chat.
     // A crew member's chat reads as a conversation, so it has none.
     let tray = (matches!(name, "composer-dock" | "work-dock") && s.crew_member_for_chat(session_id).is_none()).then(|| crate::chat_agents_tray::agents_tray(s, t, session_id, place)).flatten();
-    let stack = col().w_full().shrink().min_h(0.0).children(tray).children(prompt_cards(s, t, session_id, phone)).children(parts);
+    let stack = col().key(stack_key(name, session_id)).w_full().shrink().min_h(0.0).children(tray).children(prompt_cards(s, t, session_id, phone)).children(parts);
     let narrow = s.composer_narrow(&Host::Chat(session_id.to_owned()));
     // A teammate's message box is as wide as their words, and as far from the edge as a group's.
     let (stack, edge) = if s.crew_member_for_chat(session_id).is_some() {
@@ -55,6 +55,21 @@ pub(crate) fn bottom(s: &State, t: &'static Tokens, session_id: &str, place: Pla
         (stack, 24.0)
     };
     gutter(format!("{name}-{session_id}"), phone, narrow, 12.0, edge, stack).shrink().min_h(0.0)
+}
+
+/// What a chat has at its bottom, as wide as its column.
+fn stack_key(name: &str, session_id: &str) -> String {
+    format!("{name}-stack-{session_id}")
+}
+
+/// The keys of the cards that stand where a chat has its message box, drawn or not: the toasts
+/// lie over none of their buttons.
+pub(crate) fn in_a_boxs_place(s: &State) -> Vec<String> {
+    let acp = &s.session.chat.acp;
+    let forms = acp.pending_elicitations.values().map(|form| stack_key("elicitation-dock", &form.session_id));
+    let installs = acp.pending_mcp_installs.values().filter_map(|install| Some(stack_key("mcp-install-dock", install.get("sessionId")?.as_str()?)));
+    let questions = acp.pending_questions.values().map(|question| stack_key("question-dock", &question.session_id));
+    forms.chain(installs).chain(questions).collect()
 }
 
 /// Who asks, in a teammate's chat; the sheets say "the agent" of any other.

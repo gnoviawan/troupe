@@ -26,6 +26,8 @@ impl OnPhone {
         room.host.crew.upsert_member(named, None).unwrap();
         let telegram = StandIn::start().await;
         let dina = TestHost::with_dina(&telegram).await;
+        // What the members of the other tests ask is not for her.
+        dina.store().set_tells(false).unwrap();
         Self {
             room,
             dina,
@@ -73,7 +75,11 @@ impl OnPhone {
         let call = UntilDone {
             goal: "Ask all suppliers".to_string(),
             total: None,
-            parts: Vec::new(),
+            parts: vec![UntilDonePart {
+                text: "Ask Bu Sari".to_string(),
+                done: false,
+                proof: None,
+            }],
             next: Wish::GoOn,
             why: None,
             look_again_in: None,
