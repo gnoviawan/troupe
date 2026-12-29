@@ -28,6 +28,7 @@ use parking_lot::Mutex;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
+use super::asks::{Asks, Questions};
 use super::letter::message;
 use super::link::{plain, Messenger};
 use super::routing::{is_gone, name_of, To};
@@ -57,6 +58,7 @@ pub(super) struct Queue {
     changed: Notify,
     /// The turns that begin or run, by [`To::key`].
     working: Mutex<HashMap<String, Working>>,
+    pub(super) questions: Questions,
 }
 
 struct Working {
@@ -160,15 +162,21 @@ impl Inbox {
             now: now(),
         };
         round.give_up()?;
+        // What goes wrong with these keeps no message from the crew.
+        let asks = round.asks().go_round().unwrap_or_else(|error| {
+            log::error!("[crew-messenger] what the crew asks cannot be told: {error:?}");
+            None
+        });
         // The administrator allows only looking: nothing from outside begins.
         if self.messenger.host.policy.forces_view_only() {
-            return Ok(LATER);
+            return Ok(asks.unwrap_or(LATER));
         }
         round.go_on()?;
         let album = round.sort()?;
         let is_busy = round.begin()?;
         let soon = is_busy.then_some(SOON);
-        Ok(album.into_iter().chain(soon).min().unwrap_or(LATER))
+        let next = album.into_iter().chain(soon).chain(asks).min();
+        Ok(next.unwrap_or(LATER))
     }
 }
 
@@ -185,6 +193,18 @@ struct Round<'a> {
 impl Round<'_> {
     fn queue(&self) -> &Queue {
         &self.inbox.messenger.queue
+    }
+
+    fn asks(&self) -> Asks<'_> {
+        Asks {
+            messenger: &self.inbox.messenger,
+            courier: &self.inbox.courier,
+            store: self.store,
+            link: &self.link,
+            rooms: &self.rooms,
+            crew: &self.crew,
+            now: self.now,
+        }
     }
 
     /// What the person calls whoever `to` is.
@@ -245,7 +265,7 @@ impl Round<'_> {
     fn begin(&self) -> store::Result<bool> {
         let mut is_busy = false;
         for key in self.store.awaited()? {
-            if self.queue().is_working(&key) {
+            if self.queue().is_working(&key) || self.queue().questions.is_answering(&key) {
                 // Its end wakes this.
                 continue;
             }
@@ -269,7 +289,7 @@ impl Round<'_> {
                         continue;
                     }
                     Own::WaitsForUser => {
-                        self.to_one_who_asks(&to, &messages)?;
+                        self.to_one_who_asks(&to, id, &messages)?;
                         is_busy = true;
                         continue;
                     }
@@ -289,18 +309,22 @@ impl Round<'_> {
         Ok(is_busy)
     }
 
-    /// `messages` are for `to`, whose chat waits for the person: it asked
-    /// something, or wants to do something.
-    ///
-    /// This is the one place where a message can answer an open question: end
-    /// the message here (`finish_with`) and give its words as the answer. Until
-    /// then it waits, and the person is told so once.
-    fn to_one_who_asks(&self, to: &To, messages: &[Inbound]) -> store::Result<()> {
-        let Some(first) = messages.first() else {
+    /// `messages` are for `to`, the own chat of the teammate `member`, which
+    /// waits for the person: it asked something, or wants to do something. The
+    /// first one may be the answer. If not, it waits, and the person is told so
+    /// once.
+    fn to_one_who_asks(&self, to: &To, member: &str, messages: &[Inbound]) -> store::Result<()> {
+        let member = self.crew.member(member);
+        let chat = member.and_then(|member| member.chat_id.as_deref());
+        let (Some(first), Some(chat)) = (messages.first(), chat) else {
             return Ok(());
         };
+        let asks = self.asks();
+        if asks.answer_with(chat, &to.key(), messages)? {
+            return Ok(());
+        }
         let id = format!("waits:{}", first.mark.0);
-        let words = words::waits_for_answer(&self.name(to));
+        let words = words::waits_for_answer(&self.name(to), asks.was_told_in(chat)?);
         self.post(&say(id, &words, Some(to), answers(messages)))
     }
 

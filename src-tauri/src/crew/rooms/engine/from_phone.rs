@@ -20,6 +20,7 @@ use crate::crew::rooms::model::{Cause, End, Entry, RoomError, Turn, Via};
 use crate::crew::rooms::works::Press;
 use crate::crew::{CrewState, CrewStore, MemberId};
 use crate::web::prompt_turn::complete_prompt_turn;
+use crate::web::WsRelaySink;
 
 /// What a member's own chat does now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +52,10 @@ impl RoomsEngine {
 
     pub(crate) fn crew_store(&self) -> &Arc<CrewStore> {
         &self.crew
+    }
+
+    pub(crate) fn screens(&self) -> &Arc<WsRelaySink> {
+        &self.relay
     }
 
     /// Whether a turn from the phone can begin at all: the crew can be changed,

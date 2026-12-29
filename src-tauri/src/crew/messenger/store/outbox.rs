@@ -58,6 +58,9 @@ pub struct Outbound {
     pub not_before: i64,
 }
 
+/// Of the code of a button.
+pub const CODE_LENGTH: usize = 16;
+
 /// What a button does.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -188,7 +191,8 @@ impl MessengerStore {
                  VALUES (?1, ?2, ?3, ?4)",
                 params![message.0, now, about, request_id],
             )?;
-            Ok(())
+            let arrived = |id: &String| super::asks::arrived(tx, id, message, now);
+            request_id.as_ref().map_or(Ok(()), arrived)
         })
     }
 
@@ -232,20 +236,7 @@ impl MessengerStore {
     /// The codes for buttons of one message, in the order of `choices`. The
     /// first press on any of them is the only one that counts.
     pub fn offer(&self, choices: &[PressFor], now: i64) -> Result<Vec<String>> {
-        let code = || random_code(16).ok_or(StoreError::NoRandom);
-        let offer = code()?;
-        self.in_one_step(|tx| {
-            let mut codes = Vec::with_capacity(choices.len());
-            for choice in choices {
-                let code = code()?;
-                tx.execute(
-                    "INSERT INTO press (code, offer, at, what) VALUES (?1, ?2, ?3, ?4)",
-                    params![code, offer, now, json(choice)?],
-                )?;
-                codes.push(code);
-            }
-            Ok(codes)
-        })
+        self.in_one_step(|tx| offer_in(tx, choices, now))
     }
 
     /// What the button with `code` does, whether it was pressed or not.
@@ -293,6 +284,22 @@ impl MessengerStore {
         )?;
         Ok(())
     }
+}
+
+/// See [`MessengerStore::offer`].
+pub(super) fn offer_in(tx: &Connection, choices: &[PressFor], now: i64) -> Result<Vec<String>> {
+    let code = || random_code(CODE_LENGTH).ok_or(StoreError::NoRandom);
+    let offer = code()?;
+    let mut codes = Vec::with_capacity(choices.len());
+    for choice in choices {
+        let code = code()?;
+        tx.execute(
+            "INSERT INTO press (code, offer, at, what) VALUES (?1, ?2, ?3, ?4)",
+            params![code, offer, now, json(choice)?],
+        )?;
+        codes.push(code);
+    }
+    Ok(codes)
 }
 
 /// Puts `say` behind what waits, once.

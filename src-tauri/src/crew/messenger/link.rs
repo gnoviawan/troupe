@@ -26,9 +26,11 @@ use super::inbox::Queue;
 use super::key::{KeyError, KeyPlace};
 use super::reader::Reader;
 use super::store::{self, Link, LinkState, MessengerStore, StoreError};
+use super::troupe_at::troupe_at;
 use super::{
     now, random_code, words, Contact, Courier, Failed, Key, Kind, Mark, Out, Reader as By, Words,
 };
+use crate::automation::mcp::McpServerEntry;
 use crate::secrets::ProjectSecretStore;
 use crate::web::host_policy::RemotePolicy;
 use crate::web::watch::WatchKind;
@@ -55,10 +57,19 @@ pub(crate) struct Host {
     pub crew: Box<dyn Fn() -> Vec<String> + Send + Sync>,
     pub courier: Box<CourierMaker>,
     pub runtime: Handle,
+    /// The apps that can be given to a teammate.
+    pub apps: Box<dyn Fn() -> Vec<McpServerEntry> + Send + Sync>,
+    /// See [`troupe_at`].
+    pub opens_at: Box<dyn Fn() -> Option<String> + Send + Sync>,
 }
 
 impl Host {
-    pub(super) fn of_this_computer(relay: Arc<WsRelaySink>, runtime: Handle) -> Self {
+    pub(super) fn of_this_computer(
+        data_dir: &std::path::Path,
+        relay: Arc<WsRelaySink>,
+        runtime: Handle,
+    ) -> Self {
+        let data_dir = data_dir.to_path_buf();
         let crew = || -> Vec<String> {
             let members = crate::crew::installed().map(|crew| crew.view().state.members);
             let members = members.unwrap_or_default().into_iter();
@@ -71,6 +82,8 @@ impl Host {
             crew: Box::new(crew),
             courier: Box::new(Kind::courier),
             runtime,
+            apps: Box::new(crate::crew::offers::known_apps),
+            opens_at: Box::new(move || troupe_at(&data_dir)),
         }
     }
 }

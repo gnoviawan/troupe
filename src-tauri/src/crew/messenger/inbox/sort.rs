@@ -295,13 +295,22 @@ impl Round<'_> {
     /// phone. Doing it twice is as good as once.
     fn pressed(&self, mark: Mark, press: &Press) -> store::Result<()> {
         let notice = match self.store.button(&press.code)? {
+            Some(PressFor::Request {
+                request_id,
+                option_id,
+            }) => {
+                self.asks().answer_request(press, &request_id, &option_id)?;
+                return self.store.finish(mark).map(drop);
+            }
+            Some(PressFor::Question {
+                question_id,
+                answer,
+            }) => {
+                self.asks().answer_question(press, &question_id, &answer)?;
+                return self.store.finish(mark).map(drop);
+            }
             Some(PressFor::Whom { mark, to }) => self.picked(mark, &To::of_key(&to), press)?,
             Some(PressFor::Stop { turn_id }) => self.stop_turn(&turn_id),
-            Some(PressFor::Request { .. } | PressFor::Question { .. }) => {
-                // The one place for the answer to a request or a question. Until
-                // there is one, the button stays as it is and gives no yes.
-                words::OPEN_TROUPE.to_string()
-            }
             None => words::NOT_WAITING.to_string(),
         };
         self.store.finish(mark)?;

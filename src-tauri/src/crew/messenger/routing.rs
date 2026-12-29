@@ -385,7 +385,7 @@ fn find<'a, 'n>(text: &'a str, names: impl Iterator<Item = &'n str>) -> Option<F
 
 /// What stands behind `name`, when `text` begins with it as a word of its own:
 /// "Mia's order" and "Mia-Rose" do not begin with "Mia".
-fn after_name<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+pub(super) fn after_name<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let mut wanted = name.trim().chars().flat_map(char::to_lowercase).peekable();
     wanted.peek()?;
     let mut rest = text.chars();

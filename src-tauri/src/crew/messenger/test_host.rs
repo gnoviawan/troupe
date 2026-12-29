@@ -14,15 +14,27 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::Mutex;
+use serde_json::json;
 use troupe_protocol::ws::{CrewMessengerCode, CrewMessengerState};
 
 use super::link::{Host, Messenger};
 use super::store::{MessengerStore, Parcel};
 use super::test_server::{StandIn, KEY};
 use super::{Does, Kind, Out, Words};
+use crate::automation::mcp::{parse_registry, McpServerEntry};
 use crate::secrets::{ProjectSecretStore, SecretError};
 use crate::web::host_policy::RemotePolicy;
 use crate::web::WsRelaySink;
+
+/// Where Dina opens Troupe on her phone.
+pub(crate) const TROUPE: &str = "https://troupe.example/c/shop";
+
+/// The apps of this computer, each with its name as its id.
+fn apps() -> Vec<McpServerEntry> {
+    let app = |name: &str| json!({ "id": name, "name": name, "command": "app" });
+    let apps = ["gmail", "instagram", "bank", "notes", "terminal", "hr"].map(app);
+    parse_registry(&json!({ "_version": 1, "data": apps }))
+}
 
 /// A keychain that can be taken away.
 #[derive(Default)]
@@ -91,6 +103,8 @@ impl TestHost {
             crew: Box::new(|| vec!["Mia".to_string(), "Leo".to_string()]),
             courier: telegram.maker(),
             runtime: tokio::runtime::Handle::current(),
+            apps: Box::new(apps),
+            opens_at: Box::new(|| Some(TROUPE.to_string())),
         };
         Self {
             messenger: Messenger::open(dir.path(), host),
