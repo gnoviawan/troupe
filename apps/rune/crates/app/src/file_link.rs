@@ -91,9 +91,12 @@ impl State {
             Step::Info(path) => format!("/fs/info?path={}", ui::composer::encode_query(path)),
             Step::Read(path) => format!("/fs/read?path={}", ui::composer::encode_query(path)),
             Step::Open(path) => {
-                self.session.chat.file_links.remove(&request);
+                let line = self.session.chat.file_links.remove(&request).and_then(|(raw, _)| file_links::line(&raw));
                 let path = path.clone();
-                return self.open_file(&path);
+                return match line {
+                    Some(line) => self.open_file_at(&path, line),
+                    None => self.open_file(&path),
+                };
             }
             Step::Fail(failure) => {
                 let failure = *failure;

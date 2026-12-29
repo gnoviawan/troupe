@@ -99,6 +99,28 @@ fn partition(
     (visible, hidden)
 }
 
+impl State {
+    /// Takes the hidden turns and their tool cards out of a transcript that was built from the
+    /// log's events. Rows and cards that `kept` names by id are not of that log.
+    pub fn drop_hidden_turns(&mut self, session_id: &str, kept: impl Fn(&str) -> bool) {
+        let Some(messages) = self.messages.get_mut(session_id) else { return };
+        let (mut rows, own): (Vec<_>, Vec<_>) =
+            std::mem::take(messages).into_iter().partition(|message| kept(&message.id));
+        let (visible, hidden) = partition(own, true);
+        rows.extend(visible);
+        *messages = rows;
+        if let Some(calls) = self.tool_calls.get_mut(session_id) {
+            calls.retain(|call| {
+                call.get("toolCallId").and_then(Value::as_str).is_some_and(&kept) || !in_hidden_turn(call, &hidden)
+            });
+        }
+    }
+}
+
+fn in_hidden_turn(call: &Object, hidden: &[(f64, f64)]) -> bool {
+    js::finite(call.get("seq")).is_some_and(|seq| hidden.iter().any(|(start, end)| seq >= *start && seq < *end))
+}
+
 /// `renderableRows`: the payload's messages without the hidden turns, the
 /// user bubbles normalized.
 pub(crate) fn renderable_rows(payload: &Value) -> Vec<ChatMessage> {
@@ -291,13 +313,7 @@ fn project_payload(state: &mut State, payload: &Value, head_anchored: bool) -> O
     if head_anchored && visible.is_empty() {
         calls.clear();
     } else {
-        calls.retain(|call| {
-            js::finite(call.get("seq")).is_none_or(|seq| {
-                !hidden
-                    .iter()
-                    .any(|(start, end)| seq >= *start && seq < *end)
-            })
-        });
+        calls.retain(|call| !in_hidden_turn(call, &hidden));
     }
     let switches = payload
         .get("switches")

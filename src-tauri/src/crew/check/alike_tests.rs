@@ -242,3 +242,30 @@ fn a_text_that_is_too_long_for_an_address_is_not_copied_for_each_letter() {
         None
     );
 }
+
+#[test]
+fn the_name_of_troupe_is_found_in_other_letters_too() {
+    for sounds in [
+        "Checked by Troupe",
+        "TROUPE",
+        "Tr0upe says yes",
+        "T r o u p e",
+        "Tro\u{443}\u{440}e",
+        "Troup\u{e9}",
+        "\u{ff34}\u{ff52}\u{ff4f}\u{ff55}\u{ff50}\u{ff45}",
+        "\u{1d413}roupe",
+    ] {
+        assert!(sounds_like_troupe(sounds), "{sounds}");
+    }
+    for other in [
+        "",
+        "wants to reply to Jos\u{e9}",
+        "Kirim surat ke pemasok",
+        "\u{41e}\u{442}\u{432}\u{435}\u{442}\u{438}\u{442}\u{44c} \u{433}\u{440}\u{443}\u{43f}\u{43f}\u{435}",
+        "\u{8fd4}\u{4fe1}\u{7ed9}\u{5e03}\u{8fea}\u{5148}\u{751f}",
+        "Send to the troop at 10",
+        "Pay Pietro 250",
+    ] {
+        assert!(!sounds_like_troupe(other), "{other}");
+    }
+}

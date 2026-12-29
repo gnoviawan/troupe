@@ -3,7 +3,7 @@
 //! message went.
 
 use super::*;
-use crate::crew::rooms::model::{Entry, Target};
+use crate::crew::rooms::model::{Entry, Target, Via};
 use crate::crew::rooms::store::{Sent, TakeBack, DB_FILE_NAME};
 
 const GROUP: &str = "launch";
@@ -87,12 +87,28 @@ fn the_texts_that_somebody_typed_come_out_the_newest_first() {
         };
         store.post_message(sent, Vec::<Target>::new(), at).unwrap();
     }
+    let from_phone = Sent {
+        group: GROUP,
+        text: "four",
+        mentions: &[],
+        files: &[],
+        only_files: false,
+        command: None,
+        via: Some(Via {
+            messenger: "telegram",
+            written_at: 23,
+        }),
+    };
+    let nobody = Vec::<Target>::new();
+    store.post_message(from_phone, nobody, 23).unwrap();
     let typed = |text: &str, at| (GROUP.to_string(), text.to_string(), at);
     assert_eq!(
-        store.typed_texts(2).unwrap(),
+        store.typed_texts(2, false).unwrap(),
         [typed("three", 22), typed("two", 21)]
     );
-    assert_eq!(store.typed_texts(10).unwrap().len(), 3);
+    assert_eq!(store.typed_texts(10, false).unwrap().len(), 3);
+    let all = store.typed_texts(2, true).unwrap();
+    assert_eq!(all, [typed("four", 23), typed("three", 22)]);
 }
 
 #[test]

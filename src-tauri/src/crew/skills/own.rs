@@ -8,6 +8,7 @@ use super::proof::NoSave;
 use super::{tell, Book, Lesson, NotDone, Skill, SkillError, Wish};
 use crate::crew::model::CrewMember;
 use crate::crew::place::Place;
+use crate::crew::rooms::{at_work_in, began_on_phone, chat_turn_of};
 use crate::crew::store::CrewStore;
 
 /// What became of a skill that a member wanted to keep.
@@ -19,6 +20,12 @@ pub enum Learned {
 }
 
 const NO_TURN: &str = "This only works while you answer in this chat, and nowhere else.";
+
+/// Whether the user wrote on their phone any of what `chat` works on.
+fn works_from_phone(chat: &str) -> bool {
+    let mut turns = at_work_in(chat).into_iter().chain(chat_turn_of(chat));
+    turns.any(|turn| began_on_phone(&turn))
+}
 
 impl CrewStore {
     /// The skills of the hire `hire` of `member` as it may use them now. `None`
@@ -153,6 +160,7 @@ impl CrewStore {
             said: &said,
             from,
             is_private: self.keeps_to_itself(place),
+            on_phone: works_from_phone(chat),
             may_tell: &|skill: &Skill| self.may_tell_skill(skill, place),
         };
         let mut learned = Learned::Saved;

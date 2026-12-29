@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::outside::Askers;
+use super::unseen::{unseen_in, unseen_without_a_turn, Unseen};
 use super::{HandOffError, RoomError, RoomsEngine, Turn};
 use crate::acp::host_mcp::chat_reader::{turn_records, ReadChatError};
 use crate::acp::orchestrator::SubagentApprovals;
@@ -96,8 +97,19 @@ pub(crate) fn installed_work_for(turn_id: &str) -> WorkFor {
 /// allowed everything: the turn is for a group that has its members ask first,
 /// a teammate that asks first handed it over, the member began it by itself, the
 /// user wrote it on their phone, or the host cannot tell what it is for.
+///
+/// Words from the phone that the user has not seen are not counted here: what
+/// is told in the messenger goes by this. Whether something asks goes by
+/// [`must_ask`].
 #[must_use]
 pub fn asks_first(turn_id: &str) -> bool {
+    asks_by_itself(turn_id).is_some()
+}
+
+/// [`asks_first`], or its member has worked on words from the phone that the
+/// user has not seen in Troupe ([`super::unseen`]).
+#[must_use]
+pub fn must_ask(turn_id: &str) -> bool {
     asks_for(turn_id).is_some()
 }
 
@@ -155,12 +167,20 @@ pub enum AsksFor {
     Alone,
     /// The user wrote it on their phone.
     Phone,
+    /// The member knows of words the user wrote on their phone and has not seen
+    /// in Troupe, in this talk. `None` when the host cannot tell whether.
+    Unseen(Unseen),
     /// The host cannot tell what the turn goes on with.
     Unknown,
 }
 
-/// Who has a member ask in the work the chat turn `turn_id` began, if anyone.
+/// Why a member asks in the work the chat turn `turn_id` began, if it does.
 fn asks_for(turn_id: &str) -> Option<AsksFor> {
+    asks_by_itself(turn_id).or_else(|| unseen_in(turn_id).map(AsksFor::Unseen))
+}
+
+/// [`asks_for`] as the work itself says.
+fn asks_by_itself(turn_id: &str) -> Option<AsksFor> {
     let whom = installed_work_for(turn_id);
     let on_phone = matches!(whom, WorkFor::Phone(_)).then_some(AsksFor::Phone);
     let group = match whom {
@@ -192,12 +212,15 @@ pub fn turn_asks_for(chat: &str, turn: Option<&str>, origin: TurnOrigin) -> Opti
     let Some(rooms) = installed() else {
         // The store of the groups did not open, so what a turn goes on with is
         // not known.
-        return turn.and_then(asks_for);
+        let asks = turn.and_then(asks_for);
+        return asks.or_else(|| unseen_without_a_turn(chat).map(AsksFor::Unseen));
     };
     let began = turn.map(|turn| rooms.sink.will_work_for(chat, turn, origin));
-    began
-        .and_then(|began| asks_for(&began))
-        .or_else(|| helper_asks_for(&rooms.sink.helpers_of(chat)))
+    let asks = match &began {
+        Some(began) => asks_for(began),
+        None => unseen_without_a_turn(chat).map(AsksFor::Unseen),
+    };
+    asks.or_else(|| helper_asks_for(&rooms.sink.helpers_of(chat)))
 }
 
 /// The earlier turn that the turn `turn`, about to start in the member's chat
@@ -229,7 +252,7 @@ fn helper_asks_for(helpers: &[String]) -> Option<AsksFor> {
         AsksFor::Helper(group) => AsksFor::Helper(group),
         AsksFor::Teammate(name) => AsksFor::Teammate(name),
         AsksFor::Phone => AsksFor::Phone,
-        AsksFor::Alone | AsksFor::Unknown => AsksFor::Helper(None),
+        AsksFor::Alone | AsksFor::Unknown | AsksFor::Unseen(_) => AsksFor::Helper(None),
     })
 }
 
@@ -279,13 +302,14 @@ pub fn helper_works(chat: &str, work: &Arc<WorkTurn>) {
 /// A sub-agent told the member's chat `chat` what it did for `turn`. The chat
 /// may go on with that in a turn that is for something else, or by itself after
 /// it. The end of the next turn drops it. Nothing for what the chat does
-/// anyway, and for the member's own work, which nothing has it ask in.
+/// anyway, and for the member's own work, unless that asks.
 pub fn reports_to(chat: &str, turn: &str) {
     let Some(rooms) = installed() else {
         return;
     };
     let of_chat = rooms.sink.open_work_of_member(chat).map(before_edit);
-    if of_chat.as_deref() != Some(turn) && installed_work_for(turn) != WorkFor::NoGroup {
+    let counts = installed_work_for(turn) != WorkFor::NoGroup || must_ask(turn);
+    if of_chat.as_deref() != Some(turn) && counts {
         rooms.sink.reported(chat, turn);
     }
 }

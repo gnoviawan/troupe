@@ -212,6 +212,7 @@ async fn an_idea_waits_for_the_edited_message_of_its_chat() {
         rule_id: None,
         beyond_offer: false,
         found: Default::default(),
+        unseen: None,
         state: RequestState::Pending,
         answer: None,
         resolved_at: None,

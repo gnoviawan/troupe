@@ -75,8 +75,14 @@ impl Host {
             job.round_turns.len() == count && running.as_ref() == job.round_turns.last()
         };
         let job = self.until_job(member, "the round", runs).await;
-        let row = self.engine.turn_of(&job.chat_id, job.last_turn());
-        row.unwrap().unwrap()
+        let row = || {
+            let row = self.engine.turn_of(&job.chat_id, job.last_turn());
+            row.unwrap().unwrap()
+        };
+        // The chat runs it a moment before the store says so.
+        let is_saved = || row().chat_turn_id.is_some();
+        self.wait("the row of the round", is_saved).await;
+        row()
     }
 
     fn press(&self, job: &Work, answer: CrewWorkAnswer) -> Work {

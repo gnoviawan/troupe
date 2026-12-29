@@ -1,6 +1,7 @@
 //! A `/ws` snapshot replaces the transcript. Events under the cursor the client
 //! held must still land: that cursor belongs to the log the snapshot replaces.
 
+use client::cursor::Cursor;
 use client::link::Status;
 use client::ws::Output;
 use model::acp::types::{ChatMessage, Role, SessionStatus};
@@ -446,4 +447,70 @@ fn a_turn_the_log_no_longer_has_does_not_keep_the_chat_busy() {
     let refused = WsError { code: "refused".into(), message: "no".into(), details: None };
     s.prompt_settled(CHAT.into(), turn, Err(refused));
     assert!(!s.session.chat.acp.sessions[CHAT].active_turn);
+}
+
+fn said(seq: u64, kind: &str, text: &str) -> WsEvent {
+    let content = json!({ "type": "text", "text": text });
+    match kind {
+        "user" => event(seq, WsEventType::UserPrompt, json!({ "agentId": "agent-1", "sessionId": CHAT, "content": [content] })),
+        _ => event(seq, WsEventType::MessageChunk, json!({ "agentId": "agent-1", "sessionId": CHAT, "role": "agent", "content": content })),
+    }
+}
+
+fn read(seq: u64, id: &str) -> WsEvent {
+    event(seq, WsEventType::ToolCall, json!({
+        "agentId": "agent-1", "sessionId": CHAT,
+        "toolCall": { "toolCallId": id, "title": "Read", "kind": "read", "status": "completed" }
+    }))
+}
+
+/// A turn whose prompt has no text is the host's own greeting: its reply and its cards are not
+/// part of the chat, wherever the transcript comes from.
+#[test]
+fn a_snapshot_shows_no_turn_whose_prompt_is_blank() {
+    let mut s = chat();
+    let spliced = json!({ "toolCallId": "switch-splice:card", "seq": 1.0 });
+    s.session.chat.acp.tool_calls.insert(CHAT.into(), vec![spliced.as_object().expect("a card").clone()]);
+    let events = vec![
+        said(1, "user", ""),
+        said(2, "agent", "Hello! What shall we do?"),
+        read(3, "warm-up"),
+        said(4, "user", "read the file"),
+        read(5, "asked"),
+        said(6, "agent", "Done."),
+        said(7, "user", " "),
+        read(8, "again"),
+        said(9, "agent", "Still here."),
+    ];
+    s.apply(Output::Snapshot(snapshot(events, 9)));
+    assert_eq!(text_of(&s), "splice-keep\nread the file\nDone.");
+    let cards: Vec<&str> = s.session.chat.acp.tool_calls[CHAT].iter().filter_map(|c| c.get("toolCallId")?.as_str()).collect();
+    assert_eq!(cards, ["switch-splice:card", "asked"]);
+
+    s.apply(Output::Snapshot(snapshot(vec![read(1, "first"), said(2, "user", ""), read(3, "warm-up")], 3)));
+    assert_eq!(text_of(&s), "splice-keep");
+    assert_eq!(s.session.chat.acp.tool_calls[CHAT].len(), 1, "a chat with nothing but such turns has no cards");
+}
+
+/// The host counts from 1 again in a new log, so a seq says nothing about the old one's.
+#[test]
+fn a_new_logs_slash_commands_replace_the_ones_of_the_old_log() {
+    let mut s = chat();
+    s.session.chat.acp.book.history_watermarks.remove(CHAT);
+    let first = Cursor { log_epoch: Some("epoch-1".into()), last_seq: 119, head_seq: 119 };
+    s.session.chat.follows.sent(&Command::Subscribe { session_id: CHAT.into(), cursor: first });
+    let commands = |seq: u64, name: &str| {
+        event(seq, WsEventType::CommandsUpdate, json!({ "agentId": "agent-1", "sessionId": CHAT, "availableCommands": [{ "name": name }] }))
+    };
+    let names = |s: &State| -> Vec<Value> { s.session.chat.acp.commands[CHAT].iter().map(|c| c["name"].clone()).collect() };
+    s.apply(Output::Event(commands(120, "old")));
+    assert_eq!(names(&s), ["old"]);
+    s.apply(Output::Event(commands(90, "older")));
+    assert_eq!(names(&s), ["old"], "a late record of the same log");
+    let mut new_log = snapshot(vec![commands(3, "new")], 3);
+    new_log.log_epoch = "epoch-2".into();
+    s.apply(Output::Snapshot(new_log));
+    assert_eq!(names(&s), ["new"]);
+    s.apply(Output::Event(commands(4, "newer")));
+    assert_eq!(names(&s), ["newer"]);
 }

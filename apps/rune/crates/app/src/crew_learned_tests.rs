@@ -224,6 +224,34 @@ fn an_ai_that_names_none_of_its_calls_still_followed_a_skill() {
     assert!(tells(&rt, "3 steps"));
 }
 
+/// All of a turn that ran while the link was down arrives at once and has one time here. The use has
+/// the time of the computer Bima works on.
+#[test]
+fn a_skill_that_was_followed_stands_between_the_message_and_its_answer() {
+    for named in [true, false] {
+        let mut s = live(crew::chat_followed_scene);
+        let acp = &mut s.session.chat.acp;
+        let now = crate::ids::now_ms();
+        for (message, seq) in acp.messages.get_mut(CHAT).expect("the chat").iter_mut().zip([1.0, 2.0, 3.0, 7.0]) {
+            (message.seq, message.timestamp) = (Some(seq), now);
+        }
+        let calls = acp.tool_calls.get_mut(CHAT).expect("the calls");
+        for (call, seq) in calls.iter_mut().zip([4, 5, 6]) {
+            call.insert("seq".into(), json!(seq));
+            call.insert("timestamp".into(), json!(now));
+        }
+        calls.retain(|call| named || call["toolCallId"] != "c1");
+        if !named {
+            s.session.chat.reader.toggle_tool("crew-steps-crew-bima-skill-u2-invoices");
+        }
+        let rt = runtime_with(s, DESKTOP);
+        let skill = if named { "crew-step-crew-bima-c1" } else { "crew-step-crew-bima-skill-u2-invoices" };
+        let places = ["crew-message-turn:u2", skill, "crew-step-crew-bima-c2", "crew-message-a2"].map(|key| rect(&rt, key)[1]);
+        assert!(places.is_sorted(), "{places:?}, named: {named}");
+        assert_eq!(times(&rt, FOLLOWED), 1);
+    }
+}
+
 #[test]
 fn a_call_that_opened_no_skill_keeps_its_own_words() {
     let mut rt = drawn(crew::chat_followed_scene, DESKTOP);

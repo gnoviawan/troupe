@@ -40,8 +40,8 @@ mod in_chat;
 pub(crate) use in_chat::{
     asks_first, at_work_in, began_alone, began_on_phone, cannot_tell_work, chat_turn_of,
     goes_on_with, helper_works, installed_work_for, is_for_a_group, may_be_alone, member_turn_of,
-    open_work_asks_for, reported_in, reports_to, turn_asks_for, wakes_for, work_turn, AsksFor,
-    WorkFor,
+    must_ask, open_work_asks_for, reported_in, reports_to, turn_asks_for, wakes_for, work_turn,
+    AsksFor, WorkFor,
 };
 mod late;
 pub(crate) use late::shown_in;
@@ -56,6 +56,10 @@ pub(crate) use places::{place_for, place_for_turn_in, Taken};
 mod read_mark;
 mod rounds;
 mod take_back;
+mod unseen;
+pub(crate) use unseen::{
+    may_be_unseen, turn_begins, unseen_in, unseen_without_a_turn, Starting, Unseen,
+};
 mod until_done;
 pub use until_done::{Answered, Quote, UntilDone, UntilDoneError, UntilDonePart};
 mod works;
@@ -160,6 +164,9 @@ pub struct RoomsEngine {
     arriving: arriving::Arriving,
     cut_off: elsewhere::CutOff,
     after: works_after::After,
+    /// The work that asks first because of unseen words, by the turn that began
+    /// it.
+    unseen: Mutex<HashMap<String, Unseen>>,
 }
 
 impl RoomsEngine {
@@ -199,6 +206,7 @@ impl RoomsEngine {
             arriving: Mutex::default(),
             cut_off: elsewhere::CutOff::default(),
             after: works_after::After::default(),
+            unseen: Mutex::default(),
         });
         engine.sink.attach(&engine);
         let weak = Arc::downgrade(&engine);
@@ -478,6 +486,7 @@ impl RoomsEngine {
             }
         }
         self.end_let_go();
+        self.forget_unseen(&view.state);
         self.note_ended_chats(&view.state);
         if before != now_there {
             self.groups_changed();
