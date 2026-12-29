@@ -129,7 +129,7 @@ impl State {
     }
 
     /// Whether the host will still say what `turn` made.
-    fn made_can_come(&self, chat: &str, turn: &str) -> bool {
+    pub(super) fn made_can_come(&self, chat: &str, turn: &str) -> bool {
         let list = &self.crew_ui.made.list;
         list.known() && link_live(self) && !list.has_looked(chat, turn)
     }
