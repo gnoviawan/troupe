@@ -180,7 +180,8 @@ pub(super) fn step(s: &State, t: &'static Tokens, phone: bool) -> (El, Option<El
     let body = "Use a plan you already pay for. Troupe never sees your password. You can add more later, and pick one for each teammate.";
     let page = col()
         .gap(20.0)
-        .child(heading(t, "Connect the AI your crew thinks with", note(t, body, phone)))
+        // "with" never stands alone in the last line.
+        .child(heading(t, "Connect the AI your crew thinks\u{a0}with", note(t, body, phone)))
         .child(content);
     let missing = nobody.then(|| note(t, "Connect one to continue", phone));
     let (later, next) = (set_up_later(t, phone), next_button(s, t, chosen, phone));

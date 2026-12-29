@@ -237,3 +237,18 @@ fn try_again_stands_at_the_edge_after_short_words_too() {
         }
     }
 }
+
+/// While "Stop and edit" stood in the box, the box was 8 px higher.
+#[test]
+fn the_box_of_a_group_is_as_high_with_take_it_back_as_with_send() {
+    for size in PHONES {
+        for (open, words) in [(crew::group_draft_scene as Scene, None), (crew::group_take_back_scene, Some("crew-group-stop-all")), (crew::group_read_already_scene, Some("crew-group-stop-all"))] {
+            let rt = settled(open, size);
+            let row = rect(&rt, "crew-group-buttons");
+            assert!((row[3] - 36.0).abs() < 0.5, "{size:?}: {row:?} with {words:?}");
+            if let Some(words) = words {
+                assert!(rect(&rt, words)[3] >= 44.0, "{size:?}: and a finger has its 44");
+            }
+        }
+    }
+}
