@@ -742,6 +742,8 @@ class LauncherViewModel(
         val start = ChatStart.of(prompt.pending(PendingSend.newTurn(), restore, stage), project, entry, controls, ws.hostId, clock())
             .let { it.copy(chat = it.chat.copy(worktreeBranch = l.place.place.branchIn(shown.workspace))) }
         val picks = l.picksOn(entry.configId)
+        // A level that an older app saved cannot be sent while nobody knows the option it is of. It waits for the next chat.
+        val waiting = picks.effort?.takeIf { level -> controls.settingsUnknown && settings.none { (_, value) -> value.content == level } }
         // From here on the message is the start's, until the computer has a chat for it.
         drafts?.keep(start.sentKey, restore)
         // The choices leave with the chat: the next one needs its own yes to Bypass and its own worktree.
@@ -787,9 +789,8 @@ class LauncherViewModel(
                     // Not what was shown at the tap: an agent can refuse a level. But when no answer came, the reader still likes that one.
                     val runsOn = result.runsOn?.takeIf { it.currentModelId != null && result.refused?.byAgent != false } ?: controls
                     val use = runsOn.use(ws.hostId, entry.configId, ws.agentCatalogs.value[entry.configId])
-                    val ran = use?.let { mapOf(it.modelId to it.settings) }.orEmpty()
-                    // A level that an older app saved could not be sent while nobody knew the option it is of.
-                    val effort = picks.effort?.takeIf { controls.settingsUnknown }
+                    // While a level waits, the one this chat got is the agent's own and nobody's choice.
+                    val ran = use?.let { mapOf(it.modelId to if (waiting == null) it.settings else it.settings - it.effortId.orEmpty()) }.orEmpty()
                     if (use != null) {
                         result.refused?.let { modelUses.drop(it, ws.hostId, entry.configId, use.modelId) }
                         modelUses.used(use)
@@ -798,12 +799,16 @@ class LauncherViewModel(
                         local.update {
                             if (it.hostId != ws.hostId) return@update it
                             val here = it.projectId == l.projectId && it.picks?.agentId == entry.configId
-                            it.copy(set = if (it.set[key] == l.set[key]) it.set - key else it.set, picks = if (here) it.picks?.let { now -> now.copy(settings = now.settings + ran, effort = effort) } else it.picks)
+                            it.copy(
+                                set = if (it.set[key] == l.set[key]) it.set - key else it.set,
+                                // The reader can have gone on to another model, which this start says nothing of.
+                                picks = if (here) it.picks?.let { now -> now.copy(settings = now.settings + ran, effort = if (now.modelId == picks.modelId) waiting else now.effort) } else it.picks,
+                            )
                         }
                     }
                     // Another chat of this project can have started since the tap.
                     val latest = lastPicks.last(ws.hostId, l.projectId)?.takeIf { it.agentId == entry.configId }?.settings.orEmpty()
-                    lastPicks.save(ws.hostId, l.projectId, picks.copy(settings = picks.settings + latest + ran, effort = effort).withoutRisk(listOf(entry)))
+                    lastPicks.save(ws.hostId, l.projectId, picks.copy(settings = picks.settings + latest + ran, effort = waiting).withoutRisk(listOf(entry)))
                 }
                 is NewChatResult.Failed -> {
                     // The worktree is there now, so Retry runs in it and does not make a second one.
@@ -876,14 +881,26 @@ class LauncherViewModel(
     /** What a new chat on [entry] runs with; [ran] is what the agent's newest chat has. */
     private fun controlsOf(hostId: String?, ran: SessionControls?, catalog: AgentCatalog?, entry: ComposerAgentEntry?, l: LauncherLocal, uses: List<ModelUse>): SessionControls {
         val agent = entry?.configId.orEmpty()
-        return launchControls(entry?.templateId, ran, catalog, l.picksOn(agent)) { model ->
-            remembered(uses, hostId.orEmpty(), agent, model, l)
-        }
+        return launchControls(
+            entry?.templateId,
+            ran,
+            catalog,
+            l.picksOn(agent),
+            ranWith = { model -> uses.last(hostId.orEmpty(), agent, model)?.settings.orEmpty() },
+            chosen = { model -> l.chosen(agent, model) },
+        )
     }
 
-    /** What [model] is to be set to: what was set on it here, then what it had in this project, and for the rest what it last ran with. */
-    private fun remembered(uses: List<ModelUse>, hostId: String, agent: String, model: String, l: LauncherLocal): Map<String, JsonPrimitive> =
-        uses.last(hostId, agent, model)?.settings.orEmpty() + l.picksOn(agent).settings[model].orEmpty() + l.set[agent to model].orEmpty()
+    /** What was set on [model] here, and for the rest what it had in this project. */
+    private fun LauncherLocal.chosen(agent: String, model: String): Map<String, JsonPrimitive> =
+        picksOn(agent).settings[model].orEmpty() + set[agent to model].orEmpty()
+
+    /** What [model] is to be set to while nobody knows what it offers. */
+    private fun remembered(uses: List<ModelUse>, hostId: String, agent: String, model: String, l: LauncherLocal): Map<String, JsonPrimitive> {
+        val use = uses.last(hostId, agent, model)
+        val level = l.picksOn(agent).oldLevelOf(model)?.let { level -> use?.effortId?.let { id -> mapOf(id to level) } }
+        return use?.settings.orEmpty() + level.orEmpty() + l.chosen(agent, model)
+    }
 
     /** Until the newest chat's own controls arrive, this can be an older chat's: null then. */
     private fun LastUsed.of(chats: List<ChatSummary>, entry: ComposerAgentEntry?): SessionControls? = controls.takeIf { chatId == newestChat(chats, entry) }

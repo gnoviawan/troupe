@@ -35,10 +35,17 @@ internal val SessionControls.known: Boolean get() = modelChoices.isNotEmpty() ||
 /**
  * What a new chat runs with: the models of the agent's last chat ([ran]), what the phone has in the
  * agent's [catalog] for the rest, and this launcher's [picks] over them. A pick the agent does not offer
- * any more is dropped. The settings are those of the model that is picked: [set] on it here or for an
- * earlier chat, else as the last chat had them, else the model's own.
+ * any more is dropped. The settings are those of the model that is picked: what was [chosen] for it here or
+ * in this project, else what it last [ranWith] anywhere, else as the last chat had them, else the model's own.
  */
-internal fun launchControls(agent: String?, ran: SessionControls?, catalog: AgentCatalog?, picks: LaunchPicks, set: (modelId: String) -> Map<String, JsonPrimitive>): SessionControls {
+internal fun launchControls(
+    agent: String?,
+    ran: SessionControls?,
+    catalog: AgentCatalog?,
+    picks: LaunchPicks,
+    ranWith: (modelId: String) -> Map<String, JsonPrimitive>,
+    chosen: (modelId: String) -> Map<String, JsonPrimitive>,
+): SessionControls {
     val from = offered(agent, ran, catalog?.controls)
     val model = picks.modelId?.takeIf { id -> from.modelChoices.any { it.first == id } } ?: from.currentModelId
     val mode = picks.modeId?.takeIf { id -> from.modes?.availableModes.orEmpty().any { it.id == id } }
@@ -46,18 +53,26 @@ internal fun launchControls(agent: String?, ran: SessionControls?, catalog: Agen
     // One without a time is only the part of the settings that an older app kept, and what holds for any
     // model comes from a session that named none: the last chat, which was on this one, knows better.
     val options = catalog?.settings?.get(model.orEmpty())?.takeIf { it.at > 0 }?.options ?: last ?: catalog?.settingsOf(model)?.options
-    val wanted = model?.let(set).orEmpty()
-    val level = picks.effort?.takeIf { picks.modelId == null || picks.modelId == model }?.let(::JsonPrimitive)
+    val mine = model?.let(chosen).orEmpty()
+    val before = model?.let(ranWith).orEmpty()
+    val level = picks.oldLevelOf(model)
     return SessionControls(
         models = from.models?.let { it.copy(currentModelId = model ?: it.currentModelId) },
         modes = from.modes?.let { it.copy(currentModeId = mode ?: it.currentModeId) },
         configOptions = listOfNotNull(from.modelOption?.let { if (model == null) it else it.copy(currentValue = JsonPrimitive(model)) }) +
             options.orEmpty().map { option ->
-                option.on(wanted[option.id] ?: level?.takeIf { option.category == ConfigOptionCategory.ThoughtLevel }) ?: option.on(last?.firstOrNull { it.id == option.id }?.currentValue as? JsonPrimitive) ?: option
+                option.on(mine[option.id])
+                    ?: option.on(level?.takeIf { option.category == ConfigOptionCategory.ThoughtLevel })
+                    ?: option.on(before[option.id])
+                    ?: option.on(last?.firstOrNull { it.id == option.id }?.currentValue as? JsonPrimitive)
+                    ?: option
             },
         settingsUnknown = model != null && options == null,
     )
 }
+
+/** The level an older app saved for this project, if it is one of [modelId]. */
+internal fun LaunchPicks.oldLevelOf(modelId: String?): JsonPrimitive? = effort?.takeIf { this.modelId == null || this.modelId == modelId }?.let(::JsonPrimitive)
 
 /** This option set to [value]; null when it does not have that one. */
 private fun SessionConfigOption.on(value: JsonPrimitive?): SessionConfigOption? =

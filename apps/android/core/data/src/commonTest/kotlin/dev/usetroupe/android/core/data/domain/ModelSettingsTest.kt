@@ -297,6 +297,36 @@ class ModelSettingsTest : PlatformTest() {
     }
 
     @Test
+    fun `settings that are heard again are stored with their new time once a day`() = runTest(UnconfinedTestDispatcher()) {
+        val hour = 3_600_000L
+        val start = 1_700_000_000_000
+        var now = start
+        val link = FakeHostLink().apply {
+            respond(WsRequestType.StoreRead, StoreReadReply(JsonNull, revision = 0))
+            respond(WsRequestType.StoreWrite, StoreWriteReply(revision = 1))
+        }
+        val catalogs = AgentCatalogs(link, deviceId = { "phone-1" }, clock = { now })
+        val levels = Fixtures.configOptions("[" + select("effort", "thought_level", "low", "low", "high") + "]")
+        suspend fun heardAfterRestart(): Long? {
+            val written = link.callsOf(WsRequestType.StoreWrite).last().payload as StoreWritePayload
+            val later = FakeHostLink().apply { respond(WsRequestType.StoreRead, StoreReadReply(written.value, revision = 1)) }
+            return AgentCatalogs(later, deviceId = { "phone-1" }).also { it.load("fake") }.catalogs.value["fake"]?.settingsOf("deep")?.at
+        }
+
+        for (hours in 0..23) {
+            now = start + hours * hour
+            catalogs.learn("fake", "deep", levels)
+        }
+        assertEquals(1, link.callsOf(WsRequestType.StoreWrite).size)
+        assertEquals(start, heardAfterRestart())
+
+        now = start + 24 * hour
+        repeat(2) { catalogs.learn("fake", "deep", levels) }
+        assertEquals(2, link.callsOf(WsRequestType.StoreWrite).size)
+        assertEquals(start + 24 * hour, heardAfterRestart())
+    }
+
+    @Test
     fun `an agent sets the effort itself only when that is sure`() {
         fun on(model: String, vararg offered: String) =
             SessionControls(configOptions = Fixtures.configOptions("[${select("model", "model", model, *offered)}]"))

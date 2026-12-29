@@ -65,14 +65,20 @@ data class AgentCatalog(
     fun learned(modelId: String, options: List<SessionConfigOption>, at: Long): AgentCatalog =
         copy(settings = (settings - modelId + (modelId to KnownSettings(options, at))).entries.sortedByDescending { it.value.at }.take(MAX_MODELS).associate { it.key to it.value })
 
-    /** This without the times: what is worth a write to the store. */
-    internal val content: Pair<SessionControls, Map<String, List<SessionConfigOption>>> get() = controls to settings.mapValues { it.value.options }
+    /**
+     * This store entry still does for [now]: it says the same, and its times are less than a day behind. An old
+     * chat goes by those times, but a write each time an agent says the same again would be many.
+     */
+    internal fun serves(now: AgentCatalog): Boolean = controls == now.controls && settings.keys == now.settings.keys &&
+        now.settings.all { (model, known) -> settings.getValue(model).let { it.options == known.options && known.at - it.at < DAY_MS } }
 
     private companion object {
         const val ANY_MODEL = ""
 
         /** An agent can have hundreds of models, and few of them are ever picked. */
         const val MAX_MODELS = 60
+
+        const val DAY_MS = 24 * 60 * 60_000L
     }
 }
 
@@ -92,8 +98,8 @@ class AgentCatalogs(
     private val known = MutableStateFlow<Map<String, AgentCatalog>>(emptyMap())
     val catalogs: StateFlow<Map<String, AgentCatalog>> = known.asStateFlow()
 
-    /** The config ids whose catalog in [known] the host has not stored. */
-    private val unsaved = MutableStateFlow<Set<String>>(emptySet())
+    /** By config id, the catalog the host surely has stored. */
+    private val stored = MutableStateFlow<Map<String, AgentCatalog>>(emptyMap())
 
     /** The config ids the host answered for, also that it has none. Before that nothing is written: it would replace what is stored. */
     private val read = MutableStateFlow<Set<String>>(emptySet())
@@ -103,11 +109,12 @@ class AgentCatalogs(
         val key = key(configId)?.takeUnless { configId in read.value } ?: return
         val reply = link.request(WsMethods.StoreRead, StoreReadPayload(key)).okOrNull() ?: return
         read.update { it + configId }
-        val stored = decode(reply.value) ?: return
+        val kept = decode(reply.value) ?: return
+        stored.update { it + (configId to kept) }
         known.update { all ->
             // A session can have said something meanwhile.
-            val newer = all[configId] ?: return@update all + (configId to stored)
-            all + (configId to AgentCatalog(newer.controls.takeUnless { it == SessionControls() } ?: stored.controls, stored.settings + newer.settings))
+            val newer = all[configId] ?: return@update all + (configId to kept)
+            all + (configId to AgentCatalog(newer.controls.takeUnless { it == SessionControls() } ?: kept.controls, kept.settings + newer.settings))
         }
     }
 
@@ -122,20 +129,17 @@ class AgentCatalogs(
 
     private suspend fun change(configId: String, change: (AgentCatalog) -> AgentCatalog) {
         load(configId)
-        var had: AgentCatalog? = null
-        known.update { all ->
-            had = all[configId]
-            all + (configId to change(all[configId] ?: AgentCatalog()))
-        }
-        if (had?.content == known.value[configId]?.content && configId !in unsaved.value) return
-        unsaved.update { it + configId }
-        val key = key(configId)?.takeIf { configId in read.value } ?: return
+        known.update { all -> all + (configId to change(all[configId] ?: AgentCatalog())) }
         val written = known.value[configId] ?: return
+        if (stored.value[configId]?.serves(written) == true) return
+        val key = key(configId)?.takeIf { configId in read.value } ?: return
+        // One that gets no answer can have arrived all the same.
+        stored.update { it - configId }
         val reply = link.request(WsMethods.StoreWrite, StoreWritePayload(key, encode(written)))
         if (reply.okOrNull() == null) {
             DataLog.warn("store_write of a model catalog failed: ${reply.failureLabel()}")
-        } else if (known.value[configId]?.content == written.content) {
-            unsaved.update { it - configId }
+        } else {
+            stored.update { it + (configId to written) }
         }
     }
 

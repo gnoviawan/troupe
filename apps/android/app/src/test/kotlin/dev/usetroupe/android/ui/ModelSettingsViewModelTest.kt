@@ -347,6 +347,58 @@ class ModelSettingsViewModelTest {
     }
 
     @Test
+    fun theLevelAnOlderAppSavedForAProjectIsNotReplacedByOneFromElsewhere() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("opus")
+        ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(on("opus"), now).learned("swe", byModel.getValue("swe"), now))
+        uses.used(ModelUse(ws.hostId, agent, "swe", "SWE-2 High", "Max", "effort", mapOf("effort" to JsonPrimitive("max"))))
+        lastPicks.save(ws.hostId, "p-web", LaunchPicks(agent, modelId = "swe", effort = "high"))
+        lastPicks.save(ws.hostId, "p-api", LaunchPicks(agent, modelId = "swe", effort = "gone"))
+        assertEquals("a level the model does not have any more", "Max", launcher(projectId = "p-api").state.value.picker.effortLabel)
+        val vm = launcher()
+        assertEquals("High", vm.state.value.picker.effortLabel)
+        send(vm)
+        assertEquals("swe" to effort("effort" to "high"), ws.newChatPicks.single())
+    }
+
+    @Test
+    fun theLevelAnOlderAppSavedIsSentWhenAnEarlierChatNamedItsOption() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("swe", settings = false)
+        uses.used(ModelUse(ws.hostId, agent, "swe", "SWE-2 High", "Medium", "effort", mapOf("effort" to JsonPrimitive("medium"))))
+        lastPicks.save(ws.hostId, "p-web", LaunchPicks(agent, modelId = "swe", effort = "high"))
+        send(launcher())
+        assertEquals("swe" to effort("effort" to "high"), ws.newChatPicks.single())
+    }
+
+    @Test
+    fun aLevelAnOlderAppSavedThatCouldNotBeSentIsThereForTheNextChat() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("swe", settings = false)
+        ws.newChatResult = NewChatResult.Started(SessionId("c-new"), AgentId("agent-new"), cwd = null, prompt = null, runsOn = on("swe"))
+        lastPicks.save(ws.hostId, "p-web", LaunchPicks(agent, modelId = "swe", effort = "high"))
+        send(launcher())
+        assertEquals("nobody knew its option", "swe" to effort(), ws.newChatPicks.single())
+
+        ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(on("swe"), now))
+        assertEquals("High", launcher().state.value.picker.effortLabel)
+    }
+
+    @Test
+    fun aStartThatEndsLateSetsNoLevelOnTheModelPickedMeanwhile() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("swe", settings = false)
+        ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(on("opus"), now))
+        ws.newChatResult = NewChatResult.Started(SessionId("c-new"), AgentId("agent-new"), cwd = null, prompt = null, runsOn = on("swe"))
+        lastPicks.save(ws.hostId, "p-web", LaunchPicks(agent, modelId = "swe", effort = "medium"))
+        val started = CompletableDeferred<Unit>()
+        ws.agentStart = { started.await() }
+        val vm = launcher()
+        send(vm)
+        assertEquals("Low", on(vm, ModelPickerEvent.SelectModel("opus")).effortLabel)
+        started.complete(Unit)
+        runCurrent()
+        assertEquals("swe", uses.uses.value.single().modelId)
+        assertEquals("Opus 5.6" to "Low", vm.state.value.picker.run { label to effortLabel })
+    }
+
+    @Test
     fun aSlowReadForOneAgentDoesNotEndTheQuestionToTheNext() = runTest(main.dispatcher) {
         val third = Fixtures.gemini.copy(id = "third", configId = "acp-registry:third", name = "Third")
         ws.agentEntries.value = listOf(Fixtures.claude, Fixtures.gemini, third)
