@@ -2,13 +2,16 @@
 //! cache, and which faces move.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use model::crew_face::{Face, FaceState};
 use rune::{Cx, El, Env, Runtime, col};
 use sha1::{Digest, Sha1};
 
-use super::{Faces, Layer, Motion, Size, svg};
+use super::{Faces, Layer, Look, Motion, SCALE, Size, size_for, svg};
 use crate::base::shimmer_text::sync_reduced_motion;
+use crate::markdown::{Hooks, probe};
+use crate::test_image::{late_png, png};
 
 /// `portraitFace(face, state, mini)` from the design file (`crew-faces-v2.html`), run in Node
 /// with its clip-path counter at zero: `kind.tone.mood.mark.gear state mini length sha1`.
@@ -186,6 +189,140 @@ fn view(s: &S, _: &mut Cx<S>) -> El {
     col().child(s.faces.view(s.face, s.state, s.side, s.motion))
 }
 
+/// A frame as the app has it: its poll builds the page again only when a face arrived.
+fn polled(rt: &mut Runtime<S>) {
+    if rt.state.faces.arrived() {
+        rt.update(|_, _| ());
+    }
+    rt.frame(0.0);
+}
+
+/// The pictures on the page, each by its place in the atlas.
+fn shown(rt: &Runtime<S>) -> Vec<[f32; 4]> {
+    rt.instances().iter().map(|i| i.uv).collect()
+}
+
+const SIDE: f32 = 64.0;
+
+fn look(face: Face, state: FaceState, side: f32, base: Layer) -> Look {
+    let px = (side * SCALE).round() as u32;
+    Look { face, state, size: size_for(side, Motion::Ambient), px, base, edged: false }
+}
+
+/// Gives `faces` every picture of `look`, but `late` only once what this returns is called.
+fn arrives(faces: &Faces, look: Look, late: Option<Layer>) -> impl FnOnce() + use<> {
+    let mut release = None;
+    for layer in look.layers() {
+        let image = if Some(layer) == late {
+            let (image, ready) = late_png();
+            release = Some(ready);
+            image
+        } else {
+            png()
+        };
+        faces.images.borrow_mut().insert(look.key(layer), image);
+    }
+    move || {
+        if let Some(ready) = release {
+            ready();
+        }
+    }
+}
+
+fn page(faces: Faces, face: Face, state: FaceState, motion: Motion) -> Runtime<S> {
+    let s = S { face, state, side: SIDE, motion, reduced: false, faces };
+    let mut rt = Runtime::new(s, view, (300.0, 300.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt
+}
+
+#[test]
+fn a_face_comes_whole_or_not_at_all() {
+    let face = Face::new(0, 0, 0, 0, 1);
+    let cases = [
+        (Motion::Ambient, Layer::Body, Layer::Body),
+        (Motion::Ambient, Layer::Body, Layer::Eyes),
+        (Motion::Ambient, Layer::Body, Layer::Shut),
+        (Motion::Still, Layer::Whole, Layer::Whole),
+        (Motion::Asleep, Layer::Shut, Layer::Shut),
+    ];
+    for (motion, base, late) in cases {
+        let faces = faces();
+        let ready = arrives(&faces, look(face, FaceState::Idle, SIDE, base), Some(late));
+        let mut rt = page(faces, face, FaceState::Idle, motion);
+        polled(&mut rt);
+        assert_eq!(shown(&rt), Vec::<[f32; 4]>::new(), "{late:?} is missing, so nothing of the face is there");
+        ready();
+        assert!(!rt.state.faces.settled(), "the page was built without it: too early for a picture of it");
+        polled(&mut rt);
+        assert!(!shown(&rt).is_empty(), "{late:?} is there, and so is the face");
+        assert!(rt.state.faces.settled());
+        assert!(!rt.state.faces.arrived(), "nothing more to build");
+    }
+}
+
+#[test]
+fn a_face_stays_until_its_next_one_is_whole() {
+    // With closed happy eyes it does not blink, so its sleeping picture is new as well.
+    let face = Face::new(0, 0, 2, 0, 1);
+    let cases = [
+        (FaceState::Working, SIDE, Motion::Ambient, Layer::Body),
+        (FaceState::Done, SIDE, Motion::Ambient, Layer::Body),
+        (FaceState::Idle, SIDE, Motion::Asleep, Layer::Shut),
+        (FaceState::Idle, SIDE, Motion::Still, Layer::Whole),
+        (FaceState::Idle, 96.0, Motion::Ambient, Layer::Body),
+    ];
+    for (state, side, motion, base) in cases {
+        let faces = faces();
+        arrives(&faces, look(face, FaceState::Idle, SIDE, Layer::Body), None)();
+        let ready = arrives(&faces, look(face, state, side, base), Some(base));
+        let mut rt = page(faces, face, FaceState::Idle, Motion::Ambient);
+        let before = shown(&rt);
+        assert!(!before.is_empty());
+        rt.update(move |s, _| (s.state, s.side, s.motion) = (state, side, motion));
+        rt.frame(0.0);
+        assert_eq!(shown(&rt), before, "{state:?} {side} {motion:?}: the face that was there");
+        ready();
+        polled(&mut rt);
+        assert!(!shown(&rt).is_empty());
+        assert!(shown(&rt).iter().all(|picture| !before.contains(picture)), "{state:?} {side} {motion:?}: all of the new one");
+    }
+}
+
+#[test]
+fn a_tap_waits_for_its_whole_reaction() {
+    let face = Face::new(0, 0, 0, 0, 1);
+    let faces = faces();
+    let still = Look { size: Size::Preview, ..look(face, FaceState::Idle, SIDE, Layer::Body) };
+    arrives(&faces, still, None)();
+    let ready = arrives(&faces, Look { base: Layer::Loved, ..still }, Some(Layer::Loved));
+    let mut rt = page(faces, face, FaceState::Idle, Motion::Preview { taps: 1 });
+    assert!(!shown(&rt).is_empty(), "the face is there");
+    assert!(rt.find("crew-face-hop-1").is_none());
+    ready();
+    polled(&mut rt);
+    assert!(rt.find("crew-face-hop-1").is_some());
+}
+
+/// A row of Code's talk is kept as it was drawn. It must not keep a face that was missing.
+#[test]
+fn a_kept_row_is_built_again_when_its_face_is_whole() {
+    fn kept(s: &S, _: &mut Cx<S>) -> El {
+        let row = || col().key("row").child(s.faces.view(s.face, s.state, s.side, s.motion));
+        col().child(probe::cached("row".to_owned(), "row".to_owned(), 0, &Hooks::<S>::default(), row))
+    }
+    let face = Face::new(0, 0, 0, 0, 1);
+    let faces = faces();
+    let ready = arrives(&faces, look(face, FaceState::Idle, SIDE, Layer::Body), Some(Layer::Body));
+    let s = S { face, state: FaceState::Idle, side: SIDE, motion: Motion::Ambient, reduced: false, faces };
+    let mut rt = Runtime::new(s, kept, (300.0, 300.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    assert!(shown(&rt).is_empty());
+    ready();
+    polled(&mut rt);
+    assert!(!shown(&rt).is_empty());
+}
+
 /// How many of the face's parts loop after a few frames.
 fn moving(state: FaceState, side: f32, motion: Motion, reduced: bool, face: Face) -> usize {
     let s = S {
@@ -197,7 +334,13 @@ fn moving(state: FaceState, side: f32, motion: Motion, reduced: bool, face: Face
         faces: faces(),
     };
     let mut rt = Runtime::new(s, view, (300.0, 300.0), Env::new(true, 1.0));
+    let late = Instant::now() + Duration::from_secs(30);
     rt.frame(0.0);
+    while !rt.state.faces.settled() {
+        assert!(Instant::now() < late, "the face was never drawn");
+        std::thread::sleep(Duration::from_millis(5));
+        polled(&mut rt);
+    }
     rt.frame(0.5);
     let n = rt
         .elements()
