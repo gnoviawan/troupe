@@ -92,6 +92,7 @@ pub fn offer_scene(s: &mut State) {
     let plan = suggested_scenes::suggested("plan", "Plan for the week", "0 9 * * 1", "nina", "crew-nina", "crew-t-nina");
     let mut plan = of_group(plan, SHOP);
     plan["message"] = json!(SENTENCE);
+    plan["proposedBy"] = json!("Nina");
     show_both(s, Vec::new(), vec![plan]);
 }
 
