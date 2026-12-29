@@ -478,14 +478,14 @@ fn a_chat_row_with_no_agent_icon_wears_bot_not_a_letter() {
     let letters: Vec<String> = under_row.iter().filter_map(|e| e.text.clone()).filter(|t| t.chars().count() == 1).collect();
     assert!(letters.is_empty(), "no letter badge in the chat row: {letters:?}");
     let title = under_row.iter().find(|e| e.key.as_deref() == Some("rail-chat-title")).expect("the title");
-    // The 12 px `Bot` sits in the 14 px glyph box left of the title (`RailChatIcon`).
+    // The 14 px `Bot` fills the 14 px glyph box left of the title (`RailChatIcon`).
     let glyphs: Vec<[f32; 4]> = under_row
         .iter()
         .filter(|e| e.role == "icon" && !e.exiting && e.rect[0] + e.rect[2] <= title.rect[0])
         .map(|e| e.rect)
         .collect();
     assert_eq!(glyphs.len(), 1, "one glyph left of the title: {glyphs:?}");
-    assert_eq!([glyphs[0][2], glyphs[0][3]], [12.0, 12.0], "the 12 px Bot glyph: {glyphs:?}");
+    assert_eq!([glyphs[0][2], glyphs[0][3]], [14.0, 14.0], "the 14 px Bot glyph: {glyphs:?}");
 }
 
 /// A press on a project row's name, clear of the hover actions over the name box's end.

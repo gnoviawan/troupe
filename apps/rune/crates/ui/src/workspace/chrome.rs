@@ -324,7 +324,10 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
                 .min_w(0.0)
                 .items_center()
                 .gap(8.0)
-                .child(supplied_glyph.unwrap_or_else(|| icon(glyph, 12.0).color(ink).group_color(if active { ink } else { c.foreground }).a11y_hidden()))
+                // A fixed box: a long title fades, it never squeezes the icon.
+                .child(row().key(format!("tab-glyph-{}", tab.id())).size(14.0, 14.0).center().child(
+                    supplied_glyph.unwrap_or_else(|| icon(glyph, 14.0).color(ink).group_color(if active { ink } else { c.foreground }).a11y_hidden()),
+                ))
                 .child(label_view)
                 .children(chat_status(ctx, tab))
                 .children(tab_badge(ctx, tab))

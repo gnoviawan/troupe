@@ -621,7 +621,7 @@ fn main_area(
             glyph: &|tab: &model::workspace::Tab| match tab {
                 model::workspace::Tab::AgentChat { session_id, .. } => {
                     let data = crate::agent_icons::chat_data(s, session_id);
-                    Some(crate::agent_icons::view(s, t, &data, 12.0))
+                    Some(crate::agent_icons::view(s, t, &data, 14.0))
                 }
                 _ => None,
             },
