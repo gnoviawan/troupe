@@ -296,6 +296,18 @@ fn a_proof_opens_only_what_can_be_opened() {
 }
 
 #[test]
+fn a_file_is_found_however_its_proof_is_written() {
+    let home = "/home/owner/.troupe/crew/bima";
+    let whole = format!("{home}/prices.csv");
+    for words in ["prices.csv", "`prices.csv`", "[the list](prices.csv)", "prices.csv:12", "~/.troupe/crew/bima/prices.csv"] {
+        assert_eq!(file_in(words, home), "prices.csv", "{words}");
+    }
+    assert_eq!(file_in(&format!("file://{whole}"), home), whole);
+    assert_eq!(file_in("~/.troupe/crew/bima/lists/Price list.csv", home), "lists/Price list.csv");
+    assert_eq!(file_in("~/Documents/prices.csv", home), "~/Documents/prices.csv", "that is not in the folder");
+}
+
+#[test]
 fn a_part_says_when_nobody_checked_it() {
     let of = |found: &str, done: bool| read(json!({"parts": [{"text": "A part", "done": done, "found": found}]}));
     assert_eq!(part_word(&of("seen", true).parts[0], false), "Done");
