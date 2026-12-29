@@ -62,6 +62,9 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
 /// use.
 pub(super) const KEEP_MS: u64 = 365 * DAY_MS;
 const MAX_KNOWN: usize = 5_000;
+/// A site that the user wrote so long before one that looks like it is the right
+/// one of the two. Of two in one talk nobody can tell.
+const SETTLED_MS: u64 = 30 * DAY_MS;
 const PARTY_DAYS: u64 = 30;
 const MAX_PARTIES: usize = 20_000;
 /// So long a member's own address counts as its own, and is no party because an

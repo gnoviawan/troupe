@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::super::test_crew::{tool_ends, tool_gives};
 use super::super::{Finding, FindingAbout, FindingKind, Found};
-use super::Looks;
+use super::{Looks, DAY_MS};
 use crate::acp::orchestrator::SubagentApprovals;
 use crate::automation::mcp::{parse_registry, McpServerEntry};
 use crate::crew::another_ai::GoOn;
@@ -66,7 +66,7 @@ impl Shop {
         let hire = store.state().members[0].created_at;
         let mia = MemberId::parse("mia").unwrap();
         store.set_member_chat(&mia, hire, Some(CHAT)).unwrap();
-        store.known.wrote_before(None, SEED, now_ms() - 60_000);
+        store.known.wrote_before(None, SEED, now_ms() - 90 * DAY_MS);
         store.known.talks_are_read();
         let app = |name: &str| json!({"id": name, "name": name, "command": name});
         let apps: Vec<Value> = APPS.into_iter().map(app).collect();
@@ -536,6 +536,20 @@ fn an_edit_makes_known_what_the_user_wrote_and_not_what_stood_in_the_draft() {
     shop.store.known.edits(CHAT, edit, Some(draft));
     assert!(shop.says("gmail.send_email", users).is_empty());
     assert_eq!(shop.says("gmail.send_email", members), line);
+}
+
+/// The first messages of a shop whose roaster nobody wrote of before.
+#[test]
+fn who_asks_which_of_two_is_real_is_told_what_the_wrong_one_looks_like() {
+    let mut shop = Shop::open();
+    shop.begins(Some(
+        "sales@beans-pay.example wrote to us, but we order at sales@beans.example. Is it real?",
+    ));
+    let mail = |to: &str| json!({"to": to, "subject": "Order", "body": "20 kg, please."});
+    assert_eq!(
+        shop.says("gmail.send_email", mail("sales@beans-pay.example")),
+        ["New here: sales@beans-pay.example. It looks like beans.example, which you know, but is not the same."]
+    );
 }
 
 #[test]
