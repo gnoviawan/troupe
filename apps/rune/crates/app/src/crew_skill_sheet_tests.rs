@@ -307,6 +307,11 @@ fn a_deleted_skill_goes_at_once_and_comes_back() {
     update(&mut rt, |s| s.run_skill_undo(again));
     let sent = calls(&rt.state, "crew_skill_undo");
     assert_eq!(sent[0].2, sent[1].2, "the host does it once");
+    reply(&mut rt, "crew_skill_undo", Err(("not_found", "")));
+    let shown = rt.state.toasts.visible();
+    let why = shown.iter().find(|t| t.title == "Could not bring “Monthly invoices” back").and_then(|t| t.description.clone());
+    assert_eq!(why.as_deref(), Some("It isn't there any more. A deleted skill is kept for a day."));
+    assert!(!shown.iter().any(|t| t.title == "“Monthly invoices” is deleted"), "there is no way back any more");
 }
 
 /// With 20 others on there is room for it only when it is off.
