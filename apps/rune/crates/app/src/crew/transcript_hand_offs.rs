@@ -193,7 +193,7 @@ impl<'a> HandedOff<'a> {
 
     /// [`open_line`] in this chat, with its time.
     fn line(&self, id: &str, glyph: &'static rune::Icon, words: String, time: &str, group: Option<&CrewGroupView>) -> El {
-        let look = Look { t: self.t, phone: self.phone };
+        let look = Look::new(self.t, self.phone);
         drawn_line(look, id, glyph, words, Some(time), group.map(|group| (group.id.as_str(), group.name.as_str())))
     }
 }

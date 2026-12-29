@@ -146,7 +146,7 @@ fn note_row(
     phone: bool,
 ) -> El {
     let c = &t.colors;
-    let look = crate::crew::talk::Look { t, phone };
+    let look = crate::crew::talk::Look::new(t, phone);
     // The words under the note say when, too.
     let is_dated = note.from.is_some() && !matches!(origin, Origin::Unknown);
     let date = if is_dated { String::new() } else { note_date(note.added_at, now_ms) };

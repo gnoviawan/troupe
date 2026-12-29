@@ -132,7 +132,7 @@ pub(super) fn works_words(s: &State, chat: &str) -> &'static str {
 /// group: it is a press on Back away, with Stop at the turn.
 pub(crate) fn dock(s: &State, t: &'static Tokens, chat: &str, phone: bool) -> Vec<El> {
     let Some(seat) = s.crew.seat(chat) else { return Vec::new() };
-    let look = Look { t, phone };
+    let look = Look::new(t, phone);
     // Somebody who left waits for nothing.
     let waits = seat.member.filter(|_| s.chat_waiting(chat) > 0);
     let words = waits.map_or_else(|| "You can only read this.".to_owned(), |member| format!("{} needs you", member.name));

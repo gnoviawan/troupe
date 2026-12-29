@@ -5,29 +5,54 @@
 use rune::{El, MiddleTruncate, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
+use ui::base::bubble::{BUBBLE_TEXT, bubble_around};
 use ui::base::diff_stat_counts::tabular;
 use ui::base::icon_swap::icon_swap;
+use ui::chat::sizes;
+use ui::composer::view::NARROW_PX;
 use ui::type_::sans;
 
 use model::crew::CrewMemberView;
 use model::crew_intro::Idea;
 
 use crate::State;
+use crate::composer::chat_gutter;
 
-/// The widest a talk goes, with a teammate or in a group, Simple or Detailed.
+/// The widest a talk goes in Crew, with a teammate or in a group, Simple or Detailed.
 pub(super) const COLUMN: f32 = 680.0;
 
-/// The words and the sizes of one talk, on a desktop or on a phone.
+/// The words and the sizes of one talk, on a desktop or on a phone. Crew has one look for every talk
+/// and so has Code: a group's in Code takes its measures from the transcript of Code's own chats.
 #[derive(Clone, Copy)]
 pub(super) struct Look {
     pub t: &'static Tokens,
     pub phone: bool,
+    /// The talk stands in Code.
+    pub code: bool,
+    /// It stands in Code in a pane that is narrow for a message box.
+    pub narrow: bool,
 }
 
 impl Look {
-    /// What somebody said: 16 px on a desktop, 15 px on a phone.
+    /// The look of Crew, and of what is the same in both.
+    pub fn new(t: &'static Tokens, phone: bool) -> Self {
+        Self { t, phone, code: false, narrow: false }
+    }
+
+    /// The look of a talk that can stand in either. No other place asks where it stands.
+    pub fn of(s: &State, t: &'static Tokens, phone: bool) -> Self {
+        let code = !s.in_crew();
+        let narrow = code && !phone && s.crew_ui.pane_width.get() - 2.0 * chat_gutter(false) < NARROW_PX;
+        Self { t, phone, code, narrow }
+    }
+
+    /// What somebody said: in Crew 16 px on a desktop and 15 px on a phone.
     pub fn prose(self) -> rune::TextStyle {
-        if self.phone { sans(15.0, 400.0, 22.0) } else { sans(16.0, 400.0, 24.0) }
+        match self.phone {
+            _ if self.code => BUBBLE_TEXT,
+            true => sans(15.0, 400.0, 22.0),
+            false => sans(16.0, 400.0, 24.0),
+        }
     }
 
     /// 14 px on a desktop, 15 px on a phone.
@@ -45,9 +70,62 @@ impl Look {
         tabular(if self.phone { sans(13.0, 400.0, 20.0) } else { sans(12.0, 400.0, 16.0) })
     }
 
-    /// The space between two rows of a talk.
+    /// The space between two rows of a talk. In Code a row has it in itself ([`Self::room`]).
     pub fn gap(self) -> f32 {
-        if self.phone { 14.0 } else { 16.0 }
+        match self.phone {
+            _ if self.code => 0.0,
+            true => 14.0,
+            false => 16.0,
+        }
+    }
+
+    /// What a row keeps free over and under itself.
+    pub fn room(self) -> f32 {
+        if self.code { sizes::ROW } else { 0.0 }
+    }
+
+    /// The widest a talk goes.
+    pub fn column(self) -> f32 {
+        if self.code { ui::chat::COLUMN_MAX_W } else { COLUMN }
+    }
+
+    /// What a talk keeps free at each side.
+    pub fn side(self) -> f32 {
+        match self.phone {
+            _ if self.code => sizes::SIDE,
+            true => 16.0,
+            false => 24.0,
+        }
+    }
+
+    /// What it keeps free over its first row and under its last.
+    pub fn ends(self) -> (f32, f32) {
+        match self.phone {
+            _ if self.code => (ui::chat::LIST_PADDING_Y, ui::chat::LIST_PADDING_Y),
+            true => (14.0, 24.0),
+            false => (24.0, 24.0),
+        }
+    }
+
+    /// What the message box keeps free at each side.
+    pub fn box_side(self) -> f32 {
+        match self.phone {
+            true => 16.0,
+            false if self.code => chat_gutter(self.narrow),
+            false => 24.0,
+        }
+    }
+
+    /// `card`, which waits for the person. Code's other talks have it over the message box, which goes
+    /// out a little over the words of a narrow one, so here it is as wide. `key` is the card's own.
+    pub fn docked(self, key: &str, card: El) -> El {
+        let out = self.side() - self.box_side();
+        if self.code && out > 0.0 { col().key(format!("docked-{key}")).mx(-out).child(card) } else { card }
+    }
+
+    /// The face of who speaks in a group. In Code it stands in the line with the name.
+    pub fn face(self) -> f32 {
+        if self.code { 20.0 } else { 28.0 }
     }
 }
 
@@ -71,7 +149,7 @@ pub(super) struct NameLine {
 
 /// Name, time, what follows it, and Copy at the end. As high with Copy as without. What follows has
 /// only the room that is left, so it gives way first, from its end, and the name last.
-pub(super) fn name_line(look: Look, line: NameLine) -> El {
+fn name_line(look: Look, face: Option<El>, line: NameLine) -> El {
     let c = &look.t.colors;
     let quiet = |words: String| text(words).font(look.small(400.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0);
     let follows = (line.so_far.is_some() || line.after.is_some()).then(|| {
@@ -84,20 +162,35 @@ pub(super) fn name_line(look: Look, line: NameLine) -> El {
             .children(line.after.map(|after| quiet(after).grow(1.0)))
     });
     let is_full = follows.is_some();
+    // The sizes that `code_chat::member_speaker` gives this line.
+    let small = |weight: f32| sans(look.small(weight).size, weight, 20.0);
+    let (high, gap, name, time) = match look.phone {
+        _ if look.code => (20.0, 8.0, small(500.0), small(400.0)),
+        true => (24.0, 6.0, look.small(500.0), look.time()),
+        false => (28.0, 6.0, look.small(500.0), look.time()),
+    };
     row()
         .key("header")
         .w_full()
-        .min_h(if look.phone { 24.0 } else { 28.0 })
-        .gap(6.0)
+        .min_h(high)
+        .gap(gap)
         .items_center()
-        .child(text(line.name).font(look.small(500.0)).color(c.foreground).single_line().truncate().shrink().min_w(0.0))
-        .child(text(line.time).font(look.time()).color(c.muted_foreground).single_line().shrink_by(0.0))
+        .children(face)
+        .child(text(line.name).font(name).color(c.foreground).single_line().truncate().shrink().min_w(0.0))
+        .child(text(line.time).font(time).color(c.muted_foreground).single_line().shrink_by(0.0))
         .children(follows)
-        .children(line.copy.map(|copy| if is_full { copy.shrink_by(0.0) } else { row().grow(1.0).justify_end().child(copy) }))
+        .children(line.copy.map(|copy| {
+            // It is higher than the line in Code, which stays as high without it.
+            let copy = if look.code { copy.my(-4.0) } else { copy };
+            if is_full { copy.shrink_by(0.0) } else { row().grow(1.0).justify_end().child(copy) }
+        }))
 }
 
 /// The face, the name and under it all that somebody did and said at once.
 pub(super) fn said(look: Look, face: El, line: NameLine, parts: Vec<El>) -> El {
+    if look.code {
+        return under_line(name_line(look, Some(face), line), parts);
+    }
     row()
         .w_full()
         .gap(12.0)
@@ -108,9 +201,36 @@ pub(super) fn said(look: Look, face: El, line: NameLine, parts: Vec<El>) -> El {
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(name_line(look, line))
+                .child(name_line(look, None, line))
                 .child(col().key("body").w_full().pt(if look.phone { 2.0 } else { 0.0 }).gap(10.0).children(parts)),
         )
+}
+
+/// A card that waits for the person, of somebody whose turn is not on the page.
+pub(super) fn waits(look: Look, face: El, name: String, card: El) -> El {
+    let name = text(name).font(look.small(500.0)).color(look.t.colors.foreground);
+    if look.code {
+        return under_line(row().gap(8.0).items_center().child(face).child(name), vec![card]);
+    }
+    row()
+        .w_full()
+        .gap(12.0)
+        .items_start()
+        .child(face)
+        .child(col().grow(1.0).min_w(0.0).gap(10.0).child(name).child(card))
+}
+
+/// Code's own: what somebody said begins under their face, at the edge of the column. Under it stays
+/// the room that the actions have there, which a group has in the line, so that both talks have the
+/// same distance from one row to the next.
+fn under_line(line: El, parts: Vec<El>) -> El {
+    col()
+        .w_full()
+        .pt(sizes::ROW)
+        .pb(sizes::OVER_ACTIONS + sizes::ACTIONS + sizes::ROW)
+        .hover_group()
+        .child(line)
+        .child(col().key("body").w_full().pt(sizes::ROW).gap(10.0).children(parts))
 }
 
 /// A message that can be copied. `words` are what goes to the clipboard.
@@ -188,9 +308,25 @@ pub(super) fn held(look: Look, el: El, said: Said<'_>, reply: bool) -> El {
     el.on_secondary_press(move |s: &mut State, _: rune::PointerPress, _: &mut rune::Tx| s.open_message_sheet(sheet.clone()))
 }
 
-/// A person's message on the right, with Copy left of it. `column` is the width of the talk. The
-/// narrowest phone has less room than the bubble may take, so it gives way.
-pub(super) fn bubble(look: Look, column: f32, copy: Option<El>, words: El) -> El {
+/// As wide as something of the person goes. The most on a phone in Crew is `phone`. In Code the column
+/// around it says so.
+fn widest(look: Look, el: El, phone: f32) -> El {
+    match look.phone {
+        _ if look.code => el,
+        true => el.max_w(phone),
+        false => el.max_w(COLUMN * 0.75),
+    }
+}
+
+/// A person's message with Copy left of it. In Crew it is a whole row. The narrowest phone has less
+/// room there than the bubble may take, so it gives way.
+pub(super) fn bubble(look: Look, copy: Option<El>, words: El) -> El {
+    if look.code {
+        // In a column the bubble is as wide as its longest line, as Code's is. So Copy is beside it.
+        let copy = copy.map(|copy| copy.pin(Some(-32.0), Some(0.0), None, None));
+        return bubble_around(look.t, words).key("bubble").max_w_full().min_w(0.0).children(copy);
+    }
+    let boxed = col().px(14.0).py(8.0).radius(16.0).fill(look.t.colors.muted).child(words);
     row()
         .w_full()
         .gap(4.0)
@@ -198,33 +334,30 @@ pub(super) fn bubble(look: Look, column: f32, copy: Option<El>, words: El) -> El
         .justify_end()
         .hover_group()
         .children(copy)
-        .child(
-            col()
-                .key("bubble")
-                .shrink()
-                .min_w(0.0)
-                .max_w(if look.phone { 300.0 } else { column * 0.75 })
-                .px(14.0)
-                .py(8.0)
-                .radius(16.0)
-                .fill(look.t.colors.muted)
-                .child(words),
-        )
+        .child(widest(look, boxed.key("bubble").shrink().min_w(0.0), 300.0))
 }
 
 /// A person's message: its pictures and files, and under them the words in their bubble. Without
 /// words there is no bubble. `via` is where it was written, when that was not here.
-pub(super) fn written(look: Look, column: f32, via: Option<&'static str>, files: Option<El>, copy: Option<El>, words: Option<El>) -> El {
+pub(super) fn written(look: Look, via: Option<&'static str>, files: Option<El>, copy: Option<El>, words: Option<El>) -> El {
+    // Three squares on a phone, four on a desktop. The narrowest phone has two on a line.
+    let files = files.map(|files| row().w_full().justify_end().child(widest(look, files.shrink().min_w(0.0), 304.0)));
+    if look.code {
+        let via = via.map(|via| ui::chat::via::words(look.t, look.phone, via).mr(16.0));
+        let words = words.or_else(|| files.is_none().then(el)).map(|words| bubble(look, copy, words));
+        // Under it stays the room that the actions have in Code's other talks.
+        let under = row().w_full().h(sizes::ACTIONS).items_center().justify_end().children(via);
+        let all = col().w_frac(sizes::WIDEST).items_end().gap(sizes::OVER_ACTIONS).children(files).children(words).child(under);
+        return col().w_full().py(sizes::ROW).items_end().hover_group().child(all);
+    }
     let under = if via.is_some() { UNDER_VIA } else { 0.0 };
     let via = via.map(|via| from_there(look, via));
-    let Some(files) = files else { return bubble(look, column, copy, words.unwrap_or_else(el)).children(via).pb(under) };
-    // Three squares on a phone, four on a desktop. The narrowest phone has two on a line.
-    let files = files.shrink().min_w(0.0).max_w(if look.phone { 304.0 } else { column * 0.75 });
+    let Some(files) = files else { return bubble(look, copy, words.unwrap_or_else(el)).children(via).pb(under) };
     col()
         .w_full()
         .gap(8.0)
-        .child(row().w_full().justify_end().child(files))
-        .children(words.map(|words| bubble(look, column, copy, words)))
+        .child(files)
+        .children(words.map(|words| bubble(look, copy, words)))
         .children(via)
         .pb(under)
 }
@@ -242,7 +375,7 @@ fn from_there(look: Look, via: &'static str) -> El {
 
 /// "Yesterday", between two days.
 pub(super) fn day_line(look: Look, words: String) -> El {
-    row().w_full().min_h(20.0).items_center().justify_center().child(
+    row().w_full().min_h(20.0 + 2.0 * look.room()).py(look.room()).items_center().justify_center().child(
         text(words).font(look.small(400.0)).color(look.t.colors.muted_foreground).single_line().role("heading"),
     )
 }
@@ -256,7 +389,8 @@ pub(super) fn new_line(look: Look) -> El {
         .role("separator")
         .label("New messages")
         .w_full()
-        .min_h(20.0)
+        .min_h(20.0 + 2.0 * look.room())
+        .py(look.room())
         .gap(12.0)
         .items_center()
         .child(rule())
@@ -371,3 +505,7 @@ pub(super) fn nothing_yet(key: &'static str, faces: El, parts: impl IntoIterator
         .child(faces)
         .children(parts)
 }
+
+#[cfg(test)]
+#[path = "talk_tests.rs"]
+mod tests;

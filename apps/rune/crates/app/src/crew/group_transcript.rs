@@ -71,7 +71,7 @@ impl<'a> Page<'a> {
     }
 
     pub fn look(&self) -> Look {
-        Look { t: self.t, phone: self.phone }
+        Look::of(self.s, self.t, self.phone)
     }
 
     pub fn small(&self, weight: f32) -> rune::TextStyle {
@@ -229,13 +229,14 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         homes: OnceCell::new(),
     };
     let look = page.look();
+    let (top, bottom) = look.ends();
     let mut content = col()
         .key(ENTRIES)
         .w_full()
-        .max_w(talk::COLUMN)
+        .max_w(look.column())
         .gap(look.gap())
-        .pt(if phone { 14.0 } else { 24.0 })
-        .pb(24.0)
+        .pt(top)
+        .pb(bottom)
         .growth(rune::GrowthSpec::default())
         .children(room.room.has_more.then(|| earlier(&page)));
     let mut marks = Marks::of(s, look, &page.talk);
@@ -286,7 +287,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .h_full()
         .min_h(0.0)
         .items_center()
-        .px(if phone { 16.0 } else { 24.0 })
+        .px(look.side())
         .scroll(rune::ScrollSpec { stick_bottom: true })
         // What is read stays put when something above it grows or arrives.
         .scroll_anchor()
@@ -313,7 +314,8 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
 /// The way to the page before this one, for a transcript too short to scroll and a read that failed.
 fn earlier(p: &Page) -> El {
     let id = p.group.id.clone();
-    let out = row().key("crew-group-earlier").no_scroll_anchor().w_full().justify_center().min_h(if p.phone { 44.0 } else { 28.0 }).items_center();
+    let room = p.look().room();
+    let out = row().key("crew-group-earlier").no_scroll_anchor().w_full().justify_center().min_h(if p.phone { 44.0 } else { 28.0 } + 2.0 * room).items_center();
     if p.room.reading_older() {
         return out.child(ui::Spinner::new().size(14.0).label("Loading earlier messages").build(p.t.colors.muted_foreground, false));
     }
@@ -370,7 +372,7 @@ fn written(p: &Page, message: &Message) -> El {
     });
     let own = p.said(&message.id, &message.text);
     let copy = (!p.phone && has_words).then(|| talk::copy(p.s, p.look(), own));
-    talk::held(p.look(), talk::written(p.look(), talk::COLUMN, via, files, copy, body), own, false)
+    talk::held(p.look(), talk::written(p.look(), via, files, copy, body), own, false)
 }
 
 /// A message with somebody else's words in it. Those read as a quote, so it is drawn as Markdown.
@@ -424,32 +426,23 @@ fn chain(p: &Page, cap: &Turn, turns: &[&Turn], open: bool) -> El {
         );
     }
     let (group, cap) = (p.group.id.clone(), cap.id.clone());
-    line.on_press(move |s: &mut State| {
+    let line = line.on_press(move |s: &mut State| {
         let open = &mut s.crew_ui.rooms.group_mut(&group).open_chains;
         if !open.remove(&cap) {
             open.insert(cap.clone());
         }
-    })
+    });
+    let look = p.look();
+    if look.code { col().w_full().py(look.room()).child(line.key("chain")) } else { line }
 }
 
 /// A request whose turn this page does not have: it still waits for the person, so it shows last.
 fn stray(p: &Page, request: &ApprovalRequest) -> El {
     let name = p.s.crew_approval_name(request);
     let id = request.member_id.as_deref().unwrap_or_default();
-    row()
-        .key(format!("crew-group-stray-{}", request.request_id))
-        .w_full()
-        .gap(12.0)
-        .items_start()
-        .child(p.face(id, &name, 28.0))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(10.0)
-                .child(text(name).font(p.small(500.0)).color(p.t.colors.foreground))
-                .child(super::approval_card::turn_card(p.s, p.t, request, p.phone, &p.talk)),
-        )
+    let face = p.face(id, &name, p.look().face());
+    let card = super::approval_card::turn_card(p.s, p.t, request, p.phone, &p.talk);
+    talk::waits(p.look(), face, name, p.look().docked(&request.request_id, card)).key(format!("crew-group-stray-{}", request.request_id))
 }
 
 impl State {

@@ -2321,6 +2321,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-activity-handoffs", crew::activity_hand_offs_scene),
             ("code-crew-groups", crew::code_groups_scene),
             ("code-crew-group", crew::code_group_scene),
+            ("code-crew-group-beside", crew::code_group_beside_scene),
             ("code-crew-group-settings", crew::code_group_settings_scene),
             ("code-crew-new-group", crew::code_new_group_scene),
             ("code-crew-about", crew::code_about_scene),

@@ -351,3 +351,28 @@ fn a_phone_says_over_the_chat_only_what_is_unusual() {
     let line = here(&rt).into_iter().find(|e| e.key.as_deref() == Some("code-crew-card-state")).expect("the line").rect;
     assert!(line[3] <= 36.5, "one line: {line:?}");
 }
+
+/// In half a window the card has two lines, however many tags there are: who it is with the ways on,
+/// then what they run on.
+#[test]
+fn the_card_never_takes_three_lines() {
+    let mut s = State::default();
+    crew::code_activity_narrow_scene(&mut s);
+    for raka in s.crew.members.iter_mut().filter(|m| m.id == "raka") {
+        raka.name = "Raka from the roastery".into();
+        raka.rest.insert("mcpServers".into(), json!(["gmail", "sheets"]));
+    }
+    let mut rt = runtime_with(s, (1024.0, 768.0));
+    rt.settle_all();
+    rt.frame(0.1);
+    let at = |key: &str| here(&rt).into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).rect;
+    let (card, tags) = (at("code-crew-card-raka"), at("code-crew-card-tags"));
+    let (about, more) = (at("code-crew-card-about-button"), at("code-crew-card-more-raka"));
+    assert!(card[3] < 90.0 && tags[3] < 24.5, "two lines: {card:?} {tags:?}");
+    assert!((about[1] - more[1]).abs() < 1.0 && about[1] + about[3] <= tags[1] && more[0] + more[2] <= card[0] + card[2], "{about:?} {more:?}");
+    let asks = at("crew-asks-tag");
+    assert!(asks[2] > 24.0 && asks[0] + asks[2] <= card[0] + card[2] - 11.5, "the last one stays in the card: {asks:?} {card:?}");
+    // "About" keeps its name for who points at it or cannot see it.
+    let label = here(&rt).into_iter().find(|e| e.key.as_deref() == Some("code-crew-card-about-button")).and_then(|e| e.label);
+    assert_eq!(label.as_deref(), Some("About Raka from the roastery"));
+}

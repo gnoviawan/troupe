@@ -196,7 +196,7 @@ fn line(s: &State, look: Look, over: &Over, member: &str, offer: &CrewSkillOffer
 
 /// The suggestions on Today, after those of routines. None while there are none.
 pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
-    let look = Look { t, phone };
+    let look = Look::new(t, phone);
     let ui = &s.crew_ui.skills;
     let mut offers: Vec<_> = ui.list.offers().collect();
     offers.retain(|(_, offer)| ui.offers.today.shows(offer));
