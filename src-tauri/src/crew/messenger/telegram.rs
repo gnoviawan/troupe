@@ -29,6 +29,8 @@ use super::{
     MessageRef, News, NotTaken, Out, PersonId, PressId, Reader,
 };
 
+#[cfg(all(test, debug_assertions))]
+mod beside_tests;
 mod came;
 mod words;
 
@@ -36,6 +38,11 @@ pub(super) const NAME: &str = "Telegram";
 pub(super) const CONTACT_MAKER: &str = "https://t.me/BotFather";
 
 const BASE: &str = "https://api.telegram.org";
+/// Where a stand-in on this computer listens, for the journeys in CI
+/// (`apps/rune/e2e/fake-messenger.ts`). A release has neither this name nor
+/// what reads it.
+#[cfg(debug_assertions)]
+const STAND_IN: &str = "TROUPE_TELEGRAM_STAND_IN";
 const CONNECT_WITHIN: Duration = Duration::from_secs(10);
 const ANSWER_WITHIN: Duration = Duration::from_secs(20);
 const FILE_WITHIN: Duration = Duration::from_secs(300);
@@ -82,7 +89,24 @@ pub(super) struct Telegram {
 
 impl Telegram {
     pub(super) fn new(key: Key) -> Result<Self, Failed> {
+        #[cfg(debug_assertions)]
+        if let Some(base) = std::env::var_os(STAND_IN) {
+            return Self::beside(key, &base.to_string_lossy());
+        }
         Self::with(key, BASE, Client::builder().https_only(true))
+    }
+
+    /// One that talks to a stand-in on this computer. Any other address is
+    /// refused, and Telegram itself is not asked instead: who set the variable
+    /// wanted neither.
+    #[cfg(debug_assertions)]
+    fn beside(key: Key, base: &str) -> Result<Self, Failed> {
+        let is_here = Url::parse(base)
+            .is_ok_and(|url| url.scheme() == "http" && url.host_str() == Some("127.0.0.1"));
+        if !is_here {
+            return Err(Failed::NoLine { maybe_done: false });
+        }
+        Self::at(key, base)
     }
 
     /// One that talks to a stand-in at `base`. Not in a release: there an
