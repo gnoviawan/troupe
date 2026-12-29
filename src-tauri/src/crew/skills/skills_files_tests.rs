@@ -191,6 +191,26 @@ fn a_record_that_cannot_be_read_gives_way_to_the_files() {
 }
 
 #[test]
+fn a_lost_record_does_not_let_a_skill_out_of_its_private_group() {
+    let mut ana = ana();
+    ana.group(true);
+    let place = CrewPlace::Group {
+        id: "shop".to_string(),
+    };
+    ana.learns(Lesson::Save(draft(None, &["One"], place)));
+    std::fs::write(ana.record(), "{ not a record").unwrap();
+    ana.restarts();
+    let skill = ana.skills().skills.remove(0);
+    assert_eq!(skill.only_in.as_deref(), Some("shop"));
+
+    ana.takes_file(&skill.id, true).unwrap();
+    ana.group(false);
+    assert_eq!(ana.skills().skills[0].only_in, None, "it follows the group");
+    assert!(!read(&ana.file()).contains("only-in"));
+    assert!(!ana.skills().skills[0].file_changed);
+}
+
+#[test]
 fn a_record_of_a_newer_troupe_is_never_written() {
     let mut ana = ana();
     let newer = r#"{"schemaVersion":99,"skills":"in some new way"}"#;
