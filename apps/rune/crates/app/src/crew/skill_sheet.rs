@@ -7,7 +7,7 @@ use model::crew::{CrewMemberView, MemoryNote};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use theme::Tokens;
 use theme::icons as i;
-use troupe_protocol::ws::{CrewNoteFrom, CrewSkill, CrewSkillLine, CrewSkillLineBy, CrewSkillOffer, CrewSkillOfferState, CrewSkillText};
+use troupe_protocol::ws::{CrewNoteFrom, CrewSkill, CrewSkillLine, CrewSkillLineBy, CrewSkillText};
 use ui::ThinBar as _;
 use ui::overlay::{FieldMenu, Menu, MenuItem, MobileSheet, Placement, Sheet};
 use ui::{Button, ButtonSize, ButtonVariant, Input, Textarea};
@@ -22,6 +22,9 @@ use super::skill_form::{Doing, Field, Of, Part, Read, SkillSheet};
 use super::skill_words;
 use super::talk::Look;
 use crate::State;
+
+#[path = "skill_sheet_offer.rs"]
+mod offer;
 
 /// What keeps the buttons in sight. A notice stays over it (`toast_corner`).
 pub(super) const FOOT: &str = "crew-skill-foot";
@@ -251,35 +254,6 @@ impl Page<'_> {
             .child(self.button("crew-skill-retry", "Try again", ButtonVariant::Secondary, State::retry_skill_read))
     }
 
-    /// What a teammate wants to keep: why, and what would be another line than now.
-    fn offered(&self, offer: &CrewSkillOffer) -> El {
-        let mut out = self.part("crew-skill-offer").children(self.origin(&offer.id, &offer.from));
-        out = out.children(self.because(offer.because.as_deref()));
-        let why = skill_words::why_asked(self.s, &self.m.id, offer).into_iter().enumerate();
-        out = out.children(why.map(|(n, why)| self.quiet(why).key(format!("crew-skill-why-{n}"))).collect::<Vec<_>>());
-        if offer.skill_id.is_some() {
-            let said = |words: String| text(words).font(words_of(self.touch)).color(self.t.colors.foreground).wrap_anywhere();
-            out = match (offer.removed.as_slice(), offer.added.as_slice()) {
-                ([old], [new]) => out.child(said(format!("\u{201c}{old}\u{201d} becomes \u{201c}{new}\u{201d}"))),
-                (old, new) => out
-                    .children(old.iter().map(|line| said(format!("Goes: \u{201c}{line}\u{201d}"))))
-                    .children(new.iter().map(|line| said(format!("New: \u{201c}{line}\u{201d}")))),
-            };
-        }
-        out
-    }
-
-    /// Under what the teammate suggests, when it has an address or a number that the person never wrote.
-    /// It goes once the person writes something else there.
-    fn stranger(&self, field: Field) -> Option<El> {
-        let Of::Offer(id) = &self.sheet.of else { return None };
-        let offer = self.s.crew_ui.skills.list.offer(&self.m.id, id)?;
-        let here = &self.sheet.shown(field)?.text;
-        let words = "This address or number is not from you. Check it before you keep it.";
-        let out = || self.quiet(words).color(self.t.colors.warning).role("status").key(format!("{}-stranger", field.key()));
-        offer.strange.contains(here).then(out)
-    }
-
     /// The file was changed on the computer: what it says now, and which words count.
     fn file(&self) -> Option<El> {
         let detail = self.sheet.detail.as_ref().filter(|detail| detail.skill.file_changed)?;
@@ -350,9 +324,14 @@ impl Page<'_> {
         text(label.to_owned()).font(words(self.touch, 500.0)).color(self.t.colors.secondary_foreground).wrap()
     }
 
+    /// The warning of [`Page::stranger`] under what is typed in `field`.
+    fn warns(&self, field: Field) -> Option<El> {
+        self.stranger(field, &self.sheet.shown(field)?.text)
+    }
+
     fn labelled(&self, label: &str, field: Field, hint: &str) -> El {
         let wrong = self.sheet.too_long(field).map(|why| error(self.t, &why, self.touch));
-        let under = wrong.into_iter().chain(self.stranger(field));
+        let under = wrong.into_iter().chain(self.warns(field));
         col().w_full().gap(6.0).child(self.label(label)).child(self.field(field, label, hint)).children(under)
     }
 
@@ -403,7 +382,7 @@ impl Page<'_> {
             let field = Field::Line(part, n);
             let line = self.line(label, part, n, edit, hints[n.min(1)]);
             let wrong = self.sheet.too_long(field).map(|why| error(self.t, &why, self.touch));
-            let under = wrong.into_iter().chain(self.stranger(field));
+            let under = wrong.into_iter().chain(self.warns(field));
             col()
                 .key(format!("crew-skill-row-{}", field.key()))
                 .role("listitem")
@@ -472,24 +451,26 @@ impl Page<'_> {
     /// The words of a skill, to be read and not changed.
     fn reading(&self, words: &CrewSkillText) -> El {
         let c = &self.t.colors;
-        let line = |numbered: bool| {
+        let line = |part: Part| {
             move |(n, line): (usize, &CrewSkillLine)| {
                 let said = text(line.text.clone()).font(words_of(self.touch)).color(c.foreground).wrap_anywhere();
                 row()
                     .w_full()
                     .role("listitem")
                     .items_start()
-                    .child(lead(self.t, self.touch, numbered.then_some(n), line.by == CrewSkillLineBy::User))
-                    .child(col().grow(1.0).min_w(0.0).child(said))
+                    .child(lead(self.t, self.touch, (part == Part::Steps).then_some(n), line.by == CrewSkillLineBy::User))
+                    .child(col().grow(1.0).min_w(0.0).child(said).children(self.stranger(Field::Line(part, n), &line.text)))
             }
         };
         let list = |label: &str, rows: Vec<El>| {
             (!rows.is_empty()).then(|| col().w_full().gap(6.0).child(self.label(label)).child(col().w_full().role("list").gap(6.0).children(rows)))
         };
-        let steps = list(&format!("How {} does it", self.m.name), words.steps.iter().enumerate().map(line(true)).collect());
-        let look_out = list("What to look out for", words.look_out.iter().enumerate().map(line(false)).collect());
+        let steps = list(&format!("How {} does it", self.m.name), words.steps.iter().enumerate().map(line(Part::Steps)).collect());
+        let look_out = list("What to look out for", words.look_out.iter().enumerate().map(line(Part::LookOut)).collect());
         let name = text(words.name.clone()).font(super::apps_view::words(self.touch, 500.0)).color(c.foreground).wrap_anywhere();
-        let head = col().w_full().gap(2.0).child(name).child(self.quiet(super::about::when_line(&words.when)));
+        let when = self.quiet(super::about::when_line(&words.when));
+        let head = col().w_full().gap(2.0).child(name).children(self.stranger(Field::Name, &words.name));
+        let head = head.child(when).children(self.stranger(Field::When, &words.when));
         col().w_full().gap(12.0).child(head).children(steps).children(look_out)
     }
 
@@ -549,7 +530,7 @@ impl Page<'_> {
     fn buttons(&self) -> Vec<El> {
         let sheet = self.sheet;
         let line = row().w_full().gap(8.0).items_center();
-        let label = |doing: Doing, label: &'static str| if sheet.doing == Some(doing) { "Saving\u{2026}" } else { label };
+        let save_label = if sheet.doing == Some(Doing::Save) { "Saving\u{2026}" } else { "Save" };
         let primary = |key: &str, label: &str| {
             let busy = sheet.busy();
             let out = button(self.t, key, label, ButtonVariant::Default, busy, self.touch);
@@ -557,21 +538,11 @@ impl Page<'_> {
             if busy { out } else { out.on_press(|s: &mut State, tx: &mut Tx| save(s, tx)) }
         };
         match &sheet.of {
-            Of::Offer(id) => {
-                let offer = self.s.crew_ui.skills.list.offer(&self.m.id, id);
-                if !sheet.busy() && offer.is_none_or(|offer| offer.state != CrewSkillOfferState::Open) {
-                    // A refused answer has said it already.
-                    let said = sheet.fault.is_none().then(|| self.quiet("This suggestion isn't open any more.").role("status"));
-                    return vec![line.children(said)];
-                }
-                let no = self.button("crew-skill-refuse", "No thanks", ButtonVariant::Ghost, |s| s.answer_skill_offer(false));
-                let keep = line.child(primary("crew-skill-keep", label(Doing::Keep, "Keep it")));
-                if self.touch { vec![keep, no.w_full()] } else { vec![keep.child(no)] }
-            }
-            Of::New => vec![line.child(primary("crew-skill-save", label(Doing::Save, "Save")))],
+            Of::Offer(id) => self.answers(id, |label| primary("crew-skill-keep", label)),
+            Of::New => vec![line.child(primary("crew-skill-save", save_label))],
             Of::Skill(_) => {
                 let more = self.icon_button(&i::MORE_HORIZONTAL, "More for this skill".to_owned(), "crew-skill-more".to_owned(), |s| s.overlays.open(MENU));
-                let save = primary("crew-skill-save", label(Doing::Save, "Save"));
+                let save = primary("crew-skill-save", save_label);
                 vec![if self.touch { line.child(more).child(save) } else { line.child(save).child(el().grow(1.0)).child(more) }]
             }
         }

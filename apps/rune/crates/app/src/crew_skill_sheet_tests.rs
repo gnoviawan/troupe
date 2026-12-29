@@ -261,7 +261,12 @@ fn an_address_nobody_wrote_is_said_whatever_the_reason_to_ask_is() {
     assert!(tells(&rt, "which keeps to itself"));
     assert!(present(&rt, "crew-skill-when-stranger") && present(&rt, "crew-skill-step-1-stranger"));
     write(&mut rt, "crew-skill-when", "!");
-    assert!(!present(&rt, "crew-skill-when-stranger") && present(&rt, "crew-skill-step-1-stranger"), "these are the person's words now");
+    assert!(present(&rt, "crew-skill-when-stranger"), "the address is still in it");
+    update(&mut rt, |s| {
+        let sheet = s.crew_ui.skill_work.sheets.last_mut().expect("the sheet");
+        sheet.when.replace_text("Eve writes");
+    });
+    assert!(!present(&rt, "crew-skill-when-stranger") && present(&rt, "crew-skill-step-1-stranger"));
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //! closed while its words were being changed, and what a device that may only look sees of all that.
 
 use serde_json::{Value, json};
+use troupe_protocol::ws::DeviceAccess;
 
 use crate::crew::{skill_frame as frame, skill_invoices as invoices, skill_late as late, skill_offer as offer, skill_row};
 use crate::crew_groups_tests::{disabled, live, says, tells};
@@ -153,4 +154,13 @@ fn words_that_found_no_room_wait_until_there_is_some() {
     assert_eq!((sheet.fields().name.as_str(), sheet.fault.is_none()), ("Monthly invoices", true));
     update(&mut rt, |s| assert!(s.close_crew_sheet()));
     assert!(present(&rt, QUESTION), "with room for it, it can be thrown away");
+}
+
+#[test]
+fn a_device_that_may_only_look_sees_which_address_is_not_the_persons() {
+    let mut s = live(crew::skill_sheet_offer_scene);
+    s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "This address or number is not from you.") && present(&rt, "crew-skill-step-1-stranger"));
+    assert!(!present(&rt, "crew-skill-step-0-stranger") && !present(&rt, "crew-skill-keep"));
 }

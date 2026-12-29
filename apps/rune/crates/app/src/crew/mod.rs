@@ -358,6 +358,7 @@ pub(crate) use skill_scenes::{detail as skill_detail, frame as skill_frame, hear
 mod skill_sheet;
 mod skill_words;
 mod skill_steps;
+mod skill_stranger;
 mod shell;
 mod suggested;
 mod suggested_scenes;

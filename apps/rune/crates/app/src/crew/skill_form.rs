@@ -6,6 +6,7 @@ use rune::TextEdit;
 use troupe_protocol::ws::{CrewSkillDetail, CrewSkillFields, CrewSkillLine, CrewSkillLineBy, CrewSkillOffer, CrewSkillText};
 
 use super::initiative_settings::Request;
+use super::skill_stranger::Strangers;
 
 /// What the sheet is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,6 +126,8 @@ pub(crate) struct SkillSheet {
     opened: CrewSkillFields,
     /// The lines that the teammate wrote. Every other one is the person's.
     theirs: Vec<String>,
+    /// What of a suggestion has an address that the person never wrote. It stays with the words.
+    pub strangers: Strangers,
     /// Somebody changed the skill while something was typed here.
     pub newer: Option<CrewSkillDetail>,
     /// What was asked for and has no yes yet.
@@ -192,6 +195,7 @@ impl SkillSheet {
             look_out: rows(&[], Part::LookOut),
             opened: nothing,
             theirs: Vec::new(),
+            strangers: Strangers::default(),
             newer: None,
             sent: None,
             doing: None,
@@ -205,6 +209,7 @@ impl SkillSheet {
     pub fn offered(id: u64, member: &str, offer: &CrewSkillOffer) -> SkillSheet {
         let mut sheet = SkillSheet::new(id, member, Of::Offer(offer.id.clone()));
         sheet.put(&offer.text);
+        sheet.strangers = Strangers::of(offer);
         sheet
     }
 
