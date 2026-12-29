@@ -33,6 +33,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -47,8 +48,8 @@ use super::model::{CrewError, CrewState, MemberId};
 use super::private::Groups;
 use super::store::{now_ms, CrewStore};
 use super::turns::AdmittedTurn;
+use crate::acp::events;
 use crate::acp::session::UNPROMPTED_STALE;
-use crate::acp::{atomic_file, events};
 use crate::web::sink::AcpEvent;
 
 mod at_work;
@@ -243,6 +244,8 @@ pub struct Remembered {
     path: PathBuf,
     /// See [`Found::stays`].
     stays: bool,
+    /// The file does not have all of what is held.
+    unsaved: AtomicBool,
     held: Mutex<Held>,
     listeners: Mutex<Vec<Listener>>,
 }
@@ -270,6 +273,7 @@ impl Remembered {
             path,
             // Such a crew does not say which groups there are.
             stays: stays || (is_lost && is_read_only),
+            unsaved: AtomicBool::new(false),
             held: Mutex::new(held),
             listeners: Mutex::default(),
         };
@@ -316,36 +320,16 @@ impl Remembered {
     /// Saves what is held and tells the watchers of `ids`. Call it with the
     /// writer of the crew locked.
     fn publish(&self, ids: &[String]) {
-        if ids.is_empty() {
-            return;
-        }
-        self.save();
-        let delta = json!({ "changes": self.held.lock().views(ids) });
-        for listener in self.listeners.lock().iter() {
-            listener(&delta);
+        if !ids.is_empty() {
+            self.save();
+            self.tell(ids);
         }
     }
 
-    fn save(&self) {
-        if self.stays {
-            return;
-        }
-        let bytes = {
-            let held = self.held.lock();
-            serde_json::to_vec(&Saved {
-                version: VERSION,
-                rev: held.saved.rev,
-                changes: held.saved.changes.iter().map(Row::on_disk).collect(),
-                learned: held.saved.learned.clone(),
-                groups: held.saved.groups.clone(),
-                at_work: held.saved.at_work.clone(),
-            })
-        };
-        let written = bytes
-            .map_err(std::io::Error::other)
-            .and_then(|bytes| atomic_file::replace_private(&self.path, &bytes));
-        if let Err(error) = written {
-            log::warn!("[crew] what the members remembered was not saved: {error}");
+    fn tell(&self, ids: &[String]) {
+        let delta = json!({ "changes": self.held.lock().views(ids) });
+        for listener in self.listeners.lock().iter() {
+            listener(&delta);
         }
     }
 

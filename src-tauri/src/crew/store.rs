@@ -24,6 +24,7 @@ use super::model::{
 };
 use super::open_agents::OpenAgents;
 use super::place::OpenLocks;
+use super::private::Retired;
 use super::remembered::Remembered;
 use super::rooms::who_first;
 use super::seats::ChatIndex;
@@ -205,6 +206,7 @@ impl CrewStore {
             max_members: MAX_MEMBERS,
             max_groups: MAX_GROUPS,
         };
+        store.retire_older();
         store.read_after_a_cut();
         store
     }
@@ -618,9 +620,17 @@ impl CrewStore {
         if changes {
             group.touch();
         }
+        let is_new = stored.is_none();
         let before = stored.map_or_else(Vec::new, |group| group.members.clone());
         let id = group.id.clone();
         let full = next.groups.len() >= self.max_groups;
+        if is_new && !full {
+            // Before the group is there, so nothing of an earlier one with its
+            // id can ever be taken for its own.
+            let gone = Retired::new(&id);
+            next.group_deleted(&gone, now_ms());
+            self.retire(&gone)?;
+        }
         match next.groups.iter_mut().find(|stored| stored.id == group.id) {
             Some(stored) => *stored = group,
             None if full => {
@@ -641,8 +651,17 @@ impl CrewStore {
     pub fn delete_group(&self, id: &str) -> Result<CrewView, CrewError> {
         let _writer = self.writer.lock();
         let mut next = self.prepare()?;
-        next.group_deleted(id, now_ms());
-        self.finish(next)
+        let gone = Retired::new(id);
+        next.group_deleted(&gone, now_ms());
+        let view = self.finish(next)?;
+        if let Err(error) = self.retire(&gone) {
+            log::warn!(
+                "[crew] what was learned in a deleted group keeps its id until another \
+                 group gets it ({})",
+                error.code()
+            );
+        }
+        Ok(view)
     }
 
     /// Pause the whole crew until `until` (epoch ms), or resume it (`None`).

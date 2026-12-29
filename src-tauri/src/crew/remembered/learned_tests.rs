@@ -12,6 +12,26 @@ impl Ana {
         self.store.upsert_group(shop).unwrap();
     }
 
+    /// A new group Shop, for which she works in `chat`.
+    fn makes_shop(&self, keeps_to_itself: bool, chat: &str) {
+        assert!(self.store.state().group("shop").is_none());
+        let shop = json!({
+            "id": "shop", "name": "Shop", "members": ["ana"], "keepsToItself": keeps_to_itself,
+        });
+        let shop: crate::crew::CrewGroup = serde_json::from_value(shop).unwrap();
+        self.store.upsert_group(shop).unwrap();
+        self.store.chat_in_group("ana", "shop", chat);
+    }
+
+    /// Changes `crew.json`, for the next host.
+    fn changes_record(&self, change: impl FnOnce(&mut Value)) {
+        let path = self.dir.path().join(crate::crew::store::FILE_NAME);
+        let record = std::fs::read(&path).unwrap();
+        let mut record = serde_json::from_slice(&record).unwrap();
+        change(&mut record);
+        std::fs::write(&path, record.to_string()).unwrap();
+    }
+
     /// The notes as a session that knows nothing is told them in `chat`.
     fn told(&self, chat: &str) -> String {
         let admitted = AdmittedTurn {
@@ -86,13 +106,111 @@ async fn a_deleted_group_leaves_its_notes_as_open_as_it_was() {
         ana.store.delete_group("shop").unwrap();
         let ana = ana.again();
         assert_eq!(ana.told("own").contains("Fridays"), !keeps_to_itself);
-        let only_in = if keeps_to_itself { in_shop() } else { vec![] };
-        assert_eq!(ana.only_in(), [only_in]);
         let from = ana.store.member_memory("ana").unwrap().notes[0]
             .from
             .clone();
-        assert_eq!(from.unwrap().place.unwrap().group(), Some("shop"));
+        let place = from.unwrap().place.unwrap();
+        let group = place.group().unwrap().to_string();
+        assert_ne!(group, "shop", "a later group can have that id");
+        let only_in = if keeps_to_itself { vec![group] } else { vec![] };
+        assert_eq!(ana.only_in(), [only_in]);
     }
+}
+
+#[tokio::test]
+async fn a_later_group_with_the_name_gets_no_note_of_the_deleted_one() {
+    for (was_private, is_private) in [(true, false), (true, true), (false, true)] {
+        let ana = ana();
+        ana.shop_keeps(was_private);
+        ana.turn("in-shop", "crew-1", FRIDAY).await;
+        ana.store.delete_group("shop").unwrap();
+        ana.makes_shop(is_private, "in-second");
+        ana.turn("in-second", "crew-2", &format!("{FRIDAY}{TAXES}"))
+            .await;
+        let has = |ana: &Ana, chat: &str| {
+            let told = ana.told(chat);
+            (told.contains("Fridays"), told.contains("Taxes"))
+        };
+        assert_eq!(has(&ana, "own"), (!was_private, !is_private));
+        assert_eq!(has(&ana, "in-second"), (!was_private, true));
+
+        ana.store.delete_group("shop").unwrap();
+        ana.makes_shop(false, "in-third");
+        let ana = ana.again();
+        for chat in ["own", "in-third"] {
+            assert_eq!(has(&ana, chat), (!was_private, !is_private), "{chat}");
+        }
+    }
+}
+
+/// The record names the group no more, and nobody deleted it.
+#[tokio::test]
+async fn a_group_that_was_lost_leaves_nothing_for_a_later_one() {
+    let ana = private_shop();
+    ana.turn("in-shop", "crew-1", FRIDAY).await;
+    ana.changes_record(|crew| crew["groups"][0]["hopCap"] = json!(99));
+    let ana = ana.again();
+    assert!(ana.store.state().groups.is_empty());
+    ana.makes_shop(false, "in-second");
+    for chat in ["own", "in-second"] {
+        assert!(!ana.told(chat).contains("Fridays"), "{chat}");
+    }
+    assert_eq!(ana.store.gone_chats(), ["in-shop"], "nobody goes on in it");
+}
+
+#[tokio::test]
+async fn who_still_works_for_a_deleted_group_learns_nothing_for_a_later_one() {
+    let ana = private_shop();
+    let running = ana.begins("in-shop", "crew-1").await;
+    ana.store.delete_group("shop").unwrap();
+    ana.makes_shop(false, "in-second");
+    ana.writes(FRIDAY);
+    running.end().await;
+    for chat in ["own", "in-second"] {
+        assert!(!ana.told(chat).contains("Fridays"), "{chat}");
+    }
+}
+
+/// An older Troupe left the old id where it was, and a group has it again.
+#[tokio::test]
+async fn a_group_that_an_older_troupe_made_again_is_not_the_deleted_one() {
+    let ana = private_shop();
+    ana.turn("in-shop", "crew-1", FRIDAY).await;
+    let hire = ana.hire().1;
+    ana.changes_record(|crew| {
+        crew["groups"][0]["keepsToItself"] = json!(false);
+        crew["placeChats"][0]["gone"] = json!(true);
+        crew["privateWork"] = json!([{ "memberId": "ana", "hire": hire, "group": "shop" }]);
+    });
+    let ana = ana.again();
+    assert!(!ana.told("own").contains("Fridays"));
+    ana.store.chat_in_group("ana", "shop", "in-second");
+    ana.turn("in-second", "crew-2", &format!("{FRIDAY}{TAXES}"))
+        .await;
+    let ana = ana.again();
+    let own = ana.told("own");
+    assert!(own.contains("Taxes") && !own.contains("Fridays"), "{own}");
+}
+
+#[tokio::test]
+async fn no_group_is_made_while_the_notes_of_an_earlier_one_have_its_id() {
+    let ana = private_shop();
+    ana.turn("in-shop", "crew-1", FRIDAY).await;
+    let path = ana.dir.path().join(FILE_NAME);
+    let aside = ana.dir.path().join("aside");
+    std::fs::rename(&path, &aside).unwrap();
+    // Nothing can be saved where a folder is.
+    std::fs::create_dir(&path).unwrap();
+    ana.store.delete_group("shop").unwrap();
+    let shop = json!({ "id": "shop", "name": "Shop", "members": ["ana"] });
+    let shop: crate::crew::CrewGroup = serde_json::from_value(shop).unwrap();
+    for _ in 0..2 {
+        assert!(ana.store.upsert_group(shop.clone()).is_err());
+    }
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(&aside, &path).unwrap();
+    ana.store.upsert_group(shop).unwrap();
+    assert!(!ana.again().told("own").contains("Fridays"));
 }
 
 #[tokio::test]

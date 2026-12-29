@@ -39,6 +39,17 @@ fn what_is_learned_in_a_group_that_keeps_to_itself_is_told_there_alone() {
     assert_eq!(told(&groups, &["shop"]), [false, false, true]);
 }
 
+/// An older Troupe reads it too, and drops an id that is none.
+#[test]
+fn what_is_left_of_a_group_gets_an_id_of_its_own() {
+    for id in ["board", &"b".repeat(MAX_ID_CHARS), &"ab-".repeat(20)] {
+        let new = Retired::new(id).now;
+        crate::crew::model::validate_slug("group", &new).unwrap();
+        assert!(new.starts_with(&id[..5]));
+        assert_ne!(new, Retired::new(id).now, "each time another one");
+    }
+}
+
 #[test]
 fn a_deleted_group_stays_as_open_as_it_was() {
     let mut groups = Groups::default();
