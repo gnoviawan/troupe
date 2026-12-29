@@ -1097,8 +1097,16 @@
     "CrewSkillGift": {
       "description": "One member's part of the reply to `crew_skill_give`.",
       "properties": {
+        "changeId": {
+          "description": "The change that put the words over the ones they had, for\n`crew_skill_undo`. Only after a `replace`.",
+          "type": "string"
+        },
         "memberId": {
           "type": "string"
+        },
+        "on": {
+          "description": "Whether they follow it, with `given`. One that they had before stays\nswitched off when it was off.",
+          "type": "boolean"
         },
         "reason": {
           "$ref": "#/$defs/CrewSkillRefusal",

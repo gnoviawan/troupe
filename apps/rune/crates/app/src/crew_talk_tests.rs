@@ -94,9 +94,10 @@ fn a_talk_names_its_days_and_where_the_new_begins() {
     assert!(says(&rt, "Yesterday") && says(&rt, "Today"));
     let (new, answer) = (rect(&rt, "crew-talk-new"), rect(&rt, "crew-message-a2"));
     assert!(rect(&rt, "crew-message-a1")[1] < new[1] && new[1] < answer[1], "{new:?}");
-    // Somebody who answers has read it.
-    let now = crate::ids::now_ms();
-    let said = json!({"id": "u9", "role": "user", "streaming": false, "timestamp": now, "blocks": [{"type": "text", "text": "Thanks!"}]});
+    // Somebody who answers has read it. The scene's last answer is from four minutes past midnight,
+    // so in the first minutes of a day the clock says that it is still to come.
+    let last = rt.state.session.chat.acp.messages["crew-mia"].last().expect("the last answer").timestamp;
+    let said = json!({"id": "u9", "role": "user", "streaming": false, "timestamp": last + 60_000.0, "blocks": [{"type": "text", "text": "Thanks!"}]});
     let said: ChatMessage = serde_json::from_value(said).expect("a message");
     update(&mut rt, |s| {
         s.session.chat.acp.messages.get_mut("crew-mia").expect("Mia's chat").push(said);

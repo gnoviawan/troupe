@@ -43,6 +43,7 @@ mod file;
 mod give;
 mod own;
 mod proof;
+mod retire;
 mod sentence;
 mod similar;
 mod tell;

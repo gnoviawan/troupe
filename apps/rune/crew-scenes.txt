@@ -125,6 +125,7 @@ crew-apps-who-nobody
 crew-box-skills
 crew-box-skills-add
 crew-box-skills-light
+crew-box-skills-long 1440x900 390x844 320x640
 crew-box-skills-written
 crew-chat-failed
 crew-chat-followed
@@ -184,6 +185,7 @@ crew-group-approval
 crew-group-archive-undo
 crew-group-archived
 crew-group-box-skills
+crew-group-box-skills-many
 crew-group-changed
 crew-group-command
 crew-group-delete-working
@@ -358,10 +360,13 @@ crew-settings-list 390x844 320x640
 crew-shell
 crew-skill-give 1440x900 390x844 320x640
 crew-skill-give-failed
+crew-skill-give-has-one 1440x900 390x844 320x640
 crew-skill-give-light
 crew-skill-give-nobody
+crew-skill-give-off
 crew-skill-give-older
 crew-skill-give-only-in-group
+crew-skill-give-replaced
 crew-skill-give-same-name 1440x900 390x844 320x640
 crew-skill-give-waits
 crew-skill-sheet 1440x900 390x844 320x640

@@ -336,9 +336,9 @@ impl RoomsEngine {
             }
             self.work_goes_on(&work.id, root)?;
             newest.how
-        } else if work.wish.is_some() {
-            newest.how
-        } else if newest.was_running && self.is_its_business(work, newest)? {
+        } else if work.wish.is_some()
+            || (newest.was_running && self.is_its_business(work, newest)?)
+        {
             newest.how
         } else {
             return Ok(());

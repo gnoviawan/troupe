@@ -1,7 +1,8 @@
 //! "Use a skill" in a message box: a teammate's, in Crew and in Code, and a group's. It writes the
 //! words that ask for the skill, which the person can change, and sends nothing.
 
-use model::crew_skills::{Status, ask_for};
+use model::crew::CrewMemberView;
+use model::crew_skills::ask_for;
 use rune::{El, TextEdit, Tx, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -9,7 +10,7 @@ use troupe_protocol::ws::CrewSkill;
 use ui::composer::skills::{self as menu, AddHooks, SkillRow, Skills};
 use ui::overlay::menu::panel_label;
 
-use super::about_skills::when_line;
+use super::about::when_line;
 use crate::State;
 use crate::composer::Host;
 use crate::composer_sheet::{ADD_SHEET, ADD_SKILLS, group, sheet_row, well};
@@ -19,10 +20,13 @@ fn row(member: &str, skill: &CrewSkill, whose: Option<&str>) -> SkillRow {
 }
 
 /// Puts the words after what is there, on a line of their own. Those that are there already stay as
-/// they are.
+/// they are. In a group they are only there when they stand after the name of who is asked, because
+/// a copy of a skill has the same name.
 fn put(edit: &mut TextEdit, asks: Option<(&str, &str)>, words: &str) {
-    let named = |(id, _): (&str, &str)| edit.pills().any(|(_, pill)| pill == id);
-    let is_there = edit.text.contains(words) && asks.is_none_or(named);
+    let is_there = match asks {
+        Some((id, _)) => edit.pills().any(|(range, pill)| pill == id && edit.text[range.end..].trim_start().starts_with(words)),
+        None => edit.text.contains(words),
+    };
     edit.undo_group(|edit| {
         let end = edit.text.len();
         edit.set_selection(end, end);
@@ -41,27 +45,32 @@ fn put(edit: &mut TextEdit, asks: Option<(&str, &str)>, words: &str) {
 }
 
 impl State {
-    /// What the words in `host`'s box can ask for. Nothing while the computer has not told, or knows
-    /// no skills.
-    pub(crate) fn box_skills(&self, host: &Host) -> Skills {
+    /// The skills that the words in `host`'s box can ask for, each with whose it is. None while the
+    /// computer has not told, or knows no skills.
+    fn usable_in<'a>(&'a self, host: &Host) -> impl Iterator<Item = (&'a CrewMemberView, &'a CrewSkill)> + use<'a> {
         let list = &self.crew_ui.skills.list;
-        if list.status != Status::Ready {
-            return Skills::default();
-        }
-        let rows = match host {
-            Host::Launcher(_) => Vec::new(),
-            Host::Chat(chat) => {
-                let member = self.crew_chat_member(chat).map(|m| m.id.as_str());
-                let group = self.chat_group(chat).map(|group| group.id.as_str());
-                member.into_iter().flat_map(|m| list.usable(m, group).map(move |skill| row(m, skill, None))).collect()
-            }
+        let (people, group) = match host {
+            Host::Launcher(_) => (Vec::new(), None),
+            Host::Chat(chat) => (self.crew_chat_member(chat).into_iter().collect(), self.chat_group(chat)),
             Host::Group(id) => {
-                let people = self.group_named(id).map(|group| self.group_people(group)).unwrap_or_default();
-                let skills = people.into_iter().flat_map(|m| list.usable(&m.id, Some(id.as_str())).map(move |skill| row(&m.id, skill, Some(&m.name))));
-                skills.collect()
+                let group = self.group_named(id);
+                (group.map(|group| self.group_people(group)).unwrap_or_default(), group)
             }
         };
-        Skills { rows, open: self.draft(host).is_some_and(|draft| draft.skills_open) }
+        let group = group.map(|group| group.id.as_str());
+        people.into_iter().flat_map(move |m| list.usable(&m.id, group).map(move |skill| (m, skill)))
+    }
+
+    fn skill_rows(&self, host: &Host) -> Vec<SkillRow> {
+        let is_group = matches!(host, Host::Group(_));
+        self.usable_in(host).map(|(m, skill)| row(&m.id, skill, is_group.then_some(m.name.as_str()))).collect()
+    }
+
+    /// What the Add menu of `host`'s box has about skills.
+    pub(crate) fn box_skills(&self, host: &Host) -> Skills {
+        let open = self.draft(host).is_some_and(|draft| draft.skills_open);
+        let rows = if open { self.skill_rows(host) } else { vec![] };
+        Skills { any: self.usable_in(host).next().is_some(), rows, open }
     }
 
     /// The words of the Add menu that are about skills. Whether `what` was one.
@@ -124,16 +133,14 @@ impl State {
 
 /// The phone's row for it, which opens [`sheet_view`].
 pub(crate) fn sheet_entry(s: &State, t: &Tokens, host: &Host) -> Option<El> {
-    if s.box_skills(host).rows.is_empty() {
-        return None;
-    }
+    s.usable_in(host).next()?;
     let out = sheet_row(t, "add-skills", well(t, &i::SPARKLES), menu::LABEL, "Writes it into your message", true);
     Some(out.on_press(|s: &mut State| s.overlays.open(ADD_SKILLS)))
 }
 
 /// The skills in the phone's Add sheet, under the name of whose they are where there are several.
 pub(crate) fn sheet_view(s: &State, t: &Tokens, host: &Host) -> Vec<El> {
-    let rows = s.box_skills(host).rows;
+    let rows = s.skill_rows(host);
     if rows.is_empty() {
         // The last one was switched off or deleted while this was open.
         let gone = text("There are no skills to use any more.").font(super::apps_view::words(true, 400.0));

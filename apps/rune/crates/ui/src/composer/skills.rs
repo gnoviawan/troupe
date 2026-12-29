@@ -25,9 +25,11 @@ pub struct SkillRow {
     pub whose: Option<String>,
 }
 
-/// The skills a draft can ask for. Without one there is no row for them.
+/// The skills a draft can ask for. Without `any` there is no row for them. The box is drawn with
+/// every key, so the rows are only made while the submenu is open.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Skills {
+    pub any: bool,
     pub rows: Vec<SkillRow>,
     pub open: bool,
 }
@@ -41,7 +43,7 @@ pub fn first_row(key: &str, rows: &[SkillRow]) -> String {
 
 /// The row and its submenu.
 pub(super) fn item<S: 'static>(key: &str, skills: &Skills, add: &OnAdd<S>) -> Option<MenuItem> {
-    if skills.rows.is_empty() {
+    if !skills.any {
         return None;
     }
     let pick = |id: String| {
