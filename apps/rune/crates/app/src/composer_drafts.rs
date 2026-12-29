@@ -158,6 +158,31 @@ impl State {
         self.draft(host).map(|d| field::doc_of(&d.edit).display_text())
     }
 
+    /// Writes each changed draft now rather than after its pause (the app is quitting).
+    pub(crate) fn flush_composer_drafts(&mut self) {
+        let hosts: Vec<Host> = self.session.composer.saved.by_host.keys().cloned().collect();
+        for host in hosts {
+            let Some(text) = self.draft_text(&host) else { continue };
+            let now = self.now;
+            if let Some(saved) = self.session.composer.saved.by_host.get_mut(&host)
+                && saved.key.is_some()
+                // The text of a message that is edited is never saved.
+                && !saved.seeded
+                && saved.stored.as_deref() != Some(&text)
+            {
+                saved.waiting = Some((text, now));
+            }
+        }
+        self.composer_drafts_tick();
+    }
+
+    /// How many drafts still wait to be written: for their turn, or for the read of the stored copy,
+    /// which goes first.
+    pub(crate) fn composer_drafts_unsaved(&self) -> usize {
+        let saved = self.session.composer.saved.by_host.values();
+        saved.filter(|saved| saved.key.is_some() && saved.waiting.is_some()).count()
+    }
+
     /// Reads the saved draft of every composer on screen once, then writes each change.
     /// Returns when the next write is due.
     pub(crate) fn composer_drafts_tick(&mut self) -> Option<f64> {
