@@ -26,9 +26,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -95,7 +97,7 @@ internal fun ModelAndMode(picker: ModelPickerState, context: ContextMeter?, onPi
     val scroll = rememberScrollState()
     Layout(
         content = {
-            ModelChip(picker, context, onClick = { onPicker(ModelPickerEvent.Open) })
+            ModelChip(picker, context, onModel = { onPicker(ModelPickerEvent.Open) }, onLevel = { onPicker(ModelPickerEvent.OpenModel) })
             val mode = picker.launcherModes.firstOrNull { it.id == picker.modeId }
             if (mode != null) ModeChip(mode, picker.modeAgent, picker.enabled, onClick = { onPicker(ModelPickerEvent.OpenMode) })
         },
@@ -116,48 +118,77 @@ internal fun ModelAndMode(picker: ModelPickerState, context: ContextMeter?, onPi
     }
 }
 
-/** In a chat the ring round the logo is how full the agent's context is. */
+/** A half of the chip is at least this wide, however short its word is. */
+private val LeastHalf = 44.dp
+
+/**
+ * The model, and behind it its level while both have room. The level is a button of its own then: it leads to the page
+ * of the model, and the name to the list. In a chat the ring round the logo is how full the agent's context is.
+ */
 @Composable
-private fun ModelChip(picker: ModelPickerState, context: ContextMeter?, onClick: () -> Unit) {
+private fun ModelChip(picker: ModelPickerState, context: ContextMeter?, onModel: () -> Unit, onLevel: () -> Unit) {
     val colors = TroupeTheme.colors
     val quiet = if (picker.enabled) colors.mutedForeground else colors.disabledForeground
-    QuietChip(
-        description = pillDescription(picker),
-        onClick = onClick,
-        enabled = picker.enabled,
-        state = context?.let { "Context ${it.percent}% full" },
-        modifier = Modifier.testTag("agent-picker"),
-    ) {
-        val tint = if (picker.enabled) colors.foreground.copy(alpha = 0.8f) else colors.disabledForeground
-        when {
-            picker.pending -> TroupeSpinner(size = 15.dp, tint = colors.mutedForeground)
-            context != null -> ContextRing(context) { AgentGlyph(picker.logo, size = 11.dp, tint = tint) }
-            else -> AgentGlyph(picker.logo, size = 15.dp, tint = tint)
-        }
-        NameAndTail(
-            name = { ChipWord(picker.label, if (picker.enabled) colors.secondaryForeground else colors.disabledForeground, most = 200.dp) },
-            tail = {
-                pillTail(picker)?.let {
-                    Text(it, style = TroupeTheme.typography.control, fontWeight = FontWeight.Normal, color = quiet, maxLines = 1)
+    // The halves speak for the words.
+    val silent = Modifier.semantics(mergeDescendants = true) { hideFromAccessibility() }
+    SubcomposeLayout { constraints ->
+        val edge = 9.dp.roundToPx()
+        val gap = 6.dp.roundToPx()
+        val most = if (constraints.hasBoundedWidth) constraints.maxWidth else Constraints.Infinity
+        val name = subcompose(ChipPart.Name) {
+            Row(silent, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                val tint = if (picker.enabled) colors.foreground.copy(alpha = 0.8f) else colors.disabledForeground
+                when {
+                    picker.pending -> TroupeSpinner(size = 15.dp, tint = colors.mutedForeground)
+                    context != null -> ContextRing(context) { AgentGlyph(picker.logo, size = 11.dp, tint = tint) }
+                    else -> AgentGlyph(picker.logo, size = 15.dp, tint = tint)
                 }
-            },
-        )
+                ChipWord(picker.label, if (picker.enabled) colors.secondaryForeground else colors.disabledForeground, most = 200.dp)
+            }
+        }.single().measure(Constraints(maxWidth = if (most == Constraints.Infinity) most else (most - edge * 2).coerceAtLeast(0)))
+        val tail = subcompose(ChipPart.Tail) {
+            pillTail(picker)?.let { Text(it, silent, style = TroupeTheme.typography.control, fontWeight = FontWeight.Normal, color = quiet, maxLines = 1) }
+        }.firstOrNull()?.measure(Constraints())?.takeIf { edge * 2 + name.width + gap + it.width <= most }
+
+        val words = edge * 2 + name.width + if (tail == null) 0 else gap + tail.width
+        val least = LeastHalf.roundToPx()
+        val level = if (tail == null || picker.note != null || most < least * 2) 0 else maxOf(least, tail.width + edge + gap / 2)
+        val width = if (level == 0) words else maxOf(words, least + level)
+        val height = maxOf(48.dp.roundToPx(), name.height, tail?.height ?: 0)
+        val state = context?.let { "Context ${it.percent}% full" }
+        val halves = subcompose(ChipPart.Halves) {
+            ChipHalf(if (level == 0) pillDescription(picker) else modelHalfDescription(picker), onModel, picker.enabled, Modifier.testTag("agent-picker"), state)
+            if (level > 0) ChipHalf("Effort, ${picker.effortLabel}", onLevel, picker.enabled, Modifier.testTag("effort-picker"))
+        }.mapIndexed { i, half -> half.measure(Constraints.fixed(if (i == 0) width - level else level, height)) }
+
+        layout(width, height) {
+            halves.fold(0) { x, half ->
+                half.placeRelative(x, 0)
+                x + half.width
+            }
+            name.placeRelative(edge, (height - name.height) / 2)
+            tail?.placeRelative(edge + name.width + gap, (height - tail.height) / 2)
+        }
     }
 }
 
-/** [tail] stands behind [name] only while both have room. The sheet behind the chip shows it too. */
+private enum class ChipPart { Name, Tail, Halves }
+
+/** A place to tap under words that are drawn over it. Its fill is as high as the other chips, the place is higher. */
 @Composable
-private fun NameAndTail(name: @Composable () -> Unit, tail: @Composable () -> Unit) {
-    Layout(contents = listOf(name, tail)) { (names, tails), constraints ->
-        val gap = 6.dp.roundToPx()
-        val first = names.single().measure(Constraints(maxWidth = constraints.maxWidth))
-        val rest = tails.firstOrNull()?.measure(Constraints())?.takeIf { first.width + gap + it.width <= constraints.maxWidth }
-        val height = maxOf(first.height, rest?.height ?: 0)
-        layout(first.width + if (rest == null) 0 else gap + rest.width, height) {
-            first.placeRelative(0, (height - first.height) / 2)
-            rest?.placeRelative(first.width + gap, (height - rest.height) / 2)
-        }
-    }
+private fun ChipHalf(description: String, onClick: () -> Unit, enabled: Boolean, modifier: Modifier, state: String? = null) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Box(
+        modifier
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics {
+                contentDescription = description
+                if (state != null) stateDescription = state
+            }
+            .padding(vertical = 4.dp)
+            .background(if (pressed && enabled) TroupeTheme.colors.foreground.copy(alpha = 0.06f) else Color.Transparent, TroupeRadii.ButtonShape),
+    )
 }
 
 @Composable

@@ -431,9 +431,12 @@ class ComposerOpeningTest {
         val shown = listOf(1f, 1.3f, 1.5f, 2f).associateWith { scale ->
             composeRule.runOnIdle { fontScale = scale }
             composeRule.waitForIdle()
-            composeRule.onNodeWithContentDescription("Sonnet 4.5. High. Claude Code").assertIsDisplayed()
             wholeAt(scale, "Sonnet 4.5")
-            composeRule.onNodeWithText("High", useUnmergedTree = true).isDisplayed().also { if (it) wholeAt(scale, "High") }
+            composeRule.onNodeWithText("High", useUnmergedTree = true).isDisplayed().also { level ->
+                if (level) wholeAt(scale, "High")
+                val words = if (level) listOf("Model, Sonnet 4.5, Claude Code", "Effort, High") else listOf("Sonnet 4.5. High. Claude Code")
+                words.forEach { composeRule.onNodeWithContentDescription(it).assertIsDisplayed() }
+            }
         }
         assertEquals("with room it is there, at 200 % it is not: $shown", listOf(true, false), listOf(shown[1f], shown[2f]))
     }

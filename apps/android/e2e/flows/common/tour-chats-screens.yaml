@@ -22,7 +22,7 @@ appId: ${APP_ID}
       - waitForAnimationToEnd:
           timeout: 3000
       - takeScreenshot: c-chat-open-${THEME}
-      - tapOn: "(?s).+\\. Claude Code"
+      - tapOn: "(?s)(Model, .+,|.+\\.) Claude Code"
       - extendedWaitUntil:
           visible: "More agents"
           timeout: 15000

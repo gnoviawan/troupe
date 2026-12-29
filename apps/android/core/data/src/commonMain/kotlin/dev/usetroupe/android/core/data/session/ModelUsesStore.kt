@@ -43,6 +43,8 @@ interface ModelUsesStore {
 
     /** [uses] has [use] at once; the write to disk follows. */
     suspend fun used(use: ModelUse)
+
+    suspend fun forget(which: (ModelUse) -> Boolean)
 }
 
 /** What [modelId] was last set to on this computer; null when nothing is remembered. */
@@ -74,6 +76,10 @@ class InMemoryModelUsesStore : ModelUsesStore {
     override suspend fun used(use: ModelUse) {
         all.value = all.value.with(use)
     }
+
+    override suspend fun forget(which: (ModelUse) -> Boolean) {
+        all.value = all.value.filterNot(which)
+    }
 }
 
 /** [ModelUsesStore] in the settings preferences file. Used from the main thread. */
@@ -89,8 +95,10 @@ class DataStoreModelUsesStore private constructor(
     }
 
     /** Forgets what ran on the computers that were removed from this phone. */
-    suspend fun keepOnly(hostIds: Collection<String>) {
-        val kept = all.value.filter { it.hostId in hostIds }
+    suspend fun keepOnly(hostIds: Collection<String>) = forget { it.hostId !in hostIds }
+
+    override suspend fun forget(which: (ModelUse) -> Boolean) {
+        val kept = all.value.filterNot(which)
         if (kept.size < all.value.size) write(kept)
     }
 

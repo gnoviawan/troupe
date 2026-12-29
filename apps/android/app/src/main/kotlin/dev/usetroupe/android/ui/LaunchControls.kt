@@ -3,6 +3,8 @@ package dev.usetroupe.android.ui
 import dev.usetroupe.android.core.data.domain.AgentCatalog
 import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
+import dev.usetroupe.android.core.data.domain.ControlPick
+import dev.usetroupe.android.core.data.domain.RefusedPick
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.askingMode
 import dev.usetroupe.android.core.data.domain.effortNames
@@ -12,6 +14,7 @@ import dev.usetroupe.android.core.data.domain.settingsOf
 import dev.usetroupe.android.core.data.domain.switchValues
 import dev.usetroupe.android.core.data.session.LaunchPicks
 import dev.usetroupe.android.core.data.session.ModelUse
+import dev.usetroupe.android.core.data.session.ModelUsesStore
 import dev.usetroupe.android.core.model.SessionConfigOption
 import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.ModelListState
@@ -96,6 +99,13 @@ internal fun SessionControls.use(hostId: String, agentId: String, catalog: Agent
     val effort = level?.flatOptions?.firstOrNull { it.value == (level.currentValue as? JsonPrimitive)?.content }?.name
     val name = drawnNames(catalog)[model] ?: model
     return ModelUse(hostId, agentId, model, name, effort, level?.id, modelSettings.mapNotNull { option -> (option.currentValue as? JsonPrimitive)?.let { option.id to it } }.toMap())
+}
+
+/** A level the agent [refused] would be refused again, so it goes from the recent picks. One without an answer stays. */
+internal suspend fun ModelUsesStore.drop(refused: RefusedPick, hostId: String, agentId: String, modelId: String?) {
+    val level = refused.pick as? ControlPick.Option ?: return
+    if (!refused.byAgent) return
+    forget { it.hostId == hostId && it.agentId == agentId && it.modelId == modelId && it.effortId == level.id && it.settings[level.id] == level.value }
 }
 
 /** The name of each model as it is drawn, by model id. */

@@ -107,6 +107,11 @@ sealed interface ModelSheetRoute {
         override val key = "mode"
     }
 
+    /** What the picked model can be set to: its levels, then its other settings. */
+    data object Model : ModelSheetRoute {
+        override val key = "model"
+    }
+
     /** The agents that could run a new chat although nobody saved them yet, and the way to all others. */
     data object MoreAgents : ModelSheetRoute {
         override val key = "more-agents"
