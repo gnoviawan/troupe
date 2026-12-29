@@ -369,7 +369,7 @@ fn written(p: &Page, message: &Message) -> El {
     let files = super::group_file_view::files(p, message);
     let body = (has_words || files.is_none()).then(|| {
         let draws = if message.via.is_some() { super::written::elsewhere } else { super::written::plain };
-        draws(p.s, p.look(), &message.text, &named)
+        super::unseen::words(p.s, draws(p.s, p.look(), &message.text, &named), &p.talk, &message.id)
     });
     let own = p.said(&message.id, &message.text);
     let copy = (!p.phone && has_words).then(|| talk::copy(p.s, p.look(), own));

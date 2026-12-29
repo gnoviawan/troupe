@@ -165,9 +165,11 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     ui::pointer::sync_coarse(cx.touch_controls());
     ui::overlay::mobile_sheet::sync_safe_area_bottom(cx.safe_area()[2]);
     // Whoever reads it answers for the keyboard: a browser then no longer moves the page so that the
-    // field in use is seen. So it is read only over a sheet that stands on the keyboard.
+    // field in use is seen. Only a sheet that stands on the keyboard does. Elsewhere it goes on.
     let writes = phone && WRITING_SHEETS.into_iter().any(|key| rune::memo::window_layout(key).is_some());
+    cx.keyboard_shift(if writes { rune::KeyboardShift::Auto } else { rune::KeyboardShift::Enabled });
     ui::overlay::mobile_sheet::sync_keyboard(if writes { cx.keyboard_inset() } else { 0.0 });
+    crate::crew::unseen::notes_sight(s, cx);
     s.session.chat.motion.observe(cx.is_reduced_motion());
     s.rail.drag.desktop.set(!phone);
     // A switch of a Crew page, of first run's step, or between Crew and Code shows the new page

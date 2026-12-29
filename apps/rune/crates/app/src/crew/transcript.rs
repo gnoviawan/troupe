@@ -219,7 +219,7 @@ pub fn view(
         let can_copy = !message.streaming && !words.trim().is_empty();
         let copy = (can_copy && !phone).then(|| super::skill_press::beside(s, look, own, talk::copy(s, look, own)));
         if message.role == Role::User {
-            let body = (media.is_none() || !words.trim().is_empty()).then(|| col().w_full().child(prose));
+            let body = (media.is_none() || !words.trim().is_empty()).then(|| super::unseen::words(s, col().w_full().child(prose), session, &message.id));
             let written = talk::written(look, via, media, copy, body);
             let written = super::unseen::message(s, talk::held(look, written.key(key), own, false), session, &message.id);
             content = content.child(written).children(knows);

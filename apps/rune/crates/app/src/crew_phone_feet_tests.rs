@@ -97,6 +97,7 @@ fn over_a_keyboard_the_button_and_the_field_in_use_are_seen() {
             tap_settled(&mut rt, field);
             rt.set_keyboard_inset(keyboard);
             update(&mut rt, |_| {});
+            assert!(rt.core().app_handles_keyboard(), "{size:?}: a browser that moves the page too moves it twice");
             let free = size.1 - keyboard;
             let (at, main_at) = (rect(&rt, field), rect(&rt, main));
             assert!(main_at[1] + main_at[3] <= free && main_at[1] >= free - 80.0, "{size:?}: {main} at {main_at:?}, {free} are free");
