@@ -774,6 +774,7 @@ class LauncherViewModel(
                     val use = runsOn.use(ws.hostId, entry.configId, ws.agentCatalogs.value[entry.configId])
                     val had = if (use == null) picks.settings else picks.settings + (use.modelId to use.settings)
                     if (use != null) {
+                        result.refused?.let { modelUses.drop(it, ws.hostId, entry.configId, use.modelId) }
                         modelUses.used(use)
                         // It is remembered now, and a later chat can change what it is.
                         val key = entry.configId to use.modelId

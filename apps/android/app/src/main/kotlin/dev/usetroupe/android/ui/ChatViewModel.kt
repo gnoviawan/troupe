@@ -1554,7 +1554,9 @@ class ChatViewModel(
     private suspend fun onRefusedSetting(ws: HostWorkspace, setting: RefusedSetting) {
         giveBack(setting.chatId.value, Returned(notChanged(setting.refused.pick), setting.refused.message))
         // Else the level it was refused comes along with the model again. One without an answer is still the one the reader likes.
-        if (setting.refused.byAgent) remember(ws, setting.chatId)
+        if (!setting.refused.byAgent) return
+        configOf(ws, setting.chatId)?.let { modelUses.drop(setting.refused, ws.hostId, it, ws.controls(setting.chatId).value.currentModelId) }
+        remember(ws, setting.chatId)
     }
 
     /** A chat whose agent does not run shows what the model it was put on can be set to once some agent said it. */

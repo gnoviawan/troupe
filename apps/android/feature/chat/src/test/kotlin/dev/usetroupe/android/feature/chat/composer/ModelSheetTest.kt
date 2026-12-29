@@ -535,6 +535,7 @@ class ModelSheetTest {
             composeRule.mainClock.autoAdvance = true
             settled()
             close()
+            settled()
             composeRule.mainClock.advanceTimeBy(1_000)
             settled()
             assertFalse(how, state.picker.sheetOpen)
@@ -567,6 +568,8 @@ class ModelSheetTest {
             find("gpt")
             node("picker-model-GPT-6.3 Astra").performClick()
             level("max").performClick()
+            settled()
+            assertTrue("a level counts right after its page came", ModelPickerEvent.SetOption("effort", "max") in events)
         }
         ways("agent-picker", "a hit with nothing to set") {
             find("adaptive")
@@ -574,7 +577,7 @@ class ModelSheetTest {
         }
     }
 
-    /** Taps at [at] twice, 100 ms apart, and once more when everything stands still. */
+    /** Taps at [at] twice, 250 ms apart, and once more when everything stands still. */
     private fun doubleTapAndOneLater(at: Offset, between: () -> Unit) {
         fun tap() {
             composeRule.onRoot().performTouchInput { click(at) }
@@ -582,7 +585,7 @@ class ModelSheetTest {
         }
         composeRule.mainClock.autoAdvance = false
         tap()
-        composeRule.mainClock.advanceTimeBy(100)
+        composeRule.mainClock.advanceTimeBy(250)
         settled()
         tap()
         composeRule.mainClock.advanceTimeBy(300)
@@ -595,21 +598,16 @@ class ModelSheetTest {
     fun theSecondTapOfADoubleTapOnAModelSetsNoLevel() = doubleTapOnAModel(still = false)
 
     @Test
-    fun norDoesItWhereThePageIsThereAtOnce() {
-        doubleTapMs = 300
-        doubleTapOnAModel(still = true)
-    }
+    fun norDoesItWhereThePageIsThereAtOnce() = doubleTapOnAModel(still = true)
 
     @Test
     fun theSecondTapOfADoubleTapOnBackOpensNoAccounts() = doubleTapOnBack(still = false)
 
     @Test
-    fun norDoesItWhereTheListIsThereAtOnce() {
-        doubleTapMs = 300
-        doubleTapOnBack(still = true)
-    }
+    fun norDoesItWhereTheListIsThereAtOnce() = doubleTapOnBack(still = true)
 
     private fun doubleTapOnAModel(still: Boolean) {
+        doubleTapMs = 300
         show(ModelSheetFakes.devin, still)
         val picked = ModelPickerEvent.SelectModel("SWE-2 Medium Priority")
         // The lines of the page stand half a line lower than those of the list.
@@ -620,6 +618,7 @@ class ModelSheetTest {
     }
 
     private fun doubleTapOnBack(still: Boolean) {
+        doubleTapMs = 300
         show(ModelSheetFakes.claude.page(), still)
         val arrow = composeRule.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot.center
         doubleTapAndOneLater(arrow) { assertEquals(listOf<ModelPickerEvent>(ModelPickerEvent.Back), events) }

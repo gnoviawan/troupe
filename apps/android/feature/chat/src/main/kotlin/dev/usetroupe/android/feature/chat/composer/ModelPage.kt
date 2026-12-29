@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -38,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -53,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.SwitchTrack
+import dev.usetroupe.android.core.design.ToastClock
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
@@ -102,7 +105,7 @@ internal fun ModelPage(picker: ModelPickerState, touches: Int, onEvent: (ModelPi
         ModelSettings.None -> {
             EffortLabel()
             RowNote(noLevels(picker), Modifier.padding(top = 6.dp).testTag("picker-nothing"))
-            CloseSoon(picker, touches) { onEvent(ModelPickerEvent.Close) }
+            CloseSoon(picker, noLevels(picker), touches) { onEvent(ModelPickerEvent.Close) }
         }
         is ModelSettings.Unknown -> {
             EffortLabel()
@@ -122,12 +125,15 @@ internal fun ModelPage(picker: ModelPickerState, touches: Int, onEvent: (ModelPi
 }
 
 @Composable
-private fun CloseSoon(picker: ModelPickerState, touches: Int, close: () -> Unit) {
+private fun CloseSoon(picker: ModelPickerState, words: String, touches: Int, close: () -> Unit) {
     val before = remember { touches }
     val now by rememberUpdatedState(picker)
     val timeouts = LocalAccessibilityManager.current
+    val context = LocalContext.current
+    val reader = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
     LaunchedEffect(touches) {
         if (touches != before) return@LaunchedEffect
+        if (reader?.isTouchExplorationEnabled == true) delay(ToastClock.readingMs(words))
         delay(timeouts?.calculateRecommendedTimeoutMillis(NOTHING_MS, containsText = true) ?: NOTHING_MS)
         if (now.path.lastOrNull() == ModelSheetRoute.Model) close()
     }

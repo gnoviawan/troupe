@@ -201,9 +201,10 @@ internal fun ModelSheet(picker: ModelPickerState, context: ContextMeter?, onEven
             if (AgentRailSide == RailSide.Start) rail()
             val page = last.path.lastOrNull()
             val pages = updateTransition(page, label = "model-sheet-page")
-            // The page that takes touches. Without motion a new one is there at once, and the second tap would land on it.
+            // The page that takes touches. Without motion a new one is there at once, and the way back is over before a
+            // double tap is: the second tap would land on it.
             var ready by remember { mutableStateOf(page) }
-            val doubleTap = if (TroupeTheme.reducedMotion) LocalViewConfiguration.current.doubleTapTimeoutMillis else 0L
+            val doubleTap = LocalViewConfiguration.current.doubleTapTimeoutMillis
             LaunchedEffect(page) {
                 if (page != ready) delay(doubleTap)
                 ready = page
