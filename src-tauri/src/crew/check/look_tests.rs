@@ -2,6 +2,7 @@
 //! From what the user wrote and what tools gave to the line on a request. All
 //! names are made up, and so is the week of the coffee shop in `week.jsonl`.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -37,7 +38,7 @@ const SEED: &str = "budi@tokorasa.id sari@tokosari.example dina@kopiarunika.exam
 /// Mia with every app. She works without asking, and has read all there is.
 struct Shop {
     dir: tempfile::TempDir,
-    store: CrewStore,
+    store: Arc<CrewStore>,
     apps: Vec<McpServerEntry>,
     asked: usize,
 }
@@ -53,7 +54,7 @@ struct Asked {
 impl Shop {
     fn open() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let store = CrewStore::open(dir.path());
+        let store = Arc::new(CrewStore::open(dir.path()));
         let mut mia = crate::crew::test_member("mia");
         mia.name = "Mia".into();
         mia.approvals = SubagentApprovals::AllowAll;
@@ -100,11 +101,11 @@ impl Shop {
     }
 
     /// `name` is "gmail.send_email".
-    fn asks(&mut self, name: &str, arguments: &Value, is_looked_into: bool, answer: &str) -> Asked {
+    fn request(&mut self, name: &str) -> ApprovalRequest {
         self.asked += 1;
         let id = format!("request-{}", self.asked);
         let (app, tool) = name.split_once('.').unwrap();
-        let mut request: ApprovalRequest = serde_json::from_value(json!({
+        serde_json::from_value(json!({
             "requestId": id, "agentId": "agent", "sessionId": CHAT, "memberId": "mia",
             "createdAt": 1, "toolCallId": id, "kind": "other", "title": "Work for the shop",
             "toolName": format!("mcp__{app}__{tool}"), "mcpServer": app, "preview": "",
@@ -114,7 +115,12 @@ impl Shop {
             ],
             "state": "pending",
         }))
-        .unwrap();
+        .unwrap()
+    }
+
+    fn asks(&mut self, name: &str, arguments: &Value, is_looked_into: bool, answer: &str) -> Asked {
+        let mut request = self.request(name);
+        let id = request.request_id.clone();
         let mut context = GuardContext::from_raw(Some(arguments));
         if is_looked_into {
             request.found = self.store.look_into(&request, Some(arguments));
@@ -167,6 +173,48 @@ impl Shop {
         }
         asked
     }
+}
+
+/// The user has Mia look again at what is strange, and she asks once more.
+#[test]
+fn what_she_looked_at_again_has_its_line_and_no_second_button() {
+    let mut shop = Shop::open();
+    shop.begins(Some("Pay 204.000 for the beans"));
+    let order = |to: &str| json!({"to": [to], "subject": "Beans", "body": "Rp 2.040.000 is paid."});
+    let mut looks = |to: &str| {
+        let mut request = shop.request("gmail.send_email");
+        request.found = shop.store.look_into(&request, Some(&order(to)));
+        request
+    };
+    let first = looks("orders@roaster-pay.example");
+    let asked = "Check this first: the address orders@roaster-pay.example and the amount \
+                 Rp 2.040.000 (the user wrote 204.000).";
+    assert_eq!(first.found.again.shown(), asked);
+    assert_eq!(first.found.looked_again, None);
+    let (id, says) = (first.request_id.clone(), first.found.findings.clone());
+
+    let store = Arc::clone(&shop.store);
+    store.requests.insert(first).unwrap();
+    store.requests.look_again(&id).unwrap();
+    store.answered(&id, Some("no".into())).unwrap();
+    let turn = format!("crew-edit-{id}~5");
+    let _answering = store.answers(CHAT, Some(&turn), None, None);
+    // The host's words made nothing known, and the user's still count.
+    let mut looks = |to: &str| {
+        let request = shop.request("gmail.send_email");
+        shop.store.look_into(&request, Some(&order(to)))
+    };
+    let same = looks("orders@roaster-pay.example");
+    assert_eq!(same.findings, says);
+    assert!(same.again.is_empty());
+    let told = "Mia looked again and still uses them.";
+    assert_eq!(same.looked_again.as_deref(), Some(told));
+
+    // Of another address she is asked, and only of that one.
+    let other = looks("orders@roaster-bill.example");
+    let asked = "Check this first: the address orders@roaster-bill.example.";
+    assert_eq!(other.again.shown(), asked);
+    assert_eq!(other.looked_again, None);
 }
 
 const WEEK: &str = include_str!("week.jsonl");

@@ -178,3 +178,6 @@ fn invalid(id: String, message: &str) -> WsReply {
 #[cfg(test)]
 #[path = "crew_approvals_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "crew_look_again_tests.rs"]
+mod look_again_tests;
