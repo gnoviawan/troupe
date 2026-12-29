@@ -70,6 +70,8 @@ impl State {
                     return;
                 }
                 Trouble::TooBig => Stage::Not(Trouble::TooLong),
+                // The computer gives none where it can't hold the page back from the internet.
+                Trouble::Kind => Stage::Not(Trouble::NoWay),
                 why => Stage::Not(why),
             },
         };

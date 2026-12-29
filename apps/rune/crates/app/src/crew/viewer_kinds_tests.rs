@@ -80,6 +80,10 @@ fn a_web_page_that_can_t_open_says_why_and_can_still_be_kept() {
     update(&mut rt, |s| s.view_file(Handed { size: Some(11 * 1024 * 1024), ..made("Shop.html") }));
     assert!(says(&rt, "This file is too long to show here.") && fetched(&rt, ALONE) == 0);
 
+    // A computer whose own address has a form that a browser can't hold the page to gives none.
+    let rt = web_page(PHONE, Err(refused("UNSUPPORTED_MEDIA", "")));
+    assert!(says(&rt, "This web page can't open from here.") && present(&rt, "crew-viewer-save"));
+
     // A browser can't sign in at the relay as the app does.
     let mut far = about();
     far.session.server = "https://connect.usetroupe.dev/v1/relay/B".into();
