@@ -53,12 +53,13 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             let tail = *tail && !m.streaming;
             // The tail's Copy takes the whole turn's text, so its version holds the turn's stamps.
             let turn_stamps: Vec<u64> = if tail { turn.iter().filter(|&&i| i < messages.len()).map(|&i| stamp(ctx, s, i)).collect() } else { Vec::new() };
-            let inputs = ("reply", stamp(ctx, s, *index), streaming, tail, last, retry, turn_stamps, Shown::of(ctx, s, &m.id));
+            let taught = ctx.hooks.taught.as_ref().filter(|_| tail && last && !ctx.phone).and_then(|draw| draw(s, ctx.t, &m.id));
+            let inputs = ("reply", stamp(ctx, s, *index), streaming, tail, last, retry, turn_stamps, (taught.is_some(), Shown::of(ctx, s, &m.id)));
             let draw = |left: Option<El>| {
                 let words = message_text(m);
                 // The tail's Copy takes the whole turn's text (`agentCopyText = turnText ?? text`).
                 let copy = turn_text(messages, turn).unwrap_or_else(|| words.clone());
-                reply(ctx, s, m, &words, &copy, left, streaming, tail, last, retry)
+                reply(ctx, s, m, &words, &copy, [left, taught], streaming, tail, last, retry)
             };
             // What the answer left behind stands close under its words, over its actions. It has
             // presses and states of its own, which the kept row knows nothing of.
@@ -370,11 +371,10 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
     out
 }
 
-
 /// A visible reply: its prose in a ghost bubble, then the turn's actions on its tail, shown
-/// at rest only on the last row. `left` is what the answer left behind.
+/// at rest only on the last row. `left` is what the answer left behind, `taught` a press beside Copy.
 #[allow(clippy::too_many_arguments)]
-fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, left: Option<El>, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
+fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, [left, taught]: [Option<El>; 2], streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
     let id = m.id.as_str();
     let prose = markdown::reply_prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks.for_message(id));
     let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(4.0).child(prose);
@@ -396,7 +396,7 @@ fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, wo
         .and_then(|sheet| phone_sheet(ctx, s, sheet));
     if tail {
         let second = if retry { Second::Retry } else { Second::None };
-        content = content.child(actions(ctx, id, copy.to_owned(), second, pinned, sheet.clone()));
+        content = content.child(actions(ctx, id, copy.to_owned(), second, pinned, sheet.clone()).children(taught));
     }
     let mut out = col().w_full().py(8.0).hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, tail) {

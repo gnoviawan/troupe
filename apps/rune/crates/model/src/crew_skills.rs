@@ -124,8 +124,12 @@ impl Skills {
     /// What that turn suggested, whatever became of it since, each with whose it is.
     #[must_use]
     pub fn offers_of(&self, chat: &str, turn: &str, placed: impl Fn(&str) -> bool) -> Vec<(&str, &CrewSkillOffer)> {
-        let all = self.members.iter().flat_map(|one| one.offers.iter().map(move |offer| (one.member_id.as_str(), offer)));
-        all.filter(|(_, offer)| stands_under(&offer.from, chat, turn, &placed)).collect()
+        self.offers().filter(|(_, offer)| stands_under(&offer.from, chat, turn, &placed)).collect()
+    }
+
+    /// Every suggestion the host still has, each with whose it is.
+    pub fn offers(&self) -> impl Iterator<Item = (&str, &CrewSkillOffer)> {
+        self.members.iter().flat_map(|one| one.offers.iter().map(move |offer| (one.member_id.as_str(), offer)))
     }
 
     /// The skills that turn followed.

@@ -195,13 +195,13 @@ fn opened(p: &Page, asked: &Turn) -> El {
             .radius(8.0)
             .fill(c.muted)
     });
-    let steps = p.room.steps(&asked.id);
+    let steps = super::skill_steps::in_group(p, asked, |step| step_row(p, step));
     let steps = (!steps.is_empty()).then(|| {
         col()
             .key("steps")
             .w_full()
             .child(text("Steps").font(p.small(400.0)).color(c.muted_foreground).pb(4.0))
-            .children(steps.iter().map(|step| step_row(p, step)).collect::<Vec<_>>())
+            .children(steps)
     });
     let state = progress(p, asked);
     let why = match asked.state {
@@ -243,7 +243,7 @@ fn opened(p: &Page, asked: &Turn) -> El {
 /// Detailed's rows over a turn's words: its tool calls, then everything it asked of others that no
 /// card has.
 pub(super) fn work(p: &Page, turn: &Turn) -> Option<El> {
-    let mut rows: Vec<El> = p.room.steps(&turn.id).iter().map(|step| step_row(p, step)).collect();
+    let mut rows = super::skill_steps::in_group(p, turn, |step| step_row(p, step));
     let on_card = super::works_group::on_card(p, turn);
     let asked = p.reading.asked(&turn.id).filter(|asked| !on_card || asked.state == TurnState::Refused);
     rows.extend(asked_rows(p, asked));

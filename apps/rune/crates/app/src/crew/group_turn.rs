@@ -67,7 +67,7 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     }
     parts.extend(limit);
     let copied = turn.said().filter(|_| !turn.open()).map(|said| p.said(&turn.id, said));
-    let copy = copied.filter(|_| !p.phone).map(|said| talk::copy(p.s, p.look(), said));
+    let copy = copied.filter(|_| !p.phone).map(|said| super::skill_press::beside(p.s, p.look(), said, talk::copy(p.s, p.look(), said)));
     // Between the words and what stands under them it would part the two. A long press has it too.
     let is_last = words_last && p.last.as_ref() == Some(&turn.id);
     parts.extend(copied.filter(|_| is_last).map(|said| talk::copy(p.s, p.look(), said)));

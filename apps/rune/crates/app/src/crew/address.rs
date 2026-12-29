@@ -12,6 +12,7 @@ use model::workspace::CrewTab;
 use super::apps::SettingsPage;
 use super::code_tabs::Shown;
 use super::hire_form::Editor;
+use super::skill_form::Over;
 use crate::new_chat::QuickView;
 use crate::{Route, State};
 
@@ -336,7 +337,7 @@ impl State {
         // Among the panes the hire is a tab, which Back leaves open with what is in it.
         let over = crew || self.new_chat.quick == Some(QuickView::Crew(CrewTab::Hire));
         let today = self.on_today();
-        let skill = page && self.shown_skill_sheet().is_some();
+        let skill = self.shown_skill_sheet().is_some_and(|sheet| page || sheet.over != Over::Abilities);
         // One that was suggested in a chat is over that chat too.
         let routine = page || self.routine_over_its_answer();
         let ui = &mut self.crew_ui;

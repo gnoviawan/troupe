@@ -182,6 +182,9 @@ pub struct Hooks<S> {
     pub speaker: Option<Speaker<S>>,
     /// What stands under each answer once its turn left something. A member's chat sets it.
     pub noted: Option<Noted<S>>,
+    /// A press beside Copy of the last answer; a phone has it in the message's sheet. The chat a
+    /// member has with the person sets it.
+    pub taught: Option<Taught<S>>,
     /// Whose chat this is, when a crew member has it: a turn's work row says their name.
     pub worker: Option<String>,
     /// What of the chat stands somewhere else as well, one line for each run. A member's chat sets
@@ -217,6 +220,9 @@ pub type Speaker<S> = Rc<dyn Fn(&S, &'static Tokens, Option<&str>, Option<f64>, 
 /// Draws what an answer left behind, from the id of the message it answers and whether this is the
 /// phone shell. None when there is nothing.
 pub type Noted<S> = Rc<dyn Fn(&S, &'static Tokens, &str, bool) -> Option<El>>;
+
+/// Draws the press that goes beside Copy, from the id of the answer. None when it has none.
+pub type Taught<S> = Rc<dyn Fn(&S, &'static Tokens, &str) -> Option<El>>;
 
 /// How a chat reply's images resolve and open.
 pub struct ChatMedia<S> {
@@ -272,6 +278,7 @@ impl<S> Clone for Hooks<S> {
             hired: self.hired.clone(),
             speaker: self.speaker.clone(),
             noted: self.noted.clone(),
+            taught: self.taught.clone(),
             worker: self.worker.clone(),
             folds: self.folds.clone(),
             diagrams: self.diagrams.clone(),
@@ -306,6 +313,7 @@ impl<S> Default for Hooks<S> {
             hired: None,
             speaker: None,
             noted: None,
+            taught: None,
             worker: None,
             folds: None,
             diagrams: None,

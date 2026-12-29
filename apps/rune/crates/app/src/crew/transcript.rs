@@ -73,6 +73,7 @@ pub fn view(
         .tool_calls
         .get(session)
         .map_or(&[][..], Vec::as_slice);
+    let tools = super::skill_steps::in_chat(s, session, messages, tools);
     // Tool calls are placed by their host timestamp, ahead of the next message.
     let mut next_tool = 0;
     let mut handed = super::transcript_hand_offs::HandedOff::of(s, t, member, session, phone);
@@ -104,7 +105,7 @@ pub fn view(
             if tool_at(tool) > message.timestamp {
                 break;
             }
-            steps.push(tool);
+            steps.push(&**tool);
             next_tool += 1;
         }
         if after_run {
@@ -210,7 +211,7 @@ pub fn view(
         let key = format!("crew-message-{}", message.id);
         let own = Said { session, id: &message.id, words: &words };
         let can_copy = !message.streaming && !words.trim().is_empty();
-        let copy = (can_copy && !phone).then(|| talk::copy(s, look, own));
+        let copy = (can_copy && !phone).then(|| super::skill_press::beside(s, look, own, talk::copy(s, look, own)));
         if message.role == Role::User {
             let body = (media.is_none() || !words.trim().is_empty()).then(|| col().w_full().child(prose));
             let written = talk::written(look, COLUMN, media, copy, body);
@@ -242,7 +243,7 @@ pub fn view(
         [next, handed.rest(), if now_in.is_none() { told.last() } else { None }]
     });
     if now_in.is_none() {
-        let mut steps: Vec<&Object> = tools[next_tool..].iter().collect();
+        let mut steps: Vec<&Object> = tools[next_tool..].iter().map(|tool| &**tool).collect();
         // What they did since the answer goes under it.
         let since = item.as_ref().map_or(steps.len(), |i| steps.partition_point(|tool| tool_at(tool) <= i.at));
         later = steps.split_off(since);
@@ -387,7 +388,7 @@ fn asked(
 }
 
 /// A tool call's host timestamp.
-fn tool_at(tool: &Object) -> f64 {
+pub(super) fn tool_at(tool: &Object) -> f64 {
     tool.get("timestamp").and_then(serde_json::Value::as_f64).unwrap_or(0.0)
 }
 
@@ -575,6 +576,9 @@ fn step(s: &State, look: Look, session: &str, tool: &Object, now: f64) -> El {
         _ if !settled => Went::Working,
         _ => Went::Done(seen.map(|at| (at - tool_at(tool)) as i64)),
     };
-    let glyph = ui::chat::tool_call::glyph(tool);
-    talk::step_row(look, Step { key: format!("crew-step-{session}-{id}"), glyph, title: doing::step_title(tool), went })
+    let (glyph, title) = match super::skill_steps::followed(tool) {
+        Some(name) => (&i::SPARKLES, super::skill_steps::title(name)),
+        None => (ui::chat::tool_call::glyph(tool), doing::step_title(tool)),
+    };
+    talk::step_row(look, Step { key: format!("crew-step-{session}-{id}"), glyph, title, went })
 }

@@ -17,6 +17,17 @@ pub(crate) enum Of {
     Offer(String),
 }
 
+/// What the sheet was opened from. It is on screen for as long as that is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Over {
+    /// About → Abilities.
+    #[default]
+    Abilities,
+    /// An answer in this chat, or in a group that has it.
+    Chat(String),
+    Today,
+}
+
 /// How far the read of the whole skill is. The list has no steps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Read {
@@ -100,6 +111,7 @@ pub(crate) struct SkillSheet {
     pub id: u64,
     pub member: String,
     pub of: Of,
+    pub over: Over,
     pub read: Read,
     /// The skill as the host told it, and what a save goes over.
     pub detail: Option<CrewSkillDetail>,
@@ -169,6 +181,7 @@ impl SkillSheet {
             member: member.to_owned(),
             read: if matches!(of, Of::Skill(_)) { Read::Wanted } else { Read::Done },
             of,
+            over: Over::default(),
             detail: None,
             name: TextEdit::default(),
             when: TextEdit::default(),

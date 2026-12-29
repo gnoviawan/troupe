@@ -189,9 +189,13 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     let ideas = super::today_ideas::section(s, t, phone);
     let offers = super::today_offers::section(s, t, phone);
     let suggested = super::suggested::section(s, t, phone);
-    // The offers and the suggested routines read as the last of the ideas, as the design has them.
-    let any = ideas.is_some() || offers.is_some() || suggested.is_some();
-    let ideas = any.then(|| col().key("crew-today-ideas").w_full().gap(8.0).children(ideas).children(offers).children(suggested));
+    let skills = super::skill_offer::section(s, t, phone);
+    // The offers and what teammates suggest read as the last of the ideas, as the design has them.
+    let any = ideas.is_some() || offers.is_some() || suggested.is_some() || skills.is_some();
+    let ideas = any.then(|| {
+        let out = col().key("crew-today-ideas").w_full().gap(8.0).children(ideas);
+        out.children(offers).children(suggested).children(skills)
+    });
     let working = super::today_rows::working(s, t, phone);
     let hello = super::intro::hello_list(s, t, phone);
     let quiet = quiet && ideas.is_none() && working.is_none();
