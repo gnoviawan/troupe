@@ -50,7 +50,7 @@ impl Around {
                 has_files,
                 hasher: &mut hasher,
             };
-            rest.add("arguments", arguments);
+            rest.add(arguments);
             hasher.finish()
         };
         Self {
@@ -82,13 +82,13 @@ struct Rest<'a> {
 }
 
 impl Rest<'_> {
-    fn add(&mut self, key: &str, value: &Value) {
+    fn add(&mut self, value: &Value) {
         match value {
             Value::Object(map) => self.add_fields(map),
             Value::Array(items) => {
                 (1_u8, items.len()).hash(self.hasher);
                 for item in items {
-                    self.add(key, item);
+                    self.add(item);
                 }
             }
             Value::String(text) if Some(text.as_str()) == self.words => 2_u8.hash(self.hasher),
@@ -109,7 +109,7 @@ impl Rest<'_> {
         (5_u8, fields.len()).hash(self.hasher);
         for (key, value) in fields {
             key.hash(self.hasher);
-            self.add(key, value);
+            self.add(value);
         }
     }
 }

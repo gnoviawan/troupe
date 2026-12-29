@@ -160,7 +160,8 @@ pub fn activity_unread_scene(s: &mut State) {
 /// The host would not list the requests, so nobody knows who needs the user.
 pub fn activity_requests_refused_scene(s: &mut State) {
     activity_needs_you_scene(s);
-    s.crew_ui.approvals = Approvals { heard: Heard::Refused, ..Approvals::default() };
+    s.crew_ui.approvals = Approvals::default();
+    s.crew_ui.approvals.heard = Heard::Refused;
 }
 
 /// The line of six equal runs, open.

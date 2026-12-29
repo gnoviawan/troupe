@@ -10,8 +10,6 @@
 //!
 //! The texts are in memory only. A restart forgets them.
 
-use std::collections::VecDeque;
-
 use serde_json::{json, Map, Value};
 use troupe_crew_words::changed::{changed, Changed};
 
