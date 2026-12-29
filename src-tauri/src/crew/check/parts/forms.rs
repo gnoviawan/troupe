@@ -18,12 +18,11 @@ const ID_HOSTS: [&str; 8] = [
     "thread.tacv2",
     "thread.v2",
 ];
-/// Endings of files of code and names of tools, "app.tsx" and "node.js", next
-/// to those that `addresses` leaves out.
-const CODE_ENDINGS: [&str; 20] = [
-    "cfg", "conf", "cpp", "css", "env", "ini", "js", "jsx", "kt", "lock", "log", "py", "rb", "rs",
-    "sh", "sql", "toml", "ts", "tsx", "yml",
-];
+/// Endings of files that sites have too, next to those that `addresses` leaves
+/// out: "main.rs" and "menu.zip".
+const FILE_ENDINGS: [&str; 5] = ["mov", "py", "rs", "sh", "zip"];
+/// Endings that no site has. Tests are written with them.
+const TEST_ENDINGS: [&str; 2] = [".example", ".test"];
 
 /// What stands in one word.
 pub(super) enum Place {
@@ -80,30 +79,51 @@ pub(super) fn places(word: &str) -> Vec<Place> {
         .filter(|found| !found.chars().all(char::is_numeric))
         .collect();
     found.sort_by_key(|found| lower.find(found.as_str()));
-    let place = |found: &String| {
+    let mut places = Vec::new();
+    for found in &found {
         let authority = found.split(['/', '?', '#']).next().unwrap_or(found);
         if authority.contains('@') && !has_scheme {
             let key = authority.split(':').next().unwrap_or(authority);
-            return person(key, &written(key)).map(Place::Person);
+            places.extend(person(key, &written(key)).map(Place::Person));
+            continue;
         }
-        let is_bare = authority == found && !has_scheme && !lower.contains("www.");
-        if is_bare && !reads_as_site(&written(found)) {
-            return None;
+        let is_marked = has_scheme || lower.contains("www.");
+        // "@kopi.arunika" is somebody's name in an app.
+        let is_name = || {
+            lower
+                .match_indices(found)
+                .all(|(at, _)| lower[..at].ends_with('@'))
+        };
+        if is_marked || (reads_as_site(&written(found)) && !is_name()) {
+            places.push(link(found, authority, written));
+            continue;
         }
-        Some(link(found, authority, written))
-    };
-    found.iter().filter_map(place).collect()
+        // Something may stand behind the first: "no.rek/shop.example".
+        let whole = written(found);
+        let rest = whole.split(['/', '?', '#']).skip(1);
+        places.extend(rest.flat_map(self::places));
+    }
+    places
 }
 
-/// Whether `name` with a dot in it is meant as a site. "Thanks.See you" is not,
-/// and neither are "1.2.3.4" and "main.rs".
-fn reads_as_site(name: &str) -> bool {
+/// Whether `found` is meant as a site, although nothing marks it as a link.
+/// Its ending is a real one: "no.rek" and "dll.terima" are words. So are
+/// "Thanks.So" and "main.rs", and "1.2.3.4" is a number.
+fn reads_as_site(found: &str) -> bool {
+    let name = found.split(['/', '?', '#', ':']).next().unwrap_or(found);
     let ending = name.rsplit('.').next().unwrap_or(name);
+    if ending.chars().all(char::is_numeric) {
+        return name.len() < found.len();
+    }
     let begins_sentence =
         ending.starts_with(char::is_uppercase) && ending.contains(char::is_lowercase);
-    let is_number = ending.chars().all(char::is_numeric);
-    let is_code = CODE_ENDINGS.contains(&ending.to_lowercase().as_str());
-    !(begins_sentence || is_number || is_code)
+    let is_file = FILE_ENDINGS.contains(&ending.to_lowercase().as_str());
+    if (begins_sentence || is_file) && !found.contains(['/', '?']) {
+        return false;
+    }
+    let name = name.to_lowercase();
+    let is_real = psl::suffix(name.as_bytes()).is_some_and(|ending| ending.is_known());
+    is_real || TEST_ENDINGS.iter().any(|ending| name.ends_with(ending))
 }
 
 /// `key` is a mail address or the id of a chat. Nobody for the id of a group.

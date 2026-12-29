@@ -467,8 +467,32 @@ fn ordinary_words_hold_no_link_and_no_account() {
         "Your account was opened on 2026-12-29",
         "Pay by BCA for order 12345678",
         "I have 12345678 beans",
+        "Follow @kopi.arunika or @kopiarunika.example",
+        "Halo kak.nanti kami kirim, dll.terima kasih",
+        "See menu.zip, logo.svg, foto.webp and main.rs:45",
+        "Es teh.manis/kopi.susu",
     ] {
         assert!(in_words(text).is_empty(), "{text}: {:?}", in_words(text));
+    }
+    assert_eq!(
+        in_words("Transfer ke BCA no.rek 5210334887"),
+        ["account 5210334887"]
+    );
+    assert_eq!(
+        in_words("no.hp 0878 5555 1212"),
+        ["mentions phone 87855551212 as 0878 5555 1212"]
+    );
+    // These are links, whatever they end with.
+    for (text, site) in [
+        ("https://kopi.arunika/menu", "kopi.arunika"),
+        ("www.kopi.arunika", "kopi.arunika"),
+        ("instagram.com", "instagram.com"),
+        ("files.example.zip/in", "files.example.zip"),
+        ("10.0.0.7/pay", "10.0.0.7"),
+        ("no.rek/evil.example", "evil.example"),
+        ("@kopi.arunika/evil.example/pay", "evil.example"),
+    ] {
+        assert_eq!(in_words(text), [format!("link to site {site}")], "{text}");
     }
 }
 
