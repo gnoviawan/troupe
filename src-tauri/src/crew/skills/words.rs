@@ -5,9 +5,15 @@
 
 use agent_client_protocol::schema::v1::ContentBlock;
 
+use crate::crew::check::CHECK_OPENS;
+use crate::crew::follow_up::EDIT_OPENS;
+
 /// Stands where something was cut. It is part of no word.
 pub(super) const CUT: char = '\u{fffc}';
-const TAGS: [&str; 2] = ["<troupe-", "<termul-"];
+/// How a message begins that the host wrote. The last two stand in the talk as
+/// the user's own, so an app offers to send them again, and they name the
+/// addresses and amounts of a member.
+const BY_HOST: [&str; 4] = ["<troupe-", "<termul-", CHECK_OPENS, EDIT_OPENS];
 /// A chat, a note or a canvas in a message: how it begins, and what stands
 /// behind its name.
 const LABELS: [(&str, &str); 3] = [
@@ -37,7 +43,8 @@ pub fn typed(content: &[ContentBlock]) -> String {
 /// [`typed`] of one text.
 #[must_use]
 pub fn own_words(text: &str) -> String {
-    if TAGS.iter().any(|tag| text.trim_start().starts_with(tag)) {
+    let start = text.trim_start();
+    if BY_HOST.iter().any(|opening| start.starts_with(opening)) {
         return String::new();
     }
     let text = without_labels(&without_pills(&without_skills(text)));
