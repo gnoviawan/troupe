@@ -115,6 +115,16 @@ fn a_sign_in_of_the_apps_step_says_where_it_goes_on_and_can_be_cancelled() {
         let (row, who) = (rect(&rt, "crew-apps-chat"), rect(&rt, "crew-apps-who-chat"));
         assert!(who[0] + who[2] <= row[0] + row[2], "the buttons stay in the row: {who:?} in {row:?}");
     }
+    // On a phone the state is under the name, whole, and beside no button.
+    for size in [PHONE, (320.0, 640.0)] {
+        let mut s = State::default();
+        crew::apps_step_scene(&mut s);
+        let rt = runtime_with(s, size);
+        let word = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some("Needs sign-in")).expect("the state").rect;
+        let (row, press) = (rect(&rt, "crew-apps-chat"), rect(&rt, "sign-in"));
+        assert!(word[1] + word[3] <= press[1] && word[2] > 80.0, "{word:?} over {press:?} at {size:?}");
+        assert!(press[0] > row[0] && word[0] + word[2] <= row[0] + row[2], "{word:?} in {row:?} at {size:?}");
+    }
 }
 
 /// Bright tiles as people know them, each with a letter they can read.

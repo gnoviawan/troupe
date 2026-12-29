@@ -10,7 +10,7 @@ use ui::overlay::{Menu, MenuItem};
 use ui::settings::{StatusTone, card};
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::apps_view::{cancel_sign_in, said, sign_in, sign_in_error, tile, tone_of, waiting};
+use super::apps_view::{cancel_sign_in, quiet, said, sign_in, sign_in_error, tile, tone_of, waiting};
 use super::first_run_view::{button_size, footer, heading, named, note, phone_foot, state_word};
 use crate::State;
 use crate::notify::Permission;
@@ -124,19 +124,26 @@ pub(super) fn app_row(s: &State, t: &'static Tokens, server: &mcp::Object, phone
     let status = mcp::status(on, s.mcp_flag(&acp.mcp_probing, &id), probe);
     let tone = tone_of(status.tone);
     let mut end = row().key("end").gap(12.0).items_center();
-    let mut under = note(t, who, phone).key("who");
+    // A phone's line of buttons has no room for the state, so that stands under the name.
+    if phone {
+        end = end.child(el().grow(1.0));
+    }
+    let mut under = note(t, who.clone(), phone).key("who");
     if on && s.mcp_flag(&acp.mcp_oauth_connecting, &id) {
-        // A phone's line of buttons has no room for these words, so they stand under the name.
         if phone {
             under = waiting(t, phone);
-            end = end.child(el().grow(1.0));
         } else {
             end = end.child(waiting(t, phone));
         }
         end = end.child(cancel_sign_in(t, &id, phone));
     } else {
         let word = state_word(t, tone, said(&status), status.pending, phone);
-        end = end.child(if phone { word.grow(1.0) } else { word });
+        if phone {
+            let users = quiet(t, phone, who).key("who").single_line().truncate().shrink().min_w(0.0);
+            under = row().gap(8.0).items_center().child(word.shrink_by(0.0)).child(users);
+        } else {
+            end = end.child(word);
+        }
         if on && probe == Some("authRequired") {
             under = sign_in_error(s, t, &id, phone).unwrap_or(under);
             end = end.child(sign_in(s, t, &id, phone));

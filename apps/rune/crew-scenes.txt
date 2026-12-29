@@ -202,7 +202,7 @@ crew-first-apps-loading
 crew-first-apps-offer
 crew-first-apps-offers
 crew-first-apps-offers-light
-crew-first-apps-waiting
+crew-first-apps-waiting 1440x900 390x844 320x640
 crew-first-chat
 crew-first-hiring
 crew-first-meet
