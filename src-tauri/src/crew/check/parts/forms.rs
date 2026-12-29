@@ -82,10 +82,10 @@ pub(super) fn places(word: &str) -> Vec<Place> {
     let mut places = Vec::new();
     for found in &found {
         let authority = found.split(['/', '?', '#']).next().unwrap_or(found);
-        if authority.contains('@') && !has_scheme {
+        let is_mail = authority.contains('@') && !has_scheme;
+        if is_mail {
             let key = authority.split(':').next().unwrap_or(authority);
             places.extend(person(key, &written(key)).map(Place::Person));
-            continue;
         }
         let is_marked = has_scheme || lower.contains("www.");
         // "@kopi.arunika" is somebody's name in an app.
@@ -94,11 +94,12 @@ pub(super) fn places(word: &str) -> Vec<Place> {
                 .match_indices(found)
                 .all(|(at, _)| lower[..at].ends_with('@'))
         };
-        if is_marked || (reads_as_site(&written(found)) && !is_name()) {
+        if !is_mail && (is_marked || (reads_as_site(&written(found)) && !is_name())) {
             places.push(link(found, authority, written));
             continue;
         }
-        // Something may stand behind the first: "no.rek/shop.example".
+        // Something may stand behind the first: "no.rek/shop.example" and
+        // "mailto:sari@shop.example?cc=budi@shop.example".
         let whole = written(found);
         let rest = whole.split(['/', '?', '#']).skip(1);
         places.extend(rest.flat_map(self::places));
@@ -141,6 +142,47 @@ fn person(key: &str, shown: &str) -> Option<Address> {
         key: key.to_string(),
         shown: format!("{who}@{}", alike::shown_host(host)),
     })
+}
+
+/// What stands in `word` of a field for who gets it.
+pub(super) fn places_of_to(word: &str) -> Vec<Place> {
+    let mut places = places(word);
+    let has_link = places
+        .iter()
+        .any(|place| matches!(place, Place::Link { .. }));
+    // "shop.example/sari@evil.example" has a whole mail address in it.
+    if has_link && !word.contains("://") {
+        let rest = word.split(['/', '?', '#']).skip(1);
+        places.extend(rest.flat_map(self::places));
+    }
+    let whole = |place: Place| match place {
+        Place::Person(person) => Place::Person(with_front(word, person)),
+        link => link,
+    };
+    places.into_iter().map(whole).collect()
+}
+
+/// `person` with all that stands before them in `word`: "x=sari@shop.example"
+/// is somebody else than "sari@shop.example". In words "to=sari@…" is not.
+fn with_front(word: &str, person: Address) -> Address {
+    let lower = word.to_lowercase();
+    let at = lower.find(&person.key).filter(|_| {
+        // `to_lowercase` may move what comes after.
+        person.kind == AddressKind::Mail && lower.len() == word.len()
+    });
+    let front = at.and_then(|at| word.get(..at)).unwrap_or_default();
+    let is_in_name = |c: char| c.is_alphanumeric() || "!#$%&'’*+-/=?^_`{|}~.".contains(c);
+    let before = front.trim_end_matches(is_in_name);
+    let front = front[before.len()..].trim_start_matches(|c: char| !c.is_alphanumeric());
+    // "sari@shop.example|budi@shop.example" are two.
+    if front.is_empty() || before.ends_with('@') {
+        return person;
+    }
+    Address {
+        key: format!("{}{}", front.to_lowercase(), person.key),
+        shown: format!("{front}{}", person.shown),
+        ..person
+    }
 }
 
 /// `found` is a whole web address, and `authority` its part before the path.

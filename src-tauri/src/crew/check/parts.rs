@@ -379,7 +379,7 @@ impl Reader {
         let mut has_link = false;
         let mut left = String::with_capacity(all.len());
         for word in words::pieces(&all) {
-            let places = words::places_in(word);
+            let places = forms::places_of_to(word);
             // The digits of an address or of the id of a group are no number.
             let is_edge = |c: char| !c.is_alphanumeric();
             let is_taken = !places.is_empty() || word.trim_matches(is_edge).contains('@');

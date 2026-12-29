@@ -381,7 +381,7 @@ pub(super) fn pieces(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-pub(super) fn places_in(word: &str) -> Vec<Place> {
+fn places_in(word: &str) -> Vec<Place> {
     let may_have_one = word.contains(['.', '@']) || word.contains("://");
     if may_have_one {
         places(word)

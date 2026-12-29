@@ -281,6 +281,50 @@ fn nobody_beside_a_name_is_left_out() {
 }
 
 #[test]
+fn a_mail_address_has_all_signs_of_its_name() {
+    for address in [
+        "o'brien@shop.example",
+        "x'sari@tokosari.example",
+        "x&sari@tokosari.example",
+        "x=sari@tokosari.example",
+        "x/sari@tokosari.example",
+        "x#sari@tokosari.example",
+    ] {
+        for to in [address.to_string(), format!("Sari <{address}>")] {
+            let lines = found(MAIL, &json!({ "to": to }));
+            assert_eq!(lines, [format!("to mail {address}"), "people 1".into()]);
+        }
+    }
+    let sari = "sari@tokosari.example";
+    let budi = "budi@tokosari.example";
+    let lines = found(MAIL, &json!({ "to": format!("x.example/{sari}") }));
+    assert_eq!(lines[0], format!("to mail x.example/{sari}"));
+    for to in [
+        format!("'{sari}' '{budi}'"),
+        format!("mailto:{sari}?cc={budi}"),
+        format!("{sari}|{budi}"),
+        format!("{sari}/{budi}"),
+    ] {
+        let lines = found(MAIL, &json!({ "to": to }));
+        let expected = [
+            format!("to mail {sari}"),
+            format!("to mail {budi}"),
+            "people 2".into(),
+        ];
+        assert_eq!(lines, expected, "{to}");
+    }
+    // In words these signs stand before a whole one.
+    assert_eq!(
+        in_words("to=sari@tokosari.example"),
+        [format!("mentions mail {sari}")]
+    );
+    assert_eq!(
+        in_words("Write to o'brien@shop.example"),
+        ["mentions mail o'brien@shop.example"]
+    );
+}
+
+#[test]
 fn an_id_a_date_and_a_note_are_nobody_who_gets_it() {
     for to in [
         json!("550e8400-e29b-41d4-a716-446655440000"),
