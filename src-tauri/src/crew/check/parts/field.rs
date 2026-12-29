@@ -275,6 +275,11 @@ impl Field {
     }
 }
 
+/// Whether the field `key` is for the id of a talk.
+pub(super) fn is_talk(key: &str) -> bool {
+    word_parts(key).iter().any(|part| holds(&TALKS, part))
+}
+
 /// Whether the field `key` says where a call goes, to nobody in particular: to
 /// a thread, or to whoever wrote the message that is answered.
 pub(super) fn is_place(key: &str) -> bool {

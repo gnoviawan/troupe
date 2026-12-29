@@ -428,10 +428,9 @@ fn asked(
     row.key(format!("crew-approval-place-{}", item.id))
 }
 
-/// Whether a tool call came after a message, by the count of the chat. The call has the time of the
-/// computer the teammate works on and a message the time it arrived here, so the two times alone put
-/// a call that began at once over the message it answers.
-fn came_after(tool: &Object, message: &ChatMessage) -> bool {
+/// Whether a tool call came after a message, by the number each got as it arrived. Their times do not
+/// tell: a turn that arrives at once has one time, and what was loaded has those of another computer.
+pub(super) fn came_after(tool: &Object, message: &ChatMessage) -> bool {
     match (tool.get("seq").and_then(serde_json::Value::as_f64), message.seq) {
         (Some(call), Some(said)) => call > said,
         _ => tool_at(tool) > message.timestamp,

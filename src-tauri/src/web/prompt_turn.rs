@@ -544,6 +544,7 @@ async fn start_claimed_prompt(
             .await
             .map_err(PromptTurnError::Failed)?;
         let turn = turn_id.as_deref();
+        crate::crew::rooms::turn_begins(&session_id.0, turn, origin);
         crate::crew::picks::before_turn(acp, &agent_id, &session_id, turn, origin).await?;
         crate::crew::asking::before_turn(acp, &agent_id, &session_id, turn, origin)
             .await
@@ -622,6 +623,16 @@ async fn start_claimed_prompt(
             content.push(ContentBlock::Text(TextContent::new(job)));
         }
     }
+    let begins = crate::crew::rooms::Starting::of(&session_id.0, turn_id.as_deref());
+    let begins = match begins {
+        Ok(begins) => begins,
+        Err(error) => {
+            if let Some(remembering) = remembering {
+                remembering.never_began();
+            }
+            return Err(PromptTurnError::Failed(error));
+        }
+    };
     starting.hand_over();
 
     // Durable `user_prompt`: sequenced + fanned out on the driver thread the
@@ -674,6 +685,9 @@ async fn start_claimed_prompt(
             return Err(PromptTurnError::Failed(error));
         }
     };
+    if let Some(begins) = begins {
+        begins.began();
+    }
     // A Stop that reached the driver just before the prompt ended nothing. The
     // claim is still held, so this is the turn it meant.
     if starting.is_stopped()

@@ -1,4 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+use troupe_crew_words::talks::Talk;
+
 use super::*;
 
 fn refusal(asks_for: Option<AsksFor>, why: CannotAskWhy) -> CannotAsk {
@@ -63,6 +65,25 @@ fn a_refusal_names_who_asks_and_what_helps() {
         refused.contains("Turn it off in Ana's settings and in its chat, or set Ana to"),
         "{refused}"
     );
+}
+
+#[test]
+fn a_refusal_because_of_unseen_words_says_to_read_them() {
+    let ana = Talk::Member("ana".to_string());
+    let unseen = refusal(Some(AsksFor::Unseen(Some(ana))), CannotAskWhy::NoAskingMode);
+    assert_eq!(
+        unseen.to_string(),
+        "You haven't seen what was written in Telegram, so Ana has to ask first, and this was not \
+         sent: Ana's agent has no mode that asks before it runs commands. Give Ana another agent, \
+         or read that in Troupe first."
+    );
+    let unreadable = refusal(Some(AsksFor::Unseen(None)), CannotAskWhy::NoAskingMode);
+    let says = unreadable.to_string();
+    assert!(
+        says.starts_with("Troupe cannot tell whether you have seen what was written in Telegram"),
+        "{says}"
+    );
+    assert!(says.ends_with("or restart Troupe."), "{says}");
 }
 
 #[test]

@@ -4,8 +4,9 @@
 use super::super::store::DB_FILE_NAME;
 use super::super::test_host::{until, TestHost};
 use super::super::test_server::{Fault, StandIn, DINA, KEY, STRANGER};
-use super::super::What;
+use super::super::{is_used, look, rings_for, test_install, What};
 use super::*;
+use crate::web::push::events;
 
 const NOTHING: CrewMessengerState = CrewMessengerState::None;
 
@@ -288,6 +289,8 @@ async fn an_administrator_who_allows_no_writing_from_outside_is_obeyed() {
 async fn records_of_a_newer_troupe_are_not_touched() {
     let telegram = StandIn::start().await;
     let host = TestHost::new(&telegram);
+    host.connects(KEY).await;
+    let sent = telegram.calls().len();
     let db = rusqlite::Connection::open(host.dir.path().join(DB_FILE_NAME)).unwrap();
     db.pragma_update(None, "user_version", 99).unwrap();
     let policy = host.messenger.host.policy;
@@ -297,5 +300,45 @@ async fn records_of_a_newer_troupe_are_not_touched() {
     assert_eq!(refused, Refused::Unavailable);
     let refused = host.messenger.disconnect().await.unwrap_err();
     assert_eq!(refused, Refused::Unavailable);
-    assert!(telegram.calls().is_empty());
+    assert_eq!(telegram.calls().len(), sent);
+}
+
+/// Every start and every ended turn asks for the messenger, and most people
+/// never connect one.
+#[tokio::test]
+async fn before_somebody_connects_there_is_no_file_and_nothing_to_ask() {
+    let telegram = StandIn::start().await;
+    let host = TestHost::new(&telegram);
+    let is_there = || MessengerStore::is_in(host.dir.path());
+    let _installed = test_install::install(Arc::clone(&host.messenger));
+    host.messenger.go_on();
+    look();
+    let ended = events::Event {
+        id: "turn-1".to_string(),
+        host_id: None,
+        state_dir: None,
+        chat: Some("chat-1".to_string()),
+        chat_title: None,
+        kind: events::Kind::TurnFinished,
+        created: events::now(),
+        excluded_device: None,
+        permission: None,
+    };
+    assert!(!rings_for(&ended) && !is_used());
+    assert_eq!(host.state(), NOTHING);
+    let refused = host.messenger.set_tells(true).unwrap_err();
+    assert_eq!(refused, Refused::NotConnected);
+    let refused = connect(&host, None).await.unwrap_err();
+    assert_eq!(refused, Refused::NotConnected);
+    let let_go = host.messenger.disconnect().await.unwrap();
+    assert!(!let_go.is_key_left && !let_go.goes_on);
+    // Nor is one made by a key that does not work.
+    let wrong = "987654321:not-a-real-key-not-a-real-key-yyy";
+    let refused = connect(&host, Some(wrong)).await.unwrap_err();
+    assert_eq!(refused, Refused::WrongKey);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!is_there());
+
+    host.connects(KEY).await;
+    assert!(is_there() && is_used());
 }

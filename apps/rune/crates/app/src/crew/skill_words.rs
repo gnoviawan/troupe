@@ -55,6 +55,7 @@ pub(super) fn why_asked(s: &State, member: &str, offer: &CrewSkillOffer) -> Vec<
     let why = match offer.why {
         CrewSkillWhy::YourLine => Some("It changes or takes out a line of yours.".to_owned()),
         CrewSkillWhy::AfterUndo => Some("You took back or turned down something like it before.".to_owned()),
+        CrewSkillWhy::FromPhone => Some("You wrote it in Telegram, so it waits for your yes here.".to_owned()),
         CrewSkillWhy::SecondToday => Some("It is the second new skill from one chat in a day.".to_owned()),
         // These are said here for as long as they are so, whatever the reason was.
         CrewSkillWhy::OwnIdea | CrewSkillWhy::PrivateGroup | CrewSkillWhy::TooManyOn | CrewSkillWhy::NewAddress | CrewSkillWhy::Unknown => None,

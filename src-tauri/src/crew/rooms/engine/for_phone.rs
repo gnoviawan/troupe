@@ -120,7 +120,7 @@ impl RoomsEngine {
         for later in self.sink.take_said_later() {
             let place = self.crew.place_of(&later.chat);
             let is_personal = place.is_some_and(|place| place.is_personal());
-            if is_personal && messenger::installed().is_some() {
+            if is_personal && messenger::is_used() {
                 tokio::spawn(Arc::clone(self).tell_later(later));
             }
         }
