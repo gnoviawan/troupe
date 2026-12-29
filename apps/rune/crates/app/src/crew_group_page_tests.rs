@@ -3,7 +3,9 @@
 
 use model::crew::CrewPage;
 use rune::{ElementInfo, Runtime, TextEdit};
+use serde_json::json;
 
+use crate::crew_rooms_tests::{room_delta, turn};
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
 
@@ -82,6 +84,30 @@ fn the_panel_has_the_way_to_the_rest() {
         "no button for a panel that has no room"
     );
     assert!(present(&rt, "crew-group-about"));
+}
+
+#[test]
+fn the_panel_and_the_plan_card_say_the_same_of_who_works() {
+    // Mia works on her part, and Raka's request waits for the person.
+    let mut rt = runtime_with(live(crew::group_approval_scene), DESKTOP);
+    assert!(says(&rt, "Working") && says(&rt, "Needs you"));
+    assert!(present(&rt, "crew-group-side-member-mia-busy"));
+    assert!(present(&rt, "crew-group-side-member-raka-count"));
+    assert!(!present(&rt, "crew-group-side-member-raka-busy"));
+    assert!(!present(&rt, "crew-group-side-member-bima-busy"), "his part is done");
+    // Here Mia works in a chat of the group's own, and asks something in it.
+    let asks = json!({
+        "memberId": "mia", "memberName": "Mia", "cause": "handoff", "fromTurnId": "t-nina", "chatId": "shop-mia",
+        "question": {"questionId": "q9", "agentId": "assistant", "text": "All 46?", "options": []},
+    });
+    update(&mut rt, |s| s.apply(room_delta(&json!([turn("t-mia", 20, &asks)]))));
+    assert!(present(&rt, "crew-group-side-member-mia-count"));
+    assert!(!present(&rt, "crew-group-side-member-mia-busy"));
+    let done = json!({"memberId": "mia", "memberName": "Mia", "cause": "handoff", "fromTurnId": "t-nina", "chatId": "shop-mia", "state": "done"});
+    update(&mut rt, |s| s.apply(room_delta(&json!([turn("t-mia", 21, &done)]))));
+    assert!(!says(&rt, "Working"));
+    assert!(!present(&rt, "crew-group-side-member-mia-busy"));
+    assert!(!present(&rt, "crew-group-side-member-mia-count"));
 }
 
 #[test]

@@ -3,6 +3,7 @@
 
 use model::crew::CrewMemberView;
 use model::crew_groups::{Change, CrewGroupView};
+use model::crew_rooms::TurnState;
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -172,6 +173,31 @@ fn more(t: &Tokens, group: &CrewGroupView) -> El {
     col().key("crew-group-side-more").w_full().padding(8.0).border_sides([1.0, 0.0, 0.0, 0.0], c.border).child(open)
 }
 
+/// What a member does in this group, from the turns the plan card's rows are made of. Their own chat
+/// knows nothing of it.
+#[derive(Default)]
+struct Here {
+    works: bool,
+    /// The turns that wait for the person, without those that ran in the member's own chat, which
+    /// counts them itself.
+    waiting: usize,
+}
+
+impl Here {
+    fn of(s: &State, group: &CrewGroupView, m: &CrewMemberView) -> Self {
+        let Some(room) = s.crew_ui.rooms.group(&group.id) else { return Self::default() };
+        let mut here = Self::default();
+        for turn in room.room.turns().filter(|turn| turn.member_id == m.id) {
+            if s.turn_needs(turn) {
+                here.waiting += usize::from(turn.chat_id != m.chat_id);
+            } else {
+                here.works |= turn.state == TurnState::Running;
+            }
+        }
+        here
+    }
+}
+
 /// A face, the name and the job, then what the member waits for or that they work.
 fn member(s: &State, t: &'static Tokens, group: &CrewGroupView, m: &CrewMemberView) -> El {
     let c = &t.colors;
@@ -180,8 +206,9 @@ fn member(s: &State, t: &'static Tokens, group: &CrewGroupView, m: &CrewMemberVi
     let line = |words: String, ink: rune::Color| {
         text(words).font(sans(12.0, 400.0, 16.0)).color(ink).single_line().truncate_fade_width(FADE)
     };
-    let waiting = super::rail::member_waiting(s, m);
-    let busy = m.chat_id.as_deref().and_then(|chat| s.rail.live.activity.get(chat)).is_some_and(|record| record.busy);
+    let here = Here::of(s, group, m);
+    let waiting = super::rail::member_waiting(s, m) + here.waiting;
+    let busy = here.works || s.member_works(m);
     let badge = if m.paused {
         Some(line("Paused".to_owned(), c.muted_foreground))
     } else if waiting > 0 {
