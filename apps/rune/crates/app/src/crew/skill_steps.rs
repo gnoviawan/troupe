@@ -40,6 +40,9 @@ fn step(id: &str, at: f64, used: &CrewSkillUse) -> Object {
 /// The steps of a chat, with the skills that were followed in the place of the calls that opened them.
 pub(super) fn in_chat<'a>(s: &State, session: &str, messages: &[ChatMessage], tools: &'a [Object]) -> Vec<Cow<'a, Object>> {
     let mut out: Vec<Cow<'a, Object>> = tools.iter().map(Cow::Borrowed).collect();
+    if !s.crew_ui.skills.list.followed_in(session) {
+        return out;
+    }
     let begin = messages.iter().filter(|message| message.role == Role::User && !steered(message));
     let turns: Vec<(String, f64)> = begin.filter_map(|message| Some((turn_id(&message.id)?, message.timestamp))).collect();
     for (n, (turn, begins)) in turns.iter().enumerate() {

@@ -1,8 +1,8 @@
 //! What the list and the sheet say about a skill: who made it and when, whether it was used, and why it
 //! waits for the person.
 
-use model::crew_skills::MAX_ON;
-use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewPlace, CrewSkill, CrewSkillOffer, CrewSkillWhy};
+use model::crew_skills::{MAX_ON, MAX_SKILLS};
+use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewPlace, CrewSkill, CrewSkillOffer, CrewSkillRefusal, CrewSkillWhy};
 
 use super::local_time;
 use crate::State;
@@ -63,23 +63,37 @@ pub(super) fn why_asked(s: &State, member: &str, offer: &CrewSkillOffer) -> Vec<
     let full = offer.skill_id.is_none() && follows_enough(s, member);
     let full = full.then(|| format!("{name} follows {MAX_ON} skills already. Switch one off before you keep it."));
     let own = own.then(|| format!("It is {name}'s own idea."));
-    gets_out(s, member, offer).into_iter().chain(own).chain(why).chain(full).collect()
+    counts_where(s, member, offer).into_iter().chain(own).chain(why).chain(full).collect()
 }
 
-/// The words come from a group that keeps to itself, and would count in every chat. A new skill does
-/// not: it stays in its group, as one that was learned there.
-fn gets_out(s: &State, member: &str, offer: &CrewSkillOffer) -> Option<String> {
-    let skill = s.crew_ui.skills.list.skill(member, offer.skill_id.as_deref()?);
+/// The group that keeps to itself which a suggestion comes from, and what a sentence says after it.
+fn kept_to<'a>(s: &'a State, offer: &CrewSkillOffer) -> Option<(&'a str, &'static str)> {
+    let group = offer.from.place.as_ref().and_then(CrewPlace::group).and_then(|id| s.group_named(id));
+    match group.filter(|group| group.told_elsewhere() == Some(false)) {
+        Some(group) => Some((group.name.as_str(), ", which keeps to itself")),
+        None => (offer.why == CrewSkillWhy::PrivateGroup).then_some(("a group that keeps to itself", "")),
+    }
+}
+
+/// The words come from a group that keeps to itself. A new skill stays there, as one that was learned
+/// there, and a change would count in every chat.
+fn counts_where(s: &State, member: &str, offer: &CrewSkillOffer) -> Option<String> {
+    let skill = offer.skill_id.as_deref().and_then(|id| s.crew_ui.skills.list.skill(member, id));
     if skill.is_some_and(|skill| skill.only_in.is_some()) {
         return None;
     }
-    let group = offer.from.place.as_ref().and_then(CrewPlace::group).and_then(|id| s.group_named(id));
-    let group = match group.filter(|group| group.told_elsewhere() == Some(false)) {
-        Some(group) => format!("{}, which keeps to itself", group.name),
-        None if offer.why == CrewSkillWhy::PrivateGroup => "a group that keeps to itself".to_owned(),
-        None => return None,
-    };
-    Some(format!("This comes from {group}. Keep it and {} uses it in every chat.", s.crew_name(member)))
+    let (group, which) = kept_to(s, offer)?;
+    let name = s.crew_name(member);
+    Some(match &offer.skill_id {
+        Some(_) => format!("This comes from {group}{which}. Keep it and {name} uses it in every chat."),
+        None => format!("This comes from {group}{which}. Keep it and {name} uses it only there."),
+    })
+}
+
+/// Where a new skill would count, for its card: "only for Board team". None when that is everywhere.
+pub(super) fn only_there(s: &State, offer: &CrewSkillOffer) -> Option<String> {
+    let (group, _) = kept_to(s, offer).filter(|_| offer.skill_id.is_none())?;
+    Some(format!("only for {group}"))
 }
 
 /// Whether a teammate follows as many skills as is possible at a time.
@@ -87,12 +101,20 @@ pub(super) fn follows_enough(s: &State, member: &str) -> bool {
     s.crew_ui.skills.list.list(member).iter().filter(|skill| skill.on).count() >= MAX_ON
 }
 
+/// Why a teammate can get no new skill now, as the host would say it.
+pub(super) fn no_room(s: &State, member: &str) -> Option<CrewSkillRefusal> {
+    if s.crew_ui.skills.list.list(member).len() >= MAX_SKILLS {
+        return Some(CrewSkillRefusal::Full);
+    }
+    follows_enough(s, member).then_some(CrewSkillRefusal::TooManyOn)
+}
+
 /// Whether a skill was used, once in one line.
 fn use_words(skill: &CrewSkill, whole: bool, now: i64) -> Option<String> {
     // One that is off is not used because it is off.
     let long_ago = |ms: u64| skill.on && now - at(ms) > LONG_UNUSED;
     if skill.uses == 0 {
-        return (whole || long_ago(skill.from.at)).then(|| "not used yet".to_owned());
+        return (whole || !uses_lost(skill) && long_ago(skill.from.at)).then(|| times(skill));
     }
     match skill.last_used_at.filter(|last| long_ago(*last)) {
         Some(_) if whole => Some(used(skill, now)),
@@ -110,8 +132,15 @@ pub(super) fn used(skill: &CrewSkill, now: i64) -> String {
     }
 }
 
+/// The computer lost its record and made the skill anew from its file. Nobody knows who wrote it then,
+/// or how often it was used before.
+fn uses_lost(skill: &CrewSkill) -> bool {
+    skill.uses == 0 && skill.from.by == CrewNoteBy::Unclear
+}
+
 fn times(skill: &CrewSkill) -> String {
     match skill.uses {
+        _ if uses_lost(skill) => "how often it was used isn't known".to_owned(),
         0 => "not used yet".to_owned(),
         1 => "used once".to_owned(),
         n => format!("used {n} times"),

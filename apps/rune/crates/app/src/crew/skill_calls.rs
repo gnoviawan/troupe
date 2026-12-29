@@ -10,8 +10,8 @@ use rune::TextEdit;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{
-    CrewMemberSkills, CrewSkillAnswerPayload, CrewSkillChange, CrewSkillDetail, CrewSkillFilePayload, CrewSkillOffer, CrewSkillPayload,
-    CrewSkillRefusal, CrewSkillRefused, CrewSkillSetPayload, CrewSkillUndoPayload, CrewSkillWritePayload, WsError,
+    CrewMemberSkills, CrewSkillAnswerPayload, CrewSkillChange, CrewSkillDetail, CrewSkillFilePayload, CrewSkillOffer, CrewSkillOfferState as Offered,
+    CrewSkillPayload, CrewSkillRefusal, CrewSkillRefused, CrewSkillSetPayload, CrewSkillUndoPayload, CrewSkillWritePayload, WsError,
 };
 use ui::overlay::ToastKind;
 
@@ -19,7 +19,7 @@ use super::about_state::AboutTab;
 use super::initiative_settings::Request;
 use super::keep_draft::{CHANGES, Form, NEW, closed};
 use super::members::Call;
-use super::skill_form::{Doing, Fault, Of, Over, Read, SkillSheet};
+use super::skill_form::{Doing, Fault, Of, Over, Read, SkillSheet, Was};
 use crate::State;
 use crate::sync::{CLOSED, Pending};
 
@@ -32,9 +32,10 @@ const NO_ANSWER: &str = "Your computer did not answer.";
 pub(crate) enum SkillCall {
     /// The whole skill, for the sheet with this number.
     Read(u64),
+    /// Something about the sheet with this number, and whose it is.
     Sheet {
         id: u64,
-        member: String,
+        of: Which,
         doing: Doing,
     },
     /// A skill's switch, or without one whether the teammate learns.
@@ -74,8 +75,8 @@ pub(crate) struct SkillWork {
     pub scratch: TextEdit,
     /// The switches the host was asked to move.
     asked: BTreeSet<Which>,
-    /// Why one did not move.
-    faults: BTreeMap<Which, String>,
+    /// Why one did not move, and whether nobody knows because the link broke.
+    faults: BTreeMap<Which, (String, bool)>,
     /// The skills that are being deleted. Their rows are gone already.
     leaving: BTreeSet<Which>,
     /// By the notice that offers it.
@@ -105,7 +106,17 @@ impl SkillWork {
     }
 
     pub fn fault(&self, of: &Which) -> Option<&str> {
-        self.faults.get(of).map(String::as_str)
+        self.faults.get(of).map(|(why, _)| why.as_str())
+    }
+
+    /// The host told the whole list, so every switch stands as it is now.
+    pub fn told(&mut self) {
+        self.faults.retain(|_, (_, lost)| !*lost);
+    }
+
+    /// A new skill for the teammate was written and could not be saved so far.
+    pub fn waits_for_room(&self, member: &str) -> bool {
+        self.sheets.iter().any(|sheet| sheet.aside && sheet.of == Of::New && sheet.member == member)
     }
 
     pub fn leaves(&self, member: &str, skill: &str) -> bool {
@@ -140,9 +151,10 @@ pub(super) fn leave(s: &mut State) {
         return;
     }
     let id = s.shown_skill_sheet().filter(|sheet| sheet.versions).map(|sheet| sheet.id);
-    match id.and_then(|id| s.crew_ui.skill_work.sheet(id)) {
-        Some(sheet) => sheet.versions = false,
-        None => super::keep_draft::leave(s, &FORM),
+    if let Some(sheet) = id.and_then(|id| s.crew_ui.skill_work.sheet(id)) {
+        sheet.versions = false;
+    } else if !s.put_skill_aside() {
+        super::keep_draft::leave(s, &FORM);
     }
 }
 
@@ -160,7 +172,7 @@ impl State {
     /// The sheet that is on screen: the newest one of those whose page or answer is.
     pub(super) fn shown_skill_sheet(&self) -> Option<&SkillSheet> {
         let member = self.about_member_id().filter(|_| self.crew_ui.about_tab == AboutTab::Abilities);
-        self.crew_ui.skill_work.sheets.iter().rev().find(|sheet| match &sheet.over {
+        self.crew_ui.skill_work.sheets.iter().rev().filter(|sheet| !sheet.aside).find(|sheet| match &sheet.over {
             Over::Abilities => member.as_ref() == Some(&sheet.member),
             Over::Chat(chat) => self.answers_on_screen(chat),
             Over::Today => self.on_today(),
@@ -181,6 +193,9 @@ impl State {
         let under = work.sheets.iter().position(|old| old.member == sheet.member && old.of == sheet.of);
         let mut sheet = under.map_or(sheet, |at| work.sheets.remove(at));
         sheet.over = over;
+        if std::mem::take(&mut sheet.aside) {
+            sheet.fault = None;
+        }
         work.sheets.push(sheet);
         self.skill_sheets_tick();
     }
@@ -195,7 +210,8 @@ impl State {
 
     /// "Teach Bima a skill".
     pub(crate) fn teach_skill(&mut self, member: &str) {
-        if !self.skills_locked() && !self.crew_ui.skills.list.unreadable(member) {
+        let room = super::skill_words::no_room(self, member).is_none();
+        if room && !self.skills_locked() && !self.crew_ui.skills.list.unreadable(member) {
             self.put_skill_sheet(Over::Abilities, |id| SkillSheet::new(id, member, Of::New));
         }
     }
@@ -210,11 +226,38 @@ impl State {
         self.put_skill_sheet(over, |id| SkillSheet::offered(id, member, &offer));
     }
 
+    /// A new skill cannot be saved while there is no room for one, and what makes room is under the
+    /// sheet. So the words wait, and nobody has to throw them away to get there.
+    fn put_skill_aside(&mut self) -> bool {
+        let Some(sheet) = self.shown_skill_sheet().filter(|sheet| sheet.filled() && !sheet.busy()) else { return false };
+        let new = match &sheet.of {
+            Of::New => true,
+            Of::Skill(_) => false,
+            Of::Offer(id) => self.crew_ui.skills.list.offer(&sheet.member, id).is_some_and(|offer| offer.skill_id.is_none()),
+        };
+        if !new || super::skill_words::no_room(self, &sheet.member).is_none() {
+            return false;
+        }
+        let id = sheet.id;
+        if let Some(sheet) = self.crew_ui.skill_work.sheet(id) {
+            sheet.aside = true;
+        }
+        closed(self);
+        true
+    }
+
     pub(crate) fn close_skill_sheet(&mut self) {
         let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
         self.crew_ui.skill_work.sheets.retain(|sheet| Some(sheet.id) != shown);
         self.close(MENU);
         closed(self);
+    }
+
+    /// One with something typed in it stays, and so does one that waits for its answer.
+    pub(super) fn close_unchanged_skill_sheet(&mut self) {
+        if self.shown_skill_sheet().is_some_and(|sheet| !sheet.filled() && !sheet.busy()) {
+            self.close_skill_sheet();
+        }
     }
 
     /// Reads the skill of the sheet on screen, and again once the list has a newer one. A sheet whose
@@ -223,6 +266,7 @@ impl State {
         if self.crew_ui.skill_work.sheets.is_empty() {
             return;
         }
+        self.follow_skill_offers();
         let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
         let (loaded, members) = (self.crew.loaded, &self.crew.members);
         self.crew_ui.skill_work.sheets.retain(|sheet| {
@@ -244,7 +288,8 @@ impl State {
                 }
             }
             None if list.status == Status::Ready && !list.unreadable(&sheet.member) && sheet.detail.is_some() && !sheet.busy() => {
-                self.skill_went(shown);
+                let id = sheet.id;
+                self.skill_went(id);
                 return;
             }
             None => {}
@@ -256,15 +301,64 @@ impl State {
         }
     }
 
-    /// Somebody deleted the skill whose sheet is open.
-    fn skill_went(&mut self, shown: Option<u64>) {
-        let Some(sheet) = shown.and_then(|id| self.crew_ui.skill_work.sheet(id)) else { return };
-        if sheet.filled() {
-            sheet.went();
+    /// The sheets of suggestions that are not open any more.
+    fn follow_skill_offers(&mut self) {
+        if self.crew_ui.skills.list.status != Status::Ready {
             return;
         }
-        let name = sheet.detail.as_ref().map(|detail| detail.text.name.clone());
-        self.close_skill_sheet();
+        let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
+        let ui = &mut self.crew_ui;
+        let mut landed = Vec::new();
+        for sheet in ui.skill_work.sheets.iter_mut().filter(|sheet| !sheet.busy()) {
+            let Of::Offer(id) = &sheet.of else { continue };
+            let list = &ui.skills.list;
+            let offer = list.offer(&sheet.member, id);
+            let state = offer.map_or(Offered::Gone, |offer| offer.state);
+            if state == Offered::Open || list.unreadable(&sheet.member) {
+                continue;
+            }
+            if let Some((doing, _)) = sheet.sent.take_if(|(_, sent)| sent.lost) {
+                // Only the answer was lost.
+                sheet.fault = None;
+                if matches!((doing, state), (Doing::Keep, Offered::Kept) | (Doing::Refuse, Offered::Refused)) {
+                    landed.push(sheet.id);
+                    continue;
+                }
+            }
+            if !sheet.filled() {
+                continue;
+            }
+            // One that was new and kept elsewhere has a skill by now, too.
+            match offer.and_then(|offer| offer.skill_id.clone()) {
+                None => sheet.went(Was::Offer),
+                Some(skill) if list.skill(&sheet.member, &skill).is_some() => sheet.over_skill(skill),
+                Some(_) => sheet.went(Was::Skill),
+            }
+        }
+        ui.skill_work.sheets.retain(|sheet| !landed.contains(&sheet.id));
+        if shown.is_some_and(|id| landed.contains(&id)) {
+            closed(self);
+        }
+    }
+
+    /// Somebody deleted the skill of the sheet with this number.
+    fn skill_went(&mut self, id: u64) {
+        let ui = &mut self.crew_ui;
+        let Some(sheet) = ui.skill_work.sheet(id) else { return };
+        let (member, of) = (sheet.member.clone(), sheet.of.clone());
+        let Of::Skill(skill) = of else { return };
+        let listed = ui.skills.list.skill(&member, &skill).map(|skill| skill.name.clone());
+        ui.skills.list.drop_skill(&member, &skill);
+        if sheet.filled() {
+            sheet.went(Was::Skill);
+            return;
+        }
+        let name = sheet.detail.as_ref().map(|detail| detail.text.name.clone()).or(listed);
+        if self.shown_skill_sheet().is_some_and(|sheet| sheet.id == id) {
+            self.close_skill_sheet();
+        } else {
+            self.crew_ui.skill_work.sheets.retain(|sheet| sheet.id != id);
+        }
         let title = name.map_or_else(|| "That skill is deleted".to_owned(), |name| format!("\u{201c}{name}\u{201d} is deleted"));
         self.toasts.push(self.now, ToastKind::Message, title, None);
     }
@@ -291,7 +385,7 @@ impl State {
         let (member, skill) = of;
         if on && skill.is_some() && super::skill_words::follows_enough(self, member) {
             let words = self.skill_refusal(member, CrewSkillRefusal::TooManyOn);
-            self.crew_ui.skill_work.faults.insert(of.clone(), words);
+            self.crew_ui.skill_work.faults.insert(of.clone(), (words, false));
             return;
         }
         // What was wrong with another one may be cured by this.
@@ -310,10 +404,11 @@ impl State {
         let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
         let Some(sheet) = shown.and_then(|id| self.crew_ui.skill_work.sheet(id)).filter(|sheet| !sheet.busy()) else { return };
         let Some(payload) = payload(&*sheet) else { return };
-        let request = Request::new(payload.clone(), sheet.sent.take());
+        let request = Request::new(payload.clone(), sheet.sent.take().map(|(_, before)| before));
         let command = request.command.clone();
-        (sheet.sent, sheet.doing, sheet.fault) = (Some(request), Some(doing), None);
-        let call = SkillCall::Sheet { id: sheet.id, member: sheet.member.clone(), doing };
+        (sheet.sent, sheet.doing, sheet.fault) = (Some((doing, request)), Some(doing), None);
+        let skill = if let Of::Skill(id) = &sheet.of { Some(id.clone()) } else { None };
+        let call = SkillCall::Sheet { id: sheet.id, of: (sheet.member.clone(), skill), doing };
         self.send_skill(kind, payload, command, call);
     }
 
@@ -369,11 +464,12 @@ impl State {
         });
     }
 
-    /// "Use this one": the words of an earlier version are the skill's again.
-    pub(super) fn use_skill_version(&mut self, n: usize) {
+    /// "Use this one": the words of the version that counted until then are the skill's again. A newer
+    /// one can have come in before the press, so its place in the list says nothing.
+    pub(crate) fn use_skill_version(&mut self, until: u64) {
         let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
         let Some(sheet) = shown.and_then(|id| self.crew_ui.skill_work.sheet(id)) else { return };
-        let Some(text) = sheet.detail.as_ref().and_then(|detail| detail.earlier.get(n)).map(|version| version.text.clone()) else { return };
+        let Some(text) = sheet.detail.as_ref().and_then(|detail| detail.earlier.iter().find(|version| version.until == until)).map(|version| version.text.clone()) else { return };
         sheet.versions = false;
         sheet.fill(&text);
         self.save_skill_sheet();
@@ -384,8 +480,9 @@ impl State {
         let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
         let Some(sheet) = shown.and_then(|id| self.crew_ui.skill_work.sheet(id)) else { return };
         if mine {
-            // It was to be saved when the question came, so now it is.
-            let go = sheet.sent.take().is_some();
+            // It was to be saved when the question came, so now it is. Another request that got lost is
+            // no reason to.
+            let go = matches!(sheet.sent.take(), Some((Doing::Save, _)));
             sheet.keep_mine();
             if go {
                 self.save_skill_sheet();
@@ -411,14 +508,14 @@ impl State {
     pub(super) fn crew_skill_reply(&mut self, call: SkillCall, result: Result<Option<Value>, WsError>) {
         match call {
             SkillCall::Read(id) => self.skill_read(id, read(result)),
-            SkillCall::Sheet { id, member, doing } => self.skill_sheet_reply(id, &member, doing, result),
+            SkillCall::Sheet { id, of, doing } => self.skill_sheet_reply(id, &of, doing, result),
             SkillCall::Set(of) => {
                 self.crew_ui.skill_work.asked.remove(&of);
                 match read::<CrewMemberSkills>(result) {
                     Ok(now) => self.crew_ui.skills.list.put(now),
                     Err(error) => {
                         let fault = self.skill_fault(&of.0, "Could not change it.", &error);
-                        self.crew_ui.skill_work.faults.insert(of, fault.words);
+                        self.crew_ui.skill_work.faults.insert(of, (fault.words, error.code == CLOSED));
                     }
                 }
             }
@@ -444,6 +541,7 @@ impl State {
             }
             // The next link asks again.
             Err(error) if error.code == CLOSED => sheet.read = Read::Wanted,
+            Err(error) if error.code == "not_found" => self.skill_went(id),
             Err(error) => {
                 log::warn!("[crew.skills] a skill could not be read: {}", error.code);
                 sheet.read = Read::Failed;
@@ -451,7 +549,8 @@ impl State {
         }
     }
 
-    fn skill_sheet_reply(&mut self, id: u64, member: &str, doing: Doing, result: Result<Option<Value>, WsError>) {
+    fn skill_sheet_reply(&mut self, id: u64, of: &Which, doing: Doing, result: Result<Option<Value>, WsError>) {
+        let member = of.0.as_str();
         if let Some(sheet) = self.crew_ui.skill_work.sheet(id) {
             sheet.doing = None;
         }
@@ -487,7 +586,18 @@ impl State {
                         sheet.heard(detail);
                     }
                 }
+                if doing == Doing::Everywhere {
+                    self.switch_on_too(of);
+                }
             }
+        }
+    }
+
+    /// Who wants a skill everywhere wants it used. The host switched it off when its group was deleted.
+    fn switch_on_too(&mut self, of: &Which) {
+        let (member, Some(skill)) = of else { return };
+        if self.crew_ui.skills.list.skill(member, skill).is_some_and(|skill| !skill.on) {
+            self.set_skill(of, true);
         }
     }
 
@@ -510,7 +620,7 @@ impl State {
             return;
         }
         // The same request goes again under the same id only when nobody knows what became of it.
-        sheet.sent = sheet.sent.take().filter(|_| error.code == CLOSED).map(|sent| Request { lost: true, ..sent });
+        sheet.sent = sheet.sent.take().filter(|_| error.code == CLOSED).map(|(doing, sent)| (doing, Request { lost: true, ..sent }));
         sheet.fault = Some(fault);
     }
 

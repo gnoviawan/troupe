@@ -283,7 +283,7 @@ fn a_part_says_when_nobody_checked_it() {
     assert_eq!(part_word(&of("seen", true).parts[0], false), "Done");
     assert_eq!(part_word(&of("unchecked", true).parts[0], false), "Done · not checked");
     assert_eq!(part_word(&of("unchecked", true).parts[0], true), "Not checked");
-    assert_eq!(part_word(&of("missing", false).parts[0], true), "Open");
+    assert_eq!(part_word(&of("missing", false).parts[0], true), "Not yet", "a word that nobody takes for a button");
 }
 
 #[test]

@@ -335,8 +335,10 @@ pub use skill_scenes::{
     detailed_scene as about_skills_detailed_scene,
     empty_scene as about_skills_empty_scene,
     failed_scene as about_skills_failed_scene,
+    full_scene as about_skills_full_scene,
     light_scene as about_skills_light_scene,
     loading_scene as about_skills_loading_scene,
+    long_scene as about_skills_long_scene,
     older_scene as about_skills_older_scene,
     unreadable_scene as about_skills_unreadable_scene,
     view_only_scene as about_skills_view_only_scene,
@@ -347,17 +349,21 @@ pub use skill_scenes::{
     sheet_failed_scene as skill_sheet_failed_scene,
     sheet_file_scene as skill_sheet_file_scene,
     sheet_light_scene as skill_sheet_light_scene,
+    sheet_long_scene as skill_sheet_long_scene,
     sheet_new_scene as skill_sheet_new_scene,
+    sheet_off_scene as skill_sheet_off_scene,
     sheet_offer_scene as skill_sheet_offer_scene,
+    sheet_offer_closed_scene as skill_sheet_offer_closed_scene,
     sheet_offer_full_scene as skill_sheet_offer_full_scene,
     sheet_versions_scene as skill_sheet_versions_scene,
     sheet_view_only_scene as skill_sheet_view_only_scene,
 };
 #[cfg(test)]
-pub(crate) use skill_scenes::{detail as skill_detail, frame as skill_frame, heard_invoices as skill_heard, invoices as skill_invoices, offer as skill_offer, skill as skill_row, words as skill_words};
+pub(crate) use skill_scenes::{detail as skill_detail, frame as skill_frame, heard_invoices as skill_heard, invoices as skill_invoices, late as skill_late, offer as skill_offer, skill as skill_row, words as skill_words};
 mod skill_sheet;
 mod skill_words;
 mod skill_steps;
+mod skill_stranger;
 mod shell;
 mod suggested;
 mod suggested_scenes;

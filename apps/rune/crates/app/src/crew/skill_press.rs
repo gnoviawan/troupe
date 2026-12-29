@@ -7,7 +7,7 @@ use model::acp::types::{Role, SessionStatus};
 use model::crew_posts::turn_id;
 use model::crew_rooms::{Turn, TurnState, scope_group};
 use rune::{El, row};
-use serde_json::Value;
+use serde_json::{Value, json};
 use theme::Tokens;
 use theme::icons as i;
 use troupe_protocol::ws::WsError;
@@ -16,9 +16,11 @@ use ui::{IconActionButton, IconActionSize};
 
 use super::remembered::steered;
 use super::rooms::{RoomCall, send_payload, words};
+use super::routine_commands::fingerprint;
 use super::talk::{self, Look, Said};
 use crate::State;
 
+const SEND: &str = "crew_group_send";
 const PRESS: &str = "Do it like this from now on";
 
 /// Who hears it.
@@ -90,7 +92,10 @@ impl State {
             }
             Some(To::Group { group, member, name }) => {
                 let said = format!("@{name} do it like this from now on.");
-                self.room_command("crew_group_send", send_payload(&group, &said, &[member], &[]), RoomCall::Taught(group));
+                let payload = send_payload(&group, &said, &[member], &[]);
+                // The same words under a later answer are another message, also after a lost link.
+                let print = fingerprint(SEND, &json!([id, payload]));
+                self.room_command_as(print, SEND, payload, RoomCall::Taught(group));
             }
         }
     }

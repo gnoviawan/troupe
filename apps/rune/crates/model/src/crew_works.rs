@@ -516,7 +516,7 @@ pub fn part_word(part: &CrewWorkPart, short: bool) -> &'static str {
         (true, true) => "Done",
         (true, false) if short => "Not checked",
         (true, false) => "Done · not checked",
-        (false, _) => "Open",
+        (false, _) => "Not yet",
     }
 }
 

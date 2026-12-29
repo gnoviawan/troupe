@@ -64,8 +64,10 @@ crew-about-skills 1440x1100 390x1500
 crew-about-skills-detailed 1440x1100 390x1500
 crew-about-skills-empty
 crew-about-skills-failed
+crew-about-skills-full 1440x1700 390x2000
 crew-about-skills-light 1440x1100 390x1500
 crew-about-skills-loading
+crew-about-skills-long 1440x900 390x844 320x640
 crew-about-skills-older
 crew-about-skills-unreadable
 crew-about-skills-view-only
@@ -376,8 +378,11 @@ crew-skill-sheet-conflict 1440x900 390x844 320x640
 crew-skill-sheet-failed 1440x900 390x844 320x640
 crew-skill-sheet-file
 crew-skill-sheet-light
+crew-skill-sheet-long 1440x900 390x844 320x640
 crew-skill-sheet-new 1440x900 390x844 320x640
+crew-skill-sheet-off 1440x900 390x844 320x640
 crew-skill-sheet-offer 1440x900 390x844 320x640
+crew-skill-sheet-offer-closed 1440x900 390x844 320x640
 crew-skill-sheet-offer-full
 crew-skill-sheet-versions
 crew-skill-sheet-view-only
