@@ -106,6 +106,13 @@ pub fn group_about_asks_scene(s: &mut State) {
     s.crew.asks = model::crew_asks::AsksView::read(Some(&asks));
 }
 
+/// `--scene crew-group-about-asks-older`: the same page from a computer that makes nobody in a group ask.
+pub fn group_about_asks_older_scene(s: &mut State) {
+    group_about_scene(s);
+    let asks = json!({"members": {}, "agents": {"assistant": {"level": "first"}}});
+    s.crew.asks = model::crew_asks::AsksView::read(Some(&asks));
+}
+
 /// `--scene crew-group-delete-working`: the question Delete asks while Mia works in the group.
 pub fn group_delete_working_scene(s: &mut State) {
     super::group_chat_scene(s);

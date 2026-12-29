@@ -269,6 +269,7 @@ crew-from-code 1440x900
 crew-group
 crew-group-about
 crew-group-about-asks
+crew-group-about-asks-older
 crew-group-approval
 crew-group-archive-undo
 crew-group-archived
@@ -448,6 +449,7 @@ crew-routine-app-details 1440x900 390x844 320x640
 crew-routine-app-edit 1440x900 390x844 320x640
 crew-routine-app-found 1440x900 390x844 320x640
 crew-routine-app-none
+crew-routine-app-older
 crew-routine-app-sign-in
 crew-routine-changed
 crew-routine-custom
