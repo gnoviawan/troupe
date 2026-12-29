@@ -35,7 +35,7 @@ fn each_row_says_who_and_what_and_never_a_chats_title() {
             "Sari has a question",
             "Should the newsletter go out before or after the weekend promo?",
             "Raka needs your answer in Shop team",
-            "Bima is working on Count what is left of the Gayo beans",
+            "Bima is working on “Count what is left of the Gayo beans”",
             "Leo is working",
             "2 things need you",
         ] {

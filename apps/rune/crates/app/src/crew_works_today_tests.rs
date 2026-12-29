@@ -64,8 +64,10 @@ fn a_job_of_a_group_stands_once_while_a_teammate_does_a_part_of_it() {
         let mut s = State::default();
         crew::today_until_scene(&mut s);
         let rt = drawn(s, size);
-        assert!(says(&rt, &format!("Mia is working on {CAFES} in Shop team")) && says(&rt, "3 of 6"), "{size:?}");
+        assert!(says(&rt, &format!("Mia is working on “{CAFES}” in Shop team")) && says(&rt, "3 of 6"), "{size:?}");
         assert_eq!(times(&rt, CAFES), 1, "{size:?}");
+        let line = rt.elements().into_iter().find(|e| e.text.as_deref().is_some_and(|text| text.contains(CAFES))).expect("her line");
+        assert!(size == DESKTOP || line.rect[3] > 50.0, "a phone has room for the group after a long title: {:?}", line.rect);
         assert!(!present(&rt, "crew-today-row-shop-raka"), "Raka's part is Mia's job");
         assert!(present(&rt, "crew-today-row-crew-leo") && !present(&rt, "crew-today-row-crew-bima"));
         assert!(date(&rt).contains("3 working · 1 done today"), "{size:?}: {}", date(&rt));
@@ -140,15 +142,15 @@ fn a_job_that_stands_still_is_one_row_that_leads_to_its_card() {
     s.crew.enter(CrewPage::Today);
     let mut rt = drawn(s, DESKTOP);
     assert!(says(&rt, "1 thing needs you") && says(&rt, "10 rounds used. 2 of 5 so far."));
-    assert!(says(&rt, &format!("Bima needs your answer on {GOAL}")) && times(&rt, GOAL) == 1);
+    assert!(says(&rt, &format!("Bima needs your answer on “{GOAL}”")) && times(&rt, GOAL) == 1);
     assert!(!present(&rt, "crew-work-beans") && !present(&rt, WORKING), "a row, and no copy of the card");
     assert_eq!(label(&rt, "crew-member-bima"), "Bima, 1 needs you");
 
     tap(&mut rt, "crew-today-answer-job-beans");
     assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "bima".into() });
     // The test runtime has no poll of its own.
-    for _ in 0..3 {
-        rt.update_if(|s, tx| s.crew_activity_poll(tx));
+    for _ in 0..6 {
+        rt.update_if(|s, tx| s.crew_work_way_tick(tx));
         rt.frame(0.016);
     }
     let card = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-work-beans")).expect("the card").rect;
@@ -185,7 +187,7 @@ fn between_two_rounds_the_rail_still_says_that_they_work() {
     for s in [in_crew(), in_code()] {
         let mut rt = drawn(s, DESKTOP);
         assert!(present(&rt, "crew-member-bima-busy"));
-        assert_eq!(label(&rt, "crew-member-bima"), format!("Bima, working on {GOAL}, 2 of 5"));
+        assert_eq!(label(&rt, "crew-member-bima"), format!("Bima, working on “{GOAL}”, 2 of 5"));
         update(&mut rt, |s| s.crew_works_watched(&json!({"works": []}), false));
         assert!(!present(&rt, "crew-member-bima-busy"));
     }
