@@ -3,19 +3,24 @@
 //! The arguments are gone through once. A field says by its name what it holds,
 //! and [`words`] reads what is left, only when the call goes to somebody.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
+use base64::engine::general_purpose::STANDARD_NO_PAD;
+use base64::Engine;
 use serde_json::{Map, Value};
 
+use super::heard::mails::split_head;
 use super::{amounts, Address, AddressKind, Amount, Link, Parts};
-use crate::crew::approvals::{
-    action_key, is_api, is_api_path, mentions_payment, recipient_key, ARGUMENT_KEYS,
-};
+use crate::crew::approvals::{action_key, is_api, is_api_path, mentions_payment, ARGUMENT_KEYS};
 use crate::crew::tool_name::{
     deletes, holds, on_public_network, posts_as, posts_publicly, sends_message, split, word_parts,
     CONTROL_SERVERS, POST_MAKERS, READ_WORDS, SEND_WORDS,
 };
 
+use field::{is_place, Field};
+
+mod field;
 mod forms;
 pub(super) mod words;
 
@@ -27,109 +32,8 @@ const DEEPEST: usize = 32;
 /// Longer names of an action are words.
 const LONGEST_NAME: usize = 128;
 
-/// Fields for who gets it, whatever else the call says. They are compared as
-/// the words of a name, and one more "s" is the same.
-const TO: [&str; 11] = [
-    "attendee",
-    "bcc",
-    "cc",
-    "guest",
-    "invitee",
-    "kepada",
-    "participant",
-    "penerima",
-    "recipient",
-    "to",
-    "tujuan",
-];
-/// Fields for somebody. In a call that goes to nobody it is a record of them.
-const SOMEBODY: [&str; 9] = [
-    "contact", "email", "mail", "member", "msisdn", "nomor", "phone", "user", "whatsapp",
-];
-/// Fields that hold the id of a talk, and only sometimes an address.
-const TALKS: [&str; 5] = ["channel", "chat", "conversation", "group", "jid"];
-/// With one of these a field is about the sender, or no address at all:
-/// "reply_to", "email_body".
-const NOT_TO: [&str; 9] = [
-    "body", "from", "name", "reply", "sender", "source", "subject", "template", "type",
-];
-/// Fields for where answers go.
-const REPLY_TO: [&str; 6] = [
-    "replyto",
-    "replytoaddress",
-    "replytoaddresses",
-    "replytoemail",
-    "replytoemailaddress",
-    "replytoemails",
-];
-/// The address the user signs in with, and ids that look like a mail address.
-const PASSED_OVER: [&str; 3] = ["inreplyto", "references", "usergoogleemail"];
-/// What holds the address in an object for somebody: `{name, address}`.
-const INSIDE_TO: [&str; 7] = [
-    "address",
-    "addresses",
-    "id",
-    "ids",
-    "number",
-    "user",
-    "value",
-];
-/// What an object for somebody says of them besides where they are. What stands
-/// in it is no address of theirs.
-const ABOUT_THEM: [&str; 18] = [
-    "at",
-    "caption",
-    "comment",
-    "content",
-    "date",
-    "description",
-    "html",
-    "message",
-    "note",
-    "order",
-    "pesan",
-    "status",
-    "text",
-    "time",
-    "timestamp",
-    "title",
-    "topic",
-    "variable",
-];
-
-const ACCOUNTS: [&str; 4] = ["iban", "norek", "rek", "rekening"];
-/// "account" alone may be what somebody signs in to.
-const WITH_ACCOUNT: [&str; 11] = [
-    "bank",
-    "beneficiary",
-    "creditor",
-    "destination",
-    "no",
-    "nr",
-    "number",
-    "payee",
-    "recipient",
-    "to",
-    "virtual",
-];
-const AMOUNTS: [&str; 7] = [
-    "amount", "harga", "jumlah", "nominal", "price", "subtotal", "total",
-];
-/// "total_count" is no money.
-const NOT_AMOUNTS: [&str; 6] = ["count", "currency", "item", "page", "people", "type"];
-const FILES: [&str; 11] = [
-    "attachment",
-    "attachments",
-    "document",
-    "file",
-    "filename",
-    "filenames",
-    "filepath",
-    "filepaths",
-    "files",
-    "media",
-    "mediapath",
-];
+/// What holds the name in `{name, value}`.
+const NAMES: [&str; 4] = ["name", "key", "header", "field"];
 /// With one of these an object is a file.
 const FILE_NAMES: [&str; 6] = ["filename", "name", "filepath", "path", "file", "url"];
 /// The words of a message. With one of them a field for somebody is who gets it.
@@ -139,6 +43,8 @@ const MESSAGES: [&str; 4] = ["body", "message", "pesan", "subject"];
 const SHARES: [&str; 5] = ["collaborator", "grant", "invite", "permission", "share"];
 /// Words for sending, next to [`SEND_WORDS`].
 const PASSES_ON: [&str; 4] = ["forward", "kirim", "notify", "teruskan"];
+/// Words for sending on what somebody else wrote.
+const FORWARDS: [&str; 2] = ["forward", "teruskan"];
 /// Names of calls that go to nobody, next to those that read or delete.
 const GOES_NOWHERE: [&str; 4] = ["check", "revoke", "suggest", "unshare"];
 /// What only holds things. A call that adds to one sends nothing.
@@ -165,79 +71,9 @@ pub(super) fn of(tool_name: Option<&str>, arguments: &Value) -> Option<Parts> {
     };
     reader.read_entry("arguments", arguments, Field::Words, 0);
     let goes = reader.goes_to_somebody(tool_name);
-    goes.then(|| reader.finish(tool_name))
-}
-
-/// What a field holds.
-#[derive(Clone, Copy)]
-enum Field {
-    To {
-        /// Only what has an "@" in it is an address. Other text is an id.
-        by_id: bool,
-        /// By a name of [`TO`], not only of [`SOMEBODY`].
-        is_sure: bool,
-    },
-    /// In an object for who gets it, under a name that says nothing. An address
-    /// there gets it too.
-    InsideTo,
-    /// Who gets the answers to it.
-    ReplyTo,
-    Account,
-    Amount,
-    Files,
-    Words,
-    /// An id or something else that nobody reads.
-    Nothing,
-}
-
-impl Field {
-    /// The field `key` of an object that a field `outer` holds.
-    fn of(key: &str, outer: Self) -> Self {
-        let parts = word_parts(key);
-        let name = parts.concat();
-        let is = |names: &[&str]| names.contains(&name.as_str());
-        let has = |words: &[&str]| parts.iter().any(|part| holds(words, part));
-        let is_id = parts.last().is_some_and(|last| holds(&["id", "jid"], last));
-        let is_sure_outside = matches!(outer, Self::To { is_sure: true, .. } | Self::InsideTo);
-        match outer {
-            Self::To { .. } | Self::InsideTo if is(&INSIDE_TO) => {
-                let by_id = is_id || is(&["user"]);
-                return Self::To {
-                    by_id,
-                    is_sure: is_sure_outside,
-                };
-            }
-            Self::Account | Self::Amount if is(&["no", "nr", "number", "value"]) => return outer,
-            Self::ReplyTo if !is_id && !has(&NOT_TO) => return outer,
-            _ if is(&REPLY_TO) => return Self::ReplyTo,
-            _ => {}
-        }
-        let is_talk = has(&TALKS);
-        let is_shared = has(&["share", "shared"]) && has(&["with"]);
-        let is_to = is_talk || is_shared || has(&TO);
-        let is_somebody = is_to || recipient_key(key) || has(&SOMEBODY) || is(&["number"]);
-        if is(&PASSED_OVER) || (is_id && !is_somebody) {
-            return Self::Nothing;
-        }
-        let not_to = has(&NOT_TO);
-        let is_account = has(&["account", "acct"]) && (parts.len() == 1 || has(&WITH_ACCOUNT));
-        if (is_account || has(&ACCOUNTS)) && !is_id && !not_to {
-            Self::Account
-        } else if is(&FILES) {
-            Self::Files
-        } else if has(&AMOUNTS) && !has(&NOT_AMOUNTS) {
-            Self::Amount
-        } else if is_somebody && !not_to {
-            let by_id = is_id || is_talk || has(&["member", "user"]);
-            // `attendees: [{email}]`
-            let is_sure = is_to || is_sure_outside;
-            Self::To { by_id, is_sure }
-        } else if is_sure_outside && !not_to && !has(&ABOUT_THEM) {
-            Self::InsideTo
-        } else {
-            Self::Words
-        }
-    }
+    let sends = reader.sends(tool_name, goes);
+    let parts = (goes || sends).then(|| reader.finish(tool_name, sends))?;
+    (goes || !parts.to.is_empty()).then_some(parts)
 }
 
 /// Words and amounts, in the order of the call: in `{quantity, price}` the
@@ -263,6 +99,8 @@ struct Reader {
     /// keys, and those that are none. In a call that pays they are accounts.
     bare: HashSet<String>,
     no_phones: Vec<Address>,
+    /// They get it when the call sends: names, and whom an app is told in words.
+    named: Vec<Address>,
     /// How much text is in `left`, and how much was read for who gets it.
     words_read: usize,
     to_read: usize,
@@ -272,6 +110,9 @@ struct Reader {
     is_sure: bool,
     /// Somebody gets it whom the host cannot count, such as a channel.
     is_open: bool,
+    /// Something stands in a field for who gets it, or for another place.
+    has_to: bool,
+    has_place: bool,
 }
 
 impl Reader {
@@ -294,6 +135,12 @@ impl Reader {
             }
             self.has_message |= MESSAGES.contains(&name.as_str()) && !text.trim().is_empty();
         }
+        let is_said = match value {
+            Value::String(text) => !text.trim().is_empty(),
+            Value::Array(items) => !items.is_empty(),
+            _ => value.is_number(),
+        };
+        self.has_place |= is_said && is_place(key);
         self.read(value, Field::of(key, outer), depth);
     }
 
@@ -306,6 +153,8 @@ impl Reader {
             | (Field::Files, Value::String(_))
             | (_, Value::Null | Value::Bool(_)) => {}
             (Field::Files, Value::Object(map)) => self.read_file(map, depth),
+            (Field::Raw, Value::String(text)) => self.read_mail(&unpacked_mail(text), true, depth),
+            (Field::Headers, Value::String(text)) => self.read_mail(text, false, depth),
             (_, Value::Object(map)) => self.read_object(map, field, depth),
             (_, Value::Array(items)) => {
                 for item in items {
@@ -323,8 +172,15 @@ impl Reader {
     fn read_object(&mut self, map: &Map<String, Value>, field: Field, depth: usize) {
         // `{name, arguments}` is a call of the tool `name`.
         let is_call = ARGUMENT_KEYS.iter().any(|key| map.contains_key(*key));
+        // `{name, value}` is a field too.
+        let is_name = |key: &str| NAMES.iter().any(|name| key.eq_ignore_ascii_case(name));
+        let mut names = map.iter().filter(|(key, _)| is_name(key));
+        let pair = names.find_map(|(_, name)| Field::of_line(name.as_str()?));
         for (key, value) in map {
-            if action_key(key) || (is_call && key == "name") {
+            let pair = pair.filter(|_| key.eq_ignore_ascii_case("value"));
+            if let Some(field) = pair {
+                self.read(value, field, depth + 1);
+            } else if action_key(key) || (is_call && key == "name") {
                 self.read_name(key, value, depth + 1);
             } else {
                 self.read_entry(key, value, field, depth + 1);
@@ -364,14 +220,24 @@ impl Reader {
             }
         };
         match field {
-            Field::To { by_id, is_sure } => {
-                let is_found = self.read_to(text, by_id, is_sure);
-                self.is_open |= is_sure && !is_found && !text.trim().is_empty();
+            Field::To {
+                by_id,
+                is_sure,
+                by_name,
+            } => {
+                let is_found = self.read_to(text, by_id, is_sure, by_name);
+                let is_said = !text.trim().is_empty();
+                self.has_to |= is_said;
+                self.is_open |= is_sure && !is_found && is_said;
             }
             Field::InsideTo => {
-                self.read_to(text, false, true);
+                self.read_to(text, false, true, false);
             }
             Field::ReplyTo => self.read_reply_to(text),
+            Field::Told => {
+                self.read_told(text);
+                self.keep_words(text);
+            }
             Field::Account => match forms::account(text) {
                 Some(account) => self.add_account(account),
                 None => self.keep_words(text),
@@ -391,35 +257,20 @@ impl Reader {
     /// Every address in `text` gets it: "Sari <sari@shop.example>, 0812 1111
     /// 2222". Answers whether there is one. What else stands there is read as
     /// words.
-    fn read_to(&mut self, text: &str, by_id: bool, is_sure: bool) -> bool {
-        let all = &text[..forms::cut(text, MAX_TEXT - self.to_read)];
-        self.to_read += all.len();
-        let all = forms::clean(all);
+    fn read_to(&mut self, text: &str, by_id: bool, is_sure: bool, by_name: bool) -> bool {
+        let all = self.next_to(text);
         let mut entries = all.split([',', ';', '\n']);
         // Nobody has so long a name, but somebody may stand behind it.
         let is_long = entries.any(|entry| entry.split_whitespace().count() > 8);
-        let mut found = Vec::new();
-        let mut has_link = false;
-        let mut left = String::with_capacity(all.len());
-        for word in words::pieces(&all) {
-            let places = forms::places_of_to(word);
-            // The digits of an address or of the id of a group are no number.
-            let is_edge = |c: char| !c.is_alphanumeric();
-            let is_taken = !places.is_empty() || word.trim_matches(is_edge).contains('@');
-            left.push_str(if is_taken { "\n" } else { word });
-            for place in places {
-                match place {
-                    forms::Place::Person(person) => found.push(person),
-                    forms::Place::Link { .. } => has_link = true,
-                }
-            }
-        }
         let numbers = match (by_id, is_long && !is_sure) {
             (true, _) => forms::Numbers::NoIds,
             (_, true) => forms::Numbers::Clear,
             _ => forms::Numbers::All,
         };
-        found.extend(forms::phones(&left, numbers));
+        let forms::People {
+            all: found,
+            has_link,
+        } = forms::people(&all, Some(numbers));
         let is_found = !found.is_empty();
         if is_sure && !by_id {
             let is_bare =
@@ -429,6 +280,9 @@ impl Reader {
             if !is_found {
                 self.no_phones.extend(forms::account(&all));
             }
+        }
+        if by_name && !is_found {
+            self.named.extend(forms::names(&all));
         }
         for address in found {
             self.is_sure |= is_sure && (by_id || address.kind == AddressKind::Mail);
@@ -442,19 +296,52 @@ impl Reader {
         is_found
     }
 
-    fn read_reply_to(&mut self, text: &str) {
+    /// So much of `text` as is still read for who gets it.
+    fn next_to(&mut self, text: &str) -> String {
         let all = &text[..forms::cut(text, MAX_TEXT - self.to_read)];
         self.to_read += all.len();
-        let before = self.replies.len();
-        for word in words::pieces(&forms::clean(all)) {
-            for place in forms::places_of_to(word) {
-                if let forms::Place::Person(person) = place {
-                    self.replies.push(person);
+        forms::without_quotes(&forms::clean(all)).into_owned()
+    }
+
+    fn read_reply_to(&mut self, text: &str) {
+        let all = self.next_to(text);
+        let found = forms::people(&all, None).all;
+        if found.is_empty() {
+            self.keep_words(text);
+        }
+        self.replies.extend(found);
+    }
+
+    /// `text` says in words what an app is to do. Whoever it names gets it.
+    fn read_told(&mut self, text: &str) {
+        let all = self.next_to(text);
+        let mut found = forms::people(&all, Some(forms::Numbers::Clear)).all;
+        // Beside a mail address a number is what the mail says.
+        if found.iter().any(|one| one.kind == AddressKind::Mail) {
+            found.retain(|one| one.kind == AddressKind::Mail);
+        }
+        self.named.extend(found);
+    }
+
+    /// The lines of the head of a mail, and what follows them. Whoever stands in
+    /// a whole mail without a line for who gets it may get it.
+    fn read_mail(&mut self, text: &str, is_whole: bool, depth: usize) {
+        let mut says_who = false;
+        if let Some((head, rest)) = split_head(text) {
+            for (name, value) in head {
+                says_who |= matches!(Field::of_line(name), Some(Field::To { .. }));
+                // Whoever gets a mail sees no other line than these.
+                let is_words = matches!(Field::of(name, Field::Words), Field::Words);
+                if !is_whole || !is_words || name.eq_ignore_ascii_case("subject") {
+                    self.read_entry(name, &Value::String(value), Field::Words, depth + 1);
                 }
             }
-        }
-        if self.replies.len() == before {
+            self.keep_words(rest);
+        } else {
             self.keep_words(text);
+        }
+        if is_whole && !says_who {
+            self.read_told(text);
         }
     }
 
@@ -517,13 +404,8 @@ impl Reader {
         if says.iter().all(|name| goes_nowhere(name)) {
             return false;
         }
-        // On a public network the action says what a tool for everything does.
-        let by_tool = names.is_empty() || !on_public_network(tool_name);
-        let posts = (by_tool && posts_publicly(tool_name))
-            || names.iter().any(|name| posts_as(name, tool_name));
-        let sends = sends_message(tool_name) || names.iter().any(|name| sends_message(name));
-        if posts
-            || sends
+        if self.posts(tool_name)
+            || self.has_message_name(tool_name)
             || self
                 .all_names(tool)
                 .any(|name| shares(name) || is_payment(name))
@@ -535,16 +417,58 @@ impl Reader {
         (self.is_sure || has_somebody) && !says.iter().any(is_record)
     }
 
+    fn posts(&self, tool_name: &str) -> bool {
+        // On a public network the action says what a tool for everything does.
+        let by_tool = self.names.is_empty() || !on_public_network(tool_name);
+        let mut names = self.names.iter();
+        (by_tool && posts_publicly(tool_name)) || names.any(|name| posts_as(name, tool_name))
+    }
+
+    fn has_message_name(&self, tool_name: &str) -> bool {
+        sends_message(tool_name) || self.names.iter().any(|name| sends_message(name))
+    }
+
+    /// Whether the call sends something to those it names, by its own name.
+    /// `goes` says whether it goes to somebody at all.
+    fn sends(&self, tool_name: &str, goes: bool) -> bool {
+        let said = self.names.iter().map(String::as_str);
+        let mut names = std::iter::once(split(tool_name).1).chain(said);
+        let is_sent = |name: &str| sends_by_name(name) || (goes && shares(name));
+        !is_control(tool_name)
+            && !self.posts(tool_name)
+            && (names.any(is_sent) || (goes && self.has_message_name(tool_name)))
+    }
+
+    /// Whether whoever stands in the words gets it: it is a message, and no
+    /// field says where it goes. The id of a mail that is passed on does not.
+    fn goes_by_words(&self, tool_name: &str) -> bool {
+        let passes_on = |name: &str| {
+            let parts = word_parts(name);
+            parts.iter().any(|word| holds(&FORWARDS, word))
+        };
+        let passes_on = self.all_names(split(tool_name).1).any(passes_on);
+        let is_message = passes_on || self.has_message_name(tool_name);
+        let has_place = self.has_place && !passes_on;
+        is_message && self.parts.to.is_empty() && !self.has_to && !has_place
+    }
+
     fn all_names<'a>(&'a self, tool: &'a str) -> impl Iterator<Item = &'a str> {
         let said = self.names.iter().chain(&self.paths);
         std::iter::once(tool).chain(said.map(String::as_str))
     }
 
-    fn finish(mut self, tool_name: &str) -> Parts {
+    fn finish(mut self, tool_name: &str, sends: bool) -> Parts {
         let pays = self.all_names(split(tool_name).1).any(moves_money_out);
         if pays {
             self.take_payees();
         }
+        let named = std::mem::take(&mut self.named);
+        for address in named.into_iter().filter(|_| sends) {
+            if self.seen.is_new(&address) {
+                self.parts.to.push(address);
+            }
+        }
+        let by_words = sends && !pays && self.goes_by_words(tool_name);
         // They are read as a link is: it does not go there, but what comes back
         // does.
         for goes_to in std::mem::take(&mut self.replies) {
@@ -573,7 +497,12 @@ impl Reader {
             for person in found.people {
                 // Who gets it was there first.
                 if self.seen.is_new(&person) {
-                    self.parts.mentioned.push(person);
+                    let place = if by_words {
+                        &mut self.parts.to
+                    } else {
+                        &mut self.parts.mentioned
+                    };
+                    place.push(person);
                 }
             }
             self.parts.amounts.extend(found.amounts);
@@ -599,6 +528,25 @@ fn unpacked(text: &str) -> Option<Value> {
     let is_json = text.len() <= MAX_TEXT && text.trim_start().starts_with(['{', '[']);
     let value = is_json.then(|| serde_json::from_str::<Value>(text).ok());
     value.flatten()
+}
+
+/// A whole mail as text. Some apps want it in base64.
+fn unpacked_mail(text: &str) -> Cow<'_, str> {
+    let is_packed = |c: char| c.is_ascii_alphanumeric() || " \r\n+/-_=".contains(c);
+    if !text.chars().all(is_packed) {
+        return Cow::Borrowed(text);
+    }
+    let signs = text.chars().filter_map(|c| match c {
+        ' ' | '\r' | '\n' | '=' => None,
+        '-' => Some('+'),
+        '_' => Some('/'),
+        c => Some(c),
+    });
+    // Its limit is a whole number of the groups of four that make three bytes.
+    let packed: String = signs.take(MAX_TEXT).collect();
+    let unpacked = STANDARD_NO_PAD.decode(packed).ok();
+    let mail = unpacked.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    mail.map_or(Cow::Borrowed(text), Cow::Owned)
 }
 
 /// Whether a call of this name only looks at something or takes it away.
@@ -698,3 +646,6 @@ impl Seen {
 #[cfg(test)]
 #[path = "parts_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "parts_to_tests.rs"]
+mod to_tests;

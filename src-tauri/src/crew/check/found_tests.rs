@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 use serde_json::{json, Value};
 
+use super::says::look_first;
 use super::{Finding, FindingAbout, FindingKind, Found};
 use crate::crew::requests::{ApprovalRequest, RequestStore};
 
@@ -66,6 +67,33 @@ fn a_waiting_request_shows_what_was_found_until_it_is_answered() {
     }
     // A caller that outlives the wait does not keep the words.
     assert_eq!(store.pending("waiting").unwrap().found, Found::default());
+}
+
+/// The host does not have what the call was asked with. So the request says so,
+/// and a yes needs a screen that shows it.
+#[test]
+fn a_request_that_the_host_cannot_read_says_so_and_needs_a_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RequestStore::open(dir.path());
+    let unread = ApprovalRequest {
+        found: Found::unread(),
+        ..request("unread")
+    };
+    store.insert(unread).unwrap();
+    assert!(store.needs_screen("unread"));
+
+    let entry = shown(&store, "unread");
+    let says = "Troupe couldn't read what is in this. Read it before you answer.";
+    let finding = json!({"kind": "unread", "about": "all", "says": says});
+    assert_eq!(entry["findings"], json!([finding]));
+    assert_eq!(entry["needsScreen"], true);
+    // There is nothing to ask the member for.
+    assert_ne!(entry["canCheck"], true);
+
+    let found = Found::unread();
+    let first = &found.findings[0];
+    let pushed = look_first("Mia", None, first.kind, first.about);
+    assert_eq!(pushed, "Mia wants to send something. Check this first.");
 }
 
 #[test]

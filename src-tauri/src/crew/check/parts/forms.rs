@@ -1,7 +1,9 @@
 //! One address as somebody wrote it, in the form in which it is compared.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
+use super::words::pieces;
 use crate::crew::addresses::{addresses, is_unseen};
 use crate::crew::check::{alike, Address, AddressKind, Link};
 
@@ -24,10 +26,21 @@ const FILE_ENDINGS: [&str; 5] = ["mov", "py", "rs", "sh", "zip"];
 /// Endings that no site has. Tests are written with them.
 const TEST_ENDINGS: [&str; 2] = [".example", ".test"];
 
+/// How often a link in a link may be packed as "%3A%2F%2F".
+const MOST_PACKED: usize = 3;
+/// More of an address that is not read is not shown, in bytes.
+const LONGEST_SHOWN: usize = 100;
+/// A field with more than so many names has a text.
+const MOST_NAMES: usize = 20;
+/// What a field has in it when nobody gets it.
+const NOBODY: [&str; 7] = ["false", "n/a", "nil", "none", "null", "true", "undefined"];
+
 /// What stands in one word.
 pub(super) enum Place {
     /// A mail address or the number of a chat.
     Person(Address),
+    /// The id of a group, a channel or a room, or of somebody in one app.
+    Id,
     Link {
         link: Link,
         /// The site of `link.goes_to`, also when that is a phone.
@@ -66,6 +79,51 @@ pub(super) fn digits(text: &str) -> String {
 /// The people and links in `word`, in their order. The caller cleaned it, and
 /// it is short: each place is looked up in it.
 pub(super) fn places(word: &str) -> Vec<Place> {
+    let mut places = places_outside(word);
+    let inner = |place: &Place| match place {
+        Place::Link { whole, .. } => carried(whole),
+        Place::Person(_) | Place::Id => Vec::new(),
+    };
+    let inner: Vec<Place> = places.iter().flat_map(inner).collect();
+    places.extend(inner);
+    places
+}
+
+/// The links in the link `whole`, which stands there without its "https://". It
+/// may lead on to them: "google.com/url?q=https://shop.example".
+fn carried(whole: &str) -> Vec<Place> {
+    let mut whole = Cow::Borrowed(whole);
+    for _ in 0..MOST_PACKED {
+        if whole.contains('%') {
+            whole = Cow::Owned(without_percent(&whole));
+        }
+    }
+    let ends = |c: char| c.is_whitespace() || matches!(c, '"' | '<' | '>');
+    let links = whole.split("://").skip(1);
+    let links = links.filter_map(|link| link.split(ends).next());
+    let places = links.flat_map(|link| places_outside(&format!("https://{link}")));
+    let is_link = |place: &Place| matches!(place, Place::Link { .. });
+    places.filter(is_link).collect()
+}
+
+/// `text` with the signs that "%3A" and the like stand for.
+fn without_percent(text: &str) -> String {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('%') {
+        bytes.extend(before.bytes());
+        let sign = after.get(..2).filter(|sign| !sign.starts_with('+'));
+        let sign = sign.and_then(|sign| u8::from_str_radix(sign, 16).ok());
+        bytes.push(sign.unwrap_or(b'%'));
+        rest = if sign.is_some() { &after[2..] } else { after };
+    }
+    bytes.extend(rest.bytes());
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// Without the links that another one carries.
+fn places_outside(word: &str) -> Vec<Place> {
+    let word: &str = &without_device(word);
     let lower = word.to_lowercase();
     // `addresses` writes everything small and leaves out "www.".
     let written = |found: &str| {
@@ -85,7 +143,7 @@ pub(super) fn places(word: &str) -> Vec<Place> {
         let is_mail = authority.contains('@') && !has_scheme;
         if is_mail {
             let key = authority.split(':').next().unwrap_or(authority);
-            places.extend(person(key, &written(key)).map(Place::Person));
+            places.extend(person(key, &written(key)));
         }
         let is_marked = has_scheme || lower.contains("www.");
         // "@kopi.arunika" is somebody's name in an app.
@@ -102,7 +160,7 @@ pub(super) fn places(word: &str) -> Vec<Place> {
         // "mailto:sari@shop.example?cc=budi@shop.example".
         let whole = written(found);
         let rest = whole.split(['/', '?', '#']).skip(1);
-        places.extend(rest.flat_map(self::places));
+        places.extend(rest.flat_map(places_outside));
     }
     places
 }
@@ -127,25 +185,87 @@ fn reads_as_site(found: &str) -> bool {
     is_real || TEST_ENDINGS.iter().any(|ending| name.ends_with(ending))
 }
 
-/// `key` is a mail address or the id of a chat. Nobody for the id of a group.
-fn person(key: &str, shown: &str) -> Option<Address> {
+/// `key` is a mail address or the id of a chat.
+fn person(key: &str, shown: &str) -> Option<Place> {
     let (who, host) = key.rsplit_once('@')?;
     if PHONE_HOSTS.contains(&host) {
-        return phone(who);
+        return phone(who).map(Place::Person);
     }
     if ID_HOSTS.contains(&host) {
-        return None;
+        return Some(Place::Id);
     }
     let (who, host) = shown.rsplit_once('@')?;
-    Some(Address {
+    Some(Place::Person(Address {
         kind: AddressKind::Mail,
         key: key.to_string(),
         shown: format!("{who}@{}", alike::shown_host(host)),
-    })
+    }))
+}
+
+/// `word` without the device in the number of a chat:
+/// "6287855551212:12@s.whatsapp.net" and "6287855551212.0:12@…".
+fn without_device(word: &str) -> Cow<'_, str> {
+    let Some((front, host)) = word.rsplit_once('@') else {
+        return Cow::Borrowed(word);
+    };
+    let is_edge = |c: char| !c.is_alphanumeric();
+    let host = host.trim_end_matches(is_edge).to_ascii_lowercase();
+    let is_device = |c: char| c.is_ascii_digit() || matches!(c, '.' | ':' | '_');
+    let run = &front[front.trim_end_matches(is_device).len()..];
+    let begin = front.len() - run.trim_start_matches(['.', ':', '_']).len();
+    let length = front[begin..].bytes().take_while(u8::is_ascii_digit);
+    let end = begin + length.count();
+    if !PHONE_HOSTS.contains(&host.as_str()) || end - begin < 8 || end == front.len() {
+        return Cow::Borrowed(word);
+    }
+    Cow::Owned(format!("{}{}", &word[..end], &word[front.len()..]))
+}
+
+/// `text` without the quotes around the name in a mail address:
+/// `"orders"@shop.example`. A name that needs them stays as it is.
+pub(super) fn without_quotes(text: &str) -> Cow<'_, str> {
+    if !text.contains("\"@") {
+        return Cow::Borrowed(text);
+    }
+    let parts: Vec<&str> = text.split('"').collect();
+    let is_plain = |c: char| c.is_alphanumeric() || "!#$%&'*+-/=?^_`{|}~.".contains(c);
+    let mut left = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(part) = parts.get(at) {
+        let name = parts.get(at + 1).filter(|name| {
+            let is_name = !name.is_empty() && name.chars().all(is_plain);
+            is_name && !part.ends_with('\\')
+        });
+        let is_named = parts.get(at + 2).is_some_and(|next| next.starts_with('@'));
+        left.push_str(part);
+        if let Some(name) = name.filter(|_| is_named) {
+            left.push_str(name);
+            // What follows the second quote comes next.
+            at += 2;
+            continue;
+        }
+        at += 1;
+        if at < parts.len() {
+            left.push('"');
+        }
+    }
+    Cow::Owned(left)
+}
+
+/// Whether more than `found` stand before an "@" in `word`. An app may know who
+/// `(orders)@shop.example` is.
+fn has_more(word: &str, found: usize) -> bool {
+    let mut has_name = false;
+    let mut names = 0;
+    for sign in word.chars() {
+        names += usize::from(sign == '@' && has_name);
+        has_name = sign != '@' && (has_name || sign.is_alphanumeric());
+    }
+    names > found
 }
 
 /// What stands in `word` of a field for who gets it.
-pub(super) fn places_of_to(word: &str) -> Vec<Place> {
+fn places_of_to(word: &str) -> Vec<Place> {
     let mut places = places(word);
     let has_link = places
         .iter()
@@ -157,7 +277,7 @@ pub(super) fn places_of_to(word: &str) -> Vec<Place> {
     }
     let whole = |place: Place| match place {
         Place::Person(person) => Place::Person(with_front(word, person)),
-        link => link,
+        other => other,
     };
     places.into_iter().map(whole).collect()
 }
@@ -184,6 +304,77 @@ fn with_front(word: &str, person: Address) -> Address {
         shown: format!("{front}{}", person.shown),
         ..person
     }
+}
+
+/// Everybody in a field for who gets it, and what else stands there.
+#[derive(Default)]
+pub(super) struct People {
+    pub(super) all: Vec<Address>,
+    pub(super) has_link: bool,
+}
+
+/// Who gets it by `text`, with the phone numbers that are `numbers`. Of a name
+/// before an "@" that is not read, the whole word is somebody: only the app
+/// knows who that is.
+pub(super) fn people(text: &str, numbers: Option<Numbers>) -> People {
+    let mut people = People::default();
+    let mut left = String::with_capacity(text.len());
+    for word in pieces(text) {
+        let places = places_of_to(word);
+        // The digits of an address or of the id of a group are no number.
+        let is_edge = |c: char| !c.is_alphanumeric();
+        let is_taken = !places.is_empty() || word.trim_matches(is_edge).contains('@');
+        left.push_str(if is_taken { "\n" } else { word });
+        let is_link = |place: &Place| matches!(place, Place::Link { .. });
+        let read = places.iter().filter(|place| !is_link(place)).count();
+        people.has_link |= read < places.len();
+        people
+            .all
+            .extend(places.into_iter().filter_map(|place| match place {
+                Place::Person(person) => Some(person),
+                Place::Link { .. } | Place::Id => None,
+            }));
+        if !word.contains("://") && has_more(word, read) {
+            let is_around = |c: char| c.is_whitespace() || matches!(c, ',' | ';' | '<' | '>');
+            people.all.push(as_written(word.trim_matches(is_around)));
+        }
+    }
+    let numbers = numbers.map(|numbers| phones(&left, numbers));
+    people.all.extend(numbers.into_iter().flatten());
+    people
+}
+
+/// Somebody of whom the host can only say what stands there.
+fn as_written(text: &str) -> Address {
+    let end = cut(text, LONGEST_SHOWN);
+    let more = if end < text.len() { "…" } else { "" };
+    Address {
+        kind: AddressKind::Mail,
+        key: text.to_lowercase(),
+        shown: format!("{}{more}", &text[..end]),
+    }
+}
+
+/// The names in a field for who gets it that has nothing else: "Sari, Budi".
+/// Nobody for the id of a channel or a user, such as "#shop" and "U1234567890".
+pub(super) fn names(text: &str) -> Vec<Address> {
+    let mut entries: Vec<&str> = text.split([',', ';', '\n']).collect();
+    if entries.len() > MOST_NAMES {
+        entries = vec![text];
+    }
+    let is_around = |c: char| !c.is_alphanumeric() && !matches!(c, '@' | '#');
+    let entries = entries.into_iter().map(|one| one.trim_matches(is_around));
+    let is_name = |one: &&str| {
+        let is_id = !one.contains(char::is_whitespace)
+            && !one.starts_with('@')
+            && (one.starts_with('#') || one.contains(char::is_numeric));
+        one.contains(char::is_alphabetic)
+            && !is_id
+            && !NOBODY.contains(&one.to_lowercase().as_str())
+            && account(one).is_none()
+            && pieces(one).all(|word| places_of_to(word).is_empty())
+    };
+    entries.filter(is_name).map(as_written).collect()
 }
 
 /// `found` is a whole web address, and `authority` its part before the path.
@@ -277,7 +468,7 @@ pub(super) enum Numbers {
 
 /// The phone numbers in a field for who gets it, also with a name beside them:
 /// "Budi 0878 5555 1212".
-pub(super) fn phones(text: &str, numbers: Numbers) -> Vec<Address> {
+fn phones(text: &str, numbers: Numbers) -> Vec<Address> {
     let is_letter = |c: Option<char>| c.is_some_and(char::is_alphabetic);
     let is_joint = |c: char| c.is_ascii_digit() || c == '-';
     let mut found = Vec::new();
@@ -318,7 +509,7 @@ pub(super) fn phones(text: &str, numbers: Numbers) -> Vec<Address> {
 }
 
 /// "20261229", as a report has it in its field "to".
-fn is_short_date(text: &str) -> bool {
+pub(super) fn is_short_date(text: &str) -> bool {
     let part = |range: Range<usize>| text.get(range).and_then(|part| part.parse::<u32>().ok());
     text.len() == 8
         && part(0..4).is_some_and(|year| (1900..2100).contains(&year))

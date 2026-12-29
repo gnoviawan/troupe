@@ -49,11 +49,13 @@ fn says(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.contains(words)))
 }
 
-/// The words between the edges of the element with this key, with where each stands.
+/// The words that show between the edges of the element with this key, with where each stands. A
+/// talk that is longer than its place has more of them above it, which nobody sees.
 fn words_in(rt: &Runtime<State>, key: &str) -> Vec<(String, [f32; 4])> {
     let [x, y, w, h] = rect(rt, key);
     let inside = |r: &[f32; 4]| r[0] + r[2] / 2.0 >= x && r[0] + r[2] / 2.0 <= x + w && r[1] >= y - 0.5 && r[1] + r[3] <= y + h + 0.5;
-    let all = rt.elements().into_iter().filter(|e| !e.exiting && inside(&e.rect));
+    let shows = |r: &[f32; 4]| r[2] > 0.0 && r[3] > 0.0;
+    let all = rt.elements().into_iter().filter(|e| !e.exiting && shows(&e.visible) && inside(&e.rect));
     all.filter_map(|e| Some((e.text.as_deref()?.to_owned(), e.rect))).collect()
 }
 

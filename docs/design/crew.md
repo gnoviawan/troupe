@@ -174,7 +174,7 @@ A request to approve is one card (`crew/approval_card.rs`, `crew/approval_conten
 - Three lines at most, then "2 more to check", which opens the rest in place and then is gone. The buttons may move with it, so the 0.4 s begin again. What the host only counted (`moreFindings`) is said in a quiet line.
 - The finding is the reason, so nothing says it twice: no "Always asks" mark, no switch and no sentence for `check_first`. "This can move money. Troupe can't undo it." stays, because it is something else.
 - While Edit is open the line stays. When it is about who gets it, the field has "This changes the words, not who gets it." under it.
-- A row on Today says what to look at first behind its title, on a phone under it: "Check who gets it", "Check the amount", "Check the link", "Check the account number", or "Check the address" for one in the words that is almost a known one. A notification has the same words: "Mia wants to send something. Check who gets it." It names no address and no amount, and only Reject.
+- A row on Today says what to look at first behind its title, on a phone under it: "Check who gets it", "Check the amount", "Check the link", "Check the account number", or "Check the address" for one in the words that is almost a known one. For a request that the host could not read it is "Check this first". A notification has the same words: "Mia wants to send something. Check who gets it." It names no address and no amount, and only Reject.
 - The chat's own prompt, for answers the card has no button for, has the lines over it.
 
 The host writes the sentences (`src-tauri/src/crew/check/says.rs`). Each says what the host saw, and no more:
@@ -194,9 +194,11 @@ The host writes the sentences (`src-tauri/src/crew/check/says.rs`). Each says wh
 | A new address, a new link | "New here: jual@biji.example.", "New here: a link to pay.arunika-kopi.example." |
 | A new address that answers go to | "New here: answers go to jual@biji.example." |
 | A short link | "bit.ly/3kopi is a short link. It hides where it goes." |
+| The host no longer has what is in the request | "Troupe couldn't read what is in this. Read it before you answer." |
 
 - A new address and an account say where they stood: "It stood in a mail Mia read.", "on a page", "in something", or "Troupe didn't see where Mia got it." When the host has not heard the whole chat it says neither, because it can't tell. An amount that the teammate read reads "the Rp 204.000 Mia read".
 - Three new addresses or more are one line, for who gets it and for links apart: "12 addresses are new here, such as a@x.example and b@y.example. They stood in something Mia read." It says "phone numbers" or "links" when all are that, and leaves out where they stood when some stood nowhere. Two stand for themselves. Whatever is almost a known one has its own line and is never only counted.
+- A name alone, and an address that the host can't read, stand there as the request has them: "New here: Bu Sinta."
 - What may be a secret is not repeated: "A number in it is new here.", "An address in it is new here."
 - One line is enough for a request that goes elsewhere than the person wrote, whoever else gets it.
 

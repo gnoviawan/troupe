@@ -97,6 +97,16 @@ fn finding(strange: &Strange, who: &str) -> Option<Finding> {
     })
 }
 
+/// Of a request that the host has no longer, so that it can say nothing of it.
+pub(super) fn unread() -> Finding {
+    Finding {
+        kind: FindingKind::Unread,
+        about: FindingAbout::All,
+        value: None,
+        says: "Troupe couldn't read what is in this. Read it before you answer.".to_string(),
+    }
+}
+
 /// `value` is what `says` names, so it is left out with it.
 fn told(kind: FindingKind, about: FindingAbout, value: &str, says: String) -> Finding {
     Finding {
@@ -133,6 +143,7 @@ pub(super) fn look_first(
         (_, FindingAbout::Amount) => "the amount",
         (FindingKind::Alike, FindingAbout::Words) => "the address",
         (_, FindingAbout::Words) => "the link",
+        (_, FindingAbout::All) => "this first",
     };
     format!("{who} wants to {does} something. Check {check}.")
 }
