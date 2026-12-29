@@ -173,6 +173,7 @@ crew-first-ai-other
 crew-first-ai-why
 crew-first-apps
 crew-first-apps-empty
+crew-first-apps-waiting
 crew-first-chat
 crew-first-hiring
 crew-first-meet

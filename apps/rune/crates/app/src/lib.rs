@@ -234,6 +234,8 @@ mod crew_fidelity_tests;
 #[cfg(test)]
 mod crew_notices_tests;
 #[cfg(test)]
+mod crew_first_look_tests;
+#[cfg(test)]
 mod crew_first_run_tests;
 #[cfg(test)]
 mod crew_groups_tests;
@@ -1890,6 +1892,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-first-refused-all", crew::refused_all_scene),
             ("crew-first-apps", crew::apps_step_scene),
             ("crew-first-apps-empty", crew::first_apps_empty_scene),
+            ("crew-first-apps-waiting", crew::apps_waiting_scene),
             ("crew-zero", crew::zero_scene),
             ("crew-apps", crew::apps_scene),
             ("crew-apps-all", crew::apps_all_scene),

@@ -173,6 +173,15 @@ pub fn apps_step_scene(s: &mut State) {
     acp.mcp_probe_status.insert("sheets".into(), json!("connected"));
 }
 
+/// `--scene crew-first-apps-waiting`: one sign-in is open in the browser, another one did not work.
+pub fn apps_waiting_scene(s: &mut State) {
+    apps_step_scene(s);
+    let acp = &mut s.session.chat.acp;
+    acp.mcp_oauth_connecting.insert("chat".into(), json!(true));
+    acp.mcp_probe_status.insert("sheets".into(), json!("authRequired"));
+    s.mcp_ui.sign_in_errors.insert("sheets".into(), "Sign-in was cancelled or denied by the authorization server.".into());
+}
+
 pub fn first_apps_empty_scene(s: &mut State) {
     first_run(s);
     s.crew
