@@ -35,6 +35,9 @@ pub struct Live {
     /// Chats whose turn just ended, and when the frame clock first saw it (none until the next
     /// tick). A Crew face stays happy for `model::crew_face::DONE_SECS` after.
     pub turn_ended: BTreeMap<String, Option<f64>>,
+    /// When this window saw the last answer of each chat end (epoch ms). The chat list is told of a
+    /// chat when a turn begins, and Code goes by that order.
+    pub answered_at: BTreeMap<String, i64>,
 }
 
 /// `ProjectRowStatus`, plus the first needs-you chat the count opens.
@@ -74,6 +77,9 @@ impl State {
             } else if let Some(id) = id
                 && model::crew_face::turn_ended(before.as_ref(), activity.get(&id))
             {
+                if before.is_some_and(|before| before.busy) {
+                    self.rail.live.answered_at.insert(id.clone(), crate::ids::now_ms() as i64);
+                }
                 self.rail.live.turn_ended.insert(id, None);
             }
         }
