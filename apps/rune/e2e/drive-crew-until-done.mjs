@@ -450,7 +450,7 @@ async function skills() {
     await clickElement(await pollStill('Give to a teammate', give, 10_000))
     await pollStill('Bo in the list', { key: 'crew-skill-give-to-bo' }, 10_000)
     await clickKey('crew-skill-give-to-bo')
-    const who = await snapSettled('skill-give')
+    const who = await snapStill('skill-give')
     await clickKey('crew-skill-give-go')
     await poll('that Bo has it', { contains: 'Bo has it too.' }, 20_000)
     const has = await snapSettled('skill-given')
