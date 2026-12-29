@@ -392,7 +392,7 @@ pub use works_halt_scenes::{
     until_stopped_scene, until_stuck_scene, until_waits_scene,
 };
 #[cfg(test)]
-pub(crate) use works_halt_scenes::still as until_still;
+pub(crate) use works_halt_scenes::{fourth as until_fourth, still as until_still};
 mod works_halts;
 mod works_rounds;
 pub(crate) use works_rounds::chat_folds;

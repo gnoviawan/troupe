@@ -24,14 +24,23 @@ fn four() -> Vec<Value> {
     parts
 }
 
+/// The host's words that begin round `n`.
+fn opening(n: i64) -> (String, &'static str, String, i64) {
+    let at = crate::ids::now_ms() as i64 - (8 - 2 * n) * MINUTE;
+    (format!("turn:crew-r{n}"), "user", format!("Round {n} of 10: Five suppliers for Gayo beans"), at)
+}
+
 /// The host's words that began each round, and what Bima answered.
 fn said(s: &mut State) {
-    let now = crate::ids::now_ms() as i64;
     let rows = ROUNDS.iter().zip(1..).flat_map(|(words, n)| {
-        let at = now - (8 - 2 * n) * MINUTE;
-        let opening = format!("Round {n} of 10: Five suppliers for Gayo beans");
-        [(format!("turn:crew-r{n}"), "user", opening, at), (format!("b{n}"), "agent", (*words).to_owned(), at + MINUTE)]
+        let opening = opening(n);
+        let at = opening.3 + MINUTE;
+        [opening, (format!("b{n}"), "agent", (*words).to_owned(), at)]
     });
+    writes(s, rows);
+}
+
+fn writes(s: &mut State, rows: impl Iterator<Item = (String, &'static str, String, i64)>) {
     let messages = rows.map(|(id, role, words, at)| {
         let row = json!({"id": id, "role": role, "blocks": [{"type": "text", "text": words}], "streaming": false, "timestamp": at});
         serde_json::from_value(row).expect("scene message")
@@ -124,9 +133,20 @@ pub fn until_stopped_scene(s: &mut State) {
     stands(s, &json!({"state": "ended", "why": "stopped", "answers": ["go_on"]}));
 }
 
-/// `--scene crew-until-rounds`: three rounds are over. The first two stand behind their row.
+/// The job while its fourth round runs, but for `fields`.
+pub(crate) fn fourth(fields: &Value) -> Value {
+    let mut out = at_work(&json!({"rev": 10, "rounds": 4, "parts": four(), "roundTurns": ["crew-r1", "crew-r2", "crew-r3", "crew-r4"]}));
+    out.as_object_mut().expect("a job").extend(fields.as_object().expect("fields").clone());
+    out
+}
+
+/// `--scene crew-until-rounds`: three rounds are over and the fourth runs. The first two stand
+/// behind their row.
 pub fn until_rounds_scene(s: &mut State) {
-    stands(s, &json!({"state": "working", "answers": ["stop"]}));
+    talk(s, true);
+    said(s);
+    writes(s, [opening(4)].into_iter());
+    works(s, &[fourth(&json!({}))]);
 }
 
 /// `--scene crew-until-rounds-open`
@@ -157,6 +177,10 @@ pub fn group_until_rounds_scene(s: &mut State) {
         "title": "Raka asks the shops on Instagram", "text": "Two of them answered me with a price.",
     });
     entries.push(turn(6, "t-raka", "Raka", &asked));
-    show(s, &entries, 0);
-    works(s, &[still(&json!({"state": "working", "answers": ["stop"], "groupId": "shop-team", "turnId": "crew-t-bima"}))]);
+    let runs = json!({
+        "cause": "replies", "fromTurnId": "r3", "fromMemberId": "bima", "fromMemberName": "Bima", "state": "running", "finishedAt": null,
+    });
+    entries.push(turn(7, "r4", "Bima", &runs));
+    show(s, &entries, 1);
+    works(s, &[fourth(&json!({"groupId": "shop-team", "turnId": "crew-t-bima"}))]);
 }

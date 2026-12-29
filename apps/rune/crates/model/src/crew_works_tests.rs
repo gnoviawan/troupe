@@ -279,8 +279,8 @@ fn the_last_answer_there_is_never_stands_behind_the_row() {
     };
     assert_eq!(of(json!({"phase": "round"})), ["r1"], "the third has said nothing yet");
     assert_eq!(of(json!({"phase": "needs_you"})), ["r1"]);
-    assert_eq!(of(json!({"phase": null})), ["r1", "r2"], "between two rounds");
-    assert_eq!(of(json!({"phase": "free_place"})), ["r1", "r2"]);
+    assert_eq!(of(json!({"phase": null})), ["r1"], "the third may be queued and nobody said so");
+    assert_eq!(of(json!({"phase": "free_place"})), ["r1"], "the third waits for its turn");
     assert_eq!(of(json!({"state": "halted", "why": "stuck"})), ["r1", "r2"]);
     assert_eq!(of(json!({"state": "ended", "why": "done"})), ["r1", "r2"]);
     assert!(of(json!({"phase": "round", "roundTurns": ["r1", "r2"]})).is_empty());

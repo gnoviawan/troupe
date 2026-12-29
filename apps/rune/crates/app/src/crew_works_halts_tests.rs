@@ -4,9 +4,9 @@
 use client::ws::Output;
 use rune::Runtime;
 use serde_json::{Value, json};
-use troupe_protocol::ws::{DeviceAccess, WsWatchName};
+use troupe_protocol::ws::{CrewWorkPhase, DeviceAccess, WsWatchName};
 
-use crate::crew::{until_at_end, until_at_work, until_job, until_still};
+use crate::crew::{until_at_end, until_at_work, until_fourth, until_job, until_still};
 use crate::crew_groups_tests::{live, says, tells, update};
 use crate::crew_rooms_tests::{rest, update_in_place};
 use crate::crew_works_tests::{CARD, DESKTOP, GO, PHONE, SMALL_PHONE, STOP, asked, drawn, hears, place, rect, with, within};
@@ -165,7 +165,7 @@ fn the_rows_and_stop_keep_their_places_all_the_way_and_no_line_is_blank() {
 
 /// Bima's chat with so much after the job that its card is far above the end.
 fn long_talk(s: &mut State) {
-    crew::until_rounds_scene(s);
+    crew::until_stopped_scene(s);
     let now = crate::ids::now_ms() as i64;
     let messages = s.session.chat.acp.messages.get_mut(CHAT).expect("the chat");
     for n in 0..40 {
@@ -240,6 +240,23 @@ fn the_earlier_rounds_take_no_room_until_they_are_opened() {
         let (card, last) = (rect(&rt, CARD), rect(&rt, "crew-said-b3"));
         let gap = last[1] - card[1] - card[3];
         assert!((0.0..=24.0).contains(&gap), "{gap} between the card and the last answer at {size:?}");
+    }
+}
+
+/// The host names a round when it queues it, long before it says anything.
+#[test]
+fn the_newest_answer_stays_while_the_next_round_waits_for_its_turn() {
+    for size in [DESKTOP, PHONE] {
+        for scene in [crew::until_rounds_scene as Scene, crew::code_until_rounds_scene, crew::group_until_rounds_scene] {
+            let mut rt = drawn(scene, size);
+            let mut of = rt.state.crew_ui.works.list.all()[0].clone();
+            for phase in [None, Some(CrewWorkPhase::FreePlace), Some(CrewWorkPhase::YourMessage), Some(CrewWorkPhase::Round)] {
+                of.rev += 1;
+                of.phase = phase;
+                hears(&mut rt, &[json!(of)]);
+                assert!(tells(&rt, LAST) && says(&rt, "What Bima did · 2 earlier rounds"), "{phase:?} at {size:?}");
+            }
+        }
     }
 }
 
