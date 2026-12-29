@@ -353,6 +353,17 @@ crew-pause-all
 crew-paused
 crew-people-empty 390x844 320x640
 crew-people-menu 390x844 320x640
+crew-phone-blocked
+crew-phone-disconnect
+crew-phone-elsewhere
+crew-phone-hello 1440x1200 390x1400
+crew-phone-key-refused 1440x900 390x844 320x640
+crew-phone-no-line
+crew-phone-not-allowed
+crew-phone-on
+crew-phone-on-light
+crew-phone-steps 1440x1200 390x844 390x1400
+crew-phone-turned-off
 crew-question
 crew-question-explained
 crew-question-light
@@ -456,6 +467,7 @@ crew-today-link-back
 crew-today-menu 390x844
 crew-today-paused
 crew-today-paused-light
+crew-today-phone-broken
 crew-today-quiet
 crew-today-routine-offer
 crew-today-routines
