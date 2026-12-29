@@ -1,8 +1,11 @@
 package dev.usetroupe.android.bench
 
+import dev.usetroupe.android.core.data.domain.ACP_AGENTS_STORE_KEY
 import dev.usetroupe.android.core.data.domain.HostLink
 import dev.usetroupe.android.core.data.domain.SessionStream
+import dev.usetroupe.android.core.model.AcpCatalog
 import dev.usetroupe.android.core.model.CommandId
+import dev.usetroupe.android.core.model.HostCapability
 import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SendPromptReply
 import dev.usetroupe.android.core.model.SessionEvent
@@ -10,6 +13,8 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionPayloadBeforeRequest
 import dev.usetroupe.android.core.model.SessionPayloadTailRequest
 import dev.usetroupe.android.core.model.StopReason
+import dev.usetroupe.android.core.model.StoreReadPayload
+import dev.usetroupe.android.core.model.StoreReadReply
 import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsError
 import dev.usetroupe.android.core.model.WsErrorCode
@@ -24,12 +29,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 
 /**
  * The benchmark host behind the domain's [HostLink] seam: the real repositories, transcript fold,
  * ViewModel mapping and Compose screens run on top of it, only the socket is gone. It answers the
  * reads a chat open needs from [BenchFixture] and refuses everything else, as a view-only host
- * would. Watches deliver their full state once and stay open.
+ * would. It has no agents, and says so: refused, Home would show a banner that every slide then draws.
+ * Watches deliver their full state once and stay open.
  */
 internal class BenchHostLink : HostLink {
     override fun watch(name: WsWatchName, scope: String): Flow<WatchUpdate> = flow {
@@ -52,6 +60,8 @@ internal class BenchHostLink : HostLink {
             }
             WsMethods.ListPersistedSessions.type -> BenchFixture.index
             WsMethods.ListAgents.type -> emptyList<Any>()
+            WsMethods.ListAcpCatalog.type -> AcpCatalog(HostCapability("linux", "x86_64", JsonObject(emptyMap())), agents = emptyList())
+            WsMethods.StoreRead.type -> StoreReadReply(JsonNull, revision = 0).takeIf { (payload as StoreReadPayload).key == ACP_AGENTS_STORE_KEY }
             else -> null
         }
         return if (reply != null) WsResult.Ok(reply as R) else refused(method)
