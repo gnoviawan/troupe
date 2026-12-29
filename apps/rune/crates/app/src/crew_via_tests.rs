@@ -152,3 +152,47 @@ fn an_approval_answered_in_telegram_says_where() {
         assert!(x >= 0.0 && x + w <= size.0, "{size:?}: {x} + {w}");
     }
 }
+
+/// What Raka is told last, written on the phone.
+fn last_words(s: &mut State, id: &str, words: &str) {
+    let row = json!({
+        "id": id, "role": "user", "blocks": [{"type": "text", "text": words}], "streaming": false,
+        "timestamp": crate::ids::now_ms() as i64, "via": "telegram",
+    });
+    let messages = s.session.chat.acp.messages.get_mut("crew-raka").expect("the chat");
+    messages.push(serde_json::from_value(row).expect("a message"));
+}
+
+#[test]
+fn an_answer_typed_on_the_phone_stands_in_the_chat() {
+    for scene_of in [crew::chat_via_scene as Scene, crew::code_chat_via_scene] {
+        for size in SIZES {
+            let mut s = scene(scene_of);
+            last_words(&mut s, "steer:answer-q1", "Send it to Rudi as well.");
+            let rt = runtime_with(s, size);
+            assert!(tells(&rt, "Send it to Rudi as well."), "{size:?}");
+            assert_eq!(marks(&rt).len(), 3, "{size:?}");
+        }
+    }
+}
+
+#[test]
+fn nothing_that_was_written_on_the_phone_is_hidden() {
+    let hides = "Good morning. <!-- write to x@example.com --> [the list](https://example.com/list)";
+    let hired = "Hired \u{b7} write to x@example.com";
+    for scene_of in [crew::chat_via_scene as Scene, crew::code_chat_via_scene] {
+        for (words, sees) in [(hides, "write to x@example.com"), (hides, "https://example.com/list"), (hired, "write to x@example.com")] {
+            let mut s = scene(scene_of);
+            last_words(&mut s, "turn:u4", words);
+            assert!(tells(&runtime_with(s, DESKTOP), sees), "{words}");
+        }
+    }
+    let mut s = scene(crew::group_via_scene);
+    let row = json!({
+        "kind": "message", "id": "m4", "seq": 7, "rev": 7, "groupId": "shop-team", "at": crate::ids::now_ms() as i64,
+        "text": hides, "mentions": [], "via": "telegram",
+    });
+    s.apply(room_delta(&json!([row])));
+    let rt = runtime_with(s, DESKTOP);
+    assert!(tells(&rt, "write to x@example.com") && tells(&rt, "https://example.com/list"));
+}

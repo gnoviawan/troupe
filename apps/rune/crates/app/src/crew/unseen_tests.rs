@@ -1,5 +1,5 @@
-//! What was written in Telegram was seen once a person had it in front of them in Troupe. A window
-//! that only stands open says nothing.
+//! What was written in Telegram was seen once a person had all of it in front of them in Troupe. A
+//! window that only stands open says nothing.
 
 use client::link::Status;
 use client::ws::Output;
@@ -9,7 +9,7 @@ use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsWatchName;
 
-use super::{AGAIN, LOOKED};
+use super::{AGAIN, GONE, LOOKED, TOP};
 use crate::crew_rooms_tests::{at_end, rect, rest, says, scene, update, update_in_place};
 use crate::crew_routines_tests::{answer, calls};
 use crate::tests::{present, runtime_with, tap_settled};
@@ -27,6 +27,12 @@ fn in_group(rev: i64) -> Value {
 
 fn in_mias(rev: i64) -> Value {
     json!({"memberId": "mia", "rev": rev})
+}
+
+/// `talk` with the messages from the phone that nobody has seen, the oldest first.
+fn with(mut talk: Value, messages: &[&str]) -> Value {
+    talk["messages"] = json!(messages);
+    talk
 }
 
 /// The host's list of the talks with such words.
@@ -49,12 +55,47 @@ fn hears(rt: &mut Runtime<State>, talks: &[Value]) {
 /// What the app does in its frames from `now` on, for longer than a look takes.
 fn stands_open(rt: &mut Runtime<State>, now: f64) {
     for at in [now, now + LOOKED + 0.05] {
-        rt.update_if(|s, _| {
-            s.crew_unseen_tick(at);
+        rt.update_if(|s, tx| {
+            s.crew_unseen_tick(at, tx);
             true
         });
         rest(rt);
     }
+}
+
+/// The page of Shop team with the messages `from` to `to`, where `long` has eighty lines.
+fn group_page(s: &mut State, from: i64, to: i64, long: i64) -> Value {
+    if s.crew.groups.is_empty() {
+        crew::group_empty_scene(s);
+    }
+    let said = |n: i64| {
+        let text = if n == long { "One more line.\n".repeat(80) } else { format!("Note {n}\nabout the order.") };
+        json!({"kind": "message", "id": format!("m-{n}"), "seq": n, "rev": n, "at": n, "text": text, "mentions": [], "via": "telegram"})
+    };
+    json!({"groupId": GROUP, "entries": (from..=to).map(said).collect::<Vec<_>>(), "hasMore": from > 1})
+}
+
+/// Shop team open at the end of the messages `from` to `to`.
+fn group_with(from: i64, to: i64, long: i64, size: (f32, f32)) -> Runtime<State> {
+    let mut s = State::default();
+    let state = group_page(&mut s, from, to, long);
+    s.session.sync.sent.clear();
+    s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: format!("group:{GROUP}"), state });
+    s.session.status = Status::Live;
+    let mut rt = runtime_with(s, size);
+    rt.settle_all();
+    rest(&mut rt);
+    rt
+}
+
+/// The person reads at the message `id` of the talk of the group, which stands `at` from the top.
+fn reads_at(rt: &mut Runtime<State>, id: &str, at: f32) {
+    let row = format!("{}/crew-group-message-{id}", ui::chat::scroll_key(&crew_rooms::scope(GROUP)));
+    rt.update_if(|_, tx| {
+        tx.scroll_key_to(row, at);
+        true
+    });
+    rest(rt);
 }
 
 /// A press in the middle of the talk.
@@ -112,8 +153,8 @@ fn a_press_elsewhere_is_no_look_and_the_talk_it_opens_is_one() {
 
 #[test]
 fn it_takes_a_window_in_front_and_the_end_of_the_talk() {
-    let mut rt = live(crew::group_unread_long_scene, DESKTOP);
-    hears(&mut rt, &[in_group(7)]);
+    let mut rt = group_with(1, 60, 0, DESKTOP);
+    hears(&mut rt, &[with(in_group(7), &["m-60"])]);
     for _ in 0..8 {
         rt.wheel(800.0, 400.0, 120.0);
         rt.frame(0.016);
@@ -179,6 +220,11 @@ fn the_card_says_why_it_asks_and_has_the_way_to_a_talk_that_is_elsewhere() {
         waits_for(&mut rt, &json!({"groupId": "nobody-knows"}));
         assert!(says(&rt, SAYS) && !present(&rt, read), "nothing to open");
 
+        // What stands in this talk and was not in view has a way to it as well.
+        waits_for(&mut rt, &json!({"memberId": "mia"}));
+        hears(&mut rt, &[with(in_mias(7), &["turn:further-up"])]);
+        assert!(says(&rt, SAYS) && present(&rt, read), "{size:?}");
+
         let mut rt = live(crew::approval_unread_scene, size);
         let (note, read) = ("crew-approval-unread-perm-leo", "crew-approval-read-perm-leo");
         let (card, line, press) = (rect(&rt, "crew-approval-perm-leo"), rect(&rt, note), rect(&rt, read));
@@ -191,4 +237,143 @@ fn the_card_says_why_it_asks_and_has_the_way_to_a_talk_that_is_elsewhere() {
         tap_settled(&mut rt, read);
         assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "leo".into() });
     }
+}
+
+#[test]
+fn an_order_between_harmless_messages_is_seen_when_it_was_in_view() {
+    for size in [DESKTOP, PHONES[0]] {
+        let mut rt = group_with(1, 60, 0, size);
+        hears(&mut rt, &[with(in_group(7), &["m-5", "m-30", "m-60"])]);
+        presses(&mut rt, size);
+        stands_open(&mut rt, 1.0);
+        assert_eq!(told(&rt), [] as [Value; 0], "{size:?}: the last one alone");
+        reads_at(&mut rt, "m-5", TOP);
+        stands_open(&mut rt, 2.0);
+        assert_eq!(told(&rt), [] as [Value; 0], "{size:?}: the first and the last");
+
+        // It goes by faster than anybody reads.
+        reads_at(&mut rt, "m-30", TOP);
+        rt.update_if(|s, tx| {
+            s.crew_unseen_tick(3.0, tx);
+            true
+        });
+        reads_at(&mut rt, "m-5", TOP);
+        stands_open(&mut rt, 3.0 + LOOKED);
+        assert_eq!(told(&rt), [] as [Value; 0], "{size:?}: it only went by");
+        reads_at(&mut rt, "m-30", TOP);
+        stands_open(&mut rt, 4.0);
+        assert_eq!(told(&rt), [in_group(7)], "{size:?}");
+    }
+}
+
+#[test]
+fn a_message_higher_than_the_screen_is_seen_when_both_its_ends_were() {
+    for size in [DESKTOP, PHONES[0]] {
+        let mut rt = group_with(1, 20, 20, size);
+        hears(&mut rt, &[with(in_group(7), &["m-20"])]);
+        assert!(rect(&rt, "crew-group-message-m-20")[3] > size.1);
+        presses(&mut rt, size);
+        stands_open(&mut rt, 1.0);
+        assert_eq!(told(&rt), [] as [Value; 0], "{size:?}: only its end");
+        reads_at(&mut rt, "m-20", TOP);
+        stands_open(&mut rt, 2.0);
+        assert_eq!(told(&rt), [in_group(7)], "{size:?}");
+    }
+}
+
+#[test]
+fn what_was_seen_stays_seen_when_more_is_written() {
+    let mut rt = group_with(1, 60, 0, DESKTOP);
+    hears(&mut rt, &[with(in_group(7), &["m-5", "m-59"])]);
+    presses(&mut rt, DESKTOP);
+    reads_at(&mut rt, "m-5", TOP);
+    stands_open(&mut rt, 1.0);
+    hears(&mut rt, &[with(in_group(8), &["m-5", "m-59", "m-60"])]);
+    reads_at(&mut rt, "m-60", TOP);
+    stands_open(&mut rt, 2.0);
+    assert_eq!(told(&rt), [] as [Value; 0], "nobody was here since");
+    presses(&mut rt, DESKTOP);
+    stands_open(&mut rt, 3.0);
+    assert_eq!(told(&rt), [in_group(8)]);
+}
+
+#[test]
+fn read_it_goes_to_the_first_message_that_nobody_saw() {
+    let read = "crew-approval-read-perm-mia";
+    for size in [DESKTOP, PHONES[0]] {
+        let mut s = scene(crew::approval_chat_scene);
+        s.session.status = Status::Live;
+        let rows = (1..=60).map(|n| {
+            let blocks = json!([{"type": "text", "text": format!("Note {n}\nabout the order.")}]);
+            let row = json!({"id": format!("turn:p{n}"), "role": "user", "blocks": blocks, "streaming": false, "timestamp": n, "via": "telegram"});
+            serde_json::from_value(row).expect("a message")
+        });
+        s.session.chat.acp.messages.insert("crew-mia".into(), rows.collect());
+        let mut rt = runtime_with(s, size);
+        waits_for(&mut rt, &json!({"memberId": "mia"}));
+        hears(&mut rt, &[with(in_mias(7), &["turn:p5", "turn:p30"])]);
+        tap_settled(&mut rt, read);
+        for (now, id) in [(1.0, "turn:p5"), (3.0, "turn:p30")] {
+            update_in_place(&mut rt, |s| s.read_unseen(&serde_json::from_value(json!({"memberId": "mia"})).expect("a talk")));
+            stands_open(&mut rt, now);
+            let top = rect(&rt, &format!("crew-message-{id}"))[1];
+            assert!((0.0..size.1 / 2.0).contains(&top), "{size:?}: {id} stands at {top}");
+            assert!(told(&rt).is_empty(), "{size:?}: {id} is there since a moment");
+            stands_open(&mut rt, now + 1.0);
+        }
+        assert_eq!(told(&rt), [in_mias(7)], "{size:?}");
+        rt.update_if(|_, tx| {
+            tx.scroll_to_bottom_instant(ui::chat::scroll_key("crew-mia"));
+            true
+        });
+        rest(&mut rt);
+        assert!(says(&rt, SAYS) && !present(&rt, read), "{size:?}: it was all in view");
+    }
+}
+
+#[test]
+fn read_it_reads_the_older_pages_up_to_the_message() {
+    let mut rt = group_with(201, 250, 0, DESKTOP);
+    hears(&mut rt, &[with(in_group(7), &["m-170"])]);
+    presses(&mut rt, DESKTOP);
+    stands_open(&mut rt, 1.0);
+    stands_open(&mut rt, 1.0 + GONE);
+    assert!(told(&rt).is_empty(), "it is on a page that is not here");
+    update_in_place(&mut rt, |s| s.read_unseen(&serde_json::from_value(json!({"groupId": GROUP})).expect("a talk")));
+    stands_open(&mut rt, 5.0);
+    assert_eq!(calls(&rt.state, "crew_group_messages").len(), 1);
+    rt.update(|s, tx| {
+        let page = group_page(s, 151, 200, 0);
+        answer(s, "crew_group_messages", Ok(page));
+        s.crew_rooms_keep(tx);
+    });
+    rest(&mut rt);
+    stands_open(&mut rt, 6.0);
+    stands_open(&mut rt, 7.0);
+    let ([_, top, _, height], row) = (rect(&rt, "crew-group-transcript"), rect(&rt, "crew-group-message-m-170"));
+    assert!(row[1] >= top && row[1] + row[3] <= top + height, "it is in view");
+    assert_eq!(told(&rt), [in_group(7)]);
+}
+
+#[test]
+fn a_message_that_is_not_there_any_more_holds_nobody_up() {
+    let mut rt = live(crew::group_unread_scene, DESKTOP);
+    hears(&mut rt, &[with(in_group(7), &["m-gone"])]);
+    presses(&mut rt, DESKTOP);
+    stands_open(&mut rt, 1.0);
+    assert!(told(&rt).is_empty(), "it can be on its way");
+    stands_open(&mut rt, 1.0 + GONE);
+    assert_eq!(told(&rt), [in_group(7)]);
+}
+
+#[test]
+fn a_teammates_chat_is_looked_at_in_code_as_well() {
+    let mut rt = live(crew::code_chat_via_scene, DESKTOP);
+    let raka = json!({"memberId": "raka", "rev": 7});
+    hears(&mut rt, &[with(raka.clone(), &["turn:u2", "turn:u3"])]);
+    stands_open(&mut rt, 1.0);
+    assert!(told(&rt).is_empty(), "nobody is there");
+    presses(&mut rt, DESKTOP);
+    stands_open(&mut rt, 2.0);
+    assert_eq!(told(&rt), [raka]);
 }
