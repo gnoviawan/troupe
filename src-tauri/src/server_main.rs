@@ -472,6 +472,7 @@ fn main() -> ExitCode {
                 return ExitCode::from(1);
             }
         };
+        termul_manager_lib::heap_trim::start();
         let persistence = match SessionPersistence::open(sessions_dir.clone()).await {
             Ok(persistence) => persistence,
             Err(error) => {
