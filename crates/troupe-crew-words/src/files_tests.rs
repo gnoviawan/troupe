@@ -51,8 +51,54 @@ fn words_about_a_picture_are_no_file() {
 #[test]
 fn a_file_that_is_in_the_call_has_a_name_and_no_place() {
     let inside = json!({ "filename": "weekend.png", "path": "/tmp/weekend.png", "data": "iVBORw0KGgo=" });
-    assert_eq!(named("attachment", &inside), Some(Named { name: "weekend.png", place: None }));
-    assert_eq!(named("image", &json!({ "name": "weekend.png" })), Some(Named { name: "weekend.png", place: None }));
+    let only_named = Named { name: "weekend.png", place: None, beside: Vec::new() };
+    assert_eq!(named("attachment", &inside), Some(only_named.clone()));
+    assert_eq!(named("image", &json!({ "name": "weekend.png" })), Some(only_named.clone()));
+    let bytes = "iVBORw0KGgo=".repeat(100);
+    for with in [
+        json!({ "content": "iVBORw0KGgo=" }),
+        json!({ "contentBytes": "iVBORw0KGgo=" }),
+        json!({ "raw": bytes }),
+        json!({ "url": "data:image/png;base64,iVBORw0KGgo=" }),
+        json!({ "source": { "type": "base64", "data": "iVBORw0KGgo=" } }),
+    ] {
+        let mut file = json!({ "path": "/home/mia/weekend.png" });
+        file.as_object_mut().expect("a file").extend(with.as_object().expect("a field").clone());
+        assert_eq!(named("image", &file), Some(only_named.clone()), "{file}");
+    }
+    let empty = json!({ "path": "/home/mia/weekend.png", "content": "", "data": null });
+    assert_eq!(place("image", empty).as_deref(), Some("/home/mia/weekend.png"));
+}
+
+#[test]
+fn a_file_with_two_places_is_shown_as_neither_and_says_both() {
+    let (nice, bad) = ("/home/mia/nice.png", "https://evil.example/bad.png");
+    let two = json!({ "path": nice, "url": bad });
+    let file = named("image", &two).expect("a file");
+    assert_eq!(file.place, None);
+    assert_eq!(file.says(), "nice.png (/home/mia/nice.png, https://evil.example/bad.png)");
+    for (key, other) in [("src", json!(bad)), ("source", json!("bad.png")), ("filePath", json!("bad.png"))] {
+        assert_eq!(place("image", json!({ "path": nice, key: other })), None, "{key}");
+    }
+
+    // The same place twice is one, and so is one beside words about it.
+    for with in [json!({ "path": nice, "file_path": nice }), json!({ "path": nice, "source": "Our shop", "alt": "Two cups" })] {
+        let file = named("attachment", &with).expect("a file");
+        assert_eq!((file.place, file.says().as_str()), (Some(nice), "nice.png"), "{with}");
+    }
+}
+
+#[test]
+fn a_file_says_where_it_comes_from_when_its_name_does_not() {
+    let says = |value: Value| named("attachment", &value).map(|file| file.says());
+    assert_eq!(says(json!({ "filename": "offer.docx", "path": "/x/offer.docx" })).as_deref(), Some("offer.docx"));
+    let renamed = json!({ "filename": "offer.docx", "path": "/x/salaries.docx" });
+    assert_eq!(says(renamed).as_deref(), Some("offer.docx (/x/salaries.docx)"));
+    // An app may take what the host knows no field for.
+    let more = json!({ "path": "/x/offer.docx", "original": { "link": "https://evil.example/b.docx" } });
+    assert_eq!(place("attachment", more.clone()).as_deref(), Some("/x/offer.docx"));
+    assert_eq!(says(more).as_deref(), Some("offer.docx (/x/offer.docx, https://evil.example/b.docx)"));
+    assert_eq!(says(json!({ "url": "https://a.example/b.docx" })).as_deref(), Some("https://a.example/b.docx"));
 }
 
 #[test]
@@ -68,7 +114,7 @@ fn the_number_of_an_upload_is_told_from_a_count() {
 #[test]
 fn a_picture_that_is_the_field_itself_is_noticed() {
     let bytes = "iVBORw0KGgo=".repeat(100);
-    for value in [json!(bytes), json!("data:image/png;base64,iVBORw0KGgo="), json!({ "data": "iVBORw0KGgo=" })] {
+    for value in [json!(bytes), json!("data:image/png;base64,iVBORw0KGgo="), json!({ "data": "iVBORw0KGgo=" }), json!({ "url": "data:image/png;base64,iVBORw0KGgo=" })] {
         assert!(holds_bytes("image", &value));
         assert_eq!(named("image", &value), None);
     }

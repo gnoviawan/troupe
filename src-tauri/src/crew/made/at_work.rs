@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use troupe_protocol::ws::CrewNoteFrom;
 
+use super::look::CLOCK_STEP_MS;
 use crate::acp::events;
 use crate::crew::remembered::{Hire, SILENT_FOR};
 use crate::crew::rooms::store::cut;
@@ -33,6 +34,9 @@ pub(super) struct AtWork {
     pub since: u64,
     /// The member worked in no other chat meanwhile.
     pub is_alone: bool,
+    /// See [`super::Turn::follows_others`].
+    #[serde(default)]
+    pub follows_others: bool,
 }
 
 /// Work of a member that is over.
@@ -45,6 +49,7 @@ pub(super) struct Ended {
     pub answer: String,
     pub tools: Vec<PathBuf>,
     pub is_alone: bool,
+    pub follows_others: bool,
 }
 
 struct Work {
@@ -55,6 +60,7 @@ struct Work {
     since: u64,
     began: Instant,
     is_alone: bool,
+    follows_others: bool,
     /// The agent goes on without a turn: when its chat was last heard from.
     heard: Option<Instant>,
     /// What was said since the last tool call or thought.
@@ -106,6 +112,7 @@ impl Work {
             answer: self.answer,
             tools: self.tools.into_iter().collect(),
             is_alone: self.is_alone,
+            follows_others: self.follows_others,
         }
     }
 }
@@ -172,6 +179,13 @@ impl Works {
         let is_replaced = |at: &usize| running.all[*at].heard.is_some();
         let before = at.filter(is_replaced);
         let before = before.map(|at| running.end(at));
+        let since = now_ms();
+        let has_just_ended = |over: &Over| {
+            let is_other = over.from.chat_id.as_deref() != Some(chat);
+            is_other && over.from.at.saturating_add(CLOCK_STEP_MS) >= since
+        };
+        let follows_others = running.all.iter().any(|work| work.chat != chat)
+            || running.over.iter().any(has_just_ended);
         let mut is_alone = true;
         let others = running.all.iter_mut();
         for other in others.filter(|other| other.hire == *hire && other.chat != chat) {
@@ -184,9 +198,10 @@ impl Works {
             hire: hire.clone(),
             chat: chat.to_string(),
             from,
-            since: now_ms(),
+            since,
             began: Instant::now(),
             is_alone,
+            follows_others,
             heard: (!is_turn).then(Instant::now),
             answer: String::new(),
             is_whole: false,
@@ -293,6 +308,7 @@ impl Works {
             from: work.from.clone(),
             since: work.since,
             is_alone: work.is_alone,
+            follows_others: work.follows_others,
         });
         saved.collect()
     }

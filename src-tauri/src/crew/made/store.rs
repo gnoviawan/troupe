@@ -20,6 +20,8 @@ use serde_json::{json, Value};
 use troupe_protocol::ws::{CrewMade, CrewMadeFile, CrewMadeLooked, CrewMadeState};
 
 use super::at_work::{AtWork, Works};
+use super::hand_out::Places;
+use super::kept::AllKept;
 use super::record::{Record, What};
 use crate::acp::atomic_file;
 use crate::crew::home::{let_go_stamp, CrewHomes, LET_GO_DIR};
@@ -54,6 +56,8 @@ struct Saved {
     #[serde(default)]
     records: Vec<Record>,
     #[serde(default)]
+    kept: AllKept,
+    #[serde(default)]
     at_work: Vec<AtWork>,
 }
 
@@ -61,8 +65,10 @@ struct Saved {
 pub(super) struct Held {
     rev: u64,
     pub records: Vec<Record>,
+    /// What is left of the rows that went.
+    kept: AllKept,
     looked: VecDeque<CrewMadeLooked>,
-    /// Where the files are of each member that has a row.
+    /// Where the files are of each member that has a row, or had one.
     homes: HashMap<Hire, PathBuf>,
     groups: Groups,
     /// The turns that ran when the last host was killed.
@@ -140,8 +146,14 @@ impl Held {
             bytes += serde_json::to_vec(record).map_or(0, |row| row.len());
             bytes <= MAX_SAVED
         });
-        let mut is_kept = is_kept.into_iter();
-        self.records.retain(|_| is_kept.next() == Some(true));
+        let records = std::mem::take(&mut self.records);
+        for (record, is_kept) in records.into_iter().zip(is_kept) {
+            if is_kept {
+                self.records.push(record);
+            } else {
+                self.kept.add(&record);
+            }
+        }
     }
 
     /// The files of `hire` are in `home`.
@@ -174,6 +186,8 @@ impl Held {
             .into_iter()
             .partition(|record| is_gone(record, crew));
         self.records = stay;
+        gone.iter().for_each(|record| self.kept.add(record));
+        self.kept.follow(crew, &self.groups);
         gone.into_iter().map(|record| record.id).collect()
     }
 }
@@ -233,6 +247,8 @@ impl Looked {
     }
 }
 
+type Gate = Arc<Mutex<()>>;
+type Gates = Mutex<HashMap<Hire, Gate>>;
 type Listener = Box<dyn Fn(&CrewMade) + Send + Sync>;
 
 /// What the members made with their answers, and who works now.
@@ -244,7 +260,11 @@ pub struct MadeFiles {
     held: Mutex<Held>,
     pub(super) works: Works,
     /// Whoever looks at the files of a member has its gate.
-    gates: Mutex<HashMap<Hire, Arc<Mutex<()>>>>,
+    gates: Gates,
+    /// The same for those of its files that are not in its home folder: their
+    /// disk can hang, and its other work gets its rows all the same.
+    gates_elsewhere: Gates,
+    pub(super) places: Places,
     listeners: Mutex<Vec<Listener>>,
 }
 
@@ -262,6 +282,7 @@ impl MadeFiles {
         let mut held = Held {
             rev: saved.rev,
             records: saved.records,
+            kept: saved.kept,
             groups,
             cut: saved.at_work,
             ..Held::default()
@@ -269,7 +290,8 @@ impl MadeFiles {
         if is_whole {
             held.drop_gone(crew);
         }
-        let hires: HashSet<Hire> = held.records.iter().map(Record::hire).collect();
+        let hires = held.records.iter().map(Record::hire);
+        let hires: HashSet<Hire> = hires.chain(held.kept.hires()).collect();
         for hire in hires {
             let home = home_of(homes, crew, &hire);
             held.is_at(hire, home);
@@ -280,7 +302,9 @@ impl MadeFiles {
             writer: Mutex::new(()),
             held: Mutex::new(held),
             works: Works::default(),
-            gates: Mutex::default(),
+            gates: Gates::default(),
+            gates_elsewhere: Gates::default(),
+            places: Places::default(),
             listeners: Mutex::default(),
         }
     }
@@ -311,8 +335,13 @@ impl MadeFiles {
     }
 
     /// The gate of `hire`: while somebody has it, nobody else looks at its files.
-    pub(super) fn gate(&self, hire: &Hire) -> Arc<Mutex<()>> {
+    pub(super) fn gate(&self, hire: &Hire) -> Gate {
         Arc::clone(self.gates.lock().entry(hire.clone()).or_default())
+    }
+
+    pub(super) fn gate_elsewhere(&self, hire: &Hire) -> Gate {
+        let mut gates = self.gates_elsewhere.lock();
+        Arc::clone(gates.entry(hire.clone()).or_default())
     }
 
     /// The members with a row.
@@ -329,6 +358,12 @@ impl MadeFiles {
             wanted(record, home).then(|| (record.clone(), home.clone()))
         });
         rows.collect()
+    }
+
+    /// See [`AllKept::since`].
+    pub(super) fn kept_since(&self, path: &Path) -> Option<u64> {
+        let held = self.held.lock();
+        held.kept.since(path, &held.homes, &held.groups)
     }
 
     pub(super) fn groups(&self) -> Groups {
@@ -403,6 +438,7 @@ impl MadeFiles {
                 "version": VERSION,
                 "rev": held.rev,
                 "records": held.records,
+                "kept": held.kept,
                 "atWork": at_work,
             }))
         };
@@ -433,15 +469,16 @@ impl MadeFiles {
         };
         let moved: Vec<Hire> = {
             let mut held = self.held.lock();
-            if held.records.is_empty() {
+            if held.homes.is_empty() {
                 held.groups = groups;
                 return;
             }
             let known = held.homes.iter();
             let moved = known.filter(|(hire, home)| is_here(hire) == is_parked(home));
             let moved: Vec<Hire> = moved.map(|(hire, _)| hire.clone()).collect();
-            let is_gone = |record: &Record| names_everybody && is_gone(record, crew);
-            if moved.is_empty() && held.groups.are_of(crew) && !held.records.iter().any(is_gone) {
+            let has_gone = names_everybody
+                && (held.kept.has_gone(crew) || held.records.iter().any(|one| is_gone(one, crew)));
+            if moved.is_empty() && held.groups.are_of(crew) && !has_gone {
                 return;
             }
             moved
@@ -484,6 +521,7 @@ fn load(path: &Path) -> (Saved, bool) {
             // A name of a member leads to its folder.
             let is_member = |record: &Record| MemberId::parse(&record.member_id).is_ok();
             saved.records.retain(is_member);
+            saved.kept.retain_members();
             return (saved, false);
         }
     }

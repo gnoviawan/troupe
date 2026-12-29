@@ -12,7 +12,7 @@ const IN_GROUP: &str = "mia-in-books";
 struct Crew {
     store: Arc<CrewStore>,
     home: PathBuf,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 impl Crew {
@@ -26,11 +26,7 @@ impl Crew {
         let hire = view.state.member("mia").unwrap().created_at;
         store.set_member_chat(&id, hire, Some(CHAT)).unwrap();
         let home = store.homes().checked_home(&id).unwrap();
-        let crew = Self {
-            store,
-            home,
-            _dir: dir,
-        };
+        let crew = Self { store, home, dir };
         crew.books(false);
         crew.store.chat_in_group("mia", "books", IN_GROUP);
         crew
@@ -130,6 +126,32 @@ fn what_a_group_keeps_to_itself_is_not_there() {
     assert!(made.under(&turns).is_nothing());
     assert!(made.keeps(&path));
     assert!(made.place_of(&file).is_none());
+}
+
+/// The rows go with the group, and its files stay in her home.
+#[test]
+fn what_a_deleted_group_kept_to_itself_stays_kept() {
+    let crew = Crew::new();
+    let [year, menu] = ["year.txt", "menu.txt"].map(|name| crew.home.join(name));
+    crew.makes(IN_GROUP, "one", &["menu.txt".to_string()]);
+    crew.store.delete_group("books").unwrap();
+    assert!(!crew.store.made.keeps(&menu), "it was open");
+
+    crew.books(true);
+    let in_new_group = "mia-in-new-books";
+    crew.store.chat_in_group("mia", "books", in_new_group);
+    crew.makes(in_new_group, "second", &["year.txt".to_string()]);
+    crew.store.delete_group("books").unwrap();
+    assert!(crew.store.made.keeps(&year));
+    let again = CrewStore::open(crew.dir.path());
+    assert!(again.made.keeps(&year));
+    // Another one has the name now.
+    crew.books(false);
+    assert!(crew.store.made.keeps(&year));
+
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    crew.makes(CHAT, "third", &["year.txt".to_string()]);
+    assert!(!crew.store.made.keeps(&year), "she made it for Dina");
 }
 
 #[tokio::test]

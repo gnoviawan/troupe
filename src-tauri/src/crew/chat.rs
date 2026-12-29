@@ -38,7 +38,7 @@ use super::store::{CrewStore, CrewView};
 use crate::acp::chat_turn::{live_owner, open_host_chat_resolving, OpenChatError, OpenedChat};
 use crate::acp::claude_agent::LaunchChat;
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
-use crate::acp::manager::SessionCreationContext;
+use crate::acp::manager::{is_claude_agent_acp, SessionCreationContext};
 use crate::acp::orchestrator::SubagentProfile;
 use crate::acp::session_persistence::{SessionMetadata, UNASSIGNED_PROJECT_ID};
 use crate::acp::{AcpManager, SessionPersistenceError, SpawnScope};
@@ -216,7 +216,8 @@ pub(super) async fn start_chat<'a>(
     let shares_account = member.chat_id.clone().filter(|_| !place.is_personal());
     let cwd = crate::path_validation::strip_verbatim_prefix(&home.to_string_lossy()).into_owned();
     let ask_rules = opening_ask_rules(crew, member, place);
-    let additional_directories = store.directories_for(member, ask_rules).await;
+    let holds = is_claude_agent_acp(&config).then_some(ask_rules);
+    let additional_directories = store.directories_for(member, holds).await;
     let OpenedChat { agent_id, created } = open_host_chat_resolving(
         acp,
         config,

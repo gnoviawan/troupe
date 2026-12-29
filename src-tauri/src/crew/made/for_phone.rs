@@ -17,7 +17,7 @@ use super::at_work::is_of;
 use super::hand_out::{hand_out, Handed, Wanted};
 use super::one::{name, One};
 use super::record::{Many, Record, What};
-use super::MadeFiles;
+use super::{told, Kind, MadeFiles, Told, HEAD_BYTES};
 use crate::crew::rooms::files::clean_name;
 use crate::crew::CrewStore;
 use crate::media_bytes::{MediaErrorCode, MediaReadError};
@@ -57,6 +57,8 @@ pub(crate) struct MadeFile {
     pub path: PathBuf,
     /// It is still what the answer made, as far as is known.
     pub is_as_made: bool,
+    /// See [`goes_by_itself`].
+    pub goes_by_itself: bool,
 }
 
 /// What stands under an answer, in the order of the rows.
@@ -122,14 +124,14 @@ pub(crate) enum InPush {
 
 impl Record {
     /// Its files, those of a row for many with their numbers.
-    fn ones(&self) -> impl Iterator<Item = (Option<u32>, &One)> {
+    pub(super) fn ones(&self) -> impl Iterator<Item = (Option<u32>, &One)> {
         let many = self.many().into_iter().flat_map(|many| &many.files);
         let many = many.zip(0..).map(|(file, item)| (Some(item), file));
         self.file().map(|file| (None, file)).into_iter().chain(many)
     }
 
     /// How many it stands for that it does not keep by themselves.
-    fn others(&self) -> usize {
+    pub(super) fn others(&self) -> usize {
         let others = |many: &Many| (many.count as usize).saturating_sub(many.files.len());
         self.many().map_or(0, others)
     }
@@ -150,13 +152,24 @@ impl Record {
             count => format!("{count} {more}files"),
         };
         match &self.what {
-            What::File { file, .. } => clean_name(&file.name()),
+            What::File { file, .. } => file.name(),
             What::Folder { below, many, .. } => {
                 format!("{} in {}", files(many.count, ""), clean_name(&name(below)))
             }
             What::List { many } => files(many.count, "more "),
         }
     }
+}
+
+/// Whether a file goes along to a phone without being asked for: no program, and
+/// none that is called something it is not. Troupe opens neither.
+fn is_plain(Told { kind, fits }: Told) -> bool {
+    fits && kind != Kind::Program
+}
+
+/// The same for the file `name` that has no row and begins with `bytes`.
+pub(crate) fn goes_by_itself(name: &str, bytes: &[u8]) -> bool {
+    is_plain(told(name, &bytes[..bytes.len().min(HEAD_BYTES)]))
 }
 
 fn is_there(file: &One) -> bool {
@@ -214,6 +227,10 @@ impl MadeFiles {
                     home: home.clone(),
                     path: home.join(&file.at),
                     is_as_made: file.state == CrewMadeState::Here,
+                    goes_by_itself: is_plain(Told {
+                        kind: file.kind,
+                        fits: file.fits,
+                    }),
                 });
             }
         }
@@ -221,13 +238,17 @@ impl MadeFiles {
     }
 
     /// Whether the file at the real path `path` was made for a group that keeps
-    /// to itself by now, whoever names it later.
+    /// to itself by now, or did when it was deleted, whoever names it later.
     pub(crate) fn keeps(&self, path: &Path) -> bool {
         let groups = self.groups();
         let rows = self.rows(|record, home| record.has(home, path));
         // The newest row says for whom it is now.
-        let newest = rows.last();
-        newest.is_some_and(|(record, _)| !record.only_in(&groups).is_empty())
+        let newest = rows.last().map(|(record, _)| record);
+        if newest.is_some_and(|record| !record.only_in(&groups).is_empty()) {
+            return true;
+        }
+        let since = self.kept_since(path);
+        since.is_some_and(|since| newest.is_none_or(|record| record.from.at <= since))
     }
 
     /// Where `file` is now, and the home of its member. `None` for one that is

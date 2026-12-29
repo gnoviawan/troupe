@@ -53,6 +53,7 @@ impl Place {
             tools: &[],
             folders: &[],
             is_alone: true,
+            follows_others: false,
         }
     }
 
@@ -136,6 +137,23 @@ fn only_what_was_written_since_the_turn_began_counts() {
     assert_eq!(place.under(""), "a.pdf");
 }
 
+/// It may be of a group that keeps to itself, and from here it could go to a
+/// phone.
+#[test]
+fn a_file_from_right_before_the_turn_counts_only_by_name_when_others_worked() {
+    let place = Place::new();
+    place.write("Books/year.pdf, Books/tax.pdf", -1_500);
+    place.write("Books/menu.pdf", 1_000);
+    let mut turn = place.turn("They are in Books");
+    assert_eq!(rows(&turn), "Books/menu.pdf, Books/tax.pdf, Books/year.pdf");
+    turn.follows_others = true;
+    assert_eq!(rows(&turn), "Books/menu.pdf");
+    turn.answer = "Done.";
+    assert_eq!(rows(&turn), "Books/menu.pdf");
+    turn.answer = "It is `Books/year.pdf`";
+    assert_eq!(rows(&turn), "Books/year.pdf");
+}
+
 #[test]
 fn a_file_with_an_old_date_that_came_in_the_turn_counts() {
     let place = Place::new();
@@ -184,6 +202,8 @@ fn a_file_elsewhere_counts_when_it_is_named_whole() {
         "desk/.keys/a.pdf",
         "troupe/a.pdf",
         "troupe/crew/nina/ROLE.md",
+        "troupe/crew/nina/id_rsa",
+        "desk/shop.pem",
     ]
     .map(path);
     place.write(&format!("{desk}, {ninas}, {}", closed.join(", ")), 1_000);
@@ -214,7 +234,11 @@ fn what_is_not_the_members_work_is_never_a_row() {
     let names = PROTECTED_DIRS.map(|dir| format!("{dir}/a.pdf")).join(", ");
     let own = "MEMORY.md, skills/a.md, phone/a.png, groups/g/files/a.pdf";
     let parts = "node_modules/a.pdf, ~$a.docx, a.pdf.part";
-    let names = format!("{names}, {}, {own}, {parts}", PROTECTED_FILES.join(", "));
+    let keys = "id_rsa, keys/shop.pem, Shop.KDBX, credentials.json";
+    let names = format!(
+        "{names}, {}, {own}, {parts}, {keys}",
+        PROTECTED_FILES.join(", ")
+    );
     place.write(&names, 1_000);
     assert_eq!(place.under(&names), "");
     let longest = "é".repeat(125) + ".pdf";

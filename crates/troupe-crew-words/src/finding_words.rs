@@ -135,13 +135,14 @@ impl ApprovalRequest {
     }
 }
 
-/// The names of the files that go along with a message or a post. None when `key` holds no files.
+/// The files that go along with a message or a post, by their names and by what the call says of them
+/// besides. None when `key` holds no files.
 pub(crate) fn goes_along(verb: Verb, key: &str, value: &Value) -> Option<(String, String)> {
     if !matches!(verb, Verb::Send | Verb::Post) {
         return None;
     }
-    let name = |one| named(key, one).map(|file| file.name);
-    let names: Vec<&str> = match value {
+    let name = |one| named(key, one).map(|file| file.says());
+    let names: Vec<String> = match value {
         Value::Array(list) => list.iter().map(name).collect::<Option<Vec<_>>>()?,
         one => vec![name(one)?],
     };

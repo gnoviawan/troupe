@@ -1,10 +1,11 @@
 //! The file a request would send is the one the person sees.
 //!
 //! The host reads the files that a waiting request names and keeps a copy of
-//! each ([`disk`]), which clients get by the ids of the request and the file. A
-//! yes counts while the files are still those of the copies ([`sight`]), and
-//! when the call is done they are looked at once more ([`after`]). All of it is
-//! in memory, and a copy goes with the request that waits.
+//! each ([`disk`]), which clients get by the ids of the request and the file. Of
+//! one that it only names it keeps the size and the time. A yes counts while the
+//! files are still those ([`sight`]), and when the call is done the host looks at
+//! those with a copy once more ([`after`]). All of it is in memory, and a copy
+//! goes with the request that waits.
 //!
 //! No name, path or address of a file may reach a log. So [`Files`] prints how
 //! many there are and nothing else.
@@ -37,7 +38,7 @@ pub use sight::{Sight, Unseen};
 
 use after::Given;
 use call::{Place, Wanted};
-use disk::{At, Folder, Kept, Look};
+use disk::{At, Folder, Kept, Look, Stamp};
 
 /// The most files that a request shows.
 const MOST_FILES: usize = 10;
@@ -56,6 +57,8 @@ pub struct Files {
     changes: u8,
     /// The home folder of the member who asks.
     home: Option<PathBuf>,
+    /// The folders that the user gave that member.
+    folders: Vec<PathBuf>,
 }
 
 impl std::fmt::Debug for Files {
@@ -95,16 +98,24 @@ enum State {
     Unreadable,
     /// Its address is on the internet, where the host does not look.
     Online,
-    TooBig(u64),
-    /// No picture and no PDF, or not known to be one. It has its size when the
+    TooBig(Stamp),
+    /// No picture and no PDF, or not known to be one. It has its stamp when the
     /// host could look.
-    NameOnly(Option<u64>),
+    NameOnly(Option<Stamp>),
+}
+
+/// What the host knows of a file by which it tells it from another one.
+#[derive(Clone)]
+enum Known {
+    Copy(Arc<Kept>),
+    Stamp(Stamp),
 }
 
 impl ShownFile {
     fn of(wanted: Wanted) -> Self {
         let Wanted {
             name,
+            beside,
             place,
             is_picture,
         } = wanted;
@@ -119,11 +130,15 @@ impl ShownFile {
             Some("pdf") => Kind::Pdf,
             _ => Kind::Picture,
         };
-        let name = if contains_secret(&name) {
+        let mut name = if contains_secret(&name) {
             "file".to_string()
         } else {
             clean_name(&name)
         };
+        if !beside.is_empty() {
+            let beside: Vec<&str> = beside.iter().map(|at| in_words(at)).collect();
+            name.push_str(&format!(" ({})", beside.join(", ")));
+        }
         Self {
             id: new_id(),
             name,
@@ -142,13 +157,13 @@ impl ShownFile {
                 self.kind = kept.kind.into();
                 State::Ready(Arc::new(kept))
             }
-            Look::TooBig { size, kind } => {
+            Look::TooBig { stamp, kind } => {
                 self.kind = kind.into();
-                State::TooBig(size)
+                State::TooBig(stamp)
             }
-            Look::Other { size } if !self.is_picture => State::NameOnly(Some(size)),
+            Look::Other(stamp) if !self.is_picture => State::NameOnly(Some(stamp)),
             Look::No if !self.is_picture => State::NameOnly(None),
-            Look::Other { .. } | Look::No => State::Unreadable,
+            Look::Other(_) | Look::No => State::Unreadable,
         };
     }
 
@@ -164,8 +179,8 @@ impl ShownFile {
             State::Ready(kept) => ("ready", Some(kept.mark.size)),
             State::Unreadable => ("unreadable", None),
             State::Online => ("online", None),
-            State::TooBig(size) => ("tooBig", Some(*size)),
-            State::NameOnly(size) => ("nameOnly", *size),
+            State::TooBig(stamp) => ("tooBig", Some(stamp.size)),
+            State::NameOnly(stamp) => ("nameOnly", stamp.map(|stamp| stamp.size)),
         };
         let mut view = json!({
             "id": self.id, "name": self.name, "kind": self.kind, "state": state,
@@ -193,8 +208,20 @@ impl ShownFile {
         let (Place::Disk(at) | Place::Internet(at)) = &self.place else {
             return None;
         };
-        let is_plain = !contains_secret(at) && !at.chars().any(|c| c.is_control() || is_unseen(c));
-        is_plain.then_some(at.as_str())
+        is_plain(at).then_some(at.as_str())
+    }
+}
+
+fn is_plain(at: &str) -> bool {
+    !contains_secret(at) && !at.chars().any(|c| c.is_control() || is_unseen(c))
+}
+
+/// A path or an address, or words for one that may not be shown.
+fn in_words(at: &str) -> &str {
+    if is_plain(at) {
+        at
+    } else {
+        "a place that can't be shown"
     }
 }
 
@@ -213,7 +240,12 @@ fn new_id() -> String {
 
 impl Files {
     /// What a call of `tool_name` with `arguments` names. Nothing is opened yet.
-    fn named_by(tool_name: &str, arguments: &Value, home: Option<PathBuf>) -> Self {
+    fn named_by(
+        tool_name: &str,
+        arguments: &Value,
+        home: Option<PathBuf>,
+        folders: Vec<PathBuf>,
+    ) -> Self {
         let mut wanted = call::files_in(tool_name, arguments);
         let more = wanted.len().saturating_sub(MOST_FILES);
         wanted.truncate(MOST_FILES);
@@ -222,6 +254,7 @@ impl Files {
             more,
             changes: 0,
             home,
+            folders,
         }
     }
 
@@ -260,18 +293,23 @@ impl Files {
             Place::Disk(named) => Some(At {
                 named: named.clone(),
                 home: self.home.clone(),
+                folders: self.folders.clone(),
             }),
             Place::Internet(_) | Place::Unknown => None,
         }
     }
 
-    /// Those with a copy, by their ids.
-    fn copied(&self) -> Vec<(String, At, Arc<Kept>)> {
-        let copy = |file: &ShownFile| match &file.state {
-            State::Ready(kept) => Some((file.id.clone(), self.at(file)?, Arc::clone(kept))),
-            _ => None,
+    /// Those that the host can tell from another one, by their ids.
+    fn known(&self) -> Vec<(String, At, Known)> {
+        let known = |file: &ShownFile| {
+            let known = match &file.state {
+                State::Ready(kept) => Known::Copy(Arc::clone(kept)),
+                State::TooBig(stamp) | State::NameOnly(Some(stamp)) => Known::Stamp(*stamp),
+                _ => return None,
+            };
+            Some((file.id.clone(), self.at(file)?, known))
         };
-        self.list.iter().filter_map(copy).collect()
+        self.list.iter().filter_map(known).collect()
     }
 }
 
@@ -331,7 +369,8 @@ impl CrewStore {
         let home = MemberId::parse(member).ok();
         let home = home.and_then(|id| self.homes().checked_home(&id).ok());
         let tool_name = request.tool_name.as_deref().unwrap_or_default();
-        match crash::quietly(|| Files::named_by(tool_name, arguments, home)) {
+        let folders = self.folders_there(member);
+        match crash::quietly(|| Files::named_by(tool_name, arguments, home, folders)) {
             Ok(files) => request.found.files = files,
             Err(place) => {
                 log::warn!("[crew-approvals] the files of a request could not be read: {place}");

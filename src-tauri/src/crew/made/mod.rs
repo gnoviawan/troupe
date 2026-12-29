@@ -8,7 +8,8 @@
 //!
 //! [`turn_end`] calls it, for the work that [`at_work`] knows of. [`store`] keeps
 //! the rows ([`record`], [`one`]) in `crew-made.json`, next to the crew record,
-//! and tells the watchers of the `made` scope. [`later`] looks at the files again,
+//! with what is left of those that went ([`kept`]), and tells the watchers of the
+//! `made` scope. [`later`] looks at the files again,
 //! and [`hand_out`] gives their bytes to a client. [`page`] tells which of them may
 //! open in a browser, and [`for_phone`] what the person's phone gets of them.
 //!
@@ -27,6 +28,7 @@ use crate::crew::requests::in_time;
 mod at_work;
 mod for_phone;
 mod hand_out;
+mod kept;
 mod kind;
 mod later;
 mod look;
@@ -38,7 +40,7 @@ mod rule;
 mod store;
 mod turn_end;
 
-pub(crate) use for_phone::{ByMark, InPush, TurnsOf, Under};
+pub(crate) use for_phone::{goes_by_itself, ByMark, InPush, TurnsOf, Under};
 pub(crate) use hand_out::{hand_out, Handed, Wanted};
 use kind::{told, Kind, Told, HEAD_BYTES};
 pub use store::{MadeFiles, MADE_SCOPE};
@@ -70,6 +72,8 @@ pub struct Turn<'a> {
     pub folders: &'a [PathBuf],
     /// The member worked in no other chat during the turn.
     pub is_alone: bool,
+    /// Somebody of the crew worked elsewhere when the turn began, or right before.
+    pub follows_others: bool,
 }
 
 /// How a file came to be there since the turn or its job began.
@@ -97,6 +101,9 @@ pub struct Stamped {
     pub at: u64,
     /// Since the turn began, and not only since its job did.
     pub in_turn: bool,
+    /// From right before the turn, when somebody else worked: a disk that knows
+    /// its times only in steps can't say whose it is.
+    pub is_doubtful: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

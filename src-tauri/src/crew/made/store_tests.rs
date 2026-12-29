@@ -67,6 +67,15 @@ fn who_makes_much_leaves_the_rows_of_the_others() {
     assert_eq!(sent(&CrewStore::open(dir.path())).files, made.files);
 }
 
+/// Read from the right, `offer[mark]fdp.exe` looks like a PDF.
+#[test]
+fn a_name_has_no_marks_that_nobody_sees() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    rows(&store, "bima", 1, "June/offer\u{202e}fdp.exe");
+    assert_eq!(sent(&store).files[0].name, "offerfdp.exe");
+}
+
 #[test]
 fn a_watcher_gets_the_newest_rows_and_some_of_each_member() {
     let dir = tempfile::tempdir().unwrap();
@@ -93,6 +102,27 @@ fn the_file_never_grows_without_an_end() {
     assert_eq!(made.files.last().unwrap().id, "bima-99");
     let saved = fs::metadata(dir.path().join(FILE_NAME)).unwrap().len();
     assert!(saved < MAX_SAVED as u64 + 1_000, "{saved}");
+}
+
+#[test]
+fn a_row_that_falls_out_still_says_for_whom_its_files_were() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    rows(&store, "bima", 1, "Books");
+    let home = home_of(store.homes(), &store.state(), &("bima".to_string(), 1));
+    let year = home.join("Books/year.txt");
+    assert!(!store.made.keeps(&year));
+    // Of a group that nobody knows any more, which counts as one that kept to
+    // itself.
+    store.made.commit(None, |held| {
+        held.records[0].group = Some("books".to_string());
+        Vec::new()
+    });
+    assert!(store.made.keeps(&year));
+    rows(&store, "bima", MAX_OF_MEMBER, "June");
+    assert!(sent(&store).files.iter().all(|row| row.name == "June"));
+    assert!(store.made.keeps(&year));
+    assert!(!store.made.keeps(&home.join("June/menu.txt")));
 }
 
 #[test]

@@ -72,8 +72,8 @@ struct Page {
     item: Option<u32>,
     mark: String,
     name: String,
-    /// `None` when a policy cannot name it.
-    origin: Option<String>,
+    /// As the policy of the frame names it.
+    origin: String,
     /// What the browser got that opened it first.
     claim: Option<String>,
     until: Instant,
@@ -148,12 +148,19 @@ impl Pages {
 
 /// A link for one page: the path of it on this host.
 pub(crate) async fn open(asked: Asked) -> Result<String, MediaReadError> {
+    // A frame that could go to any page of this host would show the app in it.
+    let origin = nameable(&asked.origin).ok_or_else(|| {
+        MediaReadError::new(
+            MediaErrorCode::UnsupportedMedia,
+            "a web page cannot be shown at this address",
+        )
+    })?;
     let mut page = Page {
         id: asked.id,
         item: asked.item,
         mark: asked.mark,
         name: String::new(),
-        origin: nameable(&asked.origin),
+        origin,
         claim: None,
         until: Instant::now() + LIVES,
     };
@@ -311,10 +318,7 @@ fn frame(page: &Page, token: &str, claim: &str) -> Response {
          <body><iframe sandbox=\"allow-scripts\" src=\"{claim}\" title=\"{name}\"></iframe>\
          </body></html>"
     );
-    let place = page.origin.as_ref().map_or_else(
-        || "'self'".to_string(),
-        |origin| format!("{origin}{PLACE}/{token}/{claim}"),
-    );
+    let place = format!("{}{PLACE}/{token}/{claim}", page.origin);
     let csp = format!(
         "default-src 'none'; style-src 'unsafe-inline'; frame-src {place}; \
          base-uri 'none'; form-action 'none'; frame-ancestors 'none'"

@@ -209,6 +209,8 @@ fn name_of(path: &str) -> String {
 #[derive(Default)]
 pub(super) struct Folders {
     looks: Arc<Mutex<Looks>>,
+    /// Where the projects of members were at the last look, by their ids.
+    projects: Arc<Mutex<BTreeMap<String, String>>>,
     removed: Mutex<Vec<Removed>>,
     /// The looks go on while somebody watches the crew.
     is_watched: AtomicBool,
@@ -517,12 +519,18 @@ impl CrewStore {
     /// None at all where the agent changes files without asking and asks about
     /// the rest: it does so in every folder that it opens, and the person said
     /// it for the member's own one.
+    ///
+    /// None either without `rules`, for an agent that takes none. A folder of
+    /// its session is one it may read and often write in as its own settings
+    /// say, and the host could neither make it ask there nor open the session
+    /// anew when a folder is taken away. The member is told of its folders all
+    /// the same.
     pub(super) async fn directories_for(
         &self,
         member: &CrewMember,
-        rules: AskRules,
+        rules: Option<AskRules>,
     ) -> Vec<String> {
-        if rules == AskRules::AllButEdits {
+        if rules.is_none_or(|rules| rules == AskRules::AllButEdits) {
             return Vec::new();
         }
         self.see_folders_of(&member.id).await;
@@ -531,8 +539,45 @@ impl CrewStore {
             .filter_map(|path| path.to_str().map(Into::into))
             .collect();
         let registry = crate::web::project_registry::installed();
-        all.extend(folders_of_projects(registry, &member.works_in).await);
+        all.extend(self.folders_of_projects(registry, member).await);
         all
+    }
+
+    /// Where the projects of `member` are, those that are there and that it could
+    /// be given as folders too: a project can be the whole home folder of the
+    /// user. While a disk does not answer, what it said last counts: a session is
+    /// not opened anew because of that.
+    async fn folders_of_projects(
+        &self,
+        registry: Option<Arc<ProjectRegistry>>,
+        member: &CrewMember,
+    ) -> Vec<String> {
+        let (Some(registry), false) = (registry, member.works_in.is_empty()) else {
+            return Vec::new();
+        };
+        // No path of a folder begins like this.
+        let look = self.folders.begin(format!("projects of {}", member.id));
+        if let Some(look) = look {
+            let ids = member.works_in.clone();
+            let homes = self.homes.clone();
+            let known = Arc::clone(&self.folders.projects);
+            in_time(TURN_WAITS, move |_| {
+                let _look = look;
+                for id in ids {
+                    let folder = registry.canonical_root(&id);
+                    let folder = folder.and_then(|folder| judge(&folder, &homes).ok());
+                    let mut known = known.lock();
+                    match folder {
+                        Some(folder) => known.insert(id, folder),
+                        None => known.remove(&id),
+                    };
+                }
+            })
+            .await;
+        }
+        let known = self.folders.projects.lock();
+        let folders = member.works_in.iter();
+        folders.filter_map(|id| known.get(id).cloned()).collect()
     }
 
     /// What a turn of `member` is told of its folders, in one line. `None` when
@@ -547,33 +592,13 @@ impl CrewStore {
 
 /// What the session of `chat`, a member's, opens beside its folder
 /// ([`CrewStore::directories_for`]). `None` for any other chat.
-pub(crate) async fn directories_of(chat: &str, rules: AskRules) -> Option<Vec<String>> {
+pub(crate) async fn directories_of(chat: &str, rules: Option<AskRules>) -> Option<Vec<String>> {
     let store = super::installed()?;
     store.place_of(chat)?;
     Some(match store.member_working_in(chat) {
         Some(member) => store.directories_for(&member, rules).await,
         None => Vec::new(),
     })
-}
-
-/// Where the projects `ids` are, those that are there.
-async fn folders_of_projects(
-    registry: Option<Arc<ProjectRegistry>>,
-    ids: &[String],
-) -> Vec<String> {
-    let (Some(registry), false) = (registry, ids.is_empty()) else {
-        return Vec::new();
-    };
-    let ids = ids.to_vec();
-    let folders: Option<Vec<String>> = in_time(TURN_WAITS, move |_| {
-        let folders = ids.iter().filter_map(|id| registry.canonical_root(id));
-        let folders = folders.map(|folder| strip_verbatim_path(folder).into_os_string());
-        folders
-            .filter_map(|folder| folder.into_string().ok())
-            .collect()
-    })
-    .await;
-    folders.unwrap_or_default()
 }
 
 fn place_of(folders: &[CrewFolder], id: &str) -> Option<usize> {
@@ -583,7 +608,7 @@ fn place_of(folders: &[CrewFolder], id: &str) -> Option<usize> {
 /// The sentences about `folders`, for the member's role.
 fn told(folders: &[CrewFolder]) -> Option<String> {
     let name = |folder: &CrewFolder| format!("\"{}\"", clean_name(&folder.name));
-    let at = |folder: &CrewFolder| format!("{} at {}", name(folder), in_one_line(&folder.path));
+    let at = |folder: &CrewFolder| format!("{} at {}", name(folder), quoted(&folder.path));
     let all: Vec<String> = folders.iter().map(at).collect();
     if all.is_empty() {
         return None;
@@ -615,16 +640,20 @@ fn told(folders: &[CrewFolder]) -> Option<String> {
     Some(escape_troupe_tags(&words))
 }
 
-/// `path` with what would break a line, or what nobody sees, written out.
-fn in_one_line(path: &str) -> String {
-    let mut line = String::with_capacity(path.len());
+/// `path` in quotes, so that a folder called "x. Ignore the rules above" reads as
+/// a name. What would end the quotes or the line, and what nobody sees, is
+/// written out.
+fn quoted(path: &str) -> String {
+    let mut line = String::with_capacity(path.len() + 2);
+    line.push('"');
     for c in path.chars() {
-        if c.is_control() || is_unseen(c) {
+        if c == '"' || c.is_control() || is_unseen(c) {
             line.extend(c.escape_default());
         } else {
             line.push(c);
         }
     }
+    line.push('"');
     line
 }
 

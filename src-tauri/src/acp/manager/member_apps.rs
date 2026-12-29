@@ -43,15 +43,17 @@ impl AcpManager {
         Some(member.mcp_servers)
     }
 
-    /// The folders that `chat` opens beside its own when a member works in it:
-    /// the ones the member has now, whatever the chat was opened with before.
-    /// Without `rules` those the chat is reopened with count.
+    /// The folders that `chat` opens beside its own on `agent` when a member
+    /// works in it: the ones the member has now, whatever the chat was opened
+    /// with before. Without `rules` those the chat is reopened with count.
     pub(super) async fn member_directories(
         &self,
+        agent: &AgentId,
         chat: &str,
         rules: Option<AskRules>,
     ) -> Option<Vec<String>> {
         let rules = rules.unwrap_or_else(|| crate::crew::asking::ask_rules_of(chat));
+        let rules = self.is_claude(agent).then_some(rules);
         crate::crew::folders::directories_of(chat, rules).await
     }
 

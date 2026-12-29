@@ -5,12 +5,12 @@
 //! other file ever gets into the folder. Nothing here writes a name or a path
 //! into a log.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use sha2::{Digest, Sha256};
 
@@ -21,6 +21,7 @@ use crate::browser_automation::core::local_files::{
 };
 use crate::crew::rooms::files::{private_folder, type_of};
 use crate::media_bytes::{MediaKind, MEDIA_TYPES};
+use crate::path_validation::is_on_this_computer;
 use crate::web::host_secrets;
 
 /// The largest file that is shown.
@@ -38,24 +39,41 @@ pub(super) struct Mark {
     hash: [u8; 32],
 }
 
-/// A file as the call names it, and the home folder of the member who asks.
+/// What tells a file from another one when the host has no copy of it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Stamp {
+    pub(super) size: u64,
+    /// `None` on a disk that keeps no times.
+    written: Option<SystemTime>,
+}
+
+impl Stamp {
+    fn of(meta: &Metadata) -> Self {
+        Self {
+            size: meta.len(),
+            written: meta.modified().ok(),
+        }
+    }
+}
+
+/// A file as the call names it, and the home folder and the folders of the member
+/// who asks.
 #[derive(Clone)]
 pub(super) struct At {
     pub(super) named: String,
     pub(super) home: Option<PathBuf>,
+    pub(super) folders: Vec<PathBuf>,
 }
 
 /// What a look at a file came to.
 pub(super) enum Look {
     Copy(Kept),
     TooBig {
-        size: u64,
+        stamp: Stamp,
         kind: MediaKind,
     },
     /// It is there, and no picture and no PDF.
-    Other {
-        size: u64,
-    },
+    Other(Stamp),
     /// It is not there, or closed, or could not be read or copied.
     No,
 }
@@ -157,14 +175,15 @@ pub(super) fn look(folder: &Arc<Folder>, at: &At, until: Instant) -> Look {
 
 fn look_at(folder: &Arc<Folder>, at: &At, until: Instant) -> Option<Look> {
     let OpenedFile { mut file, meta, .. } = open(at)?;
-    let size = meta.len();
+    let stamp = Stamp::of(&meta);
+    let size = stamp.size;
     let mut head = Vec::new();
     (&file).take(HEAD_BYTES).read_to_end(&mut head).ok()?;
     let Some((kind, mime)) = shown_as(&head) else {
-        return Some(Look::Other { size });
+        return Some(Look::Other(stamp));
     };
     if size > MOST_BYTES {
-        return Some(Look::TooBig { size, kind });
+        return Some(Look::TooBig { stamp, kind });
     }
     file.seek(SeekFrom::Start(0)).ok()?;
     let mut kept = folder.place(size, kind, mime)?;
@@ -236,7 +255,8 @@ fn open(at: &At) -> Option<OpenedFile> {
     } else {
         home.as_ref()?.join(path)
     };
-    if !is_on_this_computer(&path) || names_a_stream(&path) {
+    let own = home.iter().chain(&at.folders).map(PathBuf::as_path);
+    if !is_on_this_computer(&path, own) || names_a_stream(&path) {
         return None;
     }
     let folder = path.parent()?.canonicalize().ok()?;
@@ -263,15 +283,5 @@ fn path_of(named: &str) -> Option<PathBuf> {
     {
         Some(below) => Some(home_dir()?.join(below)),
         None => Some(PathBuf::from(named)),
-    }
-}
-
-/// Windows opens the folders of other computers by their path, over the network.
-fn is_on_this_computer(path: &Path) -> bool {
-    match path.components().next() {
-        Some(Component::Prefix(prefix)) => {
-            matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
-        }
-        _ => true,
     }
 }

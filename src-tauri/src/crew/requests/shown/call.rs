@@ -22,6 +22,9 @@ const PICTURES: [&str; 15] = [
 pub(super) struct Wanted {
     /// Its name as the call has it, or the number of an upload.
     pub(super) name: String,
+    /// The paths and addresses that the call has with it and that the name does
+    /// not tell.
+    pub(super) beside: Vec<String>,
     pub(super) place: Place,
     /// By its name and its field it is a picture or a PDF. The person is told
     /// when such a one cannot be shown.
@@ -90,34 +93,31 @@ impl Reader {
             return;
         }
         let upload = || uploaded(key, value).filter(|_| !self.comments);
-        let wanted = if let Some(file) = named(key, value) {
-            let is_picture = is_picture(key, file.name);
-            let place = file.place.map_or(Place::Unknown, place_of);
-            Wanted {
+        let unknown = |name: String| Wanted {
+            name,
+            beside: Vec::new(),
+            place: Place::Unknown,
+            is_picture: true,
+        };
+        // Two are one only when the call says so.
+        let (wanted, known) = if let Some(file) = named(key, value) {
+            let at = file.place;
+            let known = at.map(|at| format!("{at}\n{}", file.beside.join("\n")));
+            let wanted = Wanted {
                 name: file.name.to_string(),
-                place,
-                is_picture,
-            }
+                beside: file.beside.iter().map(|at| (*at).to_string()).collect(),
+                place: at.map_or(Place::Unknown, place_of),
+                is_picture: is_picture(key, file.name),
+            };
+            (wanted, known)
         } else if let Some(name) = upload() {
-            Wanted {
-                name,
-                place: Place::Unknown,
-                is_picture: true,
-            }
+            (unknown(name.clone()), Some(name))
         } else if holds_bytes(key, value) {
-            Wanted {
-                name: "picture".to_string(),
-                place: Place::Unknown,
-                is_picture: true,
-            }
+            (unknown("picture".to_string()), None)
         } else {
             return;
         };
-        let known = match &wanted.place {
-            Place::Disk(at) | Place::Internet(at) => at,
-            Place::Unknown => &wanted.name,
-        };
-        if self.seen.insert(known.clone()) {
+        if known.is_none_or(|known| self.seen.insert(known)) {
             self.files.push(wanted);
         }
     }

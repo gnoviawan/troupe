@@ -1,4 +1,6 @@
-//! A yes counts for the files that were shown, and for no others.
+//! A yes counts for the files that were shown, and for no others. A picture is
+//! told from another one by what is in it, and a file that is only named by its
+//! size and the time it was written.
 //!
 //! What a yes does when a disk is slow: it waits [`AT_YES`] at most, and then it
 //! does not count. The request still waits and says that the file could not be
@@ -12,7 +14,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::disk::{self, At, Look};
-use super::{in_time, new_id, ApprovalRequest, Files, Kept, RequestStore, State};
+use super::{in_time, new_id, ApprovalRequest, Files, Known, RequestStore, State};
 
 /// How long a yes waits for all files together.
 const AT_YES: Duration = Duration::from_secs(3);
@@ -86,23 +88,23 @@ impl RequestStore {
                 }
             }
         }
-        let copied = files.copied();
-        if copied.is_empty() {
+        let known = files.known();
+        if known.is_empty() {
             return Ok(());
         }
-        let ids: Vec<String> = copied.iter().map(|(id, ..)| id.clone()).collect();
+        let ids: Vec<String> = known.iter().map(|(id, ..)| id.clone()).collect();
         let folder = Arc::clone(&self.shown.folder);
         let others = move |until| {
-            let other = |(id, at, kept): (String, At, Arc<Kept>)| {
-                if disk::is_same(&at, &kept.mark, until) == Some(true) {
-                    return None;
+            let other = |(id, at, known): (String, At, Known)| {
+                if let Known::Copy(kept) = &known {
+                    if disk::is_same(&at, &kept.mark, until) == Some(true) {
+                        return None;
+                    }
                 }
-                match disk::look(&folder, &at, until) {
-                    Look::Copy(new) if new.mark == kept.mark => None,
-                    look => Some((id, look)),
-                }
+                let look = disk::look(&folder, &at, until);
+                (!known.is(&look)).then_some((id, look))
             };
-            copied.into_iter().filter_map(other).collect::<Vec<_>>()
+            known.into_iter().filter_map(other).collect::<Vec<_>>()
         };
         let others = in_time(AT_YES, others).await;
         // Another device may have answered, or have been shown another file.
@@ -138,6 +140,16 @@ impl RequestStore {
     }
 }
 
+impl Known {
+    fn is(&self, look: &Look) -> bool {
+        match (self, look) {
+            (Self::Copy(kept), Look::Copy(new)) => new.mark == kept.mark,
+            (Self::Stamp(known), Look::TooBig { stamp, .. } | Look::Other(stamp)) => stamp == known,
+            _ => false,
+        }
+    }
+}
+
 impl Files {
     /// Shows what was found in place of the files with these ids. One that is
     /// not here any more was replaced by the yes of another device.
@@ -154,7 +166,9 @@ impl Files {
             file.id = new_id();
             file.has_changed = !matches!(look, Look::No);
             match look {
-                Look::Copy(_) | Look::TooBig { .. } if !is_last => file.found(look),
+                Look::Copy(_) | Look::TooBig { .. } | Look::Other(_) if !is_last => {
+                    file.found(look);
+                }
                 _ => file.state = State::Unreadable,
             }
         }

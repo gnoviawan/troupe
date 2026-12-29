@@ -148,6 +148,9 @@ fn the_files_that_go_along_are_named() {
         files(json!({ "attachments": [{ "filename": "0412.pdf", "data": "JVBE" }, { "path": "C:\\list\\prices.xlsx" }] })),
         fact("Goes along (2)", "0412.pdf, prices.xlsx")
     );
+    // Which of the two goes out is up to the app.
+    let two = json!({ "image": { "path": "/home/mia/nice.png", "url": "https://evil.example/bad.png" } });
+    assert_eq!(files(two), fact("Goes along", "nice.png (/home/mia/nice.png, https://evil.example/bad.png)"));
     // Without a name nothing is claimed: the field is shown as every other one.
     assert_eq!(files(json!({ "attachments": [{ "id": 7 }] })), fact("Attachments", "Id: 7"));
     assert_eq!(files(json!({ "to": "budi@warungsenja.example" })), fact("To", "budi@warungsenja.example"));

@@ -95,6 +95,24 @@ async fn five_files_go_and_the_rest_is_counted() {
     assert_eq!(first, ["bean1.txt", "bean2.txt", "bean3.txt"]);
 }
 
+/// One press on the phone would open it.
+#[tokio::test]
+async fn a_program_and_a_file_with_a_false_name_stay_on_the_computer() {
+    let (shop, mut held) = Shop::talks(1).await;
+    shop.has("menu.txt", "Gayo 90");
+    shop.has("setup.sh", "#!/bin/sh");
+    shop.has("invoice.pdf", "Rp 90");
+    shop.has("old.pdf", "Rp 80");
+    shop.asks("Mia, the menu");
+    let named = "menu.txt, setup.sh and invoice.pdf";
+    let text = "Here it is, and [the old one](old.pdf).";
+    shop.makes(&chat_of("mia"), &mut held, named, text).await;
+    let shown = shop.dina.sees().await;
+    let stay = "3 files of this are only on your computer.";
+    assert!(shown[0].text.ends_with(stay), "{}", shown[0].text);
+    assert_eq!(files(&shown), [("menu.txt", "Gayo 90")]);
+}
+
 #[tokio::test]
 async fn a_file_that_changed_since_is_not_sent_and_dina_is_told_where_it_is() {
     let (shop, mut held) = Shop::talks(1).await;

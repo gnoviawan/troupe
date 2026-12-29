@@ -68,6 +68,25 @@ fn two_chats_at_once_are_both_not_alone() {
 }
 
 #[test]
+fn a_turn_knows_that_others_worked_right_before_it() {
+    let works = Works::default();
+    let ends = |chat: &str| {
+        let (number, _) = begin(&works, chat, true).unwrap();
+        works.end(number).unwrap()
+    };
+    assert!(!ends("own").follows_others);
+    assert!(!ends("own").follows_others, "its own turn does not count");
+    begin(&works, "shop", true).unwrap();
+    assert!(ends("own").follows_others, "it still works");
+    let works = Works::default();
+    let (shop, _) = begin(&works, "shop", true).unwrap();
+    works.end(shop).unwrap();
+    let (number, _) = begin(&works, "own", true).unwrap();
+    assert!(works.saved()[0].follows_others);
+    assert!(works.end(number).unwrap().follows_others);
+}
+
+#[test]
 fn a_turn_ends_what_the_agent_did_without_one() {
     let works = Works::default();
     begin(&works, "own", false).unwrap();

@@ -87,7 +87,7 @@ mod import_session_history;
 mod late_record;
 mod launch;
 mod member_apps;
-pub use ask_rules::{AskRules, BackgroundWork};
+pub use ask_rules::{AskRules, BackgroundWork, OpenedWith};
 pub(crate) use ask_rules::{NoAskRules, ACP_SESSION_WORKING};
 pub use chat_mcp::ChatMcpError;
 pub use launch::{AgentLaunch, LaunchRecipe};
@@ -483,10 +483,10 @@ enum AcpCommand {
         session_id: SessionId,
         reply: oneshot::Sender<Result<bool, String>>,
     },
-    /// What a session was opened to ask about.
-    AskRulesOf {
+    /// The ask rules and folders a session was opened with.
+    OpenedWithOf {
         session_id: SessionId,
-        reply: oneshot::Sender<Result<AskRules, String>>,
+        reply: oneshot::Sender<Result<OpenedWith, String>>,
     },
     /// What the agent of a session does that ends with the session.
     BackgroundWorkOf {
@@ -2107,7 +2107,7 @@ impl AcpManager {
         gate_load_session(&caps)?;
         let session_key = session_id.0.clone();
         let additional_directories = self
-            .member_directories(&session_key, None)
+            .member_directories(agent_id, &session_key, None)
             .await
             .unwrap_or(additional_directories);
         let directories = filter_additional_directories(&caps, &cwd, &additional_directories);
@@ -2314,7 +2314,7 @@ impl AcpManager {
         gate_resume_session(&caps)?;
         let session_key = session_id.0.clone();
         let additional_directories = self
-            .member_directories(&session_key, None)
+            .member_directories(agent_id, &session_key, None)
             .await
             .unwrap_or(additional_directories);
         let directories = filter_additional_directories(&caps, &cwd, &additional_directories);

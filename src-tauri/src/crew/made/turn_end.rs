@@ -1,6 +1,7 @@
 //! What happens around a turn: it is noted when it begins, and when it is over
 //! the host looks once at what it made. Nobody waits for that.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -149,8 +150,7 @@ async fn look_and_tell(store: Arc<CrewStore>, ended: Ended) {
     let asked = Asked::of(&ended);
     let (its, turn) = (Arc::clone(&store), Arc::clone(&looked));
     let look = in_time(LOOK, move |_| {
-        let _looking = looking;
-        its.look_after(&ended, &asked, Some(&turn));
+        its.look_after(&ended, &asked, Some(&turn), Some(looking));
     });
     if look.await.is_none() {
         log::warn!("[crew] nobody waits any more for a look at what a turn made");
@@ -164,8 +164,7 @@ fn look_later(store: &Arc<CrewStore>, ended: Ended) {
     let asked = Asked::of(&ended);
     let store = Arc::clone(store);
     aside(move || {
-        let _looking = looking;
-        store.look_after(&ended, &asked, None);
+        store.look_after(&ended, &asked, None, Some(looking));
     });
 }
 
@@ -190,6 +189,7 @@ fn find(home: PathBuf, member: &Path, folders: &[PathBuf], ended: &Ended, asked:
         tools: &ended.tools,
         folders,
         is_alone: ended.is_alone,
+        follows_others: ended.follows_others,
     });
     let of_folder = |below: &Path, files: &[Stamped]| {
         let (many, at) = many(&home, files.iter().collect())?;
@@ -269,13 +269,19 @@ impl CrewStore {
     }
 
     /// Looks at what `ended` made and how the member's older files fare. It reads
-    /// files, so it may hang.
-    fn look_after(&self, ended: &Ended, asked: &Asked, looked: Option<&Looked>) {
+    /// files, so it may hang. `looking` ends when the rows of `ended` are there.
+    fn look_after(
+        &self,
+        ended: &Ended,
+        asked: &Asked,
+        looked: Option<&Looked>,
+        looking: Option<Looking>,
+    ) {
         let Ok(id) = MemberId::parse(&ended.hire.0) else {
             return;
         };
         let gate = self.made.gate(&ended.hire);
-        let Some(_gate) = gate.try_lock_for(WAITS) else {
+        let Some(at_gate) = gate.try_lock_for(WAITS) else {
             log::warn!("[crew] what a turn made was not looked at: an earlier look hangs");
             return;
         };
@@ -288,7 +294,8 @@ impl CrewStore {
         if home != found.home {
             found = find(home, &named, &folders, ended, asked);
         }
-        let news = self.older_rows(ended, &found);
+        let moved = self.moved(&found.seen);
+        let news = self.older_rows(ended, &found, &moved);
         let Found { home, rows, .. } = found;
         let count = rows.len();
         let is_gone =
@@ -327,11 +334,23 @@ impl CrewStore {
         if count > 0 {
             log::info!("[crew] {id} made something: {count} rows");
         }
+        drop((at_gate, looking));
+        self.look_elsewhere(&ended.hire, &moved);
+    }
+
+    /// Those of `seen` that are in no row yet.
+    fn moved<'a>(&self, seen: &'a [Stamped]) -> Vec<&'a Stamped> {
+        let rows = self.made.rows(|_, _| true).into_iter();
+        let known = rows.filter_map(|(record, home)| record.what.path(&home));
+        let known: HashSet<PathBuf> = known.collect();
+        let is_new = |file: &&Stamped| !known.contains(&file.path);
+        seen.iter().filter(is_new).collect()
     }
 
     /// The rows that are not as they were: those of the member, and those of
-    /// others for a file that it just made.
-    fn older_rows(&self, ended: &Ended, found: &Found) -> Vec<Record> {
+    /// others for a file that it just made. What is elsewhere and was not just
+    /// made is looked at later ([`Self::look_elsewhere`]).
+    fn older_rows(&self, ended: &Ended, found: &Found, moved: &[&Stamped]) -> Vec<Record> {
         let made: Vec<PathBuf> = found
             .rows
             .iter()
@@ -340,17 +359,12 @@ impl CrewStore {
         let is_made_now = |path: &PathBuf| made.contains(path);
         let rows = self.made.rows(|record, home| {
             let path = record.what.path(home);
-            record.hire() == ended.hire || path.as_ref().is_some_and(is_made_now)
+            let is_its = record.hire() == ended.hire && !record.is_elsewhere();
+            is_its || path.as_ref().is_some_and(is_made_now)
         });
-        let known: Vec<PathBuf> = rows
-            .iter()
-            .filter_map(|(record, home)| record.what.path(home))
-            .collect();
-        let moved = found.seen.iter();
-        let moved: Vec<&Stamped> = moved.filter(|file| !known.contains(&file.path)).collect();
         let news = rows.iter().filter_map(|(record, home)| {
             let is_its = record.hire() == ended.hire;
-            again(record, home, 0..0, if is_its { &moved } else { &[] })
+            again(record, home, 0..0, if is_its { moved } else { &[] })
         });
         news.collect()
     }
@@ -415,6 +429,7 @@ async fn cut_off(acp: &AcpManager, work: &AtWork) -> Ended {
         answer: String::new(),
         tools: Vec::new(),
         is_alone: work.is_alone,
+        follows_others: work.follows_others,
     };
     let turn = work.from.chat_id.as_ref().zip(work.from.turn_id.as_ref());
     if let Some((saved, (chat, turn))) = acp.persistence().zip(turn) {
@@ -464,8 +479,9 @@ pub(crate) fn answers_for_test(
         answer: answer.to_string(),
         tools: Vec::new(),
         is_alone: true,
+        follows_others: false,
     };
-    store.look_after(&ended, &Asked::of(&ended), None);
+    store.look_after(&ended, &Asked::of(&ended), None, None);
     let made: troupe_protocol::ws::CrewMade = serde_json::from_value(store.made.value()).unwrap();
     let rows = made.files.into_iter();
     rows.filter(|row| row.from == ended.from).collect()

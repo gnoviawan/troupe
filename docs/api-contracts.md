@@ -1104,7 +1104,8 @@ An unknown member, `insteadOf` or folder to put back is `not_found`, and a `path
 What a folder does:
 
 - **The member is told** in its role block, from its next message on: where its folders are, and which one is not there.
-- **The session gets the folders** as `additionalDirectories` when it is started and when it is opened again, with the folders of the projects in `worksIn`, if the agent says that it takes them. A session that is open gets them when it is next opened. An agent that asks first except for changes of files gets none: it would change files there without asking.
+- **The session gets the folders** as `additionalDirectories`, with the folders of the projects in `worksIn` that could be given to it too (one that is the whole home folder of the user could not), but only on an agent whose session the host can hold to its rules, which is Claude today. In a folder of its session an agent may read, and often write, as its own settings say. The host makes Claude ask there and opens its session anew when a folder is taken away. With any other agent it could do neither, so those are told of the folders and no more. An agent that asks first except for changes of files gets none either: it would change files there without asking.
+- **A session that is open gets them before its next turn**, and loses the ones that were taken away: the host opens it again where it is. When that can't be done, for example because a command still runs in the background, the turn goes on with the folders the session has, and the next one tries again. A chat nobody wrote in yet can't be opened again, so its first turn has the folders it was opened with.
 - **A file there gets its row** when the answer names it (see [What a member made](#what-a-member-made)). The host never searches these folders.
 - **No file is changed with fewer questions.** In work that a member begins by itself, a rule for files still holds for its own folder only, and a folder given here is not that. In work that a person asked for, a rule for files holds in every folder, as before.
 - **Reading may need no question any more.** Many agents read without asking in the folders that they opened. So only a device that may approve gives a member a folder, or puts one back (see [Devices that may not approve](#devices-that-may-not-approve)).
@@ -1259,7 +1260,7 @@ While a group has `keepsToItself`, what a member learned in it is told to that m
 
 #### What a member made
 
-When a turn of a member has ended, the host looks once for the files that are new or changed since it began, and keeps those that a person would look for: the ones the answer names, or else one to three that people open. It asks no agent, so this works with every one. The look comes after the end of the turn was told, so no message waits for it.
+When a turn of a member has ended, the host looks once for the files that are new or changed since it began, and keeps those that a person would look for: the ones the answer names, or else one to three that people open. A file that is hidden, or that holds keys or passwords by its name (`id_rsa`, `*.pem`), is never one of them. It asks no agent, so this works with every one. The look comes after the end of the turn was told, so no message waits for it.
 
 `watch {watch:"crew", scope:"made"}` starts with a `CrewMade`: `{files: CrewMadeFile[], looked: CrewMadeLooked[]}`. `files` has the newest 300 rows of the whole crew, the oldest of them first, and of each member at least its newest 40 as long as they fit. A delta has the same shape with only the rows that are new or changed; of two with one `id` the higher `rev` counts. `removed` has the ids of rows that went with their group. An older host refuses the scope as `unsupported`. `crates/troupe-protocol/fixtures/crew-made.json` has every frame below.
 
@@ -1275,12 +1276,13 @@ When a turn of a member has ended, the host looks once for the files that are ne
 - **`looked`** names each turn once when its look is over, also when nothing was made, the look failed or it took longer than 2 seconds. The rows of the turn are in the same delta, so a client can draw the end of an answer and its rows in one frame. It waits at most 500 ms, and not at all with a host that refused the scope. After the 2 seconds the rows can still come, without a second `looked`. Work of an agent without a turn has its rows and no `looked`.
 - **At most three rows** for a turn. `kind: "folder"` stands for many files in one folder, and `kind: "list"` for the others when there were more: "8 more". Both have `count`. A row of a folder says how many files it stands for and never that they are new: many programs save by putting a new file in the place of the old one.
 - `edited` is `true` for a file that was there and that the turn changed. When the host cannot tell it is `false`: a client then says only the kind.
+- `name` is for a screen: without control characters and marks nobody sees, and shortened when it is very long. The file itself may be called something else, and `path` has that.
 - `kind` is by the bytes. With `fits: false` the file is called something that it is not, and a client does not open it. It never opens a `program` and never draws a `drawing` (SVG).
 - **Later:** `state` is `here`, `changed`, `gone` or `away` (the computer cannot reach it now). The host looks again when somebody begins to watch, at the end of each turn of the member, and when the file is asked for. A file that was moved or renamed in a turn is found again: `name` and `path` follow, and `wasName` has the old name. `changedBy` is there when a later answer that has a row for the same file changed it. A row never goes away by itself, except with its group.
 - `mark` stands for the very bytes the host last saw there, of a file over 50 MiB for its size and time. When they change it changes with `state` and `rev`, and `size`, `kind` and `fits` are those of the new file. A `folder` and a `list` keep the `count` and `size` they had with the answer; what became of their files is in the list of them.
 - `onlyIn` has the group the file was made for while that keeps to itself. The row is drawn only there.
 - Rows of a member who was let go stay, and their files are found in its old folder. A member that is hired anew gets none of them.
-- The rows are in `crew-made.json` in the data dir: the newest 200 of each member and at most 1 MiB. No copy of any file is kept, and no name, path or content goes into a log. A file that cannot be used is copied to `crew-made.json.corrupt-<n>.bak` and the rows start anew; one of a newer Troupe stays as it is, and nothing is saved.
+- The rows are in `crew-made.json` in the data dir: the newest 200 of each member and at most 1 MiB. Of a row that went with its group, or because there were too many, it has where the files are: what was made for a group that kept to itself stays off the person's phone also then. No copy of any file is kept, and no name, path or content goes into a log. A file that cannot be used is copied to `crew-made.json.corrupt-<n>.bak` and the rows start anew; one of a newer Troupe stays as it is, and nothing is saved.
 
 `GET /fs/made-file?id=<id>&mark=<mark>` answers the bytes of a row, with `offset` and `length` for one window as in `GET /fs/raw`, behind the same sign-in. A device that may only look may read them too. No path is taken. The host opens the file and then checks what it opened: that it is where the row says, that the file routes may serve it, and that its bytes are those of `mark`. Links are not followed. A picture and a PDF have their own type; everything else is `application/octet-stream` with `Content-Disposition: attachment`.
 
@@ -1294,7 +1296,7 @@ For a `folder` or a `list`, `?id=<id>` answers `CrewMadeItems` as JSON: `{count,
 | 413 | `FILE_TOO_LARGE` | over 100 MiB, with `size` and `limit` |
 | 503 | `CREW_FILE_AWAY` | the computer cannot reach the file now, or it did not answer in 20 seconds |
 
-**A web page in a browser.** `POST /html-preview/alone` with `{id, item?, mark, origin}` answers `{path}` for a row of the kind `page` (behind the same sign-in, also for a device that may only look). `origin` is the address of the host as this client knows it, and a browser opens `origin` + `path`. It is refused with the codes above, with `FILE_TOO_LARGE` over 10 MiB, and with `UNSUPPORTED_MEDIA` for a row that is no web page. A client behind a Connect relay cannot use it: a browser tab has no way to sign in there.
+**A web page in a browser.** `POST /html-preview/alone` with `{id, item?, mark, origin}` answers `{path}` for a row of the kind `page` (behind the same sign-in, also for a device that may only look). `origin` is the address of the host as this client knows it, and a browser opens `origin` + `path`. It is refused with the codes above, with `FILE_TOO_LARGE` over 10 MiB, and with `UNSUPPORTED_MEDIA` for a row that is no web page or an `origin` that a policy cannot name, like an IPv6 address: the page could lead its frame to another page of the host there. A client behind a Connect relay cannot use it: a browser tab has no way to sign in there.
 
 - **For one browser, for ten minutes.** The first browser that opens the link gets a cookie for it. Another one is answered 403. The one that has it can load the page again for ten minutes, then it is 404. The links also end with the remote token and with the host.
 - **Always those bytes.** The page is read each time. When the row is gone or stands for another file, the tab says so and shows nothing of it.
@@ -2851,7 +2853,7 @@ A group that keeps to itself takes nothing from there.
 
 Whatever a teammate answers to a message from there is sent there as an answer to that message, with the teammate's name over it, or "Mia in Shop" for a group. Of a group the last answer of each one it was for comes when nobody works on that message any more. What a teammate says later for the same message, because a sub-agent reported or the limit of its AI passed, comes too. No AI is asked for any of it.
 
-- **What stays.** An answer with something like a password or a key in it is not sent, and a sentence says so. A group that keeps to itself never sends, also not what waited when it began to. Files come along when the answer links them and they really lie in the teammate's home: up to 5, each up to 50 MB, none that is hidden, holds a password, is the teammate's notes or is of such a group. The file is looked at again when it goes.
+- **What stays.** An answer with something like a password or a key in it is not sent, and a sentence says so. A group that keeps to itself never sends, also not what waited when it began to. Files come along when the answer links them and they really lie in the teammate's home: up to 5, each up to 50 MB, none that is hidden, holds a password, has the name of a file with keys, is a program or something else than its name says, is the teammate's notes or is of such a group. The file is looked at again when it goes.
 - **How it looks.** Up to 4,096 characters are a plain message. A longer one, or one with a table or code, goes out in blocks. What is too long for that comes as its beginning with the whole answer as a file. An answer with an address of the internet in it is always plain: only for that one the messenger can be told to fetch no preview.
 - **Order and doubt.** One goes after the other, and each cause is told once. What waits is tried for a day. When the line breaks before the messenger's answer, the message is sent again: it may come twice, and never not at all.
 - **While somebody works** the messenger shows that they write, for two minutes, and then a line with **Stop**. Nothing is shown for a message that waits.
@@ -3571,10 +3573,13 @@ A pending request whose call sends or posts may have `files`, at most 10 of
 `{id, name, kind, state, size?, changed?, at?}`, and `moreFiles` for how many had no room. They are
 never saved and never logged, and gone with the answer. An older host sends neither.
 
-- `kind` is `picture | pdf | file`. `name` is a label without folders.
+- `kind` is `picture | pdf | file`. `name` is a label without folders. Paths and addresses that the
+  call has for the file and that the name does not tell stand behind it: `menu.png
+  (/home/mia/menu.png, https://kopiarunika.example/a.png)`.
 - `state` is `reading` (the host still looks), `ready` (there is a copy to show), `unreadable` (it
   is missing, closed to clients, no picture although the call says so, given as a number from an
-  earlier upload, or there was no room for a copy), `online` (its address is on the internet, where
+  earlier upload, there was no room for a copy, or the call has two places for it or the file itself
+  beside a place, so nobody knows which one the app takes), `online` (its address is on the internet, where
   the host does not look), `tooBig` (over 10 MB) or `nameOnly` (no picture and no PDF, or not known
   to be one).
 - `at` is the path or address as the call has it, for `unreadable`, `online` and `tooBig`. It is
@@ -3587,13 +3592,14 @@ What is served is the host's own copy, and only while the request waits. A PDF c
 `Content-Disposition: attachment`. The copies hold 40 MB together, and none outlives the host.
 
 A yes counts for the files that were shown. The host reads those that are `ready` again before it
-takes the answer:
+takes the answer. Those that are `tooBig` or `nameOnly` and have a `size` it tells from another file
+by their size and the time they were written:
 
 - Another file: `CREW_FILE_CHANGED`. The request still waits and shows the new file under a new
   `id`. The third time the file is `unreadable`.
 - A file that cannot be read any more, or not within 3 seconds: `CREW_FILE_UNREADABLE`. The request
   still waits and the file is `unreadable`.
-- The next yes to an `unreadable`, `online` or `tooBig` file counts. While a file is `reading` a
+- The next yes to an `unreadable` file counts, and one to an `online` file does at once. While a file is `reading` a
   yes counts too.
 
 `seenFiles` has the ids of all `files` on the card that was answered. When the request has others by

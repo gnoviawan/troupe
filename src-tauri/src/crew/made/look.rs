@@ -7,12 +7,13 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{How, Stamped, Turn};
+use crate::browser_automation::core::local_files::is_secret;
 use crate::crew::rooms::works::in_home;
-use crate::path_validation::strip_verbatim_prefix;
+use crate::path_validation::{is_on_this_computer, strip_verbatim_prefix};
 use crate::web::host_secrets;
 
 /// Some disks keep the time of a file only in steps of two seconds.
-const CLOCK_STEP_MS: u64 = 2_000;
+pub(super) const CLOCK_STEP_MS: u64 = 2_000;
 const MAX_ENTRIES: usize = 5_000;
 const MAX_LEVELS: usize = 6;
 const MAX_TIME: Duration = Duration::from_millis(400);
@@ -74,6 +75,11 @@ pub fn walk(turn: &Turn) -> Walk {
 /// The file that `name` means, wherever it is, when it counts.
 pub fn one(turn: &Turn, name: &str) -> Option<Stamped> {
     let path = full(turn, name)?;
+    let own = std::iter::once(turn.home).chain(turn.folders.iter().map(PathBuf::as_path));
+    // The name may be in the answer because a web page or a mail asked for it.
+    if !is_on_this_computer(&path, own) {
+        return None;
+    }
     let file = fs::symlink_metadata(&path).ok()?;
     let real = path.canonicalize().ok()?;
     let below = real.strip_prefix(turn.home).ok().map(Path::to_path_buf);
@@ -195,12 +201,14 @@ fn stamp(turn: &Turn, path: PathBuf, below: Option<PathBuf>, file: &Metadata) ->
         (None, Some(_), None) => How::Written,
         (None, None, _) => How::Placed,
     };
+    let is_right_before = at < turn.since && at.saturating_add(CLOCK_STEP_MS) >= turn.since;
     Some(Stamped {
         path,
         below,
         how,
         at,
         in_turn: at.saturating_add(CLOCK_STEP_MS) >= turn.since,
+        is_doubtful: turn.follows_others && is_right_before,
     })
 }
 
@@ -243,11 +251,13 @@ fn is_closed_elsewhere(real: &Path, home: &Path) -> bool {
     troupes.is_some_and(|troupes| real.starts_with(troupes)) || is_no_work(real)
 }
 
-/// Whether a file is hidden, which the protected ones are too, is not there yet
-/// as a whole, or is for the member itself.
+/// Whether a file is hidden, which the protected ones are too, holds keys or
+/// passwords by its name, is not there yet as a whole, or is for the member
+/// itself.
 fn is_no_work(path: &Path) -> bool {
     let parts = small_parts(path);
     parts.iter().any(|part| part.starts_with('.'))
+        || is_secret(path)
         || parts.last().is_none_or(|name| {
             INSTRUCTIONS.split(' ').any(|own| own == name)
                 || name.starts_with("~$")
