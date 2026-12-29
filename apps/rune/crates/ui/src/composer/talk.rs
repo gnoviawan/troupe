@@ -44,7 +44,8 @@ pub struct MessageBox {
     pub busy: bool,
     /// What goes along with the words, over them.
     pub files: Option<El>,
-    /// A caption over the words ("History 2/6").
+    /// What stands close over the words, also on one row: which earlier message shows ("History 2/6"),
+    /// or what the message answers.
     pub above: Option<El>,
     pub field: El,
     /// The buttons at the left.

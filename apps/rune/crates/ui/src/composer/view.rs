@@ -243,6 +243,8 @@ pub struct Spec<'a> {
     /// placeholder's place with the key that takes it: `[suggestion …] [Tab]` (`[Use]`, a
     /// button, on the phone). The placeholder is empty while it shows.
     pub suggestion: Option<String>,
+    /// What the message answers, close over the words. None for one that answers nothing.
+    pub reply: Option<El>,
     /// What is docked at the top of the card, under the queue: a chat's notices, or a phone
     /// launcher's worktree in the making.
     pub prompt: Vec<El>,
@@ -379,8 +381,10 @@ fn card<S: 'static>(t: &'static Tokens, spec: &mut Spec, hooks: &Hooks<S>, layer
         .children(send_hint(t, spec, can_send))
         .child(send_button(t, spec, can_send, hooks));
     let prompt = prompt(t, spec, hooks);
+    let replies = spec.reply.is_some();
+    let reply = spec.reply.take();
     let over = if spec.one_row {
-        Vec::new()
+        reply.into_iter().collect()
     } else {
         let chips = Chips {
             key: &spec.key,
@@ -390,14 +394,14 @@ fn card<S: 'static>(t: &'static Tokens, spec: &mut Spec, hooks: &Hooks<S>, layer
             phone,
             disabled: spec.disabled,
         };
-        attachments(t, &chips, &hooks.attachment, layer).into_iter().chain(spec.history.map(|h| history_hint(t, &spec.key, h))).collect()
+        attachments(t, &chips, &hooks.attachment, layer).into_iter().chain(spec.history.map(|h| history_hint(t, &spec.key, h))).chain(reply).collect()
     };
     let parts = Rows {
         key: &spec.key,
         phone,
         one_row: spec.one_row,
         pad: match (phone, spec.attachments.is_empty()) {
-            _ if spec.history.is_some() => [7.0, 16.0, 4.0, 16.0],
+            _ if spec.history.is_some() || replies => [7.0, 16.0, 4.0, 16.0],
             (true, _) => [12.0, 16.0, 2.0, 16.0],
             (false, true) => [14.0, 16.0, 4.0, 16.0],
             (false, false) => [12.0, 16.0, 4.0, 16.0],
@@ -419,7 +423,7 @@ pub(super) struct Rows<'a> {
     pub one_row: bool,
     /// Around a prompt on a line of its own.
     pub pad: [f32; 4],
-    /// Over such a prompt.
+    /// Over the prompt.
     pub over: Vec<El>,
     pub prompt: El,
     pub start: Option<El>,
@@ -432,7 +436,7 @@ pub(super) fn rows(card: El, parts: Rows) -> El {
     let toolbar = row().key(format!("{}-toolbar", parts.key)).w_full().items_center();
     if parts.one_row {
         let prompt = parts.prompt.grow(1.0).min_w(0.0).px(4.0);
-        return card.child(toolbar.padding(edge).gap(4.0).children(parts.start).child(prompt).child(parts.end));
+        return card.children(parts.over).child(toolbar.padding(edge).gap(4.0).children(parts.start).child(prompt).child(parts.end));
     }
     let toolbar = pad(toolbar, [4.0, edge, edge, edge]).justify_between();
     card.children(parts.over).child(pad(parts.prompt.w_full(), parts.pad)).child(toolbar.children(parts.start).child(parts.end))

@@ -145,6 +145,7 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
         queue_steer_joins_turn: None,
         resuming: false,
         history: None,
+        reply: None,
         suggestion: None,
         prompt: s.dock.map(|at_limit| dock(s, at_limit)).into_iter().collect(),
         mode: Some(ModeView {

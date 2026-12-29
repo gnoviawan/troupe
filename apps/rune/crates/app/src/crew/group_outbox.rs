@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 use model::crew_box_words::ONLY_WORDS;
 use model::crew_group_files as files;
+use model::crew_via::{Reply, split};
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsError;
 use ui::composer::Attachment;
@@ -19,7 +20,7 @@ use ui::composer::attach::{base64_bytes, humanize_name};
 use ui::overlay::ToastKind;
 
 use super::members::Call;
-use super::rooms::{GroupRoom, NOT_ANSWERED, RoomCall, send_payload, unknown, words_or};
+use super::rooms::{GroupRoom, NOT_ANSWERED, RoomCall, unknown, words_or};
 use super::routine_commands::fingerprint;
 use crate::State;
 use crate::composer::Host;
@@ -90,6 +91,16 @@ enum At {
     Lost,
 }
 
+/// What `crew_group_send` takes. `files` are ids of files the host has.
+pub(super) fn send_payload(group: &str, text: &str, mentions: &[String], files: &[String]) -> Value {
+    let mut payload = json!({"groupId": group, "text": text, "mentions": mentions});
+    // An older host turns down a field it does not know.
+    if !files.is_empty() {
+        payload["files"] = json!(files);
+    }
+    payload
+}
+
 impl HostFile {
     fn new() -> Self {
         Self { id: uuid(), received: 0, is_there: false, stuck: 0 }
@@ -104,6 +115,11 @@ impl Outbox {
     /// Nothing goes out any more. Answers the files that did.
     pub(super) fn end(&mut self) -> Vec<String> {
         self.going.take().into_iter().flat_map(|going| going.files).map(|file| file.staged).collect()
+    }
+
+    /// What the message on its way answers.
+    pub(super) fn answers(&self) -> Option<Reply> {
+        split(&self.going.as_ref()?.text).0
     }
 
     /// The host does not have what was sent. Every file goes again, as a new one.

@@ -1,11 +1,15 @@
 //! A post of the host's in a crew member's chat, as Code draws it: a work row that says where the
 //! turn began, with the words under it. Crew's own transcript has its own form of it.
 
+use model::acp::types::{ChatMessage, Role};
 use model::crew_posts::{HandOff, Kind, Post};
 use rune::{El, Icon, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use super::Ctx;
+use super::rows::{Second, actions};
+use super::timeline::message_text;
 use crate::type_::{TEXT_TOUCH, TEXT_XS};
 
 #[must_use]
@@ -77,4 +81,28 @@ pub(super) fn view(t: &Tokens, id: &str, post: &Post<'_>, phone: bool) -> El {
         .gap(4.0)
         .child(title(t, glyph(post), words, phone))
         .children(body)
+}
+
+/// The message a crew hire puts on record in place of the prompt it sends.
+pub(super) fn is_hired_marker(m: &ChatMessage) -> bool {
+    m.role == Role::User && !model::crew_via::is_elsewhere(m) && model::crew_intro::hired_marker(&message_text(m)).is_some()
+}
+
+/// What the host wrote in a crew member's chat, with Copy as the only action.
+pub(super) fn host_post<S: 'static>(ctx: &Ctx<S>, m: &ChatMessage, last: bool) -> Option<El> {
+    // A limit notice is in ordinary chats too, and only a member's shows it as a post.
+    let members = ctx.hooks.speaker.is_some();
+    if !members && !model::crew_posts::by_host(&m.id) {
+        return None;
+    }
+    let words = message_text(m);
+    let post = model::crew_posts::read(&m.id, &words).or_else(|| model::crew_posts::notice(&m.id, &words))?;
+    let view = view(ctx.t, &m.id, &post, ctx.phone);
+    let copy = actions(ctx, &m.id, words.trim().to_owned(), Second::None, last, None);
+    Some(col().w_full().hover_group().child(view).child(copy))
+}
+
+/// The hire as a work row, drawn as the Crew transcript draws it.
+pub(super) fn hired(t: &Tokens, id: &str, words: String, phone: bool) -> El {
+    col().w_full().pb(12.0).child(line(t, &i::USER_PLUS, words, phone).key(format!("crew-hired-marker-{id}")))
 }

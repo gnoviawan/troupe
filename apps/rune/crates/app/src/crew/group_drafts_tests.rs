@@ -1,8 +1,10 @@
 use client::ws::{Command, Output};
+use model::crew_via::Reply;
 use serde_json::{json, Value};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
 use crate::composer_drafts::{DEBOUNCE, READ_RETRY};
+use crate::crew::reply::ToOne;
 use crate::crew::take_back::LastMessage;
 use crate::crew_routines_tests::answer;
 use crate::{crew, State};
@@ -468,4 +470,22 @@ fn a_draft_typed_before_its_saved_copy_was_read_is_saved_once_it_is() {
     reply(&mut s, WsRequestType::StoreRead, Ok(None));
     s.continue_saves(s.now);
     assert_eq!(sent(&s, WsRequestType::StoreWrite).len(), 1, "without a pause of its own");
+}
+
+#[test]
+fn which_message_a_draft_answers_is_there_after_a_restart_also_without_words() {
+    for words in ["Nine is better.", ""] {
+        let mut s = open();
+        s.group_drafts_tick();
+        reply(&mut s, WsRequestType::StoreRead, Ok(None));
+        write(&mut s, words);
+        let quote = Reply::to("Raka", "The post is ready.").expect("a quote");
+        let to = ToOne { member: "raka".into(), quote };
+        s.crew_ui.rooms.group_mut(GROUP).reply = Some(to.clone());
+        pause(&mut s);
+        let value = sent(&s, WsRequestType::StoreWrite)[0].1["value"].clone();
+        let s = restarted(&value);
+        assert_eq!(s.crew_ui.rooms.group(GROUP).expect("the room").reply, Some(to));
+        assert_eq!(draft(&s), words);
+    }
 }

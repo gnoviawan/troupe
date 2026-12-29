@@ -196,9 +196,10 @@ pub struct Hooks<S> {
     /// What stands under the last answer is not known yet, so its actions wait and come in one frame
     /// with that.
     pub end_open: bool,
-    /// A press beside Copy of the last answer; a phone has it in the message's sheet. The chat a
-    /// member has with the person sets it.
-    pub taught: Option<Taught<S>>,
+    /// The presses beside Copy of an answer. The chat a member has with the person sets it.
+    pub beside: Option<Beside<S>>,
+    /// What a person's message answers. A member's chat sets it.
+    pub replied: Option<Replied<S>>,
     /// Whose chat this is, when a crew member has it: a turn's work row says their name.
     pub worker: Option<String>,
     pub worker_waits: Waits,
@@ -238,8 +239,13 @@ pub type Speaker<S> = Rc<dyn Fn(&S, &'static Tokens, Option<&str>, Option<f64>, 
 /// phone shell. None when there is nothing.
 pub type Noted<S> = Rc<dyn Fn(&S, &'static Tokens, &str, bool) -> Option<El>>;
 
-/// Draws the press that goes beside Copy, from the id of the answer. None when it has none.
-pub type Taught<S> = Rc<dyn Fn(&S, &'static Tokens, &str) -> Option<El>>;
+/// Draws the presses that go beside Copy, from the id of the answer, whether it is the last row and
+/// whether this is the phone shell.
+pub type Beside<S> = Rc<dyn Fn(&S, &'static Tokens, &str, bool, bool) -> Vec<El>>;
+
+/// Draws what a person's message answers, as a quote, with the id of the message it leads to where
+/// that has a row. None when it answers nothing.
+pub type Replied<S> = Rc<dyn Fn(&S, &'static Tokens, &model::acp::types::ChatMessage, &dyn Fn(&str) -> bool, bool) -> Option<(El, Option<String>)>>;
 
 /// How a chat reply's images resolve and open.
 pub struct ChatMedia<S> {
@@ -296,7 +302,8 @@ impl<S> Clone for Hooks<S> {
             speaker: self.speaker.clone(),
             noted: self.noted.clone(),
             end_open: self.end_open,
-            taught: self.taught.clone(),
+            beside: self.beside.clone(),
+            replied: self.replied.clone(),
             worker: self.worker.clone(),
             worker_waits: self.worker_waits,
             folds: self.folds.clone(),
@@ -334,7 +341,8 @@ impl<S> Default for Hooks<S> {
             speaker: None,
             noted: None,
             end_open: false,
-            taught: None,
+            beside: None,
+            replied: None,
             worker: None,
             worker_waits: Waits::No,
             folds: None,

@@ -107,3 +107,11 @@ fn clamps_an_index_left_past_the_end_by_a_shorter_history() {
     );
     assert_eq!(step(&nav(3, "d"), &[], Direction::Newer, "x"), Some(Step { nav: Nav::default(), text: Some("d".into()) }));
 }
+
+#[test]
+fn what_a_message_to_a_teammate_answers_is_not_among_the_words_that_come_back() {
+    let quote = "> Mia: The mail is ready.";
+    let messages = [msg("turn:1", "user", &format!("{quote}\n\nSend it.")), msg("turn:2", "user", quote)];
+    assert_eq!(entries(&messages, true), list(&["Send it."]));
+    assert_eq!(entries(&messages, false).len(), 2, "in an ordinary chat they typed it");
+}

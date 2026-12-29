@@ -107,9 +107,7 @@ mod approval_settings_view;
 pub(crate) mod known_addresses;
 mod known_addresses_view;
 mod known_addresses_scenes;
-pub use known_addresses_scenes::{
-    empty_scene as settings_addresses_empty_scene, light_scene as settings_addresses_light_scene, scene as settings_addresses_scene,
-};
+pub use known_addresses_scenes::{empty_scene as settings_addresses_empty_scene, light_scene as settings_addresses_light_scene, scene as settings_addresses_scene};
 mod approval_talk;
 pub(crate) use approval_talk::{Ask, PROMPT};
 mod box_scenes;
@@ -237,9 +235,7 @@ pub use intro_scenes::{
 mod keep_draft;
 mod knows;
 mod knows_scenes;
-pub use knows_scenes::{
-    chat_knows_detailed_scene, chat_knows_many_scene, chat_knows_scene, chat_knows_text_scene, code_chat_knows_scene, group_kept_scene, group_looked_scene,
-};
+pub use knows_scenes::{chat_knows_detailed_scene, chat_knows_many_scene, chat_knows_scene, chat_knows_text_scene, code_chat_knows_scene, group_kept_scene, group_looked_scene};
 #[cfg(test)]
 pub(crate) use knows_scenes::knew;
 mod learned;
@@ -310,6 +306,9 @@ pub use remembered_scenes::{
 };
 #[cfg(test)]
 pub(crate) use remembered_scenes::{change as remembered_change, group_silent_scene};
+pub(crate) mod reply;
+mod reply_scenes;
+pub use reply_scenes::{chat_reply_scene, code_chat_reply_scene, code_group_replied_scene, code_group_reply_scene, group_replied_scene, group_reply_scene};
 mod room_scenes;
 pub use room_scenes::{
     activity_hand_offs_scene, chat_group_gone_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene,
