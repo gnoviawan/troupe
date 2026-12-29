@@ -7,9 +7,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -20,9 +27,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.usetroupe.android.core.design.LocalProjectLooks
+import dev.usetroupe.android.core.design.ProjectLook
+import dev.usetroupe.android.core.design.ProjectLooks
 import dev.usetroupe.android.core.design.TroupeTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -68,7 +79,7 @@ class PlaceSheetsTest {
         shown.value = state
         setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
-                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale), LocalProjectLooks provides SomeIcons) {
                     Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
                         HomePage(shown.value, onEvent = {
                             events += it
@@ -80,7 +91,10 @@ class PlaceSheetsTest {
         }
     }
 
-    private fun capture(name: String) = composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/place/$name.png")
+    private fun capture(name: String) {
+        SomeIcons.drawn(composeRule)
+        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/place/$name.png")
+    }
 
     private val projects get() = home.copy(sheet = LauncherSheet.Projects)
     private val branch get() = home.copy(sheet = LauncherSheet.Workspace)
@@ -169,6 +183,14 @@ class PlaceSheetsTest {
         assertEquals("/w/57", shown.value.workspace?.worktree?.path)
     }
 
+    @Test
+    fun aProjectWithAnIconShowsItAndOneWithoutItsLetter() {
+        show(projects)
+        SomeIcons.drawn(composeRule)
+        assertTrue(SomeIcons.on(composeRule.onNode(hasText("feat/invoices") and hasClickAction())) > 1_000)
+        assertEquals(0, SomeIcons.on(composeRule.onNode(hasText("notes") and hasClickAction())))
+    }
+
     @Test fun startIn() = picture("start-in", projects)
 
     @Test fun startInLight() = picture("start-in-light", projects, dark = false)
@@ -209,5 +231,30 @@ class PlaceSheetsTest {
     private fun picture(name: String, state: LauncherUiState, dark: Boolean = true, fontScale: Float = 1f) {
         show(state, dark, fontScale)
         capture(name)
+    }
+}
+
+/** An icon for one project; the others have their letter, one in the colour somebody picked. */
+private object SomeIcons : ProjectLooks {
+    val ORANGE = Color(0xFFFF6600)
+
+    @Composable
+    override fun of(projectId: String) = when (projectId) {
+        "p2" -> ProjectLook(
+            "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='#ff6600'/><circle cx='16' cy='16' r='7' fill='#fff'/></svg>",
+        )
+        "p3" -> ProjectLook(color = "green")
+        else -> ProjectLook()
+    }
+
+    /** It is drawn off the main thread. */
+    fun drawn(rule: ComposeTestRule) = repeat(3) {
+        rule.waitForIdle()
+        Thread.sleep(100)
+    }
+
+    fun on(row: SemanticsNodeInteraction): Int {
+        val pixels = row.captureToImage().toPixelMap()
+        return (0 until pixels.height).sumOf { y -> (0 until pixels.width).count { x -> pixels[x, y] == ORANGE } }
     }
 }

@@ -14,7 +14,7 @@ uses the fake ACP agent and a seeded project. Each user journey is a Maestro flo
      use the runner's GitHub login, because `GH_CONFIG_DIR` points at an empty
      temporary directory.
    - Registers the fake agent (`tests/e2e/fake-longrun-agent.ts`) and seeds two
-     projects, `alpha-app` and `beta-service`.
+     projects, `alpha-app` and `beta-service`, which has an icon in `public/favicon.svg`.
    - Seeds one chat in `alpha-app` named "Seeded chat from the fixture". It already
      has one answered turn.
    - Serves a small control API on `127.0.0.1:8190`. The flows call it from
@@ -144,7 +144,7 @@ Each lane screenshot in `android-e2e-screenshots`:
 | 4    | `send`           | `send/send.png`                    |                                                             |
 | 5    | `stop`           | `stop/stop.png`                    | `stop/stop-running.png`                                     |
 | 6    | `permission`     | `permission/permission.png`        | `permission/permission-asked.png`                           |
-| 7    | `switch-project` | `switch-project/switch-project.png`| `switch-project/switch-project-beta.png`                    |
+| 7    | `switch-project` | `switch-project/switch-project.png`| `switch-project/switch-project-beta.png`, `switch-project-sheet` (beta-service has an icon)                    |
 | 8    | `resume`         | `resume/resume.png`                | `resume/resume-answered.png`                                |
 | 9    | `reconnect`      | `reconnect/reconnect.png`          | `reconnect/reconnect-down.png`, `reconnect/reconnect-answered.png` |
 | 10   | `cleartext-off`  | `cleartext-off/cleartext-off.png`  | `cleartext-off/cleartext-off-cover.png`                     |
