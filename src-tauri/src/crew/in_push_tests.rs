@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::crew::approvals::GuardContext;
 use crate::crew::made::{answers_for_test, looks_for_test};
 use crate::crew::requests::ApprovalRequest as Asked;
 use crate::crew::{test_member, MemberId};
@@ -237,6 +238,25 @@ fn two_commands_that_read_as_one_get_no_yes() {
     };
     assert_eq!(buttons("one", "npm test rm -rf build"), BOTH);
     assert_eq!(buttons("two", "npm test\nrm -rf build"), REJECT);
+}
+
+/// Some agents ask with empty arguments after they told of the real ones.
+#[test]
+fn a_call_that_had_arguments_before_gets_no_yes_without_them() {
+    let crew = Crew::new();
+    let buttons = |id: &str, earlier: Value| {
+        let mut guard = GuardContext::from_raw(Some(&json!({})));
+        guard.keep(&GuardContext::from_raw(Some(&earlier)));
+        let fields = json!({
+            "kind": "other", "toolName": null, "mcpServer": null, "preview": guard.preview,
+        });
+        let [(_, body, buttons), _] = crew.shows(&asks(&crew, id, "gmail_send_reply", fields));
+        assert_eq!(body, "Mia asks: gmail_send_reply");
+        buttons
+    };
+    let sends = json!({ "to": "budi@biji.example", "text": "Yes" });
+    assert_eq!(buttons("one", sends), REJECT, "neither of them is there");
+    assert_eq!(buttons("two", json!({})), BOTH, "it never had any");
 }
 
 /// The app has the title as the agent wrote it, and a push has its first letters.

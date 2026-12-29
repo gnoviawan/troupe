@@ -98,6 +98,11 @@ pub fn mcp_server(name: &str) -> Option<String> {
     (!server.is_empty() && !tool.is_empty()).then(|| server.to_string())
 }
 
+/// Whether `arguments` say nothing: some agents begin or end a call with such.
+pub(crate) fn has_nothing(arguments: &Value) -> bool {
+    arguments.is_null() || arguments.as_object().is_some_and(serde_json::Map::is_empty)
+}
+
 /// Cache only guard results, the short names of actions and a redacted
 /// preview, never raw arguments or message text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -107,6 +112,8 @@ pub struct GuardContext {
     /// The unredacted title named a payment; the stored title may not.
     pub payment_title: bool,
     pub preview: String,
+    /// The arguments are there and empty.
+    says_nothing: bool,
     /// The call is for one of the host's own tools that never ask
     /// ([`never_asks`](super::host_tools::never_asks)).
     pub own_tool: bool,
@@ -160,6 +167,7 @@ impl GuardContext {
     pub fn from_raw(raw: Option<&Value>) -> Self {
         let mut context = Self { known: raw.is_some(), many_recipients: raw.is_some_and(many_recipients), payment_title: false, preview: super::requests::preview(raw), ..Self::default() };
         if let Some(raw) = raw {
+            context.says_nothing = has_nothing(raw);
             context.holds_unknown = !raw.is_object();
             context.file = FileArguments::of(raw);
             context.note_actions(raw);
@@ -170,6 +178,12 @@ impl GuardContext {
     /// Adds what arguments the agent sent `earlier` for the same call say, so
     /// that emptier ones do not hide it.
     pub fn keep(&mut self, earlier: &Self) {
+        // Else a card, a notification and a messenger would take the call for
+        // one with nothing in it, and say that they show it whole.
+        if self.says_nothing && earlier.known {
+            self.preview.clone_from(&earlier.preview);
+            self.says_nothing = earlier.says_nothing;
+        }
         self.many_recipients |= earlier.many_recipients;
         self.holds_unknown |= earlier.holds_unknown;
         self.file = self.file.max(earlier.file);
