@@ -872,6 +872,8 @@ pub struct State {
     pub(crate) project_switch: project_switch::SwitchUi,
     pub layout: shell_layout::State,
     pub overlays: Overlays,
+    /// The system asks where to keep a file. It refuses a second question meanwhile.
+    pub(crate) asks_where: bool,
     pub route: Route,
     /// A snapshot scene shows the window's own buttons over the view (`window_caption`).
     pub(crate) draws_caption: bool,
@@ -1069,6 +1071,7 @@ impl Default for State {
             project_switch: project_switch::SwitchUi::default(),
             layout: shell_layout::State::default(),
             overlays: Overlays::default(),
+            asks_where: false,
             route: launch.route,
             draws_caption: false,
             theme: theme::DEFAULT_FAMILY,

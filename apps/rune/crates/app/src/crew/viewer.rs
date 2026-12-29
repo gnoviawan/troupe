@@ -122,13 +122,6 @@ pub(super) struct Open {
 
 type Over = (bool, CrewPage, bool, Option<String>);
 
-/// A copy whose bytes are here. The question where to keep it needs a frame.
-struct Kept {
-    name: String,
-    mime: String,
-    bytes: Vec<u8>,
-}
-
 #[derive(Default)]
 pub(crate) struct ViewerUi {
     open: Option<Open>,
@@ -136,9 +129,6 @@ pub(crate) struct ViewerUi {
     last: u64,
     /// The pages of a PDF, as Code's viewer has them.
     pub(super) pages: Viewers,
-    /// The bytes of this place are fetched to keep a copy of them.
-    saving: Option<String>,
-    copy: Option<Kept>,
     /// The picture the chats' viewer shows for this one.
     picture: Option<Handed>,
     /// What the file is by now that is shown or on its way, when somebody told so.
@@ -160,21 +150,15 @@ impl ViewerUi {
         self.newer.is_some()
     }
 
-    pub(super) fn is_saving(&self) -> bool {
-        self.saving.is_some()
-    }
-
     /// The overlay is gone.
     pub(crate) fn closed(&mut self) {
         self.open = None;
         self.newer = None;
-        self.saving = None;
         self.pages.files.clear();
     }
 
     /// The old link took every answer it owed.
     pub(crate) fn relink(&mut self) {
-        self.saving = None;
         if let Some(open) = &mut self.open {
             open.lost |= matches!(open.stage, Stage::Coming);
             open.look = (open.mark.is_some() || matches!(open.stage, Stage::Page(_))).then_some(0.0);
@@ -355,7 +339,6 @@ impl State {
     pub(super) fn read_viewed(&mut self) {
         let ui = &mut self.crew_ui.viewer;
         ui.pages.files.clear();
-        ui.saving = None;
         ui.last += 1;
         let ticket = ui.last;
         let Some(open) = &mut ui.open else { return };
@@ -536,15 +519,6 @@ impl State {
             self.picture_failed(Trouble::of(code, message));
             return Some(result);
         }
-        if ui.saving.as_deref() == Some(key) {
-            ui.saving = None;
-            let name = ui.open.as_ref().map(|open| open.file.name.clone()).unwrap_or_default();
-            match result {
-                Ok(bytes) => ui.copy = Some(Kept { mime: mime_of(&name).to_owned(), name, bytes }),
-                Err(_) => self.toast_error(NOT_SAVED, ""),
-            }
-            return None;
-        }
         let Some(open) = ui.open.as_mut().filter(|open| open.waits.as_deref() == Some(key)) else { return Some(result) };
         let bytes = match result {
             Ok(bytes) => bytes,
@@ -601,10 +575,15 @@ impl State {
         self.viewer_shows(Stage::Not(why));
     }
 
+    /// Whether the copy of the open file is on its way.
+    pub(super) fn keeps_viewed(&self) -> bool {
+        self.crew_ui.viewer.open.as_ref().and_then(|open| open.found.as_deref()).is_some_and(|place| self.keeps_copy(place))
+    }
+
     /// Keep a copy of the open file on this device.
     pub(super) fn save_viewed_file(&mut self, tx: &mut Tx) {
-        let ui = &mut self.crew_ui.viewer;
-        let Some(open) = ui.open.as_ref().filter(|open| open.can_save() && ui.saving.is_none()) else { return };
+        let ui = &self.crew_ui.viewer;
+        let Some(open) = ui.open.as_ref().filter(|open| open.can_save()) else { return };
         let bytes = match &open.stage {
             Stage::Words(words) | Stage::Table(_, words) if open.letters == Letters::Same => Some(words.as_bytes().to_vec()),
             Stage::Pages => ui.pages.files.get(&open.page_key()).and_then(|viewer| match &viewer.load {
@@ -618,13 +597,8 @@ impl State {
             let mime = mime_of(&name).to_owned();
             return crate::chat_lightbox::save_bytes(self, say::SAVE.to_owned(), name, bytes, NOT_SAVED.to_owned(), mime, tx);
         }
-        let Some(place) = open.found.clone() else { return };
-        match &mut self.session.host {
-            Some(host) => {
-                ui.saving = Some(place.clone());
-                host.fetch_bytes(place);
-            }
-            None => self.toast_error(NOT_SAVED, ""),
+        if let Some(place) = open.found.clone() {
+            self.keep_copy(place, &name);
         }
     }
 
@@ -632,9 +606,6 @@ impl State {
     /// changed, and when to come again.
     pub(crate) fn viewer_tick(&mut self, now: f64, tx: &mut Tx) -> (bool, Option<f64>) {
         let mut changed = self.watch_picture();
-        if let Some(copy) = self.crew_ui.viewer.copy.take() {
-            crate::chat_lightbox::save_bytes(self, say::SAVE.to_owned(), copy.name, copy.bytes, NOT_SAVED.to_owned(), copy.mime, tx);
-        }
         let (over, live) = (over(self), link_live(self));
         let Some(open) = &mut self.crew_ui.viewer.open else {
             if self.overlays.is_open(VIEWER) {

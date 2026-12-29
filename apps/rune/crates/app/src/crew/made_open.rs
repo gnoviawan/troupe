@@ -2,7 +2,7 @@
 //! of what a folder has. A file is asked for by its id and never by its path. A path only goes to
 //! this computer's own apps, and to Code's viewers for somebody who is in Code.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use client::http::HttpError;
 use model::crew_made::{self as made, More, Press, Row};
@@ -77,9 +77,9 @@ impl Listed {
 pub(crate) struct Handing {
     /// The row whose menu is open, and the button it hangs on.
     menu: Option<(Held, String)>,
-    /// The file that is fetched to keep a copy of it: its key and its name.
-    saving: Option<(String, String)>,
-    copy: Option<Kept>,
+    /// The files that are fetched to keep a copy of them: their names by what they are asked for by.
+    saving: BTreeMap<String, String>,
+    copies: Vec<Kept>,
     /// The old link took the bytes with it.
     lost: bool,
     /// What the host is asked for again.
@@ -89,7 +89,7 @@ pub(crate) struct Handing {
 
 impl Handing {
     pub fn relink(&mut self) {
-        self.lost |= self.saving.take().is_some();
+        self.lost |= !std::mem::take(&mut self.saving).is_empty();
         self.looks.clear();
         if let Some(list) = &mut self.list {
             list.reads = false;
@@ -105,7 +105,7 @@ impl Handing {
             Some(_) => held.file.state == Is::Away && is_read(),
             None => self.looks.contains(&made::look_key(&held.file)),
         };
-        is_looked_for || self.saving.as_ref().is_some_and(|(key, _)| *key == held.key())
+        is_looked_for || self.saving.contains_key(&held.key())
     }
 }
 
@@ -156,7 +156,7 @@ impl State {
             Press::OwnApp => path.iter().for_each(|path| explorer_host::open_external(self, path)),
             Press::Show => path.iter().for_each(|path| explorer_host::reveal(self, path)),
             Press::List => self.list_made(held),
-            Press::Copy => self.save_made(held),
+            Press::Copy => self.keep_copy(held.key(), &held.file.name),
             // No frame of the scope tells how a file of a folder fares.
             Press::Again if held.item.is_some() => self.read_made_list(),
             Press::Again => {
@@ -202,18 +202,26 @@ impl State {
         self.viewed_file_changed(&made::source(was, None), now);
     }
 
-    fn save_made(&mut self, held: &Held) {
-        if self.crew_ui.made.handing.saving.is_some() {
+    /// Fetches the file `name` under `key`, a path or what a file is asked for by, to keep a copy of it
+    /// on this device. It comes also when the row or the viewer is gone that asked for it.
+    pub(in crate::crew) fn keep_copy(&mut self, key: String, name: &str) {
+        if self.keeps_copy(&key) {
             return;
         }
         match &mut self.session.host {
-            Some(host) => host.fetch_bytes(held.key()),
+            Some(host) => host.fetch_bytes(key.clone()),
             None => return self.toast_error(NOT_SAVED, why("NO_SERVER")),
         }
-        self.crew_ui.made.handing.saving = Some((held.key(), held.file.name.clone()));
+        self.crew_ui.made.handing.saving.insert(key, name.to_owned());
     }
 
-    /// Hands the bytes under `key` to whoever of the rows asked for them. True when it was one.
+    /// Whether the copy of the file under `key` is on its way.
+    pub(in crate::crew) fn keeps_copy(&self, key: &str) -> bool {
+        self.crew_ui.made.handing.saving.contains_key(key)
+    }
+
+    /// Hands the bytes under `key` to whoever of the rows asked for them, or for a copy. True when it
+    /// was one.
     pub(crate) fn crew_made_read(&mut self, key: &str, result: &Result<Vec<u8>, (String, String)>) -> bool {
         let handing = &mut self.crew_ui.made.handing;
         if made::looks_for(key).is_some() {
@@ -221,9 +229,9 @@ impl State {
             handing.looks.remove(key);
             return true;
         }
-        if let Some((_, name)) = handing.saving.take_if(|(saving, _)| *saving == *key) {
+        if let Some(name) = handing.saving.remove(key) {
             match result {
-                Ok(bytes) => handing.copy = Some(Kept { name, bytes: bytes.clone() }),
+                Ok(bytes) => handing.copies.push(Kept { name, bytes: bytes.clone() }),
                 Err((code, _)) => {
                     log::warn!("[crew.made] a copy was refused ({code})");
                     self.toast_error(NOT_SAVED, why(code));
@@ -234,14 +242,15 @@ impl State {
         self.crew_ui.made.pictures.read(key, result)
     }
 
-    /// Asks where to keep a copy that came.
+    /// Asks where to keep the next copy that came.
     pub(super) fn made_handing_tick(&mut self, tx: &mut Tx) {
         let handing = &mut self.crew_ui.made.handing;
-        let (copy, lost) = (handing.copy.take(), std::mem::take(&mut handing.lost));
-        if lost {
+        if std::mem::take(&mut handing.lost) {
             self.toast_error(NOT_SAVED, why("NETWORK_ERROR"));
         }
-        if let Some(Kept { name, bytes }) = copy {
+        let handing = &mut self.crew_ui.made.handing;
+        if !self.asks_where && !handing.copies.is_empty() {
+            let Kept { name, bytes } = handing.copies.remove(0);
             let mime = mime_for_path(&name).unwrap_or("application/octet-stream").to_owned();
             crate::chat_lightbox::save_bytes(self, made::SAVE.to_owned(), name, bytes, NOT_SAVED.to_owned(), mime, tx);
         }

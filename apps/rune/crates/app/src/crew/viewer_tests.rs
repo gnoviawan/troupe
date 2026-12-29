@@ -234,14 +234,59 @@ fn what_nothing_here_shows_can_be_kept_where_the_computer_gives_its_bytes() {
     assert!(says(&rt, "Troupe can't show this kind of file.") && fetched(&rt, &key) == 0, "nothing is read before it is wanted");
     tap(&mut rt, "crew-viewer-save");
     assert_eq!(fetched(&rt, &key), 1);
-    update(&mut rt, |s| assert!(s.viewer_read(&key, Err(("NETWORK_ERROR".into(), String::new()))).is_none()));
-    assert!(rt.state.toasts.visible().iter().any(|toast| toast.title == "The file was not saved"));
+    update(&mut rt, |s| assert!(s.crew_made_read(&key, &Err(("NETWORK_ERROR".into(), String::new())))));
+    assert!(is_told_not_saved(&rt));
 
     // The same kind in a teammate's folder: no route hands it over, so no button says it does.
     let mut rt = runtime_with(about(), PHONE);
     update(&mut rt, |s| s.open_file_link_in(Some("crew-mia"), None, "Price list.xlsx"));
     answers(&mut rt, Ask::Look, Ok(info(9_000, 1_000.0)));
     assert!(says(&rt, "It is in Mia's folder on your computer.") && !present(&rt, "crew-viewer-save"));
+}
+
+fn is_told_not_saved(rt: &Runtime<State>) -> bool {
+    rt.state.toasts.visible().iter().any(|toast| toast.title == "The file was not saved")
+}
+
+/// The name in the dialog that asks where to keep a file, once the app looked again.
+fn asks_where(rt: &mut Runtime<State>) -> Option<String> {
+    rt.update(|s, tx| {
+        s.crew_made_tick(1.0, tx);
+    });
+    rest(rt);
+    rt.file_dialog().and_then(|(_, options)| options.file_name.clone())
+}
+
+#[test]
+fn a_copy_comes_also_when_the_viewer_is_closed_meanwhile() {
+    let mut rt = runtime_with(group("Price list.xlsx"), PHONE);
+    rt.settle_all();
+    let key = group_files::key("shop-team", "f1");
+    let wanted = |rt: &mut Runtime<State>| {
+        tap(rt, "crew-file-f1");
+        tap(rt, "crew-viewer-save");
+        tap(rt, "crew-viewer-close");
+        assert!(!present(rt, "crew-viewer"));
+    };
+    wanted(&mut rt);
+    // One that is lost with the link says so, on whatever page.
+    update(&mut rt, |s| s.crew_ui.made.relink());
+    asks_where(&mut rt);
+    assert!(is_told_not_saved(&rt));
+
+    wanted(&mut rt);
+    let other = row("9a").key();
+    update(&mut rt, |s| {
+        s.keep_copy(other.clone(), "Prices.csv");
+        for key in [&key, &other] {
+            assert!(s.crew_made_read(key, &Ok(b"PK".to_vec())));
+        }
+    });
+    assert_eq!(asks_where(&mut rt).as_deref(), Some("Price list.xlsx"));
+    assert_eq!(asks_where(&mut rt).as_deref(), Some("Price list.xlsx"), "the next one waits for the answer");
+    rt.resolve_file_dialog(None).expect("a dialog is open");
+    rest(&mut rt);
+    assert_eq!(asks_where(&mut rt).as_deref(), Some("Prices.csv"));
 }
 
 #[test]

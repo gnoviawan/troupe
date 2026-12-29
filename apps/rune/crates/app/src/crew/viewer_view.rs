@@ -154,7 +154,7 @@ impl Frame<'_> {
             return Vec::new();
         }
         let waits = matches!(open.stage, Stage::Coming);
-        let save = self.tool(&i::DOWNLOAD, say::SAVE, "crew-viewer-save", waits || self.s.crew_ui.viewer.is_saving());
+        let save = self.tool(&i::DOWNLOAD, say::SAVE, "crew-viewer-save", waits || self.s.keeps_viewed());
         let save = if waits { save } else { save.on_press(|s: &mut State, tx: &mut Tx| s.save_viewed_file(tx)) };
         let own = (self.here() && say::opens_in_own_app(&open.file.name)).then(|| {
             let button = self.tool(&i::EXTERNAL_LINK, say::OWN_APP, "crew-viewer-own-app", waits);
@@ -288,7 +288,7 @@ impl Frame<'_> {
         // Without the new one there is nothing to ask for: its ids come with the news of it.
         let new = (why == Trouble::Changed && self.s.crew_ui.viewer.has_newer())
             .then(|| button(say::SHOW_NEW, ButtonVariant::Outline, "crew-viewer-show-new").on_press(State::read_viewed));
-        let saving = self.s.crew_ui.viewer.is_saving();
+        let saving = self.s.keeps_viewed();
         let save = open.can_save().then(|| {
             let size = if look.phone { ButtonSize::Touch } else { ButtonSize::Sm };
             let save = Button::new(say::SAVE).variant(ButtonVariant::Outline).size(size).disabled(saving).build(self.t).key("crew-viewer-save");

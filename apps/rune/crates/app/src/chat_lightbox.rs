@@ -131,20 +131,24 @@ impl State {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn save_bytes(s: &mut State, title: String, name: String, bytes: Vec<u8>, error: String, mime: String, tx: &mut rune::Tx) {
-    let _ = (s, &mime);
+    let _ = &mime;
+    s.asks_where = true;
     let options = rune::FileDialogOptions { title, file_name: Some(name), ..Default::default() };
-    tx.save_file(options, move |s: &mut State, answer, _tx| match answer {
-        Ok(Some(dest)) => match std::fs::write(&dest, &bytes) {
-            Ok(()) => log::info!("[chat] saved a chat download"),
+    tx.save_file(options, move |s: &mut State, answer, _tx| {
+        s.asks_where = false;
+        match answer {
+            Ok(Some(dest)) => match std::fs::write(&dest, &bytes) {
+                Ok(()) => log::info!("[chat] saved a chat download"),
+                Err(e) => {
+                    log::warn!("[chat] could not save a chat download: {}", e.kind());
+                    s.toast_error(&error, "");
+                }
+            },
+            Ok(None) => log::info!("[chat] download cancelled"),
             Err(e) => {
-                log::warn!("[chat] could not save a chat download: {}", e.kind());
+                log::warn!("[chat] the save dialog did not open: {e}");
                 s.toast_error(&error, "");
             }
-        },
-        Ok(None) => log::info!("[chat] download cancelled"),
-        Err(e) => {
-            log::warn!("[chat] the save dialog did not open: {e}");
-            s.toast_error(&error, "");
         }
     });
 }
