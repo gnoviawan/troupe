@@ -8,7 +8,7 @@ use troupe_protocol::ws::{
 };
 
 use super::book::{Book, Skill, MAX_ON, MAX_SKILLS};
-use super::like::TakenBack;
+use super::similar::TakenBack;
 use super::SkillError;
 use crate::crew::remembered::WAY_BACK_MS;
 

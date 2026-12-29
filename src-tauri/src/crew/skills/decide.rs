@@ -16,9 +16,9 @@ use troupe_protocol::ws::{
 use super::addresses::addresses;
 use super::book::{checked, A_WHILE_MS, MAX_ON, MAX_SKILLS};
 use super::change::lines;
-use super::like::{is_like, long_words};
 use super::proof::Said;
 use super::sentence::shortened;
+use super::similar::{is_like, long_words};
 use super::tell::opened;
 use super::{Book, Draft, Lesson, Skill, SkillError};
 use crate::crew::secrets::contains_secret;

@@ -9,7 +9,6 @@ use troupe_protocol::ws::{
 };
 
 use super::change::{lines, new_lines, Change};
-use super::like::TakenBack;
 use super::{file, SkillError};
 use crate::crew::private::Groups;
 use crate::crew::secrets::contains_secret;
@@ -59,7 +58,7 @@ pub struct Book {
     pub changes: Vec<Change>,
     /// The new skills that a person took back.
     #[serde(default)]
-    pub(super) taken_back: Vec<TakenBack>,
+    pub(super) taken_back: Vec<super::similar::TakenBack>,
     /// The newest last.
     pub last_uses: Vec<CrewSkillUse>,
 }
