@@ -421,6 +421,11 @@ fn a_picture_changed_after_the_yes_is_told_until_it_is_put_away() {
         let mut rt = drawn(scenes::after_scene, size);
         assert!(present(&rt, CHANGED));
         assert!(says(&rt, "The picture was changed after you said yes. Check the post."));
+        if size == PHONE {
+            let [row, words, dismiss] = ["crew-approval-result-perm-mia", CHANGED, "crew-approval-dismiss-perm-mia"].map(|key| rect(&rt, key));
+            assert!(words[1] >= dismiss[1] + dismiss[3], "under the row, not beside \"Dismiss\"");
+            assert!(words[2] >= row[2] - 30.0, "over the whole width: {words:?} in {row:?}");
+        }
         change(&mut rt, |s| s.open_crew_page(model::crew::CrewPage::Today));
         for _ in 0..4 {
             wait(&mut rt);

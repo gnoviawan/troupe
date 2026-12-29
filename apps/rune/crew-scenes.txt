@@ -126,7 +126,7 @@ crew-approval-own-answers
 crew-approval-panel 1024x768
 crew-approval-payment
 crew-approval-picture 1440x900 390x844 320x640
-crew-approval-picture-after
+crew-approval-picture-after 1440x900 390x844 320x640
 crew-approval-picture-changed
 crew-approval-picture-checks
 crew-approval-picture-coming
