@@ -256,6 +256,14 @@ pub(super) fn is_clear_phone(has_plus: bool, digits: &str) -> bool {
     has_plus || (digits.len() >= 9 && ["0", "62"].iter().any(|p| digits.starts_with(*p)))
 }
 
+/// Whether a number is one of a phone and not of an account: "0812 1111 2222",
+/// "62812…" or one with a country before it.
+pub(super) fn is_mobile(shown: &str) -> bool {
+    let digits = digits(shown);
+    let begins = ["08", "628"].iter().any(|begin| digits.starts_with(begin));
+    shown.starts_with('+') || (begins && digits.len() <= 14)
+}
+
 /// Which numbers in a field for who gets it are phone numbers.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Numbers {

@@ -53,6 +53,15 @@ const TALKS: [&str; 5] = ["channel", "chat", "conversation", "group", "jid"];
 const NOT_TO: [&str; 9] = [
     "body", "from", "name", "reply", "sender", "source", "subject", "template", "type",
 ];
+/// Fields for where answers go.
+const REPLY_TO: [&str; 6] = [
+    "replyto",
+    "replytoaddress",
+    "replytoaddresses",
+    "replytoemail",
+    "replytoemailaddress",
+    "replytoemails",
+];
 /// The address the user signs in with, and ids that look like a mail address.
 const PASSED_OVER: [&str; 3] = ["inreplyto", "references", "usergoogleemail"];
 /// What holds the address in an object for somebody: `{name, address}`.
@@ -90,15 +99,18 @@ const ABOUT_THEM: [&str; 18] = [
 
 const ACCOUNTS: [&str; 4] = ["iban", "norek", "rek", "rekening"];
 /// "account" alone may be what somebody signs in to.
-const WITH_ACCOUNT: [&str; 8] = [
+const WITH_ACCOUNT: [&str; 11] = [
     "bank",
     "beneficiary",
+    "creditor",
     "destination",
     "no",
     "nr",
     "number",
+    "payee",
     "recipient",
     "to",
+    "virtual",
 ];
 const AMOUNTS: [&str; 7] = [
     "amount", "harga", "jumlah", "nominal", "price", "subtotal", "total",
@@ -168,6 +180,8 @@ enum Field {
     /// In an object for who gets it, under a name that says nothing. An address
     /// there gets it too.
     InsideTo,
+    /// Who gets the answers to it.
+    ReplyTo,
     Account,
     Amount,
     Files,
@@ -193,7 +207,9 @@ impl Field {
                     is_sure: is_sure_outside,
                 };
             }
-            Self::Account | Self::Amount if is(&["number", "value"]) => return outer,
+            Self::Account | Self::Amount if is(&["no", "nr", "number", "value"]) => return outer,
+            Self::ReplyTo if !is_id && !has(&NOT_TO) => return outer,
+            _ if is(&REPLY_TO) => return Self::ReplyTo,
             _ => {}
         }
         let is_talk = has(&TALKS);
@@ -204,7 +220,7 @@ impl Field {
             return Self::Nothing;
         }
         let not_to = has(&NOT_TO);
-        let is_account = has(&["account"]) && (parts.len() == 1 || has(&WITH_ACCOUNT));
+        let is_account = has(&["account", "acct"]) && (parts.len() == 1 || has(&WITH_ACCOUNT));
         if (is_account || has(&ACCOUNTS)) && !is_id && !not_to {
             Self::Account
         } else if is(&FILES) {
@@ -241,6 +257,12 @@ struct Reader {
     paths: Vec<String>,
     /// Not looked at before it is clear that the call goes to somebody.
     left: Vec<Left>,
+    /// Who gets the answers.
+    replies: Vec<Address>,
+    /// Numbers of who gets it that don't look like one of a phone, by their
+    /// keys, and those that are none. In a call that pays they are accounts.
+    bare: HashSet<String>,
+    no_phones: Vec<Address>,
     /// How much text is in `left`, and how much was read for who gets it.
     words_read: usize,
     to_read: usize,
@@ -349,6 +371,7 @@ impl Reader {
             Field::InsideTo => {
                 self.read_to(text, false, true);
             }
+            Field::ReplyTo => self.read_reply_to(text),
             Field::Account => match forms::account(text) {
                 Some(account) => self.add_account(account),
                 None => self.keep_words(text),
@@ -398,6 +421,15 @@ impl Reader {
         };
         found.extend(forms::phones(&left, numbers));
         let is_found = !found.is_empty();
+        if is_sure && !by_id {
+            let is_bare =
+                |to: &&Address| to.kind == AddressKind::Phone && !forms::is_mobile(&to.shown);
+            let bare = found.iter().filter(is_bare);
+            self.bare.extend(bare.map(|to| to.key.clone()));
+            if !is_found {
+                self.no_phones.extend(forms::account(&all));
+            }
+        }
         for address in found {
             self.is_sure |= is_sure && (by_id || address.kind == AddressKind::Mail);
             if self.seen.is_new(&address) {
@@ -408,6 +440,42 @@ impl Reader {
             self.keep_words(text);
         }
         is_found
+    }
+
+    fn read_reply_to(&mut self, text: &str) {
+        let all = &text[..forms::cut(text, MAX_TEXT - self.to_read)];
+        self.to_read += all.len();
+        let before = self.replies.len();
+        for word in words::pieces(&forms::clean(all)) {
+            for place in forms::places_of_to(word) {
+                if let forms::Place::Person(person) = place {
+                    self.replies.push(person);
+                }
+            }
+        }
+        if self.replies.len() == before {
+            self.keep_words(text);
+        }
+    }
+
+    /// The numbers in a field for who gets money are accounts, but for those of
+    /// a phone, which some apps pay to as well.
+    fn take_payees(&mut self) {
+        let to = std::mem::take(&mut self.parts.to);
+        let (accounts, to): (Vec<Address>, Vec<Address>) = to
+            .into_iter()
+            .partition(|to| to.kind == AddressKind::Phone && self.bare.contains(&to.key));
+        self.parts.to = to;
+        for account in accounts {
+            self.add_account(Address {
+                kind: AddressKind::Account,
+                key: forms::digits(&account.shown),
+                shown: account.shown,
+            });
+        }
+        for account in std::mem::take(&mut self.no_phones) {
+            self.add_account(account);
+        }
     }
 
     /// Nothing is read of a file. But some apps have words in their
@@ -473,6 +541,21 @@ impl Reader {
     }
 
     fn finish(mut self, tool_name: &str) -> Parts {
+        let pays = self.all_names(split(tool_name).1).any(moves_money_out);
+        if pays {
+            self.take_payees();
+        }
+        // They are read as a link is: it does not go there, but what comes back
+        // does.
+        for goes_to in std::mem::take(&mut self.replies) {
+            if self.seen.is_new(&goes_to) {
+                self.add_link(Link {
+                    goes_to,
+                    is_short: false,
+                    says: None,
+                });
+            }
+        }
         for left in std::mem::take(&mut self.left) {
             let found = match left {
                 Left::Words(text) => words::read(&text),
@@ -495,7 +578,6 @@ impl Reader {
             }
             self.parts.amounts.extend(found.amounts);
         }
-        let pays = self.all_names(split(tool_name).1).any(moves_money_out);
         let in_cents = amounts::counts_in_cents(tool_name)
             || self.names.iter().any(|name| amounts::counts_in_cents(name));
         // One person may be there with a mail address and a phone number.

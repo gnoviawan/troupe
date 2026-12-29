@@ -184,6 +184,7 @@ The host writes the sentences (`src-tauri/src/crew/check/says.rs`). Each says wh
 | Another amount to pay than the one the person wrote | "You wrote Rp 204.000. This pays Rp 350.000." |
 | An amount to pay that stands nowhere | "You didn't write Rp 612.500, and Troupe didn't see where Mia got it." |
 | A new address, a new link | "New here: jual@biji.example.", "New here: a link to pay.arunika-kopi.example." |
+| A new address that answers go to | "New here: answers go to jual@biji.example." |
 | A short link | "bit.ly/3kopi is a short link. It hides where it goes." |
 
 - A new address and an account say where they stood: "It stood in a mail Mia read.", "on a page", "in something", or "Troupe didn't see where Mia got it." When the host has not heard the whole chat it says neither, because it can't tell. An amount that the teammate read reads "the Rp 204.000 Mia read".

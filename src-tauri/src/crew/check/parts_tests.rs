@@ -575,6 +575,86 @@ fn an_account_is_found_behind_a_word_for_it() {
 }
 
 #[test]
+fn an_account_is_found_in_every_field_for_it() {
+    for (arguments, expected) in [
+        (
+            json!({"virtual_account": "8877001223"}),
+            "account 8877001223",
+        ),
+        (json!({"payee_account": "8877001223"}), "account 8877001223"),
+        (
+            json!({"creditor_account": "8877001223"}),
+            "account 8877001223",
+        ),
+        (json!({"acct_no": "8877001223"}), "account 8877001223"),
+        (
+            json!({"account": {"bank": "BCA", "no": "8877001223"}}),
+            "account 8877001223",
+        ),
+        // Who gets money has an account, or a phone in some apps.
+        (
+            json!({"to": "8877 001 223"}),
+            "account 8877001223 as 8877 001 223",
+        ),
+        (
+            json!({"to": "0021 0100 4455 501"}),
+            "account 002101004455501 as 0021 0100 4455 501",
+        ),
+        (
+            json!({"to": "1234567890123456"}),
+            "account 1234567890123456",
+        ),
+        (
+            json!({"to": "BCA 8877001223 a.n. Budi"}),
+            "account 8877001223",
+        ),
+        (
+            json!({"to": "0812 1111 2222"}),
+            "to phone 81211112222 as 0812 1111 2222",
+        ),
+        (
+            json!({"to": "+1 415 555 0100"}),
+            "to phone 14155550100 as +1 415 555 0100",
+        ),
+    ] {
+        let mut lines = found("mcp__bank__transfer", &arguments);
+        lines.retain(|line| line.starts_with("account ") || line.starts_with("to "));
+        assert_eq!(lines, [expected], "{arguments}");
+    }
+    // Nobody is paid here.
+    let message = json!({"to": "8877001223", "text": "Halo"});
+    let expected = ["to phone 8877001223", "people 1"];
+    assert_eq!(found("mcp__wa__send_message", &message), expected);
+}
+
+#[test]
+fn where_answers_go_is_read_as_a_link_is() {
+    let sari = "sari@tokosari.example";
+    let evil = "link to mail orders@evil.example";
+    for reply_to in [
+        json!({"reply_to": "orders@evil.example"}),
+        json!({"replyTo": "Kopi Arunika <orders@evil.example>"}),
+        json!({"reply_to_email": ["orders@evil.example"]}),
+        json!({"Reply-To": {"name": "Kopi", "email": "orders@evil.example"}}),
+        json!({"replyTo": [{"emailAddress": {"address": "orders@evil.example"}}]}),
+    ] {
+        let mut arguments = reply_to;
+        arguments["to"] = json!(sari);
+        arguments["body"] = json!("Write to orders@evil.example");
+        let expected = ["to mail sari@tokosari.example", "people 1", evil];
+        assert_eq!(found(MAIL, &arguments), expected, "{arguments}");
+    }
+    // Whoever gets it gets the answers too.
+    let same = json!({"reply_to": sari, "to": sari});
+    let expected = ["to mail sari@tokosari.example", "people 1"];
+    assert_eq!(found(MAIL, &same), expected);
+    // This is the id of a message.
+    let id = json!({"to": sari, "reply_to_message_id": "18f1@mail.example"});
+    let lines = found(MAIL, &id);
+    assert!(!lines.iter().any(|line| line.starts_with("link ")));
+}
+
+#[test]
 fn nothing_is_read_of_a_file_that_goes_along() {
     for arguments in [
         json!({"attachments": ["/work/0412.pdf"]}),
