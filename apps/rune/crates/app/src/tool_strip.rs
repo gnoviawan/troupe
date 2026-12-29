@@ -225,10 +225,7 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
         .gap(4.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], t.colors.border)
         .children(under_caption.then(|| {
-            el().w_full()
-                .h(TOP_ROW)
-                .mb(2.0)
-                .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
+            el().w_full().h(TOP_ROW).mb(2.0)
         }))
         .children(views)
         .child(el().grow(1.0).w_full().window_drag())

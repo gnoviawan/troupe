@@ -492,7 +492,7 @@ fn placeholder<S: 'static>(ctx: &Ctx<'_, S>, tab: &Tab) -> El {
 }
 
 /// `WorkspaceTabBar`: `leading`, the tabs, drag space, then `+` and (with more than one
-/// pane) the focus toggle, on a 44 pt row with a bottom hairline.
+/// pane) the focus toggle, on a 44 pt row with no line under it.
 fn tab_bar<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, leading: Vec<El>, layer: &mut Vec<El>) -> El {
     let t = ctx.t;
     let has_leading = !leading.is_empty();
@@ -529,7 +529,6 @@ fn tab_bar<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, leading: Vec<El>, layer: &
         .items_center()
         .pl(if has_leading { 0.0 } else { 6.0 })
         .pr(6.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
         .children(leading)
         .children(leaf.tabs.iter().filter_map(|tab| chrome::chat_status_live(ctx, tab)))
         .child(

@@ -32,18 +32,11 @@ interface ThemeData {
 
 /**
  * Tokens the Rune client sets apart from the web client. Dark themes put the rail and the tool
- * strip one gray step above the page, as Troupe Light puts them one step below its white panel.
+ * strip half a gray step above the page, as Troupe Light puts them one step below its white panel.
  */
 const RUNE_DARK_VARS: Record<string, string> = {
-  '--rail-ground': 'oklch(var(--sidebar-background))'
-}
-
-/** Per theme, over RUNE_DARK_VARS. */
-const RUNE_THEME_VARS: Record<string, Record<string, string>> = {
-  // Troupe dark's `muted` is close to its rail ground: the open row steps 6% toward the ink.
-  termul: {
-    '--rail-keycap-fill': 'color-mix(in oklab, oklch(var(--muted)), oklch(var(--foreground)) 6%)'
-  }
+  '--rail-ground':
+    'color-mix(in oklab, oklch(var(--background)), oklch(var(--sidebar-background)) 50%)'
 }
 
 const KEYWORD_EASINGS: Record<string, Easing> = {
@@ -214,11 +207,8 @@ async function resolveThemes(): Promise<ThemeData[]> {
     const vars = new Map(base)
     if (theme.appearance === 'light') for (const [k, v] of lightBase) vars.set(k, v)
     for (const [k, v] of await engineVars(theme.id)) vars.set(k, v)
-    const rune = {
-      ...(theme.appearance === 'dark' ? RUNE_DARK_VARS : {}),
-      ...RUNE_THEME_VARS[theme.id]
-    }
-    for (const [k, v] of Object.entries(rune)) vars.set(k, v)
+    if (theme.appearance === 'dark')
+      for (const [k, v] of Object.entries(RUNE_DARK_VARS)) vars.set(k, v)
 
     const data: ThemeData = {
       id: theme.id,
