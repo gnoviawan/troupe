@@ -382,6 +382,28 @@ class ModelSettingsViewModelTest {
     }
 
     @Test
+    fun theLevelOfAnOlderAppWaitsUntilItsOwnOptionWentOut() = runTest(main.dispatcher) {
+        ws.newChatResult = NewChatResult.Started(SessionId("c-new"), AgentId("agent-new"), cwd = null, prompt = null, runsOn = on("swe"))
+        suspend fun highAfterAChat(sent: List<Pair<String, JsonPrimitive>>) {
+            ws.agentCatalogs.value = emptyMap()
+            lastPicks.save(ws.hostId, "p-web", LaunchPicks(agent, modelId = "swe", effort = "high"))
+            send(launcher())
+            assertEquals("swe" to sent, ws.newChatPicks.last())
+            ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(on("swe"), now))
+            assertEquals("High", launcher().state.value.picker.effortLabel)
+        }
+
+        // No model of the agent is known.
+        highAfterAChat(sent = effort())
+
+        // The last chat on the model says nothing of its effort, and has another setting of the same value.
+        uses.forget { true }
+        uses.used(ModelUse(ws.hostId, agent, "swe", "SWE-2 High", settings = mapOf("quality" to JsonPrimitive("high"))))
+        ws.historyControls["c1"] = on("swe", settings = false)
+        highAfterAChat(sent = effort("quality" to "high"))
+    }
+
+    @Test
     fun aStartThatEndsLateSetsNoLevelOnTheModelPickedMeanwhile() = runTest(main.dispatcher) {
         ws.historyControls["c1"] = on("swe", settings = false)
         ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(on("opus"), now))
@@ -599,6 +621,24 @@ class ModelSettingsViewModelTest {
     }
 
     // In a chat.
+
+    @Test
+    fun noPageSaysThatTheAgentCouldNotBeAskedBeforeItWas() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("swe", settings = false)
+        ws.liveControls["c2"] = MutableStateFlow(on("swe").copy(configOptions = emptyList(), settingsUnknown = true))
+        val kept = CompletableDeferred<Unit>()
+        ws.beforeCatalog = { kept.await() }
+        val home = launcher()
+        val chat = chat()
+        assertEquals(ModelSettings.Asking, on(home, ModelPickerEvent.Open).settings)
+        on(chat, ModelPickerEvent.Open)
+        assertEquals(ModelSettings.Asking, chat.composer.value.picker.settings)
+        assertTrue("what the computer keeps comes first", ws.asked.isEmpty())
+
+        kept.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("Medium", "Medium"), listOf(home.state.value.picker, chat.composer.value.picker).map { it.effortLabel })
+    }
 
     @Test
     fun aModelPickedAgainInAChatThatRestsGetsItsLevels() = runTest(main.dispatcher) {

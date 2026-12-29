@@ -38,7 +38,9 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -125,7 +127,8 @@ class ReplyMediaLoader(
     private suspend fun bytesOf(file: ComputerFile, onRead: (Long, Long) -> Unit = { _, _ -> }): ComputerFiles.Answer {
         val link = reach(file.hostId)
         if (link.first() != Reach.Here) files.stored(file)?.let { return it }
-        if (link.first { it != Reach.Quiet } != Reach.Here) return ComputerFiles.Answer.Missing(MediaFailure.Away)
+        // It can go between the two looks.
+        if (link.first { it != Reach.Quiet } != Reach.Here) return files.stored(file) ?: ComputerFiles.Answer.Missing(MediaFailure.Away)
         val answer = files.get(file, onRead = onRead)
         return if (answer == ComputerFiles.Answer.Missing(MediaFailure.Locked)) files.stored(file) ?: answer else answer
     }
@@ -185,6 +188,7 @@ class ReplyMediaLoader(
                         if (bitmap !== drawn) send(MediaImageState.Ready(bitmap))
                         drawn = bitmap
                         if (!works || looks++ > 0) break
+                        retries.worked()
                         delay(SECOND_LOOK_MS)
                         continue
                     }
@@ -249,21 +253,33 @@ class ReplyMediaLoader(
         readCapped(source.stream, IMAGE_MAX_BYTES) { head -> pictureRatio(head)?.let(onRatio) }
     }
 
+    /** What the computer says of one of its files; for the copy on the phone see [followVideo]. */
     override suspend fun videoInfo(url: String): VideoInfo? {
-        videos.get(url)?.let { return it }
         val file = ComputerFile.of(url)
-        val kept = file?.let(files::kept)
-        if (file != null && kept == null) {
-            if (reach(file.hostId).first { it != Reach.Quiet } == Reach.Away) return VideoInfo(null, null, failure = MediaFailure.Away)
-            return when (val look = files.look(file)) {
-                is ComputerFiles.Look.There -> VideoInfo(null, null, sizeBytes = look.size)
-                is ComputerFiles.Look.Missing -> VideoInfo(null, null, failure = look.why)
-            }
+            ?: return videos.get(url) ?: withContext(Dispatchers.IO) { retrieve(url, null) }?.also { videos.put(url, it) }
+        if (reach(file.hostId).first { it != Reach.Quiet } == Reach.Away) return VideoInfo(null, null, failure = MediaFailure.Away)
+        return when (val look = files.look(file)) {
+            is ComputerFiles.Look.There -> VideoInfo(null, null, sizeBytes = look.size)
+            is ComputerFiles.Look.Missing -> VideoInfo(null, null, failure = look.why)
         }
-        val info = withContext(Dispatchers.IO) { retrieve(url, kept) } ?: return null
-        // One on the computer can be written again, and its first frame is cheap to read from the phone.
-        if (kept == null) videos.put(url, info)
-        return info
+    }
+
+    /** The first frame of the copy on the phone shows at once, and goes when the computer has another video there by now. */
+    override fun followVideo(url: String, works: Boolean): Flow<VideoInfo?> {
+        val asked = super.followVideo(url, works)
+        val file = ComputerFile.of(url) ?: return asked
+        return flow {
+            // Not in [videos]: it can be written again, and its first frame is cheap to read from the phone.
+            val copy = withContext(Dispatchers.IO) { files.kept(file)?.let { it.length() to retrieve(url, it) } }
+            if (copy != null) {
+                emit(copy.second)
+                reach(file.hostId).first { it == Reach.Here }
+                val now = files.look(file)
+                // Two videos of one length to the byte are the same one. A copy stands also when its file is gone.
+                if (now !is ComputerFiles.Look.There || now.size == copy.first) return@flow
+            }
+            emitAll(asked)
+        }
     }
 
     override fun play(url: String): Flow<PlayState> = channelFlow {

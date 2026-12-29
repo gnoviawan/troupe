@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -101,6 +103,9 @@ class AgentCatalogs(
     /** By config id, the catalog the host surely has stored. */
     private val stored = MutableStateFlow<Map<String, AgentCatalog>>(emptyMap())
 
+    /** One write after the other: an older one that arrived last would stay on the host. */
+    private val writes = Mutex()
+
     /** The config ids the host answered for, also that it has none. Before that nothing is written: it would replace what is stored. */
     private val read = MutableStateFlow<Set<String>>(emptySet())
 
@@ -130,16 +135,18 @@ class AgentCatalogs(
     private suspend fun change(configId: String, change: (AgentCatalog) -> AgentCatalog) {
         load(configId)
         known.update { all -> all + (configId to change(all[configId] ?: AgentCatalog())) }
-        val written = known.value[configId] ?: return
-        if (stored.value[configId]?.serves(written) == true) return
-        val key = key(configId)?.takeIf { configId in read.value } ?: return
-        // One that gets no answer can have arrived all the same.
-        stored.update { it - configId }
-        val reply = link.request(WsMethods.StoreWrite, StoreWritePayload(key, encode(written)))
-        if (reply.okOrNull() == null) {
-            DataLog.warn("store_write of a model catalog failed: ${reply.failureLabel()}")
-        } else {
-            stored.update { it + (configId to written) }
+        writes.withLock {
+            val written = known.value[configId] ?: return
+            if (stored.value[configId]?.serves(written) == true) return
+            val key = key(configId)?.takeIf { configId in read.value } ?: return
+            // One that gets no answer can have arrived all the same.
+            stored.update { it - configId }
+            val reply = link.request(WsMethods.StoreWrite, StoreWritePayload(key, encode(written)))
+            if (reply.okOrNull() == null) {
+                DataLog.warn("store_write of a model catalog failed: ${reply.failureLabel()}")
+            } else {
+                stored.update { it + (configId to written) }
+            }
         }
     }
 

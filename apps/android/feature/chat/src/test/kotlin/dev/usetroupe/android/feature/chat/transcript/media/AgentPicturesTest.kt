@@ -254,4 +254,23 @@ class AgentPicturesTest {
         capture("V57-sent-dark")
         assertEquals(setOf<String?>("/work/alpha/sales.png"), asked.map { ComputerFile.of(it)?.path }.toSet())
     }
+
+    @Test
+    fun `what was sent and is not on the phone says so while the computer is away`() {
+        fun picture(name: String) = SentAttachment.Image("$name.png", SentMedia.url("file:///work/alpha/$name.png"))
+        val clip = SentAttachment.Video("away-run.mp4", SentMedia.url("file:///work/alpha/away-run.mp4"))
+        composeRule.setContent {
+            Page {
+                SentAttachments(listOf(picture("sales"), picture("away"), picture("loading"), clip), onOpen = {}, onLongPress = null)
+                SentAttachments(listOf(clip), onOpen = {}, onLongPress = null)
+            }
+        }
+        capture("V62-sent-away-dark")
+        val words = listOf(
+            "away.png shows here once this computer is connected, 2 of 4",
+            "away-run.mp4 plays here once this computer is connected, 4 of 4",
+            "away-run.mp4 plays here once this computer is connected",
+        )
+        words.forEach { composeRule.onNodeWithContentDescription(it).assertExists() }
+    }
 }

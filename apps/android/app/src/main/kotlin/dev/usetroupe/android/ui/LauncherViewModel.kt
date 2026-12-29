@@ -687,16 +687,17 @@ class LauncherViewModel(
             agentOf(dataOf(ws), it.ask)?.configId == entry.configId && it.projectId == project.id.value && it.picksOn(entry.configId).modelId == modelPicked
         }
         viewModelScope.launch {
-            // What the phone keeps may still be on its way.
-            ws.loadCatalog(entry.configId)
-            val chat = newestChat(ws.chats.value, entry)
-            val ran = lastUsed.value?.takeIf { it.host === ws && it.chatId == chat }?.controls ?: chat?.let { ws.storedControls(it) }
-            val catalog = ws.agentCatalogs.value[entry.configId]
-            val model = controlsOf(ws.hostId, ran, catalog, entry, local.value, modelUses.uses.value).currentModelId
-            val heard = catalog?.settingsOf(model)
-            val key = AskKey(ws.hostId, entry.configId, model)
-            // Something else can be picked and asked by now, and this question would end that one.
-            if (!stillPicked() || heard != null && clock() - heard.at < STALE_MS) return@launch
+            val key = asks.soon(ws.hostId, entry.configId) {
+                // What the phone keeps may still be on its way.
+                ws.loadCatalog(entry.configId)
+                val chat = newestChat(ws.chats.value, entry)
+                val ran = lastUsed.value?.takeIf { it.host === ws && it.chatId == chat }?.controls ?: chat?.let { ws.storedControls(it) }
+                val catalog = ws.agentCatalogs.value[entry.configId]
+                val model = controlsOf(ws.hostId, ran, catalog, entry, local.value, modelUses.uses.value).currentModelId
+                val heard = catalog?.settingsOf(model)
+                // Something else can be picked and asked by now, and this question would end that one.
+                if (!stillPicked() || heard != null && clock() - heard.at < STALE_MS) null else AskKey(ws.hostId, entry.configId, model)
+            } ?: return@launch
             val answer = asks.ask(key) { isCurrent ->
                 var seen = turn
                 while (justPicked) {
@@ -707,10 +708,10 @@ class LauncherViewModel(
                     if (!isCurrent()) return@ask null
                     seen = agentTurn
                 }
-                if (stillPicked()) ws.askAgent(project, entry, model) else null
+                if (stillPicked()) ws.askAgent(project, entry, key.modelId) else null
             }
             // Now that the models are here, the one picked for the last chat can be another than the agent starts on.
-            if (model == null && (answer as? AskResult.Offered)?.controls?.currentModelId != null) askIfUnknown()
+            if (key.modelId == null && (answer as? AskResult.Offered)?.controls?.currentModelId != null) askIfUnknown()
         }
     }
 
@@ -733,17 +734,20 @@ class LauncherViewModel(
         val modelId = (picker.models as? ModelListState.Loaded)?.currentModelId ?: l.picksOn(entry.configId).modelId
         val modeId = picker.mode?.value?.takeIf { it.isNotEmpty() }
         val controls = controlsNow(ws, entry, l)
-        val settings = if (modelId != null && (controls.settingsUnknown || controls.currentModelId == null)) {
-            remembered(modelUses.uses.value, ws.hostId, entry.configId, modelId, l).toList()
+        val picks = l.picksOn(entry.configId)
+        // Nobody knows what the model can be set to.
+        val unknown = controls.settingsUnknown || controls.currentModelId == null
+        val lastUse = modelId?.let { modelUses.uses.value.last(ws.hostId, entry.configId, it) }
+        val settings = if (modelId != null && unknown) {
+            remembered(lastUse, entry.configId, modelId, l).toList()
         } else {
             settingsShown(picker, controls)
         }
         val stage = PendingSend.Stage.Starting(TranscriptAgent(entry.name, ChatMapping.logo(entry)))
         val start = ChatStart.of(prompt.pending(PendingSend.newTurn(), restore, stage), project, entry, controls, ws.hostId, clock())
             .let { it.copy(chat = it.chat.copy(worktreeBranch = l.place.place.branchIn(shown.workspace))) }
-        val picks = l.picksOn(entry.configId)
         // A level that an older app saved cannot be sent while nobody knows the option it is of. It waits for the next chat.
-        val waiting = picks.effort?.takeIf { level -> controls.settingsUnknown && settings.none { (_, value) -> value.content == level } }
+        val waiting = picks.effort?.takeIf { unknown && lastUse.withOldLevel(picks) == null }
         // From here on the message is the start's, until the computer has a chat for it.
         drafts?.keep(start.sentKey, restore)
         // The choices leave with the chat: the next one needs its own yes to Bypass and its own worktree.
@@ -895,12 +899,13 @@ class LauncherViewModel(
     private fun LauncherLocal.chosen(agent: String, model: String): Map<String, JsonPrimitive> =
         picksOn(agent).settings[model].orEmpty() + set[agent to model].orEmpty()
 
-    /** What [model] is to be set to while nobody knows what it offers. */
-    private fun remembered(uses: List<ModelUse>, hostId: String, agent: String, model: String, l: LauncherLocal): Map<String, JsonPrimitive> {
-        val use = uses.last(hostId, agent, model)
-        val level = l.picksOn(agent).oldLevelOf(model)?.let { level -> use?.effortId?.let { id -> mapOf(id to level) } }
-        return use?.settings.orEmpty() + level.orEmpty() + l.chosen(agent, model)
-    }
+    /** What [model] is to be set to while nobody knows what it offers. [use] is its last one. */
+    private fun remembered(use: ModelUse?, agent: String, model: String, l: LauncherLocal): Map<String, JsonPrimitive> =
+        use?.settings.orEmpty() + listOfNotNull(use.withOldLevel(l.picksOn(agent))) + l.chosen(agent, model)
+
+    /** The level an older app saved, with the option it is of; null when this use of the model does not name that one. */
+    private fun ModelUse?.withOldLevel(picks: LaunchPicks): Pair<String, JsonPrimitive>? =
+        this?.effortId?.let { id -> picks.oldLevelOf(modelId)?.let { level -> id to level } }
 
     /** Until the newest chat's own controls arrive, this can be an older chat's: null then. */
     private fun LastUsed.of(chats: List<ChatSummary>, entry: ComposerAgentEntry?): SessionControls? = controls.takeIf { chatId == newestChat(chats, entry) }

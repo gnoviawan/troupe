@@ -1520,7 +1520,7 @@ class ChatViewModel(
         if (opens) {
             AccountProvider.forConfig(config)?.let { viewModelScope.launch { ws.loadAccounts(it) } }
             viewModelScope.launch {
-                if (config != null) ws.loadCatalog(config)
+                if (config != null) asks.soon(ws.hostId, chatOf(ws, id)?.agentConfigId.orEmpty()) { ws.loadCatalog(config) }
                 askSettings(ws, id)
             }
         }
@@ -2013,7 +2013,7 @@ class ChatViewModel(
         val armed = i.switch.armedTarget
         // Until the host has the new chat there is no session to change.
         val starting = i.start?.id == i.id && i.id != null
-        val asked = facts.asks[AskKey(i.workspace?.hostId, chat?.agentConfigId.orEmpty(), i.controls.currentModelId)]
+        val asked = facts.asks.of(i.workspace?.hostId, chat?.agentConfigId.orEmpty(), i.controls.currentModelId)
         val runs = i.id?.let { i.workspace?.agentFor(SessionId(it)) } != null
         val source = PickerSource(
             agentKey, agentName, i.controls.of(runs), i.entries,

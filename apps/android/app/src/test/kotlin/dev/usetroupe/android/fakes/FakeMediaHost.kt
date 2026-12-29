@@ -11,6 +11,7 @@ import dev.usetroupe.android.core.net.ws.WsResult
 import java.net.URLDecoder
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
@@ -32,6 +33,9 @@ class FakeMediaHost {
     /** A file of Windows that another program holds open to write. */
     @Volatile
     var locked: String? = null
+
+    /** Whether the next reads, one each, find their file locked; without one it goes by [locked]. */
+    val lockedNext = ConcurrentLinkedQueue<Boolean>()
 
     /** The code an older computer refuses every request with. */
     @Volatile
@@ -55,7 +59,7 @@ class FakeMediaHost {
         val offset = query.getValue("offset").toLong()
         asked += path to offset
         answers?.await()
-        if (path == locked) return reply(500, """{"success":false,"error":"failed to read file","code":"READ_ERROR"}""".toByteArray())
+        if (lockedNext.poll() ?: (path == locked)) return reply(500, """{"success":false,"error":"failed to read file","code":"READ_ERROR"}""".toByteArray())
         val file = files[path] ?: return reply(404, """{"success":false,"error":"file not found","code":"NOT_FOUND"}""".toByteArray())
         val from = offset.coerceAtMost(file.size.toLong()).toInt()
         val part = file.copyOfRange(from, minOf(file.size, from + query.getValue("length").toInt()))

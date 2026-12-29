@@ -680,6 +680,26 @@ class ModelSettingsTest : PlatformTest() {
     }
 
     @Test
+    fun `of answers that come close together the last one stays stored`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink().apply {
+            respond(WsRequestType.StoreRead, StoreReadReply(JsonNull, revision = 0))
+            respond(WsRequestType.StoreWrite, StoreWriteReply(revision = 1))
+        }
+        val catalogs = AgentCatalogs(link, deviceId = { "phone-1" })
+        val first = link.hold(WsRequestType.StoreWrite)
+        backgroundScope.launch { catalogs.learn("fake", "deep", effort("low")) }
+        val second = link.hold(WsRequestType.StoreWrite)
+        backgroundScope.launch { catalogs.learn("fake", "deep", effort("high")) }
+        first.complete(Unit)
+        backgroundScope.launch { catalogs.learn("fake", "deep", effort("low")) }
+        second.complete(Unit)
+
+        val later = FakeHostLink().apply { respond(WsRequestType.StoreRead, StoreReadReply(link.stored().last().value, revision = 2)) }
+        val restarted = AgentCatalogs(later, deviceId = { "phone-1" }).also { it.load("fake") }
+        assertEquals(effort("low"), restarted.catalogs.value["fake"]?.settingsOf("deep")?.options)
+    }
+
+    @Test
     fun `an agent that takes a model and sends no list leaves its settings open`() = runTest(UnconfinedTestDispatcher()) {
         val computer = Computer(backgroundScope)
         computer.domain.asker.ask(project, entry, "deep")

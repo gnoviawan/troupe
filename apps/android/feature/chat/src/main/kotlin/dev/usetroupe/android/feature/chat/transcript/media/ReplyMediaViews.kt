@@ -178,6 +178,8 @@ internal fun MediaFailedWords(name: String, why: MediaFailure, modifier: Modifie
         style = TroupeTheme.typography.caption,
         color = TroupeTheme.colors.mutedForeground,
         textAlign = TextAlign.Center,
+        // In very large letters the last line would else be cut through its middle.
+        overflow = TextOverflow.Ellipsis,
         modifier = modifier.clearAndSetSemantics {}.padding(8.dp).widthIn(max = 256.dp),
     )
 }

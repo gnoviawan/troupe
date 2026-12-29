@@ -147,14 +147,33 @@ internal sealed interface Ask {
     data class Failed(val message: String?) : Ask
 }
 
-/** What was asked: [modelId] of an agent, or null for the one it starts on. */
-internal data class AskKey(val hostId: String?, val agentId: String, val modelId: String?)
+/** What was asked: [modelId] of an agent, or null for the one it starts on. [soon]: what to ask it is still looked up. */
+internal data class AskKey(val hostId: String?, val agentId: String, val modelId: String?, val soon: Boolean = false)
+
+/** How it stands with the question for [modelId]. What is said of it does not hold any more once the agent is about to be asked. */
+internal fun Map<AskKey, Ask>.of(hostId: String?, agentId: String, modelId: String?): Ask? =
+    this[AskKey(hostId, agentId, modelId = null, soon = true)] ?: this[AskKey(hostId, agentId, modelId)]
 
 /** What the agents are asked now for one screen, and what they did not answer. What they did answer is in the catalogs. */
 internal class Asks {
     private val all = MutableStateFlow<Map<AskKey, Ask>>(emptyMap())
     val now: StateFlow<Map<AskKey, Ask>> = all.asStateFlow()
     private var newest: AskKey? = null
+
+    /**
+     * Looks up with [find] what to ask [agentId], which can wait for the computer. Meanwhile the page says that the
+     * agent is asked: it would say that it could not be, before anybody tried.
+     */
+    suspend fun <T> soon(hostId: String?, agentId: String, find: suspend () -> T): T {
+        val key = AskKey(hostId, agentId, modelId = null, soon = true)
+        val mine = Ask.Asking()
+        all.update { it + (key to mine) }
+        try {
+            return find()
+        } finally {
+            all.update { if (it[key] === mine) it - key else it }
+        }
+    }
 
     /**
      * Asks [question] for [key]; null when that is on its way already. One that others were asked after is not: they go
@@ -191,7 +210,7 @@ internal fun ModelPickerState.asking(hostId: String?, asks: Map<AskKey, Ask>): M
             }
         },
     )
-    return askingSettings(asks[AskKey(hostId, agentId, list.currentModelId)])
+    return askingSettings(asks.of(hostId, agentId, list.currentModelId))
 }
 
 /** The settings while the agent is asked for them. What is known already shows meanwhile. */

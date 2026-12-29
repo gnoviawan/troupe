@@ -93,6 +93,12 @@ class Retries(private val works: Boolean) {
         private set
     private var locked = 0
 
+    /** The picture was read: what comes next is a new row. */
+    fun worked() {
+        count = 0
+        locked = 0
+    }
+
     /** [retryPause] after one more try that ended with [why]. */
     fun pause(why: MediaFailure): Long? {
         // The computer was not asked, so it is no try.
@@ -131,6 +137,16 @@ interface MediaLoader {
     /** What to draw for [url] from now on. While the agent [works] it ends only when the picture stopped changing. */
     fun follow(url: String, maxPx: Int, works: Boolean): Flow<MediaImageState> = flow {
         emit(image(url, maxPx)?.let { MediaImageState.Ready(it) } ?: MediaImageState.Failed(MediaFailure.Broken))
+    }
+
+    /** What is known of the video at [url] from now on: [videoInfo], asked again as long as it is worth it. */
+    fun followVideo(url: String, works: Boolean): Flow<VideoInfo?> = flow {
+        val retries = Retries(works)
+        while (true) {
+            val read = videoInfo(url)
+            emit(read)
+            delay(read?.failure?.let(retries::pause) ?: break)
+        }
     }
 
     fun play(url: String): Flow<PlayState> = flowOf(PlayState.Ready(url))
@@ -197,15 +213,7 @@ fun rememberVideoInfo(url: String): VideoInfo? {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var info by remember(url, loader) { mutableStateOf<VideoInfo?>(null) }
     LaunchedEffect(url, loader, works, lifecycle) {
-        if (!isLoadableMediaUrl(url)) return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            val retries = Retries(works)
-            while (true) {
-                val read = loader.videoInfo(url)
-                info = read
-                delay(read?.failure?.let(retries::pause) ?: break)
-            }
-        }
+        if (isLoadableMediaUrl(url)) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { loader.followVideo(url, works).collect { info = it } }
     }
     return info
 }

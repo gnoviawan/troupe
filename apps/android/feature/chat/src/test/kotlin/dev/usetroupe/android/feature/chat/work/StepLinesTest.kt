@@ -127,8 +127,14 @@ class StepLinesTest {
     fun onlyTheCodeBlockAroundAllOfItIsTakenOff() {
         assertEquals("exit code 1", failedWith("```console\nexit code 1\n```").output)
         assertEquals("```\na\n```", failedWith("````\n```\na\n```\n````").output)
-        val two = "```\na\n```\nand\n```\nb\n```"
-        assertEquals(two, failedWith(two).output)
+        for (two in listOf("```\na\n```\nand\n```\nb\n```", "```\na\n ```\nand\n ```\nb\n```")) assertEquals(two, failedWith(two).output)
+        assertEquals("a", failedWith("```\na\n  ```").output)
+    }
+
+    @Test
+    fun whatGoesOutToBeFixedStaysInOneBlock() {
+        val text = askToFixText(failedWith("Write it like this:\n```\nlogin()\n```"))
+        assertTrue(text, text.contains("\n\n````\nWrite it like this:\n```\nlogin()\n```\n````\n\n"))
     }
 
     @Test
