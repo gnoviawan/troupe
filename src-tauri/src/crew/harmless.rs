@@ -193,6 +193,18 @@ pub(super) fn known_tool(
     (of_app && !controls && known).then_some(KnownTool::App)
 }
 
+/// Whether the tool of an app that [`known_tool`] knows changes nothing, by its
+/// name and by what its arguments ask it to do.
+pub(super) fn only_reads(name: &str, actions: &BTreeSet<String>) -> bool {
+    let changes = |word: &String| {
+        [MAKES, CHANGES, MARKS]
+            .iter()
+            .any(|verbs| verbs.contains(&word.as_str()))
+    };
+    let mut said = std::iter::once(split(name).1).chain(actions.iter().map(String::as_str));
+    said.all(|said| !word_parts(said).iter().any(changes))
+}
+
 /// `words` of a tool whose arguments say what it does, without those that only
 /// say so: `run_tool`, `manage_mail`. But `run_task` runs the task.
 fn without_hub_words(words: &[String]) -> Vec<String> {

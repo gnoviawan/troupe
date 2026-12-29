@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::harmless::{is_plain_argument, known_tool, FileArguments, KnownTool};
+use super::harmless::{is_plain_argument, known_tool, only_reads, FileArguments, KnownTool};
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
 use super::tool_name::{bare_delete_verb, deletes, deletes_as, on_public_network, posts_as, posts_publicly, split, word_parts};
@@ -212,6 +212,21 @@ impl GuardContext {
             Some(KnownTool::App) => !self.holds_unknown,
             None => false,
         }
+    }
+
+    /// Whether the call only reads: one file that it names, or what an app has.
+    pub(super) fn only_reads(&self, request: &ApprovalRequest) -> bool {
+        let tool_name = request.tool_name.as_deref().unwrap_or_default();
+        self.known && match known_tool(request.kind.as_deref(), tool_name, &self.actions) {
+            Some(KnownTool::File) => self.file == FileArguments::OneFile && request.kind.as_deref() == Some("read"),
+            Some(KnownTool::App) => only_reads(tool_name, &self.actions),
+            None => false,
+        }
+    }
+
+    /// Whether the arguments choose what the tool does, whatever they say.
+    pub(super) fn names_action(&self) -> bool {
+        self.names_action
     }
 
     fn posts(&self, tool_name: &str) -> bool {
@@ -490,7 +505,7 @@ fn rule_for(crew: &mut CrewState, request: &ApprovalRequest, label: &str, device
 
 /// Whether `request` is to run a command on this computer, with the agent's own
 /// tool or one of an app.
-fn runs_commands(request: &ApprovalRequest) -> bool {
+pub(super) fn runs_commands(request: &ApprovalRequest) -> bool {
     const WORDS: [&str; 9] = ["bash", "shell", "command", "commands", "cmd", "exec", "terminal", "powershell", "script"];
     let is_own = request.mcp_server.is_none() && request.kind.as_deref() == Some("execute");
     let name = request.tool_name.as_deref().unwrap_or_default();
