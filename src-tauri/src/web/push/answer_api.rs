@@ -11,16 +11,17 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 
+pub(crate) use crate::web::answer_outside::policy_refusal;
+use crate::web::answer_outside::{ready, NotNow, Outside};
 use crate::web::auth::devices::{
     APPROVE_NOT_ALLOWED_CODE, APPROVE_NOT_ALLOWED_MESSAGE, DEVICE_MANAGEMENT_UNAVAILABLE_CODE,
     DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE,
 };
 use crate::web::auth::principal::{DEVICE_REVOKED_CODE, DEVICE_REVOKED_MESSAGE};
 use crate::web::capabilities::{write_decision, WriteFlags};
-use crate::web::host_policy::{self, RemotePolicy};
+use crate::web::host_policy;
 use crate::web::permissions::RespondError;
 use crate::web::push::answer_token::TokenError;
-use crate::web::sink::ClientId;
 use crate::web::ws::AppState;
 
 const MAX_BODY_BYTES: usize = 8 * 1024;
@@ -74,21 +75,6 @@ fn reply(status: StatusCode, body: AnswerResponse) -> Response {
 
 fn failure(status: StatusCode, code: &str, message: &str) -> Response {
     reply(status, AnswerResponse::failure(code, message))
-}
-
-/// Administrator policy is the one ceiling the owner cannot raise with the
-/// per-device approve capability: a remote approval is still a remote write.
-pub(crate) fn policy_refusal(policy: RemotePolicy) -> Option<(&'static str, &'static str)> {
-    if policy.is_off() {
-        Some((host_policy::REMOTE_POLICY_OFF_CODE, host_policy::ADMIN_OFF_MESSAGE))
-    } else if policy.forces_view_only() {
-        Some((
-            crate::web::auth::devices::REMOTE_POLICY_VIEW_ONLY_CODE,
-            host_policy::ADMIN_VIEW_ONLY_MESSAGE,
-        ))
-    } else {
-        None
-    }
 }
 
 /// `POST /api/push/answer` — answer the permission a push action names. The
@@ -190,32 +176,42 @@ pub(crate) async fn answer(
         );
     }
     let approve = request.action == "approve";
-    // Asked again here, because a token may be older than this rule.
-    let needs_screen = crate::crew::installed()
-        .is_some_and(|store| store.requests.needs_screen(&claims.request_id));
-    if approve && (needs_screen || claims.allow_option_id.is_none()) {
-        return failure(
+    let only_rejects = || {
+        failure(
             StatusCode::BAD_REQUEST,
             "PUSH_ANSWER_INVALID_ACTION",
             "this notification can only reject",
-        );
-    }
-    let Some(rendezvous) = state.relay.rendezvous() else {
-        return failure(
-            StatusCode::SERVICE_UNAVAILABLE,
-            DEVICE_MANAGEMENT_UNAVAILABLE_CODE,
-            "permission rendezvous is not attached",
-        );
+        )
     };
-    // Waiting behind another permission of its chat: not answerable yet, so
-    // the token stays usable for when its turn comes.
-    if rendezvous.is_queued(&claims.request_id) {
-        return failure(
-            StatusCode::NOT_FOUND,
-            "stale",
-            "another permission of this chat must be answered first",
-        );
+    if approve && claims.allow_option_id.is_none() {
+        return only_rejects();
     }
+    // Before the token is used up: one for a request that waits behind another
+    // stays usable for when its turn comes. What needs a screen is asked again
+    // here, because a token may be older than that rule.
+    let request_now = match ready(
+        &state.relay,
+        crate::crew::installed(),
+        &claims.request_id,
+        approve,
+    ) {
+        Ok(request_now) => request_now,
+        Err(NotNow::NeedsScreen) => return only_rejects(),
+        Err(NotNow::NotAttached) => {
+            return failure(
+                StatusCode::SERVICE_UNAVAILABLE,
+                DEVICE_MANAGEMENT_UNAVAILABLE_CODE,
+                "permission rendezvous is not attached",
+            );
+        }
+        Err(NotNow::Queued) => {
+            return failure(
+                StatusCode::NOT_FOUND,
+                "stale",
+                "another permission of this chat must be answered first",
+            );
+        }
+    };
     if let Err(error) = auth
         .push_answers
         .consume(&request.answer_token, claims.expires_at, now)
@@ -236,36 +232,13 @@ pub(crate) async fn answer(
         "{} (push)",
         super::payload::sanitize_title(&device.name).unwrap_or_else(|| "device".to_string())
     );
-    match rendezvous
-        .try_respond_as(
-            ClientId::new(),
-            &claims.request_id,
-            option_id.as_deref(),
-            Some(answered_by.clone()),
-        )
-        .await
-    {
-        Ok((agent_id, session_id)) => {
-            if let Some(store) = crate::crew::installed() {
-                let recorded = Some((device.id.clone(), Some(device.name.clone())));
-                if store
-                    .requests
-                    .answer(&claims.request_id, option_id.clone(), recorded, None)
-                    .is_err()
-                {
-                    tracing::warn!(
-                        target: "termul::web::push",
-                        "crew approval attribution could not be saved"
-                    );
-                }
-            }
-            state.relay.notify_permission_resolved(
-                &agent_id,
-                &session_id,
-                &claims.request_id,
-                Some(answered_by),
-            );
-            state.relay.refresh_pending_chat_activity();
+    let by = Outside {
+        device_id: device.id.clone(),
+        device_name: device.name.clone(),
+        answered_by,
+    };
+    match request_now.give(option_id, by).await {
+        Ok(()) => {
             tracing::info!(
                 target: "termul::web::push",
                 action = %request.action,

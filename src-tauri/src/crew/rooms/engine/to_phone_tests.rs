@@ -341,7 +341,7 @@ async fn a_long_turn_has_a_line_with_a_stop_that_becomes_done() {
     let notices = || shop.telegram.calls_of("answerCallbackQuery");
     until(|| notices().len() == 2).await;
     assert_eq!(notices()[0]["text"], "Mia stopped.");
-    assert_eq!(notices()[1]["text"], "No longer waiting.");
+    assert_eq!(notices()[1]["text"], "No longer waiting");
 }
 
 #[tokio::test]
