@@ -168,9 +168,20 @@ pub struct Words {
     /// The words that would go out.
     pub text: Option<String>,
     pub missing: Missing,
+    /// Something here only stands for what a yes allows, and says so where it stands: a secret, a
+    /// file by its name, a title the host cut or masked. `missing` does not count it, so the card
+    /// says it once.
+    pub hides: bool,
 }
 
 impl Words {
+    /// Whether these are all of what a yes allows. Whoever gives a yes to words alone, without the
+    /// computer beside them, asks this.
+    #[must_use]
+    pub fn tell_all(&self) -> bool {
+        self.missing == Missing::Nothing && !self.hides
+    }
+
     /// What was asked, for the line after the answer: "Send the reply to Pak Budi".
     #[must_use]
     pub fn asked(&self, name: &str) -> String {
@@ -315,6 +326,22 @@ fn secret(key: &str) -> bool {
     }) || parts
         .windows(2)
         .any(|pair| pair[1] == "key" && matches!(pair[0].as_str(), "api" | "access" | "private"))
+}
+
+/// Whether `key` is a secret, or anything in `value` is.
+fn holds_secret(key: &str, value: &Value) -> bool {
+    secret(key)
+        || match value {
+            Value::Array(list) => list.iter().any(|value| holds_secret("", value)),
+            Value::Object(map) => map.iter().any(|(key, value)| holds_secret(key, value)),
+            _ => false,
+        }
+}
+
+/// Whether the host neither cut `title` nor masked something in it (`redact_title` in its
+/// `crew/approvals.rs`).
+fn is_whole(title: &str) -> bool {
+    !title.ends_with('…') && !title.contains("[redacted]")
 }
 
 fn plain(value: &Value) -> String {
@@ -477,6 +504,7 @@ impl ApprovalRequest {
         } else {
             let own = self.sentence(name, title);
             words.uses = self.uses().filter(|_| own.is_some());
+            words.hides = own.is_some() && !is_whole(title);
             words.title = own.unwrap_or_else(|| self.nameless(name));
         }
 
@@ -501,6 +529,9 @@ impl ApprovalRequest {
                     .filter(|s| !s.is_empty());
                 taken = Some(key);
             }
+            words.hides |= raw.iter().any(|(key, value)| {
+                holds_secret(key, value) || goes_along(self.verb(), key, value).is_some()
+            });
             let twice = words.text.as_deref().filter(|_| taken.is_none());
             words.facts = raw
                 .iter()
