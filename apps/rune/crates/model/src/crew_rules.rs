@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::crew_requests::RuleMatch;
+use crate::crew_requests::{CHECK_FIRST, RuleMatch};
 pub use crate::crew_requests::{Support, unknown_command};
 
 /// One thing a member may do without asking (`ApprovalRule` in the host contract).
@@ -103,6 +103,7 @@ pub fn always_icon(id: &str) -> &'static str {
         "delete" => "Trash2",
         "public_posting" => "Megaphone",
         "unassigned_app" => "Plug",
+        CHECK_FIRST => "AlertTriangle",
         _ => "Lock",
     }
 }

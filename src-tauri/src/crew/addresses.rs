@@ -27,7 +27,7 @@ pub(super) fn addresses(text: &str) -> BTreeSet<String> {
 }
 
 /// Whether nobody sees `c`: it would only break an address in two.
-fn is_unseen(c: char) -> bool {
+pub(super) fn is_unseen(c: char) -> bool {
     matches!(
         c,
         '\u{ad}'

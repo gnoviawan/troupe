@@ -327,7 +327,7 @@ fn one_who_looks_around_says_when_and_folds_the_limits() {
 #[test]
 fn initiative_promises_no_question_that_a_teammates_ai_may_skip() {
     let short = "Paying, deleting and writing to many people always asks you first.";
-    let honest = crew::approval_settings::ALWAYS_ASKS;
+    let honest = crew::approval_settings::always_asks_words(&State::default());
     for size in [DESKTOP, PHONE] {
         let rt = show(crew::initiative_scene, size);
         assert!(says(&rt, short) && !says(&rt, honest), "nothing is known of the AI, at {size:?}");

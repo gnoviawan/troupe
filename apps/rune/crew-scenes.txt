@@ -16,6 +16,7 @@ code-crew-chat-knows
 code-crew-chat-learned
 code-crew-chat-remembered
 code-crew-chat-routine
+code-crew-check
 code-crew-collapsed
 code-crew-expanded
 code-crew-first-chat
@@ -162,6 +163,20 @@ crew-chat-skill-kept
 crew-chat-skill-offer
 crew-chat-skill-offer-light
 crew-chat-teach
+crew-check-account
+crew-check-alike 1440x900 390x844 320x640
+crew-check-alike-light
+crew-check-amount
+crew-check-command
+crew-check-edit
+crew-check-group
+crew-check-link
+crew-check-many
+crew-check-many-open
+crew-check-older-host
+crew-check-rtl
+crew-check-several 1440x900 390x844 320x640
+crew-check-today
 crew-done-alone
 crew-done-alone-menu
 crew-done-alone-page
