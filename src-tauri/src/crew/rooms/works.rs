@@ -44,6 +44,8 @@ pub const ROUNDS: u32 = 10;
 const ROUNDS_TO_PICK: [u32; 3] = [5, 10, 25];
 /// Time at work that one yes allows.
 const WORK_MS: u64 = 3 * 60 * 60 * 1000;
+/// So much time of a round may be lost when the host is killed in it.
+const SAVED_EVERY_MS: u64 = 5 * 60 * 1000;
 /// How long the chat is left alone before the next round. What a person wrote
 /// meanwhile waits in the app and goes first.
 const PAUSE_MS: u64 = if cfg!(test) { 50 } else { 5 * 1000 };
@@ -252,7 +254,11 @@ impl Work {
     pub fn is_in(&mut self, phase: Option<CrewWorkPhase>, now: u64) {
         self.phase = phase;
         if matches!(phase, Some(CrewWorkPhase::Round | CrewWorkPhase::LastLook)) {
-            self.working_since.get_or_insert(now);
+            let since = *self.working_since.get_or_insert(now);
+            if now.saturating_sub(since) >= SAVED_EVERY_MS {
+                self.worked_ms = self.worked(now);
+                self.working_since = Some(now);
+            }
         } else {
             self.worked_ms = self.worked(now);
             self.working_since = None;
