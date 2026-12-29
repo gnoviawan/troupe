@@ -7,14 +7,17 @@ use std::sync::Arc;
 use agent_client_protocol::schema::v1::StopReason;
 use base64::Engine as _;
 use tokio_util::sync::CancellationToken;
+use troupe_protocol::ws::CrewWorkAnswer;
 
 use super::arriving::{Upload, MAX_PART_BYTES};
+use super::in_chat::{work_for, WorkFor};
 use super::RoomsEngine;
 use crate::crew::from_phone::{late_line, FromPhone};
 use crate::crew::messenger::Kind;
 use crate::crew::post::{self, StartError};
 use crate::crew::rooms::files::RoomFile;
 use crate::crew::rooms::model::{Cause, End, Entry, RoomError, Turn, Via};
+use crate::crew::rooms::works::Press;
 use crate::crew::{CrewState, CrewStore, MemberId};
 use crate::web::prompt_turn::complete_prompt_turn;
 
@@ -72,6 +75,47 @@ impl RoomsEngine {
         } else {
             Own::Free
         }
+    }
+
+    /// Whether the member `id` is at work, wherever that is.
+    pub(crate) fn is_at_work(&self, id: &str) -> bool {
+        let crew = self.crew.state();
+        let own = crew.member(id).and_then(|member| member.chat_id.as_ref());
+        let others = crew.place_chats.iter().filter(|chat| chat.member_id == id);
+        let mut chats = own.into_iter().chain(others.map(|chat| &chat.chat_id));
+        chats.any(|chat| self.sink.is_busy(chat))
+    }
+
+    /// Stops what the member `id` does in its own chat for a message from the
+    /// phone, a job included. Answers whether there was anything.
+    pub(crate) fn stop_own(&self, id: &str) -> bool {
+        let crew = self.crew.state();
+        let chat = crew.member(id).and_then(|member| member.chat_id.as_deref());
+        let Some(chat) = chat else {
+            return false;
+        };
+        let is_from_there = |turn: &str| {
+            let whom = work_for(Some(self), Some(self.crew.as_ref()), turn);
+            matches!(whom, WorkFor::Phone(_))
+        };
+        let mut stopped = false;
+        for work in self.store.open_works().unwrap_or_default() {
+            if work.chat_id == chat && work.is_running() && is_from_there(work.goes_on_from()) {
+                let stop = Press {
+                    work: &work.id,
+                    rev: work.rev,
+                    answer: CrewWorkAnswer::Stop,
+                    rounds: None,
+                    command: None,
+                };
+                stopped |= self.answer_work(&stop).is_ok();
+            }
+        }
+        if let Some(root) = self.sink.open_root(chat).filter(|root| is_from_there(root)) {
+            self.cancel_work(chat, &root);
+            stopped = true;
+        }
+        stopped
     }
 
     /// Runs `turn` in the own chat that `member` has now, to its end. The error

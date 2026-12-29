@@ -405,8 +405,13 @@ pub fn copy_path(group: &str, name: &str) -> String {
 /// that is there stays as it is: it is the member's to change. Nothing is
 /// written through a link the member put in the way.
 pub fn put_copy(home: &Path, group: &str, name: &str, bytes: &[u8]) -> io::Result<()> {
+    put_in(home, &[GROUPS, group, COPIES], name, bytes)
+}
+
+/// [`put_copy`] in the folder below `home` that `folders` lead to.
+pub fn put_in(home: &Path, folders: &[&str], name: &str, bytes: &[u8]) -> io::Result<()> {
     let mut folder = home.to_path_buf();
-    for part in [GROUPS, group, COPIES] {
+    for part in folders {
         let next = folder.join(part);
         match fs::create_dir(&next) {
             Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(error),

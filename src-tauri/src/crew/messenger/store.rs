@@ -24,7 +24,7 @@ use crate::web::host_secrets;
 mod inbox;
 pub use inbox::{Begun, Inbound, Kept};
 mod outbox;
-pub use outbox::{About, Outbound, Parcel, PressFor, Pressed};
+pub use outbox::{About, Outbound, Parcel, PressFor, Pressed, Say};
 
 pub const DB_FILE_NAME: &str = "crew-messenger.sqlite";
 
@@ -251,10 +251,12 @@ impl MessengerStore {
         Ok(())
     }
 
-    /// Remembers to whom the person wrote. No screen shows it.
-    pub fn wrote_to(&self, to: &str, now: i64) -> Result<()> {
-        let set = "UPDATE link SET last_to = ?1, last_to_at = ?2";
-        self.db.lock().execute(set, params![to, now])?;
+    /// Remembers to whom the person wrote at `at`, unless they wrote to somebody
+    /// after that. No screen shows it.
+    pub fn wrote_to(&self, to: &str, at: i64) -> Result<()> {
+        let set = "UPDATE link SET last_to = ?1, last_to_at = ?2
+                   WHERE last_to_at IS NULL OR last_to_at <= ?2";
+        self.db.lock().execute(set, params![to, at])?;
         Ok(())
     }
 

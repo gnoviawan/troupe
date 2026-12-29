@@ -7,7 +7,8 @@
 //! by a name, which can be given away. The code is only in the answer to the
 //! device that connected, and in memory here.
 //!
-//! What comes in is read by the [`reader`](super::reader), one at a time.
+//! What comes in is read by the [`reader`](super::reader), one at a time, and
+//! goes to whom it is for by the [`inbox`](super::inbox).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,6 +22,7 @@ use troupe_protocol::ws::{
     CrewMessengerWatchState,
 };
 
+use super::inbox::Queue;
 use super::key::{KeyError, KeyPlace};
 use super::reader::Reader;
 use super::store::{self, Link, LinkState, MessengerStore, StoreError};
@@ -151,6 +153,7 @@ pub(crate) struct Messenger {
     reading: tokio::sync::Mutex<Option<JoinHandle<()>>>,
     /// Of the newest view, see [`CrewMessenger::rev`].
     rev: Mutex<u64>,
+    pub(super) queue: Queue,
 }
 
 impl Messenger {
@@ -168,6 +171,7 @@ impl Messenger {
             trouble: Mutex::new(None),
             reading: tokio::sync::Mutex::new(None),
             rev: Mutex::new(0),
+            queue: Queue::default(),
         })
     }
 
