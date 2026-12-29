@@ -6,6 +6,7 @@ use agent_client_protocol::schema::v1::{ResourceLink, TextContent};
 
 use super::super::proof::Said;
 use super::*;
+use crate::crew::follow_up::edit_text;
 
 const NAMED: &str = "put the total on top";
 
@@ -60,6 +61,17 @@ fn the_list_of_skills_before_a_message_is_not_the_users_words() {
         "# Agent Skills\n\nput the total on top: /home/s/SKILL.md",
     )]);
     assert_eq!(only_a_list, Said::default());
+}
+
+#[test]
+fn what_the_host_wrote_in_the_users_name_is_not_typed_when_it_is_sent_again() {
+    let edit = edit_text("Dear Sari, put the total on top of sari@tokosari.example");
+    let check = "Check this first: the address sari@tokosari.example.";
+    for wrote in [check, &edit] {
+        assert_eq!(typed(&[text(wrote)]), "");
+    }
+    let asked = "Please check this first: sari@tokosari.example";
+    assert_eq!(typed(&[text(asked)]), asked);
 }
 
 #[test]

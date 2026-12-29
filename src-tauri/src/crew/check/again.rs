@@ -11,6 +11,8 @@ use serde_json::Value;
 use super::{Address, AddressKind, FindingAbout, Parts, Slip, SlipKind, Strange};
 use crate::crew::secrets::contains_secret;
 
+/// How the talk shows the turn that asks for it.
+pub(in crate::crew) const OPENS: &str = "Check this first: ";
 /// As many are named. The others are counted.
 const MAX_THINGS: usize = 8;
 
@@ -85,7 +87,7 @@ impl Again {
 
     /// What the talk shows as that turn.
     pub(in crate::crew) fn shown(&self) -> String {
-        format!("Check this first: {}.", self.what())
+        format!("{OPENS}{}.", self.what())
     }
 }
 
