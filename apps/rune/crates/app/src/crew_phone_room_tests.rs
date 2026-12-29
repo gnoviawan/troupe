@@ -163,7 +163,8 @@ fn every_panel_of_a_desktop_has_its_main_button_at_the_right_of_one_foot() {
         assert!((main_at[0] + main_at[2] - 1420.0).abs() < 1.0 && main_at[1] > 840.0, "{main} is at the right of the foot: {main_at:?}");
         if let Some(other) = other {
             let other_at = rect(&rt, other);
-            assert!(other_at[0] + other_at[2] <= main_at[0] - 7.5 && (other_at[1] - main_at[1]).abs() < 1.0, "{other} comes before it: {other_at:?}");
+            let middle = |rect: [f32; 4]| rect[1] + rect[3] / 2.0;
+            assert!(other_at[0] + other_at[2] <= main_at[0] - 7.5 && (middle(other_at) - middle(main_at)).abs() < 1.0, "{other} comes before it: {other_at:?}");
         }
     }
     let mut rt = runtime_with(scene(crew::panel_scene), (1440.0, 900.0));
