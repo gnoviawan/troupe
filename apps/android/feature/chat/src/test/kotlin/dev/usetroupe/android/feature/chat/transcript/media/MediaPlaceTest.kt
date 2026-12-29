@@ -106,6 +106,7 @@ class MediaPlaceTest {
         assertEquals("Sales couldn't be read", mediaFailureText("Sales", MediaFailure.NoAnswer))
         assertEquals("Update Troupe on this computer to see Sales", mediaFailureText("Sales", MediaFailure.HostTooOld))
         assertEquals("Update Troupe on this computer to play Run", mediaFailureText("Run", MediaFailure.HostTooOld, plays = true))
+        assertEquals("Sales shows here once this computer is connected", mediaFailureText("Sales", MediaFailure.Away))
     }
 
     @Test
@@ -115,5 +116,12 @@ class MediaPlaceTest {
         assertEquals(15_000L, retryPause(MediaFailure.NoAnswer, 40, works = false))
         assertNull(retryPause(MediaFailure.TooLarge(2, 1), 0, works = true))
         assertNull(retryPause(MediaFailure.HostTooOld, 0, works = true))
+    }
+
+    @Test
+    fun `only three locked answers in a row are final`() {
+        val retries = Retries(works = true)
+        val answers = listOf(MediaFailure.Locked, MediaFailure.Locked, MediaFailure.NotFound, MediaFailure.Locked, MediaFailure.Locked, MediaFailure.Locked)
+        assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L, null), answers.map(retries::pause))
     }
 }

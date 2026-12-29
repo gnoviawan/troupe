@@ -42,8 +42,14 @@ sealed interface MediaFailure {
     /** The computer's Troupe is too old to send files to a phone. */
     data object HostTooOld : MediaFailure
 
+    /** Another program on the computer has it open: it may still be written, or it stays like that. */
+    data object Locked : MediaFailure
+
     /** The computer or the network did not answer. */
     data object NoAnswer : MediaFailure
+
+    /** The computer is not connected, so it was not asked. It is as soon as it is back. */
+    data object Away : MediaFailure
 }
 
 /**
@@ -57,11 +63,14 @@ fun mediaFailureText(name: String, why: MediaFailure, plays: Boolean = false): S
         "$name is too large to ${if (plays) "play" else "show"} inline$sizes"
     }
     MediaFailure.HostTooOld -> "Update Troupe on this computer to ${if (plays) "play" else "see"} $name"
-    MediaFailure.Broken, MediaFailure.Unreadable, MediaFailure.NoAnswer -> "$name couldn't be read"
+    MediaFailure.Away -> "$name ${if (plays) "plays" else "shows"} here once this computer is connected"
+    MediaFailure.Broken, MediaFailure.Unreadable, MediaFailure.Locked, MediaFailure.NoAnswer -> "$name couldn't be read"
 }
 
 private val WorkingPauses = longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000)
 private val SettledPauses = longArrayOf(1_000, 3_000, 8_000, 15_000, 30_000)
+private const val AWAY_PAUSE = 1_000L
+private const val LOCKED_TRIES = 3
 private val OfflinePauses = longArrayOf(2_000, 4_000, 8_000, 15_000)
 
 /**
@@ -70,10 +79,25 @@ private val OfflinePauses = longArrayOf(2_000, 4_000, 8_000, 15_000)
  * missing one is looked for all the time, and for a minute after.
  */
 fun retryPause(why: MediaFailure, tries: Int, works: Boolean): Long? = when (why) {
-    MediaFailure.NotFound, MediaFailure.Broken ->
+    MediaFailure.NotFound, MediaFailure.Broken, MediaFailure.Locked ->
         if (works) WorkingPauses[tries.coerceAtMost(WorkingPauses.lastIndex)] else SettledPauses.getOrNull(tries)
     MediaFailure.NoAnswer -> OfflinePauses[tries.coerceAtMost(OfflinePauses.lastIndex)]
+    // Nothing is sent for it: only the phone's own connection is looked at.
+    MediaFailure.Away -> AWAY_PAUSE
     is MediaFailure.TooLarge, MediaFailure.Unreadable, MediaFailure.HostTooOld -> null
+}
+
+/** The tries for one picture in a row. One that stays [MediaFailure.Locked] is left alone until it is looked at anew. */
+class Retries(private val works: Boolean) {
+    var count = 0
+        private set
+    private var locked = 0
+
+    /** [retryPause] after one more try that ended with [why]. */
+    fun pause(why: MediaFailure): Long? {
+        locked = if (why == MediaFailure.Locked) locked + 1 else 0
+        return if (locked >= LOCKED_TRIES) null else retryPause(why, count++, works)
+    }
 }
 
 /** How far a video is on its way to the player. */
@@ -134,7 +158,10 @@ sealed interface MediaImageState {
 
     data class Ready(val bitmap: ImageBitmap) : MediaImageState
 
-    data class Failed(val why: MediaFailure) : MediaImageState
+    data class Failed(val why: MediaFailure) : MediaImageState {
+        /** It comes by itself, so its place is held as while it loads. */
+        val isAway: Boolean get() = why == MediaFailure.Away
+    }
 }
 
 /**
@@ -170,11 +197,11 @@ fun rememberVideoInfo(url: String): VideoInfo? {
     LaunchedEffect(url, loader, works, lifecycle) {
         if (!isLoadableMediaUrl(url)) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            var tries = 0
+            val retries = Retries(works)
             while (true) {
                 val read = loader.videoInfo(url)
                 info = read
-                delay(read?.failure?.let { retryPause(it, tries++, works) } ?: break)
+                delay(read?.failure?.let(retries::pause) ?: break)
             }
         }
     }

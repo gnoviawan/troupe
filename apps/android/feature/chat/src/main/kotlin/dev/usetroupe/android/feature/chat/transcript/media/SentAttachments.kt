@@ -34,7 +34,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -196,17 +198,19 @@ private fun VisualTile(attachment: SentAttachment, lone: Boolean, place: String?
     val video = item.kind == ReplyMediaKind.Video
     val image = if (video) null else rememberMediaImage(item.url, if (lone) TILE_IMAGE_PX else SMALL_TILE_PX)
     val bitmap = if (video) rememberVideoInfo(item.url)?.poster else (image as? MediaImageState.Ready)?.bitmap
-    if (image is MediaImageState.Failed) return FileCard(attachment.name, "image/*", onClick = null, onLongPress = null)
+    val away = image is MediaImageState.Failed && image.isAway
+    if (image is MediaImageState.Failed && !away) return FileCard(attachment.name, "image/*", onClick = null, onLongPress = null)
     Box(
         (if (lone) Modifier.widthIn(max = LoneWidth).fillMaxWidth().aspectRatio(rememberAspect(item.url, bitmap)) else Modifier.size(TileSize))
             .clip(TileShape)
             .background(TroupeTheme.colors.muted)
             .opens(if (video) "Open video" else "Open image", Role.Image, onClick, onLongPress)
-            .semantics { contentDescription = listOfNotNull(if (video) "Video: ${attachment.name}" else attachment.name, place).joinToString(", ") },
+            .semantics { contentDescription = listOfNotNull(if (video) "Video: ${attachment.name}" else if (away) mediaFailureText(attachment.name, MediaFailure.Away) else attachment.name, place).joinToString(", ") },
         contentAlignment = Alignment.Center,
     ) {
         when {
             bitmap != null -> Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            away && lone -> MediaFailedChip(attachment.name, MediaFailure.Away, Modifier.clearAndSetSemantics {}.padding(8.dp), tight = LocalDensity.current.fontScale > 1.3f)
             !video -> Icon(TroupeIcons.ImageIcon, contentDescription = null, tint = TroupeTheme.colors.mutedForeground, modifier = Modifier.size(20.dp))
         }
         if (video) PlayDisc()

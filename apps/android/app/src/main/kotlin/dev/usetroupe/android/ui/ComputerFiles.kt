@@ -33,13 +33,19 @@ private const val CHECKED_FOR_NANOS = 2_000_000_000L
 
 private const val KEPT_BYTES = 200L * 1024 * 1024
 
+/** The ending of a file that is still being read. */
+private const val PART = ".part"
+
+/** How the names of the app's own files start. */
+private const val OWN = "own-"
+
 /** How often a file that changes while it is read is started again. */
 private const val READS = 3
 
 /**
- * Pictures and videos of the computers, read through [api] and kept as files in [folder] while the
- * app runs. The host sends no date with a file, so a kept one is compared by its length and its last
- * bytes each time it is asked for. [api] is null for a computer that is not on screen.
+ * Pictures and videos of the computers, read through [api] and kept as files in [folder], also
+ * for the next start of the app. The host sends no date with a file, so a kept one is compared by its
+ * length and its last bytes each time it is asked for. [api] is null for a computer that is not on screen.
  */
 class ComputerFiles(
     private val folder: File,
@@ -68,16 +74,13 @@ class ComputerFiles(
     /** Two at a time for each computer: the chat's own messages use the same connection. */
     private val slots = ConcurrentHashMap<String, Semaphore>()
 
-    private var emptied = false
+    private var tidied = false
 
     /** The computers this phone knows, as [mark]s; null until they are read. */
     @Volatile
     private var saved: Set<String>? = null
 
-    /**
-     * Forgets the files of every other computer. The first call, at the start of the app, also takes
-     * what an earlier run left.
-     */
+    /** Forgets the files of every other computer. */
     suspend fun keepOnly(hostIds: Collection<String>) = withContext(Dispatchers.IO) {
         val marks = hostIds.mapTo(HashSet(), ::mark)
         saved = marks
@@ -86,12 +89,13 @@ class ComputerFiles(
         folder.listFiles().orEmpty().filterNot { it.name.substringBefore('-') in marks }.forEach(::drop)
     }
 
-    /** What an earlier run left goes: how old it is, nothing tells. */
+    /** An earlier run may have ended in the middle of a file; its whole ones stay. */
     @Synchronized
     private fun prepare() {
-        if (!emptied) folder.deleteRecursively()
-        emptied = true
         folder.mkdirs()
+        if (tidied) return
+        tidied = true
+        folder.listFiles().orEmpty().filter { it.name.endsWith(PART) || it.name.startsWith(OWN) }.forEach(::drop)
     }
 
     /** The bytes of [file] as the computer has them now. [onStart] gets the first of them when they had to be read, [onRead] how far it is. */
@@ -106,7 +110,7 @@ class ComputerFiles(
         locks.computeIfAbsent(name) { Mutex() }.withLock {
             try {
                 val target = File(folder, name)
-                (if (target.isFile) keptOr(file, target) else null) ?: read(file, target, onStart, onRead)
+                (if (target.length() > 0) keptOr(file, target) else null) ?: read(file, target, onStart, onRead)
             } catch (_: IOException) {
                 Answer.Missing(MediaFailure.Unreadable)
             }
@@ -114,12 +118,23 @@ class ComputerFiles(
     }
 
     /** The kept bytes of [file], without a look at the computer. */
-    fun kept(file: ComputerFile): File? = File(folder, nameOf(file)).takeIf { kept.containsKey(it.name) && it.isFile }
+    fun kept(file: ComputerFile): File? = File(folder, nameOf(file)).takeIf { it.length() > 0 }
+
+    /** [kept] as an answer, for a computer that is away. It counts as used, so it stays when others make room. */
+    suspend fun stored(file: ComputerFile): Answer.Got? = withContext(Dispatchers.IO) {
+        kept(file)?.let { target ->
+            target.setLastModified(System.currentTimeMillis())
+            Answer.Got(target, versionOf(target))
+        }
+    }
+
+    /** 0 for a file of an earlier run. */
+    private fun versionOf(target: File): Long = kept[target.name]?.version ?: 0
 
     /** A file of the app's own next to the kept ones, for a player that takes no `data:` url. */
     suspend fun own(key: String, ending: String, bytes: () -> ByteArray?): File? = withContext(Dispatchers.IO) {
         prepare()
-        val file = File(folder, "own-${hash(key)}.${plain(ending)}")
+        val file = File(folder, "$OWN${hash(key)}.${plain(ending)}")
         try {
             if (!file.isFile) file.writeBytes(bytes() ?: return@withContext null)
             file
@@ -136,15 +151,15 @@ class ComputerFiles(
 
     /** The answer for the kept [target], or null when it has to be read again. */
     private suspend fun keptOr(file: ComputerFile, target: File): Answer? {
-        val known = kept[target.name] ?: return null
-        val got = Answer.Got(target, known.version)
-        if (nanos() - known.checkedAt < CHECKED_FOR_NANOS) return got
+        val checkedAt = kept[target.name]?.checkedAt
+        val got = Answer.Got(target, versionOf(target))
+        if (checkedAt != null && nanos() - checkedAt < CHECKED_FOR_NANOS) return got
         val length = target.length()
         val tail = minOf(length, TAIL_BYTES.toLong()).toInt()
         return when (val now = window(file, length - tail, tail)) {
             // A computer that knows no windows sends the whole file, which ends alike.
             is MediaRead.Window -> if (now.size == length && now.bytes.takeLastBytes(tail).contentEquals(target.tail(tail))) {
-                kept[target.name] = Kept(known.version, nanos())
+                kept[target.name] = Kept(got.version, nanos())
                 target.setLastModified(System.currentTimeMillis())
                 got
             } else {
@@ -162,14 +177,14 @@ class ComputerFiles(
     }
 
     private suspend fun read(file: ComputerFile, target: File, onStart: (ByteArray) -> Unit, onRead: (Long, Long) -> Unit): Answer {
-        val part = File(folder, "${target.name}.part")
+        val part = File(folder, "${target.name}$PART")
         try {
             repeat(READS) {
                 when (val end = readOnce(file, part, onStart, onRead)) {
                     End.Changed -> Unit
                     End.Whole -> {
                         if (!part.renameTo(target)) throw IOException("cannot keep a read file")
-                        val version = (kept[target.name]?.version ?: 0) + 1
+                        val version = versionOf(target) + 1
                         kept[target.name] = Kept(version, nanos())
                         trim(target)
                         return Answer.Got(target, version)
@@ -207,6 +222,8 @@ class ComputerFiles(
                 offset += read.bytes.size
                 onRead(offset, size)
             }
+            // The name tells the next start that it is whole, also after the phone lost its power.
+            out.fd.sync()
         }
         return End.Whole
     }
@@ -228,7 +245,7 @@ class ComputerFiles(
         var total = newest.length()
         for (file in files) {
             total += file.length()
-            if (total > keptBytes && !file.name.endsWith(".part")) drop(file)
+            if (total > keptBytes && !file.name.endsWith(PART)) drop(file)
         }
     }
 
@@ -259,7 +276,7 @@ class ComputerFiles(
         is MediaRead.TooLarge -> MediaFailure.TooLarge(read.size, read.limit)
         MediaRead.TooOld -> MediaFailure.HostTooOld
         MediaRead.Unreachable -> MediaFailure.NoAnswer
-        MediaRead.Locked -> MediaFailure.Broken
+        MediaRead.Locked -> MediaFailure.Locked
         is MediaRead.Refused, is MediaRead.Window -> MediaFailure.Unreadable
     }
 }

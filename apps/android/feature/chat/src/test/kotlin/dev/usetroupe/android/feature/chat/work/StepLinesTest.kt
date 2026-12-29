@@ -1,5 +1,7 @@
 package dev.usetroupe.android.feature.chat.work
 
+import dev.usetroupe.android.core.model.ContentBlock
+import dev.usetroupe.android.core.model.ToolCallContent
 import dev.usetroupe.android.core.model.ToolCallStatus
 import dev.usetroupe.android.core.model.ToolKind
 import org.junit.Assert.assertEquals
@@ -106,6 +108,27 @@ class StepLinesTest {
         assertEquals("bun run lint failed", failedStripText(failed.line))
         assertTrue(askToFixText(failed).startsWith("This step failed: Ran bun run lint."))
         assertTrue("Missing return type on function" in askToFixText(failed))
+    }
+
+    private fun failedWith(text: String): FailedLine {
+        val call = WorkToolCall("c", kind = ToolKind.Edit, status = ToolCallStatus.Failed, content = listOf(ToolCallContent.Content(ContentBlock.Text(text))))
+        return lastFailedStep(listOf(TimelineItem.Tool("c", call)))!!
+    }
+
+    @Test
+    fun aFailureThatIsOnlyWordsHasThem() {
+        assertEquals(listOf("File has not been read yet."), failedWith("File has not been read yet.").tail)
+        val fenced = failedWith("```\nFile has not been read yet.\nRead it first.\n```")
+        assertEquals(listOf("File has not been read yet.", "Read it first."), fenced.tail)
+        assertTrue(askToFixText(fenced).contains("\n\n```\nFile has not been read yet.\nRead it first.\n```"))
+    }
+
+    @Test
+    fun onlyTheCodeBlockAroundAllOfItIsTakenOff() {
+        assertEquals("exit code 1", failedWith("```console\nexit code 1\n```").output)
+        assertEquals("```\na\n```", failedWith("````\n```\na\n```\n````").output)
+        val two = "```\na\n```\nand\n```\nb\n```"
+        assertEquals(two, failedWith(two).output)
     }
 
     @Test

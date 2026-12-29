@@ -193,13 +193,48 @@ class ComputerFilesTest {
     }
 
     @Test
-    fun `the next start of the app begins empty`() {
+    fun `the next start of the app has the files and compares them`() {
+        val first = Random(5).nextBytes(20_000)
+        host.files[sales.path] = first
+        files().read(sales)
+        val halfRead = File(folder(), "half.png.part").apply { writeBytes(ByteArray(10)) }
+
+        val next = files()
+        assertArrayEquals(first, bytes(runBlocking { next.stored(sales) }!!))
+        assertEquals("nothing is asked for it", 1, host.asked.size)
+        assertArrayEquals(first, bytes(next.read(sales)))
+        assertEquals("only its end is read again", listOf(0L, 15_904L), host.asked.map { it.second })
+        assertFalse(halfRead.exists())
+
+        val second = Random(6).nextBytes(20_000)
+        host.files[sales.path] = second
+        val later = files()
+        val old = runBlocking { later.stored(sales) }!!
+        val new = later.read(sales) as ComputerFiles.Answer.Got
+        assertArrayEquals(second, bytes(new))
+        assertTrue(new.version > old.version)
+    }
+
+    @Test
+    fun `a computer that was removed leaves nothing for the next start`() {
         host.files[sales.path] = ByteArray(1_000)
         files().read(sales)
         val next = files()
+        runBlocking { next.keepOnly(listOf("host-b")) }
         assertEquals(null, next.kept(sales))
-        // Before any picture is asked for.
-        runBlocking { next.keepOnly(listOf("host-a")) }
         assertEquals(emptyList<String>(), folder().list().orEmpty().toList())
+    }
+
+    @Test
+    fun `the limit counts what an earlier run left and a file that was shown stays`() {
+        val all = List(3) { sales.copy(path = "/work/alpha/$it.png") }
+        all.forEach { host.files[it.path] = ByteArray(1_000) }
+        all.take(2).forEachIndexed { index, file ->
+            (files().read(file) as ComputerFiles.Answer.Got).file.setLastModified(1_000_000L * (index + 1))
+        }
+        val next = files(keptBytes = 2_500)
+        runBlocking { next.stored(all[0]) }
+        next.read(all[2])
+        assertEquals(listOf(true, false, true), all.map { next.kept(it) != null })
     }
 }
