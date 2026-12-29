@@ -177,6 +177,34 @@ describe('useAgentChatNotification', () => {
     }
   })
 
+  it('leaves out the turns that the host starts for a crew member', () => {
+    renderHook(() => {
+      useChatNotifications()
+      useAgentChatNotification()
+    })
+    const turns = ['crew-0b8f6a52-6c1e-4d0a-9a53-1f2e3d4c5b6a', 'turn-1']
+    const calls = turns.map((turnId, at) => {
+      act(() => {
+        useAcpStore.setState({
+          sessions: { s1: session({ openTurnId: `turn:${turnId}`, latestPromptTurnId: turnId }) }
+        })
+      })
+      act(() => {
+        for (const cb of acpListeners.get('acp:prompt_complete') ?? []) {
+          cb({ agentId: 'agent-1', sessionId: 's1', stopReason: 'end_turn', turnId })
+        }
+        useAcpStore.setState({
+          sessions: { s1: session({ activeTurn: false, openTurnId: null }) },
+          turnEndNotices: { s1: { seq: at + 1, stopReason: 'end_turn' } },
+          promptQueues: { s1: [] }
+        })
+      })
+      return vi.mocked(sendDesktopNotification).mock.calls.length
+    })
+
+    expect(calls).toEqual([0, 1])
+  })
+
   it('sends one notification for a new permission request', () => {
     renderHook(() => useAgentChatNotification())
 
