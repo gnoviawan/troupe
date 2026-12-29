@@ -119,7 +119,8 @@ pub struct ApprovalRequest {
 impl ApprovalRequest {
     /// Take the draft from the request's own input, for a member's request
     /// that is about to wait for the user. Streamed updates of a call may
-    /// carry partial input, so their text is never used.
+    /// carry partial input, so their text is never used, but for those that
+    /// `DriverState::fill_in_arguments` puts into the request.
     pub fn attach_draft(&mut self, raw: Option<&Value>) {
         let waits = self.member_id.is_some() && self.state == RequestState::Pending;
         self.draft = raw.filter(|_| waits)

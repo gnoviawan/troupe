@@ -5,7 +5,7 @@
 use serde_json::{Map, Value};
 
 use crate::finding_words::goes_along;
-use crate::names::{act, file_work, humanize, plain_label, plain_tool, runs_commands};
+use crate::names::{act, arguments, file_work, humanize, plain_label, plain_tool, runs_commands};
 use crate::requests::{ApprovalRequest, CHECK_FIRST, MAX_EDIT_BYTES, RequestState};
 
 /// What the buttons say, and what they allow.
@@ -471,7 +471,8 @@ impl ApprovalRequest {
     pub fn words(&self, name: &str, call: Option<&Map<String, Value>>) -> Words {
         let raw = call
             .and_then(|c| c.get("rawInput"))
-            .and_then(Value::as_object);
+            .and_then(Value::as_object)
+            .and_then(|raw| arguments(self.tool_name.as_deref(), raw));
         let shape = Shape::read(&self.preview);
         let live = call
             .and_then(|c| c.get("title"))

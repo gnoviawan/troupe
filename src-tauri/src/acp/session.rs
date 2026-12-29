@@ -30,6 +30,7 @@ use crate::acp::events::SessionModelState;
 use crate::acp::session_persistence::SessionRegistration;
 
 mod activity;
+mod app_call;
 mod ask_rules;
 mod background_commands;
 mod commands;
@@ -611,15 +612,20 @@ impl DriverState {
         let paths = |locations: &[agent_client_protocol::schema::v1::ToolCallLocation]| locations.iter().map(|l| l.path.clone()).collect::<Vec<_>>();
         match &notification.update {
             SessionUpdate::ToolCall(call) => {
-                self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), Some(call.kind), claude_tool_name(call.meta.as_ref()), Some(&call.title), call.raw_input.as_ref());
+                self.tool_policies.note_crew_report(session, call.tool_call_id.0.as_ref(), call.meta.as_ref(), Some(call.kind), Some(&call.title), call.raw_input.as_ref());
                 self.tool_policies.note_crew_paths(session, call.tool_call_id.0.as_ref(), Some(paths(&call.locations)));
             }
             SessionUpdate::ToolCallUpdate(call) => {
-                self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), call.fields.kind, claude_tool_name(call.meta.as_ref()), call.fields.title.as_deref(), call.fields.raw_input.as_ref());
+                self.tool_policies.note_crew_report(session, call.tool_call_id.0.as_ref(), call.meta.as_ref(), call.fields.kind, call.fields.title.as_deref(), call.fields.raw_input.as_ref());
                 self.tool_policies.note_crew_paths(session, call.tool_call_id.0.as_ref(), call.fields.locations.as_deref().map(paths));
             }
             _ => {}
         }
+    }
+
+    /// What the permission request `call` with this `meta` says that no report did.
+    pub(crate) fn note_crew_question(&mut self, session: &str, meta: Option<&agent_client_protocol::schema::v1::Meta>, call: &agent_client_protocol::schema::v1::ToolCallUpdate) {
+        self.tool_policies.note_crew_question(session, meta, call);
     }
 
     pub(crate) fn crew_tool_details(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> (Option<agent_client_protocol::schema::v1::ToolKind>, Option<String>, Option<String>, crate::crew::approvals::GuardContext) {
@@ -631,6 +637,12 @@ impl DriverState {
     /// The arguments with which a crew member asks for `call`.
     pub(crate) fn crew_arguments(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> CrewArguments {
         self.tool_policies.crew_arguments(session, call)
+    }
+
+    /// Put the arguments of a crew member's call into the request for it, when the agent left them
+    /// out. The devices and the phone show what stands there, and a yes counts for that.
+    pub(crate) fn fill_in_arguments(&self, session: &str, call: &mut agent_client_protocol::schema::v1::ToolCallUpdate) {
+        if let Some(arguments) = self.tool_policies.arguments_left_out(session, call) { call.fields.raw_input = Some(arguments); }
     }
 
     fn canonical_root(&self, session_id: &str) -> Option<PathBuf> {

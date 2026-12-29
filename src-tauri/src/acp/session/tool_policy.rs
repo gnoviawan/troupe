@@ -43,6 +43,7 @@ use agent_client_protocol::schema::v1::{
     SelectedPermissionOutcome, ToolCallUpdate, ToolKind,
 };
 
+use super::app_call;
 use crate::path_validation::is_on_this_computer;
 
 /// Claude's tool that starts a sub-agent.
@@ -143,6 +144,8 @@ struct SeenCall {
     title: Option<String>,
     guard: crate::crew::approvals::GuardContext,
     had_arguments: bool,
+    /// An app's call that Codex's adapter reports like a command ([`app_call`]).
+    is_app_call: bool,
 }
 
 /// What a crew member's call is asked with.
@@ -159,6 +162,8 @@ struct CallArguments {
     session: String,
     call: String,
     arguments: serde_json::Value,
+    /// Nothing in them was cut.
+    are_whole: bool,
 }
 
 /// Calls whose arguments are kept.
@@ -321,19 +326,71 @@ impl ToolPolicies {
         }
     }
 
+    /// [`Self::note_crew_call`] for what an agent reported of a call, with the `meta` of the report.
+    /// An app's call reads the same whichever agent made it, see [`app_call`].
+    pub(super) fn note_crew_report(&mut self, session: &str, id: &str, meta: Option<&Meta>, kind: Option<ToolKind>, title: Option<&str>, raw: Option<&serde_json::Value>) {
+        if !app_call::is_marked(meta) && !self.is_app_call(session, id) {
+            self.note_crew_call(session, id, kind, claude_tool_name(meta), title, raw);
+            return;
+        }
+        let empty = serde_json::json!({});
+        let app = raw.and_then(app_call::read);
+        let name = app.as_ref().map(|(name, _)| name.as_str());
+        // The title is the adapter's own: the two names once more.
+        let arguments = app.as_ref().map(|(_, arguments)| arguments.unwrap_or(&empty)).or(raw);
+        self.note_crew_call(session, id, Some(ToolKind::Other), name, name.or(title), arguments);
+        self.mark_app_call(session, id);
+    }
+
+    /// Note what the request `call` asks for when its `meta` says that it is for an app's call and no
+    /// report was of that call. Nobody knows what that one holds, but it is no command.
+    pub(super) fn note_crew_question(&mut self, session: &str, meta: Option<&Meta>, call: &ToolCallUpdate) {
+        let id = call.tool_call_id.0.as_ref();
+        if !app_call::is_request(meta) || self.is_app_call(session, id) { return; }
+        self.note_crew_call(session, id, Some(ToolKind::Other), None, app_call::question(call), None);
+        if let Some(seen) = self.mark_app_call(session, id) { seen.had_arguments = true; }
+    }
+
+    /// The arguments that the request `call` has itself.
+    fn own_arguments<'a>(&self, session: &str, call: &'a ToolCallUpdate) -> Option<&'a serde_json::Value> {
+        let raw = call.fields.raw_input.as_ref()?;
+        if self.is_app_call(session, call.tool_call_id.0.as_ref()) { app_call::read(raw)?.1 } else { Some(raw) }
+    }
+
+    fn is_app_call(&self, session: &str, id: &str) -> bool {
+        self.crew_calls.get(session).and_then(|calls| calls.get(id)).is_some_and(|seen| seen.is_app_call)
+    }
+
+    fn mark_app_call(&mut self, session: &str, id: &str) -> Option<&mut SeenCall> {
+        let seen = self.crew_calls.get_mut(session)?.get_mut(id)?;
+        seen.is_app_call = true;
+        Some(seen)
+    }
+
     /// An update has the arguments whole, not what is new in them.
     fn keep_arguments(&mut self, session: &str, id: &str, raw: &serde_json::Value) {
         self.crew_arguments.retain(|kept| kept.session != session || kept.call != id);
         let Some(arguments) = fitting(raw) else { return };
         if self.crew_arguments.len() >= MOST_ARGUMENTS { self.crew_arguments.pop_front(); }
-        self.crew_arguments.push_back(CallArguments { session: session.to_string(), call: id.to_string(), arguments });
+        let are_whole = arguments == *raw;
+        self.crew_arguments.push_back(CallArguments { session: session.to_string(), call: id.to_string(), arguments, are_whole });
+    }
+
+    /// The arguments of the app's call that the request `call` is for, when it says none itself and
+    /// they are here as the agent sent them. Codex reports such a call whole and then asks. What
+    /// another agent reports may be a part of what it asks for in the end.
+    pub(super) fn arguments_left_out(&self, session: &str, call: &ToolCallUpdate) -> Option<serde_json::Value> {
+        let id = call.tool_call_id.0.as_ref();
+        if call.fields.raw_input.is_some() || !self.is_app_call(session, id) { return None; }
+        let kept = self.crew_arguments.iter().find(|kept| kept.session == session && kept.call == id)?;
+        kept.are_whole.then(|| kept.arguments.clone())
     }
 
     /// What `call` is asked with: its own arguments, or those of the last
     /// update when the request has none.
     pub(super) fn crew_arguments(&self, session: &str, call: &ToolCallUpdate) -> CrewArguments {
         let id = call.tool_call_id.0.as_ref();
-        let own = call.fields.raw_input.clone().filter(|raw| !has_nothing(raw));
+        let own = self.own_arguments(session, call).filter(|raw| !has_nothing(raw)).cloned();
         let kept = || self.crew_arguments.iter().find(|kept| kept.session == session && kept.call == id);
         let arguments = own.or_else(|| kept().map(|kept| kept.arguments.clone()));
         let seen = self.crew_calls.get(session).and_then(|calls| calls.get(id));
@@ -379,7 +436,7 @@ impl ToolPolicies {
     pub(super) fn details(&self, session: &str, call: &ToolCallUpdate) -> (Option<ToolKind>, Option<String>, Option<String>, crate::crew::approvals::GuardContext) {
         let seen = self.crew_calls.get(session).and_then(|calls| calls.get(call.tool_call_id.0.as_ref()));
         let earlier = seen.map(|s| &s.guard);
-        let guard = match &call.fields.raw_input {
+        let guard = match self.own_arguments(session, call) {
             Some(raw) => {
                 let mut guard = crate::crew::approvals::GuardContext::from_raw(Some(raw));
                 if let Some(earlier) = earlier { guard.keep(earlier); }
@@ -387,9 +444,11 @@ impl ToolPolicies {
             }
             None => earlier.cloned().unwrap_or_default(),
         };
-        (call.fields.kind.or_else(|| seen.and_then(|s| s.kind)),
+        // A request for an app's call says that it executes something, and may have a title of its own.
+        let is_sure = seen.is_none_or(|s| !s.is_app_call);
+        (call.fields.kind.filter(|_| is_sure).or_else(|| seen.and_then(|s| s.kind)),
          claude_tool_name(call.meta.as_ref()).filter(|name| !name.trim().is_empty()).map(str::to_string).or_else(|| seen.and_then(|s| s.name.clone())),
-         call.fields.title.as_ref().filter(|title| !title.trim().is_empty()).cloned().or_else(|| seen.and_then(|s| s.title.clone())), guard)
+         call.fields.title.as_ref().filter(|title| is_sure && !title.trim().is_empty()).cloned().or_else(|| seen.and_then(|s| s.title.clone())), guard)
     }
 
     /// `None` when the session has no allowlist. `root` is the session's

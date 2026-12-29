@@ -1,5 +1,7 @@
 //! What a title asks for and what a tool is called, in plain words.
 
+use serde_json::{Map, Value};
+
 /// Words a request's title starts with when it says what the member would do.
 const VERBS: [&str; 32] = [
     "add", "answer", "archive", "book", "call", "change", "create", "delete", "draft", "edit", "fetch", "forward",
@@ -43,6 +45,20 @@ pub fn file_work(tool: &str) -> Option<&'static str> {
 /// The tool without its app: "Label mail" of `mcp__gmail__label_mail`.
 pub fn plain_tool(tool: &str) -> String {
     humanize(tool.rsplit("__").next().unwrap_or(tool))
+}
+
+/// What the tool is called with, from the input `raw` of its call. Codex has it one level down,
+/// beside the names of the app and of the tool. None when it is not there, as when it was too big for
+/// the chat's copy.
+pub fn arguments<'a>(tool: Option<&str>, raw: &'a Map<String, Value>) -> Option<&'a Map<String, Value>> {
+    // The host has these names the way Claude spells them.
+    let spelled = |key: &str| {
+        let name = raw.get(key)?.as_str()?.chars();
+        Some(name.map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect::<String>())
+    };
+    let named = spelled("server").zip(spelled("tool")).map(|(app, tool)| format!("mcp__{app}__{tool}"));
+    // Any other tool may have arguments of these names itself, and then they are shown.
+    if named.is_some() && named.as_deref() == tool { raw.get("arguments")?.as_object() } else { Some(raw) }
 }
 
 pub fn runs_commands(tool: &str) -> bool {

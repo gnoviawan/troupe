@@ -177,6 +177,28 @@ fn remove_acts_at_once_and_undo_brings_the_row_back_as_it_was() {
     assert_eq!(asked(s).len(), reads + 1, "what a site says of its mail addresses is read again");
 }
 
+/// The list is a dialog, and the notice stands outside of it.
+#[test]
+fn undo_takes_a_press_while_the_list_is_open() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(opened(), size);
+        rt.settle_all();
+        rt.frame(0.1);
+        tap_settled(&mut rt, &format!("{}-remove", row_key(MAIL)));
+        update(&mut rt, |s| answer(s, FORGET, Ok(json!({"total": 1}))));
+        let elements = rt.elements();
+        let notices = elements.iter().find(|e| e.key.as_deref() == Some("toaster") && !e.exiting).expect("the notices");
+        let undo = elements.iter().find(|e| e.key.as_deref() == Some("action") && e.path.starts_with(&notices.path));
+        let [x, y, w, h] = undo.expect("the button of the notice").rect;
+        rt.pointer_down(x + w / 2.0, y + h / 2.0);
+        rt.pointer_up(x + w / 2.0, y + h / 2.0);
+        rt.frame(0.016);
+        let sent = changes(&rt.state);
+        assert_eq!(sent.last().map(|(payload, _)| payload), Some(&json!({"address": MAIL, "undone": true})));
+        assert!(rt.state.crew_ui.known.open && present(&rt, SHEET), "the list stays open");
+    }
+}
+
 #[test]
 fn a_change_the_host_did_not_do_is_offered_again() {
     let mut s = opened();
