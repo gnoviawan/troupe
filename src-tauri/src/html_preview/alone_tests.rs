@@ -220,9 +220,7 @@ async fn a_page_runs_nothing_where_a_call_could_get_out() {
     let link = link(&row).await;
     let frame = get_as(FIREFOX, &link, &[]).await;
     assert!(frame.text().contains("<iframe sandbox=\"\" src="));
-    assert!(frame
-        .text()
-        .contains("Parts of this page may not work here."));
+    assert!(frame.text().contains("Chrome and Edge on a computer can."));
 
     let page = get_as(FIREFOX, &format!("{link}{}", frame.framed()), &[]).await;
     assert_eq!(page.header("content-type"), "text/html; charset=utf-8");
@@ -236,6 +234,37 @@ async fn a_page_runs_nothing_where_a_call_could_get_out() {
         "<!doctype html><!INK rel=preconnect href=//a><!eta charset=utf-8>\
          <iframe srcD0c='&lt;link>'></iframe><button ONCLICK = 'go()'>Größe</button>"
     );
+}
+
+/// A browser may call the address of a link when the pointer is over it.
+#[test]
+fn a_link_has_no_address_outside_of_the_page() {
+    for (html, tamed_html) in [
+        (
+            "<a href=\"https://told-secret.example/\">Shop</a>",
+            "<a hr_f=\"https://told-secret.example/\">Shop</a>",
+        ),
+        ("<a HREF\n=\n//a>A</a>", "<a HR_F\n=\n//a>A</a>"),
+        ("<a href='&#47;/a'>A</a>", "<a hr_f='&#47;/a'>A</a>"),
+        ("<a href=", "<a hr_f="),
+        (
+            "<a><set attributeName='&#104;ref' to='//a'/></a>",
+            "<a><set attribute_ame='&#104;ref' to='//a'/></a>",
+        ),
+        (
+            "<a href=\"#hours\">Hours</a>",
+            "<a href=\"#hours\">Hours</a>",
+        ),
+        ("<a href = #hours>Hours</a>", "<a href = #hours>Hours</a>"),
+        (
+            "<image href='DATA:image/png;base64,eA=='/>",
+            "<image href='DATA:image/png;base64,eA=='/>",
+        ),
+        ("An href of ours, and href", "An href of ours, and href"),
+    ] {
+        let page = tamed(html.as_bytes().to_vec());
+        assert_eq!(String::from_utf8(page).unwrap(), tamed_html);
+    }
 }
 
 #[tokio::test]
@@ -296,6 +325,10 @@ fn only_a_browser_that_holds_back_calls_may_run_a_page() {
         ),
         (
             "Mozilla/5.0 (Windows NT 10.0) Chrome/64.0.3282.140 Safari/537.36 Edge/18.17763",
+            false,
+        ),
+        (
+            "Mozilla/5.0 (Linux; Android 10; K; wv) Version/4.0 Chrome/159.0.0.0 Mobile Safari/537.36",
             false,
         ),
         (FIREFOX, false),

@@ -73,11 +73,16 @@ const HOLDS_CALLS_SINCE: u32 = 152;
 
 /// Whether the browser that asks holds back calls. Only Chrome and those built on
 /// it do, and they say "Chrome/152" as a word of its own. On an iPhone Chrome is
-/// another browser, "CriOS".
+/// another browser, "CriOS". The one inside another app of Android ("wv") was
+/// never measured, so it counts as one that doesn't.
 fn holds_calls(headers: &HeaderMap) -> bool {
     let agent = headers.get(header::USER_AGENT);
     let agent = agent.and_then(|agent| agent.to_str().ok());
-    let mut words = agent.unwrap_or_default().split(' ');
+    let agent = agent.unwrap_or_default();
+    if agent.contains("; wv)") {
+        return false;
+    }
+    let mut words = agent.split(' ');
     let version = words.find_map(|word| word.strip_prefix("Chrome/"));
     let major = version.and_then(|version| version.split('.').next()?.parse::<u32>().ok());
     major.is_some_and(|major| major >= HOLDS_CALLS_SINCE)
@@ -86,23 +91,44 @@ fn holds_calls(headers: &HeaderMap) -> bool {
 /// The page without what tells a name to a stranger with no script, which no
 /// policy covers. A `<link>` can look up or call an address, and a `<meta>` can
 /// let every link of the page do so: both become comments, up to their `>`. The
-/// page in a `srcdoc` could write them in other letters, so it is not read.
+/// page in a `srcdoc` could write them in other letters, so it is not read. A
+/// browser may call the address of a link when the pointer is over it, so a link
+/// has none ([`leads_out`]), and nothing moves one there (`attributeName`).
 /// `page` has to be served as UTF-8, or these bytes may be other letters.
 fn tamed(mut page: Vec<u8>) -> Vec<u8> {
-    let words: [(&[u8], usize, u8); 3] = [
+    let words: [(&[u8], usize, u8); 5] = [
         (b"<link", 1, b'!'),
         (b"<meta", 1, b'!'),
         (b"srcdoc", 4, b'0'),
+        (b"attributename", 9, b'_'),
+        (HREF, 2, b'_'),
     ];
     for (word, at, with) in words {
         for start in 0..page.len() {
-            let here = page.get_mut(start..start + word.len());
-            if let Some(here) = here.filter(|here| here.eq_ignore_ascii_case(word)) {
-                here[at] = with;
+            let (here, after) = page[start..].split_at(word.len().min(page.len() - start));
+            if here.eq_ignore_ascii_case(word) && (word != HREF || leads_out(after)) {
+                page[start + at] = with;
             }
         }
     }
     page
+}
+
+const HREF: &[u8] = b"href";
+
+/// Whether an `href` with `after` behind it is an address outside of the page. A
+/// place in the page and a picture that the page carries are not.
+fn leads_out(after: &[u8]) -> bool {
+    let Some(value) = after.trim_ascii_start().strip_prefix(b"=") else {
+        return false;
+    };
+    let value = value.trim_ascii_start();
+    let value = match value {
+        [b'"' | b'\'', value @ ..] => value,
+        value => value,
+    };
+    let carried = value.get(..5);
+    !value.starts_with(b"#") && !carried.is_some_and(|is| is.eq_ignore_ascii_case(b"data:"))
 }
 
 /// Whether the page has something in it that only runs as a script.
@@ -126,7 +152,7 @@ const OTHER_LETTERS: &str =
      are written. Choose \"Save a copy\" in Troupe instead.";
 const NOT_ALL_WORKS: &str =
     "Parts of this page may not work here. This browser can't keep a page off \
-     the internet, Chrome and Edge can.";
+     the internet. Chrome and Edge on a computer can.";
 
 /// Which page, and the address of this host as the client that asks knows it.
 pub(crate) struct Asked {

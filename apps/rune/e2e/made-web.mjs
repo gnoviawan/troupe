@@ -351,7 +351,8 @@ async function nothingCame(browser, came, address, when) {
   if (wrong.length > 0) throw new Error(`${browser.name}, ${when}: ${wrong.join('; ')}`)
 }
 
-const LINE = 'Parts of this page may not work here.'
+const LINE =
+  "Parts of this page may not work here. This browser can't keep a page off the internet. Chrome and Edge on a computer can."
 
 /**
  * Lets the pages try to get out of the browser `name`, and gives what came of it, or null when there is
@@ -436,17 +437,24 @@ export async function heldAtHome(port, counter) {
   if (!browser) return null
   try {
     const at = `http://${CALLED}:${new URL(counter.address).port}`
-    const open = (around) =>
-      during(browser, counter, 6_000, () => browser.open(`${at}/${around}/stays`))
-    const free = await open('control')
+    let lines = []
+    // The one with the header comes first: calls of the other go on for a while after it is left.
+    const held = await during(browser, counter, 6_000, async () => {
+      await browser.open(`${at}/held/stays`)
+      await sleep(5_000)
+      lines = await browser.texts('#out li')
+    })
     await browser.tidy()
+    const free = await during(browser, counter, 6_000, () => browser.open(`${at}/control/stays`))
+    await browser.tidy()
+    const after = await during(browser, counter, 6_000, () => {})
     const calls = ['call', 'framed-call']
     const never = calls.filter((one) => !free.includes(one))
     if (never.length > 0) throw new Error(`without the header there was no ${never.join(', ')}`)
-    const held = await open('held')
-    const got = calls.filter((one) => held.includes(one))
-    if (got.length > 0) throw new Error(`at a network address came ${got.join(', ')}`)
-    return `${browser.name}, over plain http at a network address: with the header alone came ${held.join(', ') || 'nothing'}, without it ${free.join(', ')}`
+    const page = lines.find((line) => line.startsWith('call:'))
+    const what = `${browser.name}, over plain http at a network address: with the header alone came ${held.join(', ') || 'nothing'}, and the page says “${page}”; without it came ${free.join(', ')}, and after it was left still ${after.join(', ') || 'nothing'}`
+    if (calls.some((one) => held.includes(one)) || !page?.includes('stopped')) throw new Error(what)
+    return what
   } finally {
     await browser.close()
   }
