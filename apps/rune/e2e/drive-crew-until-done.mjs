@@ -70,7 +70,22 @@ async function toCrew() {
   await poll('the Crew rail', { key: 'crew-rail' }, 20_000)
 }
 
-/** Opens a teammate's own chat in Crew, at its composer. */
+/**
+ * Goes to the end of the talk that is open, as a person has to: after a press on a card the talk
+ * stays where it is, and Send does not bring it to its end.
+ */
+async function toEnd() {
+  const arrow = { keyPrefix: 'chat-latest-', role: 'button' }
+  for (let tries = 0; tries < 3; tries += 1) {
+    if (!(await appears(arrow, 500))) return
+    const at = findElement(await tree(), arrow)
+    if (at) await clickElement(at)
+    await sleep(1_000)
+  }
+  await pollGone('the arrow to the end of the talk', arrow, 5_000)
+}
+
+/** Opens a teammate's own chat in Crew at its end, and gives its composer. */
 async function openChat(member) {
   await toCrew()
   await clickKey(`crew-member-${member}`)
@@ -78,7 +93,9 @@ async function openChat(member) {
   const name = member[0].toUpperCase() + member.slice(1)
   const about = { key: 'crew-member-about', text: `About ${name}` }
   await poll(`the page of ${name}`, about, 20_000)
-  return await waitForComposerReady()
+  const base = await waitForComposerReady()
+  await toEnd()
+  return base
 }
 
 const openGroup = async () => {
@@ -202,6 +219,9 @@ async function untilDone() {
 
   await step('write in the middle of the round and be answered before the next', async () => {
     await sendComposer(base, 'Is Toraja Utara one of them? [DURATION:6]')
+    await poll('the message that waits', { keyPrefix: `${base}-queue-row-` }, 10_000)
+    // Its list opens over the box, and the round has seconds left.
+    await sleep(700)
     const waits = await snapSettled('job-message-waits')
     await says(SUPPLIERS, '3 of 5 · goes on after your message', 60_000)
     const first = await snapSettled('job-message-first')
