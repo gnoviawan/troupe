@@ -15,6 +15,9 @@ use crate::crew::talk::Look;
 /// The space on either side of a cell.
 const SIDE: f32 = 12.0;
 const NARROWEST: f32 = 48.0;
+/// How heavy the letters of the head and of the lines are.
+const HEAD: f32 = 600.0;
+const CELL: f32 = 400.0;
 
 /// How every line is laid out: the least width of each column, and which ones hold numbers.
 #[derive(Clone)]
@@ -26,7 +29,12 @@ struct Layout {
 impl Layout {
     fn of(look: Look, columns: &[Column]) -> Self {
         let widest = if look.phone { 240.0 } else { 320.0 };
-        let width = |column: &Column| (rune::text::advance(&column.longest, look.body(600.0)).ceil() + 2.0 * SIDE).clamp(NARROWEST, widest);
+        // In the letters of a line, whose digits are all as wide as the widest.
+        let takes = |words: &str, weight: f32| rune::text::advance(words, tabular(look.body(weight)));
+        let width = |column: &Column| {
+            let most = takes(&column.head, HEAD).max(takes(&column.longest, CELL));
+            (most.ceil() + 2.0 * SIDE).clamp(NARROWEST, widest)
+        };
         Self { look, columns: columns.iter().map(|column| (width(column), column.is_number)).collect() }
     }
 
@@ -56,7 +64,7 @@ impl Frame<'_> {
         let c = &self.t.colors;
         let layout = Layout::of(self.look, &table.columns);
         let (side, width, height) = (if self.look.phone { 4.0 } else { 8.0 }, layout.width(), layout.height());
-        let head = layout.line(table.columns.iter().map(|column| column.head.as_str()), "columnheader", 600.0);
+        let head = layout.line(table.columns.iter().map(|column| column.head.as_str()), "columnheader", HEAD);
         let head = head.key("crew-viewer-table-head").fill(c.background).sticky_top(0.0);
         let count = table.rows.len();
         let lines = Rc::clone(table);
@@ -65,7 +73,7 @@ impl Frame<'_> {
             height,
             |_: &State, at| at.to_string().into(),
             move |_: &State, at| match lines.rows.get(at) {
-                Some(cells) => layout.line(cells.iter().map(String::as_str), "cell", 400.0),
+                Some(cells) => layout.line(cells.iter().map(String::as_str), "cell", CELL),
                 None => row(),
             },
         );

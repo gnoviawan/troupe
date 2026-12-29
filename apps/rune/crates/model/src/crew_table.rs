@@ -29,7 +29,7 @@ pub struct Column {
     pub head: String,
     /// Everything drawn under the head is a number.
     pub is_number: bool,
-    /// The longest that is drawn in it, the head among them.
+    /// Of what is drawn under the head, what most likely takes the most room.
     pub longest: String,
 }
 
@@ -79,9 +79,21 @@ impl Column {
     fn of<'a>(head: String, cells: impl Iterator<Item = &'a str> + Clone) -> Self {
         let mut said = cells.clone().filter(|cell| !matches!(*cell, "" | "-")).peekable();
         let is_number = said.peek().is_some() && said.all(is_number);
-        let longest = cells.fold(head.as_str(), |longest, cell| if cell.chars().count() > longest.chars().count() { cell } else { longest });
-        Self { is_number, longest: longest.to_owned(), head }
+        let longest = cells.max_by_key(|cell| room(cell)).unwrap_or_default().to_owned();
+        Self { is_number, longest, head }
     }
+}
+
+/// About how much room `words` take, in quarters of a digit. Nobody has the letters here to measure.
+fn room(words: &str) -> usize {
+    let one = |c: char| match c {
+        'i' | 'j' | 'l' | 't' | 'f' | 'r' | 'I' | '.' | ',' | ':' | ';' | '!' | '|' | '\'' | '(' | ')' | '-' | ' ' => 2,
+        'm' | 'w' | 'M' | 'W' | '@' | '%' => 6,
+        '\u{1100}'.. => 7,
+        c if c.is_uppercase() => 5,
+        _ => 4,
+    };
+    words.chars().map(one).sum()
 }
 
 /// The first line of some files says what stands between the columns (`sep=;`).

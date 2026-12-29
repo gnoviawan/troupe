@@ -119,6 +119,21 @@ fn a_csv_is_a_table_with_its_numbers_to_the_right() {
     }
 }
 
+/// Half a date or half a sum says nothing.
+#[test]
+fn a_date_and_a_sum_are_whole() {
+    let lines = [["2026-11-11", "1.111.000", "before 10:00"], ["2026-04-08", "4.840.000", "iiiiiiiiiiii"], ["2026-04-09", "-", "WWMMWWMM"]];
+    let words: String = lines.iter().map(|line| line.join(";") + "\n").collect();
+    for size in [DESKTOP, PHONE] {
+        let rt = table(size, &format!("Date;Total (Rp);Note\n{words}"));
+        for words in lines.iter().flatten().chain(&["Date", "Total (Rp)", "Note"]) {
+            let all = rt.elements();
+            let found = all.iter().find(|e| !e.exiting && e.text.as_deref() == Some(*words)).unwrap_or_else(|| panic!("{words} is not there"));
+            assert!(!found.text_cut, "{words} at {size:?}: {:?}", found.rect);
+        }
+    }
+}
+
 #[test]
 fn a_long_csv_keeps_its_head_and_says_how_long_it_is() {
     let lines: String = (1..4120).map(|n| format!("Kopi {n};{n}\n")).collect();
