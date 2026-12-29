@@ -61,9 +61,9 @@ fn a_job_that_stands_still_says_what_it_wants_and_why() {
 #[test]
 fn a_job_says_how_far_it_is_and_what_nobody_checked() {
     assert_eq!(how_far(&work(&json!({}))), "“Five suppliers”, 2 of 5");
-    assert_eq!(how_far(&work(&json!({"parts": [], "total": null}))), "“Five suppliers”");
     assert_eq!(result(&work(&json!({"total": 2}))), "2 of 2 · 1 not checked");
-    assert_eq!(result(&work(&json!({"parts": [], "total": null}))), "Not checked");
+    let checked = json!([{"text": "Gayo", "done": true, "found": "seen"}]);
+    assert_eq!(result(&work(&json!({"parts": checked, "total": 1}))), "1 of 1");
 }
 
 #[test]

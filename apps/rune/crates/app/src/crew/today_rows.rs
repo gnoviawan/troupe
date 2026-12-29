@@ -101,7 +101,7 @@ impl<'a> Entry<'a> {
             group: job.group.map(|group| group.name.as_str()),
             words: format!("{lead} “{}”", job.work.goal.trim()),
             under: needs.then(|| job.line(s)),
-            end: count(job.work).filter(|_| !needs).map(|count| (count.clone(), count)),
+            end: (!needs).then(|| (count(job.work), count(job.work))),
             go: Go::Job(job.work.id.clone()),
         }
     }

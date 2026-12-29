@@ -136,10 +136,10 @@ fn later(s: &State, t: &'static Tokens, now: i64, phone: bool) -> Vec<(i64, El)>
     let row = |job: super::works_today::Job<'_>| {
         let Stand::Later(at) = job.stand else { return None };
         let id = job.work.id.clone();
-        let under: Vec<String> = local_time::slot_day(at, now).into_iter().chain(count(job.work)).collect();
+        let under: Vec<String> = local_time::slot_day(at, now).into_iter().chain([count(job.work)]).collect();
         let said = Line {
             words: job.work.goal.trim().to_owned(),
-            under: (!under.is_empty()).then(|| under.join(" · ")),
+            under: Some(under.join(" · ")),
             at: local_time::clock(at),
         };
         let row = line(s, t, format!("crew-today-later-{id}"), job.member, said, phone);

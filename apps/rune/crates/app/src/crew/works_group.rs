@@ -245,9 +245,9 @@ fn button(s: &State, look: Look, work: &CrewWork, first: bool) -> El {
     };
     let words = |words: String| text(words).font(look.small(400.0)).color(c.secondary_foreground).single_line();
     let count = works::count(work);
-    let label = [Some(work.goal.clone()), count.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let label = format!("{}, {count}", work.goal);
     let title = words(work.goal.clone()).key("title").truncate().max_w(if look.phone { 180.0 } else { 240.0 });
-    let words = row().gap(4.0).items_center().child(title).children(count.map(|count| words(format!("\u{b7} {count}")).shrink_by(0.0)));
+    let words = row().gap(4.0).items_center().child(title).child(words(format!("\u{b7} {count}")).shrink_by(0.0));
     let id = work.id.clone();
     pill(look, key, format!("{label}{state}. Show it"), lead, words)
         .on_press(move |s: &mut State| s.crew_ui.works.row.go(id.clone()))

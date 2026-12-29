@@ -79,9 +79,8 @@ fn a_job_of_a_group_keeps_its_turns_when_its_chat_is_a_new_one() {
 }
 
 #[test]
-fn an_offer_says_how_far_it_is_when_that_can_be_counted() {
+fn an_offer_says_how_far_it_is() {
     assert_eq!(says(json!({})), "Not done yet, 2 of 5. Bima can keep going until it is done.");
-    assert_eq!(says(json!({"total": null, "parts": []})), "Not done yet. Bima can keep going until it is done.");
 }
 
 #[test]
@@ -93,7 +92,6 @@ fn a_job_that_goes_on_says_what_holds_it_up_or_how_long_it_takes() {
     };
     assert_eq!(says(of(json!({}))), "2 of 5 · round 3 of 10 · 5 min", "between two rounds");
     assert_eq!(says(of(json!({"phase": "round", "workingSince": NOW - MINUTE}))), "2 of 5 · round 3 of 10 · 6 min");
-    assert_eq!(says(of(json!({"phase": "round", "total": null, "parts": []}))), "Round 3 of 10 · 5 min");
     assert_eq!(says(of(json!({"phase": "last_look", "rounds": 11}))), "2 of 5 · Bima checks it once more");
     assert_eq!(says(of(json!({"phase": "free_place"}))), "2 of 5 · waits until Bima is free");
     assert_eq!(says(of(json!({"phase": "your_message"}))), "2 of 5 · goes on after your message");
@@ -127,7 +125,6 @@ fn the_end_says_what_is_only_the_teammates_word() {
     assert_eq!(of(json!([seen("seen"), seen("seen")])), "Done, 2 of 2 · 7 rounds · 24 min");
     assert_eq!(of(json!([seen("seen"), seen("unchecked")])), "Done, 2 of 2. 1 is only Bima's word.");
     assert_eq!(of(json!([seen("felt"), seen("unchecked")])), "Done, 2 of 2. 2 are only Bima's word.");
-    assert_eq!(says(json!({"state": "ended", "why": "done", "total": null, "parts": []})), "Done. It is only Bima's word.");
 }
 
 #[test]
@@ -188,8 +185,6 @@ fn a_card_that_waits_says_until_when_and_for_what() {
     assert_eq!(card(reply, &About { paused: true, ..next }, true), pair("Paused at 2 of 5", why));
     let limit = json!({"state": "waiting", "why": "ai_limit"});
     assert_eq!(card(limit, &next, true), pair("2 of 5 · goes on by itself at 14:00", "ChatGPT's limit is reached."));
-    let nothing_to_count = json!({"state": "waiting", "total": null, "parts": []});
-    assert_eq!(card(nothing_to_count, &next, true), pair("Bima looks again at 14:00", ""));
 }
 
 /// In a group at 320 px the line has 121 px beside Stop, which is 18 letters, and two lines at most.
@@ -241,7 +236,6 @@ fn a_job_that_ended_early_says_how_far_it_came() {
     assert_eq!(ended("declined"), "Left at 2 of 5");
     assert_eq!(ended("stopped"), "Stopped by you at 2 of 5");
     assert_eq!(ended("left"), "Bima left at 2 of 5");
-    assert_eq!(says(json!({"state": "ended", "why": "declined", "total": null, "parts": []})), "Left unfinished");
     assert!(is_line(&read(json!({"state": "ended", "why": "declined"}))));
     assert!(!is_line(&read(json!({"state": "ended", "why": "stopped", "rounds": 2}))), "what was found stays");
 }
