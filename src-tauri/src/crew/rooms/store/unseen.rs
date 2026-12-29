@@ -1,13 +1,36 @@
 //! What the user wrote in a messenger on their phone and has not looked at in
-//! Troupe: the talks it stands in, and which members have worked on it. It is
-//! here until a person looks ([`RoomStore::talk_seen`]), so a restart forgets
-//! nothing.
+//! Troupe: each message of it, and up to where a member was told those of a
+//! talk. It is here until a person looks ([`RoomStore::talk_seen`]), so a
+//! restart forgets nothing, and one look frees all whom the words came to.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use troupe_crew_words::talks::{Talk, UnseenTalk};
 
 use super::{next_rev, Result, RoomStore};
 use crate::crew::rooms::model::Turn;
+
+/// So many messages of a talk are named at once. After a look at them come the
+/// next ones.
+const MOST_NAMED: usize = 50;
+/// The unseen words that somebody was told who `knows` a talk up to a `rev`.
+/// The talk that was written in last comes first.
+const STILL_UNSEEN: &str = "SELECT unseen_words.talk, MAX(unseen_words.rev) AS last
+     FROM knows JOIN unseen_words
+         ON unseen_words.talk = knows.talk AND unseen_words.rev <= knows.rev
+     GROUP BY unseen_words.talk ORDER BY last DESC";
+
+/// A talk with unseen words, and up to where they were told.
+pub type Told = (Talk, i64);
+
+/// A message from the phone.
+#[derive(Debug, Clone)]
+pub struct Written {
+    pub talk: Talk,
+    /// The chat it stands in. `None` in a group.
+    pub chat: Option<String>,
+    /// Its id there.
+    pub message: String,
+}
 
 /// How a talk is written in the tables. An id has no colon.
 fn key(talk: &Talk) -> String {
@@ -26,62 +49,64 @@ fn talk(key: &str) -> Option<Talk> {
     }
 }
 
-/// More from the phone stands in `talk`. Answers its new `rev`.
-pub(super) fn wrote(tx: &Transaction<'_>, talk: &Talk) -> Result<i64> {
+/// `words` stand in their talk. Answers their `rev`.
+pub(super) fn wrote(tx: &Transaction<'_>, words: &Written) -> Result<i64> {
     let rev = next_rev(tx)?;
     tx.execute(
-        "INSERT INTO unseen_talk (talk, rev) VALUES (?1, ?2)
-         ON CONFLICT (talk) DO UPDATE SET rev = excluded.rev",
-        params![key(talk), rev],
+        "INSERT INTO unseen_words (rev, talk, chat, message) VALUES (?1, ?2, ?3, ?4)",
+        params![rev, key(&words.talk), words.chat, words.message],
     )?;
     Ok(rev)
 }
 
 /// `talk` is gone, and nobody can look there any more.
 pub(super) fn forget(db: &Connection, talk: &Talk) -> Result<()> {
-    db.execute("DELETE FROM unseen_by WHERE talk = ?1", params![key(talk)])?;
-    db.execute(
-        "DELETE FROM unseen_talk WHERE talk = ?1",
-        params![key(talk)],
-    )?;
+    let key = key(talk);
+    db.execute("DELETE FROM unseen_words WHERE talk = ?1", params![key])?;
+    db.execute("DELETE FROM unseen_by WHERE talk = ?1", params![key])?;
     Ok(())
 }
 
-fn rev_of(db: &Connection, talk: &Talk) -> Result<Option<i64>> {
-    let rev = db.query_row(
-        "SELECT rev FROM unseen_talk WHERE talk = ?1",
-        params![key(talk)],
-        |row| row.get(0),
-    );
-    rev.optional()
-}
-
-/// What a turn that is about to begin put here, to take it back when it never
-/// does.
-#[derive(Debug, Default)]
-pub struct Noted {
-    /// The talks its member had not worked on before.
-    talks: Vec<Talk>,
-    /// The talk the turn itself was written in, the `rev` that got, and the one
-    /// it had.
-    wrote: Option<(Talk, i64, Option<i64>)>,
+/// The message `id` of a group was taken back, and nobody had read it.
+pub(super) fn taken_back(db: &Connection, id: &str) -> Result<()> {
+    db.execute("DELETE FROM unseen_words WHERE message = ?1", params![id])?;
+    Ok(())
 }
 
 impl RoomStore {
-    /// Every talk with words from the phone that nobody looked at.
-    pub fn unseen(&self) -> Result<Vec<UnseenTalk>> {
+    /// Every talk with unseen words, with the messages that a person has to look
+    /// at. One in a chat that `is_shown` turns down is not named: nobody can
+    /// look at it, and it is seen with those after it.
+    pub fn unseen(&self, is_shown: impl Fn(&Talk, &str) -> bool) -> Result<Vec<UnseenTalk>> {
         let db = self.db.lock();
-        let mut query = db.prepare_cached("SELECT talk, rev FROM unseen_talk ORDER BY rev")?;
-        let rows = query
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            })?
-            .collect::<Result<Vec<_>>>()?;
-        let shown = rows.into_iter().filter_map(|(key, rev)| {
-            let talk = self.shown(&key)?;
-            Some(UnseenTalk { talk, rev })
-        });
-        Ok(shown.collect())
+        let mut query =
+            db.prepare_cached("SELECT talk, rev, chat, message FROM unseen_words ORDER BY rev")?;
+        let mut rows = query.query([])?;
+        let mut talks: Vec<UnseenTalk> = Vec::new();
+        while let Some(row) = rows.next()? {
+            let Some(talk) = self.shown(&row.get::<_, String>(0)?) else {
+                continue;
+            };
+            let at = talks.iter().position(|unseen| unseen.talk == talk);
+            let at = at.unwrap_or_else(|| {
+                talks.push(UnseenTalk {
+                    talk: talk.clone(),
+                    rev: 0,
+                    messages: Vec::new(),
+                });
+                talks.len() - 1
+            });
+            let unseen = &mut talks[at];
+            if unseen.messages.len() == MOST_NAMED {
+                continue;
+            }
+            unseen.rev = row.get(1)?;
+            let chat: Option<String> = row.get(2)?;
+            if chat.is_none_or(|chat| is_shown(&talk, &chat)) {
+                unseen.messages.push(row.get(3)?);
+            }
+        }
+        Ok(talks)
     }
 
     /// The talk of `key`, unless its group is gone and only waits to be deleted.
@@ -89,151 +114,148 @@ impl RoomStore {
         talk(key).filter(|talk| !matches!(talk, Talk::Group(id) if self.is_hidden(id)))
     }
 
-    /// The talks with unseen words that `member` has worked on, or gets to know
-    /// with `turn`: those of its group, for it is told what was written there,
-    /// and those that whoever handed the work over has worked on. The one that
-    /// was written in last comes first.
-    pub fn unseen_by(&self, member: &str, turn: Option<&Turn>) -> Result<Vec<Talk>> {
+    /// The unseen words that `member` was told, or is told with `turn`, which was
+    /// claimed: what was written in its group, what those know who handed the
+    /// work over or whose answers it reports, and those who posted in the group
+    /// since the words were there.
+    pub fn unseen_by(&self, member: &str, turn: Option<&Turn>) -> Result<Vec<Told>> {
         let mut members = vec![member.to_string()];
         if let Some(turn) = turn {
             let askers = self.askers(turn)?.unwrap_or_default();
             members.extend(askers.into_iter().map(|(asker, _)| asker));
         }
         let group = turn.and_then(|turn| turn.group_id.clone());
-        let group = group.map(|group| key(&Talk::Group(group)));
-        let db = self.db.lock();
-        let mut query = db.prepare_cached(
-            "SELECT talk FROM unseen_talk
-             WHERE talk = ?1 OR talk IN (SELECT talk FROM unseen_by
-                 WHERE member_id IN (SELECT value FROM json_each(?2)))
-             ORDER BY rev DESC",
-        )?;
-        let keys = query
-            .query_map(
-                params![group, serde_json::json!(members).to_string()],
-                |row| row.get::<_, String>(0),
-            )?
-            .collect::<Result<Vec<_>>>()?;
-        Ok(keys.iter().filter_map(|key| self.shown(key)).collect())
+        let words_there = group.clone().map(|group| key(&Talk::Group(group)));
+        self.told(
+            "SELECT talk, rev FROM unseen_by WHERE member_id IN (
+                 SELECT value FROM json_each(?1)
+                 UNION SELECT member_id FROM entry
+                     WHERE reported_to = ?2 AND state <> 'refused')
+             UNION ALL SELECT talk, rev FROM unseen_words WHERE talk = ?3
+             UNION ALL SELECT talk, rev FROM unseen_by WHERE EXISTS (
+                 SELECT 1 FROM entry WHERE entry.group_id = ?4
+                 AND entry.member_id = unseen_by.member_id AND entry.kind = 'turn'
+                 AND entry.posted_rev > (SELECT MIN(unseen_words.rev) FROM unseen_words
+                     WHERE unseen_words.talk = unseen_by.talk))",
+            params![
+                serde_json::json!(members).to_string(),
+                turn.map(|turn| &turn.id),
+                words_there,
+                group
+            ],
+        )
     }
 
-    /// `member` begins `turn` now and knows of [`Self::unseen_by`] from here on.
-    /// `written_in` is the talk when the turn itself comes from the phone.
+    /// Those of `told` that nobody has looked at yet.
+    pub fn still_unseen(&self, told: &[Told]) -> Result<Vec<Told>> {
+        let told = told.iter().map(|(talk, rev)| (key(talk), rev));
+        let told: Vec<_> = told.collect();
+        self.told(
+            "SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?1)",
+            params![serde_json::json!(told).to_string()],
+        )
+    }
+
+    /// What of the talks and `rev`s that `knows` selects is still unseen.
+    fn told(&self, knows: &str, params: impl rusqlite::Params) -> Result<Vec<Told>> {
+        let db = self.db.lock();
+        let sql = format!("WITH knows(talk, rev) AS ({knows}) {STILL_UNSEEN}");
+        let mut query = db.prepare_cached(&sql)?;
+        let told = query
+            .query_map(params, |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?
+            .collect::<Result<Vec<_>>>()?;
+        let told = told.into_iter();
+        Ok(told
+            .filter_map(|(key, rev)| Some((self.shown(&key)?, rev)))
+            .collect())
+    }
+
+    /// `member` begins `turn` now and knows of [`Self::unseen_by`] from here on,
+    /// also when the turn never begins after all. `written` is what the user
+    /// wrote on the phone for it. Answers the `rev` of that.
     pub fn note_unseen(
         &self,
         member: &str,
         turn: Option<&Turn>,
-        written_in: Option<&Talk>,
-    ) -> Result<Noted> {
-        let wrote_in = written_in.map(|talk| self.wrote_unseen(talk)).transpose()?;
-        let mut noted = Noted {
-            talks: Vec::new(),
-            wrote: wrote_in
-                .zip(written_in)
-                .map(|((rev, was), talk)| (talk.clone(), rev, was)),
-        };
-        let talks = self.unseen_by(member, turn)?;
-        let db = self.db.lock();
-        for talk in talks.into_iter().chain(written_in.cloned()) {
-            // Somebody may have looked in between.
-            let added = db.execute(
-                "INSERT OR IGNORE INTO unseen_by (member_id, talk)
-                 SELECT ?1, talk FROM unseen_talk WHERE talk = ?2",
-                params![member, key(&talk)],
-            )?;
-            if added > 0 {
-                noted.talks.push(talk);
-            }
-        }
-        Ok(noted)
-    }
-
-    /// More stands in `talk`, as if the user had written it on the phone.
-    #[cfg(test)]
-    pub(crate) fn wrote_for_test(&self, talk: &Talk) {
-        self.wrote_unseen(talk).unwrap();
-    }
-
-    /// The new `rev` of `talk` and the one it had.
-    fn wrote_unseen(&self, talk: &Talk) -> Result<(i64, Option<i64>)> {
+        written: Option<&Written>,
+    ) -> Result<Option<i64>> {
+        let told = self.unseen_by(member, turn)?;
         let db = self.db.lock();
         let tx = db.unchecked_transaction()?;
-        let was = rev_of(&tx, talk)?;
-        let rev = wrote(&tx, talk)?;
-        tx.commit()?;
-        Ok((rev, was))
-    }
-
-    /// The turn of `noted` began and its words stand in the talk. Nobody can
-    /// have looked at them before, so the talk gets a `rev` that no look named.
-    /// Answers whether the turn was written there.
-    pub fn unseen_stands(&self, member: &str, noted: &Noted) -> Result<bool> {
-        let Some((talk, ..)) = &noted.wrote else {
-            return Ok(false);
-        };
-        let db = self.db.lock();
-        let tx = db.unchecked_transaction()?;
-        wrote(&tx, talk)?;
-        tx.execute(
-            "INSERT OR IGNORE INTO unseen_by (member_id, talk) VALUES (?1, ?2)",
-            params![member, key(talk)],
-        )?;
-        tx.commit()?;
-        Ok(true)
-    }
-
-    /// The turn of `noted` never began.
-    pub fn take_back_unseen(&self, member: &str, noted: &Noted) -> Result<()> {
-        let db = self.db.lock();
-        let tx = db.unchecked_transaction()?;
-        for talk in &noted.talks {
+        let wrote = written.map(|words| wrote(&tx, words)).transpose()?;
+        let its = written.map(|words| words.talk.clone()).zip(wrote);
+        for (talk, rev) in told.into_iter().chain(its) {
             tx.execute(
-                "DELETE FROM unseen_by WHERE member_id = ?1 AND talk = ?2",
-                params![member, key(talk)],
+                "INSERT INTO unseen_by (member_id, talk, rev) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (member_id, talk) DO UPDATE SET rev = MAX(rev, excluded.rev)",
+                params![member, key(&talk), rev],
             )?;
         }
-        if let Some((talk, rev, was)) = &noted.wrote {
-            if rev_of(&tx, talk)? == Some(*rev) {
-                match was {
-                    Some(was) => {
-                        tx.execute(
-                            "UPDATE unseen_talk SET rev = ?2 WHERE talk = ?1",
-                            params![key(talk), was],
-                        )?;
-                    }
-                    None => forget(&tx, talk)?,
-                }
-            }
-        }
-        tx.commit()
+        tx.commit()?;
+        Ok(wrote)
     }
 
-    /// A person looked at a talk, up to the words of this `rev`. Answers whether
+    /// The user writes in the group `group`, for a test.
+    #[cfg(test)]
+    pub(crate) fn wrote_for_test(&self, group: &str) {
+        let db = self.db.lock();
+        let tx = db.unchecked_transaction().unwrap();
+        let words = Written {
+            talk: Talk::Group(group.to_string()),
+            chat: None,
+            message: "for a test".to_string(),
+        };
+        wrote(&tx, &words).unwrap();
+        tx.commit().unwrap();
+    }
+
+    /// What got `rev` from [`Self::note_unseen`] does not stand in its talk
+    /// after all.
+    pub fn take_back_unseen(&self, rev: i64) -> Result<()> {
+        let db = self.db.lock();
+        db.execute("DELETE FROM unseen_words WHERE rev = ?1", params![rev])?;
+        Ok(())
+    }
+
+    /// A person looked at the words of a talk up to this `rev`. Answers whether
     /// that was all there is.
     pub fn talk_seen(&self, at: &UnseenTalk) -> Result<bool> {
+        let key = key(&at.talk);
         let db = self.db.lock();
         let tx = db.unchecked_transaction()?;
-        let has_seen = rev_of(&tx, &at.talk)?.is_some_and(|rev| rev <= at.rev);
-        if has_seen {
-            forget(&tx, &at.talk)?;
-        }
+        let seen = tx.execute(
+            "DELETE FROM unseen_words WHERE talk = ?1 AND rev <= ?2",
+            params![key, at.rev],
+        )?;
+        let left = tx.query_row(
+            "SELECT 1 FROM unseen_words WHERE talk = ?1 LIMIT 1",
+            params![key],
+            |_| Ok(()),
+        );
+        let is_all = left.optional()?.is_none();
+        tx.execute(
+            "DELETE FROM unseen_by WHERE NOT EXISTS (
+                 SELECT 1 FROM unseen_words WHERE unseen_words.talk = unseen_by.talk
+                 AND unseen_words.rev <= unseen_by.rev)",
+            [],
+        )?;
         tx.commit()?;
-        Ok(has_seen)
+        Ok(seen > 0 && is_all)
     }
 
     /// Forgets the members that are not there any more, and their own chats.
     /// Answers whether there was anything.
     pub fn forget_unseen_of(&self, is_there: impl Fn(&str) -> bool) -> Result<bool> {
-        let talks = self.unseen()?;
         let db = self.db.lock();
-        let mut query = db.prepare_cached("SELECT DISTINCT member_id FROM unseen_by")?;
+        let mut query = db.prepare_cached(
+            "SELECT member_id FROM unseen_by
+             UNION SELECT substr(talk, 8) FROM unseen_words WHERE talk LIKE 'member:%'",
+        )?;
         let mut gone: Vec<String> = query
             .query_map([], |row| row.get(0))?
             .collect::<Result<Vec<_>>>()?;
-        gone.extend(talks.into_iter().filter_map(|unseen| match unseen.talk {
-            Talk::Member(id) => Some(id),
-            Talk::Group(_) => None,
-        }));
         gone.retain(|member| !is_there(member));
         for member in &gone {
             db.execute(
