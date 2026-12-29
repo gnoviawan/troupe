@@ -37,8 +37,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -65,6 +68,9 @@ sealed interface NewChatResult {
 
 /** [message] says why the agent did not take [pick]. */
 data class RefusedPick(val pick: ControlPick, val message: String)
+
+/** The agent of [chatId] did not take a setting that came with its model. The chat goes on with the one it runs on. */
+data class RefusedSetting(val chatId: SessionId, val refused: RefusedPick)
 
 /** The result of [ModelAsker.ask]. */
 sealed interface AskResult {
@@ -279,6 +285,11 @@ class ChatActions(
     private class Refusal(val problems: List<PickProblem>, reopened: ReopenResult.Reopened?) {
         val result = ReopenResult.Failed(PICK_REFUSED, problems.joinToString(" ") { it.text }, reopened = reopened)
     }
+
+    private val _refusedSettings = MutableSharedFlow<RefusedSetting>(extraBufferCapacity = 16)
+
+    /** What a chat has to say although nothing was held back for it. */
+    val refusedSettings: SharedFlow<RefusedSetting> = _refusedSettings.asSharedFlow()
 
     /** The newest rename per chat and the title the host last stored before it, for a rollback. */
     private val renames = ConcurrentMap<String, PendingRename>()
@@ -689,7 +700,7 @@ class ChatActions(
     private suspend fun live(chat: SessionId, known: Refusal?): ReopenResult? {
         refusals[chat]?.takeIf { it !== known }?.let { return it.result }
         val agent = agents.agentFor(chat) ?: return null
-        val problems = settler.settle(chat, agent.id, agent.name, agent.configId, keepIfGone = true)
+        val problems = holding(chat, settler.settle(chat, agent.id, agent.name, agent.configId, keepIfGone = true))
         if (problems.isNotEmpty()) return refused(chat, problems, reopened = null)
         return agents.agentFor(chat)?.let { ReopenResult.AlreadyLive(it.id) }
     }
@@ -697,6 +708,13 @@ class ChatActions(
     /** Has the agent of [chat] take the picks it does not have yet. Why it did not, or null. The caller holds the chat's right. */
     internal suspend fun settlePicks(chat: SessionId): String? =
         if (picker.hasPending(chat)) (live(chat, refusals[chat]) as? ReopenResult.Failed)?.message else null
+
+    /** [problems] when one of them holds a message back. Else none, and the chat says them ([refusedSettings]). */
+    private fun holding(chat: SessionId, problems: List<PickProblem>): List<PickProblem> {
+        if (problems.isEmpty() || problems.any { it.holds }) return problems
+        _refusedSettings.tryEmit(RefusedSetting(chat, RefusedPick(problems.first().pick, problems.joinToString(" ") { it.text })))
+        return emptyList()
+    }
 
     private fun refused(chat: SessionId, problems: List<PickProblem>, reopened: ReopenResult.Reopened?): ReopenResult.Failed =
         Refusal(problems, reopened).also { refusals[chat] = it }.result
@@ -821,7 +839,7 @@ class ChatActions(
         // Read before the right to this chat goes back, so the next caller finds the agent.
         agents.refresh()
         // Last, so that nobody can pick something between this and what the caller sends.
-        val problems = settler.settle(payload.sessionId, agentId, entry.name, entry.templateId)
+        val problems = holding(payload.sessionId, settler.settle(payload.sessionId, agentId, entry.name, entry.templateId))
         val reopened = ReopenResult.Reopened(agentId, method, launch)
         return if (problems.isEmpty()) reopened else refused(payload.sessionId, problems, reopened)
     }

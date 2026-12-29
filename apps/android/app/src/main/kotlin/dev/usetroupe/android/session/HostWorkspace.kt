@@ -11,6 +11,7 @@ import dev.usetroupe.android.core.data.domain.AgentSetup
 import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.MoveResult
 import dev.usetroupe.android.core.data.domain.Recorded
+import dev.usetroupe.android.core.data.domain.RefusedSetting
 import dev.usetroupe.android.core.data.domain.SwitchBlock
 import dev.usetroupe.android.core.data.domain.SwitchGateInputs
 import dev.usetroupe.android.core.data.domain.SwitchOutcome
@@ -244,6 +245,9 @@ interface HostWorkspace {
 
     /** [chatId]'s agent switch (`AgentSwitches`); the flow is stable per chat. */
     fun switchState(chatId: SessionId): StateFlow<SwitchState>
+
+    /** Settings an agent did not take, of chats that went on without them. */
+    val refusedSettings: SharedFlow<RefusedSetting>
 
     /** What each switch send or cancel came to. */
     val switchOutcomes: SharedFlow<SwitchOutcome>
@@ -518,6 +522,8 @@ class DomainWorkspace(
     override fun steerQueued(chatId: SessionId, queuedId: String) = domain.actions.steerQueued(chatId, queuedId)
 
     override fun switchState(chatId: SessionId): StateFlow<SwitchState> = domain.switches.state(chatId)
+
+    override val refusedSettings: SharedFlow<RefusedSetting> get() = domain.actions.refusedSettings
 
     override val switchOutcomes: SharedFlow<SwitchOutcome> get() = domain.switches.outcomes
 

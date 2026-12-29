@@ -356,9 +356,12 @@ class PickerRepository(
     /** The agent has [next], or never will. A newer pick in its place stays. */
     internal fun settled(chatId: SessionId, next: PendingPick) = drop(chatId) { it === next }
 
-    /** [ChatControls.settingsOfPick], where nothing else waits in their place. */
-    internal fun addSettingsOfPick(chatId: SessionId) = held(chatId).update { held ->
-        held.settingsOfPick().filterNot { new -> held.pending.any { it.pick.replaces(new.pick) } }.fold(held, ChatControls::with)
+    /** [ChatControls.settingsOfPick] wait for the agent too. */
+    internal fun addSettingsOfPick(chatId: SessionId) = held(chatId).update { it.settingsOfPick().fold(it, ChatControls::with) }
+
+    /** The agent refused [model]: its settings are not for the one that runs on. When another one was picked meanwhile, they are of that. */
+    internal fun dropSettingsOf(chatId: SessionId, model: PendingPick) = held(chatId).update { held ->
+        if (held.pending.none { it === model }) held else held.copy(pending = held.pending.filterNot { it.pick is ControlPick.Option && !it.setBefore })
     }
 
     internal fun dropShownOptions(chatId: SessionId) = drop(chatId) { !it.own && it.pick is ControlPick.Option }
@@ -379,7 +382,7 @@ class PickerRepository(
         val shown = had.picks().filterNot { changesModel && it is ControlPick.Option }.map {
             PendingPick(it, own = false, unseen = it is ControlPick.Mode && seen != null && goesPast(configId, it.id, shown = seen))
         }
-        (shown + held.settingsOfPick() + held.pending.filter { it.own }).fold(ChatControls(had, seq = page?.controlsSeq ?: held.seq, offered = held.offered), ChatControls::with)
+        (shown + held.pending.filter { it.own } + held.settingsOfPick()).fold(ChatControls(had, seq = page?.controlsSeq ?: held.seq, offered = held.offered), ChatControls::with)
     }
 
     /** Whether [chatId] is about to go on in a mode the reader did not see. */
