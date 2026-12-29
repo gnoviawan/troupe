@@ -103,7 +103,9 @@ pub(super) fn read_failed(t: &'static Tokens, key: &str, words: &str, phone: boo
                 .color(t.colors.muted_foreground)
                 .wrap()
                 .shrink()
-                .min_w(0.0),
+                .min_w(0.0)
+                // Words of two lines keep off the row under them.
+                .py(4.0),
         )
         .child(
             small(t, "Try again", ButtonVariant::Ghost, phone)
