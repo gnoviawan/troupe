@@ -387,6 +387,11 @@ fn account_menu(t: &'static Tokens, host: &Host, view: &AccountChipView, phone: 
         .disabled(view.switching)
         .child(status(t, view))
         .child(text(view.name.clone()).font(font).color(c.foreground).single_line().truncate().max_w(160.0));
+    if phone {
+        // Its ground shows under a pointer only. Here that room is for the name, which begins under
+        // "Sign-in".
+        trigger = trigger.ml(-6.0).mr(-6.0);
+    }
     if view.chat_only {
         trigger = trigger.child(pin(t));
     }

@@ -84,11 +84,13 @@ fn nothing_lies_outside_the_narrowest_phone() {
     }
 }
 
-/// Whether `words` stand on the page with nothing cut off.
-fn whole(rt: &Runtime<State>, words: &str) -> bool {
+/// `words` stand on the page with nothing cut off.
+fn is_whole(rt: &Runtime<State>, words: &str) {
     let all = rt.elements();
-    let mut found = all.iter().filter(|e| !e.exiting && e.text.as_deref() == Some(words)).peekable();
-    found.peek().is_some() && found.all(|e| !e.text_cut)
+    let found: Vec<&ElementInfo> = all.iter().filter(|e| !e.exiting && e.text.as_deref() == Some(words)).collect();
+    assert!(!found.is_empty(), "nothing says {words}");
+    let cut: Vec<_> = found.iter().filter(|e| e.text_cut).map(|e| (e.path.as_str(), e.rect, e.text_size)).collect();
+    assert!(cut.is_empty(), "{words} is cut: {cut:?}");
 }
 
 #[test]
@@ -103,7 +105,7 @@ fn what_had_no_room_there_is_whole() {
     for (scene, words) in pages {
         let rt = runtime_with(live(scene), TALL);
         for words in words {
-            assert!(whole(&rt, words), "{words}");
+            is_whole(&rt, words);
         }
     }
 }
@@ -123,7 +125,8 @@ fn a_long_choice_goes_under_its_name() {
         }
     });
     rt.frame(1.0);
-    assert!(whole(&rt, "Notifications") && whole(&rt, "Only when Mia needs me"));
+    is_whole(&rt, "Notifications");
+    is_whole(&rt, "Only when Mia needs me");
     let (row, pick) = (at(&rt, "crew-about-notify"), at(&rt, "crew-about-notify-pick"));
     assert!(row[3] > short[3] && pick[3] >= 43.5, "{pick:?} in {row:?}, which was {short:?}");
     assert!(pick[1] >= row[1] && pick[1] + pick[3] <= row[1] + row[3] + 0.5, "{pick:?} in {row:?}");
