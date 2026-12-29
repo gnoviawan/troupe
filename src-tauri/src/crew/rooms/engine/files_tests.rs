@@ -56,7 +56,7 @@ pub(super) fn send(
 ) -> (Message, Vec<Turn>) {
     let files: Vec<String> = files.iter().map(|file| file.id.clone()).collect();
     let to: Vec<String> = to.iter().map(|id| (*id).to_string()).collect();
-    let entries = host.engine.send_with(GROUP, text, &to, &files, None);
+    let entries = host.engine.send_via(GROUP, text, &to, &files, None, None);
     let (mut messages, mut turns) = (Vec::new(), Vec::new());
     for entry in entries.unwrap() {
         match entry {
@@ -198,7 +198,7 @@ async fn nine_files_and_a_strange_id_are_refused() {
         .collect();
     let ids: Vec<String> = files.iter().map(|file| file.id.clone()).collect();
     let refused = |ids: &[String]| {
-        let sent = host.engine.send_with(GROUP, "Go", &[], ids, None);
+        let sent = host.engine.send_via(GROUP, "Go", &[], ids, None, None);
         sent.unwrap_err().code()
     };
     assert_eq!(refused(&ids), "VALIDATION_ERROR");
@@ -234,7 +234,7 @@ async fn a_send_without_an_answer_sent_again_stores_its_files_once() {
     let ids = [id.clone()];
     let send = || {
         host.engine
-            .send_with(GROUP, "Go", &[], &ids, Some("send-1"))
+            .send_via(GROUP, "Go", &[], &ids, Some("send-1"), None)
     };
     let sent = send().unwrap();
     assert_eq!(upload(&host, &id, "photo.png", PNG).unwrap(), first);

@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 use super::RoomsEngine;
 use crate::acp::chat_turn::live_owner;
 use crate::acp::SessionId;
-use crate::crew::rooms::model::{chat_turn_id, End, Turn};
+use crate::crew::rooms::model::End;
 use crate::crew::rooms::sink::{How, Over};
 
 /// Why a turn failed that the host cut off and could not go on with.
@@ -36,28 +36,27 @@ impl RoomsEngine {
         });
     }
 
-    /// How `turn` ended after the host cut it off to move its chat. `None`
-    /// when the host did not.
+    /// How the turn `root` of `chat` ended after the host cut it off to move the
+    /// chat. `None` when the host did not.
     pub(super) async fn after_move(
         &self,
-        turn: &Turn,
+        root: &str,
         chat: &str,
         mut end: oneshot::Receiver<Over>,
         cancel: &CancellationToken,
     ) -> Option<End> {
-        let root = chat_turn_id(&turn.id);
         let over = match end.try_recv() {
             Ok(over) => over,
             Err(oneshot::error::TryRecvError::Closed) => return None,
             Err(oneshot::error::TryRecvError::Empty) => {
-                if !self.sink.goes_on(chat, &root) {
+                if !self.sink.goes_on(chat, root) {
                     // The chat may hear of the cut later than this.
                     if !self.is_moving(chat) {
                         return None;
                     }
-                    self.watch_move(chat, &root);
+                    self.watch_move(chat, root);
                 }
-                log::info!("[crew-rooms] turn {} goes on after its chat moved", turn.id);
+                log::info!("[crew-rooms] a turn goes on after its chat moved");
                 let mut stopped = false;
                 loop {
                     tokio::select! {
@@ -65,7 +64,7 @@ impl RoomsEngine {
                         over = &mut end => break over.ok()?,
                         () = cancel.cancelled(), if !stopped => {
                             stopped = true;
-                            self.cancel_work(chat, &root);
+                            self.cancel_work(chat, root);
                         }
                     }
                 }

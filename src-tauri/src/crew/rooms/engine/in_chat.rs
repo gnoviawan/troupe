@@ -352,7 +352,7 @@ impl RoomsEngine {
 
     /// For whom `turn` in `group` is, by the message that began it all.
     fn group_work(&self, group: &str, turn: &Turn) -> WorkFor {
-        match self.store.via(&turn.request_id) {
+        match self.store.written_in(&turn.request_id) {
             Ok(None) => WorkFor::Group(group.to_string()),
             Ok(Some(_)) => WorkFor::Phone(Some(group.to_string())),
             Err(error) => {

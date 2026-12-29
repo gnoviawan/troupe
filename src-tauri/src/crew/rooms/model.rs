@@ -272,6 +272,15 @@ pub struct Message {
     pub via: Option<String>,
 }
 
+/// Where a message was written that did not come from Troupe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Via<'a> {
+    /// The id of the messenger.
+    pub messenger: &'a str,
+    /// When (epoch ms). The computer may have got it later.
+    pub written_at: i64,
+}
+
 /// The AI that a turn ran on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

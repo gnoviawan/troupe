@@ -29,6 +29,8 @@ mod deliver;
 mod elsewhere;
 pub(crate) use elsewhere::{news_for, news_of_cut_off, News};
 mod files;
+mod from_phone;
+pub(crate) use from_phone::{Own, ToGroup, HOST_STOPPED};
 mod hand_offs;
 pub use hand_offs::HandOffError;
 mod in_chat;
@@ -61,8 +63,8 @@ pub(crate) use works_after::{tells_later, will_not_resume};
 use super::files::stand_in;
 use super::live::{self, Live};
 use super::model::{
-    End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Wait, Waiting, WaitsFor, MAX_MENTIONS,
-    MAX_MESSAGE_BYTES,
+    End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Via, Wait, Waiting, WaitsFor,
+    MAX_MENTIONS, MAX_MESSAGE_BYTES,
 };
 use super::sink::RoomsSink;
 use super::store::{RoomStore, Scope, Sent};
@@ -265,7 +267,7 @@ impl RoomsEngine {
         self.due.notify_one();
     }
 
-    /// [`Self::send_with`] without files.
+    /// [`Self::send_via`] without files.
     #[cfg(test)]
     pub fn send(
         &self,
@@ -274,20 +276,21 @@ impl RoomsEngine {
         mentions: &[String],
         command: Option<&str>,
     ) -> Result<Vec<Entry>, RoomError> {
-        self.send_with(group_id, text, mentions, &[], command)
+        self.send_via(group_id, text, mentions, &[], command, None)
     }
 
     /// Posts a person's message with the files it has by id, and queues a turn
     /// for everyone it is for: those it mentions, or else who leads the group.
     /// Answers the message and its turns, also when `command` posted them
-    /// before.
-    pub fn send_with(
+    /// before. `via` says where it was written, if not in Troupe.
+    pub fn send_via(
         &self,
         group_id: &str,
         text: &str,
         mentions: &[String],
         files: &[String],
         command: Option<&str>,
+        via: Option<Via<'_>>,
     ) -> Result<Vec<Entry>, RoomError> {
         // Before any refusal: the group may have changed since.
         if let Some(command) = command {
@@ -359,6 +362,7 @@ impl RoomsEngine {
             files: &files,
             only_files,
             command,
+            via,
         };
         let entries = self.store.post_message(sent, targets, now())?;
         self.keep_only_in_a_group(group_id)?;

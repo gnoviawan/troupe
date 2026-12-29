@@ -3,6 +3,8 @@
 //! first in it (`rooms::WorkFor::Phone`), and is told where the user reads the
 //! answer.
 
+use chrono::{DateTime, Local, TimeZone};
+
 use super::messenger::Kind;
 
 /// Starts the id of such a turn. A client that makes one up only has the member
@@ -17,6 +19,34 @@ pub(super) fn turn_id(kind: Kind, contact: &str, mark: i64) -> String {
 
 pub(super) fn is_from_phone(turn: &str) -> bool {
     turn.starts_with(TURN)
+}
+
+/// A message that came later than this is told to be old.
+const LATE_AFTER_MS: i64 = 10 * 60 * 1000;
+
+/// When it was written, for a message the computer only got long after that, so
+/// that a "today" of last night is read right. Why it came late the host cannot
+/// know. Both times are in epoch ms.
+pub(super) fn late_line(written_at: i64, got_at: i64) -> Option<String> {
+    let local = |at| Local.timestamp_millis_opt(at).single();
+    if got_at - written_at < LATE_AFTER_MS {
+        return None;
+    }
+    let (written, got) = (local(written_at)?, local(got_at)?);
+    let is_one_day = written.date_naive() == got.date_naive();
+    let time = |at: DateTime<Local>| {
+        let format = if is_one_day {
+            "at %H:%M"
+        } else {
+            "on %-d %B at %H:%M"
+        };
+        at.format(format).to_string()
+    };
+    Some(format!(
+        "Written {}. The computer only got it {}.",
+        time(written),
+        time(got)
+    ))
 }
 
 /// What the host adds to such a turn.
