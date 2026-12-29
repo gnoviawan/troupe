@@ -37,6 +37,8 @@ internal data class PendingPick(
     val unseen: Boolean = false,
     /** It was set for another model, or goes along with this one. A model that does not have it stays on its own value. */
     val optional: Boolean = false,
+    /** It was set on the model that runs, before another one was picked. So it stays when the agent refuses that one. */
+    val setBefore: Boolean = false,
 ) {
     /** The reader set this on the model it is for, or on the chat. */
     val chosen: Boolean get() = own && !optional
@@ -73,7 +75,12 @@ internal data class ChatControls(
         val model = (next.pick as? ControlPick.Model)?.id
         val before = pending.firstNotNullOfOrNull { (it.pick as? ControlPick.Model)?.id } ?: reported.currentModelId
         if (model == null || model == before) return with(next)
-        return copy(pending = pending.mapNotNull { if (it.pick !is ControlPick.Option) it else if (it.own) it.copy(optional = true) else null }).with(next)
+        val runs = before == reported.currentModelId
+        return copy(
+            pending = pending.mapNotNull {
+                if (it.pick !is ControlPick.Option) it else if (it.own) it.copy(optional = true, setBefore = it.setBefore || runs) else null
+            },
+        ).with(next)
     }
 
     /**
@@ -210,8 +217,7 @@ internal class PickSettler(private val picker: PickerRepository, private val age
                 // Its options belong to it.
                 pick is ControlPick.Model -> picker.dropShownOptions(chat)
             }
-            // They were for a model that does not run now.
-            if (next.own && pick is ControlPick.Model && problems.size > before) picker.dropShownOptions(chat)
+            if (next.own && pick is ControlPick.Model && problems.size > before) picker.dropSettingsOf(chat, next)
             if (next.unseen && problems.size == before) problems += PickProblem(pick, MODE_CHANGED, LOOK_AT_THE_MODE)
             picker.settled(chat, next)
         }

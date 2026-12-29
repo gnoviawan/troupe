@@ -359,6 +359,11 @@ class PickerRepository(
     /** [ChatControls.settingsOfPick] wait for the agent too. */
     internal fun addSettingsOfPick(chatId: SessionId) = held(chatId).update { it.settingsOfPick().fold(it, ChatControls::with) }
 
+    /** The agent refused [model]: its settings are not for the one that runs on. When another one was picked meanwhile, they are of that. */
+    internal fun dropSettingsOf(chatId: SessionId, model: PendingPick) = held(chatId).update { held ->
+        if (held.pending.none { it === model }) held else held.copy(pending = held.pending.filterNot { it.pick is ControlPick.Option && !it.setBefore })
+    }
+
     internal fun dropShownOptions(chatId: SessionId) = drop(chatId) { !it.own && it.pick is ControlPick.Option }
 
     private fun drop(chatId: SessionId, which: (PendingPick) -> Boolean) =

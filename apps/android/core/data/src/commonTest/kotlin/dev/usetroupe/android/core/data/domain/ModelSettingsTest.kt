@@ -420,6 +420,36 @@ class ModelSettingsTest : PlatformTest() {
     }
 
     @Test
+    fun `nothing that was set for a model the agent refuses is set on the one it stays on`() = runTest(UnconfinedTestDispatcher()) {
+        val low = ControlPick.Option("thought_level", JsonPrimitive("low"))
+        for (remembered in listOf(true, false)) {
+            val host = PicksHost(backgroundScope).apply { knowsSonnet() }
+            host.link.refuse(WsRequestType.SetModel, "acp_error", "Not on this plan.")
+            host.actions.pick(host.chat, ControlPick.Model("sonnet-5-5"), if (remembered) listOf(low) else emptyList())
+            if (!remembered) host.actions.pick(host.chat, low)
+            assertEquals(Running("sonnet-5-5", "low"), host.shown)
+
+            assertIs<ReopenResult.Failed>(host.type("go on"))
+
+            assertEquals(listOf("model sonnet-5-5"), host.told)
+            assertEquals(Running(), host.shown)
+        }
+    }
+
+    @Test
+    fun `a level set before a model that is refused goes to the one the chat stays on`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope).apply { knowsSonnet() }
+        host.link.refuse(WsRequestType.SetModel, "acp_error", "Not on this plan.")
+        host.actions.pick(host.chat, ControlPick.Option("thought_level", JsonPrimitive("low")))
+        host.actions.pick(host.chat, ControlPick.Model("sonnet-5-5"))
+
+        assertIs<ReopenResult.Failed>(host.type("go on"))
+
+        assertEquals(listOf("model sonnet-5-5", "thought_level low"), host.told)
+        assertEquals(Running(effort = "low"), host.shown)
+    }
+
+    @Test
     fun `a level the new model does not have gives way to the one that is shown`() = runTest(UnconfinedTestDispatcher()) {
         val host = PicksHost(backgroundScope)
         host.efforts = mapOf("opus-5-5" to listOf("low", "medium", "high", "max"))
