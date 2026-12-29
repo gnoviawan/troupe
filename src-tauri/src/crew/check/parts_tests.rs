@@ -239,6 +239,70 @@ fn a_phone_number_is_the_same_in_all_its_forms() {
 }
 
 #[test]
+fn nobody_beside_a_name_is_left_out() {
+    let sari = "to mail sari@tokosari.example";
+    let evil = "to mail orders@evil.example";
+    let long = "Biji Baru Nusantara roasters and green coffee sales team";
+    let budi = "to phone 87855551212 as 0878 5555 1212";
+    for (to, expected) in [
+        // However long a name is, and however many spaces it has.
+        (json!(format!("{long} <orders@evil.example>")), vec![evil]),
+        (json!("\"a        \" <orders@evil.example>"), vec![evil]),
+        (
+            json!(format!("sari@tokosari.example, {long} <x@evil.example>")),
+            vec![sari, "to mail x@evil.example"],
+        ),
+        (
+            json!("Sari <sari@tokosari.example> orders@evil.example"),
+            vec![sari, evil],
+        ),
+        (json!({"primary": "orders@evil.example"}), vec![evil]),
+        (
+            json!({"primary": {"mailbox": ["orders@evil.example"]}}),
+            vec![evil],
+        ),
+        (json!("Budi 0878 5555 1212"), vec![budi]),
+        (json!("0878 5555 1212 (Budi)"), vec![budi]),
+        (json!("Budi (0878 5555 1212)"), vec![budi]),
+        (json!("Budi 87855551212"), vec!["to phone 87855551212"]),
+        (
+            json!("Sari <sari@tokosari.example> 0878 5555 1212"),
+            vec![sari, budi],
+        ),
+        (
+            json!("0878 5555 1212 / 0813 7777 8888"),
+            vec![budi, "to phone 81377778888 as 0813 7777 8888"],
+        ),
+    ] {
+        let mut lines = found("mcp__wa__send_message", &json!({ "to": to }));
+        lines.retain(|line| line.starts_with("to "));
+        assert_eq!(lines, expected, "{to}");
+    }
+}
+
+#[test]
+fn an_id_a_date_and_a_note_are_nobody_who_gets_it() {
+    for to in [
+        json!("550e8400-e29b-41d4-a716-446655440000"),
+        json!("U1234567890"),
+        json!("2026-12-29 10:00"),
+        json!("20261229"),
+        json!({"user_id": 123_456_789}),
+        json!({"name": "Sari", "note": "with sari@tokosari.example"}),
+    ] {
+        let lines = found("mcp__wa__send_message", &json!({ "to": to }));
+        assert!(!lines.iter().any(|line| line.starts_with("to ")), "{to}");
+    }
+    // What an app says of somebody besides is nobody more.
+    let guest = json!({"email": "sari@tokosari.example", "answer": "accepted"});
+    let lines = found(
+        "mcp__calendar__create_event",
+        &json!({ "attendees": [guest] }),
+    );
+    assert_eq!(lines, ["to mail sari@tokosari.example", "people 1"]);
+}
+
+#[test]
 fn people_are_counted_only_when_all_of_them_are_known() {
     let people = |arguments: Value| of(Some(MAIL), &arguments).unwrap().people;
     let regulars: Vec<String> = (0..46)

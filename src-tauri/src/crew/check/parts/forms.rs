@@ -1,5 +1,7 @@
 //! One address as somebody wrote it, in the form in which it is compared.
 
+use std::ops::Range;
+
 use crate::crew::addresses::{addresses, is_unseen};
 use crate::crew::check::{alike, Address, AddressKind, Link};
 
@@ -169,23 +171,109 @@ fn chat_number(host: &str, found: &str) -> Option<Address> {
     phone(number.split(ends).next()?)
 }
 
-/// `text` when it is a phone number and nothing else, also behind "tel:".
+fn is_in_phone(c: char) -> bool {
+    c.is_ascii_digit() || matches!(c, ' ' | '+' | '-' | '.' | '(' | ')' | '/')
+}
+
+/// `text` when it is a phone number and nothing else.
 pub(super) fn phone(text: &str) -> Option<Address> {
-    let is_kind = |kind: &str| kind.chars().all(char::is_alphabetic);
-    let shown = match text.split_once(':') {
-        Some((kind, number)) if is_kind(kind.trim()) => number.trim(),
-        _ => text.trim(),
-    };
-    let is_sign =
-        |c: char| c.is_ascii_digit() || matches!(c, ' ' | '+' | '-' | '.' | '(' | ')' | '/');
+    let shown = text.trim();
     let digits = digits(shown);
     let key = digits.trim_start_matches('0');
-    let is_phone = shown.chars().all(is_sign) && (8..=15).contains(&key.len()) && !is_date(shown);
+    let is_phone =
+        shown.chars().all(is_in_phone) && (8..=15).contains(&key.len()) && !is_date(shown);
     is_phone.then(|| Address {
         kind: AddressKind::Phone,
         key: key.to_string(),
         shown: shown.to_string(),
     })
+}
+
+/// Whether a number is written as a phone number, whatever stands around it.
+pub(super) fn is_clear_phone(has_plus: bool, digits: &str) -> bool {
+    has_plus || (digits.len() >= 9 && ["0", "62"].iter().any(|p| digits.starts_with(*p)))
+}
+
+/// Which numbers in a field for who gets it are phone numbers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Numbers {
+    All,
+    /// A bare one is the id of a chat or a user.
+    NoIds,
+    /// The field holds a whole text.
+    Clear,
+}
+
+/// The phone numbers in a field for who gets it, also with a name beside them:
+/// "Budi 0878 5555 1212".
+pub(super) fn phones(text: &str, numbers: Numbers) -> Vec<Address> {
+    let is_letter = |c: Option<char>| c.is_some_and(char::is_alphabetic);
+    let is_joint = |c: char| c.is_ascii_digit() || c == '-';
+    let mut found = Vec::new();
+    let mut before = None;
+    for piece in text.split_inclusive(|c: char| !is_in_phone(c)) {
+        let run = piece.trim_end_matches(|c: char| !is_in_phone(c));
+        let after = piece[run.len()..].chars().next();
+        // As in "U1234567890" and "a716-446655440000", which are ids.
+        let is_glued = (is_letter(before) && run.starts_with(is_joint))
+            || (is_letter(after) && run.ends_with(is_joint));
+        before = after;
+        let is_id = numbers == Numbers::NoIds && !run.trim().contains([' ', '+']);
+        let needs_clear = is_glued || numbers == Numbers::Clear;
+        if is_id || (needs_clear && !is_clear_phone(run.contains('+'), &digits(run))) {
+            continue;
+        }
+        // "2026-12-29 10:00"
+        let run = match run.trim_start().split_once(' ') {
+            Some((date, rest)) if is_date(date) => rest,
+            _ => run,
+        };
+        let several = if digits(run).len() > 15 {
+            one_by_one(run)
+        } else {
+            vec![run.to_string()]
+        };
+        for one in several {
+            let one = one.trim_matches(|c: char| !c.is_ascii_digit() && c != '+');
+            if is_short_date(one) {
+                continue;
+            }
+            // "(021) 5555 1234"
+            let is_open = one.contains(')') && !one.contains('(');
+            found.extend(phone(&format!("{}{one}", if is_open { "(" } else { "" })));
+        }
+    }
+    found
+}
+
+/// "20261229", as a report has it in its field "to".
+fn is_short_date(text: &str) -> bool {
+    let part = |range: Range<usize>| text.get(range).and_then(|part| part.parse::<u32>().ok());
+    text.len() == 8
+        && part(0..4).is_some_and(|year| (1900..2100).contains(&year))
+        && part(4..6).is_some_and(|month| (1..=12).contains(&month))
+        && part(6..8).is_some_and(|day| (1..=31).contains(&day))
+}
+
+/// The numbers in `run`, which has too many digits for one: "0878 5555 1212 /
+/// 0813 7777 8888". No group of digits is left out for the one beside it.
+fn one_by_one(run: &str) -> Vec<String> {
+    let mut found = vec![String::new()];
+    let mut length = 0;
+    for group in run.split([' ', '/']) {
+        let more = digits(group).len();
+        let begins = length >= 8 && group.starts_with(['0', '+', '(']);
+        if begins || length + more > 15 {
+            found.push(String::new());
+            length = 0;
+        }
+        length += more;
+        if let Some(number) = found.last_mut() {
+            number.push(' ');
+            number.push_str(group);
+        }
+    }
+    found
 }
 
 /// "2026-12-29" and "29/12/2026".

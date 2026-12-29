@@ -65,6 +65,28 @@ const INSIDE_TO: [&str; 7] = [
     "user",
     "value",
 ];
+/// What an object for somebody says of them besides where they are. What stands
+/// in it is no address of theirs.
+const ABOUT_THEM: [&str; 18] = [
+    "at",
+    "caption",
+    "comment",
+    "content",
+    "date",
+    "description",
+    "html",
+    "message",
+    "note",
+    "order",
+    "pesan",
+    "status",
+    "text",
+    "time",
+    "timestamp",
+    "title",
+    "topic",
+    "variable",
+];
 
 const ACCOUNTS: [&str; 4] = ["iban", "norek", "rek", "rekening"];
 /// "account" alone may be what somebody signs in to.
@@ -141,6 +163,9 @@ enum Field {
         /// By a name of [`TO`], not only of [`SOMEBODY`].
         is_sure: bool,
     },
+    /// In an object for who gets it, under a name that says nothing. An address
+    /// there gets it too.
+    InsideTo,
     Account,
     Amount,
     Files,
@@ -157,10 +182,14 @@ impl Field {
         let is = |names: &[&str]| names.contains(&name.as_str());
         let has = |words: &[&str]| parts.iter().any(|part| holds(words, part));
         let is_id = parts.last().is_some_and(|last| holds(&["id", "jid"], last));
+        let is_sure_outside = matches!(outer, Self::To { is_sure: true, .. } | Self::InsideTo);
         match outer {
-            Self::To { is_sure, .. } if is(&INSIDE_TO) => {
+            Self::To { .. } | Self::InsideTo if is(&INSIDE_TO) => {
                 let by_id = is_id || is(&["user"]);
-                return Self::To { by_id, is_sure };
+                return Self::To {
+                    by_id,
+                    is_sure: is_sure_outside,
+                };
             }
             Self::Account | Self::Amount if is(&["number", "value"]) => return outer,
             _ => {}
@@ -183,8 +212,10 @@ impl Field {
         } else if is_somebody && !not_to {
             let by_id = is_id || is_talk || has(&["member", "user"]);
             // `attendees: [{email}]`
-            let is_sure = is_to || matches!(outer, Self::To { is_sure: true, .. });
+            let is_sure = is_to || is_sure_outside;
             Self::To { by_id, is_sure }
+        } else if is_sure_outside && !not_to && !has(&ABOUT_THEM) {
+            Self::InsideTo
         } else {
             Self::Words
         }
@@ -309,7 +340,13 @@ impl Reader {
             }
         };
         match field {
-            Field::To { by_id, is_sure } => self.read_to(text, by_id, is_sure),
+            Field::To { by_id, is_sure } => {
+                let is_found = self.read_to(text, by_id, is_sure);
+                self.is_open |= is_sure && !is_found && !text.trim().is_empty();
+            }
+            Field::InsideTo => {
+                self.read_to(text, false, true);
+            }
             Field::Account => match forms::account(text) {
                 Some(account) => self.add_account(account),
                 None => self.keep_words(text),
@@ -326,33 +363,49 @@ impl Reader {
         }
     }
 
-    /// One address or several: "Sari <sari@shop.example>, budi@shop.example".
-    fn read_to(&mut self, text: &str, by_id: bool, is_sure: bool) {
+    /// Every address in `text` gets it: "Sari <sari@shop.example>, 0812 1111
+    /// 2222". Answers whether there is one. What else stands there is read as
+    /// words.
+    fn read_to(&mut self, text: &str, by_id: bool, is_sure: bool) -> bool {
         let all = &text[..forms::cut(text, MAX_TEXT - self.to_read)];
         self.to_read += all.len();
         let all = forms::clean(all);
-        let entries = all.split([',', ';', '\n']).map(str::trim);
-        let entries: Vec<&str> = entries.filter(|entry| !entry.is_empty()).collect();
-        // Nobody has so long a name: these are words.
-        if entries.iter().any(|entry| entry.split(' ').count() > 8) {
-            return self.keep_words(text);
-        }
-        let mut is_found = false;
-        for entry in &entries {
-            for address in addresses_of(entry, by_id) {
-                is_found = true;
-                self.is_sure |= is_sure && (by_id || address.kind == AddressKind::Mail);
-                if self.seen.is_new(&address) {
-                    self.parts.to.push(address);
+        let mut entries = all.split([',', ';', '\n']);
+        // Nobody has so long a name, but somebody may stand behind it.
+        let is_long = entries.any(|entry| entry.split_whitespace().count() > 8);
+        let mut found = Vec::new();
+        let mut has_link = false;
+        let mut left = String::with_capacity(all.len());
+        for word in words::pieces(&all) {
+            let places = words::places_in(word);
+            // The digits of an address or of the id of a group are no number.
+            let is_edge = |c: char| !c.is_alphanumeric();
+            let is_taken = !places.is_empty() || word.trim_matches(is_edge).contains('@');
+            left.push_str(if is_taken { "\n" } else { word });
+            for place in places {
+                match place {
+                    forms::Place::Person(person) => found.push(person),
+                    forms::Place::Link { .. } => has_link = true,
                 }
             }
         }
-        if !is_found && !entries.is_empty() {
-            self.is_open |= is_sure;
-            if !by_id {
-                self.keep_words(text);
+        let numbers = match (by_id, is_long && !is_sure) {
+            (true, _) => forms::Numbers::NoIds,
+            (_, true) => forms::Numbers::Clear,
+            _ => forms::Numbers::All,
+        };
+        found.extend(forms::phones(&left, numbers));
+        let is_found = !found.is_empty();
+        for address in found {
+            self.is_sure |= is_sure && (by_id || address.kind == AddressKind::Mail);
+            if self.seen.is_new(&address) {
+                self.parts.to.push(address);
             }
         }
+        if is_long || (!by_id && (has_link || !is_found)) {
+            self.keep_words(text);
+        }
+        is_found
     }
 
     /// Nothing is read of a file. But some apps have words in their
@@ -457,26 +510,6 @@ fn unpacked(text: &str) -> Option<Value> {
     let is_json = text.len() <= MAX_TEXT && text.trim_start().starts_with(['{', '[']);
     let value = is_json.then(|| serde_json::from_str::<Value>(text).ok());
     value.flatten()
-}
-
-/// Who `entry` of a list names, "Sari <sari@shop.example>" or "0812 1111 2222".
-fn addresses_of(entry: &str, by_id: bool) -> Vec<Address> {
-    let inside = entry
-        .rsplit_once('<')
-        .and_then(|(_, rest)| rest.split_once('>'));
-    let address = inside.map_or(entry, |(address, _)| address).trim();
-    if address.contains('@') {
-        let words = address.split(' ').filter(|word| word.len() <= 1024);
-        let places = words.flat_map(forms::places);
-        return places
-            .filter_map(|place| match place {
-                forms::Place::Person(person) => Some(person),
-                forms::Place::Link { .. } => None,
-            })
-            .collect();
-    }
-    let phone = if by_id { None } else { forms::phone(address) };
-    phone.into_iter().collect()
 }
 
 /// Whether a call of this name only looks at something or takes it away.
