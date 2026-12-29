@@ -47,8 +47,11 @@ const OPEN_RETRY: Duration = Duration::from_secs(5 * 60);
 /// The same when there was no free place for its agent.
 const PLACE_RETRY: Duration = Duration::from_secs(30);
 
+/// How the turn begins that hands the user's version over.
+pub(super) const EDIT_OPENS: &str = "Use this version instead of what you drafted:";
+
 pub fn edit_text(text: &str) -> String {
-    format!("Use this version instead of what you drafted:\n\n{text}")
+    format!("{EDIT_OPENS}\n\n{text}")
 }
 
 /// What the member is told, and what the chat shows of it.
