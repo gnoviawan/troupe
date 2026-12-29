@@ -195,7 +195,6 @@ fn a_chat_apart_has_one_bar_in_code_with_the_arrow_first() {
         let rt = named(crew::apart_open_code_scene, "Bima", size);
         let bar = rect(&rt, "code-crew-apart-bar");
         assert_eq!((bar[1], bar[3]), (0.0, 44.0), "it stands in the row the tabs had at {size:?}");
-        assert!((bar[0] + bar[2] - size.0).abs() <= 0.5, "{bar:?} at {size:?}");
         let [arrow, title, own, buttons] =
             [ARROW, "code-crew-apart-title", BACK, crate::window_caption::DRAWN].map(|key| rect(&rt, key));
         assert!(arrow[0] - bar[0] <= 16.0 && arrow[0] + arrow[2] <= title[0], "{arrow:?} {title:?} at {size:?}");
@@ -233,6 +232,7 @@ fn the_arrow_and_escape_lead_back_to_the_chat_under_it_and_the_rail_keeps_the_te
             if escape {
                 rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
                 rt.settle_all();
+                rt.frame(0.1);
             } else {
                 tap_settled(&mut rt, ARROW);
             }

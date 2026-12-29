@@ -357,6 +357,8 @@ fn the_arrow_escape_and_back_all_leave_a_chat_apart_for_what_it_was_opened_over(
     fn escape(rt: &mut Runtime<State>, _: &str) {
         rt.on_key = Some(|s, key, tx| crate::keys::on_key(s, key, tx));
         rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+        // The key comes with the next frame, and the poll after that writes the address.
+        set(rt, |_| {});
         set(rt, |_| {});
     }
     let unders: [(&str, fn(&mut State)); 3] = [

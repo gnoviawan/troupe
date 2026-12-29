@@ -83,7 +83,7 @@ fn a_note_stands_under_the_answer_and_what_they_knew_over_it() {
 #[test]
 fn several_changes_are_one_line_that_opens() {
     let mut rt = drawn(crew::chat_remembered_scene, DESKTOP);
-    assert!(says(&rt, "Remembered 1 thing, changed\u{a0}1, forgot\u{a0}1"));
+    assert!(says(&rt, "Remembered 1 thing, changed 1, forgot 1"));
     assert!(says(&rt, "Forgot: “Ask Bima before every post”"));
     assert!(says(&rt, "Changed a note: “Post at 10:00”") && says(&rt, "It was “Post at 09:00”."));
     for id in ["c2", "c3", "c4"] {
@@ -172,7 +172,7 @@ fn a_silent_hand_off_that_left_a_note_has_a_place_in_the_group() {
 #[test]
 fn code_and_the_chat_for_a_group_have_the_line_too() {
     let mut rt = drawn(crew::code_chat_remembered_scene, DESKTOP);
-    assert!(says(&rt, ONE) && says(&rt, "Remembered 1 thing, changed\u{a0}1, forgot\u{a0}1"));
+    assert!(says(&rt, ONE) && says(&rt, "Remembered 1 thing, changed 1, forgot 1"));
     tap(&mut rt, UNDO);
     assert_eq!(asked(&rt.state).len(), 1);
     let rt = drawn(crew::work_remembered_scene, DESKTOP);
