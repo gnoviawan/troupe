@@ -106,7 +106,7 @@ fn an_offer_without_an_idea_has_the_heading_of_the_ideas() {
         };
         let rt = open(today(&[offer("a", 9)]), size);
         let title = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("crew-offer-title-a")).expect("the offer").rect;
-        assert!(matches!(headings(&rt)[..], [y] if *y < title[1]), "at {size:?}");
+        assert!(matches!(headings(&rt)[..], [y] if y < title[1]), "at {size:?}");
         assert!(headings(&open(today(&[]), size)).is_empty(), "nothing is offered at {size:?}");
         let mut s = with(&[]);
         let delta = json!({"members": [{"memberId": "leo", "level": "suggest"}], "ideas": [idea("i")], "offers": [offer("a", 9)]});
