@@ -119,16 +119,28 @@ fn over_what_ends_with(scene: fn(&mut State), size: (f32, f32), foot: &str) -> (
     let mut rt = crate::tests::runtime_with(s, size);
     rt.settle_all();
     rt.frame(0.016);
-    let foot = rt.elements().into_iter().find(|e| !e.exiting && e.path.ends_with(foot)).unwrap_or_else(|| panic!("no {foot} at {size:?}"));
+    let ends = |e: &rune::ElementInfo| e.path.ends_with(foot) || e.key.as_deref().is_some_and(|key| key.ends_with(foot));
+    let foot = rt.elements().into_iter().find(|e| !e.exiting && ends(e)).unwrap_or_else(|| panic!("no {foot} at {size:?}"));
     (rect(&rt, &format!("toast{id}")), foot.rect)
+}
+
+/// A question stands where the message box would, and its "Answer" where the box has Send.
+#[test]
+fn a_toast_lies_over_no_answer_of_a_question() {
+    for size in [(1000.0, 800.0), (390.0, 844.0), (320.0, 640.0)] {
+        let (toast, card) = over_what_ends_with(crate::crew::code_first_chat_scene, size, "question-dock-stack-crew-sari");
+        // Over a card that fills the window it rises to the middle, and covers only who asks.
+        let free = (card[1] - 7.5).max(size.1 / 2.0 + 0.5);
+        assert!(toast[1] + toast[3] <= free, "{size:?}: {toast:?} over {card:?}");
+        assert!(card[1] + card[3] > size.1 - 60.0, "{size:?}: {card:?} is at the bottom");
+    }
 }
 
 #[test]
 fn a_toast_on_a_phone_lies_over_no_message_box_and_no_buttons_of_a_sheet() {
     use crate::crew;
-    let places: [(fn(&mut State), &str); 11] = [
+    let places: [(fn(&mut State), &str); 10] = [
         (crew::member_went_over_scene, "-tray"),
-        (crew::code_first_chat_scene, "-tray"),
         (crew::group_chat_scene, "crew-group-composer"),
         (crew::edit_brain_scene, "crew-edit-foot"),
         (crew::edit_name_scene, "crew-edit-foot"),
