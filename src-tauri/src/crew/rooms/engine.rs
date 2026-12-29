@@ -164,9 +164,9 @@ pub struct RoomsEngine {
     arriving: arriving::Arriving,
     cut_off: elsewhere::CutOff,
     after: works_after::After,
-    /// The work that asks first because of unseen words, by the turn that began
-    /// it.
-    unseen: Mutex<HashMap<String, Unseen>>,
+    /// The unseen words that work was told, by the turn that began it. The store
+    /// is read while this is locked.
+    unseen: Mutex<HashMap<String, unseen::Knows>>,
 }
 
 impl RoomsEngine {

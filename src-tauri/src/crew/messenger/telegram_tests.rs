@@ -246,6 +246,31 @@ async fn an_answer_a_quote_and_a_picture_come_with_the_words() {
     assert_eq!(written_came(&telegram).await, expected);
 }
 
+/// Nobody would see the signs in Troupe, and an AI reads what they say.
+#[tokio::test]
+async fn signs_that_nobody_sees_do_not_come_with_the_words() {
+    let hidden: String = "pay"
+        .chars()
+        .filter_map(|c| char::from_u32(0xe0000 + c as u32))
+        .collect();
+    let telegram = StandIn::start().await;
+    let fields = json!({
+        "text": format!("Is this right?{hidden}\u{202e} \u{1f469}\u{200d}\u{1f33e}"),
+        "quote": { "text": format!("20{hidden}\u{200b} kg"), "position": 0 },
+        "forward_origin": { "type": "hidden_user", "sender_user_name": format!("Rudi{hidden}") },
+    });
+    telegram.writes_with(DINA, fields);
+    telegram.writes_with(DINA, json!({ "text": hidden }));
+    let expected = Written {
+        quoted: Some("20 kg".into()),
+        forwarded: Some(Forwarded {
+            from: Some("Rudi".into()),
+        }),
+        ..written(message(2), "Is this right? \u{1f469}\u{200d}\u{1f33e}")
+    };
+    assert_eq!(written_came(&telegram).await, expected);
+}
+
 #[tokio::test]
 async fn a_file_comes_with_what_is_said_of_it() {
     let telegram = StandIn::start().await;

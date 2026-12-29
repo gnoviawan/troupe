@@ -12,13 +12,25 @@ pub enum Talk {
     Group(String),
 }
 
-/// A talk with such words. The host gives them a higher `rev` with each that comes, so a look that
-/// names an older one has not seen the newest.
+/// A talk with such words. Each gets a higher `rev` than those before, so a look that names an
+/// older one has not seen the newest.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct UnseenTalk {
     #[serde(flatten)]
     pub talk: Talk,
     pub rev: i64,
+    /// The messages up to `rev` that nobody looked at, the oldest first, by their ids in the talk.
+    /// A look has seen each of them. A long list comes in parts, each with the `rev` of its last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<String>,
+}
+
+impl UnseenTalk {
+    /// What a look names that saw all the messages of `talk` up to `rev`.
+    #[must_use]
+    pub fn up_to(talk: Talk, rev: i64) -> Self {
+        Self { talk, rev, messages: Vec::new() }
+    }
 }
 
 /// The line on a request that waits only because of such words.

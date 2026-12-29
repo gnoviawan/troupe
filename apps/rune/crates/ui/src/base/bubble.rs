@@ -98,6 +98,7 @@ pub struct Bubble {
     max_w: f32,
     reactions: Option<El>,
     selectable: bool,
+    breaks_words: bool,
 }
 
 impl Bubble {
@@ -112,6 +113,7 @@ impl Bubble {
             max_w: f32::INFINITY,
             reactions: None,
             selectable: false,
+            breaks_words: false,
         }
     }
     pub fn variant(mut self, v: BubbleVariant) -> Self {
@@ -147,6 +149,11 @@ impl Bubble {
         self.selectable = on;
         self
     }
+    /// A word longer than a line goes on in the next one, and stands not out of the bubble.
+    pub fn breaks_words(mut self, on: bool) -> Self {
+        self.breaks_words = on;
+        self
+    }
     /// A [`bubble_reactions`] pill hung over the bubble's bottom edge, 8 px in from its trailing
     /// edge (`-bottom-2.5 right-2`, the web's default side and align).
     pub fn reactions(mut self, r: El) -> Self {
@@ -176,6 +183,9 @@ impl Bubble {
         };
         let words = if self.spans.is_empty() { text(self.body) } else { rune::rich(self.body, self.spans) };
         let mut words = words.font(BUBBLE_TEXT).color(ink).wrap().selectable(self.selectable);
+        if self.breaks_words {
+            words = words.wrap_anywhere();
+        }
         for chip in self.links {
             let (icon, size) = match chip.icon {
                 Some(pixels) => (InlineIcon::image(pixels).radius(2.0), 14.0),

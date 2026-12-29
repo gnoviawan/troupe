@@ -79,6 +79,7 @@ impl Questions {
 
 /// A question as the screens get it.
 pub(super) struct Asked {
+    pub(super) agent: String,
     question: String,
     pub(super) choices: Vec<Choice>,
     /// The person may write something else.
@@ -102,6 +103,7 @@ impl Asked {
             about: Some(text(&option["description"])).filter(|about| !about.is_empty()),
         };
         Self {
+            agent: text(&payload["agentId"]),
             question: text(&payload["question"]),
             choices: options.map(choice).collect(),
             takes_words: payload["allowFreeText"] == true,

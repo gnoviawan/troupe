@@ -72,7 +72,7 @@ impl RoomStore {
              UNION SELECT group_id FROM group_read
              UNION SELECT group_id FROM file WHERE message_id IS NULL
              UNION SELECT group_id FROM work WHERE group_id IS NOT NULL
-             UNION SELECT substr(talk, 7) FROM unseen_talk WHERE talk LIKE 'group:%'",
+             UNION SELECT substr(talk, 7) FROM unseen_words WHERE talk LIKE 'group:%'",
         )?;
         let groups = query.query_map([], |row| row.get(0))?.collect();
         groups

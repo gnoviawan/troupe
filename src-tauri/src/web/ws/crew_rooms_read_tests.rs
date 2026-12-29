@@ -50,19 +50,21 @@ async fn a_talk_with_words_from_the_phone_is_listed_until_somebody_looked() {
         written_at: 1,
     };
     let posted = rooms.send_via(group, "Go", &[], &[], Some("unseen-1"), Some(via));
-    let turn = json!(posted.unwrap()[1].id());
+    let posted = posted.unwrap();
+    let turn = json!(posted[1].id());
     ended(env, group, &turn).await;
     let listed = || crate::crew::rooms::watch::groups_value(&host.crew, rooms.store());
     let talk = listed()["unseen"][0].clone();
     assert_eq!(talk["groupId"], group);
+    assert_eq!(talk["messages"], json!([posted[0].id()]));
 
-    let mut older = talk.clone();
-    older["rev"] = json!(talk["rev"].as_i64().unwrap() - 1);
+    let rev = talk["rev"].as_i64().unwrap();
+    let look = |rev: i64| json!({ "groupId": group, "rev": rev });
     let seen = "crew_talk_seen";
     let answer = |is: bool| json!({ "seen": is });
-    assert_eq!(ok(env, seen, None, older).await, answer(false));
+    assert_eq!(ok(env, seen, None, look(rev - 1)).await, answer(false));
     assert_eq!(listed()["unseen"][0], talk);
-    assert_eq!(ok(env, seen, None, talk.clone()).await, answer(true));
+    assert_eq!(ok(env, seen, None, look(rev)).await, answer(true));
     assert_eq!(listed()["unseen"], json!([]));
-    assert_eq!(ok(env, seen, None, talk).await, answer(false), "again");
+    assert_eq!(ok(env, seen, None, look(rev)).await, answer(false), "again");
 }

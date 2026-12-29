@@ -1,13 +1,14 @@
 //! Work outside a group runs in chats of its own: which one, who has the member
 //! ask first there, and what its own chat hears of it.
 
-use troupe_crew_words::talks::Talk;
+use troupe_crew_words::talks::{Talk, UnseenTalk};
 
 use super::*;
 use crate::acp::orchestrator::SubagentApprovals::{self, AllowAll, Ask as AsksFirst};
 use crate::acp::session::DriverState;
 use crate::crew::rooms::model::turn_of_chat_turn;
-use crate::crew::rooms::test_install;
+use crate::crew::rooms::store::Written;
+use crate::crew::rooms::{must_ask, test_install, unseen_in};
 
 const IDEA: &str = "idea-1-self";
 
@@ -256,6 +257,73 @@ async fn a_member_hears_in_its_own_chat_what_came_of_its_own_idea() {
     }
 }
 
+/// The user wrote to `member` on the phone, and nobody looked at it.
+fn knows_unseen(host: &Host, member: &str) -> i64 {
+    let words = Written {
+        talk: Talk::Member(member.to_string()),
+        chat: Some(chat_of(member)),
+        message: "turn:phone-1".to_string(),
+    };
+    let store = host.engine.store();
+    store
+        .note_unseen(member, None, Some(&words))
+        .unwrap()
+        .unwrap()
+}
+
+/// Raka asks Nina, who was told on the phone what to answer. What she says is
+/// read by Raka's next turn, and by whoever is in a group with her.
+#[tokio::test]
+async fn a_routine_asks_after_the_answer_of_a_teammate_that_knows_unseen_words() {
+    let host = host(&["nina", "raka"], Some("nina"));
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    host.let_ask("raka", &["nina"]);
+    host.set_approvals("raka", AllowAll);
+    let mut group = host.crew.state().group(GROUP).cloned().unwrap();
+    group.approvals = AllowAll;
+    host.crew.upsert_group(group).unwrap();
+    let words = knows_unseen(&host, "nina");
+    let (turns, mut raka_ends) = holds(1);
+    host.agent("raka", turns);
+    host.agent("nina", vec![]);
+    let raka = chat_of("raka");
+    let routine = host.own_turn("raka");
+    host.wait("the routine", || {
+        host.engine.sink.running_turn(&raka).is_some()
+    })
+    .await;
+    let began = host.engine.sink.works_for(&raka).unwrap();
+    host.asked_in(&raka, "nina");
+    assert!(!must_ask(&began), "nobody told Raka anything yet");
+    release(&mut raka_ends);
+    assert!(routine.await.unwrap());
+    let answered = || {
+        let last = host.last_in(&raka);
+        last.filter(|last| last.cause == Cause::Replies)
+    };
+    host.wait("the answer", || answered().is_some()).await;
+    let reads = chat_turn_id(&answered().unwrap().id);
+    let talk = Talk::Member("nina".to_string());
+    assert_eq!(unseen_in(&reads), Some(Some(talk.clone())));
+    host.quiet().await;
+
+    // In the group too, once she has posted there.
+    let there = |host: &Host, who: &str| host.send("How are we?", &[who]).remove(0);
+    let first = there(&host, "nina");
+    host.ended(&first.id).await;
+    let looks = || {
+        let seen = UnseenTalk::up_to(talk.clone(), words);
+        host.engine.talk_seen(&seen).unwrap()
+    };
+    let second = there(&host, "raka");
+    host.ended(&second.id).await;
+    assert!(must_ask(&chat_turn_id(&second.id)));
+    assert!(looks(), "one look where the words stand");
+    for turn in [reads, chat_turn_id(&second.id)] {
+        assert!(!must_ask(&turn), "frees everybody they came to");
+    }
+}
+
 /// Nina knows of what the user wrote on the phone and has not seen. Raka does
 /// what she began in Troupe, and knows of it from then on.
 #[tokio::test]
@@ -267,7 +335,7 @@ async fn work_from_a_teammate_that_knows_unseen_words_asks_too() {
     }
     let talk = Talk::Member("nina".to_string());
     let store = host.engine.store();
-    store.note_unseen("nina", None, Some(&talk)).unwrap();
+    let words = knows_unseen(&host, "nina");
     let nina = chat_of("nina");
     let (turns, mut nina_ends) = holds(1);
     host.agent("nina", turns);
@@ -283,7 +351,7 @@ async fn work_from_a_teammate_that_knows_unseen_words_asks_too() {
     host.runs_in(&to_raka, &teammates_chat_of("raka")).await;
     let unseen = AsksFor::Unseen(Some(talk.clone()));
     assert_eq!(host.why(&to_raka), Some(unseen));
-    assert_eq!(store.unseen_by("raka", None).unwrap(), [talk]);
+    assert_eq!(store.unseen_by("raka", None).unwrap(), [(talk, words)]);
     release(&mut raka_ends);
     release(&mut nina_ends);
     assert!(own.await.unwrap());
