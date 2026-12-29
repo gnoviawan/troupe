@@ -409,7 +409,7 @@ fn app_of(member: &CrewMember, tool_name: &str, name: Option<&str>, registry: &[
     if !unsure && registry.iter().any(same) { App::NotGiven } else { App::Unknown }
 }
 
-fn exposed_name(name: &str) -> String {
+pub(crate) fn exposed_name(name: &str) -> String {
     name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
 }
 
