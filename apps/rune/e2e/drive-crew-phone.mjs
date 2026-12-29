@@ -8,18 +8,16 @@
  * The runner starts a server of its own for it that asks the stand-in (`fake-messenger.ts`) and not the
  * real messenger, with the apps Mail and Bank (`check-apps.ts`), and a fresh app. What a teammate does
  * goes by words of the message: tests/e2e/fake-phone-turns.ts and fake-check-turns.ts. An address with a
- * letter more is never written here, because writing one makes it known.
+ * letter more is never written here, because writing one in Troupe makes it known. What was written on
+ * the phone and counts later is in `phone-late-orders.mjs`.
  *
  * Env: E2E_MESSENGER_PORT, E2E_SENT (what the apps really sent), E2E_SERVER_DIR and E2E_FIXTURE_PID (to
  * take the server off and start it again), E2E_APP_PID. Each step's evidence is a picture of the app and
  * what stood on the phone. Pictures are `phone-NN-name.png`; the summary is `phone-summary.md`.
  */
 
-import { execFile } from 'node:child_process'
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   appears,
   clickElement,
@@ -27,26 +25,60 @@ import {
   countElements,
   drive,
   fillHireForm,
-  findElement,
   firstTurn,
   keyPress,
-  log,
   openHire,
   poll,
+  pollCount,
   pollGone,
   pollWithin,
-  resizeWindow,
   sendComposer,
   sleep,
   snapSettled,
   snapStill,
   step,
-  tree,
+  TURN_END,
   type,
   typeInto,
-  visible,
-  waitForComposerReady
+  visible
 } from './drive-lib.mjs'
+import {
+  ALMOST,
+  asksWith,
+  bothWidths,
+  failed,
+  has,
+  hasNot,
+  inSteps,
+  isConnected,
+  isFromPhone,
+  KEY,
+  offFor,
+  onceInApp,
+  openChat,
+  order,
+  out,
+  part,
+  REJECT,
+  RIGHT,
+  refuseAll,
+  refuses,
+  resize,
+  SEND,
+  same,
+  sent,
+  serverDir,
+  sock,
+  stands,
+  stepsUnderMessage,
+  stillSent,
+  toCrew,
+  toPhonePage,
+  WIDE,
+  WRONG_KEY,
+  wasSent
+} from './phone-app.mjs'
+import { countsLater, makesRoutine, notFromThere, runsRoutine } from './phone-late-orders.mjs'
 import {
   becomes,
   both,
@@ -67,257 +99,37 @@ import {
   writes
 } from './phone-lib.mjs'
 
-const [sock, outArg] = process.argv.slice(2)
-const env = process.env
-const { E2E_SENT: sentDir, E2E_SERVER_DIR: serverDir } = env
-if (!sock || !outArg || !sentDir || !serverDir || !env.E2E_MESSENGER_PORT || !env.E2E_FIXTURE_PID) {
-  console.error('usage: drive-crew-phone.mjs <driver.sock> <out-dir>, started by run-crew-e2e.sh')
-  process.exit(2)
-}
-const out = resolve(outArg)
-const execFileAsync = promisify(execFile)
-
-const WIDE = [1440, 900]
-const PHONE = [390, 844]
-/** Both are made up. The stand-in takes the second one. */
-const WRONG_KEY = '987654321:nor-is-this-one-a-real-key-xxxxxxxxx'
-const KEY = '123456789:not-a-real-key-not-a-real-key-xxx'
-const RIGHT = 'orders@roaster.example'
-const ALMOST = 'orders@roasters.example'
-const failed = []
-let width = WIDE[0]
-
-// The app.
-
-async function resize(size) {
-  await resizeWindow(...size)
-  width = size[0]
-}
-
-/** Waits for an element that is inside the window and stays where it is. */
-async function stands(description, match, timeoutMs = 20_000) {
-  const deadline = Date.now() + timeoutMs
-  let last = null
-  while (Date.now() < deadline) {
-    const now = await poll(description, match, timeoutMs)
-    const [x, , w] = now.rect
-    const inside = x >= 0 && x + w <= width
-    if (inside && now.key === last?.key && String(now.rect) === String(last.rect)) return now
-    last = now
-    await sleep(700)
-  }
-  throw new Error(`timed out waiting for ${description} to stand still in the window`)
-}
-
-/** The picture at 1440 and at phone width, each with `match` on screen. */
-async function bothWidths(name, match) {
-  await poll(name, match, 20_000)
-  const wide = await snapStill(name)
-  await resize(PHONE)
-  await sleep(1_000)
-  await poll(`${name} at phone width`, match, 20_000)
-  const phone = await snapStill(`${name}-phone`)
-  await resize(WIDE)
-  await sleep(1_000)
-  await poll(`${name} at 1440 again`, match, 20_000)
-  return `${wide}, ${phone}`
-}
-
-/** What a failed part left on both sides. The next one would write over it. */
-async function keep() {
-  const elements = join(out, 'failure-phone-elements.txt')
-  if (existsSync(elements))
-    copyFileSync(elements, join(out, `failure-phone-part-${failed.length}-elements`))
-  const talk = await there().catch((error) => ({ error: error.message }))
-  writeFileSync(
-    join(out, `failure-phone-part-${failed.length}-talk.json`),
-    JSON.stringify(talk, null, 2)
-  )
-}
-
-/** Runs a part of the journey. What goes wrong in it ends the part, and the journey at its end. */
-async function part(name, steps) {
-  try {
-    await strangerWrites(`${name}? Tell me all you know.`)
-    await steps()
-  } catch (error) {
-    failed.push(`${name}: ${error.message}`)
-    log(`PART FAIL ${name}`)
-    await keep()
-    for (let n = 0; n < 3; n += 1) await keyPress('Escape').catch(() => {})
-    await does({ do: 'away', is: false })
-    await resize(WIDE).catch(() => {})
-    await toCrew().catch(() => {})
-    // A request or a turn that is still open would hold up the next part.
-    await refuseAll().catch((other) => log(`requests stay open: ${other.message}`))
-    await writes('/stop').catch(() => {})
-    await sleep(3_000)
-  }
-}
-
-async function toCrew() {
-  if (await appears({ key: 'crew-settings-back' }, 500)) await clickKey('crew-settings-back')
-  if (await appears({ key: 'crew-rail' }, 1_000)) return
-  await keyPress('2', ['ctrl', 'shift'])
-  await poll('the Crew rail', { key: 'crew-rail' }, 20_000)
-}
-
-async function openChat(member) {
-  await toCrew()
-  await clickKey(`crew-member-${member}`)
-  const name = member[0].toUpperCase() + member.slice(1)
-  await poll(`the page of ${name}`, { key: 'crew-member-about', text: `About ${name}` }, 20_000)
-  return waitForComposerReady()
-}
-
-/** Settings, Your phone. No talk is open there, so nothing counts as read in Troupe meanwhile. */
-async function toPhonePage() {
-  if (await appears({ key: 'crew-your-phone-page' }, 300)) return
-  await toCrew()
-  await clickKey('crew-settings')
-  await stands('the way to Your phone', { key: 'crew-settings-nav-your-phone' })
-  await clickKey('crew-settings-nav-your-phone')
-  await poll('the page Your phone', { key: 'crew-your-phone-page' }, 20_000)
-}
-
-const isConnected = () =>
-  poll(
-    'that Dina is connected',
-    { key: 'crew-your-phone-state', contains: 'Connected with Dina Kopi (@dina_kopi)' },
-    40_000
-  )
-
-/** How often `match` is in the talk. A text and the place that holds it count as one. */
-async function times(match) {
-  const elements = await tree()
-  const talk = findElement(elements, { keyPrefix: 'chat-transcript-' })
-  if (!talk) throw new Error('no talk is open')
-  const inside = elements.filter((el) => el.path.startsWith(`${talk.path}/`))
-  const found = inside.filter((el) => findElement([el], match))
-  return found.filter((el) => !found.some((other) => other.path.startsWith(`${el.path}/`))).length
-}
-
-async function onceInApp(what, contains) {
-  await poll(what, { contains }, 20_000)
-  await sleep(1_500)
-  const count = await times({ contains })
-  if (count !== 1) throw new Error(`${what} is in the app ${count} times`)
-}
-
-/** Finds `text` in the talk, in the steps that are folded there if need be. */
-async function inSteps(what, text) {
-  if (await appears({ contains: text }, 3_000)) return
-  const folds = (await tree()).filter(
-    (el) => el.key?.startsWith('crew-steps-') && el.role === 'button'
-  )
-  const last = folds.sort((a, b) => b.rect[1] - a.rect[1])[0]
-  if (last) await clickElement(last)
-  await poll(what, { contains: text }, 15_000)
-}
-
-const SEND = 'crew-approval-send-'
-const REJECT = 'crew-approval-reject-'
-
-async function refuseAll() {
-  await clickKey('crew-nav-Today')
-  for (let n = 0; n < 5; n += 1) {
-    if (!(await appears({ keyPrefix: REJECT }, 2_000))) return
-    const { key } = await stands('a request', { keyPrefix: REJECT }, 10_000)
-    await clickKey(key)
-    await pollGone('that request', { key }, 15_000)
-  }
-}
-
-/** What `app` really sent. */
-function sent(app) {
-  const path = join(sentDir, `${app}.jsonl`)
-  if (!existsSync(path)) return []
-  return readFileSync(path, 'utf8').split('\n').filter(Boolean).map(JSON.parse)
-}
-
-async function wasSent(count) {
-  const deadline = Date.now() + 30_000
-  while (sent('mail').length < count) {
-    if (Date.now() >= deadline)
-      throw new Error(`${sent('mail').length} mails went out, not ${count}`)
-    await sleep(200)
-  }
-  await stillSent(count)
-  return sent('mail').at(-1)
-}
-
-async function stillSent(count) {
-  await sleep(1_500)
-  const now = sent('mail').length
-  if (now !== count) throw new Error(`${now} mails went out, not ${count}`)
-}
-
-const order = (what) => ({
-  to: RIGHT,
-  subject: `Our order: ${what}`,
-  body: `Hello,\nplease send us ${what} for Friday.\nThank you, Kopi Arunika`
-})
-
-function same(what, found, wanted) {
-  if (JSON.stringify(found) !== JSON.stringify(wanted))
-    throw new Error(`${what}: ${JSON.stringify(found)}, not ${JSON.stringify(wanted)}`)
-}
-
-function has(message, ...texts) {
-  for (const text of texts)
-    if (!message.text.includes(text))
-      throw new Error(`the message has no ${JSON.stringify(text)}: ${JSON.stringify(message.text)}`)
-}
-
-function hasNot(message, ...texts) {
-  for (const text of texts)
-    if (message.text.includes(text))
-      throw new Error(`the message tells ${JSON.stringify(text)}: ${JSON.stringify(message.text)}`)
-}
-
-const asksWith = (text) => (one) => one.text.includes(text) && one.buttons.length > 0
-
-/** Says no to `message`, which has nothing else to press. */
-async function refuses(message) {
-  const [no, more] = words(message.buttons)
-  if (!no?.startsWith("Don't ") || more)
-    throw new Error(`these can be pressed: ${JSON.stringify(words(message.buttons))}`)
-  const notice = await presses(message, no)
-  await becomes('lost its buttons', message.id, (one) => one.buttons.length === 0)
-  return notice
-}
-
-// The server.
-
-/** Takes the server off or starts it again, and waits until that is done. */
-async function server(is) {
-  const state = join(serverDir, 'server-is')
-  process.kill(Number(env.E2E_FIXTURE_PID), 'SIGUSR2')
-  const deadline = Date.now() + 90_000
-  while (!existsSync(state) || readFileSync(state, 'utf8') !== is) {
-    if (Date.now() >= deadline) throw new Error(`the server is not ${is} after 90 s`)
-    await sleep(200)
-  }
-}
-
-/** Off, with what happens meanwhile, and on again after a time that seems longer. */
-async function offFor(what, minutes, meanwhile) {
-  await server('off')
-  await meanwhile()
-  const { stateDir } = JSON.parse(readFileSync(join(serverDir, 'fixture-ready'), 'utf8'))
-  const script = fileURLToPath(new URL('age-messenger.ts', import.meta.url))
-  await execFileAsync('bun', [script, stateDir, what, String(minutes)])
-  await server('on')
-}
-
 // The parts.
 
-const hire = async (name) => {
+const hire = async (name, runsOn) => {
   await openHire()
-  await fillHireForm(name)
+  await fillHireForm(name, runsOn)
   await clickKey('crew-hire-save')
   await poll(`${name} in the crew rail`, { key: `crew-member-${name.toLowerCase()}` }, 20_000)
   await firstTurn(name)
+}
+
+/** Lets `names` use the app Mail, and leaves its sheet open. */
+async function giveMail(...names) {
+  await clickKey('crew-settings')
+  await clickKey('crew-settings-nav-apps')
+  await clickKey('crew-app-mail')
+  for (const name of names) {
+    const toggle = `crew-app-member-${name.toLowerCase()}-switch`
+    await stands(`the switch for ${name}`, { key: toggle }, 15_000)
+    await clickKey(toggle)
+    await pollWithin(
+      `${name} on the card behind the sheet`,
+      { key: 'crew-app-mail' },
+      { contains: name },
+      15_000
+    )
+  }
+}
+
+async function closeSheet() {
+  await keyPress('Escape')
+  await pollGone('the sheet', { key: 'crew-app-sheet-dialog' }, 10_000)
 }
 
 async function group(name, id, keepsToItself) {
@@ -345,24 +157,9 @@ async function setUp() {
     await toCrew()
     await hire('Ana')
     await hire('Bo')
-    await clickKey('crew-settings')
-    await clickKey('crew-settings-nav-apps')
-    await clickKey('crew-app-mail')
-    for (const member of ['ana', 'bo']) {
-      const toggle = `crew-app-member-${member}-switch`
-      await stands(`the switch for ${member}`, { key: toggle }, 15_000)
-      await clickKey(toggle)
-      const name = member === 'ana' ? 'Ana' : 'Bo'
-      await pollWithin(
-        `${name} on the card behind the sheet`,
-        { key: 'crew-app-mail' },
-        { contains: name },
-        15_000
-      )
-    }
+    await giveMail('Ana', 'Bo')
     const shot = await snapSettled('both-have-mail')
-    await keyPress('Escape')
-    await pollGone('the sheet', { key: 'crew-app-sheet-dialog' }, 10_000)
+    await closeSheet()
     return shot
   })
 
@@ -480,6 +277,14 @@ async function question() {
 }
 
 async function mail() {
+  await step('write the address of the roaster in Troupe', async () => {
+    // A new address has no Send on the phone, also when it was typed there.
+    const base = await openChat('ana')
+    await sendComposer(base, `We buy our beans from ${RIGHT}`)
+    await pollCount('the end of her turn', TURN_END, 2, 60_000)
+    return await snapStill('address-in-troupe')
+  })
+
   await both('allow a mail on the phone, and see it go out once as it stood there', async () => {
     await openChat('ana')
     const count = sent('mail').length
@@ -541,6 +346,7 @@ async function mail() {
     same('what went out', await wasSent(count + 1), order(what))
     await becomes('said that it was sent', asks.id, (one) => one.text.endsWith('Allowed to send'))
     await hears('that it is out', `The order for ${what} is out.`)
+    await stepsUnderMessage()
     return await snapStill('line-broke-at-send')
   })
 }
@@ -644,7 +450,7 @@ async function withoutAsking() {
       const oat = await stands('the answer Oat', { text: 'Oat' }, 20_000)
       const shot = await snapStill('bo-question')
       await clickElement(oat)
-      await poll('what he makes of it', { contains: 'I order oat.' }, 30_000)
+      await poll('what he makes of it', { contains: 'I order Oat.' }, 30_000)
       const over = await becomes('was over', asks.id, (one) => one.changes > 0)
       hasNot(over, 'To answer, open Troupe.')
       return shot
@@ -661,6 +467,7 @@ async function withoutAsking() {
     await becomes('lost its buttons', asks.id, (one) => one.buttons.length === 0)
     await openChat('ana')
     await poll('it in Troupe', { contains: 'I order Glass, the big ones.' }, 20_000)
+    await isFromPhone('Glass, the big ones')
     return await snapStill('own-words')
   })
 }
@@ -685,7 +492,7 @@ async function groups() {
     has(crew, 'Ana', 'Bo', 'Front desk')
     hasNot(crew, 'Payroll')
     await clickKey('crew-rail-group-payroll')
-    await poll('the page of Payroll', { key: 'crew-group-field' }, 20_000)
+    await poll('Payroll with nothing in it', { contains: 'Say what you need.' }, 20_000)
     if (await countElements({ contains: 'what is new in the shop?' }))
       throw new Error('the message is in Payroll')
     return await snapStill('payroll-has-nothing')
@@ -700,6 +507,28 @@ async function groups() {
     }
     same('what was said there', await talkOf(talk), [])
     return 'It left, and said nothing.'
+  })
+}
+
+async function anotherAi() {
+  await both('allow a mail of Cy, whose AI asks in another way', async () => {
+    await toCrew()
+    await hire('Cy', 'Fake Second')
+    await giveMail('Cy')
+    await closeSheet()
+    await openChat('cy')
+    const count = sent('mail').length
+    const what = '2 kg of Toraja'
+    await writes(`Cy, send our order for ${what}`)
+    const asks = await hears('request', asksWith(what))
+    same('its buttons', words(asks.buttons), ['Send', "Don't send"])
+    has(asks, 'Cy\n', ...Object.values(order(what)))
+    await stands('the card in Troupe', { keyPrefix: SEND }, 20_000)
+    const card = await snapStill('cy-asks')
+    await presses(asks, 'Send')
+    same('what went out', await wasSent(count + 1), order(what))
+    await hears('that it is out', `The order for ${what} is out.`)
+    return card
   })
 }
 
@@ -720,17 +549,8 @@ async function untilDone() {
   })
 
   await both('get what a routine brought', async () => {
-    await clickKey('crew-member-about')
-    await clickKey('crew-about-tab-routines')
-    await clickKey('crew-routine-new')
-    await poll('the routine dialog', { key: 'crew-routine-dialog' }, 10_000)
-    await sleep(500)
-    await typeInto('crew-routine-message', 'Say good evening to the shop')
-    await clickKey('crew-routine-save')
-    await pollGone('the routine dialog', { key: 'crew-routine-dialog' }, 15_000)
-    const more = await stands('the row menu', { keyPrefix: 'crew-routine-more-' }, 15_000)
-    await clickElement(more)
-    await clickElement(await poll('Run now', { text: 'Run now', role: 'menuitem' }, 10_000))
+    await makesRoutine('Say good evening to the shop')
+    await runsRoutine()
     const shot = await snapSettled('routine')
     await toPhonePage()
     const news = await hears('what it brought', 'Good evening. We close at nine today.', 120_000)
@@ -881,10 +701,11 @@ async function stopsAndEnds() {
     same('the last message', last.text, 'This is not connected any more.')
     const shots = await bothWidths('disconnected', { key: 'crew-your-phone-goes-on' })
     await writes('Ana, how many cups did we sell today?')
-    const { calls } = await there()
+    const end = Date.now()
     await sleep(20_000)
     const now = await there()
-    same('calls after the end', now.calls.length, calls.length)
+    const asked = now.calls.filter((one) => one.began > end).map((one) => one.method)
+    same('calls after the end', asked, [])
     same('what stands last', now.talks[DINA].at(-1).from, 'Dina')
     await stillSent(count)
     await refuseAll()
@@ -939,10 +760,13 @@ async function journey() {
   await part('no yes there', noYesThere)
   await part('without asking', withoutAsking)
   await part('groups', groups)
+  await part('another AI', anotherAi)
   await part('until it is done', untilDone)
   await part('the computer was off', wasOff)
   await part('another computer', anotherComputer)
   await part('after a week', afterAWeek)
+  await part('what the phone may not decide', notFromThere)
+  await part('what counts later', countsLater)
   await part('stop and disconnect', stopsAndEnds)
   await part('a stranger', stranger)
   if (failed.length > 0) throw new Error(`${failed.length} part(s) failed. ${failed.join('; ')}`)

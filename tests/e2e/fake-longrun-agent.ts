@@ -1169,11 +1169,6 @@ async function runAppTurn(
     isOver,
     update: (update) => notify('session/update', { sessionId, update }),
     ask: async (params) => pickedOption(await request('session/request_permission', params)),
-    question: async (params) => {
-      const { result } = await request('_session/question', params)
-      const values = (result as Record<string, JsonValue> | undefined)?.values
-      return Array.isArray(values) ? values.map(String) : null
-    },
     callApp: (app, tool, args) => call(appsBySession.get(sessionId)?.get(app), tool, args),
     callHost: (tool, args) => call(troupeMcpBySession.get(sessionId), tool, args)
   })

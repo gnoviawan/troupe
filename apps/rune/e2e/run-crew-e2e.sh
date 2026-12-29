@@ -204,7 +204,7 @@ drive_check() {
 
 # A person who writes with the crew from the messenger on the phone. The server
 # asks the stand-in, never the real messenger: only a debug build reads the
-# variable, and only an address on this computer is taken.
+# variable, and only an address on this computer is taken. Two AIs, as in check.
 drive_phone() {
   local dir="$OUT/phone" port=$((PORT + 4)) messenger_port=$((PORT + 104))
   rm -f "$OUT/phone-summary.md" "$dir/messenger-ready"
@@ -221,6 +221,7 @@ drive_phone() {
     cat "$OUT/phone-messenger.log" >&2 || true
     return 1
   fi
+  export E2E_SECOND_AGENT=1
   export TROUPE_TELEGRAM_STAND_IN="http://127.0.0.1:${messenger_port}"
   start_fixture "$dir/server" "$port" "$OUT/phone-fixture.log" 0 || return 1
   E2E_PORT="$port" bun "$REPO_ROOT/apps/rune/e2e/check-apps.ts" "$dir/sent" || return 1

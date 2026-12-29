@@ -22,6 +22,7 @@ use super::group_parts::{
     at_once, before_acting, fold, hop_labels, setting, under_words,
 };
 use super::groups::{ADD, ANSWERS, FULL, HOPS, name_ok};
+use super::member_view::how_to_update;
 use super::page::Page;
 use super::routine_parts::{FADE, choices, picker};
 use crate::State;
@@ -396,11 +397,14 @@ fn how_it_works(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool,
 /// One line for whom "Ask me first" does not hold, and the way to what the user can do about it.
 fn asks_line(s: &State, t: &'static Tokens, note: Note, phone: bool, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
-    let (key, menu) = (note.key(), note.pick_ai());
+    let (key, menu, older) = (note.key(), note.pick_ai(), note.is_older());
     let words = text(note.words).font(font(phone, 400.0)).color(c.muted_foreground).wrap().min_w(0.0);
     let line = if phone { col().items_start() } else { row().min_h(28.0).gap(8.0).items_center() };
     let line = line.key(key).w_full();
-    let Some(menu) = menu else { return line.child(words.w_full()) };
+    let Some(menu) = menu else {
+        let update = older.then(|| how_to_update(t, if phone { ButtonSize::Touch } else { ButtonSize::Xs }));
+        return line.child(if phone { words.w_full() } else { words.shrink() }).gap(8.0).children(update);
+    };
     let anchor = format!("{key}-pick");
     if s.overlays.is_open(menu) {
         let close = move |s: &mut State| s.close(menu);

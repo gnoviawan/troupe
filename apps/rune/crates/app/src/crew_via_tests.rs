@@ -284,7 +284,7 @@ fn the_name_of_a_file_from_the_phone_stands_there_whole() {
         for name in [&name, &picture] {
             let all = rt.elements();
             let [x, _, w, h] = all.iter().find(|e| e.text.as_deref() == Some(name)).expect("the name").rect;
-            assert!(x >= 0.0 && x + w <= size.0 && (h > 30.0 || size == DESKTOP), "{size:?}: {name} {w} {h}");
+            assert!(x >= 0.0 && x + w <= size.0 && w <= 260.0 && h > 30.0, "{size:?}: {name} {x} {w} {h}");
         }
     }
 }

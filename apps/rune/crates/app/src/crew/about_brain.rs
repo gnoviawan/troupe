@@ -367,15 +367,16 @@ fn used_words(view: &AccountChipView) -> Vec<String> {
         return Vec::new();
     }
     let last = view.readings.len().saturating_sub(1);
-    let words = view.readings.iter().enumerate().map(|(n, r)| {
-        let of = match r.short.as_str() {
-            "5h" => "of 5 hours",
-            "Wk" => "of the week",
-            _ => "used",
-        };
-        format!("{}% {of}{}", r.percent, if n < last { "," } else { "" })
-    });
-    words.collect()
+    view.readings.iter().enumerate().map(|(n, r)| format!("{}{}", used_of(&r.short, r.percent), if n < last { "," } else { "" })).collect()
+}
+
+/// "84% of 5 hours". What is no time is the name of a model: "42% of Gemini 3 Pro".
+fn used_of(short: &str, percent: i64) -> String {
+    match short {
+        "5h" => format!("{percent}% of 5 hours"),
+        "Wk" => format!("{percent}% of the week"),
+        model => format!("{percent}% of {model}"),
+    }
 }
 
 /// The account with its usage, and the menu that picks another one.
@@ -485,4 +486,17 @@ fn mode_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, lay
         );
     }
     card(t, "crew-brain-mode-card", rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::used_of;
+
+    /// "42% used" read as the whole plan where it is one model.
+    #[test]
+    fn what_is_used_says_of_what() {
+        assert_eq!(used_of("5h", 84), "84% of 5 hours");
+        assert_eq!(used_of("Wk", 91), "91% of the week");
+        assert_eq!(used_of("Gemini 3 Pro", 42), "42% of Gemini 3 Pro");
+    }
 }

@@ -88,7 +88,13 @@ let away = false
 let service = ''
 const talks = new Map<number, Shown[]>()
 const faults = new Map<string, Fault[]>()
-const calls: Array<{ method: string; talk: number | null; status: number; at: number }> = []
+const calls: Array<{
+  method: string
+  talk: number | null
+  status: number
+  began: number
+  at: number
+}> = []
 const notices: Array<{ press: string; words: string }> = []
 const pressed = new Map<string, number>()
 const about: Fields = {}
@@ -207,6 +213,10 @@ function changes(sent: Fields): Answer {
 async function news(asks: Fields, isGone: () => boolean): Promise<Answer | null> {
   const mine = ++asked
   const until = Date.now() + Number(asks.timeout ?? 0) * 1000
+  const isNext = (one: Fields) =>
+    asks.offset === undefined || Number(one.update_id) >= Number(asks.offset)
+  // Once: a host that was killed in the middle of its question confirms nothing that came after.
+  updates = updates.filter(isNext)
   for (;;) {
     if (isGone()) return null
     if (asked !== mine)
@@ -214,10 +224,9 @@ async function news(asks: Fields, isGone: () => boolean): Promise<Answer | null>
         409,
         'Conflict: terminated by other getUpdates request; make sure that only one'
       )
-    if (asks.offset !== undefined)
-      updates = updates.filter((one) => Number(one.update_id) >= Number(asks.offset))
-    if (updates.length > 0 || Date.now() >= until)
-      return taken(updates.slice(0, Number(asks.limit ?? 100)))
+    const next = updates.filter(isNext)
+    if (next.length > 0 || Date.now() >= until)
+      return taken(next.slice(0, Number(asks.limit ?? 100)))
     await sleep(50)
   }
 }
@@ -310,8 +319,9 @@ async function serves(request: IncomingMessage, response: ServerResponse): Promi
     return
   }
   const [, bot = '', name = ''] = path.split('/')
+  const began = Date.now()
   const note = (status: number) =>
-    calls.push({ method: name, talk: talkIn(body), status, at: Date.now() })
+    calls.push({ method: name, talk: talkIn(body), status, began, at: Date.now() })
   if (bot !== `bot${KEY}`) {
     note(401)
     says(refused(401, 'Unauthorized'))
@@ -338,7 +348,11 @@ async function serves(request: IncomingMessage, response: ServerResponse): Promi
     request.socket.destroy()
     return
   }
-  const isGone = () => away || request.socket.destroyed
+  let hasLeft = false
+  response.on('close', () => {
+    hasLeft = true
+  })
+  const isGone = () => away || hasLeft || request.socket.destroyed
   const type = String(request.headers['content-type'] ?? '')
   const answer = await method(name, body, type, isGone)
   if (!answer || fault?.how === 'breaks_after') {
@@ -448,6 +462,8 @@ function does(body: Buffer): { status: number; body: unknown } {
       return { status: 200, body: {} }
     }
     case 'numbers':
+      // They do so after a week. By then it has thrown away what nobody fetched.
+      updates = []
       nextUpdate = it.from ?? nextUpdate
       return { status: 200, body: {} }
     case 'away':
