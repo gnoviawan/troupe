@@ -96,6 +96,7 @@ impl State {
             return;
         }
         let Some(to) = self.said_by(talk, id) else { return };
+        log::info!("[crew.reply] the next message in {talk} answers one");
         let field = if let Host::Group(group) = &host {
             self.crew_ui.rooms.group_mut(group).reply = Some(to);
             self.group_field(group)
