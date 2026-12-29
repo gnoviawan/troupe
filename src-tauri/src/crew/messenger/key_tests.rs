@@ -2,43 +2,10 @@
 //! Where the key is kept: with a keychain, without one, and with one that comes
 //! and goes.
 
-use std::collections::HashMap;
-
-use parking_lot::Mutex;
-
+use super::super::test_host::Chain;
 use super::super::test_server::KEY;
 use super::super::{Kind, PersonId};
 use super::*;
-
-/// A keychain that can be taken away.
-#[derive(Default)]
-struct Chain {
-    kept: Mutex<HashMap<String, String>>,
-    is_gone: Mutex<bool>,
-}
-
-impl Chain {
-    fn kept(&self) -> Result<parking_lot::MutexGuard<'_, HashMap<String, String>>, SecretError> {
-        if *self.is_gone.lock() {
-            return Err(SecretError::Unavailable);
-        }
-        Ok(self.kept.lock())
-    }
-}
-
-impl ProjectSecretStore for Chain {
-    fn set(&self, account: &str, value: &str) -> Result<(), SecretError> {
-        self.kept()?.insert(account.to_string(), value.to_string());
-        Ok(())
-    }
-    fn get(&self, account: &str) -> Result<Option<String>, SecretError> {
-        Ok(self.kept()?.get(account).cloned())
-    }
-    fn delete(&self, account: &str) -> Result<(), SecretError> {
-        self.kept()?.remove(account);
-        Ok(())
-    }
-}
 
 fn contact(id: &str) -> Contact {
     Contact {

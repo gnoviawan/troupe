@@ -544,3 +544,29 @@ async fn a_member_can_be_let_act_less_but_not_more() {
     let moved = set(4, json!({ "hours": zone("Pacific/Kiritimati") }));
     assert_eq!(send(env, kind, "gate-zone-quiet", moved).await, None);
 }
+
+/// Who connects a phone gives somebody a way to write. Ending that, or making
+/// it quiet, is open to every device that may change something.
+#[tokio::test]
+async fn a_messenger_can_be_ended_and_made_quiet_but_not_connected() {
+    use crate::crew::messenger::{test_host::TestHost, test_install, test_server};
+
+    let phone = phone();
+    let telegram = test_server::StandIn::start().await;
+    let host = TestHost::with_dina(&telegram).await;
+    let _installed = test_install::install(Arc::clone(&host.messenger));
+    let env = &phone.env;
+    let asked = telegram.calls_of("getMe").len();
+    let connect = json!({ "kind": "telegram", "key": test_server::KEY });
+    assert!(refused(send(env, "crew_messenger_connect", "phone-connect", connect).await));
+    let again = json!({ "kind": "telegram" });
+    assert!(refused(send(env, "crew_messenger_connect", "phone-again", again).await));
+    assert_eq!(telegram.calls_of("getMe").len(), asked, "nobody was asked");
+
+    let tells = |tells: bool| json!({ "tells": tells });
+    assert_eq!(send(env, "crew_messenger_set", "phone-quiet", tells(false)).await, None);
+    assert!(refused(send(env, "crew_messenger_set", "phone-loud", tells(true)).await));
+    assert!(!host.messenger.view().unwrap().tells);
+    assert_eq!(send(env, "crew_messenger_disconnect", "phone-end", json!({})).await, None);
+    assert!(host.messenger.view().unwrap().contact.is_none());
+}

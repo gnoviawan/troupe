@@ -28,6 +28,7 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 use tokio::task::JoinHandle;
 
+use super::link::CourierMaker;
 use super::telegram::Telegram;
 use super::{Address, Courier, Key, Kind, PersonId};
 
@@ -81,6 +82,8 @@ struct Inner {
     calls: Vec<Call>,
     files: HashMap<String, StoredFile>,
     webhook: String,
+    /// Counts who asks for what came in. The newest one is the only one.
+    asked: u64,
 }
 
 type Shared = Arc<Mutex<Inner>>;
@@ -130,6 +133,20 @@ impl StandIn {
 
     pub(crate) fn courier_with(&self, key: Key) -> Arc<dyn Courier> {
         Arc::new(Telegram::at(key, &self.base).unwrap())
+    }
+
+    /// Makes clients that come here, for a messenger that connects by itself.
+    pub(super) fn maker(&self) -> Box<CourierMaker> {
+        let base = self.base.clone();
+        Box::new(move |_: Kind, key: Key| {
+            let courier: Arc<dyn Courier> = Arc::new(Telegram::at(key, &base)?);
+            Ok(courier)
+        })
+    }
+
+    /// The only key from now on. The number before its colon says whose it is.
+    pub(crate) fn takes_only(&self, key: &str) {
+        self.inner.lock().key = key.to_string();
     }
 
     /// From now on nobody answers here.
@@ -353,10 +370,12 @@ async fn do_method(inner: &Shared, method: &str, body: &[u8]) -> Response {
     };
     inner.lock().calls.push(call);
     match method {
-        "getMe" => taken(
-            json!({ "id": 123_456_789, "is_bot": true, "first_name": "Kopi crew",
-            "username": "kopi_crew_bot" }),
-        ),
+        "getMe" => {
+            let key = inner.lock().key.clone();
+            let id: i64 = key.split(':').next().unwrap().parse().unwrap();
+            taken(json!({ "id": id, "is_bot": true, "first_name": "Kopi crew",
+                "username": "kopi_crew_bot" }))
+        }
         "getWebhookInfo" => {
             let url = inner.lock().webhook.clone();
             taken(json!({ "url": url, "pending_update_count": 0 }))
@@ -383,14 +402,23 @@ async fn do_method(inner: &Shared, method: &str, body: &[u8]) -> Response {
     }
 }
 
-/// Forgets what is confirmed and gives the rest, or waits for some.
+/// Forgets what is confirmed and gives the rest, or waits for some. As the real
+/// one it ends the call of somebody else who waits.
 async fn updates(inner: &Shared, fields: &Value) -> Response {
     let offset = fields["offset"].as_i64().unwrap_or(i64::MIN);
     let limit = usize::try_from(fields["limit"].as_u64().unwrap_or(100)).unwrap();
     let until = Instant::now() + Duration::from_secs(fields["timeout"].as_u64().unwrap_or(0));
+    let mine = {
+        let mut inner = inner.lock();
+        inner.asked += 1;
+        inner.asked
+    };
     loop {
         {
             let mut inner = inner.lock();
+            if inner.asked != mine {
+                return refused(409, "Conflict: terminated by other getUpdates request");
+            }
             // As the real one: a number far beyond what there is means that the
             // numbers began anew, and then all of it is given.
             let newest = inner

@@ -2071,6 +2071,11 @@ pub fn run() {
                 }
             };
             crew::rooms::start_queue(automations, tauri::async_runtime::handle().inner());
+            crew::messenger::start(
+                &app_data_dir,
+                Arc::clone(&ws_relay),
+                tauri::async_runtime::handle().inner(),
+            );
 
             // Host-owned browser policy (allow-list, pre-approvals, global
             // profile switch). The relay sink carries `browser_policy_changed`
@@ -2757,6 +2762,7 @@ pub fn run() {
                     if let Some(automation_engine) = &automation_engine {
                         automation_engine.stop().await;
                     }
+                    crew::messenger::stop().await;
                     acp_manager.kill_all().await;
                     if let Some(crew) = crew::installed() {
                         crew.save_rule_uses();
