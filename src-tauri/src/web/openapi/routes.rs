@@ -67,7 +67,8 @@ use crate::web::git_api::{
 use crate::web::git_history_api::{GitCommitDetailRequest, GitCommitFileDiffRequest};
 use crate::web::git_hunk_api::GitHunkRequest;
 use crate::web::html_preview_api::{
-    HtmlPreviewCloseRequest, HtmlPreviewOpenRequest, HtmlPreviewUpdateRequest,
+    HtmlPreviewAlone, HtmlPreviewAloneRequest, HtmlPreviewCloseRequest, HtmlPreviewOpenRequest,
+    HtmlPreviewUpdateRequest,
 };
 use crate::web::log_api::FrontendErrorRequest;
 use crate::web::mcp_call_api::{McpCallReply, McpCallRequest};
@@ -625,9 +626,19 @@ pub static ROUTES: &[ApiRoute] = &[
         .describe("The text replaces the file's contents in the preview until the session closes. At most 5 MiB."),
     ApiRoute::post("/html-preview/close", Tag::Fs, "Close an HTML preview")
         .json::<HtmlPreviewCloseRequest>(),
+    ApiRoute::post("/html-preview/alone", Tag::Fs, "Get a link that opens one web page of a crew member in a browser")
+        .json::<HtmlPreviewAloneRequest>()
+        .ipc::<HtmlPreviewAlone>()
+        .describe("Only for a row of the kind `page`, of at most 10 MiB. The link is good for ten minutes and for the first browser that opens it."),
     ApiRoute::get("/preview/{token}/", Tag::Fs, "An HTML preview's page")
         .reply(Reply::Bytes(ANY_CONTENT))
         .describe("Redirects to the page. The session token in the path authorizes the request instead of the bearer token; an unknown token answers 404."),
+    ApiRoute::get("/preview/alone/{token}/", Tag::Fs, "The frame around one web page of a crew member")
+        .reply(Reply::Bytes(ANY_CONTENT))
+        .describe("The token of the link authorizes the request instead of the bearer token. The first browser gets a cookie; another one is answered 403, and a link that is over 404."),
+    ApiRoute::get("/preview/alone/{token}/{claim}", Tag::Fs, "One web page of a crew member, alone")
+        .reply(Reply::Bytes(ANY_CONTENT))
+        .describe("Only for the frame that names it. The page runs its own scripts and loads nothing. 409 when the file is another one by now."),
     ApiRoute::get("/preview/{token}/{*rest}", Tag::Fs, "An HTML preview's page and the files beside it")
         .reply(Reply::Bytes(ANY_CONTENT))
         .describe("The session token in the path authorizes the request instead of the bearer token; an unknown token answers 404. Only files in the page's folder are served, of web page types, each under a sandbox `Content-Security-Policy`. Only `GET` and `HEAD` are served."),
