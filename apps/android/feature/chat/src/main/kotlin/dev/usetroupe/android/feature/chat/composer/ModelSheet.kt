@@ -58,7 +58,6 @@ import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
-import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.sheet.FramedSheet
@@ -342,11 +341,7 @@ private fun LoadingModels(title: String, modifier: Modifier) {
             TroupeSpinner(size = 14.dp)
             Text(title, style = TroupeTheme.typography.listSecond, color = colors.mutedForeground)
         }
-        listOf(112.dp, 80.dp, 136.dp).forEach { width ->
-            Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
-                Box(Modifier.size(width, 12.dp).background(colors.skeleton, TroupeRadii.SmShape))
-            }
-        }
+        listOf(112.dp, 80.dp, 136.dp).forEach { QuietRow(it) }
     }
 }
 

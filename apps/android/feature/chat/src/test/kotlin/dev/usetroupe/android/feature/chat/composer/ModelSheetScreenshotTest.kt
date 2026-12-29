@@ -86,7 +86,7 @@ class ModelSheetScreenshotTest(private val dark: Boolean) {
 
     @Test fun threeLevels() = shoot("b-3-levels", ModelSheetFakes.devinThreeLevels.page())
 
-    @Test fun nothing() = shoot("b-none", ModelSheetFakes.devinNothing.page())
+    @Test fun nothing() = shoot("b-none", ModelSheetFakes.openCode.page())
 
     @Test fun end() = shoot("b-list-end", ModelSheetFakes.devinThreeLevels) {
         composeRule.onNodeWithTag("picker-models").performScrollToNode(hasTestTag("picker-model-DeepSeek V4 Pro")).performTouchInput { swipeUp() }

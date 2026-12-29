@@ -170,6 +170,7 @@ class ModelSheetTest {
     fun whoTouchesTheSheetMeanwhileKeepsIt() {
         show(ModelSheetFakes.devinNothing.page())
         node("picker-nothing").performClick()
+        settled()
         composeRule.mainClock.advanceTimeBy(2_000)
         settled()
         assertTrue(state.picker.sheetOpen)
@@ -179,6 +180,7 @@ class ModelSheetTest {
     fun whoWentBackMeanwhileKeepsTheSheet() {
         show(ModelSheetFakes.devinNothing.page())
         composeRule.runOnIdle { back.onBackPressed() }
+        settled()
         composeRule.mainClock.advanceTimeBy(2_000)
         settled()
         assertTrue(state.picker.sheetOpen)

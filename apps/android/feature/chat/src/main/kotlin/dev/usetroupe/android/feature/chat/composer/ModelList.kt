@@ -191,7 +191,7 @@ internal fun PickLine(
             Text(title, style = TroupeTheme.typography.listTitle.copy(fontWeight = FontWeight.Normal), color = ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (about != null) Text(about, style = TroupeTheme.typography.meta, color = colors.mutedForeground, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        if (level != null) Text(level, style = TroupeTheme.typography.listSecond, color = colors.mutedForeground, maxLines = 1)
+        if (level != null) Text(level, style = TroupeTheme.typography.listSecond, color = colors.mutedForeground, maxLines = 1, modifier = if (chevron) Modifier.offset(x = IconAir) else Modifier)
         if (chevron) EndIcon(TroupeIcons.ChevronRight, Modifier.mirrorInRtl())
     }
 }
@@ -209,15 +209,17 @@ private fun FamilyLine(row: ModelRow.Family, onClick: () -> Unit) {
             .pressFill(),
     ) {
         Text(row.word, style = TroupeTheme.typography.listTitle.copy(fontWeight = FontWeight.Normal), color = colors.foreground, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text("${row.count}", style = TroupeTheme.typography.listSecond, color = colors.mutedForeground)
+        Text("${row.count}", style = TroupeTheme.typography.listSecond, color = colors.mutedForeground, modifier = Modifier.offset(x = IconAir))
         EndIcon(if (row.open) TroupeIcons.ChevronUp else TroupeIcons.ChevronDown)
     }
 }
 
-/** Its own air makes up for the 4dp it stands closer to the edge than words do. */
+/** An icon has air of its own, so it stands this much closer to the edge than words do, and so do the words before it. */
+private val IconAir = 4.dp
+
 @Composable
 private fun EndIcon(icon: ImageVector, modifier: Modifier = Modifier) =
-    Icon(icon, contentDescription = null, tint = TroupeTheme.colors.mutedForeground, modifier = modifier.offset(x = 4.dp).size(18.dp))
+    Icon(icon, contentDescription = null, tint = TroupeTheme.colors.mutedForeground, modifier = modifier.offset(x = IconAir).size(18.dp))
 
 @Composable
 private fun ListLine(modifier: Modifier, content: @Composable RowScope.() -> Unit) = Row(

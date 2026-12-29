@@ -32,7 +32,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -74,6 +73,13 @@ private const val WAIT_SWEEP_MS = 1_100
 /** Five rows is what most models have, so the answer seldom moves what stands under them. */
 private val WaitingWords = listOf(72.dp, 96.dp, 56.dp, 96.dp, 72.dp)
 
+/** How much ink a word has that is not there yet, and where the light stands on it. */
+private const val QUIET = 0.09f
+private const val QUIET_LIT = 0.13f
+
+/** What is left of the ink away from the light and in it. */
+private val WaitingLight = listOf(Color.Black.copy(alpha = 0.54f), Color.Black, Color.Black.copy(alpha = 0.54f))
+
 /** The height of a line of the sheet, for one line of [text] and what goes round it. */
 @Composable
 internal fun lineHeight(text: Int = 21, round: Dp = 12.dp, least: Dp = 48.dp): Dp = (with(LocalDensity.current) { text.sp.toDp() } + round).coerceAtLeast(least)
@@ -94,12 +100,12 @@ internal fun ModelPage(picker: ModelPickerState, touches: Int, onEvent: (ModelPi
         }
         ModelSettings.None -> {
             EffortLabel()
-            RowNote(noLevels(picker), Modifier.testTag("picker-nothing"))
+            RowNote(noLevels(picker), Modifier.padding(top = 6.dp).testTag("picker-nothing"))
             CloseSoon(picker, touches) { onEvent(ModelPickerEvent.Close) }
         }
         is ModelSettings.Unknown -> {
             EffortLabel()
-            RowNote(settings.detail ?: "${picker.agentName} could not be asked.")
+            RowNote(settings.detail ?: "${picker.agentName} could not be asked.", Modifier.padding(top = 6.dp))
             if (settings.canRetry) {
                 TroupeButton(
                     "Try again",
@@ -156,8 +162,6 @@ private fun EffortLabel() = Text(
 /** The place of the levels while they are asked for: a quiet light goes through it, and nothing can be tapped. */
 @Composable
 private fun WaitingRows(label: String) {
-    val colors = TroupeTheme.colors
-    val light = colors.foreground.copy(alpha = 0.10f)
     val sweep = if (TroupeTheme.reducedMotion) {
         null
     } else {
@@ -172,16 +176,17 @@ private fun WaitingRows(label: String) {
             .drawWithContent {
                 drawContent()
                 val from = size.width * (sweep?.value ?: return@drawWithContent)
-                val band = size.width * 0.6f
-                drawRect(Brush.horizontalGradient(listOf(Color.Transparent, light, Color.Transparent), startX = from, endX = from + band), Offset(0f, 0f), size, blendMode = BlendMode.SrcAtop)
+                drawRect(Brush.horizontalGradient(WaitingLight, startX = from, endX = from + size.width * 0.6f), blendMode = BlendMode.DstIn)
             },
     ) {
-        WaitingWords.forEach { width ->
-            Box(Modifier.heightIn(min = lineHeight()).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
-                Box(Modifier.size(width, 12.dp).background(colors.skeleton, TroupeRadii.SmShape))
-            }
-        }
+        WaitingWords.forEach { QuietRow(it, if (sweep == null) QUIET else QUIET_LIT) }
     }
+}
+
+/** A row whose words are not there yet. `skeleton` is made for the page: on a dark sheet nobody sees it. */
+@Composable
+internal fun QuietRow(width: Dp, ink: Float = QUIET) = Box(Modifier.heightIn(min = lineHeight()).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
+    Box(Modifier.size(width, 12.dp).background(TroupeTheme.colors.foreground.copy(alpha = ink), TroupeRadii.SmShape))
 }
 
 /** A setting on a line: a switch, a few short values side by side, or its value and the way to all of them. */
