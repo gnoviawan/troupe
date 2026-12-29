@@ -3248,8 +3248,10 @@ It is set only when all of these hold; when the host is unsure it is `null`:
 - All pending drafts together stay within 64 KiB as JSON; a request that would
   go over it has none.
 
-`draft` lives in host memory only. It is never written to the ledger, is dropped
-when the request is answered or expires, and is gone after a restart. It is sent
+`draft` lives in host memory only. It is never written to the ledger, is no longer
+sent when the request is answered or expires, and is gone after a restart. The host
+keeps the text of the last 50 requests to compare the next one with, and forgets those
+of a chat that is deleted. It is sent
 only in the `requests` scope of the crew watch and in the replies that return
 `{requests}`, both of which need View access. It is never logged, and push
 notifications never include it.
@@ -3272,8 +3274,8 @@ After an edit `before` is the person's own version. `alsoChanged: true` means th
 the words differs too, such as the subject, a time or the name of a file. It is left out otherwise,
 and says nothing of a file that has the same name and other contents.
 
-`before` lives where `draft` does and is as private: in memory, never in the ledger, never logged,
-gone with the answer and after a restart. No text that may hold a secret is one. All of them together
+`before` is as private as `draft`: in memory, never in the ledger, never logged, not sent any more
+after the answer, and gone after a restart. No text that may hold a secret is one. All of them together
 stay within 32 KiB as JSON. Which words are new is worked out by the client, with `changed` of
 `crates/troupe-crew-words`, which the host uses for the last point of the list too.
 

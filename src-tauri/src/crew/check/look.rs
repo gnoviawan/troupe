@@ -10,9 +10,10 @@ use serde_json::Value;
 
 use super::known::Known;
 use super::{
-    again, amounts, parts, says, Address, AddressKind, Again, Almost, FindingAbout, FindingKind,
-    Found, Heard, Likeness, Link, Parts, Strange, Taught, MAX_FINDINGS,
+    again, amounts, parts, says, Address, AddressKind, Again, Almost, Around, FindingAbout,
+    FindingKind, Found, Heard, Likeness, Link, Parts, Strange, Taught, MAX_FINDINGS,
 };
+use crate::crew::draft::DraftText;
 use crate::crew::requests::{ApprovalRequest, Files};
 use crate::crew::store::now_ms;
 use crate::crew::{CrewError, CrewStore};
@@ -40,7 +41,11 @@ impl CrewStore {
         let began = Instant::now();
         let chat = &request.session_id;
         let tool_name = request.tool_name.as_deref();
-        let look = || find(&self.known, chat, &member.name, tool_name, arguments);
+        let look = || {
+            let words = DraftText::for_call(request.kind.as_deref(), tool_name, arguments);
+            let words = words.as_ref().map(DraftText::as_str);
+            find(&self.known, chat, &member.name, tool_name, arguments, words)
+        };
         let found = match crash::quietly(look) {
             Ok(Some(found)) => found,
             Ok(None) => return Found::default(),
@@ -109,8 +114,10 @@ fn find(
     who: &str,
     tool_name: Option<&str>,
     arguments: &Value,
+    words: Option<&str>,
 ) -> Option<Found> {
     let parts = parts::of(tool_name, arguments)?;
+    let around = Around::of(&parts, arguments, words);
     let strange = strange_in(&parts, known, chat);
     known.asks_for(chat, &parts.to);
     let sources = strange.iter().filter_map(|one| match one {
@@ -151,6 +158,8 @@ fn find(
         again,
         looked_again: has_looked.then(|| says::looked_again(who, strange.len())),
         files: Files::default(),
+        around: Some(around),
+        before: None,
     })
 }
 

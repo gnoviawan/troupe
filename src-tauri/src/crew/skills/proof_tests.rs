@@ -194,14 +194,16 @@ fn the_turn_of_an_edit_makes_only_known_what_the_draft_did_not_have() {
         ("account", pay("Hi Sari", "3331112224"), true, false),
     ] {
         let asked = request(id, &draft);
-        let had = asked.draft.clone().filter(|_| keeps_draft);
         assert!(is_strange(&edit));
-        store.requests.insert(asked).unwrap();
+        if keeps_draft {
+            store.requests.record_delivery(asked, || true);
+        } else {
+            store.requests.insert(asked).unwrap();
+        }
+        // First the agent gets its no, then the edit is recorded.
+        store.answered(id, None).unwrap();
         let text = edit["body"].as_str();
         store.requests.answer(id, None, None, text).unwrap();
-        if let Some(had) = had {
-            store.requests.keep_draft(id, had);
-        }
         drop(store.answers("chat", Some(&format!("crew-edit-{id}")), None, None));
         assert_eq!(is_strange(&edit), is_still_strange, "{id}");
     }

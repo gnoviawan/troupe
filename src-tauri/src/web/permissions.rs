@@ -555,8 +555,7 @@ impl PermissionRendezvous {
         request_id: &str,
         option_id: Option<&str>,
     ) -> Result<RespondOutcome, RespondError> {
-        let card = Sight::Card(None);
-        self.try_respond_seeing(client_id, request_id, option_id, None, card)
+        self.try_respond_seeing(client_id, request_id, option_id, None, Sight::Card(None))
             .await
             .map(|_| RespondOutcome::Resolved)
     }
@@ -573,8 +572,9 @@ impl PermissionRendezvous {
         option_id: Option<&str>,
         answered_by: Option<String>,
     ) -> Result<(AgentId, String), RespondError> {
-        self.try_respond_seeing(client_id, request_id, option_id, answered_by, Sight::Title)
-            .await
+        let answered = self.try_respond_seeing(client_id, request_id, option_id, answered_by, Sight::Title).await?;
+        if let Some(store) = crate::crew::installed() { store.requests.was_not_read(request_id); }
+        Ok(answered)
     }
 
     /// [`Self::try_respond_as`] for somebody with that `sight` of the request.

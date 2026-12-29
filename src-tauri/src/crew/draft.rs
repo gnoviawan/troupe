@@ -4,9 +4,9 @@
 //! what the user saw back to the agent. Unsure always means no draft.
 //!
 //! [`DraftText`] is user content. It lives in memory only, while its request
-//! waits for the user, or an edit of it for the chat: it has no `Serialize`, so
-//! it cannot reach the ledger file, and its `Debug` hides the text, so it
-//! cannot reach a log.
+//! waits for the user, and among the last few to be compared with the next one
+//! (`requests/before.rs`): it has no `Serialize`, so it cannot reach the ledger
+//! file, and its `Debug` hides the text, so it cannot reach a log.
 use serde_json::{Map, Value};
 
 use super::secrets::{contains_secret, names_secret};
@@ -31,6 +31,13 @@ impl DraftText {
         if !matches!(kind, Some("other" | "fetch")) { return None; }
         let tool_name = tool_name.filter(|name| sends_message(name))?;
         let text = message(raw.as_object()?, comments(tool_name))?;
+        Self::exact(text)
+    }
+
+    /// What the person wrote instead. `None` when it may hold a secret, or is
+    /// longer than a draft.
+    #[must_use]
+    pub fn exact(text: &str) -> Option<Self> {
         (text.len() <= MAX_DRAFT_BYTES && !contains_secret(text)).then(|| Self(text.to_string()))
     }
 
