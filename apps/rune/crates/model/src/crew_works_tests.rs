@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{CrewWork, CrewWorkAnswer as Answer};
 
 use super::{
-    About, News, Press, Proof, Reader, Rows, Works, count, earlier, goes_on_from, is_its_turn, is_line, line, news, part_word, presses, proof, rows, stays,
+    About, News, Press, Proof, Reader, Rows, Works, count, earlier, file_in, goes_on_from, is_its_turn, is_line, line, news, part_word, presses, proof, rows, stays,
     round_words, took_answer, words,
 };
 
