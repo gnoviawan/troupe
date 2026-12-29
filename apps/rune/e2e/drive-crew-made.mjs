@@ -679,7 +679,7 @@ async function intoFolder(name) {
     const [left, top, across, high] = list.rect
     if (y >= top && y + h <= top + high) {
       await clickKey(found.key)
-      await poll(`to be in ${name}`, { key: 'picker-path', contains: name }, 15_000)
+      await pollWithin(`to be in ${name}`, { key: 'picker-path' }, { contains: name }, 15_000)
       return
     }
     await xdotool([
