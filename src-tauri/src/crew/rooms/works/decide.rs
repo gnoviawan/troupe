@@ -77,7 +77,8 @@ impl Step {
         match self {
             Self::Round | Self::LastLook | Self::Again { .. } | Self::Wait { .. } => Telling::Later,
             Self::Stay | Self::End(CrewWorkWhy::Stopped) => Telling::OfTheTurn,
-            Self::Halt(_) => Telling::Asks,
+            // It is not done, and the person has to begin it again.
+            Self::Halt(_) | Self::End(CrewWorkWhy::ChatGone) => Telling::Asks,
             Self::End(_) => Telling::Over,
         }
     }

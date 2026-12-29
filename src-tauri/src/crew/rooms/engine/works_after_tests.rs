@@ -7,6 +7,7 @@ use std::path::Path;
 use super::*;
 use crate::acp::codex_limit::CodexLimitHandle;
 use crate::crew::requests::ApprovalRequest;
+use crate::crew::rooms::store::Works;
 use crate::crew::rooms::works::tests::{part, seen};
 use crate::crew::rooms::works::TurnEnd;
 use crate::web::push::events::{register, Event, Kind, Listener};
@@ -390,6 +391,29 @@ async fn the_persons_own_stop_is_no_news_while_a_helper_works() {
     room.host.quiet().await;
     assert!(room.pushes.kinds().is_empty());
     assert!(room.is_unread());
+}
+
+#[tokio::test]
+async fn a_job_whose_round_is_gone_is_not_told_as_finished() {
+    let (turns, ends) = holds(1);
+    let mut room = Room::new(turns, ends).await;
+    room.host.set_paused("ana", true);
+    room.host.begins_job("ana", &mut room.ends).await;
+    let heard = |job: &Work| job.ended_turn.is_some();
+    room.until("the end of the answer", heard).await;
+    let store = &room.host.engine.store;
+    let gone = store.change_works(Works::Chat(&chat_of("ana")), now_ms(), |works| {
+        works[0].round_turns.push("crew-gone".to_string());
+        Ok::<_, rusqlite::Error>(Some(0))
+    });
+    gone.unwrap();
+
+    room.host.set_paused("ana", false);
+    let is_over = |job: &Work| job.state == CrewWorkState::Ended;
+    let job = room.until("the end", is_over).await;
+    assert_eq!(job.why, Some(CrewWorkWhy::ChatGone));
+    let told = || room.pushes.kinds() == [Kind::QuestionWaiting];
+    room.host.wait("the push", told).await;
 }
 
 #[tokio::test]

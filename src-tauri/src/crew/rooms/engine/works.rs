@@ -22,7 +22,7 @@ use super::{log_turn, now, target, RoomsEngine, Scope, ROUND};
 use crate::crew::post::is_paused;
 use crate::crew::rooms::model::{chat_turn_id, is_engine_turn, End, Turn, TurnState, OWN_HOP_CAP};
 use crate::crew::rooms::sink::{EndedWork, How};
-use crate::crew::rooms::works::{LastLook, Telling, TurnEnd, Work, WorkError};
+use crate::crew::rooms::works::{LastLook, Step, Telling, TurnEnd, Work, WorkError};
 use crate::crew::rooms::{installed, text, watch};
 use crate::crew::store::now_ms;
 use crate::crew::CrewState;
@@ -333,9 +333,10 @@ impl RoomsEngine {
         };
         let Some(before) = self.last_row(crew, work)? else {
             log::warn!("[crew-rooms] what work {} goes on with is gone", work.id);
-            if let Some(ended) = self.close_work(&work.id, CrewWorkWhy::ChatGone)? {
-                let id = ended.notice_id();
-                self.tell(&ended.chat_id, id, Telling::Over, TurnEnd::Finished);
+            let why = CrewWorkWhy::ChatGone;
+            if let Some(ended) = self.close_work(&work.id, why)? {
+                let (id, telling) = (ended.notice_id(), Step::End(why).telling());
+                self.tell(&ended.chat_id, id, telling, TurnEnd::Finished);
             }
             return Ok(());
         };
