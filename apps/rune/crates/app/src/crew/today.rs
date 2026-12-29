@@ -173,7 +173,7 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     let body = body
         .children(banner.into_iter().chain(messenger).map(|card| row().w_full().max_w(MAIN).child(card)))
         .child(headline(s, t, phone, layer))
-        .children(s.crew.unavailable.as_ref().map(|reason| super::member_view::unavailable(t, reason, phone)));
+        .children(s.crew.unavailable.as_ref().map(|reason| super::member_view::unavailable(s, t, reason, phone)));
     // What needs the user pushes the rest down, so the rest comes with it and not before. After a
     // refusal it does not wait: that can take long.
     let heard = heard(s);

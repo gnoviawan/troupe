@@ -401,7 +401,7 @@ fn a_host_without_crew_says_so_and_blocks_hire_with_the_reason() {
     });
     assert_eq!(
         s.crew.hire_blocked().as_deref(),
-        Some("Crew needs a newer Troupe on your computer")
+        Some("Your computer has an older Troupe. Update it to use Crew.")
     );
     let rt = runtime_with(s, (1280.0, 800.0));
     assert!(present(&rt, "crew-how-to-update"), "Today says what to do");

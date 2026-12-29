@@ -13,6 +13,7 @@ use ui::Switch;
 use super::rows::{button, detail, leads, part, says, shell, switch_size, title, words};
 use crate::State;
 use crate::crew::form_rows::pressed;
+use crate::crew::member_view::{older_title, older_ways};
 use crate::crew::skill_words;
 
 /// Why something waits is never cut short.
@@ -33,18 +34,16 @@ pub(super) fn section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: 
                 .child(again("Try again")),
         ),
         Status::Unsupported => rows.push(
-            shell("crew-about-skills-older", phone)
-                .child(
-                    col()
-                        .key("words")
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(2.0)
-                        // Beside the button a phone has no room for it on one line.
-                        .child(title(t, "Your computer has an older Troupe", phone).max_lines(3))
-                        .child(detail(t, &format!("Update it to teach {} skills.", m.name), phone)),
-                )
-                .child(again("Check again")),
+            shell("crew-about-skills-older", phone).child(
+                col()
+                    .key("words")
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(2.0)
+                    .child(title(t, &older_title(s), phone).max_lines(3))
+                    .child(detail(t, &format!("Update it to teach {} skills.", m.name), phone))
+                    .child(older_ways(t, again("Check again"), phone).pt(6.0)),
+            ),
         ),
         // They are there, so nothing here says that there are none.
         Status::Ready if list.unreadable(&m.id) => {

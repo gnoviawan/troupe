@@ -170,6 +170,37 @@ fn an_older_computer_is_named_and_asked_again() {
     assert!(!rt.state.crew_ui.rooms.unsupported);
 }
 
+/// Each page said it in other words, and only one of them how to get a newer one.
+#[test]
+fn every_page_that_an_older_computer_lacks_names_it_and_says_how_to_update() {
+    fn no_schedule(s: &mut State) {
+        crew::routines_unsupported_scene(s);
+        s.open_crew_page(CrewPage::Schedule);
+    }
+    let pages: [(fn(&mut State), &str, &str, Option<&str>); 6] = [
+        (crew::unavailable_scene, "Studio PC has an older Troupe. Update it to use Crew.", "", None),
+        (crew::group_unsupported_scene, "Studio PC has an older Troupe. Update it to use groups.", "", Some("crew-group-check-again")),
+        (crew::about_older_scene, "Studio PC has an older Troupe", "Update it to see what Mia remembers.", Some("crew-memory-retry")),
+        (crew::routines_unsupported_scene, "Studio PC has an older Troupe", "Update it to give Mia routines.", Some("crew-routines-retry")),
+        (crew::about_skills_older_scene, "Studio PC has an older Troupe", "", Some("crew-about-skills-retry")),
+        (no_schedule, "Studio PC has an older Troupe", "Update it to give your crew work on a clock.", Some("crew-routines-retry")),
+    ];
+    for (page, title, more, again) in pages {
+        for size in [DESKTOP, PHONE, (320.0, 640.0)] {
+            let mut s = live(page);
+            let mut host = crate::push_tests::saved_host("studio", "https://studio.example");
+            host.display_name = "Studio PC".into();
+            s.session.remote_host = Some(host);
+            let rt = runtime_with(s, size);
+            assert!(says(&rt, title) && (more.is_empty() || says(&rt, more)), "{title} {more} {size:?}");
+            for key in ["crew-how-to-update"].into_iter().chain(again) {
+                let at = shown(&rt, key).rect;
+                assert!(at[0] >= 0.0 && at[0] + at[2] <= size.0, "{key} is whole at {size:?}: {at:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_long_crew_is_picked_from_one_list_with_a_search() {
     for size in [DESKTOP, PHONE] {

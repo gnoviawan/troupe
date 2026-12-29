@@ -197,7 +197,7 @@ impl State {
             Err(error) => {
                 log::warn!("[crew.skills] not given: {}", error.code);
                 let why = if error.code == "not_implemented" {
-                    "Your computer has an older Troupe. Update it to give skills.".to_owned()
+                    super::member_view::older_words(self, "give skills")
                 } else {
                     self.skill_fault(&gift.member, "Could not give it.", &error).words
                 };

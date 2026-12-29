@@ -57,7 +57,7 @@ fn memory_body(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -
     match &s.crew_ui.memory.status {
         MemoryStatus::Unsupported => {
             let it = format!("see what {} remembers", m.name);
-            older(t, "crew-memory-unsupported", &i::BRAIN, &it, phone, again("Check again"))
+            older(s, t, "crew-memory-unsupported", &i::BRAIN, &it, phone, again("Check again"))
         }
         MemoryStatus::Error(why) => {
             let why = if s.crew.detailed { why.as_str() } else { "Your computer did not answer." };

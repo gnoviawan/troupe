@@ -15,6 +15,7 @@ use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 
 use super::about::routines::routine_row;
 use super::local_time;
+use super::member_view::{older_title, older_ways};
 use super::page::{self, Page};
 use super::routine_app::Fix;
 use super::routine_ask::{AskNote, ask, first_words};
@@ -46,7 +47,7 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     let mut body = Vec::new();
     match &list.status {
         Status::Unsupported => {
-            body.push(older(t, "crew-schedule-unsupported", "Update it to give your crew work on a clock.", phone));
+            body.push(older(s, t, "crew-schedule-unsupported", "give your crew work on a clock", phone));
         }
         Status::Error(message) => {
             let again = check_again(t, "Try again", phone);
@@ -135,9 +136,11 @@ pub(super) fn nothing(t: &Tokens, key: &str, title: &str, words: &str, actions: 
         .children(actions)
 }
 
-/// In place of a page that this computer's Troupe does not have yet.
-pub(super) fn older(t: &'static Tokens, key: &str, words: &str, phone: bool) -> El {
-    nothing(t, key, "Your computer has an older Troupe.", words, vec![check_again(t, "Check again", phone)], phone)
+/// In place of a page that this computer's Troupe does not have yet. `it` is what an update lets a
+/// person do, from its verb on.
+pub(super) fn older(s: &State, t: &'static Tokens, key: &str, it: &str, phone: bool) -> El {
+    let ways = older_ways(t, check_again(t, "Check again", phone), phone);
+    nothing(t, key, &older_title(s), &format!("Update it to {it}."), vec![ways], phone)
 }
 
 /// Asks for the routines once more.

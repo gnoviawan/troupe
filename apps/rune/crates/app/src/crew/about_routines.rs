@@ -33,7 +33,7 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
     match &list.status {
         Status::Unsupported => {
             let it = format!("give {} routines", m.name);
-            body.push(older(t, "crew-routines-unsupported", &i::CALENDAR_CLOCK, &it, phone, again("Check again")));
+            body.push(older(s, t, "crew-routines-unsupported", &i::CALENDAR_CLOCK, &it, phone, again("Check again")));
         }
         Status::Error(why) => {
             let why = if s.crew.detailed { why.as_str() } else { "Your computer did not answer." };

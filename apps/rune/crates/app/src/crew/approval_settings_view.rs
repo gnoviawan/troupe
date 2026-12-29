@@ -18,11 +18,11 @@ use ui::type_::sans;
 use ui::{ButtonVariant, Switch, SwitchSize};
 
 use super::approval_settings::{NEEDS_FULL_CONTROL, always_asks_words};
+use super::member_view::{no_crew_words, older_ways, older_words};
 use super::page::Page;
 use crate::State;
 
 const EMPTY: &str = "Nobody is set to act without asking. Turn it on in a request, or when Troupe offers it on Today.";
-const OLDER_HOST: &str = "Your computer has an older Troupe. Update it to see this here.";
 /// Between a row's 14 px icon and its words, so the words of both cards with icons start together.
 const ICON_GAP: f32 = 10.0;
 const FAILED: &str = "Could not load this.";
@@ -152,13 +152,16 @@ pub(super) fn line(t: &Tokens, phone: bool, key: &str, words_: &str) -> El {
         )
 }
 
-pub(super) fn retry(t: &'static Tokens, phone: bool, key: &str, message: &str, again: impl Fn(&mut State) + 'static) -> El {
-    asking(t, phone, key, "alert", message, "Try again", again)
+/// What an older Troupe on the computer has no answer for, and under it the ways on.
+fn older(s: &State, t: &'static Tokens, phone: bool, key: &str) -> El {
+    let again = super::apps_view::button(t, &format!("{key}-retry"), "Check again", ButtonVariant::Secondary, false, phone)
+        .on_press(|s: &mut State| s.crew_rules_check_again());
+    let said = text(older_words(s, "see this here")).role("status").font(words(phone, 400.0)).color(t.colors.muted_foreground);
+    col().key(key.to_owned()).w_full().px(14.0).py(12.0).gap(8.0).child(said.wrap()).child(older_ways(t, again, phone))
 }
 
-/// What an older Troupe on the computer has no answer for, and the button for after the update.
-fn older(t: &'static Tokens, phone: bool, key: &str) -> El {
-    asking(t, phone, key, "status", OLDER_HOST, "Check again", |s: &mut State| s.crew_rules_check_again())
+pub(super) fn retry(t: &'static Tokens, phone: bool, key: &str, message: &str, again: impl Fn(&mut State) + 'static) -> El {
+    asking(t, phone, key, "alert", message, "Try again", again)
 }
 
 /// One line and a button.
@@ -281,10 +284,11 @@ fn rules_card(s: &State, t: &'static Tokens, phone: bool, free: Vec<El>) -> El {
     let ui = &s.crew_ui.approval_settings;
     let alone = free.is_empty();
     let rules = match ui.rules_support {
-        Support::No => vec![older(t, phone, "crew-rules-older")],
+        Support::No => vec![older(s, t, phone, "crew-rules-older")],
         // The rules can be here first, and they do not say who needs none.
         _ if !s.crew.loaded => {
-            vec![line(t, phone, "crew-rules-loading", s.crew.unavailable.as_deref().unwrap_or(LOADING))]
+            let why = s.crew.unavailable.as_deref().map(|reason| no_crew_words(s, reason));
+            vec![line(t, phone, "crew-rules-loading", why.as_deref().unwrap_or(LOADING))]
         }
         Support::Unknown if ui.rules_failed => {
             vec![retry(t, phone, "crew-rules-failed", FAILED, |s: &mut State| s.crew_approval_settings_opened())]
@@ -378,7 +382,7 @@ fn always_card(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
     let ui = &s.crew_ui.approval_settings;
     let rows = match ui.always_support {
-        Support::No => vec![older(t, phone, "crew-always-older")],
+        Support::No => vec![older(s, t, phone, "crew-always-older")],
         Support::Unknown if ui.always_failed => {
             vec![retry(t, phone, "crew-always-failed", FAILED, |s: &mut State| s.crew_approval_settings_opened())]
         }

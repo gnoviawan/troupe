@@ -20,7 +20,7 @@ const LASTING: [(&str, &str, &str); 5] = [
     (
         "CREW_READ_ONLY",
         "the crew is read-only: it was saved by a newer Troupe (version 9, this build understands 1)",
-        "Crew needs a newer Troupe on your computer",
+        "Your computer has an older Troupe. Update it to use Crew.",
     ),
     (
         "VALIDATION_ERROR",
