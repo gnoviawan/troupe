@@ -30,6 +30,19 @@ fn a_start_writes_the_files_a_crash_or_a_person_left_out() {
 }
 
 #[test]
+fn a_skill_gets_a_folder_that_every_computer_can_have() {
+    let ana = ana();
+    for (name, folder) in [
+        ("Aux", "aux-skill"),
+        ("Com1", "com1-skill"),
+        ("Shop", "shop"),
+    ] {
+        let taught = ana.writes_new(name, &["One"]).unwrap();
+        assert_eq!(taught.skill.path, format!("skills/{folder}"));
+    }
+}
+
+#[test]
 fn a_file_changed_outside_does_not_count_until_a_person_takes_it() {
     let ana = ana();
     let id = ana.is_taught("Open the list");

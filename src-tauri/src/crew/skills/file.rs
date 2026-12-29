@@ -18,6 +18,7 @@ use crate::acp::atomic_file;
 use crate::crew::home::{contained, read_start, CrewHomes};
 use crate::crew::model::{validate_slug, MemberId, MAX_ID_CHARS};
 use crate::crew::remembered::plain;
+use crate::path_validation::is_windows_device_name;
 use crate::skills::parse_skill_md;
 
 pub(super) const SKILLS_DIR: &str = "skills";
@@ -148,11 +149,11 @@ fn slug_of(name: &str) -> String {
             slug.push('-');
         }
     }
-    let slug = slug.trim_end_matches('-');
-    if slug.is_empty() {
-        "skill".to_string()
-    } else {
-        slug.to_string()
+    match slug.trim_end_matches('-') {
+        "" => "skill".to_string(),
+        // Windows has no folder with such a name.
+        slug if is_windows_device_name(slug) => format!("{slug}-skill"),
+        slug => slug.to_string(),
     }
 }
 
