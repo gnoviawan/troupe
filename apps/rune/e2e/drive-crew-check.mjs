@@ -12,7 +12,7 @@
  * of, and the next one still runs. Pictures are `check-NN-name.png`; the summary is `check-summary.md`.
  */
 
-import { existsSync, readFileSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import {
   appears,
@@ -29,7 +29,6 @@ import {
   poll,
   pollAny,
   pollGone,
-  pollStill,
   pollWithin,
   resizeWindow,
   sendComposer,
@@ -60,6 +59,38 @@ const ALMOST = 'orders@roasters.example'
 const LOOKS_LIKE =
   /^New here: orders@roasters\.example\. It looks like (orders@)?roaster\.example, which you know, but is not the same\.$/
 const failed = []
+let width = WIDE[0]
+
+async function resize(size) {
+  await resizeWindow(...size)
+  width = size[0]
+}
+
+/**
+ * Waits for an element that is inside the window and stays where it is. A slow runner draws a frame
+ * in half a second, so a sheet that comes from the side can stand still beside the window for a
+ * while, and a press there is lost.
+ */
+async function stands(description, match, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  let last = null
+  while (Date.now() < deadline) {
+    const now = await poll(description, match, timeoutMs)
+    const [x, , w] = now.rect
+    const inside = x >= 0 && x + w <= width
+    if (inside && now.key === last?.key && String(now.rect) === String(last.rect)) return now
+    last = now
+    await sleep(1_000)
+  }
+  throw new Error(`timed out waiting for ${description} to stand still in the window`)
+}
+
+/** Keeps what was on screen when a part failed. The next one would write over it. */
+function keepTree() {
+  const path = join(resolve(outArg), 'failure-check-elements.txt')
+  if (existsSync(path))
+    copyFileSync(path, path.replace('elements', `part-${failed.length}-elements`))
+}
 
 /** Runs a part of the journey. What goes wrong in it ends the part, and the journey at its end. */
 async function part(name, steps) {
@@ -68,9 +99,10 @@ async function part(name, steps) {
   } catch (error) {
     failed.push(`${name}: ${error.message}`)
     log(`PART FAIL ${name}`)
+    keepTree()
     // A sheet or a menu that is still open would take the presses of the next part.
     for (let n = 0; n < 3; n += 1) await keyPress('Escape').catch(() => {})
-    await resizeWindow(...WIDE).catch(() => {})
+    await resize(WIDE).catch(() => {})
     await toCrew().catch(() => {})
     // A request that still waits would hold up the next part.
     await refuseAll().catch((other) => log(`requests stay open: ${other.message}`))
@@ -99,7 +131,7 @@ async function refuseAll() {
   await clickKey('crew-nav-Today')
   for (let n = 0; n < 5; n += 1) {
     if (!(await appears({ keyPrefix: SEND }, 2_000))) return
-    const id = (await pollStill('a request', { keyPrefix: SEND }, 10_000)).key.slice(SEND.length)
+    const id = (await stands('a request', { keyPrefix: SEND }, 10_000)).key.slice(SEND.length)
     await clickKey(`crew-approval-reject-${id}`)
     await pollGone('that request', { key: SEND + id }, 15_000)
   }
@@ -111,7 +143,7 @@ async function card(timeoutMs = 60_000) {
   await pollAny('the card of a request', [{ keyPrefix: SEND }, failure], timeoutMs)
   if (await countElements(failure))
     throw new Error('a call failed; the answer in the talk says how')
-  return (await pollStill('the card', { keyPrefix: SEND }, 20_000)).key.slice(SEND.length)
+  return (await stands('the card', { keyPrefix: SEND }, 20_000)).key.slice(SEND.length)
 }
 
 /** The lines over the buttons of the request `id`. */
@@ -177,12 +209,12 @@ async function stillSent(app, count) {
 /** Takes the picture at 1440 and at phone width, with the card of `id` in view. */
 async function bothWidths(name, id) {
   const wide = await snapStill(name)
-  await resizeWindow(...PHONE)
-  await pollStill('the card at phone width', { key: SEND + id }, 20_000)
+  await resize(PHONE)
+  await stands('the card at phone width', { key: SEND + id }, 20_000)
   await poll('its line', { key: `crew-approval-check-0-${id}` }, 10_000)
   const phone = await snapStill(`${name}-phone`)
-  await resizeWindow(...WIDE)
-  await pollStill('the card at 1440 again', { key: SEND + id }, 20_000)
+  await resize(WIDE)
+  await stands('the card at 1440 again', { key: SEND + id }, 20_000)
   return `${wide}, ${phone}`
 }
 
@@ -198,9 +230,14 @@ const hire = async (name) => {
 async function giveAna(id, name) {
   await clickKey(`crew-app-${id}`)
   const toggle = 'crew-app-member-ana-switch'
-  await pollStill(`the switch for ${name}`, { key: toggle }, 15_000)
+  await stands(`the switch for ${name}`, { key: toggle }, 15_000)
   await clickKey(toggle)
-  await sleep(1_000)
+  await pollWithin(
+    'Ana in the sheet',
+    { key: 'crew-app-sheet-status' },
+    { contains: 'Ana' },
+    15_000
+  )
   const shot = await snapSettled(`app-${id}`)
   await keyPress('Escape')
   await pollGone('the sheet', { key: 'crew-app-sheet-dialog' }, 10_000)
@@ -237,7 +274,7 @@ async function askToCheck() {
       await openChat('ana')
       const id = await card(5_000)
       const press = { key: `crew-approval-check-ask-${id}`, text: 'Ask Ana to check' }
-      await pollStill('the button under the line', press, 10_000)
+      await stands('the button under the line', press, 10_000)
       await clickKey(press.key)
       const checks = { key: `crew-approval-result-${id}`, contains: 'Not sent. Ana checks it.' }
       await poll('that it was not sent', checks, 20_000)
@@ -352,7 +389,7 @@ async function everyPlace() {
     await clickKey('crew-nav-Today')
     const line = { key: `crew-approval-check-0-${id}` }
     await pollWithin('the line under Needs you', { key: 'crew-waiting' }, line, 20_000)
-    await pollStill('its buttons', { key: SEND + id }, 20_000)
+    await stands('its buttons', { key: SEND + id }, 20_000)
     const today = await snapStill('on-today')
     await clickKey(`crew-approval-reject-${id}`)
     await pollGone('the request', { key: SEND + id }, 20_000)
@@ -368,7 +405,7 @@ async function everyPlace() {
     await poll('the Crew section in Code', { key: 'code-crew-section' }, 20_000)
     await clickKey('crew-member-ana')
     await poll("Ana's card over the chat", { key: 'code-crew-card-ana' }, 30_000)
-    await pollStill('the card in Code', { key: SEND + id }, 20_000)
+    await stands('the card in Code', { key: SEND + id }, 20_000)
     await hasLine(id)
     const shot = await snapStill('in-code')
     await clickKey(`crew-approval-reject-${id}`)
@@ -391,7 +428,7 @@ async function known() {
 async function knownAddresses() {
   const row = { role: 'button', text: `Remove ${RIGHT}` }
   const remove = async () => {
-    const button = await pollStill('Remove', row, 10_000)
+    const button = await stands('Remove', row, 10_000)
     await clickKey(button.key)
     await pollGone('the row', row, 15_000)
   }
@@ -402,7 +439,7 @@ async function knownAddresses() {
       await toCrew()
       await clickKey('crew-settings')
       await poll('the Approvals page', { key: 'crew-approvals-page' }, 10_000)
-      await pollStill('the row of the list', { key: 'crew-known-open' }, 20_000)
+      await stands('the row of the list', { key: 'crew-known-open' }, 20_000)
       const page = await snapStill('settings')
       await clickKey('crew-known-open')
       await poll('the list', { key: 'crew-known-list' }, 20_000)
@@ -412,7 +449,7 @@ async function knownAddresses() {
       if (refused.length > 0) throw new Error(`what was refused is known: ${refused.join(', ')}`)
       const list = await snapStill('known-addresses')
       await remove()
-      const undo = await pollStill('Undo', { role: 'button', text: 'Undo' }, 10_000)
+      const undo = await stands('Undo', { role: 'button', text: 'Undo' }, 10_000)
       const removed = await snapSettled('known-removed')
       await clickElement(undo)
       await poll('the row again', row, 15_000)
@@ -461,13 +498,13 @@ async function anotherAi() {
       await sendComposer(base, FILTER)
       await poll('the message that waits', { keyPrefix: `${base}-queue-row-` }, 10_000)
       const fix = { keyPrefix: 'chat-error-', keySuffix: '-fix', text: 'Pick another AI' }
-      const offer = await pollStill('the way to another AI', fix, 60_000)
+      const offer = await stands('the way to another AI', fix, 60_000)
       const reached = { contains: "Fake Longrun's limit is reached." }
       await poll('what happened', reached, 5_000)
       const used = await snapStill('used-up')
       await clickKey(offer.key)
       const other = { role: 'menuitem', text: 'Fake Second' }
-      const item = await pollStill('Fake Second in the list', other, 15_000)
+      const item = await stands('Fake Second in the list', other, 15_000)
       const list = await snapSettled('used-up-list')
       await clickElement(item)
       await poll('where she went on', { keyPrefix: 'crew-went-over-' }, 90_000)
@@ -513,7 +550,7 @@ async function stopReachesBo() {
     await openChat('ana')
     await clickKey('crew-member-about')
     await clickKey('crew-about-tab-abilities')
-    await pollStill('the switch for Bo', { key: 'crew-about-teammate-bo-switch' }, 15_000)
+    await stands('the switch for Bo', { key: 'crew-about-teammate-bo-switch' }, 15_000)
     await clickKey('crew-about-teammate-bo-switch')
     await sleep(1_500)
     const shot = await snapSettled('hands-to-bo')
@@ -525,7 +562,7 @@ async function stopReachesBo() {
     await sendComposer(await waitForComposerReady(), `${PRICES}.`)
     const job = { keyPrefix: 'crew-work-', role: 'group', text: PRICES }
     const id = (await poll('the card of the job', job, 60_000)).key.slice('crew-work-'.length)
-    await pollStill('Keep going', { key: `crew-work-go-${id}` }, 30_000)
+    await stands('Keep going', { key: `crew-work-go-${id}` }, 30_000)
     await clickKey(`crew-work-go-${id}`)
     const asked = { contains: 'I asked Bo for the prices' }
     const failure = { contains: 'CALL_FAILED=' }
@@ -534,15 +571,13 @@ async function stopReachesBo() {
     // Bo works for 60 s, so he is at it now.
     await sleep(3_000)
     const works = await snapSettled('job-asked-bo')
-    await pollStill('Stop', { key: `crew-work-stop-${id}` }, 10_000)
+    await stands('Stop', { key: `crew-work-stop-${id}` }, 10_000)
     await clickKey(`crew-work-stop-${id}`)
     await pollWithin('that it is stopped', job, { contains: 'Stopped by you at 1 of 3' }, 20_000)
     const stopped = await snapStill('job-stopped')
     await clickKey('crew-member-bo')
     await waitForComposerReady()
-    await clickKey(
-      (await pollStill('what Ana asked of Bo', { keyPrefix: 'crew-apart-' }, 20_000)).key
-    )
+    await clickKey((await stands('what Ana asked of Bo', { keyPrefix: 'crew-apart-' }, 20_000)).key)
     await poll('that Bo was stopped', { contains: '[CANCELLED after' }, 20_000)
     // He would have been done by the end of this.
     await sleep(65_000)
@@ -557,7 +592,7 @@ async function stopReachesBo() {
 }
 
 async function journey() {
-  await resizeWindow(...WIDE)
+  await resize(WIDE)
   await sleep(400)
   await step('hire Ana and Bo', async () => {
     await toCrew()
