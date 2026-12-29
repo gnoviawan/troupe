@@ -137,11 +137,13 @@ class TerminalConnectionTest {
         runCurrent()
         routes.emit(null)
         runCurrent()
+        assertTrue(waiting.isCompleted)
         assertEquals(WsResult.Failed(RequestFailure.NotConnected), waiting.await())
         assertEquals(TerminalLinkState.Offline, connection.state.value)
 
         val later = async { connection.spawn("e2e-alpha", 80, 24) }
         runCurrent()
+        assertTrue(later.isCompleted)
         assertEquals(WsResult.Failed(RequestFailure.NotConnected), later.await())
         assertTrue(host.requests("spawn").isEmpty())
         connection.close()
@@ -448,6 +450,8 @@ class TerminalConnectionTest {
         val lan = HostRoute.Direct("https://192.168.1.20:7681")
         val relay = HostRoute.Relay("host-1", "https://connect.usetroupe.dev")
         val followed = flowOf(
+            // Not started yet: the app still looks for a way to the computer.
+            ConnectionState.Offline,
             ConnectionState.Connecting,
             connected(lan),
             ConnectionState.Reconnecting(1, DisconnectReason.Silent, 500),
@@ -456,6 +460,7 @@ class TerminalConnectionTest {
             ConnectionState.Refused(RefusalReason.NoCredential),
         ).followedRoute().toList()
         assertEquals(listOf(lan, relay, null), followed)
+        assertEquals(listOf(lan, null), flowOf(connected(lan), ConnectionState.Offline).followedRoute().toList())
     }
 
     private fun connected(route: HostRoute) = ConnectionState.Connected(

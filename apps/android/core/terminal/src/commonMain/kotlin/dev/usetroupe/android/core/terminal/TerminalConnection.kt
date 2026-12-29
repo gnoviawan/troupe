@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.launch
@@ -260,10 +261,10 @@ class TerminalConnection(
     }
 
     /**
-     * Waits [KILL_WAIT_MS] at most for the next socket when this one is gone. False when the host refused, was
+     * Waits [AWAY_AFTER_MS] at most for the next socket when this one is gone. False when the host refused, was
      * not there in that time, or the caller gave up: the request is then taken back and never reaches the wire.
      */
-    internal suspend fun kill(terminalId: String, until: Long = now() + KILL_WAIT_MS): Boolean {
+    internal suspend fun kill(terminalId: String, until: Long = now() + AWAY_AFTER_MS): Boolean {
         val payload = TerminalCodec.payload(TerminalIdPayload.serializer(), TerminalIdPayload(terminalId))
         val command = Command(TerminalRequestType.Kill, payload, newCommandId(), until)
         submit(command)
@@ -279,7 +280,7 @@ class TerminalConnection(
      * new claim and ended with that. It counts as gone only when the host does not list it any more.
      */
     internal suspend fun killLost(projectId: String, terminalId: String): Boolean {
-        val until = now() + KILL_WAIT_MS
+        val until = now() + AWAY_AFTER_MS
         val listed = (listPreserved(projectId, terminalId) as? WsResult.Ok)?.value ?: return false
         val terminal = listed.terminals.firstOrNull { it.id == terminalId } ?: return true
         val session = open(terminalId, terminal.claim ?: return false, terminal.cols, terminal.rows)
@@ -313,15 +314,19 @@ class TerminalConnection(
 
     private suspend fun <T> request(type: TerminalRequestType, payload: JsonElement, reply: KSerializer<T>): WsResult<T> =
         withContext(confined) {
+            if (!hasRoute()) return@withContext WsResult.Failed(RequestFailure.NotConnected)
             val socket = awaitLive(timing.requestMs) ?: return@withContext WsResult.Failed(notLiveFailure())
             val frame = withTimeoutOrNull(timing.requestMs) { socket.send(type, payload).await() }
                 ?: return@withContext WsResult.Failed(RequestFailure.Timeout)
             decode(frame, reply)
         }
 
+    /** Waits for the first word about the route, but no longer than the app itself takes to call a computer away. */
+    private suspend fun hasRoute(): Boolean = withTimeoutOrNull(AWAY_AFTER_MS) { following.first { it != null } } == true
+
     private suspend fun <T> command(type: TerminalRequestType, payload: JsonElement, reply: KSerializer<T>): WsResult<T> {
         val command = withContext(confined) {
-            if (withTimeoutOrNull(timing.requestMs) { following.first { it != null } } != true) return@withContext null
+            if (!hasRoute()) return@withContext null
             Command(type, payload, newCommandId()).also { submit(it) }
         } ?: return WsResult.Failed(RequestFailure.NotConnected)
         return when (val outcome = command.result.await()) {
@@ -706,7 +711,7 @@ class TerminalConnection(
         const val DEFAULT_SCROLLBACK: Int = 10_000
 
         /** As long as a dropped computer may take before the app calls it away. */
-        private const val KILL_WAIT_MS = 30_000L
+        private const val AWAY_AFTER_MS = 30_000L
         private const val UNAUTHORIZED = "UNAUTHORIZED"
         private const val CLOSE_REVOKED = 4001
         private const val CLOSE_ACCESS_CHANGED = 1012
@@ -727,10 +732,11 @@ class TerminalConnection(
 /**
  * The route to follow for a `/ws` connection state: its route once connected, null when it is
  * offline or refused, and no change while it reconnects, so a `/ws` blip leaves an open
- * terminal socket alone.
+ * terminal socket alone. A connection that has not started yet is offline too; that one says
+ * nothing, because the app still looks for a way to the computer.
  */
 fun Flow<ConnectionState>.followedRoute(): Flow<HostRoute?> =
-    transform { state ->
+    dropWhile { it == ConnectionState.Offline }.transform { state ->
         when (state) {
             is ConnectionState.Connected -> emit(state.route)
             ConnectionState.Offline, is ConnectionState.Refused -> emit(null)
