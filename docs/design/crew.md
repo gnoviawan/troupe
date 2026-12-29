@@ -29,6 +29,7 @@ A shop owner reads these pages, not a developer. Every page of Crew, and every p
 | Learned, Changed, Taken back, Changed back, Learned again | saved skill, updated, reverted, restored |
 | Followed a skill, looking up how to do it | used a tool, invoked, loaded, crew_skill_read |
 | give a skill, a copy of their own, From Mia | share, duplicate, transfer, sync |
+| Has it too, switched off, Replace, Keep both, "in place of the old one" | synced, disabled, inactive, conflict, overwrite, merge |
 | Use a skill | insert, run a skill, apply, invoke |
 | only for Board team, used nowhere, Use everywhere | private, scope, visibility, share |
 | "This comes from Board team, which keeps to itself. Keep it and Bima uses it in every chat." | private group, leak, applies globally |
