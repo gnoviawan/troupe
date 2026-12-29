@@ -1,31 +1,64 @@
 package dev.usetroupe.android.feature.chat.work
 
 /** What a shell command is for, where the command itself would be noise: the words while it runs, and its name once it failed. */
-private enum class CommandKind(val running: String, val noun: String, val pattern: Regex) {
-    Git("Running git", "Git", Regex("""^git\b""")),
-    Tests("Running tests", "Tests", Regex("""\b(test|tests|jest|vitest|pytest|spec)\b""")),
-    Lint("Running lint", "Lint", Regex("""\b(lint|biome|eslint|clippy|ktlint|detekt)\b""")),
-    Build("Building", "Build", Regex("""\b(build|compile|assemble\w*|tsc)\b""")),
-    Install("Installing", "Install", Regex("""\b(install|add)\b""")),
-    Other("Running command", "Command", Regex("")),
+private enum class CommandKind(val running: String, val noun: String) {
+    Git("Running git", "Git"),
+    Tests("Running tests", "Tests"),
+    Lint("Running lint", "Lint"),
+    Build("Building", "Build"),
+    Install("Installing", "Install"),
+    Other("Running command", "Command"),
 }
 
-/** Going to a folder first says nothing about the command, and the folder's name can look like one. */
-private val GO_TO_FOLDER = Regex("""^cd\s+("[^"]*"|'[^']*'|\S+?)\s*(&&|;)\s*""")
+/** What a program or a task is called when it does this. Gradle writes its tasks in one word (`testDebugUnitTest`). */
+private val KIND_NAMES = listOf(
+    CommandKind.Tests to Regex("""\b(tests?|jest|vitest|pytest|spec)\b|\btest[A-Z]\w*|\w+Test\b"""),
+    CommandKind.Lint to Regex("""\b(lint|biome|eslint|clippy|ktlint|detekt)\b|\blint[A-Z]\w*"""),
+    CommandKind.Build to Regex("""\b(build|compile|assemble|tsc)\b|\b(build|compile|assemble|bundle)[A-Z]\w*"""),
+    CommandKind.Install to Regex("""\b(install|add)\b"""),
+)
 
-private fun commandKind(command: String): CommandKind {
-    val head = command.trim().lowercase().replaceFirst(GO_TO_FOLDER, "").take(120)
-    return CommandKind.entries.first { it.pattern.containsMatchIn(head) }
-}
+/** Programs that do what their first arguments say. The arguments of any other are files and words to look for. */
+private val RUNNERS = setOf(
+    "bun", "bunx", "npm", "npx", "pnpm", "yarn", "deno", "cargo", "go", "gradle", "gradlew", "mvn", "make", "just", "python", "python3",
+    "uv", "poetry", "pip", "pip3", "dotnet", "docker", "swift", "xcodebuild", "apt", "apt-get", "brew",
+)
+
+/** Programs that start another one. */
+private val WRAPPERS = setOf("time", "sudo", "env", "nohup", "exec", "timeout", "nice")
+
+/** They prepare a command and say nothing about it. */
+private val PREPARING = setOf("cd", "export", "set", "source", ".", "echo", "date", "sleep", "mkdir", "true")
+
+private val BETWEEN_COMMANDS = Regex("""&&|\|\||;|\n""")
+private val BEFORE_A_PROGRAM = Regex("""-.*|\w+=.*|\d+[smh]?""")
+
+/** The kind of each command in a script; what stands behind a pipe only shows the output of the one before it. */
+private fun commandKinds(script: String): List<CommandKind> =
+    script.take(2_000).substringBefore("<<").split(BETWEEN_COMMANDS).mapNotNull { command ->
+        val words = command.substringBefore('|').trim().trimStart('(').split(Regex("""\s+"""))
+            .dropWhile { it in WRAPPERS || BEFORE_A_PROGRAM.matches(it) }
+        val program = words.firstOrNull()?.substringAfterLast('/').orEmpty()
+        if (program.isEmpty() || program in PREPARING) return@mapNotNull null
+        if (program == "git") return@mapNotNull CommandKind.Git
+        val task = if (program in RUNNERS) words.drop(1).filterNot { it.startsWith("-") || '/' in it || '.' in it }.take(3) else emptyList()
+        val name = (listOf(program) + task).joinToString(" ")
+        KIND_NAMES.firstOrNull { (_, names) -> names.containsMatchIn(name) }?.first ?: CommandKind.Other
+    }
 
 /** "Running tests", "Building", else "Running command". */
-fun commandWord(command: String): String = commandKind(command).running
+fun commandWord(command: String): String =
+    (commandKinds(command).firstOrNull { it != CommandKind.Other } ?: CommandKind.Other).running
 
 private const val SHORT_COMMAND = 40
 
-/** "bun run lint failed"; a script or a long command goes by its kind: "Tests failed", "Command failed". */
+/**
+ * "bun run lint failed"; a script or a long command goes by its kind: "Tests failed". A script that does several things
+ * does not say which of them failed, so it is "Command failed".
+ */
 internal fun failedCommandText(command: String): String {
     val line = command.trim()
     val short = line.length <= SHORT_COMMAND && listOf("\n", "&&", ";", "|").none { it in line }
-    return "${if (short) line else commandKind(line).noun} failed"
+    val kind = commandKinds(line).distinct().singleOrNull() ?: CommandKind.Other
+    return "${if (short) line else kind.noun} failed"
 }

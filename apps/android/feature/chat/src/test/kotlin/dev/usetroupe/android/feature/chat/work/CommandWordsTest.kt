@@ -22,6 +22,8 @@ class CommandWordsTest {
         assertEquals("Running git", commandWord("cd ~/code/shop && git status"))
         assertEquals("a folder called build", "Running command", commandWord("cd /srv/shop/build; ls"))
         assertEquals("Running lint", commandWord("cd \"/srv/my build\" && bun run lint"))
+        assertEquals("Running command", commandWord("cd /srv/my\\ build && ls"))
+        assertEquals("Running command", commandWord("cd /srv/shop/build\nls"))
     }
 
     @Test
@@ -30,5 +32,19 @@ class CommandWordsTest {
         assertEquals("Tests failed", failedCommandText("cd /srv/shop && time bun test"))
         assertEquals("Git failed", failedCommandText("git log --oneline --decorate --graph --all --since=yesterday"))
         assertEquals("Command failed", failedCommandText("python3 - <<'PY'\nprint(1)\nPY"))
+    }
+
+    @Test
+    fun aWordInAPathOrASearchIsNotWhatFailed() {
+        val others = listOf(
+            "grep -rn uploadLimit apps/android/app/src/test | head -20",
+            "ps aux | grep test",
+            "cat docs/build.md | grep missing",
+            "curl -s https://add.example.com/x | jq .",
+            "bun run build && bun test src/upload/limits",
+        )
+        others.forEach { assertEquals(it, "Command failed", failedCommandText(it)) }
+        assertEquals("Tests failed", failedCommandText("CI=1 timeout 600 ./gradlew :feature:chat:testDebugUnitTest --continue | tail -20"))
+        assertEquals("Build failed", failedCommandText("cd apps/web && time npx tsc --noEmit"))
     }
 }

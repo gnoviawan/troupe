@@ -19,9 +19,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,6 +49,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.largeText
 import dev.usetroupe.android.core.design.pressFill
 
 /** The status tone (`STATUS_TONE`, `SubagentRow.tsx:28-33`); waiting reads in the warning ink. */
@@ -188,19 +188,10 @@ private const val MAX_AVATARS = 3
 /** A group of more than these opens only by a tap, and then on these many rows. */
 private const val FEW_SUBAGENTS = 5
 
-/** How many rows a tap on "Show 20 more" adds. */
-internal const val SUBAGENTS_PER_PAGE = 20
-
-/** The rows a list shows at [limit]: one row more instead of a button for a single one. */
-internal fun <T> List<T>.firstRows(limit: Int): List<T> = if (size <= limit + 1) this else take(limit)
-
-/** "Show 20 more", "Show 3 more": the button under a list that leaves [hidden] rows out. */
-internal fun moreSubagents(hidden: Int): String = "Show ${minOf(hidden, SUBAGENTS_PER_PAGE)} more"
-
 /**
  * Subagents launched together (`SubagentGroup.tsx`). One subagent is one card. Several get a
- * header with stacked avatars, "{n} subagents", the counts and the span they ran. The list of a few stays
- * open while any runs, then folds and dims to 60%; the header of many says enough until it is tapped.
+ * header with stacked avatars, "{n} subagents", the counts and the span they ran. The list of a few is
+ * open while any runs, then folds and dims to 60%; the header of many says enough. A tap decides otherwise, for good.
  */
 @Composable
 fun SubagentGroup(calls: List<WorkToolCall>, parentTurn: ParentTurn, modifier: Modifier = Modifier) {
@@ -213,17 +204,13 @@ fun SubagentGroup(calls: List<WorkToolCall>, parentTurn: ParentTurn, modifier: M
         SubagentCard(modifier.padding(vertical = 6.dp)) { SubagentRow(rows[0], onOpen = { open(rows[0]) }) }
         return
     }
-    val counts = countSubagents(members.map { it.second })
+    val counts = countSubagents(members.map { it.second }, waiting = rows.count { it.waiting })
     val live = counts.running > 0
-    val few = rows.size <= FEW_SUBAGENTS
-    val key = calls.firstOrNull()?.toolCallId ?: ""
-    var expanded by rememberSaveable(key) { mutableStateOf(live && few) }
-    var openedByReader by rememberSaveable(key) { mutableStateOf(false) }
-    var wasLive by remember { mutableStateOf(live) }
-    LaunchedEffect(live) {
-        if (live && few) expanded = true else if (!live && wasLive && !openedByReader) expanded = false
-        wasLive = live
-    }
+    val first = siblings.firstOrNull() ?: ""
+    // Null until the reader opens or folds it.
+    var choice by rememberSaveable(first) { mutableStateOf<Boolean?>(null) }
+    val expanded = choice ?: (live && rows.size <= FEW_SUBAGENTS)
+    var pages by rememberSubagentPages(first) { SubagentPages(siblings, FEW_SUBAGENTS) }
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
     Column(modifier.fillMaxWidth().padding(vertical = 6.dp).alpha(if (!expanded && !live) 0.6f else 1f)) {
@@ -232,8 +219,9 @@ fun SubagentGroup(calls: List<WorkToolCall>, parentTurn: ParentTurn, modifier: M
                 .fillMaxWidth()
                 .heightIn(min = ChatRowMinHeight)
                 .clickable(role = Role.Button) {
-                    expanded = !expanded
-                    openedByReader = expanded
+                    // A few stay in the order they started in.
+                    if (!expanded) pages = if (rows.size > FEW_SUBAGENTS) SubagentPages.of(rows, FEW_SUBAGENTS) else SubagentPages(siblings, FEW_SUBAGENTS)
+                    choice = !expanded
                 }
                 .semantics(mergeDescendants = true) {
                     stateDescription = if (expanded) "Expanded" else "Collapsed"
@@ -243,33 +231,20 @@ fun SubagentGroup(calls: List<WorkToolCall>, parentTurn: ParentTurn, modifier: M
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Avatars overlap by 8dp, each ringed 2dp in the background (`ring-2 ring-background`). The next one would
-            // cover a status mark, and the counts say it for all of them.
-            Box(Modifier.offset(x = (-2).dp)) {
-                rows.take(MAX_AVATARS).forEachIndexed { index, row ->
-                    Box(
-                        Modifier
-                            .padding(start = (20 * index).dp)
-                            .size(32.dp)
-                            .background(colors.background, TroupeRadii.Full),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        SubagentAvatar(row.status, row.waiting, size = 28.dp, logo = row.agentLogo, mark = false)
-                    }
-                }
-                val extra = rows.size - MAX_AVATARS
-                if (extra > 0) {
-                    Box(
-                        Modifier
-                            .padding(start = (20 * MAX_AVATARS).dp)
-                            .size(32.dp)
-                            .background(colors.background, TroupeRadii.Full)
-                            .padding(2.dp)
-                            .border(1.dp, colors.border, TroupeRadii.Full)
-                            .background(colors.muted, TroupeRadii.Full),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("+$extra", style = type.numeric, color = colors.mutedForeground)
+            // Avatars overlap by 8dp, each ringed 2dp in the background (`ring-2 ring-background`). They wear no status
+            // mark: the next one would cover it, and the counts say it. Large letters need the room for the words.
+            if (!largeText()) {
+                Box(Modifier.offset(x = (-2).dp)) {
+                    rows.take(MAX_AVATARS).forEachIndexed { index, row ->
+                        Box(
+                            Modifier
+                                .padding(start = (20 * index).dp)
+                                .size(32.dp)
+                                .background(colors.background, TroupeRadii.Full),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            SubagentAvatar(row.status, row.waiting, size = 28.dp, logo = row.agentLogo, mark = false)
+                        }
                     }
                 }
             }
@@ -280,56 +255,45 @@ fun SubagentGroup(calls: List<WorkToolCall>, parentTurn: ParentTurn, modifier: M
                         "${rows.size} subagents",
                         style = type.row.copy(fontWeight = FontWeight.Medium),
                         color = colors.foreground,
-                        maxLines = 1,
                         modifier = Modifier.alignByBaseline().padding(end = 12.dp),
                     )
                     subagentSpanMs(members, env.nowMs)?.let {
                         Text(formatStepDuration(it), style = type.numeric, color = colors.mutedForeground, maxLines = 1, modifier = Modifier.alignByBaseline())
                     }
                 }
-                Text(subagentCountParts(counts), style = type.numeric, color = colors.mutedForeground)
+                Text(subagentCountText(counts), style = type.numeric, color = colors.mutedForeground)
             }
             DisclosureChevron(expanded, size = 14.dp, tint = colors.mutedForeground)
         }
         ChatCollapse(expanded) {
             SubagentCard(Modifier.padding(top = 4.dp)) {
-                SubagentRows(rows, few, open)
+                SubagentRows(rows, pages, onMore = { pages = pages.more() }, onOpen = open)
             }
         }
     }
 }
 
-/**
- * The rows of an open group. Many of them come a page at a time, those that run and those that failed first. That order
- * is the one of the moment it opened, so no row moves under a finger when a subagent ends; new ones go to the end.
- */
+/** The rows of an open group, a page at a time. */
 @Composable
-private fun SubagentRows(rows: List<SubagentRowState>, few: Boolean, onOpen: (SubagentRowState) -> Unit) {
-    val places = remember {
-        val first = if (few) rows else rows.sortedBy { SUBAGENT_LIST_ORDER.indexOf(it.status) }
-        first.withIndex().associate { (place, row) -> row.toolCallId to place }
-    }
-    var limit by remember { mutableIntStateOf(FEW_SUBAGENTS) }
-    val shown = rows.sortedBy { places[it.toolCallId] ?: Int.MAX_VALUE }.firstRows(limit)
-    shown.forEach { row -> SubagentRow(row, onOpen = { onOpen(row) }) }
-    val more = rows.size - shown.size
-    if (more > 0) {
+private fun SubagentRows(rows: List<SubagentRowState>, pages: SubagentPages, onMore: () -> Unit, onOpen: (SubagentRowState) -> Unit) {
+    val shown = pages.shown(rows)
+    shown.forEach { row -> key(row.toolCallId) { SubagentRow(row, onOpen = { onOpen(row) }) } }
+    val hidden = rows.size - shown.size
+    if (hidden > 0) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = ChatRowMinHeight)
+                .heightIn(min = 48.dp)
                 .clip(TroupeRadii.LgShape)
-                .clickable(interactionSource = null, indication = null, role = Role.Button) { limit += SUBAGENTS_PER_PAGE }
+                .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onMore)
                 .pressFill()
                 .padding(horizontal = 10.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
-            Text(moreSubagents(more), style = TroupeTheme.typography.control, color = TroupeTheme.colors.secondaryForeground)
+            Text(moreSubagents(hidden), style = TroupeTheme.typography.control, color = TroupeTheme.colors.secondaryForeground)
         }
     }
 }
-
-private val SUBAGENT_LIST_ORDER = listOf(SubagentStatus.Running, SubagentStatus.Failed, SubagentStatus.Stopped, SubagentStatus.Done)
 
 /** `CARD_CLASS`: radius 12, 1dp border, card fill, 4dp padding, 2dp between rows. */
 @Composable
@@ -345,14 +309,14 @@ private fun SubagentCard(modifier: Modifier = Modifier, content: @Composable () 
     ) { content() }
 }
 
-/** "1 working · 2 done": non-zero counts, working and failed in their tone. A line ends only between two counts. */
+/** "1 needs you · 2 working · 5 done" in their tones. A line ends only between two counts. */
 @Composable
-private fun subagentCountParts(counts: SubagentCounts): AnnotatedString {
-    val tones = SUBAGENT_COUNT_ORDER.filter { counts[it] > 0 }.map { it to if (it == SubagentStatus.Done) Color.Unspecified else subagentTone(it) }
+private fun subagentCountText(counts: SubagentCounts): AnnotatedString {
+    val parts = subagentCountParts(counts).map { it to if (it.status == SubagentStatus.Done) Color.Unspecified else subagentTone(it.status, it.waiting) }
     return buildAnnotatedString {
-        tones.forEachIndexed { index, (status, tone) ->
+        parts.forEachIndexed { index, (part, tone) ->
             if (index > 0) append("\u00A0· ")
-            withStyle(SpanStyle(color = tone)) { append("${counts[status]}\u00A0${subagentCountWord(status)}") }
+            withStyle(SpanStyle(color = tone)) { append(part.words.replace(' ', '\u00A0')) }
         }
     }
 }

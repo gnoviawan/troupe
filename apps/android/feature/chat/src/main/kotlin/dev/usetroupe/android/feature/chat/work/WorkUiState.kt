@@ -201,7 +201,8 @@ fun subagentRowState(call: WorkToolCall, status: SubagentStatus, nowMs: Long, ag
         title = record?.title ?: call.title ?: "Subagent",
         status = status,
         waiting = isSubagentWaiting(call, status),
-        detail = listOfNotNull(record?.agentName, record?.detail).joinToString(" · ").ifEmpty { null },
+        // The row wears the agent's logo, so what it does comes before the agent's name.
+        detail = listOfNotNull(record?.detail, record?.agentName).joinToString(" · ").ifEmpty { null },
         detailFailed = record?.detailFailed == true || status == SubagentStatus.Failed,
         elapsedMs = subagentDurationMs(call, status, nowMs),
         canStop = status == SubagentStatus.Running && record?.canStop == true,

@@ -98,6 +98,9 @@ class WorkLogicTest {
     fun countsAndSummaries() {
         val counts = countSubagents(listOf(SubagentStatus.Done, SubagentStatus.Running, SubagentStatus.Done))
         assertEquals("1 working, 2 done", subagentCountSummary(counts))
+        val running = List(3) { SubagentStatus.Running }
+        assertEquals("1 needs you, 2 working", subagentCountSummary(countSubagents(running, waiting = 1)))
+        assertEquals("3 need you", subagentCountSummary(countSubagents(running, waiting = 3)))
         assertEquals(3, counts.total)
         assertEquals("Needs input", subagentStatusWord(SubagentStatus.Running, waiting = true))
         assertEquals("Stopped", subagentStatusWord(SubagentStatus.Stopped))

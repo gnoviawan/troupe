@@ -19,8 +19,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -33,6 +33,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.model.ToolCallStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -44,7 +45,7 @@ import org.robolectric.annotation.GraphicsMode
 /** A turn that used more than a hundred subagents, in the chat and in the Work sheet. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-abstract class ManySubagentsScreenshots(private val look: String, private val dark: Boolean = true) {
+abstract class ManySubagentsScreenshots(private val look: String, private val dark: Boolean = true, private val large: Boolean = false) {
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -106,6 +107,7 @@ abstract class ManySubagentsScreenshots(private val look: String, private val da
         group({ ended }, ParentTurn.Ended)
         shoot("group")
         assertEquals("folded", emptyList<String>(), rows())
+        composeRule.onAllNodes(hasText("+", substring = true), useUnmergedTree = true).assertCountEquals(0)
 
         val counts = composeRule.onNode(hasText("121\u00A0done", substring = true), useUnmergedTree = true)
         val layouts = mutableListOf<TextLayoutResult>()
@@ -114,6 +116,11 @@ abstract class ManySubagentsScreenshots(private val look: String, private val da
         val lines = List(words.lineCount) { words.layoutInput.text.text.substring(words.getLineStart(it), words.getLineEnd(it)).trim() }
         assertEquals("121\u00A0done\u00A0· 16\u00A0failed\u00A0· 1\u00A0stopped", lines.joinToString(" "))
         assertTrue("a line ends between two counts: $lines", lines.dropLast(1).all { it.endsWith("·") })
+        composeRule.onNode(hasText("138 subagents"), useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            layouts.clear()
+            it(layouts)
+        }
+        assertFalse("the name is whole", layouts.single().hasVisualOverflow)
     }
 
     @Test
@@ -150,26 +157,98 @@ abstract class ManySubagentsScreenshots(private val look: String, private val da
     }
 
     @Test
-    fun theWorkSheetGivesEachOneLine() {
+    fun aGroupThatGrowsFoldsWhenThereAreMany() {
+        var calls by mutableStateOf(List(2) { subagent(it, SubagentStatus.Running) })
+        content {
+            CompositionLocalProvider(LocalWorkEnvironment provides ChatWorkUiState(nowMs = WorkFakes.NOW).environment {}) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) { SubagentGroup(calls, ParentTurn.Active) }
+            }
+        }
+        for (size in listOf(2, 5)) {
+            calls = List(size) { subagent(it, SubagentStatus.Running) }
+            composeRule.waitForIdle()
+            assertEquals("a few are open", (1..size).map { "Task $it" }, rows())
+        }
+        for (size in listOf(6, 138)) {
+            calls = List(size) { subagent(it, if (it < size - 3) SubagentStatus.Done else SubagentStatus.Running) }
+            composeRule.waitForIdle()
+            assertEquals("$size are folded", emptyList<String>(), rows())
+        }
+        header().performClick()
+        composeRule.waitForIdle()
+        assertEquals("those that work come first", listOf(136, 137, 138, 1, 2).map { "Task $it" }, rows())
+    }
+
+    @Test
+    fun anOpenGroupComesBackWithItsRows() {
+        var calls by mutableStateOf(ended)
+        val restoring = StateRestorationTester(composeRule)
+        restoring.setContent {
+            TroupeTheme(dark = dark, reducedMotion = true) {
+                CompositionLocalProvider(LocalWorkEnvironment provides ChatWorkUiState(nowMs = WorkFakes.NOW).environment {}) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) { SubagentGroup(calls, ParentTurn.Ended) }
+                }
+            }
+        }
+        header().performClick()
+        composeRule.onNodeWithText("Show 20 more").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val before = rows()
+        assertEquals(25, before.size)
+
+        calls = List(138) { subagent(it, SubagentStatus.Done) }
+        restoring.emulateSavedInstanceStateRestore()
+        assertEquals(before, rows())
+    }
+
+    @Test
+    fun oneThatNeedsAnAnswerIsNamedAndComesFirst() {
+        val calls = List(138) { index ->
+            val call = subagent(index, SubagentStatus.Running)
+            if (index == 99) call.copy(subagent = call.subagent?.copy(activity = SubagentActivity.RequiresAction)) else call
+        }
+        group({ calls }, ParentTurn.Active)
+        shoot("group_needs-you")
+        composeRule.onNodeWithContentDescription("138 subagents: 1 needs you, 137 working").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Task 100", rows().first())
+    }
+
+    @Test
+    fun theWorkSheetKeepsEachRowShort() {
         val long = "Checked the upload route, the bucket and the limits, and wrote down each caller with the header it sends and the answer it gets back."
-        val state = ChatWorkUiState(
+        fun state(ninth: SubagentStatus) = ChatWorkUiState(
             nowMs = WorkFakes.NOW,
             subagents = List(138) {
-                SubagentRowState("s$it", "Task ${it + 1}", if (it == 9) SubagentStatus.Running else SubagentStatus.Done, detail = if (it == 9) "7 tools · Running tests" else long, elapsedMs = 52_000)
+                val (status, detail) = when (it) {
+                    9 -> ninth to "7 tools · Running tests"
+                    100 -> SubagentStatus.Failed to "Rate limited"
+                    else -> SubagentStatus.Done to long
+                }
+                SubagentRowState("s$it", "Task ${it + 1}", status, detail = detail, elapsedMs = 52_000)
             },
         )
-        content { ChatWorkScreen(state, onEvent = {}, initialSheet = WorkTab.Subagents) {} }
+        var shown by mutableStateOf(state(SubagentStatus.Running))
+        content { ChatWorkScreen(shown, onEvent = {}, initialSheet = WorkTab.Subagents) {} }
         shoot("sheet")
 
-        val lines = composeRule.onAllNodes(hasText(long, substring = true), useUnmergedTree = true)
-        lines.assertCountEquals(SUBAGENTS_PER_PAGE - 1)
-        val layouts = mutableListOf<TextLayoutResult>()
-        lines[0].performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        assertEquals(1, layouts.single().lineCount)
+        fun titles() = composeRule.onAllNodes(hasText("Task ", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
+            .map { it.config[SemanticsProperties.Text].first().text }
+        val first = listOf(10, 101) + (1..9) + (11..19)
+        assertEquals("the one that works, the failed one, then the others", first.map { "Task $it" }, titles())
 
-        composeRule.onAllNodesWithText("Task 21", substring = true).assertCountEquals(0)
+        val layouts = mutableListOf<TextLayoutResult>()
+        composeRule.onAllNodes(hasText(long, substring = true), useUnmergedTree = true)[0]
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(if (large) 2 else 1, layouts.single().lineCount)
+
+        shown = state(SubagentStatus.Done)
+        composeRule.waitForIdle()
+        assertEquals("one ended, and no row moves", first.map { "Task $it" }, titles())
+
         composeRule.onNodeWithText("Show 20 more").performScrollTo().performClick()
-        composeRule.onNodeWithText("Task 21", substring = true).assertExists()
+        composeRule.waitForIdle()
+        assertEquals(2 * SUBAGENTS_PER_PAGE, titles().size)
     }
 }
 
@@ -183,4 +262,7 @@ class ManySubagentsLightTest : ManySubagentsScreenshots("light", dark = false)
 class ManySubagentsSmallTest : ManySubagentsScreenshots("small")
 
 @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi", fontScale = 2f)
-class ManySubagentsLargeTextTest : ManySubagentsScreenshots("large-text")
+class ManySubagentsLargeTextTest : ManySubagentsScreenshots("large-text", large = true)
+
+@Config(sdk = [34], qualifiers = "w360dp-h640dp-xhdpi", fontScale = 2f)
+class ManySubagentsSmallLargeTextTest : ManySubagentsScreenshots("small_large-text", large = true)
