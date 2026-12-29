@@ -37,6 +37,7 @@ import dev.usetroupe.android.core.data.domain.OlderResult
 import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.PlaceResult
 import dev.usetroupe.android.core.data.domain.Project
+import dev.usetroupe.android.core.data.domain.ProjectIcon
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.PromptState
@@ -164,6 +165,9 @@ interface HostWorkspace {
 
     /** The uncommitted changes of a project's path or a chat's worktree; null when there is nothing to say. */
     fun changesIn(folder: String): StateFlow<GitDiffStat?> = MutableStateFlow(null)
+
+    /** The icon of a project, null while it has none; asked for while somebody looks. */
+    fun projectIcon(project: ProjectId): StateFlow<ProjectIcon?> = MutableStateFlow(null)
 
     /** The computer has no list to keep pins and the archive in until Troupe was opened on it once. */
     val noLayoutYet: StateFlow<Boolean> get() = MutableStateFlow(false)
@@ -436,6 +440,8 @@ class DomainWorkspace(
     override val chatDetails: StateFlow<Map<SessionId, ChatDetail>> get() = domain.chatDetails.details
 
     override fun changesIn(folder: String): StateFlow<GitDiffStat?> = domain.changes.of(folder)
+
+    override fun projectIcon(project: ProjectId): StateFlow<ProjectIcon?> = domain.icons.of(project)
 
     override val noLayoutYet: StateFlow<Boolean> get() = domain.chats.noLayoutYet
     override val newerLayout: StateFlow<Boolean> get() = domain.chats.newerLayout

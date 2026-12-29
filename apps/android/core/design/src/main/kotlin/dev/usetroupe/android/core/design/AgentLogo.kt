@@ -1,6 +1,7 @@
 package dev.usetroupe.android.core.design
 
 import android.content.Context
+import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -135,7 +136,7 @@ fun parseAgentBrand(
 private val FORBIDDEN = Regex("<\\s*(style|image|a|foreignObject|script)\\b|<!DOCTYPE|<!ENTITY", RegexOption.IGNORE_CASE)
 
 /** Largest SVG text drawn; a logo is a few kilobytes. */
-private const val MAX_SVG_CHARS = 64 * 1024
+internal const val MAX_SVG_CHARS = 64 * 1024
 
 /**
  * Host or user SVG text, or null when it is not one plain `<svg>`. The web strips forbidden
@@ -188,22 +189,31 @@ fun AgentLogo(
 ) {
     val context = LocalContext.current
     val dark = TroupeTheme.colors.isDark
-    val resolved = remember(spec, context) { AgentLogoCatalog.get(context).resolve(spec) }
-    val svg = remember(resolved, dark, tint) {
-        resolved?.let { (text, brand) ->
-            runCatching {
-                SVG.getFromString(paint(text, brand, dark, tint.copy(alpha = 1f))).scalable()
-            }.getOrNull()
-        }
+    val ink = tint.copy(alpha = 1f)
+    val logo = remember(spec, dark, ink, context) {
+        val key = Triple(spec, dark, ink)
+        readLogos[key] ?: readLogo(context, spec, dark, ink).also { readLogos.put(key, it) }
     }
-    if (resolved == null || svg == null) {
+    val svg = logo.svg
+    if (svg == null) {
         placeholder()
         return
     }
-    val tinted = resolved.second == null && resolved.first.contains(CURRENT_COLOR, ignoreCase = true)
-    Canvas(modifier.size(size).alpha(if (tinted) tint.alpha else 1f)) {
+    Canvas(modifier.size(size).alpha(if (logo.tinted) tint.alpha else 1f)) {
         drawIntoCanvas { canvas ->
             svg.renderToCanvas(canvas.nativeCanvas, RenderOptions().viewPort(0f, 0f, this.size.width, this.size.height))
         }
     }
+}
+
+/** A logo ready to draw; [svg] is null when there is none or it cannot be read. */
+private class ReadLogo(val svg: SVG?, val tinted: Boolean)
+
+/** Every row of a chat list has a logo, and a list has few agents: each one is read once. Only the main thread asks. */
+private val readLogos = LruCache<Triple<AgentLogoSpec, Boolean, Color>, ReadLogo>(32)
+
+private fun readLogo(context: Context, spec: AgentLogoSpec, dark: Boolean, ink: Color): ReadLogo {
+    val (text, brand) = AgentLogoCatalog.get(context).resolve(spec) ?: return ReadLogo(null, tinted = false)
+    val svg = runCatching { SVG.getFromString(paint(text, brand, dark, ink)).scalable() }.getOrNull()
+    return ReadLogo(svg, tinted = brand == null && text.contains(CURRENT_COLOR, ignoreCase = true))
 }

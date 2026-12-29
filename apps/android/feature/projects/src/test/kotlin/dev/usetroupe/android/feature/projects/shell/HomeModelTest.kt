@@ -107,9 +107,9 @@ class HomeModelTest {
     fun anOlderComputerSaysOnlyTheState() {
         val home = build(HomeSamples.input(details = emptyMap()))
         assertTrue(home.groups().flatMap { it.chats }.none { it.card != null || it.row.note != null })
-        assertEquals("Clean up the build cache, Needs you, troupe-web, now", home.chat("cache").row.label)
-        assertEquals("Rate limit the upload route, Working, api-server, rate-limit, 6m", home.chat("rate").row.label)
-        assertEquals("Billing webhook retries, Failed, unread, billing-api, 22m", home.chat("hooks").row.label)
+        assertEquals("Clean up the build cache, Needs you, Claude Code, troupe-web, now", home.chat("cache").row.label)
+        assertEquals("Rate limit the upload route, Working, Codex, api-server, rate-limit, 6m", home.chat("rate").row.label)
+        assertEquals("Billing webhook retries, Failed, unread, Claude Code, billing-api, 22m", home.chat("hooks").row.label)
     }
 
     @Test
@@ -121,7 +121,7 @@ class HomeModelTest {
 
         val read = build(only(chat("a", minute), failed))
         assertEquals(mapOf(HomeGroupKind.Today to listOf("a")), read.ids())
-        assertEquals("a, Failed, troupe-web, Usage limit, resets 18:40, 1m", read.chat("a").row.label)
+        assertEquals("a, Failed, Claude Code, troupe-web, Usage limit, resets 18:40, 1m", read.chat("a").row.label)
 
         val goesOn = build(only(chat("a", minute, RowStatus.Working, unread = true), failed))
         assertEquals(mapOf(HomeGroupKind.Working to listOf("a")), goesOn.ids())

@@ -12,6 +12,7 @@ import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
+import dev.usetroupe.android.core.design.ProjectLooks
 import dev.usetroupe.android.core.design.againWithPhoneClock
 import dev.usetroupe.android.core.model.ChatTurnEnd
 import dev.usetroupe.android.core.model.ProjectId
@@ -252,6 +253,11 @@ class ShellViewModel(
      * an older search; its rows follow while it shows ([init]).
      */
     val search: StateFlow<SearchUi> = found.asStateFlow()
+
+    /** How the projects of the shown computer look in a list. */
+    val projectLooks: StateFlow<ProjectLooks> = sessions.workspace.map(::looksOf).stateIn(viewModelScope, SharingStarted.Eagerly, looksOf(sessions.workspace.value))
+
+    private fun looksOf(workspace: HostWorkspace?): ProjectLooks = workspace?.let(::HostProjectLooks) ?: ProjectLooks.Plain
 
     /** The uncommitted lines of each project that has chats and some lines, by its id. The computer reads them while this is collected. */
     val projectChanges: StateFlow<Map<String, DiffStat>> = sessions.workspace.flatMapLatest { ws ->

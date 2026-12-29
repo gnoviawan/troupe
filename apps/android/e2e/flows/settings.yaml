@@ -18,6 +18,7 @@ appId: ${APP_ID}
     visible: "alpha-app.*"
     timeout: 10000
 - assertVisible: "beta-service.*"
+- waitForAnimationToEnd
 - takeScreenshot: settings-projects
 - tapOn: "alpha-app.*"
 - extendedWaitUntil:

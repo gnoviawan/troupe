@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.HeaderAction
+import dev.usetroupe.android.core.design.ProjectTile
 import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.RowTile
 import dev.usetroupe.android.core.design.SectionLabel
@@ -208,7 +209,7 @@ private fun Choices(onChats: Boolean, state: ShellUiState, changes: Map<String, 
             SheetRow(
                 title = project.name,
                 subtitle = (counts.byProject[project.id] ?: ChatCounts()).words(),
-                leading = { RowTile { Text(project.letter, style = TroupeTheme.typography.control, color = TroupeTheme.colors.secondaryForeground) } },
+                leading = { ProjectTile(project.id, project.name) },
                 value = changes[project.id]?.words(),
                 selected = if (onChats) state.filter == filter else project.isCurrent,
                 onLongClick = if (state.canWrite) ({ onEvent(ShellEvent.OpenProjectActions(project.id)) }) else null,

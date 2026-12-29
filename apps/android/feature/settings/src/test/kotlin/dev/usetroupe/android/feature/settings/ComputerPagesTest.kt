@@ -5,10 +5,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -18,6 +24,9 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.usetroupe.android.core.design.LocalProjectLooks
+import dev.usetroupe.android.core.design.ProjectLook
+import dev.usetroupe.android.core.design.ProjectLooks
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.settings.projects.ProjectRename
 import dev.usetroupe.android.feature.settings.projects.ProjectScreen
@@ -31,6 +40,7 @@ import dev.usetroupe.android.feature.settings.skills.SkillsList
 import dev.usetroupe.android.feature.settings.skills.SkillsScreen
 import dev.usetroupe.android.feature.settings.skills.SkillsUiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -73,11 +83,11 @@ class ComputerPagesTest {
 
     private fun draw(dark: Boolean = true, textScale: Float = 1f, content: @Composable () -> Unit) {
         composeRule.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, textScale)) {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, textScale), LocalProjectLooks provides SomeIcons) {
                 TroupeTheme(dark = dark, reducedMotion = true, content = content)
             }
         }
-        composeRule.waitForIdle()
+        SomeIcons.drawn(composeRule)
     }
 
     private fun shot(name: String) = composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
@@ -96,6 +106,13 @@ class ComputerPagesTest {
         composeRule.onNodeWithText("Default").assertExists()
         composeRule.onNodeWithText("/home/octo/work/billing-api").performClick()
         assertEquals(listOf("p-api"), opened)
+    }
+
+    @Test
+    fun aProjectWithAnIconShowsItAndOneWithoutItsLetter() {
+        draw { ProjectsScreen(ProjectsUiState(studio, projects), onBack = {}, onOpen = {}, onAskForAccess = {}) }
+        assertTrue(SomeIcons.on(composeRule.onNode(hasText("troupe-web") and hasClickAction())) > 1_000)
+        assertEquals(0, SomeIcons.on(composeRule.onNode(hasText("billing-api") and hasClickAction())))
     }
 
     @Test
@@ -227,5 +244,30 @@ class ComputerPagesTest {
     fun skillsAtTwiceTheTextSize() {
         skillsPage(textScale = 2f)
         shot("s-skills_200_dark")
+    }
+}
+
+/** An icon for one project; the others have their letter, one in the colour somebody picked. */
+private object SomeIcons : ProjectLooks {
+    val ORANGE = Color(0xFFFF6600)
+
+    @Composable
+    override fun of(projectId: String) = when (projectId) {
+        "p-web" -> ProjectLook(
+            "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='#ff6600'/><circle cx='16' cy='16' r='7' fill='#fff'/></svg>",
+        )
+        "p-api" -> ProjectLook(color = "green")
+        else -> ProjectLook()
+    }
+
+    /** It is drawn off the main thread. */
+    fun drawn(rule: ComposeTestRule) = repeat(3) {
+        rule.waitForIdle()
+        Thread.sleep(100)
+    }
+
+    fun on(row: SemanticsNodeInteraction): Int {
+        val pixels = row.captureToImage().toPixelMap()
+        return (0 until pixels.height).sumOf { y -> (0 until pixels.width).count { x -> pixels[x, y] == ORANGE } }
     }
 }
