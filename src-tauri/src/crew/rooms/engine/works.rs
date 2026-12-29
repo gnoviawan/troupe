@@ -20,7 +20,7 @@ use super::{log_turn, now, target, RoomsEngine, Scope, ROUND};
 use crate::crew::post::is_paused;
 use crate::crew::rooms::model::{chat_turn_id, is_engine_turn, End, Turn, TurnState, OWN_HOP_CAP};
 use crate::crew::rooms::sink::{EndedWork, How};
-use crate::crew::rooms::works::{LastLook, TurnEnd, Work, WorkError};
+use crate::crew::rooms::works::{LastLook, Telling, TurnEnd, Work, WorkError};
 use crate::crew::rooms::{installed, text, watch};
 use crate::crew::store::now_ms;
 use crate::crew::CrewState;
@@ -52,20 +52,37 @@ impl RoomsEngine {
     /// Tells the job that goes on in the chat of `ended` how that turn ended.
     /// `false` when it cannot be told yet: the chat still works on it.
     pub(super) fn job_hears(&self, ended: &EndedWork) -> Result<bool, WorkError> {
+        let Some(is_its) = self.job_takes(ended)? else {
+            return Ok(false);
+        };
+        if !is_its && ended.held_back {
+            // The job was over before it heard of it.
+            let how = match ended.how {
+                How::Cancelled => TurnEnd::Stopped,
+                How::Done | How::Failed | How::MoveFailed => TurnEnd::Finished,
+            };
+            self.tell(&ended.chat, &ended.root, Telling::OfTheTurn, how);
+        }
+        Ok(true)
+    }
+
+    /// [`Self::job_hears`]. Answers whether `ended` was the business of a job;
+    /// `None` when that is not known yet.
+    fn job_takes(&self, ended: &EndedWork) -> Result<Option<bool>, WorkError> {
         let EndedWork { chat, root, .. } = ended;
         let works = self.store.open_works()?;
         let mut works = works.iter().filter(|work| work.chat_id == *chat);
         let Some(work) = works.find(|work| work.is_running() || work.is_asking()) else {
-            return Ok(true);
+            return Ok(Some(false));
         };
         // What a sub-agent reports belongs to the same turn.
         if self.sink.open_root(chat).as_ref() == Some(root) || has_helpers(self, chat) {
-            return Ok(false);
+            return Ok(None);
         }
         let mut is_round = work.open_round.as_ref() == Some(root);
         if let Some(round) = work.open_round.as_ref().filter(|_| !is_round) {
             if !ended.by_person {
-                return Ok(true);
+                return Ok(Some(false));
             }
             let row = self.turn_of(chat, round)?;
             match row.map(|row| row.state) {
@@ -73,21 +90,22 @@ impl RoomsEngine {
                 // about the round.
                 Some(TurnState::Queued) => self.take_round_back(work)?,
                 Some(TurnState::Running) if self.sink.open_root(chat).as_ref() != Some(round) => {
-                    return Ok(false);
+                    return Ok(None);
                 }
-                _ => return Ok(true),
+                _ => return Ok(Some(false)),
             }
         } else if work.is_running() && work.ended_turn.as_ref() == Some(root) {
             // It went on after its end was told, and is over again.
             self.work_goes_on(&work.id, root)?;
             is_round = work.last_turn() == root;
         }
-        if is_round || ended.by_person {
-            let row = self.turn_of(chat, root)?;
-            let how = self.how_it_ended(Some(ended.how), row.as_ref())?;
-            self.work_turn_over(chat, root, ended.by_person, how)?;
+        if !is_round && !ended.by_person {
+            return Ok(Some(false));
         }
-        Ok(true)
+        let row = self.turn_of(chat, root)?;
+        let how = self.how_it_ended(Some(ended.how), row.as_ref())?;
+        let heard = self.work_turn_over(chat, root, ended.by_person, how)?;
+        Ok(Some(heard.is_some()))
     }
 
     /// How a turn of a job ended: as its chat said, or without that as its
@@ -135,7 +153,7 @@ impl RoomsEngine {
                 ROUND
             }))
         });
-        look_in.min()
+        look_in.chain(self.send_pushes()).min()
     }
 
     fn follow_job(&self, crew: &CrewState, work: &Work) -> Result<Duration, WorkError> {
@@ -263,6 +281,8 @@ impl RoomsEngine {
         let Some(before) = self.last_row(crew, work)? else {
             log::warn!("[crew-rooms] what work {} goes on with is gone", work.id);
             self.close_work(&work.id, CrewWorkWhy::ChatGone)?;
+            let (chat, turn) = (&work.chat_id, work.newest_turn());
+            self.tell(chat, turn, Telling::Over, TurnEnd::Finished);
             return Ok(());
         };
         if self.store.is_capped(&before.request_id)? {

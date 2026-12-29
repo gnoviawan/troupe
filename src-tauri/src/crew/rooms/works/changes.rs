@@ -5,7 +5,7 @@
 use troupe_protocol::ws::{CrewWorkAnswer, CrewWorkPhase, CrewWorkState, CrewWorkWhy};
 
 use super::told::{hear, Heard, Seat, Told, WorkRefused};
-use super::{send_works, TurnEnd, Work, ROUNDS_TO_PICK, UNANSWERED_MS};
+use super::{send_works, Telling, TurnEnd, Work, ROUNDS_TO_PICK, UNANSWERED_MS};
 use crate::crew::rooms::model::RoomError;
 use crate::crew::rooms::store::Works;
 use crate::crew::rooms::RoomsEngine;
@@ -123,6 +123,8 @@ impl RoomsEngine {
     /// message of a person began it, which also answers what the member asked.
     /// Whoever stops the answer to a message in between stops only that, and
     /// what the member asked is still open.
+    ///
+    /// The person hears here what the job made of the turn, and nowhere else.
     pub fn work_turn_over(
         &self,
         chat: &str,
@@ -130,7 +132,8 @@ impl RoomsEngine {
         is_by_person: bool,
         how: TurnEnd,
     ) -> Result<Option<Work>, WorkError> {
-        self.change_work(Works::Chat(chat), |works, now| {
+        let mut telling = Telling::Later;
+        let work = self.change_work(Works::Chat(chat), |works, now| {
             let at = works
                 .iter()
                 .position(|work| match &work.open_round {
@@ -143,18 +146,27 @@ impl RoomsEngine {
                 let is_its_own = work.open_round.is_some() || work.turn_id == turn;
                 let how = match how {
                     TurnEnd::Stopped if work.is_asking() && work.wish.is_none() => {
+                        telling = Telling::OfTheTurn;
                         return Ok(Some(at));
                     }
                     TurnEnd::Stopped if !is_its_own => TurnEnd::Finished,
                     how => how,
                 };
-                if how != TurnEnd::NeedsYou {
+                let is_over = how != TurnEnd::NeedsYou;
+                if is_over {
                     work.ended_turn = Some(turn.to_string());
                 }
-                work.turn_over(how, now);
+                let of_it = work.turn_over(how, now);
+                if is_over {
+                    telling = of_it;
+                }
             }
             Ok(at)
-        })
+        })?;
+        if work.is_some() {
+            self.tell(chat, turn, telling, how);
+        }
+        Ok(work)
     }
 
     /// Between two rounds the job `id` learns `how`, which no turn of its chat
@@ -164,13 +176,18 @@ impl RoomsEngine {
         id: &str,
         how: TurnEnd,
     ) -> Result<(), WorkError> {
-        self.change_work(Works::OfWork(id), |works, now| {
+        let mut telling = Telling::Later;
+        let work = self.change_work(Works::OfWork(id), |works, now| {
             let at = position(works, id)?;
             if works[at].is_running() && works[at].open_round.is_none() {
-                works[at].turn_over(how, now);
+                telling = works[at].turn_over(how, now);
             }
             Ok(Some(at))
         })?;
+        // No turn ended here that has news of its own.
+        if let Some(work) = work.filter(|_| telling != Telling::OfTheTurn) {
+            self.tell(&work.chat_id, work.newest_turn(), telling, how);
+        }
         Ok(())
     }
 
@@ -350,6 +367,10 @@ impl RoomsEngine {
                 work.rounds,
                 work.rounds_max
             );
+        }
+        // Whether a group is unread goes by its jobs too.
+        if changed.iter().any(|work| work.group_id.is_some()) {
+            self.groups_changed();
         }
         let changed: Vec<String> = changed.into_iter().map(|work| work.id).collect();
         send_works(self.relay(), self.store(), &changed, Vec::new());

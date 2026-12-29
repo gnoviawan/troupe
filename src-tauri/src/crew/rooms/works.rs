@@ -26,7 +26,7 @@ mod opened;
 mod proofs;
 mod told;
 pub use changes::{Press, WorkError};
-pub use decide::{counts_after, decide, Step, TurnEnd};
+pub use decide::{counts_after, decide, Step, Telling, TurnEnd};
 pub(super) use opened::Opened;
 pub(super) use proofs::{Judged, Look};
 pub(super) use told::find;
@@ -174,6 +174,14 @@ impl Work {
         self.round_turns.last().unwrap_or(&self.turn_id)
     }
 
+    /// The turn that the person hears of when the job itself has news.
+    #[must_use]
+    pub fn newest_turn(&self) -> &str {
+        self.ended_turn
+            .as_deref()
+            .unwrap_or_else(|| self.last_turn())
+    }
+
     /// Time at work until `now`.
     #[must_use]
     pub fn worked(&self, now: u64) -> u64 {
@@ -254,11 +262,24 @@ impl Work {
         }
     }
 
-    /// A turn of the chat ended as `how`: what [`decide`] says happens.
-    pub fn turn_over(&mut self, how: TurnEnd, now: u64) {
+    /// Whether the job hears of the end of the work `root` of its chat, and says
+    /// what follows. `is_by_person` as in [`RoomsEngine::work_turn_over`].
+    ///
+    /// [`RoomsEngine::work_turn_over`]: super::RoomsEngine::work_turn_over
+    #[must_use]
+    pub fn hears_of(&self, root: &str, is_by_person: bool) -> bool {
+        let is_its = |turn: &Option<String>| turn.as_deref() == Some(root);
+        is_its(&self.open_round)
+            || (self.is_running() && self.open_round.is_none() && is_its(&self.ended_turn))
+            || (is_by_person && (self.is_running() || self.is_asking()))
+    }
+
+    /// A turn of the chat ended as `how`: what [`decide`] says happens. Answers
+    /// what the person hears of it.
+    pub fn turn_over(&mut self, how: TurnEnd, now: u64) -> Telling {
         let step = decide(self, how, now);
         if step == Step::Stay {
-            return;
+            return step.telling();
         }
         self.counts = counts_after(self, how);
         if self.last_look == LastLook::Due && !matches!(step, Step::Again { .. } | Step::LastLook) {
@@ -294,6 +315,7 @@ impl Work {
             }
             Step::End(why) => self.end(why, now),
         }
+        step.telling()
     }
 
     pub fn end(&mut self, why: CrewWorkWhy, now: u64) {

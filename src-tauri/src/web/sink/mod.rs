@@ -301,9 +301,7 @@ impl WsRelaySink {
             fs_watches: crate::web::fs_watcher::FsWatchHub::default(),
             watches: Arc::new(crate::web::watch::WatchHub::new()),
             ledger: Arc::new(crate::web::command_ledger::CommandLedger::new(
-                std::time::Duration::from_secs(
-                    crate::web::config::DEFAULT_RECEIPT_RETENTION_SECS,
-                ),
+                std::time::Duration::from_secs(crate::web::config::DEFAULT_RECEIPT_RETENTION_SECS),
             )),
             presence: Arc::new(crate::web::presence::PresenceRegistry::new()),
             chat_reads: crate::web::chat_reads::ChatReads::default(),
@@ -566,7 +564,10 @@ impl WsRelaySink {
         if self.turn_watermark.is_restored(session_id) {
             return Ok(());
         }
-        match persistence.completed_turn_ids_async(session_id.to_string()).await {
+        match persistence
+            .completed_turn_ids_async(session_id.to_string())
+            .await
+        {
             Ok(turn_ids) => {
                 self.turn_watermark.restore_completed(session_id, turn_ids);
                 self.turn_watermark.mark_restored(session_id);
@@ -637,9 +638,12 @@ pub fn fan_out<P: Serialize>(
         }
     };
     // What a crew member does for a group is told in the group, so only what
-    // waits for the user is pushed from its chat there.
+    // waits for the user is pushed from its chat there. A job that it goes on
+    // with by itself tells of all its rounds once.
     let is_told_elsewhere = type_ == crate::acp::events::EVENT_PROMPT_COMPLETE
-        && sid.is_some_and(crate::crew::is_place_chat);
+        && sid.is_some_and(|sid| {
+            crate::crew::is_place_chat(sid) || crate::crew::rooms::tells_later(sid)
+        });
     if crate::web::push::events::is_push_agent_event(type_)
         && crate::web::push::events::has_listeners()
         && !is_told_elsewhere
@@ -648,12 +652,7 @@ pub fn fan_out<P: Serialize>(
         let state_dir = relay.and_then(WsRelaySink::push_state_dir);
         crate::web::push::events::agent(sid, type_, &payload, state_dir, || {
             sid.and_then(|session_id| {
-                let saved = || {
-                    relay
-                        .and_then(WsRelaySink::persistence)
-                        .and_then(|persistence| persistence.metadata(session_id).ok())
-                        .and_then(|metadata| metadata.title)
-                };
+                let saved = || relay.and_then(|relay| relay.saved_title(session_id));
                 crate::crew::place_title(session_id).or_else(saved)
             })
         });

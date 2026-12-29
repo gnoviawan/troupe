@@ -16,6 +16,12 @@ use super::{Result, RoomStore};
 /// as [`said_rev`].
 const SAID: &str = "kind = 'turn' AND ((state = 'done' AND text IS NOT NULL) OR state = 'failed')";
 
+/// The turns of which a person hears later: their member goes on with a job in
+/// that chat by itself. The end of the job, or that it stands still, is one
+/// thing to read for all of them.
+const TOLD_LATER: &str = "EXISTS (SELECT 1 FROM work WHERE work.chat_id = entry.chat_id
+     AND work.state IN ('working', 'waiting'))";
+
 /// How far a group was read, and up to where there is something to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ReadMark {
@@ -40,7 +46,8 @@ impl RoomStore {
         let db = self.db.lock();
         let said_rev = db
             .prepare_cached(&format!(
-                "SELECT COALESCE(MAX(posted_rev), 0) FROM entry WHERE group_id = ?1 AND {SAID}"
+                "SELECT COALESCE(MAX(posted_rev), 0) FROM entry
+                 WHERE group_id = ?1 AND {SAID} AND NOT {TOLD_LATER}"
             ))?
             .query_row(params![group], |row| row.get(0))?;
         Ok(ReadMark {

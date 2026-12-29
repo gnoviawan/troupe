@@ -17,6 +17,8 @@ use parking_lot::Mutex;
 use serde_json::Value;
 use tokio::sync::oneshot;
 
+mod for_jobs;
+
 use super::engine::RoomsEngine;
 use super::live::Live;
 use super::model::{is_engine_turn, turn_of_chat_turn};
@@ -60,6 +62,8 @@ pub(super) struct EndedWork {
     pub(super) followed: bool,
     /// The job that goes on in the chat heard of it.
     pub(super) heard: bool,
+    /// The person did not hear of it: the job says when.
+    pub(super) held_back: bool,
 }
 
 /// Work of a group's chat that no turn of the group waits for.
@@ -114,6 +118,8 @@ struct Work {
     by_person: bool,
     /// See [`EndedWork::followed`].
     followed: bool,
+    /// See [`EndedWork::held_back`], for this turn of it.
+    held_back: Option<(String, bool)>,
     /// Its next turn is cancelled at once.
     stopping: bool,
     waiter: Option<oneshot::Sender<Over>>,
@@ -136,6 +142,7 @@ impl Work {
             stage: Stage::Runs,
             by_person: false,
             followed: false,
+            held_back: None,
             stopping: false,
             waiter: None,
             late: None,
@@ -188,6 +195,7 @@ impl Work {
             by_person: self.by_person,
             followed: std::mem::take(&mut self.followed),
             heard: false,
+            held_back: self.held_back.take().is_some_and(|(_, is)| is),
         })
     }
 }
