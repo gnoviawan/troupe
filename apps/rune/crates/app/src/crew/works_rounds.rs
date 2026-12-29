@@ -4,11 +4,13 @@
 //! is. What a person wrote between two rounds is never folded away.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::mem::discriminant;
 use std::rc::Rc;
 
 use model::acp::types::{ChatMessage, Role};
 use model::crew_posts;
-use model::crew_rooms::{Item, Reading, Room, Turn};
+use model::crew_rooms::{Cause, Item, Reading, Room, Turn};
 use model::crew_works as works;
 use rune::{El, el, icon, text};
 use theme::Tokens;
@@ -17,10 +19,13 @@ use troupe_protocol::ws::CrewWork;
 use ui::chat::folds::Folds;
 
 use super::group_runs;
+use super::handoffs::own_room;
 use super::remembered::has_turn;
+use super::routine_parts::held;
 use super::works_card::{Card, MARK};
 use super::works_group::Spot;
 use crate::State;
+use crate::ids::now_ms;
 
 fn key(id: &str) -> String {
     format!("crew-work-earlier-{id}")
@@ -50,14 +55,33 @@ fn folded<'a>(s: &State, works: impl Iterator<Item = &'a CrewWork>) -> BTreeSet<
     closed.flat_map(works::earlier).map(String::as_str).collect()
 }
 
-/// What gives the cards of jobs, and the talk under them, another height.
-pub(super) fn shapes(s: &State) -> String {
-    let open = |id: &str| s.session.chat.reader.is_tool_open(&key(id));
-    let shape = |work: &CrewWork| {
-        let (halt, rounds) = ((work.state, work.why, work.parts.len()), works::earlier(work).len());
-        format!("{} {halt:?} {rounds} {}\n", work.id, open(&work.id))
-    };
-    s.crew_ui.works.list.all().iter().map(shape).collect()
+/// What gives the cards of a teammate's chat, and the talk under them, another height.
+pub(super) fn chat_shape(s: &State, chat: &str) -> String {
+    let group = Spot::chat(s, chat).group();
+    shape(s, |work| work.chat_id == chat && work.group_id.as_deref() == group)
+}
+
+/// The same in the conversations of groups. Code can have two side by side, so all of them count.
+pub(super) fn group_shape(s: &State) -> String {
+    shape(s, |work| work.group_id.is_some())
+}
+
+/// One number for all of it, since every drawing asks.
+fn shape(s: &State, here: impl Fn(&CrewWork) -> bool) -> String {
+    let ui = &s.crew_ui.works;
+    let now = now_ms() as i64;
+    let mut out = DefaultHasher::new();
+    for work in ui.list.all().iter().filter(|work| here(work)) {
+        // Whatever the host changes in a job gives it another `rev`.
+        (&work.id, work.rev, s.session.chat.reader.is_tool_open(&key(&work.id))).hash(&mut out);
+        (ui.trouble(work, ""), s.works_locked(), held(s, &work.member_id, now)).hash(&mut out);
+        let room = work.group_id.clone().unwrap_or_else(|| own_room(&work.member_id));
+        let turns = s.crew_ui.rooms.group(&room).into_iter().flat_map(|room| room.room.turns());
+        for asked in turns.filter(|turn| turn.cause == Cause::Handoff) {
+            (&asked.id, discriminant(&asked.state)).hash(&mut out);
+        }
+    }
+    format!("{:x}", out.finish())
 }
 
 /// The rounds in a chat whose messages are `shown`.

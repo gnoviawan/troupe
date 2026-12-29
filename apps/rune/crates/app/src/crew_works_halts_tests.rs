@@ -4,7 +4,7 @@
 use client::ws::Output;
 use rune::Runtime;
 use serde_json::{Value, json};
-use troupe_protocol::ws::{CrewWorkPhase, DeviceAccess, WsWatchName};
+use troupe_protocol::ws::{CrewWorkPhase, DeviceAccess, WsError, WsWatchName};
 
 use crate::crew::{until_at_end, until_at_work, until_fourth, until_job, until_still};
 use crate::crew_groups_tests::{as_read, live, says, tells, update};
@@ -280,6 +280,33 @@ fn the_row_that_opens_the_rounds_stays_under_the_finger() {
             let moved = rect(&rt, EARLIER)[1] - before;
             assert!(moved.abs() < 1.0, "{moved} at {size:?}, open: {open}");
         }
+    }
+}
+
+/// What stands under the card goes with it at once, also when only a line comes over the buttons.
+#[test]
+fn a_press_that_failed_moves_the_talk_in_one_step() {
+    let under = |rt: &Runtime<State>| {
+        let (card, last) = (rect(rt, CARD), rect(rt, "crew-said-b3"));
+        [card[3], last[1] - card[1] - card[3]]
+    };
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(crew::until_limit_scene, size);
+        rest(&mut rt);
+        let before = under(&rt);
+        tap(&mut rt, GO);
+        let call = asked(&rt.state)[0].0;
+        let error = WsError { code: "BUSY".into(), message: String::new(), details: None };
+        rt.update_if(|s, _| {
+            s.apply(Output::Reply { call, result: Err(error) });
+            true
+        });
+        rt.frame(0.0);
+        let first = under(&rt);
+        rest(&mut rt);
+        let last = under(&rt);
+        assert!(last[0] > before[0], "the card says what became of the press at {size:?}");
+        assert!((first[0] - last[0]).abs() < 0.5 && (first[1] - last[1]).abs() < 0.5, "{first:?}, then {last:?} at {size:?}");
     }
 }
 
