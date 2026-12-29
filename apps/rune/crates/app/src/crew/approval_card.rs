@@ -6,7 +6,7 @@
 
 use model::crew_request_words::{Missing, RuleWords, Words, room_words};
 use model::crew_requests::{Act, ApprovalRequest, READ_ONLY_COPY, RequestState, Support};
-use rune::{El, col, el, icon, row, text};
+use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::type_::sans;

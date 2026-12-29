@@ -319,6 +319,13 @@ fn a_page_in_a_narrow_pane_has_the_margins_of_a_phone() {
     rt.settle_all();
     let (pane, show) = (info(&rt, "crew-activity-body").rect, info(&rt, "crew-activity-filters-scroll").rect);
     assert!(show[0] + show[2] <= pane[0] + pane[2] - 15.0, "{show:?} in {pane:?}");
+    // What waits has the whole line, and its button stands under that.
+    let drawn = rt.elements();
+    let asks = |e: &&rune::ElementInfo| !e.exiting && e.label.as_deref().is_some_and(|label| label.starts_with("Look: "));
+    let look = drawn.iter().find(asks).expect("something waits");
+    let title = look.label.as_deref().and_then(|label| label.strip_prefix("Look: "));
+    let title = drawn.iter().find(|e| !e.exiting && e.text.as_deref() == title).expect("what waits").rect;
+    assert!(title[1] + title[3] <= look.rect[1], "{title:?} over {:?}", look.rect);
 }
 
 /// Crew's page on a window tall enough to show all of it.
