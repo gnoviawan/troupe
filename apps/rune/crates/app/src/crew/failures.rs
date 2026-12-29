@@ -134,12 +134,19 @@ impl State {
         }
     }
 
-    /// The failure's own button: the accounts in Settings, or what the teammate thinks with.
-    pub(crate) fn fix_member_failure(&mut self, member: &str, failure: Failure) {
+    /// The failure's own button, which has the key `button`: the accounts in Settings, another AI
+    /// for this chat, or what the teammate thinks with.
+    pub(crate) fn fix_member_failure(&mut self, member: &str, chat: &str, failure: Failure, button: String) {
         match failure {
             Failure::SignedOut => self.open_settings(Some(crate::settings_accounts::PAGE)),
+            Failure::AiLimit | Failure::SignedOutElsewhere => self.pick_another_ai(chat, button),
             _ => self.open_member_brain(member),
         }
+    }
+
+    /// Whether this device offers that button. One that only looks picks no AI.
+    pub(crate) fn offers_fix(&self, failure: Failure) -> bool {
+        !matches!(failure, Failure::AiLimit | Failure::SignedOutElsewhere) || self.groups_locked().is_none()
     }
 }
 

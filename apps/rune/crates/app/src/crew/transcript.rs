@@ -44,7 +44,7 @@ pub fn view(
 ) -> El {
     let look = Look { t, phone };
     // Work that is only to read is opened to see how it went, so nothing of it is left out.
-    let read = s.crew.only_to_read(session);
+    let read = s.only_reads(session);
     let all = read || s.crew.detailed;
     let hooks = super::group_transcript::hooks(s, t, session, look.prose());
     let crew: Vec<&CrewMemberView> = s.crew.members.iter().collect();
@@ -93,6 +93,7 @@ pub fn view(
     // The last message of the run that is left out.
     let mut folded: Option<usize> = None;
     let mut marks = Marks::of(s, look, session);
+    let mut went_on = super::another_ai_view::WentOn::of(s, session);
     let busy = s.session.chat.acp.sessions.get(session).is_some_and(model::acp::types::Session::turn_busy);
     let question = s.session.chat.acp.pending_questions.values().any(|q| q.session_id == session) || s.crew_question(session).is_some();
     // What stands under the last message: what it handed off, what goes on, and what was noted.
@@ -128,6 +129,7 @@ pub fn view(
             over = (n, next_tool - with.len());
         }
         content = content.children(card.map(|i| asked(s, look, member, session, i, true)));
+        content = content.children(went_on.before(look, &member.name, &message.id));
         theirs = message.role != Role::User && folded.is_none();
         let mut handed_off = None;
         match message.role {
@@ -269,7 +271,7 @@ pub fn view(
         content = content.children(marks.before(tool_at(first), None)).child(steps_alone(s, look, member, session, &later));
         theirs = true;
     }
-    content = content.children(noted);
+    content = content.children(noted).children(went_on.last(look, &member.name));
     // Nothing is being worked on while the card or a question waits for the user.
     if busy && !waiting && !question {
         content = content.child(working(s, look, member, session, now_in, theirs));
@@ -560,7 +562,7 @@ fn tool_steps(s: &State, look: Look, member: &CrewMemberView, session: &str, too
     let c = &look.t.colors;
     let first = tools.first()?;
     let key = format!("crew-steps-{session}-{}", ui::chat::timeline::tool_id(first));
-    let open = s.crew.detailed || s.session.chat.reader.is_tool_open(&key) != s.crew.only_to_read(session);
+    let open = s.crew.detailed || s.session.chat.reader.is_tool_open(&key) != s.only_reads(session);
     let count = if tools.len() == 1 { "1 step".to_owned() } else { format!("{} steps", tools.len()) };
     let time = took.filter(|ms| *ms >= 1000).map(|ms| format!(" · {}", model::crew_room_words::duration(ms)));
     let fold = (!s.crew.detailed).then(|| {

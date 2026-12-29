@@ -29,14 +29,24 @@ impl State {
         }
     }
 
-    /// The chat that had the work of this one before it, and takes no new work now. The host lists
-    /// a teammate's chats in the order they began.
-    fn earlier_apart(&self, chat: &str) -> Option<Seat<'_>> {
-        let here = self.apart(chat)?;
+    /// The chat that had the work or the talk of this one before it, and takes nothing new now. The
+    /// host lists a teammate's chats in the order they began.
+    fn earlier_chat(&self, chat: &str) -> Option<Seat<'_>> {
+        let here = self.crew.seat(chat)?;
         let member = here.member?;
-        let same = |seat: &Seat<'_>| seat.place == here.place && seat.member.is_some_and(|m| m.id == member.id);
+        let of = match here.place {
+            Place::Personal => Place::Earlier,
+            Place::Group(_) => return None,
+            place => place,
+        };
+        let same = |seat: &Seat<'_>| seat.place == of && seat.member.is_some_and(|m| m.id == member.id);
         let before = self.crew.seats().filter(same).take_while(|seat| seat.chat != chat);
         before.filter(|seat| seat.ended).last()
+    }
+
+    /// This chat, when it is apart from a teammate's own or was that one before.
+    fn beside_own(&self, chat: &str) -> Option<Seat<'_>> {
+        self.apart(chat).or_else(|| self.crew.seat(chat).filter(|seat| seat.place == Place::Earlier))
     }
 
     /// Close a chat that lies over Code, and show what it was opened over.
@@ -70,7 +80,7 @@ fn open_own(t: &'static Tokens, chat: &str, member: &CrewMemberView, phone: bool
 /// The way back in the bar of Crew's page. Nothing opens somebody who left: a phone has its Back
 /// for that, and a desktop gets one here.
 pub(super) fn way_back(s: &State, t: &'static Tokens, chat: &str, phone: bool) -> Option<El> {
-    if let Some(member) = s.apart(chat)?.member {
+    if let Some(member) = s.beside_own(chat)?.member {
         return Some(open_own(t, chat, member, phone));
     }
     // A page that was opened from Code has "Back to Code" in its bar already.
@@ -78,14 +88,14 @@ pub(super) fn way_back(s: &State, t: &'static Tokens, chat: &str, phone: bool) -
     here.then(|| button(t, chat, s.leave_crew_page_words().to_owned(), false).on_press(|s: &mut State| s.leave_crew_page()))
 }
 
-/// What stands over the talk of a chat apart: its bar in Code, then the way to the older chat.
+/// What stands over the talk of a chat apart: its bar in Code, then the way to the older chat. A
+/// teammate's own chat has only the second.
 /// A window of the chat alone opens nothing else, so it has neither.
 pub(crate) fn top(s: &State, t: &'static Tokens, chat: &str, phone: bool) -> Vec<El> {
     if s.route != Route::Workspace {
         return Vec::new();
     }
-    let Some(seat) = s.apart(chat) else { return Vec::new() };
-    let bar = (s.crew.mode == WorkspaceMode::Code).then(|| in_code(s, t, &seat, phone));
+    let bar = s.beside_own(chat).filter(|_| s.crew.mode == WorkspaceMode::Code).map(|seat| in_code(s, t, &seat, phone));
     bar.into_iter().chain(earlier(s, t, chat, phone)).collect()
 }
 
@@ -121,9 +131,13 @@ fn in_code(s: &State, t: &'static Tokens, seat: &Seat<'_>, phone: bool) -> El {
 
 /// "Earlier work for teammates": a quiet line that opens the chat this one took over from.
 fn earlier(s: &State, t: &'static Tokens, chat: &str, phone: bool) -> Option<El> {
-    let seat = s.earlier_apart(chat)?;
+    let seat = s.earlier_chat(chat)?;
     let c = &t.colors;
-    let words = if seat.place == Place::Initiative { "Earlier ideas" } else { "Earlier work for teammates" };
+    let words = match seat.place {
+        Place::Initiative => "Earlier ideas",
+        Place::Earlier => "Earlier chat",
+        _ => "Earlier work for teammates",
+    };
     let to = seat.chat.to_owned();
     let line = row()
         .key("crew-apart-earlier")

@@ -12,6 +12,8 @@ pub use address_scenes::{
     chat_failed_scene, chat_opening_scene, chat_paused_scene, from_code_scene, new_hire_opening_scene, people_empty_scene,
     people_menu_scene, routine_chat_closed_scene, routine_chat_scene, settings_list_scene, steps_menu_scene,
 };
+mod another_ai;
+mod another_ai_view;
 mod apart;
 pub(crate) use apart::dock as apart_dock;
 mod apart_bar;

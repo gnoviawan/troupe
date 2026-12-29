@@ -1568,6 +1568,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_activity_poll(tx);
     changed |= state.crew_work_way_tick(tx);
     changed |= state.crew_intro_tick();
+    changed |= state.crew_other_ai_tick();
     changed |= state.crew_approvals_tick(now, tx);
     state.crew_approval_settings_tick();
     changed |= state.crew_apps_tick();

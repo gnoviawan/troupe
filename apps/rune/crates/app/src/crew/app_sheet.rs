@@ -34,6 +34,7 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, phone: bool, window: (f32, f3
     crate::mcp_install_view::install_dialog(s, t, phone, window.1, layer);
     super::rule_sheet::layer(s, t, phone.then_some(window.0), layer);
     super::skill_sheet::layer(s, t, phone.then_some(window), layer);
+    super::another_ai_view::layer(s, t, phone.then_some(window), layer);
 }
 
 fn sheet_section(t: &Tokens, key: &str) -> El {

@@ -49,6 +49,8 @@ pub struct Ui {
     pub(crate) skill_work: super::skill_calls::SkillWork,
     /// The jobs they go on with until they are done.
     pub(crate) works: super::works::WorksUi,
+    /// Who goes on with another AI.
+    pub(crate) other_ai: super::another_ai::OtherAi,
     /// The member change the host took a moment ago, while About says so.
     pub(crate) saved: Option<super::about_saved::Saved>,
     /// What is in the folder of the member whose About page is open.
@@ -114,6 +116,8 @@ pub struct Ui {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Call {
     Open(String, u64),
+    /// A teammate goes on with another AI, by the chat they go on from.
+    GoOn(String),
     Collapse(bool),
     Settings(super::approval_settings::SettingsCall),
     Save {
@@ -174,6 +178,7 @@ impl State {
         }
         self.drop_gone_routines(&before);
         self.crew_groups_watched();
+        self.other_ai_watched(&before);
         // The link closed on a hire and the crew has them now: it landed.
         let landed = self.crew_ui.editor.as_ref().filter(|e| e.id.is_none() && !e.saving).and_then(|e| e.sent.clone());
         if let Some(id) = landed.filter(|id| self.crew.members.iter().any(|m| m.id == *id)) {
@@ -538,6 +543,10 @@ impl State {
             }
             Call::Work(id) => {
                 self.crew_work_reply(id, result);
+                return;
+            }
+            Call::GoOn(from) => {
+                self.crew_go_on_reply(from, result);
                 return;
             }
             Call::Approval(approval) => {

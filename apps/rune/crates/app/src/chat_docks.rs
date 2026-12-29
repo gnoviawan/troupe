@@ -36,7 +36,7 @@ pub(crate) fn bottom(s: &State, t: &'static Tokens, session_id: &str, place: Pla
         let picks = &s.session.chat.reader.picks;
         let id = &q.question_id;
         ("question-dock", vec![ui::chat::approvals::question_card(t, q, picks.of(id), picks.other_of(id), picks.is_minimized(id), phone, lenses(), asker(s, session_id))])
-    } else if s.crew.only_to_read(session_id) {
+    } else if s.only_reads(session_id) {
         // The user reads a teammate's work here, and the host takes no words for it.
         ("work-dock", crate::crew::apart_dock(s, t, session_id, phone))
     } else {

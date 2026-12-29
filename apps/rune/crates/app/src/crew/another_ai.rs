@@ -1,0 +1,400 @@
+//! A teammate goes on with another AI in the chat on screen: from the notice that their AI is used
+//! up, or from Brain. The computer opens a new chat for that and says which one (`crew_member_open_chat`
+//! with `goOn`). Nothing on screen changes until that one is here: then it takes the place of the old
+//! one, with the draft and what waited, and the message that got no answer goes out once more.
+//!
+//! A second press, another device and a lost answer all end in the same chat. Only the press that
+//! changed it sends the message again.
+
+use std::collections::BTreeMap;
+
+use model::acp::queries::{last_own_user_prompt, opens_turn};
+use model::acp::types::{Role, SessionStatus};
+use model::crew::{CrewMemberView, MemberChat};
+use model::crew_places::Place;
+use model::crew_requests::APPROVE_NOT_ALLOWED;
+use model::workspace::{Event as WorkspaceEvent, Tab};
+use serde_json::{Value, json};
+use troupe_protocol::ws::{WsError, WsRequestType};
+use ui::composer::field;
+use ui::overlay::ToastKind;
+
+use super::about::brain_agent;
+use super::members::Call;
+use crate::State;
+use crate::composer::Host;
+use crate::composer_drafts::add_below;
+use crate::new_chat::QuickView;
+use crate::sync::{CLOSED, Pending};
+
+const OLDER: &str = "Your computer has an older Troupe. Update it, and they can go on with another AI here.";
+
+/// The computer was asked and has not answered.
+struct Going {
+    member: String,
+    agent: String,
+    /// What they thought with before.
+    brain: Value,
+    /// The last message got no answer.
+    again: bool,
+    /// The press was in the chat's own notice, which also has the place for a reason.
+    in_notice: bool,
+    /// The link closed on the answer.
+    lost: bool,
+}
+
+/// `to` is their chat now. `from` stays on screen until it is read.
+struct Over {
+    member: String,
+    from: String,
+    to: String,
+    agent: String,
+    again: bool,
+}
+
+/// The way back to what somebody thought with.
+struct Back {
+    toast: u64,
+    member: String,
+    /// What was picked in its place.
+    agent: String,
+    brain: Value,
+}
+
+#[derive(Default)]
+pub(crate) struct OtherAi {
+    /// The chat whose list of AIs is open, and the button it hangs on.
+    pub(super) open: Option<(String, String)>,
+    /// By the chat they go on from.
+    going: BTreeMap<String, Going>,
+    over: Vec<Over>,
+    /// Why a chat stayed with its AI.
+    refused: Option<(String, String)>,
+    back: Vec<Back>,
+}
+
+impl OtherAi {
+    pub(crate) fn relink(&mut self) {
+        self.open = None;
+        for going in self.going.values_mut() {
+            going.lost = true;
+        }
+    }
+}
+
+impl State {
+    /// Whether the teammate of this chat can go on with another AI in it, from this device.
+    pub(super) fn takes_another_ai(&self, chat: &str) -> bool {
+        let own = self.crew.seat(chat).is_some_and(|seat| seat.member.is_some() && seat.is_personal());
+        own && self.crew.takes_another_ai && self.groups_locked().is_none()
+    }
+
+    /// Whether they are on their way from this chat to another one.
+    pub(crate) fn goes_on_elsewhere(&self, chat: &str) -> bool {
+        let ui = &self.crew_ui.other_ai;
+        ui.going.get(chat).is_some_and(|going| !going.lost) || ui.over.iter().any(|over| over.from == chat)
+    }
+
+    /// The AI they go on with, on that way.
+    pub(crate) fn goes_on_with(&self, chat: &str) -> Option<String> {
+        let ui = &self.crew_ui.other_ai;
+        let going = ui.going.get(chat).filter(|going| !going.lost).map(|going| &going.agent);
+        let agent = going.or_else(|| ui.over.iter().find(|over| over.from == chat).map(|over| &over.agent))?;
+        Some(self.ai_name(agent))
+    }
+
+    /// Why this chat stayed with its AI after a press.
+    pub(crate) fn another_ai_refused(&self, chat: &str) -> Option<&str> {
+        self.crew_ui.other_ai.refused.as_ref().filter(|(of, _)| of == chat).map(|(_, why)| why.as_str())
+    }
+
+    /// Whether the person can only read this chat. One that is on its way to another still counts as
+    /// the teammate's own.
+    pub(crate) fn only_reads(&self, chat: &str) -> bool {
+        self.crew.only_to_read(chat) && !self.goes_on_elsewhere(chat)
+    }
+
+    /// An AI by the name its user knows.
+    pub(super) fn ai_name(&self, id: &str) -> String {
+        let listed = self.session.composer.agents.iter().find(|agent| agent.id == id);
+        let name = model::setup::agents::crew_name(id, listed.map_or("", |agent| agent.name.as_str()));
+        if name.is_empty() { "another AI".to_owned() } else { name }
+    }
+
+    /// "Pick another AI", the button `anchor` of a chat's notice: the list of them there, or Brain
+    /// where this chat cannot change.
+    pub(crate) fn pick_another_ai(&mut self, chat: &str, anchor: String) {
+        if !self.takes_another_ai(chat) {
+            if let Some(id) = self.crew_member_for_chat(chat).map(|m| m.id.clone()) {
+                self.open_member_brain(&id);
+            }
+            return;
+        }
+        self.read_agents();
+        let agents: Vec<String> = self.session.composer.agents.iter().map(|agent| agent.id.clone()).collect();
+        for agent in agents {
+            self.sign_in_read(&agent);
+        }
+        self.crew_ui.other_ai.open = Some((chat.to_owned(), anchor));
+    }
+
+    /// The teammate goes on with `agent`, in this chat and in every other one.
+    pub(super) fn go_on_with(&mut self, chat: &str, agent: &str, in_notice: bool) {
+        self.crew_ui.other_ai.open = None;
+        if !self.takes_another_ai(chat) || self.goes_on_elsewhere(chat) {
+            return;
+        }
+        let Some(member) = self.crew.seat(chat).and_then(|seat| seat.member) else { return };
+        let going = Going {
+            member: member.id.clone(),
+            agent: agent.to_owned(),
+            brain: member.rest.get("brain").cloned().unwrap_or(Value::Null),
+            again: self.is_unanswered(chat),
+            in_notice,
+            lost: false,
+        };
+        log::info!("[crew] a teammate goes on with another AI");
+        let payload = json!({ "memberId": going.member, "goOn": { "agentId": agent, "insteadOf": chat } });
+        let ui = &mut self.crew_ui.other_ai;
+        ui.refused = None;
+        ui.going.insert(chat.to_owned(), going);
+        self.call(WsRequestType::CrewMemberOpenChat, payload, Pending::Crew(Call::GoOn(chat.to_owned())));
+    }
+
+    /// Whether the last words of the person in this chat got no whole answer. None of a turn that the
+    /// computer began: that one goes on by itself.
+    fn is_unanswered(&self, chat: &str) -> bool {
+        let acp = &self.session.chat.acp;
+        let (Some(_), Some(session)) = (self.last_user_blocks(chat), acp.sessions.get(chat)) else { return false };
+        let failed = session.last_error.as_ref().and_then(Option::as_deref).is_some_and(|error| !error.is_empty());
+        let mut after = acp.messages.get(chat).into_iter().flatten().rev().take_while(|message| !opens_turn(message));
+        failed || session.turn_busy() || session.status == SessionStatus::Error || after.all(|message| message.role == Role::User)
+    }
+
+    pub(super) fn crew_go_on_reply(&mut self, from: &str, result: Result<Option<Value>, WsError>) {
+        if !self.crew_ui.other_ai.going.contains_key(from) {
+            return;
+        }
+        match result {
+            Ok(answer) => {
+                let answer = answer.unwrap_or_default();
+                match answer["chatId"].as_str() {
+                    // An older host does not know what was asked, and names the chat there is.
+                    Some(to) if to != from => self.went_over(from, to, answer["changed"].as_bool().unwrap_or(false)),
+                    Some(_) => self.stays_with_its_ai(from, OLDER.to_owned()),
+                    None => self.stays_with_its_ai(from, "Something went wrong. Try again.".to_owned()),
+                }
+            }
+            Err(error) if error.code == CLOSED => {
+                log::warn!("[crew] going on with another AI unanswered: the link closed");
+                let Some(going) = self.crew_ui.other_ai.going.get_mut(from) else { return };
+                going.lost = true;
+                self.tell_refused(from, "Your computer did not answer. If nothing changes here soon, try again.".to_owned());
+            }
+            Err(error) => {
+                log::warn!("[crew] a teammate stays with their AI: {}", error.code);
+                let Some(going) = self.crew_ui.other_ai.going.get(from) else { return };
+                let (name, ai) = (self.crew_name(&going.member), self.ai_name(&going.agent));
+                let why = match error.code.as_str() {
+                    "CREW_MEMBER_BUSY" => format!("{name} is still at work here. Press Stop or wait, then pick {ai} again."),
+                    "CREW_CHAT_FAILED" => format!("{ai} did not start. Try again, or pick another one."),
+                    "not_found" => format!("{ai} is not on your computer any more. Pick another one."),
+                    APPROVE_NOT_ALLOWED => format!("With {ai}, {name} would ask you less. Pick it on a device that can approve."),
+                    _ => super::refusals::lasting(&error, "change", &name).unwrap_or_else(|| "Something went wrong. Try again.".to_owned()),
+                };
+                self.stays_with_its_ai(from, why);
+            }
+        }
+    }
+
+    fn stays_with_its_ai(&mut self, chat: &str, why: String) {
+        self.tell_refused(chat, why);
+        self.crew_ui.other_ai.going.remove(chat);
+    }
+
+    /// Says why, in the notice that was pressed. Brain has none.
+    fn tell_refused(&mut self, chat: &str, why: String) {
+        let Some(going) = self.crew_ui.other_ai.going.get(chat) else { return };
+        if going.in_notice {
+            self.crew_ui.other_ai.refused = Some((chat.to_owned(), why));
+        } else {
+            let title = format!("{} did not change here", self.crew_name(&going.member));
+            self.toast_error(&title, &why);
+        }
+    }
+
+    /// The computer has the teammate in another chat now, after a press here. `changed`: this press
+    /// did it, as far as anybody knows.
+    fn went_over(&mut self, from: &str, to: &str, changed: bool) {
+        let ui = &mut self.crew_ui.other_ai;
+        let Some(Going { member, agent, brain, again, .. }) = ui.going.remove(from) else { return };
+        ui.refused = None;
+        if changed && brain["agentId"].as_str() != Some(agent.as_str()) {
+            let title = format!("{} thinks with {} now, in every chat.", self.crew_name(&member), self.ai_name(&agent));
+            let toast = self.toasts.push(self.now, ToastKind::Message, title, None);
+            self.toasts.action(toast, "Undo");
+            self.crew_ui.other_ai.back.push(Back { toast, member: member.clone(), agent: agent.clone(), brain });
+        }
+        self.take_over(Over { member, from: from.to_owned(), to: to.to_owned(), agent, again: again && changed });
+    }
+
+    /// A toast's button was pressed; it does something here when the toast is one of these.
+    pub(crate) fn run_brain_undo(&mut self, toast: u64) {
+        let Some(at) = self.crew_ui.other_ai.back.iter().position(|back| back.toast == toast) else { return };
+        if self.crew.read_only || self.crew_ui.mutation_pending {
+            self.toast_error("Not changed back", "Another change is being saved. Try again in a moment.");
+            return;
+        }
+        let Back { member, agent, brain, .. } = self.crew_ui.other_ai.back.remove(at);
+        self.toasts.dismiss(toast);
+        let now = self.crew.members.iter().find(|m| m.id == member);
+        if now.is_some_and(|m| brain_agent(m) == agent) {
+            self.set_member_field(&member, "brain", brain);
+        } else {
+            self.toast_error("Not changed back", "What they think with was changed since.");
+        }
+    }
+
+    /// The crew as the computer has it now came in. `before` is what stood here. A chat that is not a
+    /// teammate's own any more gives way to the one that is, whoever changed it.
+    pub(super) fn other_ai_watched(&mut self, before: &[CrewMemberView]) {
+        let members = &self.crew.members;
+        let chat_of = |id: &str| members.iter().find(|m| m.id == id).map(|m| m.chat_id.clone());
+        let ui = &mut self.crew_ui.other_ai;
+        ui.going.retain(|_, going| chat_of(&going.member).is_some());
+        // An answer that is lost can be read from the crew. One that still comes says more.
+        let landed = ui.going.iter().filter(|(_, going)| going.lost).filter_map(|(from, going)| {
+            let to = chat_of(&going.member).flatten().filter(|to| to != from)?;
+            Some((from.clone(), to))
+        });
+        for (from, to) in landed.collect::<Vec<_>>() {
+            self.went_over(&from, &to, true);
+        }
+        let mut left = Vec::new();
+        for m in self.crew.members.iter().filter(|_| self.crew.takes_another_ai) {
+            let Some(to) = &m.chat_id else { continue };
+            let was = before.iter().find(|old| old.id == m.id).and_then(|old| old.chat_id.as_deref()).filter(|was| was != to);
+            let was = was.filter(|was| self.left_something(was));
+            // A link that was away saw no change.
+            let earlier = self.crew.chats_of(&m.id).filter(|seat| seat.place == Place::Earlier && self.waits_in(seat.chat));
+            let theirs = was.into_iter().chain(earlier.map(|seat| seat.chat));
+            for from in theirs.filter(|chat| !self.crew_ui.other_ai.going.contains_key(*chat)) {
+                left.push((m.id.clone(), brain_agent(m).to_owned(), from.to_owned(), to.clone()));
+            }
+        }
+        for (member, agent, from, to) in left {
+            self.take_over(Over { member, from, to, agent, again: false });
+        }
+        // A link that dropped ended the read.
+        let unread = self.crew_ui.other_ai.over.iter().map(|over| over.to.clone());
+        for to in unread.collect::<Vec<_>>() {
+            self.read_new_chat(&to);
+        }
+    }
+
+    /// Whether words of the person wait in this chat, typed or queued.
+    fn waits_in(&self, chat: &str) -> bool {
+        let typed = self.draft(&Host::Chat(chat.to_owned())).is_some_and(|draft| !draft.edit.text.is_empty() || !draft.attachments.is_empty());
+        typed || self.session.chat.acp.prompt_queues.get(chat).is_some_and(|queue| !queue.is_empty())
+    }
+
+    /// Whether the person has something in a chat that was a teammate's own until now, or sees it.
+    fn left_something(&self, chat: &str) -> bool {
+        let shown = matches!(&self.crew.member_chat, MemberChat::Open { chat_id, .. } if chat_id == chat);
+        self.waits_in(chat) || shown || self.has_tab(chat)
+    }
+
+    /// Whether a tab of the project on screen holds this chat. One that is only read is in none.
+    fn has_tab(&self, chat: &str) -> bool {
+        let is_it = |tab: &Tab| matches!(tab, Tab::AgentChat { session_id, .. } if session_id == chat);
+        model::workspace::leaves(self.session.workspace.root()).into_iter().any(|leaf| leaf.tabs.iter().any(is_it))
+    }
+
+    fn read_new_chat(&mut self, chat: &str) {
+        let read = self.session.chat.loaded.contains(chat) || self.session.chat.restore.error(chat).is_some();
+        if !read && !self.session.chat.acp.history_opening(chat) {
+            self.restore_chat(chat);
+        }
+    }
+
+    fn take_over(&mut self, over: Over) {
+        if self.crew_ui.other_ai.over.iter().any(|known| known.from == over.from) {
+            return;
+        }
+        // The new chat has no row in the chat list yet that names its AI.
+        self.session.composer.namespaces.insert(over.to.clone(), format!("config:{}", over.agent));
+        if !over.again {
+            // What waited goes out as soon as the new chat is open.
+            self.session.chat.acp.move_prompt_queue(&over.from, &over.to);
+        }
+        self.read_new_chat(&over.to);
+        self.crew_ui.other_ai.over.push(over);
+        self.crew_other_ai_tick();
+    }
+
+    /// Puts a new chat in the place of the old one, once it is read.
+    pub(crate) fn crew_other_ai_tick(&mut self) -> bool {
+        let chats = &self.session.chat;
+        let is_here = |to: &str| chats.loaded.contains(to) && !chats.acp.history_opening(to) || chats.restore.error(to).is_some();
+        let here: Vec<Over> = self.crew_ui.other_ai.over.extract_if(.., |over| is_here(&over.to)).collect();
+        let changed = !here.is_empty();
+        for over in here {
+            self.put_in_place(&over);
+        }
+        changed
+    }
+
+    fn put_in_place(&mut self, over: &Over) {
+        let Over { member, from, to, again, .. } = over;
+        log::info!("[crew] the chat {to} takes the place of {from}");
+        if let MemberChat::Open { chat_id, .. } = &mut self.crew.member_chat
+            && chat_id == from
+        {
+            chat_id.clone_from(to);
+        }
+        if matches!(&self.new_chat.quick, Some(QuickView::Chat(chat)) if chat == from) {
+            self.new_chat.quick = Some(QuickView::Chat(to.clone()));
+        }
+        if self.has_tab(from) {
+            self.session.workspace.step(WorkspaceEvent::RemapAgentChatSession(from.clone(), to.clone(), None));
+        }
+        self.move_session_temps(from, to);
+        self.session.composer.replaced.insert(from.clone(), to.clone());
+        self.move_draft(from, to);
+        // Another device can have been first.
+        let said = self.session.chat.acp.messages.get(to).and_then(|messages| last_own_user_prompt(messages));
+        let said = said.is_some_and(|message| !self.not_typed(to, &message.id));
+        if *again && !said && !self.send_unanswered(from, to) {
+            let title = format!("{} did not get your last message again", self.crew_name(member));
+            self.toast_error(&title, "It is still in the chat. Send it once more.");
+        }
+        self.session.chat.acp.move_prompt_queue(from, to);
+    }
+
+    fn send_unanswered(&mut self, from: &str, to: &str) -> bool {
+        let open = self.session.chat.acp.sessions.get(to).is_some_and(|chat| !matches!(chat.status, SessionStatus::Closed | SessionStatus::Error));
+        open && self.send_last_turn_of(from, to)
+    }
+
+    /// What is typed and attached in `from`, now in `to`, under what is there.
+    fn move_draft(&mut self, from: &str, to: &str) {
+        let Some(old) = self.session.composer.drafts.get_mut(&Host::Chat(from.to_owned())) else { return };
+        let (edit, attachments) = (std::mem::take(&mut old.edit), std::mem::take(&mut old.attachments));
+        if edit.text.is_empty() && attachments.is_empty() {
+            return;
+        }
+        let host = Host::Chat(to.to_owned());
+        let draft = self.draft_mut(&host);
+        if draft.edit.text.is_empty() {
+            draft.edit = edit;
+        } else {
+            add_below(&mut draft.edit, &field::doc_of(&edit).display_text());
+        }
+        draft.attachments.extend(attachments);
+        self.composer_changed(&host);
+    }
+}
+
+#[cfg(test)]
+#[path = "another_ai_tests.rs"]
+mod tests;

@@ -57,7 +57,8 @@ pub enum Next {
     /// `target`: the id of the Account the primary button switches to.
     Switch { lead: Option<&'static str>, menu: Option<Menu>, primary: String, primary_icon: bool, target: String },
     /// No Account has room: Add account (when the host takes writes) and Continue when it resets.
-    NoRoom { add_account: bool, resume: bool },
+    /// `passed`: that time is over.
+    NoRoom { add_account: bool, resume: bool, passed: bool },
     /// Nothing more than the scheduled continue.
     None,
 }
@@ -72,8 +73,10 @@ pub struct LimitDock {
     /// "Continues at 14:05", with Cancel ("Cancelling…" while it runs).
     pub scheduled: Option<(String, bool)>,
     pub next: Next,
-    /// In a teammate's chat, the teammate's name: they can also get another AI.
+    /// In a teammate's chat, the teammate's name.
     pub teammate: Option<String>,
+    /// The teammate can also get another AI.
+    pub pick_ai: bool,
     pub phone: bool,
 }
 
@@ -192,7 +195,7 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
             }
             primary = Some(b.build(t).key(format!("{}-switch", spec.key)).on_press(press(on, LimitAct::Switch(target.clone()))));
         }
-        Next::NoRoom { add_account, resume } => {
+        Next::NoRoom { add_account, resume, passed } => {
             if *add_account {
                 if secondary.is_empty() {
                     hang = dock::size(phone).1;
@@ -206,7 +209,11 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
                 );
             }
             primary = resume.then(|| {
-                let label = spec.teammate.as_ref().map_or_else(|| "Continue when it resets".to_owned(), |name| format!("Let {name} go on then"));
+                let label = match &spec.teammate {
+                    Some(name) if *passed => format!("Let {name} go on"),
+                    Some(name) => format!("Let {name} go on then"),
+                    None => "Continue when it resets".to_owned(),
+                };
                 dock::primary(phone, label)
                     .icon(&i::CLOCK)
                     .glyph(14.0)
@@ -217,7 +224,7 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
         }
         Next::Warning { .. } | Next::None => {}
     }
-    if spec.teammate.is_some() && !matches!(spec.next, Next::Switching(_)) {
+    if spec.pick_ai && !matches!(spec.next, Next::Switching(_)) {
         if secondary.is_empty() {
             hang = dock::size(phone).1;
         }
