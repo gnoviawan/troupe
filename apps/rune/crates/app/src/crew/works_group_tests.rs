@@ -1,18 +1,20 @@
 //! A job that others work for too: what was handed on stands once, in the card, and only where the
 //! job belongs. And the button that leads back to a card that is scrolled away.
 
+use client::ws::Output;
 use model::acp::types::ChatMessage;
 use model::crew::CrewPage;
 use model::workspace::CrewTab;
 use rune::{App, AppSpec, Env, Runtime};
 use serde_json::{Value, json};
+use troupe_protocol::ws::WsRequestType;
 
+use crate::chat_restore_tests::reads;
 use crate::composer::Host;
 use crate::crew::room_scenes::{asked, turn};
 use crate::crew::works_group_scenes::{of_group, rounds};
 use crate::crew::works_scenes::{CHAT, at_work};
 use crate::crew_groups_tests::{live, says, tells, update};
-use crate::crew_routines_tests::answer;
 use crate::tests::{present, runtime_with, tap};
 use crate::{State, crew};
 
@@ -447,7 +449,9 @@ fn a_press_in_code_leads_to_the_card_too() {
         update(&mut rt, |s| s.open_job("beans"));
         runs(&mut rt);
         assert!(!present(&rt, CARD));
-        update(&mut rt, |s| answer(s, "crew_member_open_chat", Ok(json!({"memberId": "bima", "chatId": CHAT}))));
+        let (call, _) = reads(&rt.state, WsRequestType::CrewMemberOpenChat).pop().expect("his chat is asked for");
+        let opened = Some(json!({"memberId": "bima", "chatId": CHAT}));
+        update(&mut rt, |s| s.apply(Output::Reply { call, result: Ok(opened) }));
         runs(&mut rt);
         assert!(card_shows(&rt, size), "in his chat at {size:?}");
     }
