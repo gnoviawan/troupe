@@ -428,6 +428,38 @@ fn an_armed_switchs_fast_mode_and_context_follow_the_picks_it_holds() {
     assert_eq!(value.as_deref(), Some("1m"), "the held window is marked at once");
 }
 
+/// The names the slash menu offers while `/` stands alone in the composer.
+fn slash_names(rt: &mut Runtime<State>) -> Vec<String> {
+    rt.update_if(|s, _| {
+        s.draft_mut(&host()).edit = rune::TextEdit::new("/");
+        s.composer_changed(&host());
+        true
+    });
+    let view = rt.state.menu_view(&host());
+    view.map(|v| ui::composer::menu::flat(&v.sections).iter().map(|item| item.label.clone()).collect()).unwrap_or_default()
+}
+
+#[test]
+fn the_slash_menu_offers_the_commands_of_the_agent_the_message_goes_to() {
+    let mut rt = claude_chat();
+    let offer = |rt: &mut Runtime<State>, chat: &str, name: &str| {
+        rt.state.session.chat.acp.commands.insert(chat.into(), vec![json!({ "name": name, "description": "" })]);
+    };
+    offer(&mut rt, CHAT, "compact");
+    let has = |names: &[String], name: &str| names.iter().any(|n| n.contains(name));
+    assert!(has(&slash_names(&mut rt), "compact"));
+    act(&mut rt, SwitchAct::Agent("gemini".into()));
+    answer(&mut rt, WsRequestType::SpawnAgent, json!({ "agentId": "agent-2", "capabilities": {}, "authMethods": [] }));
+    assert!(!has(&slash_names(&mut rt), "compact"), "Claude's command is no use to Gemini");
+    answer(&mut rt, WsRequestType::CreateSession, json!({ "sessionId": "warm-1" }));
+    assert!(!has(&slash_names(&mut rt), "compact"));
+    offer(&mut rt, "warm-1", "memory");
+    let names = slash_names(&mut rt);
+    assert!(has(&names, "memory") && !has(&names, "compact"), "{names:?}");
+    act(&mut rt, SwitchAct::Cancel);
+    assert!(has(&slash_names(&mut rt), "compact"), "back on Claude");
+}
+
 fn send(rt: &mut Runtime<State>, text: &str) {
     rt.update_if(|s, _| {
         s.draft_mut(&host()).edit.insert(text);

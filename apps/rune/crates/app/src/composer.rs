@@ -300,7 +300,7 @@ impl State {
         self.session.composer.widths.get(host).copied().is_some_and(|w| w > 0.0 && w < ui::composer::view::NARROW_PX)
     }
 
-    /// The folder the composer's skills and mentions read: a chat's own working folder
+    /// The folder the composer's mentions read: a chat's own working folder
     /// (`session.cwd`, a worktree's for a worktree chat), the launcher's project folder.
     pub(crate) fn root_of(&self, host: &Host) -> Option<String> {
         if let Host::Chat(id) = host {
@@ -321,6 +321,26 @@ impl State {
             .iter()
             .find(|p| p.id == project)
             .and_then(|p| p.path.clone())
+    }
+
+    /// The folder the composer's skills come from; empty for the global ones only. A chat reads
+    /// its project's main folder: `.agents` is not carried into worktrees.
+    pub(crate) fn skills_root(&self, host: &Host) -> String {
+        match host {
+            Host::Chat(session) => self.skills_index_root(session),
+            Host::Launcher(_) => self.root_of(host).unwrap_or_default(),
+        }
+    }
+
+    /// The slash commands of the session the next message goes to: an armed switch's prepared
+    /// one (`promptSessionId`), none before that is there.
+    fn slash_commands(&self, session: &str) -> Vec<Value> {
+        let acp = &self.session.chat.acp;
+        let session = match self.armed_config(session) {
+            Some(_) => acp.switch_target_session(session).map(|target| target.id.as_str()),
+            None => Some(session),
+        };
+        session.and_then(|id| acp.commands.get(id)).cloned().unwrap_or_default()
     }
 
     pub(crate) fn project_of(&self, host: &Host) -> Option<String> {
@@ -397,10 +417,10 @@ impl State {
         match trigger.kind {
             TriggerKind::Slash => {
                 let commands = match host {
-                    Host::Chat(id) => self.session.chat.acp.commands.get(id).cloned().unwrap_or_default(),
+                    Host::Chat(id) => self.slash_commands(id),
                     Host::Launcher(_) => Vec::new(),
                 };
-                let root = self.root_of(host).unwrap_or_default();
+                let root = self.skills_root(host);
                 let skills = self.session.composer.skills.get(&root).cloned().unwrap_or_default();
                 let mut sections = menu::slash_sections(&commands, &skills, &trigger.query);
                 sections.extend(self.slash_option_sections(host, &trigger.query));
@@ -580,8 +600,7 @@ impl State {
 
     /// Asks the host for the project's skills once per folder (`skillsApi.listSkills`).
     fn fetch_skills(&mut self, host: &Host) {
-        let root = self.root_of(host).unwrap_or_default();
-        self.fetch_skills_for(root);
+        self.fetch_skills_for(self.skills_root(host));
     }
 
     /// `skillsApi.listSkills(root)`, once per folder; an empty root lists the global ones.
@@ -871,7 +890,7 @@ impl State {
     /// The agent's skills list for `host` as (name, path): what a send or a Retry frames its
     /// skill pills with.
     pub(crate) fn skill_paths(&self, host: &Host) -> Vec<(String, String)> {
-        let root = self.root_of(host).unwrap_or_default();
+        let root = self.skills_root(host);
         self.session.composer
             .skills
             .get(&root)
