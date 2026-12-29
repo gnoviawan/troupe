@@ -47,6 +47,14 @@ impl To {
         }
     }
 
+    /// The group it is in.
+    pub(super) fn group(&self) -> Option<&str> {
+        match self {
+            Self::Group { id, .. } => Some(id),
+            Self::Member(_) => None,
+        }
+    }
+
     /// Whether both are said in one place.
     pub(super) fn is_beside(&self, other: &Self) -> bool {
         match (self, other) {

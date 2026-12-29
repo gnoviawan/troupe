@@ -3,6 +3,8 @@
 //! check says to someone who does not write software. The MCP page of Settings keeps the
 //! catalog's own words (`settings::mcp_catalog`, `settings::mcp_install`).
 
+use troupe_crew_words::work_words::capital;
+
 use crate::settings::mcp_install::{Failure, Probe};
 
 /// An app the shelf offers.
@@ -104,14 +106,6 @@ const NOT_A_MAKER: [&str; 16] = [
     "com", "org", "net", "io", "ai", "app", "dev", "co", "id", "me", "xyz", "www", "api", "github",
     "mcp", "server",
 ];
-
-/// `words` with a big first letter.
-pub(crate) fn capital(words: &str) -> String {
-    let mut chars = words.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
-}
 
 /// An app's name without the words of our trade: "Canva MCP" is Canva, `com.notion/mcp` is
 /// Notion, "MCP Server for Xendit" is Xendit. A title without them stays as its maker wrote it.

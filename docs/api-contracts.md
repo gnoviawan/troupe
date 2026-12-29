@@ -2784,13 +2784,21 @@ Whatever a teammate answers to a message from there is sent there as an answer t
 
 Under `off` nothing is sent.
 
+#### What comes there without being asked for
+
+While `tells` is on, three things come that nobody asked for there: a job that is over or stands still, what a routine brought, and what the crew asks the person. A job says it with the words of its card, and all its rounds are one message. What was typed in Troupe is answered in Troupe. A job that the person began there is an answer to them: it comes at once, also when `tells` is off.
+
+- **It waits 30 seconds.** What was read or answered in Troupe by then does not come, and neither does what was switched off, or is from somebody who was let go since. A request that was only looked at still waits for its answer, so it comes. News that are 10 minutes old when they can go, because the computer slept or had no line, say from when they are. After 12 hours they are not told any more.
+- **One thing rings.** For what was written there the messenger rings, and the push waits: it goes only when the messenger cannot bring the answer, or did not within 30 seconds. For everything else the push goes at once. When a phone gets that push, the message there makes no sound. A phone is a device whose name has "iPhone" or "Android" in it. Of the routines one rings in 10 minutes.
+- **It does not count as read.** An answer to what was written there does. News stay unread until the person opens them in Troupe or writes back to that teammate.
+
 #### What can be answered there
 
 What the crew asks the person comes there as a message, with buttons as far as these rules allow. They count when the message is made, and again at the press or the typed answer. Where one does not allow it, the message says "To say yes, open Troupe." or "To answer, open Troupe.".
 
 - **A question** has its answers as buttons, and takes the person's next words, only when the work asks before it acts anyway: the teammate or the place asks first, or the work was begun from the messenger. One with signs in it that nobody sees has none.
 - **A yes to a message that is to be sent** stands there only when all of it can be read there. It has to say who gets it, by a name or an address: the id of a channel, a talk or a message is neither, and then the message says "Troupe can't see who gets this.". Nothing may go along: no file, no path or address of one, and no id of something that was uploaded.
-- **A change of a file** never has a yes there. Of the file only the name and the number of lines that change leave the computer, not the text and not the folder.
+- **A change of a file** never has a yes there. Of the file only the name and the number of lines that change leave the computer, not the text and not the folder. Every other request goes there whole, also a command, which never has a yes there either.
 
 ### Devices that may not approve
 

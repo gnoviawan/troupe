@@ -219,6 +219,13 @@ impl CrewStore {
         (member.created_at == hire).then(|| member.clone())
     }
 
+    /// Whether whoever had `chat` was let go. A personal chat goes on as a quick
+    /// chat then.
+    pub(super) fn was_let_go(&self, chat: &str) -> bool {
+        self.seat(chat)
+            .is_some_and(|seat| matches!(seat.holder, Holder::LetGo { .. }))
+    }
+
     /// Whose chat `chat` is and what for, also one that takes no new turn any
     /// more; `None` once the hire that had it is over.
     pub(super) fn member_and_place(&self, chat: &str) -> Option<(MemberId, Place)> {

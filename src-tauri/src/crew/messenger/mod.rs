@@ -14,13 +14,15 @@
 //! finds. What the teammates say to it becomes messages in [`text`], with the
 //! files of [`files_out`], and [`outbox`] sends all that waits. [`at_work`] shows
 //! that somebody works on it. [`asks`] tells what the crew asks and takes the
-//! answer. [`start`] begins it all, once nothing is missing any more
-//! ([`IS_OFFERED`]).
-// Some of what the crew's news will need has no user yet.
+//! answer. [`news`] tells what nobody asked for there, [`rings`] sees to it that
+//! only one thing on the phone rings for it, and [`clock`] says what time it is.
+//! [`start`] begins it all, once nothing is missing any more ([`IS_OFFERED`]).
+// Some of what is written down here has no user yet.
 #![allow(dead_code)]
 
 mod asks;
 mod at_work;
+mod clock;
 pub mod courier;
 mod files_in;
 mod files_out;
@@ -28,8 +30,10 @@ mod inbox;
 pub mod key;
 mod letter;
 pub(crate) mod link;
+mod news;
 mod outbox;
 mod reader;
+mod rings;
 mod routing;
 pub mod store;
 mod telegram;
@@ -49,10 +53,12 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use clock::now;
 pub use courier::Courier;
 pub(crate) use inbox::said_later;
 pub use key::Key;
 pub(crate) use link::Messenger;
+pub(crate) use rings::rings_for;
 
 use crate::web::WsRelaySink;
 
@@ -74,6 +80,7 @@ pub fn start(data_dir: &Path, relay: Arc<WsRelaySink>, runtime: &tokio::runtime:
     let host = link::Host::of_this_computer(data_dir, relay, runtime.clone());
     let messenger = Messenger::open(data_dir, host);
     if INSTALLED.set(Arc::clone(&messenger)).is_ok() {
+        news::listen();
         messenger.go_on();
         if let Some(crew) = super::installed() {
             crew.requests.on_change(|_| look());
@@ -132,6 +139,7 @@ pub(crate) mod test_install {
     }
 
     pub(crate) fn install(messenger: Arc<Messenger>) -> Installed {
+        super::news::listen();
         CURRENT.with(|current| *current.borrow_mut() = Some(messenger));
         Installed
     }
@@ -205,11 +213,6 @@ pub fn random_code(length: usize) -> Option<String> {
     getrandom::getrandom(&mut bytes).ok()?;
     let letter = |byte: u8| char::from(CODE_LETTERS[usize::from(byte % 32)]);
     Some(bytes.into_iter().map(letter).collect())
-}
-
-/// Unix milliseconds, as everything here counts them.
-fn now() -> i64 {
-    i64::try_from(super::store::now_ms()).unwrap_or(i64::MAX)
 }
 
 /// Text of a person or a member, a name, or an address with either in it. Its

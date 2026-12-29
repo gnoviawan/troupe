@@ -18,7 +18,7 @@ impl Shop {
     /// It was quiet for more than six days, and now the host looks again.
     async fn after_a_quiet_week(self) -> Self {
         let looks = self.telegram.calls_of("getUpdates").len();
-        self.dina.was_quiet_for(6 * DAY_MS + 1000);
+        self.dina.later(6 * DAY_MS + 1000);
         let shop = self.starts_again(RemotePolicy::Unrestricted).await;
         until(|| shop.telegram.calls_of("getUpdates").len() > looks).await;
         shop

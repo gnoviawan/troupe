@@ -16,6 +16,8 @@ use crate::crew::rooms::Own;
 
 /// The parts of an album come one by one. So long the next one is waited for.
 const ALBUM_MS: i64 = 2_000;
+/// A messenger may say only in which second something was written.
+const THE_SECOND_MS: i64 = 999;
 
 impl Round<'_> {
     /// Goes through all that nobody looked at yet, in the order it came. Answers
@@ -142,6 +144,7 @@ impl Round<'_> {
             say(id, &words, Some(to), answers(parts))
         };
         let unread = unread.map(says);
+        self.has_seen(parts, to)?;
         if written().all(|part| part.text.trim().is_empty() && part.files.is_empty()) {
             self.store
                 .finish_with(&marks(parts), unread.as_ref(), self.now)?;
@@ -151,6 +154,27 @@ impl Round<'_> {
             self.post(say)?;
         }
         self.assign(parts, to)
+    }
+
+    /// Whoever answers news has seen them. `parts` answer a message, or else the
+    /// last one that came from where `to` is.
+    fn has_seen(&self, parts: &[Inbound], to: &To) -> store::Result<()> {
+        let mut written = parts.iter().filter_map(|part| message(&part.what));
+        let about = match written.find_map(|part| part.answers.as_ref()) {
+            Some(answered) => self.store.about(answered)?,
+            None => {
+                let before = self.store.shown_until(parts[0].at + THE_SECOND_MS)?;
+                let is_theirs = |about: &About| {
+                    let from = about.to.as_deref().map(To::of_key);
+                    from.is_some_and(|from| from.is_beside(to))
+                };
+                before.into_iter().find(is_theirs)
+            }
+        };
+        if let Some(seen) = about.and_then(|about| about.seen) {
+            self.rooms.read_on_phone(&seen);
+        }
+        Ok(())
     }
 
     /// All of `parts` wait for `to` from now on.

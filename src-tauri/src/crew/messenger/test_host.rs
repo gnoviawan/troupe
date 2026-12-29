@@ -20,7 +20,7 @@ use troupe_protocol::ws::{CrewMessengerCode, CrewMessengerState};
 use super::link::{Host, Messenger};
 use super::store::MessengerStore;
 use super::test_server::{Call, StandIn, KEY};
-use super::{words, Kind};
+use super::{clock, now, words, Kind};
 use crate::automation::mcp::{parse_registry, McpServerEntry};
 use crate::secrets::{ProjectSecretStore, SecretError};
 use crate::web::host_policy::RemotePolicy;
@@ -194,6 +194,7 @@ impl TestHost {
     }
 
     pub(crate) fn with(telegram: &StandIn, policy: RemotePolicy) -> Self {
+        clock::test::begins();
         let dir = tempfile::tempdir().unwrap();
         Self::made_of(telegram, policy, Arc::default(), dir)
     }
@@ -293,7 +294,7 @@ impl TestHost {
     /// Whether something came that nobody looked at, and all went out.
     fn has_news(&self) -> bool {
         let new = without_lines(&(self.calls)(), *self.seen.lock());
-        !new.is_empty() && self.store().next_out().unwrap().is_none()
+        !new.is_empty() && self.store().next_out(now()).unwrap().is_none()
     }
 
     /// Waits until the crew says something, and answers all of it.
@@ -330,14 +331,23 @@ impl TestHost {
         changed().unwrap()
     }
 
+    /// News wait as long as in a real Troupe. In a test they do not without this.
+    pub(crate) fn is_patient(&self) {
+        clock::test::waits(clock::PATIENCE_MS);
+    }
+
+    /// It is `ms` later, and this computer was on all that time. After more than
+    /// ten minutes nothing may be written there any more, or it finds out.
+    pub(crate) fn later(&self, ms: i64) {
+        clock::test::goes_on(ms);
+        self.store().heard(now()).unwrap();
+        self.store().post_all(&[], now()).unwrap();
+        self.messenger.queue.look();
+    }
+
     /// As if everything that came in had come `ms` earlier.
     pub(crate) fn has_waited(&self, ms: i64) {
         self.change("UPDATE inbox SET kept_at = kept_at - ?1", ms);
-    }
-
-    /// As if the last thing had come in `ms` earlier than it did.
-    pub(crate) fn was_quiet_for(&self, ms: i64) {
-        self.change("UPDATE link SET news_at = news_at - ?1", ms);
     }
 
     pub(crate) fn state(&self) -> CrewMessengerState {
@@ -405,7 +415,7 @@ impl Phone {
         is_so: impl Fn(&[String]) -> bool,
     ) -> Vec<String> {
         for _ in 0..1000 {
-            let is_all = host.store().next_out().unwrap().is_none();
+            let is_all = host.store().next_out(now()).unwrap().is_none();
             let talk = self.reads(host);
             if is_all && is_so(&talk) {
                 return talk;

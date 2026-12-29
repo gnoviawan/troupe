@@ -27,6 +27,7 @@ use super::at_work::line_of;
 use super::inbox::Queue;
 use super::key::{KeyError, KeyPlace};
 use super::reader::Reader;
+use super::rings::Rings;
 use super::store::{self, Link, LinkState, MessengerStore, StoreError};
 use super::troupe_at::troupe_at;
 use super::{
@@ -196,6 +197,7 @@ pub(crate) struct Messenger {
     /// Of the newest view, see [`CrewMessenger::rev`].
     rev: Mutex<u64>,
     pub(super) queue: Queue,
+    pub(super) rings: Rings,
 }
 
 impl Messenger {
@@ -214,6 +216,7 @@ impl Messenger {
             reading: tokio::sync::Mutex::new(None),
             rev: Mutex::new(0),
             queue: Queue::default(),
+            rings: Rings::default(),
         })
     }
 
@@ -235,6 +238,7 @@ impl Messenger {
     pub(crate) async fn stop(&self) {
         let mut reading = self.reading.lock().await;
         stop(&mut reading).await;
+        self.rings.release();
     }
 
     /// Connects the contact whose key was `pasted`, or the one that is kept,
@@ -345,6 +349,7 @@ impl Messenger {
         let mut reading = self.reading.lock().await;
         let store = self.store()?;
         stop(&mut reading).await;
+        self.rings.release();
         *self.hello.lock() = None;
         *self.trouble.lock() = None;
         // Also what cannot be read any more has to go, but then nobody knows
@@ -501,6 +506,21 @@ impl Messenger {
         let link = store.link()?;
         let link = link.filter(|link| link.state == LinkState::On && !self.host.policy.is_off());
         Ok(link.and_then(|link| link.person).map(|(_, talk)| talk))
+    }
+
+    /// Whether somebody is connected, whatever is wrong right now.
+    pub(super) fn has_person(&self) -> store::Result<bool> {
+        let Ok(store) = self.store() else {
+            return Ok(false);
+        };
+        let link = store.link()?.filter(|_| !self.host.policy.is_off());
+        Ok(link.is_some_and(|link| link.person.is_some()))
+    }
+
+    /// Whether what goes out arrives, as far as anybody can tell.
+    pub(super) fn is_on(&self) -> store::Result<bool> {
+        let has_trouble = self.trouble.lock().is_some();
+        Ok(!has_trouble && self.talk_now()?.is_some())
     }
 
     pub(super) fn publish(&self) {

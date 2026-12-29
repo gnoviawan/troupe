@@ -27,7 +27,9 @@ pub use asks::{Ask, Asks, Told};
 mod inbox;
 pub use inbox::{Inbound, Kept};
 mod outbox;
-pub use outbox::{About, Outbound, Parcel, PressFor, Pressed, ReadUpTo, Say, CODE_LENGTH};
+pub use outbox::{
+    About, Happened, Happening, Outbound, Parcel, PressFor, Pressed, ReadUpTo, Say, CODE_LENGTH,
+};
 
 pub const DB_FILE_NAME: &str = "crew-messenger.sqlite";
 
@@ -97,6 +99,12 @@ CREATE TABLE asked (
     at INTEGER NOT NULL,
     told TEXT,
     over_at INTEGER
+);
+"#,
+    r#"
+CREATE TABLE pushed (
+    id TEXT PRIMARY KEY,
+    at INTEGER NOT NULL
 );
 "#,
     r#"
@@ -335,6 +343,7 @@ impl MessengerStore {
                 [old],
             )?;
             tx.execute("DELETE FROM press WHERE at < ?1", [old])?;
+            tx.execute("DELETE FROM pushed WHERE at < ?1", [now - WAITS_FOR_MS])?;
             tx.execute(
                 "DELETE FROM shown WHERE at < ?1 OR seq <= (SELECT MAX(seq) FROM shown) - ?2",
                 [old, MAX_SHOWN],
@@ -371,7 +380,7 @@ fn make_private(path: &Path) -> Result<()> {
 fn clear(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(
         "DELETE FROM link; DELETE FROM inbox; DELETE FROM outbox; DELETE FROM shown;
-         DELETE FROM press; DELETE FROM asked;",
+         DELETE FROM press; DELETE FROM asked; DELETE FROM pushed;",
     )?;
     Ok(())
 }

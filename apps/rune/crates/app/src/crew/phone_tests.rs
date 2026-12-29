@@ -315,7 +315,7 @@ fn what_leaves_the_computer_is_said_before_the_key_and_beside_the_switch() {
         assert!(tells(&rt, REQUEST) && tells(&rt, "is kept by Telegram too"));
         assert!(top(&rt, "crew-your-phone-leaves") < top(&rt, FIELD));
         let rt = on(crew::phone_on_scene, size);
-        assert!(tells(&rt, REQUEST) && tells(&rt, "Files that an answer links go too."));
+        assert!(tells(&rt, REQUEST) && tells(&rt, "What a job or a routine brings goes there too, and so do files that an answer links."));
     }
 }
 

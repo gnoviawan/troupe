@@ -34,6 +34,36 @@ pub enum Parcel {
         answers: Option<MessageRef>,
         silent: bool,
     },
+    /// Something that happened while the person did not ask. It has no words
+    /// yet: whether they still want to hear of it, and what there is to say, is
+    /// looked up when this goes out.
+    News(Happened),
+}
+
+/// What [`Parcel::News`] is about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Happened {
+    pub what: Happening,
+    /// The chat it happened in.
+    pub chat: String,
+    /// When, in epoch ms.
+    pub at: i64,
+    /// The person began it in the messenger, so it is an answer to them: it does
+    /// not wait, and comes whatever [`super::Link::tells`] says.
+    pub is_from_there: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Happening {
+    /// `turn` ended, which the routine began as `root`, or which goes on with
+    /// that one.
+    #[serde(rename_all = "camelCase")]
+    Routine { turn: String, root: String },
+    /// The job `id` was over or stood still, as its change `rev`.
+    #[serde(rename_all = "camelCase")]
+    Job { id: String, rev: u64 },
 }
 
 /// What a message of ours is about, for when the person answers it or it has to
@@ -50,6 +80,10 @@ pub struct About {
     /// What the person has read once it arrived.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub read: Option<ReadUpTo>,
+    /// What they have read once they answer it. That it arrived does not say
+    /// that they saw it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen: Option<ReadUpTo>,
 }
 
 /// How far a chat or a group is read. Only what is known on this computer: the
@@ -88,6 +122,10 @@ pub struct Outbound {
     /// Not to be tried before.
     pub not_before: i64,
 }
+
+/// Nothing waits longer than that on purpose. What seems to was kept before the
+/// clock was set back.
+const LONGEST_WAIT_MS: i64 = 60 * 60 * 1000;
 
 /// Of the code of a button.
 pub const CODE_LENGTH: usize = 16;
@@ -142,6 +180,37 @@ impl MessengerStore {
         Ok(added)
     }
 
+    /// Keeps `say` until `not_before`, once. What is ready goes before it.
+    pub fn post_later(&self, say: &Say, not_before: i64, now: i64) -> Result<bool> {
+        let added = self.in_one_step(|tx| {
+            let added = add_all(tx, std::slice::from_ref(say), now)?;
+            if added {
+                tx.execute(
+                    "UPDATE outbox SET not_before = ?2 WHERE id = ?1",
+                    params![say.id, not_before],
+                )?;
+            }
+            Ok(added)
+        })?;
+        self.goes_out.notify_one();
+        Ok(added)
+    }
+
+    /// Puts `says`, each once, before all that waits: they belong to the one
+    /// that goes out now.
+    pub fn post_first(&self, says: &[Say], now: i64) -> Result<()> {
+        self.in_one_step(|tx| {
+            for say in says.iter().rev() {
+                tx.execute(
+                    "INSERT OR IGNORE INTO outbox (seq, id, kept_at, state, parcel, about)
+                     SELECT COALESCE(MIN(seq), 1) - 1, ?1, ?2, 'waits', ?3, ?4 FROM outbox",
+                    params![say.id, now, json(&say.parcel)?, json(&say.about)?],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     /// Ends when something may have to go out: it was posted, or the connection
     /// works again.
     pub async fn has_something(&self) {
@@ -177,18 +246,21 @@ impl MessengerStore {
         Ok(all)
     }
 
-    /// The one that waited longest, also when its time has not come yet: those
-    /// behind it wait too, so that all arrive in order. Only the news that this
-    /// computer was off, `off:<since>`, goes before the others.
-    pub fn next_out(&self) -> Result<Option<Outbound>> {
+    /// The oldest of those whose time has come. One that waits on purpose holds
+    /// up nobody. One that was tried does, also when it is not to be tried again
+    /// yet: the line is lost for those behind it too, and the parts of an answer
+    /// arrive in order. Only the news that this computer was off, `off:<since>`,
+    /// goes before the others.
+    pub fn next_out(&self, now: i64) -> Result<Option<Outbound>> {
         let db = self.db.lock();
         loop {
             let row = db
                 .query_row(
                     "SELECT id, kept_at, parcel, about, tries, not_before FROM outbox
                      WHERE state = 'waits'
+                       AND (tries > 0 OR not_before <= ?1 OR not_before > ?2)
                      ORDER BY id NOT LIKE 'off:%', seq LIMIT 1",
-                    [],
+                    [now, now.saturating_add(LONGEST_WAIT_MS)],
                     |row| {
                         let parcel: Option<String> = row.get(2)?;
                         let about: String = row.get(3)?;
@@ -214,6 +286,16 @@ impl MessengerStore {
             log::warn!("[crew-messenger] one that goes out cannot be read any more");
             drop_out(&db, &id)?;
         }
+    }
+
+    /// When the next one comes due that waits on purpose.
+    pub fn next_at(&self, now: i64) -> Result<Option<i64>> {
+        Ok(self.db.lock().query_row(
+            "SELECT MIN(not_before) FROM outbox
+             WHERE state = 'waits' AND tries = 0 AND not_before > ?1",
+            [now],
+            |row| row.get(0),
+        )?)
     }
 
     /// It arrived. With the message it became, it is known later what an answer
@@ -251,6 +333,45 @@ impl MessengerStore {
         Ok(())
     }
 
+    /// It waits on purpose until `not_before`, as if it had not been tried yet.
+    pub fn wait_until(&self, id: &str, not_before: i64) -> Result<()> {
+        self.db.lock().execute(
+            "UPDATE outbox SET tries = 0, not_before = ?2 WHERE id = ?1 AND state = 'waits'",
+            params![id, not_before],
+        )?;
+        Ok(())
+    }
+
+    /// Those that wait and whose id begins with `beginning` are not sent any
+    /// more.
+    pub fn none_sent_of(&self, beginning: &str) -> Result<()> {
+        self.db.lock().execute(
+            "UPDATE outbox SET state = 'dropped', parcel = NULL
+             WHERE state = 'waits' AND substr(id, 1, length(?1)) = ?1",
+            [beginning],
+        )?;
+        Ok(())
+    }
+
+    /// A phone of the person was sent a push about the event `id`, so what is
+    /// told of it makes no sound.
+    pub fn note_pushed(&self, id: &str, now: i64) -> Result<()> {
+        self.db.lock().execute(
+            "INSERT OR IGNORE INTO pushed (id, at) VALUES (?1, ?2)",
+            params![id, now],
+        )?;
+        Ok(())
+    }
+
+    /// See [`Self::note_pushed`].
+    pub fn was_pushed(&self, id: &str) -> Result<bool> {
+        Ok(self.db.lock().query_row(
+            "SELECT EXISTS (SELECT 1 FROM pushed WHERE id = ?1)",
+            [id],
+            |row| row.get(0),
+        )?)
+    }
+
     /// It is not sent any more.
     pub fn not_sent(&self, id: &str) -> Result<()> {
         drop_out(&self.db.lock(), id)
@@ -267,6 +388,15 @@ impl MessengerStore {
             )
             .optional()?;
         about.as_deref().map(from_json).transpose()
+    }
+
+    /// What the last of our messages until `at` were about, the newest first.
+    pub fn shown_until(&self, at: i64) -> Result<Vec<About>> {
+        let db = self.db.lock();
+        let mut query =
+            db.prepare("SELECT about FROM shown WHERE at <= ?1 ORDER BY seq DESC LIMIT 20")?;
+        let rows = query.query_map([at], |row| row.get::<_, String>(0))?;
+        rows.map(|about| from_json(&about?)).collect()
     }
 
     /// Our messages that ask `request_id`, the oldest first.
