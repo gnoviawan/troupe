@@ -133,6 +133,10 @@ fn a_turn_that_came_to_nothing_says_so() {
             "provider_request_rejected",
             "Something went wrong while Mia was working.",
         ),
+        (
+            "went_in_circles",
+            "Mia stopped. The same step gave the same answer 5 times.",
+        ),
     ] {
         let payload = json!({
             "turnId": "one", "stopReason": "error",

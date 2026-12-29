@@ -1,0 +1,161 @@
+//! A member that does the same step again and again: whose turn is ended for
+//! it, and how its end reads.
+
+use super::*;
+use crate::acp::work_turn::WorkTurn;
+use crate::crew::circles::SAME_STEPS;
+
+/// Longer than a stop needs.
+const A_MOMENT: Duration = Duration::from_millis(100);
+
+impl Host {
+    /// The agent of `member` looks for a file that is not there, `times` times
+    /// in the turn that `chat` runs.
+    pub(super) fn repeats_a_step(&self, chat: &str, member: &str, times: usize) {
+        for _ in 0..times {
+            let id = uuid::Uuid::new_v4().to_string();
+            let begins = json!({
+                "toolCallId": id, "kind": "read", "title": "Read",
+                "rawInput": { "path": "prices.txt" }
+            });
+            let ends = json!({
+                "toolCallId": id, "status": "failed", "rawOutput": { "error": "No such file" }
+            });
+            for (type_, key, tool) in [
+                (events::EVENT_TOOL_CALL, "toolCall", begins),
+                (events::EVENT_TOOL_CALL_UPDATE, "update", ends),
+            ] {
+                let event = json!({
+                    "agentId": agent_of(member), "sessionId": chat, key: tool
+                });
+                events::fan_out(self.acp.sinks(), Some(chat), type_, &event);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn in_a_group_the_fifth_step_ends_the_turn_and_who_asked_hears_why() {
+    let host = host(&["ana", "ben"], Some("ana"));
+    let (turns, mut ana_ends) = holds(1);
+    let ana = host.agent("ana", turns);
+    let (turns, _ben_ends) = holds(1);
+    host.agent("ben", turns);
+    let asker = host.send("Is all in stock?", &[]).remove(0);
+    host.runs(&asker).await;
+    let asked = host.asked("ana", "ben");
+    release(&mut ana_ends);
+    host.runs(&asked).await;
+
+    let chat = group_chat_of("ben");
+    host.repeats_a_step(&chat, "ben", SAME_STEPS - 1);
+    tokio::time::sleep(A_MOMENT).await;
+    assert!(host.is_running(&asked));
+    host.repeats_a_step(&chat, "ben", 1);
+    let turn = host.ended(&asked.id).await;
+    let reason = turn.reason.as_deref();
+    assert_eq!(
+        (turn.state, reason),
+        (TurnState::Failed, Some("went_in_circles"))
+    );
+
+    host.first(Cause::Replies).await;
+    host.quiet().await;
+    let why = "Member ben did not finish: the same step gave the same answer again and again, so \
+               Troupe stopped it.";
+    assert_eq!(times(&ana, why), 1);
+}
+
+#[tokio::test]
+async fn the_end_in_the_members_own_chat_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let history = history(dir.path(), &["ana"]).await;
+    let crew = crew(dir.path(), &["ana"], None);
+    let host = start(dir, crew, Some(Arc::clone(&history)));
+    let (turns, _ends) = holds(2);
+    host.agent("ana", turns);
+    let chat = chat_of("ana");
+    let turn = host.own_turn("ana");
+    host.wait("the turn", || host.engine.sink.is_busy(&chat))
+        .await;
+    host.repeats_a_step(&chat, "ana", SAME_STEPS);
+    assert!(!turn.await.unwrap(), "it came to no answer");
+
+    history.flush_all().await.unwrap();
+    let records = history.replay_after_async(chat.clone(), 0).await.unwrap();
+    let ends: Vec<&Value> = records
+        .iter()
+        .filter(|record| record.type_ == "prompt_complete")
+        .map(|record| &record.payload)
+        .collect();
+    assert_eq!(ends.len(), 1);
+    assert_eq!(ends[0]["stopReason"], "error");
+    assert_eq!(ends[0]["error"]["providerCode"], "went_in_circles");
+
+    // The next turn counts anew, and a person's stop is theirs.
+    let turn = host.own_turn("ana");
+    host.wait("the next turn", || host.engine.sink.is_busy(&chat))
+        .await;
+    host.repeats_a_step(&chat, "ana", SAME_STEPS - 1);
+    tokio::time::sleep(A_MOMENT).await;
+    assert!(!turn.is_finished());
+    let stop = host.acp.cancel_prompt(&agent_of("ana"), SessionId(chat));
+    stop.await.unwrap();
+    assert!(turn.await.unwrap(), "stopped, and no error");
+}
+
+/// Troupe says nothing to a chat of the person's own, whatever happens there.
+#[tokio::test]
+async fn a_chat_of_no_member_goes_on() {
+    let host = host(&["ana"], None);
+    let (turns, mut ends) = holds(1);
+    let chat = "of-nobody".to_string();
+    let agent = AgentId("free-agent".to_string());
+    let chats = vec![chat.clone()];
+    host.acp
+        .install_scripted_agent_with_chats(agent.clone(), chats, turns);
+    let blocks = vec![ContentBlock::Text(TextContent::new("Something else"))];
+    let request = PromptTurnRequest {
+        agent_id: agent,
+        session_id: SessionId(chat.clone()),
+        content: blocks.clone(),
+        record_content: blocks,
+        turn_id: Some(uuid::Uuid::new_v4().to_string()),
+        origin: TurnOrigin::User,
+    };
+    let (acp, relay) = (Arc::clone(&host.acp), Arc::clone(&host.relay));
+    let turn = tokio::spawn(async move { run_prompt_turn(&acp, &relay, request).await.is_ok() });
+    tokio::time::sleep(A_MOMENT).await;
+    host.repeats_a_step(&chat, "free", 3 * SAME_STEPS);
+    tokio::time::sleep(A_MOMENT).await;
+    assert!(!turn.is_finished());
+    release(&mut ends);
+    assert!(turn.await.unwrap());
+}
+
+/// The member may look again and again whether it is done.
+#[tokio::test]
+async fn while_a_sub_agent_works_the_member_may_look_as_often_as_it_wants() {
+    let host = host(&["ana"], None);
+    let (turns, _ends) = holds(1);
+    host.agent("ana", turns);
+    let asked = host.send("Go", &["ana"]).remove(0);
+    host.runs(&asked).await;
+    let chat = group_chat_of("ana");
+    let helper = Arc::new(WorkTurn::new(Some(chat_turn_id(&asked.id))));
+    host.engine.sink.helper_works(&chat, &helper);
+    host.repeats_a_step(&chat, "ana", 3 * SAME_STEPS);
+    tokio::time::sleep(A_MOMENT).await;
+    assert!(host.is_running(&asked));
+
+    // What it was told counts for nothing either.
+    drop(helper);
+    host.repeats_a_step(&chat, "ana", SAME_STEPS - 1);
+    host.engine.sink.reported(&chat, "subagent-wake-1");
+    host.repeats_a_step(&chat, "ana", SAME_STEPS - 1);
+    tokio::time::sleep(A_MOMENT).await;
+    assert!(host.is_running(&asked));
+    host.repeats_a_step(&chat, "ana", 1);
+    host.wait("the end", || !host.engine.sink.is_busy(&chat))
+        .await;
+}

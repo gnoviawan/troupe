@@ -353,12 +353,16 @@ fn tag_round_trips_through_split() {
             ProviderErrorKind::QuotaExceeded => rpc(-32603, "x", Some(json!({ "status": 429 }))),
             ProviderErrorKind::SessionLimit => rpc(-32603, "session limit", None),
             ProviderErrorKind::RequestRejected => rpc(-32603, "x", Some(json!({ "status": 400 }))),
+            ProviderErrorKind::WentInCircles => AcpErrorDetail::went_in_circles(),
         };
         let tagged = tag_provider_error(&detail);
         assert!(tagged.starts_with(kind.prefix()));
         let (split_kind, message) = split_provider_tag(&tagged).expect("tagged");
         assert_eq!(split_kind, kind);
         assert_eq!(message, detail.message);
+        let is_it = kind == ProviderErrorKind::WentInCircles;
+        assert_eq!(is_in_circles(&tagged), is_it);
+        assert!(!(is_it && ProviderErrorKind::is_limit(kind.code())));
     }
 }
 

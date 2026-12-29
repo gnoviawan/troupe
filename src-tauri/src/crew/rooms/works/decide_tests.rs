@@ -120,6 +120,30 @@ fn an_error_is_tried_again_once() {
     assert_eq!(after(&work, TurnEnd::Failed), halted);
 }
 
+/// The round counts as one that failed, and the job then stands still for the
+/// reason that the person can do something about.
+#[test]
+fn a_member_that_goes_in_circles_gets_one_more_try() {
+    let mut work = in_round();
+    let how = TurnEnd::InCircles;
+    assert_eq!(after(&work, how), Step::Again { at: MINUTE });
+    assert_eq!(after(&says_done(true), how), Step::Again { at: MINUTE });
+    for earlier in [TurnEnd::Failed, how] {
+        let mut work = in_round();
+        work.turn_over(earlier, 0);
+        work.begin_round("again");
+        assert_eq!(after(&work, how), Step::Halt(CrewWorkWhy::Stuck));
+    }
+    work.turn_over(how, 0);
+    work.begin_round("again");
+    let failed = Step::Halt(CrewWorkWhy::Failed);
+    assert_eq!(after(&work, TurnEnd::Failed), failed);
+    assert_eq!(
+        after(&says(Wish::AskUser), how),
+        Step::Halt(CrewWorkWhy::Asks)
+    );
+}
+
 /// A round that the host cut off is none that failed, so the next one counts.
 #[test]
 fn rounds_cut_off_after_an_error_reach_the_limit() {
