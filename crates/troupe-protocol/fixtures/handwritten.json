@@ -4270,6 +4270,20 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_talk_seen",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_talk_seen",
+      "type": "crew_talk_seen",
+      "payload": {
+        "groupId": "launch",
+        "rev": 41
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_message_take_back",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_rooms.rs",
@@ -4573,6 +4587,19 @@
       "payload": {
         "groupId": "launch",
         "readRev": 41
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_talk_seen",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_talk_seen",
+      "ok": true,
+      "payload": {
+        "seen": true
       }
     }
   },

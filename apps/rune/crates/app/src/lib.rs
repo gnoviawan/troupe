@@ -1575,6 +1575,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= talk_changed;
     let (read_changed, next_group_read) = state.crew_groups_read_tick(now, tx);
     changed |= read_changed;
+    let next_look = state.crew_unseen_tick(now);
     state.crew_rooms_keep(tx);
     changed |= state.crew_activity_poll(tx);
     changed |= state.crew_talk_end_tick(tx);
@@ -1597,6 +1598,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_talk,
         next_file_line,
         next_group_read,
+        next_look,
         next_html_preview,
         next_worktrees,
         next_prefs,
@@ -1929,6 +1931,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-approval-chat", crew::approval_chat_scene),
             ("crew-approval-command", crew::approval_command_scene),
             ("crew-approval-many", crew::approval_many_scene),
+            ("crew-approval-unread", crew::approval_unread_scene),
             ("crew-approval-unseen", crew::approval_unseen_scene),
             ("crew-approval-command-today", crew::approval_command_today_scene),
             ("crew-approval-comment", crew::approval_comment_scene),

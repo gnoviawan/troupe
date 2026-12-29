@@ -72,7 +72,7 @@ mod approval_more_scenes;
 pub use approval_more_scenes::{
     command_group_scene, command_today_scene as approval_command_today_scene, comment_scene as approval_comment_scene,
     gone_scene as approval_gone_scene, long_scene as approval_long_scene, many_light_scene as approval_many_light_scene,
-    question_explained_scene, question_light_scene, two_scene as approval_two_scene,
+    question_explained_scene, question_light_scene, two_scene as approval_two_scene, unread_scene as approval_unread_scene,
 };
 mod approval_scenes;
 pub use approval_scenes::{
@@ -457,6 +457,7 @@ pub use via_scenes::{
     approval_answered_there_light_scene, approval_answered_there_scene, chat_via_light_scene, chat_via_scene, code_chat_via_light_scene,
     code_chat_via_scene, group_via_light_scene, group_via_scene,
 };
+pub(crate) mod unseen;
 mod waiting_row;
 mod work_scenes;
 pub use work_scenes::{code_work_scene, group_stray_scene, work_asked_scene, work_scene, work_waiting_scene};
