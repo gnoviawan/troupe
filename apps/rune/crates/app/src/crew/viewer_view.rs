@@ -111,7 +111,7 @@ fn pages_mut(s: &mut State) -> &mut Viewers {
 impl Frame<'_> {
     /// This device is the computer the file is on.
     fn here(&self) -> bool {
-        !self.open.is_in_group() && folder_actions_offered(self.s)
+        self.open.path().is_some() && folder_actions_offered(self.s)
     }
 
     fn header(&self) -> El {
@@ -166,9 +166,9 @@ impl Frame<'_> {
     }
 
     fn opens_outside(&self, button: El) -> El {
-        match &self.open.found {
+        match self.open.path() {
             Some(path) => {
-                let path = path.clone();
+                let path = path.to_owned();
                 button.on_press(move |s: &mut State| explorer_host::open_external(s, &path))
             }
             None => button,
@@ -239,7 +239,7 @@ impl Frame<'_> {
     /// A Markdown file as reading: its links ask first, a link to a file beside it opens that here, and
     /// no picture is fetched for it.
     fn hooks(&self) -> Hooks<State> {
-        let folder = self.open.found.as_deref().and_then(|path| path.rsplit_once('/')).map(|(folder, _)| folder.to_owned());
+        let folder = self.open.path().and_then(|path| path.rsplit_once('/')).map(|(folder, _)| folder.to_owned());
         Hooks {
             on_link: Rc::new(move |s: &mut State, target: LinkTarget, _tx: &mut Tx| match target {
                 LinkTarget::Url(url) => s.request_link_open(&url),
@@ -269,6 +269,9 @@ impl Frame<'_> {
             Button::new(words).variant(variant).size(size).build(self.t).key(key)
         };
         let again = why.is_for_now().then(|| button(say::TRY_AGAIN, ButtonVariant::Outline, "crew-viewer-again").on_press(State::read_viewed));
+        // Without the new one there is nothing to ask for: its ids come with the news of it.
+        let new = (why == Trouble::Changed && self.s.crew_ui.viewer.has_newer())
+            .then(|| button(say::SHOW_NEW, ButtonVariant::Outline, "crew-viewer-show-new").on_press(State::read_viewed));
         let saving = self.s.crew_ui.viewer.is_saving();
         let save = open.can_save().then(|| {
             let size = if look.phone { ButtonSize::Touch } else { ButtonSize::Sm };
@@ -278,11 +281,13 @@ impl Frame<'_> {
         let at_hand = self.here() && why.is_there();
         let own = (at_hand && say::opens_in_own_app(&open.file.name))
             .then(|| self.opens_outside(button(say::OWN_APP, ButtonVariant::Outline, "crew-viewer-own-app")));
-        let folder = open.found.clone().filter(|_| at_hand).map(|path| {
+        let folder = open.path().filter(|_| at_hand).map(ToOwned::to_owned).map(|path| {
             button(folder_label(), ButtonVariant::Ghost, "crew-viewer-folder").on_press(move |s: &mut State| explorer_host::reveal(s, &path))
         });
-        let ways: Vec<El> = again.into_iter().chain(save).chain(own).chain(folder).collect();
-        let words = text(why.words(open.file.by.as_deref())).key("crew-viewer-why").role("status").font(look.body(400.0)).color(c.foreground).align(Align::Center).wrap();
+        let ways: Vec<El> = again.into_iter().chain(new).chain(save).chain(own).chain(folder).collect();
+        // Of a file that is asked for by ids `by` says who it is from, and not where it is.
+        let folder_of = if open.is_by_ids() { open.path().and_then(|path| self.s.folder_owner(path)) } else { open.file.by.clone() };
+        let words = text(why.words(folder_of.as_deref())).key("crew-viewer-why").role("status").font(look.body(400.0)).color(c.foreground).align(Align::Center).wrap();
         let picture = icon(i::file(&open.file.name, self.t.dark), 40.0).a11y_hidden();
         col()
             .key("crew-viewer-trouble")

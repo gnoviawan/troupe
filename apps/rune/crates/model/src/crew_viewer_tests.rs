@@ -77,3 +77,13 @@ fn a_file_that_is_only_called_pdf_is_told_from_one_that_is() {
     assert_eq!(Trouble::of_pdf(b"MZ\x90\x00"), Some(Trouble::NotPdf));
     assert_eq!(Trouble::of_pdf(b""), Some(Trouble::NotPdf));
 }
+
+#[test]
+fn what_the_host_saw_in_a_file_counts_more_than_its_name() {
+    assert_eq!(Shown::told("picture", "file"), Shown::Picture);
+    assert_eq!(Shown::told("program", "Invoice.pdf"), Shown::Program);
+    assert_eq!(Shown::told("other", "Invoice.pdf"), Shown::OtherApp, "it is only called PDF");
+    assert_eq!(Shown::told("table", "orders.csv"), Shown::Text);
+    assert_eq!(Shown::told("table", "orders.xlsx"), Shown::OtherApp);
+    assert_eq!(Shown::told("a word of a newer host", "notes.md"), Shown::Markdown);
+}

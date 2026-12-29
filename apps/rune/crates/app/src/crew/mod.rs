@@ -453,6 +453,7 @@ pub use use_skill_scenes::{
     group_box_ask_scene, group_box_many_scene as group_box_skills_many_scene, group_box_scene as group_box_skills_scene,
 };
 pub(crate) mod viewer;
+mod viewer_file;
 mod viewer_scenes;
 pub use viewer_scenes::{
     cannot_scene as viewer_cannot_scene, changed_scene as viewer_changed_scene, coming_scene as viewer_coming_scene, failed_scene as viewer_failed_scene,

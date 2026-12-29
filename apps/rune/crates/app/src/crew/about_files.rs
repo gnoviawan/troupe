@@ -126,7 +126,7 @@ fn file(s: &State, t: &'static Tokens, m: &CrewMemberView, n: usize, entry: &Ent
     }
     let path = entry.path.clone();
     let at = (entry.changed > 0.0).then_some(entry.changed);
-    let handed = Handed { places: vec![path.clone()], name: entry.name.clone(), by: Some(m.name.clone()), at };
+    let handed = Handed { places: vec![path.clone()], name: entry.name.clone(), by: Some(m.name.clone()), at, ..Handed::default() };
     let press = move |s: &mut State| match opens {
         Opens::Here => s.view_file(handed.clone()),
         Opens::InCode => super::open_path_in_code(s, &path),

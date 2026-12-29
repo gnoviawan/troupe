@@ -1,5 +1,6 @@
 use client::link::Status;
 use model::crew::WorkspaceMode;
+use model::crew_group_files as group_files;
 use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
 use ui::composer::encode_query;
@@ -450,4 +451,65 @@ fn on_the_narrowest_phone_the_ending_of_the_name_and_the_buttons_are_in_sight() 
     assert!(ending.rect[0] + ending.rect[2] <= save[0], "{:?} beside {save:?}", ending.rect);
     assert_eq!((save[2], close[2]), (44.0, 44.0));
     assert!(close[0] + close[2] <= 320.0);
+}
+
+/// The row of `name` under an answer of Mia, whose bytes are those of `mark`.
+fn row(mark: &str) -> Source {
+    Source::Made { id: "made-1".into(), mark: mark.into(), item: None }
+}
+
+#[test]
+fn a_file_that_was_made_opens_by_its_ids_and_the_new_one_only_when_it_is_wanted() {
+    let mut rt = runtime_with(about(), PHONE);
+    let given = |mark: &str| Handed { by: Some("Mia".into()), ..Handed::of(&row(mark), "orders.csv") };
+    let first = given("9a");
+    update(&mut rt, |s| s.view_file(first));
+    assert_eq!((fetched(&rt, &row("9a").key()), asked(&rt, "info", "orders.csv")), (1, 0), "nobody asks for a path");
+    reads(&mut rt, &row("9a").key(), Ok(b"Pak Budi,4".to_vec()));
+    assert!(says(&rt, "Pak Budi,4") && !present(&rt, "crew-viewer-changed"));
+
+    let now = given("9b");
+    update(&mut rt, |s| s.viewed_file_changed(&row("9a"), Some(now)));
+    assert!(says(&rt, "Pak Budi,4") && says(&rt, "This file has changed since you opened it."));
+    tap(&mut rt, "crew-viewer-show-new");
+    reads(&mut rt, &row("9b").key(), Ok(b"Pak Budi,6".to_vec()));
+    assert!(says(&rt, "Pak Budi,6") && !present(&rt, "crew-viewer-changed"));
+
+    update(&mut rt, |s| s.viewed_file_changed(&row("9b"), None));
+    assert!(says(&rt, "Pak Budi,6") && says(&rt, "This file is not there any more. You see it as it was."));
+}
+
+#[test]
+fn a_file_that_is_another_one_by_now_is_not_shown_for_the_one_that_was_pressed() {
+    let mut rt = runtime_with(about(), PHONE);
+    update(&mut rt, |s| s.view_file(Handed::of(&row("9a"), "orders.csv")));
+    reads(&mut rt, &row("9a").key(), Err(("CREW_FILE_CHANGED".into(), String::new())));
+    assert!(says(&rt, "This file has changed since.") && !present(&rt, "crew-viewer-show-new"), "nobody told what it is now");
+    update(&mut rt, |s| s.viewed_file_changed(&row("9a"), Some(Handed::of(&row("9b"), "orders.csv"))));
+    tap(&mut rt, "crew-viewer-show-new");
+    assert_eq!(fetched(&rt, &row("9b").key()), 1);
+}
+
+#[test]
+fn a_made_file_that_is_too_long_to_show_is_not_fetched_before_a_copy_is_wanted() {
+    let mut rt = runtime_with(about(), PHONE);
+    let long = Handed { size: Some(30 * 1024 * 1024), ..Handed::of(&row("9a"), "orders.csv") };
+    update(&mut rt, |s| s.view_file(long));
+    assert!(says(&rt, "This file is too long to show here.") && fetched(&rt, &row("9a").key()) == 0);
+    tap(&mut rt, "crew-viewer-save");
+    assert_eq!(fetched(&rt, &row("9a").key()), 1);
+}
+
+#[test]
+fn a_pdf_of_a_request_opens_in_code_too() {
+    let mut s = about();
+    s.crew.mode = WorkspaceMode::Code;
+    let mut rt = runtime_with(s, DESKTOP);
+    let source = Source::Asked { request: "r1".into(), file: "f1".into() };
+    // The host hides a name that looks like a secret, and says what the file is.
+    let file = Handed { kind: Some(Shown::Pdf), ..Handed::of(&source, "file") };
+    update(&mut rt, |s| s.view_file(file));
+    reads(&mut rt, &source.key(), Ok(INVOICE.to_vec()));
+    opened(&mut rt);
+    assert!(present(&rt, "crew-viewer") && says(&rt, "1 / 2"));
 }

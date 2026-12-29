@@ -57,6 +57,25 @@ pub fn shown(name: &str) -> Shown {
     }
 }
 
+impl Shown {
+    /// What a file called `name` is shown as when the host looked into it and says it is a `kind`
+    /// (`pdf`, `picture`, `program`, and the others). What is only called PDF or picture is not
+    /// shown as one.
+    #[must_use]
+    pub fn told(kind: &str, name: &str) -> Self {
+        match kind {
+            "pdf" => Self::Pdf,
+            "picture" => Self::Picture,
+            "program" => Self::Program,
+            "drawing" => Self::OtherApp,
+            _ => match shown(name) {
+                Self::Pdf | Self::Picture => Self::OtherApp,
+                shown => shown,
+            },
+        }
+    }
+}
+
 /// Whether the computer's own app may open it from here: only kinds that are looked at. A page, a
 /// script and a kind nobody knows could run something.
 #[must_use]
@@ -113,6 +132,12 @@ pub enum Trouble {
     Missing,
     Folder,
     TooBig,
+    /// It can come here, and is too much to look at.
+    TooLong,
+    /// It is another one than the row stood for that was pressed.
+    Changed,
+    /// It is on something the computer can't reach now, like a disk that was taken out.
+    Away,
     /// Nothing here shows this kind.
     Kind,
     Program,
@@ -143,6 +168,8 @@ impl Trouble {
     pub fn of(code: &str, message: &str) -> Self {
         match code {
             "FILE_TOO_LARGE" => Self::TooBig,
+            "CREW_FILE_CHANGED" => Self::Changed,
+            "CREW_FILE_AWAY" => Self::Away,
             "BINARY_FILE" | "UNSUPPORTED_MEDIA" => Self::Kind,
             "NOT_FOUND" | "STAT_ERROR" => Self::Missing,
             "FORBIDDEN" | "PATH_TRAVERSAL" => Self::Closed,
@@ -174,6 +201,9 @@ impl Trouble {
             },
             Self::Folder => "This is a folder, not a file.".to_owned(),
             Self::TooBig => format!("This file is too big to bring here.{place}"),
+            Self::TooLong => "This file is too long to show here.".to_owned(),
+            Self::Changed => "This file has changed since.".to_owned(),
+            Self::Away => "Your computer can't reach this file right now.".to_owned(),
             Self::Kind => format!("Troupe can't show this kind of file.{place}"),
             Self::Program => "This is a program. Troupe doesn't open it.".to_owned(),
             Self::NotPdf => "It is called PDF, but it is something else.".to_owned(),
@@ -188,13 +218,13 @@ impl Trouble {
     /// Whether asking once more can help. Without a connection it is asked for again by itself.
     #[must_use]
     pub fn is_for_now(self) -> bool {
-        self == Self::Unread
+        matches!(self, Self::Unread | Self::Away)
     }
 
     /// Whether the file is there, so that there is something to keep a copy of or to open elsewhere.
     #[must_use]
     pub fn is_there(self) -> bool {
-        matches!(self, Self::TooBig | Self::Kind | Self::NotPdf | Self::Password | Self::Damaged)
+        matches!(self, Self::TooBig | Self::TooLong | Self::Kind | Self::NotPdf | Self::Password | Self::Damaged)
     }
 }
 

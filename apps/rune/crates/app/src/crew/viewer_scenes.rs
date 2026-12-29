@@ -39,7 +39,7 @@ Yes, from five bags. These are the prices for this month:
 /// A file of Mia's, over her About page.
 fn of_mia(name: &str) -> Handed {
     let at = today((8 * 60 + 14) * 60_000);
-    Handed { places: vec![format!("{HOME}/{name}")], name: name.to_owned(), by: Some("Mia".to_owned()), at: Some(at as f64) }
+    Handed { places: vec![format!("{HOME}/{name}")], name: name.to_owned(), by: Some("Mia".to_owned()), at: Some(at as f64), ..Handed::default() }
 }
 
 fn page(s: &mut State) {

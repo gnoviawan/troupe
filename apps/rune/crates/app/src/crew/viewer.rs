@@ -1,6 +1,7 @@
 //! The file that is open over a page of Crew: where it is looked for, what came of that, and what is
 //! done with it. `viewer_view` draws it. Whoever has a file to show hands it over as a [`Handed`]
-//! (`State::view_file`): the files a teammate made, a link in an answer, and the files of a group.
+//! (`State::view_file`): the files a teammate made, a link in an answer, the files of a group, and those
+//! of a request that waits.
 //!
 //! A path is asked for as a link always was (`file_link`): `/fs/info`, or `/fs/read` where this
 //! device may not ask that, then the words by `/fs/read` and the bytes by `/fs/raw`. A picture goes to
@@ -9,7 +10,7 @@
 use client::http::HttpError;
 use model::chat_media::{ChatImage, ImageSource};
 use model::crew::CrewPage;
-use model::crew_group_files as group_files;
+use model::crew_sources::Source;
 use model::crew_viewer::{self as say, Shown, Trouble};
 use model::editor::Unavailable;
 use model::editor::media::{MediaKind, mime_for_path};
@@ -20,6 +21,7 @@ use ui::chat::lightbox::LIGHTBOX;
 use ui::viewers::{Content, Effect, Load, PdfDoc, Viewers};
 
 use super::today::link_live;
+pub(crate) use super::viewer_file::Handed;
 use crate::State;
 use crate::host::Fetch;
 
@@ -27,20 +29,11 @@ use crate::host::Fetch;
 pub(crate) const VIEWER: &str = "crew-viewer";
 /// How often an open file is asked whether it is still the same, in seconds.
 const LOOK_AGAIN: f64 = 5.0;
+/// The most text that is read to be shown, in bytes, as the host has it for a path.
+const MOST_TEXT: u64 = 1024 * 1024;
+/// What the host hands out of a file that is asked for by ids, in bytes.
+const MOST_BY_IDS: u64 = 100 * 1024 * 1024;
 const NOT_SAVED: &str = "The file was not saved";
-
-/// A file for the viewer.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Handed {
-    /// Where it may be, in the order to look: paths on the computer, or the one key of a file in a
-    /// group (`crew_group_files::key`).
-    pub places: Vec<String>,
-    pub name: String,
-    /// The teammate in whose folder it is, where that is known.
-    pub by: Option<String>,
-    /// When it last changed, or when it was sent, in milliseconds.
-    pub at: Option<f64>,
-}
 
 /// What a question to the host is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,7 +99,7 @@ pub(super) struct Open {
     outside: bool,
 }
 
-type Over = (CrewPage, bool, Option<String>);
+type Over = (bool, CrewPage, bool, Option<String>);
 
 /// A copy whose bytes are here. The question where to keep it needs a frame.
 struct Kept {
@@ -127,6 +120,8 @@ pub(crate) struct ViewerUi {
     copy: Option<Kept>,
     /// The picture the chats' viewer shows for this one.
     picture: Option<Handed>,
+    /// What the file is by now that is shown or on its way, when somebody told so.
+    newer: Option<Handed>,
 }
 
 impl ViewerUi {
@@ -139,6 +134,11 @@ impl ViewerUi {
         self.picture.as_ref()
     }
 
+    /// "Show the new one" can show it.
+    pub(super) fn has_newer(&self) -> bool {
+        self.newer.is_some()
+    }
+
     pub(super) fn is_saving(&self) -> bool {
         self.saving.is_some()
     }
@@ -146,6 +146,7 @@ impl ViewerUi {
     /// The overlay is gone.
     pub(crate) fn closed(&mut self) {
         self.open = None;
+        self.newer = None;
         self.saving = None;
         self.pages.files.clear();
     }
@@ -161,11 +162,11 @@ impl ViewerUi {
 }
 
 impl Open {
-    fn new(ticket: u64, file: Handed, kind: Shown, over: Over) -> Self {
+    fn new(ticket: u64, file: Handed, over: Over) -> Self {
         Self {
             ticket,
+            kind: file.shown(),
             file,
-            kind,
             stage: Stage::Coming,
             since: Since::Same,
             found: None,
@@ -184,17 +185,24 @@ impl Open {
         page_key(self.ticket)
     }
 
-    pub fn is_in_group(&self) -> bool {
-        self.file.places.first().is_some_and(|place| group_files::of_key(place).is_some())
+    /// It is asked for by ids, so what it was found at is a key.
+    pub fn is_by_ids(&self) -> bool {
+        self.file.source().is_some()
+    }
+
+    /// Where it is on the computer, for what is done with it there.
+    pub fn path(&self) -> Option<&str> {
+        let path = if self.is_by_ids() { &self.file.path } else { &self.found };
+        path.as_deref()
     }
 
     /// Whether the computer hands its bytes to this device, so that a copy can be kept. It gives those
-    /// of a group's files, of pictures, videos and PDFs, and of text as words.
+    /// of what is asked for by ids, of pictures, videos and PDFs, and of text as words.
     pub fn can_save(&self) -> bool {
         match self.stage {
             Stage::Words(_) | Stage::Pages => true,
             Stage::Coming | Stage::Not(Trouble::TooBig) => false,
-            Stage::Not(why) => why.is_there() && (self.is_in_group() || mime_for_path(&self.file.name).is_some()),
+            Stage::Not(why) => why.is_there() && (self.is_by_ids() || mime_for_path(&self.file.name).is_some()),
         }
     }
 }
@@ -218,20 +226,22 @@ fn name_of(path: &str) -> String {
 
 /// The page on screen, without what only came in on it.
 fn over(s: &State) -> Over {
-    (s.crew.crew_page.clone(), s.crew_ui.about, s.crew_ui.groups.about.clone())
+    (s.in_crew(), s.crew.crew_page.clone(), s.crew_ui.about, s.crew_ui.groups.about.clone())
 }
 
 impl State {
     /// Show `file` over the page. The page stays as it is under it.
     pub(crate) fn view_file(&mut self, file: Handed) {
-        let kind = say::shown(&file.name);
+        let kind = file.shown();
+        self.crew_ui.viewer.newer = None;
         if kind == Shown::Picture {
             return self.view_picture(file);
         }
         log::info!("[crew.viewer] opens a file, shown as {kind:?}");
         let over = over(self);
-        let mut open = Open::new(0, file, kind, over);
-        open.outside = kind == Shown::OtherApp && !open.is_in_group() && say::opens_in_own_app(&open.file.name) && super::about::folder_actions_offered(self);
+        let mut open = Open::new(0, file, over);
+        let has_path = !open.is_by_ids() || open.file.path.is_some();
+        open.outside = kind == Shown::OtherApp && has_path && say::opens_in_own_app(&open.file.name) && super::about::folder_actions_offered(self);
         let shows = !open.outside;
         self.crew_ui.viewer.open = Some(open);
         if shows {
@@ -248,7 +258,7 @@ impl State {
             Ok(places) => {
                 let by = places.first().and_then(|place| self.folder_owner(place));
                 let name = places.first().map(|place| name_of(place)).unwrap_or_default();
-                self.view_file(Handed { places, name, by, at: None });
+                self.view_file(Handed { places, name, by, ..Handed::default() });
             }
             Err(why) => {
                 log::info!("[crew.viewer] a link names no file here: {why:?}");
@@ -265,12 +275,12 @@ impl State {
         let sent = messages.iter().find_map(|m| m.files.iter().find(|f| f.id == file).map(|f| (f.name.clone(), m.at)));
         let Some((name, at)) = sent else { return };
         let at = (at > 0).then_some(at as f64);
-        self.view_file(Handed { places: vec![group_files::key(group, file)], name, by: None, at });
+        self.view_file(Handed { at, ..Handed::of(&Source::Group { group: group.to_owned(), file: file.to_owned() }, &name) });
     }
 
     /// Whose folder the file at `path` is in. What somebody has there for a group or for the phone is
     /// not told as theirs.
-    fn folder_owner(&self, path: &str) -> Option<String> {
+    pub(super) fn folder_owner(&self, path: &str) -> Option<String> {
         let within = |home: &str| {
             let rest = path.strip_prefix(home.trim_end_matches('/'))?.strip_prefix('/')?;
             let first = rest.split_once('/').map(|(first, _)| first);
@@ -280,13 +290,29 @@ impl State {
         self.crew.members.iter().find(owner).map(|m| m.name.clone())
     }
 
+    /// The file `was` is another one by now, or gone. One that is open stays as it is and says so, and
+    /// "Show the new one" shows `now`.
+    #[allow(dead_code, reason = "the rows under an answer (C13-M3) tell it")]
+    pub(crate) fn viewed_file_changed(&mut self, was: &Source, now: Option<Handed>) {
+        let ui = &mut self.crew_ui.viewer;
+        let is_it = |file: &Handed| file.source().is_some_and(|source| source.is_same_file(was));
+        if ui.picture.as_ref().is_some_and(is_it) {
+            ui.newer = now;
+        } else if let Some(open) = ui.open.as_mut().filter(|open| is_it(&open.file)) {
+            if matches!(open.stage, Stage::Words(_) | Stage::Pages) {
+                open.since = if now.is_some() { Since::Changed } else { Since::Gone };
+            }
+            ui.newer = now;
+        }
+    }
+
     /// The viewer with `stage` in it, without asking anybody.
     pub(super) fn stand_viewer(&mut self, file: Handed, stage: Stage, since: Since) {
-        let (kind, over) = (say::shown(&file.name), over(self));
+        let over = over(self);
         let ui = &mut self.crew_ui.viewer;
         ui.last += 1;
         let found = file.places.first().cloned();
-        ui.open = Some(Open { found, stage, since, ..Open::new(ui.last, file, kind, over) });
+        ui.open = Some(Open { found, stage, since, ..Open::new(ui.last, file, over) });
         self.overlays.open(VIEWER);
     }
 
@@ -307,13 +333,17 @@ impl State {
         ui.last += 1;
         let ticket = ui.last;
         let Some(open) = &mut ui.open else { return };
+        if let Some(newer) = ui.newer.take() {
+            open.kind = newer.shown();
+            open.file = newer;
+        }
         if open.kind == Shown::Picture {
             let file = open.file.clone();
             self.close(VIEWER);
             return self.view_picture(file);
         }
-        *open = Open { outside: open.outside, ..Open::new(ticket, open.file.clone(), open.kind, open.over.clone()) };
-        if open.is_in_group() {
+        *open = Open { outside: open.outside, ..Open::new(ticket, open.file.clone(), open.over.clone()) };
+        if open.is_by_ids() {
             open.found = open.file.places.first().cloned();
             return self.show_found();
         }
@@ -350,17 +380,26 @@ impl State {
         let Some(place) = open.found.clone() else { return };
         if open.outside {
             // Nothing is on screen for it, so there is nothing to close.
+            let path = open.path().map(ToOwned::to_owned);
             self.crew_ui.viewer.closed();
-            return crate::explorer_host::open_external(self, &place);
+            if let Some(path) = path {
+                crate::explorer_host::open_external(self, &path);
+            }
+            return;
         }
-        let in_group = open.is_in_group();
+        let by_ids = open.is_by_ids();
+        let size = open.mark.map(|mark| mark.size).or(open.file.size).unwrap_or(0);
         match open.kind {
             Shown::Program => self.viewer_shows(Stage::Not(Trouble::Program)),
             Shown::OtherApp => self.viewer_shows(Stage::Not(Trouble::Kind)),
-            Shown::Pdf if open.mark.is_some_and(|mark| mark.size > MediaKind::Pdf.max_bytes()) => {
-                self.viewer_shows(Stage::Not(Trouble::TooBig));
+            Shown::Pdf if size > MediaKind::Pdf.max_bytes() => {
+                let may_come = by_ids && size <= MOST_BY_IDS;
+                self.viewer_shows(Stage::Not(if may_come { Trouble::TooLong } else { Trouble::TooBig }));
             }
-            Shown::Markdown | Shown::Text if !in_group => self.viewer_asks("read", &place, Ask::Words),
+            Shown::Markdown | Shown::Text if by_ids && size > MOST_TEXT => {
+                self.viewer_shows(Stage::Not(if size > MOST_BY_IDS { Trouble::TooBig } else { Trouble::TooLong }));
+            }
+            Shown::Markdown | Shown::Text if !by_ids => self.viewer_asks("read", &place, Ask::Words),
             Shown::Pdf | Shown::Markdown | Shown::Text | Shown::Picture => {
                 open.waits = Some(place.clone());
                 match &mut self.session.host {
@@ -373,6 +412,7 @@ impl State {
 
     fn viewer_shows(&mut self, stage: Stage) {
         let now = self.now;
+        let has_newer = self.crew_ui.viewer.has_newer();
         let Some(open) = &mut self.crew_ui.viewer.open else { return };
         let stage = match stage {
             // The connection is there, so nobody waits for it.
@@ -385,6 +425,9 @@ impl State {
         open.waits = None;
         open.lost |= matches!(stage, Stage::Not(Trouble::Offline));
         open.look = (open.mark.is_some() && matches!(stage, Stage::Words(_) | Stage::Pages)).then_some(now + LOOK_AGAIN);
+        if has_newer && matches!(stage, Stage::Words(_) | Stage::Pages) {
+            open.since = Since::Changed;
+        }
         open.stage = stage;
         if std::mem::take(&mut open.outside) {
             self.overlays.open(VIEWER);
@@ -556,7 +599,7 @@ impl State {
         if let Some(copy) = self.crew_ui.viewer.copy.take() {
             crate::chat_lightbox::save_bytes(self, say::SAVE.to_owned(), copy.name, copy.bytes, NOT_SAVED.to_owned(), copy.mime, tx);
         }
-        let (over, live, in_crew) = (over(self), link_live(self), self.in_crew());
+        let (over, live) = (over(self), link_live(self));
         let Some(open) = &mut self.crew_ui.viewer.open else {
             if self.overlays.is_open(VIEWER) {
                 self.close(VIEWER);
@@ -564,7 +607,7 @@ impl State {
             }
             return (changed, None);
         };
-        if !in_crew || open.over != over {
+        if open.over != over {
             // Another page came under it.
             self.close(VIEWER);
             self.crew_ui.viewer.closed();
