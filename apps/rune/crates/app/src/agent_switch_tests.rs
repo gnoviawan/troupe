@@ -608,6 +608,12 @@ fn closing_the_tab_of_an_edited_message(name: &str) -> (Runtime<State>, std::pat
     let (mut rt, path) = sending_a_real_file(name);
     rt.state.composer_draft_seeded(&host());
     rt.state.composer_drafts_tick();
+    remove_the_tab(&mut rt);
+    rt.state.composer_drafts_tick();
+    (rt, path)
+}
+
+fn remove_the_tab(rt: &mut Runtime<State>) {
     let tabs = |s: &State| -> Vec<String> {
         let leaves = model::workspace::leaves(s.session.workspace.root());
         leaves.iter().flat_map(|l| &l.tabs).filter(|t| matches!(t, model::workspace::Tab::AgentChat { session_id, .. } if session_id == CHAT)).map(|t| t.id().to_owned()).collect()
@@ -620,9 +626,25 @@ fn closing_the_tab_of_an_edited_message(name: &str) -> (Runtime<State>, std::pat
         true
     });
     rt.frame(rt.state.now + 0.3);
-    rt.state.composer_drafts_tick();
     assert!(tabs(&rt.state).is_empty() && !rt.state.session.chat.acp.book.open_chat_tabs.contains(CHAT));
-    (rt, path)
+}
+
+/// The tab closes and the switch fails before the app looks at its composers again.
+#[test]
+fn an_edited_message_survives_its_tab_closing_as_the_switch_fails() {
+    let (mut rt, path) = sending_a_real_file("same-poll");
+    rt.state.composer_draft_seeded(&host());
+    rt.state.composer_drafts_tick();
+    refuse(&mut rt, WsRequestType::CreateSession);
+    remove_the_tab(&mut rt);
+    answer(&mut rt, WsRequestType::KillAgent, Value::Null);
+    assert!(rt.state.session.composer.switch_sends.is_empty(), "the switch is over");
+    rt.state.composer_drafts_tick();
+    rt.state.composer_drafts_tick();
+    assert_eq!(typed(&rt), "carry on");
+    assert!(path.exists());
+    delete_the_chat(&mut rt);
+    assert!(!path.exists() && rt.state.draft(&host()).is_none(), "a deleted chat keeps nothing");
 }
 
 #[test]

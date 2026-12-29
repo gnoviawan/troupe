@@ -61,6 +61,9 @@ pub(crate) struct Saved {
 pub(crate) struct SavedDrafts {
     pub(crate) by_host: BTreeMap<Host, Saved>,
     pub(crate) mounted: std::collections::BTreeSet<Host>,
+    /// Composers whose message came back from a failed switch while they were leaving: they
+    /// leave with it once.
+    pub(crate) returned: std::collections::BTreeSet<Host>,
     pub(crate) next_read_seq: u64,
 }
 
@@ -412,6 +415,10 @@ impl State {
     pub(crate) fn composer_unmount_seeded(&mut self, host: &Host) {
         // The message in it can come back: `switch_send_arrived` comes here again if it doesn't.
         if matches!(host, Host::Chat(session) if self.session.composer.switch_sends.contains_key(session)) {
+            return;
+        }
+        if self.session.composer.saved.returned.remove(host) {
+            log::info!("[composer] {} left with a message that came back", host.key());
             return;
         }
         if self
