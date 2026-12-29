@@ -12,7 +12,7 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
-/** Where the user was: restored after process death (host, project, open chat). Not secret. */
+/** Where the user was: restored after process death (host, project, and the chat that was open, null when Home was). Not secret. */
 data class LastPlace(val hostId: String? = null, val projectId: String? = null, val chatId: String? = null)
 
 /** What this phone saw of a computer last, for the room a page keeps before that computer speaks. */
@@ -26,7 +26,8 @@ data class SeenComputer(
 interface LastPlaceStore {
     suspend fun load(): LastPlace
 
-    suspend fun save(place: LastPlace)
+    /** Reads and writes in one step: several pages keep their part of the place, also at the same time. */
+    suspend fun change(edit: (LastPlace) -> LastPlace)
 
     /** How Home was laid out last, the same on every computer. */
     suspend fun homeView(): String?
@@ -42,8 +43,8 @@ interface LastPlaceStore {
 class InMemoryLastPlaceStore(private var place: LastPlace = LastPlace()) : LastPlaceStore {
     override suspend fun load(): LastPlace = place
 
-    override suspend fun save(place: LastPlace) {
-        this.place = place
+    override suspend fun change(edit: (LastPlace) -> LastPlace) {
+        place = edit(place)
     }
 
     private var homeView: String? = null
@@ -65,13 +66,13 @@ class InMemoryLastPlaceStore(private var place: LastPlace = LastPlace()) : LastP
 
 /** [LastPlaceStore] in `files/datastore/app_state.preferences_pb`. */
 class AppStateStore(private val dataStore: DataStore<Preferences>) : LastPlaceStore {
-    override suspend fun load(): LastPlace {
-        val prefs = dataStore.data.first()
-        return LastPlace(prefs[HOST], prefs[PROJECT], prefs[CHAT])
-    }
+    override suspend fun load(): LastPlace = placeIn(dataStore.data.first())
 
-    override suspend fun save(place: LastPlace) {
+    private fun placeIn(prefs: Preferences) = LastPlace(prefs[HOST], prefs[PROJECT], prefs[CHAT])
+
+    override suspend fun change(edit: (LastPlace) -> LastPlace) {
         dataStore.edit { prefs ->
+            val place = edit(placeIn(prefs))
             fun put(key: Preferences.Key<String>, value: String?) {
                 if (value == null) prefs.remove(key) else prefs[key] = value
             }

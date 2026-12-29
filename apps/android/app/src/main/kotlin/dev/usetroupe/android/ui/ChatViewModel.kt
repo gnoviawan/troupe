@@ -118,6 +118,7 @@ import dev.usetroupe.android.feature.chat.work.WorkEvent
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.feature.hosts.ReconnectEscalation
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
+import dev.usetroupe.android.nav.LastPlace
 import dev.usetroupe.android.nav.LastPlaceStore
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
@@ -441,6 +442,9 @@ class ChatViewModel(
     private val workLocal = MutableStateFlow(WorkLocal())
     private var openJob: Job? = null
     private val followed = HashSet<String>()
+
+    /** A chat was opened since the app started, so [lastPlace] has it, or will. */
+    private var placeKept = false
 
     /** The message on its way in each chat, at most one: it outlives a visit to another chat. */
     private val pendings = MutableStateFlow<Map<String, PendingSend>>(emptyMap())
@@ -966,20 +970,13 @@ class ChatViewModel(
             return
         }
         if (!continuing || modelSource.value == null) opening.value = ChatMapping.Opening.Loading
+        placeKept = true
         openJob = viewModelScope.launch {
             val ws = sessions.workspace.filterNotNull().first()
             sessions.setVisibleChats(ws.hostId, listOf(SessionId(id)))
             launch { holdDraft(DraftKey.Chat(ws.hostId, id), earlierNames(ws, id)) }
             // Beside the open, not before it: a chat closed lately opens without waiting for the disk.
-            launch {
-                try {
-                    lastPlace.save(lastPlace.load().copy(hostId = ws.hostId, chatId = id))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // Only the next cold start misses it. The chat still opens.
-                }
-            }
+            launch { keepPlace { it.copy(hostId = ws.hostId, chatId = id) } }
             try {
                 val model = ws.openTranscript(SessionId(id), hostAway = sessions.links.value[ws.hostId] !is LinkState.Connected)
                 modelSource.value = model
@@ -989,6 +986,27 @@ class ChatViewModel(
             } catch (e: Exception) {
                 opening.value = ChatMapping.Opening.Failed(e.message ?: "This chat could not be opened.")
             }
+        }
+    }
+
+    /**
+     * Home is on screen again, so a cold start opens there and not in the chat that was left. Another tab
+     * keeps the chat open under Chats, and there is nothing to forget before this app opened one: the
+     * chat of the last time may still be on its way back.
+     */
+    fun leftForHome() {
+        if (!placeKept) return
+        placeKept = false
+        viewModelScope.launch { keepPlace { it.copy(chatId = null) } }
+    }
+
+    private suspend fun keepPlace(edit: (LastPlace) -> LastPlace) {
+        try {
+            lastPlace.change(edit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Only the next cold start misses it.
         }
     }
 

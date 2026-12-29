@@ -392,7 +392,7 @@ class ShellViewModel(
     private fun select(projectId: String) {
         val workspace = sessions.workspace.value ?: return
         workspace.selectProject(ProjectId(projectId))
-        viewModelScope.launch { lastPlace.save(lastPlace.load().copy(hostId = workspace.hostId, projectId = projectId)) }
+        viewModelScope.launch { lastPlace.change { it.copy(hostId = workspace.hostId, projectId = projectId) } }
     }
 
     /** The Work sheet's Open in Git: the changes of the project of the chat on screen. */
@@ -490,8 +490,7 @@ class ShellViewModel(
         if (onScreen.value == chatId || before.chat(chatId)?.open == true) _nav.tryEmit(ShellNav.CloseChat)
         val ids = sessions.workspace.value?.let { ws -> ShellMapping.chatOf(chatId, ws.chats.value)?.chainIds?.map { it.value } }.orEmpty() + chatId
         viewModelScope.launch {
-            val place = lastPlace.load()
-            if (place.chatId in ids) lastPlace.save(place.copy(chatId = null))
+            lastPlace.change { if (it.chatId in ids) it.copy(chatId = null) else it }
         }
     }
 
