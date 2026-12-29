@@ -134,8 +134,6 @@ struct Parts {
     pays: bool,
     /// The app counts in hundredths: `amounts::counts_in_cents`.
     in_cents: bool,
-    /// Names of files that go along, without their folders.
-    files: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
