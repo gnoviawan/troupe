@@ -231,7 +231,7 @@ async fn a_page_runs_nothing_where_a_call_could_get_out() {
     }
     assert_eq!(
         page.text(),
-        "<!doctype html><!INK rel=preconnect href=//a><!eta charset=utf-8>\
+        "<!doctype html><!INK rel=preconnect hr_f=//a><!eta charset=utf-8>\
          <iframe srcD0c='&lt;link>'></iframe><button ONCLICK = 'go()'>Größe</button>"
     );
 }
