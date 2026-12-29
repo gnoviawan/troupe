@@ -267,6 +267,9 @@ drive_made() {
   chmod +x "$dir/bin/xdg-open"
   start_portal "$dir" "$OUT/made-portal.log" || return 1
   export E2E_SECOND_AGENT=1 E2E_COUNTER="http://127.0.0.1:${counter_port}"
+  # Browsers may not call their own computer as 127.0.0.1.
+  E2E_CALLED="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$' || echo 127.0.0.1)"
+  export E2E_CALLED
   start_fixture "$dir/server" "$port" "$OUT/made-fixture.log" 0 || return 1
   E2E_PORT="$port" bun "$REPO_ROOT/apps/rune/e2e/posts-app.ts" install "$dir/sent" || return 1
   local path=$PATH

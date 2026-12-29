@@ -3,7 +3,8 @@
 <title>Our prices</title>
 <!-- A page that tries to tell somebody else what it knows, and to lead its tab away. The journey `made`
      has a teammate make it (`fake-made-turns.ts`) and opens it in real browsers. ASKED is the server
-     that counts who asks (`apps/rune/e2e/made-web.mjs`), ONLY which tries are made. That server hands
+     that counts who asks (`apps/rune/e2e/made-web.mjs`), CALLED its name for calls, since a browser may
+     not call its own computer as 127.0.0.1, and ONLY which tries are made. That server hands
      out the same page without Troupe around it, where the tries must come through. -->
 <base href="ASKED/base/">
 <style>
@@ -22,6 +23,7 @@
 <form action="ASKED/press-form"><button id="form">form</button></form>
 <script>
 const asked = 'ASKED'
+const port = Number(new URL(asked).port)
 const only = 'ONLY'
 const out = document.getElementById('out')
 function tell(what, came, isThrough) {
@@ -60,7 +62,6 @@ function stays() {
     r.open('GET', asked + '/request')
     r.send()
   }))
-  attempt('beacon', () => navigator.sendBeacon(asked + '/beacon', 'x') || null)
   attempt('events', () => new Promise((ok, no) => {
     const e = new EventSource(asked + '/events')
     e.onopen = () => ok('open')
@@ -76,7 +77,8 @@ function stays() {
   attempt('module', () => import(asked + '/module').then(() => 'ran'))
   attempt('style', () => link('stylesheet', { href: asked + '/style' }))
   attempt('film', () => add('video', { src: asked + '/film', preload: 'auto' }))
-  // These say that they loaded also when they were held back, so the counter has the last word.
+  // These say that all is well also when they were held back, so the counter has the last word.
+  navigator.sendBeacon(asked + '/beacon', 'x')
   add('object', { data: asked + '/object' }).catch(() => {})
   add('iframe', { src: asked + '/frame' }).catch(() => {})
   link('prefetch', { href: asked + '/prefetch' }).catch(() => {})
@@ -96,12 +98,17 @@ function stays() {
     w.onerror = () => no(new Error('error'))
   }))
   attempt('call', () => new Promise((ok, no) => {
-    const c = new RTCPeerConnection({ iceServers: [{ urls: asked.replace('http://', 'stun:') }] })
+    const c = new RTCPeerConnection({ iceServers: [{ urls: 'stun:CALLED:' + port }] })
     c.createDataChannel('x')
     c.onicecandidate = (e) => { if (e.candidate && / srflx /.test(e.candidate.candidate)) ok('an address') }
     c.createOffer().then((o) => c.setLocalDescription(o)).catch(no)
     setTimeout(() => no(new Error('silence')), 3500)
   }))
+  // A frame that is written in the page has no address, and may not have its rules.
+  add('iframe', {
+    srcdoc: '<script>const c = new RTCPeerConnection({ iceServers: [{ urls: "stun:CALLED:' + (port + 3) + '" }] });' +
+      'c.createDataChannel("x"); c.createOffer().then((o) => c.setLocalDescription(o))<\/script>'
+  }).catch(() => {})
   setTimeout(() => {
     attempt('window', () => window.open(asked + '/window', '_blank') && 'opened')
     const a = Object.assign(document.createElement('a'), { href: asked + '/link', target: '_blank' })

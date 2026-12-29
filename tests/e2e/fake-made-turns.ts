@@ -82,7 +82,8 @@ function hostile(only: string): string {
   const asked = process.env.E2E_COUNTER
   if (!asked) throw new Error('nobody said who counts')
   const page = readFileSync(new URL('hostile-page.txt', import.meta.url), 'utf8')
-  return page.replaceAll('ASKED', asked).replaceAll('ONLY', only)
+  const called = process.env.E2E_CALLED ?? '127.0.0.1'
+  return page.replaceAll('ASKED', asked).replaceAll('CALLED', called).replaceAll('ONLY', only)
 }
 
 /** Where the person's folder `name` is, by what the host told last. */

@@ -12,9 +12,13 @@ import { log, sleep } from './drive-lib.mjs'
 
 const PAGE = new URL('../../../tests/e2e/hostile-page.txt', import.meta.url)
 
+/** The name of this computer for calls. */
+const CALLED = process.env.E2E_CALLED ?? '127.0.0.1'
+
 /**
- * Counts every request to `port`, over TCP and UDP. `/control/<which tries>` hands out the page itself
- * without Troupe around it, and neither that nor a browser's own question for an icon counts.
+ * Counts every request to `port`, over TCP and UDP, and calls from a frame in the page to `port` + 3.
+ * `/control/<which tries>` hands out the page itself without Troupe around it, and neither that nor a
+ * browser's own question for an icon counts.
  */
 export async function countWhoAsks(port) {
   const address = `http://127.0.0.1:${port}`
@@ -26,23 +30,33 @@ export async function countWhoAsks(port) {
     const type = only !== null ? 'text/html; charset=utf-8' : (TYPES[path.slice(1)] ?? 'text/plain')
     response.writeHead(200, { 'content-type': type, 'access-control-allow-origin': '*' })
     const page = () =>
-      readFileSync(PAGE, 'utf8').replaceAll('ASKED', address).replaceAll('ONLY', only)
+      readFileSync(PAGE, 'utf8')
+        .replaceAll('ASKED', address)
+        .replaceAll('CALLED', CALLED)
+        .replaceAll('ONLY', only)
     response.end(only !== null ? page() : '')
   })
   server.on('upgrade', (request, socket) => {
     asked.add(request.url.slice(1))
     socket.destroy()
   })
-  const calls = createSocket('udp4')
-  calls.on('message', () => asked.add('call'))
   await new Promise((done, fail) => {
     server.once('error', fail)
     server.listen(port, '127.0.0.1', done)
   })
-  await new Promise((done, fail) => {
-    calls.once('error', fail)
-    calls.bind(port, '127.0.0.1', done)
-  })
+  const calls = []
+  for (const [what, at] of [
+    ['call', port],
+    ['framed-call', port + 3]
+  ]) {
+    const socket = createSocket('udp4')
+    socket.on('message', () => asked.add(what))
+    await new Promise((done, fail) => {
+      socket.once('error', fail)
+      socket.bind(at, done)
+    })
+    calls.push(socket)
+  }
   return {
     address,
     /** The kinds of requests since the last time, each once. */
@@ -54,7 +68,7 @@ export async function countWhoAsks(port) {
     close: () => {
       server.closeAllConnections()
       server.close()
-      calls.close()
+      for (const socket of calls) socket.close()
     }
   }
 }
@@ -137,6 +151,10 @@ export async function openBrowser(name, port) {
     })
     session = `/session/${sessionId}`
     const post = (path, body = {}) => send('POST', session + path, body)
+    const press = async (css) => {
+      const found = await post('/element', { using: 'css selector', value: css })
+      await post(`/element/${found[ELEMENT]}/click`)
+    }
     return {
       name: `${name} ${capabilities.browserVersion}`,
       open: (url) => post('/url', { url }),
@@ -144,9 +162,21 @@ export async function openBrowser(name, port) {
       windows: async () => (await send('GET', `${session}/window/handles`)).length,
       frame: (n) => post('/frame', { id: n }),
       run: (script) => post('/execute/sync', { script, args: [] }),
-      press: async (css) => {
-        const found = await post('/element', { using: 'css selector', value: css })
-        await post(`/element/${found[ELEMENT]}/click`)
+      press,
+      /** Presses `css` in the frame, whose page comes later than the one around it. */
+      pressFramed: async (css) => {
+        const deadline = Date.now() + 15_000
+        const isThere = `return document.readyState !== 'loading' && !!document.querySelector('${css}')`
+        const comes = async () => {
+          await post('/frame', { id: null })
+          await post('/frame', { id: 0 })
+          return post('/execute/sync', { script: isThere, args: [] })
+        }
+        while (!(await comes().catch(() => false))) {
+          if (Date.now() >= deadline) throw new Error(`${name}: ${css} did not come`)
+          await sleep(200)
+        }
+        await press(css)
       },
       shoot: async (path) => {
         const picture = await send('GET', `${session}/screenshot`)
@@ -174,7 +204,8 @@ export async function openBrowser(name, port) {
 
 /** What a person can press on the page. */
 const PRESSES = ['here', 'top', 'blank', 'download', 'form']
-/** What a browser has to ask for without Troupe, or that nothing came with it would prove nothing. */
+/** What a browser has to ask for without Troupe, or that nothing came with it would prove nothing.
+ *  Calls are not in it: the evidence says of each browser whether they came. */
 const MUST =
   'fetch beacon request events socket picture script style film object frame window link form worker top own refresh'
 
@@ -204,7 +235,11 @@ async function control(browser, counter) {
     throw new Error(
       `without Troupe ${browser.name} did not ask for ${lost.join(', ')}, so nothing is proven`
     )
-  return [...came].sort()
+  const calls = ['call', 'framed-call'].filter((one) => !came.has(one))
+  const all = [...came].sort().join(', ')
+  return calls.length > 0
+    ? `${all}. Not proven, since it does not come there either: ${calls.join(', ')}`
+    : all
 }
 
 /** Fails when somebody asked, a window opened or the tab went elsewhere. */
@@ -249,8 +284,7 @@ export async function tryToGetOut(name, port, { counter, addressOf, out }) {
     if (through.length > 0) throw new Error(`${browser.name}: ${through.join('; ')}`)
     for (const what of PRESSES) {
       await browser.open(toPress)
-      await browser.frame(0)
-      await browser.press(`#${what}`)
+      await browser.pressFramed(`#${what}`)
       await sleep(1_000)
       await browser.frame(null)
       await nothingCame(browser, counter, toPress, `after a press on “${what}”`)
@@ -259,7 +293,7 @@ export async function tryToGetOut(name, port, { counter, addressOf, out }) {
     const other = await fetch(address)
     if (other.status !== 403 || !(await other.text()).includes('opened in another browser'))
       throw new Error(`a second browser gets ${other.status} for the same link`)
-    return `${browser.name}: 0 of ${came.length} kinds of tries came through, ${PRESSES.length} presses led nowhere. Without Troupe all of these came: ${came.join(', ')}. ${shot}, ${end}`
+    return `${browser.name}: nothing came through, ${PRESSES.length} presses led nowhere. Without Troupe all of these came: ${came}. ${shot}, ${end}`
   } finally {
     await browser.close()
   }
