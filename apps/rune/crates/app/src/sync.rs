@@ -405,7 +405,8 @@ impl State {
             self.session.chat.follows.link_replaced(old.config(), host.config());
         }
         let mut project_loading = false;
-        if self.session.host.is_some() {
+        let replaced = self.session.host.is_some();
+        if replaced {
             let lost = |pending: &Pending| {
                 matches!(pending, Pending::ReadShared(_) | Pending::ReadWorkspace(_) | Pending::ReadTerminals { .. })
             };
@@ -421,6 +422,9 @@ impl State {
         self.follow_chats_again();
         self.settle_orphaned_calls(orphaned);
         self.reread_lost_writes();
+        if replaced {
+            self.file_calls_link_replaced();
+        }
         if project_loading {
             // Its record was being read on the old link.
             self.show_active_project();
