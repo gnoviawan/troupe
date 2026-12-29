@@ -395,6 +395,35 @@ What is asked there has fewer buttons than in Troupe, and then its last line is 
 
 The code for the hello is only in the answer to the press that asked for it. It ends by itself after ten minutes, and a page that was opened again offers **New code**. Then one card says "Connected with Dina (@dina_kopi)" with **That's not me**, which ends it at once and asks for a new key, **Disconnect**, which asks first, and one switch, "Tell me there when somebody needs me or a routine is done". Under the switch the second of the two sentences about what leaves the computer stands again. After **That's not me** and **Disconnect** the page says "What was begun from there goes on. Stop it in the chat." over the steps when the computer says that something is still at work, until the page is left. Beside **Disconnect** stands "Lost your phone? Press Disconnect here. Then look through your chats and skills." A connection that stopped says in one sentence what to do and has the button for it. One without a line says that it goes on by itself. A device that may not approve sees all of this and may only end it. While the computer does not offer it, nothing leads here: no row in the rail and none in the search of Apps. Only a page that was open already says "Update Troupe on your computer to write with your crew from Telegram." Scenes: `crew-phone-steps`, `crew-phone-steps-light`, `crew-phone-goes-on`, `crew-phone-key-refused`, `crew-phone-hello`, `crew-phone-on`, `crew-phone-on-light`, `crew-phone-elsewhere`, `crew-phone-blocked`, `crew-phone-no-line`, `crew-phone-not-allowed`, `crew-phone-turned-off`, `crew-phone-disconnect`.
 
+**What Troupe says there by itself** (`src-tauri/src/crew/messenger/words.rs`). Every one of its sentences stands here once, and a test holds the two together. An answer, a request and how a job ended have the words they have in Troupe.
+
+| When | Words |
+|---|---|
+| In the talk before anything is written | "Your Troupe crew. It answers while your computer is on. Only the person who connected it can write here." |
+| The menu: `/stop`, `/crew` | "Stop what your crew does for you here" "Who is on your crew" |
+| The first message | "Hi Dina, this is your crew: Mia and Leo. Begin with a name, like this: Mia, what came in today?" "Hi Dina, this is your crew. Nobody is on it yet. Hire somebody in Troupe." |
+| The last one | "This is not connected any more." |
+| Nobody can tell who is meant | "For whom is this?" "For whom is this? If it is for somebody else, write the name." "This is for Mia." |
+| Nobody gets it | "Shop team keeps to itself. Write there in Troupe." "Mia is not on your crew any more." "This teammate is not on your crew any more." "This group is not there any more." "Nobody is in Shop team." "Nobody is on your crew yet. Hire somebody in Troupe." |
+| What a teammate can't read | "Mia can't listen to this yet. Please write it." "Mia can't watch this yet. Please write it." "Mia can't read this yet. Please write it." "This file is too big. Up to 10 MB works." "This file could not be fetched. Please send it again." |
+| It has to wait | "Mia waits for your answer above. This comes after it." "Mia waits for your answer to something else. This comes after it." "Mia can go on at 14:00." "Mia is at a limit now. This comes after it." "That is a lot at once. Your crew reads the first ones. Write the rest again later." |
+| It waited for a day | "Mia did not get to a message of yours for a day. Write it again if you still need it." "Nobody got 2 messages of yours for a day, because it was not clear for whom. Write them again if you still need them." |
+| Over an answer | "Mia in Shop team" "From 07:00." "From before." |
+| No answer, or not all of it | "That didn't work. Look at Mia's chat in Troupe." "That didn't work. Look at Shop team in Troupe." "Mia can't ask first with this AI. Write to Mia in Troupe." "Mia's AI reached its limit. Ask again later, or give Mia another AI in Troupe." "There is something like a password in Mia's answer. Read it in Troupe." "Mia is done, but wrote no answer. Look at Mia's chat in Troupe." "The rest is in Troupe." |
+| Files | "One file of this is only on your computer." "3 files of this are only on your computer." "menu.pdf could not be sent. Look for it in Troupe." |
+| It takes long, with **Stop** | "Mia is still working on it." "Mia is done with this." "Mia stopped." "Mia is not working on it any more." |
+| After `/stop` | "Mia and Leo stopped." "Mia stopped. One message that waited will not be read." "Mia stopped. 2 messages that waited will not be read." "Nobody does anything for you here right now." |
+| After `/crew`, one line each | "Mia (Customer care): at work" "Leo: free" "Bima: paused" "Raka: waits for your answer" "Ana: waits until the AI can go on" "and 4 more" "Groups: Shop team" |
+| The computer was not there | "Your computer was off from 08:05 to 09:45. Mia has your message now." "Your computer was off from 08:05 to 09:45. Mia has your 2 messages now." "Your computer had no connection from 08:05 to 09:45. Mia and Leo have your messages now." "Telegram keeps messages for one day. Older ones may be missing." "Troupe was started again while Mia worked. Ask again if you still need it." |
+| A message was changed | "Mia already read the first version. Write the change as a new message." |
+| A request that takes no yes there | "To say yes, open Troupe." "This is not all of it." "And 2 more things to look at." |
+| What is answered in Troupe only | "To answer, open Troupe." "needs your answer. There is something like a password in it, so read it in Troupe." "has a question with fields to fill in." "wants to add an app." "Somebody needs you in a group that keeps to itself. Open Troupe." "The group of this keeps to itself now." "Somebody on your crew needs you. Open Troupe." |
+| A question | "Mia asks:" "Or just write your answer." "Just write your answer." "You answered: Glass" |
+| The end of a request or a question | "No longer waiting" "Not sent · on your computer" |
+
+- Everybody is called by name. Who is gone and has none any more is "Your teammate" or "Your crew".
+- A time of another day has its day: "16:00 on 28 December".
+
 ## Groups
 
 A group is two or more teammates who share one chat. The rail lists groups with the faces of their first two teammates, the lead first. A mark always has two circles: with one teammate left the second is grey with a "+", so a group never looks like a person. "New group" is off while the crew is read-only, on a view-only device, and until the crew has two teammates; its help says which. The form asks for a name, who is in it, who answers a message that mentions nobody, after how many times of passing work on the user is asked ("Ask me after they pass work on 3 times"), and whether teammates ask before they act.

@@ -93,6 +93,14 @@ fn the_title_says_who_wants_to_do_what() {
         "Raka wants to use \"Publish post\" in Instagram"
     );
     assert_eq!(post(""), "Raka wants to use \"Publish post\" in Instagram");
+    assert_eq!(
+        post("Instagram: publish_post"),
+        "Raka wants to use \"Publish post\" in Instagram"
+    );
+    assert_eq!(
+        post("Instagram: the weekend promo"),
+        "Raka asks: Instagram: the weekend promo"
+    );
     assert_eq!(title("Write", "Write", None), "Raka wants to write a file");
     assert_eq!(
         title("", "", None),

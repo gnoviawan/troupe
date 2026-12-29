@@ -196,6 +196,7 @@ jobs:
           file "$bin"
           file "$bin" | grep -F 'x86-64'
           scripts/check-server-no-gui-libs.sh "$bin"
+          scripts/check-release-has-no-stand-in.sh "$bin"
           version_out="$("$bin" --version)"
           echo "$version_out"
           printf '%s\n' "$version_out" | grep -F "$SHORT_SHA"
