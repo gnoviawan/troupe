@@ -163,10 +163,11 @@ fn name_line(look: Look, face: Option<El>, line: NameLine) -> El {
     });
     let is_full = follows.is_some();
     // The sizes that `code_chat::member_speaker` gives this line.
-    let (high, gap, time) = match look.phone {
-        _ if look.code => (20.0, 8.0, look.small(400.0)),
-        true => (24.0, 6.0, look.time()),
-        false => (28.0, 6.0, look.time()),
+    let small = |weight: f32| sans(look.small(weight).size, weight, 20.0);
+    let (high, gap, name, time) = match look.phone {
+        _ if look.code => (20.0, 8.0, small(500.0), small(400.0)),
+        true => (24.0, 6.0, look.small(500.0), look.time()),
+        false => (28.0, 6.0, look.small(500.0), look.time()),
     };
     row()
         .key("header")
@@ -175,7 +176,7 @@ fn name_line(look: Look, face: Option<El>, line: NameLine) -> El {
         .gap(gap)
         .items_center()
         .children(face)
-        .child(text(line.name).font(look.small(500.0)).color(c.foreground).single_line().truncate().shrink().min_w(0.0))
+        .child(text(line.name).font(name).color(c.foreground).single_line().truncate().shrink().min_w(0.0))
         .child(text(line.time).font(time).color(c.muted_foreground).single_line().shrink_by(0.0))
         .children(follows)
         .children(line.copy.map(|copy| {
