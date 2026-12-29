@@ -68,7 +68,7 @@ pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Ho
     // `text-muted-foreground hover:text-foreground` on the ghost's wash. A closed session keeps the
     // button (and its menu's attach rows) and only drops it from the tab order.
     let add = |side: f32, reach: f32, glyph: f32| {
-        let label = if spec.talk.is_some() && spec.skills.rows.is_empty() { "Add files or photos" } else { "Add to chat" };
+        let label = if spec.talk.is_some() && !spec.skills.any { "Add files or photos" } else { "Add to chat" };
         let button = Button::icon_only(&i::PLUS, label, ButtonSize::IconSm)
             .variant(ButtonVariant::Ghost)
             // It keeps its place while the chat takes nothing.
@@ -92,7 +92,7 @@ pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Ho
         return add(36.0, TOUCH_TARGET, 20.0).on_press(move |s: &mut S, tx: &mut rune::Tx| sheet(s, tx));
     }
     // A teammate is given files, and skills to use. The menu's other rows are Code's.
-    if spec.talk.is_some() && !spec.skills.rows.is_empty() {
+    if spec.talk.is_some() && spec.skills.any {
         return skills::add_menu(t, &spec.key, spec.add_open, &spec.skills, &hooks.into(), add(32.0, 32.0, 18.0), layer);
     }
     if spec.talk.is_some() {
