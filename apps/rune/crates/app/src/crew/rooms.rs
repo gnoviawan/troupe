@@ -45,6 +45,8 @@ pub(crate) enum RoomCall {
     DraftRead(String, u64),
     DraftWritten(String),
     Send(String),
+    /// The message of a press on an answer (`skill_press`).
+    Taught(String),
     /// A part of a file goes ahead of its message: the staged file by its id here, and the number
     /// of the part.
     File { group: String, staged: String, part: u64 },
@@ -631,7 +633,7 @@ impl State {
     /// Settle a request. `print` is a command's fingerprint.
     pub(crate) fn crew_room_reply(&mut self, call: RoomCall, print: u64, result: Result<Option<Value>, WsError>) {
         let closed = matches!(&result, Err(e) if e.code == CLOSED);
-        if matches!(call, RoomCall::Send(_) | RoomCall::Act(..) | RoomCall::TakeBack { .. }) {
+        if matches!(call, RoomCall::Send(_) | RoomCall::Taught(_) | RoomCall::Act(..) | RoomCall::TakeBack { .. }) {
             self.crew_ui.rooms.busy.remove(&print);
             // An unanswered command may have reached the host: its next try is the same command.
             if !closed {
@@ -650,6 +652,7 @@ impl State {
             RoomCall::DraftWritten(group) => self.group_draft_written(&group, &result),
             RoomCall::Read { group, rev } => self.group_read_answered(&group, rev, result),
             RoomCall::Send(group) => self.group_message_sent(&group, result),
+            RoomCall::Taught(group) => self.group_taught(&group, result),
             RoomCall::File { group, staged, part } => self.group_part_sent(&group, &staged, part, result),
             RoomCall::TakeBack { group, message } => self.take_back_answered(&group, &message, result),
             RoomCall::Act(group, act) => match result {

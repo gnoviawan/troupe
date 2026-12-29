@@ -11,6 +11,7 @@ code-crew-approval
 code-crew-approval-own-answers
 code-crew-chat-group
 code-crew-chat-knows
+code-crew-chat-learned
 code-crew-chat-remembered
 code-crew-chat-routine
 code-crew-collapsed
@@ -119,6 +120,7 @@ crew-apps-who
 crew-apps-who-free
 crew-apps-who-nobody
 crew-chat-failed
+crew-chat-followed
 crew-chat-group-gone
 crew-chat-handoff
 crew-chat-handoff-detailed
@@ -127,6 +129,11 @@ crew-chat-knows
 crew-chat-knows-detailed
 crew-chat-knows-many
 crew-chat-knows-text
+crew-chat-learned
+crew-chat-learned-changed
+crew-chat-learned-open
+crew-chat-learned-undone
+crew-chat-learning
 crew-chat-opening
 crew-chat-paused
 crew-chat-pictures
@@ -136,6 +143,10 @@ crew-chat-routine
 crew-chat-routine-closed
 crew-chat-routine-offer
 crew-chat-routine-on
+crew-chat-skill-kept
+crew-chat-skill-offer
+crew-chat-skill-offer-light
+crew-chat-teach
 crew-done-alone
 crew-done-alone-menu
 crew-done-alone-page
@@ -181,6 +192,7 @@ crew-group-files-missing
 crew-group-files-sending
 crew-group-kept
 crew-group-lead-removed
+crew-group-learned
 crew-group-left
 crew-group-limit
 crew-group-long-words
@@ -211,6 +223,7 @@ crew-group-remembered
 crew-group-remembered-kept
 crew-group-routine
 crew-group-send-failed
+crew-group-skill-answered
 crew-group-stray
 crew-group-take-back
 crew-group-throw-away
@@ -367,6 +380,7 @@ crew-today-routines-all
 crew-today-routines-failed
 crew-today-routines-loading
 crew-today-runs-failed
+crew-today-skill-offer
 crew-today-until
 crew-today-until-light
 crew-today-until-needs

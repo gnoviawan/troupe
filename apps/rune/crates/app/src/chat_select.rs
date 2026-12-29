@@ -199,7 +199,8 @@ pub fn message_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &
         s.session.chat.selection.sheet_copy = Some(SheetCopy { close, copied: !copy.text.is_empty() });
         tx.wake_at(close);
     })];
-    // A talk of the crew has Copy alone, and leaves the excerpt out.
+    rows.extend(crate::crew::skill_press::sheet_row(s, t, &sheet.session, &sheet.message_id));
+    // A talk of the crew has no more, and leaves the excerpt out.
     if !sheet.excerpt.text.is_empty() {
         let select = sheet.clone();
         rows.push(mobile::sheet_row(t, glyph("Type"), "Select text", false).key("message-sheet-select").on_press(move |s: &mut State, tx: &mut Tx| s.start_message_select(&select, tx)));
