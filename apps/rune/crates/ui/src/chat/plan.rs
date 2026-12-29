@@ -109,14 +109,15 @@ pub(crate) fn identity(entry: &PlanEntry) -> String {
 }
 
 /// What names each entry while the list changes around it: its identity, and for a twin its
-/// count among them.
+/// count among them, in front: an identity starts with `id:` or `content:`, so no text can be
+/// taken for a count.
 pub(crate) fn entry_ids(entries: &[PlanEntry]) -> Vec<String> {
     let mut seen: Vec<String> = Vec::new();
     let mut name = |entry: &PlanEntry| {
         let id = identity(entry);
         let twin = seen.iter().filter(|k| **k == id).count();
         seen.push(id.clone());
-        if twin == 0 { id } else { format!("{id}#{twin}") }
+        if twin == 0 { id } else { format!("{twin}:{id}") }
     };
     entries.iter().map(&mut name).collect()
 }
@@ -130,6 +131,16 @@ impl Reader {
         let Some(entries) = entries.filter(|e| !e.is_empty()) else { return false };
         let keys: Vec<String> = entries.iter().flat_map(plan_entry_keys).collect();
         let fresh = self.plan_keys.get(session).is_some_and(|previous| is_new_plan_list(previous, &keys));
+        if !fresh && let Some(previous) = self.plan_keys.get(session).filter(|previous| **previous != keys) {
+            // A step known by its text that gets an id stays open.
+            for entry in entries {
+                let (id, text) = (identity(entry), format!("content:{}", model::js_trim(entry.content())));
+                let same_text = entries.iter().filter(|e| model::js_trim(e.content()) == model::js_trim(entry.content())).count();
+                if id != text && same_text == 1 && !previous.contains(&id) && self.plan_entries.remove(&(session.to_owned(), text)) {
+                    self.plan_entries.insert((session.to_owned(), id));
+                }
+            }
+        }
         if self.plan_keys.get(session) != Some(&keys) {
             self.plan_keys.insert(session.to_owned(), keys);
         }

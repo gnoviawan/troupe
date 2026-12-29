@@ -661,6 +661,53 @@ fn remove_the_tab(rt: &mut Runtime<State>) {
     assert!(tabs(&rt.state).is_empty() && !rt.state.session.chat.acp.book.open_chat_tabs.contains(CHAT));
 }
 
+/// Once it was sent again or thrown away, the next text is a draft like any other: closing the
+/// chat ends the state that kept it out of storage.
+#[test]
+fn what_is_written_after_a_message_that_came_back_is_an_ordinary_draft() {
+    for resend in [true, false] {
+        let (mut rt, path) = sending_a_real_file("again");
+        rt.state.composer_draft_seeded(&host());
+        refuse(&mut rt, WsRequestType::CreateSession);
+        answer(&mut rt, WsRequestType::KillAgent, Value::Null);
+        let kept = |rt: &Runtime<State>| rt.state.session.composer.saved.by_host.get(&host()).is_some_and(|s| s.returned);
+        assert!(kept(&rt), "it came back");
+        if resend {
+            send(&mut rt, "carry on");
+            assert_eq!(calls(&rt.state, WsRequestType::SendPrompt).len(), 1);
+        } else {
+            rt.state.draft_mut(&host()).attachments.clear();
+            rt.state.draft_mut(&host()).edit.clear();
+            rt.state.composer_changed(&host());
+        }
+        rt.state.draft_mut(&host()).edit = rune::TextEdit::new("something else");
+        rt.state.composer_changed(&host());
+        assert!(!kept(&rt), "resend {resend}");
+        rt.state.composer_unmount_seeded(&host());
+        assert!(!rt.state.session.composer.saved.by_host.get(&host()).is_some_and(|s| s.seeded), "resend {resend}: drafts are saved again");
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// The new chat closes, or is deleted, before the host confirms its first message.
+#[test]
+fn the_files_go_when_the_new_chat_is_over_before_the_switch_is() {
+    for deleted in [false, true] {
+        let (mut rt, path) = sending_a_real_file("new-closed");
+        answer(&mut rt, WsRequestType::CreateSession, json!({ "sessionId": "chat-2" }));
+        answer(&mut rt, WsRequestType::RecordAgentSwitch, Value::Null);
+        assert!(path.exists() && rt.state.session.chat.acp.sessions.contains_key("chat-2"));
+        if deleted {
+            rt.state.session.chat.acp.sessions.remove("chat-2");
+        } else {
+            rt.state.session.chat.acp.sessions.get_mut("chat-2").expect("the new chat").status = model::acp::types::SessionStatus::Closed;
+        }
+        rt.state.switch_send_arrived(CHAT, "chat-2");
+        assert!(!path.exists(), "deleted {deleted}");
+        assert!(rt.state.session.composer.attach.session_temps.get("chat-2").is_none());
+    }
+}
+
 /// The tab closes and the switch fails before the app looks at its composers again.
 #[test]
 fn an_edited_message_survives_its_tab_closing_as_the_switch_fails() {
