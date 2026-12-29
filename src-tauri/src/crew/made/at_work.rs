@@ -219,3 +219,7 @@ impl Works {
         saved.collect()
     }
 }
+
+#[cfg(test)]
+#[path = "at_work_tests.rs"]
+mod tests;

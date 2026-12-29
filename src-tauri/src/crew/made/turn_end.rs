@@ -396,3 +396,36 @@ async fn cut_off(acp: &AcpManager, work: &AtWork) -> Ended {
     ended.from.at = ended.now;
     ended
 }
+
+/// The rows that `member` gets when it says `answer` in `chat` now.
+#[cfg(test)]
+pub(crate) fn answer_for_test(
+    store: &CrewStore,
+    member: &str,
+    chat: &str,
+    answer: &str,
+) -> Vec<troupe_protocol::ws::CrewMadeFile> {
+    let now = crate::crew::store::now_ms();
+    let hire = store.state().member(member).unwrap().created_at;
+    let ended = Ended {
+        hire: (member.to_string(), hire),
+        from: CrewNoteFrom {
+            at: now,
+            turn_id: Some(uuid::Uuid::new_v4().to_string()),
+            ..store.origin_in(chat).unwrap()
+        },
+        since: now,
+        now,
+        answer: answer.to_string(),
+        tools: Vec::new(),
+        is_alone: true,
+    };
+    store.look_after(&ended, &Asked::default(), None);
+    let made: troupe_protocol::ws::CrewMade = serde_json::from_value(store.made.value()).unwrap();
+    let rows = made.files.into_iter();
+    rows.filter(|row| row.from == ended.from).collect()
+}
+
+#[cfg(test)]
+#[path = "turn_end_tests.rs"]
+mod tests;
