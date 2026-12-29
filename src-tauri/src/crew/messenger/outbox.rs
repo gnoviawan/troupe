@@ -46,7 +46,7 @@ pub(super) struct Sender {
     free_at: Option<Instant>,
     /// The id of the last one that may have arrived, and how often that was.
     in_doubt: Option<(String, u32)>,
-    /// Since then something has to be told first.
+    /// Since then the news that the computer was off is awaited.
     held_at: Option<Instant>,
 }
 
@@ -141,8 +141,11 @@ impl Sender {
     /// messages a moment later.
     fn is_held(&mut self, store: &MessengerStore) -> store::Result<bool> {
         let heard_at = store.link()?.and_then(|link| link.heard_at);
-        let is_back = heard_at.is_none_or(|at| now() - at < OFF_FROM_MS);
-        if is_back && self.messenger.queue.was_off().is_none() {
+        if heard_at.is_some_and(|at| now() - at >= OFF_FROM_MS) {
+            // There is no line yet, so nothing would arrive either.
+            return Ok(true);
+        }
+        if self.messenger.queue.was_off().is_none() {
             self.held_at = None;
             return Ok(false);
         }
