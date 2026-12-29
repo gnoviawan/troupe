@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::acp::session_persistence::UNASSIGNED_PROJECT_ID;
+use crate::crew::another_ai::GoOn;
 use crate::crew::rooms::store::Works;
 use crate::crew::rooms::works::tests::told;
 use crate::crew::rooms::works::{TurnBy, Work};
@@ -278,4 +279,28 @@ async fn a_member_that_leaves_a_group_has_its_chat_there_closed_and_keeps_its_ow
         tokio::time::sleep(A_MOMENT).await;
     }
     assert_eq!(open().await, Ok(vec![own]));
+}
+
+/// What it left running would do again what the new AI does.
+#[tokio::test]
+async fn the_personal_chat_a_member_had_with_another_ai_is_closed() {
+    let host = host(&["ana"], Some("ana"));
+    let (agent, old, new) = (agent_of("ana"), chat_of("ana"), "ana-on-another-ai");
+    host.acp
+        .install_agent_with_chats(agent.clone(), &[&old, new], true);
+    let member = host.crew.state().member("ana").cloned().unwrap();
+    let picked = GoOn {
+        agent: "another-ai",
+        instead_of: &old,
+        may_approve: true,
+    };
+    host.crew.goes_on_in(&member, &picked, new, true).unwrap();
+    let began = std::time::Instant::now();
+    while host.acp.agent_session_ids(&agent).await != Ok(vec![new.to_string()]) {
+        assert!(
+            began.elapsed() < ROUND * 2 / 3,
+            "the old chat is still open"
+        );
+        tokio::time::sleep(A_MOMENT).await;
+    }
 }

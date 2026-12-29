@@ -274,10 +274,15 @@ pub(super) async fn handle_crew_member_open_chat(
                 instead_of: &picked.instead_of,
                 may_approve: refusal.is_none(),
             };
-            let went = go_on_with(acp, &store, member, &picked, &resolve).await;
-            went.map(
-                |went| json!({ "memberId": member, "chatId": went.chat, "changed": went.changed }),
-            )
+            let went = go_on_with(acp, &store, member, &picked, resolve).await;
+            went.map(|went| {
+                json!({
+                    "memberId": member,
+                    "chatId": went.chat,
+                    "changed": went.changed,
+                    "stopped": went.stopped,
+                })
+            })
         }
     };
     if let (Err(OpenMemberChatError::Crew(CrewError::ApproveNotAllowed)), Some(refusal)) =

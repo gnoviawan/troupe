@@ -94,7 +94,7 @@ mod saved_talks;
 mod says;
 mod words;
 
-pub(super) use again::Again;
+pub(super) use again::{Again, OPENS as CHECK_OPENS};
 pub(super) use known::Known;
 pub(super) use look::Looks;
 pub use saved_talks::read_saved_talks;
@@ -495,7 +495,7 @@ pub(crate) fn one_to_check() -> Found {
         about: FindingAbout::To,
     };
     Found {
-        again: Again::of([&strange].into_iter()),
+        again: Again::of([&strange].into_iter(), 0),
         ..one_finding()
     }
 }

@@ -15,7 +15,7 @@ const VERSION: u32 = 1;
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Saved {
-    version: u32,
+    pub(super) version: u32,
     /// The saved talks were read to the end, so they never are again.
     #[serde(default)]
     pub(super) talks_read: bool,
@@ -32,10 +32,9 @@ pub(super) struct Saved {
     pub(super) own_missed: Option<u64>,
     #[serde(default)]
     pub(super) yeses: Vec<Yes>,
-    /// What a person took out of the list while the saved talks are still to be
-    /// read. Empty after that.
+    /// What a person took out of the list, with the day it was last heard.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) kept_out: Vec<Row<()>>,
+    pub(super) removed: Vec<Row<u64>>,
 }
 
 /// What every version of the file has.

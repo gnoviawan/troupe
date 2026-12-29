@@ -165,7 +165,7 @@ impl<'a> Compared<'a> {
                 prices.insert(*price);
             }
         }
-        let is_count = |r: &u64| *r % ONE == 0 && *r > ONE && *r <= LARGEST_COUNT;
+        let is_count = |r: &u64| r.is_multiple_of(ONE) && *r > ONE && *r <= LARGEST_COUNT;
         let counts = readings(parts.amounts.iter().chain(wrote));
         let counts = counts.into_iter().filter(is_count).take(MOST_COUNTS);
         let mut read: Vec<&Amount> = read.iter().filter(|a| largest(a) >= FEWEST).collect();
@@ -333,7 +333,7 @@ fn is_written_money(own: &Amount) -> bool {
 
 /// Whether two neighbouring digits of a whole amount are swapped.
 fn is_swapped(one: u64, other: u64) -> bool {
-    if one % ONE != 0 || other % ONE != 0 || one.min(other) < 1000 * ONE {
+    if !one.is_multiple_of(ONE) || !other.is_multiple_of(ONE) || one.min(other) < 1000 * ONE {
         return false;
     }
     let (one, other) = (one.to_string(), other.to_string());
