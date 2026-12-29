@@ -144,6 +144,9 @@ fun SubagentRow(
     val pressed by interaction.collectIsPressedAsState()
     val pressFill = colors.foreground.copy(alpha = if (popover) 0.06f else 0.03f)
     val word = subagentStatusWord(row.status, row.waiting)
+    val time = row.elapsedMs?.let(::formatStepDuration)
+    // Large letters leave the name no room beside a time, so it goes under it; the avatar's mark says the state.
+    val large = largeText()
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -158,7 +161,7 @@ fun SubagentRow(
         SubagentAvatar(row.status, row.waiting, ring = ring, logo = row.agentLogo)
         Column(Modifier.weight(1f)) {
             Text(row.title, style = type.row.copy(fontWeight = FontWeight.Medium), color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val detail = row.detail
+            val detail = if (large) listOfNotNull(time, row.detail).joinToString(" · ").ifEmpty { null } else row.detail
             if (detail != null) {
                 Text(
                     detail,
@@ -169,16 +172,17 @@ fun SubagentRow(
                 )
             }
         }
-        SubagentStatusIcon(row.status, row.waiting)
-        val elapsed = row.elapsedMs
-        Text(
-            text = if (elapsed != null) formatStepDuration(elapsed) else "",
-            style = type.numeric,
-            color = colors.mutedForeground,
-            textAlign = TextAlign.End,
-            maxLines = 1,
-            modifier = Modifier.widthIn(min = 40.dp),
-        )
+        if (!large) {
+            SubagentStatusIcon(row.status, row.waiting)
+            Text(
+                text = time.orEmpty(),
+                style = type.numeric,
+                color = colors.mutedForeground,
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                modifier = Modifier.widthIn(min = 40.dp),
+            )
+        }
         Icon(TroupeIcons.ChevronRight, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(14.dp))
     }
 }

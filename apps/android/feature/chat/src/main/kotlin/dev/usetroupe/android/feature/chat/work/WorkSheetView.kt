@@ -302,7 +302,7 @@ private fun SubagentsTab(state: ChatWorkUiState, onEvent: (WorkEvent) -> Unit, o
         return
     }
     val ids = rows.map { it.toolCallId }
-    var pages by rememberSubagentPages(ids.first()) { SubagentPages.of(rows, SUBAGENTS_PER_PAGE) }
+    var pages by rememberSubagentPages(state.turnSeq) { SubagentPages.of(rows, SUBAGENTS_PER_PAGE) }
     val shown = pages.shown(rows)
     // Large letters leave no room for what it does behind the state and the time.
     val lines = if (largeText()) 2 else 1

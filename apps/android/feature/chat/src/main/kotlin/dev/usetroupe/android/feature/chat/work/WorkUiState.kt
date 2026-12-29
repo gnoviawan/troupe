@@ -25,6 +25,8 @@ data class ChatWorkUiState(
     val working: WorkingLine? = null,
     /** The current turn's subagents, in launch order (`useCurrentTurnSubagents`). */
     val subagents: List<SubagentRowState> = emptyList(),
+    /** The prompt that started the turn: another one starts another list of [subagents]. */
+    val turnSeq: Long? = null,
     /** Each subagent's agent logo by dispatch tool call id; a missing one draws the generic Bot. */
     val subagentLogos: Map<String, AgentLogoSpec> = emptyMap(),
     /** Background subagents the agent waits on (`useBackgroundWait`). */

@@ -38,9 +38,9 @@ internal data class SubagentPages(val order: List<String>, val limit: Int) {
     }
 }
 
-/** The pages of the list that starts with [key]. They outlive a visit to a subagent's page and scrolling away. */
+/** The pages of the list that [key] names. They outlive a visit to a subagent's page and scrolling away. */
 @Composable
-internal fun rememberSubagentPages(key: String, first: () -> SubagentPages): MutableState<SubagentPages> =
+internal fun rememberSubagentPages(key: Any?, first: () -> SubagentPages): MutableState<SubagentPages> =
     rememberSaveable(key, stateSaver = SubagentPages.Saver) { mutableStateOf(first()) }
 
 /** "Show 20 more", "Show 3 more": the button under a list that leaves [hidden] rows out. */

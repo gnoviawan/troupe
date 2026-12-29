@@ -42,9 +42,14 @@ class CommandWordsTest {
             "cat docs/build.md | grep missing",
             "curl -s https://add.example.com/x | jq .",
             "bun run build && bun test src/upload/limits",
+            "test -f apps/web/dist/index.html && echo present",
+            "docker run --rm -v data:/data my-test-image sh | tail",
+            "./gradlew testDebugUnitTest lintDebug --continue 2>&1 | tail -20",
         )
         others.forEach { assertEquals(it, "Command failed", failedCommandText(it)) }
         assertEquals("Tests failed", failedCommandText("CI=1 timeout 600 ./gradlew :feature:chat:testDebugUnitTest --continue | tail -20"))
+        assertEquals("Build failed", failedCommandText("./gradlew :app:assembleDebugAndroidTest --stacktrace | tail"))
+        assertEquals("Installing", commandWord("test -d node_modules || bun install"))
         assertEquals("Build failed", failedCommandText("cd apps/web && time npx tsc --noEmit"))
     }
 }

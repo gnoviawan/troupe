@@ -120,7 +120,7 @@ abstract class ManySubagentsScreenshots(private val look: String, private val da
             layouts.clear()
             it(layouts)
         }
-        assertFalse("the name is whole", layouts.single().hasVisualOverflow)
+        assertEquals("the name is whole on its line", 1, layouts.single().lineCount)
     }
 
     @Test
@@ -129,6 +129,9 @@ abstract class ManySubagentsScreenshots(private val look: String, private val da
         header().performClick()
         shoot("group_open")
         assertEquals((122..126).map { "Task $it" }, rows())
+        val name = mutableListOf<TextLayoutResult>()
+        composeRule.onNode(hasText("Task 122"), useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(name) }
+        assertFalse("the name of a row is whole", name.single().isLineEllipsized(0))
 
         composeRule.onNodeWithText("Show 20 more").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -217,11 +220,11 @@ abstract class ManySubagentsScreenshots(private val look: String, private val da
     @Test
     fun theWorkSheetKeepsEachRowShort() {
         val long = "Checked the upload route, the bucket and the limits, and wrote down each caller with the header it sends and the answer it gets back."
-        fun state(ninth: SubagentStatus) = ChatWorkUiState(
+        fun state(tenth: SubagentStatus) = ChatWorkUiState(
             nowMs = WorkFakes.NOW,
             subagents = List(138) {
                 val (status, detail) = when (it) {
-                    9 -> ninth to "7 tools · Running tests"
+                    9 -> tenth to "7 tools · Running tests"
                     100 -> SubagentStatus.Failed to "Rate limited"
                     else -> SubagentStatus.Done to long
                 }

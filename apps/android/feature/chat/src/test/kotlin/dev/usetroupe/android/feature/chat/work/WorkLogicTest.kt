@@ -123,6 +123,12 @@ class WorkLogicTest {
     }
 
     @Test
+    fun whatASubagentDoesComesBeforeItsAgent() {
+        val call = WorkFakes.reviewers.first().let { it.copy(subagent = it.subagent?.copy(agentName = "Codex · large")) }
+        assertEquals("3 tools · Read chat.ts · Codex · large", subagentRowState(call, SubagentStatus.Running, WorkFakes.NOW).detail)
+    }
+
+    @Test
     fun planRules() {
         val plan = listOf(
             PlanItem("Read the auth module", PlanStatus.Completed, PlanPriority.High),

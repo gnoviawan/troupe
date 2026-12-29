@@ -374,9 +374,9 @@ object WorkMapping {
         )
     }
 
-    /** A subagent's step in a few words: its file or search, never a command or a thought in full. */
+    /** A subagent's step in a few words: its file or search, never a command or a thought in full. A failed one is not "Built". */
     private fun subagentStep(call: WorkToolCall): String = when (call.kind?.value) {
-        "execute" -> commandWord(describeToolCall(call).primary, call.isRunning)
+        "execute" -> commandWord(describeToolCall(call).primary, running = call.status != ToolCallStatus.Completed)
         "think" -> stripWord(call)
         else -> describeToolCall(call).let { "${it.verb} ${it.primary}".trim() }
     }
@@ -514,7 +514,7 @@ object WorkMapping {
         logos: Map<String, AgentLogoSpec> = emptyMap(),
     ): List<SubagentRowState> {
         val active = activeTurn(model)
-        val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced && !it.steered }?.seq
+        val lastUserSeq = lastUserSeq(model)
         return calls.mapNotNull { call ->
             if (call.subagent == null || call.parentToolCallId != null) return@mapNotNull null
             val parent = parentTurn(call, active, lastUserSeq)
@@ -527,9 +527,12 @@ object WorkMapping {
 
     /** The status [subagents] gives [call]'s subagent: the subagent screen reads the same one. */
     fun subagentStatusIn(model: TranscriptModel, call: WorkToolCall, agentLive: Boolean): SubagentStatus {
-        val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced && !it.steered }?.seq
-        return subagentStatus(call, parentTurn(call, activeTurn(model), lastUserSeq), agentLive)
+        return subagentStatus(call, parentTurn(call, activeTurn(model), lastUserSeq(model)), agentLive)
     }
+
+    /** The prompt of the newest turn; a message steered into a turn starts none. */
+    private fun lastUserSeq(model: TranscriptModel): Long? =
+        model.items.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced && !it.steered }?.seq
 
     private fun parentTurn(call: WorkToolCall, active: Boolean, lastUserSeq: Long?): ParentTurn = when {
         lastUserSeq != null && (call.seq ?: 0L) < lastUserSeq -> ParentTurn.Superseded
@@ -741,6 +744,7 @@ object WorkMapping {
             status = status,
             working = workingLine(model, status, plan, subagents),
             subagents = subagents,
+            turnSeq = lastUserSeq(model),
             subagentLogos = logos,
             background = background?.commands.orEmpty().map { command ->
                 val call = calls[command.toolCallId]
