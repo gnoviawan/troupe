@@ -3279,10 +3279,6 @@ recognized reliably by the host. `crew_always_asks` exposes the seven fixed
 categories and their settings labels. Ordinary answers continue through
 `respond_permission` and its existing first-response-wins rendezvous.
 
----
-
-_Generated using BMAD Method `document-project` workflow_
-
 #### The addresses Troupe knows
 
 A new address is one of the things that get a request `findings`. An address is known
@@ -3314,3 +3310,7 @@ most 20 of them, and drops it when a group is made or deleted; after that the an
 Neither request, nor an address, nor a query is in a log or in an error text. The
 command ledger is in memory; it has a digest of `address` and `undone`, and the answer
 `{total}`.
+
+---
+
+_Generated using BMAD Method `document-project` workflow_
