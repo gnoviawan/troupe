@@ -211,7 +211,11 @@ fn the_switch_says_all_that_it_covers() {
         let all = "Covers every \"Send reply\" in Gmail, in your chat and in every group, whoever gets it and whatever it says. You can change this in About Mia.";
         let brief = "Covers every \"Send reply\" in Gmail, in any chat or group, to anyone.";
         assert_eq!(said(&rt, "crew-approval-rule-covers-perm-mia"), if size == PHONE { brief } else { all });
-        let switch = at(&rt, "crew-approval-rule-switch-perm-mia").label.unwrap_or_default();
+        let switch = at(&rt, "crew-approval-rule-switch-perm-mia");
+        if size == DESKTOP {
+            assert_eq!(switch.rect[2..], [28.0, 16.0], "as small as every other switch of the crew");
+        }
+        let switch = switch.label.unwrap_or_default();
         assert!(switch.ends_with(all), "a screen reader has all of it on both: {switch}");
     }
 }

@@ -11,7 +11,7 @@ use theme::Tokens;
 use theme::icons as i;
 use ui::type_::sans;
 use ui::overlay::FieldMenu as _;
-use ui::{Button, ButtonSize, ButtonVariant, Switch, Textarea};
+use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize, Textarea};
 
 use super::approval_contents::{open_chat, view as contents};
 use super::approval_finding as finding;
@@ -376,10 +376,13 @@ fn rule_switch(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, 
     let (toggle_id, text_id) = (id.clone(), id.clone());
     let toggle = Switch::new(ui.rule_on.contains(&id))
         .label(format!("{label}. {covers}"))
+        .size(if phone { SwitchSize::Default } else { SwitchSize::Sm })
         .disabled(busy)
         .build(t)
         .key(format!("crew-approval-rule-switch-{id}"))
         .on_press(aim.press(move |s| s.crew_approval_rule_toggle(&toggle_id)));
+    // The small one stands in the middle of the label's first line, which is 20 high.
+    let toggle = if phone { toggle } else { col().pt(2.0).child(toggle) };
     let words = col()
         .grow(1.0)
         .min_w(0.0)
