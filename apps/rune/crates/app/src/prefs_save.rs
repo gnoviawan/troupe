@@ -54,6 +54,12 @@ impl State {
         save.due = Some(save.due.map_or(now + wait, |due| due.min(now + wait)));
     }
 
+    /// A secret could not be stored, so the prefs were not saved and the user was told: the next
+    /// change or link tries again, not a timer that tells it again.
+    pub(crate) fn prefs_save_refused(&mut self) {
+        self.session.prefs_save.owed = true;
+    }
+
     /// Saves what a failed or held save left, now that the host can take it.
     pub(crate) fn prefs_save_owed(&mut self) {
         let save = &mut self.session.prefs_save;
@@ -76,7 +82,9 @@ impl State {
 
     /// Tries a failed save again on a live link. Returns when to wake next.
     pub(crate) fn prefs_save_tick(&mut self, now: f64) -> Option<f64> {
-        let due = self.session.prefs_save.due.filter(|_| self.session.status == client::link::Status::Live)?;
+        // Unread prefs hold every save; reading them wakes this one.
+        let ready = self.session.status == client::link::Status::Live && !self.session.sidebar.prefs_unread;
+        let due = self.session.prefs_save.due.filter(|_| ready)?;
         if due > now {
             return Some(due);
         }

@@ -456,6 +456,7 @@ impl State {
             if self.session.secrets.queued.is_none() {
                 self.session.secrets.form = None;
                 self.session.secrets.refused = true;
+                self.prefs_save_refused();
                 self.projects_step(ProjectEvent::PrefsWriteFailed(batch.signature));
                 self.toast_error(
                     "Could not save project settings",
@@ -487,6 +488,7 @@ impl State {
         if !connected {
             log::warn!("[project-secrets] not connected; the project prefs were not written");
             self.session.secrets.refused = true;
+            self.prefs_save_refused();
             self.projects_step(ProjectEvent::PrefsWriteFailed(signature));
             self.toast_error(
                 "Could not save project settings",

@@ -139,6 +139,48 @@ fn a_save_that_lands_leaves_the_retry_of_a_newer_one() {
 }
 
 #[test]
+fn a_computer_in_the_background_saves_again_too() {
+    let mut s = state(Ok(saved()));
+    s.now = 100.0;
+    set_shell(&mut s, "p-b", "bash");
+    s.apply(failed(prefs_calls(&s, WsRequestType::StoreWrite)[0].0));
+    let (_, wake) = s.background_tick(100.0);
+    assert!(wake.is_some_and(|at| at <= 101.0), "{wake:?}");
+    s.background_tick(101.0);
+    assert_eq!(prefs_calls(&s, WsRequestType::StoreWrite).len(), 2);
+}
+
+#[test]
+fn a_retry_waits_for_prefs_that_are_unread_without_asking_for_frames() {
+    let mut s = state(Ok(saved()));
+    s.now = 100.0;
+    set_shell(&mut s, "p-b", "bash");
+    s.apply(failed(prefs_calls(&s, WsRequestType::StoreWrite)[0].0));
+    let reads = prefs_calls(&s, WsRequestType::StoreRead).len();
+    s.begin();
+    s.apply(failed(prefs_calls(&s, WsRequestType::StoreRead)[reads].0));
+    s.session.status = Status::Live;
+    assert!(s.session.sidebar.prefs_unread);
+    assert_eq!(s.prefs_save_tick(200.0), None);
+    assert_eq!(prefs_calls(&s, WsRequestType::StoreWrite).len(), 1);
+}
+
+#[test]
+fn prefs_not_saved_for_a_refused_secret_go_with_the_next_link() {
+    let mut s = state(Ok(saved()));
+    let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-b").expect("a project");
+    let secret = json!([{ "key": "KEY", "value": "hush", "isSecret": true }]);
+    project.client.env_vars = serde_json::from_value(secret).expect("a variable");
+    // There is no host to store the secret on.
+    s.projects_step(ProjectEvent::PersistProjectPrefs);
+    assert!(prefs_calls(&s, WsRequestType::StoreWrite).is_empty());
+    assert_eq!(s.prefs_save_tick(1_000.0), None, "no timer repeats the toast");
+    let toasts = s.toasts.visible().len();
+    s.prefs_save_owed();
+    assert!(s.toasts.visible().len() > toasts || !prefs_calls(&s, WsRequestType::StoreWrite).is_empty(), "it is tried again");
+}
+
+#[test]
 fn prefs_that_a_replaced_link_reads_come_back_too() {
     let mut s = state(Err(()));
     let before = prefs_calls(&s, WsRequestType::StoreRead).len();
