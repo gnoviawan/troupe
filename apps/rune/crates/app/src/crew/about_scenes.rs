@@ -107,6 +107,10 @@ pub fn brain_other_ai_scene(s: &mut State) {
 pub fn brain_go_on_scene(s: &mut State) {
     brain_other_ai_scene(s);
     s.crew.takes_another_ai = true;
+    // Only the chat that the record names as hers can go on.
+    if let Some(mia) = s.crew.members.iter_mut().find(|m| m.id == "mia") {
+        mia.chat_id = Some("crew-mia".into());
+    }
 }
 
 /// `--scene crew-about-brain-signed-out`: the AI Mia thinks with needs a sign-in.

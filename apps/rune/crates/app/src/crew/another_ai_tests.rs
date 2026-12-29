@@ -278,7 +278,9 @@ fn a_computer_that_says_it_cannot_leads_to_brain() {
     let mut rt = drawn(SIZES[0]);
     update(&mut rt, |s| s.crew.takes_another_ai = false);
     tap_settled(&mut rt, PICK);
-    assert!(says(&rt, "Thinks with") && calls(&rt.state, OPEN).is_empty());
+    // Her page asks for the chat she has, as it always does.
+    let changes = calls(&rt.state, OPEN).iter().any(|(_, asked)| asked.get("goOn").is_some());
+    assert!(says(&rt, "Thinks with") && !changes);
 }
 
 #[test]
