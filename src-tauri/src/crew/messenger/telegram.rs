@@ -342,6 +342,10 @@ impl Courier for Telegram {
 
     async fn send(&self, to: &Address, out: &Out) -> Result<MessageRef, Failed> {
         let mut fields = words::content(out).map_err(Failed::NotTaken)?;
+        if out.buttons.is_empty() {
+            // Only a change has buttons to take away.
+            fields.remove("reply_markup");
+        }
         let method = if fields.contains_key("rich_message") {
             "sendRichMessage"
         } else {

@@ -18,7 +18,9 @@ use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::StatusCode;
+use axum::http::header::CONNECTION;
+use axum::http::{HeaderValue, StatusCode};
+use axum::middleware::map_response;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::Router;
@@ -108,6 +110,12 @@ impl StandIn {
             .route("/{bot}/{method}", post(method))
             .route("/file/{bot}/{*path}", get(file))
             .layer(DefaultBodyLimit::disable())
+            // One connection for each call, so that `stop` ends them all.
+            .layer(map_response(|mut response: Response| async move {
+                let close = HeaderValue::from_static("close");
+                response.headers_mut().insert(CONNECTION, close);
+                response
+            }))
             .with_state(inner.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -125,8 +133,10 @@ impl StandIn {
     }
 
     /// From now on nobody answers here.
-    pub(crate) fn stop(&self) {
+    pub(crate) async fn stop(&mut self) {
         self.task.abort();
+        // Nobody listens any more only when the task is gone.
+        let _ = (&mut self.task).await;
     }
 
     /// Dina writes `text`. Answers the number of what came in.
@@ -175,7 +185,8 @@ impl StandIn {
         id
     }
 
-    /// The next call of `method` does `fault`. Several wait in a line.
+    /// The next call of `method` does `fault`, or the next fetching of a file
+    /// itself for `file`. Several wait in a line.
     pub(crate) fn fail_next(&self, method: &str, fault: Fault) {
         let mut inner = self.inner.lock();
         let faults = inner.faults.entry(method.to_string()).or_default();
@@ -245,6 +256,16 @@ impl Inner {
     fn has_key(&self, bot: &str) -> bool {
         bot.strip_prefix("bot") == Some(self.key.as_str())
     }
+
+    fn next_fault(&mut self, method: &str) -> Option<Fault> {
+        self.faults.get_mut(method).and_then(VecDeque::pop_front)
+    }
+
+    fn give_again(&mut self) {
+        for update in std::mem::take(&mut self.confirmed).into_iter().rev() {
+            self.updates.push_front(update);
+        }
+    }
 }
 
 fn reply(status: u16, body: String) -> Response {
@@ -264,10 +285,37 @@ fn refused(status: u16, why: &str) -> Response {
     reply(status, body.to_string())
 }
 
-/// An answer that breaks off before it says anything.
-fn broken() -> Response {
-    let part: Result<Bytes, io::Error> = Err(io::ErrorKind::ConnectionReset.into());
-    Response::new(Body::from_stream(futures::stream::iter([part])))
+/// An answer of which only `part` arrives before the line breaks.
+fn broken(part: &[u8]) -> Response {
+    let part = Ok(Bytes::copy_from_slice(part));
+    let end = Err(io::Error::from(io::ErrorKind::ConnectionReset));
+    Response::new(Body::from_stream(futures::stream::iter([part, end])))
+}
+
+impl Fault {
+    /// The answer in place of what was asked for, or `None` when it is done
+    /// all the same.
+    fn answer(&self, bot: &str) -> Option<Response> {
+        Some(match self {
+            Self::Refuse(status, why) => refused(*status, why),
+            Self::TooMany(wait) => {
+                let body = json!({ "ok": false, "error_code": 429,
+                    "description": "Too Many Requests: retry later",
+                    "parameters": { "retry_after": wait } });
+                reply(429, body.to_string())
+            }
+            Self::LineBreaksBefore => broken(b""),
+            Self::NoTelegram(status) => {
+                reply(*status, "<html>Sign in to the network</html>".to_string())
+            }
+            Self::Redirect => Response::builder()
+                .status(StatusCode::TEMPORARY_REDIRECT)
+                .header("location", format!("/{bot}/elsewhere"))
+                .body(Body::empty())
+                .unwrap(),
+            Self::LineBreaksAfter | Self::Twice => return None,
+        })
+    }
 }
 
 async fn method(
@@ -278,44 +326,21 @@ async fn method(
     if !inner.lock().has_key(&bot) {
         return refused(401, "Unauthorized");
     }
-    let fault = {
-        let mut inner = inner.lock();
-        inner.faults.get_mut(&method).and_then(VecDeque::pop_front)
-    };
+    let fault = inner.lock().next_fault(&method);
+    if let Some(answer) = fault.as_ref().and_then(|fault| fault.answer(&bot)) {
+        return answer;
+    }
     match fault {
-        Some(Fault::Refuse(status, why)) => return refused(status, why),
-        Some(Fault::TooMany(wait)) => {
-            let body = json!({ "ok": false, "error_code": 429,
-                "description": "Too Many Requests: retry later",
-                "parameters": { "retry_after": wait } });
-            return reply(429, body.to_string());
+        Some(Fault::Twice) => {
+            inner.lock().give_again();
+            // Asked without a number it gives all there is.
+            do_method(&inner, &method, b"{}").await
         }
-        Some(Fault::LineBreaksBefore) => return broken(),
-        Some(Fault::NoTelegram(status)) => {
-            return reply(status, "<html>Sign in to the network</html>".to_string())
-        }
-        Some(Fault::Redirect) => {
-            return Response::builder()
-                .status(StatusCode::TEMPORARY_REDIRECT)
-                .header("location", format!("/{bot}/elsewhere"))
-                .body(Body::empty())
-                .unwrap()
-        }
-        Some(Fault::Twice) => inner.lock().give_again(),
         Some(Fault::LineBreaksAfter) => {
             do_method(&inner, &method, &body).await;
-            return broken();
+            broken(b"")
         }
-        None => {}
-    }
-    do_method(&inner, &method, &body).await
-}
-
-impl Inner {
-    fn give_again(&mut self) {
-        for update in std::mem::take(&mut self.confirmed).into_iter().rev() {
-            self.updates.push_front(update);
-        }
+        _ => do_method(&inner, &method, &body).await,
     }
 }
 
@@ -328,8 +353,10 @@ async fn do_method(inner: &Shared, method: &str, body: &[u8]) -> Response {
     };
     inner.lock().calls.push(call);
     match method {
-        "getMe" => taken(json!({ "id": 123_456_789, "is_bot": true, "first_name": "Kopi crew",
-            "username": "kopi_crew_bot" })),
+        "getMe" => taken(
+            json!({ "id": 123_456_789, "is_bot": true, "first_name": "Kopi crew",
+            "username": "kopi_crew_bot" }),
+        ),
         "getWebhookInfo" => {
             let url = inner.lock().webhook.clone();
             taken(json!({ "url": url, "pending_update_count": 0 }))
@@ -347,7 +374,10 @@ async fn do_method(inner: &Shared, method: &str, body: &[u8]) -> Response {
                 None => refused(400, "Bad Request: file not found"),
             }
         }
-        "answerCallbackQuery" | "sendChatAction" | "setMyCommands" | "setMyDescription"
+        "answerCallbackQuery"
+        | "sendChatAction"
+        | "setMyCommands"
+        | "setMyDescription"
         | "leaveChat" => taken(json!(true)),
         _ => refused(404, "Not Found: method not found"),
     }
@@ -363,7 +393,10 @@ async fn updates(inner: &Shared, fields: &Value) -> Response {
             let mut inner = inner.lock();
             // As the real one: a number far beyond what there is means that the
             // numbers began anew, and then all of it is given.
-            let newest = inner.updates.back().and_then(|one| one["update_id"].as_i64());
+            let newest = inner
+                .updates
+                .back()
+                .and_then(|one| one["update_id"].as_i64());
             let is_ahead = newest.is_some_and(|newest| offset > newest + 10);
             while !is_ahead
                 && inner
@@ -383,16 +416,20 @@ async fn updates(inner: &Shared, fields: &Value) -> Response {
     }
 }
 
-async fn file(
-    State(inner): State<Shared>,
-    Path((bot, path)): Path<(String, String)>,
-) -> Response {
-    let inner = inner.lock();
+async fn file(State(inner): State<Shared>, Path((bot, path)): Path<(String, String)>) -> Response {
+    let mut inner = inner.lock();
     if !inner.has_key(&bot) {
         return refused(401, "Unauthorized");
     }
-    let file = path.strip_prefix("documents/").and_then(|id| inner.files.get(id));
+    let fault = inner.next_fault("file");
+    if let Some(answer) = fault.as_ref().and_then(|fault| fault.answer(&bot)) {
+        return answer;
+    }
+    let file = path
+        .strip_prefix("documents/")
+        .and_then(|id| inner.files.get(id));
     match file {
+        Some(file) if fault.is_some() => broken(&file.bytes[..file.bytes.len() / 2]),
         Some(file) => Response::new(Body::from(file.bytes.clone())),
         None => refused(404, "Not Found"),
     }

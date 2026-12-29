@@ -18,7 +18,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::{random_code, Address, Came, Contact, Kind, Mark, MessageRef, Out, Person, What};
+use super::{Address, Contact, Kind, Mark, Person};
 use crate::web::host_secrets;
 
 mod inbox;
@@ -331,9 +331,9 @@ fn make_private(path: &Path) -> Result<()> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let file = options.open(path)?;
     #[cfg(unix)]
-    file.set_permissions(<std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(
-        0o600,
-    ))?;
+    file.set_permissions(
+        <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600),
+    )?;
     drop(file);
     Ok(())
 }

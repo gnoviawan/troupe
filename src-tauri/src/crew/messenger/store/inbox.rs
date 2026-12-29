@@ -8,7 +8,10 @@
 //! | `taken` | is in a turn that has it. The text is gone from here. |
 //! | `done` | is over. Only its mark is left, so it is known when it comes again. |
 
-use super::*;
+use rusqlite::params;
+
+use super::super::{Came, Mark, What, Written};
+use super::{from_json, json, read_link, MessengerStore, Result, WAITS_FOR_MS};
 
 /// So many messages wait at once.
 const MAX_WAITING: i64 = 200;
@@ -143,7 +146,7 @@ impl MessengerStore {
 
     /// The person changed a message: `changed` is all of the new one. `false`
     /// when it is too late, since a turn has the first one.
-    pub fn change(&self, changed: &super::super::Written) -> Result<bool> {
+    pub fn change(&self, changed: &Written) -> Result<bool> {
         let what = json(&What::Message(changed.clone()))?;
         let changed = self.db.lock().execute(
             "UPDATE inbox SET what = ?2 WHERE message = ?1 AND state IN ('new', 'waits')",
