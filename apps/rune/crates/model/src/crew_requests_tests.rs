@@ -43,6 +43,30 @@ fn pending_comes_first_oldest_first_then_resolved_by_resolve_time() {
 }
 
 #[test]
+fn a_finding_of_a_kind_this_client_does_not_know_keeps_its_sentence() {
+    let mut strange = entry("p1", "pending", 1);
+    strange["findings"] = json!([
+        {"kind": "alike", "about": "to", "value": "orders@roaster-pay.example", "says": "New here: orders@roaster-pay.example."},
+        {"kind": "weather", "about": "sky", "says": "It rains there."}
+    ]);
+    strange["moreFindings"] = json!(2);
+    strange["people"] = json!(46);
+    strange["needsScreen"] = json!(true);
+    let mut a = Approvals::default();
+    a.apply(&ledger(vec![strange, entry("p2", "pending", 2)])).unwrap();
+
+    let r = a.get("p1").unwrap();
+    let about = |f: &Finding| (f.kind, f.about);
+    assert_eq!(r.findings.iter().map(about).collect::<Vec<_>>(), [(FindingKind::Alike, FindingAbout::To), (FindingKind::Other, FindingAbout::Other)]);
+    assert_eq!(r.findings[0].value.as_deref(), Some("orders@roaster-pay.example"));
+    assert_eq!(r.findings[1].says, "It rains there.");
+    assert_eq!((r.more_findings, r.people, r.needs_screen), (2, Some(46), true));
+    // An older host sends none of it.
+    let plain = a.get("p2").unwrap();
+    assert!(plain.findings.is_empty() && plain.people.is_none() && !plain.needs_screen);
+}
+
+#[test]
 fn watch_updates_replace_the_ledger_and_collapse_what_resolved_here() {
     let mut a = Approvals::default();
     a.apply(&ledger(vec![entry("p1", "pending", 1), entry("p2", "pending", 2)])).unwrap();

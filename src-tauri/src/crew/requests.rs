@@ -1,6 +1,7 @@
 //! Durable approval history. Never persist raw tool arguments; the only free
 //! text kept is the redacted title, and the text of an edit until it reached
-//! the chat. A pending request also holds the member's draft, in memory only.
+//! the chat. A pending request also holds the member's draft and what is strange
+//! in it, in memory only.
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{json, Value};
 
 use super::approvals::GuardContext;
+use super::check::Found;
 use super::draft::{DraftText, MAX_DRAFT_BYTES};
 use super::secrets::contains_secret;
 use super::store::now_ms;
@@ -84,6 +86,9 @@ pub struct ApprovalRequest {
     /// or its arguments decide what the tool does. Clients do not get it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub beyond_offer: bool,
+    /// What is strange in it, while it is pending. Never saved, as `draft`.
+    #[serde(skip)]
+    pub found: Found,
     pub state: RequestState,
     pub answer: Option<RequestAnswer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -112,7 +117,10 @@ impl ApprovalRequest {
         let mut view = serde_json::to_value(self).unwrap_or(Value::Null);
         let draft = self.draft.as_ref().filter(|_| self.state == RequestState::Pending);
         view["draft"] = json!(draft.map(DraftText::as_str));
-        if let Some(fields) = view.as_object_mut() { fields.remove("beyondOffer"); }
+        if let Some(fields) = view.as_object_mut() {
+            fields.remove("beyondOffer");
+            if self.state == RequestState::Pending { self.found.add_to(fields); }
+        }
         view
     }
 
@@ -278,11 +286,11 @@ fn make_private(path: &Path) {
 }
 
 /// Keep all pending entries and queued edits, and the newest 500 other
-/// resolved entries for at most seven days. A resolved entry loses its draft,
-/// and an edit its text once its follow-up is no longer queued.
+/// resolved entries for at most seven days. A resolved entry loses its draft
+/// and what was found in it, and an edit its text once its follow-up is no longer queued.
 fn prune(ledger: &mut Ledger) {
     for request in &mut ledger.requests {
-        if request.state != RequestState::Pending { request.draft = None; }
+        if request.state != RequestState::Pending { (request.draft, request.found) = (None, Found::default()); }
     }
     let mut resolved = 0;
     let cutoff = now_ms().saturating_sub(7 * 24 * 60 * 60 * 1000);
@@ -412,10 +420,10 @@ impl RequestStore {
         }
     }
 
-    /// The pending entry, without its draft: a caller may outlive the wait.
+    /// The pending entry, without its draft and its findings: a caller may outlive the wait.
     pub fn pending(&self, id: &str) -> Result<ApprovalRequest, CrewError> {
         self.ledger.lock().requests.iter().find(|r| r.request_id == id && r.state == RequestState::Pending)
-            .map(|r| ApprovalRequest { draft: None, ..r.clone() })
+            .map(|r| ApprovalRequest { draft: None, found: Found::default(), ..r.clone() })
             .ok_or_else(|| CrewError::Invalid("unknown or non-pending requestId".into()))
     }
 

@@ -41,6 +41,7 @@ pub(in crate::crew) fn answer_with_an_edit(store: &CrewStore, id: &str, chat: &s
             always_asks: None,
             rule_id: None,
             beyond_offer: false,
+            found: Default::default(),
             state: RequestState::Pending,
             answer: None,
             resolved_at: None,

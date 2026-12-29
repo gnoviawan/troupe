@@ -206,6 +206,7 @@ async fn a_rule_can_be_turned_off_or_deleted_but_not_on() {
         always_asks: None,
         rule_id: None,
         beyond_offer: false,
+        found: Default::default(),
         state: RequestState::Pending,
         answer: None,
         resolved_at: None,
