@@ -948,7 +948,7 @@ fn corrupt(error: serde_json::Error) -> rusqlite::Error {
 
 /// The start of `text` that fits `max` bytes, cut at a character boundary.
 #[must_use]
-pub(super) fn cut(text: &str, max: usize) -> &str {
+pub(in crate::crew) fn cut(text: &str, max: usize) -> &str {
     if text.len() <= max {
         return text;
     }

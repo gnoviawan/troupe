@@ -48,7 +48,7 @@ impl Print {
         let mut bytes = Sha256::new();
         if is.len() <= max_read {
             file.rewind()?;
-            io::copy(&mut file.take(max_read), &mut bytes)?;
+            io::copy(&mut file.by_ref().take(max_read), &mut bytes)?;
         } else {
             bytes.update(format!("{} {}", is.len(), written(&is)));
         }

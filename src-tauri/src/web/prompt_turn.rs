@@ -47,6 +47,7 @@ use crate::acp::limit_runtime::is_notice_turn;
 use crate::acp::manager::{PromptAcceptHook, StartedPrompt};
 use crate::acp::{AcpManager, AgentId, SessionId};
 use crate::crew::from_phone::FromPhone;
+use crate::crew::made::Making;
 use crate::crew::remembered::Remembering;
 use crate::crew::rooms::{goes_on_with, news_for, news_of_cut_off, News};
 use crate::crew::skills::{typed, Answering};
@@ -287,6 +288,8 @@ pub struct RunningPrompt {
     remembering: Option<Box<Remembering>>,
     /// What the user wrote for it, while a crew member answers.
     answering: Option<Box<Answering>>,
+    /// Looks at the files that a crew member made.
+    making: Option<Making>,
 }
 
 pub enum PromptAdmission {
@@ -571,10 +574,10 @@ async fn start_claimed_prompt(
     let after_limit = turn_id.as_deref().is_some_and(is_notice_turn);
     // Again: the chat may just have been reopened, and a person may have paused
     // the member or lowered its level meanwhile.
-    let (telling, remembering, answering) = match crate::crew::installed() {
-        None => (None, None, None),
+    let (telling, remembering, answering, making) = match crate::crew::installed() {
+        None => (None, None, None, None),
         Some(crew) => match crew.admit_turn_at(&session_id.0, origin, super::store::unix_ms())? {
-            None => (None, None, None),
+            None => (None, None, None, None),
             Some(admitted) => {
                 let session = AgentSession::of(acp, &agent_id);
                 let earlier = turn_id.as_deref();
@@ -582,12 +585,13 @@ async fn start_claimed_prompt(
                 let cut_off = earlier.as_deref().filter(|_| after_limit);
                 let turn = turn_id.as_deref();
                 let answering = crew.answers(&session_id.0, turn, cut_off, said.as_deref());
+                let making = crew.makes(&admitted, turn, earlier.as_deref());
                 let remembering = crew.remembers(admitted.clone(), turn_id.clone(), earlier);
                 let remembering = remembering.await;
                 let telling =
                     crew.tell(admitted, session, is_command(&content), from_phone.as_ref());
                 let telling = telling.await;
-                (telling, remembering, Some(answering))
+                (telling, remembering, Some(answering), making)
             }
         },
     };
@@ -714,6 +718,7 @@ async fn start_claimed_prompt(
         news: news.map(Box::new),
         remembering: remembering.map(Box::new),
         answering: answering.map(Box::new),
+        making,
     })
 }
 
@@ -738,6 +743,7 @@ pub async fn complete_prompt_turn(
         news,
         remembering,
         answering,
+        making,
     } = running;
     let has_no_id = claim.turn_id.is_none();
     let chat = claim.session_id.clone();
@@ -772,6 +778,7 @@ pub async fn complete_prompt_turn(
             sink.note_turn_claim_released(&chat);
         }
     }
+    Making::over(making);
     crate::crew::picks::close_for_apps(acp, &chat);
     result
 }

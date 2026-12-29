@@ -274,7 +274,10 @@ pub fn let_go_stamp(id: &MemberId, name: &str) -> Option<u64> {
     if !is_parked_name(id, name) {
         return None;
     }
-    let mut parts = name.strip_prefix(id.as_str())?.strip_prefix('-')?.split('-');
+    let mut parts = name
+        .strip_prefix(id.as_str())?
+        .strip_prefix('-')?
+        .split('-');
     let stamp = parts.next()?;
     let attempt = parts.next().unwrap_or("");
     if stamp.len() != STAMP_DIGITS || stamp.starts_with('0') || attempt.len() >= STAMP_DIGITS {

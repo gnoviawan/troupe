@@ -12,7 +12,7 @@ use crate::crew::rooms::files::ANY_TYPE;
 use crate::crew::rooms::model::RoomError;
 use crate::crew::rooms::RoomsEngine;
 use crate::media_bytes::{
-    read_stored_window, MediaErrorCode, MediaKind, MediaReadError, MediaWindow, MEDIA_TYPES,
+    picture_type, read_stored_window, MediaErrorCode, MediaReadError, MediaWindow,
 };
 
 /// `offset` and `length` work as in `GET /fs/raw`.
@@ -87,16 +87,9 @@ fn read(rooms: &RoomsEngine, query: &GroupFileQuery) -> Result<MediaWindow, Medi
         .files()
         .path(&file.id)
         .map_err(|_| not_found())?;
-    read_stored_window(&path, picture_type(&file.mime_type), offset, length)
-}
-
-/// The type the bytes are served as: that of a picture, which the host read from
-/// the bytes, and nothing else, because the rest is what a client said.
-fn picture_type(stored: &str) -> &'static str {
-    MEDIA_TYPES
-        .iter()
-        .find(|(_, kind, mime)| *kind == MediaKind::Image && *mime == stored)
-        .map_or(ANY_TYPE, |(_, _, mime)| *mime)
+    // The host read that of a picture from the bytes. The rest is what a client said.
+    let mime = picture_type(&file.mime_type).unwrap_or(ANY_TYPE);
+    read_stored_window(&path, mime, offset, length)
 }
 
 #[cfg(test)]

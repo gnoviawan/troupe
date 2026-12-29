@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 use troupe_protocol::ws::{CrewMade, CrewMadeFile, CrewMadeLooked, CrewMadeState};
 
 use super::at_work::{AtWork, Works};
-use super::record::Record;
+use super::record::{Record, What};
 use crate::acp::atomic_file;
 use crate::crew::home::{let_go_stamp, CrewHomes, LET_GO_DIR};
 use crate::crew::model::{CrewState, MemberId};
@@ -74,7 +74,7 @@ impl Held {
     fn views(&self) -> Vec<CrewMadeFile> {
         let paths = self.records.iter().map(|record| {
             let home = self.homes.get(&record.hire())?;
-            record.path(home)
+            record.what.path(home)
         });
         let paths: Vec<Option<PathBuf>> = paths.collect();
         let rows = self.records.iter().zip(&paths).enumerate();
@@ -149,6 +149,25 @@ impl Held {
         self.homes.insert(hire, home);
     }
 
+    /// Whether a row that is `wanted` has the same as `what`, whose files are in
+    /// `home`.
+    pub fn has(&self, what: &What, home: &Path, wanted: impl Fn(&Record) -> bool) -> bool {
+        let path = what.path(home);
+        self.records.iter().any(|record| {
+            let home = self.homes.get(&record.hire());
+            let is_there = || home.and_then(|home| record.what.path(home)) == path;
+            record.what.is_as(what) && wanted(record) && is_there()
+        })
+    }
+
+    /// `record` was looked at again. What changed meanwhile was looked at later.
+    pub fn put(&mut self, record: Record) {
+        let is_it = |old: &&mut Record| old.id == record.id && old.rev == record.rev;
+        if let Some(old) = self.records.iter_mut().find(is_it) {
+            *old = record;
+        }
+    }
+
     /// Drops the rows of the groups that are gone, and answers their ids.
     fn drop_gone(&mut self, crew: &CrewState) -> Vec<String> {
         let (gone, stay): (Vec<Record>, Vec<Record>) = std::mem::take(&mut self.records)
@@ -183,7 +202,9 @@ pub(super) fn home_of(homes: &CrewHomes, crew: &CrewState, (member, hire): &Hire
         let names = homes.parked_names().unwrap_or_default().into_iter();
         let since = |name: &String| let_go_stamp(&id, name).filter(|at| at >= hire);
         let of_id = names.filter_map(|name| Some((since(&name)?, name)));
-        let parked = of_id.min().and_then(|(_, name)| homes.checked_parked(&name).ok());
+        let parked = of_id
+            .min()
+            .and_then(|(_, name)| homes.checked_parked(&name).ok());
         // Somebody else has the home folder by now, or it is still to be moved.
         if parked.is_some() || now.is_some() {
             return parked.unwrap_or(unknown);
@@ -281,7 +302,9 @@ impl MadeFiles {
         });
         let rows = held.views().into_iter().zip(is_sent);
         json!(CrewMade {
-            files: rows.filter_map(|(row, is_sent)| is_sent.then_some(row)).collect(),
+            files: rows
+                .filter_map(|(row, is_sent)| is_sent.then_some(row))
+                .collect(),
             looked: held.looked.iter().cloned().collect(),
             removed: Vec::new(),
         })
@@ -383,7 +406,10 @@ impl MadeFiles {
             .map_err(io::Error::other)
             .and_then(|bytes| atomic_file::replace_private(&self.path, &bytes));
         if let Err(error) = written {
-            log::warn!("[crew] what the members made was not saved: {}", error.kind());
+            log::warn!(
+                "[crew] what the members made was not saved: {}",
+                error.kind()
+            );
         }
     }
 

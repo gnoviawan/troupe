@@ -55,6 +55,29 @@ pub(super) struct Many {
     pub files: Vec<One>,
 }
 
+impl What {
+    /// Whether an answer made the same, wherever it is.
+    pub fn is_as(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::File { file, .. }, Self::File { file: other, .. }) => file.made == other.made,
+            (Self::Folder { many, .. }, Self::Folder { many: other, .. })
+            | (Self::List { many }, Self::List { many: other }) => {
+                mark_of_all(&many.files) == mark_of_all(&other.files)
+            }
+            _ => false,
+        }
+    }
+
+    /// Where it is, for a member whose files are in `home`.
+    pub fn path(&self, home: &Path) -> Option<PathBuf> {
+        match self {
+            Self::File { file, .. } => Some(home.join(&file.at)),
+            Self::Folder { below, .. } => Some(home.join(below)),
+            Self::List { .. } => None,
+        }
+    }
+}
+
 impl Record {
     pub fn hire(&self) -> Hire {
         (self.member_id.clone(), self.hire)
@@ -72,15 +95,6 @@ impl Record {
         match &self.what {
             What::File { .. } => None,
             What::Folder { many, .. } | What::List { many } => Some(many),
-        }
-    }
-
-    /// Where it is, for a member whose files are in `home`.
-    pub fn path(&self, home: &Path) -> Option<PathBuf> {
-        match &self.what {
-            What::File { file, .. } => Some(home.join(&file.at)),
-            What::Folder { below, .. } => Some(home.join(below)),
-            What::List { .. } => None,
         }
     }
 

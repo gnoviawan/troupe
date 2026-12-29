@@ -28,7 +28,7 @@ mod shown;
 
 pub(crate) use look_again::ToLookAgain;
 pub(crate) use shown::may_allow;
-pub(super) use shown::look_after;
+pub(super) use shown::{in_time, look_after};
 pub use preview::preview;
 pub use shown::{Files, Sight, Unseen};
 use look_again::Check;

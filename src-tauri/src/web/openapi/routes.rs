@@ -56,7 +56,7 @@ use crate::web::troupe_mcp::api::ForgetBody;
 use crate::web::troupe_mcp::control::{McpStatus, SettingsChange};
 use crate::web::fs_api::{
     CopyRequest, DeleteRequest, DirectoryEntryDto, FileContentDto, FileInfoDto, GitInitRequest,
-    GroupFileQuery, MkdirRequest, PathQuery, RawQuery, RenameRequest, RequestFileQuery,
+    GroupFileQuery, MadeFileQuery, MkdirRequest, PathQuery, RawQuery, RenameRequest, RequestFileQuery,
     WriteRequest,
 };
 use crate::web::git_api::{
@@ -125,6 +125,7 @@ const IMAGES: &[&str] = &["image/png", "image/jpeg", "image/webp", "image/gif", 
 const CHAT_IMAGE: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/x-icon", "image/svg+xml"];
 
 /// Pictures as such, everything else as bytes.
+const MADE_FILE: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/x-icon", "application/pdf", "application/octet-stream", "application/json"];
 const GROUP_FILE: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/x-icon", "image/svg+xml", "application/octet-stream"];
 
 pub(super) const MEDIA: &[&str] = &[
@@ -289,6 +290,10 @@ pub static ROUTES: &[ApiRoute] = &[
         .query::<GroupFileQuery>()
         .reply(Reply::ByteWindows(GROUP_FILE))
         .describe("Only a file that a message of the group has. A picture is served as one, anything else as `application/octet-stream` to be saved."),
+    ApiRoute::get("/fs/made-file", Tag::Fs, "Read a file that stands under an answer of a Crew member")
+        .query::<MadeFileQuery>()
+        .reply(Reply::ByteWindows(MADE_FILE))
+        .describe("Only the very bytes that `mark` stands for; `409` when something else is there by now. A picture and a PDF are served as such, anything else as `application/octet-stream` to be saved. For a row that stands for many files, without `item`, the list of them as JSON."),
     ApiRoute::get("/fs/request-file", Tag::Fs, "Read a picture or PDF that a waiting Crew request would send")
         .query::<RequestFileQuery>()
         .reply(Reply::ByteWindows(MEDIA))

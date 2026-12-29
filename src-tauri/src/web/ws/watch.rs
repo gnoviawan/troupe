@@ -153,6 +153,9 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
                 let crew = Arc::clone(&crew);
                 tokio::task::spawn_blocking(move || crew.look_at_skill_files());
             }
+            if scope == crate::crew::made::MADE_SCOPE {
+                crew.look_at_made();
+            }
             hub.try_subscribe(kind, &scope, &env.out_tx, || {
                 let read = match &service {
                     Some(service) if scope == crate::crew::initiative::INITIATIVE_SCOPE => {
@@ -166,6 +169,7 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
                         Ok(crew.remembered.value())
                     }
                     None if scope == crate::crew::skills::SKILLS_SCOPE => Ok(crew.skills.value()),
+                    None if scope == crate::crew::made::MADE_SCOPE => Ok(crew.made.value()),
                     None => Ok(crate::crew::view_value(&crew.view())),
                 };
                 read.inspect_err(|error| log::warn!("[ws] watch crew could not be read: {error}"))

@@ -279,6 +279,8 @@ fn status_for(code: MediaErrorCode) -> StatusCode {
         MediaErrorCode::FileTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         MediaErrorCode::UnsupportedMedia => StatusCode::UNSUPPORTED_MEDIA_TYPE,
         MediaErrorCode::ReadError => StatusCode::INTERNAL_SERVER_ERROR,
+        MediaErrorCode::CrewFileChanged => StatusCode::CONFLICT,
+        MediaErrorCode::CrewFileAway => StatusCode::SERVICE_UNAVAILABLE,
     }
 }
 
