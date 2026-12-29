@@ -25,7 +25,6 @@ const NOTIFY: &str = "crew-about-notify-menu";
 
 pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
     let name = &m.name;
-    let where_ = if s.crew.takes_folders { super::where_::section(s, t, m, phone, layer) } else { older_where(s, t, m, phone) };
     vec![
         part(
             t,
@@ -36,7 +35,8 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
             &format!("Sent with every message, so {name} never forgets the job."),
             vec![role_editor(s, t, m, phone)],
         ),
-        where_,
+        // Built in this place: the part that is built first is the one without a line over it.
+        if s.crew.takes_folders { super::where_::section(s, t, m, phone, layer) } else { older_where(s, t, m, phone) },
         part(
             t,
             phone,
