@@ -7,20 +7,23 @@
 //! server. `malloc_trim(0)` releases the free pages of every arena.
 //!
 //! One thread, started by [`start`], samples the resident memory every
-//! [`TICK_SECS`] seconds and starts a round of trims when either
+//! [`TICK_SECS`] seconds and starts a round of trims when
 //!
 //! - resident memory grew by [`GROWTH_KB`] since the last trim, whatever
 //!   allocated it, or
 //! - [`note_read`] saw a read of at least [`LARGE_READ_BYTES`], so a read known
 //!   to leave gigabytes behind (a 160 MB log parses into ~2 GB of
-//!   `serde_json::Value`s) is trimmed without waiting for growth.
+//!   `serde_json::Value`s) is trimmed without waiting for growth, or
+//! - [`PERIODIC_TICKS`] ticks passed since the last trim. Data that was in use
+//!   at a round's last trim and freed later leaves resident memory flat, so
+//!   neither trigger above sees it.
 //!
 //! A round trims on [`TRIM_TICKS`] ticks: the caller usually still holds its
-//! data when the first one fires, and drops it before the second. Then
-//! [`QUIET_TICKS`] ticks pass without a trim, which bounds the cost on a busy
-//! host. An idle host never trims, because it does not grow. Freed heap below
-//! [`GROWTH_KB`] stays until something else grows. On targets without glibc
-//! nothing runs.
+//! data when the first one fires, and drops it before the second. A periodic
+//! round trims once. Then [`QUIET_TICKS`] ticks pass without a trim, which
+//! bounds the cost on a busy host: a trim holds each arena's lock while it
+//! works on that arena, so threads that allocate from it wait. An idle host
+//! trims once an hour. On targets without glibc nothing runs.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -46,6 +49,11 @@ const QUIET_TICKS: u8 = 2;
 #[cfg_attr(not(all(target_os = "linux", target_env = "gnu")), allow(dead_code))]
 const TICK_SECS: u64 = 10;
 
+/// How many ticks after the last trim a trim runs whatever the resident size:
+/// one hour.
+#[cfg_attr(not(all(target_os = "linux", target_env = "gnu")), allow(dead_code))]
+const PERIODIC_TICKS: u64 = 3600 / TICK_SECS;
+
 /// Large-read bytes since the trimmer's last tick.
 static PENDING_BYTES: AtomicU64 = AtomicU64::new(0);
 
@@ -69,6 +77,34 @@ pub(crate) fn noted_bytes() -> u64 {
     NOTED_BYTES.load(Ordering::Relaxed)
 }
 
+/// Take the large-read bytes noted since the last call. Only the trimmer calls
+/// this.
+#[cfg_attr(not(all(target_os = "linux", target_env = "gnu")), allow(dead_code))]
+fn take_pending_bytes() -> u64 {
+    PENDING_BYTES.swap(0, Ordering::Relaxed)
+}
+
+/// What started a round of trims.
+#[cfg_attr(not(all(target_os = "linux", target_env = "gnu")), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrimReason {
+    /// A read that [`note_read`] saw, whether or not memory grew too.
+    LargeRead,
+    Growth,
+    Periodic,
+}
+
+#[cfg_attr(not(all(target_os = "linux", target_env = "gnu")), allow(dead_code))]
+impl TrimReason {
+    fn label(self) -> &'static str {
+        match self {
+            Self::LargeRead => "large_read",
+            Self::Growth => "growth",
+            Self::Periodic => "periodic",
+        }
+    }
+}
+
 /// When to trim.
 #[cfg_attr(not(all(target_os = "linux", target_env = "gnu")), allow(dead_code))]
 #[derive(Debug)]
@@ -80,6 +116,9 @@ struct TrimSchedule {
     floor_kb: u64,
     /// A large read that no round has started for yet.
     large_read: bool,
+    ticks_since_trim: u64,
+    /// What started the newest round.
+    reason: Option<TrimReason>,
     round_ticks_left: u8,
 }
 
@@ -89,30 +128,45 @@ impl TrimSchedule {
         Self {
             floor_kb: rss_kb,
             large_read: false,
+            ticks_since_trim: 0,
+            reason: None,
             round_ticks_left: 0,
         }
     }
 
-    /// Whether this tick should trim, given the large-read bytes noted since
-    /// the previous tick and the resident size now. After a trim, call
-    /// [`Self::trimmed`].
-    fn tick(&mut self, read_bytes: u64, rss_kb: u64) -> bool {
+    /// Why this tick should trim, or `None` when it should not, given the
+    /// large-read bytes noted since the previous tick and the resident size
+    /// now. After a trim, call [`Self::trimmed`].
+    fn tick(&mut self, read_bytes: u64, rss_kb: u64) -> Option<TrimReason> {
         self.large_read |= read_bytes > 0;
         self.floor_kb = self.floor_kb.min(rss_kb);
+        self.ticks_since_trim += 1;
         if self.round_ticks_left == 0 {
-            if !self.large_read && rss_kb - self.floor_kb < GROWTH_KB {
-                return false;
-            }
+            let (reason, trims) = if self.large_read {
+                (TrimReason::LargeRead, TRIM_TICKS)
+            } else if rss_kb - self.floor_kb >= GROWTH_KB {
+                (TrimReason::Growth, TRIM_TICKS)
+            } else if self.ticks_since_trim >= PERIODIC_TICKS {
+                (TrimReason::Periodic, 1)
+            } else {
+                return None;
+            };
             self.large_read = false;
-            self.round_ticks_left = TRIM_TICKS + QUIET_TICKS;
+            self.reason = Some(reason);
+            self.round_ticks_left = trims + QUIET_TICKS;
         }
         self.round_ticks_left -= 1;
-        self.round_ticks_left >= QUIET_TICKS
+        if self.round_ticks_left >= QUIET_TICKS {
+            self.reason
+        } else {
+            None
+        }
     }
 
     /// A trim just left the process at `rss_kb`.
     fn trimmed(&mut self, rss_kb: u64) {
         self.floor_kb = rss_kb;
+        self.ticks_since_trim = 0;
     }
 }
 
@@ -134,11 +188,11 @@ fn trimmer_loop() {
     let mut schedule = TrimSchedule::new(resident_kb());
     loop {
         std::thread::sleep(Duration::from_secs(TICK_SECS));
-        let read_bytes = PENDING_BYTES.swap(0, Ordering::Relaxed);
+        let read_bytes = take_pending_bytes();
         let before = resident_kb();
-        if !schedule.tick(read_bytes, before) {
+        let Some(reason) = schedule.tick(read_bytes, before) else {
             continue;
-        }
+        };
         let started = Instant::now();
         // SAFETY: `malloc_trim` only returns free pages to the kernel; it
         // takes each arena's lock and is safe to call from any thread.
@@ -147,8 +201,9 @@ fn trimmer_loop() {
         let after = resident_kb();
         schedule.trimmed(after);
         log::info!(
-            "[heap-trim] trimmed freed heap read_bytes={read_bytes} released={released} \
-             trim_ms={trim_ms} rss_kb_before={before} rss_kb_after={after}"
+            "[heap-trim] trimmed freed heap reason={} read_bytes={read_bytes} \
+             released={released} trim_ms={trim_ms} rss_kb_before={before} rss_kb_after={after}",
+            reason.label()
         );
     }
 }
