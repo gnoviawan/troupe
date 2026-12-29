@@ -49,6 +49,9 @@ pub struct UntilDonePart {
 pub enum Quote {
     None,
     Found,
+    /// A short message with a smaller number, such as "only 3": it makes a job
+    /// that goes on smaller and does nothing else.
+    OnlyLess,
     /// The user did not write them for this turn, so they count for nothing.
     NotFound,
 }
@@ -210,6 +213,7 @@ impl RoomsEngine {
             goal: call.goal,
             total: call.total.filter(|total| *total > 0),
             parts: looked.parts,
+            is_only_less: quote == Quote::OnlyLess,
             next: call.next,
             wait_ms: call
                 .look_again_in
@@ -262,18 +266,23 @@ impl RoomsEngine {
         let Some(words) = &call.user_said else {
             return Quote::None;
         };
-        // "Stop" and "only 3" are short, and can do no more than end the job sooner.
-        let gets_smaller = work.is_some_and(|work| {
+        let Some(said) = self.crew.said_in(chat) else {
+            return Quote::NotFound;
+        };
+        // "Stop" and "only 3" are too short to prove anything else.
+        let is_short = said.is_message(words);
+        let is_stop = call.next == Wish::UserStopped;
+        if said.proves(words) || (is_stop && is_short) {
+            return Quote::Found;
+        }
+        let is_less = work.filter(|work| work.is_running()).is_some_and(|work| {
             let (_, of) = work_progress(&work.parts, work.total);
-            call.total.is_some_and(|total| total < of)
+            // The same call again changes nothing.
+            let total = call.total.filter(|total| *total <= of);
+            total.is_some_and(|total| holds_number(words, total))
         });
-        let is_less = call.next == Wish::UserStopped || gets_smaller;
-        let is_found = self
-            .crew
-            .said_in(chat)
-            .is_some_and(|said| said.proves(words) || (is_less && said.is_message(words)));
-        if is_found {
-            Quote::Found
+        if is_short && !is_stop && is_less {
+            Quote::OnlyLess
         } else {
             Quote::NotFound
         }
@@ -381,6 +390,38 @@ impl UntilDone {
             ..self
         }
     }
+}
+
+/// Whether `message` has `number` in it, in digits or as an English word. Not
+/// "one", which mostly counts nothing: "good one".
+fn holds_number(message: &str, number: u32) -> bool {
+    const FROM_TWO: [&str; 19] = [
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+        "twenty",
+    ];
+    let word = number
+        .checked_sub(2)
+        .and_then(|at| FROM_TWO.get(at as usize));
+    let digits = number.to_string();
+    let mut said = message.split(|c: char| !c.is_alphanumeric());
+    said.any(|said| said == digits || word.is_some_and(|word| said.eq_ignore_ascii_case(word)))
 }
 
 fn line(text: &str) -> String {

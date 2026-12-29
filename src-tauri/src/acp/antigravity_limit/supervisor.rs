@@ -88,7 +88,11 @@ impl Supervisor {
                 session_id,
                 kind,
                 resets_at,
-            } => self.on_limit(agent_id, session_id, kind, resets_at).await,
+                undecided,
+            } => {
+                self.on_limit(agent_id, session_id, kind, resets_at).await;
+                drop(undecided);
+            }
             Input::SetResume {
                 session_id,
                 at,

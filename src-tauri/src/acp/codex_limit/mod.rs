@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-pub(crate) use crate::acp::limit_runtime::{LimitedAccounts, TurnClock};
+pub(crate) use crate::acp::limit_runtime::{Deciding, LimitedAccounts, TurnClock, Undecided};
 
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
@@ -36,6 +36,7 @@ enum Input {
         agent_id: AgentId,
         session_id: SessionId,
         kind: String,
+        undecided: Undecided,
     },
     SetResume {
         session_id: SessionId,
@@ -60,6 +61,7 @@ pub struct CodexLimitHandle {
     tx: mpsc::UnboundedSender<Input>,
     clock: Arc<TurnClock>,
     limited: Arc<LimitedAccounts>,
+    deciding: Arc<Deciding>,
 }
 
 pub struct CodexLimitInbox {
@@ -79,6 +81,7 @@ impl CodexLimitHandle {
                 tx,
                 clock: Arc::clone(&clock),
                 limited: Arc::clone(&limited),
+                deciding: Arc::default(),
             },
             CodexLimitInbox { rx, clock, limited },
         )
@@ -88,15 +91,18 @@ impl CodexLimitHandle {
     pub fn sink(&self) -> Arc<dyn EventSink> {
         Arc::new(LimitSignalSink {
             tx: self.tx.clone(),
+            deciding: Arc::clone(&self.deciding),
         })
     }
 
-    /// Continue the chat at `at`, or cancel its scheduled resume with `None`.
+    /// A person has the chat continue at `at`, or cancels its scheduled resume
+    /// with `None`. A job of a teammate does not go on by itself then either.
     pub async fn set_resume(
         &self,
         session_id: SessionId,
         at: Option<SystemTime>,
     ) -> Result<(), String> {
+        let cancelled = at.is_none().then(|| session_id.0.clone());
         let (reply, answer) = oneshot::channel();
         self.tx
             .send(Input::SetResume {
@@ -107,7 +113,18 @@ impl CodexLimitHandle {
             .map_err(|_| "the Codex limit supervisor is not running".to_string())?;
         answer
             .await
-            .map_err(|_| "the Codex limit supervisor stopped".to_string())?
+            .map_err(|_| "the Codex limit supervisor stopped".to_string())??;
+        if let Some(chat) = cancelled {
+            crate::crew::rooms::will_not_resume(&chat);
+        }
+        Ok(())
+    }
+
+    /// The supervisor was told that the chat reached a limit, and is not done
+    /// with it.
+    #[must_use]
+    pub(crate) fn is_deciding(&self, chat: &str) -> bool {
+        self.deciding.is_on(chat)
     }
 
     /// The Accounts the supervisor saw reach a limit, and when each resets.
@@ -133,6 +150,7 @@ impl CodexLimitHandle {
 
 struct LimitSignalSink {
     tx: mpsc::UnboundedSender<Input>,
+    deciding: Arc<Deciding>,
 }
 
 impl EventSink for LimitSignalSink {
@@ -165,10 +183,12 @@ impl EventSink for LimitSignalSink {
         let (Some(agent_id), Some(session_id)) = (text("agentId"), text("sessionId")) else {
             return;
         };
+        let undecided = self.deciding.begin(&session_id);
         let _ = self.tx.send(Input::Limit {
             agent_id: AgentId(agent_id),
             session_id: SessionId(session_id),
             kind: kind.to_string(),
+            undecided,
         });
     }
 }

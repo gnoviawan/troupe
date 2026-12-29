@@ -16,12 +16,13 @@ use super::{Result, RoomStore};
 /// as [`said_rev`].
 const SAID: &str = "kind = 'turn' AND ((state = 'done' AND text IS NOT NULL) OR state = 'failed')";
 
-/// The turns of which a person hears later: their member goes on with a job in
-/// that chat by itself. The end of the job, or that it stands still, is one
-/// thing to read for all of them. With another AI the member goes on in a new
-/// chat, and its rounds in the old one are still of the same job.
+/// The turns of which a person hears later: the answer that told of a job, and
+/// the rounds of it, while its member goes on by itself. The end of the job, or
+/// that it stands still, is one thing to read for all of them. What the member
+/// answers in between is no turn of the job and is unread at once.
 const TOLD_LATER: &str = "EXISTS (SELECT 1 FROM work WHERE work.state IN ('working', 'waiting')
-     AND (work.chat_id = entry.chat_id OR work.id = entry.work_id))";
+     AND (work.id = entry.work_id
+         OR json_extract(work.work_json, '$.turnId') = entry.chat_turn_id))";
 
 /// How far a group was read, and up to where there is something to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

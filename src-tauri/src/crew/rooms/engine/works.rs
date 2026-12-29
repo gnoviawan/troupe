@@ -22,7 +22,7 @@ use super::{log_turn, now, target, RoomsEngine, Scope, ROUND};
 use crate::crew::post::is_paused;
 use crate::crew::rooms::model::{chat_turn_id, is_engine_turn, End, Turn, TurnState, OWN_HOP_CAP};
 use crate::crew::rooms::sink::{EndedWork, How};
-use crate::crew::rooms::works::{LastLook, Telling, TurnEnd, Work, WorkError};
+use crate::crew::rooms::works::{LastLook, Step, Telling, TurnEnd, Work, WorkError};
 use crate::crew::rooms::{installed, text, watch};
 use crate::crew::store::now_ms;
 use crate::crew::CrewState;
@@ -60,13 +60,26 @@ impl RoomsEngine {
         };
         if !is_its && ended.held_back {
             // The job was over before it heard of it.
-            let how = match ended.how {
-                How::Cancelled => TurnEnd::Stopped,
-                How::Done | How::Failed | How::MoveFailed => TurnEnd::Finished,
+            let is_stop = ended.how == How::Cancelled || self.is_of_a_stopped_job(&ended.root)?;
+            let how = if is_stop {
+                TurnEnd::Stopped
+            } else {
+                TurnEnd::Finished
             };
-            self.tell(&ended.chat, &ended.root, Telling::OfTheTurn, how);
+            self.tell(&ended.chat, ended.root.clone(), Telling::OfTheTurn, how);
         }
         Ok(true)
+    }
+
+    /// Whether `turn` was one of a job that a person stopped. Nobody has to hear
+    /// that it finished then, however it ended.
+    fn is_of_a_stopped_job(&self, turn: &str) -> rusqlite::Result<bool> {
+        let is_its = |work: &Work| {
+            let mut turns = work.round_turns.iter().chain([&work.turn_id]);
+            turns.any(|its| its == turn)
+        };
+        let mut works = self.store.works()?.into_iter();
+        Ok(works.any(|work| work.why == Some(CrewWorkWhy::Stopped) && is_its(&work)))
     }
 
     /// [`Self::job_hears`]. Answers whether `ended` was the business of a job;
@@ -320,9 +333,11 @@ impl RoomsEngine {
         };
         let Some(before) = self.last_row(crew, work)? else {
             log::warn!("[crew-rooms] what work {} goes on with is gone", work.id);
-            self.close_work(&work.id, CrewWorkWhy::ChatGone)?;
-            let (chat, turn) = (&work.chat_id, work.newest_turn());
-            self.tell(chat, turn, Telling::Over, TurnEnd::Finished);
+            let why = CrewWorkWhy::ChatGone;
+            if let Some(ended) = self.close_work(&work.id, why)? {
+                let (id, telling) = (ended.notice_id(), Step::End(why).telling());
+                self.tell(&ended.chat_id, id, telling, TurnEnd::Finished);
+            }
             return Ok(());
         };
         if self.store.is_capped(&before.request_id)? {

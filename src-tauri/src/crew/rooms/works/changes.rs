@@ -165,8 +165,12 @@ impl RoomsEngine {
             }
             Ok(at)
         })?;
-        if work.is_some() {
-            self.tell(chat, turn, telling, how);
+        if let Some(work) = &work {
+            let id = match telling {
+                Telling::Over | Telling::Asks => work.notice_id(),
+                Telling::Later | Telling::OfTheTurn => turn.to_string(),
+            };
+            self.tell(chat, id, telling, how);
         }
         Ok(work)
     }
@@ -188,7 +192,7 @@ impl RoomsEngine {
         })?;
         // No turn ended here that has news of its own.
         if let Some(work) = work.filter(|_| telling != Telling::OfTheTurn) {
-            self.tell(&work.chat_id, work.newest_turn(), telling, how);
+            self.tell(&work.chat_id, work.notice_id(), telling, how);
         }
         Ok(())
     }
@@ -226,6 +230,25 @@ impl RoomsEngine {
             }
             Ok(Some(at))
         })?;
+        Ok(())
+    }
+
+    /// The person does not want the chat of the job `id` to go on by itself once
+    /// the limit of its AI has passed. So the job asks before it does.
+    pub(in crate::crew::rooms) fn work_asks_after_limit(&self, id: &str) -> Result<(), WorkError> {
+        let mut is_new = false;
+        let work = self.change_work(Works::OfWork(id), |works, now| {
+            let at = position(works, id)?;
+            is_new = works[at].waits_for_limit();
+            if is_new {
+                works[at].rest(CrewWorkState::Halted, Some(CrewWorkWhy::AiLimit), now);
+            }
+            Ok(Some(at))
+        })?;
+        if let Some(work) = work.filter(|_| is_new) {
+            let how = TurnEnd::AiLimit { until: None };
+            self.tell(&work.chat_id, work.notice_id(), Telling::Asks, how);
+        }
         Ok(())
     }
 

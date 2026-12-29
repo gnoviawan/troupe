@@ -125,6 +125,7 @@ async fn sweep_terminates_open_turn_once_and_is_idempotent() {
     let marker = markers.last().unwrap();
     assert_eq!(marker.payload["stopReason"], "interrupted");
     assert_eq!(marker.payload["turnId"], "turn-2");
+    assert_eq!(marker.payload["atClose"], false);
     assert_eq!(marker.seq, 6);
     let metadata = reopened.metadata("session-1").unwrap();
     assert_eq!(metadata.last_seq, 6);

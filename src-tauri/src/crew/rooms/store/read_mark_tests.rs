@@ -220,27 +220,58 @@ fn a_page_says_where_each_answer_stands() {
     assert_eq!(revs, [Some(said)]);
 }
 
-/// Also those in the chat that the member had with another AI.
+/// Ana's job in the group, which `turn` told of.
+fn begins_job(room: &Room, turn: &Turn) {
+    let job = serde_json::json!({ "turnId": turn.chat_turn_id });
+    let sql = "INSERT INTO work (id, rev, chat_id, group_id, state, work_json)
+         VALUES ('job', 1, 'ana-launch', 'launch', 'working', ?1)";
+    let db = room.store.db.lock();
+    db.execute(sql, params![job.to_string()]).unwrap();
+}
+
+fn job_is(room: &Room, state: &str) {
+    let db = room.store.db.lock();
+    db.execute("UPDATE work SET state = ?1", params![state])
+        .unwrap();
+}
+
+/// The answer that told of it is one of them.
 #[test]
 fn the_rounds_of_a_job_are_unread_once_it_stops() {
     let room = Room::new();
-    let change = |sql: &str| {
-        room.store.db.lock().execute(sql, []).unwrap();
-    };
-    change(
-        "INSERT INTO work (id, rev, chat_id, group_id, state, work_json)
-         VALUES ('job', 1, 'ana-launch', 'launch', 'working', '{}')",
-    );
+    let first = room.asked();
+    begins_job(&room, &first);
+    let round = room.asked();
+    {
+        let sql = "UPDATE entry SET work_id = 'job' WHERE id = ?1";
+        let db = room.store.db.lock();
+        db.execute(sql, params![round.id]).unwrap();
+    }
+    for turn in [first, round] {
+        job_is(&room, "working");
+        let said = room.ends(&turn, End::Done(Some("One.".to_string())));
+        assert!(!room.is_unread());
+        job_is(&room, "waiting");
+        assert!(!room.is_unread());
+        job_is(&room, "halted");
+        assert!(room.is_unread());
+        assert_eq!(room.mark().said_rev, said.said_rev.unwrap());
+    }
+}
+
+/// It stays so when the next round begins.
+#[test]
+fn what_a_member_answers_between_two_rounds_is_unread_at_once() {
+    let room = Room::new();
+    let first = room.asked();
+    begins_job(&room, &first);
+    room.ends(&first, End::Done(Some("One.".to_string())));
+    job_is(&room, "waiting");
     let said = room.answered();
-    assert!(!room.is_unread());
-    change("UPDATE work SET state = 'waiting'");
-    assert!(!room.is_unread());
-    change("UPDATE entry SET work_id = 'job' WHERE kind = 'turn'");
-    change("UPDATE work SET chat_id = 'ana-on-another-ai'");
-    assert!(!room.is_unread());
-    change("UPDATE work SET state = 'halted'");
     assert!(room.is_unread());
     assert_eq!(room.mark().said_rev, said);
+    job_is(&room, "working");
+    assert!(room.is_unread());
 }
 
 #[test]
