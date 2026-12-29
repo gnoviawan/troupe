@@ -133,7 +133,11 @@ fn permission_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool)
     if crews {
         ways.step = |s: &mut State, event| s.crew_prompt_step(event);
     }
-    let card = ui::chat::approvals::permission_prompt(t, request, asking, phone, ways, asker(s, session_id));
+    let who = s.crew_chat_member(session_id).map(|member| ui::chat::approvals::Asker {
+        name: &member.name,
+        face: s.in_crew().then(|| crate::crew::avatar(s, member, 36.0, ui::crew_face::Motion::Still)),
+    });
+    let card = ui::chat::approvals::permission_prompt(t, request, asking, phone, ways, who);
     let note = asker(s, session_id).and_then(|name| always_note(t, request, name, phone));
     let over = crews.then(|| crate::crew::over_approval_prompt(s, t, &request.request_id, phone)).flatten();
     let after = crews.then(|| crate::crew::after_approval_prompt(s, t, &request.request_id, phone)).flatten();

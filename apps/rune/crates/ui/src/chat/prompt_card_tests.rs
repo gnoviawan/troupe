@@ -6,7 +6,7 @@ use rune::{Cx, El, ElementInfo, Env, Runtime, col};
 use serde_json::{Value, json};
 use theme::Tokens;
 
-use super::approvals::{permission_prompt, question_card};
+use super::approvals::{Asker, permission_prompt, question_card};
 use super::elicitation::{Form, Hooks, prompt};
 use super::{Lenses, Reader, comu_consent, consent, suggestion};
 
@@ -71,7 +71,7 @@ fn permission_on(phone: bool, width: f32, call: Value, options: Value) -> Runtim
 fn permission_of(asker: Option<&'static str>, phone: bool, width: f32, call: Value, options: Value) -> Runtime<S> {
     let p = json!({ "requestId": "p", "agentId": "a", "sessionId": "s", "options": options, "toolCall": call });
     let p = serde_json::from_value(p).expect("a permission request");
-    show(width, Form::default(), move |_, t| permission_prompt(t, &p, None, phone, lenses(), asker))
+    show(width, Form::default(), move |_, t| permission_prompt(t, &p, None, phone, lenses(), asker.map(|name| Asker { name, face: None })))
 }
 
 fn question(width: f32, multi: bool) -> Runtime<S> {
@@ -186,6 +186,20 @@ fn a_long_permission_command_stays_inside_a_narrow_card() {
         let b = at(&rt, key);
         assert!(b.rect[1] + b.rect[3] <= card.rect[1] + card.rect[3] && card.rect[3] < 480.0, "{key} stays within reach: {:?} in {:?}", b.rect, card.rect);
     }
+}
+
+/// A card with the teammate's face, in Crew, keeps the answers in the order their AI gave.
+#[test]
+fn the_answers_of_a_teammates_ai_stand_in_its_order_in_crew() {
+    let p = json!({ "requestId": "p", "agentId": "a", "sessionId": "s", "options": three_options(), "toolCall": { "title": "Read the order sheet" } });
+    let p = serde_json::from_value(p).expect("a permission request");
+    let rt = show(680.0, Form::default(), move |_, t| {
+        permission_prompt(t, &p, None, false, lenses(), Some(Asker { name: "Mia", face: Some(col().size(36.0, 36.0)) }))
+    });
+    let left = ["no", "always", "once"].map(|id| at(&rt, &format!("permission-option-{id}")).rect[0]);
+    assert!(left[0] < left[1] && left[1] < left[2], "{left:?}");
+    assert!(says(&rt, "Mia asks") && !says(&rt, "Approval needed"));
+    holds(&rt);
 }
 
 /// A chat that is nobody's asks in the words of an AI, and a teammate in a sentence with their name.
