@@ -91,9 +91,15 @@ pub(super) fn cannot_read(who: &str, what: Unreadable) -> String {
 pub(super) const FILE_TOO_BIG: &str = "This file is too big. Up to 10 MB works.";
 pub(super) const FILE_IS_GONE: &str = "This file could not be fetched. Please send it again.";
 
-/// `who` waits for the person, and so does what they wrote.
-pub(super) fn waits_for_answer(who: &str) -> String {
-    format!("{who} waits for your answer to something else. This comes after it.")
+/// `who` waits for the person, and so does what they wrote. `is_above` when
+/// what was asked stands in this talk.
+pub(super) fn waits_for_answer(who: &str, is_above: bool) -> String {
+    let what = if is_above {
+        "above"
+    } else {
+        "to something else"
+    };
+    format!("{who} waits for your answer {what}. This comes after it.")
 }
 
 /// The AI of `who` reached its limit, until `at` (epoch ms).
@@ -126,7 +132,7 @@ pub(super) fn reached_limit(who: &str) -> String {
     format!("{who}'s AI reached its limit. Ask again later, or give {who} another AI in Troupe.")
 }
 
-/// Stands over an answer from a group.
+/// Stands over an answer or a question from a group.
 pub(super) fn in_group(who: &str, group: &str) -> String {
     format!("{who} in {group}")
 }
@@ -308,9 +314,56 @@ pub(super) fn crew(mates: &[Mate], groups: &[String]) -> String {
     lines.join("\n")
 }
 
-/// The notices on a press.
-pub(super) const NOT_WAITING: &str = "No longer waiting.";
+/// The end of a message whose question is over, and the notice on a late press.
+pub(super) const NOT_WAITING: &str = "No longer waiting";
+/// Under a request that takes only a no here, and the notice on a yes that does
+/// not count here any more.
 pub(super) const OPEN_TROUPE: &str = "To say yes, open Troupe.";
+/// Under what cannot be answered here at all.
+pub(super) const ANSWER_IN_TROUPE: &str = "To answer, open Troupe.";
+/// On the button with the link.
+pub(super) const TO_TROUPE: &str = "Open Troupe";
+
+/// Somebody waits in a group that keeps to itself. Nothing says who or for what.
+pub(super) const IN_PRIVATE: &str =
+    "Somebody needs you in a group that keeps to itself. Open Troupe.";
+/// Instead of what was told of a group before it began to keep to itself.
+pub(super) const NOW_PRIVATE: &str = "The group of this keeps to itself now.";
+/// Somebody waits, and the host cannot tell whether a group that keeps to itself
+/// is part of it.
+pub(super) const SOMEBODY: &str = "Somebody on your crew needs you. Open Troupe.";
+
+/// Under a request that does not stand there whole.
+pub(super) const NOT_ALL: &str = "This is not all of it.";
+/// Instead of a request or a question with something like a password in it.
+pub(super) const HOLDS_SECRET: &str =
+    "needs your answer. There is something like a password in it, so read it in Troupe.";
+/// A question with fields, and an app that a teammate wants.
+pub(super) const ASKS_WITH_FORM: &str = "has a question with fields to fill in.";
+pub(super) const WANTS_APP: &str = "wants to add an app.";
+
+/// Under a question that takes the person's own words.
+pub(super) fn own_words(has_answers: bool) -> &'static str {
+    if has_answers {
+        "Or just write your answer."
+    } else {
+        "Just write your answer."
+    }
+}
+
+/// So many more findings than stand there.
+pub(super) fn more_findings(count: usize) -> String {
+    let thing = if count == 1 { "thing" } else { "things" };
+    format!("And {count} more {thing} to look at.")
+}
+
+/// The end of a question that was answered here.
+pub(super) fn answered(with: &str) -> String {
+    format!("You answered: {with}")
+}
+
+/// Goes behind the outcome of a request that was answered at the computer.
+pub(super) const ON_COMPUTER: &str = " · on your computer";
 
 #[cfg(test)]
 #[path = "words_tests.rs"]

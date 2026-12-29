@@ -20,6 +20,7 @@ pub mod agent_reaper;
 mod agent_reaper_tests;
 
 pub mod acp_api;
+pub(crate) mod answer_outside;
 pub mod assets;
 pub mod auth;
 pub mod automation_api;
