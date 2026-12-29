@@ -551,6 +551,8 @@ impl Page<'_> {
         let by_them = new.iter().any(|line| line.by == CrewSkillLineBy::Member && old.iter().all(|old| old.text != line.text));
         let words = if by_them { format!("{} changed this skill meanwhile.", self.m.name) } else { "This skill was changed meanwhile.".to_owned() };
         let theirs = self.button("crew-skill-newer", "Show the new one", ButtonVariant::Secondary, |s| s.settle_newer_skill(false));
+        // On the narrowest phone half of the foot is too little for these words.
+        let theirs = if self.touch { theirs.min_w(158.0) } else { theirs };
         let mine = self.button("crew-skill-mine-stays", "Keep mine", ButtonVariant::Secondary, |s| s.settle_newer_skill(true));
         [note(self.t, &words, self.touch).key("crew-skill-changed").role("alert"), row().w_full().gap(8.0).flex_wrap().children(self.filled(vec![theirs, mine]))]
     }
