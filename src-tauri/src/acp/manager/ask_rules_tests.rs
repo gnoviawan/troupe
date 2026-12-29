@@ -120,17 +120,21 @@ fn nobody_knows_the_rules_while_the_host_reopens_a_session() {
     state
         .lock()
         .set_session_root("chat".to_string(), "/".into());
-    state.lock().set_ask_rules("chat", AskRules::All);
+    let opened = OpenedWith {
+        rules: AskRules::All,
+        directories: vec!["/work".into()],
+    };
+    state.lock().set_opened_with("chat", opened.clone());
     let opens = ReopenReservation::try_new(state.clone(), "chat".to_string()).unwrap();
-    assert_eq!(state.lock().ask_rules("chat"), AskRules::All);
+    assert_eq!(state.lock().opened_with("chat"), opened);
 
     let reopen = || HeldReopen::try_new(state.clone(), "chat".to_string()).unwrap();
     let (first, second) = (reopen(), reopen());
     drop((opens, second));
-    assert_eq!(state.lock().ask_rules("chat"), AskRules::None);
+    assert_eq!(state.lock().opened_with("chat"), OpenedWith::default());
     // One that never reached the agent changed nothing.
     drop(first);
-    assert_eq!(state.lock().ask_rules("chat"), AskRules::All);
+    assert_eq!(state.lock().opened_with("chat"), opened);
 }
 
 #[test]

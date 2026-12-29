@@ -258,7 +258,7 @@ fn offers(option: &Value, value: &Value) -> bool {
 
 /// Whether an agent can open `chat` again: one nobody wrote in is gone with its
 /// agent, and a new one takes its place when the member is opened.
-fn is_used(acp: &AcpManager, chat: &str) -> bool {
+pub(crate) fn is_used(acp: &AcpManager, chat: &str) -> bool {
     let recorded = acp.persistence().map(|history| history.metadata(chat));
     !matches!(recorded, Some(Ok(metadata)) if !super::chat::used(&metadata))
 }

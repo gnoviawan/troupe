@@ -16,7 +16,9 @@
 //!
 //! Claude reads the rules when a session starts. When what a chat has to ask
 //! about changes, the host reopens its session where it is, right before the
-//! next turn ([`AcpManager::hold_ask_rules`]), or that turn does not start.
+//! next turn ([`AcpManager::hold_ask_rules`]), or that turn does not start. It
+//! does the same when the member has other folders than the session was opened
+//! with, but a turn does not wait for those.
 //!
 //! The options are pinned in `ask_rules_options.json`. The CI job "Claude asks
 //! first" gives that file to the real adapter.
@@ -128,6 +130,14 @@ impl AskRules {
         }
         Some(settings)
     }
+}
+
+/// What the host opened a session with that no event of the agent tells.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpenedWith {
+    pub rules: AskRules,
+    /// The folders beside its own.
+    pub directories: Vec<PathBuf>,
 }
 
 /// The `_meta` that opens a session, the same for `session/new`,
@@ -242,16 +252,49 @@ impl AcpManager {
         agent: &AgentId,
         chat: &SessionId,
     ) -> Result<Option<AskRules>, String> {
+        let opened = self.opened_with(agent, chat).await?;
+        Ok(opened.map(|opened| opened.rules))
+    }
+
+    /// The same with its folders.
+    async fn opened_with(
+        &self,
+        agent: &AgentId,
+        chat: &SessionId,
+    ) -> Result<Option<OpenedWith>, String> {
         if !self.is_claude(agent) {
             return Ok(None);
         }
         let tx = self.command_tx(agent)?;
-        send_command(&tx, |reply| AcpCommand::AskRulesOf {
+        send_command(&tx, |reply| AcpCommand::OpenedWithOf {
             session_id: chat.clone(),
             reply,
         })
         .await
         .map(Some)
+    }
+
+    /// Whether a session of `chat` that was opened with `directories` has the
+    /// folders its member has now. One nobody wrote in counts as that: no agent
+    /// can open it again.
+    async fn has_folders_now(
+        &self,
+        agent: &AgentId,
+        chat: &SessionId,
+        rules: AskRules,
+        directories: &[PathBuf],
+    ) -> bool {
+        let now = self.member_directories(agent, &chat.0, Some(rules)).await;
+        let (Some(now), Some(recipe)) = (now, self.launch_recipe(chat)) else {
+            return true;
+        };
+        let Ok(caps) = self.capabilities(agent) else {
+            return true;
+        };
+        let now = filter_additional_directories(&caps, &recipe.cwd, &now);
+        let is_same =
+            now.len() == directories.len() && now.iter().all(|folder| directories.contains(folder));
+        is_same || !crate::crew::picks::is_used(self, &chat.0)
     }
 
     /// Whether `agent` is Claude, which takes ask rules and a new session in
@@ -285,18 +328,31 @@ impl AcpManager {
     /// it had. One that asks more than wanted and still does something keeps
     /// its rules. Answers the rules the session has. Call it with the turn
     /// claimed, before the agent gets it, and then set [`Self::lost_mode`].
+    ///
+    /// The same reopen gives a session the folders its member has now. When only
+    /// those differ and it can't be reopened, it goes on with the ones it has,
+    /// and the next turn tries again.
     pub(crate) async fn hold_ask_rules(
         &self,
         agent: &AgentId,
         chat: &SessionId,
         wanted: AskRules,
     ) -> Result<AskRules, NoAskRules> {
-        let Some(has) = self.ask_rules_of(agent, chat).await? else {
+        let Some(OpenedWith {
+            rules: has,
+            directories,
+        }) = self.opened_with(agent, chat).await?
+        else {
             return Ok(AskRules::None);
         };
         let mut rules = has;
         let mut starts_with = None;
-        if has != wanted {
+        let is_held = has == wanted;
+        if !is_held
+            || !self
+                .has_folders_now(agent, chat, wanted, &directories)
+                .await
+        {
             let started = std::time::Instant::now();
             match self.reopen_in_place(agent, chat, wanted).await {
                 Ok(options) => {
@@ -312,10 +368,15 @@ impl AcpManager {
                     starts_with = options;
                 }
                 Err(error) => {
-                    if !error.starts_with(ACP_SESSION_WORKING) {
+                    // A reopen that began leaves nobody sure of the rules.
+                    if is_held && self.ask_rules_of(agent, chat).await? == Some(wanted) {
+                        log::info!(
+                            "[acp] session {} goes on with the folders it has",
+                            crate::logging::redact_session_id(&chat.0)
+                        );
+                    } else if !error.starts_with(ACP_SESSION_WORKING) {
                         return Err(error.into());
-                    }
-                    if has < wanted {
+                    } else if has < wanted {
                         let work = self.background_work_of(agent, chat).await;
                         return Err(NoAskRules::Working(work));
                     }
@@ -381,7 +442,9 @@ impl AcpManager {
             .ok_or("the host has no launch recipe for this chat")?;
         let caps = self.capabilities(agent)?;
         gate_resume_session(&caps)?;
-        let directories = self.member_directories(&chat.0, Some(ask_rules)).await;
+        let directories = self
+            .member_directories(agent, &chat.0, Some(ask_rules))
+            .await;
         let directories = directories.unwrap_or(recipe.additional_directories);
         let additional_directories =
             filter_additional_directories(&caps, &recipe.cwd, &directories);

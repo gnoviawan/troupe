@@ -271,6 +271,13 @@ for line in sys.stdin:
                 send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
             else:
                 hung = rid
+        elif text == "end-open":
+            # The command that "leave-open" left running is over.
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": msg["params"]["sessionId"], "update": {
+                    "sessionUpdate": "tool_call_update", "toolCallId": "sh-1",
+                    "status": "completed"}}})
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         elif text == "stray":
             # Ends the turn, then opens a call of its own outside any turn.
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
