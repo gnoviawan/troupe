@@ -324,3 +324,26 @@ fn a_failed_restart_appends_to_the_server_log_instead_of_rotating_it() {
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "first run\nfailed restart\n");
     assert!(!log.with_extension("log.prev").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_reused_servers_host_id_is_handed_to_the_app() {
+    use std::io::{Read, Write};
+    let paths = paths("host-id");
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut conn in listener.incoming().flatten() {
+            let mut buf = [0u8; 512];
+            let _ = conn.read(&mut buf);
+            let _ = conn.write_all(b"HTTP/1.1 200 OK\r\n\r\n{\"status\":\"ok\",\"hostId\":\"host-self\"}");
+        }
+    });
+    record_for(&paths, 4_000_000, port);
+    let _held = hold_lock(&paths, 4_000_000);
+    let started = super::start(&paths).unwrap_or_else(|_| panic!("reused"));
+    let id = started.local_host_id.clone();
+    // The runner would go on asking the port after the test.
+    started.control.expect("a runner").stop();
+    assert_eq!(id.as_deref(), Some("host-self"));
+}
