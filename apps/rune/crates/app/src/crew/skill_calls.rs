@@ -466,8 +466,9 @@ impl State {
         let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
         let Some(sheet) = shown.and_then(|id| self.crew_ui.skill_work.sheet(id)) else { return };
         if mine {
-            // It was to be saved when the question came, so now it is.
-            let go = sheet.sent.take().is_some();
+            // It was to be saved when the question came, so now it is. Another request that got lost is
+            // no reason to.
+            let go = matches!(sheet.sent.take(), Some((Doing::Save, _)));
             sheet.keep_mine();
             if go {
                 self.save_skill_sheet();

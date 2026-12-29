@@ -249,3 +249,17 @@ fn use_this_one_takes_the_version_that_was_read() {
     let sent = calls(&rt.state, "crew_skill_write")[0].1.clone();
     assert_eq!((&sent["base"], &sent["fields"]["steps"][1]), (&json!(4), &json!("Put the total at the end.")));
 }
+
+#[test]
+fn keep_mine_saves_only_what_was_to_be_saved() {
+    let mut rt = drawn(crew::skill_sheet_file_scene, DESKTOP);
+    tap(&mut rt, "crew-skill-everywhere");
+    reply(&mut rt, SET, Err((CLOSED, "")));
+    write(&mut rt, "crew-skill-name", " 2027");
+    let now = detail(&invoices(&json!({"rev": 4, "onlyIn": "board-team"})), &words("Put the total on page 2."));
+    update(&mut rt, |s| s.crew_ui.skill_work.sheets[0].heard(serde_json::from_value(now).expect("a skill")));
+    tap(&mut rt, "crew-skill-mine-stays");
+    assert!(calls(&rt.state, "crew_skill_write").is_empty(), "nobody pressed Save");
+    tap(&mut rt, "crew-skill-save");
+    assert_eq!(calls(&rt.state, "crew_skill_write")[0].1["base"], json!(4));
+}
