@@ -340,6 +340,9 @@ private data class UsageFacts(
     val passed: Int = 0,
 )
 
+/** An agent that [runs] and has no option for its model has said all there is to set. */
+private fun SessionControls.of(runs: Boolean): SessionControls = if (runs && modelOption == null) copy(settingsUnknown = false) else this
+
 /** The new chat [id] while the host does not list it, or not yet by name: the launcher knew the rest. */
 private fun ChatInputs.startedFrom(start: ChatStart, id: SessionId): ChatInputs {
     val listed = chat?.let { if (it.title.isBlank()) it.copy(title = start.chat.title) else it }
@@ -1196,6 +1199,7 @@ class ChatViewModel(
             shown.copy(
                 draft = l.draft,
                 sheet = l.sheet,
+                question = shown.question?.let { l.questions[it.requestId] ?: it },
                 picker = shown.picker.copy(sheetOpen = l.pickerOpen, path = l.pickerPath, query = l.pickerQuery),
                 assist = shown.assist.copy(local = l.assist),
             )
@@ -1577,10 +1581,12 @@ class ChatViewModel(
         remember(ws, setting.chatId)
     }
 
-    /** A chat whose agent does not run shows what the model it was put on can be set to once some agent said it. */
+    /** A chat whose agent does not run shows what its model can be set to once some agent said it. */
     private suspend fun askSettings(ws: HostWorkspace, id: SessionId) {
-        val controls = ws.controls(id).value
-        val chat = chatOf(ws, id)?.takeIf { controls.settingsUnknown } ?: return
+        val chat = chatOf(ws, id) ?: return
+        ws.showKnown(chat)
+        val controls = ws.controls(id).value.of(runs = ws.agentFor(id) != null)
+        if (!controls.settingsUnknown) return
         val key = AskKey(ws.hostId, chat.agentConfigId.orEmpty(), controls.currentModelId ?: return)
         asks.ask(key) { ws.askSettings(chat, key.modelId.orEmpty()) }
     }
@@ -2008,18 +2014,19 @@ class ChatViewModel(
         // Until the host has the new chat there is no session to change.
         val starting = i.start?.id == i.id && i.id != null
         val asked = facts.asks[AskKey(i.workspace?.hostId, chat?.agentConfigId.orEmpty(), i.controls.currentModelId)]
+        val runs = i.id?.let { i.workspace?.agentFor(SessionId(it)) } != null
         val source = PickerSource(
-            agentKey, agentName, i.controls, i.entries,
+            agentKey, agentName, i.controls.of(runs), i.entries,
             catalog = facts.catalogs?.takeIf { it.first === i.workspace }?.second?.get(agentKey),
             hostId = i.workspace?.hostId,
             uses = facts.uses,
             recentOf = if (i.controls.modelChoices.isEmpty()) emptySet() else setOf(agentKey),
             // The agent of the chat says it when it is put on a model; without one a session in the project's folder does.
-            canAsk = !viewOnly && (i.id?.let { i.workspace?.agentFor(SessionId(it)) } != null || i.workspace?.projects?.value?.projects?.any { it.id == chat?.projectId && it.path != null } == true),
+            canAsk = !viewOnly && (runs || i.workspace?.projects?.value?.projects?.any { it.id == chat?.projectId && it.path != null } == true),
         )
         val picker = pickers.of(source)
             // An agent that has the chat is on its way to the model, and then says it itself.
-            .askingSettings(asked ?: Ask.Asking().takeIf { i.id != null && i.workspace?.agentFor(SessionId(i.id)) != null })
+            .askingSettings(asked ?: Ask.Asking().takeIf { runs })
             .copy(enabled = !viewOnly && !starting, emptyChat = emptyChat, sheetOpen = l.pickerOpen, path = l.pickerPath, query = l.pickerQuery)
             .let { p ->
                 if (armed == null) {

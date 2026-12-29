@@ -15,6 +15,7 @@ import dev.usetroupe.android.core.data.domain.switchValues
 import dev.usetroupe.android.core.data.session.LaunchPicks
 import dev.usetroupe.android.core.data.session.ModelUse
 import dev.usetroupe.android.core.data.session.ModelUsesStore
+import dev.usetroupe.android.core.model.ConfigOptionCategory
 import dev.usetroupe.android.core.model.SessionConfigOption
 import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.ModelListState
@@ -34,10 +35,17 @@ internal val SessionControls.known: Boolean get() = modelChoices.isNotEmpty() ||
 /**
  * What a new chat runs with: the models of the agent's last chat ([ran]), what the phone has in the
  * agent's [catalog] for the rest, and this launcher's [picks] over them. A pick the agent does not offer
- * any more is dropped. The settings are those of the model that is picked: [set] on it here or for an
- * earlier chat, else as the last chat had them, else the model's own.
+ * any more is dropped. The settings are those of the model that is picked: what was [chosen] for it here or
+ * in this project, else what it last [ranWith] anywhere, else as the last chat had them, else the model's own.
  */
-internal fun launchControls(agent: String?, ran: SessionControls?, catalog: AgentCatalog?, picks: LaunchPicks, set: (modelId: String) -> Map<String, JsonPrimitive>): SessionControls {
+internal fun launchControls(
+    agent: String?,
+    ran: SessionControls?,
+    catalog: AgentCatalog?,
+    picks: LaunchPicks,
+    ranWith: (modelId: String) -> Map<String, JsonPrimitive>,
+    chosen: (modelId: String) -> Map<String, JsonPrimitive>,
+): SessionControls {
     val from = offered(agent, ran, catalog?.controls)
     val model = picks.modelId?.takeIf { id -> from.modelChoices.any { it.first == id } } ?: from.currentModelId
     val mode = picks.modeId?.takeIf { id -> from.modes?.availableModes.orEmpty().any { it.id == id } }
@@ -45,17 +53,26 @@ internal fun launchControls(agent: String?, ran: SessionControls?, catalog: Agen
     // One without a time is only the part of the settings that an older app kept, and what holds for any
     // model comes from a session that named none: the last chat, which was on this one, knows better.
     val options = catalog?.settings?.get(model.orEmpty())?.takeIf { it.at > 0 }?.options ?: last ?: catalog?.settingsOf(model)?.options
-    val wanted = model?.let(set).orEmpty()
+    val mine = model?.let(chosen).orEmpty()
+    val before = model?.let(ranWith).orEmpty()
+    val level = picks.oldLevelOf(model)
     return SessionControls(
         models = from.models?.let { it.copy(currentModelId = model ?: it.currentModelId) },
         modes = from.modes?.let { it.copy(currentModeId = mode ?: it.currentModeId) },
         configOptions = listOfNotNull(from.modelOption?.let { if (model == null) it else it.copy(currentValue = JsonPrimitive(model)) }) +
             options.orEmpty().map { option ->
-                option.on(wanted[option.id]) ?: option.on(last?.firstOrNull { it.id == option.id }?.currentValue as? JsonPrimitive) ?: option
+                option.on(mine[option.id])
+                    ?: option.on(level?.takeIf { option.category == ConfigOptionCategory.ThoughtLevel })
+                    ?: option.on(before[option.id])
+                    ?: option.on(last?.firstOrNull { it.id == option.id }?.currentValue as? JsonPrimitive)
+                    ?: option
             },
         settingsUnknown = model != null && options == null,
     )
 }
+
+/** The level an older app saved for this project, if it is one of [modelId]. */
+internal fun LaunchPicks.oldLevelOf(modelId: String?): JsonPrimitive? = effort?.takeIf { this.modelId == null || this.modelId == modelId }?.let(::JsonPrimitive)
 
 /** This option set to [value]; null when it does not have that one. */
 private fun SessionConfigOption.on(value: JsonPrimitive?): SessionConfigOption? =
@@ -139,15 +156,18 @@ internal class Asks {
     val now: StateFlow<Map<AskKey, Ask>> = all.asStateFlow()
     private var newest: AskKey? = null
 
-    /** Asks [question] for [key]; null when that is on its way already. One that others were asked after is not: they go first. */
-    suspend fun ask(key: AskKey, question: suspend () -> AskResult?): AskResult? {
+    /**
+     * Asks [question] for [key]; null when that is on its way already. One that others were asked after is not: they go
+     * first. The question is told whether it is still the one for its key.
+     */
+    suspend fun ask(key: AskKey, question: suspend (isCurrent: () -> Boolean) -> AskResult?): AskResult? {
         if (key == newest && all.value[key] is Ask.Asking) return null
         newest = key
         val mine = Ask.Asking()
         all.update { it + (key to mine) }
         var answer: AskResult? = null
         try {
-            answer = question()
+            answer = question { all.value[key] === mine }
         } finally {
             val failed = (answer as? AskResult.Failed)?.let { Ask.Failed(it.message) }
             all.update { if (it[key] !== mine) it else if (failed == null) it - key else it + (key to failed) }
