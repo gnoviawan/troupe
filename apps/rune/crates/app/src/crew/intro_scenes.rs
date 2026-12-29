@@ -2,9 +2,11 @@
 
 use model::crew::{CrewPage, MemberChat};
 use serde_json::{Value, json};
+use ui::composer::Attachment;
 
 use super::scenes::{hire_scene, members_scene};
 use crate::State;
+use crate::composer::Host;
 use crate::ids::now_ms;
 
 const MINUTE: f64 = 60_000.0;
@@ -146,6 +148,20 @@ pub fn today_ask_scene(s: &mut State) {
     today_hello_scene(s);
     s.crew_ui.intro.ask = rune::TextEdit::new("Ask the couriers why the Bandung orders are late");
     s.overlays.open(super::intro::ASK_MENU);
+}
+
+/// `--scene crew-today-ask-files`: two files wait to go with the words.
+pub fn today_ask_files_scene(s: &mut State) {
+    today_hello_scene(s);
+    s.crew_ui.intro.ask = rune::TextEdit::new("Check these two against each other");
+    let sheet = |n: usize, name: &str| Attachment::FileEmbed {
+        id: format!("scene-{n}"),
+        name: name.into(),
+        mime_type: "text/csv".into(),
+        text: "Item,Kg\nGayo,12\n".into(),
+        size: 16,
+    };
+    s.restage(&Host::Today, vec![sheet(1, "orders-this-week.csv"), sheet(2, "stock-count.csv")]);
 }
 
 /// `--scene crew-today-first-day`: everyone is new, one already asks something.

@@ -147,7 +147,7 @@ impl State {
                 self.session.projects.store.projects.iter().find(|p| &p.id == project).and_then(|p| p.path.clone()).unwrap_or_default()
             }
             Host::Chat(id) => self.session.chat.acp.sessions.get(id).and_then(|s| s.rest.get("cwd")).and_then(Value::as_str).unwrap_or_default().to_owned(),
-            Host::Group(_) => String::new(),
+            Host::Group(_) | Host::Today => String::new(),
         }
     }
 
@@ -211,7 +211,7 @@ impl State {
                     rejected: BTreeSet::new(),
                 }
             }
-            Host::Launcher(_) | Host::Group(_) => {
+            Host::Launcher(_) | Host::Group(_) | Host::Today => {
                 let current = self.shown_agent_id(host);
                 let (options, models) = current.as_deref().map(|c| self.known_options(c, &cwd)).unwrap_or_default();
                 let pending = self.session.composer.selector.launcher_picks.get(host).map(|(_, p)| p.clone());
@@ -424,11 +424,11 @@ impl State {
                 .get(id)
                 .and_then(|s| self.session.chat.acp.agents.get(&s.agent_id))
                 .and_then(|a| sel::capability_summary(a.get("capabilities"))),
-            Host::Launcher(_) | Host::Group(_) => None,
+            Host::Launcher(_) | Host::Group(_) | Host::Today => None,
         };
         let empty_chat = match host {
             Host::Chat(id) => !self.session.chat.acp.messages.get(id).is_some_and(|m| !m.is_empty()),
-            Host::Launcher(_) | Host::Group(_) => true,
+            Host::Launcher(_) | Host::Group(_) | Host::Today => true,
         };
         let disabled = self.composer_locked(host);
         let refresh_target = self.selector_refresh_target(&ctx, &projection);
