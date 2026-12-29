@@ -114,7 +114,7 @@ fn one_press_goes_on_in_the_same_talk_and_sends_the_message_once() {
 fn until_the_new_chat_is_read_the_old_one_stays_and_takes_no_message() {
     let mut rt = drawn(SIZES[0]);
     pick(&mut rt, SIZES[0]);
-    assert!(present(&rt, &format!("{DOCK}-switching")));
+    assert!(says(&rt, "Mia goes on with ChatGPT in a moment…"));
     answer(&mut rt, went(true));
     assert_eq!(on_screen(&rt).as_deref(), Some(FROM));
     assert!(rt.state.goes_on_elsewhere(FROM) && !rt.state.only_reads(FROM), "the box and the draft are still there");

@@ -53,6 +53,8 @@ pub enum Next {
     Warning { switch_to: Option<(String, String)>, menu: Option<Menu> },
     /// "Switching to Work and continuing…".
     Switching(String),
+    /// A teammate goes on with this other AI in a moment.
+    GoingOn(String),
     /// Go on with an Account: the label of the primary button, and the menu of the others.
     /// `target`: the id of the Account the primary button switches to.
     Switch { lead: Option<&'static str>, menu: Option<Menu>, primary: String, primary_icon: bool, target: String },
@@ -159,6 +161,14 @@ fn warning<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, la
 /// The narrowest the warning's sentence gets beside its actions.
 const MIN_SENTENCE: f32 = 240.0;
 
+/// What the notice says while the chat gets another Account, or `name` as another AI.
+fn under_way(spec: &LimitDock, name: &str) -> String {
+    match (&spec.next, &spec.teammate) {
+        (Next::GoingOn(_), Some(who)) => format!("{who} goes on with {name} in a moment…"),
+        _ => format!("Switching to {name} and continuing…"),
+    }
+}
+
 /// The at-limit notice.
 fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
@@ -171,7 +181,7 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
         secondary.push(scheduled(t, spec, words, *cancelling, on));
     }
     match &spec.next {
-        Next::Switching(name) => secondary.push(
+        Next::Switching(name) | Next::GoingOn(name) => secondary.push(
             row()
                 .key(format!("{}-switching", spec.key))
                 .role("status")
@@ -179,7 +189,7 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
                 .gap(8.0)
                 .items_center()
                 .child(Spinner::new().size(13.0).decorative().build(c.muted_foreground, false))
-                .child(text(format!("Switching to {name} and continuing…")).font(font).color(c.foreground)),
+                .child(text(under_way(spec, name)).font(font).color(c.foreground)),
         ),
         Next::Switch { lead, menu, primary: label, primary_icon, target } => {
             secondary.extend(lead.map(|lead| text(lead).font(font).color(c.muted_foreground)));
@@ -224,7 +234,7 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
         }
         Next::Warning { .. } | Next::None => {}
     }
-    if spec.pick_ai && !matches!(spec.next, Next::Switching(_)) {
+    if spec.pick_ai && !matches!(spec.next, Next::Switching(_) | Next::GoingOn(_)) {
         if secondary.is_empty() {
             hang = dock::size(phone).1;
         }

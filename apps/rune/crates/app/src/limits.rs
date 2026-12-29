@@ -260,8 +260,10 @@ impl State {
             ctx.alternatives.first()
         };
         let other_ai = self.goes_on_with(session);
-        let next = if let Some(name) = ui.switching.get(session).or(other_ai.as_ref()) {
+        let next = if let Some(name) = ui.switching.get(session) {
             Next::Switching(name.clone())
+        } else if let Some(ai) = other_ai {
+            Next::GoingOn(ai)
         } else if let Some(best) = chosen {
             if claude {
                 Next::Switch {
