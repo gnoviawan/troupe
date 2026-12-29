@@ -1,5 +1,5 @@
 //! What happens around the rounds of a job: when the person hears of it, and
-//! how it goes on after a restart of the host.
+//! how it goes on after a restart of the host or the limit of its AI.
 //!
 //! What follows a turn of a job is decided in one place
 //! ([`decide`](crate::crew::rooms::works::decide)), and [`Telling`] is part of
@@ -26,8 +26,10 @@ use crate::acp::session_persistence::SessionPersistence;
 use crate::crew::requests::Asked;
 use crate::crew::rooms::installed;
 use crate::crew::rooms::model::TurnState;
+use crate::crew::rooms::sink::EndedWork;
 use crate::crew::rooms::works::{left, Left, Telling, TurnEnd, Work, WorkError};
 use crate::crew::store::now_ms;
+use crate::crew::CrewState;
 use crate::web::push::events::{self, Event, Kind};
 
 /// How long a push waits for somebody who sends it. A host that starts opens
@@ -35,6 +37,17 @@ use crate::web::push::events::{self, Event, Kind};
 const PUSH_WAITS_MS: u64 = 60 * 1000;
 /// The time between two looks for that.
 const PUSH_LOOKS: Duration = Duration::from_secs(2);
+
+/// How long the host takes at most to say whether a chat goes on by itself after
+/// the limit of its AI. Until then the job waits.
+pub(super) const LIMIT_IS_TOLD: Duration = if cfg!(test) {
+    Duration::from_millis(300)
+} else {
+    Duration::from_secs(20)
+};
+/// How long after the limit of its AI a job begins a round of its own. That is
+/// only after a restart, when the chat does not go on by itself any more.
+const AFTER_LIMIT_MS: u64 = if cfg!(test) { 50 } else { 30 * 1000 };
 
 /// What the engine keeps for this module.
 #[derive(Default)]
@@ -75,6 +88,13 @@ enum Found {
 /// is told ([`RoomsEngine::work_turn_over`]).
 pub(crate) fn tells_later(chat: &str) -> bool {
     installed().is_some_and(|rooms| rooms.tells_later(chat))
+}
+
+/// When the next round of `work` may begin.
+pub(super) fn begins_at(work: &Work) -> Option<u64> {
+    let is_limit = work.why == Some(CrewWorkWhy::AiLimit);
+    let later = if is_limit { AFTER_LIMIT_MS } else { 0 };
+    work.next_at.map(|at| at.saturating_add(later))
 }
 
 impl RoomsEngine {
@@ -144,6 +164,82 @@ impl RoomsEngine {
         let now = now_ms();
         unsent.retain(|event| now.saturating_sub(event.created) < PUSH_WAITS_MS);
         (!unsent.is_empty()).then_some(PUSH_LOOKS)
+    }
+
+    /// `how` the work of `ended` ended, with what is known of the limit of its
+    /// AI. `None` while the host may still say that the chat goes on by itself.
+    pub(super) fn with_its_limit(&self, ended: &EndedWork, how: TurnEnd) -> Option<TurnEnd> {
+        if how != TurnEnd::Failed {
+            return Some(how);
+        }
+        if let Some(at) = self.sink.resumes_at(&ended.chat) {
+            return Some(TurnEnd::AiLimit { until: Some(at) });
+        }
+        let Some(reached) = ended.at_limit else {
+            return Some(how);
+        };
+        let waited = Duration::from_millis(now_ms().saturating_sub(reached));
+        (waited >= LIMIT_IS_TOLD).then_some(TurnEnd::AiLimit { until: None })
+    }
+
+    /// The chat of `work` reached the limit of its AI and goes on by itself at
+    /// `at`. The job waits for that and begins nothing before.
+    pub(super) fn waits_for_limit(
+        &self,
+        crew: &CrewState,
+        work: &Work,
+        at: u64,
+    ) -> Result<(), WorkError> {
+        let chat = work.chat_id.as_str();
+        if work.why == Some(CrewWorkWhy::AiLimit) {
+            if work.next_at != Some(at) {
+                self.work_waits_for_limit(&work.id, at)?;
+            }
+            return Ok(());
+        }
+        if self.sink.has_unheard(chat) {
+            return Ok(());
+        }
+        let root = self.sink.open_root(chat);
+        let round = work.open_round.as_ref();
+        if let Some(round) = round.filter(|round| root.as_ref() != Some(*round)) {
+            let row = self.turn_of(chat, round)?;
+            if row.is_some_and(|row| row.state == TurnState::Queued) {
+                self.take_round_back(work)?;
+                self.wake();
+                return Ok(());
+            }
+            return self.follow_round(crew, work, round);
+        }
+        let limit = TurnEnd::AiLimit { until: Some(at) };
+        let is_by_person = self.sink.is_on_persons_work(chat);
+        match root.filter(|root| work.hears_of(root, is_by_person)) {
+            // Some agents hold the turn open until then.
+            Some(root) => {
+                self.work_turn_over(chat, &root, is_by_person, limit)?;
+                Ok(())
+            }
+            None => self.work_hears(&work.id, limit),
+        }
+    }
+
+    /// The limit of its AI stopped `work` and nobody knew until when. It goes on
+    /// when its chat does.
+    pub(super) fn follow_limit(&self, work: &Work) -> Result<(), WorkError> {
+        if !work.halted_by_limit() {
+            return Ok(());
+        }
+        let chat = work.chat_id.as_str();
+        if let Some(at) = self.sink.resumes_at(chat) {
+            self.work_waits_for_limit(&work.id, at)?;
+        } else if let Some(ended) = &work.ended_turn {
+            let running = self.sink.running(chat).and_then(|running| running.root);
+            if running.as_ref() == Some(ended) {
+                self.work_goes_on(&work.id, ended)?;
+                self.wake();
+            }
+        }
+        Ok(())
     }
 
     /// The jobs that go on were left by the host before this one.

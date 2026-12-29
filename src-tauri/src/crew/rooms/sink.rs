@@ -64,6 +64,8 @@ pub(super) struct EndedWork {
     pub(super) heard: bool,
     /// The person did not hear of it: the job says when.
     pub(super) held_back: bool,
+    /// The limit of the AI ended it, at this time (epoch ms).
+    pub(super) at_limit: Option<u64>,
 }
 
 /// Work of a group's chat that no turn of the group waits for.
@@ -120,6 +122,8 @@ struct Work {
     followed: bool,
     /// See [`EndedWork::held_back`], for this turn of it.
     held_back: Option<(String, bool)>,
+    /// See [`EndedWork::at_limit`].
+    at_limit: Option<u64>,
     /// Its next turn is cancelled at once.
     stopping: bool,
     waiter: Option<oneshot::Sender<Over>>,
@@ -143,6 +147,7 @@ impl Work {
             by_person: false,
             followed: false,
             held_back: None,
+            at_limit: None,
             stopping: false,
             waiter: None,
             late: None,
@@ -196,6 +201,7 @@ impl Work {
             followed: std::mem::take(&mut self.followed),
             heard: false,
             held_back: self.held_back.take().is_some_and(|(_, is)| is),
+            at_limit: self.at_limit.take(),
         })
     }
 }
@@ -228,6 +234,9 @@ struct Chats {
     reports: HashMap<String, Vec<Report>>,
     ended: Vec<EndedWork>,
     ended_late: Vec<EndedLate>,
+    /// When a chat that reached the limit of its AI goes on by itself (epoch
+    /// ms). It is forgotten once a turn begins there.
+    resumes: HashMap<String, u64>,
 }
 
 /// A sub-agent told a chat what it did for `turn`.
@@ -681,6 +690,7 @@ impl RoomsSink {
         self.live.began(chat);
         let mut chats = self.chats.lock();
         chats.end_unprompted(chat);
+        chats.resumes.remove(chat);
         chats
             .running
             .insert(chat.to_string(), turn.map(str::to_string));
@@ -839,8 +849,12 @@ impl EventSink for RoomsSink {
             events::EVENT_PROMPT_COMPLETE => {
                 let text = |key: &str| event.payload.get(key).and_then(Value::as_str);
                 let turn = text("turnId").filter(|id| !id.is_empty());
+                self.note_limit(chat, turn, &event.payload);
                 self.ended(chat, turn, how(text("stopReason")));
             }
+            events::EVENT_CLAUDE_LIMIT_ACTION
+            | events::EVENT_CODEX_LIMIT_ACTION
+            | events::EVENT_ANTIGRAVITY_LIMIT_ACTION => self.limit_action(chat, &event.payload),
             events::EVENT_SESSION_CLOSED => self.ended(chat, None, How::Failed),
             events::EVENT_MESSAGE_CHUNK => self.said(chat, &event.payload),
             events::EVENT_TOOL_CALL => self.used_tool(chat, &event.payload["toolCall"]),

@@ -16,6 +16,7 @@ use std::time::Duration;
 use troupe_protocol::ws::{CrewWorkPhase, CrewWorkState, CrewWorkWhy};
 
 use super::deliver::STILL_WORKING;
+use super::works_after::{begins_at, LIMIT_IS_TOLD};
 use super::{log_turn, now, target, RoomsEngine, Scope, ROUND};
 use crate::crew::post::is_paused;
 use crate::crew::rooms::model::{chat_turn_id, is_engine_turn, End, Turn, TurnState, OWN_HOP_CAP};
@@ -105,6 +106,9 @@ impl RoomsEngine {
         }
         let row = self.turn_of(chat, root)?;
         let how = self.how_it_ended(Some(ended.how), row.as_ref())?;
+        let Some(how) = self.with_its_limit(ended, how) else {
+            return Ok(None);
+        };
         let heard = self.work_turn_over(chat, root, ended.by_person, how)?;
         Ok(Some(heard.is_some()))
     }
@@ -149,14 +153,19 @@ impl RoomsEngine {
             }
         };
         let look_in = works.iter().filter_map(|work| {
-            if !work.is_running() {
+            let followed = if work.is_running() {
+                self.follow_job(crew, work).map(Some)
+            } else {
                 // What the member asked may be answered, once the job hears it.
-                return self.sink.has_unheard(&work.chat_id).then_some(ROUND);
-            }
-            Some(self.follow_job(crew, work).unwrap_or_else(|error| {
+                self.follow_limit(work).map(|()| None)
+            };
+            let look_in = followed.unwrap_or_else(|error| {
                 log::warn!("[crew-rooms] work {} does not go on: {error}", work.id);
-                ROUND
-            }))
+                Some(ROUND)
+            });
+            let unheard = self.sink.has_unheard(&work.chat_id);
+            let limit_is_told = unheard.then_some(LIMIT_IS_TOLD);
+            look_in.into_iter().chain(limit_is_told).min()
         });
         look_in.chain(self.send_pushes()).min()
     }
@@ -166,6 +175,10 @@ impl RoomsEngine {
             return Ok(ROUND);
         }
         let chat = work.chat_id.as_str();
+        if let Some(at) = self.sink.resumes_at(chat) {
+            self.waits_for_limit(crew, work, at)?;
+            return Ok(ROUND);
+        }
         let again = self.sink.running(chat).and_then(|running| running.root);
         if again.is_some() && again == work.ended_turn {
             self.work_goes_on(&work.id, work.ended_turn.as_deref().unwrap_or_default())?;
@@ -196,7 +209,12 @@ impl RoomsEngine {
 
     /// Says on the card what the round `round` of `work` is on, or ends it when
     /// its row did without a word from the chat.
-    fn follow_round(&self, crew: &CrewState, work: &Work, round: &str) -> Result<(), WorkError> {
+    pub(super) fn follow_round(
+        &self,
+        crew: &CrewState,
+        work: &Work,
+        round: &str,
+    ) -> Result<(), WorkError> {
         let chat = work.chat_id.as_str();
         // Read first: a turn that ended in its chat was heard there before.
         let row = self.turn_of(chat, round)?;
@@ -247,7 +265,8 @@ impl RoomsEngine {
         if !is_quiet || self.is_held(crew, work)? {
             return Ok(Some(NotNow::because(None)));
         }
-        if let Some(left @ 1..) = work.next_at.and_then(|at| at.checked_sub(now_ms())) {
+        let due = begins_at(work);
+        if let Some(left @ 1..) = due.and_then(|at| at.checked_sub(now_ms())) {
             return Ok(Some(NotNow {
                 phase: None,
                 look_in: Duration::from_millis(left),

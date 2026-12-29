@@ -199,9 +199,28 @@ impl RoomsEngine {
     ) -> Result<(), WorkError> {
         self.change_work(Works::OfWork(id), |works, _| {
             let at = position(works, id)?;
+            let may_go_on = may_go_on(works, at);
             let work = &mut works[at];
-            if work.is_running() && work.ended_turn.as_deref() == Some(turn) {
+            if may_go_on && work.ended_turn.as_deref() == Some(turn) {
                 work.goes_on_with(turn);
+            }
+            Ok(Some(at))
+        })?;
+        Ok(())
+    }
+
+    /// The job `id` stopped at the limit of its AI, and its chat goes on by
+    /// itself at `until`.
+    pub(in crate::crew::rooms) fn work_waits_for_limit(
+        &self,
+        id: &str,
+        until: u64,
+    ) -> Result<(), WorkError> {
+        self.change_work(Works::OfWork(id), |works, _| {
+            let at = position(works, id)?;
+            if works[at].why == Some(CrewWorkWhy::AiLimit) && may_go_on(works, at) {
+                works[at].state = CrewWorkState::Waiting;
+                works[at].next_at = Some(until);
             }
             Ok(Some(at))
         })?;
@@ -381,6 +400,12 @@ impl RoomsEngine {
 fn position(works: &[Work], id: &str) -> Result<usize, WorkError> {
     let at = works.iter().position(|work| work.id == id);
     at.ok_or(WorkError::NotFound)
+}
+
+/// Whether the job at `at` goes on once its chat does: it runs, or only the
+/// limit of its AI stopped it and no other job took its place.
+fn may_go_on(works: &[Work], at: usize) -> bool {
+    works[at].is_running() || (works[at].halted_by_limit() && !works.iter().any(Work::is_running))
 }
 
 fn press_on(works: &mut [Work], press: &Press<'_>, now: u64) -> Result<usize, WorkError> {

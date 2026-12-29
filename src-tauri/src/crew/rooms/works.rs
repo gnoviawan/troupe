@@ -173,6 +173,12 @@ impl Work {
         self.state == CrewWorkState::Halted && self.why == Some(CrewWorkWhy::HandOffs)
     }
 
+    /// The limit of its AI is reached, and nobody knew until when.
+    #[must_use]
+    pub fn halted_by_limit(&self) -> bool {
+        self.state == CrewWorkState::Halted && self.why == Some(CrewWorkWhy::AiLimit)
+    }
+
     /// The last round of it, or the turn that told of it when there is none.
     #[must_use]
     pub fn last_turn(&self) -> &str {
