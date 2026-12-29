@@ -138,6 +138,17 @@ internal class PickProblem(val pick: ControlPick, private val what: String, priv
     val nothingSent: String get() = "$what, so nothing was sent. ${cause.orEmpty()}".trim()
 }
 
+private fun ControlPick.words(own: Boolean): String {
+    val what = when (this) {
+        is ControlPick.Model -> "the model"
+        is ControlPick.Mode -> "the mode"
+        is ControlPick.Option -> "the setting"
+    }
+    return if (own) "$what you picked" else "$what shown"
+}
+
+internal fun notOffered(name: String, pick: ControlPick, own: Boolean) = PickProblem(pick, "$name does not offer ${pick.words(own)} any more", null)
+
 /** Mostly by another device: the chat is in a mode that asks less, and this phone did not show it. */
 internal const val MODE_CHANGED = "This chat's mode has changed"
 internal const val LOOK_AT_THE_MODE = "Check it, then try again."
@@ -175,7 +186,7 @@ internal class PickSettler(private val picker: PickerRepository, private val age
                     }
                 }
                 (next.own && !next.optional) || (pick is ControlPick.Mode && goesPast(configId, now.currentModeId.orEmpty(), pick.id)) ->
-                    problems += PickProblem(pick, "$name does not offer ${next.words} any more", null)
+                    problems += notOffered(name, pick, next.own)
                 // Its options belong to it.
                 pick is ControlPick.Model -> picker.dropShownOptions(chat)
             }
@@ -184,13 +195,5 @@ internal class PickSettler(private val picker: PickerRepository, private val age
         }
     }
 
-    private val PendingPick.words: String
-        get() {
-            val what = when (pick) {
-                is ControlPick.Model -> "the model"
-                is ControlPick.Mode -> "the mode"
-                is ControlPick.Option -> "the setting"
-            }
-            return if (own) "$what you picked" else "$what shown"
-        }
+    private val PendingPick.words: String get() = pick.words(own)
 }

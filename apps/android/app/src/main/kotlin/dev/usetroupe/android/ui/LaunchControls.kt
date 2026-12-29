@@ -1,6 +1,7 @@
 package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.domain.AgentCatalog
+import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.askingMode
@@ -18,6 +19,10 @@ import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSettings
 import dev.usetroupe.android.feature.chat.composer.drawnModelNames
 import dev.usetroupe.android.feature.chat.composer.isRiskyMode
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonPrimitive
 
 /** These say something of the model or the effort. */
@@ -84,18 +89,22 @@ internal fun settingsShown(picker: ModelPickerState, controls: SessionControls):
 internal fun SessionControls.switched(optionId: String, on: Boolean): JsonPrimitive? =
     configOptions.firstOrNull { it.id == optionId }?.switchValues?.let { (yes, no) -> if (on) yes else no }
 
-/** What a chat with these controls runs on, to remember; null while that is not known. [efforts] are those of all models of the agent. */
-internal fun SessionControls.use(hostId: String, agentId: String, efforts: Collection<String>): ModelUse? {
+/** What a chat with these controls runs on, to remember; null while that is not known. [catalog] is what is known of the agent. */
+internal fun SessionControls.use(hostId: String, agentId: String, catalog: AgentCatalog?): ModelUse? {
     val model = currentModelId?.takeUnless { settingsUnknown } ?: return null
     val level = thoughtLevelOption
     val effort = level?.flatOptions?.firstOrNull { it.value == (level.currentValue as? JsonPrimitive)?.content }?.name
-    val name = drawnNames(efforts)[model] ?: model
+    val name = drawnNames(catalog)[model] ?: model
     return ModelUse(hostId, agentId, model, name, effort, level?.id, modelSettings.mapNotNull { option -> (option.currentValue as? JsonPrimitive)?.let { option.id to it } }.toMap())
 }
 
 /** The name of each model as it is drawn, by model id. */
-internal fun SessionControls.drawnNames(efforts: Collection<String>): Map<String, String> =
-    modelChoices.map { it.first }.zip(drawnModelNames(modelChoices.map { it.second }, efforts + effortNames)).toMap()
+internal fun SessionControls.drawnNames(catalog: AgentCatalog?): Map<String, String> {
+    val models = modelChoices
+    val current = currentModelId
+    val levels = models.map { (id) -> catalog?.effortNames(id).orEmpty() + if (id == current) effortNames else emptyList() }
+    return models.map { it.first }.zip(drawnModelNames(models.map { it.second }, levels)).toMap()
+}
 
 /** A mode that never asks is picked anew for every chat. [entries] say which agent a config the reader made stands for. */
 internal fun LaunchPicks.withoutRisk(entries: List<ComposerAgentEntry>): LaunchPicks {
@@ -105,13 +114,37 @@ internal fun LaunchPicks.withoutRisk(entries: List<ComposerAgentEntry>): LaunchP
 
 /** What came of asking an agent what it offers. */
 internal sealed interface Ask {
-    data object Asking : Ask
+    /** Each question has its own, so an earlier one that ends does not end a later one for the same model. */
+    class Asking : Ask
 
     data class Failed(val message: String?) : Ask
 }
 
 /** What was asked: [modelId] of an agent, or null for the one it starts on. */
 internal data class AskKey(val hostId: String?, val agentId: String, val modelId: String?)
+
+/** What the agents are asked now for one screen, and what they did not answer. What they did answer is in the catalogs. */
+internal class Asks {
+    private val all = MutableStateFlow<Map<AskKey, Ask>>(emptyMap())
+    val now: StateFlow<Map<AskKey, Ask>> = all.asStateFlow()
+    private var newest: AskKey? = null
+
+    /** Asks [question] for [key]; null when that is on its way already. One that others were asked after is not: they go first. */
+    suspend fun ask(key: AskKey, question: suspend () -> AskResult?): AskResult? {
+        if (key == newest && all.value[key] is Ask.Asking) return null
+        newest = key
+        val mine = Ask.Asking()
+        all.update { it + (key to mine) }
+        var answer: AskResult? = null
+        try {
+            answer = question()
+        } finally {
+            val failed = (answer as? AskResult.Failed)?.let { Ask.Failed(it.message) }
+            all.update { if (it[key] !== mine) it else if (failed == null) it - key else it + (key to failed) }
+        }
+        return answer
+    }
+}
 
 /** An agent that does not start often waits for a sign-in, and that is on the Agents page. */
 internal const val OPEN_AGENTS = "Open Agents"
@@ -122,7 +155,7 @@ internal fun ModelPickerState.asking(hostId: String?, asks: Map<AskKey, Ask>): M
         models = asks.filterKeys { it.hostId == hostId && it.agentId == agentId }.values.let { mine ->
             val failed = mine.firstNotNullOfOrNull { it as? Ask.Failed }
             when {
-                Ask.Asking in mine -> ModelListState.Loading()
+                mine.any { it is Ask.Asking } -> ModelListState.Loading()
                 failed != null -> ModelListState.Failed("$agentName did not list its models", failed.message, listOf("Try again", OPEN_AGENTS))
                 else -> models
             }
@@ -138,7 +171,7 @@ internal fun ModelPickerState.askingSettings(ask: Ask?): ModelPickerState = if (
     copy(
         settings = when (ask) {
             null -> settings
-            Ask.Asking -> ModelSettings.Asking
+            is Ask.Asking -> ModelSettings.Asking
             is Ask.Failed -> ModelSettings.Unknown(ask.message, canRetry = true)
         },
     )

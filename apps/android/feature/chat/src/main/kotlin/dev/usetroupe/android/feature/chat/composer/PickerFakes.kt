@@ -163,7 +163,7 @@ object PickerFakes {
         AgentOption.Choice(id, label, value, names.map { OptionChoice(it.lowercase(), it) })
 
     private fun models(vararg names: String, levels: List<String> = emptyList(), lastEffort: String? = null) = ModelListState.Loaded(
-        names.zip(drawnModelNames(names.toList(), levels)) { name, drawn -> ModelChoice(name.lowercase().replace(' ', '-'), name, drawn = drawn, lastEffort = lastEffort) },
+        names.zip(drawnModelNames(names.toList(), names.map { levels })) { name, drawn -> ModelChoice(name.lowercase().replace(' ', '-'), name, drawn = drawn, lastEffort = lastEffort) },
         names.first().lowercase().replace(' ', '-'),
     )
 

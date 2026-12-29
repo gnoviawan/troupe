@@ -34,16 +34,17 @@ data class AgentCatalog(
     /** What [modelId] can be set to; null when no session said. A null [modelId] is an agent without models. */
     fun settingsOf(modelId: String?): KnownSettings? = settings[modelId.orEmpty()] ?: settings[ANY_MODEL]
 
-    /** The names of the efforts of all its models. */
-    val effortNames: Set<String>
-        get() = settings.values.flatMapTo(LinkedHashSet()) { known -> SessionControls(configOptions = known.options).effortNames }
+    /** The names of the efforts of [modelId]; none when no session said. */
+    fun effortNames(modelId: String): List<String> = settingsOf(modelId)?.effortNames.orEmpty()
+
+    private val KnownSettings.effortNames: List<String> get() = SessionControls(configOptions = options).effortNames
 
     /**
      * No model of it has an effort to set. One that has none says nothing of the others, so this holds only
      * once all of them were asked, or when the agent puts the effort in the names of its models.
      */
     val setsEffortItself: Boolean
-        get() = settings.isNotEmpty() && effortNames.isEmpty() &&
+        get() = settings.isNotEmpty() && settings.values.all { it.effortNames.isEmpty() } &&
             (ANY_MODEL in settings || controls.effortInModel || controls.modelChoices.all { (id) -> (settings[id]?.at ?: 0) > 0 })
 
     /** Some model of it can be set to something besides an effort. */

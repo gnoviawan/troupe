@@ -42,6 +42,8 @@ class ModelSettingsTest : PlatformTest() {
         status = AgentStatus.Ready,
     )
 
+    private val other = entry.copy(id = "other", configId = "other", name = "Other", config = StoredAgentConfig(id = "other", configId = "other", name = "Other", command = "other-agent"))
+
     private fun select(id: String, category: String?, current: String, vararg values: String): String =
         """{"id":"$id","name":"${id.replaceFirstChar(Char::uppercase)}",${category?.let { "\"category\":\"$it\"," }.orEmpty()}"type":"select","currentValue":"$current","options":[${values.joinToString(",") { """{"value":"$it","name":"$it"}""" }}]}"""
 
@@ -158,6 +160,26 @@ class ModelSettingsTest : PlatformTest() {
     }
 
     @Test
+    fun `a question to another agent ends the one before it and leaves no session of it`() = runTest(UnconfinedTestDispatcher()) {
+        val computer = Computer(backgroundScope)
+        val asker = computer.domain.asker
+        asker.keepOpen(true)
+        val slow = computer.link.hold(WsRequestType.SpawnAgent)
+        val first = async { asker.ask(project, entry, "deep") }
+        computer.link.hold(WsRequestType.SpawnAgent).complete(Unit)
+
+        val second = asker.ask(project, other, "quick")
+
+        assertEquals("quick", assertIs<AskResult.Offered>(second).controls.currentModelId)
+        assertEquals(AskResult.Overtaken, first.await())
+        assertEquals(listOf("open to ask", "s1 model=quick"), computer.sent)
+
+        slow.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("open to ask", "end"), computer.sent.drop(2), "the slow agent came after all")
+    }
+
+    @Test
     fun `a sheet that closes while the agent still starts leaves no session`() = runTest(UnconfinedTestDispatcher()) {
         val computer = Computer(backgroundScope)
         val asker = computer.domain.asker
@@ -235,7 +257,22 @@ class ModelSettingsTest : PlatformTest() {
         runCurrent()
 
         assertIs<NewChatResult.Started>(started)
+        assertEquals(RefusedPick(ControlPick.Option("effort", JsonPrimitive("max")), "Fake does not offer the setting shown any more."), started.refused)
         assertEquals(listOf("create", "s1 set_model quick", "say go"), computer.sent)
+    }
+
+    @Test
+    fun `a level the agent refuses is told with what the chat runs on instead`() = runTest(UnconfinedTestDispatcher()) {
+        val computer = Computer(backgroundScope)
+        computer.link.refuse(WsRequestType.SetConfigOption, "acp_error", "Not on this plan.")
+
+        val started = computer.domain.actions.newChat(project, entry, draft = "go", modelId = "deep", settings = listOf("effort" to JsonPrimitive("high")))
+        runCurrent()
+
+        assertIs<NewChatResult.Started>(started)
+        assertEquals(RefusedPick(ControlPick.Option("effort", JsonPrimitive("high")), "Fake did not switch to the setting shown. Not on this plan."), started.refused)
+        assertEquals("deep" to JsonPrimitive("medium"), started.runsOn?.run { currentModelId to thoughtLevelOption?.currentValue })
+        assertEquals(listOf("create", "s1 set_model deep", "s1 effort=high", "say go"), computer.sent)
     }
 
     @Test
@@ -251,7 +288,7 @@ class ModelSettingsTest : PlatformTest() {
 
         assertEquals(computer.domain.catalogs.catalogs.value, catalogs.catalogs.value)
         assertEquals("build", catalogs.catalogs.value["fake"]?.controls?.currentModeId, "its mode is an option")
-        assertEquals(setOf("low", "medium", "high", "max"), catalogs.catalogs.value["fake"]?.effortNames)
+        assertEquals(listOf("low", "medium", "high", "max"), catalogs.catalogs.value["fake"]?.effortNames("deep"))
     }
 
     @Test

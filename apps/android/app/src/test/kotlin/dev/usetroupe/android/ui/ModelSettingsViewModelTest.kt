@@ -3,13 +3,17 @@ package dev.usetroupe.android.ui
 import dev.usetroupe.android.core.data.domain.AgentCatalog
 import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ControlPick
+import dev.usetroupe.android.core.data.domain.NewChatResult
+import dev.usetroupe.android.core.data.domain.RefusedPick
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.session.InMemoryLaunchPicksStore
 import dev.usetroupe.android.core.data.session.InMemoryModelUsesStore
 import dev.usetroupe.android.core.data.session.ModelUse
+import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ConfigOptionCategory
 import dev.usetroupe.android.core.model.ConfigSelectEntry
 import dev.usetroupe.android.core.model.SessionConfigOption
+import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionModel
 import dev.usetroupe.android.core.model.SessionModelState
 import dev.usetroupe.android.fakes.FakeSessions
@@ -19,6 +23,7 @@ import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.AgentSettings
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
+import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.ModelListState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
@@ -30,6 +35,7 @@ import dev.usetroupe.android.session.LinkState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -94,7 +100,7 @@ class ModelSettingsViewModelTest {
     private val lastPicks = InMemoryLaunchPicksStore()
 
     private fun TestScope.launcher(sessions: FakeSessions = FakeSessions(ws), projectId: String? = "p-web"): LauncherViewModel {
-        val vm = LauncherViewModel(sessions, clock = { now }, lastPicks = lastPicks, modelUses = uses)
+        val vm = LauncherViewModel(sessions, clock = { now }, lastPicks = lastPicks, modelUses = uses, compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open(projectId)
         runCurrent()
@@ -183,6 +189,37 @@ class ModelSettingsViewModelTest {
         runCurrent()
         assertEquals("a late answer is for its own model", ModelSettings.None, vm.state.value.picker.settings)
         assertEquals("Low", on(vm, ModelPickerEvent.SelectModel("opus")).effortLabel)
+    }
+
+    @Test
+    fun aModelPickedAgainWhileTheAgentStillAnswersGetsItsLevels() = runTest(main.dispatcher) {
+        ws.asksOneAtATime = true
+        ws.historyControls["c1"] = on("swe", settings = false)
+        val answer = CompletableDeferred<Unit>()
+        ws.agentStart = { answer.await() }
+        val vm = launcher()
+        val tapped = on(vm, ModelPickerEvent.Open, ModelPickerEvent.SelectModel("opus"), ModelPickerEvent.SelectModel("auto"), ModelPickerEvent.SelectModel("opus"))
+        assertEquals(ModelSettings.Asking, tapped.settings)
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals("Opus 5.6. Low. Claude Code", pillDescription(vm.state.value.picker))
+    }
+
+    @Test
+    fun anAgentPickedAgainWhileAnotherOneAnswersGetsItsLevels() = runTest(main.dispatcher) {
+        val third = Fixtures.gemini.copy(id = "third", configId = "acp-registry:third", name = "Third")
+        ws.agentEntries.value = listOf(Fixtures.claude, Fixtures.gemini, third)
+        ws.asksOneAtATime = true
+        ws.askResult = AskResult.Offered(on("opus"))
+        ws.historyControls["c1"] = on("swe", settings = false)
+        val answer = CompletableDeferred<Unit>()
+        ws.agentStart = { answer.await() }
+        val vm = launcher()
+        val gemini = ModelPickerEvent.PickAgent(Fixtures.gemini.configId)
+        on(vm, ModelPickerEvent.Open, gemini, ModelPickerEvent.PickAgent(third.configId), gemini)
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals("Opus 5.6. Low. Gemini CLI", pillDescription(vm.state.value.picker))
     }
 
     @Test
@@ -345,7 +382,61 @@ class ModelSettingsViewModelTest {
         assertEquals(AgentSettings(setsEffortItself = false, hasOthers = true), picker.agentSettings)
     }
 
+    @Test
+    fun aLevelTheAgentRefusedIsSaidInTheChatAndNotRemembered() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("swe")
+        ws.newChatResult = NewChatResult.Started(
+            SessionId("c-new"),
+            AgentId("agent-new"),
+            cwd = null,
+            prompt = null,
+            runsOn = on("opus"),
+            refused = RefusedPick(ControlPick.Option("effort", JsonPrimitive("medium")), "Claude Code did not switch to the setting shown."),
+        )
+        val vm = launcher()
+        val chat = chat(vm.starts)
+        on(vm, ModelPickerEvent.SelectModel("opus"), ModelPickerEvent.SetOption("effort", "medium"))
+        send(vm)
+        assertEquals("opus" to effort("effort" to "medium", "speed" to "standard", "ultra" to "off"), ws.newChatPicks.single())
+
+        chat.show("c-new")
+        runCurrent()
+        val notice = chat.composer.value.notice as ComposerNotice.TurnError
+        assertEquals("The setting was not changed. Claude Code did not switch to the setting shown.", "${notice.title} ${notice.message}")
+        assertEquals("Low", uses.uses.value.single().effort)
+        assertEquals("the next chat of this project", "Low", launcher().state.value.picker.effortLabel)
+    }
+
     // In a chat.
+
+    @Test
+    fun aModelPickedAgainInAChatThatRestsGetsItsLevels() = runTest(main.dispatcher) {
+        ws.asksOneAtATime = true
+        ws.liveControls["c2"] = MutableStateFlow(on("swe").copy(configOptions = emptyList(), settingsUnknown = true))
+        val answer = CompletableDeferred<Unit>()
+        ws.agentStart = { answer.await() }
+        val vm = chat()
+        listOf(ModelPickerEvent.Open, ModelPickerEvent.SelectModel("opus"), ModelPickerEvent.SelectModel("auto"), ModelPickerEvent.SelectModel("opus")).forEach { on(vm, it) }
+        assertEquals(ModelSettings.Asking, vm.composer.value.picker.settings)
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals("Low", vm.composer.value.picker.effortLabel)
+    }
+
+    @Test
+    fun theListOfAChatFollowsWhatTheAgentSaysAndWhatRanLast() = runTest(main.dispatcher) {
+        fun ModelPickerState.opus() = (models as ModelListState.Loaded).models.single { it.id == "opus" }
+        ws.liveControls["c2"] = MutableStateFlow(on("swe"))
+        val vm = chat()
+        assertNull("nobody knows yet", vm.composer.value.picker.opus().hasSettings)
+
+        ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(on("swe"), now).learned("opus", byModel.getValue("opus"), now))
+        uses.used(ModelUse(ws.hostId, agent, "opus", "Opus 5.6", "Medium", "effort", mapOf("effort" to JsonPrimitive("medium"))))
+        runCurrent()
+        val picker = vm.composer.value.picker
+        assertEquals(true to "Medium", picker.opus().run { hasSettings to lastEffort })
+        assertEquals(listOf("Opus 5.6"), picker.recent.map { it.model })
+    }
 
     @Test
     fun aRecentPickInAChatIsTheModelThenItsEffort() = runTest(main.dispatcher) {
@@ -360,8 +451,8 @@ class ModelSettingsViewModelTest {
         assertEquals(listOf(ControlPick.Option("effort", JsonPrimitive("medium"))), ws.pickedAlong.single())
     }
 
-    private fun TestScope.chat(): ChatViewModel {
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { now }, compute = main.dispatcher, modelUses = uses)
+    private fun TestScope.chat(starts: StateFlow<Map<String, ChatStart>> = MutableStateFlow(emptyMap())): ChatViewModel {
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { now }, compute = main.dispatcher, starts = starts, modelUses = uses)
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c2")
         runCurrent()

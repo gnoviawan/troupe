@@ -2,7 +2,6 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.composer.promptCopyText
 import dev.usetroupe.android.core.data.composer.promptTitleText
-import dev.usetroupe.android.core.data.domain.AgentCatalog
 import dev.usetroupe.android.core.data.domain.AgentStatus
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ElicitationAsk
@@ -13,7 +12,6 @@ import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionCard
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.RunState
-import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.isUsageLimit
@@ -23,7 +21,6 @@ import dev.usetroupe.android.core.data.domain.modelGroups
 import dev.usetroupe.android.core.data.domain.modelSettings
 import dev.usetroupe.android.core.data.domain.spliced
 import dev.usetroupe.android.core.data.domain.switchValues
-import dev.usetroupe.android.core.data.session.ModelUse
 import dev.usetroupe.android.core.data.session.lastEfforts
 import dev.usetroupe.android.core.design.AgentBrand
 import dev.usetroupe.android.core.design.AgentLogoOverride
@@ -431,30 +428,24 @@ object ChatMapping {
     }
 
     /**
-     * The chat's picker: the live controls of [controls] on the agent the chat runs, and that
+     * The chat's picker: the live controls on the agent the chat runs, and that
      * agent's logo for the chip. The mode and the settings of the current model are in the agent's
      * own ids and values. Navigation fields stay at their defaults; the ViewModel keeps its own.
      */
-    fun picker(
-        agentKey: String,
-        agentName: String,
-        controls: SessionControls,
-        entries: List<ComposerAgentEntry>,
-        enabled: Boolean,
-        emptyChat: Boolean,
-        /** What is known of all the models of the agent. */
-        catalog: AgentCatalog? = null,
-        /** What chats ran with on this computer, the newest first. */
-        uses: List<ModelUse> = emptyList(),
-        /** Whether the agent can be asked here what a model can be set to. */
-        canAsk: Boolean = true,
-    ): ModelPickerState {
+    fun picker(source: PickerSource): ModelPickerState {
+        val (agentKey, agentName, controls, entries, catalog) = source
         val choices = controls.modelChoices
-        val drawn = controls.drawnNames(catalog?.effortNames.orEmpty())
+        val listed = choices.mapTo(HashSet()) { it.first }
+        val uses = source.uses.filter { use ->
+            use.hostId == source.hostId && use.agentId in source.recentOf &&
+                // A model that went, as far as this phone has heard.
+                (use.agentId != agentKey || listed.isEmpty() || use.modelId in listed)
+        }
+        val drawn = controls.drawnNames(catalog)
         val groups = controls.modelGroups
         val lastEfforts = uses.lastEfforts(agentKey)
         val current = controls.currentModelId
-        val asksInVain = !canAsk || catalog?.setsEffortItself == true && !catalog.hasOthers
+        val asksInVain = !source.canAsk || catalog?.setsEffortItself == true && !catalog.hasOthers
         fun hasSettings(model: String): Boolean? =
             (controls.modelSettings.takeIf { model == current && !controls.settingsUnknown } ?: catalog?.settingsOf(model)?.options)?.isNotEmpty() ?: if (asksInVain) false else null
         val models = if (choices.isEmpty()) {
@@ -471,12 +462,10 @@ object ChatMapping {
             agentName = agentName,
             agentLogo = entries.firstOrNull { it.configId == agentKey }?.let(::logo),
             label = drawn[current] ?: agentName,
-            enabled = enabled,
             agents = agents(entries, agentKey),
             models = models,
             settings = own,
             mode = controls.modeState?.let(::mode),
-            emptyChat = emptyChat,
             recent = uses.take(MAX_RECENT).map { use -> RecentPick(use.agentId, use.modelId, use.name, use.effortValue?.let { OptionChoice(it, use.effort ?: it) }) },
             agentSettings = AgentSettings(
                 setsEffortItself = catalog?.setsEffortItself == true && controls.effortNames.isEmpty(),
