@@ -387,7 +387,9 @@ fn the_card_has_its_place_in_the_first_frame_of_a_tab_that_comes_back() {
     let chat = leaf.active_tab_id.clone().expect("Mia's chat");
     s.session.workspace.step(Event::SetActivePane(leaf.id.clone()));
     s.open_group_here("month-end");
-    let front = |s: &mut State, tab: &str| s.session.workspace.step(Event::SetActiveTab(leaf.id.clone(), tab.to_owned()));
+    let front = |s: &mut State, tab: &str| {
+        s.session.workspace.step(Event::SetActiveTab(leaf.id.clone(), tab.to_owned()));
+    };
     let group = model::workspace::leaves(s.session.workspace.root())[0].active_tab_id.clone().expect("the group");
     assert_ne!(group, chat);
     front(&mut s, &chat);

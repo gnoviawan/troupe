@@ -125,7 +125,7 @@ impl Look {
 
     /// The face of who speaks in a group. In Code it stands in the line with the name.
     pub fn face(self) -> f32 {
-        if self.code { 20.0 } else { 28.0 }
+        if self.code { sizes::FACE } else { 28.0 }
     }
 }
 
@@ -162,10 +162,8 @@ fn name_line(look: Look, face: Option<El>, line: NameLine) -> El {
             .children(line.after.map(|after| quiet(after).grow(1.0)))
     });
     let is_full = follows.is_some();
-    // The sizes that `code_chat::member_speaker` gives this line.
-    let small = |weight: f32| sans(look.small(weight).size, weight, 20.0);
     let (high, gap, name, time) = match look.phone {
-        _ if look.code => (20.0, 8.0, small(500.0), small(400.0)),
+        _ if look.code => (sizes::FACE, sizes::BESIDE_FACE, sizes::speaker(look.phone, 500.0), sizes::speaker(look.phone, 400.0)),
         true => (24.0, 6.0, look.small(500.0), look.time()),
         false => (28.0, 6.0, look.small(500.0), look.time()),
     };
@@ -208,9 +206,10 @@ pub(super) fn said(look: Look, face: El, line: NameLine, parts: Vec<El>) -> El {
 
 /// A card that waits for the person, of somebody whose turn is not on the page.
 pub(super) fn waits(look: Look, face: El, name: String, card: El) -> El {
-    let name = text(name).font(look.small(500.0)).color(look.t.colors.foreground);
+    let font = if look.code { sizes::speaker(look.phone, 500.0) } else { look.small(500.0) };
+    let name = text(name).font(font).color(look.t.colors.foreground);
     if look.code {
-        return under_line(row().gap(8.0).items_center().child(face).child(name), vec![card]);
+        return under_line(row().gap(sizes::BESIDE_FACE).items_center().child(face).child(name), vec![card]);
     }
     row()
         .w_full()

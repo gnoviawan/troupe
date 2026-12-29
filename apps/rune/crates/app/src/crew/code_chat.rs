@@ -10,6 +10,7 @@ use rune::{El, col, icon, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
+use ui::chat::sizes;
 use ui::crew_face::Motion;
 use ui::markdown::Speaker;
 use ui::overlay::{Menu, MenuItem, Placement};
@@ -178,19 +179,18 @@ pub(crate) fn member_speaker(s: &State, session: Option<&str>) -> Option<Speaker
     s.crew_chat_member(&session)?;
     Some(Rc::new(move |s: &State, t: &'static Tokens, asked: Option<&str>, at: Option<f64>, phone: bool| {
         let c = &t.colors;
-        let size = if phone { 15.0 } else { 12.0 };
         let m = s.crew_chat_member(&session);
-        let (face, name) = m.map(|m| teller(s, t, m, &session, 20.0)).unzip();
+        let (face, name) = m.map(|m| teller(s, t, m, &session, sizes::FACE)).unzip();
         let messages = s.session.chat.acp.messages.get(&session);
         let asked = messages.zip(asked).and_then(|(messages, asked)| messages.iter().rfind(|message| message.id == asked));
         let knows = m.zip(asked).and_then(|(m, asked)| super::knows::line(s, Look::new(t, phone), m, asked));
         let line = row()
-            .gap(8.0)
+            .gap(sizes::BESIDE_FACE)
             .items_center()
             .children(face)
-            .child(text(name.unwrap_or_default()).font(sans(size, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0))
+            .child(text(name.unwrap_or_default()).font(sizes::speaker(phone, 500.0)).color(c.foreground).single_line().truncate().min_w(0.0))
             .children(at.map(|at| {
-                text(super::local_time::clock(at as i64)).font(sans(size, 400.0, 20.0)).color(c.muted_foreground).single_line()
+                text(super::local_time::clock(at as i64)).font(sizes::speaker(phone, 400.0)).color(c.muted_foreground).single_line()
             }));
         col().w_full().child(line).children(knows)
     }))
