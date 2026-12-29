@@ -95,8 +95,17 @@ new/a.pdf, old/a.pdf | It is `old\a.pdf` | old/a.pdf
 a.pdf, old/a.pdf | It is a.pdf | a.pdf
 Invoices/1.pdf, Invoices/2.pdf, x.csv | They are in Invoices | Invoices/1.pdf, Invoices/2.pdf
 a.pdf, b.csv, c.png, d.css | I made what you asked for | a.pdf, b.csv, c.png
-a.pdf, b.csv, c.png, d.txt | I made what you asked for |
+a.txt, b.csv, c.png, d.pdf | I made what you asked for | b.csv, c.png, d.pdf, +1
+a.txt, b.txt, c.txt, d.pdf | I made what you asked for | d.pdf, +3
+a.md, b.txt, c.html, d.md | I made what you asked for | a.md, b.txt, c.html, +1
 out/1.js, out/2.json, lock | I made what you asked for |
+contract.docx, contract.pdf, notes.txt | It is contract.docx | contract.docx, contract.pdf
+logo-v1.png, logo-v2.png, logo-v12.png, x.csv | I like logo-v2.png | logo-v2.png, logo-v1.png, logo-v12.png
+Umsatz.xlsx, umsatz.png, old/umsatz.pdf | Die Tabelle ist Umsatz.xlsx | Umsatz.xlsx, umsatz.png
+offer.pdf, offer.html, offer.md | offer.pdf is ready | offer.pdf
+index.html, style.css, app.js | index.html, with style.css and app.js | index.html, +2
+make.py, offer.pdf, notes.txt | make.py wrote the offer | offer.pdf, +1
+make.py, offer.pdf | make.py wrote offer.pdf | offer.pdf, +1
 a.pdf, b.pdf | It looks like https://shop.id/a.pdf | a.pdf, b.pdf
 chart.png | ![Prices](chart.png) |
 chart.png, a.csv | ![Prices](chart.png) from [a.csv](a.csv) | a.csv
@@ -119,6 +128,10 @@ fn an_answer_has_the_rows_a_person_would_look_for() {
     let invoices = many(11, |n| format!("Invoices/{n}.pdf"));
     check(&invoices, "All eleven are in Invoices", "Invoices/ 11");
     check(&invoices, &invoices, "Invoices/ 11");
+    check(&invoices, "1.pdf to 11.pdf are in Invoices", "Invoices/ 11");
+    let posts = many(5, |n| format!("ig-{n}.png"));
+    check(&posts, "Five pictures", "ig-1.png, ig-2.png, ig-3.png, +2");
+    check(&posts, "ig-4.png first", "ig-4.png, ig-1.png, ig-2.png, +2");
     let photos = many(20, |n| format!("Photos/{n}.png"));
     check(&photos, "![](Photos/1.png) ![](Photos/2.png)", "Photos/ 20");
     check("a.pdf, b.pdf", "```\na.pdf\n```", "a.pdf, b.pdf");

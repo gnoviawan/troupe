@@ -2,13 +2,13 @@
 //! as a table, and so have the tests.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::look::Walk;
 use super::names::Named;
 use super::{kind, How, Made, Row, Stamped};
 
-/// More than these are one row for their folder.
+/// More than these are one row for their folder, or stand behind "8 more files".
 const MAX_ROWS: usize = 3;
 
 /// The rows of a turn after which `walk` was found. `is_alone` when the member
@@ -17,7 +17,9 @@ pub fn rows(walk: &Walk, named: &Named, tools: &HashSet<PathBuf>, is_alone: bool
     let is_left = |file: &&Stamped| !named.shown.contains(&file.path);
     let names = named.files.iter();
     let files = names.filter_map(|path| walk.files.iter().find(|file| &file.path == path));
-    let mut files: Vec<&Stamped> = files.filter(is_left).collect();
+    // A script that made the invoice is not the invoice.
+    let (mut files, programs): (Vec<&Stamped>, Vec<&Stamped>) =
+        files.filter(is_left).partition(|file| is_for_people(file));
     let mut folders: Vec<(&PathBuf, Vec<&Stamped>)> = Vec::new();
     // What a folder holds is known only when all was looked at.
     for folder in named.folders.iter().filter(|_| walk.is_whole) {
@@ -36,45 +38,89 @@ pub fn rows(walk: &Walk, named: &Named, tools: &HashSet<PathBuf>, is_alone: bool
             files.extend(new.filter(|file| !known.contains(file)));
         }
     }
+    let others = others(walk, tools, is_alone);
     if files.is_empty() && folders.is_empty() {
-        return not_named(walk, is_left, tools, is_alone);
+        return not_named(others, is_left, programs);
     }
-    if files.len() + folders.len() > MAX_ROWS {
-        if let Some(row) = in_one_folder(&files).filter(|_| folders.is_empty()) {
-            return first_ones(vec![row]);
+    if files.len() > MAX_ROWS && folders.is_empty() {
+        if let Some(row) = in_one_folder(&files) {
+            return first_ones(vec![row], programs);
         }
-        files.retain(|file| !folders.iter().any(|(_, inside)| inside.contains(file)));
     }
-    let mut rows: Vec<Row> = files.into_iter().cloned().map(Row::File).collect();
+    let is_inside = |file: &Stamped| folders.iter().any(|(_, inside)| inside.contains(&file));
+    files.retain(|file| !is_inside(file));
+    let is_kin = |file: &&Stamped| {
+        let mut named = files.iter().map(|named| family(&named.path));
+        named.any(|family_of| family_of == family(&file.path))
+            && !files.contains(file)
+            && !is_inside(file)
+    };
+    let others = others.into_iter().filter(is_left);
+    let kin: Vec<&Stamped> = others.filter(is_result).filter(is_kin).collect();
+    let mut rows = one_each(files);
     let folders = folders.into_iter();
     rows.extend(folders.map(|(below, files)| folder(below.clone(), &files)));
-    first_ones(rows)
+    rows.extend(one_each(kin));
+    first_ones(rows, programs)
 }
 
-/// The answer names nothing: what a person would open, when it is little or in
-/// one folder, and surely of this chat.
-fn not_named(
-    walk: &Walk,
-    is_left: impl Fn(&&Stamped) -> bool,
-    tools: &HashSet<PathBuf>,
-    is_alone: bool,
-) -> Made {
+/// What a person would open and what is surely of this chat, named or not.
+fn others<'a>(walk: &'a Walk, tools: &HashSet<PathBuf>, is_alone: bool) -> Vec<&'a Stamped> {
     let counts = |file: &&Stamped| {
         let is_from_here = is_alone || tools.contains(&file.path);
         let is_of_turn = file.in_turn && !file.is_doubtful;
         is_of_turn && file.how != How::Placed && is_from_here && is_for_people(file)
     };
     let files = walk.files.iter().filter(|_| walk.is_whole).filter(counts);
-    let files: Vec<&Stamped> = files.collect();
-    let left: Vec<&Stamped> = files.iter().copied().filter(is_left).collect();
+    files.collect()
+}
+
+/// The answer names nothing, or only the `programs` that made it.
+fn not_named(
+    mut others: Vec<&Stamped>,
+    is_left: impl Fn(&&Stamped) -> bool,
+    programs: Vec<&Stamped>,
+) -> Made {
+    others.retain(|file| programs.is_empty() || is_result(file));
+    let left: Vec<&Stamped> = others.iter().copied().filter(is_left).collect();
     if left.len() <= MAX_ROWS {
-        return first_ones(left.into_iter().cloned().map(Row::File).collect());
+        return first_ones(one_each(left), programs);
     }
-    first_ones(in_one_folder(&files).into_iter().collect())
+    if let Some(row) = in_one_folder(&others) {
+        return first_ones(vec![row], programs);
+    }
+    let (results, mut notes): (Vec<&Stamped>, Vec<&Stamped>) =
+        left.into_iter().partition(is_result);
+    notes.extend(programs);
+    first_ones(one_each(results), notes)
+}
+
+/// The folder of a file and its name without the ending and the numbers: the same
+/// for a contract as PDF and as Word, and for the logos 1 to 4. When the answer
+/// names one of them, the others belong to it.
+fn family(path: &Path) -> (Option<&Path>, String) {
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    let mut family = String::new();
+    for letter in name.to_lowercase().chars() {
+        if !letter.is_numeric() {
+            family.push(letter);
+        } else if !family.ends_with('0') {
+            family.push('0');
+        }
+    }
+    (path.parent(), family)
 }
 
 fn is_for_people(file: &Stamped) -> bool {
     file.path.file_name().is_some_and(kind::is_for_people)
+}
+
+fn is_result(file: &&Stamped) -> bool {
+    file.path.file_name().is_some_and(kind::is_result)
+}
+
+fn one_each(files: Vec<&Stamped>) -> Vec<Row> {
+    files.into_iter().cloned().map(Row::File).collect()
 }
 
 fn folder(below: PathBuf, files: &[&Stamped]) -> Row {
@@ -93,8 +139,15 @@ fn in_one_folder(files: &[&Stamped]) -> Option<Row> {
     (!below.as_os_str().is_empty()).then(|| folder(below, files))
 }
 
-fn first_ones(mut rows: Vec<Row>) -> Made {
-    let more = rows.split_off(rows.len().min(MAX_ROWS));
+/// The first of `rows`. The others and `behind` stand behind "8 more files", or
+/// `behind` alone when there is nothing else.
+fn first_ones(mut rows: Vec<Row>, behind: Vec<&Stamped>) -> Made {
+    let mut behind = one_each(behind);
+    if rows.is_empty() {
+        rows.append(&mut behind);
+    }
+    let mut more = rows.split_off(rows.len().min(MAX_ROWS));
+    more.append(&mut behind);
     Made {
         rows,
         more,

@@ -58,7 +58,18 @@ fn promised(ending: &str) -> Option<(Kind, &'static [Kind])> {
 
 /// Whether a file with this name is one that people open, by its ending alone.
 pub fn is_for_people(name: &OsStr) -> bool {
-    ending(&name.to_string_lossy()).is_some_and(|ending| promised(&ending).is_some())
+    for_people(name).is_some()
+}
+
+/// Whether it is mostly what somebody asked for: no text and no page, which are
+/// often notes, or what a PDF is made from.
+pub fn is_result(name: &OsStr) -> bool {
+    for_people(name).is_some_and(|kind| !matches!(kind, Kind::Text | Kind::Page))
+}
+
+fn for_people(name: &OsStr) -> Option<Kind> {
+    let (kind, _) = promised(&ending(&name.to_string_lossy())?)?;
+    Some(kind)
 }
 
 /// What the file `name` is that begins with `head`, its first [`HEAD_BYTES`].
