@@ -6,7 +6,8 @@
 //! answer speaks of, and [`rule`] decides what gets a row. [`kind`] says what a
 //! file is, for whoever opens it.
 
-#![allow(dead_code)] // Nothing calls it before the records of what was made are there.
+// Nothing calls it before the records of what was made are there.
+#![allow(dead_code, unused_imports)]
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
