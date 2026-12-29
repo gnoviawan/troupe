@@ -627,7 +627,7 @@ impl Picker {
         Some(match issue.code.as_str() {
             "unknown_mcp_server" => (Part::App, format!("{app} isn't one of this teammate's apps. Pick another one.")),
             "mcp_server_unavailable" => {
-                (Part::App, format!("Troupe can't get into {app} right now. Try again in a minute."))
+                (Part::App, format!("Troupe can't get into {app} right now. Try again."))
             }
             "unknown_mcp_tool" => (Part::Tool, format!("{app} doesn't offer this any more. Pick something else.")),
             "mcp_tool_not_read_only" => {

@@ -334,6 +334,16 @@ impl State {
         self.install_follow();
     }
 
+    /// "Try again" on the done step of an app that did not answer.
+    pub(crate) fn install_probe_again(&mut self) {
+        let Flow::Done { target, server, probe: Probe::Disconnected(_) } = &self.mcp_ui.install.flow else { return };
+        let (target, server) = (target.clone(), server.clone());
+        let id = server["id"].as_str().unwrap_or_default().to_owned();
+        self.install_set(Flow::Probing { target, server });
+        self.acp_step(Event::ProbeMcpServer(id));
+        self.install_follow();
+    }
+
     /// `probeInstalled`: once the probe settles, the done step reads its result.
     pub(crate) fn install_follow(&mut self) {
         let Flow::Probing { target, server } = &self.mcp_ui.install.flow else { return };

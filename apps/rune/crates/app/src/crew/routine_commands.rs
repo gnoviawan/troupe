@@ -31,7 +31,7 @@ pub(super) fn words(error: &WsError) -> String {
         "not_found" => "It isn't there any more. Someone may have removed it.".to_owned(),
         "CREW_ROUTINE_NOT_APPROVED" => "Check this routine and turn it on first.".to_owned(),
         "REVISION_CONFLICT" => CHANGED.to_owned(),
-        "CREW_CHAT_FAILED" => "The chat didn't open. Try again in a minute.".to_owned(),
+        "CREW_CHAT_FAILED" => "The chat didn't open. Try again.".to_owned(),
         _ if past(error) => TIME_PASSED.to_owned(),
         "CREW_ROUTINES_UNAVAILABLE" => "Routines aren't running on your computer right now.".to_owned(),
         code if error.message.is_empty() => code.to_owned(),

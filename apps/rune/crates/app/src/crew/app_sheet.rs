@@ -159,7 +159,7 @@ fn trouble(s: &State, t: &'static Tokens, server: &Object, name: &str, phone: bo
         AppState::SignIn => (SIGN_IN_FAILED.to_owned(), s.mcp_ui.sign_in_errors.get(id)?.as_str()),
         AppState::Unreachable => {
             let raw = s.session.chat.acp.mcp_probe_error.get(id).and_then(Value::as_str).unwrap_or_default();
-            (format!("{name} does not answer. Try again in a minute."), raw)
+            (format!("{name} does not answer."), raw)
         }
         _ => return None,
     };
