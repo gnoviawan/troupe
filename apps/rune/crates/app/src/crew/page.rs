@@ -161,7 +161,7 @@ impl Page {
 fn column(key: &str) -> (f32, f32) {
     match key {
         "crew-schedule" | "crew-activity" => (72.0, 860.0),
-        "crew-approvals-page" | "crew-initiative-page" | "crew-about-page" | "crew-group-about-page" => (56.0, 900.0),
+        "crew-approvals-page" | "crew-initiative-page" | "crew-your-phone-page" | "crew-about-page" | "crew-group-about-page" => (56.0, 900.0),
         "crew-apps-page" => (56.0, 960.0),
         "crew-hire-dialog" => (48.0, 600.0),
         _ => (72.0, 640.0),

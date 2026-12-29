@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsErrorCode};
 use ui::overlay::ToastKind;
 
+use super::approval_guard::SETTLE_SECS;
 use super::members::Call;
 use crate::State;
 use crate::sync::{CLOSED, Pending};
@@ -73,6 +74,8 @@ pub(crate) struct KnownUi {
     /// To be read again.
     stale: bool,
     sent: Vec<(u64, Change)>,
+    /// When Remove last took one out.
+    removed_at: Option<f64>,
     /// What the button of a notice sends, by the notice.
     offered: Vec<(u64, Change)>,
 }
@@ -202,14 +205,19 @@ impl State {
     }
 
     /// Takes `address` out at once. The notice with the way back comes with the host's yes.
-    pub(super) fn remove_known_address(&mut self, address: &str) {
+    pub(super) fn remove_known_address(&mut self, address: &str, now: f64) {
         if self.known_addresses_locked() {
             return;
         }
         let ui = &self.crew_ui.known;
+        // The next row moves up under the finger, and the second half of a double press is not for it.
+        if ui.removed_at.is_some_and(|at| (at..at + SETTLE_SECS).contains(&now)) {
+            return;
+        }
         let Some(list) = &ui.list else { return };
         let Some(row) = ui.rows().find(|row| row.address == address).cloned() else { return };
         let change = Change { row, words: list.words.clone(), undone: false, command: crate::ids::uuid() };
+        self.crew_ui.known.removed_at = Some(now);
         self.send_known_change(change);
     }
 

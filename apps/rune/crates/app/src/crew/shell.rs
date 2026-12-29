@@ -138,6 +138,7 @@ fn phone_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El
         Place::Approvals => ("Approvals", "crew-phone-back"),
         Place::Apps => ("Apps", "crew-phone-back"),
         Place::Initiative => ("Initiative", "crew-phone-back"),
+        Place::YourPhone => ("Your phone", "crew-phone-back"),
     };
     Some(phone_bar(t, title, Some(super::member_view::back_button(s, t, key)), true))
 }

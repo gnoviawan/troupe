@@ -129,8 +129,9 @@ fn find(
     let alike: Vec<Address> = alike.take(MAX_FINDINGS).collect();
     let (findings, more) = says::findings(&strange, who);
     let looked_at = known.looked_at(chat);
-    let is_left = |one: &&Strange| !looked_at.contains(&again::id_of(one));
-    let again = Again::of(strange.iter().filter(is_left));
+    let request = again::request_of(&parts, arguments);
+    let is_left = |one: &&Strange| !looked_at.contains(&again::id_of(one, request));
+    let again = Again::of(strange.iter().filter(is_left), request);
     let has_looked = !strange.is_empty() && again.is_empty();
     let Parts {
         to,

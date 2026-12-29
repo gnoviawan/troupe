@@ -308,7 +308,11 @@ pub fn view(
     // Nothing that holds a card grows or fades: it and the rows by it take their places at once.
     // It stays so while the card waits: it is pressed where it is drawn.
     let swapped = ui::workspace::swapped("crew-chat-asks", format!("{session} {asks} {over:?} {}", works_rounds::chat_shape(s, session)));
-    let content = if swapped || s.chat_card_waits(session) { content.instant_changes() } else { content };
+    // The first that comes of an answer lands at once too: it takes the place of the row with the
+    // same face that said what the teammate does, and a row that faded there would show both.
+    let asked = shown.iter().rfind(|m| m.role == Role::User).map_or("", |m| m.id.as_str());
+    let answers = theirs && ui::workspace::swapped("crew-chat-answers", format!("{session} {asked}"));
+    let content = if swapped || answers || s.chat_card_waits(session) { content.instant_changes() } else { content };
     let (id, top) = (session.to_owned(), session.to_owned());
     let list = super::card_places::scrolls(col(), session)
         .key(ui::chat::scroll_key(session))
@@ -557,7 +561,7 @@ fn working(s: &State, look: Look, member: &CrewMemberView, session: &str, group:
     };
     let line = doing::line(look, format!("crew-working-{session}"), &member.name, &now);
     let face = (!theirs).then(|| super::member_view::avatar_on_page(s, member, FACE, ui::crew_face::Motion::Ambient));
-    row().w_full().gap(12.0).items_center().pl(if theirs { FACE + 12.0 } else { 0.0 }).children(face).child(line)
+    row().key("crew-now").w_full().gap(12.0).items_center().pl(if theirs { FACE + 12.0 } else { 0.0 }).children(face).child(line)
 }
 
 /// What the member did, folded in Simple: "What I did · 2 steps · 1 min". Work that is only to read

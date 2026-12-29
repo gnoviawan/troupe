@@ -6,8 +6,9 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use super::{Address, AddressKind, FindingAbout, Slip, SlipKind, Strange};
+use super::{Address, AddressKind, FindingAbout, Parts, Slip, SlipKind, Strange};
 use crate::crew::secrets::contains_secret;
 
 /// How the talk shows the turn that asks for it.
@@ -20,13 +21,30 @@ const MAX_THINGS: usize = 8;
 pub(in crate::crew) struct Again {
     /// "the address and the amount"
     kinds: String,
-    /// "the address orders@roaster-pay.example and the amount Rp 2.040.000".
     /// Empty after a restart.
     #[serde(skip)]
-    things: String,
+    things: Vec<Thing>,
     /// The same thing has the same one.
     #[serde(skip)]
     ids: Vec<u64>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Thing {
+    /// "the amount Rp 2.040.000"
+    name: String,
+    /// The amount of the user that it does not fit.
+    wrote: Option<String>,
+}
+
+impl Thing {
+    /// `user` is how the sentence calls them.
+    fn told(&self, user: &str) -> String {
+        match &self.wrote {
+            Some(wrote) => format!("{} ({user} wrote {wrote})", self.name),
+            None => self.name.clone(),
+        }
+    }
 }
 
 /// Never an address or an amount.
@@ -37,7 +55,8 @@ impl std::fmt::Debug for Again {
 }
 
 impl Again {
-    pub(super) fn of<'a>(strange: impl Iterator<Item = &'a Strange>) -> Self {
+    /// `request` is of [`request_of`].
+    pub(super) fn of<'a>(strange: impl Iterator<Item = &'a Strange>, request: u64) -> Self {
         let (mut kinds, mut things, mut ids) = (Vec::new(), Vec::new(), Vec::new());
         for one in strange {
             let (kind, thing) = named(one);
@@ -47,11 +66,11 @@ impl Again {
             if !things.contains(&thing) {
                 things.push(thing);
             }
-            ids.push(id_of(one));
+            ids.push(id_of(one, request));
         }
         Self {
             kinds: list(kinds.into_iter().map(String::from).collect()),
-            things: list(things),
+            things,
             ids,
         }
     }
@@ -64,12 +83,13 @@ impl Again {
         &self.ids
     }
 
-    fn what(&self) -> &str {
+    /// "the address orders@roaster-pay.example and the amount Rp 2.040.000",
+    /// for a sentence that calls the user `user`.
+    fn what(&self, user: &str) -> String {
         if self.things.is_empty() {
-            &self.kinds
-        } else {
-            &self.things
+            return self.kinds.clone();
         }
+        list(self.things.iter().map(|thing| thing.told(user)).collect())
     }
 
     /// The turn that asks for it.
@@ -79,18 +99,34 @@ impl Again {
              from, in the message, mail, page or file itself, and compare it letter by letter. If \
              it was wrong, ask again with the right one. If it was right, tell the user in one \
              sentence where it stands. Do not send it in another way.",
-            self.what()
+            self.what("the user")
         )
     }
 
-    /// What the talk shows as that turn.
+    /// What the talk shows as that turn, as words of the user.
     pub(in crate::crew) fn shown(&self) -> String {
-        format!("{OPENS}{}.", self.what())
+        format!("{OPENS}{}.", self.what("I"))
     }
 }
 
-/// The same for the same thing, as long as the host runs.
-pub(super) fn id_of(strange: &Strange) -> u64 {
+/// The same for requests with which the same ones get something. Without one it
+/// is that of the call as it is.
+pub(super) fn request_of(parts: &Parts, arguments: &Value) -> u64 {
+    let who = parts.to.iter().chain(&parts.accounts);
+    let mut who: Vec<&str> = who.map(|one| one.key.as_str()).collect();
+    who.sort_unstable();
+    let mut hasher = DefaultHasher::new();
+    if who.is_empty() {
+        arguments.to_string().hash(&mut hasher);
+    } else {
+        who.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// The same for the same thing, as long as the host runs. An amount has no name,
+/// so the same sum in another `request` is another one.
+pub(super) fn id_of(strange: &Strange, request: u64) -> u64 {
     let mut hasher = DefaultHasher::new();
     match strange {
         Strange::Alike { address, .. }
@@ -101,14 +137,14 @@ pub(super) fn id_of(strange: &Strange) -> u64 {
         | Strange::Link {
             goes_to: address, ..
         } => (address.kind, &address.key).hash(&mut hasher),
-        Strange::Amount(slip) => (&slip.shown, user_wrote(slip)).hash(&mut hasher),
+        Strange::Amount(slip) => (&slip.shown, user_wrote(slip), request).hash(&mut hasher),
     }
     hasher.finish()
 }
 
 /// The kind of it, and that with its value. The value is left out when it may
 /// be a secret.
-fn named(strange: &Strange) -> (&'static str, String) {
+fn named(strange: &Strange) -> (&'static str, Thing) {
     let (kind, shown) = match strange {
         Strange::Alike { address, about, .. } | Strange::New { address, about, .. } => {
             (kind_of(address, *about), &address.shown)
@@ -122,15 +158,16 @@ fn named(strange: &Strange) -> (&'static str, String) {
     };
     let without = kind.strip_suffix(" to").unwrap_or(kind);
     if contains_secret(shown) {
-        return (without, without.to_string());
+        let name = without.to_string();
+        return (without, Thing { name, wrote: None });
     }
-    let mut thing = format!("{kind} {shown}");
-    if let Strange::Amount(slip) = strange {
-        if let Some(wrote) = user_wrote(slip).filter(|wrote| !contains_secret(wrote)) {
-            thing = format!("{thing} (the user wrote {wrote})");
-        }
-    }
-    (without, thing)
+    let name = format!("{kind} {shown}");
+    let wrote = match strange {
+        Strange::Amount(slip) => user_wrote(slip).filter(|wrote| !contains_secret(wrote)),
+        _ => None,
+    };
+    let wrote = wrote.map(str::to_string);
+    (without, Thing { name, wrote })
 }
 
 fn kind_of(address: &Address, about: FindingAbout) -> &'static str {

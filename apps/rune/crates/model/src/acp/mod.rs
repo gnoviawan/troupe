@@ -370,7 +370,8 @@ pub struct Book {
     /// Dispatched prompts waiting for their command to settle, by turn id.
     #[serde(skip)]
     pub dispatches: BTreeMap<String, Dispatch>,
-    /// Chats whose launch has yet to send their first prompt: what is sent meanwhile queues.
+    /// Chats that have yet to get the prompt that goes first, as from their launch: what is sent
+    /// meanwhile queues.
     #[serde(skip)]
     pub awaiting_launch: BTreeSet<String>,
     #[serde(skip)]
@@ -847,6 +848,11 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
         Event::TurnEnd(end) => state.on_turn_end(end, env, &mut fx),
         Event::HoldForLaunch(session_id) => {
             state.book.awaiting_launch.insert(session_id);
+        }
+        Event::LetQueueGo(session_id) => {
+            if state.book.awaiting_launch.remove(&session_id) {
+                state.flush_next_queued_prompt(&session_id, env, &mut fx);
+            }
         }
         Event::SendPrompt(session_id, text) => {
             let blocks = vec![serde_json::json!({ "type": "text", "text": text })];

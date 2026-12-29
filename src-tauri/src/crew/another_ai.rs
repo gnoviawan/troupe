@@ -6,11 +6,13 @@
 //! anything fails before, nothing has changed. Whoever names a chat that is not
 //! the member's any more, as a second press does, gets the one it has now.
 //!
-//! The old chat is only to be read. Its transcript is told to clients as what
-//! came before the new one (`continuedFrom`), and the new AI is told the last
-//! of it word for word ([`said_before`]). Nobody sums anything up: the old AI
+//! The old chat is only to be read. The queue of the crew stops what still works
+//! for it (`rooms/engine/clean_up.rs`), and the new AI is told so. Its transcript
+//! is told to clients as what came before the new one (`continuedFrom`), and the
+//! new AI is told the last of it word for word ([`said_before`]). Nobody sums anything up: the old AI
 //! may not answer any more, and the new one would take a summary for fact.
 
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use super::approvals::asks_less;
@@ -23,7 +25,7 @@ use super::turns::escape_troupe_tags;
 use crate::acp::chat_turn::live_owner;
 use crate::acp::claude_agent::ClaudeLaunchAuth;
 use crate::acp::claude_limit::ClaudeLimitHandle;
-use crate::acp::config::{AgentId, SessionId};
+use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::host_mcp::chat_reader::{talks, Talk};
 use crate::acp::AcpManager;
 use crate::logging::redact_session_id;
@@ -49,14 +51,45 @@ pub struct WentOn {
     /// Whether this press changed it. Only then the message that got no answer
     /// goes out again: two devices can press at once.
     pub changed: bool,
+    /// Whether a helper or a command of the old chat still ran, and was stopped
+    /// with this change.
+    pub stopped: bool,
 }
 
 /// Has the member go on with `picked`, in this chat and in every other one.
+///
+/// It runs to its end when the caller goes away, as a phone does that is locked
+/// while the new AI starts: broken off halfway, it would leave an agent that
+/// nobody knows, or a turn in the old chat that goes on later.
 ///
 /// # Errors
 /// Nothing has changed then. [`OpenMemberChatError::AtWork`] while a turn runs
 /// in the old chat or a request waits there.
 pub async fn go_on_with(
+    acp: &Arc<AcpManager>,
+    store: &Arc<CrewStore>,
+    member_id: &str,
+    picked: &GoOn<'_>,
+    resolve: impl Fn(&str) -> Option<AgentConfig> + Send + Sync + 'static,
+) -> Result<WentOn, OpenMemberChatError> {
+    let (acp, store, member_id) = (Arc::clone(acp), Arc::clone(store), member_id.to_string());
+    let (agent, instead_of) = (picked.agent.to_string(), picked.instead_of.to_string());
+    let may_approve = picked.may_approve;
+    let change = tokio::spawn(async move {
+        let picked = GoOn {
+            agent: &agent,
+            instead_of: &instead_of,
+            may_approve,
+        };
+        change_ai(&acp, &store, &member_id, &picked, &resolve).await
+    });
+    change.await.unwrap_or_else(|error| {
+        log::error!("[crew] going on with another AI broke off: {error}");
+        Err(CrewError::Io("the change did not finish".into()).into())
+    })
+}
+
+async fn change_ai(
     acp: &AcpManager,
     store: &CrewStore,
     member_id: &str,
@@ -78,6 +111,7 @@ pub async fn go_on_with(
         return Ok(WentOn {
             chat: old.to_string(),
             changed: false,
+            stopped: false,
         });
     }
     if matches!(hold_on(acp, old).await, Hold::AtWork) {
@@ -99,6 +133,7 @@ pub async fn go_on_with(
     }
     // Something may have begun there while the new AI started.
     let hold = hold_on(acp, old).await;
+    let stopped = has_work_left(acp, old).await;
     let recorded = if matches!(hold, Hold::AtWork) {
         Err(OpenMemberChatError::AtWork)
     } else {
@@ -113,6 +148,7 @@ pub async fn go_on_with(
     Ok(WentOn {
         chat,
         changed: true,
+        stopped,
     })
 }
 
@@ -145,6 +181,26 @@ async fn hold_on(acp: &AcpManager, chat: &str) -> Hold {
         _ if is_at_limit(acp, &agent) => Hold::ByLimit(agent),
         _ => Hold::AtWork,
     }
+}
+
+/// Whether something works for `chat` beside its turn: a helper, or a command
+/// that was left running.
+async fn has_work_left(acp: &AcpManager, chat: &str) -> bool {
+    let Some(agent) = live_owner(acp, &SessionId(chat.to_string())).await else {
+        return false;
+    };
+    // Nobody can say then which of its chats that is for.
+    if acp.holds_another_chat(&agent, chat).await {
+        return false;
+    }
+    let now = acp.agent_activity(&agent).await;
+    now.is_ok_and(|now| {
+        now.running_subagents
+            + now.running_orchestrated_runs
+            + now.running_background_commands
+            + now.running_terminals
+            > 0
+    })
 }
 
 /// Whether the account of `agent` is at its limit now. The other providers end
@@ -303,7 +359,9 @@ fn envelope(told: Vec<String>) -> String {
          last messages from before that, word for word, the oldest first. There may be more \
          before them. What was said after them, and your notes, count more. The user sees them \
          above and does not see this block. When the last one is the message you are answering \
-         now, it had no answer yet. Go on from there, and do not begin anew what is done.\n{}\n\
+         now, it had no answer yet. Go on from there, and do not begin anew what is done. Helpers \
+         and commands that still ran in the background were stopped, and what they were doing \
+         will not be reported. Start again what is still wanted.\n{}\n\
          </troupe-earlier-chat>",
         told.join("\n\n")
     )

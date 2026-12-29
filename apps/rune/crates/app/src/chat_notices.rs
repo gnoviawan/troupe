@@ -67,7 +67,8 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
         return None;
     }
     use model::acp::types::SessionStatus;
-    let closed = session.status == SessionStatus::Closed;
+    let other_ai = s.goes_on_with(session_id);
+    let closed = session.status == SessionStatus::Closed && other_ai.is_none();
     // A failed launch has no agent to resume: its Retry starts the launch again
     // (`isFailedLaunch`, and `retryLabel` reading `Retry` when `launchConfigId` is set).
     let failed_launch = s.session.chat.acp.is_failed_launch(session_id);
@@ -85,7 +86,6 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
         None if stopped => "Resume chat",
         None => "Retry",
     };
-    let other_ai = s.goes_on_with(session_id);
     let retry = (!busy && can && other_ai.is_none()).then_some(retry);
     let title = match member {
         Some(_) if closed && s.crew_home_member(session_id).is_none() => "This chat didn't open.".to_owned(),

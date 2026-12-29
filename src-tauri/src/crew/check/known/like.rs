@@ -2,12 +2,13 @@
 //! "orders@roaster-pay.example is wrong" makes it known too, so it stays strange
 //! until something went there with a yes.
 
-use super::{site_of, Entry, Held, How, Keys};
+use super::{site_of, Entry, Held, How, Keys, SETTLED_MS};
 use crate::crew::check::{alike, Address, AddressKind, Almost, Likeness};
 
 impl Held {
-    /// What `address` looks like. One that is known counts only when it was so
-    /// first, or else the right one would look like the wrong one after it.
+    /// What `address` looks like. When the user only wrote its site, a known one
+    /// counts too, unless that came long after it: or else a complaint about the
+    /// wrong one would make the right one strange that the user has for months.
     pub(super) fn almost(&self, address: &Address) -> Option<Almost> {
         let own = self.known.get(&Keys::of(address));
         if own.is_some_and(|own| own.how == How::Went) {
@@ -20,8 +21,13 @@ impl Held {
                 return self.sites.almost(address);
             }
             let since = self.first_at(&site);
-            let is_older = |like: &str| alike::is_public_mail(like) || self.first_at(like) < since;
-            if let Some(almost) = self.sites.almost_by_site(address, is_older) {
+            let until = since.saturating_add(SETTLED_MS);
+            let counts = |like: &str| {
+                let is_other = like != site;
+                let is_proven = alike::is_public_mail(like) || self.went_to.contains_key(like);
+                is_other && (is_proven || self.first_at(like) < until)
+            };
+            if let Some(almost) = self.sites.almost_by_site(address, counts) {
                 return Some(almost);
             }
         }

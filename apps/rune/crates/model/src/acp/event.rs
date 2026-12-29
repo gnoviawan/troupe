@@ -316,6 +316,9 @@ pub enum Event {
     /// [`SendOptions::leads_queue`].
     #[serde(rename = "holdForLaunch")]
     HoldForLaunch(String),
+    /// That prompt does not come: what waits behind it goes out.
+    #[serde(rename = "letQueueGo")]
+    LetQueueGo(String),
     #[serde(rename = "sendPromptBlocks")]
     SendPromptBlocks(String, Vec<Value>, #[serde(default)] Option<SendOptions>),
     #[serde(rename = "cancelPrompt")]

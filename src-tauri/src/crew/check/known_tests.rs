@@ -518,7 +518,7 @@ fn an_address_that_was_only_written_looks_like_an_older_one_until_something_went
     let dir = tempfile::tempdir().unwrap();
     let known = open(dir.path(), &two_chats());
     let old = "orders@roaster.example tania@gmail.com";
-    known.wrote_before(None, old, now_ms() - 9_000);
+    known.wrote_before(None, old, now_ms() - 40 * DAY_MS);
     known.wrote(
         None,
         "orders@roasterr.example tanya@gmail.com agus@gmial.com",
@@ -553,6 +553,41 @@ fn an_address_that_was_only_written_looks_like_an_older_one_until_something_went
     assert_eq!(like("office@roasterr.example"), None);
     assert_eq!(like("agus@gmial.com"), None);
     assert_eq!(like("joni@gmial.com").as_deref(), Some("gmail.com"));
+}
+
+/// "Is orders@roasterr.example real?" is often how the two come together.
+#[test]
+fn of_two_sites_that_came_together_none_is_quiet_until_something_went_there() {
+    let (right, wrong) = ("orders@roaster.example", "orders@roasterr.example");
+    let both = format!("{wrong} wrote to us, but our roaster is {right}. Is it real?");
+    for said in [vec![both.as_str()], vec![wrong, right], vec![right, wrong]] {
+        let dir = tempfile::tempdir().unwrap();
+        let known = open(dir.path(), &two_chats());
+        let first = now_ms() - 20 * DAY_MS;
+        for (at, words) in (0..).zip(&said) {
+            known.wrote_before(None, words, first + at * DAY_MS);
+        }
+        let like = |text: &str| known.almost(MIA, &mail(text)).map(|almost| almost.like);
+        assert_eq!(like(wrong).as_deref(), Some("roaster.example"));
+        assert_eq!(like(right).as_deref(), Some("roasterr.example"));
+
+        known.went(MIA, &[mail(right)], &[]);
+        assert_eq!(like(right), None, "one yes is enough");
+        assert_eq!(like(wrong).as_deref(), Some("roaster.example"));
+    }
+}
+
+#[test]
+fn a_site_that_is_only_written_for_long_looks_like_one_that_something_went_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let known = open(dir.path(), &two_chats());
+    let wrong = mail("orders@roasterr.example");
+    known.wrote_before(None, &wrong.shown, now_ms() - 90 * DAY_MS);
+    known.wrote(None, "orders@roaster.example");
+    assert_eq!(known.almost(MIA, &wrong), None);
+    known.went(MIA, &[mail("orders@roaster.example")], &[]);
+    let like = known.almost(MIA, &wrong).map(|almost| almost.like);
+    assert_eq!(like.as_deref(), Some("roaster.example"));
 }
 
 #[test]

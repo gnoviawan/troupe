@@ -285,6 +285,9 @@ impl RoomsEngine {
     /// of the members' own turns, of turns that ended and go on, and late work.
     /// Answers its chats and first turns.
     fn stop_works(&self, scope: Scope<'_>) -> rusqlite::Result<Vec<(String, String)>> {
+        if let Scope::Job { work, answers_on } = scope {
+            return self.stop_works_of(work, answers_on);
+        }
         let mut works = Vec::new();
         // Under the lock: what such a turn hands off is stored before this
         // and stops too, or is refused.
@@ -298,16 +301,19 @@ impl RoomsEngine {
             let Some(turn) = self.turn_of(&chat, &root)? else {
                 continue;
             };
-            // Its end may not be saved yet while the chat goes on with it.
-            let waited_for = turn.state == TurnState::Running
-                && !turn.is_own()
-                && !self.sink.goes_on(&chat, &root);
-            if !waited_for && self.store.is_in(scope, &turn)? {
+            if !self.waits_for(&turn, &chat, &root) && self.store.is_in(scope, &turn)? {
                 self.sink.stop(&chat, &root);
                 works.push((chat, root));
             }
         }
         Ok(works)
+    }
+
+    /// Whether the engine waits for `turn`, which began the work `root` of
+    /// `chat`, and so cancels it itself. Its end may not be saved yet while the
+    /// chat goes on with it.
+    pub(super) fn waits_for(&self, turn: &Turn, chat: &str, root: &str) -> bool {
+        turn.state == TurnState::Running && !turn.is_own() && !self.sink.goes_on(chat, root)
     }
 
     /// The row of the turn `root` of `chat`: one of the engine's, or one that

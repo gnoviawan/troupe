@@ -200,7 +200,87 @@ fn a_removed_address_does_not_come_back_with_the_saved_talks() {
     assert_eq!(known.heard(MIA, &mail(SARI)), Heard::Known, "written anew");
     known.talks_are_read();
     let known = again(&known, dir.path(), &two_chats());
-    assert_eq!(known.held.lock().kept_out.len(), 0);
+    let is_out = |address: &Address| known.held.lock().removed.get(&Keys::of(address)).is_some();
+    assert!(is_out(&phone()) && !is_out(&mail(SARI)));
+}
+
+/// The mailbox belongs to somebody else now, and its mails are still there.
+#[test]
+fn no_mail_makes_a_removed_address_a_party_again() {
+    let letter = json!({ "from": SARI, "cc": "partner@tokosari.example", "subject": "Beans",
+        "body": "Write to office@tokosari.example or budi@biji.example" });
+    let ends: [fn(&Known); 3] = [
+        |known| known.adds(MIA, SARI),
+        |known| known.went(RAKA, &[mail(SARI)], &[]),
+        |known| assert!(known.put_back(SARI)),
+    ];
+    for end in ends {
+        let dir = tempfile::tempdir().unwrap();
+        let known = open(dir.path(), &two_chats());
+        known.talks_are_read();
+        known.wrote(None, SARI);
+        app_gives(&known, MIA, "read_mail", &letter);
+        assert_eq!(
+            known.heard(RAKA, &mail("office@tokosari.example")),
+            Heard::Party
+        );
+        assert!(known.forget(SARI));
+
+        app_gives(&known, MIA, "read_mail", &letter);
+        app_gives(&known, RAKA, "list_customers", &json!([{ "email": SARI }]));
+        assert!(matches!(known.heard(MIA, &mail(SARI)), Heard::Stood { .. }));
+        end(&known);
+        let known = again(&known, dir.path(), &two_chats());
+        app_gives(&known, MIA, "read_mail", &letter);
+        assert!(matches!(known.heard(MIA, &mail(SARI)), Heard::Known));
+        assert_eq!(known.held.lock().removed.len(), 0);
+    }
+}
+
+#[test]
+fn a_removed_address_stays_out_over_a_start_and_names_nobody() {
+    let dir = tempfile::tempdir().unwrap();
+    let known = open(dir.path(), &two_chats());
+    known.wrote(None, SARI);
+    assert!(known.forget(SARI));
+    let long_ago = |known: &Known, days: u64| {
+        let mut held = known.held.lock();
+        let value = super::super::day(now_ms()) - days;
+        held.removed.put(Row {
+            keys: Keys::of(&mail(SARI)),
+            value,
+        });
+    };
+    long_ago(&known, 364);
+    let known = again(&known, dir.path(), &two_chats());
+    let letter = json!({ "from": SARI, "cc": "partner@tokosari.example", "subject": "Beans",
+        "body": "Write to office@tokosari.example" });
+    // It is heard again, so its year begins anew.
+    app_gives(&known, MIA, "read_mail", &letter);
+    let known = again(&known, dir.path(), &two_chats());
+    app_gives(&known, MIA, "read_mail", &letter);
+    for address in [SARI, "partner@tokosari.example", "office@tokosari.example"] {
+        let heard = known.heard(MIA, &mail(address));
+        assert!(matches!(heard, Heard::Stood { .. }), "{heard:?}");
+    }
+
+    // Two yeses to what stood in its mails count no more.
+    let Heard::Stood { source, .. } = known.heard(MIA, &mail(SARI)) else {
+        panic!("it stood in its mail");
+    };
+    for _ in 0..2 {
+        known.went(MIA, &[], &[source]);
+    }
+    let quiet = Heard::Stood {
+        source,
+        is_quiet: true,
+    };
+    assert_ne!(known.heard(MIA, &mail(SARI)), quiet);
+
+    long_ago(&known, 366);
+    let known = again(&known, dir.path(), &two_chats());
+    app_gives(&known, MIA, "read_mail", &letter);
+    assert_eq!(known.heard(MIA, &mail(SARI)), Heard::Party);
 }
 
 #[test]

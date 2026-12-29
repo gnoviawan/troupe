@@ -4,7 +4,8 @@
 
 use super::*;
 use crate::crew::rooms::model::{End, TurnState, Waiting, OWN_HOP_CAP};
-use crate::crew::rooms::store::{DB_FILE_NAME, MAX_ENTRIES, MIGRATIONS};
+use crate::crew::rooms::store::{Late, DB_FILE_NAME, MAX_ENTRIES, MIGRATIONS};
+use crate::crew::rooms::works::tests::{by_words, new_work, told};
 
 const GROUP: &str = "launch";
 
@@ -477,6 +478,38 @@ fn answers_wait_when_their_chain_goes_on_again() {
     let to_ana = tell(&store, &ana);
     let to_ana = run(&store, &to_ana.id);
     assert_eq!(ids(&store.reported_by(&to_ana).unwrap()), [&ben.id]);
+}
+
+/// Not what the same message asked of others, nor a job of its own that a
+/// teammate goes on with there.
+#[test]
+fn the_turns_of_a_job_are_all_that_it_led_to() {
+    let (store, _dir) = store();
+    let both = vec![target("ana"), target("ben")];
+    let entries = store.post(GROUP, "Go", &[], both, None, 1).unwrap();
+    let ana = run(&store, entries[1].id());
+    let ben = run(&store, &asked(&store, &ana, "ben").id);
+    let cleo = run(&store, &asked(&store, &ben, "cleo").id);
+    done(&store, &cleo);
+    done(&store, &ben);
+    let late = Late {
+        group: GROUP,
+        member: target("cleo"),
+        follows: Some(&cleo),
+        chat: "a-chat",
+        chat_turn: "subagent-wake-1",
+    };
+    let late = store.open_late(late, 9).unwrap();
+    let round_of_ben = NewTurn {
+        work_id: Some("ben-goes-on".to_string()),
+        ..NewTurn::after(&ben, target("ben"), 2, 3)
+    };
+    store.queue(&round_of_ben, 9).unwrap();
+
+    let first = ana.chat_turn_id.clone().unwrap();
+    let job = new_work(told("a-chat", &first, by_words()));
+    let turns = store.turns_of_job(&job).unwrap();
+    assert_eq!(ids(&turns), [&ana.id, &ben.id, &cleo.id, &late.id]);
 }
 
 /// More old messages than a group keeps.

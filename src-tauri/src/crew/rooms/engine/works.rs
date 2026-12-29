@@ -11,7 +11,7 @@
 //! - [`RoomsEngine::follow_job`]: the card says what the job is on, and the next
 //!   round begins, unless [`RoomsEngine::why_not_now`] knows a reason.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
 use troupe_protocol::ws::{CrewWorkPhase, CrewWorkState, CrewWorkWhy};
@@ -134,11 +134,6 @@ impl RoomsEngine {
             return Ok(None);
         };
         let heard = self.work_turn_over(chat, root, is_told, how)?;
-        if let Some(stopped) = heard.as_ref().filter(|work| work.is_stopped()) {
-            self.stop_helpers(stopped);
-            // One that was done already may have begun the next answer.
-            self.cancel_work(chat, root);
-        }
         Ok(Some(heard.is_some()))
     }
 
@@ -400,53 +395,84 @@ impl RoomsEngine {
         Ok(())
     }
 
-    /// A person stopped `work`: its round stops, and what it handed to others
-    /// or had helpers do.
-    /// The turn that told of it is left alone while it runs, and so is the round
-    /// `from` in which the member heard of the stop: it answers that.
-    pub(in crate::crew::rooms) fn stop_rounds(
+    /// A person stopped `work`: nothing works on it any more, neither its member
+    /// nor a teammate it handed work to, nor a helper of one of them. While
+    /// `answers_on`, the member heard of the stop in the turn that its chat runs,
+    /// and finishes that; so does the first answer, which told of the job.
+    pub(in crate::crew::rooms) fn stop_job(
         &self,
         work: &Work,
-        from: Option<&str>,
+        answers_on: bool,
     ) -> rusqlite::Result<()> {
-        // First, so that no helper's report begins a turn once the round is over.
+        // First, so that no helper's report begins a turn once the turns are over.
         self.stop_helpers(work);
-        let Some(last) = self.turn_of(&work.chat_id, work.last_turn())? else {
-            return Ok(());
-        };
-        if last.work_id.is_some() && from == Some(work.last_turn()) {
-            self.store.forget(Scope::Turn(&last.id))?;
-            for turn in self.store.open_turns(Scope::Turn(&last.id))? {
-                if turn.from_turn_id.as_ref() == Some(&last.id) {
-                    self.stop(Scope::Turn(&turn.id))?;
-                }
-            }
-            return Ok(());
-        }
-        if last.work_id.is_some() || last.state != TurnState::Running {
-            self.stop(Scope::Turn(&last.id))?;
-        }
+        let answers_on = answers_on || self.is_in_first_answer(work)?;
+        self.stop(Scope::Job { work, answers_on })?;
         Ok(())
     }
 
-    /// Stops the sub-agents that began in a turn of `work`, or got more to do
-    /// there. Those that the person had begin elsewhere in the chat work on.
-    fn stop_helpers(&self, work: &Work) {
-        let turns = work.round_turns.iter().chain([&work.turn_id]);
-        let turns: HashSet<String> = turns.cloned().collect();
-        if let Some(subagents) = crate::acp::orchestrator::installed() {
-            subagents.stop_work(&work.chat_id, &turns);
+    /// Whether the turn that told of `work` still runs.
+    fn is_in_first_answer(&self, work: &Work) -> rusqlite::Result<bool> {
+        let (chat, first) = (work.chat_id.as_str(), work.turn_id.as_str());
+        if work.last_turn() != first {
+            return Ok(false);
         }
-        let Some(runtime) = self.runtime.get() else {
-            return;
-        };
-        let (acp, chat) = (self.acp.clone(), SessionId(work.chat_id.clone()));
-        runtime.spawn(async move {
-            let Some(agent) = live_owner(&acp, &chat).await else {
-                return;
-            };
-            acp.stop_subagents_in(&agent, chat.0, turns);
+        Ok(match self.turn_of(chat, first)? {
+            Some(row) => row.state == TurnState::Running,
+            None => self.sink.running_turn(chat).as_deref() == Some(first),
+        })
+    }
+
+    /// [`Self::stop_works`] for the job `work`. Also work that goes on with a
+    /// turn of something else, when it is for one of the job.
+    pub(super) fn stop_works_of(
+        &self,
+        work: &Work,
+        answers_on: bool,
+    ) -> rusqlite::Result<Vec<(String, String)>> {
+        let mut works = Vec::new();
+        // Under the lock, as there.
+        let _active = self.active.lock();
+        let mut job = turns_by_chat(work, self.store.turns_of_job(work)?);
+        if answers_on {
+            job.remove(&work.chat_id);
+        }
+        for (chat, root) in self.sink.open_works() {
+            let its = job.get(&chat).zip(self.sink.works_for(&chat));
+            let is_its = its.is_some_and(|(turns, works_for)| turns.contains(&works_for));
+            let row = self.turn_of(&chat, &root)?;
+            let is_waited_for = row.is_some_and(|row| self.waits_for(&row, &chat, &root));
+            if is_its && !is_waited_for {
+                self.sink.stop_with_job(&chat, &root);
+                works.push((chat, root));
+            }
+        }
+        Ok(works)
+    }
+
+    /// Stops the sub-agents that began in a turn of `work`, or got more to do
+    /// there. Those that the person had begin elsewhere in the chats work on.
+    fn stop_helpers(&self, work: &Work) {
+        let turns = self.store.turns_of_job(work).unwrap_or_else(|error| {
+            log::warn!("[crew-rooms] whom a stopped work asked is not known: {error}");
+            Vec::new()
         });
+        let subagents = crate::acp::orchestrator::installed();
+        for (chat, turns) in turns_by_chat(work, turns) {
+            if let Some(subagents) = &subagents {
+                subagents.stop_work(&chat, &turns);
+            }
+            let Some(runtime) = self.runtime.get() else {
+                continue;
+            };
+            let (acp, chat) = (self.acp.clone(), SessionId(chat));
+            runtime.spawn(async move {
+                let Some(agent) = live_owner(&acp, &chat).await else {
+                    return;
+                };
+                acp.stop_subagents_in(&agent, chat.0, turns);
+            });
+        }
     }
 
     /// A person lets `work` go on, also past a hand-off limit that a stop left
@@ -500,6 +526,20 @@ impl RoomsEngine {
             work,
         }))
     }
+}
+
+/// The ids that the turns of `work` have in their chats, by chat: those that it
+/// names and `rows`.
+fn turns_by_chat(work: &Work, rows: Vec<Turn>) -> BTreeMap<String, HashSet<String>> {
+    let named = work.round_turns.iter().chain([&work.turn_id]);
+    let mut chats: BTreeMap<String, HashSet<String>> = BTreeMap::new();
+    chats.insert(work.chat_id.clone(), named.cloned().collect());
+    for row in rows {
+        if let (Some(chat), Some(turn)) = (row.chat_id, row.chat_turn_id) {
+            chats.entry(chat).or_default().insert(turn);
+        }
+    }
+    chats
 }
 
 /// Whether a sub-agent of `chat` works, or its report is about to come.

@@ -313,6 +313,22 @@ fn installed_card(s: &State, t: &'static Tokens, server: &Object, line: String, 
         .on_press(move |s: &mut State| s.open_app_sheet(&open))
 }
 
+/// Writing with the crew from Telegram is no app of a teammate, but this is where a person looks for
+/// it: one row that opens its page. It is there only when the computer offers it.
+fn your_phone(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
+    if !s.crew_phone_offered() || !model::crew_messenger::found(&s.mcp_ui.catalog.query.text) {
+        return None;
+    }
+    let name = "Telegram, to write with your crew";
+    let lines = vec![
+        text(name).key("name").font(words(phone, 500.0)).color(t.colors.foreground).wrap(),
+        quiet(t, phone, "In Crew settings, Your phone").wrap(),
+    ];
+    let open = button(t, "crew-apps-your-phone-open", "Open", ButtonVariant::Secondary, false, phone).label("Open Your phone");
+    let open = open.on_press(|s: &mut State| s.open_crew_phone());
+    Some(app_card(t, "crew-apps-your-phone".into(), name.into(), tile(s, t, "Telegram", None, 28.0), lines, Some(open)))
+}
+
 /// An app that is not in yet: its name, what it does, and Add.
 fn offer(s: &State, t: &'static Tokens, listing: &str, name: &str, line: String, blocked: bool, phone: bool) -> El {
     let lines = vec![
@@ -477,7 +493,8 @@ fn all_list(s: &State, t: &'static Tokens, per_row: usize, phone: bool, by_link:
     // The key names the search it answers, so the live drive can tell new results from old ones.
     let key = format!("crew-apps-results-{query}");
     let nothing = cards.is_empty();
-    let no_match = nothing && !query.is_empty() && !more_pages;
+    // The row over the list can be what was looked for.
+    let no_match = nothing && !query.is_empty() && !more_pages && your_phone(s, t, phone).is_none();
     // A search that finds nothing among the few apps of the sample has one next step, the whole
     // list. The way to add an app that is in no list stands under it on every page.
     let whole_list = (no_match && few_apps(s)).then(|| full_list(s, t, phone)).flatten();
@@ -655,6 +672,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
     if let Some(reason) = s.crew_apps_view_only() {
         page = page.child(note(t, "crew-apps-view-only", reason.into(), false, None, phone));
     }
+    page = page.children(your_phone(s, t, phone));
     let mut link = Some(by_link(s, t, phone));
     page = match s.crew_apps.tab {
         Tab::Installed => page.child(installed_list(s, t, per_row, phone)),
