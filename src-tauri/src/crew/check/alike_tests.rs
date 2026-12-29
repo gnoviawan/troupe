@@ -228,3 +228,17 @@ fn a_mail_service_is_found_among_many_that_are_like_it() {
     assert_eq!(almost(&sites, &mail("budi@gmial.com")), almost_gmail);
     assert!(sites.almost(&mail("anna@shop1000.example")).is_some());
 }
+
+#[test]
+fn a_text_that_is_too_long_for_an_address_is_not_copied_for_each_letter() {
+    let long: String = (0..2_000).map(|at| at.to_string()).collect();
+    assert_eq!(looks_of_mail(&format!("{long}@shop.example")).len(), 1);
+    let looks = looks_of_site(&format!("{long}.example"));
+    // It has the look of all its letters, folded, as a site and as a name.
+    assert_eq!(looks.len(), 3);
+    let short = "a".repeat(20);
+    assert_eq!(
+        almost(&known(), &mail(&format!("{short}@shop.example"))),
+        None
+    );
+}

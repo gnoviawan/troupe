@@ -54,9 +54,9 @@
 //!       A request of the running answer goes to these, so they are no longer
 //!       in `Talk::named`. Whatever the user answers to it.
 //!   fn Known::went(&self, chat: &str, addresses: &[Address], sources: &[Source])
-//!       A request was let through. `addresses` is all that was in it, and
-//!       `sources` where those came from that were shown as new. That is one
-//!       yes for each source.
+//!       A request was let through. `addresses` is all that it went to or that
+//!       a line of it named, and `sources` where those came from that were
+//!       shown as new. That is one yes for each source.
 //!   fn Known::forget(&self, shown: &str) -> bool
 //!       For the list in the settings.
 //!
@@ -407,7 +407,9 @@ pub struct Found {
 /// What a yes to a request makes known.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct Taught {
-    /// All that was in it.
+    /// Who got it, the accounts, where its links go, and what was shown as
+    /// almost a known one. What only stood in the words is not here: nobody was
+    /// told of it.
     addresses: Vec<Address>,
     /// Where those came from that were shown as new.
     sources: Vec<Source>,

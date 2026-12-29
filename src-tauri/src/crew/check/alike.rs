@@ -120,6 +120,9 @@ const FEWEST_LETTERS: usize = 5;
 /// Sites compared of those with one look. Names in a row, such as "shop1" to
 /// "shop900", have many looks in common.
 const MOST_COMPARED: usize = 32;
+/// No host and no mail address is longer. Text that is, has no likeness: it
+/// would be copied once for each of its letters.
+const LONGEST: usize = 254;
 /// Parts of a name between dashes that are put together again.
 const MOST_PARTS: usize = 8;
 
@@ -264,58 +267,85 @@ impl Sites {
         if is_short_link(site) {
             return None;
         }
-        let (like, likeness) = if self.knows_site(site) || is_public_mail(site) {
-            (self.almost_mail(address)?, Likeness::Name)
-        } else {
-            self.almost_site(&host, site)?
-        };
-        Some(Almost {
-            like: like.to_string(),
-            is_public: is_public_mail(like),
-            likeness,
-            may_name: true,
-        })
+        if !self.knows_site(site) && !is_public_mail(site) {
+            let (like, likeness) = self.almost_site(&host, site, &|_| true)?;
+            return Some(almost_of(like, likeness));
+        }
+        if self.mails.contains_key(&address.key) {
+            return None;
+        }
+        self.almost_by_name(address, |_| true)
+    }
+
+    /// What the site of `address` looks like, also when it is known itself.
+    /// Only a site that `is_older` counts.
+    pub(super) fn almost_by_site(
+        &self,
+        address: &Address,
+        is_older: impl Fn(&str) -> bool,
+    ) -> Option<Almost> {
+        let host = readable(host_of(address)?);
+        let (like, likeness) = self.almost_site(&host, site_of(&host), &is_older)?;
+        Some(almost_of(like, likeness))
+    }
+
+    /// The mail address at the same site that `address` looks like, also when it
+    /// is known itself. Only one that `is_older` counts.
+    pub(super) fn almost_by_name(
+        &self,
+        address: &Address,
+        is_older: impl Fn(&str) -> bool,
+    ) -> Option<Almost> {
+        let like = self.almost_mail(address, &is_older)?;
+        Some(almost_of(like, Likeness::Name))
     }
 
     fn knows_site(&self, site: &str) -> bool {
         self.sites.get(site).is_some_and(|entry| entry.times > 0)
     }
 
-    fn almost_site(&self, host: &str, site: &str) -> Option<(&str, Likeness)> {
+    /// The first site that `counts`.
+    fn almost_site(
+        &self,
+        host: &str,
+        site: &str,
+        counts: &dyn Fn(&str) -> bool,
+    ) -> Option<(&str, Likeness)> {
         let folded = fold(site);
         let mut same = self.with(&Look::Folded(&folded));
-        if let Some(like) = same.find(|like| fold(like) == folded) {
+        if let Some(like) = same.find(|like| fold(like) == folded && counts(like)) {
             return Some((like, Likeness::Letters));
         }
-        if let Some(like) = self.one_letter_off(site) {
+        if let Some(like) = self.one_letter_off(site, counts) {
             return Some((like, Likeness::OneLetter));
         }
         let name = name_of(site);
-        if let Some(like) = self.with(&Look::Name(name)).find(|l| name_of(l) == name) {
+        let mut same = self.with(&Look::Name(name));
+        if let Some(like) = same.find(|like| name_of(like) == name && counts(like)) {
             return Some((like, Likeness::Ending));
         }
         let word = groups(name, '-').find_map(|group| {
             let mut same = self.with(&Look::Name(&group));
-            same.find(|like| name_of(like) == group)
+            same.find(|like| name_of(like) == group && counts(like))
         });
         if let Some(like) = word {
             return Some((like, Likeness::Word));
         }
         let front = host.strip_suffix(site)?.strip_suffix('.')?;
         let is_known = |site: &str| self.knows_site(site) || is_public_mail(site);
-        let mut fronts = fronts(front).filter(|front| is_known(front));
+        let mut fronts = fronts(front).filter(|front| is_known(front) && counts(front));
         let (like, _) = self.sites.get_key_value(fronts.next()?)?;
         Some((like.as_str(), Likeness::Front))
     }
 
-    fn one_letter_off(&self, site: &str) -> Option<&str> {
+    fn one_letter_off(&self, site: &str, counts: &dyn Fn(&str) -> bool) -> Option<&str> {
         let sites = cuts(site);
         let mut like = sites.iter().flat_map(|cut| self.with(&Look::Site(cut)));
-        like.find(|like| is_one_letter_off(like, site))
+        like.find(|like| is_one_letter_off(like, site) && counts(like))
     }
 
-    fn almost_mail(&self, address: &Address) -> Option<&str> {
-        if address.kind != AddressKind::Mail || self.mails.contains_key(&address.key) {
+    fn almost_mail(&self, address: &Address, counts: &dyn Fn(&str) -> bool) -> Option<&str> {
+        if address.kind != AddressKind::Mail {
             return None;
         }
         let (who, host) = address.key.rsplit_once('@')?;
@@ -323,8 +353,9 @@ impl Sites {
         for mail in mails {
             let mut like = self.with(&Look::Mail(&mail));
             let is_off = |like: &&str| {
-                let like = like.rsplit_once('@');
-                like.is_some_and(|(old, at)| at == host && is_one_letter_off(old, who))
+                let parts = like.rsplit_once('@');
+                parts.is_some_and(|(old, at)| at == host && is_one_letter_off(old, who))
+                    && counts(like)
             };
             if let Some(like) = like.find(is_off) {
                 return Some(like);
@@ -383,6 +414,15 @@ fn take_one(entries: &mut HashMap<String, Entry>, name: &str, stays: bool) -> Op
         return None;
     }
     entries.remove(name).map(|entry| entry.number)
+}
+
+fn almost_of(like: &str, likeness: Likeness) -> Almost {
+    Almost {
+        like: like.to_string(),
+        is_public: is_public_mail(like),
+        likeness,
+        may_name: true,
+    }
 }
 
 /// The host of a mail address or a link.
@@ -448,9 +488,11 @@ fn looks_of_mail(mail: &str) -> Vec<u64> {
 }
 
 /// `text`, and `text` with each one letter left out. Two texts that are one
-/// letter apart, or have two swapped, have one of these in common.
+/// letter apart, or have two swapped, have one of these in common. `text` alone
+/// when it is over [`LONGEST`].
 fn cuts(text: &str) -> BTreeSet<String> {
-    let without = text.char_indices().map(|(at, letter)| {
+    let letters = text.char_indices().filter(|_| text.len() <= LONGEST);
+    let without = letters.map(|(at, letter)| {
         let after = &text[at + letter.len_utf8()..];
         format!("{}{after}", &text[..at])
     });

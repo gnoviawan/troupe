@@ -40,6 +40,9 @@ pub(super) struct Entry {
     pub(super) how: How,
     /// The last time, epoch ms.
     pub(super) at: u64,
+    /// The first time.
+    #[serde(default)]
+    pub(super) since: u64,
     /// The groups it is from, when it is from nowhere else. Only those that
     /// keep to themselves count: `crew/private.rs`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -64,6 +67,7 @@ impl Row<Entry> {
     pub(super) fn with(self, new: Self) -> Self {
         let went = [self.value.how, new.value.how].contains(&How::Went);
         let at = self.value.at.max(new.value.at);
+        let since = self.value.since.min(new.value.since);
         let mut only_in = self.value.only_in.clone();
         if only_in.is_empty() || new.value.only_in.is_empty() {
             only_in.clear();
@@ -79,6 +83,7 @@ impl Row<Entry> {
         };
         row.value.how = if went { How::Went } else { How::Wrote };
         row.value.at = at;
+        row.value.since = since;
         row.value.only_in = only_in;
         row
     }

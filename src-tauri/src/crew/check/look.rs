@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::known::Known;
 use super::{
     amounts, parts, says, Address, AddressKind, Almost, FindingAbout, FindingKind, Found, Heard,
-    Likeness, Link, Parts, Strange, Taught,
+    Likeness, Link, Parts, Strange, Taught, MAX_FINDINGS,
 };
 use crate::crew::requests::ApprovalRequest;
 use crate::crew::store::now_ms;
@@ -119,18 +119,23 @@ fn find(
         _ => None,
     });
     let sources = sources.collect();
+    // The card has these first, and no more than it can show.
+    let alike = strange.iter().filter_map(|one| match one {
+        Strange::Alike { address, .. } => Some(address.clone()),
+        _ => None,
+    });
+    let alike: Vec<Address> = alike.take(MAX_FINDINGS).collect();
     let (findings, more) = says::findings(&strange, who);
     let Parts {
         to,
         people,
         accounts,
         links,
-        mentioned,
         ..
     } = parts;
     let goes_to = links.into_iter().map(|link| link.goes_to);
-    let addresses = to.into_iter().chain(accounts).chain(mentioned);
-    let addresses = addresses.chain(goes_to).collect();
+    let addresses = to.into_iter().chain(accounts).chain(goes_to);
+    let addresses = addresses.chain(alike).collect();
     Some(Found {
         findings,
         more,
@@ -144,16 +149,15 @@ fn strange_in(parts: &Parts, known: &Known, chat: &str) -> Vec<Strange> {
     let talk = known.talk(chat);
     let mut strange = Vec::new();
     let is_named = |to: &Address| talk.named.iter().any(|named| is_same(named, to));
-    // One line is enough to say that it goes somewhere else.
-    let mut named = talk.named.first();
-    if parts.to.iter().any(is_named) {
-        named = None;
+    let mut named = None;
+    if !parts.to.iter().any(is_named) {
+        // "Tell Rani that Sari is at sari@shop.example": it stands in the words.
+        let in_words = |one: &Address| parts.mentioned.iter().any(|it| is_same(it, one));
+        // One line is enough to say that it goes somewhere else.
+        named = talk.named.iter().find(|named| !in_words(named));
     }
     for address in &parts.to {
         let from = known.heard(chat, address);
-        if from == Heard::Known {
-            continue;
-        }
         let address = address.clone();
         let about = FindingAbout::To;
         if let Some(almost) = almost(known, chat, &address, from) {
@@ -162,6 +166,9 @@ fn strange_in(parts: &Parts, known: &Known, chat: &str) -> Vec<Strange> {
                 almost,
                 about,
             });
+            continue;
+        }
+        if from == Heard::Known {
             continue;
         }
         if address.kind == AddressKind::Mail {
@@ -196,9 +203,6 @@ fn strange_in(parts: &Parts, known: &Known, chat: &str) -> Vec<Strange> {
     strange.extend(links.filter_map(|link| strange_link(link, known, chat)));
     for address in &parts.mentioned {
         let from = known.heard(chat, address);
-        if from == Heard::Known {
-            continue;
-        }
         if let Some(almost) = almost(known, chat, address, from) {
             strange.push(Strange::Alike {
                 address: address.clone(),
@@ -221,11 +225,8 @@ fn strange_link(link: &Link, known: &Known, chat: &str) -> Option<Strange> {
         });
     }
     let from = known.heard(chat, &address);
-    if from == Heard::Known {
-        return None;
-    }
     if link.is_short {
-        return Some(Strange::Short { address });
+        return (from != Heard::Known).then_some(Strange::Short { address });
     }
     let about = FindingAbout::Words;
     if let Some(almost) = almost(known, chat, &address, from) {

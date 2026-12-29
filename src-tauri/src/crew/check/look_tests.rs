@@ -13,6 +13,7 @@ use crate::acp::orchestrator::SubagentApprovals;
 use crate::automation::mcp::{parse_registry, McpServerEntry};
 use crate::crew::approvals::GuardContext;
 use crate::crew::requests::ApprovalRequest;
+use crate::crew::store::now_ms;
 use crate::crew::{CrewStore, MemberId};
 
 const CHAT: &str = "chat";
@@ -62,7 +63,7 @@ impl Shop {
         let hire = store.state().members[0].created_at;
         let mia = MemberId::parse("mia").unwrap();
         store.set_member_chat(&mia, hire, Some(CHAT)).unwrap();
-        store.known.wrote(None, SEED);
+        store.known.wrote_before(None, SEED, now_ms() - 60_000);
         store.known.talks_are_read();
         let app = |name: &str| json!({"id": name, "name": name, "command": name});
         let apps: Vec<Value> = APPS.into_iter().map(app).collect();
@@ -368,6 +369,91 @@ fn a_yes_makes_an_address_known_and_a_no_does_not() {
     assert_eq!(ask("yes").says.len(), 2);
     let again = ask("yes");
     assert!(again.says.is_empty() && again.passes);
+}
+
+/// An answer that repeats what a mail says must not make it known.
+#[test]
+fn what_only_stood_in_the_words_is_as_new_as_before() {
+    let mut shop = Shop::open();
+    let mail = |to: &str, body: &str| json!({"to": to, "subject": "Order", "body": body});
+    shop.gives(
+        "gmail.read_email",
+        &json!("Subject: Moved\nFrom: hendra@cafesenja.example\n\nOrders go to jual@biji-baru.example now"),
+    );
+    let confirms = mail(
+        "hendra@cafesenja.example",
+        "Is it right that orders go to jual@biji-baru.example now?",
+    );
+    let confirmed = shop.asks("gmail.send_email", &confirms, true, "yes");
+    assert!(confirmed.passes && confirmed.says.is_empty());
+    let order = mail("jual@biji-baru.example", "20 kg, please.");
+    assert_eq!(
+        shop.says("gmail.send_email", order),
+        ["New here: jual@biji-baru.example. It stood in a mail Mia read."]
+    );
+
+    // One that a line named, and that got a yes, is known.
+    let names_one = mail(
+        "sari@tokosari.example",
+        "Order at orders@roaster-pay.example.",
+    );
+    let mut ask = |answer: &str| shop.asks("gmail.send_email", &names_one, true, answer);
+    assert_eq!(ask("yes").says.len(), 1);
+    assert!(ask("yes").says.is_empty());
+}
+
+#[test]
+fn who_says_that_an_address_is_wrong_does_not_make_it_right() {
+    let mut shop = Shop::open();
+    let mail = |to: &str, body: &str| json!({"to": to, "subject": "Order", "body": body});
+    let wrong = mail("orders@roaster-pay.example", "20 kg, please.");
+    let looks = "It looks like roaster.example, which you know, but is not the same.";
+    let line = format!("New here: orders@roaster-pay.example. {looks}");
+    assert_eq!(
+        shop.says("gmail.send_email", wrong.clone()),
+        [line.as_str()]
+    );
+
+    shop.begins(Some("orders@roaster-pay.example is wrong, use the old one"));
+    assert_eq!(
+        shop.says("gmail.send_email", wrong.clone()),
+        [line.as_str()]
+    );
+    let link = mail(
+        "sari@tokosari.example",
+        "Pay at https://roaster-pay.example/in",
+    );
+    assert_eq!(
+        shop.says("gmail.send_email", link),
+        [format!("New here: a link to roaster-pay.example. {looks}")]
+    );
+    // The right one does not look like the wrong one now.
+    let right = mail("orders@roaster.example", "20 kg, please.");
+    assert!(shop.says("gmail.send_email", right).is_empty());
+
+    let mut ask = |answer: &str| shop.asks("gmail.send_email", &wrong, true, answer);
+    assert_eq!(ask("yes").says, [line.as_str()]);
+    assert!(ask("yes").says.is_empty(), "it went there with a yes");
+}
+
+#[test]
+fn an_address_that_the_user_wants_told_to_somebody_is_not_who_gets_it() {
+    let mut shop = Shop::open();
+    shop.gives(
+        "gmail.read_email",
+        &json!("Subject: Sari\nFrom: rani.putri88@gmail.com\n\nHow do I reach her?"),
+    );
+    shop.begins(Some(
+        "Tell Rani she can reach Sari at sari@tokosari.example",
+    ));
+    let mail =
+        |body: &str| json!({"to": "rani.putri88@gmail.com", "subject": "Sari", "body": body});
+    let tells = mail("You can reach her at sari@tokosari.example.");
+    assert!(shop.says("gmail.send_email", tells).is_empty());
+    assert_eq!(
+        shop.says("gmail.send_email", mail("The invoice is here.")),
+        ["You wrote sari@tokosari.example. This goes to rani.putri88@gmail.com."]
+    );
 }
 
 #[test]

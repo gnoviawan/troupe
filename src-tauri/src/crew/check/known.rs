@@ -21,7 +21,7 @@
 //! Locks: `held` is never locked while something is written to the disk or a
 //! text is read, and nothing else is locked under it. So a request never waits.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -30,7 +30,7 @@ use parking_lot::Mutex;
 use super::alike::{self, Sites};
 use super::heard::{Calls, Gave};
 use super::words::{addresses_in, heard_in};
-use super::{Address, AddressKind, Almost, Amount, Heard, Likeness, Source, Talk};
+use super::{Address, AddressKind, Almost, Amount, Heard, Source, Talk};
 use crate::crew::model::CrewState;
 use crate::crew::place::Place;
 use crate::crew::private::Groups;
@@ -38,6 +38,7 @@ use crate::crew::secrets::contains_secret;
 use crate::crew::store::now_ms;
 use crate::web::sink::AcpEvent;
 
+mod like;
 mod record;
 mod table;
 mod talk;
@@ -81,8 +82,10 @@ struct Held {
     known: Table<Entry>,
     /// The mail addresses and sites of `known`.
     sites: Sites,
-    /// Those by their site.
-    by_site: HashMap<String, HashSet<u64>>,
+    /// Those by their site, the one that is known for the longest time first.
+    by_site: HashMap<String, BTreeSet<(u64, u64)>>,
+    /// How many of a site something went to. The others the user only wrote.
+    went_to: HashMap<String, usize>,
     /// With the day each was last heard.
     parties: Table<u64>,
     yeses: Vec<Yes>,
@@ -183,6 +186,7 @@ impl Known {
             known: Table::default(),
             sites: Sites::default(),
             by_site: HashMap::new(),
+            went_to: HashMap::new(),
             parties: Table::default(),
             yeses: saved.yeses,
             talks_read: saved.talks_read,
@@ -366,10 +370,11 @@ impl Known {
     }
 
     /// What `address` looks like and is not, and whether that may be named in
-    /// `chat`.
+    /// `chat`. Also of one that the user wrote: maybe to say that it is wrong.
+    /// `None` once something went there.
     pub(super) fn almost(&self, chat: &str, address: &Address) -> Option<Almost> {
         let held = self.held.lock();
-        let almost = held.sites.almost(address)?;
+        let almost = held.almost(address)?;
         let may_name = almost.is_public || held.may_name(chat, &almost);
         Some(Almost { may_name, ..almost })
     }
@@ -388,8 +393,9 @@ impl Known {
         }
     }
 
-    /// A request of `chat` was let through. `addresses` is all that was in it,
-    /// and `sources` where those came from that were shown as new.
+    /// A request of `chat` was let through. `addresses` is all that it went to
+    /// or that a line of it named, and `sources` where those came from that were
+    /// shown as new.
     pub(super) fn went(&self, chat: &str, addresses: &[Address], sources: &[Source]) {
         let now = now_ms();
         let mut held = self.held.lock();
@@ -476,8 +482,11 @@ impl Held {
         if let Some(address) = row.value.address() {
             self.sites.add(&address);
             if let Some(site) = site_of(&address) {
+                if row.value.how == How::Went {
+                    *self.went_to.entry(site.clone()).or_default() += 1;
+                }
                 let its = self.by_site.entry(site).or_default();
-                its.insert(row.keys.number);
+                its.insert((row.value.since, row.keys.number));
             }
         }
         self.known.put(row);
@@ -512,8 +521,16 @@ impl Held {
         let Some(site) = site_of(&address) else {
             return;
         };
+        if row.value.how == How::Went {
+            if let Some(times) = self.went_to.get_mut(&site) {
+                *times -= 1;
+                if *times == 0 {
+                    self.went_to.remove(&site);
+                }
+            }
+        }
         if let Some(its) = self.by_site.get_mut(&site) {
-            its.remove(&row.keys.number);
+            its.remove(&(row.value.since, row.keys.number));
             if its.is_empty() {
                 self.by_site.remove(&site);
             }
@@ -545,6 +562,7 @@ impl Held {
                 text,
                 how,
                 at,
+                since: at,
                 only_in,
                 stays_here,
             },
@@ -572,30 +590,6 @@ impl Held {
     fn is_quiet(&self, source: Source) -> bool {
         let mut yeses = self.yeses.iter();
         yeses.any(|yes| yes.source == source && yes.count >= YESES_TO_QUIET)
-    }
-
-    /// Whether somebody may be told in `chat` that the user knows what `almost`
-    /// is like: one of the addresses that make it known is from elsewhere than
-    /// from another group that keeps to itself.
-    fn may_name(&self, chat: &str, almost: &Almost) -> bool {
-        let Some(chat) = self.chats.get(chat) else {
-            return false;
-        };
-        let may_tell = |entry: &Entry| {
-            let mut groups = entry.only_in.iter().map(std::slice::from_ref);
-            entry.only_in.is_empty() || groups.any(|id| self.who_tells.may_tell(id, &chat.place))
-        };
-        if almost.likeness == Likeness::Name {
-            let mail = Address {
-                kind: AddressKind::Mail,
-                key: almost.like.clone(),
-                shown: almost.like.clone(),
-            };
-            return self.known.get(&Keys::of(&mail)).is_some_and(may_tell);
-        }
-        let its = self.by_site.get(&almost.like).into_iter().flatten();
-        its.filter_map(|number| self.known.row(*number))
-            .any(may_tell)
     }
 
     /// Chats that are new here were heard from their beginning.

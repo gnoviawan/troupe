@@ -372,6 +372,48 @@ fn a_talk_has_whom_the_user_named_and_the_numbers_of_the_answer() {
 }
 
 #[test]
+fn an_address_that_was_only_written_looks_like_an_older_one_until_something_went_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let known = open(dir.path(), &two_chats());
+    let old = "orders@roaster.example tania@gmail.com";
+    known.wrote_before(None, old, now_ms() - 9_000);
+    known.wrote(
+        None,
+        "orders@roasterr.example tanya@gmail.com agus@gmial.com",
+    );
+    let known = again(&known, dir.path(), &two_chats());
+    let like = |text: &str| known.almost(MIA, &mail(text)).map(|almost| almost.like);
+    for (text, older) in [
+        ("orders@roasterr.example", "roaster.example"),
+        ("office@roasterr.example", "roaster.example"),
+        ("tanya@gmail.com", "tania@gmail.com"),
+        ("agus@gmial.com", "gmail.com"),
+    ] {
+        assert_eq!(known.heard(MIA, &site("roasterr.example")), Heard::Known);
+        assert_eq!(like(text).as_deref(), Some(older), "{text}");
+    }
+    assert_eq!(like("orders@roaster.example"), None);
+    assert_eq!(like("tania@gmail.com"), None);
+
+    // Two customers who both wrote.
+    app_gives(
+        &known,
+        MIA,
+        "list_customers",
+        &json!([{ "email": "tanya@gmail.com" }]),
+    );
+    assert_eq!(like("tanya@gmail.com"), None);
+    known.went(
+        MIA,
+        &[mail("orders@roasterr.example"), mail("agus@gmial.com")],
+        &[],
+    );
+    assert_eq!(like("office@roasterr.example"), None);
+    assert_eq!(like("agus@gmial.com"), None);
+    assert_eq!(like("joni@gmial.com").as_deref(), Some("gmail.com"));
+}
+
+#[test]
 fn a_forgotten_address_is_new_again() {
     let dir = tempfile::tempdir().unwrap();
     let known = open(dir.path(), &two_chats());
