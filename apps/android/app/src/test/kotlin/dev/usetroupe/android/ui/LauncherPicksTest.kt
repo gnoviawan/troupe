@@ -57,7 +57,7 @@ class LauncherPicksTest {
 
     @Test
     fun aProjectInAFolderKeepsItsLineForABranchWhateverTheComputerSays() = runTest(main.dispatcher) {
-        val vm = LauncherViewModel(FakeSessions(FakeWorkspace()), clock = { Fixtures.NOW })
+        val vm = LauncherViewModel(FakeSessions(FakeWorkspace()), clock = { Fixtures.NOW }, compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()
