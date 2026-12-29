@@ -243,7 +243,7 @@ async fn ten_rounds_are_one_push_and_one_unread_mark() {
     first.await.unwrap();
     for round in 1..=10 {
         room.host.in_round("ana", round).await;
-        assert_eq!(room.pushes.kinds(), [], "before round {round}");
+        assert!(room.pushes.kinds().is_empty(), "before round {round}");
         assert!(!room.is_unread(), "before round {round}");
         let next = if round == 10 { Wish::Done } else { Wish::GoOn };
         room.tells(&chat, TurnBy::Round, (round + 1, 11), next);
@@ -279,7 +279,7 @@ async fn the_rounds_in_a_group_are_one_push_with_its_name_and_one_unread_mark() 
     release(&mut room.ends);
     for round in 1..=2 {
         room.host.in_round("ana", round).await;
-        assert_eq!(room.pushes.kinds(), [], "before round {round}");
+        assert!(room.pushes.kinds().is_empty(), "before round {round}");
         assert!(!is_unread(&room), "before round {round}");
         room.host.say_in(&chat, "ana", "One more");
         let next = if round == 2 { Wish::Done } else { Wish::GoOn };
@@ -369,7 +369,7 @@ async fn a_job_goes_on_after_a_restart_in_a_round_that_only_read() {
         "the first round is not sent again"
     );
     assert_eq!(times(&room.ana, CUT_OFF_TEXT), 1);
-    assert_eq!(room.pushes.kinds(), []);
+    assert!(room.pushes.kinds().is_empty());
     room.ends_well().await;
     assert_eq!(room.pushes.kinds(), [Kind::TurnFinished]);
 }
@@ -481,7 +481,7 @@ async fn a_limit_with_a_known_time_is_waited_for_and_the_round_goes_on() {
         room.resumes_at(at + 1000);
         room.until("the new time", waits_until(at + 1000)).await;
         assert_eq!(room.ana.lock().len(), 2, "no round of its own");
-        assert_eq!(room.pushes.kinds(), []);
+        assert!(room.pushes.kinds().is_empty());
 
         let session = SessionId(chat.clone());
         let moving = room.host.acp.begin_host_move(&session).await;

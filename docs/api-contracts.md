@@ -2562,6 +2562,19 @@ draws the card: the host remembers for good that somebody did, and offers from t
   (`IS_ON` in `host_mcp/crew_until_done.rs`) until the rounds run: no agent is told of it.
 - **A paused member or crew** starts no round. The work stays `working` or `waiting`; the Crew view
   says who is paused. One that waits takes no `look_now` until then, and keeps its `nextAt`.
+- **Push and unread:** while another round follows, the end of a turn of the work sends no push and
+  makes neither the chat nor the group unread. Once none follows, the work does both, once: a push
+  `turn-finished` when it is over, and `question-waiting` when it is `halted`, also in a group. The
+  push has the id of the turn that ended. A stop by the person sends none. The `prompt_complete` of
+  each round is sent as ever: a client that notifies on its own has to leave out the turns of a work
+  that is `working` or `waiting`.
+- **A restart of the host:** the work reads first what its chat saved. A turn that ended before the
+  host did counts as it ended. One that was cut off is never sent again: when all its steps only read
+  or searched, or were refused, the next round goes on and the member is told of the break. After any
+  other step, and when that cannot be told, the work is `halted` with `restarted`.
+- **The AI's limit:** when the host knows when the chat goes on by itself, the work is `waiting` until
+  then with `why: "ai_limit"`, and what the chat goes on with is the same round. Otherwise it is
+  `halted` with `ai_limit`, and goes on when its chat does or the person presses `go_on`.
 - **Words of a newer host:** `state`, `phase`, `why`, `found` and `answers` may hold more than is
   listed here. Show such a work as one that stands still, with how far it is and the buttons in
   `answers`.
@@ -2655,7 +2668,7 @@ A member can have several chats. Each is for one place, and the place of a chat 
 - `retainedChats` lists the chats of members who were let go. `place` says what a chat was for; without one it is the personal chat. `name` and `avatar` are the member's when it was let go, and `leftAt` is that time (epoch ms). For a member that an older host let go there is no `name` or `avatar`, and the title of the chat still says who it was.
 - A `chats` list or a `place` that is not there means an older host. Its members have only the personal chat.
 - The host owns all of this. A `chats` in a `crew_member_upsert` is ignored.
-- No chat list has a chat that is not the personal one, also after a restart and after the member was let go. Opened by its id it says `metadata.crew: true`. It is never `unread`, and no push says that it finished. A push for an approval or a question in it is titled with who works where, as in "Raka in Shop team", "Raka for teammates" or "Raka on ideas".
+- No chat list has a chat that is not the personal one, also after a restart and after the member was let go. Opened by its id it says `metadata.crew: true`. It is never `unread`, and no push says that it finished, except for a work that is over or halted ("Work until it is done"). A push for an approval or a question in it is titled with who works where, as in "Raka in Shop team", "Raka for teammates" or "Raka on ideas".
 - Only the host writes in a chat that is not the personal one. `send_prompt`, `steer_prompt`, `record_agent_switch`, `delete_session` and `delete_agent_session` are refused with `not_the_personal_chat`, and the thread tools other chats use do not reach it. Its approvals and questions can be answered, and `cancel_prompt` works.
 - An ended chat takes no turn, the host's own included (`CREW_CHAT_ENDED`). When the last turn the group waits for has ended, what still works for the chat is stopped, its sub-agents included.
 - A chat for a place opens with the account that was picked for the member's own chat, and with the apps, model, thinking and mode the member has then.
