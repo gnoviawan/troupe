@@ -307,19 +307,25 @@ pub(super) fn held(look: Look, el: El, said: Said<'_>, reply: bool) -> El {
     el.on_secondary_press(move |s: &mut State, _: rune::PointerPress, _: &mut rune::Tx| s.open_message_sheet(sheet.clone()))
 }
 
-/// As wide as something of the person goes. The most on a phone in Crew is `phone`.
+/// As wide as something of the person goes. The most on a phone in Crew is `phone`. In Code the column
+/// around it says so.
 fn widest(look: Look, el: El, phone: f32) -> El {
     match look.phone {
-        _ if look.code => el.max_w_frac(sizes::WIDEST),
+        _ if look.code => el,
         true => el.max_w(phone),
         false => el.max_w(COLUMN * 0.75),
     }
 }
 
-/// A person's message on the right, with Copy left of it. The narrowest phone has less room than the
+/// A person's message with Copy left of it. In Crew it is a whole row, where the narrowest phone has less room than the
 /// bubble may take, so it gives way.
 pub(super) fn bubble(look: Look, copy: Option<El>, words: El) -> El {
-    let boxed = if look.code { bubble_around(look.t, words) } else { col().px(14.0).py(8.0).radius(16.0).fill(look.t.colors.muted).child(words) };
+    if look.code {
+        // In a column the bubble is as wide as its longest line, as Code's is. So Copy is beside it.
+        let copy = copy.map(|copy| copy.pin(Some(-32.0), Some(0.0), None, None));
+        return bubble_around(look.t, words).key("bubble").max_w_full().min_w(0.0).children(copy);
+    }
+    let boxed = col().px(14.0).py(8.0).radius(16.0).fill(look.t.colors.muted).child(words);
     row()
         .w_full()
         .gap(4.0)
@@ -340,7 +346,8 @@ pub(super) fn written(look: Look, via: Option<&'static str>, files: Option<El>, 
         let words = words.or_else(|| files.is_none().then(el)).map(|words| bubble(look, copy, words));
         // Under it stays the room that the actions have in Code's other talks.
         let under = row().w_full().h(sizes::ACTIONS).items_center().justify_end().children(via);
-        return col().w_full().py(sizes::ROW).gap(sizes::OVER_ACTIONS).children(files).children(words).child(under);
+        let all = col().w_frac(sizes::WIDEST).items_end().gap(sizes::OVER_ACTIONS).children(files).children(words).child(under);
+        return col().w_full().py(sizes::ROW).items_end().hover_group().child(all);
     }
     let under = if via.is_some() { UNDER_VIA } else { 0.0 };
     let via = via.map(|via| from_there(look, via));

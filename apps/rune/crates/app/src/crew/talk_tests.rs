@@ -7,7 +7,7 @@ use serde_json::json;
 use crate::composer::Host;
 use crate::crew::code_scenes::group_tab;
 use crate::crew_rooms_tests::{rect, scene, update};
-use crate::tests::runtime_with;
+use crate::tests::{runtime_with, tap};
 use crate::{State, crew};
 
 /// High enough for all of both talks, since Code draws only the rows on screen. In the second both
@@ -68,6 +68,18 @@ fn a_group_in_code_reads_as_a_teammates_chat_beside_it() {
             assert_eq!(type_(&mia, hers), type_(&shop, theirs), "{size:?} {theirs}");
         }
     }
+}
+
+/// Copy stands beside the bubble and not in it, so the bubble is only as wide as its words.
+#[test]
+fn copy_beside_a_message_in_code_can_be_pressed() {
+    let clipboard = rune::clipboard::memory();
+    let mut rt = beside(WIDE);
+    rt.use_clipboard(&clipboard);
+    let ([x, _, w, _], words) = (rect(&rt, "crew-copy-m2"), find(&rt, &group(), GO).rect);
+    assert!(x + w < words[0], "{x} {w} {words:?}");
+    tap(&mut rt, "crew-copy-m2");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(GO));
 }
 
 #[test]
