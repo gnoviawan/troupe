@@ -439,7 +439,7 @@ impl Page<'_> {
 
     /// "From your chat, Tuesday", which leads to that answer while there is one.
     fn origin(&self, id: &str, from: &CrewNoteFrom) -> Option<El> {
-        let look = Look { t: self.t, phone: self.touch };
+        let look = Look::new(self.t, self.touch);
         // Notes and skills are learned in the same places.
         let note = MemoryNote { id: format!("skill-{id}"), from: Some(from.clone()), ..MemoryNote::default() };
         let words = super::remembered::origin_words(self.s, self.m, &note, crate::ids::now_ms() as i64)?;

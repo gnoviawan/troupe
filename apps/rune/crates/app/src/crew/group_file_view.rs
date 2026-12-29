@@ -14,7 +14,6 @@ use ui::chat::attachments::{Stands, resource_text, tiles};
 use ui::chat::picture::{Pictures, picture};
 use ui::composer::attach::format_size;
 use ui::composer::attachments::{Chips, attachments, drop_overlay};
-use ui::composer::talk::RADIUS;
 use ui::composer::view::{AttachAct, OnAttachment};
 use ui::markdown::Images;
 use ui::overlay::PANELS;
@@ -24,6 +23,9 @@ use super::group_transcript::Page;
 use super::rooms::GroupRoom;
 use crate::State;
 use crate::composer::Host;
+
+/// What the host calls a picture that came without a name.
+const OF_THE_HOST: [&str; 4] = ["picture.jpg", "picture.png", "picture.webp", "picture.gif"];
 
 /// What waits in the box to go with the message, and the cards its pictures open under a pointer.
 pub(super) fn staged(s: &State, t: &'static Tokens, room: &GroupRoom, host: &Host, phone: bool) -> (Option<El>, Vec<El>) {
@@ -47,7 +49,8 @@ pub(super) fn staged(s: &State, t: &'static Tokens, room: &GroupRoom, host: &Hos
 
 /// The box of a group or of Today as a place to drop files on. One that `takes` them says so while
 /// they are held over it.
-pub(super) fn drop_target(s: &State, t: &'static Tokens, takes: bool, host: &Host, boxed: El, layer: Vec<El>) -> El {
+/// `corner` is the box's.
+pub(super) fn drop_target(s: &State, t: &'static Tokens, takes: bool, host: &Host, boxed: El, corner: f32, layer: Vec<El>) -> El {
     let (dropped, hovered) = (host.clone(), host.clone());
     let is_over = takes && s.draft(host).is_some_and(|draft| draft.drop_active);
     let target = col()
@@ -56,12 +59,13 @@ pub(super) fn drop_target(s: &State, t: &'static Tokens, takes: bool, host: &Hos
         .child(boxed)
         .on_drop_files(move |s: &mut State, files, _| s.composer_attachment(&dropped, AttachAct::Drop(files.to_vec())))
         .on_drop_hover(move |s: &mut State, over, _| s.composer_attachment(&hovered, AttachAct::DropHover(over)))
-        .children(is_over.then(|| drop_overlay(t, &host.key(), RADIUS)));
+        .children(is_over.then(|| drop_overlay(t, &host.key(), corner)));
     layer.into_iter().fold(target, |target, card| target.portal(PANELS, card))
 }
 
 /// The files of a message: its pictures as in a chat, then the others, each with its words under it
-/// while it is open. None for a message without any.
+/// while it is open. None for a message without any. A teammate reads the names that came from a
+/// phone, so those stand there whole, also that of a picture.
 pub(super) fn files(p: &Page, message: &Message) -> Option<El> {
     if message.files.is_empty() {
         return None;
@@ -77,7 +81,13 @@ pub(super) fn files(p: &Page, message: &Message) -> Option<El> {
         picture(p.t, &key, &set, n, from, alone)
     });
     let shown = (!pictures.is_empty()).then(|| tiles(shown.collect(), Stands::Own));
-    let others = others.into_iter().map(|file| other(p, file));
+    let named = pictures.iter().filter(|file| message.via.is_some() && !OF_THE_HOST.contains(&file.name.as_str()));
+    let named = named.map(|file| {
+        let words = text(file.name.clone()).font(p.small(400.0)).color(p.t.colors.muted_foreground).wrap_anywhere();
+        words.key(format!("crew-file-{}-name", file.id))
+    });
+    let shown = shown.into_iter().chain(named);
+    let others = others.into_iter().map(|file| other(p, file, message.via.is_some()));
     Some(col().key(format!("crew-files-{}", message.id)).min_w(0.0).gap(8.0).items_end().children(shown).children(others))
 }
 
@@ -113,26 +123,27 @@ fn pictures_of(s: &State, near: bool) -> Option<Images> {
 }
 
 /// A file that is no picture: its name and size, and under it what it says once it was pressed.
-fn other(p: &Page, file: &GroupFile) -> El {
+fn other(p: &Page, file: &GroupFile, whole: bool) -> El {
     let opened = p.room.opened.get(&file.id);
     let under = match opened {
         None | Some(Opened::Reading) => None,
         Some(Opened::Failed) => Some(quiet(p, files::NOT_READ)),
         Some(Opened::Here(bytes)) => Some(content(p, file, bytes)),
     };
-    col().key(format!("crew-file-{}-all", file.id)).min_w(0.0).gap(6.0).items_end().child(chip(p, file, opened)).children(under)
+    col().key(format!("crew-file-{}-all", file.id)).min_w(0.0).gap(6.0).items_end().child(chip(p, file, opened, whole)).children(under)
 }
 
-fn chip(p: &Page, file: &GroupFile, opened: Option<&Opened>) -> El {
+fn chip(p: &Page, file: &GroupFile, opened: Option<&Opened>, whole: bool) -> El {
     let c = &p.t.colors;
     let size = format_size(file.size);
     let glyph = match opened {
         Some(Opened::Reading) => ui::Spinner::new().size(16.0).label("Opening the file").build(c.muted_foreground, false),
         _ => icon(&i::FILE_TEXT, 16.0).color(c.muted_foreground),
     };
+    let name = text(file.name.clone()).font(p.small(500.0)).color(c.foreground);
     let words = col()
         .min_w(0.0)
-        .child(text(file.name.clone()).font(p.small(500.0)).color(c.foreground).single_line().truncate())
+        .child(if whole { name.wrap_anywhere() } else { name.single_line().truncate() })
         .child(text(size.clone()).font(p.small(400.0)).color(c.muted_foreground).single_line());
     let (group, id) = (p.group.id.clone(), file.id.clone());
     let chip = row().key(format!("crew-file-{}", file.id)).role("button").label(format!("{}, {size}", file.name)).help(file.name.clone());

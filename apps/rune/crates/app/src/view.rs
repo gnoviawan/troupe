@@ -57,6 +57,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         layer.push(crate::window_caption::drawn(t));
     }
     let root = crate::screen_swap::land(s, ui::overlay::root(root, layer));
+    let root = crate::crew::unseen::watched(s, root);
     // Only while the command editor has focus: a window paste handler otherwise turns an
     // unclaimed Ctrl+V into a clipboard read (the browser's permission prompt).
     if s.session.terms.editor.has_focus.is_some() { root.on_paste(window_paste) } else { root }
@@ -163,6 +164,10 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     // and the native primary pointer).
     ui::pointer::sync_coarse(cx.touch_controls());
     ui::overlay::mobile_sheet::sync_safe_area_bottom(cx.safe_area()[2]);
+    // Whoever reads it answers for the keyboard: a browser then no longer moves the page so that the
+    // field in use is seen. So it is read only over a sheet that stands on the keyboard.
+    let writes = phone && WRITING_SHEETS.into_iter().any(|key| rune::memo::window_layout(key).is_some());
+    ui::overlay::mobile_sheet::sync_keyboard(if writes { cx.keyboard_inset() } else { 0.0 });
     s.session.chat.motion.observe(cx.is_reduced_motion());
     s.rail.drag.desktop.set(!phone);
     // A switch of a Crew page, of first run's step, or between Crew and Code shows the new page
@@ -349,6 +354,16 @@ const PHONE_FEET: [&str; 10] = [
     "crew-rule-sheet-dialog/footer",
     "crew-app-sheet-dialog/footer",
     "git-commit-box",
+];
+
+/// The sheets one writes in whose button stays under the form, so also over a phone's keyboard.
+const WRITING_SHEETS: [&str; 6] = [
+    "crew-group-form-sheet",
+    "crew-idea-edit-sheet",
+    "crew-hire-sheet",
+    "crew-look-sheet",
+    "crew-routine-sheet",
+    "crew-skill-sheet-sheet",
 ];
 
 /// The corner toasts sit in, `[right, bottom]`: the desktop clears the tool strip. Both shells rise
@@ -656,12 +671,11 @@ fn main_area(
     let main = if ui::workspace::swapped("shell-main", shown) { main.instant_changes() } else { main };
     let width = cx.layout_size("shell-main").map_or_else(|| main_width(s, cx), |[w, _]| w);
     if s.new_chat.quick.is_some() {
+        let named = || start.into_iter().chain(crate::crew::code_tabs::view_name(s, t)).collect();
+        let top = crate::crew::apart_over_code(s, t, caption)
+            .unwrap_or_else(|| shell::top_row(t, named(), shell::controls_inset(caption).into_iter().collect()));
         return main
-            .child(shell::top_row(
-                t,
-                start.into_iter().chain(crate::crew::code_tabs::view_name(s, t)).collect(),
-                shell::controls_inset(caption).into_iter().collect(),
-            ))
+            .child(top)
             .child(crate::crew::code_tabs::over_panes(s, t, width, layer).unwrap_or_else(|| quick_main(s, t, false)));
     }
     let shown = s.active_project().filter(|p| s.session.workspace.project() == Some(p.id.as_str()));

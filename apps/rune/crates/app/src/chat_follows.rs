@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 
 use client::cursor::Cursor;
+use client::link::Status;
 use client::ws::{Command, Output};
 
 use crate::State;
@@ -39,9 +40,19 @@ impl Computer {
     }
 }
 
+/// What a chat was missing. The host leaves the events out that it did not keep, so the last one it
+/// sends can be before the head.
+#[derive(Debug)]
+struct Replay {
+    head: u64,
+    left: u64,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Follows {
     here: Cursors,
+    /// What the host said it would send of each chat when it answered the subscribe over this link.
+    replays: BTreeMap<String, Replay>,
     /// The id the computer of this link gave when it signed the link in.
     signed_in_as: Option<String>,
     /// What was followed on the computers this window left through Troupe Connect. Their chats
@@ -54,13 +65,25 @@ impl Follows {
         self.here.contains_key(session_id)
     }
 
+    /// Whether all that the host had written in the chat came, over the link that is there now.
+    pub(crate) fn is_read(&self, session: &str) -> bool {
+        self.replays.get(session).zip(self.here.get(session)).is_some_and(|(replay, cursor)| replay.left == 0 || cursor.last_seq >= replay.head)
+    }
+
+    /// The log of `session` the client reads events from.
+    pub(crate) fn log_epoch(&self, session: &str) -> Option<&str> {
+        self.here.get(session)?.log_epoch.as_deref()
+    }
+
     /// Reads what a command to the client changes in its map.
     pub(crate) fn sent(&mut self, command: &Command) {
         match command {
             Command::Subscribe { session_id, cursor } => {
+                self.replays.remove(session_id);
                 self.here.insert(session_id.clone(), cursor.clone());
             }
             Command::Unsubscribe { session_id } => {
+                self.replays.remove(session_id);
                 self.here.remove(session_id);
             }
             _ => {}
@@ -70,6 +93,7 @@ impl Follows {
     /// Reads what an answer of the client says about its map.
     pub(crate) fn received(&mut self, output: &Output) {
         match output {
+            Output::Status(status) if *status != Status::Live => self.replays.clear(),
             Output::Authenticated(reply) => {
                 if let Some(host) = &reply.host {
                     self.signed_in_as = Some(host.id.clone());
@@ -78,15 +102,18 @@ impl Follows {
             Output::Subscribed(reply) => {
                 if let Some(cursor) = self.here.get_mut(&reply.session_id) {
                     cursor.log_epoch = Some(reply.log_epoch.clone());
+                    self.replays.insert(reply.session_id.clone(), Replay { head: reply.head_seq, left: reply.replayed });
                 }
             }
             Output::Snapshot(snapshot) => {
                 if let Some(cursor) = self.here.get_mut(&snapshot.session_id) {
                     cursor.log_epoch = Some(snapshot.log_epoch.clone());
                     cursor.last_seq = snapshot.watermark;
+                    self.replays.insert(snapshot.session_id.clone(), Replay { head: snapshot.watermark, left: 0 });
                 }
             }
             Output::Degraded { session_id } => {
+                self.replays.remove(session_id);
                 if let Some(cursor) = self.here.get_mut(session_id) {
                     *cursor = Cursor::default();
                 }
@@ -94,6 +121,7 @@ impl Follows {
             Output::Event(event) => self.applied(event.sid.as_deref(), event.seq),
             Output::RawEvent { sid, seq, .. } => self.applied(sid.as_deref(), *seq),
             Output::SessionLost { session_id, .. } => {
+                self.replays.remove(session_id);
                 self.here.remove(session_id);
             }
             _ => {}
@@ -101,8 +129,12 @@ impl Follows {
     }
 
     fn applied(&mut self, session_id: Option<&str>, seq: u64) {
-        if let Some(cursor) = session_id.and_then(|id| self.here.get_mut(id)) {
+        let Some(id) = session_id else { return };
+        if let Some(cursor) = self.here.get_mut(id) {
             cursor.last_seq = cursor.last_seq.max(seq);
+        }
+        if let Some(replay) = self.replays.get_mut(id) {
+            replay.left = replay.left.saturating_sub(1);
         }
     }
 
@@ -110,6 +142,7 @@ impl Follows {
     /// the return to this one, and the ones left on that computer come back. Says whether the
     /// computer stays the same.
     pub(crate) fn link_replaced(&mut self, old: &client::Config, new: &client::Config) -> bool {
+        self.replays.clear();
         let mut left = Computer::of(old);
         left.id = self.signed_in_as.clone().or(left.id);
         let next = Computer::of(new);

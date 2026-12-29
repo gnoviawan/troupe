@@ -106,6 +106,7 @@ impl State {
     pub(crate) fn wrote_in_chat(&mut self, session: &str) {
         if self.crew_chat_member(session).is_some() {
             self.crew_ui.talk.to_end = Some(session.to_owned());
+            self.crew_ui.rooms.looks.person_is_here();
         }
     }
 

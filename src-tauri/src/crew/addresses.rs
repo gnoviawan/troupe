@@ -30,7 +30,7 @@ pub(super) fn addresses(text: &str) -> BTreeSet<String> {
     found
 }
 
-/// Whether nobody sees `c`: it would only break an address in two.
+/// Whether nobody sees `c`. An AI reads it, and it breaks an address in two.
 pub(super) fn is_unseen(c: char) -> bool {
     matches!(
         c,

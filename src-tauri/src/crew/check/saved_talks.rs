@@ -15,7 +15,7 @@ use agent_client_protocol::schema::v1::ContentBlock;
 use serde_json::Value;
 use tokio::runtime::Handle;
 
-use super::known::KEEP_MS;
+use super::known::{on_phone, KEEP_MS};
 use crate::acp::session_persistence::SessionPersistence;
 use crate::acp::AcpManager;
 use crate::crew::follow_up::request_of;
@@ -109,6 +109,9 @@ fn read_chat(store: &CrewStore, saved: &SessionPersistence, chat: &str) -> u64 {
         if is_of_person(&prompt.payload) {
             let all = typed(&blocks(&prompt.payload["content"]));
             let is_from_phone = !prompt.payload["via"].is_null();
+            if is_from_phone && !on_phone::MAKES_KNOWN {
+                continue;
+            }
             let words = if is_from_phone {
                 without_names_line(&all)
             } else {
@@ -142,7 +145,11 @@ fn blocks(content: &Value) -> Vec<ContentBlock> {
 
 /// Answers how many messages it read.
 fn read_groups(store: &CrewStore, rooms: Option<&RoomsEngine>) -> usize {
-    let texts = rooms.map(|rooms| rooms.store().typed_texts(MAX_GROUP_MESSAGES));
+    let texts = |rooms: &RoomsEngine| {
+        let store = rooms.store();
+        store.typed_texts(MAX_GROUP_MESSAGES, on_phone::MAKES_KNOWN)
+    };
+    let texts = rooms.map(texts);
     let Some(Ok(texts)) = texts else {
         return 0;
     };

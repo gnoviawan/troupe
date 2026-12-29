@@ -6,6 +6,7 @@ use crate::changed::{Changed, changed};
 use crate::names::humanize;
 use crate::request_words::Verb;
 use crate::shown_files::RequestFile;
+use crate::talks::Talk;
 
 /// The host caps edited text at 8 KiB of UTF-8.
 pub const MAX_EDIT_BYTES: usize = 8192;
@@ -193,6 +194,9 @@ pub struct ApprovalRequest {
     /// The host's sentence for a file that was changed right after the yes.
     #[serde(default)]
     pub changed_after_yes: Option<String>,
+    /// The member would not ask if the person had seen what was written in Telegram in this talk.
+    #[serde(default)]
+    pub unseen: Option<Talk>,
     /// The rule that let it through without a person.
     #[serde(default)]
     pub rule_id: Option<String>,

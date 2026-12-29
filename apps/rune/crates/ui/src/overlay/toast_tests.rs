@@ -158,3 +158,38 @@ fn a_toast_works_over_a_dialog_and_leaves_it_as_it_is() {
     press(&mut rt, (20.0, 20.0));
     assert!(!rt.state.open, "beside it, the dialog closes as before");
 }
+
+/// The stack as the phone shell draws it, in the narrowest window.
+fn on_a_phone(s: &S, _: &mut Cx<S>) -> El {
+    let t = theme::tokens("termul", true);
+    let close = |id: u64| -> Box<dyn Fn(&mut S)> { Box::new(move |s: &mut S| s.toasts.dismiss(id)) };
+    let region = s.toasts.build_stacked_at(t, false, [INSET, INSET], close, |_| None, |_| None);
+    crate::overlay::root(col(), vec![region])
+}
+
+/// "Undo" was 28 high for the few seconds it is there, and the ✕ beside it as small.
+#[test]
+fn a_finger_reaches_the_buttons_of_a_phones_toast_and_its_words_are_whole() {
+    const WORDS: &str = "The skill of Mia was replaced by yours, for her next answer";
+    for buttons in [&["Undo"][..], &["Copy prompt"], &["Overwrite", "Reload"]] {
+        let mut toasts = Toasts::default();
+        let id = toasts.push(0.0, ToastKind::Success, WORDS, None);
+        if let [cancel, _] = buttons {
+            toasts.cancel(id, *cancel);
+        }
+        toasts.action(id, *buttons.last().expect("a button"));
+        let mut rt = Runtime::new(S { toasts, inset: None }, on_a_phone, (320.0, 640.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.frame(1.0);
+        let card = rect(&rt, "toast1");
+        assert!(card[0] >= 15.5 && card[0] + card[2] <= 304.5 && card[1] >= 320.0, "{buttons:?}: {card:?}");
+        let within = |r: [f32; 4]| r[0] >= card[0] - 0.5 && r[1] >= card[1] - 0.5 && r[0] + r[2] <= card[0] + card[2] + 0.5 && r[1] + r[3] <= card[1] + card[3] + 0.5;
+        let words = rt.elements().into_iter().find(|e| e.text.as_deref() == Some(WORDS)).expect("the words");
+        assert!(within(words.rect) && !words.text_cut && words.text_style.expect("a style").size >= 15.0, "{buttons:?}: {:?} in {card:?}", words.rect);
+        let action = rect(&rt, "action");
+        let close = rect(&rt, "close");
+        assert!(action[3] >= 44.0 && within(action), "{buttons:?}: {action:?} in {card:?}");
+        assert!(close[2] >= 44.0 && close[3] >= 44.0 && within(close), "{buttons:?}: {close:?} in {card:?}");
+        assert!(action[0] + action[2] <= close[0] + 0.5, "{buttons:?}: no press meant for one lands on the other");
+    }
+}

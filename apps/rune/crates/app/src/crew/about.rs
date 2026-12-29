@@ -42,34 +42,11 @@ use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::ThinBar as _;
-use ui::settings::{self, Heading, Layout};
+use ui::settings;
 use ui::type_::sans;
 
 use super::about_state::AboutTab;
 use super::page::Page;
-
-/// Build one split settings-style section: its title and note on the left at desktop width,
-/// its card or control on the right, stacked on the phone.
-pub(super) fn section(t: &Tokens, key: &str, title: &str, note: &str, content: Vec<El>) -> El {
-    section_meta(t, key, title, "", note, content)
-}
-
-/// [`section`] with a quiet count after the title, as the design's "Apps 3".
-pub(super) fn section_meta(t: &Tokens, key: &str, title: &str, meta: &str, note: &str, content: Vec<El>) -> El {
-    settings::section(
-        t,
-        key,
-        Heading {
-            title,
-            meta,
-            description: note,
-            ..Heading::default()
-        },
-        Layout::Split,
-        vec![],
-        content,
-    )
-}
 
 /// The member's home chat id: the live home chat first, then the host-recorded one.
 pub(super) fn member_chat_id(s: &State, m: &CrewMemberView) -> Option<String> {

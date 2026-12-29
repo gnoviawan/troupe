@@ -287,7 +287,7 @@ fn where_the_administrator_turned_it_off_only_the_end_is_left() {
 #[test]
 fn disconnect_asks_first_and_that_is_not_me_ends_it_at_once() {
     let mut rt = on(crew::phone_on_scene, DESKTOP);
-    assert!(says(&rt, "Lost your phone? Press Disconnect here."));
+    assert!(says(&rt, "Lost your phone? Press Disconnect here. Then look through your chats and skills."));
     tap_settled(&mut rt, "crew-your-phone-disconnect");
     assert!(calls(&rt.state, DISCONNECT).is_empty() && present(&rt, "crew-your-phone-ask-dialog"));
     assert!(rt.state.close_crew_sheet() && !rt.state.crew_ui.phone.asking, "Back answers no");

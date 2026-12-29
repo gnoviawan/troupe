@@ -224,3 +224,28 @@ fn a_needs_you_press_leaves_snapshots_and_waits_for_a_project_still_loading() {
     assert_eq!(s.session.chat.open_when_shown, Some(("p-a".into(), "chat-9".into())));
     assert_eq!(s.active_project().map(|p| p.id.as_str()), Some("p-a"));
 }
+
+/// Older clients mirrored the chats of an agent's own command line into the list.
+#[test]
+fn a_chat_that_another_program_started_is_in_no_list() {
+    let with_mirror = || {
+        let mut s = seeded(2, json!({}));
+        let mirror = json!({ "sessionId": "cli", "projectId": "p-a", "title": "CLI chat", "createdAt": 2000.0, "lastActivityAt": 2000.0, "discovered": true });
+        s.session.chats.list_mut().insert(0, serde_json::from_value(mirror).expect("a chat"));
+        s
+    };
+    let rt = runtime_with(with_mirror(), (1280.0, 800.0));
+    assert!(present(&rt, "rail-chat-chat-0") && !present(&rt, "rail-chat-cli"));
+    let project = rt.state.active_project().expect("a project");
+    let ids = |chats: Vec<std::borrow::Cow<'_, model::chats::Chat>>| chats.iter().map(|c| c.session_id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(rt.state.rail_project_chats(project)), ["chat-0", "chat-1"]);
+
+    let mut rt = runtime_with(with_mirror(), (390.0, 844.0));
+    rt.update_if(|s, _| {
+        s.overlays.open(crate::DRAWER);
+        true
+    });
+    rt.frame(0.2);
+    let shown = |words: &str| rt.elements().iter().any(|e| e.label.as_deref().is_some_and(|l| l.starts_with(words)));
+    assert!(shown("Chat 0, ") && !shown("CLI chat"));
+}

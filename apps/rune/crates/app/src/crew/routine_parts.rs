@@ -23,6 +23,13 @@ pub(super) fn missed_at(missed: Missed) -> Option<usize> {
     Missed::ALL.iter().position(|m| *m == missed)
 }
 
+/// The words of a routine's row, the same on Today, on Schedule and in About. A phone sets only a
+/// time or a count smaller.
+pub(super) fn row_words(words: String, phone: bool) -> El {
+    let (size, height) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
+    text(words).font(sans(size, 400.0, height))
+}
+
 /// A time or a day in the design's muted, tabular `tm`.
 pub(super) fn time(t: &Tokens, words: String, phone: bool) -> El {
     text(words)
@@ -97,21 +104,19 @@ pub(super) fn read_failed(t: &'static Tokens, key: &str, words: &str, phone: boo
         .min_h(if phone { 44.0 } else { 36.0 })
         .gap(8.0)
         .items_center()
-        .child(
-            text(words.to_owned())
-                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
-                .color(t.colors.muted_foreground)
-                .wrap()
-                .shrink()
-                .min_w(0.0)
-                // Words of two lines keep off the row under them.
-                .py(4.0),
-        )
+        // Words of two lines keep off the row under them.
+        .child(before_retry(row_words(words.to_owned(), phone).color(t.colors.muted_foreground), phone).py(4.0))
         .child(
             small(t, "Try again", ButtonVariant::Ghost, phone)
                 .key(format!("{key}-retry"))
                 .on_press(move |s: &mut State| retry(s)),
         )
+}
+
+/// The words before a "Try again", which stands at the edge of a phone whether they are short or long.
+pub(super) fn before_retry(words: El, phone: bool) -> El {
+    let words = words.wrap().shrink().min_w(0.0);
+    if phone { words.grow(1.0) } else { words }
 }
 
 /// What stops when a member leaves: how many routines, and the next thing that won't happen.

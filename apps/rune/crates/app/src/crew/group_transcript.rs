@@ -71,7 +71,7 @@ impl<'a> Page<'a> {
     }
 
     pub fn look(&self) -> Look {
-        Look { t: self.t, phone: self.phone }
+        Look::of(self.s, self.t, self.phone)
     }
 
     pub fn small(&self, weight: f32) -> rune::TextStyle {
@@ -229,13 +229,14 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         homes: OnceCell::new(),
     };
     let look = page.look();
+    let (top, bottom) = look.ends();
     let mut content = col()
         .key(ENTRIES)
         .w_full()
-        .max_w(talk::COLUMN)
+        .max_w(look.column())
         .gap(look.gap())
-        .pt(if phone { 14.0 } else { 24.0 })
-        .pb(24.0)
+        .pt(top)
+        .pb(bottom)
         .growth(rune::GrowthSpec::default())
         .children(room.room.has_more.then(|| earlier(&page)));
     let mut marks = Marks::of(s, look, &page.talk);
@@ -253,7 +254,12 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
             Some(new_at) => marks.lines(at as f64, new_at == Some(n)),
             None => marks.before(at as f64, said.map(|said| said as f64)),
         };
-        content = content.children(lines).child(drawn.key(key(item)));
+        let drawn = drawn.key(key(item));
+        let drawn = match item {
+            Item::Message(message) => super::unseen::message(s, drawn, &page.talk, &message.id),
+            _ => drawn,
+        };
+        content = content.children(lines).child(drawn);
     }
     let strays: Vec<&ApprovalRequest> = s.stray_requests(group).filter(|r| s.crew_turn_shows(r)).collect();
     let waiting: Vec<_> = s.stray_chats(&group.id).collect();
@@ -286,7 +292,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .h_full()
         .min_h(0.0)
         .items_center()
-        .px(if phone { 16.0 } else { 24.0 })
+        .px(look.side())
         .scroll(rune::ScrollSpec { stick_bottom: true })
         // What is read stays put when something above it grows or arrives.
         .scroll_anchor()
@@ -298,7 +304,9 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .child(content)
         .thin_bar(t);
     let jump = s.session.chat.reader.is_away(&session).then(|| ui::chat::latest::scroll_to_latest::<State>(t, &session, 0));
-    let out = el().key("crew-group-transcript").w_full().grow(1.0).min_h(0.0).child(list).children(jump);
+    let edges = look.code.then(|| ui::chat::edges(t)).into_iter().flatten();
+    let out = super::unseen::stands(el(), &session);
+    let out = out.key("crew-group-transcript").w_full().grow(1.0).min_h(0.0).child(list).children(edges).children(jump);
     if !s.crew_ui.rooms.reads.is_opening(&group.id) {
         return out;
     }
@@ -313,7 +321,8 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
 /// The way to the page before this one, for a transcript too short to scroll and a read that failed.
 fn earlier(p: &Page) -> El {
     let id = p.group.id.clone();
-    let out = row().key("crew-group-earlier").no_scroll_anchor().w_full().justify_center().min_h(if p.phone { 44.0 } else { 28.0 }).items_center();
+    let room = p.look().room();
+    let out = row().key("crew-group-earlier").no_scroll_anchor().w_full().justify_center().min_h(if p.phone { 44.0 } else { 28.0 } + 2.0 * room).items_center();
     if p.room.reading_older() {
         return out.child(ui::Spinner::new().size(14.0).label("Loading earlier messages").build(p.t.colors.muted_foreground, false));
     }
@@ -328,18 +337,15 @@ fn earlier(p: &Page) -> El {
     )
 }
 
-/// The turn with the last answer there is, once nobody works any more, or the one that is still
-/// being written and will be that.
+/// The turn with the last answer there is, once nobody works any more, or the one that runs and
+/// will be that, also before its first word.
 pub(super) fn last_answer(room: &GroupRoom) -> Option<String> {
     let turns = || room.room.turns();
-    let writing = |turn: &Turn| room.room.writing(turn).is_some();
+    let works = |turn: &Turn| turn.state == TurnState::Running || room.room.writing(turn).is_some();
     let is_busy = turns().any(|turn| turn.state == TurnState::Running);
-    if turns().any(|turn| turn.state == TurnState::Running && !writing(turn)) {
-        return None;
-    }
-    let answers = turns().filter(|turn| turn.said().is_some() || writing(turn));
+    let answers = turns().filter(|turn| turn.said().is_some() || works(turn));
     let last = answers.max_by_key(|turn| turn.started_at.unwrap_or(turn.created_at));
-    last.filter(|turn| !is_busy || writing(turn)).map(|turn| turn.id.clone())
+    last.filter(|turn| !is_busy || works(turn)).map(|turn| turn.id.clone())
 }
 
 fn empty(p: &Page) -> El {
@@ -362,35 +368,12 @@ fn written(p: &Page, message: &Message) -> El {
     let has_words = !message.text.trim().is_empty();
     let files = super::group_file_view::files(p, message);
     let body = (has_words || files.is_none()).then(|| {
-        if via.is_some() && model::crew_via::quotes(&message.text) {
-            quoting(p, message, &named)
-        } else {
-            plain(p, message, &named)
-        }
+        let draws = if message.via.is_some() { super::written::elsewhere } else { super::written::plain };
+        draws(p.s, p.look(), &message.text, &named)
     });
     let own = p.said(&message.id, &message.text);
     let copy = (!p.phone && has_words).then(|| talk::copy(p.s, p.look(), own));
-    talk::held(p.look(), talk::written(p.look(), talk::COLUMN, via, files, copy, body), own, false)
-}
-
-/// A message with somebody else's words in it. Those read as a quote, so it is drawn as Markdown.
-fn quoting(p: &Page, message: &Message, named: &[&CrewMemberView]) -> El {
-    let words = model::crew_via::as_written(&crew_mentions::linked(&message.text, named));
-    col().w_full().child(p.prose("", &message.id, &words, false))
-}
-
-fn plain(p: &Page, message: &Message, named: &[&CrewMemberView]) -> El {
-    let (shown, names) = crew_mentions::shown(&message.text, named);
-    let style = ui::mention_pill(p.t);
-    let bold: Vec<rune::Span> = names.iter().map(|(at, _)| rune::Span::new(at.start, at.end).weight(600.0)).collect();
-    let mut body = text(shown).font(p.look().prose()).color(p.t.colors.foreground).wrap_anywhere().spans(bold);
-    for (at, member) in names {
-        body = match portrait(p.s, member) {
-            Some(face) => body.pill_with_image(at, style, face),
-            None => body.pill(at, style),
-        };
-    }
-    body
+    talk::held(p.look(), talk::written(p.look(), via, files, copy, body), own, false)
 }
 
 /// "Raka asked Bima · Bima asked Raka": the hand-offs a limit ended, as one line that opens.
@@ -424,32 +407,23 @@ fn chain(p: &Page, cap: &Turn, turns: &[&Turn], open: bool) -> El {
         );
     }
     let (group, cap) = (p.group.id.clone(), cap.id.clone());
-    line.on_press(move |s: &mut State| {
+    let line = line.on_press(move |s: &mut State| {
         let open = &mut s.crew_ui.rooms.group_mut(&group).open_chains;
         if !open.remove(&cap) {
             open.insert(cap.clone());
         }
-    })
+    });
+    let look = p.look();
+    if look.code { col().w_full().py(look.room()).child(line.key("chain")) } else { line }
 }
 
 /// A request whose turn this page does not have: it still waits for the person, so it shows last.
 fn stray(p: &Page, request: &ApprovalRequest) -> El {
     let name = p.s.crew_approval_name(request);
     let id = request.member_id.as_deref().unwrap_or_default();
-    row()
-        .key(format!("crew-group-stray-{}", request.request_id))
-        .w_full()
-        .gap(12.0)
-        .items_start()
-        .child(p.face(id, &name, 28.0))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(10.0)
-                .child(text(name).font(p.small(500.0)).color(p.t.colors.foreground))
-                .child(super::approval_card::turn_card(p.s, p.t, request, p.phone, &p.talk)),
-        )
+    let face = p.face(id, &name, p.look().face());
+    let card = super::approval_card::turn_card(p.s, p.t, request, p.phone, &p.talk);
+    talk::waits(p.look(), face, name, p.look().docked(&request.request_id, card)).key(format!("crew-group-stray-{}", request.request_id))
 }
 
 impl State {

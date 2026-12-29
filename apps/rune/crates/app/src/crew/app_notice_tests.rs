@@ -102,7 +102,7 @@ fn only_an_app_of_this_teammate_in_their_own_chat_is_told() {
 fn a_step_has_the_picture_of_an_app_the_teammate_has() {
     let mut s = State::default();
     member_detailed_apps_scene(&mut s);
-    let look = Look { t: theme::tokens("termul", true), phone: false };
+    let look = Look::new(theme::tokens("termul", true), false);
     let pictured = |s: &State| -> Vec<bool> {
         let mia = s.crew.members.iter().find(|m| m.id == "mia").expect("Mia");
         s.session.chat.acp.tool_calls[CHAT].iter().map(|tool| step_tile(s, look, mia, tool).is_some()).collect()

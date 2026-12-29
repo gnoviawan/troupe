@@ -12,8 +12,9 @@ use ui::overlay::{Dialog, FieldMenu, Menu, MenuItem, MobileSheet};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Textarea};
 
+use super::form_rows::phone_form;
 use super::initiative::{Answer, Doing, Edit, IDEAS, Said};
-use super::routine_parts::time;
+use super::routine_parts::{before_retry, row_words, time};
 use super::today_routines::{self, button, under};
 use super::{local_time, member_view};
 use crate::State;
@@ -406,41 +407,35 @@ fn dialog(
         });
     let hint = over.then(|| line("This is too long. Make it shorter to start.".to_owned(), c.destructive).role("alert"));
     let error = ui.errors.get(&edit.idea).map(|why| line(why.clone(), c.destructive).role("alert").key("crew-idea-edit-error"));
-    let note = line(format!("{} gets the first line and your words as your next message", m.name), c.muted_foreground);
+    let note = line(format!("{} gets this line and your words as one message.", m.name), c.muted_foreground);
     // The host puts this line before the words, whatever they are changed to.
     let title = line(idea.first_line(), c.foreground).key("crew-idea-edit-title");
-    let height = if touch { 44.0 } else { 36.0 };
+    let (height, size) = if touch { (44.0, ButtonSize::Touch) } else { (36.0, ButtonSize::Default) };
     let cancel = Button::new(if starting { "Close" } else { "Cancel" })
         .variant(ButtonVariant::Secondary)
+        .size(size)
         .build(t)
         .key("crew-idea-edit-cancel")
         .min_h(height)
         .on_press(close);
     let start = Button::new(if starting { "Starting…" } else { "Start" })
+        .size(size)
         .disabled(starting || over || bytes == 0 || s.ideas_locked())
         .build(t)
         .key("crew-idea-edit-start")
         .min_h(height)
         .on_press(|s: &mut State| s.submit_idea_edit());
-    let body = [Some(note), Some(title), Some(field), hint, error].into_iter().flatten();
+    let body = vec![note, title, field];
+    let wrong = hint.into_iter().chain(error);
     match phone {
-        Some(window) => MobileSheet::new(DIALOG, DIALOG_TITLE)
-            .open(true)
-            .child(
-                col()
-                    .w_full()
-                    .gap(16.0)
-                    .px(16.0)
-                    .pb(16.0)
-                    .children(body)
-                    .child(row().key("crew-idea-edit-foot").w_full().gap(8.0).justify_end().child(cancel).child(start)),
-            )
-            .on_close(close)
-            .build(t, window, layer),
+        Some(window) => {
+            let foot = wrong.chain([start.w_full()]).collect();
+            phone_form(t, DIALOG, DIALOG_TITLE, window, body, foot, close, layer);
+        }
         None => {
             let title = text(DIALOG_TITLE).font(sans(14.0, 500.0, 20.0)).color(c.foreground).role("heading");
             let mut dialog = Dialog::new(DIALOG, DIALOG_TITLE).width(480.0).header(title);
-            for part in body {
+            for part in body.into_iter().chain(wrong) {
                 dialog = dialog.child(part);
             }
             dialog.footer(cancel).footer(start).open(true).on_close(close).build(t, layer);
@@ -461,12 +456,7 @@ pub(super) fn looking_around(s: &State, t: &'static Tokens, phone: bool) -> Opti
     let rows: Vec<El> = match &list.status {
         Status::Error(_) => {
             let retry = button(t, "crew-looking-retry", "Try again", phone).on_press(|s: &mut State| s.retry_initiative());
-            let words = text("Could not read your crew's ideas.")
-                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
-                .color(c.muted_foreground)
-                .wrap()
-                .shrink()
-                .min_w(0.0);
+            let words = before_retry(row_words("Could not read your crew's ideas.".to_owned(), phone).color(c.muted_foreground), phone);
             let out = row().key("crew-looking-failed").role("status").w_full().min_h(if phone { 44.0 } else { 36.0 });
             vec![out.gap(8.0).items_center().child(words).child(retry)]
         }

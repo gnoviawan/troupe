@@ -103,7 +103,7 @@ pub(super) fn folds(s: &State, session: &str) -> Option<Folds<State>> {
     let (chat, name) = (session.to_owned(), member.name.clone());
     let line = move |s: &State, t: &'static Tokens, id: &str, active: bool, phone: bool| {
         let Some((words, group, group_name)) = lines.get(id) else { return el() };
-        let look = Look { t, phone };
+        let look = Look::new(t, phone);
         // The work itself is in the group: here only that it goes on, as in Crew.
         let works = active.then(|| {
             let since = doing::in_chat(s, &chat, None).and_then(|now| now.since);

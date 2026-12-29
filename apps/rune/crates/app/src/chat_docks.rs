@@ -15,6 +15,8 @@ use crate::crew::Ask;
 
 /// The gap between a waiting card and what is under it.
 const CARD_GAP: f32 = 14.0;
+/// Between the bottom of a chat and what is above it, and the window's edge.
+pub(crate) const EDGES: (f32, f32) = (12.0, 24.0);
 /// How wide a conversation with a teammate is in Crew.
 pub(crate) const MEMBER_COLUMN: f32 = 680.0;
 
@@ -52,9 +54,9 @@ pub(crate) fn bottom(s: &State, t: &'static Tokens, session_id: &str, place: Pla
     let (stack, edge) = if s.crew_member_for_chat(session_id).is_some() {
         (stack.max_w(MEMBER_COLUMN).self_center(), if phone { 12.0 } else { 18.0 })
     } else {
-        (stack, 24.0)
+        (stack, EDGES.1)
     };
-    gutter(format!("{name}-{session_id}"), phone, narrow, 12.0, edge, stack).shrink().min_h(0.0)
+    gutter(format!("{name}-{session_id}"), phone, narrow, EDGES.0, edge, stack).shrink().min_h(0.0)
 }
 
 /// What a chat has at its bottom, as wide as its column.

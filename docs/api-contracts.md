@@ -648,6 +648,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_group_file` | idempotent | Write access; `{groupId, fileId, name, mimeType, size, offset, data}` keeps one part of a file for a message that is still to be sent and returns `{received, file?}`. See [Files in a group](#files-in-a-group). |
 | `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions, files?}` posts a person's message and returns `{entries}`: the message and the turns it began. |
 | `crew_group_mark_read` | idempotent | View access; `{groupId, rev}` says that a person has read the group up to `rev` and returns `{groupId, readRev}`, the mark as it stands. See [Reading a group](#reading-a-group). |
+| `crew_talk_seen` | idempotent | Write access and a device that may approve; `{memberId, rev}` or `{groupId, rev}` says that a person looked at one of the talks in `unseen` of the `groups` scope and returns `{seen}`. See [What was written there and not seen here](#what-was-written-there-and-not-seen-here) |
 | `crew_message_take_back` | idempotent | Write access; `{groupId, messageId}` takes a person's message out of the group while no member has read it and returns `{takenBack, readBy}`. See [Taking a message back](#taking-a-message-back). |
 | `crew_turn_stop` | idempotent | Write access; exactly one of `{turnId}` and `{requestId}`; returns `{stopped}`, how many turns were still open. |
 | `crew_turn_retry` | command | Write access and `command_id`; `{turnId}` of a `failed` or `stopped` turn queues the same work again and returns `{turn}`. |
@@ -806,7 +807,7 @@ A session log event has one of three delivery tiers (`tier_of` in `src-tauri/src
 | `acp:session_closed` | session | Session log event (reliable). `reason` is `killed`, `reaped`, `crashed` or `closed`. |
 | `acp:session_info_update` | session | Session log event (reliable). Carries the agent-supplied title and metadata. |
 | `acp:user_prompt` | session | Session log event (reliable). Host-authored record of an accepted prompt, `{agentId, sessionId, turnId, content, origin?, via?, knows?}`. `origin` says what the host sent a crew member's turn for, see [What a turn is for](#what-a-turn-is-for). `via` says that the person wrote it in a messenger, see [What reaches the crew](#what-reaches-the-crew). `knows` says what the turn told the member of its work in other chats, see [What a member knows from its other chats](#what-a-member-knows-from-its-other-chats). |
-| `acp:user_steer` | session | Session log event (reliable). Host-authored record of input the agent took into its running turn (`steer_prompt`), `{agentId, sessionId, turnId, steerId, content}`. Opens no turn. |
+| `acp:user_steer` | session | Session log event (reliable). Host-authored record of input the agent took into its running turn (`steer_prompt`), `{agentId, sessionId, turnId, steerId, content, via?}`. Opens no turn. With `via: "telegram"` it is what a person typed there into a question of that turn, and `steerId` is `answer-<questionId>`. |
 | `acp:message_chunk` | session | Session log event (lossy). One streamed message or thought chunk. |
 | `acp:tool_call` | session | Session log event (reliable). A tool call the agent started. |
 | `acp:tool_call_update` | session | Session log event (lossy). An update to an in-flight tool call. |
@@ -1195,7 +1196,7 @@ A skill says how the user wants a kind of work done: a name, when it is used, up
 - **Refusals** are `not_found` for a skill, offer or change that is not there, else `VALIDATION_ERROR` or `REVISION_CONFLICT` with `err.details` as `CrewSkillRefused`: `{reason, field?, skillId?, current?}`. `field` is one of `name`, `when`, `steps` and `lookOut`. `changedSince` and `offerClosed` are the two conflicts.
 - **Unknown words:** a client reads a `kind`, `why` or `reason` it does not know as one it cannot name, and an unknown `state` of an offer as closed.
 - **Changes:** a member has its newest 100. The newest 20 carry their lines and can be undone; the older ones say only what happened. `canUndo` is false when the skill was changed since, and when there is no room to put it back.
-- **Offers** are what a member suggests. `why` is why it was not saved at once, the first of these that is true: `privateGroup` (in a group that keeps to itself, it changes a skill that counts elsewhere too), `newAddress` (a web or mail address, or a long number, that is neither in the user's message nor in the skill), `yourLine` (it takes away or changes a line of the user's), `afterUndo` (the user took back a change of this, or said no twice in a row), `ownIdea`, `tooManyOn` (20 are on) and `secondToday` (a second new one in one chat within a day). An offer without `because` is always the member's own idea, whatever its `why`. One that is kept, refused or gone stays in the list for 30 days, so a chat can say what became of it. An open one is `gone` as soon as its skill is changed or deleted. A closed one has its words in `text`, and no `added` and `removed`. `strange` has those of `added` whose address or number is new, whatever `why` says, so an app can warn at the line; it is absent when there are none, once the offer is closed, and from an older host.
+- **Offers** are what a member suggests. `why` is why it was not saved at once, the first of these that is true: `privateGroup` (in a group that keeps to itself, it changes a skill that counts elsewhere too), `fromPhone` (the user wrote it in a messenger), `unseenWords` (the member knows of words from a messenger that nobody has seen in Troupe), `newAddress` (a web or mail address, or a long number, that is neither in the user's message nor in the skill), `yourLine` (it takes away or changes a line of the user's), `afterUndo` (the user took back a change of this, or said no twice in a row), `ownIdea`, `tooManyOn` (20 are on) and `secondToday` (a second new one in one chat within a day). An offer without `because` is always the member's own idea, whatever its `why`. One that is kept, refused or gone stays in the list for 30 days, so a chat can say what became of it. An open one is `gone` as soon as its skill is changed or deleted. A closed one has its words in `text`, and no `added` and `removed`. `strange` has those of `added` whose address or number is new, whatever `why` says, so an app can warn at the line; it is absent when there are none, once the offer is closed, and from an older host.
 - **`onlyIn`** names the group in which a skill was learned, while that group keeps to itself: the skill counts there and nowhere else. It follows the switch of the group, in both directions. When the group is deleted the skill goes off and keeps `onlyIn`, and `on: true` is refused as `groupIsGone`. `crew_skill_set` with `everywhere: true` ends all that.
 - **Files:** the record is `crew-skills/<member-id>.json` in the data dir. `skills/<name>/SKILL.md` in the home of the member is a copy to read, in the open format for skills, and changing it changes nothing. The host compares the files when it starts, when somebody begins to watch, and when a skill is read. `fileChanged` then stays until `crew_skill_file` answers it, with the `fileHash` that `crew_skill_get` gave, and the host does not write that file meanwhile. A file that is missing is written again.
 - A record that cannot be read is kept beside the new one as a `.bak` file, and the skills are made anew from the files: off, with `fileChanged`, and without their history. The file of a skill that counts only in a group names that group (`metadata`, `troupe-only-in`), so `onlyIn` outlives the record. A record of a newer Troupe is not touched, and neither is one that cannot be opened: the member then has `readOnly: true` and no `skills` in the list, and each change is refused as `CREW_READ_ONLY`.
@@ -1218,7 +1219,7 @@ A skill with `onlyIn` is not given at all: the whole request is a `VALIDATION_ER
 **What the member does.** The host tools `crew_skill_read` and `crew_skill_save` are only offered to a session that runs in a member's home, and not to its sub-agents: the host starts its MCP server there with `TERMUL_PLAN_MEMBER=1`. Both work only while the member answers in the chat that calls, and only when it is the one chat of that agent at work.
 
 - `crew_skill_read {skill?}` answers with the skill whole, in a `<troupe-skill name base>` block, or without a name with the list. Opening one counts in `uses`, `lastUsedAt` and `lastUses`, once for each answer.
-- `crew_skill_save {skill?, base?, name, when, steps, lookOut?, because?, otherWork?}` answers `saved`, or `waits for the user's yes; go on without it`. A change names the `skill` and the `base` that reading it gave.
+- `crew_skill_save {skill?, base?, name, when, steps, lookOut?, because?, otherWork?}` answers `saved`, or `waits for the user's yes at a screen of Troupe; go on without it`. A change names the `skill` and the `base` that reading it gave.
 - **The proof.** It is saved at once only when `because` stands word for word in what the person typed for the answer that is being given: the message, what was written while the member worked or typed into a question it asked with `ask_user` (a picked answer is the member's words), or the message in the group that it answers. It has at least two words; case, white space and the kind of quotation mark do not count. The host compares; it does not ask the member. After an account limit the words go on to the turn that continues the answer. The text of a routine, an idea, a hand-off, a draft or a note of the host is no proof, and neither is a line the person quotes or the name of a file, a chat, a note, a canvas or a skill the person only picked. What is kept, and what the person reads, is the whole sentence the words stand in, at most 240 characters of it. A `because` that is not found is left out, and the skill is then the member's own idea.
 - **At most one** save or offer for each message. Of its own ideas one can wait at a time, and one a day in each chat; what the user refused, or a change the user took back, is not suggested again for 30 days. After two noes in a row everything the member learns waits for the user for 30 days, or until the next yes.
 - **A refusal** is an error with `{code, message}` as its text. `code` is one of `not_a_member_chat`, `no_turn`, `one_per_message`, `learning_off`, `no_such_skill`, `switched_off`, `one_is_there`, `choose_another_name`, `changed_meanwhile` (the message has the skill as it is now), `nothing_new`, `not_now`, `full`, `missing`, `too_long`, `too_many`, `not_one_line`, `may_hold_secret`, `not_readable`, `not_saved` and `internal`. Only the code goes into a log. A skill that does not count in this chat is `no_such_skill`.
@@ -2446,10 +2447,13 @@ replacement delta:
       "unread": false, "readRev": 6, "saidRev": 5
     }
   ],
-  "handoffsRev": 0
+  "handoffsRev": 0,
+  "unseen": []
 }
 ```
 
+`unseen` are the talks with words from the messenger that nobody has seen in Troupe, see
+[What was written there and not seen here](#what-was-written-there-and-not-seen-here).
 `handoffsRev` is another number after a hand-off or a reached limit was stored or changed;
 read `crew_handoffs` again then. A burst of changes is one delta, at most one every 500 ms.
 
@@ -2828,6 +2832,8 @@ A person can write with the crew from Telegram on the phone. The host reads ther
 
 Under the policy `off` the host does not read there (`turned_off`). Under `view-only` nothing that is written there reaches the crew.
 
+The host keeps its records of the messenger in `crew-messenger.sqlite`. The file is made when somebody connects for the first time; until then the state is `none`, `crew_messenger_disconnect` succeeds and `crew_messenger_set` answers `CREW_MESSENGER_NOT_CONNECTED`.
+
 The key is in no answer, error or log line, and no error or log line holds a name or what somebody wrote. Somebody else who writes to the contact gets no answer and is not kept or counted.
 
 #### What reaches the crew
@@ -2845,9 +2851,28 @@ A group that keeps to itself takes nothing from there.
 - **It is an ordinary turn of the chat**, with the text as the person wrote it. Its `user_prompt` and the user message of `get_session_payload` have `via: "telegram"`, and so has the entry of a message to a group.
 - **It asks first**, whatever the teammate or the group is set to, in the work it hands on and in a job that begins or changes with it too. A saved rule counts, but none for a command. A teammate whose AI cannot ask first takes no work from there.
 - **Only what the person typed proves anything** (what a member learns, what starts a job). What they forwarded or quoted, or another program put in for them, stands in the text with `> ` before each line.
+- **An address typed there stays new**, in a message and in an answer to a question. For that answer the host knows whom the person named, so it still says when something goes elsewhere. But the address gets a finding ("New here: … You wrote it in Telegram."), and is not among [the addresses Troupe knows](#the-addresses-troupe-knows) before a yes to it in Troupe.
 - **Once.** The turn id is made of the contact and the number of the message, so the same message never begins two turns. That holds also after a week without news, when the messenger may count from another number: the host then asks for all there is, and leaves out what it had. A message that waited goes on after a restart; a turn that was cut off does not, and the person is told.
 - **One at a time.** What comes while the teammate works is one turn after that, a paragraph for each message. What waited for a day is given up, and the person is told.
 - **Files** up to 10 MB lie in `phone/` of the teammate's home folder.
+
+#### What was written there and not seen here
+
+Whoever has the phone and not the computer could leave an order there for later work, which nobody there asks about. So words from the messenger are unseen until a person looked at them in Troupe. Work knows which unseen words it was told, and while one of them is still unseen it asks first, whatever the member or its group is set to: a routine, a round of a job, a turn of a group, one the person types. As in a turn from there a rule counts, but none for a command.
+
+- **Which words:** a message, and an answer that the person typed there into a question. An answer that was offered and pressed is no new text. A typed answer is noted before the agent gets it. When it cannot be noted it does not count, and the person is told so there.
+- **Who:** the member the words were for, each member that begins a turn in the group they stand in, and each member that is handed work by one of these or gets an answer back from one, over any number of hands.
+- **When:** it is judged at each request. A look has work that runs go on without asking, and words that come in the middle of a turn have it ask from then on. Two things stay to the end of the work: work that began in the messenger asks, and an agent that takes its permissions only at the start of a turn keeps those it began with. A request that waits already stays.
+- **Which are unseen:** `unseen` in the `groups` scope of the `crew` watch lists the talks, `{memberId, rev, messages}` for a member's own chat, whichever that is now, and `{groupId, rev, messages}`. `messages` are those that nobody has seen up to `rev`, the oldest first: the id of the entry in a group, `turn:<turnId>` or `steer:answer-<questionId>` in a member's own chat, also when it stands in a chat from before the member went on with another AI. A long list comes in parts, each with the `rev` of its last message, and the next part follows the look at this one. An older host leaves `messages` out.
+- **A look:** `crew_talk_seen` with `{memberId, rev}` or `{groupId, rev}` ends it for all who were told of these words. It answers `{"seen": true}` when nothing unseen is left in the talk, else `false`. More words give the talk a higher `rev`, and a request with an older one leaves those that came after it unseen. A client sends it only when a person did something in its window after the talk was listed with that `rev`, and had the beginning and the end of each of these messages in view, at once or one after the other. `mark_chat_read` and `crew_group_mark_read` go out from a window with nobody there, so they do not count, and neither does what the messenger or the host marks as read. A client draws all the words of such a message and hides none, for example a comment in Markdown. The host never takes a part of a `user_prompt` with a `via` for a frame of Troupe, such as a hand-over, and takes out the signs nobody can see before a message is stored. A device that may not approve gets the refusal it gets for an answer.
+- **It stays** over a restart, and after the messenger is disconnected. It goes with the member that is let go and with the group that is deleted. A message that never became a turn leaves nothing in a member's own chat. When the host cannot read which words are unseen, the member asks.
+- **Nothing else changes:** such a turn is not from the messenger. What is told there, and whose answers go there, stays as it is.
+- `unseen` of an `ApprovalRequest` (`{memberId}` or `{groupId}`) is there when the member would have done it without asking after a look at that talk, and at no other time.
+- **Skills:** a skill, or a change of one, waits for a yes in Troupe when it comes up in a turn from the messenger or after an answer that was typed there (`why: "fromPhone"`), and while its member knows of unseen words (`why: "unseenWords"`).
+
+```json
+{ "id": "req-2", "type": "crew_talk_seen", "payload": { "memberId": "mia", "rev": 41 } }
+```
 
 #### What goes back to the phone
 
@@ -2874,8 +2899,9 @@ While `tells` is on, three things come that nobody asked for there: a job that i
 
 What the crew asks the person comes there as a message, with buttons as far as these rules allow. They count when the message is made, and again at the press or the typed answer. Where one does not allow it, the message says "To say yes, open Troupe." or "To answer, open Troupe.".
 
-- **A question** has its answers as buttons, and takes the person's next words, only when the work asks before it acts anyway: the teammate or the place asks first, or the work was begun from the messenger. One with signs in it that nobody sees has none.
-- **A yes to a message that is to be sent** stands there only when all of it can be read there. It has to say who gets it, by a name or an address: the id of a channel, a talk or a message is neither, and then the message says "Troupe can't see who gets this.". Nothing may go along: no file, no path or address of one, and no id of something that was uploaded.
+- **A question** has its answers as buttons, and takes the person's next words, only when the work asks before it acts anyway: the teammate or the place asks first, or the work was begun from the messenger. In work that was not begun there it has none either while the teammate has a rule that is on and can match a command, whatever its label says. One with signs in it that nobody sees has none.
+- **A yes to a message that is to be sent** stands there only when all of it can be read there. It has to say who gets it, by a name or an address: the id of a channel, a talk or a message is neither, nor is `user_id`, the mailbox it goes from, and then the message says "Troupe can't see who gets this.". It says so also when a name stands beside the id of a channel, a chat, a conversation or a group. No other id may be in the call: no field whose name ends in "id", "key", "ref" or "uuid", no number, and no text that is no word, such as "U1234567890", at any depth. Let through are the thread and the message that is answered (`thread_id`, `in_reply_to`, `references`, `reply_to…`, and `message_id` when the name of the tool says "reply") and `user_id: "me"`. Numbers and signs in the words of the message, its subject or its title are none. Nothing may go along: no file, no path or address of one, and no id of something that was uploaded.
+- **No yes stands under words that could be taken for Troupe's.** Every name of a field, at any depth, is made of ASCII letters, digits, spaces, `_`, `-` and `.`, and neither such a name nor the title of the request nor the name of its app or tool has "Troupe" in it, also not in letters that look like it.
 - **A change of a file** never has a yes there. Of the file only the name and the number of lines that change leave the computer, not the text and not the folder. Every other request goes there whole, also a command, which never has a yes there either.
 
 ### Devices that may not approve
@@ -3191,7 +3217,8 @@ agent gets its answer, and without it the user is asked. A request that offers n
 `toolName`, nullable `mcpServer`, ACP `options`, `preview`, nullable `draft`,
 optional `before` and `alsoChanged` (the earlier draft, see below),
 nullable `alwaysAsks`, optional `ruleId` (the rule that allowed an `auto_allowed` one; absent when
-the member's own setting did, and from older hosts), `state`, and nullable
+the member's own setting did, and from older hosts), optional `unseen` (the talk with words from the
+messenger that it waits for a look at), `state`, and nullable
 `answer`, and optional `resolvedAt` (expiry/answer ordering time). State is `pending | answered | expired | auto_allowed`. Answer is
 `{optionId: string|null, at, deviceId: string|null, deviceName: string|null,
 edited: boolean, checkAt?: number, followUp?: "queued" | "delivered" | "not_delivered"}`; `checkAt`
@@ -3625,7 +3652,8 @@ you said yes. Check the post."). The host knows that until it stops.
 #### The addresses Troupe knows
 
 A new address is one of the things that get a request `findings`. An address is known
-after the user wrote it, or after they allowed something to it. `crew_addresses` lists
+after the user wrote it in Troupe, or after they allowed something to it. One that they
+typed in a messenger is not. `crew_addresses` lists
 those of which the host has the text. It does not have it of a phone number or an
 account the user only typed, which can be a code, nor of anything that looks like a
 secret, so these are neither listed nor counted.

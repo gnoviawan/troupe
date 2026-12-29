@@ -19,7 +19,6 @@ use super::rooms::Act;
 use super::talk::{self, NameLine};
 use crate::State;
 
-pub(super) const FACE: f32 = 28.0;
 const WRITING: &str = "· writing…";
 
 pub(super) fn view(p: &Page, turn: &Turn) -> El {
@@ -41,7 +40,10 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     let empty = parts.len() == before && !super::works_group::on_card(p, turn);
     // One at a time, as in a chat: the next takes its place, so no answer moves another card.
     let requests = p.s.turn_requests(turn).filter(|r| !r.is_pending() || p.s.crew_turn_shows(r));
-    let requests = requests.map(|r| super::approval_card::turn_card(p.s, p.t, r, p.phone, &p.talk));
+    let requests = requests.map(|r| {
+        let card = super::approval_card::turn_card(p.s, p.t, r, p.phone, &p.talk);
+        if r.is_pending() { p.look().docked(&r.request_id, card) } else { card }
+    });
     parts.extend(requests);
     if let Some(asks) = p.s.turn_question(turn) {
         parts.push(question(p, turn, asks));
@@ -57,10 +59,17 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     let noted = super::remembered::in_group(p, turn);
     let went_on = matches!(turn.state, TurnState::Failed | TurnState::Stopped) || limit.is_some() || noted.is_some();
     let words_last = parts.len() == words_end && !went_on;
-    if parts.is_empty() && (turn.open() || ends) {
-        return waiting(p, turn);
+    let nothing = parts.is_empty() && (turn.open() || ends);
+    // Copy between the words and what stands under them would part the two. A long press has it too.
+    let is_last = words_last && p.last.as_ref() == Some(&turn.id);
+    if nothing && !p.look().code {
+        let waits = waiting(p, turn);
+        // The room for Copy, with the gap over it.
+        return if is_last { waits.pb(10.0 + talk::COPY_PHONE) } else { waits };
     }
     match turn.state {
+        // In Code the face and the name stand over it, where they stay when the first word comes.
+        _ if nothing => parts.push(does(p, turn)),
         _ if ends && empty => parts.push(works(p, turn)),
         _ if ends => {}
         // While words come the name line says it: a line under them would go when they are all there.
@@ -75,13 +84,11 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     parts.extend(limit);
     let copied = turn.said().filter(|_| !turn.open() && !ends).map(|said| p.said(&turn.id, said));
     let copy = copied.filter(|_| !p.phone).map(|said| super::skill_press::beside(p.s, p.look(), said, talk::copy(p.s, p.look(), said)));
-    // Between the words and what stands under them it would part the two. A long press has it too.
-    let is_last = words_last && p.last.as_ref() == Some(&turn.id);
     parts.extend(copied.filter(|_| is_last).map(|said| talk::copy(p.s, p.look(), said)));
-    // Copy takes this place, so that the words do not move when it comes.
-    parts.extend((is_last && (writing.is_some() || ends)).then(|| rune::el().key("copy-place").h(talk::COPY_PHONE)));
+    // Copy takes this place, so that nothing moves when the first word comes, nor when Copy does.
+    parts.extend((is_last && (turn.open() || writing.is_some() || ends)).then(|| rune::el().key("copy-place").h(talk::COPY_PHONE)));
     parts.extend(noted);
-    let face = p.face(&turn.member_id, &turn.member_name, FACE);
+    let face = p.face(&turn.member_id, &turn.member_name, p.look().face());
     let mut line = name(p, turn, copy);
     if ends && !empty && !needs {
         line.so_far = Some(WRITING);
@@ -94,6 +101,8 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
         });
     }
     let block = talk::said(p.look(), face, line, parts);
+    // On a phone in Code the last answer's Copy has the room that others leave under them.
+    let block = if is_last && p.look().code { block.pb(p.look().room()) } else { block };
     match copied {
         Some(said) => talk::held(p.look(), block, said, true),
         None => block,
@@ -148,12 +157,18 @@ fn note(p: &Page, words: String) -> El {
     text(words).font(p.body(400.0)).color(p.t.colors.muted_foreground).wrap_anywhere().min_w(0.0).shrink().role("status")
 }
 
-/// A turn with nothing to show yet: the face, and what it waits for or what it does.
+/// What a turn with nothing to show yet waits for, or what it does.
+fn does(p: &Page, turn: &Turn) -> El {
+    if turn.state == TurnState::Queued { queued(p, turn) } else { works(p, turn) }
+}
+
+/// Such a turn in Crew: the face, and beside it [`does`].
 fn waiting(p: &Page, turn: &Turn) -> El {
     let runs = turn.state != TurnState::Queued;
-    let words = if runs { works(p, turn) } else { queued(p, turn) };
-    let face = p.face(&turn.member_id, &turn.member_name, FACE);
-    let out = row().w_full().min_h(FACE).gap(12.0);
+    let words = does(p, turn);
+    let side = p.look().face();
+    let face = p.face(&turn.member_id, &turn.member_name, side);
+    let out = row().w_full().min_h(side).gap(12.0);
     // On a phone the words beside Skip can have two lines, and the face stands at the first.
     let out = if p.phone && !runs {
         out.items_start().child(row().h(SKIP).items_center().child(face))
@@ -332,5 +347,5 @@ fn question(p: &Page, turn: &Turn, asks: &Question) -> El {
             .child(note(p, format!("Some of this question is only in {}'s chat.", turn.member_name)))
             .children(p.open_chat(turn).map(|open| after(p, open)))
     });
-    super::card_places::stands(card.view(p.s, p.t, cut), &p.talk, &asks.question_id)
+    p.look().docked(&asks.question_id, super::card_places::stands(card.view(p.s, p.t, cut), &p.talk, &asks.question_id))
 }

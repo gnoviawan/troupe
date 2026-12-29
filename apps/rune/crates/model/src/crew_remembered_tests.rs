@@ -106,8 +106,8 @@ fn several_changes_are_counted() {
     let words = |fields: &[Value]| several_words(&rows(fields).iter().collect::<Vec<_>>());
     let (removed, undone) = (json!({"kind": "removed"}), json!({"undone": true}));
     assert_eq!(words(&[json!({}), json!({}), json!({})]), "Remembered 3 things");
-    assert_eq!(words(&[json!({}), json!({}), removed.clone()]), "Remembered 2 things, forgot 1");
-    assert_eq!(words(&[removed, undone.clone()]), "Forgot 1 thing, took back 1");
+    assert_eq!(words(&[json!({}), json!({}), removed.clone()]), "Remembered 2 things, forgot\u{a0}1");
+    assert_eq!(words(&[removed, undone.clone()]), "Forgot 1 thing, took back\u{a0}1");
     assert_eq!(words(&[undone.clone(), undone]), "Took back 2 things");
 }
 

@@ -263,18 +263,20 @@ fn picker(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer: &mut
     };
     let whose = crew.as_ref().and_then(|_| crate::crew::folders_on(s));
     let whose = whose.map(|words| text(words).key("picker-computer").font(body_font).color(c.muted_foreground).wrap());
-    let path_box = text(shown)
+    let path = text(shown).font(path_font).color(c.muted_foreground).grow(1.0).min_w(0.0);
+    let path_box = row()
         .key("picker-path")
-        .font(path_font)
-        .color(c.muted_foreground)
         .grow(1.0)
         .min_w(0.0)
         .px(8.0)
         .py(4.0)
+        .items_center()
         .radius(4.0)
         .fill(c.background)
-        .border(1.0, c.border);
-    let path_box = if crew.is_some() { path_box.wrap() } else { path_box.truncate() };
+        .border(1.0, c.border)
+        .child(if crew.is_some() { path.wrap() } else { path.truncate() });
+    // As high as "Up" beside it.
+    let path_box = if phone && crew.is_some() { path_box.min_h(44.0) } else { path_box };
     let bar = row().key("picker-bar").w_full().gap(8.0).items_center().child(up_button).child(path_box);
     let note = |key: &str, words: String| {
         row().key(key.to_owned()).w_full().py(32.0).gap(8.0).justify_center().items_center().child(text(words).font(body_font).color(c.muted_foreground).wrap())
@@ -315,8 +317,10 @@ fn picker(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer: &mut
         col().key("picker-list").w_full().gap(2.0).children(rows)
     };
     let list = col().key("picker-listing").w_full().min_h(200.0).max_h(listing_max(window_h)).scroll(rune::ScrollSpec { stick_bottom: false }).child(listing).thin_bar(t);
-    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("picker-cancel").on_press(|s: &mut State| s.close(PICKER));
-    let select = Button::new(if crew.is_some() { "Use this folder" } else { "Select Current Folder" }).size(ButtonSize::Sm).disabled(p.current.is_empty()).build(t).key("picker-select").on_press(|s: &mut State| s.folder_picker_select());
+    // On a phone Crew ends every question with the same two buttons.
+    let (quiet, size) = if phone && crew.is_some() { (ButtonVariant::Secondary, ButtonSize::Touch) } else { (ButtonVariant::Ghost, ButtonSize::Sm) };
+    let cancel = Button::new("Cancel").variant(quiet).size(size).build(t).key("picker-cancel").on_press(|s: &mut State| s.close(PICKER));
+    let select = Button::new(if crew.is_some() { "Use this folder" } else { "Select Current Folder" }).size(size).disabled(p.current.is_empty()).build(t).key("picker-select").on_press(|s: &mut State| s.folder_picker_select());
     let title = crew.unwrap_or_else(|| "Select Project Folder".to_owned());
     let body = col().w_full().gap(8.0).children(whose).child(bar).child(list);
     let modal = Modal::new(PICKER, title).width(560.0).max_height(window_h).child(body);

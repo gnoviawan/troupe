@@ -20,7 +20,7 @@ mod another_ai_view;
 mod apart;
 pub(crate) use apart::dock as apart_dock;
 mod apart_bar;
-pub(crate) use apart_bar::top as apart_top;
+pub(crate) use apart_bar::{over_code as apart_over_code, phone_head as apart_head, top as apart_top};
 mod apart_row;
 mod apart_scenes;
 pub use apart_scenes::{
@@ -78,7 +78,7 @@ mod approval_more_scenes;
 pub use approval_more_scenes::{
     command_group_scene, command_today_scene as approval_command_today_scene, comment_scene as approval_comment_scene,
     gone_scene as approval_gone_scene, long_scene as approval_long_scene, many_light_scene as approval_many_light_scene,
-    question_explained_scene, question_light_scene, two_scene as approval_two_scene,
+    question_explained_scene, question_light_scene, two_scene as approval_two_scene, unread_scene as approval_unread_scene,
 };
 mod approval_scenes;
 pub use approval_scenes::{
@@ -137,7 +137,7 @@ pub use code_home::code_layer;
 mod code_tab_scenes;
 pub use code_tab_scenes::{
     apps_from_code_scene, code_about_scene, code_activity_scene, code_approval_scene, code_chat_apps_scene, code_folded_scene, code_initiative_scene,
-    activity_beside, code_activity_narrow_scene, code_palette_scene, code_routine_scene, code_settings_scene, code_unasked_scene, code_working_scene,
+    activity_beside, code_activity_narrow_scene, code_group_beside_scene, code_palette_scene, code_routine_scene, code_settings_scene, code_unasked_scene, code_working_scene,
 };
 pub(crate) mod code_tabs;
 mod code_home_parts;
@@ -473,6 +473,8 @@ pub use via_scenes::{
     approval_answered_there_light_scene, approval_answered_there_scene, chat_via_light_scene, chat_via_scene, code_chat_via_light_scene,
     code_chat_via_scene, group_via_light_scene, group_via_scene,
 };
+pub(crate) mod unseen;
+mod written;
 mod waiting_row;
 pub mod where_scenes;
 mod work_scenes;

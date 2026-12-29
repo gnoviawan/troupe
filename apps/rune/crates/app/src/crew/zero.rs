@@ -5,12 +5,12 @@ use model::crew_first_run::{NINA, person};
 use rune::{El, col, row, text};
 use theme::Tokens;
 use theme::icons as i;
+use ui::pointer::TOUCH_TARGET;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::first_run_view::{answer_box, face, heading, note, small};
 use crate::State;
-use crate::first_run_view::touch;
 
 pub(super) fn view(s: &State, t: &'static Tokens, phone: bool, pad: f32) -> El {
     let c = &t.colors;
@@ -25,13 +25,21 @@ pub(super) fn view(s: &State, t: &'static Tokens, phone: bool, pad: f32) -> El {
     );
     let blocked = s.crew.hire_blocked();
     // The cards' hover fill stands outside their faces, so the faces are in line with the page.
-    let mut jobs = row().key("jobs").mx(-8.0).gap(4.0).flex_wrap();
-    for (job, ..) in JOBS {
-        // Custom has nobody to show: the rail's "Hire someone" opens a blank hire.
-        if let Some(person) = person(job) {
-            jobs = jobs.child(job_tile(s, t, job, person.face, person.line, phone));
+    // Custom has nobody to show: the rail's "Hire someone" opens a blank hire.
+    let mut tiles = JOBS.into_iter().filter_map(|(job, ..)| Some((job, person(job)?))).map(|(job, who)| job_tile(s, t, job, who.face, who.line, phone));
+    let jobs = if phone {
+        // Two to a line, each half of it on every phone.
+        let mut lines = col().gap(4.0);
+        while let Some(left) = tiles.next() {
+            let half = |tile: El| tile.grow(1.0).min_w(0.0);
+            let right = tiles.next().unwrap_or_else(rune::el);
+            lines = lines.child(row().w_full().gap(4.0).items_start().child(half(left)).child(half(right)));
         }
-    }
+        lines
+    } else {
+        row().gap(4.0).flex_wrap().children(tiles)
+    };
+    let jobs = jobs.key("jobs").mx(-8.0);
     column.child(
         col()
             .w_full()
@@ -53,15 +61,12 @@ pub(super) fn view(s: &State, t: &'static Tokens, phone: bool, pad: f32) -> El {
 /// The question, on its card, over the line that says what happens to the answer.
 fn ask(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
-    let send = touch(
-        Button::icon_only(&i::ARROW_UP, "Suggest people", ButtonSize::IconSm)
-            .variant(ButtonVariant::Composer)
-            .disabled(s.first_run.crew.answer.text.trim().is_empty())
-            .build(t)
-            .key("crew-zero-send")
-            .on_press(|s: &mut State| s.suggest_crew()),
-        phone,
-    );
+    let send = Button::icon_only(&i::ARROW_UP, "Suggest people", ButtonSize::IconSm)
+        .variant(ButtonVariant::Composer)
+        .disabled(s.first_run.crew.answer.text.trim().is_empty());
+    // Square as in the box of a talk, and a finger reaches past it.
+    let send = if phone { send.side(36.0).reach(TOUCH_TARGET).glyph(20.0) } else { send };
+    let send = send.build(t).key("crew-zero-send").on_press(|s: &mut State| s.suggest_crew());
     let foot = row()
         .w_full()
         .min_h(36.0)
@@ -89,9 +94,10 @@ fn ask(s: &State, t: &'static Tokens, phone: bool) -> El {
 
 fn job_tile(s: &State, t: &'static Tokens, job: &'static str, who: model::crew_face::Face, line: &'static str, phone: bool) -> El {
     let c = &t.colors;
-    col()
-        .key(format!("crew-zero-job-{job}"))
-        .w(if phone { 156.0 } else { 106.0 })
+    let tile = col();
+    // On a phone the line says how wide it is.
+    let tile = if phone { tile } else { tile.w(106.0) };
+    tile.key(format!("crew-zero-job-{job}"))
         .padding(8.0)
         .gap(8.0)
         .radius(12.0)

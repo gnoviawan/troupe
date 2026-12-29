@@ -143,18 +143,19 @@ impl RoomStore {
     }
 
     /// The newest `most` texts of [`Self::typed_text`], each with its group and
-    /// when it was sent.
-    pub fn typed_texts(&self, most: usize) -> Result<Vec<(String, String, i64)>> {
+    /// when it was sent. With `from_phone` also those written in a messenger.
+    pub fn typed_texts(&self, most: usize, from_phone: bool) -> Result<Vec<(String, String, i64)>> {
         let db = self.db.lock();
         let mut query = db.prepare_cached(
             "SELECT group_id, text, created_at FROM entry
              WHERE kind = 'message' AND only_files = 0
              AND group_id IS NOT NULL AND text IS NOT NULL
+             AND (via IS NULL OR ?2)
              ORDER BY seq DESC LIMIT ?1",
         )?;
         let most = i64::try_from(most).unwrap_or(i64::MAX);
         let texts = query
-            .query_map(params![most], |row| {
+            .query_map(params![most, from_phone], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })?
             .collect();

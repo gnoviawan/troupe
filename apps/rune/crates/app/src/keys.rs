@@ -115,6 +115,7 @@ pub fn chord(key: &KeyEvent, platform: Platform) -> Option<Chord> {
 /// `AppSpec::on_key`: a recording row takes the key first, then Escape closes the top overlay,
 /// then a shortcut fires. The theme picker's search field takes its own arrows and Return.
 pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
+    s.crew_ui.rooms.looks.person_is_here();
     if s.keys.recording.is_some() {
         record(s, key);
         return true;
@@ -149,7 +150,7 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if matches!(key.key, Key::Escape) {
-        return s.escape_hire();
+        return s.escape_hire() || s.escape_member_apps() || s.escape_chat_over_code();
     }
     let id = chord(key, s.shortcuts.platform).and_then(|chord| shortcuts::find_match(&s.shortcuts, &chord).map(|sc| sc.id.clone()));
     if let Some(id) = id {

@@ -90,6 +90,7 @@ impl State {
         self.crew_ui.routines.link_back();
         self.crew_ui.hand_offs.link_back();
         self.crew_ui.works.heard.link_back();
+        self.crew_ui.rooms.link_back();
     }
 }
 

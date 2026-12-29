@@ -141,6 +141,11 @@ fn every_kind_has_its_sentence() {
             "New here: 0878 5555 1212. It stood in something Mia read.",
         ),
         (
+            new(mail("lia@toko.example"), Heard::OnPhone),
+            "lia@toko.example",
+            "New here: lia@toko.example. You wrote it in Telegram.",
+        ),
+        (
             new(mail("budi@toko.example"), Heard::Nowhere),
             "budi@toko.example",
             "New here: budi@toko.example. Troupe didn't see where Mia got it.",

@@ -6,7 +6,7 @@
 
 use model::crew_request_words::{Missing, RuleWords, Words, room_words};
 use model::crew_requests::{Act, ApprovalRequest, READ_ONLY_COPY, RequestState, Support};
-use rune::{El, col, el, icon, row, text};
+use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::type_::sans;
@@ -42,7 +42,8 @@ pub(super) fn today_group(s: &State, t: &'static Tokens, phone: bool) -> Option<
     }
     let group = super::today_routines::section(t, "crew-waiting", "Needs you", count, phone).role("region").label("Needs you");
     let group = group.children(open.map(|r| stands(today_card(s, t, r, phone), TODAY, &r.request_id)));
-    let mut list = col().w_full().pt(4.0).gap(if phone { 4.0 } else { 0.0 });
+    // The rows under the card are requests of their own, so it keeps more from them than they do.
+    let mut list = col().w_full().pt(if open.is_some() { 8.0 } else { 4.0 }).gap(if phone { 4.0 } else { 0.0 });
     for r in s.crew_requests().filter(|r| open.is_none_or(|o| o.request_id != r.request_id)) {
         list = list.child(compact_row(s, t, r, phone));
     }
@@ -95,6 +96,8 @@ pub(super) fn shape(s: &State, r: &ApprovalRequest) -> String {
         // The call shows who gets it, which the ledger does not have.
         s.crew_call(id).is_some(),
         s.crew_ui.approvals.changed(id).is_some(),
+        r.unseen.as_ref().is_some_and(|talk| s.talk_on_screen(talk)),
+        r.unseen.as_ref().is_some_and(|talk| s.crew_ui.rooms.looks.first(talk).is_some()),
     ];
     let files = (picture::stands_for(s, r), r.changed_after_yes.is_some());
     format!("{id} {parts:?} {} {} {files:?}", r.findings.len(), s.crew_queue(r, false).count())
@@ -251,10 +254,15 @@ pub(crate) fn after_prompt(s: &State, t: &'static Tokens, id: &str, phone: bool)
 }
 
 /// What to know before the answer, the most pressing first: what looks wrong, what is new about the
-/// files, that nobody looks into a command, and what can follow from a yes.
+/// files, that nobody looks into a command, that it waits for the person to read Telegram's words,
+/// and what can follow from a yes.
 fn before_buttons(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, aim: &Aim) -> impl Iterator<Item = El> + use<> {
     let files = picture::lines(s, t, r, phone, &aim.list);
-    let follows = [finding::command_note(t, r, words, phone), consequence(s, t, r, phone)];
+    let follows = [
+        finding::command_note(t, r, words, phone),
+        finding::unseen_note(s, t, r, phone),
+        consequence(s, t, r, phone),
+    ];
     finding::view(s, t, r, phone, aim).into_iter().chain(files).chain(follows.into_iter().flatten())
 }
 
@@ -312,18 +320,10 @@ fn foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone
 }
 
 fn always_chip(t: &Tokens, id: &str, label: &str, phone: bool) -> El {
-    row()
+    super::code_home_view::amber_mark(t, "Always asks", phone)
         .key(format!("crew-approval-always-{id}"))
         .label(format!("Always asks: {label}"))
         .help(label.to_owned())
-        .h(if phone { 26.0 } else { 22.0 })
-        .px(8.0)
-        .gap(4.0)
-        .items_center()
-        .radius(13.0)
-        .fill(t.colors.warning.alpha(0.16))
-        .child(el().size(5.0, 5.0).radius(2.5).fill(t.colors.warning))
-        .child(text("Always asks").font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 16.0)).color(t.colors.warning).single_line())
 }
 
 /// Yes, Edit and no, and in a talk the "without asking" switch under them. What the card can't

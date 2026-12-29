@@ -76,7 +76,8 @@ fn bar(s: &State, t: &'static Tokens, e: &Editor) -> El {
     let from = match e.start {
         Start::Blank => "Blank",
         Start::Job => e.job.unwrap_or("Pick a job"),
-        Start::Profile => e.profile.as_ref().map_or("Pick a profile", |p| p.id.as_str()),
+        // Which one is marked in the list under it.
+        Start::Profile => "a profile",
     };
     let words = format!("Start from: {from}");
     let start = editor::picker_button(s, t, "crew-start", START_MENU, false)
@@ -87,7 +88,7 @@ fn bar(s: &State, t: &'static Tokens, e: &Editor) -> El {
         .key("code-hire-bar")
         .w_full()
         .h(52.0)
-        .px(super::page::side(s, false, 24.0))
+        .px(super::page::side(s, false, PAD))
         .gap(10.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
@@ -217,7 +218,7 @@ fn can_use(s: &State, t: &'static Tokens, locked: bool) -> El {
 
 fn brain(s: &State, t: &'static Tokens) -> El {
     let wide = |e: El| col().w(264.0).shrink().min_w(0.0).child(e);
-    let mut rows = vec![line(t, "code-hire-runs", "Runs on", wide(editor::runs_on(s, t, false)))];
+    let mut rows = vec![line(t, "code-hire-runs", "Thinks with", wide(editor::runs_on(s, t, false)))];
     rows.extend(editor::model_control(s, t, false).map(|control| line(t, "code-hire-model", "Model", wide(control))));
     rows.extend(code_hire_brain::thinking(s, t, false).map(|control| line(t, "code-hire-thinking", "Thinking", control)));
     rows.extend(code_hire_brain::acting(s, t, false).map(|control| line(t, "code-hire-asks", "Before acting", control)));

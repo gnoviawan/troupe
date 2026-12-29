@@ -10,7 +10,7 @@ use crate::crew::messenger::test_host::{apps, Phone};
 use crate::crew::messenger::{self, Kind};
 use crate::crew::requests::ApprovalRequest;
 use crate::web::permissions::PermissionRendezvous;
-use crate::web::sink::ClientId;
+use crate::web::sink::{ClientId, EventSink};
 
 #[path = "just_does_it_on_phone_tests.rs"]
 mod just_does_it_on_phone_tests;
@@ -18,6 +18,8 @@ mod just_does_it_on_phone_tests;
 mod no_yes_from_phone_tests;
 #[path = "said_once_on_phone_tests.rs"]
 mod said_once_on_phone_tests;
+#[path = "typed_on_phone_tests.rs"]
+mod typed_on_phone_tests;
 
 const ASKS: &str = "asks-agent";
 /// Where the link of the crew's messages goes.
@@ -73,7 +75,15 @@ fn told(text: &str) -> String {
 
 impl Asking {
     async fn open() -> Self {
-        let shop = Shop::open(vec![]).await;
+        Self::with(vec![]).await
+    }
+
+    /// Mia's next turns go like `turns`.
+    async fn with(turns: Vec<FakeTurn>) -> Self {
+        Self::of(Shop::open(turns).await)
+    }
+
+    fn of(shop: Shop) -> Self {
         let mut mia = shop.host.crew.state().member("mia").cloned().unwrap();
         mia.mcp_servers = ["gmail", "instagram", "bank", "notes", "terminal"]
             .map(str::to_string)
@@ -99,6 +109,12 @@ impl Asking {
         self.shop.host.relay.set_rendezvous(Arc::new(requests));
         let shop = self.shop.starts_again(policy).await;
         Self { shop, ..self }
+    }
+
+    /// Mia's own chat runs `turn` from here on.
+    fn runs(&self, turn: &str, origin: TurnOrigin) {
+        let sink = &self.shop.host.engine.sink;
+        sink.note_prompt_accepted(&chat_of("mia"), Some(turn), origin);
     }
 
     /// Mia asks for `wants` as the request `id`, the way the driver has it.
@@ -520,6 +536,28 @@ async fn her_next_words_answer_what_mia_asks_and_begin_no_turn() {
     // The next one is a message again.
     mia.hears("Mia, thank you").await;
     gets(&mia.shop.mia, 1).await;
+}
+
+/// The turn she began there runs on while Mia waits for her words.
+#[tokio::test]
+async fn her_words_also_answer_what_mia_asks_in_the_middle_of_that_work() {
+    let (turn, release, runs) = hold();
+    let mia = Asking::with(vec![turn]).await;
+    mia.hears("Mia, take a plan for us").await;
+    runs.await.unwrap();
+    let chat = chat_of("mia");
+    mia.asks("q-1", &chat, "Which plan?", &["Basic", "Pro"], true);
+    let open =
+        format!("Mia asks:\nWhich plan?\n\nOr just write your answer.\n[Basic]\n[Pro]{OPEN}");
+    mia.shows(1, &open).await;
+    mia.hears("The one for a year").await;
+    let ended = "Mia asks:\nWhich plan?\n\nYou answered: The one for a year";
+    mia.shows(1, ended).await;
+    let got = [json!({ "answer": ["The one for a year"] })];
+    assert_eq!(*mia.got.lock(), got);
+    release.send(()).unwrap();
+    a_moment().await;
+    assert_eq!(mia.shop.mia.lock().len(), 1, "it is no message of its own");
 }
 
 #[tokio::test]

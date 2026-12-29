@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
 
 use crate::crew::first_run::{CrewCard, Hire, Path, Step};
+use crate::crew_groups_tests::as_read;
 use crate::notify::Permission;
 use crate::privacy::PrivacyFetch;
 use crate::settings_troupe_connect::ConnectFetch;
@@ -129,7 +130,7 @@ fn edit(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
 }
 
 fn shows(rt: &Runtime<State>, words: &str) -> bool {
-    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|text| as_read(text) == words))
 }
 
 #[test]
@@ -210,7 +211,7 @@ fn nina_opens_only_once_the_picked_agent_is_saved() {
         let mut s = onboarding();
         crew_sent(&mut s, &[]);
         // The host's empty list is read, so a save may go out.
-        s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
+        s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents(None));
         let read = s.session.sync.last_call();
         s.apply(Output::Reply { call: read, result: Ok(Some(json!({ "revision": 1, "value": { "_version": 1, "data": [] } }))) });
         s.start_first_run();

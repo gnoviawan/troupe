@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use super::attachments::Stands;
 use super::timeline::{Activity, Item, Row, RowKind, message_text, tool_id, turn_text};
-use super::{Ctx, MessageSheet, message_key, tool_call, turn};
+use super::{Ctx, MessageSheet, message_key, sizes, tool_call, turn};
 use crate::markdown::{self, classify};
 use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use crate::{BubbleAlign, BubbleVariant, IconActionButton, IconActionSize};
@@ -83,7 +83,7 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     let speaker = speaker.map(|speaker| speaker(s, ctx.t, answered(ctx, s, n), began_at(ctx, s, &r.kind), ctx.phone));
     let mut out = col()
         .w_full()
-        .children(speaker.map(|speaker| row().key(format!("speaker-{}", r.key)).w_full().pt(8.0).child(speaker)))
+        .children(speaker.map(|speaker| row().key(format!("speaker-{}", r.key)).w_full().pt(sizes::ROW).child(speaker)))
         .child(body.unwrap_or_else(el))
         .children(left.map(|left| left.pt(4.0).pb(16.0)));
     // A row holding the source of a live excerpt note wears a quiet tint of its hue
@@ -150,7 +150,7 @@ fn began_at<S>(ctx: &Ctx<S>, s: &S, kind: &RowKind) -> Option<f64> {
 
 /// The message a crew hire puts on record in place of the prompt it sends.
 fn is_hired_marker(m: &ChatMessage) -> bool {
-    m.role == Role::User && model::crew_intro::hired_marker(&message_text(m)).is_some()
+    m.role == Role::User && !model::crew_via::is_elsewhere(m) && model::crew_intro::hired_marker(&message_text(m)).is_some()
 }
 
 /// What the host wrote in a crew member's chat, with Copy as the only action.
@@ -169,7 +169,7 @@ fn host_post<S: 'static>(ctx: &Ctx<S>, m: &ChatMessage, last: bool) -> Option<El
 
 /// The hire as a work row, drawn as the Crew transcript draws it.
 fn hired(t: &Tokens, id: &str, words: String, phone: bool) -> El {
-    super::crew_post::line(t, &i::USER_PLUS, words, phone).key(format!("crew-hired-marker-{id}"))
+    col().w_full().pb(12.0).child(super::crew_post::line(t, &i::USER_PLUS, words, phone).key(format!("crew-hired-marker-{id}")))
 }
 
 /// The stamp of message `index` of the chat ([`super::cache::message_stamp`]).
@@ -337,7 +337,11 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
     // Edit keeps the raw token text, so the composer re-seeds with its chips inline.
     let edit = if words.is_empty() { Second::None } else { Second::Edit(words.to_owned()) };
     let copy = crate::composer::wire::copy_text(words);
-    let super::user_chips::Inline { text: shown, spans, links, chips } = super::user_chips::inline(ctx.t, words, &ctx.hooks);
+    let drawn = super::user_chips::inline(ctx.t, words, &ctx.hooks);
+    // A chip can say less than its words. What came from a phone is there to be read whole.
+    let is_elsewhere = model::crew_via::is_elsewhere(m);
+    let cuts = is_elsewhere && drawn.text != *words;
+    let super::user_chips::Inline { text: shown, spans, links, chips } = if cuts { super::user_chips::plain(words) } else { drawn };
     // The bubble's own text, its chips as their labels (`messageExcerpt` reads `innerText`).
     let excerpt = markdown::Rendered { text: shown.trim().to_owned(), is_code: false };
     let sheet = phone_sheet(ctx, s, MessageSheet {
@@ -349,14 +353,14 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
         edit: (!words.is_empty()).then(|| words.to_owned()),
         retry: false,
     });
-    let bubble = crate::Bubble::new(shown).spans(spans).links(links).chips(chips).variant(BubbleVariant::Muted).align(BubbleAlign::End).selectable(true);
+    let bubble = crate::Bubble::new(shown).spans(spans).links(links).chips(chips).variant(BubbleVariant::Muted).align(BubbleAlign::End).selectable(true).breaks_words(is_elsewhere);
     let on_link = ctx.hooks.on_link.clone();
     let bubble = bubble.build_with_links(ctx.t, move |s: &mut S, url: &str, tx: &mut rune::Tx| {
         if tx.button() != rune::PointerButton::Middle {
             on_link(s, classify(url), tx);
         }
     });
-    let mut content = col().key(message_key(id)).w_frac(0.85).items_end().gap(4.0);
+    let mut content = col().key(message_key(id)).w_frac(sizes::WIDEST).items_end().gap(sizes::OVER_ACTIONS);
     if steered {
         // Sent into the running turn (`user_steer`), not as a new turn.
         content = content.child(
@@ -365,14 +369,14 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
     }
     content = content.children(media(ctx, id, &m.blocks, Stands::Own));
     if !words.is_empty() {
-        content = content.child(bubble);
+        content = content.child(is_elsewhere.then(|| super::via::quote(ctx.t, words)).flatten().unwrap_or(bubble));
     }
     let bar = actions(ctx, id, copy, edit, last, sheet.clone());
     let content = content.child(match via {
         Some(via) => super::via::beside(ctx.t, ctx.phone, bar, via),
         None => bar,
     });
-    let mut out = col().w_full().py(8.0).items_end().hover_group().child(long_press(ctx, content, sheet));
+    let mut out = col().w_full().py(sizes::ROW).items_end().hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, true) {
         out = out.child(hint);
     }
@@ -385,7 +389,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
 fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, [left, taught]: [Option<El>; 2], streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
     let id = m.id.as_str();
     let prose = markdown::reply_prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks.for_message(id));
-    let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(4.0).child(prose);
+    let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(sizes::OVER_ACTIONS).child(prose);
     if let Some(media) = media(ctx, id, &m.blocks, Stands::Reply) {
         content = content.child(media);
     }
@@ -406,7 +410,7 @@ fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, wo
         let second = if retry { Second::Retry } else { Second::None };
         content = content.child(actions(ctx, id, copy.to_owned(), second, pinned, sheet.clone()).children(taught));
     }
-    let mut out = col().w_full().py(8.0).hover_group().child(long_press(ctx, content, sheet));
+    let mut out = col().w_full().py(sizes::ROW).hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, tail) {
         out = out.child(hint);
     }
@@ -442,7 +446,7 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
     let calls: Vec<&model::acp::types::Object> = a.items.iter().filter_map(|i| if let Item::Tool(n) = i { tools.get(*n) } else { None }).collect();
     let label = match (status_line, ctx.hooks.worker.as_deref()) {
         (Some(line), _) => line,
-        (None, Some(name)) if a.active => format!("{name} is working"),
+        (None, Some(name)) if a.active => format!("{name} {}", if ctx.hooks.worker_waits { "needs you" } else { "is working" }),
         (None, Some(name)) => did(name, calls.len(), a.duration_ms.map(duration)),
         (None, None) if a.active => "Working…".to_owned(),
         (None, None) => a.duration_ms.map_or_else(|| "Worked".to_owned(), |ms| format!("Worked for {}", duration(ms))),
@@ -458,7 +462,7 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
         .gap(6.0)
         .items_center()
         .child(turn::chevron(open, 13.0, ink).key(format!("activity-chevron-{key}")))
-        .child(super::thought::thinking_status(t, &label, a.active, strong, ink));
+        .child(super::thought::thinking_status(t, &label, a.active && !ctx.hooks.worker_waits, strong, ink));
     if let Some((_, added, removed)) = tool_call::summarize(&calls, 0, tool_call::is_running).filter(|(_, a, r)| a + r > 0) {
         header = header.child(super::diff::stat(t, added, removed, false, font));
     }

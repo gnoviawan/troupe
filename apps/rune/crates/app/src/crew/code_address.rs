@@ -68,7 +68,7 @@ impl State {
 
     /// None while it is not known: panes that load, a chat on its way, a launcher or another page
     /// over the panes.
-    fn code_front(&self) -> Option<Front> {
+    pub(crate) fn code_front(&self) -> Option<Front> {
         let coming = self.code_link_waits() || self.session.chat.open_when_shown.is_some() || self.crew_ui.code_open.is_some();
         let ssh = self.ssh.model.workspace_open && self.ssh_available();
         if self.route != Route::Workspace || self.in_crew() || coming || ssh || !self.workspace_settled() {
@@ -105,7 +105,7 @@ impl State {
     }
 
     /// The change that brings the URL in line with what came to the front of Code since the last
-    /// poll. None for a chat after a chat: the stores wrote that one.
+    /// poll. None for a chat after a chat, but by an arrow: the stores wrote that one.
     pub(crate) fn code_address_sync(&mut self) -> Option<Write> {
         let left = std::mem::take(&mut self.crew_address.up);
         let front = self.code_front();
@@ -125,7 +125,7 @@ impl State {
             return (is_crews(&here) || is_crews(&address)).then_some(Write::Replace(address));
         };
         let chat = |hash: &str| chat_route::session_of(hash).is_some();
-        if chat(&here) && chat(&address) {
+        if !left && chat(&here) && chat(&address) {
             return None;
         }
         let left = left || was.tab.as_deref().is_some_and(|tab| !self.code_has(tab));
@@ -221,6 +221,9 @@ impl State {
     /// Opens a chat of the crew that a link names on the page it is read on, in the workspace on
     /// screen. False when no page of the crew has it.
     pub(crate) fn show_linked_crew_chat(&mut self, chat: &str) -> bool {
+        if self.back_under(chat) {
+            return true;
+        }
         match self.way_to_chat(chat) {
             Some(Way::Member(id)) if self.crew.mode == WorkspaceMode::Code => self.show_code_crew_member(&id),
             Some(Way::Member(id)) => self.show_crew_member(&id),

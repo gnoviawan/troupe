@@ -38,3 +38,33 @@ async fn a_group_is_read_with_or_without_a_command_id_and_as_often_as_it_is_sent
     assert_eq!(ok(env, mark, None, read(1)).await, marked, "a late one");
     assert!(!rooms.store().read_mark(group).unwrap().is_unread());
 }
+
+#[tokio::test]
+async fn a_talk_with_words_from_the_phone_is_listed_until_somebody_looked() {
+    let host = host("rm-unseen");
+    let env = &host.env;
+    let group = "rm-unseen-group";
+    let rooms = crate::crew::rooms::installed().unwrap();
+    let via = crate::crew::rooms::model::Via {
+        messenger: "telegram",
+        written_at: 1,
+    };
+    let posted = rooms.send_via(group, "Go", &[], &[], Some("unseen-1"), Some(via));
+    let posted = posted.unwrap();
+    let turn = json!(posted[1].id());
+    ended(env, group, &turn).await;
+    let listed = || crate::crew::rooms::watch::groups_value(&host.crew, rooms.store());
+    let talk = listed()["unseen"][0].clone();
+    assert_eq!(talk["groupId"], group);
+    assert_eq!(talk["messages"], json!([posted[0].id()]));
+
+    let rev = talk["rev"].as_i64().unwrap();
+    let look = |rev: i64| json!({ "groupId": group, "rev": rev });
+    let seen = "crew_talk_seen";
+    let answer = |is: bool| json!({ "seen": is });
+    assert_eq!(ok(env, seen, None, look(rev - 1)).await, answer(false));
+    assert_eq!(listed()["unseen"][0], talk);
+    assert_eq!(ok(env, seen, None, look(rev)).await, answer(true));
+    assert_eq!(listed()["unseen"], json!([]));
+    assert_eq!(ok(env, seen, None, look(rev)).await, answer(false), "again");
+}

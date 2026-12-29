@@ -163,6 +163,12 @@ fn replay(vector: &Value) -> Result<usize, String> {
                 effects.extend(acp::step(&mut state, Event::SessionPayloadRead(tail, Ok(None)), &mut env));
                 continue;
             }
+            // Its `loadAgentConfigs` answers an empty list.
+            if let Some(index) = effects.iter().position(|effect| matches!(effect, Effect::ReadAgentConfigs { .. })) {
+                let Effect::ReadAgentConfigs { open } = effects.remove(index) else { unreachable!() };
+                effects.extend(acp::step(&mut state, Event::AgentConfigsRead(open), &mut env));
+                continue;
+            }
             // A set command is acknowledged and a saved-picks read answered
             // at once, in the order they were sent; the recorder's mocks
             // resolve each before the action goes on.

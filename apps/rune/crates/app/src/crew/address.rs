@@ -9,6 +9,7 @@ use model::code_route::CrewAt;
 use model::crew_route::{self, Place};
 use model::workspace::CrewTab;
 
+use super::about_state::AboutTab;
 use super::apps::SettingsPage;
 use super::code_tabs::Shown;
 use super::hire_form::Editor;
@@ -171,6 +172,8 @@ impl State {
     /// gone gives Today.
     pub(crate) fn open_crew_place(&mut self, place: Place) {
         let place = if self.crew_has(&place) { place } else { Place::Today };
+        // Read before the page goes, which forgets it.
+        let abilities_of = self.apps_opened_for();
         let page = match &place {
             Place::Today | Place::People | Place::Done | Place::Hire => CrewPage::Today,
             Place::Schedule => CrewPage::Schedule,
@@ -212,6 +215,10 @@ impl State {
                 if about {
                     self.open_crew_about(&id);
                 }
+                // From the apps that were added for them.
+                if about && abilities_of.as_ref() == Some(&id) {
+                    self.select_about_tab(AboutTab::Abilities);
+                }
             }
             Place::Group { id, about } => {
                 self.open_crew_page(page);
@@ -246,6 +253,8 @@ impl State {
         let before = self.crew_address.behind.last().and_then(|hash| Place::of(hash));
         before
             .filter(|last| *last != here && *last != Place::Hire && last.parent().as_ref() != Some(&here) && self.crew_has(last))
+            // The apps for a teammate belong to their Abilities.
+            .or_else(|| self.apps_opened_for().map(|id| Place::Member { id, about: true }))
             .or_else(|| here.parent())
             .unwrap_or(Place::Today)
     }
@@ -280,7 +289,12 @@ impl State {
     pub(crate) fn leave_crew_page(&mut self) {
         self.crew_address.up = true;
         if self.page_from_code().is_some() {
+            let abilities_of = self.apps_opened_for();
             self.leave_crew_for_code();
+            if let Some(member) = abilities_of {
+                self.open_about_here(&member);
+                self.select_about_tab(AboutTab::Abilities);
+            }
             return;
         }
         let place = self.crew_back_place();

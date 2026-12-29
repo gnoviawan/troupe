@@ -48,7 +48,7 @@ fn option_asks_first(asks: Option<&AsksView>, agent: &str, id: &str, value: &str
 
 impl Profile {
     fn of(view: &Object, asks: Option<&AsksView>) -> Option<Profile> {
-        // Every agent has a profile the host makes up. It holds nothing "Runs on" does not.
+        // Every agent has a profile the host makes up. It holds nothing "Thinks with" does not.
         if view.get("implicit") == Some(&json!(true)) {
             return None;
         }

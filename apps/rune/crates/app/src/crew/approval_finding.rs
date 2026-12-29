@@ -1,12 +1,13 @@
 //! What looks wrong in a request, right over its answers: the sentences the computer made, in the
 //! warning colour. They say what to look at and never that the rest is fine, so a request without
-//! one has the card it always had.
+//! one has the card it always had. And why it asks at all, when that is not in the request itself.
 
 use std::ops::Range;
 
 use model::crew_finding_words::{COMMAND_MAY_SEND, EDIT_KEEPS_WHO, may_send};
 use model::crew_request_words::Words;
 use model::crew_requests::{ApprovalRequest, Finding};
+use model::crew_talks::asks_because_unseen;
 use rune::{Direction, El, TextStyle, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -143,6 +144,23 @@ pub(super) fn command_note(t: &Tokens, r: &ApprovalRequest, words: &Words, phone
     sends.then(|| note().key(format!("crew-approval-may-send-{}", r.request_id)))
 }
 
+/// Why this asks, when that is only because the person has not seen what was written in Telegram.
+/// The way there, unless all of it was in front of them in this very talk.
+pub(super) fn unseen_note(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> Option<El> {
+    let talk = r.unseen.clone().filter(|_| r.is_pending())?;
+    let id = &r.request_id;
+    let says = asks_because_unseen(&s.crew_approval_name(r));
+    let says = over_buttons(says, phone).color(t.colors.muted_foreground).wrap().key(format!("crew-approval-unread-{id}"));
+    let is_left = !s.talk_on_screen(&talk) || s.crew_ui.rooms.looks.first(&talk).is_some();
+    let opens = is_left && s.talk_opens(&talk);
+    let read = opens.then(|| {
+        let read = Button::new("Read it").variant(ButtonVariant::Outline).size(if phone { ButtonSize::Touch } else { ButtonSize::Xs });
+        let read = read.build(t).key(format!("crew-approval-read-{id}"));
+        row().child(read.on_press(move |s: &mut State| s.read_unseen(&talk)))
+    });
+    Some(col().w_full().gap(8.0).child(says).children(read))
+}
+
 /// The same lines over the chat's own prompt for request `id`, which draws the answers this card
 /// can't, and over them the files that go along.
 pub(crate) fn over_prompt(s: &State, t: &'static Tokens, id: &str, phone: bool) -> Option<El> {
@@ -153,6 +171,7 @@ pub(crate) fn over_prompt(s: &State, t: &'static Tokens, id: &str, phone: bool) 
         .into_iter()
         .chain(view(s, t, r, phone, &aim))
         .chain(picture::lines(s, t, r, phone, list))
+        .chain(unseen_note(s, t, r, phone))
         .collect();
     // The lines tell how wide they are, so the space around them is not theirs.
     (!parts.is_empty()).then(|| col().w_full().px(16.0).py(10.0).gap(12.0).children(parts))

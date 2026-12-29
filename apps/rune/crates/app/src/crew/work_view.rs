@@ -15,6 +15,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::group_transcript::Page as Talk;
 use super::page::Page;
+use super::talk::waits;
 use crate::State;
 
 /// How far up a chain of hand-offs is looked at. The host ends one long before.
@@ -177,7 +178,7 @@ fn top(s: &State, t: &'static Tokens, group: &CrewGroupView, work: &Work, phone:
         })
 }
 
-fn face(s: &State, t: &'static Tokens, seat: &Seat<'_>, side: f32) -> El {
+pub(super) fn face(s: &State, t: &'static Tokens, seat: &Seat<'_>, side: f32) -> El {
     match seat.member {
         Some(member) => super::member_view::avatar(s, member, side, Motion::Still),
         None => super::today::initials(t, name(seat), side),
@@ -216,17 +217,18 @@ pub(super) fn stray_chat(p: &Talk, seat: &Seat<'_>) -> El {
         );
     // Beside the button a phone has no room for the words.
     let card = if p.phone { col().py(12.0).gap(8.0).child(line).child(open.w_full()) } else { col().child(line.child(open)) };
+    let card = card.w_full().px(12.0).radius(10.0).fill(c.card).border(1.0, c.border);
+    let key = format!("crew-group-stray-chat-{}", seat.chat);
+    let face = face(p.s, p.t, seat, p.look().face());
+    if p.look().code {
+        return waits(p.look(), face, name.to_owned(), card).key(key).role("status");
+    }
     row()
-        .key(format!("crew-group-stray-chat-{}", seat.chat))
+        .key(key)
         .role("status")
         .w_full()
         .gap(12.0)
         .items_center()
-        .child(face(p.s, p.t, seat, 28.0))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .child(card.w_full().px(12.0).radius(10.0).fill(c.card).border(1.0, c.border)),
-        )
+        .child(face)
+        .child(col().grow(1.0).min_w(0.0).child(card))
 }
