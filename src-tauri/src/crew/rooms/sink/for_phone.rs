@@ -12,6 +12,8 @@ use crate::crew::from_phone::is_from_phone;
 pub(in crate::crew::rooms) struct SaidLater {
     pub(in crate::crew::rooms) chat: String,
     pub(in crate::crew::rooms) turn: String,
+    /// The first turn of the same work, which may be a round of a job.
+    pub(in crate::crew::rooms) root: String,
     pub(in crate::crew::rooms) of: Later,
 }
 
@@ -53,6 +55,7 @@ impl SaidLater {
         Some(Self {
             chat: chat.to_string(),
             turn: work.turn.clone(),
+            root: work.root.clone(),
             of,
         })
     }
@@ -71,6 +74,7 @@ impl Chats {
         self.later.push(SaidLater {
             chat: chat.to_string(),
             turn: work.turn.clone(),
+            root: work.root.clone(),
             of: Later::Alone(work.works_for().to_string()),
         });
         true

@@ -19,6 +19,7 @@ use std::time::Duration;
 use serde_json::Value;
 use troupe_crew_words::requests::ApprovalRequest as Card;
 
+use super::clock::patience_ms;
 use super::link::{plain, Messenger};
 use super::routing::To;
 use super::store::{self, Ask, Link, LinkState, MessengerStore, Told, CODE_LENGTH};
@@ -73,20 +74,15 @@ impl Cut {
     }
 }
 
-/// When something that waits is told, and whether it makes a sound.
-struct Timing {
-    waits_ms: i64,
-    silent: bool,
-}
-
-/// The one place that says how long to wait before the person is told, for they
-/// may be at the computer: then it is answered there first and never told.
-/// Today everything is told at once and with a sound. `is_from_there` is what a
-/// message from the phone began.
-const fn timing(_is_from_there: bool) -> Timing {
-    Timing {
-        waits_ms: 0,
-        silent: false,
+/// How long to wait before the person is told, for they may be at the computer:
+/// then it is answered there first and never told. Whoever began the work in the
+/// talk (`is_from_there`) looks there and hears of it at once. Whether it makes a
+/// sound is found out when it goes ([`rings`](super::rings)).
+fn waits_ms(is_from_there: bool) -> i64 {
+    if is_from_there {
+        0
+    } else {
+        patience_ms()
     }
 }
 
@@ -297,37 +293,35 @@ impl Asks<'_> {
             if tells != Tells::Nothing && self.store.told(&wait.id)?.is_some() {
                 continue;
             }
-            let timing = timing(is_from_there);
-            let left = wait.since + timing.waits_ms - self.now;
+            let left = wait.since + waits_ms(is_from_there) - self.now;
             if left > 0 {
                 again(Duration::from_millis(left.unsigned_abs()));
                 continue;
             }
             let ask = match tells {
                 Tells::Nothing => {
-                    in_private = in_private.or(Some((wait, timing.silent)));
+                    in_private = in_private.or(Some(wait));
                     continue;
                 }
                 Tells::Unknown => Some(self.only_says(wait, None, words::SOMEBODY)),
                 Tells::All => self.ask_for(wait),
             };
-            let Some(mut ask) = ask else {
+            let Some(ask) = ask else {
                 if self.now - wait.since < APPEARS_WITHIN_MS {
                     again(SOON);
                 }
                 continue;
             };
-            ask.out.silent = timing.silent;
             self.store.ask(&ask, self.now)?;
         }
-        if let Some((wait, silent)) = in_private {
-            self.tell_in_private(wait, silent)?;
+        if let Some(wait) = in_private {
+            self.tell_in_private(wait)?;
         }
         Ok(next)
     }
 
     /// One message for all that wait in groups that keep to themselves.
-    fn tell_in_private(&self, first: &Wait, silent: bool) -> store::Result<()> {
+    fn tell_in_private(&self, first: &Wait) -> store::Result<()> {
         let is_private = |told: &Told| told.asks == store::Asks::InPrivate;
         if self.store.open_asks()?.iter().any(is_private) {
             return Ok(());
@@ -335,7 +329,6 @@ impl Asks<'_> {
         let mut ask = self.only_says(first, None, words::IN_PRIVATE);
         ask.asks = store::Asks::InPrivate;
         ask.id = format!("private:{}", first.id);
-        ask.out.silent = silent;
         self.store.ask(&ask, self.now).map(drop)
     }
 
