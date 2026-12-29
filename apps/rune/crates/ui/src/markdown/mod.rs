@@ -146,6 +146,17 @@ pub struct MermaidDownload {
     pub source: String,
 }
 
+/// Whether the worker of a chat waits for the person, for the work row of a turn that runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Waits {
+    #[default]
+    No,
+    /// The row says so in place of "is working".
+    InRow,
+    /// A line beside what the person can press says so, and the row tells what was done.
+    Beside,
+}
+
 /// What a reply's Markdown hands back to the app.
 pub struct Hooks<S> {
     pub on_link: OnLink<S>,
@@ -190,8 +201,7 @@ pub struct Hooks<S> {
     pub taught: Option<Taught<S>>,
     /// Whose chat this is, when a crew member has it: a turn's work row says their name.
     pub worker: Option<String>,
-    /// Whether they wait for the person there, which the work row says in place of "is working".
-    pub worker_waits: bool,
+    pub worker_waits: Waits,
     /// What of the chat stands somewhere else as well, one line for each run. A member's chat sets
     /// it.
     pub folds: Option<crate::chat::folds::Folds<S>>,
@@ -326,7 +336,7 @@ impl<S> Default for Hooks<S> {
             end_open: false,
             taught: None,
             worker: None,
-            worker_waits: false,
+            worker_waits: Waits::No,
             folds: None,
             watched: None,
             diagrams: None,

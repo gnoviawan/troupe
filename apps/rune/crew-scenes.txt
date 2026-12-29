@@ -10,6 +10,7 @@ code-crew-activity
 code-crew-activity-narrow 1024x768
 code-crew-activity-told
 code-crew-apart
+code-crew-apart-asks
 code-crew-apart-open
 code-crew-approval
 code-crew-approval-marks

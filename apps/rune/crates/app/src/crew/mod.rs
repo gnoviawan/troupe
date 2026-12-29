@@ -25,7 +25,7 @@ mod apart_row;
 mod apart_scenes;
 pub use apart_scenes::{
     apart_asks_scene, apart_code_scene, apart_earlier_scene, apart_ideas_scene, apart_left_scene, apart_open_code_scene, apart_open_scene,
-    apart_scene, apart_waiting_scene,
+    apart_asks_code_scene, apart_scene, apart_waiting_scene,
 };
 pub(crate) mod apps;
 mod app_notice;

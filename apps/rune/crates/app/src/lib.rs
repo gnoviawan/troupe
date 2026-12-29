@@ -2146,6 +2146,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-apart-left", crew::apart_left_scene),
             ("crew-apart-ideas", crew::apart_ideas_scene),
             ("code-crew-apart", crew::apart_code_scene),
+            ("code-crew-apart-asks", crew::apart_asks_code_scene),
             ("code-crew-apart-open", crew::apart_open_code_scene),
             ("crew-work", crew::work_scene),
             ("crew-work-waiting", crew::work_waiting_scene),

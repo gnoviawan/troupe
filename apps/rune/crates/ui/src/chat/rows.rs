@@ -10,7 +10,7 @@ use std::rc::Rc;
 use super::attachments::Stands;
 use super::timeline::{Activity, Item, Row, RowKind, message_text, tool_id, turn_text};
 use super::{Ctx, MessageSheet, message_key, sizes, tool_call, turn};
-use crate::markdown::{self, classify};
+use crate::markdown::{self, Waits, classify};
 use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use crate::{BubbleAlign, BubbleVariant, IconActionButton, IconActionSize};
 
@@ -448,7 +448,7 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
     let calls: Vec<&model::acp::types::Object> = a.items.iter().filter_map(|i| if let Item::Tool(n) = i { tools.get(*n) } else { None }).collect();
     let label = match (status_line, ctx.hooks.worker.as_deref()) {
         (Some(line), _) => line,
-        (None, Some(name)) if a.active => format!("{name} {}", if ctx.hooks.worker_waits { "needs you" } else { "is working" }),
+        (None, Some(name)) if a.active && ctx.hooks.worker_waits != Waits::Beside => format!("{name} {}", if ctx.hooks.worker_waits == Waits::InRow { "needs you" } else { "is working" }),
         (None, Some(name)) => did(name, calls.len(), a.duration_ms.map(duration)),
         (None, None) if a.active => "Working…".to_owned(),
         (None, None) => a.duration_ms.map_or_else(|| "Worked".to_owned(), |ms| format!("Worked for {}", duration(ms))),
@@ -464,7 +464,7 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
         .gap(6.0)
         .items_center()
         .child(turn::chevron(open, 13.0, ink).key(format!("activity-chevron-{key}")))
-        .child(super::thought::thinking_status(t, &label, a.active && !ctx.hooks.worker_waits, strong, ink));
+        .child(super::thought::thinking_status(t, &label, a.active && ctx.hooks.worker_waits == Waits::No, strong, ink));
     if let Some((_, added, removed)) = tool_call::summarize(&calls, 0, tool_call::is_running).filter(|(_, a, r)| a + r > 0) {
         header = header.child(super::diff::stat(t, added, removed, false, font));
     }
