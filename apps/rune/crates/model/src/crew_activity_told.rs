@@ -205,12 +205,6 @@ impl<'a> Learned<'a> {
         self.changes[0]
     }
 
-    /// Whether the teammate wrote it down in an answer of theirs.
-    #[must_use]
-    pub fn is_own(&self) -> bool {
-        self.how == How::Own
-    }
-
     /// "Bima learned “Monthly invoices”", "Leo got “Monthly invoices” from Bima", "Bima learned 2
     /// skills".
     #[must_use]

@@ -7,6 +7,8 @@ mod activity;
 mod activity_rows;
 mod activity_state;
 mod activity_told;
+mod activity_told_scenes;
+pub use activity_told_scenes::{activity_told_scene, code_activity_told_scene};
 pub(crate) mod address;
 mod address_scenes;
 pub use address_scenes::{

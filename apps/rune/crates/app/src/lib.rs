@@ -310,6 +310,8 @@ mod crew_works_today_tests;
 #[cfg(test)]
 mod crew_activity_tests;
 #[cfg(test)]
+mod crew_activity_told_tests;
+#[cfg(test)]
 mod crew_page_switch_tests;
 #[cfg(test)]
 mod crew_shell_tests;
@@ -1918,6 +1920,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-activity-no-match", crew::activity_no_match_scene),
             ("crew-activity-search", crew::activity_search_scene),
             ("crew-activity-times", crew::activity_times_scene),
+            ("crew-activity-told", crew::activity_told_scene),
             ("crew-activity-unread", crew::activity_unread_scene),
             ("crew-activity-requests-refused", crew::activity_requests_refused_scene),
             ("crew-today-waiting", crew::today_waiting_day_scene),
@@ -2238,6 +2241,7 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-routine", crew::code_routine_scene),
             ("crew-apps-from-code", crew::apps_from_code_scene),
             ("code-crew-activity", crew::code_activity_scene),
+            ("code-crew-activity-told", crew::code_activity_told_scene),
             ("code-crew-approval", crew::code_approval_scene),
             ("code-crew-folded", crew::code_folded_scene),
             ("code-crew-palette", crew::code_palette_scene),
