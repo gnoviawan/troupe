@@ -4,7 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -59,6 +61,7 @@ import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.blockTouches
 import dev.usetroupe.android.core.design.sheet.FramedSheet
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.sheetFrameHeight
@@ -98,14 +101,15 @@ internal fun ModelSheet(picker: ModelPickerState, context: ContextMeter?, onEven
     if (open) shown.picker = picker
     val last = shown.picker
 
-    var beside by remember { mutableStateOf(if (picker.query.isEmpty()) Beside.Models else Beside.Search) }
-    var leaving by remember { mutableStateOf(false) }
-    var place by remember(last.agentId) { mutableStateOf(ListPlace()) }
-    // What the agents at the side change is there at once.
-    var still by remember { mutableStateOf(false) }
-    // The level in the chip opens the sheet on the page: that comes up with it, and does not slide in over the list.
-    if (open && !shown.open) still = true
+    // Each opening starts anew from its first frame on: what the last one left, like a search, would be seen to go.
+    if (open && !shown.open) shown.opening++
     shown.open = open
+    val opening = shown.opening
+    var beside by remember(opening) { mutableStateOf(if (picker.query.isEmpty()) Beside.Models else Beside.Search) }
+    var leaving by remember(opening) { mutableStateOf(false) }
+    var place by remember(opening, last.agentId) { mutableStateOf(ListPlace()) }
+    // What the agents at the side change is there at once. So is the page the level in the chip opens the sheet on.
+    var still by remember(opening) { mutableStateOf(true) }
     var touches by remember { mutableIntStateOf(0) }
     val focus = LocalFocusManager.current
     /** Only what the sheet itself holds. Each tap sends one event: the state under a second one may still be the old. */
@@ -138,22 +142,15 @@ internal fun ModelSheet(picker: ModelPickerState, context: ContextMeter?, onEven
         send(ModelPickerEvent.Open)
         modelsAgain()
     }
-    LaunchedEffect(open) {
-        leaving = false
-        if (open && picker.query.isEmpty()) {
-            beside = Beside.Models
-            place = ListPlace()
-        }
-    }
     val seen = if (TroupeTheme.reducedMotion) 0L else SEEN_MS
-    LaunchedEffect(leaving) {
-        if (!leaving) return@LaunchedEffect
+    LaunchedEffect(leaving, open) {
+        if (!leaving || !open) return@LaunchedEffect
         delay(seen)
         onEvent(ModelPickerEvent.Close)
     }
 
     val searches = beside == Beside.Search && last.path.isEmpty()
-    val searching by animateFloatAsState(if (searches) 1f else 0f, TroupeTheme.motion.sheet(opening = searches), label = "model-search")
+    val searching by key(opening) { animateFloatAsState(if (searches) 1f else 0f, TroupeTheme.motion.sheet(opening = searches), label = "model-search") }
     val needed = GrabHandleHeight + headerHeight() + lineHeight() * 3 + lineHeight(text = 40, round = 8.dp) + LeastBottom
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 10.dp
     FramedSheet(
@@ -201,7 +198,12 @@ internal fun ModelSheet(picker: ModelPickerState, context: ContextMeter?, onEven
             },
         ) {
             if (AgentRailSide == RailSide.Start) rail()
-            Column(Modifier.weight(1f).fillMaxHeight().padding(if (AgentRailSide == RailSide.Start) PaddingValues(end = 12.dp) else PaddingValues(start = 12.dp))) {
+            val pages = updateTransition(last.path.lastOrNull(), label = "model-sheet-page")
+            Column(
+                // The second tap of a quick double tap is not meant for what slides in under the finger.
+                Modifier.weight(1f).fillMaxHeight().blockTouches(pages) { pages.currentState != pages.targetState }
+                    .padding(if (AgentRailSide == RailSide.Start) PaddingValues(end = 12.dp) else PaddingValues(start = 12.dp)),
+            ) {
                 ModelSheetHeader(
                     last,
                     beside == Beside.Recent,
@@ -210,7 +212,7 @@ internal fun ModelSheet(picker: ModelPickerState, context: ContextMeter?, onEven
                     onSearch = { if (it) beside = Beside.Search else backToModels() },
                 )
                 CompositionLocalProvider(LocalTextEdge provides 12.dp, LocalRowEnd provides 12.dp) {
-                    Pages(last.path.lastOrNull(), still, Modifier.weight(1f).fillMaxWidth()) { page ->
+                    Pages(pages, still, Modifier.weight(1f).fillMaxWidth()) { page ->
                         when (page) {
                             null -> Root(
                                 last, context, beside, place, free, ::send, onCompact,
@@ -231,14 +233,13 @@ internal fun ModelSheet(picker: ModelPickerState, context: ContextMeter?, onEven
     }
 }
 
-private class Shown(var picker: ModelPickerState, var open: Boolean = false)
+private class Shown(var picker: ModelPickerState, var open: Boolean = false, var opening: Int = 0)
 
 /** A page comes in from the side over the list it belongs to, or is there at once when [still]. The agents stand still. */
 @Composable
-private fun Pages(page: ModelSheetRoute?, still: Boolean, modifier: Modifier, content: @Composable (ModelSheetRoute?) -> Unit) {
+private fun Pages(pages: Transition<ModelSheetRoute?>, still: Boolean, modifier: Modifier, content: @Composable (ModelSheetRoute?) -> Unit) {
     val motion = TroupeTheme.motion
-    AnimatedContent(
-        page,
+    pages.AnimatedContent(
         modifier.clipToBounds(),
         transitionSpec = {
             val deeper = targetState != null && (initialState == null || targetState is ModelSheetRoute.Option)
@@ -250,7 +251,6 @@ private fun Pages(page: ModelSheetRoute?, still: Boolean, modifier: Modifier, co
             }.also { it.targetContentZIndex = if (deeper) 1f else -1f }
         },
         contentKey = { it?.key },
-        label = "model-sheet-page",
     ) { Box(Modifier.fillMaxSize().background(TroupeTheme.colors.popover)) { content(it) } }
 }
 

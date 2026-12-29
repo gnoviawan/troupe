@@ -9,6 +9,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -24,6 +26,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -59,12 +62,21 @@ class ModelSheetTest {
     private lateinit var view: View
     private lateinit var back: OnBackPressedDispatcher
 
+    /** What the phone was told to give somebody who needs longer. */
+    private var moreTime: Long? = null
+
     private fun show(picker: ModelPickerState, still: Boolean = true, text: Float = 1f, context: ContextMeter? = null) {
         state = ComposerUiState(picker = picker, context = context)
         composeRule.setContent {
             view = LocalView.current
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, text)) {
+            val usual = LocalAccessibilityManager.current
+            val timeouts = moreTime?.let { more ->
+                object : AccessibilityManager {
+                    override fun calculateRecommendedTimeoutMillis(originalTimeoutMillis: Long, containsIcons: Boolean, containsText: Boolean, containsControls: Boolean) = maxOf(originalTimeoutMillis, more)
+                }
+            }
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, text), LocalAccessibilityManager provides (timeouts ?: usual)) {
                 TroupeTheme(dark = true, reducedMotion = still) {
                     ComposerScreen(
                         state,
@@ -164,6 +176,18 @@ class ModelSheetTest {
         composeRule.mainClock.advanceTimeBy(1_000)
         settled()
         assertEquals(listOf(ModelPickerEvent.SelectModel("SWE-2 Flash"), ModelPickerEvent.Close), events)
+    }
+
+    @Test
+    fun whoNeedsLongerToReadGetsIt() {
+        moreTime = 6_000
+        show(ModelSheetFakes.devinNothing.page())
+        composeRule.mainClock.advanceTimeBy(5_000)
+        settled()
+        assertTrue(state.picker.sheetOpen)
+        composeRule.mainClock.advanceTimeBy(1_500)
+        settled()
+        assertFalse(state.picker.sheetOpen)
     }
 
     @Test
@@ -487,6 +511,95 @@ class ModelSheetTest {
     }
 
     @Test
+    fun afterASearchTheSheetComesUpAsEver() {
+        show(ModelSheetFakes.devin, still = false)
+        fun height() = node("picker-agents").fetchSemanticsNode().size.height
+        val usual = height()
+        fun find(words: String) {
+            node("picker-find").performClick()
+            node("picker-search").performTextInput(words)
+            assertTrue("a search takes all the room", height() > usual)
+        }
+        fun ways(chip: String, how: String, close: () -> Unit) {
+            composeRule.mainClock.autoAdvance = true
+            settled()
+            close()
+            composeRule.mainClock.advanceTimeBy(1_000)
+            settled()
+            assertFalse(how, state.picker.sheetOpen)
+            assertFalse(how, there("picker-agents"))
+
+            composeRule.mainClock.autoAdvance = false
+            node(chip).performClick()
+            settled()
+            val frames = mutableListOf<Pair<Int, Boolean>>()
+            repeat(20) {
+                if (there("picker-agents")) frames += height() to there("picker-search")
+                composeRule.mainClock.advanceTimeByFrame()
+                settled()
+            }
+            assertTrue(how, frames.size > 10)
+            assertEquals(how, setOf(usual to false), frames.toSet())
+            composeRule.mainClock.advanceTimeBy(1_000)
+            settled()
+        }
+        val pull = {
+            find("swe")
+            composeRule.onNodeWithContentDescription("Close").performClick()
+            Unit
+        }
+        ways("agent-picker", "closed from the search", pull)
+        ways("effort-picker", "closed from the search, opened on the level", pull)
+        composeRule.runOnIdle { back.onBackPressed() }
+        settled()
+        ways("agent-picker", "a hit and its level") {
+            find("gpt")
+            node("picker-model-GPT-6.3 Astra").performClick()
+            level("max").performClick()
+        }
+        ways("agent-picker", "a hit with nothing to set") {
+            find("adaptive")
+            node("picker-model-Adaptive").performClick()
+        }
+    }
+
+    /** Taps at [at] twice, 100 ms apart, and once more when everything stands still. */
+    private fun doubleTapAndOneLater(at: Offset, between: () -> Unit) {
+        fun tap() {
+            composeRule.onRoot().performTouchInput { click(at) }
+            settled()
+        }
+        composeRule.mainClock.autoAdvance = false
+        tap()
+        composeRule.mainClock.advanceTimeBy(100)
+        settled()
+        tap()
+        composeRule.mainClock.advanceTimeBy(300)
+        settled()
+        between()
+        tap()
+    }
+
+    @Test
+    fun theSecondTapOfADoubleTapOnAModelSetsNoLevel() {
+        show(ModelSheetFakes.devin, still = false)
+        val picked = ModelPickerEvent.SelectModel("SWE-2 Medium Priority")
+        // The lines of the page stand half a line lower than those of the list.
+        val at = place("picker-model-SWE-2 Medium Priority").center + Offset(0f, 16f)
+        doubleTapAndOneLater(at) { assertEquals(listOf<ModelPickerEvent>(picked), events) }
+        assertEquals("a tap after the slide counts", 2, events.size)
+        assertTrue("${events.last()}", events.last() is ModelPickerEvent.SetOption)
+    }
+
+    @Test
+    fun theSecondTapOfADoubleTapOnBackOpensNoAccounts() {
+        show(ModelSheetFakes.claude.page(), still = false)
+        val arrow = composeRule.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot.center
+        doubleTapAndOneLater(arrow) { assertEquals(listOf<ModelPickerEvent>(ModelPickerEvent.Back), events) }
+        assertEquals("a tap after the slide counts", listOf(ModelPickerEvent.Back, ModelPickerEvent.OpenAccounts), events)
+    }
+
+    @Test
     @Config(qualifiers = "w360dp-h640dp-xhdpi")
     fun withLittleRoomThreeHitsStandOverTheKeyboard() {
         show(ModelSheetFakes.devin)
@@ -509,11 +622,11 @@ class ModelSheetTest {
     @Test
     fun anAgentThatCannotStartOffersItsSetupInTheListsPlace() {
         show(ModelSheetFakes.openCode)
-        val tabs = listOf("picker-agent-claude", "picker-agent-opencode", "picker-more-agents").associateWith(::place)
+        val tabs = listOf("picker-recent", "picker-agent-claude", "picker-agent-opencode", "picker-more-agents").associateWith(::place)
         composeRule.runOnIdle { state = ComposerUiState(picker = ModelSheetFakes.notSetUp) }
         composeRule.onNodeWithText("Set up Goose").assertIsDisplayed()
-        assertEquals("the others stay, and so does the plus", tabs, tabs.keys.associateWith(::place))
-        assertTrue(place("picker-recent").bottom <= place("picker-agent-goose").top)
+        assertEquals("the others stay, and so do the clock and the plus", tabs, tabs.keys.associateWith(::place))
+        assertTrue(place("picker-agent-goose").bottom <= place("picker-recent").top)
         node("picker-agent-goose").assertIsSelected()
     }
 

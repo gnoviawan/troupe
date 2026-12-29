@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -65,7 +66,7 @@ import kotlinx.coroutines.delay
 /** A choice of at most this many short values stands open at the end of its line. */
 private const val SHORT_CHOICE = 3
 
-/** How long "nothing to set" stands before the sheet goes by itself: long enough to read. */
+/** How long "nothing to set" stands before the sheet goes by itself: long enough to read, longer for who asked their phone for more time. */
 private const val NOTHING_MS = 900L
 
 private const val WAIT_SWEEP_MS = 1_100
@@ -124,9 +125,10 @@ internal fun ModelPage(picker: ModelPickerState, touches: Int, onEvent: (ModelPi
 private fun CloseSoon(picker: ModelPickerState, touches: Int, close: () -> Unit) {
     val before = remember { touches }
     val now by rememberUpdatedState(picker)
+    val timeouts = LocalAccessibilityManager.current
     LaunchedEffect(touches) {
         if (touches != before) return@LaunchedEffect
-        delay(NOTHING_MS)
+        delay(timeouts?.calculateRecommendedTimeoutMillis(NOTHING_MS, containsText = true) ?: NOTHING_MS)
         if (now.path.lastOrNull() == ModelSheetRoute.Model) close()
     }
 }

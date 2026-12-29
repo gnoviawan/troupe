@@ -50,7 +50,7 @@ private val RailWidth = 68.dp
 private val RailIcon = 21.dp
 private val TabShape = RoundedCornerShape(15.dp)
 
-/** The first tab: what chats ran on last. */
+/** The tab over the agents: what chats ran on last. */
 internal const val RECENT = "Recent"
 
 /**
@@ -70,7 +70,7 @@ internal fun AgentRail(
     side: RailSide = AgentRailSide,
 ) {
     val (tabs, more) = pickerAgents(picker)
-    // An agent from behind the plus stands over the others, so none of them moves for it.
+    // An agent from behind the plus stands over the others and the clock, so none of them moves for it.
     val (own, brought) = tabs.partition { it.group == AgentGroup.Ready }
     val scroll = rememberScrollState()
     Column(
@@ -84,12 +84,7 @@ internal fun AgentRail(
             .padding(start = side.before, end = side.after, bottom = bottom),
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.Bottom),
     ) {
-        if (recent != null) {
-            RailTab(RECENT, recent, picker.enabled, onRecent, Modifier.testTag("picker-recent")) { ink ->
-                Icon(TroupeIcons.Clock3, contentDescription = null, tint = ink, modifier = Modifier.size(RailIcon))
-            }
-        }
-        (brought + own).forEach { agent ->
+        val tab = @Composable { agent: AgentChoice ->
             val picked = recent != true && agent.id == picker.pickedId
             val needs = agent.group != AgentGroup.Ready
             RailTab(
@@ -104,6 +99,13 @@ internal fun AgentRail(
                 }
             }
         }
+        brought.forEach { tab(it) }
+        if (recent != null) {
+            RailTab(RECENT, recent, picker.enabled, onRecent, Modifier.testTag("picker-recent")) { ink ->
+                Icon(TroupeIcons.Clock3, contentDescription = null, tint = ink, modifier = Modifier.size(RailIcon))
+            }
+        }
+        own.forEach { tab(it) }
         if (more.isNotEmpty() || brought.isNotEmpty()) {
             TroupeIconButton(
                 TroupeIcons.Plus,
