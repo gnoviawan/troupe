@@ -337,18 +337,15 @@ fn earlier(p: &Page) -> El {
     )
 }
 
-/// The turn with the last answer there is, once nobody works any more, or the one that is still
-/// being written and will be that.
+/// The turn with the last answer there is, once nobody works any more, or the one that runs and
+/// will be that, also before its first word.
 pub(super) fn last_answer(room: &GroupRoom) -> Option<String> {
     let turns = || room.room.turns();
-    let writing = |turn: &Turn| room.room.writing(turn).is_some();
+    let works = |turn: &Turn| turn.state == TurnState::Running || room.room.writing(turn).is_some();
     let is_busy = turns().any(|turn| turn.state == TurnState::Running);
-    if turns().any(|turn| turn.state == TurnState::Running && !writing(turn)) {
-        return None;
-    }
-    let answers = turns().filter(|turn| turn.said().is_some() || writing(turn));
+    let answers = turns().filter(|turn| turn.said().is_some() || works(turn));
     let last = answers.max_by_key(|turn| turn.started_at.unwrap_or(turn.created_at));
-    last.filter(|turn| !is_busy || writing(turn)).map(|turn| turn.id.clone())
+    last.filter(|turn| !is_busy || works(turn)).map(|turn| turn.id.clone())
 }
 
 fn empty(p: &Page) -> El {

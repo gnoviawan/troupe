@@ -60,8 +60,12 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     let went_on = matches!(turn.state, TurnState::Failed | TurnState::Stopped) || limit.is_some() || noted.is_some();
     let words_last = parts.len() == words_end && !went_on;
     let nothing = parts.is_empty() && (turn.open() || ends);
+    // Copy between the words and what stands under them would part the two. A long press has it too.
+    let is_last = words_last && p.last.as_ref() == Some(&turn.id);
     if nothing && !p.look().code {
-        return waiting(p, turn);
+        let waits = waiting(p, turn);
+        // The room for Copy, with the gap over it.
+        return if is_last { waits.pb(10.0 + talk::COPY_PHONE) } else { waits };
     }
     match turn.state {
         // In Code the face and the name stand over it, where they stay when the first word comes.
@@ -80,11 +84,9 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     parts.extend(limit);
     let copied = turn.said().filter(|_| !turn.open() && !ends).map(|said| p.said(&turn.id, said));
     let copy = copied.filter(|_| !p.phone).map(|said| super::skill_press::beside(p.s, p.look(), said, talk::copy(p.s, p.look(), said)));
-    // Between the words and what stands under them it would part the two. A long press has it too.
-    let is_last = words_last && p.last.as_ref() == Some(&turn.id);
     parts.extend(copied.filter(|_| is_last).map(|said| talk::copy(p.s, p.look(), said)));
-    // Copy takes this place, so that the words do not move when it comes.
-    parts.extend((is_last && (writing.is_some() || ends)).then(|| rune::el().key("copy-place").h(talk::COPY_PHONE)));
+    // Copy takes this place, so that nothing moves when the first word comes, nor when Copy does.
+    parts.extend((is_last && (turn.open() || writing.is_some() || ends)).then(|| rune::el().key("copy-place").h(talk::COPY_PHONE)));
     parts.extend(noted);
     let face = p.face(&turn.member_id, &turn.member_name, p.look().face());
     let mut line = name(p, turn, copy);

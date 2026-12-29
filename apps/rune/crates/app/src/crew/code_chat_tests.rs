@@ -4,6 +4,7 @@
 use client::ws::Output;
 use model::acp::window::{HISTORY_TAIL_MESSAGES, MAX_LIVE_WINDOW_MESSAGES};
 use model::crew::CrewPage;
+use model::workspace::Event;
 use rune::{ElementInfo, Runtime};
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsRequestType;
@@ -375,4 +376,48 @@ fn the_card_never_takes_three_lines() {
     // "About" keeps its name for who points at it or cannot see it.
     let label = here(&rt).into_iter().find(|e| e.key.as_deref() == Some("code-crew-card-about-button")).and_then(|e| e.label);
     assert_eq!(label.as_deref(), Some("About Raka from the roastery"));
+}
+
+/// A tab that comes back has no layout yet, so its pane tells how wide the card is.
+#[test]
+fn the_card_has_its_place_in_the_first_frame_of_a_tab_that_comes_back() {
+    let mut s = State::default();
+    crew::code_group_beside_scene(&mut s);
+    let leaf = model::workspace::leaves(s.session.workspace.root())[0].clone();
+    let chat = leaf.active_tab_id.clone().expect("Mia's chat");
+    s.session.workspace.step(Event::SetActivePane(leaf.id.clone()));
+    s.open_group_here("month-end");
+    let front = |s: &mut State, tab: &str| {
+        s.session.workspace.step(Event::SetActiveTab(leaf.id.clone(), tab.to_owned()));
+    };
+    let group = model::workspace::leaves(s.session.workspace.root())[0].active_tab_id.clone().expect("the group");
+    assert_ne!(group, chat);
+    front(&mut s, &chat);
+
+    let mut rt = runtime_with(s, (1024.0, 768.0));
+    let settle = |rt: &mut Runtime<State>| {
+        rt.settle_all();
+        rt.frame(0.1);
+    };
+    settle(&mut rt);
+    // The card, its second line, and the talk under it.
+    let talk = ui::chat::scroll_key("crew-mia");
+    let places = |rt: &Runtime<State>| {
+        let at = |key: &str| here(rt).into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect);
+        [at("code-crew-card-mia"), at("code-crew-card-tags"), at(&talk)]
+    };
+    let before = places(&rt);
+    assert!(before.iter().all(Option::is_some), "two lines: {before:?}");
+    rt.update_if(|s, _| {
+        front(s, &group);
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(places(&rt), [None; 3]);
+    rt.update_if(|s, _| {
+        front(s, &chat);
+        true
+    });
+    rt.frame(0.016);
+    assert_eq!(places(&rt), before);
 }
