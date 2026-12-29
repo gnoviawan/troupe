@@ -24,7 +24,7 @@ use crate::{Route, State};
 const GONE: &str = "This suggestion isn't open any more.";
 const SAID_NO: &str = "You said no to this.";
 /// The words of the quiet line start here, as those of what a teammate remembered do.
-const INDENT: f32 = 20.0;
+const INDENT: f32 = super::remembered::INDENT;
 
 /// What one page shows of the suggestions, in the order they came to it. One that was answered stays
 /// where it stood until the page is left.

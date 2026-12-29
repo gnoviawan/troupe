@@ -22,7 +22,7 @@ const WRITE: &str = "crew_skill_write";
 const TOTAL: &str = "Put the total on top.";
 const STRANGER: &str = "This address or number is not from you. Check it before you keep it.";
 
-fn drawn(scene: fn(&mut State), size: (f32, f32)) -> Runtime<State> {
+pub(crate) fn drawn(scene: fn(&mut State), size: (f32, f32)) -> Runtime<State> {
     let mut rt = runtime_with(live(scene), size);
     // On a phone it slides up first.
     rt.settle_all();
@@ -35,7 +35,7 @@ pub(crate) fn sheet_open(rt: &Runtime<State>) -> bool {
     present(rt, "crew-skill-sheet-dialog") || present(rt, "crew-skill-sheet-sheet")
 }
 
-fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
+pub(crate) fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
     rt.update_if(|s, _| {
         change(s);
         true
@@ -44,17 +44,17 @@ fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
     rt.frame(1.016);
 }
 
-fn reply(rt: &mut Runtime<State>, kind: &str, result: Result<Value, (&str, &str)>) {
+pub(crate) fn reply(rt: &mut Runtime<State>, kind: &str, result: Result<Value, (&str, &str)>) {
     update(rt, |s| answer(s, kind, result));
 }
 
-fn refuse(rt: &mut Runtime<State>, kind: &str, code: &str, details: Value) {
+pub(crate) fn refuse(rt: &mut Runtime<State>, kind: &str, code: &str, details: Value) {
     let call = calls(&rt.state, kind).last().expect("a request on the wire").0;
     let error = WsError { code: code.into(), message: String::new(), details: Some(details) };
     update(rt, |s| s.apply(Output::Reply { call, result: Err(error) }));
 }
 
-fn write(rt: &mut Runtime<State>, field: &str, words: &str) {
+pub(crate) fn write(rt: &mut Runtime<State>, field: &str, words: &str) {
     tap(rt, field);
     rt.key(KeyEvent { key: Key::Text(words.into()), mods: Mods::default() });
     rt.frame(0.1);
@@ -67,7 +67,7 @@ fn teach(rt: &mut Runtime<State>) {
     write(rt, "crew-skill-step-0", "Take the list from the sheet Orders");
 }
 
-fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+pub(crate) fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
     let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting);
     found.unwrap_or_else(|| panic!("no element keyed {key}")).rect
 }
@@ -183,6 +183,9 @@ fn a_row_opens_its_skill_and_reads_it() {
 fn the_sheet_says_whose_a_line_is_and_where_the_skill_comes_from() {
     let rt = drawn(crew::skill_sheet_scene, DESKTOP);
     assert!(says(&rt, "You") && says(&rt, "Bima never changes a line marked You without asking."));
+    // A small remark, as quiet as the number over it.
+    let you = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("you")).and_then(|e| e.text_style).expect("the mark");
+    assert!(you.weight < 500.0, "{}", you.weight);
     assert!(tells(&rt, "From your chat") && tells(&rt, "Used 4 times, last on"));
     assert!(says(&rt, "Because you wrote: “the total has to be on top”"));
 }
@@ -261,7 +264,12 @@ fn an_address_nobody_wrote_is_said_whatever_the_reason_to_ask_is() {
     assert!(tells(&rt, "which keeps to itself"));
     assert!(present(&rt, "crew-skill-when-stranger") && present(&rt, "crew-skill-step-1-stranger"));
     write(&mut rt, "crew-skill-when", "!");
-    assert!(!present(&rt, "crew-skill-when-stranger") && present(&rt, "crew-skill-step-1-stranger"), "these are the person's words now");
+    assert!(present(&rt, "crew-skill-when-stranger"), "the address is still in it");
+    update(&mut rt, |s| {
+        let sheet = s.crew_ui.skill_work.sheets.last_mut().expect("the sheet");
+        sheet.when.replace_text("Eve writes");
+    });
+    assert!(!present(&rt, "crew-skill-when-stranger") && present(&rt, "crew-skill-step-1-stranger"));
 }
 
 #[test]
@@ -364,9 +372,38 @@ fn a_skill_that_came_back_is_as_the_list_says() {
 fn a_skill_that_could_not_be_deleted_is_back_in_the_list() {
     let mut rt = drawn(crew::skill_sheet_scene, DESKTOP);
     update(&mut rt, State::delete_skill);
-    reply(&mut rt, "crew_skill_delete", Err((CLOSED, "")));
+    reply(&mut rt, "crew_skill_delete", Err(("CREW_READ_ONLY", "")));
     assert!(present(&rt, "crew-skill-invoices"));
     assert!(rt.state.toasts.visible().iter().any(|t| t.title == "Could not delete “Monthly invoices”"));
+}
+
+/// The link broke before the computer could answer, so it can have happened.
+#[test]
+fn after_a_lost_link_the_list_says_whether_a_skill_is_deleted() {
+    let lost = |skills: &[Value], changes: Value| {
+        let mut rt = drawn(crew::skill_sheet_scene, DESKTOP);
+        update(&mut rt, State::delete_skill);
+        reply(&mut rt, "crew_skill_delete", Err((CLOSED, "")));
+        assert!(rt.state.toasts.visible().is_empty() && !present(&rt, "crew-skill-invoices"), "nobody knows yet");
+        let mut told = frame(skills, &[]);
+        told["changes"] = changes;
+        update(&mut rt, |s| s.crew_skills_watched(&told));
+        rt
+    };
+    let title = |rt: &Runtime<State>| rt.state.toasts.visible().iter().map(|toast| toast.title.clone()).collect::<Vec<_>>();
+
+    let rt = lost(&[invoices(&json!({}))], json!([]));
+    assert_eq!(title(&rt), ["Could not delete “Monthly invoices”"]);
+    assert!(present(&rt, "crew-skill-invoices"));
+
+    let from = json!({"by": "user", "at": 1});
+    let gone = json!([{"id": "gone-1", "rev": 1, "memberId": "bima", "skillId": "invoices", "name": "Monthly invoices", "kind": "deleted",
+                       "added": [], "removed": [], "from": from, "undone": false, "canUndo": true}]);
+    let mut rt = lost(&[], gone);
+    assert_eq!(title(&rt), ["“Monthly invoices” is deleted"]);
+    let toast = rt.state.toasts.visible().last().map(|toast| toast.id).expect("the notice");
+    update(&mut rt, |s| s.run_skill_undo(toast));
+    assert_eq!(calls(&rt.state, "crew_skill_undo")[0].1, json!({"changeId": "gone-1", "undone": true}));
 }
 
 #[test]

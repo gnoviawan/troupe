@@ -6,9 +6,13 @@ use std::path::Path;
 
 use super::*;
 use crate::crew::requests::ApprovalRequest;
+use crate::crew::rooms::store::Works;
 use crate::crew::rooms::works::tests::{part, seen};
-use crate::crew::rooms::works::TurnEnd;
 use crate::web::push::events::{register, Event, Kind, Listener};
+use crate::web::push::test_phone;
+
+#[path = "works_limit_tests.rs"]
+mod works_limit_tests;
 
 /// What a person's devices are sent of one host. Other tests push too.
 struct Pushes {
@@ -40,6 +44,12 @@ impl Pushes {
     fn kinds(&self) -> Vec<Kind> {
         self.heard.lock().iter().map(|event| event.kind).collect()
     }
+
+    /// The ids of the notices that a phone of the person shows.
+    async fn on_a_phone(&self) -> Vec<String> {
+        let heard = self.heard.lock().clone();
+        test_phone::shows(heard).await
+    }
 }
 
 /// A host that keeps what is said, on which ana goes on with a job.
@@ -58,6 +68,22 @@ impl Room {
         let history = history(dir.path(), &["ana"]).await;
         let crew = crew(dir.path(), &["ana"], Some("ana"));
         Self::on(dir, crew, history, turns, ends)
+    }
+
+    /// Ana has one of three, and her first round reached the limit of her AI.
+    /// One more turn is left.
+    async fn at_limit() -> Self {
+        let (mut turns, mut ends) = holds(1);
+        turns.push(FakeTurn::AtLimit);
+        let (turn, end, _) = hold();
+        turns.push(turn);
+        ends.push_back(end);
+        let mut room = Self::new(turns, ends).await;
+        room.host.begins_job("ana", &mut room.ends).await;
+        let (sink, chat) = (&room.host.engine.sink, chat_of("ana"));
+        let reached = || room.ana.lock().len() == 2 && sink.has_unheard(&chat);
+        room.host.wait("the limit", reached).await;
+        room
     }
 
     /// Ana has one of three, and `rounds` turns are left.
@@ -191,10 +217,13 @@ impl Room {
 
     /// The host says that ana's chat goes on by itself at `at`.
     fn resumes_at(&self, at: u64) {
+        self.limit_action(&json!({ "action": "resume_scheduled", "at": at }));
+    }
+
+    fn limit_action(&self, action: &Value) {
         let chat = chat_of("ana");
-        let action = json!({
-            "sessionId": chat, "projectId": "", "action": "resume_scheduled", "at": at
-        });
+        let mut action = action.clone();
+        (action["sessionId"], action["projectId"]) = (json!(chat), json!(""));
         events::fan_out(
             self.host.acp.sinks(),
             Some(&chat),
@@ -272,7 +301,8 @@ async fn ten_rounds_are_one_push_and_one_unread_mark() {
         .await;
     room.host.quiet().await;
     assert_eq!(room.pushes.kinds(), [Kind::TurnFinished]);
-    assert_eq!(room.pushes.heard.lock()[0].id, job.last_turn());
+    let id = room.pushes.heard.lock()[0].id.clone();
+    assert_eq!(id, format!("{}:{}", job.id, job.rev));
     assert!(room.is_unread());
 }
 
@@ -344,6 +374,110 @@ async fn a_job_that_needs_the_person_is_told_and_what_a_round_follows_is_not() {
     assert_eq!(room.job().state, CrewWorkState::Waiting);
 }
 
+/// No round follows it for as long as the pause lasts.
+#[tokio::test]
+async fn an_answer_in_a_pause_is_told_at_once() {
+    let (turns, ends) = holds(3);
+    let mut room = Room::new(turns, ends).await;
+    room.host.set_paused("ana", true);
+    room.host.begins_job("ana", &mut room.ends).await;
+    let heard = |job: &Work| job.ended_turn.is_some();
+    room.until("the end of the answer", heard).await;
+    room.host.quiet().await;
+    assert!(room.pushes.kinds().is_empty(), "the job tells nothing");
+    assert!(!room.is_unread());
+
+    let answer = room.host.writes("ana").await;
+    release(&mut room.ends);
+    answer.await.unwrap();
+    let told = || !room.pushes.kinds().is_empty();
+    room.host.wait("the push of the answer", told).await;
+    assert_eq!(room.pushes.kinds(), [Kind::TurnFinished]);
+    let id = room.pushes.heard.lock()[0].id.clone();
+    assert_eq!(Some(id), room.job().ended_turn);
+    assert!(room.is_unread());
+    assert_eq!(room.job().state, CrewWorkState::Working);
+
+    room.host.set_paused("ana", false);
+    room.host.in_round("ana", 1).await;
+    room.host
+        .reports(&chat_of("ana"), TurnBy::Round, 3, Wish::Done);
+    release(&mut room.ends);
+    let both = || room.pushes.kinds().len() == 2;
+    room.host.wait("the push of the end", both).await;
+}
+
+/// A turn of a group sends no push, and no more so in a pause.
+#[tokio::test]
+async fn an_answer_in_a_group_in_a_pause_is_unread_at_once() {
+    let (turns, ends) = holds(2);
+    let mut room = Room::new(turns, ends).await;
+    room.host.set_paused("ana", true);
+    let chat = group_chat_of("ana");
+    let is_unread = |room: &Room| {
+        let mark = room.host.engine.store.read_mark(GROUP);
+        mark.unwrap().is_unread()
+    };
+    for is_job in [true, false] {
+        let asked = room.host.send("Three suppliers", &[]).remove(0);
+        room.host.runs(&asked).await;
+        room.host.say_in(&chat, "ana", "The first one");
+        if is_job {
+            room.tells(&chat, by_words(), (1, 3), Wish::GoOn);
+        }
+        release(&mut room.ends);
+        room.host.ended(&asked.id).await;
+        room.host.quiet().await;
+        assert_eq!(is_unread(&room), !is_job);
+    }
+    assert!(room.pushes.kinds().is_empty());
+}
+
+/// The round's own turn is over by then. Only its helper is still at it.
+#[tokio::test]
+async fn the_persons_own_stop_is_no_news_while_a_helper_works() {
+    let mut room = Room::begun(1).await;
+    let round = room.host.in_round("ana", 1).await;
+    let (sink, chat) = (&room.host.engine.sink, chat_of("ana"));
+    let helper = Arc::new(WorkTurn::new(round.chat_turn_id));
+    sink.helper_works(&chat, &helper);
+    release(&mut room.ends);
+    let ended = || sink.has_unheard(&chat);
+    room.host.wait("the end of the reply", ended).await;
+
+    room.host.press(&room.job(), CrewWorkAnswer::Stop);
+    assert_eq!(room.job().why, Some(CrewWorkWhy::Stopped));
+    drop(helper);
+    room.host.engine.wake();
+    room.host.wait("the end", || !sink.has_unheard(&chat)).await;
+    room.host.quiet().await;
+    assert!(room.pushes.kinds().is_empty());
+    assert!(room.is_unread());
+}
+
+#[tokio::test]
+async fn a_job_whose_round_is_gone_is_not_told_as_finished() {
+    let (turns, ends) = holds(1);
+    let mut room = Room::new(turns, ends).await;
+    room.host.set_paused("ana", true);
+    room.host.begins_job("ana", &mut room.ends).await;
+    let heard = |job: &Work| job.ended_turn.is_some();
+    room.until("the end of the answer", heard).await;
+    let store = &room.host.engine.store;
+    let gone = store.change_works(Works::Chat(&chat_of("ana")), now_ms(), |works| {
+        works[0].round_turns.push("crew-gone".to_string());
+        Ok::<_, rusqlite::Error>(Some(0))
+    });
+    gone.unwrap();
+
+    room.host.set_paused("ana", false);
+    let is_over = |job: &Work| job.state == CrewWorkState::Ended;
+    let job = room.until("the end", is_over).await;
+    assert_eq!(job.why, Some(CrewWorkWhy::ChatGone));
+    let told = || room.pushes.kinds() == [Kind::QuestionWaiting];
+    room.host.wait("the push", told).await;
+}
+
 #[tokio::test]
 async fn a_paused_job_stands_also_over_a_restart_and_goes_on_after_the_pause() {
     let (turns, ends) = holds(1);
@@ -401,6 +535,23 @@ async fn a_job_asks_when_the_host_was_killed_in_a_round() {
     assert!(room.ana.lock().is_empty());
 }
 
+/// The next host may stop before the job knows it.
+#[tokio::test]
+async fn a_job_asks_when_the_host_was_killed_in_a_round_and_started_twice() {
+    let room = Room::begun(1).await;
+    room.host.in_round("ana", 1).await;
+    room.uses("Read the list", "read");
+    let dir = room.killed().await;
+    let sessions = dir.path().join("sessions");
+    drop(SessionPersistence::open(sessions).await.unwrap());
+    // That start is over before the next one begins.
+    tokio::time::sleep(Duration::from_millis(5)).await;
+
+    let room = Room::again(dir, 1).await;
+    room.halts(CrewWorkWhy::Restarted).await;
+    assert!(room.ana.lock().is_empty());
+}
+
 #[tokio::test]
 async fn a_job_asks_after_a_restart_in_a_round_that_may_have_sent_something() {
     for was_asked in [false, true] {
@@ -454,6 +605,50 @@ async fn a_job_asks_after_a_restart_in_an_answer_that_may_have_sent_something() 
     }
 }
 
+/// The records of `sessions` that are newer than `since` say an hour more.
+fn say_an_hour_more(sessions: &Path, since: u64) {
+    const TIME: &str = "\"recordedAt\":";
+    for entry in std::fs::read_dir(sessions).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            say_an_hour_more(&path, since);
+        } else if path.extension().is_some_and(|is| is == "jsonl") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let mut pieces = text.split(TIME);
+            let mut changed = pieces.next().unwrap().to_string();
+            for piece in pieces {
+                let (at, rest) = piece.split_at(piece.find([',', '}']).unwrap());
+                let at: u64 = at.parse().unwrap();
+                let at = if at > since { at + 60 * 60 * 1000 } else { at };
+                changed.push_str(&format!("{TIME}{at}{rest}"));
+            }
+            std::fs::write(&path, changed).unwrap();
+        }
+    }
+}
+
+/// The times do not say which turn was the last then.
+#[tokio::test]
+async fn a_job_asks_after_a_restart_when_the_clock_was_set_back() {
+    let (turns, ends) = holds(2);
+    let mut room = Room::new(turns, ends).await;
+    room.host.set_paused("ana", true);
+    room.host.begins_job("ana", &mut room.ends).await;
+    let heard = |job: &Work| job.ended_turn.is_some();
+    room.until("the end of the answer", heard).await;
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let since = now_ms();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let _answer = room.host.writes("ana").await;
+    room.uses("Send the mail", "execute");
+    let dir = room.closed().await;
+    say_an_hour_more(&dir.path().join("sessions"), since);
+
+    let room = Room::again(dir, 1).await;
+    room.halts(CrewWorkWhy::Restarted).await;
+    assert!(room.ana.lock().is_empty());
+}
+
 #[tokio::test]
 async fn a_job_asks_after_a_restart_when_its_chat_cannot_be_read() {
     let (turns, ends) = holds(1);
@@ -468,132 +663,4 @@ async fn a_job_asks_after_a_restart_when_its_chat_cannot_be_read() {
     let room = Room::again(dir, 1).await;
     room.halts(CrewWorkWhy::Restarted).await;
     assert!(room.ana.lock().is_empty());
-}
-
-fn waits_until(at: u64) -> impl Fn(&Work) -> bool {
-    move |job| {
-        let waits = job.state == CrewWorkState::Waiting && job.why == Some(CrewWorkWhy::AiLimit);
-        waits && job.next_at == Some(at)
-    }
-}
-
-/// Some agents end the turn at the limit, and others hold it open.
-#[tokio::test]
-async fn a_limit_with_a_known_time_is_waited_for_and_the_round_goes_on() {
-    for is_held_open in [false, true] {
-        let (mut turns, mut ends) = holds(1);
-        if is_held_open {
-            let (turn, end, _) = hold();
-            turns.push(turn);
-            ends.push_back(end);
-        } else {
-            turns.push(FakeTurn::AtLimit);
-        }
-        let (turn, end, _) = hold();
-        turns.push(turn);
-        ends.push_back(end);
-        let mut room = Room::new(turns, ends).await;
-        let (host, chat) = (&room.host, chat_of("ana"));
-        host.begins_job("ana", &mut room.ends).await;
-        if is_held_open {
-            room.host.in_round("ana", 1).await;
-        } else {
-            let reached = || room.ana.lock().len() == 2 && host.engine.sink.has_unheard(&chat);
-            host.wait("the limit", reached).await;
-        }
-
-        let at = now_ms() + 60 * 1000;
-        room.resumes_at(at);
-        room.until("the wait", waits_until(at)).await;
-        room.resumes_at(at + 1000);
-        room.until("the new time", waits_until(at + 1000)).await;
-        assert_eq!(room.ana.lock().len(), 2, "no round of its own");
-        assert!(room.pushes.kinds().is_empty());
-
-        let session = SessionId(chat.clone());
-        let moving = room.host.acp.begin_host_move(&session).await;
-        if is_held_open {
-            let agent = agent_of("ana");
-            room.host.acp.cancel_prompt(&agent, session).await.unwrap();
-            let cut_off = || room.host.engine.sink.running_turn(&chat).is_none();
-            room.host.wait("the cut", cut_off).await;
-            // It was cut off, not released.
-            drop(room.ends.pop_front());
-        }
-        room.host.goes_on_in(&chat, "ana", "claude-limit-1").await;
-        drop(moving);
-        room.until("the round", is_in(CrewWorkPhase::Round)).await;
-        let job = room.ends_well().await;
-        assert_eq!((job.rounds, job.round_turns.len()), (1, 1));
-        assert_eq!(room.pushes.kinds(), [Kind::TurnFinished]);
-    }
-}
-
-/// The chat does not go on by itself any more then, so the job does.
-#[tokio::test]
-async fn a_limit_with_a_known_time_is_waited_for_over_a_restart() {
-    let room = Room::begun(1).await;
-    room.host.in_round("ana", 1).await;
-    room.uses("Send the mail", "execute");
-    let at = now_ms() + 2000;
-    room.resumes_at(at);
-    room.until("the wait", waits_until(at)).await;
-
-    let mut room = room.restarted(1).await;
-    assert!(waits_until(at)(&room.job()));
-    room.host.in_round("ana", 2).await;
-    assert!(now_ms() >= at);
-    assert_eq!(room.ana.lock().len(), 1);
-    room.ends_well().await;
-    assert_eq!(room.pushes.kinds(), [Kind::TurnFinished]);
-}
-
-#[tokio::test]
-async fn a_limit_nobody_knows_the_end_of_asks_and_the_job_goes_on_with_its_chat() {
-    let (mut turns, mut ends) = holds(1);
-    turns.push(FakeTurn::AtLimit);
-    let (turn, end, _) = hold();
-    turns.push(turn);
-    ends.push_back(end);
-    let mut room = Room::new(turns, ends).await;
-    room.host.begins_job("ana", &mut room.ends).await;
-    let job = room.halts(CrewWorkWhy::AiLimit).await;
-    assert_eq!(job.answers(), [CrewWorkAnswer::GoOn, CrewWorkAnswer::Stop]);
-    room.host
-        .wait("the push", || !room.pushes.kinds().is_empty())
-        .await;
-    assert_eq!(room.pushes.kinds(), [Kind::QuestionWaiting]);
-    assert_eq!(room.ana.lock().len(), 2, "it does not try again by itself");
-
-    let chat = chat_of("ana");
-    room.host.goes_on_in(&chat, "ana", "claude-limit-1").await;
-    room.until("the round", is_in(CrewWorkPhase::Round)).await;
-    let job = room.ends_well().await;
-    assert_eq!(job.rounds, 1);
-}
-
-/// The limit was of the AI that the member had before.
-#[tokio::test]
-async fn a_member_with_another_ai_does_not_wait_for_the_limit_of_the_old_one() {
-    let host = host(&["ana"], None);
-    let (turns, mut ends) = holds(2);
-    let (old, new) = (group_chat_of("ana"), "ana-on-another-ai");
-    let chats = vec![chat_of("ana"), old.clone(), new.to_string()];
-    let acp = &host.acp;
-    acp.install_scripted_agent_with_chats(agent_of("ana"), chats, turns);
-    let first = host.send("All three, please", &[]).remove(0);
-    host.runs(&first).await;
-    host.set_paused("ana", true);
-    host.reports(&old, by_words(), 1, Wish::GoOn);
-    release(&mut ends);
-    let heard = |job: &Work| job.ended_turn.is_some();
-    let job = host.until_job("ana", "the end of the answer", heard).await;
-    let at = now_ms() + 60 * 60 * 1000;
-    let limit = TurnEnd::AiLimit { until: Some(at) };
-    host.engine.work_hears(&job.id, limit).unwrap();
-    assert!(waits_until(at)(&host.job("ana")));
-
-    host.crew.chat_in_group("ana", GROUP, new);
-    host.set_paused("ana", false);
-    host.in_round("ana", 1).await;
 }

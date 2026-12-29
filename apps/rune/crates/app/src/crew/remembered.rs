@@ -29,8 +29,8 @@ use crate::sync::Pending;
 /// The host left the note as it is: it is not what the change made of it any more.
 pub(super) const NOTE_CHANGED: &str = "CREW_NOTE_CHANGED";
 pub(super) const GONE: &str = "That note is gone or was changed since, so nothing was done.";
-/// The words of a line start here, right of its icon.
-pub(super) const INDENT: f32 = 20.0;
+/// The words of a line start here, and those under it: its icon, and the gap of 2 after that.
+pub(super) const INDENT: f32 = 22.0;
 const IN_NOTES: &str = "What changed in the notes";
 
 #[derive(Default)]
@@ -145,11 +145,9 @@ fn under(s: &State, look: Look, chat: &str, turn: &str, spot: Spot<'_>, folds: b
     let asks = s.works_here(chat, turn, spot.group()).any(|work| !model::crew_works::is_over(work));
     let suggested = if asks { None } else { super::suggested::under(s, look, chat, turn, &placed) };
     let skills = if asks { None } else { super::skill_offer::under(s, look, chat, turn, placed) };
-    let mut left: Vec<El> = [works, suggested, skills, learned, noted].into_iter().flatten().collect();
-    if left.len() < 2 {
-        return left.pop();
-    }
-    Some(col().key(format!("crew-left-{chat}-{turn}")).w_full().gap(6.0).children(left))
+    let left: Vec<El> = [works, suggested, skills, learned, noted].into_iter().flatten().collect();
+    // One alone has the column too: what indents it is no space inside a card.
+    (!left.is_empty()).then(|| col().key(format!("crew-left-{chat}-{turn}")).w_full().gap(6.0).children(left))
 }
 
 /// What a turn left in the notes.
@@ -191,7 +189,7 @@ pub(super) fn side(look: Look) -> f32 {
 
 pub(super) fn mark(look: Look, glyph: &'static rune::Icon) -> El {
     let glyph = icon(glyph, 14.0).color(look.t.colors.muted_foreground).a11y_hidden();
-    row().shrink_by(0.0).w(INDENT).min_h(side(look)).items_center().child(glyph)
+    row().shrink_by(0.0).w(INDENT - 2.0).min_h(side(look)).items_center().child(glyph)
 }
 
 pub(super) fn words(look: Look, words: String) -> El {
@@ -401,19 +399,23 @@ pub(super) fn origin(s: &State, look: Look, note: &MemoryNote, words: String, mo
         .min_h(if look.phone { 44.0 } else { 20.0 })
         .hover(c.row_hover)
         .child(label.spans(vec![whole]))
-        .on_press(move |s: &mut State| match &way {
-            Way::Group(id, turn) => {
-                s.open_group_here(id);
-                if let Some(turn) = turn {
-                    s.jump_to_group_turn(id, turn.clone());
+        .on_press(move |s: &mut State| {
+            // The sheet of a skill can stand over the very answer that this leads to.
+            s.close_unchanged_skill_sheet();
+            match &way {
+                Way::Group(id, turn) => {
+                    s.open_group_here(id);
+                    if let Some(turn) = turn {
+                        s.jump_to_group_turn(id, turn.clone());
+                    }
                 }
-            }
-            Way::Own(id, turn) => {
-                s.open_member_here(id);
-                s.jump_to_turn(turn.clone());
-            }
-            Way::Work(chat) => {
-                s.open_chat_in_place(chat);
+                Way::Own(id, turn) => {
+                    s.open_member_here(id);
+                    s.jump_to_turn(turn.clone());
+                }
+                Way::Work(chat) => {
+                    s.open_chat_in_place(chat);
+                }
             }
         });
     around(line)

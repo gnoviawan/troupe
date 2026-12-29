@@ -199,6 +199,38 @@ pub fn unreadable_scene(s: &mut State) {
     s.crew_skills_watched(&list);
 }
 
+/// As many that Bima follows as is possible.
+fn twenty() -> Vec<Value> {
+    (1..=20).map(|n| skill(&format!("shelf-{n}"), &format!("Count shelf {n}"), "It is Friday afternoon", &json!({}))).collect()
+}
+
+/// `--scene crew-about-skills-full`: no room for another one, with the words of one that waits for it.
+pub fn full_scene(s: &mut State) {
+    bima(s);
+    told(s, &[], &[]);
+    s.teach_skill("bima");
+    let sheet = s.crew_ui.skill_work.sheets.last_mut().expect("an open sheet");
+    sheet.fill(&serde_json::from_value(words("Put the total on top.")).expect("scene words"));
+    told(s, &twenty(), &[]);
+    super::skill_calls::leave(s);
+}
+
+/// `--scene crew-about-skills-long`: names as long as they can be, which begin with the same words,
+/// beside a switch, beside a button and on a suggestion.
+pub fn long_scene(s: &mut State) {
+    bima(s);
+    let mut hotels = words("Put the total on top.");
+    hotels["name"] = json!("Monthly invoices for the hotels in Bandung and Jakarta Barat");
+    told(
+        s,
+        &[
+            skill("cafes", "Monthly invoices for the cafes in Bandung and Jakarta Barat", "The month ends and the invoices go out", &json!({})),
+            skill("shops", "Monthly invoices for the shops in Bandung and Jakarta Barat", "The month ends and the invoices go out", &json!({"fileChanged": true})),
+        ],
+        &[offer("offer-3", &json!({"skillId": null, "text": hotels, "removed": [], "because": null, "why": "ownIdea"}))],
+    );
+}
+
 /// `--scene crew-about-skills-view-only`: a device that may only look.
 pub fn view_only_scene(s: &mut State) {
     list_scene(s);
@@ -210,12 +242,6 @@ fn heard(s: &mut State, detail: Value) {
     s.crew_ui.skill_work.sheets.last_mut().expect("an open sheet").heard(detail);
 }
 
-/// The words of "Monthly invoices" come to its open sheet.
-#[cfg(test)]
-pub(crate) fn heard_invoices(s: &mut State) {
-    heard(s, detail(&invoices(&json!({})), &words("Put the total on top.")));
-}
-
 /// `--scene crew-skill-sheet`: a skill with a line of the person's.
 pub fn sheet_scene(s: &mut State) {
     list_scene(s);
@@ -223,9 +249,44 @@ pub fn sheet_scene(s: &mut State) {
     heard_invoices(s);
 }
 
-/// The computer told all of "Monthly invoices".
-pub(super) fn heard_invoices(s: &mut State) {
+/// The words of "Monthly invoices" come to its open sheet.
+pub(crate) fn heard_invoices(s: &mut State) {
     heard(s, detail(&invoices(&json!({})), &words("Put the total on top.")));
+}
+
+/// "Late payers", which is switched off, with all its words.
+pub(crate) fn late(fields: &Value) -> Value {
+    let mut late = skill("late", "Late payers", "An invoice is a week late", &json!({"on": false, "uses": 0, "lastUsedAt": null}));
+    for (key, field) in fields.as_object().expect("fields") {
+        late[key] = field.clone();
+    }
+    let words = json!({
+        "name": "Late payers", "when": "An invoice is a week late",
+        "steps": [line("Write a friendly mail with the invoice in it.", "member"), line("Tell me before you write a second time.", "user")],
+        "lookOut": [],
+    });
+    let mut all = detail(&late, &words);
+    all["because"] = Value::Null;
+    all
+}
+
+/// `--scene crew-skill-sheet-off`: a skill that is switched off says so first.
+pub fn sheet_off_scene(s: &mut State) {
+    list_scene(s);
+    s.open_skill("bima", "late");
+    heard(s, late(&json!({})));
+}
+
+/// `--scene crew-skill-sheet-long`: as many lines as a skill can have, two of them long.
+pub fn sheet_long_scene(s: &mut State) {
+    list_scene(s);
+    s.open_skill("bima", "invoices");
+    let long = "Look in the sheet Orders for everybody who bought something this month, also when they paid at once, and leave out those whose order was sent back or never left the roastery.";
+    let steps: Vec<Value> = (1..=12).map(|n| line(&if n == 1 { long.to_owned() } else { format!("Do part {n} of the invoice.") }, if n % 3 == 0 { "user" } else { "member" })).collect();
+    let look_out: Vec<Value> = (1..=6).map(|n| line(&if n == 6 { long.to_owned() } else { format!("Send nothing on holiday {n}.") }, "member")).collect();
+    let mut all = words("Put the total on top.");
+    (all["steps"], all["lookOut"]) = (json!(steps), json!(look_out));
+    heard(s, detail(&invoices(&json!({})), &all));
 }
 
 /// `--scene crew-skill-sheet-light`: the same in the light theme.
@@ -289,13 +350,12 @@ pub fn sheet_change_private_scene(s: &mut State) {
 /// is possible.
 pub fn sheet_offer_full_scene(s: &mut State) {
     bima(s);
-    let on: Vec<Value> = (1..=20).map(|n| skill(&format!("shelf-{n}"), &format!("Count shelf {n}"), "It is Friday afternoon", &json!({}))).collect();
     let words = json!({
         "name": "Thank a new cafe", "when": "A cafe orders for the first time",
         "steps": [line("Write a short mail in their own language.", "member")], "lookOut": [],
     });
     let own = json!({"skillId": null, "text": words, "added": [], "removed": [], "because": null, "why": "tooManyOn"});
-    told(s, &on, &[offer("offer-3", &own)]);
+    told(s, &twenty(), &[offer("offer-3", &own)]);
     s.open_skill_offer("bima", "offer-3");
 }
 
@@ -303,6 +363,33 @@ pub fn sheet_offer_full_scene(s: &mut State) {
 pub fn sheet_change_scene(s: &mut State) {
     list_scene(s);
     s.open_skill_offer("bima", "offer-1");
+}
+
+/// `--scene crew-skill-sheet-offer-closed`: the suggestion closed while a line of it was rewritten, so
+/// what was written stands over the skill as it is now.
+pub fn sheet_offer_closed_scene(s: &mut State) {
+    bima(s);
+    told(s, &[invoices(&json!({}))], &[offer("offer-1", &json!({}))]);
+    s.open_skill_offer("bima", "offer-1");
+    s.crew_ui.skill_work.sheets.last_mut().expect("an open sheet").steps[1] = TextEdit::new("Put the total on page 2, in bold.");
+    told(s, &[invoices(&json!({}))], &[offer("offer-1", &json!({"state": "gone", "added": [], "removed": []}))]);
+    s.skill_sheets_tick();
+    heard_invoices(s);
+}
+
+/// `--scene crew-skill-sheet-offer-closed-private`: a new skill of a group that keeps to itself closed
+/// while its name was changed, and Save would use it in every chat.
+pub fn sheet_offer_closed_private_scene(s: &mut State) {
+    bima(s);
+    let from = json!({"by": "member", "at": ago(1), "chatId": "board-bima", "turnId": "crew-t2", "place": {"kind": "group", "id": "board-team"}});
+    let new = json!({"skillId": null, "from": from, "why": "ownIdea", "because": null, "removed": []});
+    told(s, &[], &[offer("offer-1", &new)]);
+    s.open_skill_offer("bima", "offer-1");
+    s.crew_ui.skill_work.sheets.last_mut().expect("an open sheet").name = TextEdit::new("Invoices for the board");
+    let mut closed = offer("offer-1", &new);
+    (closed["state"], closed["added"]) = (json!("gone"), json!([]));
+    told(s, &[], &[closed]);
+    s.skill_sheets_tick();
 }
 
 /// `--scene crew-skill-sheet-file`: the file says something else than the skill, which is only for one

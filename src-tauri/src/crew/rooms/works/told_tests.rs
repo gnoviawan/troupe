@@ -84,6 +84,35 @@ fn without_the_persons_words_a_job_neither_ends_nor_gets_smaller() {
     assert_eq!(works[0].why, Some(CrewWorkWhy::Stopped));
 }
 
+#[test]
+fn a_smaller_number_alone_changes_the_total_and_nothing_else() {
+    let less = |by| Told {
+        goal: "Two suppliers".to_string(),
+        total: Some(2),
+        parts: vec![seen("One"), part("Two", false)],
+        is_only_less: true,
+        ..told(CHAT, "message", by)
+    };
+    let mut works = vec![new_work(told(CHAT, "answer", by_words()))];
+    let only_two = || less(TurnBy::Person { words: None });
+    let (_, left_out) = call(&mut works, only_two()).unwrap();
+    assert_eq!(works[0].total, Some(2));
+    assert_eq!(works[0].goal, "Three suppliers");
+    assert_eq!(
+        (left_out, works[0].parts.len()),
+        (vec!["Three".to_string()], 3)
+    );
+
+    let mut more = only_two();
+    (more.goal, more.total) = ("Three suppliers".to_string(), Some(4));
+    assert_eq!(refusal(&works, more), WorkRefused::NeedsWords);
+
+    // One that does not go on stays as it is.
+    let mut works = vec![new_work(offered("answer"))];
+    let (at, _) = call(&mut works, only_two()).unwrap();
+    assert_eq!(works[at].state, CrewWorkState::Offered);
+}
+
 /// "Find logos too, until you have three", while the suppliers go on.
 #[test]
 fn the_persons_words_for_another_job_leave_the_running_one_as_it_is() {

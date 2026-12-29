@@ -7,7 +7,7 @@ use model::crew::{CrewMemberView, MemoryNote};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use theme::Tokens;
 use theme::icons as i;
-use troupe_protocol::ws::{CrewNoteFrom, CrewSkillLine, CrewSkillLineBy, CrewSkillOffer, CrewSkillOfferState, CrewSkillText};
+use troupe_protocol::ws::{CrewNoteFrom, CrewSkill, CrewSkillLine, CrewSkillLineBy, CrewSkillText};
 use ui::ThinBar as _;
 use ui::overlay::{FieldMenu, Menu, MenuItem, MobileSheet, Placement, Sheet};
 use ui::{Button, ButtonSize, ButtonVariant, Input, Textarea};
@@ -18,10 +18,13 @@ use super::keep_draft::question;
 use super::local_time;
 use super::rule_sheet::{self, WIDTH};
 use super::skill_calls::{FORM, MENU, SkillWork, leave};
-use super::skill_form::{Doing, Field, Of, Part, Read, SkillSheet};
+use super::skill_form::{Doing, Field, Of, Part, Read, SkillSheet, Was};
 use super::skill_words;
 use super::talk::Look;
 use crate::State;
+
+#[path = "skill_sheet_offer.rs"]
+mod offer;
 
 /// What keeps the buttons in sight. A notice stays over it (`toast_corner`).
 pub(super) const FOOT: &str = "crew-skill-foot";
@@ -49,8 +52,9 @@ pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
     let Some(m) = s.crew.members.iter().find(|m| m.id == sheet.member) else { return };
     let touch = phone.is_some();
     let page = Page { s, t, m, sheet, touch, locked: s.skills_locked() };
-    // One that has to be read first is as tall before its words are there as with them.
-    let steady = matches!(sheet.of, Of::Skill(_));
+    // One that has to be read first is as tall before its words are there as with them. Where somebody
+    // writes in it already it stays as it is.
+    let steady = matches!(sheet.of, Of::Skill(_)) && sheet.was.is_none();
     Frame { title: page.title(), body: page.body(), foot: page.foot(), steady }.draw(s, t, phone, layer);
     page.menu(layer);
     question(s, t, &FORM, touch, layer);
@@ -182,13 +186,13 @@ impl Page<'_> {
 
     fn body(&self) -> Vec<El> {
         let sheet = self.sheet;
-        if matches!(sheet.of, Of::Skill(_)) && sheet.detail.is_none() {
+        if sheet.unread() && sheet.was.is_none() {
             return vec![self.unread()];
         }
         if sheet.versions {
             return self.versions();
         }
-        let mut out = Vec::new();
+        let mut out: Vec<El> = self.off().into_iter().collect();
         if let Of::Offer(id) = &sheet.of
             && let Some(offer) = self.s.crew_ui.skills.list.offer(&self.m.id, id)
         {
@@ -197,17 +201,44 @@ impl Page<'_> {
         out.extend(self.file());
         out.extend(self.only_in());
         if self.locked {
-            let read = match (&sheet.detail, &sheet.of) {
-                (Some(detail), _) => Some(&detail.text),
-                (None, Of::Offer(id)) => self.s.crew_ui.skills.list.offer(&self.m.id, id).map(|offer| &offer.text),
-                (None, _) => None,
-            };
-            out.extend(read.map(|read| self.part("crew-skill-words").child(self.reading(read))));
+            // It can have become one that may only look while something was being written.
+            let there = sheet.of != Of::New || sheet.filled();
+            let typed = sheet.filled().then(|| self.quiet("This device can only look, so what you wrote can't be saved here.").role("status"));
+            out.extend(there.then(|| self.part("crew-skill-words").gap(12.0).children(typed).child(self.reading(&sheet.typed_words()))));
         } else {
             out.push(self.fields());
         }
         out.extend(self.about());
         out
+    }
+
+    /// The skill that the sheet is about, or that a suggestion would change, as the list has it.
+    fn skill(&self) -> Option<&CrewSkill> {
+        let list = &self.s.crew_ui.skills.list;
+        let id = match &self.sheet.of {
+            Of::New => return None,
+            Of::Skill(id) => id,
+            Of::Offer(id) => list.offer(&self.m.id, id)?.skill_id.as_ref()?,
+        };
+        list.skill(&self.m.id, id)
+    }
+
+    /// The switch is only in About, and the sheet opens over a talk too. Where the skill is kept to a
+    /// group that is gone, that says it already.
+    fn off(&self) -> Option<El> {
+        let skill = self.skill().filter(|skill| !skill.on)?;
+        if skill.only_in.as_deref().is_some_and(|group| self.s.group_named(group).is_none()) {
+            return None;
+        }
+        let work = &self.s.crew_ui.skill_work;
+        let of = (self.m.id.clone(), Some(skill.id.clone()));
+        let words = if work.switching(&of) {
+            "Switching it on\u{2026}".to_owned()
+        } else {
+            format!("Switched off, so {} doesn't use it.", self.m.name)
+        };
+        let fault = work.fault(&of).map(|why| error(self.t, why, self.touch).key("crew-skill-off-fault"));
+        Some(self.part("crew-skill-off").child(self.quiet(words).role("status")).children(fault))
     }
 
     /// The skill is on its way, or did not come.
@@ -222,35 +253,6 @@ impl Page<'_> {
             .child(self.button("crew-skill-retry", "Try again", ButtonVariant::Secondary, State::retry_skill_read))
     }
 
-    /// What a teammate wants to keep: why, and what would be another line than now.
-    fn offered(&self, offer: &CrewSkillOffer) -> El {
-        let mut out = self.part("crew-skill-offer").children(self.origin(&offer.id, &offer.from));
-        out = out.children(self.because(offer.because.as_deref()));
-        let why = skill_words::why_asked(self.s, &self.m.id, offer).into_iter().enumerate();
-        out = out.children(why.map(|(n, why)| self.quiet(why).key(format!("crew-skill-why-{n}"))).collect::<Vec<_>>());
-        if offer.skill_id.is_some() {
-            let said = |words: String| text(words).font(words_of(self.touch)).color(self.t.colors.foreground).wrap_anywhere();
-            out = match (offer.removed.as_slice(), offer.added.as_slice()) {
-                ([old], [new]) => out.child(said(format!("\u{201c}{old}\u{201d} becomes \u{201c}{new}\u{201d}"))),
-                (old, new) => out
-                    .children(old.iter().map(|line| said(format!("Goes: \u{201c}{line}\u{201d}"))))
-                    .children(new.iter().map(|line| said(format!("New: \u{201c}{line}\u{201d}")))),
-            };
-        }
-        out
-    }
-
-    /// Under what the teammate suggests, when it has an address or a number that the person never wrote.
-    /// It goes once the person writes something else there.
-    fn stranger(&self, field: Field) -> Option<El> {
-        let Of::Offer(id) = &self.sheet.of else { return None };
-        let offer = self.s.crew_ui.skills.list.offer(&self.m.id, id)?;
-        let here = &self.sheet.shown(field)?.text;
-        let words = "This address or number is not from you. Check it before you keep it.";
-        let out = || self.quiet(words).color(self.t.colors.warning).role("status").key(format!("{}-stranger", field.key()));
-        offer.strange.contains(here).then(out)
-    }
-
     /// The file was changed on the computer: what it says now, and which words count.
     fn file(&self) -> Option<El> {
         let detail = self.sheet.detail.as_ref().filter(|detail| detail.skill.file_changed)?;
@@ -258,9 +260,12 @@ impl Page<'_> {
         let name = &self.m.name;
         let title = text("Its file was changed on your computer").font(words(self.touch, 500.0)).color(c.foreground).wrap();
         let mut out = self.part("crew-skill-file").items_start().child(title);
+        // One that is off is followed nowhere.
+        let follows = self.skill().is_none_or(|skill| skill.on);
+        let below = if follows { format!("{name} still follows the words below.") } else { "The skill still has the words below.".to_owned() };
         out = match &detail.file_text {
             Some(now) => out
-                .child(self.quiet(format!("{name} still follows the words below. The file says this now:")))
+                .child(self.quiet(format!("{below} The file says this now:")))
                 .child(
                     col()
                         .key("crew-skill-file-text")
@@ -274,7 +279,7 @@ impl Page<'_> {
                         .child(text(now.trim().to_owned()).font(words_of(self.touch)).color(c.foreground).wrap_anywhere())
                         .thin_bar(self.t),
                 ),
-            None => out.child(self.quiet(format!("{name} still follows the words below. The file can't be read."))),
+            None => out.child(self.quiet(format!("{below} The file can't be read."))),
         };
         if self.locked {
             return Some(out);
@@ -289,9 +294,12 @@ impl Page<'_> {
     /// The skill counts only where it was learned.
     fn only_in(&self) -> Option<El> {
         let Of::Skill(id) = &self.sheet.of else { return None };
-        let group = self.s.crew_ui.skills.list.skill(&self.m.id, id)?.only_in.as_deref()?;
+        let skill = self.s.crew_ui.skills.list.skill(&self.m.id, id)?;
+        let group = skill.only_in.as_deref()?;
         let name = &self.m.name;
         let words = match self.s.group_named(group) {
+            // Over this stands that nobody uses it now.
+            Some(group) if !skill.on => format!("Only for {}.", group.name),
             Some(group) => format!("{name} uses this only for {}.", group.name),
             None => format!("Learned in a group that is gone, so {name} uses it nowhere."),
         };
@@ -318,9 +326,14 @@ impl Page<'_> {
         text(label.to_owned()).font(words(self.touch, 500.0)).color(self.t.colors.secondary_foreground).wrap()
     }
 
+    /// The warning of [`Page::stranger`] under what is typed in `field`.
+    fn warns(&self, field: Field) -> Option<El> {
+        self.stranger(field, &self.sheet.shown(field)?.text)
+    }
+
     fn labelled(&self, label: &str, field: Field, hint: &str) -> El {
         let wrong = self.sheet.too_long(field).map(|why| error(self.t, &why, self.touch));
-        let under = wrong.into_iter().chain(self.stranger(field));
+        let under = wrong.into_iter().chain(self.warns(field));
         col().w_full().gap(6.0).child(self.label(label)).child(self.field(field, label, hint)).children(under)
     }
 
@@ -334,7 +347,7 @@ impl Page<'_> {
         let out = match field {
             Field::Name => {
                 let out = Input::new(&sheet.name).label(label).placeholder(hint).coarse(touch).disabled(busy).build(t);
-                if sheet.of == Of::New && !sheet.deleted { out.autofocus() } else { out }
+                if sheet.of == Of::New && sheet.was.is_none() { out.autofocus() } else { out }
             }
             Field::When => several(&sheet.when),
             Field::Line(part, n) => match sheet.part(part).get(n) {
@@ -371,7 +384,7 @@ impl Page<'_> {
             let field = Field::Line(part, n);
             let line = self.line(label, part, n, edit, hints[n.min(1)]);
             let wrong = self.sheet.too_long(field).map(|why| error(self.t, &why, self.touch));
-            let under = wrong.into_iter().chain(self.stranger(field));
+            let under = wrong.into_iter().chain(self.warns(field));
             col()
                 .key(format!("crew-skill-row-{}", field.key()))
                 .role("listitem")
@@ -440,24 +453,28 @@ impl Page<'_> {
     /// The words of a skill, to be read and not changed.
     fn reading(&self, words: &CrewSkillText) -> El {
         let c = &self.t.colors;
-        let line = |numbered: bool| {
+        let line = |part: Part| {
             move |(n, line): (usize, &CrewSkillLine)| {
                 let said = text(line.text.clone()).font(words_of(self.touch)).color(c.foreground).wrap_anywhere();
                 row()
                     .w_full()
                     .role("listitem")
                     .items_start()
-                    .child(lead(self.t, self.touch, numbered.then_some(n), line.by == CrewSkillLineBy::User))
-                    .child(col().grow(1.0).min_w(0.0).child(said))
+                    .child(lead(self.t, self.touch, (part == Part::Steps).then_some(n), line.by == CrewSkillLineBy::User))
+                    .child(col().grow(1.0).min_w(0.0).child(said).children(self.stranger(Field::Line(part, n), &line.text)))
             }
         };
         let list = |label: &str, rows: Vec<El>| {
             (!rows.is_empty()).then(|| col().w_full().gap(6.0).child(self.label(label)).child(col().w_full().role("list").gap(6.0).children(rows)))
         };
-        let steps = list(&format!("How {} does it", self.m.name), words.steps.iter().enumerate().map(line(true)).collect());
-        let look_out = list("What to look out for", words.look_out.iter().enumerate().map(line(false)).collect());
-        let name = text(words.name.clone()).font(super::apps_view::words(self.touch, 500.0)).color(c.foreground).wrap_anywhere();
-        let head = col().w_full().gap(2.0).child(name).child(self.quiet(super::about::when_line(&words.when)));
+        let steps = list(&format!("How {} does it", self.m.name), words.steps.iter().enumerate().map(line(Part::Steps)).collect());
+        let look_out = list("What to look out for", words.look_out.iter().enumerate().map(line(Part::LookOut)).collect());
+        let there = |words: &str| !words.is_empty();
+        let name = there(&words.name)
+            .then(|| text(words.name.clone()).font(super::apps_view::words(self.touch, 500.0)).color(c.foreground).wrap_anywhere());
+        let when = there(&words.when).then(|| self.quiet(super::about::when_line(&words.when)));
+        let head = col().w_full().gap(2.0).children(name).children(self.stranger(Field::Name, &words.name));
+        let head = head.children(when).children(self.stranger(Field::When, &words.when));
         col().w_full().gap(12.0).child(head).children(steps).children(look_out)
     }
 
@@ -469,7 +486,8 @@ impl Page<'_> {
             let when = when.font(words(self.touch, 500.0)).color(self.t.colors.foreground).role("heading");
             let mut out = self.part(&format!("crew-skill-version-{n}")).gap(12.0).items_start().child(when).child(self.reading(&version.text));
             if !self.locked {
-                out = out.child(self.button(&format!("crew-skill-use-{n}"), "Use this one", ButtonVariant::Secondary, move |s| s.use_skill_version(n)));
+                let until = version.until;
+                out = out.child(self.button(&format!("crew-skill-use-{n}"), "Use this one", ButtonVariant::Secondary, move |s| s.use_skill_version(until)));
             }
             out
         };
@@ -479,7 +497,7 @@ impl Page<'_> {
     /// What is wrong, what is asked, and the buttons. None where there is nothing to press.
     fn foot(&self) -> Option<El> {
         let sheet = self.sheet;
-        if self.locked || matches!(sheet.of, Of::Skill(_)) && sheet.detail.is_none() {
+        if self.locked || sheet.unread() && sheet.was.is_none() {
             return None;
         }
         let foot = || col().key(FOOT).w_full().gap(8.0);
@@ -487,17 +505,42 @@ impl Page<'_> {
             let back = self.button("crew-skill-versions-back", "Back to the skill", ButtonVariant::Ghost, leave);
             return Some(if self.touch { foot().child(back.w_full()) } else { foot().items_start().child(back) });
         }
-        let deleted = sheet.deleted.then(|| note(self.t, "This skill was deleted meanwhile. Save adds it again.", self.touch));
-        let fault = sheet.fault.as_ref().map(|fault| {
-            let why = error(self.t, &fault.words, self.touch).key("crew-skill-fault").grow(1.0).shrink().min_w(0.0);
-            let open = fault.open.clone().map(|id| {
-                let member = sheet.member.clone();
-                self.button("crew-skill-open-other", "Open it", ButtonVariant::Secondary, move |s| s.open_skill(&member, &id))
-            });
-            row().w_full().gap(8.0).items_center().child(why).children(open)
+        let was = sheet.was.map(|was| note(self.t, &self.went(was), self.touch).key("crew-skill-went"));
+        let wrong = |key: &str, words: &str, way_on: Option<El>| {
+            let why = error(self.t, words, self.touch).key(key.to_owned()).grow(1.0).shrink().min_w(0.0);
+            row().w_full().gap(8.0).items_center().child(why).children(way_on)
+        };
+        // What is typed stays in sight and in reach while the skill under it is read.
+        let failed = (sheet.unread() && sheet.read == Read::Failed).then(|| {
+            let again = self.button("crew-skill-retry", "Try again", ButtonVariant::Secondary, State::retry_skill_read);
+            wrong("crew-skill-unread-fault", "Could not load the skill. Your computer did not answer.", Some(again))
         });
-        let out = foot().children(deleted).children(fault);
+        let fault = sheet.fault.as_ref().map(|fault| {
+            let open = fault.open.clone().map(|id| {
+                // Over the same page as this one, or it is not on screen.
+                let (member, over) = (sheet.member.clone(), sheet.over.clone());
+                self.button("crew-skill-open-other", "Open it", ButtonVariant::Secondary, move |s| s.open_skill_over(over.clone(), &member, &id))
+            });
+            wrong("crew-skill-fault", &fault.words, open)
+        });
+        let out = foot().children(was).children(failed).children(fault);
         Some(out.children(if sheet.newer.is_some() { Vec::from(self.newer()) } else { self.buttons() }))
+    }
+
+    /// What Save does now that the suggestion or the skill went. The host has no way to keep written
+    /// words to one group, so it says when they leave theirs.
+    fn went(&self, was: Was) -> String {
+        let (gone, save) = match (was, &self.sheet.of) {
+            (Was::Skill, _) => ("This skill was deleted meanwhile.", "Save adds it again"),
+            (Was::Offer, Of::Skill(_)) => ("This suggestion isn't open any more.", "Save changes the skill to these words"),
+            (Was::Offer, _) => ("This suggestion isn't open any more.", "Save adds a skill with these words"),
+        };
+        // A skill that is only for one group stays there.
+        let stays = self.skill().is_some_and(|skill| skill.only_in.is_some());
+        match self.sheet.kept_to.as_ref().filter(|_| !stays) {
+            Some(group) => format!("{gone} The words come from {group}. {save}, for every chat."),
+            None => format!("{gone} {save}."),
+        }
     }
 
     /// The skill has other words since the sheet was opened.
@@ -516,29 +559,20 @@ impl Page<'_> {
     fn buttons(&self) -> Vec<El> {
         let sheet = self.sheet;
         let line = row().w_full().gap(8.0).items_center();
-        let label = |doing: Doing, label: &'static str| if sheet.doing == Some(doing) { "Saving\u{2026}" } else { label };
+        let save_label = if sheet.doing == Some(Doing::Save) { "Saving\u{2026}" } else { "Save" };
         let primary = |key: &str, label: &str| {
-            let busy = sheet.busy();
+            let busy = sheet.busy() || sheet.unread() || self.full();
             let out = button(self.t, key, label, ButtonVariant::Default, busy, self.touch);
             let out = if self.touch { out.grow(1.0) } else { out };
             if busy { out } else { out.on_press(|s: &mut State, tx: &mut Tx| save(s, tx)) }
         };
         match &sheet.of {
-            Of::Offer(id) => {
-                let offer = self.s.crew_ui.skills.list.offer(&self.m.id, id);
-                if !sheet.busy() && offer.is_none_or(|offer| offer.state != CrewSkillOfferState::Open) {
-                    // A refused answer has said it already.
-                    let said = sheet.fault.is_none().then(|| self.quiet("This suggestion isn't open any more.").role("status"));
-                    return vec![line.children(said)];
-                }
-                let no = self.button("crew-skill-refuse", "No thanks", ButtonVariant::Ghost, |s| s.answer_skill_offer(false));
-                let keep = line.child(primary("crew-skill-keep", label(Doing::Keep, "Keep it")));
-                if self.touch { vec![keep, no.w_full()] } else { vec![keep.child(no)] }
-            }
-            Of::New => vec![line.child(primary("crew-skill-save", label(Doing::Save, "Save")))],
+            Of::Offer(id) => self.answers(id, |label| primary("crew-skill-keep", label)),
+            Of::New => vec![line.child(primary("crew-skill-save", save_label))],
+            Of::Skill(_) if sheet.unread() => vec![line.child(primary("crew-skill-save", save_label))],
             Of::Skill(_) => {
                 let more = self.icon_button(&i::MORE_HORIZONTAL, "More for this skill".to_owned(), "crew-skill-more".to_owned(), |s| s.overlays.open(MENU));
-                let save = primary("crew-skill-save", label(Doing::Save, "Save"));
+                let save = primary("crew-skill-save", save_label);
                 vec![if self.touch { line.child(more).child(save) } else { line.child(save).child(el().grow(1.0)).child(more) }]
             }
         }
@@ -568,11 +602,15 @@ impl Page<'_> {
                 }
             }));
         }
-        menu.item(super::skill_give::item(self.s, self.sheet)).item(MenuItem::new("Delete").destructive().on_select(|s: &mut State| {
+        let mut delete = MenuItem::new("Delete").destructive();
+        if self.sheet.filled() {
+            delete = delete.disabled(true).description("Save your changes first");
+        }
+        let delete = delete.on_select(|s: &mut State| {
             s.close(MENU);
             s.delete_skill();
-        }))
-        .overlay(self.t, layer, "crew-skill-more");
+        });
+        menu.item(super::skill_give::item(self.s, self.sheet)).item(delete).overlay(self.t, layer, "crew-skill-more");
     }
 }
 
@@ -588,7 +626,7 @@ fn words_of(touch: bool) -> rune::TextStyle {
 /// What stands left of a line: its number, and "You" where the words are the person's.
 fn lead(t: &'static Tokens, touch: bool, number: Option<usize>, mine: bool) -> El {
     let number = number.map(|n| quiet(t, touch, (n + 1).to_string()).a11y_hidden());
-    let mine = mine.then(|| text("You").key("you").font(super::apps_view::words(touch, 500.0)).color(t.colors.secondary_foreground));
+    let mine = mine.then(|| quiet(t, touch, "You").key("you"));
     let width = lead_width(touch);
     col().shrink_by(0.0).w(width).min_w(width).items_start().children(number).children(mine)
 }

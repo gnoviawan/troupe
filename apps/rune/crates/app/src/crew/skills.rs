@@ -52,7 +52,10 @@ impl State {
     pub(crate) fn crew_skills_watched(&mut self, frame: &Value) {
         let list = &mut self.crew_ui.skills.list;
         list.replace(frame);
-        if list.status != Status::Ready {
+        if list.status == Status::Ready {
+            self.crew_ui.skill_work.told();
+            self.settle_lost_deletes();
+        } else {
             log::info!("[crew.skills] this host's skills can't be shown: {:?}", list.status);
         }
     }

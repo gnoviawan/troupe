@@ -92,8 +92,8 @@ fn the_hosts_newer_words_never_take_the_place_of_what_is_typed() {
 fn what_was_typed_over_a_deleted_skill_becomes_a_new_one() {
     let mut sheet = opened();
     put(&mut sheet, TOTAL, "Put the total on top, in bold.");
-    sheet.went();
-    assert!(sheet.of == Of::New && sheet.deleted && sheet.filled());
+    sheet.went(Was::Skill);
+    assert!(sheet.of == Of::New && sheet.was == Some(Was::Skill) && sheet.filled());
     assert_eq!(steps(&sheet)[1], "Put the total on top, in bold.");
 }
 
@@ -110,4 +110,20 @@ fn what_is_missing_is_named_in_the_order_of_the_fields() {
     assert_eq!(field(&sheet), None);
     put(&mut sheet, Field::Line(Part::LookOut, 0), &"x".repeat(MAX_LINE + 1));
     assert_eq!(field(&sheet), Some(Field::Line(Part::LookOut, 0)));
+}
+
+/// A change that Bima suggested closed, and the skill has none of its new lines.
+#[test]
+fn the_lines_of_a_suggestion_that_closed_are_not_the_persons() {
+    let mut suggested = words("Put the total on top.");
+    suggested["steps"][0] = json!({"text": "Take the list from the sheet Sales.", "by": "member"});
+    suggested["steps"][2] = json!({"text": "Put the total at the end.", "by": "member"});
+    let offer = serde_json::from_value(crate::crew::skill_offer("offer-1", &json!({"text": suggested}))).expect("a suggestion");
+    let mut sheet = SkillSheet::offered(1, "bima", &offer);
+    put(&mut sheet, Field::Name, "Invoices");
+    sheet.over_skill("invoices".into());
+    sheet.heard(host(3, "Put the total at the end."));
+    let mine: Vec<bool> = sheet.part(Part::Steps).iter().take(3).map(|row| sheet.mine(row)).collect();
+    // The third one is the person's line in the skill as it is now.
+    assert_eq!((sheet.filled(), mine), (true, vec![false, true, true]));
 }

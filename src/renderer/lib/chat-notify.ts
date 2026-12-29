@@ -65,6 +65,13 @@ const NOTIFICATION_DEDUPE_MAX_ENTRIES = 256
 
 const seenNotificationEventIds = new Map<string, number>()
 
+/**
+ * A turn the host started for a crew member, mostly a round of a job it goes on
+ * with by itself. This client does not know the job. The host pushes once, when
+ * the job is over or needs the user.
+ */
+const CREW_TURN_ID = /^(?:turn:)?crew-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
 function pruneSeenNotificationEventIds(now: number): void {
   for (const [id, seenAt] of seenNotificationEventIds) {
     if (now - seenAt > NOTIFICATION_DEDUPE_TTL_MS) {
@@ -76,13 +83,15 @@ function pruneSeenNotificationEventIds(now: number): void {
 /**
  * Claim `eventId` for notification display. Returns `true` the first time
  * `eventId` is seen within the TTL window and `false` on duplicates so a local
- * notification and a Web Push for the same event do not both show.
+ * notification and a Web Push for the same event do not both show. The end of a
+ * turn that the host started for a crew member is never shown from here.
  */
 export function claimNotificationEventId(
   eventId: string | null | undefined,
   now = Date.now()
 ): boolean {
   if (!eventId) return true
+  if (CREW_TURN_ID.test(eventId)) return false
   pruneSeenNotificationEventIds(now)
   if (seenNotificationEventIds.has(eventId)) return false
   seenNotificationEventIds.set(eventId, now)

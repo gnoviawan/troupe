@@ -587,7 +587,8 @@ pub fn sheets(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec
             crate::phone_terminal_sheet::TERMINAL_SHEET => {
                 crate::phone_terminal_sheet::actions_sheet(s, t, window, layer)
             }
-            crate::composer_sheet::ADD_SHEET => {
+            // A window that was made wide meanwhile has the menu at the button.
+            crate::composer_sheet::ADD_SHEET if window.0 <= ui::shell::PHONE_MAX_WIDTH => {
                 crate::composer_sheet::add_sheet(s, t, window, layer)
             }
             ui::chat::agents_tray_sheet::KEY => crate::chat_agents_tray::agents_sheet(s, t, window, layer),

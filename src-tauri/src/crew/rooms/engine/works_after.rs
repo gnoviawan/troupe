@@ -22,7 +22,7 @@ use troupe_protocol::ws::CrewWorkWhy;
 use super::works::CUT_OFF;
 use super::RoomsEngine;
 use crate::acp::host_mcp::chat_reader::{saved_records, ReadChatError};
-use crate::acp::session_persistence::SessionPersistence;
+use crate::acp::session_persistence::{PersistedEventRecord, SessionPersistence};
 use crate::crew::requests::Asked;
 use crate::crew::rooms::installed;
 use crate::crew::rooms::model::TurnState;
@@ -38,12 +38,19 @@ const PUSH_WAITS_MS: u64 = 60 * 1000;
 /// The time between two looks for that.
 const PUSH_LOOKS: Duration = Duration::from_secs(2);
 
-/// How long the host takes at most to say whether a chat goes on by itself after
-/// the limit of its AI. Until then the job waits.
+/// How long a job waits to hear whether its chat goes on by itself after the
+/// limit of its AI, when nothing of the host works on that.
 pub(super) const LIMIT_IS_TOLD: Duration = if cfg!(test) {
     Duration::from_millis(300)
 } else {
     Duration::from_secs(20)
+};
+/// How long a job waits at most for a host that still works on that limit: it
+/// reads the accounts, or moves the chat to another one.
+const LIMIT_IS_DECIDED: Duration = if cfg!(test) {
+    Duration::from_secs(2)
+} else {
+    Duration::from_secs(10 * 60)
 };
 /// How long after the limit of its AI a job begins a round of its own. That is
 /// only after a restart, when the chat does not go on by itself any more.
@@ -68,10 +75,19 @@ impl After {
 
 /// How far the host is with what a chat saved.
 enum Reading {
-    /// Not begun. Holds when this host started: later turns are its own.
-    From(u64),
+    /// Not begun.
+    From(Start),
     Runs,
     Read(Found),
+}
+
+/// Where a chat stood when this host started. Later turns are its own.
+#[derive(Clone, Copy)]
+struct Start {
+    /// Epoch ms.
+    at: u64,
+    /// The newest record then, by its `seq`. `None` when that is not known.
+    head: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -88,6 +104,14 @@ enum Found {
 /// is told ([`RoomsEngine::work_turn_over`]).
 pub(crate) fn tells_later(chat: &str) -> bool {
     installed().is_some_and(|rooms| rooms.tells_later(chat))
+}
+
+/// The person cancelled that `chat` goes on by itself after the limit of its AI.
+/// The host drops that for other reasons too, and then a job goes on.
+pub(crate) fn will_not_resume(chat: &str) {
+    if let Some(rooms) = installed() {
+        rooms.will_not_resume(chat);
+    }
 }
 
 /// When the next round of `work` may begin.
@@ -110,12 +134,14 @@ impl RoomsEngine {
         })
     }
 
-    /// The person hears of the job in `chat`, or of its turn `turn` that ended
-    /// as `how`: one push and one unread mark for all that was held back.
+    /// The person hears of the job in `chat`, or of its turn that ended as
+    /// `how`: one push and one unread mark for all that was held back. `id` is
+    /// that of the turn, whose local notifications have the same one, or
+    /// [`Work::notice_id`] when the job itself has news.
     pub(in crate::crew::rooms) fn tell(
         &self,
         chat: &str,
-        turn: &str,
+        id: String,
         telling: Telling,
         how: TurnEnd,
     ) {
@@ -135,8 +161,7 @@ impl RoomsEngine {
         };
         let title = self.crew.place_title(chat);
         self.after.unsent.lock().push(Event {
-            // Local notifications of the turn have the same id.
-            id: turn.to_string(),
+            id,
             host_id: None,
             state_dir: self.relay.push_state_dir(),
             chat: Some(chat.to_string()),
@@ -178,8 +203,14 @@ impl RoomsEngine {
         let Some(reached) = ended.at_limit else {
             return Some(how);
         };
+        let chat = ended.chat.as_str();
+        let at_most = if self.acp.decides_on_limit(chat) || self.is_moving(chat) {
+            LIMIT_IS_DECIDED
+        } else {
+            LIMIT_IS_TOLD
+        };
         let waited = Duration::from_millis(now_ms().saturating_sub(reached));
-        (waited >= LIMIT_IS_TOLD).then_some(TurnEnd::AiLimit { until: None })
+        (waited >= at_most).then_some(TurnEnd::AiLimit { until: None })
     }
 
     /// The chat of `work` reached the limit of its AI and goes on by itself at
@@ -224,6 +255,23 @@ impl RoomsEngine {
         }
     }
 
+    fn will_not_resume(&self, chat: &str) {
+        // An agent that holds the turn open is still at it, and the job hears
+        // how that ends.
+        if self.sink.open_root(chat).is_some() {
+            return;
+        }
+        let asks = self.store.open_works().map_err(WorkError::from);
+        let asks = asks.and_then(|works| {
+            let mut works = works.iter().filter(|work| work.chat_id == chat);
+            let waits = works.find(|work| work.waits_for_limit());
+            waits.map_or(Ok(()), |work| self.work_asks_after_limit(&work.id))
+        });
+        if let Err(error) = asks {
+            log::warn!("[crew-rooms] a work goes on after a limit by itself: {error}");
+        }
+    }
+
     /// The limit of its AI stopped `work` and nobody knew until when. It goes on
     /// when its chat does.
     pub(super) fn follow_limit(&self, work: &Work) -> Result<(), WorkError> {
@@ -246,9 +294,14 @@ impl RoomsEngine {
     /// The jobs that go on were left by the host before this one.
     pub(super) fn note_what_was_left(&self) -> rusqlite::Result<()> {
         let works = self.store.open_works()?;
-        let mut chats = self.after.left.lock();
         for work in works.into_iter().filter(Work::is_running) {
-            chats.insert(work.chat_id, Reading::From(now_ms()));
+            let head = self.relay.log_head(&work.chat_id);
+            let start = Start {
+                at: now_ms(),
+                head: head.map(|head| head.head_seq),
+            };
+            let mut chats = self.after.left.lock();
+            chats.insert(work.chat_id, Reading::From(start));
         }
         Ok(())
     }
@@ -289,7 +342,7 @@ impl RoomsEngine {
         runtime: &tokio::runtime::Handle,
         persistence: Arc<SessionPersistence>,
         chat: &str,
-        started: u64,
+        started: Start,
     ) {
         let asked = self.crew.requests.asked_in(chat);
         let (chats, due) = (Arc::clone(&self.after.left), Arc::clone(&self.due));
@@ -362,13 +415,21 @@ impl RoomsEngine {
 async fn find_what_was_left(
     persistence: &Arc<SessionPersistence>,
     chat: &str,
-    started: u64,
+    started: Start,
     asked: &[Asked],
 ) -> Found {
     let newest = match saved_records(persistence, chat).await {
         Ok(mut records) => {
-            records.retain(|record| record.recorded_at <= started);
-            left(&records, asked, persistence.opened_at()).map_err(str::to_string)
+            let was_there = |seq| started.head.is_some_and(|head| seq <= head);
+            let is_later = |record: &PersistedEventRecord| record.recorded_at > started.at;
+            // Then the times do not say which turns are this host's own.
+            let was_set_back = records.iter().any(|r| was_there(r.seq) && is_later(r));
+            records.retain(|record| !is_later(record));
+            if was_set_back {
+                Err("the clock was set back".to_string())
+            } else {
+                left(&records, asked).map_err(str::to_string)
+            }
         }
         Err(ReadChatError::NotFound) => Err("it is gone".to_string()),
         Err(ReadChatError::Failed(error)) => Err(error),

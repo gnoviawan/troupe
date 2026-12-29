@@ -35,6 +35,8 @@ pub(super) use told::find;
 pub use told::{Heard, Seat, Told, TurnBy, WorkRefused};
 
 use super::store::RoomStore;
+use crate::crew::post::is_paused;
+use crate::crew::CrewState;
 use crate::web::watch::WatchKind;
 use crate::web::WsRelaySink;
 
@@ -51,6 +53,8 @@ const SAVED_EVERY_MS: u64 = 5 * 60 * 1000;
 /// How long the chat is left alone before the next round. What a person wrote
 /// meanwhile waits in the app and goes first.
 const PAUSE_MS: u64 = if cfg!(test) { 50 } else { 5 * 1000 };
+/// How long a chat that is to go on by itself is waited for after its time.
+pub(super) const MAX_LATE_MS: u64 = 2 * 60 * 1000;
 /// How long a job that needs an answer waits for it.
 const UNANSWERED_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -167,6 +171,13 @@ impl Work {
         matches!(self.state, CrewWorkState::Working | CrewWorkState::Waiting)
     }
 
+    /// The person holds its rounds back: its member or the crew is paused, or
+    /// its group is archived.
+    pub(super) fn is_paused(&self, crew: &CrewState) -> bool {
+        let group = self.group_id.as_deref().and_then(|id| crew.group(id));
+        is_paused(crew, &self.member_id) || group.is_some_and(|group| group.archived)
+    }
+
     /// The member asked the person something, who answers with a message.
     #[must_use]
     pub fn is_asking(&self) -> bool {
@@ -185,18 +196,23 @@ impl Work {
         self.state == CrewWorkState::Halted && self.why == Some(CrewWorkWhy::AiLimit)
     }
 
+    /// The limit of its AI is reached, and it goes on once that has passed.
+    #[must_use]
+    pub fn waits_for_limit(&self) -> bool {
+        self.state == CrewWorkState::Waiting && self.why == Some(CrewWorkWhy::AiLimit)
+    }
+
     /// The last round of it, or the turn that told of it when there is none.
     #[must_use]
     pub fn last_turn(&self) -> &str {
         self.round_turns.last().unwrap_or(&self.turn_id)
     }
 
-    /// The turn that the person hears of when the job itself has news.
+    /// The id of the notice that the job itself has news, as it is saved now.
+    /// A device shows each id once, and one turn can halt a job and end it.
     #[must_use]
-    pub fn newest_turn(&self) -> &str {
-        self.ended_turn
-            .as_deref()
-            .unwrap_or_else(|| self.last_turn())
+    pub fn notice_id(&self) -> String {
+        format!("{}:{}", self.id, self.rev)
     }
 
     /// Time at work until `now`.

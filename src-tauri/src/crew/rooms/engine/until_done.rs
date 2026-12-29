@@ -49,6 +49,9 @@ pub struct UntilDonePart {
 pub enum Quote {
     None,
     Found,
+    /// A short message with a smaller number, such as "only 3": it makes a job
+    /// that goes on smaller and does nothing else.
+    OnlyLess,
     /// The user did not write them for this turn, so they count for nothing.
     NotFound,
 }
@@ -210,6 +213,7 @@ impl RoomsEngine {
             goal: call.goal,
             total: call.total.filter(|total| *total > 0),
             parts: looked.parts,
+            is_only_less: quote == Quote::OnlyLess,
             next: call.next,
             wait_ms: call
                 .look_again_in
@@ -262,18 +266,24 @@ impl RoomsEngine {
         let Some(words) = &call.user_said else {
             return Quote::None;
         };
-        // "Stop" and "only 3" are short, and can do no more than end the job sooner.
-        let gets_smaller = work.is_some_and(|work| {
+        let Some(said) = self.crew.said_in(chat) else {
+            return Quote::NotFound;
+        };
+        // "Stop" and "only 3" are too short to prove anything else.
+        let message = said.message(words);
+        let is_stop = call.next == Wish::UserStopped;
+        if said.proves(words) || (is_stop && message.is_some()) {
+            return Quote::Found;
+        }
+        let is_less = work.filter(|work| work.is_running()).is_some_and(|work| {
             let (_, of) = work_progress(&work.parts, work.total);
-            call.total.is_some_and(|total| total < of)
+            // The same call again changes nothing.
+            let total = call.total.filter(|total| *total <= of);
+            let both = total.zip(message);
+            both.is_some_and(|(total, message)| holds_number(message, total))
         });
-        let is_less = call.next == Wish::UserStopped || gets_smaller;
-        let is_found = self
-            .crew
-            .said_in(chat)
-            .is_some_and(|said| said.proves(words) || (is_less && said.is_message(words)));
-        if is_found {
-            Quote::Found
+        if !is_stop && is_less {
+            Quote::OnlyLess
         } else {
             Quote::NotFound
         }
@@ -381,6 +391,63 @@ impl UntilDone {
             ..self
         }
     }
+}
+
+/// Whether `message` says no other number than `number`, in digits or as an
+/// English word. Not "one", which mostly counts nothing: "good one". One that
+/// may be a time, a price or a number to add does not count, nor any in doubt.
+pub(super) fn holds_number(message: &str, number: u32) -> bool {
+    const FROM_TWO: [&str; 19] = [
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+        "twenty",
+    ];
+    /// What makes another thing of the number beside it.
+    const BESIDE: [&str; 42] = [
+        "more", "less", "fewer", "than", "least", "or", "not", "no", "number", "at", "in", "by",
+        "until", "after", "before", "am", "pm", "a.m", "p.m", "o'clock", "min", "mins", "minutes",
+        "h", "hour", "hours", "days", "percent", "dollars", "euros", "usd", "eur", "one",
+        "hundred", "thousand", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+    ];
+    let word = number
+        .checked_sub(2)
+        .and_then(|at| FROM_TWO.get(at as usize));
+    let message = message.to_lowercase();
+    // Any other sign is of the number: "$3", "3%", "3:30".
+    let words = message.split_whitespace().map(|word| {
+        let word = word.trim_start_matches(['(', '\'']);
+        word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '\''])
+    });
+    let words: Vec<&str> = words.collect();
+    let is_number = |word: &str| word.contains(char::is_numeric) || FROM_TWO.contains(&word);
+    let mut numbers = words.iter().enumerate().filter(|(_, word)| is_number(word));
+    let (Some((at, said)), None) = (numbers.next(), numbers.next()) else {
+        return false;
+    };
+    // A sign that stands alone is one of the number too: "3 %".
+    let is_sign = |word: &str| !word.is_empty() && !word.contains(char::is_alphanumeric);
+    let mut beside = [at.checked_sub(1), Some(at + 1)]
+        .into_iter()
+        .flatten()
+        .filter_map(|at| words.get(at));
+    let is_other = beside.any(|word| BESIDE.contains(word) || is_sign(word));
+    !is_other && (*said == number.to_string() || word == Some(said))
 }
 
 fn line(text: &str) -> String {

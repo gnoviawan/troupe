@@ -5,6 +5,7 @@ use troupe_protocol::ws::{CrewWorkAnswer, CrewWorkFound, CrewWorkState, CrewWork
 
 use super::*;
 use crate::acp::orchestrator::WAKE_TURN_PREFIX;
+use crate::crew::rooms::engine::until_done::holds_number;
 use crate::crew::rooms::store::Works;
 use crate::crew::rooms::works::{LastLook, Press, TurnEnd, Wish, Work};
 use crate::crew::skills::Answering;
@@ -70,14 +71,19 @@ impl Crew {
 
     /// The turn of ana's own chat is over, and what follows for the job.
     fn ends(&mut self, turn: &str, is_by_person: bool) -> Work {
+        self.answered(turn);
+        let engine = &self.host.engine;
+        let over = engine.work_turn_over(&own(), turn, is_by_person, TurnEnd::Finished);
+        over.unwrap().expect("a job of this chat")
+    }
+
+    /// The turn is over, and no job hears of it yet.
+    fn answered(&mut self, turn: &str) {
         if let Some(answering) = self.answering.take() {
             answering.end();
         }
         let ended = json!({ "turnId": turn, "stopReason": "end_turn" });
         self.hears(events::EVENT_PROMPT_COMPLETE, ended);
-        let engine = &self.host.engine;
-        let over = engine.work_turn_over(&own(), turn, is_by_person, TurnEnd::Finished);
-        over.unwrap().expect("a job of this chat")
     }
 
     fn hears(&self, type_: &'static str, payload: Value) {
@@ -269,11 +275,95 @@ async fn a_short_message_makes_a_job_smaller_but_not_larger() {
     };
     crew.asks("t2", "Only 2");
     assert_eq!(crew.refusal(of(2, "2")), "needs_user_words");
+    assert_eq!(crew.refusal(of(1, "only 2")), "needs_user_words");
     let smaller = crew.call(of(2, "only 2")).unwrap();
     assert_eq!(smaller.work.total, Some(2));
+    assert_eq!(smaller.quote, Quote::OnlyLess);
     crew.ends("t2", true);
+    // The signs count, whatever the member leaves out of them.
+    for (turn, said) in [("price", "$1"), ("more", "1 more"), ("time", "at 1")] {
+        crew.asks(turn, said);
+        assert_eq!(crew.refusal(of(1, said)), "needs_user_words", "{said}");
+        assert_eq!(crew.refusal(of(1, "1")), "needs_user_words", "{said}");
+        crew.ends(turn, true);
+    }
     crew.asks("t3", "Now 5");
     assert_eq!(crew.refusal(of(5, "now 5")), "needs_user_words");
+}
+
+/// "No" is no yes, whatever number the member makes of it.
+#[tokio::test]
+async fn a_short_message_never_starts_a_job_that_does_not_go_on() {
+    for is_halted in [false, true] {
+        let mut crew = Crew::new();
+        crew.asks("t1", ASKED);
+        crew.call(call(is_halted.then_some(WORDS))).unwrap();
+        if is_halted {
+            let work = crew.ends("t1", true);
+            let engine = &crew.host.engine;
+            engine.work_hears(&work.id, TurnEnd::HandOffLimit).unwrap();
+            assert_eq!(crew.work().state, CrewWorkState::Halted);
+        } else {
+            crew.answered("t1");
+            assert_eq!(crew.work().state, CrewWorkState::Offered);
+        }
+        for (turn, said) in [("t2", "no"), ("t3", "Only 2")] {
+            crew.asks(turn, said);
+            let fewer = UntilDone {
+                total: Some(2),
+                ..call(Some(said))
+            };
+            let answered = crew.call(fewer);
+            assert!(answered.is_ok_and(|answered| answered.quote == Quote::NotFound));
+            crew.answered(turn);
+            let jobs = crew.host.engine.store.works().unwrap();
+            assert!(!jobs.iter().any(Work::is_running), "after {said}");
+        }
+    }
+}
+
+#[test]
+fn a_number_is_found_in_digits_and_as_a_word() {
+    for said in ["only 3", "three is enough", "no, just Three.", "3"] {
+        assert!(holds_number(said, 3), "{said}");
+    }
+    for said in ["no", "only 13", "thirteen", "tiga"] {
+        assert!(!holds_number(said, 3), "{said}");
+    }
+    // It is not how many the job is to have.
+    let others = [
+        "3 more",
+        "three more!",
+        "not 3",
+        "No 3",
+        "at 3",
+        "in 3 days",
+        "3 am",
+        "3 p.m.",
+        "3pm",
+        "3 o'clock",
+        "3 min",
+        "3 h",
+        "3%",
+        "3 %",
+        "$3",
+        "$3.50",
+        "3 \u{20ac}",
+        "3 dollars",
+        "3.50",
+        "3,000",
+        "3 000",
+        "3:30",
+        "3/4",
+        "555 3 12",
+        "thirty three",
+        "3 or 4",
+    ];
+    for said in others {
+        assert!(!holds_number(said, 3), "{said}");
+    }
+    assert!(!holds_number("good one", 1));
+    assert!(holds_number("just 1", 1));
 }
 
 /// The member may call again in the same answer, to repair a proof.

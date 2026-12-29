@@ -48,8 +48,8 @@ pub(crate) use engine::{
     asks_first, at_work_in, began_alone, cannot_tell_work, chat_turn_of, goes_on_with,
     helper_works, installed_work_for, is_for_a_group, job_in, may_be_alone, member_turn_of,
     news_for, news_of_cut_off, open_work_asks_for, own_work_in, place_for, place_for_turn_in,
-    reported_in, reports_to, shown_in, tells_later, turn_asks_for, wakes_for, work_turn, AsksFor,
-    News, Taken, WorkFor,
+    reported_in, reports_to, shown_in, tells_later, turn_asks_for, wakes_for, will_not_resume,
+    work_turn, AsksFor, News, Taken, WorkFor,
 };
 
 use crate::acp::AcpManager;

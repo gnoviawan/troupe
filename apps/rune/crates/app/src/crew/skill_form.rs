@@ -6,6 +6,7 @@ use rune::TextEdit;
 use troupe_protocol::ws::{CrewSkillDetail, CrewSkillFields, CrewSkillLine, CrewSkillLineBy, CrewSkillOffer, CrewSkillText};
 
 use super::initiative_settings::Request;
+use super::skill_stranger::Strangers;
 
 /// What the sheet is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +80,15 @@ impl Field {
     }
 }
 
+/// What the words in a sheet were typed over, when it went away meanwhile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Was {
+    /// The skill was deleted.
+    Skill,
+    /// The suggestion is not open any more.
+    Offer,
+}
+
 /// What the sheet asked the host for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Doing {
@@ -89,7 +99,8 @@ pub(crate) enum Doing {
     Refuse,
     /// Which words count after the file was changed outside: the file's, or ours.
     Take(bool),
-    Everywhere,
+    /// Use it outside its group too, and whether it is switched on for that.
+    Everywhere(bool),
 }
 
 /// Why something did not happen.
@@ -112,6 +123,8 @@ pub(crate) struct SkillSheet {
     pub member: String,
     pub of: Of,
     pub over: Over,
+    /// Closed with words in it that could not be saved then. It is not on screen until it is asked for.
+    pub aside: bool,
     pub read: Read,
     /// The skill as the host told it, and what a save goes over.
     pub detail: Option<CrewSkillDetail>,
@@ -123,16 +136,21 @@ pub(crate) struct SkillSheet {
     opened: CrewSkillFields,
     /// The lines that the teammate wrote. Every other one is the person's.
     theirs: Vec<String>,
+    /// What of a suggestion has an address that the person never wrote. It stays with the words.
+    pub strangers: Strangers,
     /// Somebody changed the skill while something was typed here.
     pub newer: Option<CrewSkillDetail>,
-    /// The save that has no yes yet.
-    pub(super) sent: Option<Request>,
+    /// What was asked for and has no yes yet.
+    pub(super) sent: Option<(Doing, Request)>,
     pub doing: Option<Doing>,
     pub fault: Option<Fault>,
     /// Shows the earlier versions in place of the fields.
     pub versions: bool,
-    /// The skill was deleted while something was typed here, so a save adds it again.
-    pub deleted: bool,
+    /// What it was about until that went. What is typed stays.
+    pub was: Option<Was>,
+    /// The group that keeps to itself which the words come from, as a sentence says it. A save cannot
+    /// keep them there once their suggestion or their skill went.
+    pub kept_to: Option<String>,
 }
 
 fn odd(letter: char) -> bool {
@@ -182,6 +200,7 @@ impl SkillSheet {
             read: if matches!(of, Of::Skill(_)) { Read::Wanted } else { Read::Done },
             of,
             over: Over::default(),
+            aside: false,
             detail: None,
             name: TextEdit::default(),
             when: TextEdit::default(),
@@ -189,12 +208,14 @@ impl SkillSheet {
             look_out: rows(&[], Part::LookOut),
             opened: nothing,
             theirs: Vec::new(),
+            strangers: Strangers::default(),
             newer: None,
             sent: None,
             doing: None,
             fault: None,
             versions: false,
-            deleted: false,
+            was: None,
+            kept_to: None,
         }
     }
 
@@ -202,6 +223,7 @@ impl SkillSheet {
     pub fn offered(id: u64, member: &str, offer: &CrewSkillOffer) -> SkillSheet {
         let mut sheet = SkillSheet::new(id, member, Of::Offer(offer.id.clone()));
         sheet.put(&offer.text);
+        sheet.strangers = Strangers::of(offer);
         sheet
     }
 
@@ -232,11 +254,30 @@ impl SkillSheet {
         };
     }
 
+    /// The same for words that were typed over something else before. A line that the teammate wrote there
+    /// does not become the person's because it is not in `text`.
+    fn moved_over(&mut self, text: &CrewSkillText) {
+        let before = std::mem::take(&mut self.theirs);
+        self.over(text);
+        let all = text.steps.iter().chain(&text.look_out);
+        self.theirs.extend(before.into_iter().filter(|line| all.clone().all(|now| now.text != *line)));
+    }
+
     /// The host told the skill. What a person typed stays, and is asked about when the words under it
     /// are others now.
     pub fn heard(&mut self, detail: CrewSkillDetail) {
         self.read = Read::Done;
         let known = self.detail.as_ref().map(|known| known.skill.rev);
+        if known.is_none() && self.was == Some(Was::Offer) {
+            self.moved_over(&detail.text);
+            // It has these words already.
+            if self.filled() {
+                self.detail = Some(detail);
+            } else {
+                self.show(detail);
+            }
+            return;
+        }
         if known == Some(detail.skill.rev) {
             self.detail = Some(detail);
             return;
@@ -265,17 +306,26 @@ impl SkillSheet {
         }
     }
 
-    /// Somebody deleted the skill. What is typed stays, as a new one.
-    pub fn went(&mut self) {
-        let SkillSheet { opened, theirs, .. } = SkillSheet::new(0, "", Of::New);
-        (self.opened, self.theirs) = (opened, theirs);
-        (self.of, self.deleted, self.versions) = (Of::New, true, false);
-        (self.detail, self.newer, self.sent) = (None, None, None);
+    /// What was typed over is not there any more. The words stay, as a new skill.
+    pub fn went(&mut self, was: Was) {
+        self.opened = SkillSheet::new(0, "", Of::New).opened;
+        (self.of, self.was, self.versions) = (Of::New, Some(was), false);
+        (self.detail, self.newer, self.sent, self.fault) = (None, None, None, None);
+        self.read = Read::Done;
+    }
+
+    /// The change that a teammate suggested is not open any more. The words stay, over the skill as it is
+    /// now, which has to be read first.
+    pub fn over_skill(&mut self, skill: String) {
+        (self.of, self.was, self.read) = (Of::Skill(skill), Some(Was::Offer), Read::Wanted);
+        (self.sent, self.fault) = (None, None);
     }
 
     /// The host's words take the place of what is in the fields.
     pub fn show(&mut self, detail: CrewSkillDetail) {
         self.put(&detail.text);
+        self.strangers = Strangers::default();
+        (self.was, self.kept_to) = (None, None);
         self.detail = Some(detail);
         self.newer = None;
         self.sent = None;
@@ -285,7 +335,7 @@ impl SkillSheet {
     /// What is typed stays, over the host's newer words.
     pub fn keep_mine(&mut self) {
         if let Some(newer) = self.newer.take() {
-            self.over(&newer.text);
+            self.moved_over(&newer.text);
             self.detail = Some(newer);
             self.fault = None;
         }
@@ -301,9 +351,25 @@ impl SkillSheet {
         }
     }
 
+    /// The same, each line with whose it is, to be read.
+    pub fn typed_words(&self) -> CrewSkillText {
+        let whose = |part: Part| -> Vec<CrewSkillLine> {
+            let lines = lines(self.part(part)).into_iter();
+            let by = |text: &String| if self.theirs.contains(text) { CrewSkillLineBy::Member } else { CrewSkillLineBy::User };
+            lines.map(|text| CrewSkillLine { by: by(&text), text }).collect()
+        };
+        let CrewSkillFields { name, when, .. } = self.fields();
+        CrewSkillText { name, when, steps: whose(Part::Steps), look_out: whose(Part::LookOut) }
+    }
+
     /// Something was typed that the host does not have.
     pub fn filled(&self) -> bool {
         self.fields() != self.opened
+    }
+
+    /// The skill under the words is not read, so nobody knows what a save would go over.
+    pub fn unread(&self) -> bool {
+        matches!(self.of, Of::Skill(_)) && self.detail.is_none()
     }
 
     /// A request is on the wire. One whose link closed is not.

@@ -123,6 +123,26 @@ fn a_group_asks_the_one_whose_skill_it_is() {
     }
 }
 
+/// The same state, as the sheet was open when the window was made wide.
+#[test]
+fn a_wide_window_has_the_menu_and_no_sheet() {
+    let all: [(fn(&mut State), &str); 4] = [
+        (crew::box_skills_scene, BOX),
+        (crew::code_box_skills_scene, BOX),
+        (crew::group_box_skills_scene, GROUP),
+        (crew::code_group_box_skills_scene, GROUP),
+    ];
+    for (scene, menu) in all {
+        for (size, wide) in [(PHONE, false), (DESKTOP, true)] {
+            let mut rt = runtime_with(live(scene), size);
+            rt.settle_all();
+            rt.frame(2.0);
+            assert_eq!(present(&rt, "add-skill-bima-invoices"), !wide, "the sheet at {size:?}");
+            assert_eq!(present(&rt, &format!("{menu}-skills-menu")), wide, "the menu at {size:?}");
+        }
+    }
+}
+
 /// Two with 20 skills each, on a window that shows about a third of them.
 #[test]
 fn a_long_list_of_a_group_stays_in_the_window() {

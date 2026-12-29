@@ -54,7 +54,8 @@ pub fn ms(at: u64) -> i64 {
 /// "“Five suppliers”, 2 of 5".
 #[must_use]
 pub fn how_far(work: &CrewWork) -> String {
-    format!("“{}”, {}", work.goal.trim(), count(work))
+    let goal = work.goal.trim();
+    count(work).map_or_else(|| format!("“{goal}”"), |count| format!("“{goal}”, {count}"))
 }
 
 /// What stands between the teammate's name and the title of a job that wants an answer.
@@ -75,13 +76,15 @@ pub fn reason(work: &CrewWork, about: &About<'_>) -> String {
     asked.map_or_else(|| line(work, about), str::to_owned)
 }
 
-/// "5 of 5 · 1 not checked": what stands under the title of a job that is done.
+/// "5 of 5 · 1 not checked": what stands under the title of a job that is done. None when the title
+/// says it all.
 #[must_use]
-pub fn result(work: &CrewWork) -> String {
+pub fn result(work: &CrewWork) -> Option<String> {
     let unchecked = work.parts.iter().filter(|part| part.done && !is_seen(part)).count();
-    match unchecked {
-        0 => count(work),
-        n => format!("{} · {n} not checked", count(work)),
+    match (count(work), unchecked) {
+        (count, 0) => count,
+        (Some(count), n) => Some(format!("{count} · {n} not checked")),
+        (None, _) => Some("Not checked".to_owned()),
     }
 }
 

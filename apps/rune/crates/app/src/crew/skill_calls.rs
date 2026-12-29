@@ -10,8 +10,8 @@ use rune::TextEdit;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{
-    CrewMemberSkills, CrewSkillAnswerPayload, CrewSkillChange, CrewSkillDetail, CrewSkillFilePayload, CrewSkillOffer, CrewSkillPayload,
-    CrewSkillRefusal, CrewSkillRefused, CrewSkillSetPayload, CrewSkillUndoPayload, CrewSkillWritePayload, WsError,
+    CrewMemberSkills, CrewSkillAnswerPayload, CrewSkillChange, CrewSkillDetail, CrewSkillFilePayload, CrewSkillOffer, CrewSkillOfferState as Offered,
+    CrewSkillPayload, CrewSkillRefusal, CrewSkillRefused, CrewSkillSetPayload, CrewSkillWritePayload, WsError,
 };
 use ui::overlay::ToastKind;
 
@@ -19,9 +19,12 @@ use super::about_state::AboutTab;
 use super::initiative_settings::Request;
 use super::keep_draft::{CHANGES, Form, NEW, closed};
 use super::members::Call;
-use super::skill_form::{Doing, Fault, Of, Over, Read, SkillSheet};
+use super::skill_form::{Doing, Fault, Of, Over, Read, SkillSheet, Was};
 use crate::State;
 use crate::sync::{CLOSED, Pending};
+
+#[path = "skill_delete.rs"]
+mod delete;
 
 /// The menu of the sheet.
 pub(super) const MENU: &str = "crew-skill-menu";
@@ -32,9 +35,10 @@ const NO_ANSWER: &str = "Your computer did not answer.";
 pub(crate) enum SkillCall {
     /// The whole skill, for the sheet with this number.
     Read(u64),
+    /// Something about the sheet with this number, and whose it is.
     Sheet {
         id: u64,
-        member: String,
+        of: Which,
         doing: Doing,
     },
     /// A skill's switch, or without one whether the teammate learns.
@@ -74,10 +78,12 @@ pub(crate) struct SkillWork {
     pub scratch: TextEdit,
     /// The switches the host was asked to move.
     asked: BTreeSet<Which>,
-    /// Why one did not move.
-    faults: BTreeMap<Which, String>,
+    /// Why one did not move, and whether nobody knows because the link broke.
+    faults: BTreeMap<Which, (String, bool)>,
     /// The skills that are being deleted. Their rows are gone already.
     leaving: BTreeSet<Which>,
+    /// Those of them whose answer was lost, with their names. The next list says what became of them.
+    doubted: BTreeMap<Which, String>,
     /// By the notice that offers it.
     offered: Vec<(u64, Gone)>,
 }
@@ -105,7 +111,17 @@ impl SkillWork {
     }
 
     pub fn fault(&self, of: &Which) -> Option<&str> {
-        self.faults.get(of).map(String::as_str)
+        self.faults.get(of).map(|(why, _)| why.as_str())
+    }
+
+    /// The host told the whole list, so every switch stands as it is now.
+    pub fn told(&mut self) {
+        self.faults.retain(|_, (_, lost)| !*lost);
+    }
+
+    /// A new skill for the teammate was written and could not be saved so far.
+    pub fn waits_for_room(&self, member: &str) -> bool {
+        self.sheets.iter().any(|sheet| sheet.aside && sheet.of == Of::New && sheet.member == member)
     }
 
     pub fn leaves(&self, member: &str, skill: &str) -> bool {
@@ -140,9 +156,10 @@ pub(super) fn leave(s: &mut State) {
         return;
     }
     let id = s.shown_skill_sheet().filter(|sheet| sheet.versions).map(|sheet| sheet.id);
-    match id.and_then(|id| s.crew_ui.skill_work.sheet(id)) {
-        Some(sheet) => sheet.versions = false,
-        None => super::keep_draft::leave(s, &FORM),
+    if let Some(sheet) = id.and_then(|id| s.crew_ui.skill_work.sheet(id)) {
+        sheet.versions = false;
+    } else if !s.put_skill_aside() {
+        super::keep_draft::leave(s, &FORM);
     }
 }
 
@@ -160,7 +177,7 @@ impl State {
     /// The sheet that is on screen: the newest one of those whose page or answer is.
     pub(super) fn shown_skill_sheet(&self) -> Option<&SkillSheet> {
         let member = self.about_member_id().filter(|_| self.crew_ui.about_tab == AboutTab::Abilities);
-        self.crew_ui.skill_work.sheets.iter().rev().find(|sheet| match &sheet.over {
+        self.crew_ui.skill_work.sheets.iter().rev().filter(|sheet| !sheet.aside).find(|sheet| match &sheet.over {
             Over::Abilities => member.as_ref() == Some(&sheet.member),
             Over::Chat(chat) => self.answers_on_screen(chat),
             Over::Today => self.on_today(),
@@ -181,6 +198,9 @@ impl State {
         let under = work.sheets.iter().position(|old| old.member == sheet.member && old.of == sheet.of);
         let mut sheet = under.map_or(sheet, |at| work.sheets.remove(at));
         sheet.over = over;
+        if std::mem::take(&mut sheet.aside) {
+            sheet.fault = None;
+        }
         work.sheets.push(sheet);
         self.skill_sheets_tick();
     }
@@ -195,8 +215,16 @@ impl State {
 
     /// "Teach Bima a skill".
     pub(crate) fn teach_skill(&mut self, member: &str) {
-        if !self.skills_locked() && !self.crew_ui.skills.list.unreadable(member) {
-            self.put_skill_sheet(Over::Abilities, |id| SkillSheet::new(id, member, Of::New));
+        let full = super::skill_words::no_room(self, member);
+        // Words that wait open all the same, to be read or emptied.
+        let shut = full.is_some() && !self.crew_ui.skill_work.waits_for_room(member);
+        if shut || self.skills_locked() || self.crew_ui.skills.list.unreadable(member) {
+            return;
+        }
+        self.put_skill_sheet(Over::Abilities, |id| SkillSheet::new(id, member, Of::New));
+        let fault = full.map(|why| Fault::new(self.skill_refusal(member, why)));
+        if let Some(sheet) = self.crew_ui.skill_work.sheets.last_mut() {
+            sheet.fault = fault.or(sheet.fault.take());
         }
     }
 
@@ -210,11 +238,38 @@ impl State {
         self.put_skill_sheet(over, |id| SkillSheet::offered(id, member, &offer));
     }
 
+    /// A new skill cannot be saved while there is no room for one, and what makes room is under the
+    /// sheet. So the words wait, and nobody has to throw them away to get there.
+    fn put_skill_aside(&mut self) -> bool {
+        let Some(sheet) = self.shown_skill_sheet().filter(|sheet| sheet.filled() && !sheet.busy()) else { return false };
+        let new = match &sheet.of {
+            Of::New => true,
+            Of::Skill(_) => false,
+            Of::Offer(id) => self.crew_ui.skills.list.offer(&sheet.member, id).is_some_and(|offer| offer.skill_id.is_none()),
+        };
+        if !new || super::skill_words::no_room(self, &sheet.member).is_none() {
+            return false;
+        }
+        let id = sheet.id;
+        if let Some(sheet) = self.crew_ui.skill_work.sheet(id) {
+            sheet.aside = true;
+        }
+        closed(self);
+        true
+    }
+
     pub(crate) fn close_skill_sheet(&mut self) {
         let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
         self.crew_ui.skill_work.sheets.retain(|sheet| Some(sheet.id) != shown);
         self.close(MENU);
         closed(self);
+    }
+
+    /// One with something typed in it stays, and so does one that waits for its answer.
+    pub(super) fn close_unchanged_skill_sheet(&mut self) {
+        if self.shown_skill_sheet().is_some_and(|sheet| !sheet.filled() && !sheet.busy()) {
+            self.close_skill_sheet();
+        }
     }
 
     /// Reads the skill of the sheet on screen, and again once the list has a newer one. A sheet whose
@@ -223,6 +278,8 @@ impl State {
         if self.crew_ui.skill_work.sheets.is_empty() {
             return;
         }
+        self.follow_skill_offers();
+        self.settle_lost_answers();
         let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
         let (loaded, members) = (self.crew.loaded, &self.crew.members);
         self.crew_ui.skill_work.sheets.retain(|sheet| {
@@ -244,7 +301,8 @@ impl State {
                 }
             }
             None if list.status == Status::Ready && !list.unreadable(&sheet.member) && sheet.detail.is_some() && !sheet.busy() => {
-                self.skill_went(shown);
+                let id = sheet.id;
+                self.skill_went(id);
                 return;
             }
             None => {}
@@ -256,15 +314,107 @@ impl State {
         }
     }
 
-    /// Somebody deleted the skill whose sheet is open.
-    fn skill_went(&mut self, shown: Option<u64>) {
-        let Some(sheet) = shown.and_then(|id| self.crew_ui.skill_work.sheet(id)) else { return };
-        if sheet.filled() {
-            sheet.went();
+    /// The sheets of suggestions that are not open any more.
+    fn follow_skill_offers(&mut self) {
+        if self.crew_ui.skills.list.status != Status::Ready {
             return;
         }
-        let name = sheet.detail.as_ref().map(|detail| detail.text.name.clone());
-        self.close_skill_sheet();
+        let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
+        let list = &self.crew_ui.skills.list;
+        let private = self.crew_ui.skill_work.sheets.iter().filter_map(|sheet| {
+            let Of::Offer(id) = &sheet.of else { return None };
+            Some((sheet.id, super::skill_words::private_group(self, list.offer(&sheet.member, id)?)?))
+        });
+        let private: Vec<(u64, String)> = private.collect();
+        let ui = &mut self.crew_ui;
+        for (id, group) in private {
+            if let Some(sheet) = ui.skill_work.sheet(id) {
+                sheet.kept_to = Some(group);
+            }
+        }
+        let mut landed = Vec::new();
+        for sheet in ui.skill_work.sheets.iter_mut().filter(|sheet| !sheet.busy()) {
+            let Of::Offer(id) = &sheet.of else { continue };
+            let list = &ui.skills.list;
+            let offer = list.offer(&sheet.member, id);
+            let state = offer.map_or(Offered::Gone, |offer| offer.state);
+            if state == Offered::Open || list.unreadable(&sheet.member) {
+                continue;
+            }
+            if let Some((doing, _)) = sheet.sent.take_if(|(_, sent)| sent.lost) {
+                // Only the answer was lost.
+                sheet.fault = None;
+                // One that somebody else kept has not the words that were typed here.
+                let kept = doing == Doing::Keep && state == Offered::Kept && !sheet.filled();
+                if kept || doing == Doing::Refuse && state == Offered::Refused {
+                    landed.push(sheet.id);
+                    continue;
+                }
+            }
+            if !sheet.filled() {
+                continue;
+            }
+            // One that was new and kept elsewhere has a skill by now, too.
+            match offer.and_then(|offer| offer.skill_id.clone()) {
+                None => sheet.went(Was::Offer),
+                Some(skill) if list.skill(&sheet.member, &skill).is_some() => sheet.over_skill(skill),
+                Some(_) => sheet.went(Was::Skill),
+            }
+        }
+        ui.skill_work.sheets.retain(|sheet| !landed.contains(&sheet.id));
+        if shown.is_some_and(|id| landed.contains(&id)) {
+            closed(self);
+        }
+    }
+
+    /// What the link broke over and did happen, as the list has it now. It does not raise the `rev` of
+    /// the skill, so nothing else tells the sheet that all is well.
+    fn settle_lost_answers(&mut self) {
+        if self.session.status != client::link::Status::Live {
+            return;
+        }
+        let ui = &mut self.crew_ui;
+        let mut on_too = Vec::new();
+        for sheet in &mut ui.skill_work.sheets {
+            let Of::Skill(id) = &sheet.of else { continue };
+            let Some(now) = ui.skills.list.skill(&sheet.member, id) else { continue };
+            let happened = |doing: Doing| match doing {
+                Doing::Everywhere(_) => now.only_in.is_none(),
+                Doing::Take(_) => !now.file_changed,
+                Doing::Save | Doing::Keep | Doing::Refuse => false,
+            };
+            let Some((doing, _)) = sheet.sent.take_if(|(doing, sent)| sent.lost && happened(*doing)) else { continue };
+            if doing == Doing::Everywhere(true) && !now.on {
+                on_too.push((sheet.member.clone(), Some(id.clone())));
+            }
+            sheet.fault = None;
+        }
+        for of in on_too {
+            self.set_skill(&of, true);
+        }
+    }
+
+    /// Somebody deleted the skill of the sheet with this number.
+    fn skill_went(&mut self, id: u64) {
+        let read = self.crew_ui.skill_work.sheets.iter().find(|sheet| sheet.id == id).and_then(|sheet| sheet.detail.as_ref());
+        let private = read.and_then(|detail| super::skill_words::only_group(self, &detail.skill));
+        let ui = &mut self.crew_ui;
+        let Some(sheet) = ui.skill_work.sheet(id) else { return };
+        let (member, of) = (sheet.member.clone(), sheet.of.clone());
+        let Of::Skill(skill) = of else { return };
+        let listed = ui.skills.list.skill(&member, &skill).map(|skill| skill.name.clone());
+        ui.skills.list.drop_skill(&member, &skill);
+        if sheet.filled() {
+            sheet.kept_to = private.or(sheet.kept_to.take());
+            sheet.went(Was::Skill);
+            return;
+        }
+        let name = sheet.detail.as_ref().map(|detail| detail.text.name.clone()).or(listed);
+        if self.shown_skill_sheet().is_some_and(|sheet| sheet.id == id) {
+            self.close_skill_sheet();
+        } else {
+            self.crew_ui.skill_work.sheets.retain(|sheet| sheet.id != id);
+        }
         let title = name.map_or_else(|| "That skill is deleted".to_owned(), |name| format!("\u{201c}{name}\u{201d} is deleted"));
         self.toasts.push(self.now, ToastKind::Message, title, None);
     }
@@ -291,7 +441,7 @@ impl State {
         let (member, skill) = of;
         if on && skill.is_some() && super::skill_words::follows_enough(self, member) {
             let words = self.skill_refusal(member, CrewSkillRefusal::TooManyOn);
-            self.crew_ui.skill_work.faults.insert(of.clone(), words);
+            self.crew_ui.skill_work.faults.insert(of.clone(), (words, false));
             return;
         }
         // What was wrong with another one may be cured by this.
@@ -310,17 +460,20 @@ impl State {
         let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
         let Some(sheet) = shown.and_then(|id| self.crew_ui.skill_work.sheet(id)).filter(|sheet| !sheet.busy()) else { return };
         let Some(payload) = payload(&*sheet) else { return };
-        let request = Request::new(payload.clone(), sheet.sent.take());
+        let request = Request::new(payload.clone(), sheet.sent.take().map(|(_, before)| before));
         let command = request.command.clone();
-        (sheet.sent, sheet.doing, sheet.fault) = (Some(request), Some(doing), None);
-        let call = SkillCall::Sheet { id: sheet.id, member: sheet.member.clone(), doing };
+        (sheet.sent, sheet.doing, sheet.fault) = (Some((doing, request)), Some(doing), None);
+        let skill = if let Of::Skill(id) = &sheet.of { Some(id.clone()) } else { None };
+        let call = SkillCall::Sheet { id: sheet.id, of: (sheet.member.clone(), skill), doing };
         self.send_skill(kind, payload, command, call);
     }
 
     /// Save, and Keep it. The field that keeps it from being saved, by its key.
     pub(super) fn save_skill_sheet(&mut self) -> Option<String> {
-        let sheet = self.shown_skill_sheet().filter(|sheet| !sheet.busy() && sheet.newer.is_none())?;
+        let sheet = self.shown_skill_sheet().filter(|sheet| !sheet.busy() && !sheet.unread() && sheet.newer.is_none())?;
         let (id, name, offered) = (sheet.id, self.crew_name(&sheet.member), matches!(sheet.of, Of::Offer(_)));
+        let offer = if let Of::Offer(id) = &sheet.of { self.crew_ui.skills.list.offer(&sheet.member, id) } else { None };
+        let full = offer.is_some_and(|offer| super::skill_words::cannot_keep(self, &sheet.member, offer));
         if matches!(sheet.of, Of::Skill(_)) && !sheet.filled() {
             self.close_skill_sheet();
             return None;
@@ -330,7 +483,10 @@ impl State {
             return Some(field.key());
         }
         if offered {
-            self.answer_skill_offer(true);
+            // The sheet says what has to be done first.
+            if !full {
+                self.answer_skill_offer(true);
+            }
             return None;
         }
         self.ask_sheet("crew_skill_write", Doing::Save, |sheet| {
@@ -362,18 +518,27 @@ impl State {
 
     /// The skill was learned in a group that keeps to itself, and counts everywhere from now on.
     pub(super) fn use_skill_everywhere(&mut self) {
-        self.ask_sheet("crew_skill_set", Doing::Everywhere, |sheet| {
+        let list = &self.crew_ui.skills.list;
+        let skill = self.shown_skill_sheet().and_then(|sheet| if let Of::Skill(id) = &sheet.of { list.skill(&sheet.member, id) } else { None });
+        // The host switched it off when its group was deleted, so who wants it everywhere wants it on.
+        // One that the person switched off stays off, and so does one whose file has to be looked at.
+        let on_too = skill.is_some_and(|skill| {
+            let gone = skill.only_in.as_deref().is_some_and(|group| self.group_named(group).is_none());
+            gone && !skill.on && !skill.file_changed
+        });
+        self.ask_sheet("crew_skill_set", Doing::Everywhere(on_too), |sheet| {
             let Of::Skill(skill_id) = sheet.of.clone() else { return None };
             let (on, learns) = (None, None);
             Some(json!(CrewSkillSetPayload { member_id: sheet.member.clone(), skill_id: Some(skill_id), on, everywhere: Some(true), learns }))
         });
     }
 
-    /// "Use this one": the words of an earlier version are the skill's again.
-    pub(super) fn use_skill_version(&mut self, n: usize) {
+    /// "Use this one": the words of the version that counted until then are the skill's again. A newer
+    /// one can have come in before the press, so its place in the list says nothing.
+    pub(crate) fn use_skill_version(&mut self, until: u64) {
         let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
         let Some(sheet) = shown.and_then(|id| self.crew_ui.skill_work.sheet(id)) else { return };
-        let Some(text) = sheet.detail.as_ref().and_then(|detail| detail.earlier.get(n)).map(|version| version.text.clone()) else { return };
+        let Some(text) = sheet.detail.as_ref().and_then(|detail| detail.earlier.iter().find(|version| version.until == until)).map(|version| version.text.clone()) else { return };
         sheet.versions = false;
         sheet.fill(&text);
         self.save_skill_sheet();
@@ -384,8 +549,9 @@ impl State {
         let shown = self.shown_skill_sheet().map(|sheet| sheet.id);
         let Some(sheet) = shown.and_then(|id| self.crew_ui.skill_work.sheet(id)) else { return };
         if mine {
-            // It was to be saved when the question came, so now it is.
-            let go = sheet.sent.take().is_some();
+            // It was to be saved when the question came, so now it is. Another request that got lost is
+            // no reason to.
+            let go = matches!(sheet.sent.take(), Some((Doing::Save, _)));
             sheet.keep_mine();
             if go {
                 self.save_skill_sheet();
@@ -395,30 +561,17 @@ impl State {
         }
     }
 
-    /// The row goes at once, and the notice brings it back.
-    pub(crate) fn delete_skill(&mut self) {
-        let Some(sheet) = self.shown_skill_sheet().filter(|sheet| !sheet.busy() && !self.skills_locked()) else { return };
-        let Of::Skill(skill_id) = sheet.of.clone() else { return };
-        let member_id = sheet.member.clone();
-        let of = (member_id.clone(), Some(skill_id.clone()));
-        let name = self.crew_ui.skills.list.skill(&member_id, &skill_id).map(|skill| skill.name.clone()).unwrap_or_default();
-        self.close_skill_sheet();
-        self.crew_ui.skill_work.leaving.insert(of.clone());
-        let payload = json!(CrewSkillPayload { member_id, skill_id });
-        self.send_skill("crew_skill_delete", payload, crate::ids::uuid(), SkillCall::Delete(of, name));
-    }
-
     pub(super) fn crew_skill_reply(&mut self, call: SkillCall, result: Result<Option<Value>, WsError>) {
         match call {
             SkillCall::Read(id) => self.skill_read(id, read(result)),
-            SkillCall::Sheet { id, member, doing } => self.skill_sheet_reply(id, &member, doing, result),
+            SkillCall::Sheet { id, of, doing } => self.skill_sheet_reply(id, &of, doing, result),
             SkillCall::Set(of) => {
                 self.crew_ui.skill_work.asked.remove(&of);
                 match read::<CrewMemberSkills>(result) {
                     Ok(now) => self.crew_ui.skills.list.put(now),
                     Err(error) => {
                         let fault = self.skill_fault(&of.0, "Could not change it.", &error);
-                        self.crew_ui.skill_work.faults.insert(of, fault.words);
+                        self.crew_ui.skill_work.faults.insert(of, (fault.words, error.code == CLOSED));
                     }
                 }
             }
@@ -444,6 +597,7 @@ impl State {
             }
             // The next link asks again.
             Err(error) if error.code == CLOSED => sheet.read = Read::Wanted,
+            Err(error) if error.code == "not_found" => self.skill_went(id),
             Err(error) => {
                 log::warn!("[crew.skills] a skill could not be read: {}", error.code);
                 sheet.read = Read::Failed;
@@ -451,7 +605,8 @@ impl State {
         }
     }
 
-    fn skill_sheet_reply(&mut self, id: u64, member: &str, doing: Doing, result: Result<Option<Value>, WsError>) {
+    fn skill_sheet_reply(&mut self, id: u64, of: &Which, doing: Doing, result: Result<Option<Value>, WsError>) {
+        let member = of.0.as_str();
         if let Some(sheet) = self.crew_ui.skill_work.sheet(id) {
             sheet.doing = None;
         }
@@ -465,7 +620,7 @@ impl State {
                 list.put_offer(member, offer);
                 None
             }),
-            Doing::Everywhere => read::<CrewMemberSkills>(result).map(|now| {
+            Doing::Everywhere(_) => read::<CrewMemberSkills>(result).map(|now| {
                 list.put(now);
                 None
             }),
@@ -480,12 +635,15 @@ impl State {
                     closed(self);
                 }
             }
-            (Ok(detail), Doing::Take(_) | Doing::Everywhere) => {
+            (Ok(detail), Doing::Take(_) | Doing::Everywhere(_)) => {
                 if let Some(sheet) = sheet {
                     sheet.sent = None;
                     if let Some(detail) = detail {
                         sheet.heard(detail);
                     }
+                }
+                if doing == Doing::Everywhere(true) {
+                    self.set_skill(of, true);
                 }
             }
         }
@@ -510,72 +668,8 @@ impl State {
             return;
         }
         // The same request goes again under the same id only when nobody knows what became of it.
-        sheet.sent = sheet.sent.take().filter(|_| error.code == CLOSED).map(|sent| Request { lost: true, ..sent });
+        sheet.sent = sheet.sent.take().filter(|_| error.code == CLOSED).map(|(doing, sent)| (doing, Request { lost: true, ..sent }));
         sheet.fault = Some(fault);
-    }
-
-    fn skill_deleted(&mut self, of: &Which, name: String, result: Result<CrewSkillChange, WsError>) {
-        self.crew_ui.skill_work.leaving.remove(of);
-        let (member, Some(skill)) = of else { return };
-        match result {
-            Ok(change) => {
-                let list = &mut self.crew_ui.skills.list;
-                list.drop_skill(member, skill);
-                let way_back = change.can_undo.then(|| change.id.clone());
-                list.put_change(change);
-                let title = format!("\u{201c}{name}\u{201d} is deleted");
-                match way_back {
-                    Some(change) => self.offer_skill_undo(Gone { change, name, command: crate::ids::uuid() }),
-                    None => {
-                        self.toasts.push(self.now, ToastKind::Message, title, None);
-                    }
-                }
-            }
-            // Another device was first.
-            Err(error) if error.code == "not_found" => self.crew_ui.skills.list.drop_skill(member, skill),
-            Err(error) => {
-                let why = self.skill_fault(member, "", &error).words;
-                self.toast_error(&format!("Could not delete \u{201c}{name}\u{201d}"), &why);
-            }
-        }
-    }
-
-    fn offer_skill_undo(&mut self, gone: Gone) {
-        let title = format!("\u{201c}{}\u{201d} is deleted", gone.name);
-        let toast = self.toasts.push(self.now, ToastKind::Message, title, None);
-        self.toasts.action(toast, "Undo");
-        self.crew_ui.skill_work.offered.push((toast, gone));
-    }
-
-    /// A notice's button was pressed; it does something here when the notice is one of these.
-    pub(crate) fn run_skill_undo(&mut self, toast: u64) {
-        let Some(at) = self.crew_ui.skill_work.offered.iter().position(|(on, _)| *on == toast) else { return };
-        let (_, gone) = self.crew_ui.skill_work.offered.remove(at);
-        self.toasts.dismiss(toast);
-        let payload = json!(CrewSkillUndoPayload { change_id: gone.change.clone(), undone: true });
-        self.send_skill("crew_skill_undo", payload, gone.command.clone(), SkillCall::Undo(gone));
-    }
-
-    fn skill_stays_gone(&mut self, gone: Gone, error: &WsError) {
-        let member = self.crew_ui.skills.list.change(&gone.change).map(|change| change.member_id.clone()).unwrap_or_default();
-        let gone_for_good = error.code == "not_found";
-        let mut why = self.skill_fault(&member, "", error).words;
-        if gone_for_good {
-            why.push_str(" A deleted skill is kept for a day.");
-        }
-        self.toast_error(&format!("Could not bring \u{201c}{}\u{201d} back", gone.name), &why);
-        // A change that is gone cannot be turned round, now or later.
-        if !gone_for_good {
-            let command = if error.code == CLOSED { gone.command.clone() } else { crate::ids::uuid() };
-            self.offer_skill_undo(Gone { command, ..gone });
-        }
-    }
-
-    /// Another computer opens, and its teammates can have the same ids.
-    pub(super) fn forget_skill_undos(&mut self) {
-        for (toast, _) in std::mem::take(&mut self.crew_ui.skill_work.offered) {
-            self.toasts.dismiss(toast);
-        }
     }
 
     /// Why the host did not do something, in words. `what` did not happen, for a reason that is not in

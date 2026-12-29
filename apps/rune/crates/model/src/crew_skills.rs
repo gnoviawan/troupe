@@ -3,7 +3,8 @@
 
 use serde_json::Value;
 use troupe_protocol::ws::{
-    CrewMemberSkills, CrewSkill, CrewSkillChange, CrewSkillOffer, CrewSkillOfferState as Offered, CrewSkillUse, CrewSkills, WsError,
+    CrewMemberSkills, CrewSkill, CrewSkillChange, CrewSkillChangeKind, CrewSkillOffer, CrewSkillOfferState as Offered, CrewSkillUse, CrewSkills,
+    WsError,
 };
 
 use crate::crew_remembered::stands_under;
@@ -15,6 +16,11 @@ pub const MAX_WHEN: usize = 120;
 pub const MAX_LINE: usize = 240;
 pub const MAX_STEPS: usize = 12;
 pub const MAX_LOOK_OUT: usize = 6;
+/// The host keeps the words of the newest changes of each teammate, so many of them. An older one
+/// cannot be taken back whatever happened since.
+const TAKES_BACK: usize = 20;
+/// How many skills a teammate can have.
+pub const MAX_SKILLS: usize = 60;
 /// How many skills a teammate can have switched on.
 pub const MAX_ON: usize = 20;
 
@@ -121,6 +127,20 @@ impl Skills {
         self.changes.iter().find(|change| change.id == id)
     }
 
+    /// The newest deletion of a skill, when it was not taken back.
+    #[must_use]
+    pub fn deletion(&self, member: &str, skill: &str) -> Option<&CrewSkillChange> {
+        let mut newest = self.changes.iter().rev().filter(|change| change.member_id == member && change.skill_id == skill);
+        newest.find(|change| change.kind == CrewSkillChangeKind::Deleted).filter(|change| !change.undone)
+    }
+
+    /// Whether `change` cannot be taken back because the skill was changed after it.
+    #[must_use]
+    pub fn changed_since(&self, change: &CrewSkillChange) -> bool {
+        let mut newer = self.changes.iter().filter(|other| other.member_id == change.member_id && other.rev > change.rev);
+        !change.can_undo && newer.clone().any(|other| other.skill_id == change.skill_id) && newer.nth(TAKES_BACK - 1).is_none()
+    }
+
     /// What the turn with the chat's own id `turn` changed, or work that went on after it and has no
     /// place of its own: `placed` says whether another turn has one.
     #[must_use]
@@ -137,6 +157,13 @@ impl Skills {
     /// Every suggestion the host still has, each with whose it is.
     pub fn offers(&self) -> impl Iterator<Item = (&str, &CrewSkillOffer)> {
         self.members.iter().flat_map(|one| one.offers.iter().map(move |offer| (one.member_id.as_str(), offer)))
+    }
+
+    /// Whether a skill was followed in `chat` at all. Most talks have none, and need not ask for each
+    /// of their turns.
+    #[must_use]
+    pub fn followed_in(&self, chat: &str) -> bool {
+        self.members.iter().flat_map(|one| &one.last_uses).any(|one| one.from.chat_id.as_deref() == Some(chat))
     }
 
     /// The skills that turn followed.

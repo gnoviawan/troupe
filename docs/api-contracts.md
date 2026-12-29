@@ -1024,7 +1024,7 @@ A same-`turnId` resend is never `rate_limited`/`stale`. A different `turnId` whi
 
 ### Turn terminators
 
-Every accepted turn ends with exactly one durable, session-scoped `acp:prompt_complete {sessionId, turnId?, stopReason}` (one exception, a forced close, is below). `stopReason` is an ACP stop reason (`end_turn`, `cancelled`, …) or a host terminator: `error` (agent RPC failure, or the turn could not start after acceptance), `timeout` (idle/hard turn deadline), `crashed` (the agent connection closed with the turn active). The existing `acp:agent_error` is still emitted for `error`/`timeout`. A second terminator for the same `turnId` is dropped, and any terminator releases the turn claim. Host shutdown keeps its separate `interrupted` marker.
+Every accepted turn ends with exactly one durable, session-scoped `acp:prompt_complete {sessionId, turnId?, stopReason}` (one exception, a forced close, is below). `stopReason` is an ACP stop reason (`end_turn`, `cancelled`, …) or a host terminator: `error` (agent RPC failure, or the turn could not start after acceptance), `timeout` (idle/hard turn deadline), `crashed` (the agent connection closed with the turn active). The existing `acp:agent_error` is still emitted for `error`/`timeout`. A second terminator for the same `turnId` is dropped, and any terminator releases the turn claim. Host shutdown keeps its separate `interrupted` marker, with `atClose: true` from a host that closed in order and `false` from the start after a crash.
 
 ### Agent and session endings
 
@@ -2575,8 +2575,11 @@ connection without write access may watch and does not count, because it cannot 
   parts: [{text, done, proof?}], next, why?, look_again_in?, user_said?}`. The answer is `{state,
   done, total, round, rounds, notThere, notOpened, leftOut, note}`, or `{code, message}` when
   nothing changed. Without words of the person in `user_said` it can only offer a work and report
-  on one, neither start, shrink nor stop it. A message of a word or two counts only to stop it or
-  make it smaller. Work a teammate handed on is `not_yours`, a member's
+  on one, neither start, shrink nor stop it. A message of a word or two counts only to stop it, or
+  to give a work that goes on a smaller `total`. The message has to hold that number, in digits or
+  as an English word from "two" to "twenty", and no other one. A number that may be something else
+  does not count: "3 more", "not 3", "at 3", "3 pm", "$3". It changes nothing else: no goal, no part, and nothing
+  that is offered or stands still. Work a teammate handed on is `not_yours`, a member's
   own idea is `not_here`, and until a client has watched `works` it is `not_shown`, and no member is
   told to use it. Only a session that runs in a member's home has the tool, as with
   `crew_skill_save`.
@@ -2584,18 +2587,33 @@ connection without write access may watch and does not count, because it cannot 
   says who is paused. One that waits takes no `look_now` until then, and keeps its `nextAt`.
 - **Push and unread:** while another round follows, the end of a turn of the work sends no push and
   makes neither the chat nor the group unread. Once none follows, the work does both, once: a push
-  `turn-finished` when it is over, and `question-waiting` when it is `halted`, also in a group. The
-  push has the id of the turn that ended. A stop by the person sends none. The `prompt_complete` of
+  `turn-finished` when it is over, and `question-waiting` when it is `halted` or ends as
+  `chat_gone`, also in a group. The `eventId` of that push is `<id>:<rev>` of the work as it is
+  then, not the id of a turn: one turn can halt a work and end it, and both are heard. A stop by the
+  person sends none, also when a sub-agent of the last round ends later. In a group only the turn
+  `turnId` and the rounds wait for that. What the member answers there in between makes the group
+  unread at once and sends no push, as every turn of a group. While the member or the crew is paused no
+  round follows, so an answer to the person in the member's own chat is told at once too, with the
+  id of that turn. The work itself tells nothing until it ends or is `halted`. The `prompt_complete` of
   each round is sent as ever: a client that notifies on its own has to leave out the turns of a work
-  that is `working` or `waiting`.
+  that is `working`, and the turn that made it `waiting`, and tells the end or the halt from the
+  change of the work. The React app draws no works, so it leaves out every turn the host began
+  for a member (`crew-<uuid>`).
 - **A restart of the host:** the work reads first what its chat saved. A turn that ended before the
   host did counts as it ended. One that was cut off is never sent again: when the host closed in
   order and all steps of that turn only read or searched, or were refused, the next round goes on and
   the member is told of the break. After any other step, and when that cannot be told, for example
-  after a crash, the work is `halted` with `restarted`.
+  after a crash or with a clock that was set back, the work is `halted` with `restarted`. The
+  `interrupted` record of the turn says which it was: `atClose` is `true` when the host closed in
+  order and had saved every record of the turn. It is `false` when a record was lost, on a full disk
+  for example, when another writer began the turn, and when a later start wrote it. One without
+  `atClose` counts as a crash.
 - **The AI's limit:** when the host knows when the chat goes on by itself, the work is `waiting` until
-  then with `why: "ai_limit"`, and what the chat goes on with is the same round. Otherwise it is
-  `halted` with `ai_limit`, and goes on when its chat does or the person presses `go_on`.
+  then with `why: "ai_limit"`, and what the chat goes on with is the same round. While the host
+  still reads the accounts or moves the chat to another one, the work stays as it is and nothing is
+  told, for 10 minutes at most. Otherwise it is `halted` with `ai_limit`, and goes on when its chat
+  does or the person presses `go_on`. It is also `halted` once a person cancels that the chat goes
+  on (`set_claude_resume`, `set_codex_resume` or `set_antigravity_resume` with `at: null`).
 - **Words of a newer host:** `state`, `phase`, `why`, `found` and `answers` may hold more than is
   listed here. Show such a work as one that stands still, with how far it is and the buttons in
   `answers`.

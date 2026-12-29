@@ -70,11 +70,13 @@ impl Said {
         self.0.iter().map(|message| message.text.as_str())
     }
 
-    /// Whether `text` is all of one of the messages, however short.
+    /// The message that `text` is all of, however short, in small letters and
+    /// with its signs: "$3" is quoted as "3" too.
     #[must_use]
-    pub fn is_message(&self, text: &str) -> bool {
+    pub fn message(&self, text: &str) -> Option<&str> {
         let text = bare(text);
-        !text.is_empty() && self.0.iter().any(|message| bare(&message.plain) == text)
+        let mut messages = self.0.iter().map(|message| message.plain.as_str());
+        messages.find(|message| !text.is_empty() && bare(message) == text)
     }
 
     /// The first message in which `words`, at least `fewest`, stand.

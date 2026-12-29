@@ -127,6 +127,8 @@ impl RoomsEngine {
     /// what the member asked is still open.
     ///
     /// The person hears here what the job made of the turn, and nowhere else.
+    /// No round follows an answer to them while the member is paused, so that
+    /// one is told as in any chat.
     pub fn work_turn_over(
         &self,
         chat: &str,
@@ -135,6 +137,7 @@ impl RoomsEngine {
         how: TurnEnd,
     ) -> Result<Option<Work>, WorkError> {
         let mut telling = Telling::Later;
+        let mut is_answer = false;
         let work = self.change_work(Works::Chat(chat), |works, now| {
             let at = works
                 .iter()
@@ -161,12 +164,20 @@ impl RoomsEngine {
                 let of_it = work.turn_over(how, now);
                 if is_over {
                     telling = of_it;
+                    is_answer = !is_its_own;
                 }
             }
             Ok(at)
         })?;
-        if work.is_some() {
-            self.tell(chat, turn, telling, how);
+        if let Some(work) = &work {
+            if telling == Telling::Later && is_answer && work.is_paused(&self.crew().state()) {
+                telling = Telling::OfTheTurn;
+            }
+            let id = match telling {
+                Telling::Over | Telling::Asks => work.notice_id(),
+                Telling::Later | Telling::OfTheTurn => turn.to_string(),
+            };
+            self.tell(chat, id, telling, how);
         }
         Ok(work)
     }
@@ -188,7 +199,7 @@ impl RoomsEngine {
         })?;
         // No turn ended here that has news of its own.
         if let Some(work) = work.filter(|_| telling != Telling::OfTheTurn) {
-            self.tell(&work.chat_id, work.newest_turn(), telling, how);
+            self.tell(&work.chat_id, work.notice_id(), telling, how);
         }
         Ok(())
     }
@@ -226,6 +237,25 @@ impl RoomsEngine {
             }
             Ok(Some(at))
         })?;
+        Ok(())
+    }
+
+    /// The person does not want the chat of the job `id` to go on by itself once
+    /// the limit of its AI has passed. So the job asks before it does.
+    pub(in crate::crew::rooms) fn work_asks_after_limit(&self, id: &str) -> Result<(), WorkError> {
+        let mut is_new = false;
+        let work = self.change_work(Works::OfWork(id), |works, now| {
+            let at = position(works, id)?;
+            is_new = works[at].waits_for_limit();
+            if is_new {
+                works[at].rest(CrewWorkState::Halted, Some(CrewWorkWhy::AiLimit), now);
+            }
+            Ok(Some(at))
+        })?;
+        if let Some(work) = work.filter(|_| is_new) {
+            let how = TurnEnd::AiLimit { until: None };
+            self.tell(&work.chat_id, work.notice_id(), Telling::Asks, how);
+        }
         Ok(())
     }
 

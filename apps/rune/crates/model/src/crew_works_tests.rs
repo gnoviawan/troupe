@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use troupe_protocol::ws::{CrewWork, CrewWorkAnswer as Answer};
 
-use super::{About, Press, Proof, Reader, Rows, Works, count, earlier, is_line, line, part_word, presses, proof, rows, words};
+use super::{About, News, Press, Proof, Reader, Rows, Works, count, earlier, is_line, line, news, part_word, presses, proof, rows, words};
 
 const MINUTE: i64 = 60_000;
 const NOW: i64 = 1_766_966_460_000;
@@ -203,9 +203,9 @@ fn on_a_phone_the_line_says_how_far_it_is_and_breaks_at_no_number() {
     assert_eq!(line(json!({"phase": "free_place"})), "2_of_5 · waits for Bima");
     assert_eq!(line(json!({"phase": "your_message"})), "2_of_5 · your message first");
     assert_eq!(line(json!({"phase": "needs_you"})), "Needs you: 2_of_5 so far");
-    let seen = json!([{"text": "A shop", "done": true, "found": "seen"}]);
-    let done = json!({"state": "ended", "why": "done", "rounds": 7, "workedMs": 85 * MINUTE, "total": 1, "parts": seen});
-    assert_eq!(line(done), "Done, 1_of_1 · 7_rounds · 1_h_25_min");
+    let seen = json!({"text": "A shop", "done": true, "found": "seen"});
+    let done = json!({"state": "ended", "why": "done", "rounds": 7, "workedMs": 85 * MINUTE, "total": 2, "parts": [seen, seen]});
+    assert_eq!(line(done), "Done, 2_of_2 · 7_rounds · 1_h_25_min");
     let waits = of(json!({"state": "waiting", "said": "Waiting for the reply from Takengon Beans"}), Some("tomorrow at 08:00"));
     let until = "Waiting for the reply from Takengon Beans. Bima looks again tomorrow at 08:00.";
     assert_eq!(waits, pair("2_of_5 · waits", until), "when it goes on stands over the buttons");
@@ -283,13 +283,46 @@ fn a_part_says_when_nobody_checked_it() {
     assert_eq!(part_word(&of("seen", true).parts[0], false), "Done");
     assert_eq!(part_word(&of("unchecked", true).parts[0], false), "Done · not checked");
     assert_eq!(part_word(&of("unchecked", true).parts[0], true), "Not checked");
-    assert_eq!(part_word(&of("missing", false).parts[0], true), "Open");
+    assert_eq!(part_word(&of("missing", false).parts[0], true), "Not yet", "a word that nobody takes for a button");
 }
 
 #[test]
 fn more_than_were_asked_for_is_not_more_than_all() {
-    assert_eq!(count(&read(json!({"total": 1}))).as_deref(), Some("1 of 1"));
+    let done = |text: &str| json!({"text": text, "done": true, "found": "seen"});
+    let three = json!([done("Gayo"), done("Takengon"), done("Aceh")]);
+    assert_eq!(count(&read(json!({"parts": three, "total": 2}))).as_deref(), Some("2 of 2"));
     assert_eq!(count(&read(json!({"total": null}))).as_deref(), Some("2 of 3"));
+}
+
+/// "0 of 1" is how a machine says "not yet".
+#[test]
+fn a_job_of_one_part_is_done_or_is_not_and_counts_nothing() {
+    let of = |fields: Value, done: bool| {
+        let part = json!([{"text": "The new price", "done": done, "found": if done { "seen" } else { "missing" }}]);
+        let mut all = json!({"goal": "Pak Budi's answer", "total": null, "parts": part, "state": "working", "rounds": 3});
+        all.as_object_mut().expect("fields").extend(fields.as_object().expect("fields").clone());
+        all
+    };
+    let open = |fields: Value| card(of(fields, false), &about(Some("at 14:00")), true).0;
+    assert_eq!(open(json!({"state": "offered", "rounds": 0})), "Not done yet.");
+    assert_eq!(open(json!({"phase": "round"})), "Round 3 of 10");
+    assert_eq!(open(json!({"rounds": 0})), "Not done yet");
+    assert_eq!(open(json!({"phase": "your_message"})), "Goes on after your message");
+    assert_eq!(open(json!({"phase": "needs_you"})), "Needs you");
+    assert_eq!(open(json!({"state": "waiting"})), "Bima looks again at 14:00");
+    assert_eq!(open(json!({"state": "waiting", "why": "ai_limit"})), "Goes on by itself at 14:00");
+    assert_eq!(open(json!({"state": "halted", "why": "restarted"})), "Stands still");
+    let spent = card(of(json!({"state": "halted", "why": "limit", "rounds": 10}), false), &about(None), true);
+    assert_eq!(spent, pair("# Keep going?", "10 rounds used."));
+    let ended = |fields: Value, done: bool| {
+        let mut all = json!({"state": "ended", "why": "done"});
+        all.as_object_mut().expect("fields").extend(fields.as_object().expect("fields").clone());
+        says(of(all, done))
+    };
+    assert_eq!(ended(json!({"workedMs": 24 * MINUTE}), true), "Done · 3 rounds · 24 min");
+    let word = json!({"parts": [{"text": "The new price", "done": true, "found": "unchecked"}]});
+    assert_eq!(ended(word, true), "Done. That is only Bima's word.");
+    assert_eq!(ended(json!({"why": "stopped"}), false), "Stopped by you");
 }
 
 #[test]
@@ -320,4 +353,26 @@ fn the_last_answer_there_is_never_stands_behind_the_row() {
     assert_eq!(of(json!({"state": "ended", "why": "done"})), ["r1", "r2"]);
     assert!(of(json!({"phase": "round", "roundTurns": ["r1", "r2"]})).is_empty());
     assert!(of(json!({"roundTurns": []})).is_empty());
+}
+
+#[test]
+fn the_person_hears_once_that_a_job_is_done_or_needs_them() {
+    let job = |rev: u64, state: &str, why: Option<&str>| read(json!({"rev": rev, "state": state, "why": why}));
+    let working = job(6, "working", None);
+    assert_eq!(news(&working, &job(7, "ended", Some("done"))), Some(News::Done));
+    assert_eq!(news(&working, &job(7, "halted", Some("asks"))), Some(News::Asks));
+    assert_eq!(news(&job(6, "waiting", None), &job(7, "halted", Some("ai_limit"))), Some(News::Asks));
+    assert_eq!(news(&working, &job(7, "waiting", None)), None, "it goes on by itself");
+    assert_eq!(news(&job(6, "halted", Some("asks")), &job(7, "working", None)), None);
+    for why in ["stopped", "declined", "left", "replaced", "chat_gone"] {
+        assert_eq!(news(&working, &job(7, "ended", Some(why))), None, "{why} is no news of the teammate");
+    }
+    assert_eq!(news(&working, &job(6, "ended", Some("done"))), None, "the same word again");
+    assert_eq!(news(&job(1, "offered", None), &job(7, "ended", Some("done"))), None, "the answer itself is told");
+
+    let asked = |rev: u64, said: &str| read(json!({"rev": rev, "state": "halted", "why": "asks", "said": said}));
+    let first = asked(6, "Which size?");
+    assert_eq!(news(&first, &asked(7, "Which colour?")), Some(News::Asks), "another question");
+    assert_eq!(news(&first, &asked(7, "Which size?")), None);
+    assert_eq!(news(&first, &job(7, "ended", Some("done"))), Some(News::Done), "the answer was all it needed");
 }

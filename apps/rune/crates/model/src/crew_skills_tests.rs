@@ -76,6 +76,7 @@ fn what_a_turn_changed_suggested_and_followed_stands_under_it() {
     assert_eq!(changes(TURN), ["change-1", "change-2"]);
     assert!(changes("another").is_empty());
     assert_eq!(skills.uses_of("chat-ana", TURN, |_| false)[0].name, "Monthly invoices");
+    assert!(skills.followed_in("chat-ana") && !skills.followed_in("chat-ben"));
     let offers = skills.offers_of("chat-ana", TURN, |_| false);
     assert_eq!(offers.iter().map(|(member, offer)| (*member, offer.id.as_str())).collect::<Vec<_>>(), [("ana", "offer-0")]);
 }

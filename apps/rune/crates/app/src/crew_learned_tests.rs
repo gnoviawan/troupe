@@ -248,3 +248,31 @@ fn while_they_write_it_down_the_talk_says_so() {
     let rt = drawn(crew::chat_learning_scene, PHONE);
     assert!(says(&rt, "Bima is writing down how to do it…"));
 }
+
+/// The computer says so with the next list, and nobody had to press Undo to hear it.
+#[test]
+fn a_line_whose_skill_was_changed_later_keeps_what_was_learned_and_has_no_undo() {
+    let old = change("s1", CHAT, "u1", &json!({"canUndo": false}));
+    let over = |skills: &[Value], newer: Vec<Value>| {
+        let mut s = live(crew::chat_learned_scene);
+        s.crew_skills_watched(&known(skills, &[vec![old.clone()], newer].concat(), &json!({})));
+        runtime_with(s, DESKTOP)
+    };
+    let told = |newer: Vec<Value>| over(&[invoices(&json!({}))], newer);
+    let mut rt = told(vec![change("s2", CHAT, "u2", &json!({"kind": "changed", "rev": 2, "added": ["Give each one a number."]}))]);
+    assert!(says(&rt, "Learned: “Monthly invoices” · changed since") && !present(&rt, UNDO));
+    assert!(present(&rt, "crew-learned-undo-s2"), "the newest one has it");
+    tap(&mut rt, ARROW);
+    assert!(says(&rt, "Because you wrote: “the total has to be on top”"));
+    assert_eq!(rt.elements().iter().filter(|e| e.key.as_deref() == Some(OPEN)).count(), 1);
+    tap_settled(&mut rt, OPEN);
+    assert!(sheet_open(&rt));
+
+    let rt = told(vec![change("s2", CHAT, "u2", &json!({"skillId": "numbers", "rev": 2}))]);
+    assert!(says(&rt, LEARNED), "a change of another skill is no reason");
+    let many = (2..22).map(|rev| change(&format!("s{rev}"), CHAT, "u9", &json!({"kind": "changed", "rev": rev}))).collect();
+    assert!(says(&told(many), LEARNED), "nothing so old can be taken back in any case");
+    let person = json!({"by": "user", "at": 1});
+    let rt = over(&[], vec![change("s2", CHAT, "u2", &json!({"kind": "deleted", "rev": 2, "from": person}))]);
+    assert!(says(&rt, LEARNED) && !present(&rt, UNDO) && !present(&rt, OPEN), "it was not changed, it is gone");
+}

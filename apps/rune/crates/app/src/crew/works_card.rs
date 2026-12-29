@@ -28,7 +28,7 @@ pub(super) const MARK: f32 = 16.0;
 pub(super) const SIDE: f32 = 12.0;
 pub(super) const GAP: f32 = 10.0;
 /// The words of the quiet line start here, as those of what a teammate remembered do.
-const INDENT: f32 = 20.0;
+const INDENT: f32 = super::remembered::INDENT;
 
 /// The jobs whose card stands under the answer of `turn`. None when there is none. `folds` is
 /// whether this page folds the earlier rounds away; one that shows all of them has no row for them.
@@ -154,7 +154,7 @@ impl<'a> Card<'a> {
             .w_full()
             .px(SIDE)
             .pt(if phone { 12.0 } else { 10.0 })
-            .pb(if phone { 0.0 } else { 4.0 })
+            .pb(if phone { 8.0 } else { 4.0 })
             .child(row().w_full().gap(GAP).items_start().child(self.mark()).child(title.grow(1.0).min_w(0.0)))
             .child(
                 row()
@@ -341,7 +341,7 @@ impl<'a> Card<'a> {
             .w_full()
             .gap(2.0)
             .items_start()
-            .child(row().w(INDENT).min_h(side).shrink_by(0.0).items_center().child(mark))
+            .child(row().w(INDENT - 2.0).min_h(side).shrink_by(0.0).items_center().child(mark))
             .child(row().min_w(0.0).shrink().min_h(side).items_center().child(words.min_w(0.0).shrink().role("status")))
             .children(self.presses.iter().map(|press| self.button(press, ButtonVariant::Ghost).shrink_by(0.0)).collect::<Vec<_>>());
         let trouble = self.trouble.as_deref().map(|words| row().w_full().pl(INDENT).child(error(self.look.t, words, self.look.phone)));
