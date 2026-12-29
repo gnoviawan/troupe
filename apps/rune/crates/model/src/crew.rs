@@ -179,6 +179,8 @@ pub struct State {
     pub asks: Option<AsksView>,
     /// Whether a teammate can go on with another AI in their own chat. An older host cannot.
     pub takes_another_ai: bool,
+    /// Whether a teammate can be given folders ([`crate::crew_folders`]). An older host cannot.
+    pub takes_folders: bool,
     /// What each chat of the crew is for ([`crate::crew_places`]).
     pub(crate) seats: Seats,
     pub loaded: bool,
@@ -215,6 +217,7 @@ impl Default for State {
             read_only_reason: None,
             asks: None,
             takes_another_ai: false,
+            takes_folders: false,
             seats: Seats::default(),
             loaded: false,
             unavailable: None,
@@ -392,6 +395,8 @@ impl State {
             retained_chats: Option<Value>,
             #[serde(default)]
             takes_another_ai: bool,
+            #[serde(default)]
+            takes_folders: bool,
         }
         let v: View = serde_json::from_value(value)?;
         self.seats = Seats::read(&v.members, v.retained_chats.as_ref());
@@ -404,6 +409,7 @@ impl State {
         self.read_only_reason = v.read_only_reason;
         self.asks = AsksView::read(v.asks.as_ref());
         self.takes_another_ai = v.takes_another_ai;
+        self.takes_folders = v.takes_folders;
         self.loaded = true;
         self.unavailable = None;
         Ok(())
