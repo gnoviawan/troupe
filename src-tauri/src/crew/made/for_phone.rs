@@ -175,9 +175,19 @@ impl MadeFiles {
         let groups = self.groups();
         let mut rows = self.rows(|record, _| is_of(&record.from, chat, turns));
         rows.retain(|(record, _)| record.only_in(&groups).is_empty());
+        let path_of = |record: &Record, home: &Path| record.file().map(|file| home.join(&file.at));
+        // Made in one of them and changed in a later one, it is new to who sees
+        // them as one answer, as in the app.
+        let is_new = |(record, _): &&(Record, PathBuf)| {
+            matches!(record.what, What::File { edited: false, .. })
+        };
+        let new = rows.iter().filter(is_new);
+        let new: HashSet<PathBuf> = new
+            .filter_map(|(record, home)| path_of(record, home))
+            .collect();
         let mut later = HashSet::new();
         let is_last = rows.iter().rev().map(|(record, home)| {
-            let path = record.file().map(|file| home.join(&file.at));
+            let path = path_of(record, home);
             path.is_none_or(|path| later.insert(path))
         });
         let mut is_last: Vec<bool> = is_last.collect();
@@ -190,7 +200,8 @@ impl MadeFiles {
             ..Under::default()
         };
         for (record, home) in &rows {
-            under.is_edited &= matches!(record.what, What::File { edited: true, .. });
+            let path = path_of(record, home);
+            under.is_edited &= path.is_some_and(|path| !new.contains(&path));
             under.rows.push(record.called());
             under.more += record.others();
             for (item, file) in record.ones().filter(|(_, file)| is_there(file)) {
