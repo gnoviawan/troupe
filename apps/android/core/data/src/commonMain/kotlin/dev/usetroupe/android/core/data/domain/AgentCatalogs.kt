@@ -95,19 +95,19 @@ class AgentCatalogs(
     /** The config ids whose catalog in [known] the host has not stored. */
     private val unsaved = MutableStateFlow<Set<String>>(emptySet())
 
-    /** The config ids the host was asked for: what it stored comes first, and what sessions say goes on top. */
+    /** The config ids the host answered for, also that it has none. Before that nothing is written: it would replace what is stored. */
     private val read = MutableStateFlow<Set<String>>(emptySet())
 
     /** Reads [configId]'s stored catalog, unless this phone has it already. */
     suspend fun load(configId: String) {
-        val key = key(configId)?.takeUnless { configId in read.value || configId in known.value } ?: return
-        val reply = link.request(WsMethods.StoreRead, StoreReadPayload(key))
-        if (reply.okOrNull() != null || reply.errOrNull() != null) read.update { it + configId }
-        val stored = reply.okOrNull()?.value?.let(::decode) ?: return
+        val key = key(configId)?.takeUnless { configId in read.value } ?: return
+        val reply = link.request(WsMethods.StoreRead, StoreReadPayload(key)).okOrNull() ?: return
+        read.update { it + configId }
+        val stored = decode(reply.value) ?: return
         known.update { all ->
             // A session can have said something meanwhile.
             val newer = all[configId] ?: return@update all + (configId to stored)
-            all + (configId to newer.copy(settings = stored.settings + newer.settings))
+            all + (configId to AgentCatalog(newer.controls.takeUnless { it == SessionControls() } ?: stored.controls, stored.settings + newer.settings))
         }
     }
 
@@ -129,9 +129,14 @@ class AgentCatalogs(
         }
         if (had?.content == known.value[configId]?.content && configId !in unsaved.value) return
         unsaved.update { it + configId }
-        val key = key(configId) ?: return
-        val reply = link.request(WsMethods.StoreWrite, StoreWritePayload(key, encode(known.value[configId] ?: return)))
-        if (reply.okOrNull() == null) DataLog.warn("store_write of a model catalog failed: ${reply.failureLabel()}") else unsaved.update { it - configId }
+        val key = key(configId)?.takeIf { configId in read.value } ?: return
+        val written = known.value[configId] ?: return
+        val reply = link.request(WsMethods.StoreWrite, StoreWritePayload(key, encode(written)))
+        if (reply.okOrNull() == null) {
+            DataLog.warn("store_write of a model catalog failed: ${reply.failureLabel()}")
+        } else if (known.value[configId]?.content == written.content) {
+            unsaved.update { it - configId }
+        }
     }
 
     private fun key(configId: String): String? = deviceId()?.let { "device/$it/agents/model-catalog/$configId" }
