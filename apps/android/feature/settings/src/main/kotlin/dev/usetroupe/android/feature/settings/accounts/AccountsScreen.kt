@@ -137,13 +137,13 @@ private fun AccountRow(
     }
     SheetRow(
         account.name,
-        subtitle = account.says?.let { stateLine(it, account.warns) },
+        // The check says so in the line that is there, and the accounts below stay.
+        subtitle = if (checking) AccountsCopy.CHECKING else account.says?.let { stateLine(it, account.warns) },
         end = button,
         onClick = { onEvent(AccountsEvent.Open(provider, account.id)) },
     )
     account.windows.forEach { Window(it) }
-    val note = if (checking) AccountsCopy.CHECKING else account.note
-    if (note != null) RowNote(note)
+    account.note?.let { RowNote(it) }
 }
 
 @Composable

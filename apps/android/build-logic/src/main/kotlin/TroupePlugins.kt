@@ -265,7 +265,11 @@ class TroupeAndroidBenchmarkPlugin : Plugin<Project> {
 class TroupeAndroidScreenshotsPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit = with(target) {
         pluginManager.apply("io.github.takahirom.roborazzi")
-        android { testOptions.unitTests.isIncludeAndroidResources = true }
+        android {
+            testOptions.unitTests.isIncludeAndroidResources = true
+            // `Shifts.kt`: what moved on a screen, for the tests of every module that draws one.
+            sourceSets.getByName("test").kotlin.srcDir(rootProject.file("core/design/src/testShared/kotlin"))
+        }
         dependencies {
             add("testImplementation", platform(lib("compose-bom")))
             add("testImplementation", lib("compose-ui-test-junit4"))

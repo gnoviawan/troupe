@@ -36,6 +36,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 
@@ -80,10 +81,10 @@ class SettingsRowsTest {
     fun nothingIsSaidBeforeTheComputerHasAnswered() = runTest(main.dispatcher) {
         val computer = FakeWorkspace(projects = ProjectsState())
         val rows = shown(FakeSessions(computer))
-        assertEquals(mapOf(SettingsLink.Agents to SettingsRow(), SettingsLink.Skills to SettingsRow(), SettingsLink.Projects to SettingsRow()), rows())
+        assertEquals(mapOf(SettingsLink.Agents to SettingsRow.Nothing, SettingsLink.Skills to SettingsRow(), SettingsLink.Projects to SettingsRow()), rows())
 
         computer.projects.value = ProjectsState(loaded = true)
-        assertEquals(mapOf(SettingsLink.Agents to SettingsRow(), SettingsLink.Skills to SettingsRow("None"), SettingsLink.Projects to SettingsRow("0")), rows())
+        assertEquals(mapOf(SettingsLink.Agents to SettingsRow.Nothing, SettingsLink.Skills to SettingsRow("None"), SettingsLink.Projects to SettingsRow("0")), rows())
     }
 
     @Test
@@ -118,6 +119,17 @@ class SettingsRowsTest {
         assertEquals(2, reads)
         answers.emit(null)
         assertFalse(SettingsLink.Agents in rows())
+    }
+
+    @Test
+    fun anAgentThatSignedInTakesItsWarningAway() = runTest(main.dispatcher) {
+        val answers = MutableSharedFlow<SettingsRow?>()
+        val rows = shown(FakeSessions(FakeWorkspace()), mapOf(SettingsLink.Agents to { answers }))
+        rows()
+        answers.emit(SettingsRow("1 needs sign-in", needsYou = true))
+        assertEquals("1 needs sign-in", rows()[SettingsLink.Agents]?.value)
+        answers.emit(SettingsRow.Nothing)
+        assertNull(rows()[SettingsLink.Agents]?.value)
     }
 
     @Test

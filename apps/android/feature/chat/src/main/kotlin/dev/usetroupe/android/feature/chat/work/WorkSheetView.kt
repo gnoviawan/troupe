@@ -51,6 +51,7 @@ import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.sheet.ConfirmSheet
+import dev.usetroupe.android.core.design.sheet.SheetHeight
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
@@ -91,6 +92,21 @@ internal fun WorkSheetView(
         onBack = { onSheet(sheet.back()) },
         bodyPadding = PaddingValues(0.dp),
         bodySpacing = 0.dp,
+        // Another tab holds another number of rows, and a turn adds to each of them.
+        tall = { page -> page == null && tabs.size > 1 },
+        tallHeight = SheetHeight.Page,
+        pinned = { page ->
+            if (page == null) {
+                PlanSummary(state.plan) { onSheet(sheet.show(WorkPage.Plan)) }
+                Segment(
+                    options = tabs.map { SegmentOption(it, it.title, state.tabCount(it)) },
+                    selected = sheet.tab,
+                    onSelect = { onSheet(sheet.select(it)) },
+                    label = "Work",
+                    modifier = Modifier.padding(horizontal = TroupeLayout.SheetInset).padding(bottom = 8.dp),
+                )
+            }
+        },
         footer = when {
             sheet.page == WorkPage.Discard -> ({ _ -> DiscardButtons(changes.turnActive, sheet, onSheet, onEvent) })
             sheet.page == null && sheet.tab == WorkTab.Changes && count > 0 && (state.canOpenGit || changes.discardable) ->
@@ -101,20 +117,10 @@ internal fun WorkSheetView(
         when (page) {
             WorkPage.Plan.name -> PlanPage(state.plan)
             WorkPage.Discard.name -> RowNote("New files are deleted, and your own edits in these files go too. You can't undo this.", Modifier.padding(bottom = 12.dp))
-            else -> {
-                PlanSummary(state.plan) { onSheet(sheet.show(WorkPage.Plan)) }
-                Segment(
-                    options = tabs.map { SegmentOption(it, it.title, state.tabCount(it)) },
-                    selected = sheet.tab,
-                    onSelect = { onSheet(sheet.select(it)) },
-                    label = "Work",
-                    modifier = Modifier.padding(horizontal = TroupeLayout.SheetInset).padding(bottom = 8.dp),
-                )
-                when (sheet.tab) {
-                    WorkTab.Changes -> ChangesTab(changes, onEvent)
-                    WorkTab.Subagents -> SubagentsTab(state, onEvent) { stopping = it }
-                    WorkTab.Background -> BackgroundTab(state)
-                }
+            else -> when (sheet.tab) {
+                WorkTab.Changes -> ChangesTab(changes, onEvent)
+                WorkTab.Subagents -> SubagentsTab(state, onEvent) { stopping = it }
+                WorkTab.Background -> BackgroundTab(state)
             }
         }
     }

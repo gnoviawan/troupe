@@ -55,6 +55,19 @@ class LauncherPicksTest {
         assertEquals("p-api", ws.newChats.single().first?.id?.value)
     }
 
+    @Test
+    fun aProjectInAFolderKeepsItsLineForABranchWhateverTheComputerSays() = runTest(main.dispatcher) {
+        val vm = LauncherViewModel(FakeSessions(FakeWorkspace()), clock = { Fixtures.NOW })
+        backgroundScope.launch { vm.state.collect {} }
+        vm.open("p-web")
+        runCurrent()
+        assertTrue(vm.state.value.projects.isNotEmpty() && vm.state.value.projects.all { it.branch == null && it.hasFolder })
+
+        vm.onEvent(LauncherEvent.OpenProjects)
+        runCurrent()
+        assertTrue("${vm.state.value.projects}", vm.state.value.projects.all { it.hasFolder })
+    }
+
     /** The agent's newest chat says what the next one starts on; its mode stays behind. */
     @Test
     fun thePillShowsTheAgentsLastModelAndEffortAndSendUsesThem() = runTest(main.dispatcher) {

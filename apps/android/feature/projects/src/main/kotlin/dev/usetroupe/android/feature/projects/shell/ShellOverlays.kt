@@ -28,7 +28,7 @@ fun BoxScope.ShellOverlays(
 ) {
     SheetHost(state.sheet) { sheet ->
         when (sheet) {
-            is ShellSheet.Scope -> ScopeSheet(sheet, state, onEvent, changes)
+            is ShellSheet.Scope -> ScopeSheet(sheet, withOldRows(state), onEvent, changes)
             is ShellSheet.ChatMenu -> ChatMenuSheet(sheet, whileOpen(state), onEvent)
         }
     }
@@ -49,6 +49,14 @@ fun BoxScope.ShellOverlays(
                 .semantics { liveRegion = LiveRegionMode.Polite },
         )
     }
+}
+
+/** A tap on another computer closes the sheet; its rows stay the ones of the computer before until it is gone. */
+@Composable
+private fun withOldRows(state: ShellUiState): ShellUiState {
+    val open = whileOpen(state)
+    if (open.host?.id == state.host?.id) return state
+    return state.copy(projects = open.projects, chats = open.chats, loaded = open.loaded, filter = open.filter)
 }
 
 /** [state] as it was when its sheet closed, so a row that was tapped does not turn into its opposite on the way out. */

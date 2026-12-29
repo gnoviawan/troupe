@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.projects.shell
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,12 +24,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -36,6 +41,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.HeaderAction
 import dev.usetroupe.android.core.design.ProjectTile
@@ -51,17 +57,26 @@ import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeTouch
 import dev.usetroupe.android.core.design.keycap
+import dev.usetroupe.android.core.design.lineHeightOf
 import dev.usetroupe.android.core.design.pressFill
+import dev.usetroupe.android.core.design.segmentHeight
+import dev.usetroupe.android.core.design.sheet.SheetHeight
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
+import dev.usetroupe.android.core.design.twoLineRowHeight
 
 private const val ACTIONS_VIEW = "actions"
 private const val RENAME_VIEW = "rename"
+
+private val ViewTop = 14.dp
 
 /**
  * What every tab's header opens: the computer, the project, and on Chats how Home is laid out. A
  * pick closes it, but for the layout. Only Chats can show all chats or the quick ones; the other
  * tabs always have a project. A long press on a project opens its actions.
+ *
+ * The computers stand still over the projects. The sheet has the height the fullest computer needs, up
+ * to that of every sheet that keeps still, so it is the same one for each of them.
  *
  * @param changes the uncommitted lines of each project, by its id; asked only while the list shows
  */
@@ -72,6 +87,10 @@ fun ScopeSheet(
     onEvent: (ShellEvent) -> Unit,
     changes: @Composable () -> Map<String, DiffStat>,
 ) {
+    // Kept while it is open: what arrives in it then does not change its height. 0: nothing is known yet.
+    val fullest = rememberSaveable { maxOf(state.projects.count { !it.archived }, state.mostProjects, if (state.loaded) 1 else 0) }
+    val onChats = sheet.tab == Tab.Chats
+    val views = onChats && state.homeViews.size > 1
     val project = sheet.actionsFor?.let { id -> state.projects.firstOrNull { it.id == id } }
     TroupeMobileSheet(
         visible = true,
@@ -85,6 +104,9 @@ fun ScopeSheet(
         onBack = { onEvent(ShellEvent.ScopeBack) },
         bodyPadding = PaddingValues(0.dp),
         bodySpacing = 0.dp,
+        tall = { route -> route == null },
+        tallHeight = SheetHeight.Frame(needs = if (fullest > 0) heightFor(fullest, onChats, views) else Dp.Infinity),
+        pinned = { route -> if (route == null) Computers(state, onEvent) },
         actions = {
             if (sheet.actionsFor == null) {
                 HeaderAction(TroupeIcons.Settings, "Manage computers", onClick = { onEvent(ShellEvent.OpenManageComputers) })
@@ -94,15 +116,24 @@ fun ScopeSheet(
         when (route) {
             ACTIONS_VIEW -> ProjectActions(project, state.canWrite, onEvent)
             RENAME_VIEW -> RenameProject(sheet.renameDraft.orEmpty(), onEvent)
-            else -> {
-                Computers(state, onEvent)
-                if (state.loaded) {
-                    Choices(sheet.tab == Tab.Chats, state, changes(), onEvent)
-                    if (sheet.tab == Tab.Chats && state.homeViews.size > 1) HomeViews(state, onEvent)
-                }
+            else -> if (state.loaded) {
+                Choices(onChats, state, changes(), onEvent)
+                if (views) HomeViews(state, onEvent)
+            } else {
+                RowsToCome()
             }
         }
     }
+}
+
+/** What the sheet needs under its title for a computer with [projects] of them. Without one a note takes the room of one. */
+@Composable
+private fun heightFor(projects: Int, onChats: Boolean, views: Boolean): Dp {
+    val computers = 2.dp + TroupeTouch.Floor + 8.dp
+    val rows = twoLineRowHeight() * (projects + if (onChats) 2 else 0)
+    val view = if (views) ViewTop + lineHeightOf(TroupeTheme.typography.sectionLabel) + 3.dp + 3.dp + segmentHeight() + 4.dp else 0.dp
+    // One more for what the pixels of the parts round up to: a list that just fits does not scroll.
+    return computers + rows + view + 1.dp
 }
 
 /** The computers side by side, starting at the shown one, then "+" to add one. */
@@ -154,7 +185,8 @@ private fun ComputerChip(host: HostEntry, link: ScopeLink, onClick: () -> Unit) 
             .pressFill()
             .semantics { contentDescription = computerLabel(host, link) }
             .heightIn(min = TroupeTouch.Floor)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp)
+            .neverNarrower(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -168,6 +200,17 @@ private fun ComputerChip(host: HostEntry, link: ScopeLink, onClick: () -> Unit) 
             modifier = Modifier.widthIn(max = 160.dp),
         )
         link.word?.let { Text(it, style = style.copy(fontWeight = FontWeight.Normal), color = colors.mutedForeground, maxLines = 1) }
+    }
+}
+
+/** Keeps the room of the words it had, so a computer that connects does not pull the ones after it along. */
+@Composable
+private fun Modifier.neverNarrower(): Modifier {
+    val widest = remember { intArrayOf(0) }
+    return layout { measurable, constraints ->
+        val body = measurable.measure(constraints)
+        widest[0] = maxOf(widest[0], body.width)
+        layout(widest[0], body.height) { body.placeRelative(0, 0) }
     }
 }
 
@@ -193,6 +236,22 @@ private val ScopeLink.word: String?
         ScopeLink.NotAllowed -> "remote access is off"
         ScopeLink.NeedsYou -> "needs you"
     }
+
+/** Where the projects will be, while nothing is known of them. */
+@Composable
+private fun RowsToCome() = Column(Modifier.clearAndSetSemantics { contentDescription = "Loading projects" }) {
+    val fill = TroupeTheme.colors.muted
+    listOf(0.34f, 0.46f, 0.28f, 0.4f).forEach { width ->
+        Row(
+            Modifier.fillMaxWidth().height(TroupeLayout.SheetRow).padding(start = TroupeLayout.SheetInset, end = TroupeLayout.RowEnd),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RowTile {}
+            Box(Modifier.fillMaxWidth(width).height(12.dp).background(fill, TroupeRadii.Full))
+        }
+    }
+}
 
 @Composable
 private fun Choices(onChats: Boolean, state: ShellUiState, changes: Map<String, DiffStat>, onEvent: (ShellEvent) -> Unit) {
@@ -289,7 +348,7 @@ internal fun DiffStat.words(): AnnotatedString {
 
 @Composable
 private fun HomeViews(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
-    SectionLabel("View", top = 14.dp)
+    SectionLabel("View", top = ViewTop)
     Segment(
         options = state.homeViews.map { SegmentOption(it, it.label) },
         selected = state.homeView,

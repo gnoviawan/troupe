@@ -84,7 +84,7 @@ private fun StartIn(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit) {
         key(project.id) {
             SheetRow(
                 title = project.name,
-                subtitle = project.branch,
+                subtitle = project.branch ?: " ".takeIf { project.hasFolder },
                 leading = { ProjectTile(project.id, project.name) },
                 selected = project.id == state.projectId,
                 onClick = { onEvent(LauncherEvent.PickProject(project.id)) },

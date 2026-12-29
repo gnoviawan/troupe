@@ -39,10 +39,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -81,9 +78,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import dev.usetroupe.android.core.design.DarkenBars
 import dev.usetroupe.android.core.design.HeaderAction
-import dev.usetroupe.android.core.design.LocalButtonOutset
-import dev.usetroupe.android.core.design.LocalRowEnd
-import dev.usetroupe.android.core.design.LocalTextEdge
 import dev.usetroupe.android.core.design.NameLine
 import dev.usetroupe.android.core.design.TouchWatch
 import dev.usetroupe.android.core.design.TroupeDurations
@@ -94,9 +88,7 @@ import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.inertWhile
 import dev.usetroupe.android.core.design.mirrorInRtl
-import dev.usetroupe.android.core.design.softEnd
 import dev.usetroupe.android.core.design.troupeShadow
-import dev.usetroupe.android.core.design.watchTouch
 
 /** Default body padding of a sheet view: `px-3 pt-1` (`ui/mobile-sheet.tsx:132`). */
 val SheetBodyPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp)
@@ -105,7 +97,6 @@ val SheetBodyPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp)
 val ShellSheetBodyPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp)
 
 private const val SCRIM_ALPHA = 0.8f
-private const val MAX_HEIGHT = 0.9f
 private const val SUBVIEW_DIM = 0.35f
 private const val SUBVIEW_BENEATH_SHIFT = 0.3f
 
@@ -113,7 +104,8 @@ private const val SUBVIEW_BENEATH_SHIFT = 0.3f
  * The phone bottom sheet. It is drawn over the whole page by the [SheetLayer] round it, wherever it is
  * called. Without one it is drawn in place: put it last in a full-screen Box.
  *
- * - As tall as its content, at most 90% of the screen; [tall] is always 90%, for something to read.
+ * - As tall as its content, at most 90% of the screen; a view that is [tall] keeps its [tallHeight]: a
+ *   list that comes late or gets shorter while it is searched, or something to read.
  *   26dp top corners, `popover`. Opens in 300ms, closes in 200ms, on the drawer curve.
  * - A grab handle (a tap closes), then the title at the 24dp text edge with [actions] at its end, and
  *   Back in front of it on a pushed view. An empty [title] leaves the header out.
@@ -135,6 +127,8 @@ private const val SUBVIEW_BENEATH_SHIFT = 0.3f
  *
  * @param title the title of the view on top; it cross-fades when it changes
  * @param bodyPadding zero for rows that fill edge to edge: they bring their own 24dp ([LocalTextEdge])
+ * @param tall whether the view [route] has [tallHeight] whatever is in it, so nothing in it can change its height
+ * @param pinned stays on the screen between the title and the part that scrolls
  * @param footer stays on the screen under the part that scrolls: the
  *   buttons that decide something. Use a `ButtonRow`. It keeps clear of the navigation bar
  * @param content the body of the view [route] (`null` is the root); it scrolls
@@ -149,8 +143,10 @@ fun TroupeMobileSheet(
     onBack: () -> Unit = {},
     bodyPadding: PaddingValues = SheetBodyPadding,
     bodySpacing: Dp = 8.dp,
-    tall: Boolean = false,
+    tall: (route: String?) -> Boolean = { false },
+    tallHeight: SheetHeight = SheetHeight.Frame(),
     actions: @Composable RowScope.() -> Unit = {},
+    pinned: (@Composable (route: String?) -> Unit)? = null,
     footer: (@Composable (route: String?) -> Unit)? = null,
     content: @Composable ColumnScope.(route: String?) -> Unit,
 ) {
@@ -159,7 +155,7 @@ fun TroupeMobileSheet(
     val wasOpen = rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(wanted) { if (!wanted) wasOpen.value = false }
     OverPage(wanted) { shown, onClosed ->
-        OpenSheet(shown, wasOpen, onClosed, onDismissRequest, title, modifier, path, onBack, bodyPadding, bodySpacing, tall, actions, footer, content)
+        OpenSheet(shown, wasOpen, onClosed, onDismissRequest, title, modifier, path, onBack, bodyPadding, bodySpacing, tall, actions, pinned, footer, content, tallHeight)
     }
 }
 
@@ -176,10 +172,12 @@ private fun OpenSheet(
     onBack: () -> Unit,
     bodyPadding: PaddingValues,
     bodySpacing: Dp,
-    tall: Boolean,
+    tall: (route: String?) -> Boolean,
     actions: @Composable RowScope.() -> Unit,
+    pinned: (@Composable (route: String?) -> Unit)?,
     footer: (@Composable (route: String?) -> Unit)?,
     content: @Composable ColumnScope.(route: String?) -> Unit,
+    tallHeight: SheetHeight = SheetHeight.Frame(),
 ) {
     val colors = TroupeTheme.colors
     val shadows = TroupeTheme.shadows
@@ -236,7 +234,8 @@ private fun OpenSheet(
     }
     LaunchedEffect(last.path) { drag.pageChanged() }
 
-    Box(modifier.fillMaxSize().then(if (shown) Modifier.coversPage(title) else Modifier.inertWhile(closing = true))) {
+    BoxWithConstraints(modifier.fillMaxSize().then(if (shown) Modifier.coversPage(title) else Modifier.inertWhile(closing = true))) {
+        val screen = maxHeight
         // Scrim: `overlay` at 80%, fading with the open progress and the drag.
         Box(
             Modifier
@@ -249,6 +248,7 @@ private fun OpenSheet(
         val overKeyboard = if (keyboardIsOurs) Modifier.windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars)) else Modifier
         BoxWithConstraints(Modifier.fillMaxSize().then(overKeyboard)) {
             val most = maxHeight * MAX_HEIGHT
+            val spare = most - sheetFrameHeight(room = maxHeight, screen = screen)
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -257,7 +257,7 @@ private fun OpenSheet(
                         typing = it.hasFocus
                         if (it.hasFocus) keyboardIsOurs = true
                     }
-                    .then(if (tall) Modifier.height(most) else Modifier.heightIn(max = most))
+                    .heightIn(max = most)
                     .onSizeChanged { drag.heightPx = it.height.toFloat() }
                     .graphicsLayer {
                         translationY = (1f - openness.value) * size.height + drag.offsetPx
@@ -278,10 +278,13 @@ private fun OpenSheet(
                     bodyPadding = bodyPadding,
                     bodySpacing = bodySpacing,
                     tall = tall,
+                    tallHeight = tallHeight,
+                    spare = spare,
+                    pinned = pinned,
                     footer = footer,
                     touch = drag.touch,
                     content = content,
-                    modifier = Modifier.weight(1f, fill = tall).watchBody(drag).nestedScroll(drag),
+                    modifier = Modifier.weight(1f, fill = false).watchBody(drag).nestedScroll(drag),
                 )
             }
         }
@@ -359,23 +362,15 @@ private fun SheetHeader(title: String, showBack: Boolean, onBack: () -> Unit, ac
     }
 }
 
-/** What is in a sheet starts and ends at the edges of the sheet, also when a card opened it. */
-@Composable
-private fun SheetSurface(content: @Composable () -> Unit) = OverlayContent {
-    CompositionLocalProvider(
-        LocalTextEdge provides TroupeLayout.SheetInset,
-        LocalRowEnd provides TroupeLayout.RowEnd,
-        LocalButtonOutset provides 0.dp,
-        content = content,
-    )
-}
-
 @Composable
 private fun SheetViews(
     path: List<String>,
     bodyPadding: PaddingValues,
     bodySpacing: Dp,
-    tall: Boolean,
+    tall: (route: String?) -> Boolean,
+    tallHeight: SheetHeight,
+    spare: Dp,
+    pinned: (@Composable (route: String?) -> Unit)?,
     footer: (@Composable (route: String?) -> Unit)?,
     touch: TouchWatch,
     content: @Composable ColumnScope.(route: String?) -> Unit,
@@ -418,35 +413,22 @@ private fun SheetViews(
                 else -> 0f
             }
         }
-        val route = viewPath.lastOrNull()
-        val scroll = rememberScrollState()
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(colors.popover)
-                .drawWithContent {
-                    drawContent()
-                    if (dim > 0f) drawRect(colors.overlay.copy(alpha = dim))
-                },
-        ) {
-            Column(
-                Modifier
-                    .weight(1f, fill = tall)
-                    .fillMaxWidth()
-                    .softEnd(scroll)
-                    .verticalScroll(scroll)
-                    .watchTouch(touch)
-                    .padding(bodyPadding)
-                    .padding(bottom = if (footer == null) bottomPadding else 0.dp),
-                verticalArrangement = Arrangement.spacedBy(bodySpacing),
-            ) {
-                SheetSurface { content(route) }
-            }
-            if (footer != null) {
-                Box(Modifier.fillMaxWidth().watchTouch(touch).padding(start = 20.dp, top = 10.dp, end = 20.dp, bottom = bottomPadding)) {
-                    SheetSurface { footer(route) }
-                }
-            }
-        }
+        SheetView(
+            route = viewPath.lastOrNull(),
+            padding = bodyPadding,
+            spacing = bodySpacing,
+            bottom = bottomPadding,
+            tall = tall,
+            tallHeight = tallHeight,
+            spare = spare,
+            pinned = pinned,
+            footer = footer,
+            touch = touch,
+            content = content,
+            modifier = Modifier.background(colors.popover).drawWithContent {
+                drawContent()
+                if (dim > 0f) drawRect(colors.overlay.copy(alpha = dim))
+            },
+        )
     }
 }

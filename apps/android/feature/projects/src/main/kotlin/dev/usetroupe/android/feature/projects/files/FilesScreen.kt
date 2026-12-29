@@ -23,9 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -38,7 +35,6 @@ import dev.usetroupe.android.core.design.Segment
 import dev.usetroupe.android.core.design.SegmentOption
 import dev.usetroupe.android.core.design.TroupeColors
 import dev.usetroupe.android.core.design.TroupeIcons
-import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeToast
 import dev.usetroupe.android.core.design.sheet.SheetHost
@@ -47,6 +43,7 @@ import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.feature.projects.shell.ScopeHeader
 import dev.usetroupe.android.feature.projects.shell.ScopeLink
 import dev.usetroupe.android.feature.projects.shell.ScopeUi
+import dev.usetroupe.android.feature.projects.shell.TabNote
 
 /**
  * The Files tab root (mockup `t-files`, `t-push`, `t-files2`): the header with search and the menu,
@@ -120,7 +117,7 @@ fun FilesScreen(
                 )
             } else {
                 val note = state.notice ?: state.readOnlyReason ?: "You can open and change files when $computer is back.".takeIf { state.away && tree.phase == LoadPhase.Ready }
-                note?.let { FilesNote(it) }
+                note?.let { TabNote(it) }
             }
             HiddenWhileTyping(tabBar)
         }
@@ -152,21 +149,22 @@ private fun HiddenWhileTyping(content: @Composable () -> Unit) {
 @Composable
 private fun FilesMenuSheet(state: FilesUiState, off: String?, onDismiss: () -> Unit, onEvent: (FilesEvent) -> Unit) {
     val hasGit = state.changes.phase == LoadPhase.Ready
+    val mayHaveGit = hasGit || state.changes.phase == LoadPhase.Loading
     fun pick(event: FilesEvent) {
         onDismiss()
         onEvent(event)
     }
     TroupeMobileSheet(visible = true, onDismissRequest = onDismiss, title = "Files", bodyPadding = PaddingValues(0.dp), bodySpacing = 0.dp) {
-        if (hasGit) {
+        if (mayHaveGit) {
             SheetRow(
                 title = "Switch branch",
                 icon = TroupeIcons.GitBranch,
                 value = state.changes.branch,
-                enabled = off == null,
+                enabled = off == null && hasGit,
                 reason = off,
                 onClick = { pick(FilesEvent.BranchSheet(true)) },
             )
-            SheetRow(title = "Git history", icon = TroupeIcons.History, onClick = { pick(FilesEvent.History) })
+            SheetRow(title = "Git history", icon = TroupeIcons.History, enabled = hasGit, onClick = { pick(FilesEvent.History) })
         }
         SheetRow(
             title = "New file",
@@ -206,17 +204,3 @@ internal fun diffWords(added: Int, removed: Int): String = buildList {
     if (added > 0) add("$added lines added")
     if (removed > 0) add("$removed lines removed")
 }.joinToString(", ")
-
-/** One line over the tab bar: why nothing can be changed, or what went wrong. */
-@Composable
-internal fun FilesNote(text: String) {
-    Text(
-        text = text,
-        style = TroupeTheme.typography.listSecond,
-        color = TroupeTheme.colors.mutedForeground,
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics { liveRegion = LiveRegionMode.Polite }
-            .padding(start = TroupeLayout.TextEdge, end = TroupeLayout.RowEnd, top = 6.dp, bottom = 10.dp),
-    )
-}
