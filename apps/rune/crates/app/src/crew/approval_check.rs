@@ -7,6 +7,7 @@ use rune::El;
 use serde_json::json;
 use theme::Tokens;
 use troupe_protocol::ws::WsError;
+use ui::overlay::ToastKind;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::approval_guard::Aim;
@@ -84,8 +85,12 @@ impl State {
             self.crew_ui.approval.check_command = None;
         }
         // The watch carries what became of it.
-        if let Some(e) = error {
-            self.crew_approval_failed(id, &e, "Could not ask for that. Try again.");
+        let Some(e) = error else { return };
+        self.crew_approval_failed(id, &e, "Could not ask for that. Try again.");
+        // The line of an answered request stays as it was, so the press needs a word of its own.
+        let request = self.crew_ui.approvals.get(id).filter(|r| r.check_failed());
+        if let Some(name) = request.filter(|_| e.code != CLOSED).map(|r| self.crew_approval_name(r)) {
+            self.toasts.push(self.now, ToastKind::Error, format!("{name} still couldn't be asked."), None);
         }
     }
 }

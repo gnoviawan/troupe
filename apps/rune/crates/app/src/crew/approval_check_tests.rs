@@ -208,6 +208,16 @@ fn nobody_offers_what_would_do_nothing() {
 }
 
 #[test]
+fn a_second_try_that_is_refused_says_so() {
+    let mut rt = chat(crew::check_alike_scene, SIZES[1]);
+    answered(&mut rt, 1, "not_delivered");
+    tap(&mut rt, AGAIN);
+    reply(&mut rt, Err(error("VALIDATION_ERROR", "too old to ask again")));
+    assert!(rt.state.toasts.visible().iter().any(|toast| toast.title == "Mia still couldn't be asked."));
+    assert!(present(&rt, AGAIN), "the line stands as it was");
+}
+
+#[test]
 fn a_member_who_left_is_not_asked_again() {
     let mut rt = chat(crew::check_alike_scene, SIZES[1]);
     answered(&mut rt, 1, "not_delivered");
