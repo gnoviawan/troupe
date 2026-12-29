@@ -154,7 +154,7 @@ impl<'a> Card<'a> {
             .w_full()
             .px(SIDE)
             .pt(if phone { 12.0 } else { 10.0 })
-            .pb(if phone { 8.0 } else { 4.0 })
+            .pb(if phone { 8.0 } else { 10.0 })
             .child(row().w_full().gap(GAP).items_start().child(self.mark()).child(title.grow(1.0).min_w(0.0)))
             .child(
                 row()
