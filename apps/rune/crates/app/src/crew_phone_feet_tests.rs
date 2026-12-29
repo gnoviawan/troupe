@@ -175,3 +175,33 @@ fn how_a_run_went_goes_under_the_words_where_a_phone_has_no_room_beside_them() {
         assert!(places(PHONES[1], row, name, state));
     }
 }
+
+/// The arrow of "The job" keeps room for a "⋯" that only a file has.
+#[test]
+fn the_arrow_of_the_job_stands_over_those_of_the_files_or_at_the_edge() {
+    let arrow = |rt: &Runtime<State>, row: &str| {
+        let found = inside(rt, row).into_iter().find(|e| e.text.is_none() && (e.rect[2] - 14.0).abs() < 0.1 && (e.rect[3] - 14.0).abs() < 0.1);
+        found.unwrap_or_else(|| panic!("no arrow in {row}")).rect[0]
+    };
+    for size in PHONES.into_iter().chain([DESKTOP]) {
+        let rt = settled(crew::about_memory_scene, size);
+        assert!((arrow(&rt, "crew-memory-file-role") - arrow(&rt, "crew-memory-made-0")).abs() < 0.5, "{size:?}: one under the other");
+        let rt = settled(crew::about_memory_empty_scene, size);
+        let row = rect(&rt, "crew-memory-file-role");
+        let after = row[0] + row[2] - arrow(&rt, "crew-memory-file-role") - 14.0;
+        assert!((0.0..20.0).contains(&after), "{size:?}: {after} px after it");
+    }
+}
+
+/// A name that is too long lost its end, and with it what kind of file it is.
+#[test]
+fn a_long_name_of_a_file_leaves_room_for_the_arrow_and_is_all_there_to_read() {
+    for size in PHONES {
+        let rt = settled(crew::about_memory_scene, size);
+        let row = inside(&rt, "crew-memory-made-0");
+        let name = row.iter().find(|e| e.text.as_deref().is_some_and(|name| name.ends_with(".csv"))).expect("its name");
+        assert!(name.text_cut, "{size:?}: it is longer than its room");
+        let more = rect(&rt, "crew-memory-made-more-0");
+        assert!(name.rect[0] + name.rect[2] <= more[0] - 14.0, "{size:?}: {:?} before {more:?}", name.rect);
+    }
+}

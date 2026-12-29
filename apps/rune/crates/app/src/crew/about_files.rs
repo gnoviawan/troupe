@@ -8,6 +8,7 @@ use rune::{El, col, el, icon};
 use theme::Tokens;
 use theme::icons as i;
 use ui::overlay::{Menu, MenuItem, Placement};
+use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::rows::{detail, leads, says, shell, title};
@@ -15,6 +16,8 @@ use super::{folder_actions_offered, folder_label, member_chat_id};
 use crate::State;
 use crate::composer::Host;
 use crate::crew::about_folder::{Entry, changed_words};
+use crate::crew::page;
+use crate::crew::talk::file_name;
 use crate::crew::viewer::Handed;
 use crate::explorer_host;
 
@@ -110,13 +113,16 @@ fn file(s: &State, t: &'static Tokens, m: &CrewMemberView, n: usize, entry: &Ent
     let why = if let Opens::Not(why) = opens { Some(why.to_owned()) } else { None };
     let under = capital(&changed.into_iter().chain(why).collect::<Vec<_>>().join(" · "));
     let shut = matches!(opens, Opens::Not(_));
-    let name = title(t, &entry.name, phone);
+    let font = sans(if phone { 15.0 } else { 12.0 }, 500.0, if phone { 20.0 } else { 16.0 });
+    let ink = if shut { t.colors.muted_foreground } else { t.colors.foreground };
+    // The smallest phone has 143 px for it.
+    let last_word = if phone && page::is_small_phone() { 12 } else { crew_viewer::LAST_WORD };
     let words = col()
         .key("words")
         .grow(1.0)
         .min_w(0.0)
         .gap(2.0)
-        .child(if shut { name.color(t.colors.muted_foreground) } else { name })
+        .child(file_name(&entry.name, last_word, font, ink))
         .children((!under.is_empty()).then(|| detail(t, &under, phone)));
     let picture = badge(t, &entry.name, entry.dir, phone);
     let out = shell(format!("crew-memory-made-{n}"), phone).child(if shut { picture.opacity(0.5) } else { picture }).child(words);

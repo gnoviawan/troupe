@@ -446,7 +446,7 @@ impl Edge {
     pub(super) fn of(words: &str, phone: bool) -> Self {
         match phone {
             false => Self::Wide,
-            true if page::is_small_phone() || words.chars().count() > BESIDE => Self::Under,
+            true if words.chars().count() > BESIDE || page::is_small_phone() && !words.is_empty() => Self::Under,
             true => Self::Beside,
         }
     }
@@ -605,7 +605,7 @@ fn proposal_row(s: &State, t: &'static Tokens, routine: &CrewRoutine, phone: boo
         .key(format!("crew-schedule-look-{}", routine.id))
         .on_press(move |s: &mut State| s.open_routine(&look));
     let out = line(s, t, m, &routine.name, brief(routine), who(m, routine, false, phone), false, phone);
-    let out = ended(out, None, Some(look), if phone { Edge::Beside } else { Edge::Wide })
+    let out = ended(out, None, Some(look), Edge::of("", phone))
         .key(format!("crew-schedule-proposal-{}", routine.id))
         .label(format!("Check {}, {}", routine.name, m.name));
     Some(pressable(out, t).on_press(move |s: &mut State| s.open_routine(&open)))
