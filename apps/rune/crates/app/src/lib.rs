@@ -732,6 +732,7 @@ mod term_close;
 mod term_host;
 mod term_input;
 mod term_keys;
+mod term_kill;
 mod term_layout;
 mod term_menu;
 mod term_select;

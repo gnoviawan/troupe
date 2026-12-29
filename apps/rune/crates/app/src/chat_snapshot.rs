@@ -187,6 +187,7 @@ impl State {
         let deferred = self.session.chat.deferred.len();
         // An old turn's end must not send a queued prompt into the middle of the fold.
         let held = self.session.chat.acp.suppress_queue_flush.insert(session_id.to_owned(), Value::Bool(true));
+        self.session.chat.acp.begin_log_fold(session_id);
         for event in &mut events {
             if event.sid.is_none() {
                 event.sid = Some(session_id.to_owned());

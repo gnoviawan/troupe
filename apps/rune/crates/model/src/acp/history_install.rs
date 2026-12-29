@@ -100,9 +100,28 @@ fn partition(
 }
 
 impl State {
+    /// The events of `session_id`'s log follow, up to [`Self::drop_hidden_turns`].
+    pub fn begin_log_fold(&mut self, session_id: &str) {
+        self.book.folding = Some(session_id.to_owned());
+    }
+
+    /// A hand-off with nothing but its summary shows no bubble, but its turn is no hidden one:
+    /// while a log is read in, a row marks where it starts.
+    pub(super) fn mark_handoff(&mut self, session_id: &str) {
+        if self.book.folding.as_deref() != Some(session_id) {
+            return;
+        }
+        let seq = self.book.next_seq();
+        let row = json!({ "id": format!("handoff-{seq}"), "role": "user", "blocks": [], "streaming": false, "timestamp": 0.0, "seq": seq, "handoffBoundary": true });
+        if let Ok(row) = serde_json::from_value(row) {
+            self.messages.entry(session_id.to_owned()).or_default().push(row);
+        }
+    }
+
     /// Takes the hidden turns and their tool cards out of a transcript that was built from the
     /// log's events. Rows and cards that `kept` names by id are not of that log.
     pub fn drop_hidden_turns(&mut self, session_id: &str, kept: impl Fn(&str) -> bool) {
+        self.book.folding = None;
         let Some(messages) = self.messages.get_mut(session_id) else { return };
         let (mut rows, own): (Vec<_>, Vec<_>) =
             std::mem::take(messages).into_iter().partition(|message| kept(&message.id));

@@ -208,3 +208,16 @@ fn a_link_that_cites_a_line_opens_there() {
         assert_eq!(file.view_mode, model::persistence::ViewMode::Code, "after a restart too");
     }
 }
+
+#[test]
+fn a_file_link_that_is_answered_late_does_not_close_a_newer_quick_chat() {
+    let mut s = state();
+    s.session.workspace.ready = true;
+    let request = pending(&mut s, "chat-a", "src/a.rs:4");
+    s.open_chat("chat-q");
+    let quick = s.new_chat.quick.clone();
+    assert!(quick.is_some());
+    s.file_link_answered(request, Ok(json!({ "type": "file" })));
+    assert_eq!(s.new_chat.quick, quick);
+    assert!(editor_tabs(&s).is_empty());
+}
