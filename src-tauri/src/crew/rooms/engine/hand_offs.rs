@@ -641,7 +641,10 @@ fn named<'a>(crew: &'a CrewState, to: &str) -> Result<&'a CrewMember, RoomError>
 }
 
 /// The group `turn` belongs to, if any.
-fn group_of<'a>(crew: &'a CrewState, turn: &Turn) -> Result<Option<&'a CrewGroup>, CrewError> {
+pub(super) fn group_of<'a>(
+    crew: &'a CrewState,
+    turn: &Turn,
+) -> Result<Option<&'a CrewGroup>, CrewError> {
     let Some(id) = &turn.group_id else {
         return Ok(None);
     };
@@ -667,7 +670,7 @@ pub(super) fn check_group(crew: &CrewState, turn: &Turn) -> Result<(), RoomError
 }
 
 /// How many hand-offs in a row a request takes.
-fn hop_cap(group: Option<&CrewGroup>) -> u32 {
+pub(super) fn hop_cap(group: Option<&CrewGroup>) -> u32 {
     group.map_or(OWN_HOP_CAP, |group| u32::from(group.hop_cap))
 }
 

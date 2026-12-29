@@ -253,8 +253,11 @@ impl RoomsEngine {
         let answered = self.change_work(Works::OfWork(press.work), |works, now| {
             press_on(works, press, now).map(Some)
         })?;
-        self.wake();
         let answered = answered.ok_or(WorkError::NotFound)?;
+        if goes_on && answered.is_running() {
+            self.lets_hand_off(&answered)?;
+        }
+        self.wake();
         if answered.why == Some(CrewWorkWhy::Stopped) {
             self.stop_rounds(&answered)?;
         }

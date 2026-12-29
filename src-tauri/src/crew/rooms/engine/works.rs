@@ -16,6 +16,7 @@ use std::time::Duration;
 use troupe_protocol::ws::{CrewWorkPhase, CrewWorkState, CrewWorkWhy};
 
 use super::deliver::STILL_WORKING;
+use super::hand_offs::{group_of, hop_cap};
 use super::{log_turn, now, target, RoomsEngine, Scope, ROUND};
 use crate::crew::post::is_paused;
 use crate::crew::rooms::model::{chat_turn_id, is_engine_turn, End, Turn, TurnState, OWN_HOP_CAP};
@@ -333,6 +334,20 @@ impl RoomsEngine {
         };
         if last.work_id.is_some() || last.state != TurnState::Running {
             self.stop(Scope::Turn(&last.id))?;
+        }
+        Ok(())
+    }
+
+    /// A person lets `work` go on, also past a hand-off limit that a stop left
+    /// untold: there is no other place to allow more.
+    pub(in crate::crew::rooms) fn lets_hand_off(&self, work: &Work) -> Result<(), WorkError> {
+        let Some(last) = self.turn_of(&work.chat_id, work.last_turn())? else {
+            return Ok(());
+        };
+        let more = hop_cap(group_of(&self.crew.state(), &last)?);
+        if self.store.lift_untold_cap(&last.request_id, more)? {
+            // The queue may have looked in between.
+            self.jobs_may_hand_off(&last.request_id)?;
         }
         Ok(())
     }

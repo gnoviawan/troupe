@@ -77,6 +77,20 @@ impl Host {
         self.engine.answer_work(&press(job, answer)).unwrap()
     }
 
+    /// `turn` is the last that may hand off, and asks ben.
+    fn reaches_limit(&self, mut turn: Turn) {
+        turn.hop = 3;
+        let ask = Ask {
+            target: target(&self.crew.state(), "ben").unwrap(),
+            title: TITLE,
+            message: "Please",
+            chat_turn: "crew-1",
+            barred: None,
+        };
+        let refused = self.engine.store.hand_off(&turn, ask, 3, now()).unwrap();
+        assert_eq!(refused.refused, Some(Refused::HopCap));
+    }
+
     /// A person stops what the member's own chat runs.
     async fn stops(&self, member: &str, turn: tokio::task::JoinHandle<bool>) {
         let chat = SessionId(chat_of(member));
@@ -341,17 +355,7 @@ async fn at_the_hand_off_limit_it_stands_still_until_they_may_go_on() {
     turns.push(last);
     host.agent("ana", turns);
     host.begins_job("ana", &mut ends).await;
-    let mut deep = host.in_round("ana", 1).await;
-    deep.hop = 3;
-    let ask = Ask {
-        target: target(&host.crew.state(), "ben").unwrap(),
-        title: TITLE,
-        message: "Please",
-        chat_turn: "crew-1",
-        barred: None,
-    };
-    let refused = host.engine.store.hand_off(&deep, ask, 3, now()).unwrap();
-    assert_eq!(refused.refused, Some(Refused::HopCap));
+    host.reaches_limit(host.in_round("ana", 1).await);
     release(&mut ends);
     let halted = |job: &Work| job.why == Some(CrewWorkWhy::HandOffs);
     host.until_job("ana", "the limit", halted).await;
@@ -368,6 +372,27 @@ async fn at_the_hand_off_limit_it_stands_still_until_they_may_go_on() {
     let round = host.in_round("ana", 2).await;
     assert_eq!(host.turn(&more.id).state, TurnState::Done);
     assert!(more.seq < round.seq, "what the person allowed goes first");
+}
+
+/// After a stop nobody tells of the limit, so the card is the only place where
+/// a person can allow more.
+#[tokio::test]
+async fn a_job_stopped_at_the_hand_off_limit_can_go_on() {
+    let host = host(&["ana", "ben"], None);
+    let (turns, mut ends) = holds(3);
+    host.agent("ana", turns);
+    host.begins_job("ana", &mut ends).await;
+    let round = host.in_round("ana", 1).await;
+    let id = round.id.clone();
+    host.reaches_limit(round);
+    host.press(&host.job("ana"), CrewWorkAnswer::Stop);
+    host.ended(&id).await;
+    host.wait("the chat", || host.is_free("ana")).await;
+    drop(ends.pop_front());
+
+    host.press(&host.job("ana"), CrewWorkAnswer::GoOn);
+    host.in_round("ana", 2).await;
+    assert_eq!(host.job("ana").why, None);
 }
 
 /// The transcript stops to wait for a turn after two hours. A round that asked

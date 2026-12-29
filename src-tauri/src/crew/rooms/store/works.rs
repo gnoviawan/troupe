@@ -8,7 +8,9 @@ use super::hand_offs::hops_after;
 use super::{
     insert_turn, next_rev, parse, prune, read_turn, read_turn_row, wire_name, Result, RoomStore,
 };
-use crate::crew::rooms::model::{chat_turn_id, NewTurn, Target, Turn, TurnState};
+use crate::crew::rooms::model::{
+    chat_turn_id, NewTurn, Target, Turn, TurnState, REQUEST_HAND_OFFS,
+};
 use crate::crew::rooms::works::Work;
 
 /// Jobs that are over and that the store keeps, and how many of them a client
@@ -172,6 +174,19 @@ impl RoomStore {
                 read_turn_row,
             )
             .optional()
+    }
+
+    /// Lets `request` go on past its hand-off limit when nobody is told of that,
+    /// so no turn of it can be continued: `more` in a row, and as many in all as
+    /// at the start. Answers whether there was such a limit.
+    pub fn lift_untold_cap(&self, request: &str, more: u32) -> Result<bool> {
+        let lifted = self.db.lock().execute(
+            "UPDATE request SET hop_cap = hop_cap + ?2, hand_off_cap = hand_off_cap + ?3,
+                 capped = NULL, cap_turn = NULL
+             WHERE id = ?1 AND capped IS NOT NULL AND cap_turn = ''",
+            params![request, more, REQUEST_HAND_OFFS],
+        )?;
+        Ok(lifted > 0)
     }
 
     /// `group` is gone. Answers the jobs that went with it.
