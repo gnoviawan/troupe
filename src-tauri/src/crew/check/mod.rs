@@ -75,6 +75,7 @@ mod amounts;
 mod heard;
 mod known;
 mod parts;
+mod says;
 
 /// Where something can go.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -105,7 +106,8 @@ enum AddressKind {
     Site,
 }
 
-/// What a call would send, and to whom. Each thing is in it once.
+/// What a call would send, and to whom. Each thing is in it once, but for
+/// `amounts`.
 #[derive(Clone, Default, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 struct Parts {
@@ -120,8 +122,9 @@ struct Parts {
     /// Mail addresses and phone numbers in the words, which it does not go to.
     /// Only one that is almost a known one is strange.
     mentioned: Vec<Address>,
-    /// Every number in fields and words. Those that are no money may explain
-    /// one that is: 20 and 175.000 make 3.500.000.
+    /// Every number in fields and words, in the order of the call and as often
+    /// as it is there. Those that are no money may explain one that is: 20 and
+    /// 175.000 make 3.500.000.
     amounts: Vec<Amount>,
     /// The call moves money out: it pays, transfers or refunds.
     pays: bool,
@@ -287,17 +290,37 @@ struct Figure {
     by_user: bool,
 }
 
-/// One strange thing, with all that its sentence says.
+/// One strange thing, with all that its sentence says ([`says`]).
 #[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 enum Strange {
-    Alike { address: Address, almost: Almost },
-    Elsewhere { address: Address, named: Address },
-    Link { says: String, goes_to: Address },
-    Account { address: Address, from: Heard },
+    Alike {
+        address: Address,
+        almost: Almost,
+        about: FindingAbout,
+    },
+    Elsewhere {
+        address: Address,
+        named: Address,
+    },
+    Link {
+        says: String,
+        goes_to: Address,
+    },
+    Account {
+        address: Address,
+        from: Heard,
+        about: FindingAbout,
+    },
     Amount(Slip),
-    New { address: Address, from: Heard },
-    Short { address: Address },
+    New {
+        address: Address,
+        from: Heard,
+        about: FindingAbout,
+    },
+    Short {
+        address: Address,
+    },
 }
 
 /// What a person is told of one strange thing.
@@ -341,7 +364,7 @@ pub enum FindingKind {
 pub enum FindingAbout {
     /// Who gets it.
     To,
-    /// A link or an address in the words.
+    /// A link, an address or an account in the words.
     Words,
     Amount,
 }
