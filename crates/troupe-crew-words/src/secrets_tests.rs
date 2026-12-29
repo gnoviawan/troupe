@@ -79,6 +79,7 @@ fn ordinary_messages_pass() {
         "Sandi: 081234567890", "Bu Sandi: 0812-3456-7890", "Sandi: +62 812 3456 7890", "Sandi: 450.000",
         "Sandi: sudah bayar 3 karton", "Sandi sudah kirim INV0412", "Pesanan Sandi\nBudi", "Kode pos: 40115", "Kode promo: KOPI2024",
         "Resep rahasia: dua sendok gula aren", "Kunci toko ada di laci.", "Kunci: datang lebih awal", "Lupa kata sandi?\nKlik tautan ini.",
+        "I reset your password\nThanks", "Ganti kata sandi\nBesok", "## Change your password\n\nHello!",
         "- Name\n- Password\n- Address", "We never ask for your password.\nThanks", "I changed the password\n\nThe shop opens at ten.",
     ] {
         assert!(!contains_secret(text), "{text}");

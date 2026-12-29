@@ -242,13 +242,19 @@ fn is_label_of(line: &str, next: &str) -> bool {
     let Some(value) = below.next() else { return false; };
     match named {
         Some(Label::Password) => {
-            let is_alone = words.len() <= 4 && !is_item && below.next().is_none();
+            let is_alone = words.len() <= 4 && !is_item && !is_greeting(value) && below.next().is_none();
             mixed_word(value) || (is_alone && !STATES.contains(&plain(value).as_str()))
         }
         Some(Label::Secret | Label::Name) => mixed_word(value),
         Some(Label::Code) => is_code(value),
         Some(Label::Weak) | None => false,
     }
+}
+
+/// Whether `word` is written as an ordinary one that begins a line: "Thanks", "Hello!".
+fn is_greeting(word: &str) -> bool {
+    let mut letters = word.trim_matches(|c: char| !c.is_alphanumeric()).chars();
+    letters.next().is_some_and(char::is_uppercase) && letters.all(char::is_lowercase)
 }
 
 fn ends_sentence(word: &str) -> bool {
