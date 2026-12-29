@@ -53,11 +53,11 @@ mod given;
 mod gone;
 mod harmless;
 pub mod host_tools;
-mod secrets;
 mod tool_name;
 pub mod home;
 pub mod listing;
 pub(crate) mod made;
+pub(crate) mod in_push;
 pub mod initiative;
 mod let_go;
 mod load;
@@ -87,6 +87,7 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use serde_json::{json, Value};
+use troupe_crew_words::secrets;
 use troupe_protocol::ws::CrewRetainedChat;
 
 pub use check::read_saved_talks;

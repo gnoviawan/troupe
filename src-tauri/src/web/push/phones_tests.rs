@@ -17,6 +17,7 @@ async fn only_a_phone_that_gets_pushes_counts() {
         created: now(),
         excluded_device: None,
         permission: None,
+        end: Default::default(),
     };
     let event = of(Some(dir.path()));
     assert!(!gets(&event), "nobody is paired");

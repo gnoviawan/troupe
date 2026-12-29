@@ -398,3 +398,16 @@ fn a_quiet_terminal_pings_at_its_exact_deadline() {
     let due = t.next_due().expect("a timer");
     assert_eq!(t.take_quiet(due), vec!["t1".to_owned()]);
 }
+
+#[test]
+fn a_failed_turn_pings_only_where_somebody_waits_for_it() {
+    let failed = |tells_failure: bool, reason: &str| {
+        let next = snap(with(|s| (s.turn_end_seq, s.stop_reason, s.tells_failure) = (1, Some(reason.into()), tells_failure)));
+        decide(Some(&snap(session())), &next)
+    };
+    for reason in ["error", "timeout", "crashed"] {
+        assert_eq!(failed(true, reason), [finished("s1")]);
+        assert!(failed(false, reason).is_empty(), "{reason}");
+    }
+    assert!(failed(true, "cancelled").is_empty());
+}

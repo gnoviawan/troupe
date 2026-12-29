@@ -130,7 +130,8 @@ impl State {
             Some(group) => format!("{name} in {}", group.name),
             None => name,
         };
-        self.post_notice(crate::push::chat_notice(&event, None, Some(&name), self.push.hide_content));
+        let notice = self.crew_work_notice(&name, work);
+        self.post_notice(notice.unwrap_or_else(|| crate::push::chat_notice(&event, None, Some(&name), self.push.hide_content)));
     }
 }
 
