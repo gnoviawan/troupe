@@ -252,6 +252,8 @@ fn a_bad_chat_row_loses_that_row_and_nothing_else() {
     let path = dir.path().join(FILE_NAME);
     let shop = json!({ "kind": "group", "id": "shop" });
     let row = |chat: &str, place: &Value, opened: u64| json!({ "chatId": chat, "memberId": "ana", "hire": 7, "place": place, "openedAt": opened });
+    let mut before = row("before", &json!({ "kind": "personal" }), 0);
+    before["endedAt"] = json!(5);
     let raw = json!({
         "version": 1,
         "members": [{
@@ -265,6 +267,7 @@ fn a_bad_chat_row_loses_that_row_and_nothing_else() {
             row("not-in-it", &json!({ "kind": "group", "id": "elsewhere" }), 1),
             row("a-later-kind", &json!({ "kind": "moon" }), 1),
             row("personal", &json!({ "kind": "personal" }), 1),
+            before,
             row("own", &shop, 1),
             row("", &shop, 1),
             { "chatId": "no-member" },
@@ -280,7 +283,12 @@ fn a_bad_chat_row_loses_that_row_and_nothing_else() {
     let kept: Vec<_> = kept
         .map(|chat| (chat.chat_id.as_str(), chat.is_open()))
         .collect();
-    let wanted = [("newest", true), ("older", false), ("not-in-it", false)];
+    let wanted = [
+        ("newest", true),
+        ("older", false),
+        ("not-in-it", false),
+        ("before", false),
+    ];
     assert_eq!(
         kept, wanted,
         "one open chat per place, and only in its group"

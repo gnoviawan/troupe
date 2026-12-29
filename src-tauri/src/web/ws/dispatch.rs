@@ -591,7 +591,10 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_work_answer" => super::crew_works::handle_crew_work_answer(id, &req),
         "crew_handoffs" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_set_paused" => handle_crew_set_paused(id, &req.payload),
-        "crew_member_open_chat" => handle_crew_member_open_chat(id, &req.payload, acp).await,
+        "crew_member_open_chat" => {
+            let refusal = approve_capability_refusal(&id, env);
+            handle_crew_member_open_chat(id, &req.payload, acp, refusal).await
+        }
         "set_mode" => match super::approval_gate::set_mode_refusal(&id, &req.payload, env).await {
             Some(refusal) => refusal,
             None => handle_set_mode(id, &req.payload, acp).await,

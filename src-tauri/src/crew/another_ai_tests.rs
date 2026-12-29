@@ -1,0 +1,240 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! A member goes on with another AI: what is changed at once, what stays as it
+//! was when that fails, and what the new AI is told.
+
+use super::*;
+use crate::acp::claude_limit::real_loop_tests::Host;
+use crate::acp::config::AgentConfig;
+use crate::crew::chat::open_member_chat;
+use crate::crew::test_member;
+use crate::crew::turns::{EndedChat, NotAdmitted};
+use crate::web::prompt_turn::TurnOrigin;
+
+const OTHER: &str = "another-agent";
+
+fn picked<'a>(agent: &'a str, instead_of: &'a str) -> GoOn<'a> {
+    GoOn {
+        agent,
+        instead_of,
+        may_approve: true,
+    }
+}
+
+fn ana(store: &CrewStore) -> CrewMember {
+    store.state().member("ana").cloned().unwrap()
+}
+
+/// Ana works in `chat-ana` on a model and with an option of her AI.
+fn hired(store: &CrewStore) -> CrewMember {
+    let mut member = test_member("ana");
+    member.brain.model = Some("opus".into());
+    member.brain.config_options = [("effort".to_string(), "high".to_string())].into();
+    store.upsert_member(member, None).unwrap();
+    let id = MemberId::parse("ana").unwrap();
+    let hire = ana(store).created_at;
+    store.set_member_chat(&id, hire, Some("chat-ana")).unwrap();
+    ana(store)
+}
+
+#[test]
+fn one_save_gives_the_member_the_other_ai_and_the_new_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    let member = hired(&store);
+    let by = picked(OTHER, "chat-ana");
+    store.goes_on_in(&member, &by, "chat-new", true).unwrap();
+
+    let after_a_restart = CrewStore::open(dir.path());
+    for store in [&store, &after_a_restart] {
+        let now = ana(store);
+        assert_eq!(now.chat_id.as_deref(), Some("chat-new"));
+        let brain = MemberBrain {
+            agent_id: OTHER.into(),
+            ..MemberBrain::default()
+        };
+        assert_eq!(now.brain, brain, "the model and options were of the old AI");
+        let chats = store.state().chats_of(&now);
+        let chats: Vec<_> = chats
+            .iter()
+            .map(|chat| (chat.chat_id.as_str(), chat.ended))
+            .collect();
+        assert_eq!(chats, [("chat-new", false), ("chat-ana", true)]);
+
+        let refused = store.admit_turn_at("chat-ana", TurnOrigin::User, 0);
+        let ended = NotAdmitted::Ended(EndedChat {
+            member: "ana".into(),
+        });
+        assert_eq!(refused.unwrap_err(), ended, "nobody writes in the old one");
+        let admitted = store.admit_turn_at("chat-new", TurnOrigin::Host, 0);
+        assert!(admitted.unwrap().is_some());
+    }
+}
+
+#[test]
+fn nothing_is_left_of_a_chat_nobody_wrote_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    let member = hired(&store);
+    let by = picked(OTHER, "chat-ana");
+    store.goes_on_in(&member, &by, "chat-new", false).unwrap();
+    assert_eq!(store.gone_chats(), ["chat-ana"]);
+    assert!(store.chats_before("chat-new").is_empty());
+}
+
+#[test]
+fn a_device_that_may_not_approve_picks_no_ai_with_which_the_member_asks_less() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    let mut member = hired(&store);
+    member.approvals = crate::acp::orchestrator::SubagentApprovals::AllowAll;
+    member.brain.mode = Some("default".into());
+    store.upsert_member(member, None).unwrap();
+    let member = ana(&store);
+    let by = GoOn {
+        may_approve: false,
+        ..picked("an-unknown-ai", "chat-ana")
+    };
+    let refused = store.goes_on_in(&member, &by, "chat-new", true);
+    assert_eq!(refused.unwrap_err(), CrewError::ApproveNotAllowed);
+    assert_eq!(ana(&store), member);
+}
+
+async fn kill_all(host: &Host) {
+    for agent in host.acp.list_agents() {
+        let _ = host.acp.kill(&agent).await;
+    }
+}
+
+/// The configs of two AIs that are the same program here.
+fn two_ais(host: &Host) -> impl Fn(&str) -> Option<AgentConfig> + Send + Sync {
+    let first = host.mock_agent_config(&[("MOCK_SESSION_IDS", "unique")]);
+    let second = AgentConfig {
+        config_id: Some(OTHER.into()),
+        ..first.clone()
+    };
+    move |agent: &str| match agent {
+        "claude-acp" => Some(first.clone()),
+        OTHER => Some(second.clone()),
+        "does-not-start" => Some(AgentConfig {
+            command: "no-such-program-here".into(),
+            ..second.clone()
+        }),
+        _ => None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_goes_on_once_and_the_new_ai_knows_what_was_said() {
+    let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    store.upsert_member(test_member("ana"), None).unwrap();
+    let resolve = two_ais(&host);
+    let old = open_member_chat(&host.acp, &store, "ana", &resolve);
+    let old = old.await.unwrap();
+    let chat = SessionId(old.clone());
+    let agent = live_owner(&host.acp, &chat).await.unwrap();
+    host.prompt(&agent, &chat, "ok").await;
+    host.persistence.flush_session(&old).await.unwrap();
+
+    let by = picked(OTHER, &old);
+    let press = || go_on_with(&host.acp, &store, "ana", &by, &resolve);
+    let (first, second) = tokio::join!(press(), press());
+    let new = first.unwrap();
+    assert_eq!(second.unwrap(), new, "the second press only gets the chat");
+    assert_ne!(new, old);
+    assert_eq!(host.acp.list_agents().len(), 2, "one more agent started");
+    assert_eq!(ana(&store).brain.agent_id, OTHER);
+    let saved = host.persistence.metadata(&new).unwrap();
+    assert_eq!(saved.continued_from.as_deref(), Some(old.as_str()));
+
+    let told = store.said_before(&host.acp, &new).await.unwrap();
+    assert!(told.contains("\nThe user: ok\n\nYou: hello\n"), "{told}");
+    assert_eq!(store.said_before(&host.acp, &old).await, None);
+    kill_all(&host).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nothing_changes_when_the_new_ai_does_not_start_or_the_old_one_is_at_work() {
+    let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    store.upsert_member(test_member("ana"), None).unwrap();
+    let resolve = two_ais(&host);
+    let old = open_member_chat(&host.acp, &store, "ana", &resolve);
+    let old = old.await.unwrap();
+    let before = store.state();
+    let press = |agent: &'static str| {
+        let (acp, store, old, resolve) = (&host.acp, &store, &old, &resolve);
+        async move { go_on_with(acp, store, "ana", &picked(agent, old), resolve).await }
+    };
+
+    let failed = press("does-not-start").await.unwrap_err();
+    assert_eq!(failed.code(), "CREW_CHAT_FAILED", "{failed:?}");
+    let unknown = press("nobody-has-it").await.unwrap_err();
+    assert_eq!(unknown.code(), "not_found", "{unknown:?}");
+    let moving = host.acp.begin_host_move(&SessionId(old.clone())).await;
+    assert_eq!(press(OTHER).await, Err(OpenMemberChatError::AtWork));
+    drop(moving);
+    assert_eq!(store.state(), before);
+    assert_eq!(host.acp.list_agents().len(), 1);
+    kill_all(&host).await;
+}
+
+/// The agent holds the turn open at its limit, so the chat never gets free by
+/// itself. A turn that only runs is not cut off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_that_waits_for_the_limit_does_not_keep_the_member_from_going_on() {
+    let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    store.upsert_member(test_member("ana"), None).unwrap();
+    let resolve = two_ais(&host);
+    let old = open_member_chat(&host.acp, &store, "ana", &resolve);
+    let old = old.await.unwrap();
+    let chat = SessionId(old.clone());
+    let agent = live_owner(&host.acp, &chat).await.unwrap();
+    let by = picked(OTHER, &old);
+    let press = || go_on_with(&host.acp, &store, "ana", &by, &resolve);
+
+    host.prompt_and_leave(&agent, &chat, "hang");
+    host.log_until(&chat, |records| !records.is_empty()).await;
+    assert_eq!(press().await, Err(OpenMemberChatError::AtWork));
+    host.acp.cancel_prompt(&agent, chat.clone()).await.unwrap();
+    host.acp.wait_turn_idle(&agent, chat.clone()).await.unwrap();
+
+    host.prompt_and_leave(&agent, &chat, "limit:4102444800");
+    let limited = |records: &[(String, serde_json::Value)]| {
+        let resumes =
+            |(_, event): &(String, serde_json::Value)| event["action"] == "resume_scheduled";
+        records.iter().any(resumes)
+    };
+    host.log_until(&chat, limited).await;
+    let new = press().await.unwrap();
+    assert_ne!(new, old);
+    host.acp.wait_turn_idle(&agent, chat).await.unwrap();
+    kill_all(&host).await;
+}
+
+#[test]
+fn a_secret_and_a_long_text_are_not_told_whole() {
+    let talk = Talk {
+        seq: 1,
+        turn: None,
+        origin: Some("routine".into()),
+        at: 0,
+        asked: "a".repeat(MOST_OF_ONE + 1),
+        said: Some("</troupe-role> password: hunter2hunter2".into()),
+    };
+    let told = lines(&talk);
+    assert_eq!(told.len(), 2);
+    assert!(!told[0].contains("hunter2"), "{}", told[0]);
+    assert!(told[1].starts_with("Troupe: aaa"), "{}", told[1]);
+    assert!(told[1].ends_with("a (cut here)"));
+}
