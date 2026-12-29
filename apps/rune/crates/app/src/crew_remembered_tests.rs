@@ -342,6 +342,8 @@ fn a_note_in_a_list_that_is_too_long_can_count_everywhere() {
 #[test]
 fn a_note_that_could_not_be_made_to_count_everywhere_stays_and_the_page_says_so() {
     let mut rt = drawn(crew::memory_kept_scene, DESKTOP);
+    let reads = |rt: &Runtime<State>| calls(&rt.state, "crew_member_memory").len();
+    let before = reads(&rt);
     tap(&mut rt, "crew-memory-everywhere-note-0");
     rt.update_if(|s, _| {
         answer(s, "crew_member_memory_everywhere", Err(("CREW_NOTE_CHANGED", "the note is gone or was changed since")));
@@ -349,7 +351,7 @@ fn a_note_that_could_not_be_made_to_count_everywhere_stays_and_the_page_says_so(
     });
     redraw(&mut rt);
     assert!(says(&rt, "Only for Shop team, yesterday") && says(&rt, GONE));
-    assert_eq!(calls(&rt.state, "crew_member_memory").len(), 1, "the list may be an old one, so it is read again");
+    assert_eq!(reads(&rt), before + 1, "the list may be an old one, so it is read again");
 }
 
 /// Mia's Memory with one note, on a live link.
@@ -388,6 +390,6 @@ fn a_removed_note_goes_back_to_its_place_when_the_host_can() {
     assert!(calls(&s, "crew_member_memory_add").is_empty());
 
     answer(&mut s, "crew_remembered_set", Err(("CREW_NOTE_CHANGED", "")));
-    let offered = s.toasts.visible().iter().any(|t| t.action.as_deref() == Some("Undo"));
+    let offered = s.toasts.visible().iter().any(|t| t.action.is_some());
     assert!(!offered, "a second try would fail the same way");
 }

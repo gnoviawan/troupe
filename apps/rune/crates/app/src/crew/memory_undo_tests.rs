@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use crate::State;
 use crate::crew::about_state::AboutTab;
+use crate::crew::rooms::NOT_ANSWERED;
 use crate::crew_about_tests::about;
 use crate::crew_routines_tests::{answer, calls};
 use crate::sync::CLOSED;
@@ -44,6 +45,15 @@ fn undo(s: &mut State) {
     s.run_memory_undo(toast);
 }
 
+/// Presses "Try again" on the notice that says why it did not work.
+fn again(s: &mut State, why: &str) {
+    let failed = s.toasts.visible().last().expect("a notice");
+    assert_eq!((failed.title.as_str(), failed.description.as_deref()), ("Could not put it back", Some(why)));
+    assert_eq!(failed.action.as_deref(), Some("Try again"));
+    let toast = failed.id;
+    s.run_memory_undo(toast);
+}
+
 /// The words and the command id of each add on the wire.
 fn added(s: &State) -> Vec<(Value, String)> {
     calls(s, ADD).into_iter().map(|(_, payload, id)| (payload, id.expect("a write has a command id"))).collect()
@@ -80,12 +90,13 @@ fn an_undo_the_host_did_not_take_is_offered_again() {
 
     undo(&mut s);
     answer(&mut s, ADD, Err((CLOSED, "the link closed")));
-    undo(&mut s);
+    assert!(notice(&s).is_none(), "one notice says that it failed and offers it again");
+    again(&mut s, NOT_ANSWERED);
     let sent = added(&s);
     assert_eq!(sent[0], sent[1], "it may have landed, so it is the same command");
 
     answer(&mut s, ADD, Err(("CREW_MEMORY_WRITE", "The disk is full.")));
-    undo(&mut s);
+    again(&mut s, "The disk is full.");
     let sent = added(&s);
     assert_eq!(sent[2].0, sent[1].0);
     assert_ne!(sent[2].1, sent[1].1, "a refused command is over");

@@ -225,6 +225,7 @@ impl State {
         }
         self.session.chat.loaded.remove(&old);
         self.session.chat.requested.remove(&old);
+        self.session.chat.acp.move_prompt_queue(&old, &session_id);
         self.acp_step(Event::DiscardLaunchPlaceholder(old.clone()));
         self.session.composer.replaced.insert(old.clone(), session_id.clone());
         if let Some(picks) = self.session.composer.restart_shown.remove(&old) {

@@ -884,7 +884,7 @@ For a subscribing device that may approve, the payload also carries these fields
 
 Devices without the capability receive neither field, and an administrator view-only/off policy suppresses them too. `answerToken` is a 10-minute, single-use HMAC-signed token bound to the host id, permission request id, device id, and the exact option ids it may select; a Reject-only token carries no approve option. The host secret lives in owner-only `remote/push-answer.json`; only SHA-256 token fingerprints are kept as spent records, and tokens are never logged.
 
-`POST /api/push/answer` takes `{answerToken, action}` where `action` is `approve` or `reject`. It verifies signature, expiry, host binding, single use, and the device's live approved/non-revoked/full-control/can-approve state before touching the request. A successful answer is written to the crew approval ledger with that device's id and name, the same attribution `respond_permission` records. Approve selects the bound `allow_once` option; reject selects the bound `reject_once` option, or cancels when the request offered none. Actions are minted only for a subscription whose origin is one this host serves directly (an advertised route, `localhost` on one of its listeners, or an origin listed with `--allowed-origins`). The hosted relay app is never one of those origins, even when listed; carrying the answer over the relay is a later follow-up. Hidden content, a request without a tool title, a tool title over 120 characters (shown cut), and a body that would have to be cut to fit the cap offer Reject only. Host tickets (browser consent and Computer Use) are not given actions. Success is `200 {success:true, answered:true}`. An already-answered permission is the non-error `409 {success:true, answered:false, alreadyAnswered:true}`. A malformed body is `400` (`PUSH_ANSWER_INVALID_REQUEST`), an action other than approve or reject, or approve with a Reject-only token, is `400` (`PUSH_ANSWER_INVALID_ACTION`), and an option outside the original request is `400` (`permission_denied`). Bad tokens are `401` (`PUSH_ANSWER_INVALID`, `PUSH_ANSWER_EXPIRED`, or `PUSH_ANSWER_REPLAYED`), ineligible devices, administrator policy, or a host that does not allow remote writes `403` (`DEVICE_REVOKED`, `APPROVE_NOT_ALLOWED`, `REMOTE_POLICY_VIEW_ONLY`, `REMOTE_POLICY_OFF`, or `FORBIDDEN`), a permission that is gone or still queued behind another one of its chat `404` (`stale`; a queued one does not spend the token), and unavailable host state `503` (`AUTH_UNAVAILABLE` or `PUSH_ANSWER_UNAVAILABLE`).
+`POST /api/push/answer` takes `{answerToken, action}` where `action` is `approve` or `reject`. It verifies signature, expiry, host binding, single use, and the device's live approved/non-revoked/full-control/can-approve state before touching the request. A successful answer is written to the crew approval ledger with that device's id and name, the same attribution `respond_permission` records. Approve selects the bound `allow_once` option; reject selects the bound `reject_once` option, or cancels when the request offered none. Actions are minted only for a subscription whose origin is one this host serves directly (an advertised route, `localhost` on one of its listeners, or an origin listed with `--allowed-origins`). The hosted relay app is never one of those origins, even when listed; carrying the answer over the relay is a later follow-up. A crew request that has `needsScreen` offers Reject only, and its body is `<name> wants to send something. Check who gets it.` in place of the tool title (`pay` or `post` for `send`; `the amount`, `the link`, `the address` or `the account number` for `who gets it`), without any address or amount. Hidden content, a request without a tool title, a tool title over 120 characters (shown cut), and a body that would have to be cut to fit the cap offer Reject only. Host tickets (browser consent and Computer Use) are not given actions. Success is `200 {success:true, answered:true}`. An already-answered permission is the non-error `409 {success:true, answered:false, alreadyAnswered:true}`. A malformed body is `400` (`PUSH_ANSWER_INVALID_REQUEST`), an action other than approve or reject, or approve with a Reject-only token or for a request that has `needsScreen` by now, is `400` (`PUSH_ANSWER_INVALID_ACTION`), and an option outside the original request is `400` (`permission_denied`). Bad tokens are `401` (`PUSH_ANSWER_INVALID`, `PUSH_ANSWER_EXPIRED`, or `PUSH_ANSWER_REPLAYED`), ineligible devices, administrator policy, or a host that does not allow remote writes `403` (`DEVICE_REVOKED`, `APPROVE_NOT_ALLOWED`, `REMOTE_POLICY_VIEW_ONLY`, `REMOTE_POLICY_OFF`, or `FORBIDDEN`), a permission that is gone or still queued behind another one of its chat `404` (`stale`; a queued one does not spend the token), and unavailable host state `503` (`AUTH_UNAVAILABLE` or `PUSH_ANSWER_UNAVAILABLE`).
 
 ## ACP Agent Chat Events
 
@@ -2965,6 +2965,15 @@ whole sentence for the person. Show `says` unchanged, also for a `kind` you do n
 count them. `needsScreen: true` means that a yes counts only where the whole card is seen, not
 from a notification or a messenger. A request without `findings` was not found to be safe, so
 never say that it was checked.
+
+The host looks before it tells anybody of the request, in what the call itself has as arguments,
+or in those of its last update when the request has none. For that it keeps the arguments of the
+newest 16 calls of a driver in memory, each up to 256 KB of text. It compares with what the user
+wrote, what something was allowed to go to, and what the member's tools gave. It opens no address
+and asks no service. Commands, reads and calls that go to nobody are not looked into. When
+looking fails, the request goes on as if nothing was found, and every other guard still counts.
+A yes makes known what was in the request, also one that a rule or the member's setting gave.
+A no teaches nothing.
 `title` is redacted before it is stored and capped at 200 characters: a
 command (`Bash` or kind `execute`) keeps only its leading command words
 (`git push …`); elsewhere URL credentials, URL query strings, token-like
@@ -3094,8 +3103,9 @@ notifications never include it.
 `alwaysAsks` is the `crew_always_asks` id of the guard that sent the request to
 the user, or `null` when no guard fired (including requests without a member,
 which the guard does not check). When several guards fire, the first of
-`delete`, `payments`, `mass_messaging`, `public_posting`, `unassigned_app` and
-`unverified` is named. `unassigned_app` means the host knows the app and the member was not
+`delete`, `payments`, `mass_messaging`, `public_posting`, `unassigned_app`, `check_first` and
+`unverified` is named. `check_first` means that the request has `findings`; one that another
+guard sent may have some too. `unassigned_app` means the host knows the app and the member was not
 given it. When the host cannot tell (the app is not in its registry, an assigned
 entry is gone or cannot be started, or the names do not match) it is
 `unverified`, which also covers a missing tool, input, title or kind, a mode
@@ -3152,8 +3162,10 @@ non-pending ids and invalid fields return `VALIDATION_ERROR`.
 Host auto-approval checks the fixed guard before rules and member AllowAll.
 Deletes (see below), unassigned MCP apps, payment tools or titles (tool name or original,
 unredacted title containing pay, payment, payout, refund, charge, invoice,
-checkout, subscription, transfer, purchase, billing or send_money), more than
-ten recipients, public posts (see below), missing tool, input, title or kind,
+checkout, subscription, transfer, purchase, billing or send_money, also in the path
+that a tool for a whole app takes: `stripe_api_write` with `/v1/refunds`), more than
+ten recipients, public posts (see below), something that is new or looks wrong
+(`check_first`), missing tool, input, title or kind,
 mode switches, and missing allow-once options always reach the user. Recipients are summed across the
 list fields of one object (`to`, `cc`, `bcc`, `recipients*`, `emails`,
 `phone_numbers`, `users`, `members`, `contacts`, `attendees`, `participants`,
@@ -3259,7 +3271,7 @@ limited to 4096 calls per driver; evicted context requires confirmation.
 MCP assignment checks resolve stored registry ids
 and aliases to the server names exposed to the agent.
 The public-posting category is role guidance; its general semantics cannot be
-recognized reliably by the host. `crew_always_asks` exposes the six fixed
+recognized reliably by the host. `crew_always_asks` exposes the seven fixed
 categories and their settings labels. Ordinary answers continue through
 `respond_permission` and its existing first-response-wins rendezvous.
 

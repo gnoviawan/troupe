@@ -889,6 +889,13 @@ pub(super) async fn drive_connection(
                     answer: None,
                     resolved_at: None,
                 };
+                // Before anybody is told of it. The host's own tools send
+                // nothing to anybody.
+                if let Some(store) = crew.as_ref().filter(|_| crew_request.member_id.is_some() && !guard_context.own_tool) {
+                    let arguments = perm_state.lock().crew_arguments(session_id.0.as_ref(), &tool_call);
+                    crew_request.found = store.look_into(&crew_request, arguments.as_ref());
+                    guard_context.looks_wrong = crew_request.found.needs_screen();
+                }
                 // Crew policy is authoritative: a guard refusal must not fall
                 // through to a profile's broader auto-approval policy.
                 let approved = if crew_request.member_id.is_some() {

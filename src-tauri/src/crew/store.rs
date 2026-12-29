@@ -14,6 +14,7 @@ use serde::Serialize;
 
 use super::approvals::asks_less;
 use super::asking::{Asking, AsksView};
+use super::check::{Known, Looks};
 use super::failed_opens::FailedOpens;
 use super::home::{CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
@@ -85,10 +86,13 @@ pub struct CrewStore {
     pub(super) turns_at_once: usize,
     pub(super) failed_opens: FailedOpens,
     pub(super) told: Told,
+    pub(super) looks: Looks,
     /// What the members wrote into their notes, and the way back.
     pub remembered: Remembered,
     /// What the members know how to do.
     pub skills: Skills,
+    /// The addresses the user wrote or allowed something to.
+    pub(super) known: Known,
     /// The newest `createdAt` handed out, so a member re-hired in the same
     /// millisecond it was let go still gets a new one: an open bound to the
     /// old hire can never commit to the new one.
@@ -173,6 +177,7 @@ impl CrewStore {
         let remembered = Remembered::open(data_dir, &state, is_read_only);
         let groups = remembered.groups();
         let skills = Skills::open(data_dir, &state, &groups, &homes, is_whole, is_read_only);
+        let known = Known::open(data_dir, &state, &groups, is_whole, is_read_only);
         let store = Self {
             asking,
             given: super::given::GivenChats::open(data_dir, &state),
@@ -190,8 +195,10 @@ impl CrewStore {
             turns_at_once: turns_at_once(),
             failed_opens: FailedOpens::default(),
             told: Told::default(),
+            looks: Looks::default(),
             remembered,
             skills,
+            known,
             last_hire: Mutex::new(
                 state
                     .members
@@ -324,6 +331,9 @@ impl CrewStore {
         if self.read_only.is_none() {
             self.remembered.follow(&view.state);
             self.follow_skills(&view.state);
+            let groups = self.remembered.groups();
+            self.known
+                .follow(&view.state, groups, self.names_everybody());
         }
         for listener in self.listeners.lock().iter() {
             listener(&view);
@@ -398,6 +408,9 @@ impl CrewStore {
             let current = self.homes.read_role(&id);
             current.truncated || *role != current.text
         });
+        if let Some(role) = new_role {
+            self.user_wrote(role, &self.homes.read_role(&id).text);
+        }
         match next
             .members
             .iter_mut()

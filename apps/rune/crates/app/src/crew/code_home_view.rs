@@ -15,11 +15,12 @@ use ui::crew_face::Motion;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
+use super::about::{brain_agent, model_label};
 use super::code_hire::{Profiles, Start};
 use super::code_home::crew_shortcut;
 use super::routines::RunsOf;
 use super::works_today::Whose;
-use super::{approval_card, code_home_parts, member_view, rail, rail_marks, today, today_routines};
+use super::{approval_card, code_home_parts, member_view, plan_usage, rail, rail_marks, today, today_routines};
 use crate::State;
 use crate::ids::now_ms;
 
@@ -30,7 +31,7 @@ const GAP: f32 = 20.0;
 const SIDE: f32 = 40.0;
 /// Under this the table keeps only the name, and the status while there is one.
 const WIDE_ROWS: f32 = 600.0;
-const RUNS_ON: f32 = 110.0;
+const RUNS_ON: f32 = 120.0;
 const TODAY: f32 = 60.0;
 /// What the status keeps from the jobs of today beside it, over the 10 px between the columns.
 const APART: f32 = 14.0;
@@ -301,10 +302,11 @@ fn members(s: &State, t: &'static Tokens, width: f32, phone: bool) -> El {
             .into_iter()
             .map(|line| row().w_full().px(16.0).py(4.0).border_sides([1.0, 0.0, 0.0, 0.0], t.colors.border).child(line.grow(1.0).min_w(0.0))),
     );
+    let beside = col().gap(GAP).child(next.w_full()).children(plan_usage::card(s, t, phone).map(El::w_full));
     let columns = if split {
-        row().gap(GAP).items_start().child(left.grow(1.0)).child(next.w(NEXT))
+        row().gap(GAP).items_start().child(left.grow(1.0)).child(beside.w(NEXT))
     } else {
-        col().gap(GAP).child(left.w_full()).child(next.w_full())
+        col().gap(GAP).child(left.w_full()).child(beside.w_full())
     };
     col().key("code-crew-members").w_full().gap(20.0).child(head).child(columns.w_full())
 }
@@ -408,7 +410,8 @@ fn member_row(s: &State, t: &'static Tokens, m: &CrewMemberView, wide: bool, pho
         .child(member_view::avatar(s, m, if phone { 32.0 } else { 24.0 }, Motion::Ambient))
         .child(name)
         .children(wide.then(|| {
-            line(runs_on(s, m), 400.0, c.muted_foreground).w(RUNS_ON).key(format!("code-crew-ai-{}", m.id))
+            let words = line(runs_on(s, m), 400.0, c.muted_foreground).min_w(0.0).key(format!("code-crew-ai-{}", m.id));
+            row().w(RUNS_ON).shrink_by(0.0).gap(6.0).items_center().children(mark(s, t, m)).child(words)
         }))
         .children(wide.then(|| {
             let jobs = jobs_today(s, &m.id).unwrap_or_default();
@@ -418,16 +421,34 @@ fn member_row(s: &State, t: &'static Tokens, m: &CrewMemberView, wide: bool, pho
         .on_press(move |s: &mut State| s.open_code_crew_member(&id))
 }
 
-/// The name of the AI a teammate thinks with, as its user knows it. One the computer does not have
-/// is not set up; until its list is read nothing is said of it.
+fn ai<'a>(s: &'a State, m: &CrewMemberView) -> Option<&'a crate::composer::AgentConfig> {
+    s.session.composer.agents.iter().find(|a| a.id == brain_agent(m))
+}
+
+/// The computer does not have the AI. Until its list is read nothing is said of it.
+fn not_set_up(s: &State, m: &CrewMemberView) -> bool {
+    s.session.composer.agents_read && ai(s, m).is_none()
+}
+
+/// The model a teammate thinks with, else the name of the AI, as its user knows it.
 fn runs_on(s: &State, m: &CrewMemberView) -> String {
-    let brain = m.rest.get("brain").and_then(|brain| brain.get("agentId"));
-    let agent = brain.and_then(serde_json::Value::as_str).unwrap_or_default();
-    let here = s.session.composer.agents.iter().find(|a| a.id == agent);
-    if here.is_none() && s.session.composer.agents_read {
+    if not_set_up(s, m) {
         return "Not set up".to_owned();
     }
-    model::setup::agents::crew_name(agent, here.map_or("", |a| a.name.as_str()))
+    let brain = m.rest.get("brain").unwrap_or(&serde_json::Value::Null);
+    if brain.get("model").and_then(serde_json::Value::as_str).is_some_and(|model| !model.is_empty()) {
+        return model_label(s, m);
+    }
+    model::setup::agents::crew_name(brain_agent(m), ai(s, m).map_or("", |a| a.name.as_str()))
+}
+
+/// The AI's mark, before its name.
+fn mark(s: &State, t: &'static Tokens, m: &CrewMemberView) -> Option<El> {
+    if not_set_up(s, m) || runs_on(s, m).is_empty() {
+        return None;
+    }
+    let data = crate::agent_icons::agent_ref_data(s, brain_agent(m), ai(s, m).map(|a| a.name.as_str()));
+    Some(crate::agent_icons::glyph(s, t, &data, 14.0))
 }
 
 /// The last routine they finished this week: "Finished “Weekly report”, 2 h ago".

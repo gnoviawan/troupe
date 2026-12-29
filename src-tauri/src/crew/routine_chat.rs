@@ -82,6 +82,7 @@ pub async fn ask(
         max_wait,
         still_wanted: None,
     };
+    store.user_wrote(sentence, "");
     let never = CancellationToken::new();
     let started = start(acp, relay, store, member, resolve, turn, &never).await?;
     if let Some(running) = started.running {

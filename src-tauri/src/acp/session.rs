@@ -627,6 +627,11 @@ impl DriverState {
         details
     }
 
+    /// The arguments with which a crew member asks for `call`.
+    pub(crate) fn crew_arguments(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> Option<serde_json::Value> {
+        self.tool_policies.crew_arguments(session, call)
+    }
+
     fn canonical_root(&self, session_id: &str) -> Option<PathBuf> {
         self.session_root(session_id).map(|root| root.canonicalize().unwrap_or(root))
     }

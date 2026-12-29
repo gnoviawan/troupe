@@ -308,6 +308,12 @@ pub(super) fn fixed_message(graph: &Graph) -> Option<&Template> {
         .then_some(message)
 }
 
+/// What the member gets each time. `None` when `automation` is no routine.
+#[must_use]
+pub fn message_of(automation: &Automation) -> Option<&str> {
+    fixed_message(&automation.graph).map(Template::as_str)
+}
+
 /// Whether what Crew shows of `automation` is all that it does: a member's,
 /// on a schedule or an app's events, in the member's home, with the fixed graph.
 fn is_routine(automation: &Automation) -> bool {

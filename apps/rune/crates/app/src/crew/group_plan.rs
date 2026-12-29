@@ -72,8 +72,12 @@ fn plan_row(p: &Page, asked: &Turn, column: f32, named: bool) -> El {
     let face = p.face(&asked.member_id, &asked.member_name, size).key("face");
     let column = row().shrink_by(0.0).w(column).child(word(p, asked));
     let (face, column) = if named { (face.mx((MARK - size) / 2.0), column.justify_end()) } else { (face, column) };
+    let took = took(p, asked).map(words::duration);
+    let spoken = took.as_deref().map(|took| format!(", {took}")).unwrap_or_default();
+    // Before the word and not in its column, so that no word moves when a time comes.
+    let took = took.map(|took| time(p, took).key("took").shrink_by(0.0));
     let line = opens(p, asked, open)
-        .label(format!("{}: {title}, {state}", asked.member_name))
+        .label(format!("{}: {title}, {state}{spoken}", asked.member_name))
         .w_full()
         .min_h(if p.phone { 44.0 } else { 40.0 })
         .px(12.0)
@@ -84,6 +88,7 @@ fn plan_row(p: &Page, asked: &Turn, column: f32, named: bool) -> El {
         .focus_ring(2.0, -2.0, c.focus_ring)
         .child(face)
         .child(text(shown).font(p.body(400.0)).color(c.foreground).wrap_anywhere().max_lines(2).grow(1.0).min_w(0.0))
+        .children(took)
         .child(column);
     col().key(format!("crew-group-asked-{}", asked.id)).role("listitem").w_full().child(line).children(open.then(|| opened(p, asked)))
 }
@@ -207,7 +212,7 @@ fn opened(p: &Page, asked: &Turn) -> El {
             .radius(8.0)
             .fill(c.muted)
     });
-    let steps = super::skill_steps::in_group(p, asked, |step| step_row(p, step));
+    let steps = super::skill_steps::in_group(p, asked, |step| step_row(p, asked, step));
     let steps = (!steps.is_empty()).then(|| {
         col()
             .key("steps")
@@ -255,7 +260,7 @@ fn opened(p: &Page, asked: &Turn) -> El {
 /// Detailed's rows over a turn's words: its tool calls, then everything it asked of others that no
 /// card has.
 pub(super) fn work(p: &Page, turn: &Turn) -> Option<El> {
-    let mut rows = super::skill_steps::in_group(p, turn, |step| step_row(p, step));
+    let mut rows = super::skill_steps::in_group(p, turn, |step| step_row(p, turn, step));
     let on_card = super::works_group::on_card(p, turn);
     let asked = p.reading.asked(&turn.id).filter(|asked| !on_card || asked.state == TurnState::Refused);
     rows.extend(asked_rows(p, asked));
@@ -291,15 +296,22 @@ pub(super) fn asked_rows<'a>(p: &Page, asked: impl Iterator<Item = &'a Turn>) ->
     rows
 }
 
-/// How long a job took once it is done, or how it goes. In the asker's own chat the answer counts,
-/// not the time it took.
+/// How long a job took, once all of it is done. In the asker's own chat the answer counts, not the
+/// time it took.
+fn took(p: &Page, asked: &Turn) -> Option<i64> {
+    asked.took_ms().filter(|_| !p.own && is_done(p, asked))
+}
+
+fn time(p: &Page, took: String) -> El {
+    text(took).font(p.look().time()).color(p.t.colors.muted_foreground).single_line()
+}
+
+/// How long a job took once it is done, or how it goes.
 fn outcome(p: &Page, asked: &Turn) -> El {
-    let took = asked.took_ms().filter(|_| asked.state == TurnState::Done && progress(p, asked).mark == Mark::Done);
-    match took {
-        Some(_) if p.own => quiet(p, "Answered".to_owned()),
-        Some(ms) => text(words::duration(ms)).font(p.look().time()).color(p.t.colors.muted_foreground).single_line(),
-        None => word(p, asked),
+    if p.own && asked.took_ms().is_some() && is_done(p, asked) {
+        return quiet(p, "Answered".to_owned());
     }
+    took(p, asked).map_or_else(|| word(p, asked), |ms| time(p, words::duration(ms)))
 }
 
 fn quiet(p: &Page, words: String) -> El {
@@ -312,7 +324,7 @@ pub(super) fn step_words(step: &Step) -> String {
     tool.as_object().map(super::doing::call_words).unwrap_or_default()
 }
 
-fn step_row(p: &Page, step: &Step) -> El {
+fn step_row(p: &Page, turn: &Turn, step: &Step) -> El {
     let tool = json!({"kind": step.kind, "title": step.title});
     let known = tool.as_object();
     let went = if step.open() {
@@ -328,7 +340,9 @@ fn step_row(p: &Page, step: &Step) -> El {
         title: known.map(super::doing::step_title).unwrap_or_default(),
         went,
     };
-    talk::step_row(p.look(), row)
+    let member = p.member(&turn.member_id);
+    let app = member.zip(known).and_then(|(member, tool)| super::app_notice::step_tile(p.s, p.look(), member, tool));
+    talk::step_in_app(p.look(), row, app)
 }
 
 fn work_row(p: &Page, key: &str, mark: El, words: String, end: Option<El>) -> El {

@@ -1,5 +1,5 @@
-//! Snapshot scenes of "Use a skill" in each message box. On a desktop the "+" has its menu open, and
-//! on a phone the Add sheet is.
+//! Snapshot scenes of "+" in each message box: "Use a skill" and "Ask a teammate". On a desktop its
+//! menu is open, and on a phone the Add sheet is.
 
 use model::crew_skills::MAX_ON;
 use serde_json::{Value, json};
@@ -8,7 +8,7 @@ use super::learned_scenes::{self as learned, known};
 use super::skill_scenes::{invoices, skill};
 use crate::State;
 use crate::composer::Host;
-use crate::composer_sheet::ADD_SKILLS;
+use crate::composer_sheet::{ADD_PEOPLE, ADD_SKILLS};
 
 const CHAT: &str = "crew-bima";
 const GROUP: &str = "shop-team";
@@ -52,10 +52,39 @@ pub fn box_light_scene(s: &mut State) {
     s.dark = false;
 }
 
-/// `--scene crew-box-skills-add`: the "+" before a skill is looked for.
+/// Bima may hand work to Raka and Mia.
+fn may_ask(s: &mut State) {
+    let bima = s.crew.members.iter_mut().find(|m| m.id == "bima").expect("Bima");
+    bima.rest.insert("canAsk".into(), json!(["raka", "mia"]));
+}
+
+fn asking(s: &mut State, host: &Host) {
+    s.draft_mut(host).add_open = true;
+    s.composer_skill(host, ui::composer::skills::ASK_HOVER, &mut rune::Tx::default());
+    s.open_add_sheet(host);
+    s.overlays.open(ADD_PEOPLE);
+}
+
+/// `--scene crew-box-ask`: who Bima can be told to ask.
+pub fn box_ask_scene(s: &mut State) {
+    learned::learned_scene(s);
+    know(s);
+    may_ask(s);
+    asking(s, &Host::Chat(CHAT.to_owned()));
+}
+
+/// `--scene crew-group-box-ask`: everybody in the group.
+pub fn group_box_ask_scene(s: &mut State) {
+    super::room_scenes::group_chat_scene(s);
+    know(s);
+    asking(s, &Host::Group(GROUP.to_owned()));
+}
+
+/// `--scene crew-box-skills-add`: the "+" before anything is picked.
 pub fn box_add_scene(s: &mut State) {
     learned::learned_scene(s);
     know(s);
+    may_ask(s);
     let host = Host::Chat(CHAT.to_owned());
     s.draft_mut(&host).add_open = true;
     s.open_add_sheet(&host);

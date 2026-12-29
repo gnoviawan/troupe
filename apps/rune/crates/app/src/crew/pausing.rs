@@ -25,6 +25,7 @@ impl State {
         }
         self.crew_ui.mutation_pending = true;
         self.crew_ui.pause_all = false;
+        self.crew_ui.feeds.skipped_all = false;
         log::info!("[crew] changing whole crew pause");
         let until = paused.then(|| self.crew_ui.pause_for.until(crate::ids::now_ms() as i64));
         self.call(

@@ -28,11 +28,15 @@ const TIME: f32 = 48.0;
 
 /// Beside the page's own column where there is room, under it where there is not.
 pub(super) fn columns(s: &State, t: &'static Tokens, phone: bool) -> El {
+    let skipped = super::today_skipped::block(s, t, phone);
+    // "Nothing yet" under what the pause skipped says nothing.
+    let done = skipped.is_none() || !done_known(s) || !done_rows(s, crate::ids::now_ms()).is_empty();
     col()
         .key("crew-today-routines")
         .gap(if phone { 24.0 } else { 22.0 })
         .child(coming_up(s, t, phone))
-        .child(done_today(s, t, phone))
+        .children(skipped)
+        .children(done.then(|| done_today(s, t, phone)))
         .children(super::done_alone_view::section(s, t, phone))
         // A phone shows this last on the page (`today`).
         .children((!phone).then(|| super::today_ideas::looking_around(s, t, false)).flatten())

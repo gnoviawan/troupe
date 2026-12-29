@@ -244,7 +244,7 @@ pub fn state(s: &State, t: &'static Tokens, name: &str, layer: &mut Vec<El>) -> 
                 "requestId": name, "action": "local_network", "origin": "http://localhost:5173", "targetUrl": "http://localhost:5173/settings",
                 "options": ["allow_session", "allow_project", "deny"],
             });
-            consent::card(t, &ticket, "Claude Code", false, true, nothing)
+            consent::card(t, &ticket, "Claude Code", false, comu_consent::Place::Chat, true, nothing)
         }
         "computer use consent" | "clipboard consent" => {
             let clipboard = name == "clipboard consent";

@@ -165,6 +165,38 @@ describe('prompt-queue-orchestration', () => {
     expect(patch.promptQueues.s1?.[0]).toBe(origin)
   })
 
+  it('puts a prompt that was never queued ahead of what was sent after it', () => {
+    const origin = {
+      id: 'q-a',
+      blocks: [{ type: 'text' as const, text: 'A' }],
+      createdAt: 1
+    }
+    const patch = buildRecoverPromptToQueuePatch(
+      {
+        sessions: {
+          s1: { openTurnId: 'attempt', activeTurn: true, lastError: null }
+        },
+        messages: {
+          s1: [{ id: 'msg-1' }]
+        },
+        promptQueues: {
+          s1: [{ id: 'q-b', blocks: [{ type: 'text', text: 'B' }], createdAt: 2 }]
+        }
+      },
+      {
+        sessionId: 's1',
+        userMessage: { id: 'msg-1' },
+        blocks: origin.blocks,
+        previousOpenTurnId: null,
+        attemptedTurnId: 'attempt',
+        createQueueId: () => 'q-new'
+      }
+    )
+
+    expect(patch.promptQueues.s1?.map((q) => q.id)).toEqual(['q-new', 'q-b'])
+    expect(patch.promptQueues.s1?.[0].blocks).toEqual(origin.blocks)
+  })
+
   it('waitForTurnClear resolves when openTurnId clears', async () => {
     let openTurnId: string | null = 't1'
     const listeners = new Set<

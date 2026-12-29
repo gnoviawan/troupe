@@ -5,8 +5,9 @@
 //! A finding can only make a request ask. Nothing may read "no finding" as a
 //! reason to let one pass, and nothing says that a request was checked.
 //!
-//! No value of a type in here may reach a log or a file. So those that hold one
-//! can only be printed in tests, and [`Finding`] prints its kind alone.
+//! No value of a type in here may reach a log, and none a file but the one of
+//! [`known`]. So those that hold one can only be printed in tests, and
+//! [`Finding`] prints its kind alone.
 //!
 //! What goes out is read once ([`parts`]), what is known is looked up
 //! ([`known`]), and only then is anything compared. No step reads the text of
@@ -56,25 +57,40 @@
 //!       A request was let through. `addresses` is all that was in it, and
 //!       `sources` where those came from that were shown as new. That is one
 //!       yes for each source.
+//!   fn Known::forget(&self, shown: &str) -> bool
+//!       For the list in the settings.
 //!
 //! heard.rs      what tools gave, in memory for each chat
+//! words.rs      the addresses in the words that are heard
+//! saved_talks.rs
+//!               what the user wrote before the first start with all this
+//!
+//! look.rs       from a request to what is strange in it, and from its answer
+//!               to what is known
+//! says.rs       the sentence of each strange thing
 //! ```
 //!
 //! `Known::heard`, `almost` and `talk` read memory only, and take no lock that
 //! is held while a file is written.
 
-// Nothing calls this until a request is checked. The change that does so takes
-// this line out.
-#![allow(dead_code)]
+use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 mod alike;
 mod amounts;
 mod heard;
 mod known;
+mod look;
 mod parts;
+mod saved_talks;
+mod says;
+mod words;
+
+pub(super) use known::Known;
+pub(super) use look::Looks;
+pub use saved_talks::read_saved_talks;
 
 /// Where something can go.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -89,7 +105,8 @@ struct Address {
     shown: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 enum AddressKind {
     /// "anna@shop.example", as `addresses` in `crew/addresses.rs` finds it.
     Mail,
@@ -105,7 +122,8 @@ enum AddressKind {
     Site,
 }
 
-/// What a call would send, and to whom. Each thing is in it once.
+/// What a call would send, and to whom. Each thing is in it once, but for
+/// `amounts`.
 #[derive(Clone, Default, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 struct Parts {
@@ -120,15 +138,14 @@ struct Parts {
     /// Mail addresses and phone numbers in the words, which it does not go to.
     /// Only one that is almost a known one is strange.
     mentioned: Vec<Address>,
-    /// Every number in fields and words. Those that are no money may explain
-    /// one that is: 20 and 175.000 make 3.500.000.
+    /// Every number in fields and words, in the order of the call and as often
+    /// as it is there. Those that are no money may explain one that is: 20 and
+    /// 175.000 make 3.500.000.
     amounts: Vec<Amount>,
     /// The call moves money out: it pays, transfers or refunds.
     pays: bool,
     /// The app counts in hundredths: `amounts::counts_in_cents`.
     in_cents: bool,
-    /// Names of files that go along, without their folders.
-    files: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -181,14 +198,15 @@ enum Heard {
 }
 
 /// What a tool gave. `id` is the same for the same sender or site.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(Debug))]
 struct Source {
     place: SourcePlace,
     id: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 enum SourcePlace {
     /// "in a mail Mia read"
     Mail,
@@ -287,17 +305,37 @@ struct Figure {
     by_user: bool,
 }
 
-/// One strange thing, with all that its sentence says.
+/// One strange thing, with all that its sentence says ([`says`]).
 #[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 enum Strange {
-    Alike { address: Address, almost: Almost },
-    Elsewhere { address: Address, named: Address },
-    Link { says: String, goes_to: Address },
-    Account { address: Address, from: Heard },
+    Alike {
+        address: Address,
+        almost: Almost,
+        about: FindingAbout,
+    },
+    Elsewhere {
+        address: Address,
+        named: Address,
+    },
+    Link {
+        says: String,
+        goes_to: Address,
+    },
+    Account {
+        address: Address,
+        from: Heard,
+        about: FindingAbout,
+    },
     Amount(Slip),
-    New { address: Address, from: Heard },
-    Short { address: Address },
+    New {
+        address: Address,
+        from: Heard,
+        about: FindingAbout,
+    },
+    Short {
+        address: Address,
+    },
 }
 
 /// What a person is told of one strange thing.
@@ -341,7 +379,7 @@ pub enum FindingKind {
 pub enum FindingAbout {
     /// Who gets it.
     To,
-    /// A link or an address in the words.
+    /// A link, an address or an account in the words.
     Words,
     Amount,
 }
@@ -363,6 +401,23 @@ pub struct Found {
     pub more: usize,
     /// How many people get it, when the host could count them.
     pub people: Option<usize>,
+    taught: Arc<Taught>,
+}
+
+/// What a yes to a request makes known.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct Taught {
+    /// All that was in it.
+    addresses: Vec<Address>,
+    /// Where those came from that were shown as new.
+    sources: Vec<Source>,
+}
+
+/// Never an address.
+impl std::fmt::Debug for Taught {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "[{} addresses]", self.addresses.len())
+    }
 }
 
 pub const MAX_FINDINGS: usize = 8;
@@ -373,6 +428,10 @@ impl Found {
     #[must_use]
     pub fn needs_screen(&self) -> bool {
         !self.findings.is_empty()
+    }
+
+    pub(super) fn taught(&self) -> Arc<Taught> {
+        Arc::clone(&self.taught)
     }
 
     /// Adds to what clients get of a request. A field that says nothing is left
@@ -391,6 +450,22 @@ impl Found {
     }
 }
 
+/// What is found when one address is almost a known one.
+#[cfg(test)]
+pub(crate) fn one_finding() -> Found {
+    Found {
+        findings: vec![Finding {
+            kind: FindingKind::Alike,
+            about: FindingAbout::To,
+            value: Some("orders@roaster-pay.example".into()),
+            says: "New here: orders@roaster-pay.example.".into(),
+        }],
+        ..Found::default()
+    }
+}
+
 #[cfg(test)]
 #[path = "found_tests.rs"]
 mod found_tests;
+#[cfg(test)]
+mod test_crew;

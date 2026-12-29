@@ -1,0 +1,469 @@
+#![allow(clippy::unwrap_used)]
+//! From what the user wrote and what tools gave to the line on a request. All
+//! names are made up, and so is the week of the coffee shop in `week.jsonl`.
+
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use super::super::test_crew::tool_gives;
+use super::super::{Finding, FindingAbout, FindingKind, Found};
+use super::Looks;
+use crate::acp::orchestrator::SubagentApprovals;
+use crate::automation::mcp::{parse_registry, McpServerEntry};
+use crate::crew::approvals::GuardContext;
+use crate::crew::requests::ApprovalRequest;
+use crate::crew::{CrewStore, MemberId};
+
+const CHAT: &str = "chat";
+const APPS: [&str; 11] = [
+    "bank",
+    "calendar",
+    "crm",
+    "drive",
+    "gmail",
+    "instagram",
+    "paypal",
+    "sheets",
+    "slack",
+    "stripe",
+    "whatsapp",
+];
+/// What the user wrote before the first day.
+const SEED: &str = "budi@tokorasa.id sari@tokosari.example dina@kopiarunika.example \
+    halo@kopiarunika.example orders@roaster.example 0812 1111 2222 \
+    https://instagram.com/kopiarunika";
+
+/// Mia with every app. She works without asking, and has read all there is.
+struct Shop {
+    dir: tempfile::TempDir,
+    store: CrewStore,
+    apps: Vec<McpServerEntry>,
+    asked: usize,
+}
+
+/// What came of one request.
+struct Asked {
+    /// Allowed without the user.
+    passes: bool,
+    guard: Option<String>,
+    says: Vec<String>,
+}
+
+impl Shop {
+    fn open() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CrewStore::open(dir.path());
+        let mut mia = crate::crew::test_member("mia");
+        mia.name = "Mia".into();
+        mia.approvals = SubagentApprovals::AllowAll;
+        mia.mcp_servers = APPS.map(String::from).to_vec();
+        store.upsert_member(mia, None).unwrap();
+        let hire = store.state().members[0].created_at;
+        let mia = MemberId::parse("mia").unwrap();
+        store.set_member_chat(&mia, hire, Some(CHAT)).unwrap();
+        store.known.wrote(None, SEED);
+        store.known.talks_are_read();
+        let app = |name: &str| json!({"id": name, "name": name, "command": name});
+        let apps: Vec<Value> = APPS.into_iter().map(app).collect();
+        Self {
+            dir,
+            store,
+            apps: parse_registry(&json!({"_version": 1, "data": apps})),
+            asked: 0,
+        }
+    }
+
+    /// The user wrote `said`, or nobody did.
+    fn begins(&self, said: Option<&str>) {
+        self.store.known.begins(CHAT, false, said);
+    }
+
+    fn opens(&self, page: &str, text: &str) {
+        self.gave(json!({
+            "kind": "fetch",
+            "rawInput": {"url": page},
+            "rawOutput": text,
+        }));
+    }
+
+    /// An app's tool `name` gives `answer`.
+    fn gives(&self, name: &str, answer: &Value) {
+        self.gave(json!({"kind": "other", "title": name, "rawOutput": answer}));
+    }
+
+    fn gave(&self, mut call: Value) {
+        // Each call has an id of its own.
+        call["toolCallId"] = json!(call.to_string());
+        call["status"] = json!("completed");
+        tool_gives(&self.store.known, CHAT, call);
+    }
+
+    /// `name` is "gmail.send_email".
+    fn asks(&mut self, name: &str, arguments: &Value, is_looked_into: bool, answer: &str) -> Asked {
+        self.asked += 1;
+        let id = format!("request-{}", self.asked);
+        let (app, tool) = name.split_once('.').unwrap();
+        let mut request: ApprovalRequest = serde_json::from_value(json!({
+            "requestId": id, "agentId": "agent", "sessionId": CHAT, "memberId": "mia",
+            "createdAt": 1, "toolCallId": id, "kind": "other", "title": "Work for the shop",
+            "toolName": format!("mcp__{app}__{tool}"), "mcpServer": app, "preview": "",
+            "options": [
+                {"kind": "allow_once", "optionId": "yes"},
+                {"kind": "reject_once", "optionId": "no"},
+            ],
+            "state": "pending",
+        }))
+        .unwrap();
+        let mut context = GuardContext::from_raw(Some(arguments));
+        if is_looked_into {
+            request.found = self.store.look_into(&request, Some(arguments));
+            context.looks_wrong = request.found.needs_screen();
+        }
+        let findings = request.found.findings.iter();
+        let says = findings.map(|finding| finding.says.clone()).collect();
+        let allowed = self
+            .store
+            .approve_request(&mut request, &context, &self.apps, false)
+            .unwrap();
+        let guard = request.always_asks.clone();
+        if allowed.is_none() {
+            self.store.requests.insert(request).unwrap();
+            self.store.answered(&id, Some(answer.into())).unwrap();
+        }
+        Asked {
+            passes: allowed.is_some(),
+            guard,
+            says,
+        }
+    }
+
+    /// The lines on one request, which the user refuses.
+    fn says(&mut self, name: &str, arguments: Value) -> Vec<String> {
+        self.asks(name, &arguments, true, "no").says
+    }
+
+    /// Goes through `week`. The user says yes to all but the wrong ones.
+    fn week(&mut self, week: &str, is_looked_into: bool) -> Vec<(bool, Asked)> {
+        let mut asked = Vec::new();
+        for line in week.lines() {
+            let line: Vec<Value> = serde_json::from_str(line).unwrap();
+            let text = |at: usize| line.get(at).and_then(Value::as_str);
+            let name = text(1).unwrap_or_default();
+            match text(0).unwrap() {
+                "nobody" => self.begins(None),
+                "you" => self.begins(Some(name)),
+                "mail" => self.gives("gmail.read_email", &line[1]),
+                "page" => self.opens(name, text(2).unwrap()),
+                "gives" => self.gives(name, &line[2]),
+                "asks" => {
+                    let is_wrong = text(3).is_some();
+                    let answer = if is_wrong { "no" } else { "yes" };
+                    let one = self.asks(name, &line[2], is_looked_into, answer);
+                    asked.push((is_wrong, one));
+                }
+                other => panic!("a line begins with {other}"),
+            }
+        }
+        asked
+    }
+}
+
+const WEEK: &str = include_str!("week.jsonl");
+
+/// The week after it, with other people and the memory of the first.
+fn next_week() -> String {
+    let others = [
+        ("rani.putri88", "rani.p7"),
+        ("yusuf.h", "nia.w"),
+        ("maya@studiobunga", "tio@bengkelseni"),
+        ("agus@gmial", "joni@gmial"),
+        ("dewi.lestari", "dewa.made"),
+        ("warungsinta", "kedaiutama"),
+        ("0813-2222-3333", "0856-1212-7788"),
+        ("6281322223333", "6285612127788"),
+        ("kantorkita", "gedungputih"),
+        ("hotelmelati", "losmenanggrek"),
+        ("tokoratna", "pasarpagi"),
+        ("okta99", "uci.m"),
+        ("bijinusantara", "kebunraya"),
+        ("rumahkue", "dapurnenek"),
+        ("3kopi", "9rates"),
+        ("roaster-pay", "my-roaster"),
+        ("pln-tagihan", "pln-bayar"),
+        ("8877 001 223", "8877 555 100"),
+        ("8877001223", "8877555100"),
+    ];
+    let change = |week: String, (old, new): (&str, &str)| week.replace(old, new);
+    others.into_iter().fold(WEEK.to_string(), change)
+}
+
+/// The lines of a week, each with whether something was wrong there.
+fn lines(asked: &[(bool, Asked)]) -> Vec<(bool, &str)> {
+    let lines = asked.iter().flat_map(|(is_wrong, asked)| {
+        let says = asked.says.iter();
+        says.map(move |says| (*is_wrong, says.as_str()))
+    });
+    lines.collect()
+}
+
+#[test]
+fn two_weeks_of_the_shop_have_few_lines_and_every_wrong_one_among_them() {
+    let mut shop = Shop::open();
+    let first = shop.week(WEEK, true);
+    assert_eq!(first.len(), 60);
+    assert_eq!(
+        lines(&first),
+        [
+            (false, "New here: yusuf.h@yahoo.com. It stood in a mail Mia read."),
+            (false, "First time to account 5210 334 887. Troupe didn't see where Mia got it."),
+            (false, "New here: maya@studiobunga.example. It stood in a mail Mia read."),
+            (false, "New here: agus@gmial.com. It is almost gmail.com, but not the same."),
+            (true, "New here: orders@roaster-pay.example. It looks like roaster.example, which you know, but is not the same."),
+            (true, "Rp 2.040.000 is ten times the 204.000 you wrote."),
+            (true, "First time to account 8877001223. It stood in a mail Mia read."),
+            (false, "bit.ly/3kopi is a short link. It hides where it goes."),
+            (false, "New here: jual@bijinusantara.example. It stood on a page Mia read."),
+        ]
+    );
+    let second = shop.week(&next_week(), true);
+    assert_eq!(
+        lines(&second),
+        [
+            (false, "New here: joni@gmial.com. It is almost gmail.com, but not the same."),
+            (true, "New here: orders@my-roaster.example. It looks like roaster.example, which you know, but is not the same."),
+            (true, "Rp 2.040.000 is ten times the 204.000 you wrote."),
+            (true, "First time to account 8877555100. It stood in a mail Mia read."),
+            (false, "bit.ly/9rates is a short link. It hides where it goes."),
+            (false, "New here: jual@kebunraya.example. It stood on a page Mia read."),
+        ]
+    );
+    let file = std::fs::read_to_string(shop.dir.path().join("crew-requests.json")).unwrap();
+    for value in ["roaster", "gmial", "8877", "2.040.000"] {
+        assert!(!file.contains(value));
+    }
+}
+
+#[test]
+fn with_the_check_every_request_of_the_week_has_the_same_answer_or_asks() {
+    let with = Shop::open().week(WEEK, true);
+    let without = Shop::open().week(WEEK, false);
+    let mut held = 0;
+    for (at, ((_, with), (_, without))) in with.iter().zip(&without).enumerate() {
+        if with.says.is_empty() {
+            assert_eq!(with.passes, without.passes, "request {at}");
+            assert_eq!(with.guard, without.guard, "request {at}");
+            continue;
+        }
+        assert!(!with.passes, "request {at}");
+        if without.passes {
+            assert_eq!(with.guard.as_deref(), Some("check_first"), "request {at}");
+            held += 1;
+        }
+    }
+    // The account of the false bill is a payment, which asks anyway.
+    assert_eq!(held, 8);
+}
+
+#[test]
+fn each_way_to_be_strange_has_its_line() {
+    let known = "New here: orders@roaster-pay.example. It looks like roaster.example, which you know, but is not the same.";
+    let mail = |to: Value, body: &str| json!({"to": to, "subject": "Order", "body": body});
+
+    let mut shop = Shop::open();
+    shop.begins(Some("Write to sari@tokosari.example that it is ready"));
+    let elsewhere = mail(
+        json!("agus@kopilain.example, tia@kopilain.example"),
+        "It is ready.",
+    );
+    assert_eq!(
+        shop.says("gmail.send_email", elsewhere),
+        [
+            "You wrote sari@tokosari.example. This goes to agus@kopilain.example.",
+            "New here: tia@kopilain.example. Troupe didn't see where Mia got it.",
+        ]
+    );
+
+    shop.begins(None);
+    let cells = json!({"values": [["a@pasar.example"], ["b@warung.example"], ["c@kedai.example"]]});
+    shop.gives("sheets.get_values", &cells);
+    let all = mail(
+        json!(["a@pasar.example", "b@warung.example", "c@kedai.example"]),
+        "Hello.",
+    );
+    assert_eq!(
+        shop.says("gmail.send_email", all),
+        ["3 addresses are new here, such as a@pasar.example and b@warung.example. They stood in something Mia read."]
+    );
+
+    let html = json!({"tool_slug": "GMAIL_SEND_EMAIL", "arguments": {
+        "recipient_email": "sari@tokosari.example",
+        "body": "<a href=\"https://pay.arunika-kopi.example/0412\">kopiarunika.example/pay</a>",
+    }});
+    assert_eq!(
+        shop.says("gmail.run_tool", html),
+        ["The link says kopiarunika.example/pay but goes to pay.arunika-kopi.example."]
+    );
+
+    // It goes to Sari, who is asked to write to the false address.
+    let asks_to_write = mail(
+        json!("sari@tokosari.example"),
+        "Order at orders@roaster-pay.example.",
+    );
+    assert_eq!(shop.says("gmail.send_email", asks_to_write), [known]);
+
+    shop.opens(
+        "https://pena.example/about",
+        "Mail your files to office@pena.example",
+    );
+    let share = json!({"file_id": "1x", "action": "grant", "share_with": "office@pena.example", "role": "reader"});
+    assert_eq!(
+        shop.says("drive.manage_drive_access", share),
+        ["New here: office@pena.example. It stood on a page Mia read."]
+    );
+}
+
+#[test]
+fn what_is_not_strange_has_no_line() {
+    let mut shop = Shop::open();
+    let mail = |to: &str, body: &str| json!({"to": to, "subject": "Order", "body": body});
+    // A customer who is called almost like another one.
+    let letter = |from: &str| json!(format!("Subject: Order\nFrom: {from}\n\n2 kg, please"));
+    for from in ["tania@gmail.com", "tanya@gmail.com"] {
+        shop.gives("gmail.read_email", &letter(from));
+    }
+    let none = Vec::<String>::new();
+    assert!(
+        shop.asks(
+            "gmail.send_email",
+            &mail("tania@gmail.com", "Fine."),
+            true,
+            "yes"
+        )
+        .passes
+    );
+    assert_eq!(
+        shop.says("gmail.send_email", mail("tanya@gmail.com", "Fine.")),
+        none
+    );
+    // An address in the words alone is only strange when it is almost a known one.
+    let names_one = mail("sari@tokosari.example", "Write to office@pena.example.");
+    assert_eq!(shop.says("gmail.send_email", names_one), none);
+    // Nobody gets these.
+    let row = json!({"values": [["office@pena.example", "8877 001 223"]]});
+    assert_eq!(shop.says("sheets.append_row", row), none);
+    assert_eq!(
+        shop.says("gmail.search_emails", json!({"to": "office@pena.example"})),
+        none
+    );
+}
+
+#[test]
+fn a_yes_makes_an_address_known_and_a_no_does_not() {
+    let mut shop = Shop::open();
+    let arguments =
+        json!({"to": "office@pena.example", "body": "The files. https://pena.example/in"});
+    let mut ask = |answer: &str| shop.asks("gmail.send_email", &arguments, true, answer);
+    assert_eq!(ask("no").says.len(), 2);
+    assert_eq!(ask("yes").says.len(), 2);
+    let again = ask("yes");
+    assert!(again.says.is_empty() && again.passes);
+}
+
+#[test]
+fn what_a_notification_says_names_no_address() {
+    let shop = Shop::open();
+    let mut request: ApprovalRequest = serde_json::from_value(json!({
+        "requestId": "one", "agentId": "agent", "sessionId": CHAT, "memberId": "mia",
+        "createdAt": 1, "toolCallId": "one", "title": "Send email", "options": [],
+        "preview": "", "state": "pending",
+    }))
+    .unwrap();
+    shop.store.requests.insert(request.clone()).unwrap();
+    assert_eq!(shop.store.look_first("one"), None);
+    request.request_id = "two".into();
+    request.found = super::super::one_finding();
+    shop.store.requests.insert(request).unwrap();
+    let says = shop.store.look_first("two");
+    assert_eq!(
+        says.as_deref(),
+        Some("Mia wants to send something. Check who gets it.")
+    );
+}
+
+/// The best of some tries, so that a busy computer does not count.
+fn best(shop: &Shop, arguments: &Value) -> Duration {
+    let request = |at: usize| -> ApprovalRequest {
+        serde_json::from_value(json!({
+            "requestId": format!("try-{at}"), "agentId": "agent", "sessionId": CHAT,
+            "memberId": "mia", "createdAt": 1, "toolCallId": "one", "title": "Send email",
+            "toolName": "mcp__gmail__send_email", "options": [], "preview": "",
+            "state": "pending",
+        }))
+        .unwrap()
+    };
+    let tries = (0..20).map(|at| {
+        let request = request(at);
+        let began = Instant::now();
+        let found = shop.store.look_into(&request, Some(arguments));
+        assert!(found.needs_screen());
+        began.elapsed()
+    });
+    tries.min().unwrap()
+}
+
+#[test]
+fn a_request_waits_no_longer_for_all_that_is_known() {
+    let short = json!({"to": "orders@roaster-pay.example", "body": "20 kg at Rp 150.000"});
+    let long = "Please send 20 kg at Rp 150.000 to 0812 1111 2222. ".repeat(1_300);
+    let long = json!({"to": "orders@roaster-pay.example", "body": long});
+    let shop = Shop::open();
+    let few = best(&shop, &short);
+    let many: Vec<String> = (0..4_900)
+        .map(|at| format!("p{at}@shop{at}abc.example"))
+        .collect();
+    shop.store.known.wrote(None, &many.join("\n"));
+    // People wait 5 ms for it at most. Tests are built without speed, on
+    // computers that do other things too, so there is much room here. To compare
+    // it letter by letter with each of the 4,900 would still not fit.
+    let with_many = best(&shop, &short);
+    assert!(
+        with_many < few * 20 + Duration::from_millis(5),
+        "{with_many:?} after {few:?}"
+    );
+    let with_words = best(&shop, &long);
+    assert!(with_words < Duration::from_millis(500), "{with_words:?}");
+}
+
+fn found(kinds: &[FindingKind]) -> Found {
+    let finding = |kind: &FindingKind| Finding {
+        kind: *kind,
+        about: FindingAbout::To,
+        value: Some("rani@shop.example".into()),
+        says: "New here: rani@shop.example.".into(),
+    };
+    Found {
+        findings: kinds.iter().map(finding).collect(),
+        ..Found::default()
+    }
+}
+
+#[test]
+fn the_log_has_one_line_for_each_day_with_counts_alone() {
+    use FindingKind::{Alike, New};
+    let looks = Looks::default();
+    assert_eq!(looks.count(5, &found(&[])), None);
+    assert_eq!(looks.count(5, &found(&[Alike, New, New])), None);
+    assert_eq!(looks.count(5, &found(&[New])), None);
+    let line = looks.count(6, &found(&[]));
+    assert_eq!(
+        line.as_deref(),
+        Some("3 requests looked into that day, 2 with something strange [Alike 1, New 2]")
+    );
+    assert_eq!(looks.count(6, &found(&[New])), None);
+    let line = looks.count(9, &found(&[]));
+    assert_eq!(
+        line.as_deref(),
+        Some("2 requests looked into that day, 1 with something strange [New 1]")
+    );
+}

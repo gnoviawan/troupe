@@ -186,6 +186,11 @@ impl Book {
         (self.control.shown(now), self.terminal.shown(now))
     }
 
+    /// `/health` was asked and hasn't answered.
+    pub(crate) fn probing(&self) -> bool {
+        self.probing
+    }
+
     pub(crate) fn next_wake(&self, now: f64) -> Option<f64> {
         let grace = [self.control.hold, self.terminal.hold]
             .into_iter()
@@ -230,7 +235,8 @@ impl State {
         self.session.connection.probe_due = None;
     }
 
-    fn probe_host(&mut self) {
+    /// Asks a computer that is off whether it is back. The link starts again when it answers.
+    pub(crate) fn probe_host(&mut self) {
         if self.session.connection.probing {
             return;
         }

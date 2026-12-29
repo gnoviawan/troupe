@@ -225,8 +225,9 @@ async fn a_rule_that_is_turned_on_answers_what_it_covers_and_already_waits() {
     let subs = Arc::new(Subscriptions::default());
     let env = test_env(&acp, &relay, &registry, &tx, &subs);
     let plain = GuardContext::from_raw(Some(&json!({})));
-    let (mut pays, mut alone) = (plain.clone(), plain.clone());
+    let (mut pays, mut alone, mut wrong) = (plain.clone(), plain.clone(), plain.clone());
     pays.payment_title = true;
+    wrong.looks_wrong = true;
     alone.began_alone = true;
     let far = store.state().member("waiting-other").unwrap().created_at + 60_000;
     // The covered one stands in line behind one that still asks.
@@ -238,6 +239,7 @@ async fn a_rule_that_is_turned_on_answers_what_it_covers_and_already_waits() {
         (5, "waiting-tool", "waiting-member", "Write", &plain),
         (6, "waiting-somebody", "waiting-other", "Edit", &plain),
         (0, "waiting-earlier-hire", "waiting-member", "Edit", &plain),
+        (7, "waiting-wrong", "waiting-member", "Edit", &wrong),
     ] {
         let entry = ApprovalRequest {
             request_id:id.into(), agent_id:"waiting-agent".into(), session_id:"waiting-chat".into(), turn_id: None,
@@ -262,7 +264,7 @@ async fn a_rule_that_is_turned_on_answers_what_it_covers_and_already_waits() {
     let covered = of("waiting-covered");
     assert_eq!((&covered["state"], &covered["ruleId"], &covered["answer"]), (&json!("auto_allowed"), &rule, &Value::Null));
     assert_eq!(of("waiting-first")["state"], "answered", "a person said yes to that one");
-    for id in ["waiting-pays", "waiting-alone", "waiting-tool", "waiting-somebody", "waiting-earlier-hire"] {
+    for id in ["waiting-pays", "waiting-alone", "waiting-tool", "waiting-somebody", "waiting-earlier-hire", "waiting-wrong"] {
         assert_eq!(of(id)["state"], "pending", "{id}");
     }
     assert_eq!(capture.lock().len(), 2);
@@ -279,7 +281,7 @@ async fn a_rule_that_is_turned_on_answers_what_it_covers_and_already_waits() {
         while of("waiting-again")["state"] == "pending" { tokio::time::sleep(std::time::Duration::from_millis(5)).await; }
     }).await.unwrap();
     assert_eq!(of("waiting-again")["ruleId"], rule);
-    let left = ["waiting-pays", "waiting-alone", "waiting-tool", "waiting-somebody", "waiting-earlier-hire"].map(String::from);
+    let left = ["waiting-pays", "waiting-alone", "waiting-tool", "waiting-somebody", "waiting-earlier-hire", "waiting-wrong"].map(String::from);
     store.requests.expire(&left).unwrap();
 }
 

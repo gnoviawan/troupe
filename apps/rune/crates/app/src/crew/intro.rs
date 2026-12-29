@@ -12,8 +12,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use theme::Tokens;
 use theme::icons as i;
+use ui::composer::Attachment;
 use ui::crew_face::Motion;
-use ui::overlay::{FieldMenu, Menu, MenuItem};
+use ui::overlay::{FieldMenu, Menu, MenuItem, PANELS};
 use ui::paint::shadows;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input};
@@ -24,7 +25,7 @@ use crate::State;
 use crate::composer::Host;
 use crate::ids::now_ms;
 
-const ASK_FIELD: &str = "crew-today-ask";
+pub(crate) const ASK_FIELD: &str = "crew-today-ask";
 /// Who gets what is typed there.
 pub(super) const ASK_MENU: &str = "crew-today-ask-menu";
 const ASK_WHO: &str = "crew-today-ask-who";
@@ -49,11 +50,13 @@ pub(crate) struct Pending {
 }
 
 /// A first send the host has not answered yet, by its turn id.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Sent {
     chat: String,
     member: String,
     first: First,
+    /// What went out with the words of Today.
+    files: Vec<Attachment>,
     /// The host put the prompt on record, so a later failure is the turn's and not the send's.
     accepted: bool,
 }
@@ -190,7 +193,8 @@ impl State {
     pub(crate) fn send_today_ask(&mut self) {
         let words = self.crew_ui.intro.ask.text.trim().to_owned();
         let target = self.ask_target().map(|m| m.id.clone());
-        let Some(member) = target.filter(|_| !words.is_empty() && !self.routines_locked()) else {
+        let nothing = words.is_empty() && self.today_files().is_empty();
+        let Some(member) = target.filter(|_| !nothing && !self.routines_locked()) else {
             return;
         };
         self.crew_ui.intro.ask_failed = false;
@@ -277,9 +281,16 @@ impl State {
                 Some(SendOptions {
                     display_blocks: Some(vec![text_block(crew_intro::marker(&member.job))]),
                     record_display: true,
+                    ..Default::default()
                 }),
             ),
-            First::Ask(words) => Event::SendPrompt(chat.clone(), words.clone()),
+            First::Ask(words) => match self.today_message(&chat, &member.name, words) {
+                Ok(event) => event,
+                Err(why) => {
+                    self.crew_ui.intro.ask_failed = true;
+                    return self.toast_error(&why, "");
+                }
+            },
             First::Draft(words) => {
                 let edit = &mut self.draft_mut(&Host::Chat(chat)).edit;
                 // What was typed there before stays.
@@ -295,15 +306,17 @@ impl State {
         self.session.composer.rejected = false;
         self.acp_step(event);
         let rejected = std::mem::take(&mut self.session.composer.rejected);
+        let mut files = Vec::new();
         if matches!(first, First::Ask(_)) {
             self.crew_ui.intro.ask_failed = rejected;
             if !rejected {
+                files = self.today_files_went_out(&chat);
                 self.crew_ui.intro.ask = TextEdit::default();
                 self.crew_ui.intro.ask_to = None;
             }
         }
         if let Some(turn) = self.latest_turn(&chat).filter(|turn| before.as_ref() != Some(turn)) {
-            self.crew_ui.intro.sent.insert(turn, Sent { chat, member: member.id.clone(), first, accepted: false });
+            self.crew_ui.intro.sent.insert(turn, Sent { chat, member: member.id.clone(), first, files, accepted: false });
         }
     }
 
@@ -323,7 +336,8 @@ impl State {
         }
         if let First::Ask(words) = sent.first {
             self.crew_ui.intro.ask_failed = true;
-            if self.crew_ui.intro.ask.text.trim().is_empty() {
+            if self.crew_ui.intro.ask.text.trim().is_empty() && self.today_files().is_empty() {
+                self.restage(&Host::Today, sent.files);
                 // Theirs even when they have left since: the field then says so.
                 self.crew_ui.intro.ask_to = Some(AskTo { member: sent.member, picked: false });
                 self.crew_ui.intro.ask.replace_text(words);
@@ -563,11 +577,12 @@ pub(super) fn today_ask(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> E
         .on_submit(|s: &mut State, _tx: &mut rune::Tx| s.send_today_ask());
     let send = Button::icon_only(&i::ARROW_UP, format!("Send to {who}"), ButtonSize::IconSm)
         .variant(ButtonVariant::Composer)
-        .disabled(locked || left || ui.ask.text.trim().is_empty())
+        .disabled(locked || left || ui.ask.text.trim().is_empty() && s.today_files().is_empty())
         .build(t)
         .key("crew-today-ask-send")
         .on_press(|s: &mut State| s.send_today_ask());
     let send = if ui::pointer::coarse() { send.min_w(44.0).min_h(44.0) } else { send };
+    let (files, over) = super::today_files::staged(s, t);
     let card = shadows(
         col()
             .key("crew-today-ask-card")
@@ -579,18 +594,20 @@ pub(super) fn today_ask(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> E
             .gap(5.0)
             .radius(20.0)
             .fill(c.popover)
+            .children(files)
             .child(field)
-            .child(row().w_full().justify_end().child(send)),
+            .child(row().w_full().justify_between().items_center().child(super::today_files::add(t, locked || left)).child(send)),
         &t.shadows.shadow_control,
     );
-    col()
+    let boxed = col()
         .key("crew-today-ask-box")
         .w_full()
         .radius(20.0)
         .border(0.5, c.border)
         .fill(c.muted)
         .child(card)
-        .child(ask_foot(s, t, target, left, layer))
+        .child(ask_foot(s, t, target, left, layer));
+    over.into_iter().fold(boxed, |boxed, card| boxed.portal(PANELS, card))
 }
 
 /// Who gets the words, as a button that lists the others, and why nothing went out.

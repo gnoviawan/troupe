@@ -50,7 +50,7 @@ pub(super) fn sections(
             "crew-brain-account-section",
             "Account",
             "",
-            &format!("Which sign-in {name} uses, and what happens at the limit."),
+            &format!("Which sign-in {name} uses."),
             vec![account],
         ));
     }
@@ -427,7 +427,7 @@ fn mode_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, lay
             shell("crew-brain-allow-warning", phone)
                 .items_start()
                 .child(icon(&i::ALERT_TRIANGLE, 14.0).color(t.colors.warning).mt(2.0).a11y_hidden())
-                .child(crate::crew::group_parts::warned(t, &first, phone)),
+                .child(crate::crew::group_parts::warned(s, t, &first, phone)),
         );
     }
     card(t, "crew-brain-mode-card", rows)

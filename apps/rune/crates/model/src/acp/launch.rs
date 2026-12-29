@@ -121,6 +121,14 @@ impl State {
         }
     }
 
+    /// `finalizeChatLaunch`: what was queued behind the launch waits in the chat that replaced it.
+    pub fn move_prompt_queue(&mut self, from: &str, to: &str) {
+        let Some(mut queue) = self.prompt_queues.remove(from) else { return };
+        let into = self.prompt_queues.entry(to.to_owned()).or_default();
+        queue.append(into);
+        *into = queue;
+    }
+
     /// `seedLaunchUserMessage`: the launcher's first prompt opens the turn,
     /// once; a chat that already shows a user prompt only reopens it.
     pub(crate) fn seed_launch_user_message(

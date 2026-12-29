@@ -5,7 +5,7 @@ use agent_client_protocol::schema::v1::{
 };
 use serde_json::json;
 
-use super::{claude_tool_name, ToolAllowlist, ToolPolicies};
+use super::{claude_tool_name, ToolAllowlist, ToolPolicies, MOST_ARGUMENTS, MOST_ARGUMENT_TEXT};
 
 fn tool_call(id: &str, kind: Option<&str>, paths: &[&Path]) -> ToolCallUpdate {
     let mut value = json!({ "toolCallId": id });
@@ -517,4 +517,31 @@ fn crew_context_eviction_fails_closed_and_session_forget_releases_capacity() {
     assert!(policies.details("chat", &tool_call("call-4096", None, &[])).3.known);
     policies.forget("chat");
     assert!(policies.crew_order.is_empty());
+}
+
+#[test]
+fn a_request_without_arguments_has_those_of_the_last_update() {
+    let mut policies = ToolPolicies::default();
+    let mut note = |id: &str, raw: serde_json::Value| {
+        policies.note_crew_call("chat", id, None, None, None, Some(&raw));
+    };
+    note("send", json!({"to": "ra"}));
+    note("send", json!({"to": "rani@shop.example"}));
+    note("other", json!({"to": "sari@shop.example"}));
+    note("long", json!({"text": "a".repeat(MOST_ARGUMENT_TEXT + 1)}));
+    let bare = tool_call("send", None, &[]);
+    let rani = Some(json!({"to": "rani@shop.example"}));
+    assert_eq!(policies.crew_arguments("chat", &bare), rani);
+    assert_eq!(policies.crew_arguments("elsewhere", &bare), None);
+    assert_eq!(policies.crew_arguments("chat", &tool_call("long", None, &[])), None);
+    let mut own = bare.clone();
+    own.fields.raw_input = Some(json!({"to": "tia@shop.example"}));
+    assert_eq!(policies.crew_arguments("chat", &own), own.fields.raw_input);
+
+    for at in 0..MOST_ARGUMENTS {
+        policies.note_crew_call("chat", &format!("new-{at}"), None, None, None, Some(&json!({})));
+    }
+    assert_eq!(policies.crew_arguments("chat", &bare), None);
+    policies.forget("chat");
+    assert_eq!(policies.crew_arguments("chat", &tool_call("new-15", None, &[])), None);
 }

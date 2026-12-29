@@ -78,9 +78,18 @@ fn the_search_finds_an_app_by_what_it_reaches() {
 
 #[test]
 fn a_tile_keeps_its_colour() {
-    assert_eq!((tint("Gmail"), tint("WhatsApp Business")), ("red", "green"));
+    assert_eq!(tint("WhatsApp Business"), Tint::Own("#25d366"));
+    assert_eq!(tint("Google Sheets"), Tint::Own("#1fa463"));
+    for unknown in ["Team notes", "Canvas LMS", ""] {
+        assert!(matches!(tint(unknown), Tint::Quiet(name) if QUIET_TINTS.contains(&name)), "{unknown}");
+    }
     assert_eq!(tint("Team notes"), tint(" team notes "));
-    assert!(TINTS.contains(&tint("")) && KNOWN_TINTS.iter().all(|(_, tint)| TINTS.contains(tint)));
+}
+
+#[test]
+fn googles_apps_have_a_letter_each() {
+    let letters = ["Google Sheets", "Google Calendar", "Google", "whatsapp", ""].map(tile_letter);
+    assert_eq!(letters, ["S", "C", "G", "W", "?"]);
 }
 
 #[test]

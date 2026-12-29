@@ -83,6 +83,7 @@ use std::sync::{Arc, OnceLock};
 use serde_json::{json, Value};
 use troupe_protocol::ws::CrewRetainedChat;
 
+pub use check::read_saved_talks;
 pub use model::{
     CrewError, CrewGroup, CrewGroupEdit, CrewMember, CrewState, Initiative, MemberBrain, MemberId, Notify,
     PendingMove, RetainedChat,

@@ -71,6 +71,7 @@ mod mcp_list;
 mod model;
 mod normalize;
 mod open_work;
+mod sent_prompts;
 mod session_cache;
 mod sweep;
 mod tail_scan;

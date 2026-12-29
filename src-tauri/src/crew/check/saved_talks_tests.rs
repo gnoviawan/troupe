@@ -1,0 +1,137 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! The first start with a crew that talked before. All addresses are made up.
+
+use serde_json::json;
+
+use super::*;
+use crate::acp::session_persistence::{
+    PersistedEventRecord, SessionRegistration, SESSION_SCHEMA_VERSION,
+};
+use crate::crew::check::test_crew::mail;
+use crate::crew::check::Heard;
+use crate::crew::{test_member, MemberId};
+
+const SARI: &str = "sari@tokosari.example";
+
+struct Host {
+    store: Arc<CrewStore>,
+    saved: Arc<SessionPersistence>,
+    dir: tempfile::TempDir,
+}
+
+/// Each member has its own chat, of the same name.
+async fn host(members: &[&str]) -> Host {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("cwd");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let store = Arc::new(CrewStore::open(dir.path()));
+    let saved = SessionPersistence::open(dir.path().join("store"))
+        .await
+        .unwrap();
+    for member in members {
+        let view = store.upsert_member(test_member(member), None).unwrap();
+        let hire = view.state.member(member).unwrap().created_at;
+        let id = MemberId::parse(member).unwrap();
+        store.set_member_chat(&id, hire, Some(member)).unwrap();
+        let registration = SessionRegistration {
+            session_id: (*member).to_string(),
+            stable_agent_namespace: Some("config:one".to_string()),
+            runtime_agent_id: Some("runtime-1".to_string()),
+            cwd: cwd.clone(),
+            ..Default::default()
+        };
+        saved.register_session(registration).await.unwrap();
+    }
+    Host { store, saved, dir }
+}
+
+impl Host {
+    /// `sent` was the last thing in `chat`, `ago` ms before this start.
+    async fn was_sent(&self, chat: &str, seq: u64, ago: u64, sent: Value) {
+        let event = PersistedEventRecord {
+            schema_version: SESSION_SCHEMA_VERSION,
+            session_id: chat.to_string(),
+            seq,
+            type_: "user_prompt".to_string(),
+            recorded_at: now_ms() - ago,
+            payload: sent,
+        };
+        self.saved.enqueue_event(event).unwrap();
+        self.saved.flush_session(chat).await.unwrap();
+    }
+
+    fn knows(&self, address: &str) -> bool {
+        self.store.known.heard("mia", &mail(address)) == Heard::Known
+    }
+}
+
+fn prompt(turn: &str, text: &str) -> Value {
+    json!({ "turnId": turn, "content": [{ "type": "text", "text": text }] })
+}
+
+#[tokio::test]
+async fn what_the_person_typed_is_known_and_what_the_host_sent_is_not() {
+    let host = host(&["mia"]).await;
+    let mut routine = prompt("routine-1", "Write to routine@x.example");
+    routine["origin"] = json!({ "kind": "routine", "id": "r1" });
+    let typed = format!("Write to {SARI}\n> and to quoted@x.example");
+    for (seq, sent) in (1..).zip([
+        prompt("t1", &typed),
+        routine,
+        prompt("mcp-1", "Write to other@x.example"),
+        prompt("t2", "<troupe-note>note@x.example</troupe-note>"),
+    ]) {
+        host.was_sent("mia", seq, 1_000, sent).await;
+    }
+    read(&host.store, &host.saved, None).await;
+    assert!(host.knows(SARI));
+    for not_typed in [
+        "quoted@x.example",
+        "routine@x.example",
+        "other@x.example",
+        "note@x.example",
+    ] {
+        assert!(!host.knows(not_typed), "{not_typed}");
+    }
+}
+
+#[tokio::test]
+async fn a_start_that_ends_in_between_begins_again_and_one_that_ends_does_not() {
+    let host = host(&["mia", "raka"]).await;
+    for (chat, address) in [("mia", SARI), ("raka", "budi@biji.example")] {
+        host.was_sent(chat, 1, 1_000, prompt("t1", address)).await;
+    }
+    read_chat(&host.store, &host.saved, "mia");
+    host.store.save_rule_uses();
+
+    let again = |host: Host| Host {
+        store: Arc::new(CrewStore::open(host.dir.path())),
+        ..host
+    };
+    let host = again(host);
+    assert!(host.knows(SARI) && !host.knows("budi@biji.example"));
+    assert!(!host.store.known.are_talks_read());
+
+    read(&host.store, &host.saved, None).await;
+    host.store.save_rule_uses();
+    let host = again(host);
+    assert!(host.knows(SARI) && host.knows("budi@biji.example"));
+    assert!(host.store.known.are_talks_read());
+}
+
+#[tokio::test]
+async fn the_newest_chats_of_the_crew_come_first_and_very_old_ones_not_at_all() {
+    let host = host(&["mia", "raka", "bayu"]).await;
+    for (chat, ago) in [("mia", 2_000), ("raka", 1_000), ("bayu", KEEP_MS + 1_000)] {
+        host.was_sent(chat, 1, ago, prompt("t1", "Hello")).await;
+    }
+    let registration = SessionRegistration {
+        session_id: "nobodys".to_string(),
+        stable_agent_namespace: Some("config:one".to_string()),
+        runtime_agent_id: Some("runtime-1".to_string()),
+        cwd: host.dir.path().join("cwd"),
+        ..Default::default()
+    };
+    host.saved.register_session(registration).await.unwrap();
+    assert_eq!(newest_chats(&host.store, &host.saved), ["raka", "mia"]);
+}
