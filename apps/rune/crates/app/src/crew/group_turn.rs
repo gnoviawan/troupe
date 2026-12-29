@@ -19,7 +19,7 @@ use super::rooms::Act;
 use super::talk::{self, NameLine};
 use crate::State;
 
-const FACE: f32 = 28.0;
+pub(super) const FACE: f32 = 28.0;
 const WRITING: &str = "· writing…";
 
 pub(super) fn view(p: &Page, turn: &Turn) -> El {

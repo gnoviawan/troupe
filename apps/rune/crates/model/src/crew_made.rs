@@ -235,6 +235,16 @@ pub struct Who<'a> {
     pub changer: Option<&'a str>,
 }
 
+/// What a row has for its words, beside its button and its "⋯".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Room {
+    /// On a big screen.
+    Wide,
+    Phone,
+    /// A phone so small that a whole sentence has no room.
+    Narrow,
+}
+
 /// The first line of a row: the name, or how many a list has.
 #[must_use]
 pub fn title(file: &CrewMadeFile) -> String {
@@ -278,11 +288,10 @@ fn ending(name: &str) -> Option<String> {
     (!stem.is_empty() && !ending.is_empty()).then(|| ending.to_uppercase())
 }
 
-/// What stands under the name. None for a list, whose first line says it all. `narrow` is a phone so
-/// small that a whole sentence has no room beside a button.
+/// What stands under the name. None for a list, whose first line says it all.
 #[must_use]
-pub fn words(row: &Row, who: Who<'_>, narrow: bool) -> Option<String> {
-    let file = &row.file;
+pub fn words(row: &Row, who: Who<'_>, room: Room) -> Option<String> {
+    let (file, narrow) = (&row.file, room == Room::Narrow);
     match file.state {
         Is::Gone if file.elsewhere => return Some("It is not there any more.".to_owned()),
         Is::Gone if who.past => return Some(format!("It is not in {}'s old folder any more.", who.maker)),
@@ -310,7 +319,10 @@ pub fn words(row: &Row, who: Who<'_>, narrow: bool) -> Option<String> {
     if file.kind == Kind::List {
         return None;
     }
-    let from = match (who.past, who.other) {
+    let changed = row.edited && file.was_name.is_none() && file.kind != Kind::Folder;
+    // Who changed it and whose it is are one person, whom a phone names once, so that it is one line.
+    let by = room != Room::Wide && changed && who.other && !who.past;
+    let from = match (who.past, who.other && !by) {
         (true, _) => Some(format!("from {}'s old folder", who.maker)),
         (false, true) => Some(format!("from {}", who.maker)),
         (false, false) => None,
@@ -321,7 +333,7 @@ pub fn words(row: &Row, who: Who<'_>, narrow: bool) -> Option<String> {
         (None, Kind::Folder, Some(count)) => format!("{count} files"),
         (None, kind, _) => kind_word(kind).to_owned(),
     };
-    let edited = (row.edited && file.was_name.is_none() && file.kind != Kind::Folder).then(|| "changed".to_owned());
+    let edited = changed.then(|| if by { format!("changed by {}", who.maker) } else { "changed".to_owned() });
     let parts: Vec<String> = [Some(what), edited, heavy(file.size), from].into_iter().flatten().collect();
     Some(parts.join(" \u{b7} "))
 }

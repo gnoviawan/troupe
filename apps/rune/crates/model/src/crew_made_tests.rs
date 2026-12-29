@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use troupe_protocol::ws::{CrewMadeFile, CrewMadeItems};
 
-use super::{Made, More, Press, Row, Who, first, has_picture, icon_name, look_key, looks_for, more, of_item, press, press_words, shown_as, source, title, words};
+use super::{Made, More, Press, Room, Row, Who, first, has_picture, icon_name, look_key, looks_for, more, of_item, press, press_words, shown_as, source, title, words};
 use crate::crew_viewer::Shown;
 
 const FIXTURE: &str = include_str!("../../../../../crates/troupe-protocol/fixtures/crew-made.json");
@@ -41,7 +41,7 @@ fn row(fields: Value) -> Row {
 }
 
 fn says(fields: Value, who: Who<'_>) -> String {
-    words(&row(fields), who, false).expect("words")
+    words(&row(fields), who, Room::Wide).expect("words")
 }
 
 fn ids(rows: &[Row]) -> Vec<&str> {
@@ -91,7 +91,7 @@ fn a_row_fares_as_the_newest_frame_has_it() {
     let made = after(&["delta.changed_by_the_member", "delta.changed_by_nobody_knows_whom", "delta.moved", "delta.gone", "delta.away"]);
     let says = |id: &str, changer| {
         let file = made.get(id).expect("a row").clone();
-        words(&Row { edited: file.edited, file }, Who { changer, ..BIMA }, false).expect("words")
+        words(&Row { edited: file.edited, file }, Who { changer, ..BIMA }, Room::Wide).expect("words")
     };
     assert_eq!(says("made-1", None), "Changed since then.");
     assert_eq!(says("made-2", None), "It is not in Bima's folder any more.");
@@ -172,7 +172,7 @@ fn each_kind_has_its_word() {
     }
     assert_eq!(says(json!({"kind": "folder", "count": 11}), BIMA), "11 files");
     assert_eq!(says(json!({"kind": "folder", "count": 1}), BIMA), "1 file");
-    assert_eq!(words(&row(json!({"kind": "list", "count": 8})), BIMA, false), None);
+    assert_eq!(words(&row(json!({"kind": "list", "count": 8})), BIMA, Room::Wide), None);
 }
 
 #[test]
@@ -285,7 +285,7 @@ fn a_file_of_a_folder_has_a_row_like_any_other() {
     let made = after(&[]);
     let folder = made.get("made-3").expect("the folder");
     let rows: Vec<CrewMadeFile> = items.items.iter().map(|item| of_item(folder, item)).collect();
-    let says = |file: &CrewMadeFile| words(&Row { edited: false, file: file.clone() }, BIMA, false);
+    let says = |file: &CrewMadeFile| words(&Row { edited: false, file: file.clone() }, BIMA, Room::Wide);
     let said: Vec<_> = rows.iter().filter_map(says).collect();
     assert_eq!(said, ["PDF", "Changed since then.", "It is not in Bima's folder any more."]);
     assert_eq!(source(&rows[0], Some(0)).key(), "crew-made:made-3/0/2b7de1409c5fa836");

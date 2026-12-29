@@ -10,7 +10,7 @@ use ui::chat::lightbox::LIGHTBOX;
 
 use crate::composer::Host;
 use crate::crew::made_scenes::{self as scenes, INVOICE, file, invoice_talk, tells as host_tells};
-use crate::crew_groups_tests::{live, says, tells, update};
+use crate::crew_groups_tests::{as_read, live, says, tells, update};
 use crate::crew_rooms_tests::rect;
 use crate::tests::{present, runtime_with, tap_settled};
 use crate::{State, crew};
@@ -57,10 +57,16 @@ fn drawn(scene: fn(&mut State), size: (f32, f32)) -> Runtime<State> {
 
 /// The keys of the rows on screen, from top to bottom.
 fn rows(rt: &Runtime<State>) -> Vec<String> {
-    let is_row = |key: &String| key.starts_with("crew-made-row-") && !["-press", "-more", "-picture"].iter().any(|end| key.ends_with(end));
+    let is_row = |key: &String| key.starts_with("crew-made-row-") && !["-press", "-more", "-picture", "-front"].iter().any(|end| key.ends_with(end));
     let mut rows: Vec<(f32, String)> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| Some((e.rect[1], e.key?))).filter(|(_, key)| is_row(key)).collect();
     rows.sort_by(|a, b| a.0.total_cmp(&b.0));
     rows.into_iter().map(|(_, key)| key).collect()
+}
+
+/// Where the text `words` stands.
+fn place(rt: &Runtime<State>, words: &str) -> [f32; 4] {
+    let is_it = |e: &rune::ElementInfo| !e.exiting && e.text.as_deref().is_some_and(|text| as_read(text) == words);
+    rt.elements().into_iter().find(is_it).unwrap_or_else(|| panic!("nothing says {words}")).rect
 }
 
 fn fetched(rt: &Runtime<State>, key: &str) -> usize {
@@ -95,10 +101,73 @@ fn a_row_is_64_high_in_every_state_and_its_buttons_have_room() {
                     let [bx, by, bw, bh] = rect(&rt, &button);
                     assert!(bx >= x && bx + bw <= x + w + 0.5 && by >= y && by + bh <= y + h, "scene {n} at {size:?}: {end} is in the row");
                     assert!(size == DESKTOP || (bw >= 44.0 && bh >= 44.0), "scene {n} at {size:?}: a thumb finds {end}");
+                    let [fx, _, fw, _] = rect(&rt, &format!("{key}-front"));
+                    assert!(fx + fw <= bx, "scene {n} at {size:?}: the words end before {end}");
                 }
             }
         }
     }
+}
+
+#[test]
+fn on_a_phone_a_group_has_the_rows_from_margin_to_margin() {
+    for size in [PHONE, SMALL_PHONE] {
+        let [x, _, w, _] = rect(&drawn(scenes::one_scene, size), ROW);
+        assert!((x - 16.0).abs() < 0.5 && (x + w - (size.0 - 16.0)).abs() < 0.5, "a teammate's chat at {size:?}: {x} and {w}");
+        for scene in [scenes::group_simple_scene as fn(&mut State), scenes::group_detailed_scene] {
+            let rt = drawn(scene, size);
+            for key in rows(&rt) {
+                let [gx, _, gw, _] = rect(&rt, &key);
+                assert!((gx - x).abs() < 0.5 && (gw - w).abs() < 0.5, "{key} at {size:?}: {gx} and {gw}");
+            }
+        }
+    }
+}
+
+#[test]
+fn on_a_phone_what_a_file_is_has_one_line() {
+    for (scene, words) in [
+        (scenes::three_scene as fn(&mut State), "Table \u{b7} changed"),
+        (scenes::group_simple_scene, "Table \u{b7} changed by Bima"),
+        (scenes::group_simple_scene, "Picture \u{b7} from Raka"),
+    ] {
+        let line = place(&drawn(scene, PHONE), words)[3];
+        assert!(line <= 20.5, "{words}: {line}");
+    }
+    let small = drawn(scenes::group_simple_scene, SMALL_PHONE);
+    assert!(place(&small, "Picture \u{b7} from Raka")[3] <= 40.5);
+}
+
+#[test]
+fn a_press_on_the_picture_or_the_words_is_a_press_on_the_button() {
+    let front = |file: &str| format!("crew-made-row-made-{file}-front");
+    for size in SIZES {
+        let mut rt = drawn(scenes::one_scene, size);
+        tap_settled(&mut rt, MORE);
+        assert!(!present(&rt, VIEWER), "the menu has its own press at {size:?}");
+        let mut rt = drawn(scenes::one_scene, size);
+        tap_settled(&mut rt, &front("invoice"));
+        assert!(present(&rt, VIEWER), "at {size:?}");
+        assert_eq!(fetched(&rt, &invoice_key()), 1);
+
+        let mut rt = drawn(scenes::three_scene, size);
+        let copy = "crew-made:made-prices/-/c2";
+        for _ in 0..2 {
+            tap_settled(&mut rt, &front("prices"));
+            assert_eq!(fetched(&rt, copy), 1, "none goes through while the copy comes, at {size:?}");
+        }
+
+        let mut rt = drawn(scenes::gone_scene, size);
+        tap_settled(&mut rt, &front("invoice"));
+        assert!(!present(&rt, VIEWER) && fetched(&rt, &invoice_key()) == 0, "one that is gone does nothing at {size:?}");
+    }
+}
+
+#[test]
+fn a_screen_reader_and_the_keyboard_have_one_button_for_a_file() {
+    let rt = drawn(scenes::one_scene, DESKTOP);
+    let front = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-made-row-made-invoice-front")).expect("the front");
+    assert_eq!((front.role, front.focusable), ("presentation", false));
 }
 
 #[test]
