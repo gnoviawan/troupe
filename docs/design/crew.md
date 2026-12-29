@@ -134,7 +134,7 @@ On the first day Today offers ideas under "Or try". Each names the member whose 
 
 A face the client picks, here, on the hire form or with Shuffle, is one that no member and nobody still being hired here has: a job's own face changes colour first, then character, when somebody already wears it. It is checked again as the hire is sent, in case somebody joined with it meanwhile. A face the user picked stays, a shuffled one included. Once every character is taken in every colour, only a detail differs.
 
-Today with nobody hired asks the same question, over the jobs to pick from. There is no third way: "Hire someone" in the rail opens a blank form. When nobody can be hired, the reason stands over the jobs. Its answer opens the same people inside Crew, and Today comes back once they are hired.
+Today with nobody hired asks the same question, over the jobs to pick from. There is no third way: "Hire someone" in the rail opens a blank form. When nobody can be hired, the reason stands over the jobs. On a phone the jobs stand two to a line, half of it each. Its answer opens the same people inside Crew, and Today comes back once they are hired.
 
 Snapshot scenes: `crew-welcome`, `crew-welcome-code`, `crew-welcome-off`, `crew-first-ai`, `crew-first-ai-failed`, `crew-first-ai-installing`, `crew-first-ai-other`, `crew-first-ai-why`, `crew-first-meet`, `crew-first-suggested`, `crew-first-suggested-light`, `crew-first-hiring`, `crew-first-refused`, `crew-first-refused-all`, `crew-first-apps`, `crew-first-apps-empty`, `crew-unavailable`, `crew-zero`. A phone draws the same scenes in a narrow window. The live drive is `apps/rune/e2e/drive-crew-first-run.mjs`.
 

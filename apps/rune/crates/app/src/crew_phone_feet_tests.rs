@@ -205,3 +205,19 @@ fn a_long_name_of_a_file_leaves_room_for_the_arrow_and_is_all_there_to_read() {
         assert!(name.rect[0] + name.rect[2] <= more[0] - 14.0, "{size:?}: {:?} before {more:?}", name.rect);
     }
 }
+
+/// Beside the second face was a hole of 62 px, and Send was a tall oval.
+#[test]
+fn the_jobs_of_an_empty_crew_fill_the_line_two_by_two() {
+    for size in PHONES {
+        let rt = settled(crew::zero_scene, size);
+        let ask = rect(&rt, "crew-zero-ask");
+        let tiles: Vec<[f32; 4]> = ["Writer", "Scheduler", "Orders"].map(|job| rect(&rt, &format!("crew-zero-job-{job}"))).into();
+        assert_eq!(tiles[0][0] + 8.0, ask[0], "{size:?}: the faces start where the box does");
+        assert!((tiles[1][0] + tiles[1][2] - 8.0 - ask[0] - ask[2]).abs() < 0.5, "{size:?}: {tiles:?} end where {ask:?} does");
+        assert!((tiles[0][2] - tiles[1][2]).abs() < 0.5 && tiles[0][1] == tiles[1][1], "{size:?}: {tiles:?}");
+        assert!(tiles[2][0] == tiles[0][0] && tiles[2][1] > tiles[0][1], "{size:?}: {tiles:?}");
+        let send = rect(&rt, "crew-zero-send");
+        assert!((send[2] - 44.0).abs() < 0.5 && (send[3] - 44.0).abs() < 0.5, "{size:?}: a finger reaches {send:?}");
+    }
+}
