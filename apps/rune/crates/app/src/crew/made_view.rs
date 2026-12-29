@@ -2,14 +2,15 @@
 //! or what became of it, a button and a "⋯". It is 64 high in every state, so nothing under it moves.
 
 use model::crew_made::{self as made, Press, Room, Row, Who};
-use rune::{El, Image, col, el, icon, row, text};
+use model::crew_viewer::LAST_WORD;
+use rune::{El, Image, col, el, icon, text};
 use theme::icons as i;
 use troupe_protocol::ws::{CrewMadeFile, CrewMadeKind as Kind, CrewMadeState as Is};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::crew::about::folder_actions_offered;
 use super::open::Held;
-use crate::crew::talk::Look;
+use crate::crew::talk::{Look, file_name};
 use crate::crew::works_group::Spot;
 use crate::State;
 
@@ -77,14 +78,17 @@ pub(super) fn card(under: &Under, row: &Row, item: Option<u32>) -> El {
     let lost = matches!(file.state, Is::Gone | Is::Away);
     let title = made::title(file);
     let held = Held { file: file.clone(), item, group: under.group.map(str::to_owned) };
+    let room = room(look);
+    // Beside "Open" the narrowest phone has 89 px, which is nine letters and the "…".
+    let last_word = if room == Room::Narrow { 9 } else { LAST_WORD };
     // Where the line breaks, the dot between two facts stays with the first.
-    let said = under.words(row, room(look)).map(|words| words.replace(" \u{b7}", "\u{a0}\u{b7}"));
+    let said = under.words(row, room).map(|words| words.replace(" \u{b7}", "\u{a0}\u{b7}"));
     let said = said.map(|words| text(words).font(look.small(400.0)).color(c.muted_foreground).wrap_anywhere().max_lines(2));
     let words = col()
         .key("words")
         .grow(1.0)
         .min_w(0.0)
-        .child(name(look, &title, if lost { c.muted_foreground } else { c.foreground }))
+        .child(file_name(&title, last_word, look.body(500.0), if lost { c.muted_foreground } else { c.foreground }))
         .children(said);
     let press = made::press(file, folder_actions_offered(under.s));
     let busy = under.s.crew_ui.made.handing.is_busy(&held);
@@ -131,24 +135,6 @@ pub(super) fn row_key(file: &CrewMadeFile, item: Option<u32>) -> String {
         Some(item) => format!("crew-made-row-{}-{item}", file.id),
         None => format!("crew-made-row-{}", file.id),
     }
-}
-
-/// The name in one line, cut in the middle.
-fn name(look: Look, whole: &str, ink: rune::Color) -> El {
-    let part = |words: &str| text(words.to_owned()).font(look.body(500.0)).color(ink).single_line();
-    let (head, tail) = model::crew_viewer::parts(whole);
-    if head.is_empty() {
-        return part(tail).truncate().min_w(0.0);
-    }
-    row()
-        .key("name")
-        .role("text")
-        .label(whole.to_owned())
-        .help(whole.to_owned())
-        .w_full()
-        .min_w(0.0)
-        .child(part(head).truncate().min_w(0.0).shrink().a11y_hidden())
-        .child(part(tail).shrink_by(0.0).a11y_hidden())
 }
 
 /// The place of the picture: the icon of the kind, until the file itself is there.

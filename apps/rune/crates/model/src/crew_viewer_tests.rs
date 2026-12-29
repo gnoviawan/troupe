@@ -1,4 +1,4 @@
-use super::{Shown, Trouble, beginning, opens_in_own_app, parts, shown};
+use super::{LAST_WORD, Shown, Trouble, beginning, keeps, opens_in_own_app, shown};
 use crate::chat_media::MAX_INLINE_RESOURCE_TEXT;
 
 #[test]
@@ -36,15 +36,28 @@ fn only_what_is_looked_at_opens_in_the_computers_own_app() {
 }
 
 #[test]
-fn a_long_name_keeps_its_ending() {
-    assert_eq!(parts("Invoice 0412.pdf"), ("", "Invoice 0412.pdf"));
-    let (head, tail) = parts("Invoice for the big wedding order of Saturday 0412.pdf");
-    assert_eq!((head, tail), ("Invoice for the big wedding order of Saturday 0", "412.pdf"));
-    // The cut never falls beside a space, which would be lost there.
-    let (head, tail) = parts("Prices of the coffee that we buy in A12.pdf");
-    assert_eq!((head, tail), ("Prices of the coffee that we buy in A", "12.pdf"));
-    let (head, tail) = parts("Speisekarte für die schöne Außenterrasse.pdf");
-    assert_eq!(format!("{head}{tail}"), "Speisekarte für die schöne Außenterrasse.pdf");
+fn a_long_name_keeps_its_last_word_and_its_ending() {
+    let end = |name: &str, most: usize| name.chars().skip(name.chars().count() - keeps(name, most)).collect::<String>();
+    for (name, stays) in [
+        ("Label Gayo Wine front.png", "front.png"),
+        ("Prices for cafes in Bandung and Jakarta December 2026.xlsx", "2026.xlsx"),
+        ("Promo Gayo Wine Saturday.png", "Saturday.png"),
+        ("label-front.png", "front.png"),
+        ("stock_of_december.csv", "december.csv"),
+        ("invoice.0412.pdf", "0412.pdf"),
+        ("Notes for the shop", "shop"),
+        ("kopiarunika.example/pictures/of the weekend.png", "weekend.png"),
+        // Too long a word, and a name that is one word.
+        ("Speisekarte für die schöne Außenterrasse.pdf", "asse.pdf"),
+        ("Speisekarte.pdf", "arte.pdf"),
+        ("a.b", "a.b"),
+        ("", ""),
+    ] {
+        assert_eq!(end(name, LAST_WORD), stays, "{name}");
+    }
+    assert_eq!(end("Promo Gayo Wine Saturday.png", 9), "rday.png", "where there is less room");
+    // It does not begin with a space, which would be a hole there.
+    assert_eq!(end("Invoices of all cafes 123.pdf", 4), "123.pdf");
 }
 
 #[test]

@@ -94,28 +94,30 @@ pub fn opens_in_own_app(name: &str) -> bool {
     ending == "pdf" || PICTURES.contains(&ending) || OTHER_APPS.contains(&ending) || WORDS.contains(&ending)
 }
 
-/// The most letters of a name that always show.
-const TAIL: usize = 14;
-/// How many letters before the ending stay with it.
+/// The longest last word of a name, its ending with it, that stays when the middle goes.
+pub const LAST_WORD: usize = 16;
+/// How many letters stay with the ending when that word is longer, and how many in all.
 const BEFORE: usize = 4;
+const TAIL: usize = 14;
 
-/// A name in two parts: the first may be cut, the second always shows, so the ending is seen however
-/// little room there is.
+/// How many letters at the end of `name` stay when its middle goes: the last word with the ending, so
+/// that one reads "front.png" and not "ront.png". One that is longer than `most`, or all there is, gives
+/// four letters and the ending.
 #[must_use]
-pub fn parts(name: &str) -> (&str, &str) {
-    let letters: Vec<usize> = name.char_indices().map(|(at, _)| at).collect();
-    if letters.len() <= TAIL + BEFORE {
-        return ("", name);
+pub fn keeps(name: &str, most: usize) -> usize {
+    let letters: Vec<char> = name.chars().collect();
+    let is_ending = |dot: &usize| *dot > 0 && !letters[*dot..].iter().any(|letter| letter.is_whitespace());
+    let dot = letters.iter().rposition(|letter| *letter == '.').filter(is_ending).unwrap_or(letters.len());
+    let word = letters[..dot].iter().rposition(|letter| letter.is_whitespace() || matches!(letter, '-' | '_' | '.')).map(|at| at + 1);
+    if let Some(at) = word.filter(|at| *at < dot && letters.len() - at <= most) {
+        return letters.len() - at;
     }
-    let ending = name.rfind('.').filter(|dot| *dot > 0).map_or(0, |dot| name[dot..].chars().count());
-    let mut keep = (ending + BEFORE).min(TAIL);
-    // A space on either side of the cut would be lost.
-    let is_open = |(head, tail): (&str, &str)| head.ends_with(char::is_whitespace) || tail.starts_with(char::is_whitespace);
-    let cut = |keep: usize| name.split_at(letters[letters.len() - keep]);
-    while keep > 1 && is_open(cut(keep)) {
+    let mut keep = (letters.len() - dot + BEFORE).min(TAIL).min(letters.len());
+    // It never begins with a space, which would be a hole after the "…".
+    while keep > 1 && letters[letters.len() - keep].is_whitespace() {
         keep -= 1;
     }
-    cut(keep)
+    keep
 }
 
 /// The words the viewer shows of `text`, and whether that is all of it. What is cut ends with a whole

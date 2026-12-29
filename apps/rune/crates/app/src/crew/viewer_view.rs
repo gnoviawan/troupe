@@ -18,7 +18,7 @@ use ui::{Button, ButtonSize, ButtonVariant, ThinBar as _};
 
 use super::about::{folder_actions_offered, folder_label};
 use super::local_time;
-use super::talk::Look;
+use super::talk::{Look, file_name};
 use super::viewer::{Open, Since, Stage, VIEWER};
 use crate::{State, explorer_host};
 
@@ -83,15 +83,8 @@ pub(crate) fn picture_coming(s: &State, t: &'static Tokens, phone: bool, layer: 
     );
 }
 
-/// The name on one line. Where there is no room its middle goes, and the ending stays.
 fn name(whole: &str, look: Look, font: rune::TextStyle) -> El {
-    let part = |words: &str| text(words.to_owned()).font(font).color(look.t.colors.foreground).single_line().a11y_hidden();
-    let (head, tail) = say::parts(whole);
-    let line = row().key("crew-viewer-name").role("heading").label(whole.to_owned()).help(whole.to_owned()).max_w_full().min_w(0.0);
-    if head.is_empty() {
-        return line.child(part(tail).truncate().min_w(0.0));
-    }
-    line.child(part(head).truncate().min_w(0.0).shrink()).child(part(tail).shrink_by(0.0))
+    file_name(whole, say::LAST_WORD, font, look.t.colors.foreground).key("crew-viewer-name").role("heading").max_w_full()
 }
 
 /// "today 08:14". Another day has no time beside it.

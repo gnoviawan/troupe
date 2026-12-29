@@ -2,7 +2,7 @@
 //! the sizes of the words, the line with a name, Copy, a person's bubble, the lines between days
 //! and the rows of what somebody did.
 
-use rune::{El, col, el, icon, row, text};
+use rune::{El, MiddleTruncate, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::base::diff_stat_counts::tabular;
@@ -49,6 +49,13 @@ impl Look {
     pub fn gap(self) -> f32 {
         if self.phone { 14.0 } else { 16.0 }
     }
+}
+
+/// The name of a file, or an address, in one line. Where it has no room its middle goes, and up to
+/// `most` letters of its last word stay with the ending.
+pub(super) fn file_name(whole: &str, most: usize, font: rune::TextStyle, ink: rune::Color) -> El {
+    let cut = MiddleTruncate::tail(model::crew_viewer::keeps(whole, most));
+    text(whole.to_owned()).font(font).color(ink).truncate_middle_with(cut).min_w(0.0).help(whole.to_owned())
 }
 
 /// The line over what somebody said.
