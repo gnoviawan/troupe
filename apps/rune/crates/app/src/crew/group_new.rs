@@ -303,7 +303,7 @@ fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut 
             }
         });
         rows.push(setting(t, "crew-group-new-acts-row", ACTS, ACTS_NOTE, acts, true, touch));
-        rows.extend(draft.just_do_it.then(|| at_once(t, "crew-group-new-acts-warning", touch)));
+        rows.extend(draft.just_do_it.then(|| at_once(s, t, "crew-group-new-acts-warning", touch)));
         notes = new_group_notes(s, draft);
     }
     let rules = card(t, "crew-group-new-rules", rows);

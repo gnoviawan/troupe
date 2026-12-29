@@ -11,9 +11,10 @@ use theme::Tokens;
 use theme::icons as i;
 use ui::type_::sans;
 use ui::overlay::FieldMenu as _;
-use ui::{Button, ButtonSize, ButtonVariant, Switch, Textarea};
+use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize, Textarea};
 
 use super::approval_contents::{open_chat, view as contents};
+use super::approval_finding as finding;
 use super::approval_guard::Aim;
 use super::card_places::stands;
 use crate::State;
@@ -84,13 +85,14 @@ pub(super) fn shape(s: &State, r: &ApprovalRequest) -> String {
         r.is_pending(),
         ui.editing.contains(id),
         ui.preview_open.contains(id),
+        ui.checks_open.contains(id),
         s.crew_ui.approvals.errors.contains_key(id),
         s.crew_answer_unsure(id).is_some(),
         s.crew_ui.approvals.view_only,
         // The call shows who gets it, which the ledger does not have.
         s.crew_call(id).is_some(),
     ];
-    format!("{id} {parts:?} {}", s.crew_queue(r, false).count())
+    format!("{id} {parts:?} {} {}", r.findings.len(), s.crew_queue(r, false).count())
 }
 
 /// [`shape`] of every request that a talk can show.
@@ -152,9 +154,10 @@ fn muted(t: &Tokens, words: String, phone: bool) -> El {
     text(words).font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 })).color(t.colors.muted_foreground).wrap_anywhere()
 }
 
-/// The title, the tool it is for and since when, and the mark of a kind that always asks.
+/// The title, the tool it is for and since when, and the mark of a kind that always asks. What
+/// looks wrong stands over the buttons and is the reason then, so the mark is not there.
 fn head(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, under: Option<String>) -> El {
-    let always = r.always_asks(&s.crew_ui.approvals.always_asks).map(|label| always_chip(t, &r.request_id, &label, phone));
+    let always = r.always_mark(&s.crew_ui.approvals.always_asks).map(|label| always_chip(t, &r.request_id, &label, phone));
     let said = col()
         .grow(1.0)
         .min_w(0.0)
@@ -189,8 +192,8 @@ fn today_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -
         .py(16.0)
         .gap(12.0)
         .child(head)
-        .children(if editing(s, id) { Some(edit_field(s, t, r, phone)) } else { contents(s, t, r, &words, phone, true) })
-        .children(consequence(s, t, r, phone))
+        .children(if editing(s, id) { Some(edit_body(s, t, r, phone, 0.0)) } else { contents(s, t, r, &words, phone, true) })
+        .children(before_buttons(s, t, r, &words, phone))
         .children(error_line(s, t, id, phone))
         .children(foot(s, t, r, &words, phone, Place::Today, &Aim::at(s, TODAY, id)))
 }
@@ -202,7 +205,7 @@ fn chat_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, pl
     let id = &r.request_id;
     let words = words(s, r);
     let body = if editing(s, id) {
-        Some(col().w_full().px(10.0).py(10.0).gap(8.0).child(edit_field(s, t, r, phone)))
+        Some(edit_body(s, t, r, phone, 6.0).px(10.0).py(10.0))
     } else {
         contents(s, t, r, &words, phone, place != Place::Chat).map(|p| p.px(16.0).py(14.0))
     };
@@ -216,7 +219,7 @@ fn chat_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, pl
                 .py(12.0)
                 .gap(12.0)
                 .border_sides([0.5, 0.0, 0.0, 0.0], c.border)
-                .children(consequence(s, t, r, phone))
+                .children(before_buttons(s, t, r, &words, phone))
                 .children(error_line(s, t, id, phone))
                 .children(foot(s, t, r, &words, phone, place, &Aim::at(s, list, id)))
                 .children(after(s, t, r, phone, place)),
@@ -236,11 +239,17 @@ pub(crate) fn after_prompt(s: &State, t: &'static Tokens, id: &str, phone: bool)
     after(s, t, r, phone, Place::Chat).map(|more| more.px(16.0).pt(8.0))
 }
 
+/// What to know before the answer, the most pressing first: what looks wrong, that nobody looks into
+/// a command, and what can follow from a yes.
+fn before_buttons(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool) -> impl Iterator<Item = El> + use<> {
+    let parts = [finding::view(s, t, r, phone), finding::command_note(t, r, words, phone), consequence(s, t, r, phone)];
+    parts.into_iter().flatten()
+}
+
 /// What can follow from a yes, right over the buttons.
 fn consequence(s: &State, t: &Tokens, r: &ApprovalRequest, phone: bool) -> Option<El> {
     let words = r.consequence(&s.crew_approval_name(r))?;
-    let font = if phone { sans(15.0, 400.0, 22.0) } else { sans(14.0, 400.0, 20.0) };
-    Some(text(words).font(font).color(t.colors.foreground).wrap().key(format!("crew-approval-consequence-{}", r.request_id)))
+    Some(finding::over_buttons(words, phone).color(t.colors.foreground).wrap().key(format!("crew-approval-consequence-{}", r.request_id)))
 }
 
 fn editing(s: &State, id: &str) -> bool {
@@ -306,7 +315,8 @@ fn always_chip(t: &Tokens, id: &str, label: &str, phone: bool) -> El {
 }
 
 /// Yes, Edit and no, and in a talk the "without asking" switch under them. What the card can't
-/// show is read in the chat first, so there "Open chat" leads and the yes steps back.
+/// show is read in the chat first, so there "Open chat" leads and the yes steps back. It does so too
+/// where something looks wrong, in its own place.
 fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, place: Place, aim: &Aim) -> El {
     let a = &s.crew_ui.approvals;
     let id = r.request_id.clone();
@@ -326,6 +336,7 @@ fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, ph
         let variant = match (&read, unseen) {
             (Some(_), _) => ButtonVariant::Ghost,
             (None, true) => ButtonVariant::Secondary,
+            (None, false) if r.looks_wrong() => ButtonVariant::Secondary,
             (None, false) => ButtonVariant::Default,
         };
         let press = id.clone();
@@ -365,10 +376,13 @@ fn rule_switch(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, 
     let (toggle_id, text_id) = (id.clone(), id.clone());
     let toggle = Switch::new(ui.rule_on.contains(&id))
         .label(format!("{label}. {covers}"))
+        .size(if phone { SwitchSize::Default } else { SwitchSize::Sm })
         .disabled(busy)
         .build(t)
         .key(format!("crew-approval-rule-switch-{id}"))
         .on_press(aim.press(move |s| s.crew_approval_rule_toggle(&toggle_id)));
+    // The small one stands in the middle of the label's first line, which is 20 high.
+    let toggle = if phone { toggle } else { col().pt(2.0).child(toggle) };
     let words = col()
         .grow(1.0)
         .min_w(0.0)
@@ -382,6 +396,13 @@ fn rule_switch(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, 
             }
         }));
     Some(row().key(format!("crew-approval-rule-{id}")).opacity(aim.opacity()).w_full().gap(10.0).items_start().min_h(if phone { 44.0 } else { 32.0 }).child(toggle).child(words))
+}
+
+/// The Edit field, and under it what a new text does not change. `inset` is how far that line goes in
+/// to stand under the field's words.
+fn edit_body(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, inset: f32) -> El {
+    let note = finding::edit_note(t, r, phone).map(|note| note.px(inset));
+    col().w_full().gap(8.0).child(edit_field(s, t, r, phone)).children(note)
 }
 
 /// The Edit field (mockup 14): the words in place, a ring around them while they have focus.
@@ -467,7 +488,8 @@ fn edit_foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, ai
 }
 
 /// One of the other pending requests on Today: face, "Raka wants to post on Instagram", Look. On a
-/// phone the whole row opens it (mockup 66), which leaves the title its room.
+/// phone the whole row opens it (mockup 66), which leaves the title its room. What to check in it
+/// stands behind the title, on a phone under it.
 fn compact_row(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> El {
     let id = r.request_id.clone();
     let who = s.crew_approval_name(r);
@@ -483,8 +505,16 @@ fn compact_row(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) 
         .color(t.colors.foreground)
         .wrap()
         .max_lines(2)
-        .grow(1.0)
         .min_w(0.0);
+    let check = r.check_short().map(|check| {
+        let font = sans(if phone { 15.0 } else { 14.0 }, 400.0, if phone { 22.0 } else { 20.0 });
+        text(check).font(font).color(t.colors.warning).single_line().key(format!("crew-approval-row-check-{id}"))
+    });
+    let said = match check {
+        None => words.grow(1.0),
+        Some(check) if phone => col().grow(1.0).min_w(0.0).child(words.w_full()).child(check),
+        Some(check) => row().grow(1.0).min_w(0.0).gap(10.0).items_center().child(words.shrink()).child(check),
+    };
     let line = row()
         .key(format!("crew-approval-row-{id}"))
         .w_full()
@@ -493,14 +523,17 @@ fn compact_row(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) 
         .gap(if phone { 12.0 } else { 10.0 })
         .items_center()
         .child(face(s, t, r, if phone { 32.0 } else { 24.0 }))
-        .child(words);
+        .child(said);
     let open = move |s: &mut State| s.crew_ui.approval.expanded = Some(id.clone());
     if phone {
         let chevron = icon(&i::CHEVRON_RIGHT, 16.0).color(t.colors.muted_foreground).a11y_hidden();
         return line
             .child(chevron)
             .role("button")
-            .label(format!("{look}: {title}"))
+            .label(match r.check_short() {
+                Some(check) => format!("{look}: {title}. {check}"),
+                None => format!("{look}: {title}"),
+            })
             .focusable(true)
             .radius(8.0)
             .press(t.colors.row_hover)

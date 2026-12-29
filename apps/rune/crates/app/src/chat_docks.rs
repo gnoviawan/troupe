@@ -120,9 +120,10 @@ fn permission_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool)
     }
     let card = ui::chat::approvals::permission_prompt(t, request, asking, phone, ways, asker(s, session_id));
     let note = asker(s, session_id).and_then(|name| always_note(t, request, name, phone));
+    let over = crews.then(|| crate::crew::over_approval_prompt(s, t, &request.request_id, phone)).flatten();
     let after = crews.then(|| crate::crew::after_approval_prompt(s, t, &request.request_id, phone)).flatten();
     // The one card that gives way in a window too short for it: its details scroll.
-    let dock = col().key(format!("permission-dock-{session_id}")).w_full().shrink().min_h(0.0).child(card).children(note).children(after);
+    let dock = col().key(format!("permission-dock-{session_id}")).w_full().shrink().min_h(0.0).children(over).child(card).children(note).children(after);
     Some(if crews { crate::crew::stands_as_card(dock, crate::crew::PROMPT, &request.request_id) } else { dock })
 }
 
