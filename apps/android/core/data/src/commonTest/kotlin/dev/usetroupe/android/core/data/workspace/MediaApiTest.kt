@@ -71,6 +71,9 @@ class MediaApiTest {
         refuses(415, """{"success":false,"error":"unsupported","code":"UNSUPPORTED_MEDIA"}""")
         assertEquals(MediaRead.Refused("UNSUPPORTED_MEDIA"), api.window("/work/a.txt", 0, 1))
 
+        refuses(500, """{"success":false,"error":"failed to read file","code":"READ_ERROR"}""")
+        assertEquals(MediaRead.Locked, api.window("/work/a.png", 0, 1))
+
         refuses(502, "<html>bad gateway</html>")
         assertEquals(MediaRead.Refused("HTTP_502"), api.window("/work/a.png", 0, 1))
     }

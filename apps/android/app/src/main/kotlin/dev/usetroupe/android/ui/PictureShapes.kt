@@ -14,6 +14,8 @@ import kotlinx.coroutines.launch
 
 private const val KEPT_SHAPES = 1_000
 
+private const val DATA = "data:"
+
 /**
  * Width over height of every picture seen, so a chat that is opened again holds the right place for
  * each before a byte of it is read. [file] outlives the app's process and names no address, only its
@@ -32,7 +34,7 @@ class PictureShapes(private val file: File? = null) {
     operator fun set(url: String, ratio: Float) {
         val key = keyOf(url)
         val before = shapes.put(key, ratio)
-        if (file == null || key === url || before != null && abs(before - ratio) < 0.001f) return
+        if (file == null || key.startsWith(DATA) || before != null && abs(before - ratio) < 0.001f) return
         disk.launch { quietly { file.appendText("$key $ratio\n") } }
     }
 
@@ -62,8 +64,14 @@ class PictureShapes(private val file: File? = null) {
         }
     }
 
-    /** A `data:` url is the picture itself: too long to hash on every frame, and there without a wait. */
+    /** What is kept in memory. */
+    internal fun keys(): Set<String> = shapes.snapshot().keys
+
+    /**
+     * Never the address itself. A `data:` url is the picture, megabytes long: its key costs one pass over
+     * it, which the string remembers, and it is not written down, since the picture is there without a wait.
+     */
     private fun keyOf(url: String): String =
-        if (url.startsWith("data:", ignoreCase = true)) url
+        if (url.startsWith(DATA, ignoreCase = true)) "$DATA${url.length}:${url.hashCode()}"
         else MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
 }

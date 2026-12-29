@@ -46,6 +46,18 @@ class PictureShapesTest {
         assertFalse("data" in file.readText())
     }
 
+    /** One of a chat's photos is megabytes of text, and a thousand shapes are kept. */
+    @Test
+    fun `the picture inside a data url is not kept with its shape`() {
+        val shapes = PictureShapes()
+        val photos = List(3) { "data:image/jpeg;base64," + "$it".repeat(100_000) } + "DATA:image/png;base64," + ("https://example.test/a.png?" + "x".repeat(5_000))
+        photos.forEachIndexed { index, url -> shapes[url] = index + 1f }
+        assertEquals(listOf(1f, 2f, 3f, 4f, 5f), photos.map { shapes[it] })
+        assertEquals(emptyList<String>(), shapes.keys().filter { it.length > 32 })
+        repeat(2_000) { shapes["data:image/png;base64,$it"] = 1f }
+        assertEquals(1_000, shapes.keys().size)
+    }
+
     @Test
     fun `the file does not grow without end`() = runTest {
         file.writeText((1..2_500).joinToString("") { "key$it 1.0\n" })

@@ -30,6 +30,8 @@ class ComputerFilesTest {
     private var now = 0L
     private val sales = ComputerFile("host-a", "/work/alpha/sales.png")
 
+    private fun folder() = File(disk.root, "media")
+
     private fun files(keptBytes: Long = 10_000_000) =
         ComputerFiles(File(disk.root, "media"), keptBytes, nanos = { now }) { id -> host.api.takeIf { id == "host-a" } }
 
@@ -54,8 +56,9 @@ class ComputerFilesTest {
         }
 
         got.forEach { assertArrayEquals(picture, bytes(it)) }
-        assertEquals(listOf(0L, 524_288L, 1_048_576L), host.asked.map { it.second })
-        assertEquals(listOf(524_288L to 1_300_000L, 1_048_576L to 1_300_000L, 1_300_000L to 1_300_000L), steps)
+        assertEquals(List(10) { it * 131_072L }, host.asked.map { it.second })
+        assertEquals(List(9) { (it + 1) * 131_072L } + 1_300_000L, steps.map { it.first })
+        assertTrue(steps.all { it.second == 1_300_000L })
     }
 
     /** Nothing tells the computer to stop, so a place that is free too early puts one more picture before the chat's words. */
@@ -77,6 +80,58 @@ class ComputerFilesTest {
         assertEquals(1_000, bytes(third.await()).size)
         gone.joinAll()
         assertEquals("what still came for them is kept", 2, rows.take(2).count { files.kept(it) != null })
+    }
+
+    @Test
+    fun `a large file is not read on for a row that went`() = runBlocking {
+        val files = files()
+        host.files[sales.path] = ByteArray(1_300_000)
+        val answers = CompletableDeferred<Unit>().also { host.answers = it }
+        val gone = launch(Dispatchers.IO) { files.get(sales) }
+        withTimeout(10_000) { while (host.asked.isEmpty()) delay(5) }
+        gone.cancel()
+        answers.complete(Unit)
+        gone.join()
+        assertEquals(1, host.asked.size)
+        assertEquals(emptyList<String>(), folder().list().orEmpty().toList())
+    }
+
+    @Test
+    fun `a computer that does not answer holds up no other one`() = runBlocking {
+        val other = FakeMediaHost().also { it.files[sales.path] = ByteArray(1_000) }
+        val files = ComputerFiles(folder(), nanos = { now }) { id -> if (id == "host-a") host.api else other.api }
+        val answers = CompletableDeferred<Unit>().also { host.answers = it }
+        val waiting = List(2) { launch(Dispatchers.IO) { files.get(sales.copy(path = "/work/$it.png")) } }
+        withTimeout(10_000) { while (host.asked.size < 2) delay(5) }
+        assertEquals(1_000, withTimeout(10_000) { bytes(files.get(sales.copy(hostId = "host-b"))) }.size)
+        answers.complete(Unit)
+        waiting.joinAll()
+    }
+
+    @Test
+    fun `the files of a computer go with it`() = runBlocking {
+        val files = ComputerFiles(folder(), nanos = { now }) { host.api }
+        host.files[sales.path] = ByteArray(1_000)
+        val there = sales.copy(hostId = "host-b")
+        files.keepOnly(listOf("host-a", "host-b"))
+        files.get(sales)
+        files.get(there)
+        assertEquals(2, folder().list().orEmpty().size)
+
+        // Half of one is still on its way.
+        val answers = CompletableDeferred<Unit>().also { host.answers = it }
+        val asked = host.asked.size
+        val late = async(Dispatchers.IO) { files.get(sales.copy(path = "/work/late.png")) }
+        withTimeout(10_000) { while (host.asked.size == asked) delay(5) }
+        host.files["/work/late.png"] = ByteArray(1_000)
+        files.keepOnly(listOf("host-b"))
+        answers.complete(Unit)
+        assertTrue(late.await() is ComputerFiles.Answer.Missing)
+
+        assertEquals(null, files.kept(sales))
+        assertEquals(1_000, files.kept(there)?.length()?.toInt())
+        assertEquals("nothing is asked of it any more", ComputerFiles.Answer.Missing(MediaFailure.NoAnswer), files.get(sales))
+        assertEquals(1, folder().list().orEmpty().size)
     }
 
     @Test
@@ -143,7 +198,8 @@ class ComputerFilesTest {
         files().read(sales)
         val next = files()
         assertEquals(null, next.kept(sales))
-        next.read(sales.copy(path = "/work/none.png"))
-        assertEquals(emptyList<String>(), File(disk.root, "media").list().orEmpty().toList())
+        // Before any picture is asked for.
+        runBlocking { next.keepOnly(listOf("host-a")) }
+        assertEquals(emptyList<String>(), folder().list().orEmpty().toList())
     }
 }

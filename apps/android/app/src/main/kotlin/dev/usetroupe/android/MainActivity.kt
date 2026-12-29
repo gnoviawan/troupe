@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
                             drafts = c.drafts,
                             computerName = computerName,
                             connectors = connectorsVm,
+                            media = c.media,
                         )
                     },
                     launcher = launcherVm,

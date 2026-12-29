@@ -135,6 +135,17 @@ class ReplyMediaLoaderTest {
     }
 
     @Test
+    fun `a picture of a computer that was removed is forgotten`() = runTest {
+        host.files[sales.path] = png(40, 40)
+        untilShown(works = false)
+        loader.keepOnly(listOf("host-a", "host-b"))
+        assertEquals(40, loader.shown(sales.address, 1024)?.width)
+        loader.keepOnly(listOf("host-b"))
+        assertNull(loader.shown(sales.address, 1024))
+        assertNull(loader.image(sales.address, 1024))
+    }
+
+    @Test
     fun `a drawing shows at its own shape and opens nothing by itself`() = runTest {
         val svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="200" height="100" fill="#c33"/><text x="9" y="50">Sales</text></svg>"""
         host.files[sales.path] = svg.toByteArray()

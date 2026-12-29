@@ -20,6 +20,9 @@ sealed interface MediaRead {
     /** No picture or video, or the computer may not read it. Asking again gives the same answer. */
     data class Refused(val code: String) : MediaRead
 
+    /** Another program has it open: on Windows a file that is still being written cannot be read. */
+    data object Locked : MediaRead
+
     /** The computer's Troupe is older than this way of reading a file. */
     data object TooOld : MediaRead
 
@@ -64,6 +67,7 @@ class MediaApi(private val http: WorkspaceHttp) {
         return when (val code = (body?.get("code") as? JsonPrimitive)?.contentOrNull ?: "HTTP_${answer.status}") {
             "NOT_FOUND" -> MediaRead.NotFound
             "FILE_TOO_LARGE" -> MediaRead.TooLarge(body?.long("size"), body?.long("limit"))
+            "READ_ERROR" -> MediaRead.Locked
             else -> MediaRead.Refused(code)
         }
     }

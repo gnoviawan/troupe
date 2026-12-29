@@ -238,7 +238,7 @@ class MarkdownParserTest {
     /** No letter or digit can be escaped, so a backslash before one is a folder's end, also with no drive in front. */
     @Test
     fun aRelativeWindowsPathKeepsItsBackslashes() {
-        listOf("""out\_new\a.png""", """out\(new)\1.png""", """shots\.tmp\-old\my a.png""").forEach { path ->
+        listOf("""out\_new\a.png""", """out\(new)\1.png""", """shots\.tmp\-old\my a.png""", """file:///C:\proj\_out\a.png""").forEach { path ->
             assertEquals(listOf(para(MdImage("Sales", path))), parseMarkdown("![Sales]($path)"))
             assertEquals(listOf(para(MdImage("Sales", path))), parseMarkdown("![Sales](<$path> \"May\")"))
         }

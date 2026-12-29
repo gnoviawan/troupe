@@ -11,7 +11,6 @@ import dev.usetroupe.android.core.design.decodePicture
 import dev.usetroupe.android.core.design.parseDataUrl
 import dev.usetroupe.android.core.design.pictureRatio
 import dev.usetroupe.android.feature.chat.transcript.media.ComputerFile
-import dev.usetroupe.android.feature.chat.transcript.media.DataUrlMediaLoader
 import dev.usetroupe.android.feature.chat.transcript.media.MediaFailure
 import dev.usetroupe.android.feature.chat.transcript.media.MediaImageState
 import dev.usetroupe.android.feature.chat.transcript.media.MediaLoader
@@ -20,6 +19,8 @@ import dev.usetroupe.android.feature.chat.transcript.media.TILE_IMAGE_PX
 import dev.usetroupe.android.feature.chat.transcript.media.VideoInfo
 import dev.usetroupe.android.feature.chat.transcript.media.mediaMime
 import dev.usetroupe.android.feature.chat.transcript.media.retryPause
+import dev.usetroupe.android.session.LinkState
+import dev.usetroupe.android.session.SessionPort
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
@@ -32,6 +33,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -81,6 +87,18 @@ class ReplyMediaLoader(
         override fun sizeOf(key: Key, value: Decoded): Int = value.bitmap.asAndroidBitmap().byteCount
     }
     private val videos = LruCache<String, VideoInfo>(VIDEO_CACHE_ENTRIES)
+
+    /** Two at a time, since one can take 25 MB before it is sampled down. */
+    private val photos = Semaphore(2)
+
+    /** Their own places: a drawing that repeats itself can take forever, and photos must not wait for it. */
+    private val drawings = Semaphore(2)
+
+    /** Forgets what came from every other computer than [hostIds]; to be called at the start of the app and when one goes. */
+    suspend fun keepOnly(hostIds: Collection<String>) {
+        images.snapshot().keys.forEach { key -> if (ComputerFile.of(key.url)?.let { it.hostId !in hostIds } == true) images.remove(key) }
+        files.keepOnly(hostIds)
+    }
 
     override fun shown(url: String, maxPx: Int): ImageBitmap? = images.get(Key(url, maxPx))?.bitmap
 
@@ -143,19 +161,26 @@ class ReplyMediaLoader(
     private suspend fun decoded(url: String, maxPx: Int, got: ComputerFiles.Answer.Got): ImageBitmap? = withContext(Dispatchers.IO) {
         val key = Key(url, maxPx)
         images.get(key)?.takeIf { it.version == got.version }?.let { return@withContext it.bitmap }
-        val bytes = try {
-            got.file.readBytes()
-        } catch (_: IOException) {
-            return@withContext null
-        }
-        decodePicture(bytes, maxPx)?.also { keep(key, it, got.version) }
+        decode(url, maxPx) {
+            try {
+                got.file.readBytes()
+            } catch (_: IOException) {
+                null
+            }
+        }?.also { keep(key, it, got.version) }
     }
 
+    private suspend fun decode(url: String, maxPx: Int, bytes: () -> ByteArray?): ImageBitmap? =
+        (if (mediaMime(url) == "image/svg+xml") drawings else photos).withPermit { bytes()?.let { decodePicture(it, maxPx) } }
+
     private suspend fun addressed(url: String, maxPx: Int, onRatio: (Float) -> Unit): ImageBitmap? {
-        val bitmap = if (parseDataUrl(url) != null) {
-            DataUrlMediaLoader.image(url, maxPx)
-        } else {
-            withContext(Dispatchers.IO) { fetchImage(url, maxPx, onRatio) }
+        val data = parseDataUrl(url)
+        val bitmap = withContext(Dispatchers.IO) {
+            when {
+                data == null -> fetchImage(url, onRatio)?.let { bytes -> decode(url, maxPx) { bytes } }
+                data.mime.startsWith("image/") -> decode(url, maxPx) { data.bytes() }
+                else -> null
+            }
         }
         return bitmap?.also { keep(Key(url, maxPx), it, version = 0) }
     }
@@ -165,9 +190,9 @@ class ReplyMediaLoader(
         shapes[key.url] = bitmap.width.toFloat() / bitmap.height
     }
 
-    private fun fetchImage(url: String, maxPx: Int, onRatio: (Float) -> Unit): ImageBitmap? = openMediaSource(replyMediaHttp, url)?.use { source ->
+    private fun fetchImage(url: String, onRatio: (Float) -> Unit): ByteArray? = openMediaSource(replyMediaHttp, url)?.use { source ->
         if (source.length > IMAGE_MAX_BYTES) return null
-        readCapped(source.stream, IMAGE_MAX_BYTES) { head -> pictureRatio(head)?.let(onRatio) }?.let { decodePicture(it, maxPx) }
+        readCapped(source.stream, IMAGE_MAX_BYTES) { head -> pictureRatio(head)?.let(onRatio) }
     }
 
     override suspend fun videoInfo(url: String): VideoInfo? {
@@ -244,6 +269,16 @@ class ReplyMediaLoader(
         if (scaled !== frame) frame.recycle()
         return scaled
     }
+}
+
+/** The loader of the computers [sessions] reaches. Android makes `java.io.tmpdir` the app's own cache folder. */
+fun replyMediaLoader(sessions: SessionPort): ReplyMediaLoader {
+    val cache = System.getProperty("java.io.tmpdir").orEmpty()
+    return ReplyMediaLoader(
+        ComputerFiles(File(cache, "computer-media")) { host -> sessions.workspace.value?.takeIf { it.hostId == host }?.media },
+        PictureShapes(File(cache, "picture-shapes")),
+        reconnected = { host -> sessions.links.map { it[host] is LinkState.Connected }.dropWhile { it }.first { it } },
+    )
 }
 
 /** A `data:` payload for [MediaMetadataRetriever], which can't read a data URL itself. */

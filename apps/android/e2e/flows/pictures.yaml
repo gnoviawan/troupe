@@ -3,7 +3,7 @@
 # (pictures-missing.png); once they are, both show without leaving the chat (pictures.png); a tap
 # opens the picture full screen with Save (picture-open.png); the video plays in the same viewer
 # (video-plays.png); and after leaving and reopening the chat both are there (pictures-reopened.png).
-# A picture of 1.4 MB comes in three parts of the file (picture-large.png): a red, a green and a blue
+# A picture of 1.4 MB comes in many parts of the file (picture-large.png): a red, a green and a blue
 # stripe, the red one from the file's last part.
 appId: ${APP_ID}
 ---

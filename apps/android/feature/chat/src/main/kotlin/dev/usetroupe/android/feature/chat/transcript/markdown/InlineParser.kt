@@ -150,23 +150,11 @@ internal class InlineParser(private val options: MarkdownOptions) {
         out.node(MdLink(href, label, incomplete))
     }
 
-    /**
-     * `url` or `<url>`, then an optional title that is dropped. An agent often writes a file name with
-     * spaces as it is, which strict markdown would not take for a link at all; here it is the name.
-     */
-    private fun destination(inner: String): String {
-        val t = inner.trim()
-        if (t.startsWith("<")) {
-            val end = t.indexOf('>')
-            return unescape(if (end < 0) t.substring(1) else t.substring(1, end))
-        }
-        val untitled = TITLE.replace(t, "")
-        return unescape(if ('\n' in untitled) untitled.substringBefore('\n').trimEnd() else untitled)
-    }
-
     /** A Windows path keeps its backslashes: strict markdown makes `C:\proj_out` of `C:\proj\_out`. */
+    private fun destination(inner: String): String = written(inner).let { if (isWindowsPath(it)) it else unescape(it) }
+
     private fun unescape(value: String): String {
-        if (!value.contains('\\') || WINDOWS_PATH.matchesAt(value, 0)) return value
+        if (!value.contains('\\')) return value
         val sb = StringBuilder()
         var k = 0
         while (k < value.length) {
@@ -441,11 +429,32 @@ internal class InlineParser(private val options: MarkdownOptions) {
     }
 
     companion object {
-        private val TITLE = Regex("""\s+(?:"[^"]*"|'[^']*'|\([^()]*\))$""")
+        /** `"May"`, `'May'`, `(May)`, or a size as some write it after a picture: `=300x200`. */
+        private val TITLE = Regex("""\s+(?:"[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*'|\([^()]*\)|=\d*x\d*)$""")
         private val SCHEME = Regex("^[a-zA-Z][a-zA-Z0-9+.-]{1,31}:")
 
         /** `C:\` or `..\`: what follows is a path of Windows, and its backslashes escape nothing. */
         private val WINDOWS_PATH = Regex("""(?:[A-Za-z]:|\.{1,2})\\""")
+
+        /** No letter or digit can be escaped, so in `out\_new\a.png` a backslash ends a folder's name. */
+        private val FOLDER_END = Regex("""\\[\p{L}\p{N}]""")
+
+        private fun isWindowsPath(destination: String): Boolean = '\\' in destination &&
+            (WINDOWS_PATH.matchesAt(destination, 0) || !isAddress(destination) && FOLDER_END.containsMatchIn(destination))
+
+        private fun isAddress(destination: String): Boolean = SCHEME.containsMatchIn(destination) && !destination.startsWith("file:", ignoreCase = true)
+
+        /**
+         * The destination in `(url)` or `(<url>)` as it is written, without the title after it. An agent
+         * often writes a file name with spaces as it is, which strict markdown would not take for a link
+         * at all; here it is the name. An address has none, so it ends at the first.
+         */
+        private fun written(inner: String): String {
+            val t = inner.trim()
+            if (t.startsWith("<")) return t.substring(1).substringBefore('>')
+            if (isAddress(t)) return t.takeWhile { !it.isWhitespace() }
+            return TITLE.replace(t, "").substringBefore('\n').trimEnd()
+        }
 
         /** The end of the path with a drive that starts at [i] in running text, or [i] when there is none. */
         fun windowsPathEnd(s: String, i: Int, to: Int): Int {
@@ -517,8 +526,14 @@ internal class InlineParser(private val options: MarkdownOptions) {
         }
 
         fun findParenClose(s: String, open: Int, to: Int): Int {
-            val start = if (open + 1 < to && s[open + 1] == '<') open + 2 else open + 1
-            val escapes = start >= to || !WINDOWS_PATH.matchesAt(s, start)
+            val plain = parenClose(s, open, to, escapes = false)
+            val slash = s.indexOf('\\', open)
+            if (slash < 0 || slash >= (if (plain < 0) to else plain)) return plain
+            if (plain >= 0 && isWindowsPath(written(s.substring(open + 1, plain)))) return plain
+            return parenClose(s, open, to, escapes = true)
+        }
+
+        private fun parenClose(s: String, open: Int, to: Int, escapes: Boolean): Int {
             var depth = 0
             var k = open
             while (k < to) {

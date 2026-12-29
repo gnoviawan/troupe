@@ -39,6 +39,9 @@ data class ComputerFile(val hostId: String, val path: String) {
 private val UrlScheme = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
 private val WindowsDrive = Regex("^[A-Za-z]:[\\\\/]")
 
+/** Server and share, or a Linux inside Windows: `\\wsl.localhost\Ubuntu`. */
+private val Share = Regex("^[\\\\/]{2}[^\\\\/]+[\\\\/][^\\\\/]+")
+
 /**
  * What a loader opens for [written], the destination an agent gave: `https:` and `data:` as they
  * are, a path as the [ComputerFile] it names on the chat's computer, and "" for one that leads
@@ -75,11 +78,12 @@ internal fun localMediaPath(url: String, folder: String?): String? {
         UrlScheme.containsMatchIn(path) -> null
         path.startsWith("/") || path.startsWith("\\") -> canonicalPath(path)
         folder.isNullOrBlank() -> null
-        else -> canonicalPath("${folder.trimEnd('/', '\\')}/$path")
+        // The chat works there, so the computer reaches it. What an agent names itself never starts so.
+        else -> canonicalPath("${folder.trimEnd('/', '\\')}/$path", Share.find(folder)?.value)
     }
 }
 
-/** [url] without its escapes, except an escaped slash, and without a `?v=2` or `#top` after a picture's name. */
+/** [url] without its escapes, except an escaped slash as on the desktop, and without a `?v=2` or `#top` after a picture's name. */
 private fun decoded(url: String): String {
     val bare = if (hasMediaExtension(url)) url else url.substringBefore('#').substringBefore('?').takeIf(::hasMediaExtension) ?: url
     if ('%' !in bare) return bare
@@ -87,7 +91,7 @@ private fun decoded(url: String): String {
     var i = 0
     while (i < bare.length) {
         val code = if (bare[i] == '%' && i + 2 < bare.length) bare.substring(i + 1, i + 3).takeIf { it.all(::isHex) }?.toInt(16) else null
-        if (code != null && code != '/'.code && code != '\\'.code) {
+        if (code != null && code != '/'.code) {
             out.write(code)
             i += 3
         } else {
@@ -101,9 +105,14 @@ private fun decoded(url: String): String {
 
 private fun isHex(c: Char): Boolean = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'
 
-private fun canonicalPath(path: String): String {
+/** [share] is the start of [path] that no `..` leaves. */
+private fun canonicalPath(path: String, share: String? = null): String {
     val slashed = path.replace('\\', '/')
-    val root = if (WindowsDrive.containsMatchIn(slashed)) slashed.take(3) else "/"
+    val root = when {
+        share != null -> slashed.take(share.length) + "/"
+        WindowsDrive.containsMatchIn(slashed) -> slashed.take(3)
+        else -> "/"
+    }
     val parts = ArrayList<String>()
     for (part in slashed.substring(root.length.coerceAtMost(slashed.length)).split('/')) {
         when (part) {

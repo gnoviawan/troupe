@@ -65,13 +65,16 @@ private class VideoPlayback(source: String) {
         private set
 
     private var prepared = false
+
+    /** Off once the page or the app is left, also when that is before the video is ready. */
+    private var wanted = true
     private val player = MediaPlayer().apply {
         setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
         setOnVideoSizeChangedListener { _, width, height -> if (width > 0 && height > 0) ratio = width.toFloat() / height }
         setOnPreparedListener {
             prepared = true
             durationMs = it.duration.toLong().coerceAtLeast(0)
-            play()
+            if (wanted) play()
         }
         setOnCompletionListener {
             playing = false
@@ -98,12 +101,14 @@ private class VideoPlayback(source: String) {
     fun drawOn(surface: Surface?) = player.setSurface(surface)
 
     fun play() {
+        wanted = true
         if (!prepared || failed) return
         player.start()
         playing = true
     }
 
     fun pause() {
+        wanted = false
         if (playing) player.pause()
         playing = false
     }

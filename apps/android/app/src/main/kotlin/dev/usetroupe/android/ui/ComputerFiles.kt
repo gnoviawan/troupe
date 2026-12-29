@@ -10,14 +10,20 @@ import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
-/** One read. A slow phone link still finishes it well before the socket is taken for dead (`WsTiming`). */
-private const val WINDOW_BYTES = 512 * 1024
+/**
+ * One read. The socket carries it as one frame, and only a whole frame shows that the link lives
+ * (`WsTiming`): a slow phone link still has to finish it in time, and the chat's words wait behind it.
+ */
+private const val WINDOW_BYTES = 128 * 1024
 
 /** The end of a file, which with its length tells whether it was written again. */
 private const val TAIL_BYTES = 4 * 1024
@@ -59,12 +65,28 @@ class ComputerFiles(
     private val locks = ConcurrentHashMap<String, Mutex>()
     private val kept = ConcurrentHashMap<String, Kept>()
 
-    /** Two at a time: the chat's own messages use the same connection. */
-    private val slots = Semaphore(2)
+    /** Two at a time for each computer: the chat's own messages use the same connection. */
+    private val slots = ConcurrentHashMap<String, Semaphore>()
 
     private var emptied = false
 
-    /** What an earlier run left goes, so nothing stays of a computer this phone no longer knows. */
+    /** The computers this phone knows, as [mark]s; null until they are read. */
+    @Volatile
+    private var saved: Set<String>? = null
+
+    /**
+     * Forgets the files of every other computer. The first call, at the start of the app, also takes
+     * what an earlier run left.
+     */
+    suspend fun keepOnly(hostIds: Collection<String>) = withContext(Dispatchers.IO) {
+        val marks = hostIds.mapTo(HashSet(), ::mark)
+        saved = marks
+        prepare()
+        // A read on its way loses its part here too, and ends without a file.
+        folder.listFiles().orEmpty().filterNot { it.name.substringBefore('-') in marks }.forEach(::drop)
+    }
+
+    /** What an earlier run left goes: how old it is, nothing tells. */
     @Synchronized
     private fun prepare() {
         if (!emptied) folder.deleteRecursively()
@@ -78,6 +100,7 @@ class ComputerFiles(
         onStart: (head: ByteArray) -> Unit = {},
         onRead: (read: Long, size: Long) -> Unit = { _, _ -> },
     ): Answer = withContext(Dispatchers.IO) {
+        if (saved?.contains(mark(file.hostId)) == false) return@withContext Answer.Missing(MediaFailure.NoAnswer)
         prepare()
         val name = nameOf(file)
         locks.computeIfAbsent(name) { Mutex() }.withLock {
@@ -96,7 +119,7 @@ class ComputerFiles(
     /** A file of the app's own next to the kept ones, for a player that takes no `data:` url. */
     suspend fun own(key: String, ending: String, bytes: () -> ByteArray?): File? = withContext(Dispatchers.IO) {
         prepare()
-        val file = File(folder, "${hash(key)}.${plain(ending)}")
+        val file = File(folder, "own-${hash(key)}.${plain(ending)}")
         try {
             if (!file.isFile) file.writeBytes(bytes() ?: return@withContext null)
             file
@@ -129,6 +152,8 @@ class ComputerFiles(
             }
             // What it was is better than nothing while the computer is away.
             MediaRead.Unreachable -> got
+            // It is being written again.
+            MediaRead.Locked -> Answer.Missing(failureOf(now))
             else -> {
                 drop(target)
                 Answer.Missing(failureOf(now))
@@ -186,8 +211,16 @@ class ComputerFiles(
         return End.Whole
     }
 
-    private suspend fun window(file: ComputerFile, offset: Long, length: Int): MediaRead =
-        slots.withPermit { api(file.hostId)?.window(file.path, offset, length) ?: MediaRead.Unreachable }
+    /**
+     * Once it is asked for, the answer comes over the socket whether or not somebody still waits: nothing
+     * tells the computer to stop. So its place stays taken until then, and what came is used.
+     */
+    private suspend fun window(file: ComputerFile, offset: Long, length: Int): MediaRead {
+        currentCoroutineContext().ensureActive()
+        return slots.computeIfAbsent(file.hostId) { Semaphore(2) }.withPermit {
+            withContext(NonCancellable) { api(file.hostId)?.window(file.path, offset, length) ?: MediaRead.Unreachable }
+        }
+    }
 
     /** The files not drawn for the longest go first. */
     private fun trim(newest: File) {
@@ -211,7 +244,10 @@ class ComputerFiles(
     }
 
     /** No path of the computer stands in the phone's files. The ending stays: a player goes by it. */
-    private fun nameOf(file: ComputerFile): String = "${hash(file.address)}.${plain(file.name.substringAfterLast('.', "bin"))}"
+    private fun nameOf(file: ComputerFile): String = "${mark(file.hostId)}-${hash(file.address)}.${plain(file.name.substringAfterLast('.', "bin"))}"
+
+    /** Which computer a file is of. */
+    private fun mark(hostId: String): String = hash(hostId).take(16)
 
     private fun hash(key: String): String =
         MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -223,6 +259,7 @@ class ComputerFiles(
         is MediaRead.TooLarge -> MediaFailure.TooLarge(read.size, read.limit)
         MediaRead.TooOld -> MediaFailure.HostTooOld
         MediaRead.Unreachable -> MediaFailure.NoAnswer
+        MediaRead.Locked -> MediaFailure.Broken
         is MediaRead.Refused, is MediaRead.Window -> MediaFailure.Unreadable
     }
 }

@@ -116,7 +116,6 @@ import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import dev.usetroupe.android.session.SubagentStopResult
-import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -409,6 +408,8 @@ class ChatViewModel(
     /** The shown computer's name, for the row of its files and chats. */
     computerName: Flow<String?> = flowOf(null),
     private val connectors: ConnectorsViewModel? = null,
+    /** The app's own, which forgets the computers that go; without one the chats have theirs. */
+    media: ReplyMediaLoader? = null,
     /** The card of a question. A computer's question has one step today; a test asks several. */
     private val questionOf: (QuestionCard) -> AgentQuestion = ChatMapping::question,
     project: (TranscriptModel) -> WorkProjection = WorkMapping::project,
@@ -499,14 +500,7 @@ class ChatViewModel(
     val linkPreviews = HostLinkPreviews { sessions.workspace.value?.linkPreviews }
 
     /** Images, posters and durations of replies and attachments, cached across chats and composers. */
-    val mediaLoader = ReplyMediaLoader(
-        // Android makes this property the app's own cache folder.
-        ComputerFiles(File(System.getProperty("java.io.tmpdir").orEmpty(), "computer-media")) { host ->
-            sessions.workspace.value?.takeIf { it.hostId == host }?.media
-        },
-        PictureShapes(File(System.getProperty("java.io.tmpdir").orEmpty(), "picture-shapes")),
-        reconnected = { host -> sessions.links.map { it[host] is LinkState.Connected }.dropWhile { it }.first { it } },
-    )
+    val mediaLoader = media ?: replyMediaLoader(sessions)
 
     /** The tool calls of [cardStore]'s cards, which end with it. A card's chat is found again for each call. */
     private val cardCalls = CardToolCalls(
