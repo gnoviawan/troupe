@@ -33,6 +33,12 @@ const MAX_PENDING: usize = 48;
 /// The same where pages take turns: one that is scrolled away holds up those on screen.
 #[cfg(any(target_arch = "wasm32", test))]
 const MAX_WAITING_TURN: usize = 8;
+/// Seconds from what a page shows to the next one that is drawn, so a frame goes out between them.
+#[cfg(any(target_arch = "wasm32", test))]
+const BETWEEN_TURNS: f64 = 0.03;
+/// The pages rest this long before one is drawn.
+#[cfg(any(target_arch = "wasm32", test))]
+const AT_REST: f64 = 0.1;
 
 /// The next zoom step past `scale` in `direction` (`nextStep`).
 pub(crate) fn next_step(scale: f32, direction: i32) -> f32 {
@@ -113,8 +119,15 @@ enum Rasteriser {
     #[cfg(not(target_arch = "wasm32"))]
     Thread(std::sync::mpsc::Sender<Job>),
     #[cfg(any(target_arch = "wasm32", test))]
-    Turns(RefCell<Vec<Job>>),
+    Turns { waiting: RefCell<Vec<Job>>, due: Cell<Option<f64>>, wake: Option<Waker> },
     Inline,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl Rasteriser {
+    fn turns(wake: Option<Waker>) -> Self {
+        Self::Turns { waiting: RefCell::default(), due: Cell::new(None), wake }
+    }
 }
 
 /// Where the reader is in the pages, told by the scroll.
@@ -192,7 +205,7 @@ impl PdfDoc {
     #[cfg(test)]
     pub(crate) fn in_turns(bytes: Vec<u8>) -> Result<Self, String> {
         let mut doc = Self::open(bytes)?;
-        doc.rasteriser = Rasteriser::Turns(RefCell::default());
+        doc.rasteriser = Rasteriser::turns(None);
         Ok(doc)
     }
 
@@ -273,33 +286,47 @@ impl PdfDoc {
                 }
             }
             #[cfg(any(target_arch = "wasm32", test))]
-            Rasteriser::Turns(waiting) => waiting.borrow_mut().push(job),
+            Rasteriser::Turns { waiting, wake, .. } => {
+                waiting.borrow_mut().push(job);
+                // Pages are asked for while the view is built, and the turns are taken after it.
+                if let Some(wake) = wake {
+                    wake();
+                }
+            }
             Rasteriser::Inline => run(&self.pdf, &self.landed, job),
         }
     }
 
-    /// Rasterises the page nearest to the one on top, where pages take turns, and none while they
-    /// move. True while more of them wait.
-    pub(crate) fn take_turn(&self) -> bool {
+    /// Where pages take turns, rasterises the one nearest to the page on top when its time has come,
+    /// and none while they move. Answers when to come again, while more of them wait.
+    pub(crate) fn take_turn(&self, now: f64) -> Option<f64> {
         #[cfg(any(target_arch = "wasm32", test))]
-        if let Rasteriser::Turns(waiting) = &self.rasteriser {
+        if let Rasteriser::Turns { waiting, due, .. } = &self.rasteriser {
             let mut waiting = waiting.borrow_mut();
             waiting.retain(|job| job.live.load(Ordering::Relaxed));
             let top = self.place.top.get();
-            let Some(next) = (0..waiting.len()).min_by_key(|n| waiting[*n].index.abs_diff(top)) else { return false };
-            if self.place.moved.replace(false) {
-                return true;
+            let Some(next) = (0..waiting.len()).min_by_key(|n| waiting[*n].index.abs_diff(top)) else {
+                due.set(None);
+                return None;
+            };
+            // The frame that asked for the page goes out before the page is drawn.
+            let at = if self.place.moved.replace(false) { now + AT_REST } else { due.get().unwrap_or(now + BETWEEN_TURNS) };
+            if now < at {
+                due.set(Some(at));
+                return due.get();
             }
             run(&self.pdf, &self.landed, waiting.remove(next));
-            return !waiting.is_empty();
+            due.set((!waiting.is_empty()).then_some(now + BETWEEN_TURNS));
+            return due.get();
         }
-        false
+        let _ = now;
+        None
     }
 
     /// How many pages may wait at once.
     fn most_waiting(&self) -> usize {
         #[cfg(any(target_arch = "wasm32", test))]
-        if matches!(self.rasteriser, Rasteriser::Turns(_)) {
+        if matches!(self.rasteriser, Rasteriser::Turns { .. }) {
             return MAX_WAITING_TURN;
         }
         MAX_PENDING
@@ -412,8 +439,8 @@ fn spawn(pdf: Arc<Pdf>, landed: Landed, wake: Option<Waker>) -> Rasteriser {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn spawn(_pdf: Arc<Pdf>, _landed: Landed, _wake: Option<Waker>) -> Rasteriser {
-    Rasteriser::Turns(RefCell::default())
+fn spawn(_pdf: Arc<Pdf>, _landed: Landed, wake: Option<Waker>) -> Rasteriser {
+    Rasteriser::turns(wake)
 }
 
 /// Seconds on a monotonic clock, where the target has one.

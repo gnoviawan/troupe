@@ -178,6 +178,15 @@ fn only_the_pages_drawn_last_stay_rasterised() {
     assert_eq!(doc.resident(), [2, 6, 7, 8, 9], "scrolling back to page 3 drops page 6, drawn longest ago");
 }
 
+/// Takes turns until no page waits.
+fn draw_all(doc: &PdfDoc) {
+    let mut now = 10.0;
+    while let Some(due) = doc.take_turn(now) {
+        assert!(due > now, "a turn leaves time for a frame");
+        now = due;
+    }
+}
+
 #[test]
 fn without_threads_pages_are_drawn_one_at_a_time_nearest_first_and_not_while_they_move() {
     let doc = PdfDoc::in_turns(PDF.to_vec()).expect("fixture parses");
@@ -186,14 +195,17 @@ fn without_threads_pages_are_drawn_one_at_a_time_nearest_first_and_not_while_the
         assert!(doc.page(&cache, index, 0.25, 2.0).is_none(), "nothing is drawn while the view is built");
     }
     doc.place.top.set(2);
-    assert!(doc.take_turn(), "more wait");
+    assert_eq!(doc.take_turn(0.0), Some(0.03), "the frame goes out first");
+    doc.land(&cache);
+    assert!(doc.resident().is_empty());
+    assert!(doc.take_turn(0.03).is_some(), "more wait");
     doc.land(&cache);
     assert_eq!(doc.resident(), [2], "the page on top comes first, and alone");
     doc.place.moved.set(true);
-    assert!(doc.take_turn(), "they still wait");
+    assert_eq!(doc.take_turn(1.0), Some(1.1), "they wait until the pages rest");
     doc.land(&cache);
     assert_eq!(doc.resident(), [2], "none is drawn while the pages move");
-    while doc.take_turn() {}
+    draw_all(&doc);
     doc.land(&cache);
     assert_eq!(doc.resident(), [0, 1, 2, 3]);
 }
@@ -206,7 +218,7 @@ fn a_long_file_scrolled_through_draws_what_is_on_screen_and_not_all_it_passed() 
     for index in 0..40 {
         doc.page(&cache, index, 0.25, 2.0);
     }
-    while doc.take_turn() {}
+    draw_all(&doc);
     doc.land(&cache);
     let drawn = doc.resident();
     assert!(drawn.contains(&39) && drawn.len() <= 8, "{drawn:?}");

@@ -1380,6 +1380,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_prefs = state.sidebar_prefs_tick(now);
     let next_import = state.sidebar_import_tick(now);
     let next_prefs_save = state.prefs_save_tick(now);
+    let next_page = state.session.viewers.take_turn(now);
     changed |= state.pump_viewers();
     state.sync_terminal_close_setting();
     changed |= state.pump_terminals(now);
@@ -1652,6 +1653,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_parked,
         next_shell,
         next_viewer,
+        next_page,
     ];
     for due in waits.into_iter().flatten() {
         tx.wake_at(due);

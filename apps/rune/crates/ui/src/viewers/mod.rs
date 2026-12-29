@@ -204,6 +204,17 @@ impl Viewers {
         };
     }
 
+    /// Draws the next PDF page where pages take turns (a browser), and says when to come again. Call
+    /// it before [`Viewers::pump`], which takes the page in.
+    #[must_use]
+    pub fn take_turn(&self, now: f64) -> Option<f64> {
+        let docs = self.files.values().filter_map(|viewer| match &viewer.load {
+            Load::Ready { content: Content::Pdf(doc), .. } => Some(doc),
+            _ => None,
+        });
+        docs.filter_map(|doc| doc.take_turn(now)).min_by(f64::total_cmp)
+    }
+
     /// Takes in the files opened and the PDF pages rasterised since the last call; true when
     /// the view changed.
     pub fn pump(&mut self) -> bool {
@@ -221,16 +232,10 @@ impl Viewers {
             changed = true;
         }
         if let Some(cache) = &self.images {
-            // One page of one file, and then a frame.
-            let mut waits = false;
             for viewer in self.files.values() {
                 if let Load::Ready { content: Content::Pdf(doc), .. } = &viewer.load {
-                    waits = waits || doc.take_turn();
                     changed |= doc.land(cache);
                 }
-            }
-            if let Some(wake) = self.waker.as_ref().filter(|_| waits) {
-                wake();
             }
         }
         changed

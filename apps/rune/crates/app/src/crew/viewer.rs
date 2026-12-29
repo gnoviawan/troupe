@@ -579,8 +579,10 @@ impl State {
             self.read_viewed();
             return (true, None);
         }
+        let next_page = self.crew_ui.viewer.pages.take_turn(now);
         changed |= self.take_pages();
-        (changed, self.look_again(now, live && tx.window_visible()))
+        let next_look = self.look_again(now, live && tx.window_visible());
+        (changed, next_page.into_iter().chain(next_look).min_by(f64::total_cmp))
     }
 
     /// A picture that is here but is none, and one that somebody closed.
