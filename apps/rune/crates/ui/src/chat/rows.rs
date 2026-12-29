@@ -57,8 +57,8 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             let tail = ends && !(last && ctx.hooks.end_open);
             // The tail's Copy takes the whole turn's text, so its version holds the turn's stamps.
             let turn_stamps: Vec<u64> = if tail { turn.iter().filter(|&&i| i < messages.len()).map(|&i| stamp(ctx, s, i)).collect() } else { Vec::new() };
-            let beside = ctx.hooks.beside.as_ref().filter(|_| tail).map_or_else(Vec::new, |draw| draw(s, ctx.t, &m.id, last, ctx.phone));
-            let inputs = ("reply", stamp(ctx, s, *index), streaming, tail, last, retry, turn_stamps, (beside.len(), ctx.hooks.worker.clone(), Shown::of(ctx, s, &m.id)));
+            let beside = ctx.hooks.beside.as_ref().filter(|_| tail).map_or([None, None], |draw| draw(s, ctx.t, &m.id, last, ctx.phone));
+            let inputs = ("reply", stamp(ctx, s, *index), streaming, tail, last, retry, turn_stamps, (beside.each_ref().map(Option::is_some), ctx.hooks.worker.clone(), Shown::of(ctx, s, &m.id)));
             let draw = |left: Option<El>| {
                 let words = message_text(m);
                 // The tail's Copy takes the whole turn's text (`agentCopyText = turnText ?? text`).
@@ -217,15 +217,16 @@ pub(super) enum Second {
     None,
 }
 
-/// `MessageActions`: Copy, then Edit (the user's) or Retry (a reply) when the chat offers it,
+/// `MessageActions`: Copy and what stands `beside` it, then Edit (the user's) or Retry (a reply) when the chat offers it,
 /// and on the phone `⋯`, which opens the actions sheet. Hover reveals the row unless it is
 /// pinned (the last message); the phone, which has no hover, always shows it with 44 px
 /// targets (`touchSlots`).
-pub(super) fn actions<S: 'static>(ctx: &Ctx<S>, id: &str, text: String, second: Second, pinned: bool, more: Option<MessageSheet>) -> El {
+pub(super) fn actions<S: 'static>(ctx: &Ctx<S>, id: &str, text: String, beside: Option<El>, second: Second, pinned: bool, more: Option<MessageSheet>) -> El {
     let t = ctx.t;
     let size = if ctx.phone { IconActionSize::Default } else { IconActionSize::Sm };
     let user = matches!(second, Second::Edit(_));
     let mut buttons = vec![markdown::copy_button(t, size, &format!("copy:message:{}:{id}", ctx.session), text, &ctx.hooks, false)];
+    buttons.extend(beside);
     let (lenses, session) = (ctx.lenses, ctx.session.clone());
     match second {
         Second::Edit(typed) => buttons.push(
@@ -360,7 +361,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
         };
         content = content.child(super::watched::words(ctx, s, id, said));
     }
-    let bar = actions(ctx, id, copy, edit, last, sheet.clone());
+    let bar = actions(ctx, id, copy, None, edit, last, sheet.clone());
     let content = content.child(match via {
         Some(via) => super::via::beside(ctx.t, ctx.phone, bar, via),
         None => bar,
@@ -373,9 +374,9 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
 }
 
 /// A visible reply: its prose in a ghost bubble, then the turn's actions on its tail, shown
-/// at rest only on the last row. `left` is what the answer left behind, `beside` the presses beside Copy.
+/// at rest only on the last row. `left` is what the answer left behind, `beside` the press beside Copy and the one at the end.
 #[allow(clippy::too_many_arguments)]
-fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, left: Option<El>, beside: Vec<El>, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
+fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, left: Option<El>, beside: [Option<El>; 2], streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
     let id = m.id.as_str();
     let prose = markdown::reply_prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks.for_message(id));
     let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(sizes::OVER_ACTIONS).child(prose);
@@ -397,7 +398,8 @@ fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, wo
         .and_then(|sheet| phone_sheet(ctx, s, sheet));
     if tail {
         let second = if retry { Second::Retry } else { Second::None };
-        content = content.child(actions(ctx, id, copy.to_owned(), second, pinned, sheet.clone()).children(beside));
+        let [beside, end] = beside;
+        content = content.child(actions(ctx, id, copy.to_owned(), beside, second, pinned, sheet.clone()).children(end));
     }
     let mut out = col().w_full().py(sizes::ROW).hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, tail) {

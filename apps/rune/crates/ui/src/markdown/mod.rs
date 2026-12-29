@@ -196,7 +196,7 @@ pub struct Hooks<S> {
     /// What stands under the last answer is not known yet, so its actions wait and come in one frame
     /// with that.
     pub end_open: bool,
-    /// The presses beside Copy of an answer. The chat a member has with the person sets it.
+    /// The presses in the line of Copy under an answer. The chat a member has with the person sets it.
     pub beside: Option<Beside<S>>,
     /// What a person's message answers. A member's chat sets it.
     pub replied: Option<Replied<S>>,
@@ -239,9 +239,9 @@ pub type Speaker<S> = Rc<dyn Fn(&S, &'static Tokens, Option<&str>, Option<f64>, 
 /// phone shell. None when there is nothing.
 pub type Noted<S> = Rc<dyn Fn(&S, &'static Tokens, &str, bool) -> Option<El>>;
 
-/// Draws the presses that go beside Copy, from the id of the answer, whether it is the last row and
-/// whether this is the phone shell.
-pub type Beside<S> = Rc<dyn Fn(&S, &'static Tokens, &str, bool, bool) -> Vec<El>>;
+/// Draws the press that goes beside Copy and the one that ends the line, from the id of the answer,
+/// whether it is the last row and whether this is the phone shell.
+pub type Beside<S> = Rc<dyn Fn(&S, &'static Tokens, &str, bool, bool) -> [Option<El>; 2]>;
 
 /// Draws what a person's message answers, as a quote, with the id of the message it leads to where
 /// that has a row. None when it answers nothing.

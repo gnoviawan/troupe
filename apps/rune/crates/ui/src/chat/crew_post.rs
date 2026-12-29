@@ -98,7 +98,7 @@ pub(super) fn host_post<S: 'static>(ctx: &Ctx<S>, m: &ChatMessage, last: bool) -
     let words = message_text(m);
     let post = model::crew_posts::read(&m.id, &words).or_else(|| model::crew_posts::notice(&m.id, &words))?;
     let view = view(ctx.t, &m.id, &post, ctx.phone);
-    let copy = actions(ctx, &m.id, words.trim().to_owned(), Second::None, last, None);
+    let copy = actions(ctx, &m.id, words.trim().to_owned(), None, Second::None, last, None);
     Some(col().w_full().hover_group().child(view).child(copy))
 }
 

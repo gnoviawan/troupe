@@ -283,7 +283,7 @@ pub(super) fn beside(s: &State, look: Look, said: Said<'_>, name: &str, copy: El
     if look.phone { out.child(copy).child(press) } else { out.child(row().shrink_by(0.0).group_opacity(0.0, 1.0).child(press)).child(copy) }
 }
 
-/// The presses beside Copy in Code's transcript of a teammate's chat.
+/// The presses in the line of Copy in Code's transcript of a teammate's chat.
 pub(crate) fn in_code(s: &State, session: Option<&str>) -> Option<Beside<State>> {
     let session = session?.to_owned();
     let name = s.crew_home_member(&session)?.name.clone();
@@ -296,7 +296,7 @@ pub(crate) fn in_code(s: &State, session: Option<&str>) -> Option<Beside<State>>
             let button = IconActionButton::new(&REPLY, label(&name)).size(size).build(t).key(format!("crew-reply-{id}"));
             button.on_press(move |s: &mut State, tx: &mut Tx| s.reply_to(&session, &id, tx))
         });
-        reply.into_iter().chain(teach).collect()
+        [reply, teach]
     }))
 }
 
