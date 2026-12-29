@@ -109,7 +109,7 @@ fn close_blocked<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> bool {
     }
 }
 
-/// `TabChrome`: a 32 pt tab, the active one a raised keycap; the close slot shows the
+/// `TabChrome`: a 32 pt tab, the active one raised; the close slot shows the
 /// dirty dot until hovered, and the close button on hover or while active.
 /// `CountBadge` at `h-4 min-w-[14px] text-3xs`.
 fn tab_badge<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> Option<El> {
@@ -331,10 +331,13 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
                 .children(super::browser_mark::marks(ctx, tab)),
         )
         .child(close_slot);
+    // Dark themes give the open tab the rail's ground, so the two read as one step above the page.
+    // A hovered tab takes the 3% wash there: `secondary` would be lighter than the open one.
+    let (open_fill, hover_fill) = if t.dark { (c.rail_ground, c.row_hover) } else { (c.keycap_fill, c.secondary) };
     chrome = if active {
-        shadows(chrome.fill(c.keycap_fill), &t.shadows.keycap_shadow)
+        shadows(chrome.fill(open_fill), &t.shadows.keycap_shadow)
     } else {
-        chrome.hover(c.secondary).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
+        chrome.hover(hover_fill).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
     };
     if matches!(tab, Tab::AgentChat { .. }) && chat.busy {
         let edge = el().key(format!("tab-live-{}", tab.id()))
