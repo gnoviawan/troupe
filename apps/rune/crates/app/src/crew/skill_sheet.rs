@@ -7,7 +7,7 @@ use model::crew::{CrewMemberView, MemoryNote};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use theme::Tokens;
 use theme::icons as i;
-use troupe_protocol::ws::{CrewNoteFrom, CrewSkillLine, CrewSkillLineBy, CrewSkillOffer, CrewSkillOfferState, CrewSkillText};
+use troupe_protocol::ws::{CrewNoteFrom, CrewSkill, CrewSkillLine, CrewSkillLineBy, CrewSkillOffer, CrewSkillOfferState, CrewSkillText};
 use ui::ThinBar as _;
 use ui::overlay::{FieldMenu, Menu, MenuItem, MobileSheet, Placement, Sheet};
 use ui::{Button, ButtonSize, ButtonVariant, Input, Textarea};
@@ -188,7 +188,7 @@ impl Page<'_> {
         if sheet.versions {
             return self.versions();
         }
-        let mut out = Vec::new();
+        let mut out: Vec<El> = self.off().into_iter().collect();
         if let Of::Offer(id) = &sheet.of
             && let Some(offer) = self.s.crew_ui.skills.list.offer(&self.m.id, id)
         {
@@ -208,6 +208,28 @@ impl Page<'_> {
         }
         out.extend(self.about());
         out
+    }
+
+    /// The skill that the sheet is about, or that a suggestion would change, as the list has it.
+    fn skill(&self) -> Option<&CrewSkill> {
+        let list = &self.s.crew_ui.skills.list;
+        let id = match &self.sheet.of {
+            Of::New => return None,
+            Of::Skill(id) => id,
+            Of::Offer(id) => list.offer(&self.m.id, id)?.skill_id.as_ref()?,
+        };
+        list.skill(&self.m.id, id)
+    }
+
+    /// The switch is only in About, and the sheet opens over a talk too. Where the skill is kept to a
+    /// group that is gone, that says it already.
+    fn off(&self) -> Option<El> {
+        let skill = self.skill().filter(|skill| !skill.on)?;
+        if skill.only_in.as_deref().is_some_and(|group| self.s.group_named(group).is_none()) {
+            return None;
+        }
+        let words = format!("Switched off, so {} doesn't use it.", self.m.name);
+        Some(self.part("crew-skill-off").child(self.quiet(words).role("status")))
     }
 
     /// The skill is on its way, or did not come.

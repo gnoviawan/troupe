@@ -372,6 +372,7 @@ crew-skill-sheet-failed 1440x900 390x844 320x640
 crew-skill-sheet-file
 crew-skill-sheet-light
 crew-skill-sheet-new 1440x900 390x844 320x640
+crew-skill-sheet-off 1440x900 390x844 320x640
 crew-skill-sheet-offer 1440x900 390x844 320x640
 crew-skill-sheet-offer-full
 crew-skill-sheet-versions

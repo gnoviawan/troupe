@@ -222,6 +222,29 @@ pub(crate) fn heard_invoices(s: &mut State) {
     heard(s, detail(&invoices(&json!({})), &words("Put the total on top.")));
 }
 
+/// "Late payers", which is switched off, with all its words.
+pub(crate) fn late(fields: &Value) -> Value {
+    let mut late = skill("late", "Late payers", "An invoice is a week late", &json!({"on": false, "uses": 0, "lastUsedAt": null}));
+    for (key, field) in fields.as_object().expect("fields") {
+        late[key] = field.clone();
+    }
+    let words = json!({
+        "name": "Late payers", "when": "An invoice is a week late",
+        "steps": [line("Write a friendly mail with the invoice in it.", "member"), line("Tell me before you write a second time.", "user")],
+        "lookOut": [],
+    });
+    let mut all = detail(&late, &words);
+    all["because"] = Value::Null;
+    all
+}
+
+/// `--scene crew-skill-sheet-off`: a skill that is switched off says so first.
+pub fn sheet_off_scene(s: &mut State) {
+    list_scene(s);
+    s.open_skill("bima", "late");
+    heard(s, late(&json!({})));
+}
+
 /// `--scene crew-skill-sheet-light`: the same in the light theme.
 pub fn sheet_light_scene(s: &mut State) {
     sheet_scene(s);

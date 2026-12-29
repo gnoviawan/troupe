@@ -270,6 +270,8 @@ mod crew_skill_press_tests;
 #[cfg(test)]
 mod crew_skill_sheet_tests;
 #[cfg(test)]
+mod crew_skill_states_tests;
+#[cfg(test)]
 mod crew_skills_tests;
 #[cfg(test)]
 mod crew_suggested_tests;
@@ -2042,6 +2044,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-skill-sheet-file", crew::skill_sheet_file_scene),
             ("crew-skill-sheet-light", crew::skill_sheet_light_scene),
             ("crew-skill-sheet-new", crew::skill_sheet_new_scene),
+            ("crew-skill-sheet-off", crew::skill_sheet_off_scene),
             ("crew-skill-sheet-offer", crew::skill_sheet_offer_scene),
             ("crew-skill-sheet-offer-full", crew::skill_sheet_offer_full_scene),
             ("crew-skill-sheet-versions", crew::skill_sheet_versions_scene),
