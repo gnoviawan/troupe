@@ -9,7 +9,7 @@ use rune::{El, col, el, row};
 use theme::Tokens;
 use ui::{ButtonVariant, Spinner};
 
-use super::about_rows::leads;
+use super::about::leads;
 use super::app_shelf::{Standing, listing_of};
 use super::apps_view::{button, tile};
 use super::first_run::{Path, Step};
