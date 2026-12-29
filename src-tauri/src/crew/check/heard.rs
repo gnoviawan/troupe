@@ -342,7 +342,7 @@ struct Mail {
 }
 
 impl Mail {
-    fn from(sender: &Address) -> Self {
+    fn sent_by(sender: &Address) -> Self {
         let host = sender.key.rsplit_once('@').map_or("", |(_, host)| host);
         let site = alike::site(host);
         Self {
@@ -418,7 +418,7 @@ impl Reader {
                 lines.find_map(|(_, value)| first_mail(value))
             };
             let sender = sender("from").or_else(|| sender("sender"))?;
-            Some(Mail::from(&sender))
+            Some(Mail::sent_by(&sender))
         });
         self.words(text, mail.as_ref());
     }
@@ -590,7 +590,7 @@ fn mail_of(fields: &Map<String, Value>) -> Option<Mail> {
         });
         sender
     })?;
-    Some(Mail::from(&sender))
+    Some(Mail::sent_by(&sender))
 }
 
 /// The lines at the top of `text`, by their [`plain`] names, when it is a mail:

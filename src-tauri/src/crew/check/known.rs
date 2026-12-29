@@ -115,9 +115,17 @@ struct Stood {
     at: u64,
 }
 
+/// An address to learn.
+struct New {
+    address: Address,
+    keys: Keys,
+    /// See [`Entry::stays_here`].
+    stays_here: bool,
+}
+
 /// What the user wrote, read before anything is locked.
 struct Words {
-    addresses: Vec<(Address, Keys, bool)>,
+    addresses: Vec<New>,
     named: Vec<Address>,
     amounts: Vec<Amount>,
 }
@@ -145,9 +153,11 @@ impl Words {
                 let is_short = matches!(address.kind, AddressKind::Phone | AddressKind::Account)
                     && address.key.len() < FEWEST_DIGITS;
                 let stays_here = is_short || contains_secret(&address.shown);
-                words
-                    .addresses
-                    .push((address.clone(), Keys::of(&address), stays_here));
+                words.addresses.push(New {
+                    keys: Keys::of(&address),
+                    address,
+                    stays_here,
+                });
             }
             if !has_secret {
                 words.amounts.extend(amounts::read(line));
@@ -260,20 +270,14 @@ impl Known {
         self.learn(&mut self.held.lock(), words, group, at);
     }
 
-    fn learn(
-        &self,
-        held: &mut Held,
-        addresses: Vec<(Address, Keys, bool)>,
-        group: Option<&str>,
-        at: u64,
-    ) {
-        if addresses.is_empty() {
+    fn learn(&self, held: &mut Held, new: Vec<New>, group: Option<&str>, at: u64) {
+        if new.is_empty() {
             return;
         }
-        for (address, keys, stays_here) in addresses {
-            held.learn(&address, keys, How::Wrote, stays_here, group, at);
+        for new in new {
+            held.learn(new, How::Wrote, group, at);
         }
-        held.known_changed(now_ms());
+        held.make_room(now_ms());
         self.unsaved.store(true, Ordering::Release);
     }
 
@@ -396,11 +400,14 @@ impl Known {
             return;
         };
         for address in addresses {
-            let stays_here = contains_secret(&address.shown);
-            let keys = Keys::of(address);
-            held.learn(address, keys, How::Went, stays_here, place.group(), now);
+            let new = New {
+                address: address.clone(),
+                keys: Keys::of(address),
+                stays_here: contains_secret(&address.shown),
+            };
+            held.learn(new, How::Went, place.group(), now);
         }
-        held.known_changed(now);
+        held.make_room(now);
         let sources: HashSet<&Source> = sources.iter().collect();
         for source in sources.into_iter().filter(|source| source.can_get_quiet()) {
             held.says_yes(*source, now);
@@ -514,72 +521,38 @@ impl Held {
         }
     }
 
-    /// The user wrote `address`, or something went there, in `group` or outside
-    /// of all groups. One that is deleted teaches nothing any more.
-    fn learn(
-        &mut self,
-        address: &Address,
-        keys: Keys,
-        how: How,
-        stays_here: bool,
-        group: Option<&str>,
-        at: u64,
-    ) {
+    /// The user wrote the address, or something went there, in `group` or outside
+    /// of all groups. A group that is deleted teaches nothing any more.
+    fn learn(&mut self, new: New, how: How, group: Option<&str>, at: u64) {
         if group.is_some_and(|group| !self.groups.contains(group)) {
             return;
         }
+        let New {
+            address,
+            keys,
+            stays_here,
+        } = new;
         let is_number = matches!(address.kind, AddressKind::Phone | AddressKind::Account);
-        let text = (how == How::Went || !is_number).then(|| Text {
-            key: address.key.clone(),
-            shown: address.shown.clone(),
-        });
-        let old = self.take(&keys);
-        let only_in = match (&old, group) {
-            (None, Some(group)) => vec![group.to_string()],
-            (Some(old), Some(group)) if !old.value.only_in.is_empty() => {
-                let mut groups = old.value.only_in.clone();
-                if !groups.iter().any(|id| id == group) {
-                    groups.push(group.to_string());
-                }
-                groups
-            }
-            _ => Vec::new(),
+        let text = Text {
+            key: address.key,
+            shown: address.shown,
         };
-        let new = Row {
+        let text = Some(text).filter(|_| how == How::Went || !is_number);
+        let only_in = group.map(str::to_string).into_iter().collect();
+        let mut row = Row {
             keys,
             value: Entry {
                 kind: address.kind,
                 text,
                 how,
                 at,
-                only_in: only_in.clone(),
+                only_in,
                 stays_here,
             },
         };
-        let row = match old {
-            // What went there keeps its text, however it is written now.
-            Some(old) if old.value.text.is_some() && new.value.text.is_none() => Row {
-                value: Entry {
-                    at: at.max(old.value.at),
-                    only_in,
-                    ..old.value
-                },
-                keys: old.keys,
-            },
-            Some(old) => Row {
-                value: Entry {
-                    at: at.max(old.value.at),
-                    how: if old.value.how == How::Went {
-                        How::Went
-                    } else {
-                        how
-                    },
-                    ..new.value
-                },
-                keys: new.keys,
-            },
-            None => new,
-        };
+        if let Some(old) = self.take(&row.keys) {
+            row = old.with(row);
+        }
         self.put(row);
     }
 
@@ -682,7 +655,7 @@ impl Held {
         has_changed
     }
 
-    fn known_changed(&mut self, now: u64) {
+    fn make_room(&mut self, now: u64) {
         if self.known.len() > MAX_KNOWN {
             self.drop_old_known(now);
         }
@@ -742,7 +715,7 @@ impl Held {
 fn site_of(address: &Address) -> Option<String> {
     let host = match address.kind {
         AddressKind::Mail => address.key.rsplit_once('@')?.1,
-        AddressKind::Site => &address.key,
+        AddressKind::Site => address.key.as_str(),
         AddressKind::Phone | AddressKind::Account => return None,
     };
     Some(alike::site(host))

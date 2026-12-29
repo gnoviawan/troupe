@@ -59,6 +59,31 @@ impl Entry {
     }
 }
 
+impl Row<Entry> {
+    /// The same address again. What went there keeps how it was written then.
+    pub(super) fn with(self, new: Self) -> Self {
+        let went = [self.value.how, new.value.how].contains(&How::Went);
+        let at = self.value.at.max(new.value.at);
+        let mut only_in = self.value.only_in.clone();
+        if only_in.is_empty() || new.value.only_in.is_empty() {
+            only_in.clear();
+        } else {
+            only_in.extend(new.value.only_in.clone());
+            only_in.sort();
+            only_in.dedup();
+        }
+        let mut row = if new.value.text.is_none() && self.value.text.is_some() {
+            self
+        } else {
+            new
+        };
+        row.value.how = if went { How::Went } else { How::Wrote };
+        row.value.at = at;
+        row.value.only_in = only_in;
+        row
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Text {
     pub(super) key: String,
