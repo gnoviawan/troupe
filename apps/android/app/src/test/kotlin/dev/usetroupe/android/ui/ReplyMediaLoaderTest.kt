@@ -284,11 +284,15 @@ class ReplyMediaLoaderTest {
     }
 
     @Test
-    fun `after a new start the copy shows before the computer has answered`() = runTest {
+    fun `after a new start the copy shows before the computer is asked`() = runTest {
         host.files[sales.path] = png(40, 20)
         untilShown(works = false)
-        val answers = CompletableDeferred<Unit>().also { host.answers = it }
-        val states = linked(MutableStateFlow(Reach.Here)).follow(sales.address, 1024, works = false).onEach { answers.complete(Unit) }.toList()
+        val shown = CompletableDeferred<Unit>()
+        val link = flow {
+            shown.await()
+            emit(Reach.Here)
+        }
+        val states = linked(link).follow(sales.address, 1024, works = false).onEach { shown.complete(Unit) }.toList()
         assertEquals("the same picture is drawn once", listOf(40 to 20), states.map(::size))
     }
 
