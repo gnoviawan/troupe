@@ -93,8 +93,8 @@ pub(crate) struct SwitchBook {
     runs: BTreeMap<SwitchId, SwitchRun>,
     /// Sessions whose switch runs (`inFlightAgentSwitches`).
     pub(crate) in_flight: BTreeSet<String>,
-    /// Chats whose send went into a switch that made no new chat.
-    returned: BTreeSet<String>,
+    /// How the switches ended whose chat sent a message into them: with the new chat, or none.
+    ends: BTreeMap<String, Option<String>>,
     /// Per target, the source a live switch spliced into it and its marker
     /// (`liveSwitchSources`), which a later reinstall splices again.
     pub(crate) live_sources: BTreeMap<String, (String, Value)>,
@@ -712,9 +712,11 @@ impl State {
                 request,
                 value: json!(new_session_id),
             });
-        } else if new_session_id.is_none() {
-            self.book.switch.returned.insert(run.session_id);
-            fx.push(Effect::rejected(NOT_SWITCHED));
+        } else {
+            if new_session_id.is_none() {
+                fx.push(Effect::rejected(NOT_SWITCHED));
+            }
+            self.book.switch.ends.insert(run.session_id, new_session_id);
         }
     }
 
@@ -724,9 +726,10 @@ impl State {
         self.book.switch.in_flight.contains(session_id)
     }
 
-    /// The chats that get back what they sent into a switch.
-    pub fn take_returned_sends(&mut self) -> BTreeSet<String> {
-        std::mem::take(&mut self.book.switch.returned)
+    /// The switches that ended, by the chat they left: the new chat, or none when the message
+    /// sent into it comes back.
+    pub fn take_switch_ends(&mut self) -> BTreeMap<String, Option<String>> {
+        std::mem::take(&mut self.book.switch.ends)
     }
 
     /// `detachOldAgentForSwitch`: every canonical key of the old process for

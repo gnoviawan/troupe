@@ -658,12 +658,27 @@ impl State {
     }
 
     /// `deleteSessionTempFiles`: the session closed, so the files its prompts linked go. One a
-    /// waiting prompt links (`queued`) stays, for the next close that finds nothing waiting.
-    pub(crate) fn delete_session_temps(&mut self, session: &str, queued: &[String]) {
+    /// waiting prompt links (`queued`) stays, for the next close that finds nothing waiting, and
+    /// so does one of a message on its way to another agent, unless the chat was deleted.
+    pub(crate) fn delete_session_temps(&mut self, session: &str, deleted: bool, queued: &[String]) {
+        if deleted {
+            // What its composer still holds goes with the chat.
+            let host = Host::Chat(session.to_owned());
+            self.invalidate_pending_attach_reads(&host);
+            self.cleanup_draft_attachments(&host);
+            self.session.composer.saved.by_host.remove(&host);
+            self.session.composer.drafts.remove(&host);
+        }
+        let on_its_way: Vec<String> = match self.session.composer.switch_sends.get(session) {
+            Some((_, sent)) if !deleted => {
+                sent.iter().filter_map(Attachment::owned_temp).map(str::to_owned).collect()
+            }
+            _ => Vec::new(),
+        };
         let temps = &mut self.session.composer.attach.session_temps;
         let Some(paths) = temps.remove(session) else { return };
         let (kept, paths): (BTreeSet<String>, BTreeSet<String>) =
-            paths.into_iter().partition(|path| queued.contains(&ui::composer::file_url(path)));
+            paths.into_iter().partition(|path| queued.contains(&ui::composer::file_url(path)) || on_its_way.contains(path));
         if !kept.is_empty() {
             temps.insert(session.to_owned(), kept);
         }
@@ -815,7 +830,7 @@ impl State {
 
 /// `writeBytesToTempFile`: `faizui-<n>-<name>` in the system temp folder.
 #[cfg(not(target_arch = "wasm32"))]
-fn write_temp(bytes: &[u8], safe: &str) -> Option<String> {
+pub(crate) fn write_temp(bytes: &[u8], safe: &str) -> Option<String> {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -837,7 +852,7 @@ fn write_temp(bytes: &[u8], safe: &str) -> Option<String> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn write_temp(_: &[u8], _: &str) -> Option<String> {
+pub(crate) fn write_temp(_: &[u8], _: &str) -> Option<String> {
     None
 }
 

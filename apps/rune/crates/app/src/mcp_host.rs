@@ -276,6 +276,7 @@ impl State {
                         next: self.now + POLL_EVERY,
                         asking: false,
                     });
+                    self.mcp_ui.sign_in_pages.push(auth_url.clone());
                     self.acp_step(Event::McpOAuthAuthUrl(effect, auth_url, redirect));
                     self.mcp_after();
                 }
@@ -350,6 +351,20 @@ impl State {
 
     pub(crate) fn mcp_flag(&self, map: &std::collections::BTreeMap<String, Value>, id: &str) -> bool {
         map.get(id).is_some_and(|v| v.as_bool() == Some(true))
+    }
+
+    /// Opens the page of a sign-in that just started, while its dialog waits. A browser may
+    /// block it; the dialog has Open and Copy.
+    pub(crate) fn mcp_open_sign_in(&mut self, tx: &mut rune::Tx) {
+        for url in std::mem::take(&mut self.mcp_ui.sign_in_pages) {
+            if !self.session.chat.acp.mcp_oauth_paste_back.values().any(|p| p["authUrl"] == url.as_str()) {
+                continue;
+            }
+            match tx.open_url(&url) {
+                Ok(()) => log::info!("[mcp] opening the sign-in page"),
+                Err(_) => log::warn!("[mcp] the sign-in page did not open; the dialog offers it"),
+            }
+        }
     }
 
     /// Asks each due sign-in poll for its token; returns when the next one is due.
