@@ -142,8 +142,15 @@ async fn a_member_goes_on_once_and_the_new_ai_knows_what_was_said() {
     let by = picked(OTHER, &old);
     let press = || go_on_with(&host.acp, &store, "ana", &by, &resolve);
     let (first, second) = tokio::join!(press(), press());
-    let new = first.unwrap();
-    assert_eq!(second.unwrap(), new, "the second press only gets the chat");
+    let mut both = [first.unwrap(), second.unwrap()];
+    both.sort_by_key(|went| !went.changed);
+    let [WentOn { chat: new, changed }, again] = both;
+    let only_told = WentOn {
+        chat: new.clone(),
+        changed: false,
+    };
+    assert!(changed);
+    assert_eq!(again, only_told, "the second press only gets the chat");
     assert_ne!(new, old);
     assert_eq!(host.acp.list_agents().len(), 2, "one more agent started");
     assert_eq!(ana(&store).brain.agent_id, OTHER);
@@ -216,8 +223,8 @@ async fn a_turn_that_waits_for_the_limit_does_not_keep_the_member_from_going_on(
         records.iter().any(resumes)
     };
     host.log_until(&chat, limited).await;
-    let new = press().await.unwrap();
-    assert_ne!(new, old);
+    let went = press().await.unwrap();
+    assert!(went.changed && went.chat != old);
     host.acp.wait_turn_idle(&agent, chat).await.unwrap();
     kill_all(&host).await;
 }

@@ -245,7 +245,8 @@ struct GoOnPayload {
 /// `crew_member_open_chat` `{ memberId, goOn? }` → `{ memberId, chatId }`. An
 /// unknown or let-go member is `not_found`. With `goOn` `{ agentId, insteadOf }`
 /// the member goes on with that AI, in a new chat that takes the place of
-/// `insteadOf`. `refusal` is the reply of a device that may not approve, for an
+/// `insteadOf`, and the reply has `changed`: whether this request did that, or
+/// another one before it. `refusal` is the reply of a device that may not approve, for an
 /// AI with which the member would ask less.
 pub(super) async fn handle_crew_member_open_chat(
     id: String,
@@ -264,14 +265,19 @@ pub(super) async fn handle_crew_member_open_chat(
     let resolve = |agent: &str| crate::acp::orchestrator::installed()?.launch_config(agent);
     let member = &parsed.member_id;
     let opened = match &parsed.go_on {
-        None => crate::crew::chat::open_member_chat(acp, &store, member, &resolve).await,
+        None => crate::crew::chat::open_member_chat(acp, &store, member, &resolve)
+            .await
+            .map(|chat| json!({ "memberId": member, "chatId": chat })),
         Some(picked) => {
             let picked = GoOn {
                 agent: &picked.agent_id,
                 instead_of: &picked.instead_of,
                 may_approve: refusal.is_none(),
             };
-            go_on_with(acp, &store, member, &picked, &resolve).await
+            let went = go_on_with(acp, &store, member, &picked, &resolve).await;
+            went.map(
+                |went| json!({ "memberId": member, "chatId": went.chat, "changed": went.changed }),
+            )
         }
     };
     if let (Err(OpenMemberChatError::Crew(CrewError::ApproveNotAllowed)), Some(refusal)) =
@@ -281,10 +287,7 @@ pub(super) async fn handle_crew_member_open_chat(
         return refusal;
     }
     match opened {
-        Ok(chat_id) => WsReply::ok(
-            id,
-            Some(json!({ "memberId": parsed.member_id, "chatId": chat_id })),
-        ),
+        Ok(answer) => WsReply::ok(id, Some(answer)),
         Err(error) => {
             info!("[crew] crew_member_open_chat refused: {error}");
             WsReply::err_with_code(id, error.code(), error.to_string())

@@ -42,8 +42,16 @@ pub struct GoOn<'a> {
     pub may_approve: bool,
 }
 
+/// The member's personal chat after a press.
+#[derive(Debug, PartialEq, Eq)]
+pub struct WentOn {
+    pub chat: String,
+    /// Whether this press changed it. Only then the message that got no answer
+    /// goes out again: two devices can press at once.
+    pub changed: bool,
+}
+
 /// Has the member go on with `picked`, in this chat and in every other one.
-/// Answers its personal chat.
 ///
 /// # Errors
 /// Nothing has changed then. [`OpenMemberChatError::AtWork`] while a turn runs
@@ -54,7 +62,7 @@ pub async fn go_on_with(
     member_id: &str,
     picked: &GoOn<'_>,
     resolve: AgentResolver<'_>,
-) -> Result<String, OpenMemberChatError> {
+) -> Result<WentOn, OpenMemberChatError> {
     let unknown = || CrewError::UnknownMember(member_id.to_string());
     let id = MemberId::parse(member_id).map_err(|_| unknown())?;
     // Whoever opens the chat for a routine or a job waits, and gets the new one.
@@ -67,7 +75,10 @@ pub async fn go_on_with(
         .as_deref()
         .ok_or_else(|| CrewError::Invalid("the member has no chat yet".into()))?;
     if old != picked.instead_of {
-        return Ok(old.to_string());
+        return Ok(WentOn {
+            chat: old.to_string(),
+            changed: false,
+        });
     }
     if matches!(hold_on(acp, old).await, Hold::AtWork) {
         return Err(OpenMemberChatError::AtWork);
@@ -77,6 +88,15 @@ pub async fn go_on_with(
     let history = acp.persistence();
     let metadata = history.as_ref().and_then(|all| all.metadata(old).ok());
     let is_used = metadata.is_none_or(|metadata| used(&metadata));
+    // Before the save: a window that hears of the new chat reads it at once.
+    if let Some(history) = history.filter(|_| is_used) {
+        if let Err(error) = history.note_continued_from(&new.chat.0, old).await {
+            log::warn!(
+                "[crew] chat {} does not say that it goes on from another one: {error}",
+                redact_session_id(&new.chat.0)
+            );
+        }
+    }
     // Something may have begun there while the new AI started.
     let hold = hold_on(acp, old).await;
     let recorded = if matches!(hold, Hold::AtWork) {
@@ -89,16 +109,11 @@ pub async fn go_on_with(
     if let Hold::ByLimit(agent) = hold {
         let _ = acp.cancel_prompt(&agent, SessionId(old.to_string())).await;
     }
-    if let Some(history) = history.filter(|_| is_used) {
-        if let Err(error) = history.note_continued_from(&chat, old).await {
-            log::warn!(
-                "[crew] chat {} does not say that it goes on from another one: {error}",
-                redact_session_id(&chat)
-            );
-        }
-    }
     log::info!("[crew] {id} goes on with another AI");
-    Ok(chat)
+    Ok(WentOn {
+        chat,
+        changed: true,
+    })
 }
 
 /// What keeps a chat from being over.
