@@ -50,6 +50,8 @@ pub struct EditorHost {
     /// A failed bulk close's other saves still on the wire: React saves one at a time and
     /// stops at the first failure, so their answers toast nothing.
     pub(crate) quiet: BTreeSet<String>,
+    /// The writes on the wire, by path: a file closed meanwhile has none in its `Doc`.
+    pub(crate) writing: std::collections::BTreeMap<String, usize>,
     /// Every write sent: its path, text and precondition.
     #[cfg(test)]
     pub(crate) writes: Vec<(String, String, Option<String>)>,
@@ -360,6 +362,10 @@ impl State {
                         self.toast_error(&message, "");
                     }
                 }
+                Effect::ReloadFailed { path, message } => {
+                    let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
+                    self.toast_error(&format!("Could not reload {name}"), &message);
+                }
                 Effect::ExternalChange { path } => {
                     self.editor_images_forget(&path);
                     self.session.editor_host.closing.remove(&path);
@@ -412,6 +418,7 @@ impl State {
         let command_id = Some(self.session.workspace.ids().next_id());
         let request = HttpRequest { method: Method::Post, path: "/fs/write".into(), body: Some(body), command_id };
         if let Some(host) = &mut self.session.host {
+            *self.session.editor_host.writing.entry(path.clone()).or_default() += 1;
             host.request(request, Fetch::FileWrite { path, content });
         }
     }
@@ -426,6 +433,12 @@ impl State {
                 self.session.editors.step(Event::Refreshed { path, result: read_body(result) });
             }
             Fetch::FileWrite { path, content } => {
+                if let Some(count) = self.session.editor_host.writing.get_mut(&path) {
+                    *count -= 1;
+                    if *count == 0 {
+                        self.session.editor_host.writing.remove(&path);
+                    }
+                }
                 let result = result.map(|_| ()).map_err(refusal);
                 self.session.editors.step(Event::Written { path, content, result });
             }

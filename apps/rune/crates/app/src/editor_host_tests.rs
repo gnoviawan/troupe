@@ -206,6 +206,29 @@ fn saves_held_by_a_folder_rename() -> (State, model::explorer::Op) {
 }
 
 #[test]
+fn a_rename_waits_for_the_write_of_a_file_that_closed_meanwhile() {
+    let mut s = State::default();
+    activate_project(&mut s, "project-a", "/p", vec![json!({ "type": "editor", "filePath": SRC_A })], vec![file(SRC_A, true)], "edit-/p/src/a.md");
+    dirty_editor(&mut s, SRC_A);
+    s.session.host = Some(crate::host::Host::quiet());
+    s.session.editors.save(SRC_A);
+    s.run_editor_effects();
+    assert_eq!(s.session.editor_host.writes.len(), 1, "the write is on the wire");
+    s.session.explorer.effects.push(model::explorer::Effect::Run(model::explorer::Op::Rename { from: "/p/src".into(), to: "/p/lib".into() }));
+    s.run_explorer_effects();
+    let sent = |s: &State| s.session.editor_host.renames.iter().any(|hold| hold.sent);
+    assert!(!sent(&s));
+    // Another project closes this one's files.
+    activate_project(&mut s, "project-b", "/q", vec![json!({ "type": "editor", "filePath": "/q/b.md" })], vec![file("/q/b.md", false)], "edit-/q/b.md");
+    s.sync_editors();
+    assert!(!s.session.editors.docs.docs.contains_key(SRC_A));
+    s.run_editor_effects();
+    assert!(!sent(&s), "a write that lands after the move would bring the old file back");
+    s.editor_fetched(Fetch::FileWrite { path: SRC_A.into(), content: "ab".into() }, Ok(Value::Null));
+    assert!(sent(&s));
+}
+
+#[test]
 fn discarding_a_file_while_a_rename_holds_its_save_never_writes_the_discarded_text() {
     let (mut s, rename) = saves_held_by_a_folder_rename();
     s.session.workspace.close("edit-/p/src/a.md");
