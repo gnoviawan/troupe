@@ -241,13 +241,44 @@ fn two_commands_that_read_as_one_get_no_yes() {
 
     // The list of requests has it in one line, and the call says no title.
     asks(&crew, "three", "ls reboot", runs("ls\nreboot".len()));
-    let payload = json!({ "requestId": "three" });
+    let payload = json!({
+        "requestId": "three",
+        "options": [
+            { "optionId": "yes", "kind": "allow_once" },
+            { "optionId": "no", "kind": "reject_once" },
+        ],
+    });
     let nameless = agent_event(Some(CHAT), "acp:permission_request", &payload, None).unwrap();
     let details = nameless.permission.as_ref().unwrap();
     assert!(!details.is_as_written, "nobody knows how it was written");
     let [(_, body, buttons), _] = crew.shows(&nameless);
     assert!(body.ends_with("computer: ls reboot"), "{body}");
     assert_eq!(buttons, REJECT);
+}
+
+/// How long it is, is all that the list of requests knows of a command.
+#[test]
+fn a_title_that_is_as_long_as_the_command_gets_no_yes_for_it() {
+    let crew = Crew::new();
+    let buttons = |id: &str, title: &str, command: Value| {
+        asks(&crew, id, title, runs("rm -rf build".len()));
+        let payload = json!({
+            "requestId": id,
+            "toolCall": { "title": title, "rawInput": { "command": command } },
+            "options": [
+                { "optionId": "yes", "kind": "allow_once" },
+                { "optionId": "no", "kind": "reject_once" },
+            ],
+        });
+        let event = agent_event(Some(CHAT), "acp:permission_request", &payload, None).unwrap();
+        crew.shows(&event)[0].2.clone()
+    };
+    let command = json!("rm -rf build");
+    assert_eq!(buttons("one", "rm -rf build", command.clone()), BOTH);
+    assert_eq!(buttons("two", "`rm -rf build`", command.clone()), BOTH);
+    assert_eq!(buttons("three", "ls -la build", command), REJECT);
+    let listed = json!(["rm", "-rf", "build"]);
+    assert_eq!(buttons("four", "rm -rf build", listed), REJECT);
 }
 
 /// Some agents ask with empty arguments after they told of the real ones.
