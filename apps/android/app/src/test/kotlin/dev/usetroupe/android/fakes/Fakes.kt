@@ -958,6 +958,11 @@ class FakeWorkspace(
 
     override val agentCatalogs = MutableStateFlow<Map<String, AgentCatalog>>(emptyMap())
 
+    /** Holds what the computer keeps of an agent. */
+    var beforeCatalog: suspend () -> Unit = {}
+
+    override suspend fun loadCatalog(configId: String) = beforeCatalog()
+
     /** What the agent answers when it is asked for what it offers; null is a computer that cannot ask. */
     var askResult: AskResult? = null
 

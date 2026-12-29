@@ -201,7 +201,8 @@ private fun withoutFence(text: String): String {
     val lines = text.trim().lines()
     val fence = lines.first().takeWhile { it == '`' }
     val body = lines.drop(1).dropLast(1)
-    return if (fence.length >= 3 && lines.size > 1 && lines.last() == fence && body.none { it.startsWith(fence) }) body.joinToString("\n") else text
+    // Markdown lets a fence stand a little in.
+    return if (fence.length >= 3 && lines.size > 1 && lines.last().trimStart() == fence && body.none { it.trimStart().startsWith(fence) }) body.joinToString("\n") else text
 }
 
 /** The turn header's words: "Working for 1m 12s" while it runs, else "Worked for 4m 10s". */
@@ -234,7 +235,9 @@ fun failedShortLabel(count: Int): String = "$count failed"
 fun askToFixText(line: FailedLine): String = buildString {
     append("This step failed: ").append(line.line.sentence.text).append('.')
     if (line.tail.isNotEmpty()) {
-        append("\n\n```\n").append(line.tail.joinToString("\n")).append("\n```")
+        // Longer than any in what the step printed, so that the block ends only here.
+        val fence = "`".repeat(maxOf(3, line.tail.maxOf { row -> row.trimStart().takeWhile { it == '`' }.length } + 1))
+        append("\n\n$fence\n").append(line.tail.joinToString("\n")).append("\n$fence")
     }
     append("\n\nPlease fix it.")
 }

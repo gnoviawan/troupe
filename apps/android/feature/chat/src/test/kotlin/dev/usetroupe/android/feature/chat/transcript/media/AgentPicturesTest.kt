@@ -206,6 +206,14 @@ class AgentPicturesTest {
         capture("V57b-away-dark-200")
     }
 
+    @Test
+    fun `small tiles of a computer that is away have no words in large letters`() {
+        val small = "Three:\n\n![One](1.png) ![Two](away1.png) ![Three](away2.png)\n\n| Before | After |\n| --- | --- |\n| ![Before](a.png) | ![After](away.png) |"
+        composeRule.setContent { Page(scale = 2f) { AgentProse(small, streaming = false) } }
+        composeRule.onNodeWithContentDescription("After shows here once this computer is connected").assertExists()
+        capture("V62-away-small-200")
+    }
+
     private val ways = "The chart is done.\n\n![Sales chart](charts/sales.png)\n\nIn a sentence: ![Costs](charts/costs.png)\n\n" +
         "See [the plan](docs/plan.png) for the rest.\n\n| Before | After |\n| --- | --- |\n| ![Before](a.png) | ![After](b.png) |"
 
@@ -253,5 +261,24 @@ class AgentPicturesTest {
         }
         capture("V57-sent-dark")
         assertEquals(setOf<String?>("/work/alpha/sales.png"), asked.map { ComputerFile.of(it)?.path }.toSet())
+    }
+
+    @Test
+    fun `what was sent and is not on the phone says so while the computer is away`() {
+        fun picture(name: String) = SentAttachment.Image("$name.png", SentMedia.url("file:///work/alpha/$name.png"))
+        val clip = SentAttachment.Video("away-run.mp4", SentMedia.url("file:///work/alpha/away-run.mp4"))
+        composeRule.setContent {
+            Page {
+                SentAttachments(listOf(picture("sales"), picture("away"), picture("loading"), clip), onOpen = {}, onLongPress = null)
+                SentAttachments(listOf(clip), onOpen = {}, onLongPress = null)
+            }
+        }
+        capture("V62-sent-away-dark")
+        val words = listOf(
+            "away.png shows here once this computer is connected, 2 of 4",
+            "away-run.mp4 plays here once this computer is connected, 4 of 4",
+            "away-run.mp4 plays here once this computer is connected",
+        )
+        words.forEach { composeRule.onNodeWithContentDescription(it).assertExists() }
     }
 }

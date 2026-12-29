@@ -172,15 +172,25 @@ internal fun MediaFailedChip(name: String, why: MediaFailure, modifier: Modifier
 /** Why [name] is not shown, inside its tile: that is the frame, and it says the reason to TalkBack. */
 @Composable
 internal fun MediaFailedWords(name: String, why: MediaFailure, modifier: Modifier = Modifier, plays: Boolean = false, small: Boolean = false) {
-    val tight = small || LocalDensity.current.fontScale > 1.3f
+    val tight = small || largeLetters
     Text(
         shortReason(name, why, plays, if (tight) TIGHT_CHIP_NAME else CHIP_NAME),
         style = TroupeTheme.typography.caption,
         color = TroupeTheme.colors.mutedForeground,
         textAlign = TextAlign.Center,
+        // In very large letters the last line would else be cut through its middle.
+        overflow = TextOverflow.Ellipsis,
         modifier = modifier.clearAndSetSemantics {}.padding(8.dp).widthIn(max = 256.dp),
     )
 }
+
+private val largeLetters: Boolean
+    @Composable get() = LocalDensity.current.fontScale > 1.3f
+
+/** Stands for the words of [MediaFailure.Away] in a tile that has no room for them. A tap says them. */
+@Composable
+internal fun AwayGlyph() =
+    Icon(TroupeIcons.WifiOff, contentDescription = null, tint = TroupeTheme.colors.mutedForeground, modifier = Modifier.size(20.dp))
 
 /** A crop-filled tile on `muted`: a picture glyph until the pixels arrive, the reason when they never do. */
 @Composable
@@ -197,7 +207,7 @@ private fun ImageTile(item: ReplyMediaItem, state: MediaImageState, modifier: Mo
         when (state) {
             is MediaImageState.Ready -> Image(state.bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             is MediaImageState.Loading -> Icon(TroupeIcons.ImageIcon, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(20.dp))
-            is MediaImageState.Failed -> MediaFailedWords(item.name, state.why, small = small)
+            is MediaImageState.Failed -> if (small && state.isAway && largeLetters) AwayGlyph() else MediaFailedWords(item.name, state.why, small = small)
         }
         if (more > 0) {
             Box(Modifier.fillMaxSize().background(colors.background.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {

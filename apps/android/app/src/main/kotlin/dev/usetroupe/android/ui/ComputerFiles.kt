@@ -54,8 +54,8 @@ class ComputerFiles(
     private val api: (hostId: String) -> MediaApi?,
 ) {
     sealed interface Answer {
-        /** [version] is another one each time the file's bytes changed. */
-        data class Got(val file: File, val version: Long) : Answer
+        /** [version] is another one each time the file's bytes changed. Without [compared] the computer can have others by now. */
+        data class Got(val file: File, val version: Long, val compared: Boolean = true) : Answer
 
         data class Missing(val why: MediaFailure) : Answer
     }
@@ -66,7 +66,8 @@ class ComputerFiles(
         data class Missing(val why: MediaFailure) : Look
     }
 
-    private class Kept(val version: Long, val checkedAt: Long)
+    /** [checkedAt] is null for one of an earlier run. [outdated]: the computer had another file there at the last [look]. */
+    private class Kept(val version: Long, val checkedAt: Long?, val outdated: Boolean = false)
 
     private val locks = ConcurrentHashMap<String, Mutex>()
     private val kept = ConcurrentHashMap<String, Kept>()
@@ -117,14 +118,14 @@ class ComputerFiles(
         }
     }
 
-    /** The kept bytes of [file], without a look at the computer. */
-    fun kept(file: ComputerFile): File? = File(folder, nameOf(file)).takeIf { it.length() > 0 }
+    /** The kept bytes of [file], without a look at the computer. None when a [look] saw that it has another file there by now. */
+    fun kept(file: ComputerFile): File? = File(folder, nameOf(file)).takeIf { it.length() > 0 && kept[it.name]?.outdated != true }
 
     /** [kept] as an answer, for a computer that is away. It counts as used, so it stays when others make room. */
     suspend fun stored(file: ComputerFile): Answer.Got? = withContext(Dispatchers.IO) {
         kept(file)?.let { target ->
             target.setLastModified(System.currentTimeMillis())
-            Answer.Got(target, versionOf(target))
+            Answer.Got(target, versionOf(target), compared = false)
         }
     }
 
@@ -145,15 +146,23 @@ class ComputerFiles(
 
     /** Whether [file] is there and how big it is, for one byte of it. */
     suspend fun look(file: ComputerFile): Look = when (val read = window(file, 0, 1)) {
-        is MediaRead.Window -> if (read.size > 0) Look.There(read.size) else Look.Missing(MediaFailure.Broken)
+        is MediaRead.Window -> if (read.size > 0) Look.There(read.size).also { compare(file, it.size) } else Look.Missing(MediaFailure.Broken)
         else -> Look.Missing(failureOf(read))
+    }
+
+    /** Two files of one length to the byte count as the same one here; [keptOr] looks closer. */
+    private suspend fun compare(file: ComputerFile, size: Long) = withContext(Dispatchers.IO) {
+        val target = File(folder, nameOf(file))
+        val length = target.length()
+        if (length > 0) kept.compute(target.name) { _, seen -> Kept(seen?.version ?: 0, seen?.checkedAt, outdated = length != size) }
     }
 
     /** The answer for the kept [target], or null when it has to be read again. */
     private suspend fun keptOr(file: ComputerFile, target: File): Answer? {
-        val checkedAt = kept[target.name]?.checkedAt
+        val seen = kept[target.name]
+        val outdated = seen?.outdated == true
         val got = Answer.Got(target, versionOf(target))
-        if (checkedAt != null && nanos() - checkedAt < CHECKED_FOR_NANOS) return got
+        if (seen?.checkedAt != null && !outdated && nanos() - seen.checkedAt < CHECKED_FOR_NANOS) return got
         val length = target.length()
         val tail = minOf(length, TAIL_BYTES.toLong()).toInt()
         return when (val now = window(file, length - tail, tail)) {
@@ -166,7 +175,7 @@ class ComputerFiles(
                 null
             }
             // What it was is better than nothing while the computer is away.
-            MediaRead.Unreachable -> got
+            MediaRead.Unreachable -> got.copy(compared = false).takeUnless { outdated }
             // It is being written again.
             MediaRead.Locked -> Answer.Missing(failureOf(now))
             else -> {

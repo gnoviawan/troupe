@@ -1,6 +1,7 @@
 package dev.usetroupe.android.ui
 
 import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import dev.usetroupe.android.fakes.FakeMediaHost
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
@@ -20,6 +21,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.transformWhile
@@ -36,6 +39,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowMediaMetadataRetriever
+import org.robolectric.shadows.util.DataSource
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -259,6 +264,54 @@ class ReplyMediaLoaderTest {
     }
 
     @Test
+    fun `a picture that was read in between is not left alone at the next lock`() = runTest {
+        host.files[sales.path] = png(40, 20)
+        host.lockedNext += listOf(true, true, false, true, true)
+        val states = loader.follow(sales.address, 1024, works = true).toList()
+        assertEquals("the second look goes on until it is free", 6, host.asked.size)
+        assertEquals(40 to 20, size(states.last()))
+    }
+
+    @Test
+    fun `the copy on the phone is used when the connection goes at the moment it is needed`() = runTest {
+        val picture = png(40, 20).also { host.files[sales.path] = it }
+        untilShown(works = false)
+        val asked = host.asked.size
+        var looks = 0
+        val link = flow { emit(if (looks++ == 0) Reach.Here else Reach.Away) }
+        linked(link).open(sales.address)!!.use { assertArrayEquals(picture, it.stream.readBytes()) }
+        assertEquals(asked, host.asked.size)
+    }
+
+    @Test
+    fun `after a new start the copy shows before the computer is asked`() = runTest {
+        host.files[sales.path] = png(40, 20)
+        untilShown(works = false)
+        val shown = CompletableDeferred<Unit>()
+        val link = flow {
+            shown.await()
+            emit(Reach.Here)
+        }
+        val states = linked(link).follow(sales.address, 1024, works = false).onEach { shown.complete(Unit) }.toList()
+        assertEquals("the same picture is drawn once", listOf(40 to 20), states.map(::size))
+    }
+
+    @Test
+    fun `a copy that could not be compared is compared once there is an answer`() = runTest {
+        host.files[sales.path] = png(40, 20)
+        untilShown(works = false)
+        host.files[sales.path] = png(80, 20)
+        host.away = true
+        var looks = 0
+        // The third look at the connection comes before the second question.
+        val link = flow {
+            if (++looks > 2) host.away = false
+            emit(Reach.Here)
+        }
+        assertEquals(listOf(40 to 20, 80 to 20), linked(link).follow(sales.address, 1024, works = false).toList().map(::size))
+    }
+
+    @Test
     fun `the copy on the phone shows while the file is written again`() = runTest {
         host.files[sales.path] = png(40, 20)
         untilShown(works = false)
@@ -307,6 +360,61 @@ class ReplyMediaLoaderTest {
         val none = ComputerFile("host-a", "/work/alpha/none.mp4")
         assertEquals(MediaFailure.NotFound, loader.videoInfo(none.address)?.failure)
         assertEquals(PlayState.Failed(MediaFailure.NotFound), loader.play(none.address).toList().last())
+    }
+
+    /** Plays [video], so that the phone has its bytes; they say that it takes [ms]. */
+    private suspend fun ReplyMediaLoader.played(video: ComputerFile, ms: Long) {
+        val copy = (play(video.address).toList().last() as PlayState.Ready).source
+        ShadowMediaMetadataRetriever.addMetadata(DataSource.toDataSource(copy), MediaMetadataRetriever.METADATA_KEY_DURATION, ms.toString())
+    }
+
+    @Test
+    fun `a video that was made again is not shown as it was`() = runTest {
+        val run = ComputerFile("host-a", "/work/alpha/run.mp4")
+        host.files[run.path] = ByteArray(1_000)
+        loader.played(run, ms = 5_000)
+        assertEquals(listOf(5_000L), loader.followVideo(run.address, works = false).toList().map { it?.durationMs })
+
+        host.files[run.path] = ByteArray(2_000)
+        val now = loader.followVideo(run.address, works = false).toList()
+        assertEquals("the copy shows until the computer has answered", listOf(5_000L, null), now.map { it?.durationMs })
+        assertEquals(2_000L, now.last()?.sizeBytes)
+        assertEquals("and does not come back", listOf(null), loader.followVideo(run.address, works = false).toList().map { it?.durationMs })
+
+        loader.played(run, ms = 7_000)
+        assertEquals(listOf(7_000L), loader.followVideo(run.address, works = false).toList().map { it?.durationMs })
+    }
+
+    @Test
+    fun `a video that cannot be looked at for a moment is looked at again`() = runTest {
+        val run = ComputerFile("host-a", "/work/alpha/run.mp4")
+        host.files[run.path] = ByteArray(1_000)
+        loader.played(run, ms = 5_000)
+        host.files[run.path] = ByteArray(2_000)
+        host.lockedNext += true
+        val infos = loader.followVideo(run.address, works = false).toList()
+        assertEquals(listOf(5_000L to null, null to 2_000L), infos.map { it?.durationMs to it?.sizeBytes })
+    }
+
+    @Test
+    fun `the copy of a video shows while the computer is away and is compared when it is back`() = runTest {
+        val run = ComputerFile("host-a", "/work/alpha/run.mp4")
+        host.files[run.path] = ByteArray(1_000)
+        val link = MutableStateFlow(Reach.Here)
+        val phone = linked(link)
+        phone.played(run, ms = 5_000)
+        link.value = Reach.Away
+        host.files[run.path] = ByteArray(2_000)
+        val asked = host.asked.size
+        val infos = phone.followVideo(run.address, works = false).onEach {
+            if (it?.durationMs == null) return@onEach
+            assertEquals("nothing is asked of a computer that is away", asked, host.asked.size)
+            link.value = Reach.Here
+        }.toList()
+        assertEquals(listOf(5_000L to null, null to 2_000L), infos.map { it?.durationMs to it?.sizeBytes })
+
+        link.value = Reach.Away
+        assertEquals("the phone knows better by now", MediaFailure.Away, phone.followVideo(run.address, works = false).first()?.failure)
     }
 
     @Test

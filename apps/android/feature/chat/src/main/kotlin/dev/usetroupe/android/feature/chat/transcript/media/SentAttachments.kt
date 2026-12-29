@@ -195,23 +195,27 @@ private fun VisualTile(attachment: SentAttachment, lone: Boolean, place: String?
     val item = remember(attachment) { attachment.mediaItem() } ?: return
     val video = item.kind == ReplyMediaKind.Video
     val image = if (video) null else rememberMediaImage(item.url, if (lone) TILE_IMAGE_PX else SMALL_TILE_PX)
-    val bitmap = if (video) rememberVideoInfo(item.url)?.poster else (image as? MediaImageState.Ready)?.bitmap
-    val away = image is MediaImageState.Failed && image.isAway
-    if (image is MediaImageState.Failed && !away) return FileCard(attachment.name, "image/*", onClick = null, onLongPress = null)
+    val clip = if (video) rememberVideoInfo(item.url) else null
+    val bitmap = clip?.poster ?: (image as? MediaImageState.Ready)?.bitmap
+    val failure = clip?.failure ?: (image as? MediaImageState.Failed)?.why
+    val away = failure == MediaFailure.Away
+    if (!video && failure != null && !away) return FileCard(attachment.name, "image/*", onClick = null, onLongPress = null)
+    val label = if (away) mediaFailureText(attachment.name, MediaFailure.Away, plays = video) else if (video) "Video: ${attachment.name}" else attachment.name
     Box(
         (if (lone) Modifier.widthIn(max = LoneWidth).fillMaxWidth().aspectRatio(rememberAspect(item.url, bitmap)) else Modifier.size(TileSize))
             .clip(TileShape)
             .background(TroupeTheme.colors.muted)
             .opens(if (video) "Open video" else "Open image", Role.Image, onClick, onLongPress)
-            .semantics { contentDescription = listOfNotNull(if (video) "Video: ${attachment.name}" else if (away) mediaFailureText(attachment.name, MediaFailure.Away) else attachment.name, place).joinToString(", ") },
+            .semantics { contentDescription = listOfNotNull(label, place).joinToString(", ") },
         contentAlignment = Alignment.Center,
     ) {
         when {
             bitmap != null -> Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            away && lone -> MediaFailedWords(attachment.name, MediaFailure.Away)
+            away && lone -> MediaFailedWords(attachment.name, MediaFailure.Away, plays = video)
+            away -> AwayGlyph()
             !video -> Icon(TroupeIcons.ImageIcon, contentDescription = null, tint = TroupeTheme.colors.mutedForeground, modifier = Modifier.size(20.dp))
         }
-        if (video) PlayDisc()
+        if (video && !away) PlayDisc()
     }
 }
 
