@@ -427,6 +427,51 @@ async fn a_link_that_was_seen_stays_seen_after_a_restart() {
     assert_eq!(other.work.parts[0].found, Some(CrewWorkFound::Unchecked));
 }
 
+/// A sub-agent reports, or teammates answer, while the person has not said yet
+/// how it goes on.
+#[tokio::test]
+async fn what_comes_in_while_a_job_stands_still_changes_its_card() {
+    let mut crew = Crew::new();
+    crew.asks("t1", ASKED);
+    crew.call(call(Some(WORDS))).unwrap();
+    crew.ends("t1", true);
+    crew.round("round-1");
+    let asks = UntilDone {
+        next: Wish::AskUser,
+        ..call(None)
+    };
+    crew.call(asks).unwrap();
+    assert!(crew.ends("round-1", false).is_asking());
+
+    let more = || UntilDone {
+        parts: vec![part("Gayo", true, None), part("Bener", true, None)],
+        ..call(None)
+    };
+    crew.starts(&format!("{WAKE_TURN_PREFIX}1"));
+    let told = crew.call(more()).unwrap().work;
+    assert!(told.is_asking() && told.wish.is_none());
+    assert_eq!(told.parts.len(), 2);
+
+    let engine = Arc::clone(&crew.host.engine);
+    let ana = || target(&crew.host.crew.state(), "ana").unwrap();
+    let round = engine
+        .store
+        .open_own_turn(ana(), &own(), "round-1", 3, 1)
+        .unwrap();
+    let answers = NewTurn::after(&round, ana(), 0, 3);
+    let answers = engine.store.queue(&answers, 1).unwrap();
+    crew.starts(&chat_turn_id(&answers.id));
+    crew.call(call(None)).unwrap();
+    let work = crew.work();
+    assert_eq!((work.id, work.state), (told.id, CrewWorkState::Halted));
+    assert_eq!(work.parts.iter().filter(|part| part.done).count(), 1);
+
+    // A routine has nothing to do with it.
+    crew.starts("routine-1");
+    let offered = crew.call(call(None)).unwrap_err();
+    assert_eq!(offered.code(), "one_at_a_time");
+}
+
 /// Each part comes back to the member in one line of a block of the host.
 #[tokio::test]
 async fn a_text_of_the_member_never_looks_like_a_block_of_the_host() {

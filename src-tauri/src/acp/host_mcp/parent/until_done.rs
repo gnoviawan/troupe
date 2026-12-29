@@ -21,6 +21,8 @@ const ASKS: &str = "Ask it in your reply. The job stands still until the user an
 const CANNOT: &str = "Say in your reply what is in the way. The job stands still until the user \
                       lets you go on.";
 const LATER: &str = "Finish your reply now. Troupe has you look again later.";
+const STANDS_STILL: &str = "Your list is kept. Finish your reply. The job stands still until the \
+                            user answers or lets you go on.";
 const STOPPED: &str = "The job is stopped. Finish your reply.";
 const NOT_SAID: &str = "The words in user_said are not in the user's message, so they count for \
                         nothing.";
@@ -114,6 +116,7 @@ fn reply(answered: &Answered) -> FrameReply {
         (_, Some(Wish::AskUser)) => ASKS,
         (_, Some(Wish::Cannot)) => CANNOT,
         (_, Some(Wish::Wait)) => LATER,
+        (CrewWorkState::Halted, None) => STANDS_STILL,
         _ => GOES_ON,
     };
     let notes = [
