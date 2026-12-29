@@ -73,8 +73,9 @@ fun chatPlace(project: String, branch: String?): String =
     listOfNotNull(project, branch?.takeIf { it.isNotBlank() }).joinToString(" \u00B7 ")
 
 /**
- * The chat's app bar: back, how many other chats wait for the user, the title over its second line,
- * and the dots that open the chat's menu. A tap on the count goes to the next of them. The second
+ * The chat's app bar: back, the title over its second line, how many other chats wait for the user,
+ * and the dots that open the chat's menu. A tap on the count goes to the next of them. It comes while
+ * the user reads, so it stands after the title and pushes nothing. The second
  * line is the agent's logo, then `project · branch`, then [status].
  * The caller applies the status bar inset.
  */
@@ -134,7 +135,6 @@ fun ChatHeaderBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         HeaderAction(TroupeIcons.ArrowLeft, "Back", onBack, Modifier.mirrorInRtl())
-        if (waiting > 0) Waiting(waiting, onWaiting)
         Column(Modifier.weight(1f).padding(end = if (trailing == null) 18.dp else 4.dp)) {
             FadingLine(
                 text = title,
@@ -155,35 +155,37 @@ fun ChatHeaderBar(
                 status?.let { HeaderStatus(it) }
             }
         }
+        if (waiting > 0) Waiting(waiting, onWaiting)
         trailing?.invoke()
     }
 }
 
-/** It stands in the back button's empty edge, so the title loses 24dp to it and not 30. */
 @Composable
 private fun Waiting(count: Int, onClick: () -> Unit) {
     Box(
         Modifier
-            .layout { measurable, constraints ->
-                val body = measurable.measure(constraints)
-                val back = 6.dp.roundToPx()
-                layout(body.width - back, body.height) { body.placeRelative(-back, 0) }
-            }
             .heightIn(min = TroupeTouch.Floor)
-            .widthIn(min = 30.dp)
+            .widthIn(min = 36.dp)
             .clickable(interactionSource = null, indication = null, role = Role.Button, onClickLabel = "Open the next one", onClick = onClick)
             .clearAndSetSemantics { contentDescription = "$count more waiting" },
-        contentAlignment = Alignment.CenterStart,
+        contentAlignment = Alignment.Center,
     ) {
-        CountBadge(count, Modifier.padding(end = 10.dp))
+        CountBadge(count, Modifier)
     }
+}
+
+/** The pill is higher than the line it stands in, and does not push the title up. */
+private val NoHigherThanTheLine = Modifier.layout { measurable, constraints ->
+    val pill = measurable.measure(constraints)
+    val height = minOf(pill.height, HeaderText.subtitle.lineHeight.roundToPx())
+    layout(pill.width, height) { pill.placeRelative(0, (height - pill.height) / 2) }
 }
 
 @Composable
 private fun HeaderStatus(status: ChatHeaderStatus) {
     val colors = TroupeTheme.colors
     if (status == ChatHeaderStatus.NeedsYou) {
-        NeedsYouPill(status.label)
+        NeedsYouPill(status.label, NoHigherThanTheLine)
         return
     }
     Text("\u00B7", style = HeaderText.subtitle, color = colors.mutedForeground)

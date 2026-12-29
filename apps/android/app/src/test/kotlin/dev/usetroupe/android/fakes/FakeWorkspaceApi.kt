@@ -21,6 +21,7 @@ import dev.usetroupe.android.core.data.workspace.WorkspaceApi
 import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.WritePrecondition
+import kotlinx.coroutines.CompletableDeferred
 
 /**
  * An in-memory host checkout: files under [root], one git repository at [root] whose HEAD is the
@@ -256,7 +257,11 @@ class FakeWorkspaceApi(
         return WorkspaceResult.Ok(Unit)
     }
 
+    /** While it is set and open, the computer takes its time to say the branch. */
+    var branchGate: CompletableDeferred<Unit>? = null
+
     override suspend fun commitContext(cwd: String): WorkspaceResult<GitCommitContext> {
+        branchGate?.await()
         (readFailure ?: notRepo())?.let { return it }
         return WorkspaceResult.Ok(GitCommitContext(branch, hasUpstream, ahead = commits.size - 1 - pushed, behind = behind, stagedCount = index.size, hasHead = true))
     }

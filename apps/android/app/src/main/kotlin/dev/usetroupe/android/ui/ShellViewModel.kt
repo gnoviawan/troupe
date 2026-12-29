@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -150,6 +151,9 @@ class ShellViewModel(
     /** What [HomeViewModel] learns of chats that failed: they count on the Chats tab. */
     val failures = KnownFailures()
 
+    /** Also for [HomeViewModel]. */
+    val seen = SeenComputers(lastPlace)
+
     private val data: Flow<WorkspaceData?> = sessions.workspace.flatMapLatest { workspace ->
         if (workspace == null) {
             flowOf(null)
@@ -240,8 +244,8 @@ class ShellViewModel(
             }
         }
 
-    val state: StateFlow<ShellUiState> = combine(base, ticks) { ui, _ ->
-        ui.copy(nowMs = clock())
+    val state: StateFlow<ShellUiState> = combine(base, ticks, seen.all) { ui, _, known ->
+        ui.copy(nowMs = clock(), mostProjects = ui.hosts.maxOfOrNull { known[it.id]?.projects ?: 0 } ?: 0)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShellUiState())
 
     private val asked = MutableStateFlow(SearchUi())
@@ -290,6 +294,13 @@ class ShellViewModel(
         viewModelScope.launch {
             val saved = lastPlace.homeView()
             HomeView.entries.firstOrNull { it.name == saved }?.let { view -> presentation.update { it.copy(homeView = view) } }
+        }
+        viewModelScope.launch { hosts.hosts.filterNotNull().collect { saved -> seen.keepOnly(saved.mapTo(HashSet()) { it.hostId }) } }
+        viewModelScope.launch {
+            sessions.workspace.filterNotNull().collectLatest { ws ->
+                ws.projects.filter { it.loaded }.map { all -> all.projects.count { !it.archived } }
+                    .collect { count -> seen.learn(ws.hostId) { it.copy(projects = count) } }
+            }
         }
         // Another computer: what is open belongs to the one before.
         viewModelScope.launch {

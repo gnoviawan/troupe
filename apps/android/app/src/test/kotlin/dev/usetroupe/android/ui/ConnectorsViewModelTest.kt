@@ -166,6 +166,17 @@ class ConnectorsViewModelTest {
     }
 
     @Test
+    fun aComputerThatWasNotAskedYetSaysCheckingFromTheStart() = runTest(main.dispatcher) {
+        host.tells.value = null
+        watch()
+        assertEquals(listOf("Checking", "Checking", null), state?.rows?.map { it.status?.words })
+
+        host.tells.value = false
+        runCurrent()
+        assertTrue(state!!.rows.all { it.status == null })
+    }
+
+    @Test
     fun aConnectorTheAgentCannotReachNamesTheAgent() = runTest(main.dispatcher) {
         host.capabilities.value = AgentCapabilities(mcpCapabilities = McpCapabilities(http = false))
         watch()
