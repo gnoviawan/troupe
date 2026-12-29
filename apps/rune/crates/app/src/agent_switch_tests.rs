@@ -702,9 +702,17 @@ fn the_files_go_when_the_new_chat_is_over_before_the_switch_is() {
         } else {
             rt.state.session.chat.acp.sessions.get_mut("chat-2").expect("the new chat").status = model::acp::types::SessionStatus::Closed;
         }
+        // A message that waits in the new chat has a file too, and the queue outlives a close.
+        let waiting = crate::composer_attach::write_temp(b"y", "waiting").expect("a file");
+        let link = json!({ "id": "q1", "blocks": [{ "type": "resource_link", "uri": ui::composer::file_url(&waiting) }] });
+        rt.state.session.chat.acp.prompt_queues.insert("chat-2".into(), vec![serde_json::from_value(link).expect("a queued message")]);
+        rt.state.session.composer.attach.session_temps.entry("chat-2".into()).or_default().insert(waiting.clone());
         rt.state.switch_send_arrived(CHAT, "chat-2");
         assert!(!path.exists(), "deleted {deleted}");
-        assert!(rt.state.session.composer.attach.session_temps.get("chat-2").is_none());
+        let left = rt.state.session.composer.attach.session_temps.get("chat-2").cloned().unwrap_or_default();
+        assert_eq!(left.into_iter().collect::<Vec<_>>(), [waiting.clone()], "deleted {deleted}");
+        assert!(std::path::Path::new(&waiting).exists());
+        let _ = std::fs::remove_file(waiting);
     }
 }
 

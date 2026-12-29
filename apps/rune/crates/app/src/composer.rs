@@ -1097,7 +1097,9 @@ impl State {
         let over = acp.sessions.get(to).map_or(chats.get(to).is_none(), |s| s.status == model::acp::types::SessionStatus::Closed);
         if over {
             log::info!("[composer] the new chat is closed already; its message's files go");
-            self.delete_session_temps(to, false, &[]);
+            // Its queue outlives a close, with the files that link it.
+            let queued = self.session.chat.acp.queued_file_uris(to);
+            self.delete_session_temps(to, false, &queued);
         }
         if !self.session.composer.saved.mounted.contains(&host) {
             self.composer_unmount_seeded(&host);

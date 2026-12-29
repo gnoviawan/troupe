@@ -127,6 +127,15 @@ fn an_open_step_stays_open_when_it_gets_an_id_and_when_its_text_changes_after() 
     r.note_plan("s", Some(&[a("A, but better"), b()]));
     assert!(r.is_plan_entry_open("s", "id:x"));
 
+    // The agent gives two steps the same id.
+    let mut r = Reader::default();
+    r.note_plan("s", Some(&plan(&[("A", "pending"), ("B", "pending")])));
+    r.toggle_plan_entry("s", "content:A");
+    let list = [entry(serde_json::json!({ "id": "x", "content": "B", "status": "pending" })), a("A")];
+    r.note_plan("s", Some(&list));
+    let open: Vec<bool> = crate::chat::plan::entry_ids(&list).iter().map(|name| r.is_plan_entry_open("s", name)).collect();
+    assert_eq!(open, [false, true]);
+
     // Two steps with one text: nobody can say which of them was open.
     let mut r = Reader::default();
     r.note_plan("s", Some(&plan(&[("A", "pending"), ("B", "pending")])));
