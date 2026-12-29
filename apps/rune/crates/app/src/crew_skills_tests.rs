@@ -57,8 +57,9 @@ fn every_row_says_what_a_person_has_to_know_of_it() {
         assert!(says(&rt, "Only for Board team"));
         assert!(tells(&rt, "Not used since"));
         assert!(says(&rt, "Its file was changed on your computer"));
-        assert!(says(&rt, "Bima suggests this skill"));
+        assert!(says(&rt, "Bima suggests this skill. There is an address in it that you never wrote."));
         assert!(!tells(&rt, "skills/monthly-invoices"), "the folder is for Detailed");
+        assert!(says(&rt, "Bima wants to change this skill. It changes or takes out a line of yours."));
         for key in ["crew-skill-check-stock", "crew-skill-check-tax", "crew-skill-offer-check-offer-2", "crew-skill-switch-invoices"] {
             assert!(present(&rt, key), "{key}");
         }
@@ -154,6 +155,7 @@ fn a_device_that_may_only_look_reads_and_moves_nothing() {
     let mut rt = drawn(crew::about_skills_view_only_scene, DESKTOP);
     assert!(says(&rt, "Monthly invoices") && !present(&rt, "crew-skill-teach"));
     assert!(!present(&rt, "crew-skill-check-stock") && !present(&rt, "crew-skill-offer-check-offer-2"));
+    assert!(tells(&rt, "Bima wants to change this skill.") && says(&rt, "Its file was changed on your computer"));
     assert!(disabled(&rt, "crew-skill-switch-invoices") && disabled(&rt, "crew-skill-learns-switch"));
     tap(&mut rt, "crew-skill-switch-invoices");
     assert!(calls(&rt.state, SET).is_empty());

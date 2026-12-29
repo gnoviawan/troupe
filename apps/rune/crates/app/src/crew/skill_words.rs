@@ -1,6 +1,8 @@
-//! What the list and the sheet say about a skill: who made it and when, and whether it was used.
+//! What the list and the sheet say about a skill: who made it and when, whether it was used, and why it
+//! waits for the person.
 
-use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewPlace, CrewSkill};
+use model::crew_skills::MAX_ON;
+use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewPlace, CrewSkill, CrewSkillOffer, CrewSkillWhy};
 
 use super::local_time;
 use crate::State;
@@ -25,6 +27,48 @@ pub(super) fn under(s: &State, skill: &CrewSkill, whole: bool, now: i64) -> Stri
     parts.extend(use_words(skill, whole, now));
     parts.extend(whole.then(|| skill.path.clone()));
     first_big(&parts.join(" \u{b7} "))
+}
+
+/// Why a skill has "Check it" in the place of its switch, a line for each reason.
+pub(super) fn waits(s: &State, member: &str, skill: &CrewSkill, offer: Option<&CrewSkillOffer>) -> Vec<String> {
+    let file = skill.file_changed.then(|| "Its file was changed on your computer".to_owned());
+    offer.map(|offer| offered(s, member, offer)).into_iter().chain(file).collect()
+}
+
+/// What a teammate wants, and why it is not done yet: "Bima wants to change this skill. It changes or
+/// takes out a line of yours."
+pub(super) fn offered(s: &State, member: &str, offer: &CrewSkillOffer) -> String {
+    let does = if offer.skill_id.is_some() { "wants to change this skill" } else { "suggests this skill" };
+    let does = format!("{} {does}", s.crew_name(member));
+    let mut why = why_asked(s, member, offer);
+    if offer.why == CrewSkillWhy::NewAddress {
+        why.push("There is an address in it that you never wrote.".to_owned());
+    }
+    if why.is_empty() { does } else { format!("{does}. {}", why.join(" ")) }
+}
+
+/// Why the person is asked first. The sheet has more to say about an address nobody wrote, so that one
+/// is not here.
+pub(super) fn why_asked(s: &State, member: &str, offer: &CrewSkillOffer) -> Vec<String> {
+    let name = s.crew_name(member);
+    let own = offer.because.is_none() || offer.why == CrewSkillWhy::OwnIdea;
+    let why = match offer.why {
+        CrewSkillWhy::YourLine => Some("It changes or takes out a line of yours.".to_owned()),
+        CrewSkillWhy::PrivateGroup => Some(format!("It comes from a group that keeps to itself, and {name} uses this skill elsewhere too.")),
+        CrewSkillWhy::AfterUndo => Some("You took back or turned down something like it before.".to_owned()),
+        CrewSkillWhy::SecondToday => Some("It is the second new skill from one chat in a day.".to_owned()),
+        // The first two are said below, for as long as they are so.
+        CrewSkillWhy::OwnIdea | CrewSkillWhy::TooManyOn | CrewSkillWhy::NewAddress | CrewSkillWhy::Unknown => None,
+    };
+    // Whatever the reason was then, a new one cannot be kept while so many are on.
+    let full = offer.skill_id.is_none() && follows_enough(s, member);
+    let full = full.then(|| format!("{name} follows {MAX_ON} skills already. Switch one off before you keep it."));
+    own.then(|| format!("It is {name}'s own idea.")).into_iter().chain(why).chain(full).collect()
+}
+
+/// Whether a teammate follows as many skills as is possible at a time.
+pub(super) fn follows_enough(s: &State, member: &str) -> bool {
+    s.crew_ui.skills.list.list(member).iter().filter(|skill| skill.on).count() >= MAX_ON
 }
 
 /// Whether a skill was used, once in one line.

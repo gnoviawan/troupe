@@ -279,8 +279,7 @@ impl State {
             return;
         }
         let (member, skill) = of;
-        let full = self.crew_ui.skills.list.list(member).iter().filter(|skill| skill.on).count() >= MAX_ON;
-        if on && skill.is_some() && full {
+        if on && skill.is_some() && super::skill_words::follows_enough(self, member) {
             let words = self.skill_refusal(member, CrewSkillRefusal::TooManyOn);
             self.crew_ui.skill_work.faults.insert(of.clone(), words);
             return;

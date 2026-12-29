@@ -150,6 +150,8 @@ impl Page<'_> {
     fn offered(&self, offer: &CrewSkillOffer) -> El {
         let mut out = part(self.t, "crew-skill-offer").children(self.origin(&offer.id, &offer.from));
         out = out.children(self.because(offer.because.as_deref()));
+        let why = skill_words::why_asked(self.s, &self.m.id, offer).into_iter().enumerate();
+        out = out.children(why.map(|(n, why)| self.quiet(why).key(format!("crew-skill-why-{n}"))).collect::<Vec<_>>());
         if offer.skill_id.is_some() {
             let said = |words: String| text(words).font(words_of(self.touch)).color(self.t.colors.foreground).wrap_anywhere();
             out = match (offer.removed.as_slice(), offer.added.as_slice()) {

@@ -43,7 +43,7 @@ pub(super) fn section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: 
             // A change that a teammate suggests waits on the row of its skill.
             let new = list.waiting(&m.id).filter(|offer| offer.skill_id.as_deref().is_none_or(|id| shown.iter().all(|skill| skill.id != id)));
             rows.extend(shown.iter().map(|skill| skill_row(s, t, m, skill, locked, phone)));
-            rows.extend(new.map(|offer| offer_row(t, m, offer, locked, phone)));
+            rows.extend(new.map(|offer| offer_row(s, t, m, offer, locked, phone)));
             if rows.is_empty() {
                 let none = if locked {
                     "No skills yet.".to_owned()
@@ -89,6 +89,9 @@ fn skill_row(s: &State, t: &'static Tokens, m: &CrewMemberView, skill: &CrewSkil
     let of = (m.id.clone(), Some(skill.id.clone()));
     // Code has the line of Detailed: who works there wants to know where it comes from.
     let whole = s.crew.detailed || s.crew.mode == WorkspaceMode::Code;
+    let offer = s.crew_ui.skills.list.waiting(&m.id).find(|offer| offer.skill_id.as_deref() == Some(skill.id.as_str()));
+    let waits = skill_words::waits(s, &m.id, skill, offer).into_iter().enumerate();
+    let waits = waits.map(|(n, why)| detail(t, &why, phone).key(format!("waits-{n}")));
     let meta = skill_words::under(s, skill, whole, crate::ids::now_ms() as i64);
     let fault = work.fault(&of).map(|why| detail(t, why, phone).role("alert").color(t.colors.destructive).max_lines(4));
     let said = col()
@@ -98,9 +101,9 @@ fn skill_row(s: &State, t: &'static Tokens, m: &CrewMemberView, skill: &CrewSkil
         .gap(2.0)
         .child(title(t, &skill.name, phone))
         .child(detail(t, &when_line(&skill.when), phone))
+        .children(waits.collect::<Vec<_>>())
         .children((!meta.is_empty()).then(|| detail(t, &meta, phone).key("meta")))
         .children(fault);
-    let offer = s.crew_ui.skills.list.waiting(&m.id).find(|offer| offer.skill_id.as_deref() == Some(skill.id.as_str()));
     let (member, id) = (m.id.clone(), skill.id.clone());
     let check = |press: Box<dyn Fn(&mut State)>| button(t, format!("crew-skill-check-{}", skill.id), "Check it", phone, false, press);
     let end = match offer {
@@ -125,12 +128,12 @@ fn toggle(t: &'static Tokens, key: String, label: &str, on: bool, locked: bool, 
 }
 
 /// A skill that a teammate would like to have.
-fn offer_row(t: &'static Tokens, m: &CrewMemberView, offer: &CrewSkillOffer, locked: bool, phone: bool) -> El {
+fn offer_row(s: &State, t: &'static Tokens, m: &CrewMemberView, offer: &CrewSkillOffer, locked: bool, phone: bool) -> El {
     let open = {
         let (member, id) = (m.id.clone(), offer.id.clone());
         move |s: &mut State| s.open_skill_offer(&member, &id)
     };
-    let said = words(t, &offer.text.name, &when_line(&offer.text.when), phone).child(detail(t, &format!("{} suggests this skill", m.name), phone).key("meta"));
+    let said = words(t, &offer.text.name, &when_line(&offer.text.when), phone).child(detail(t, &skill_words::offered(s, &m.id, offer), phone).key("meta"));
     let out = shell(format!("crew-skill-offer-{}", offer.id), phone).child(glyph(t)).child(said);
     let check = (!locked).then(|| button(t, format!("crew-skill-offer-check-{}", offer.id), "Check it", phone, false, open.clone()));
     opens(t, out.children(check), &format!("Open {}", offer.text.name), open)

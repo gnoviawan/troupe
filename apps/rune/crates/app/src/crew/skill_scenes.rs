@@ -243,6 +243,20 @@ pub fn sheet_offer_scene(s: &mut State) {
     s.open_skill_offer("bima", "offer-2");
 }
 
+/// `--scene crew-skill-sheet-offer-full`: a skill that Bima thought of, while Bima follows as many as
+/// is possible.
+pub fn sheet_offer_full_scene(s: &mut State) {
+    bima(s);
+    let on: Vec<Value> = (1..=20).map(|n| skill(&format!("shelf-{n}"), &format!("Count shelf {n}"), "It is Friday afternoon", &json!({}))).collect();
+    let words = json!({
+        "name": "Thank a new cafe", "when": "A cafe orders for the first time",
+        "steps": [line("Write a short mail in their own language.", "member")], "lookOut": [],
+    });
+    let own = json!({"skillId": null, "text": words, "added": [], "removed": [], "because": null, "why": "tooManyOn"});
+    told(s, &on, &[offer("offer-3", &own)]);
+    s.open_skill_offer("bima", "offer-3");
+}
+
 /// `--scene crew-skill-sheet-change`: a change of a line that is the person's.
 pub fn sheet_change_scene(s: &mut State) {
     list_scene(s);

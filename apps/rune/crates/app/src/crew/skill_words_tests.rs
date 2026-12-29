@@ -1,10 +1,10 @@
 use serde_json::{Value, json};
-use troupe_protocol::ws::CrewSkill;
+use troupe_protocol::ws::{CrewSkill, CrewSkillOffer};
 
-use super::{first_big, under, used};
+use super::{first_big, offered, under, used, waits, why_asked};
 use crate::State;
 use crate::crew::local_time::day_and_year;
-use crate::crew::{about_skills_scene, skill_row};
+use crate::crew::{about_skills_scene, skill_offer, skill_row};
 use crate::crew_groups_tests::live;
 
 const DAY: i64 = 86_400_000;
@@ -89,4 +89,58 @@ fn the_list_of_last_uses_changes_nothing_in_the_row() {
     let filled = line(json!([{"skillId": "prices", "name": "New price list", "from": from}]));
     assert_eq!(filled, line(json!([])));
     assert!(filled.contains("used once"));
+}
+
+fn asks(fields: &Value) -> CrewSkillOffer {
+    serde_json::from_value(skill_offer("offer-9", fields)).expect("a suggestion")
+}
+
+#[test]
+fn every_reason_to_ask_is_said_in_words() {
+    let s = live(about_skills_scene);
+    for (why, words) in [
+        ("yourLine", "It changes or takes out a line of yours."),
+        ("privateGroup", "It comes from a group that keeps to itself, and Bima uses this skill elsewhere too."),
+        ("afterUndo", "You took back or turned down something like it before."),
+        ("secondToday", "It is the second new skill from one chat in a day."),
+        ("newAddress", "There is an address in it that you never wrote."),
+        ("ownIdea", "It is Bima's own idea."),
+    ] {
+        assert_eq!(offered(&s, "bima", &asks(&json!({"why": why}))), format!("Bima wants to change this skill. {words}"));
+    }
+    // A word of a newer host has none here, and it is no reason to show it bare.
+    for why in ["tooManyOn", "somethingNew"] {
+        assert_eq!(offered(&s, "bima", &asks(&json!({"why": why}))), "Bima wants to change this skill");
+    }
+}
+
+#[test]
+fn a_suggestion_without_the_words_of_the_person_is_the_teammates_own_idea() {
+    let s = live(about_skills_scene);
+    let own = asks(&json!({"because": null, "why": "yourLine"}));
+    assert_eq!(why_asked(&s, "bima", &own), ["It is Bima's own idea.", "It changes or takes out a line of yours."]);
+}
+
+#[test]
+fn a_new_skill_that_finds_no_room_says_so_while_there_is_none() {
+    let mut s = live(about_skills_scene);
+    let new = asks(&json!({"skillId": null, "why": "tooManyOn"}));
+    let say = |s: &mut State, on: usize| {
+        let skills: Vec<Value> = (0..20).map(|n| skill_row(&format!("s{n}"), &format!("Skill {n}"), "It rains", &json!({"on": n < on}))).collect();
+        s.crew_skills_watched(&crate::crew::skill_frame(&skills, &[]));
+        why_asked(s, "bima", &new)
+    };
+    assert_eq!(say(&mut s, 20), ["Bima follows 20 skills already. Switch one off before you keep it."]);
+    assert!(say(&mut s, 19).is_empty());
+}
+
+#[test]
+fn a_skill_that_waits_for_two_reasons_says_both() {
+    let s = live(about_skills_scene);
+    let changed = skill(NEW, 0, None, &json!({"fileChanged": true}));
+    let file = "Its file was changed on your computer";
+    assert_eq!(waits(&s, "bima", &changed, None), [file]);
+    let both = waits(&s, "bima", &changed, Some(&asks(&json!({"why": "ownIdea"}))));
+    assert_eq!(both, ["Bima wants to change this skill. It is Bima's own idea.", file]);
+    assert!(waits(&s, "bima", &skill(NEW, 0, None, &json!({})), None).is_empty());
 }

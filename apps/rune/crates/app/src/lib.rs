@@ -2022,6 +2022,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-skill-sheet-light", crew::skill_sheet_light_scene),
             ("crew-skill-sheet-new", crew::skill_sheet_new_scene),
             ("crew-skill-sheet-offer", crew::skill_sheet_offer_scene),
+            ("crew-skill-sheet-offer-full", crew::skill_sheet_offer_full_scene),
             ("crew-skill-sheet-versions", crew::skill_sheet_versions_scene),
             ("crew-skill-sheet-view-only", crew::skill_sheet_view_only_scene),
             ("crew-chat-routine-offer", crew::chat_routine_offer_scene),
