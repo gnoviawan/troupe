@@ -9,6 +9,7 @@ use super::one::{mark_of_all, name, One};
 use super::Kind;
 use crate::crew::private::Groups;
 use crate::crew::remembered::Hire;
+use crate::crew::rooms::files::clean_name;
 use crate::path_validation::strip_verbatim_prefix;
 
 /// A row for many files keeps the first ones.
@@ -143,7 +144,7 @@ impl Record {
                 ..row
             },
             What::Folder { below, state, many } => CrewMadeFile {
-                name: name(below),
+                name: clean_name(&name(below)),
                 kind: Kind::Folder,
                 state: *state,
                 ..many.fill(row)

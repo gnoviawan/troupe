@@ -67,6 +67,15 @@ fn who_makes_much_leaves_the_rows_of_the_others() {
     assert_eq!(sent(&CrewStore::open(dir.path())).files, made.files);
 }
 
+/// Read from the right, `offer[mark]fdp.exe` looks like a PDF.
+#[test]
+fn a_name_has_no_marks_that_nobody_sees() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    rows(&store, "bima", 1, "June/offer\u{202e}fdp.exe");
+    assert_eq!(sent(&store).files[0].name, "offerfdp.exe");
+}
+
 #[test]
 fn a_watcher_gets_the_newest_rows_and_some_of_each_member() {
     let dir = tempfile::tempdir().unwrap();

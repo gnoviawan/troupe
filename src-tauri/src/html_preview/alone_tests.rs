@@ -351,13 +351,13 @@ async fn nobody_gets_a_link_without_signing_in() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_name_writes_nothing_into_the_frame() {
-    let name = "a\"><img src=x onerror=1>.html";
+    let name = "a&b\u{202e}\"><img src=x onerror=1>.html";
     let (_, row) = made("alone-name", name, PAGE.as_bytes());
     let frame = get(&link(&row).await, &[]).await;
+    let shown = "a&amp;b___img src=x onerror=1_.html";
+    assert_eq!(row.name, "a&b___img src=x onerror=1_.html");
+    assert!(frame.text().contains(&format!("<title>{shown}</title>")));
     assert!(!frame.text().contains("<img"));
-    assert!(frame
-        .text()
-        .contains("a&quot;&gt;&lt;img src=x onerror=1&gt;.html"));
 }
 
 fn page(until: Instant) -> Page {

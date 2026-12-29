@@ -152,7 +152,7 @@ impl Record {
             count => format!("{count} {more}files"),
         };
         match &self.what {
-            What::File { file, .. } => clean_name(&file.name()),
+            What::File { file, .. } => file.name(),
             What::Folder { below, many, .. } => {
                 format!("{} in {}", files(many.count, ""), clean_name(&name(below)))
             }

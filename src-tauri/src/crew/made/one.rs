@@ -14,6 +14,7 @@ use troupe_protocol::ws::CrewMadeState;
 use super::{look, told, Kind, Stamped, Told, HEAD_BYTES};
 use crate::browser_automation::engine::files::opened_path;
 use crate::crew::home::{open_regular, LET_GO_DIR};
+use crate::crew::rooms::files::clean_name;
 use crate::crew::store::now_ms;
 
 /// The mark of a file up to this size is made of its bytes, that of a larger one
@@ -192,8 +193,10 @@ impl One {
         Path::new(&self.at).is_absolute()
     }
 
+    /// What it is called, without marks nobody sees: one of them can make the
+    /// name of a program read like that of a PDF.
     pub fn name(&self) -> String {
-        name(&self.at)
+        clean_name(&name(&self.at))
     }
 
     /// Looks at the file again.
