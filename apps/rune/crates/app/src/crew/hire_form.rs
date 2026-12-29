@@ -72,6 +72,8 @@ pub struct Editor {
     pub(crate) works: super::hire_works::HireWorks,
     /// The id of a hire on its way. It stays after a lost link: the hire may have landed.
     pub sent: Option<String>,
+    /// The crew was read after the link closed on `sent`, and they are not in it.
+    pub not_there: bool,
     pub error: Option<String>,
     /// The free id the host offered for a name somebody had before. It is tried once.
     pub suggestion: Option<String>,
@@ -112,7 +114,26 @@ impl Editor {
     /// The link closed under the form. A save on its way may have landed.
     pub(crate) fn link_lost(&mut self) {
         if std::mem::take(&mut self.saving) {
-            self.error = Some(format!("{UNFINISHED}. {UNFINISHED_DETAIL}"));
+            let name = self.name.text.trim();
+            self.error = Some(if self.id.is_none() {
+                format!("The connection dropped. If {name} is in your crew, the hire worked.")
+            } else {
+                format!("{UNFINISHED}. {UNFINISHED_DETAIL}")
+            });
+        }
+    }
+
+    /// Nobody knows whether this hire landed.
+    pub(super) fn may_be_hired(&self) -> bool {
+        self.sent.is_some() && !self.not_there
+    }
+
+    /// The crew was read, and the hire the link closed on is not in it. Pressing again is safe: the
+    /// host writes the same teammate over itself when the first one lands late after all.
+    pub(super) fn did_not_land(&mut self) {
+        if self.id.is_none() && !self.saving && self.may_be_hired() {
+            self.not_there = true;
+            self.error = Some(format!("The connection dropped before {} was hired.", self.name.text.trim()));
         }
     }
 
