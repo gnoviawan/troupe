@@ -150,7 +150,9 @@ fn a_picture_that_takes_long_says_so_after_a_moment_and_moves_nothing() {
             hear(s, &json!([file("weekend", "ready")]));
             came(s, "perm-mia", "weekend", SHELF);
         });
-        assert!(!says(&rt, COMING) && present(&rt, SHOWN));
+        look(&mut rt);
+        assert!(!says(&rt, COMING), "still on its way at {size:?}");
+        assert!(present(&rt, SHOWN), "not there at {size:?}");
     }
 }
 

@@ -517,7 +517,7 @@ fn on_the_narrowest_phone_the_ending_of_the_name_and_the_buttons_are_in_sight() 
     crew::viewer_scenes::coming_scene(&mut s);
     let rt = runtime_with(s, (320.0, 640.0));
     let all = rt.elements();
-    let ending = all.iter().find(|e| !e.exiting && e.text.as_deref() == Some("412.pdf")).expect("the ending");
+    let ending = all.iter().find(|e| !e.exiting && e.text.as_deref() == Some("0412.pdf")).expect("the ending");
     let save = rect(&rt, "crew-viewer-save");
     let close = rect(&rt, "crew-viewer-close");
     assert!(ending.rect[0] + ending.rect[2] <= save[0], "{:?} beside {save:?}", ending.rect);
