@@ -354,7 +354,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: b
         edit: (!words.is_empty()).then(|| words.to_owned()),
         retry: false,
     });
-    let bubble = crate::Bubble::new(shown).spans(spans).links(links).chips(chips).variant(BubbleVariant::Muted).align(BubbleAlign::End).selectable(true).breaks_words(is_elsewhere);
+    let bubble = crate::Bubble::new(shown).spans(spans).links(links).chips(chips).variant(BubbleVariant::Muted).align(BubbleAlign::End).selectable(true);
     let on_link = ctx.hooks.on_link.clone();
     let bubble = bubble.build_with_links(ctx.t, move |s: &mut S, url: &str, tx: &mut rune::Tx| {
         if tx.button() != rune::PointerButton::Middle {
