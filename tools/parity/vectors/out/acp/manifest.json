@@ -6,7 +6,7 @@
         "src/renderer/stores/acp-store/helpers.ts": "2892f54f81e66cc9bff293d29b0c180533d0ce5e",
         "src/renderer/stores/acp-store/shared-state.ts": "1d825bb56cdb49b2ce7968365a04a45a40662cef",
         "src/renderer/stores/acp-store/rate-limit.ts": "29fce98761782e12f4d2ac499bb3788453d50124",
-        "src/renderer/stores/prompt-queue-orchestration.ts": "d186f309a8c1bcb68d89f21c4cd2ebb6fd296e3d",
+        "src/renderer/stores/prompt-queue-orchestration.ts": "1a8fc0a7f48e0b9451da1cd23413862b3852e0ee",
         "src/renderer/lib/plan-session.ts": "dfb90b25a7e8e3003da4775afec16f84293619f6",
         "src/renderer/lib/log-point.ts": "4baf9dbe1b251804212646ea9f49d42eda7f621d",
         "src/renderer/lib/github-handoff/read-only-guard.ts": "5e4942c488bb8851c893e9c02e25161f9e094e06",
