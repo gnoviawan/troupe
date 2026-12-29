@@ -74,12 +74,18 @@ class ProjectIconsRepository(
     private val atOnce = Semaphore(4)
     private val saving = Mutex()
 
-    /** Where the computer has a project; no [path] is a project without a folder. */
-    private data class Folder(val path: String?)
+    /** Where the computer has a project; no [path] is a project without a folder, and one that is not [listed] is gone. */
+    private data class Folder(val listed: Boolean, val path: String?)
 
-    /** What was asked at [at]. The next one who looks after [standsMs] asks again. */
-    private class Found(val at: Long, val answer: Deferred<WorkspaceResult<String?>>) {
+    /** The next one who looks after [standsMs] asks again. The answer says how long that is, also when nobody waits for it any more. */
+    private inner class Found(folder: String) {
+        val at = clock()
         var standsMs = DAY_MS
+        val answer: Deferred<WorkspaceResult<String?>> = scope.async {
+            atOnce.withPermit { find(folder) }.also {
+                if (it is WorkspaceResult.Failed && it.code !in KNOWS_NO_ICONS) standsMs = if (it.code == WorkspaceCodes.UNREACHABLE) 0 else MINUTE_MS
+            }
+        }
     }
 
     /** What the computer has stored for a project. [Unread] until it said so, and for good on one that has no store. */
@@ -112,12 +118,16 @@ class ProjectIconsRepository(
     }
 
     private fun follow(project: ProjectId): Flow<ProjectIcon?> {
-        val folder = projects.map { if (it.live) Folder(it.projects.firstOrNull { p -> p.id == project }?.path) else null }.distinctUntilChanged()
+        val folder = projects.map { list ->
+            if (list.live) list.projects.firstOrNull { it.id == project }.let { Folder(it != null, it?.path) } else null
+        }.distinctUntilChanged()
         return combine(picks(project), folder, ::Pair).transformLatest { (pick, folder) ->
             val last = known[project.value]
             val picked = (pick as? Pick.Read)?.icon
             val unsure = folder == null || (pick is Pick.Unread && last?.picked == true)
             when {
+                // Its pick is still in the computer's store, and would come back here.
+                folder?.listed == false -> emit(keep(project.value, null))
                 picked != null -> emit(keep(project.value, picked))
                 unsure -> emit(last)
                 else -> {
@@ -148,14 +158,8 @@ class ProjectIconsRepository(
 
     /** One request for [folder], however many wait for it and even when none does any more. */
     private suspend fun ask(folder: String): WorkspaceResult<String?> {
-        val before = found[folder]?.takeIf { clock() - it.at < it.standsMs }
-        val asked = before ?: Found(clock(), scope.async { atOnce.withPermit { find(folder) } }).also { found[folder] = it }
+        val asked = found[folder]?.takeIf { clock() - it.at < it.standsMs } ?: Found(folder).also { found[folder] = it }
         val answer = asked.answer.await()
-        asked.standsMs = when {
-            answer !is WorkspaceResult.Failed || answer.code in KNOWS_NO_ICONS -> DAY_MS
-            answer.code == WorkspaceCodes.UNREACHABLE -> 0
-            else -> MINUTE_MS
-        }
         return if (answer is WorkspaceResult.Ok && (answer.value?.length ?: 0) > MAX_CHARS) WorkspaceResult.Ok(null) else answer
     }
 

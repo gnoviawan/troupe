@@ -67,7 +67,20 @@ const DERIVED: Row[] = [
       ['--project-orange', '0.706 0.186 48.1'],
       ['--project-gray', '0.551 0.023 264.4']
     ] as const
-  ).map(([token, raw]) => ({ token, dark: raw, darkHex: '', light: raw, lightHex: '' }))
+  ).map(([token, raw]) => ({ token, dark: raw, darkHex: '', light: raw, lightHex: '' })),
+  ...(
+    [
+      // index.css:383-396 and 519-525, the letter tile of a project somebody gave a colour.
+      ['--project-avatar-foreground', '1 0 0', '1 0 0'],
+      ['--project-avatar-purple', '0.36 0.15 301.9', '0.52 0.22 301.9'],
+      ['--project-avatar-green', '0.43 0.1 149.5', '0.64 0.16 149.5'],
+      ['--project-avatar-yellow', '0.46 0.065 85.7', '0.76 0.15 85.7'],
+      ['--project-avatar-red', '0.39 0.12 25.4', '0.59 0.2 25.4'],
+      ['--project-avatar-cyan', '0.43 0.075 209.6', '0.63 0.12 209.6'],
+      ['--project-avatar-pink', '0.45 0.13 354.1', '0.63 0.21 354.1'],
+      ['--project-avatar-orange', '0.42 0.085 48.1', '0.68 0.17 48.1']
+    ] as const
+  ).map(([token, dark, light]) => ({ token, dark, darkHex: '', light, lightHex: '' }))
 ]
 
 // ---- colour maths (OKLCH / OKLab <-> sRGB, Björn Ottosson's matrices) ----
