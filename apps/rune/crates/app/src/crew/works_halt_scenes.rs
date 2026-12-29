@@ -147,7 +147,11 @@ pub fn code_until_rounds_scene(s: &mut State) {
 /// `--scene crew-group-until-rounds`: the same rounds in Shop team, where Raka helped in the first.
 pub fn group_until_rounds_scene(s: &mut State) {
     let mut entries = vec![message("@Bima find five suppliers for Gayo beans.", &json!(["bima"])), turn(2, "t-bima", "Bima", &json!({"text": FOUND_TWO}))];
-    entries.extend(ROUNDS.iter().zip(1..).map(|(words, n)| turn(2 + n, &format!("r{n}"), "Bima", &json!({"cause": "replies", "text": words}))));
+    // The host gives each round the turn before it.
+    entries.extend(ROUNDS.iter().zip(["t-bima", "r1", "r2"]).zip(1..).map(|((words, before), n)| {
+        let from = json!({"cause": "replies", "fromTurnId": before, "fromMemberId": "bima", "fromMemberName": "Bima", "text": words});
+        turn(2 + n, &format!("r{n}"), "Bima", &from)
+    }));
     let asked = json!({
         "cause": "handoff", "hop": 1, "fromTurnId": "r1", "fromMemberId": "bima", "fromMemberName": "Bima",
         "title": "Raka asks the shops on Instagram", "text": "Two of them answered me with a price.",

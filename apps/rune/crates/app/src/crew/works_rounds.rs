@@ -141,10 +141,15 @@ pub(super) fn leave_out(s: &State, room: &Room, reading: &mut Reading<'_>) {
     }
     let mut oldest_first: Vec<&Turn> = room.turns().collect();
     oldest_first.sort_by_key(|turn| (turn.created_at, turn.seq));
+    // Each round comes from the one before it, so a round goes by its own id alone.
+    let rounds: BTreeSet<&str> = s.crew_ui.works.list.all().iter().flat_map(|work| &work.round_turns).map(String::as_str).collect();
     let mut out: BTreeSet<&str> = BTreeSet::new();
     for turn in oldest_first {
-        let is_round = turn.chat_turn_id.as_deref().is_some_and(|own| folded.contains(own));
-        if is_round || turn.from_turn_id.as_deref().is_some_and(|from| out.contains(from)) {
+        let goes = match turn.chat_turn_id.as_deref().filter(|own| rounds.contains(own)) {
+            Some(own) => folded.contains(own),
+            None => turn.from_turn_id.as_deref().is_some_and(|from| out.contains(from)),
+        };
+        if goes {
             out.insert(&turn.id);
         }
     }
