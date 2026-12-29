@@ -207,9 +207,9 @@ A failure carries the service's code. On HTTP it also sets the status:
 | `FORBIDDEN` | 403 |
 | `internal` | 500 |
 
-An automation's `project_id` is a project id or `crew:<memberId>`, the scope of a crew member's routines. Only the Crew surface makes those (see Crew routines). In a member scope a run works in the member's home folder, and the graph may hold only `chat`, `condition`, `transform`, `wait`, `fail`, `merge` and `approval` nodes (`node_not_allowed_in_routine`), never with `worktree_per_run` (`worktree_in_routine`). The routes in this section answer `not_found` for an automation in a member scope.
+An automation's `project_id` is a project id, `crew:<memberId>`, the scope of a crew member's routines, or `crew:group:<groupId>`, that of a group's. Only the Crew surface makes those (see Crew routines). In a member scope a run works in the member's home folder; a group's touches no file. The graph may hold only `chat`, `condition`, `transform`, `wait`, `fail`, `merge` and `approval` nodes (`node_not_allowed_in_routine`), never with `worktree_per_run` (`worktree_in_routine`). The routes in this section answer `not_found` for an automation in either scope.
 
-The `chat` node (`{kind: "chat", message, timeout_ms}`, 1 minute to 24 hours, default 2 hours) starts a turn in the member's home chat and waits for it to end. Its output is `{chat_id, summary}`. In a project automation, ops that add one are `invalid_input`, and one that is there anyway is the issue `chat_outside_crew`. The same goes for the trigger `{kind: "event", event}`, which starts a routine from a member's app (`event_outside_crew`); a run it starts has the trigger `event` and carries `event: {count, items}`.
+The `chat` node (`{kind: "chat", message, timeout_ms}`, 1 minute to 24 hours, default 2 hours) starts a turn in the member's home chat and waits for it to end. In a group's scope it posts the message in the group and waits for the turn that answers it, that of `answers` when the node names a member. Its output is `{chat_id, summary}`. In a project automation, ops that add one are `invalid_input`, and one that is there anyway is the issue `chat_outside_crew`. The same goes for the trigger `{kind: "event", event}`, which starts a routine from a member's app (`event_outside_crew`); a run it starts has the trigger `event` and carries `event: {count, items}`.
 
 The `look` node (`{kind: "look"}`) is only for a crew member's looks (see Crew initiative). The host makes those itself. Anywhere else, ops that add one are `invalid_input`, and one that is there anyway is the issue `node_not_allowed_in_routine`. The schema from the capabilities leaves it out, so editors do not offer it.
 
@@ -614,8 +614,8 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_rule_set_enabled` | command | Write access and `command_id`; `{ruleId, enabled}` returns `{rules}` and publishes the Crew view. Turning a rule on also needs a device that may approve (`APPROVE_NOT_ALLOWED` before anything is saved); turning it off does not. |
 | `crew_rule_delete` | command | Write access and `command_id`; `{ruleId}` returns `{rules}` and publishes the Crew view. |
 | `crew_rule_from_request` | command | Write access and `command_id`; `{requestId, label?, seenFiles?}` saves the host rule, answers allow-once, and turns the rule on once that answer counted. A new rule is off until then, so it lets nothing through in between; a rule that cannot be saved answers nothing, and an answer that did not count leaves no rule and turns none on. A signed device must also be allowed to approve (`APPROVE_NOT_ALLOWED` before a rule is saved or the request is answered). `seenFiles` and its refusals are those of `respond_permission`; send it only for a request with `files`, because an older host refuses a field it does not know. Returns `{rule}`. |
-| `crew_routines` | read | `{memberId?}` → `{routines}`: every member's routines, or one member's; see Crew routines below. |
-| `crew_routine_runs` | read | `{memberId?, routineId?, limit?, before?, beforeRunId?}` → `{runs}`, newest first; `limit` is 1 to 100, default 20. |
+| `crew_routines` | read | `{memberId?}` or `{groupId?}` → `{routines, groupRoutines}`: those of every member and every group, or of one; see Crew routines below. |
+| `crew_routine_runs` | read | `{memberId?, groupId?, routineId?, limit?, before?, beforeRunId?}` → `{runs}`, newest first; `limit` is 1 to 100, default 20. |
 | `crew_routine_save` | command | Write access and `command_id`; creates or changes a routine and approves what it saved. Returns `{routine}`. |
 | `crew_routine_approve` | command | Write access and `command_id`; `{routineId, revision, enabled}` approves a member's proposal. Returns `{routine}`. |
 | `crew_routine_set_enabled` | idempotent | Write access; `{routineId, enabled}` returns `{routine}`. |
@@ -1474,9 +1474,9 @@ one, and clients should always send it:
 
 | Request | Class | Payload | Reply payload |
 | --- | --- | --- | --- |
-| `crew_routines` | read | `{memberId?}` | `{routines: CrewRoutine[]}`, in the crew's member order, then by name |
-| `crew_routine_runs` | read | `{memberId?, routineId?, limit?, before?, beforeRunId?}` (see Paging) | `{runs: RoutineRun[]}`, newest first |
-| `crew_routine_save` | command | `{memberId, routineId?, baseRevision?, name, message, when, missed?, enabled?}` | `{routine: CrewRoutine}` |
+| `crew_routines` | read | `{memberId?}` or `{groupId?}` | `{routines: CrewRoutine[], groupRoutines: CrewRoutine[]}`, the members' and the groups', in the crew's order of each, then by name |
+| `crew_routine_runs` | read | `{memberId?, groupId?, routineId?, limit?, before?, beforeRunId?}`, not both ids (see Paging) | `{runs: RoutineRun[]}`, newest first |
+| `crew_routine_save` | command | `{memberId, routineId?, baseRevision?, name, message, when, missed?, enabled?}`, or `groupId` and `answers?` in place of `memberId` | `{routine: CrewRoutine}` |
 | `crew_routine_approve` | command | `{routineId, revision, enabled}` | `{routine: CrewRoutine}` |
 | `crew_routine_set_enabled` | idempotent | `{routineId, enabled}` | `{routine: CrewRoutine}` |
 | `crew_routine_seen` | idempotent | `{routineId}` | `{routine: CrewRoutine}` |
@@ -1485,8 +1485,8 @@ one, and clients should always send it:
 | `crew_routine_delete` | idempotent | `{routineId, revision?}` | `{}` |
 | `crew_routine_ask` | command | `{memberId, text}` | `{chatId}` |
 
-`CrewRoutine` has `id`, `memberId`, `name`, `message` (what the member gets each
-time), `when` (`{kind:"cron", expr, timezone}`, `{kind:"every", every_ms,
+`CrewRoutine` has `id`, `memberId` or, for a group's, `groupId` and `answers?` (see
+Routines of a group), `name`, `message` (what the member gets each time), `when` (`{kind:"cron", expr, timezone}`, `{kind:"every", every_ms,
 anchor_ms}`, `{kind:"at", at}` or `{kind:"app_items", ...}`), `whenLabel`, `missed` (`run_once | skip`),
 `enabled`, `armed` (enabled, approved and with a slot ahead), `proposed` (this
 revision waits for a person), `proposedBy?` (the member's name while `proposed`),
@@ -1497,7 +1497,7 @@ revision waits for a person), `proposedBy?` (the member's name while `proposed`)
 `createdAt` and `updatedAt`. Times are epoch ms. Only event routines have
 `eventsToday` and `failing`.
 
-`RoutineRun` has `runId`, `routineId`, `memberId`, `routineName`, `trigger`
+`RoutineRun` has `runId`, `routineId`, `memberId` or `groupId`, `routineName`, `trigger`
 (`scheduled | catch_up | manual | event`), `scheduledFor`, `startedAt`, `finishedAt?`,
 `status` (`running | succeeded | failed | cancelled | skipped`), `stopReason?`,
 `summary?` (the first line of the member's reply, at most 160 characters, secrets
@@ -1510,7 +1510,7 @@ Runs of deleted routines stay listed until they are pruned.
 `overlap` or `missed` on a skipped run; `member_gone`, `still_working` (the turn
 passed 2 hours and goes on), `turn_failed`, `routines_unavailable`, `stranded`,
 `host_stopped`, `not_a_routine` or a reason the chat could not open on a failed
-one; `cancelled` on a cancelled one. A one-time (`at`) routine has no later slot,
+one; `cancelled` on a cancelled one. A group's has two more, below. A one-time (`at`) routine has no later slot,
 so when its slot meets `paused`, `member_busy` or `overlap` the run is `failed`
 with that reason, counts in `unseenFailures`, and is not tried again. A manual run
 stays `skipped`.
@@ -1579,6 +1579,34 @@ stays `skipped`.
   and `automation_*` command answers `not_found` for a routine's id or a routine
   run's id, and `invalid_input` for a list of a `crew:` project.
 
+**Routines of a group.** A group has routines of its own (`project_id`
+`crew:group:<groupId>`), at most 32. Each time the host posts the `message` in the
+group's conversation, once for each run, and the group's queue has it answered like
+a message a person typed there without a mention.
+
+- **Save** needs exactly one of `memberId` and `groupId`. `answers` is the id of the
+  member who answers, somebody of the group, and only goes with `groupId`; without it
+  who leads the group answers. A save without `answers` clears it. `when` is a schedule:
+  only a member has apps, so `app_items` is `VALIDATION_ERROR` with the issue
+  `event_outside_crew`.
+- **The run** ends with the turn that answers. It has `chatId` once that turn started,
+  and the `summary` of what it said, unless the group keeps to itself. A slot that
+  comes meanwhile is skipped with `overlap`. The turn waits its turn like any other of
+  the group, up to 24 hours; after that the run fails with `member_busy`. **Stop** on the
+  turn cancels the run, and `crew_routine_cancel_run` stops the turn and what it led to.
+- **When nobody can answer** nothing is posted. The run is skipped with `paused` (who
+  should answer, or the crew) or `archived`, and fails with `nobody_answers` when nobody
+  leads the group or who should answer left it.
+- **It is not the person's message.** Its turn is one the host starts: it waits while
+  the member or the crew is paused, comes after what a person wrote, and does not mark
+  the group as read. The sentence proves no skill and makes no address known when it is
+  posted. Saved by a person, it is what that person wrote for this group alone.
+- **A host that stops** in the middle ends the run, and its next start the turn, with
+  `host_stopped`. Neither is tried again by itself.
+- **Deleting the group** deletes its routines and cancels their runs. One a crash left is
+  deleted at the next start, when `crew.json` was read whole, and before a new group of
+  the same id is made. Runs that ended stay listed until they are pruned.
+
 Errors: `VALIDATION_ERROR` (validator issues are in `err.details.issues`),
 `REVISION_CONFLICT` (`err.details.currentRevision`), `not_found` (also for every id
 of a project's automation), `CREW_ROUTINE_NOT_APPROVED` (run now on a proposal),
@@ -1586,8 +1614,8 @@ of a project's automation), `CREW_ROUTINE_NOT_APPROVED` (run now on a proposal),
 `CREW_ROUTINES_UNAVAILABLE` (the host has no automation service). A replayed
 refusal keeps the code and message but not `err.details`.
 
-`watch {watch:"crew", scope:"routines"}` sends `{routines}` for all members as its
-initial state and as each replacement delta. A run that starts, reaches its chat or
+`watch {watch:"crew", scope:"routines"}` sends `{routines, groupRoutines}`, those of
+all members and of all groups, as its initial state and as each replacement delta. A run that starts, reaches its chat or
 ends also sends one, so read `crew_routine_runs` again on a delta. Deltas follow a
 change by about 500 ms, and a burst of changes sends one. A member with routines that
 gets another name sends one too, because `proposedBy` holds the name. While the host
@@ -2256,6 +2284,8 @@ that nobody answered yet (one left in the chat from other work is not shown):
 
 How it runs:
 
+- **A routine's message** has `routine: {id, name, runId}`, no `via`, and `mentions` is empty; its
+  `text` is the routine's sentence. See Routines of a group.
 - **Message:** 1 byte to 16 KiB after trimming, at most 5 different `mentions`, all in
   the group (`VALIDATION_ERROR` otherwise). With no mention and no lead it is
   `CREW_GROUP_NEEDS_MENTION`. It is sent while the member or the crew is paused too.
