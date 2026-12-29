@@ -45,10 +45,11 @@ pub(super) fn staged(s: &State, t: &'static Tokens, room: &GroupRoom, host: &Hos
     (chips.map(|chips| if dims { chips.opacity(0.6) } else { chips }), layer)
 }
 
-/// The box as a place to drop files on.
-pub(super) fn drop_target(s: &State, t: &'static Tokens, room: &GroupRoom, host: &Host, boxed: El, layer: Vec<El>) -> El {
+/// The box of a group or of Today as a place to drop files on. One that `takes` them says so while
+/// they are held over it.
+pub(super) fn drop_target(s: &State, t: &'static Tokens, takes: bool, host: &Host, boxed: El, layer: Vec<El>) -> El {
     let (dropped, hovered) = (host.clone(), host.clone());
-    let is_over = room.room.takes_files && s.draft(host).is_some_and(|draft| draft.drop_active);
+    let is_over = takes && s.draft(host).is_some_and(|draft| draft.drop_active);
     let target = col()
         .key(format!("{}-tray", host.key()))
         .w_full()

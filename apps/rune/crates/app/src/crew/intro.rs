@@ -14,7 +14,7 @@ use theme::Tokens;
 use theme::icons as i;
 use ui::composer::Attachment;
 use ui::crew_face::Motion;
-use ui::overlay::{FieldMenu, Menu, MenuItem, PANELS};
+use ui::overlay::{FieldMenu, Menu, MenuItem};
 use ui::paint::shadows;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input};
@@ -607,7 +607,7 @@ pub(super) fn today_ask(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> E
         .fill(c.muted)
         .child(card)
         .child(ask_foot(s, t, target, left, layer));
-    over.into_iter().fold(boxed, |boxed, card| boxed.portal(PANELS, card))
+    super::group_file_view::drop_target(s, t, !s.routines_locked(), &Host::Today, boxed, over)
 }
 
 /// Who gets the words, as a button that lists the others, and why nothing went out.

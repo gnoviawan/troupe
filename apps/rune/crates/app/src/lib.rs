@@ -1820,6 +1820,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-routines", crew::about_phone_scene),
             ("crew-today-ask", crew::today_ask_scene),
             ("crew-today-ask-files", crew::today_ask_files_scene),
+            ("crew-today-ask-drop", crew::today_ask_drop_scene),
             ("crew-today-busy", crew::today_busy_scene),
             ("crew-today-busy-light", crew::today_busy_light_scene),
             ("crew-today-checking", crew::today_checking_scene),

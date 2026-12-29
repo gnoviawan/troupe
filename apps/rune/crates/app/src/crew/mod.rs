@@ -213,7 +213,7 @@ pub(crate) mod intro;
 mod today_files;
 mod intro_scenes;
 pub use intro_scenes::{
-    first_chat_scene, hire_apps_scene, hire_no_agent_scene, hire_no_apps_scene, today_ask_files_scene, today_ask_scene, today_first_day_scene,
+    first_chat_scene, hire_apps_scene, hire_no_agent_scene, hire_no_apps_scene, today_ask_drop_scene, today_ask_files_scene, today_ask_scene, today_first_day_scene,
     today_hello_scene, today_ideas_scene,
 };
 mod keep_draft;

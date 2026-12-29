@@ -396,6 +396,34 @@ fn a_file_added_on_today_goes_with_the_words_and_comes_back_with_them() {
     assert_eq!((s.crew_ui.intro.ask.text.as_str(), waiting(&s)), ("Check this", 1), "a refusal gives both back");
 }
 
+/// As on a group's box: it says so while the file is held over it.
+#[test]
+fn a_file_dropped_on_todays_box_waits_over_the_words() {
+    let path = std::env::temp_dir().join(format!("troupe-today-drop-{}.csv", std::process::id()));
+    std::fs::write(&path, "Gayo,12").expect("the file");
+    let mut rt = runtime_with(today(), DESKTOP);
+    let at = rt.find("crew-today-box-tray").expect("the box");
+    rt.drag_files(vec![path.clone()], Some(at));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(present(&rt, "crew-today-box-drop-overlay"));
+    rt.drop_files(vec![path.clone()], Some(at));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    let waits = rt.state.draft(&Host::Today).map_or(0, |draft| draft.attachments.len());
+    assert!(waits == 1 && !present(&rt, "crew-today-box-drop-overlay"));
+
+    let mut s = today();
+    s.crew.read_only = true;
+    let mut rt = runtime_with(s, DESKTOP);
+    rt.drag_files(vec![path.clone()], Some(at));
+    rt.frame(0.016);
+    rt.drop_files(vec![path.clone()], Some(at));
+    rt.frame(0.016);
+    assert!(rt.state.draft(&Host::Today).is_none_or(|draft| draft.attachments.is_empty()), "nobody can send it");
+    std::fs::remove_file(&path).expect("the file goes");
+}
+
 #[test]
 fn a_file_the_teammates_ai_cannot_take_stays_on_today_with_the_words() {
     let s = asked_with_a_file(false);
