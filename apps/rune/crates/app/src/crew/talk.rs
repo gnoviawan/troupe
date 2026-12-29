@@ -250,6 +250,11 @@ pub(super) struct Step {
 
 /// A row: the kind of step, its title, and at the right how it went.
 pub(super) fn step_row(look: Look, step: Step) -> El {
+    step_in_app(look, step, None)
+}
+
+/// [`step_row`] with the picture of the app it ran in, [`TILE`] wide, in place of the kind.
+pub(super) fn step_in_app(look: Look, step: Step, app: Option<El>) -> El {
     let c = &look.t.colors;
     let failed = matches!(step.went, Went::Failed);
     let end = |words: String, ink: rune::Color| {
@@ -268,10 +273,13 @@ pub(super) fn step_row(look: Look, step: Step) -> El {
         .py(4.0)
         .gap(8.0)
         .items_center()
-        .child(row().w(16.0).justify_center().child(icon(step.glyph, 14.0).color(ink)).a11y_hidden())
+        .child(row().w(TILE).justify_center().child(app.unwrap_or_else(|| icon(step.glyph, 14.0).color(ink))).a11y_hidden())
         .child(text(step.title).font(look.small(400.0)).color(c.foreground).wrap_anywhere().max_lines(2).grow(1.0).min_w(0.0))
         .children(end)
 }
+
+/// How wide the picture of an app is in a step's row.
+pub(super) const TILE: f32 = 16.0;
 
 /// How wide [`spinner`] is.
 pub(super) const SPINNER: f32 = 12.0;

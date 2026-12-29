@@ -23,6 +23,7 @@ pub use apart_scenes::{
     apart_scene, apart_waiting_scene,
 };
 pub(crate) mod apps;
+mod app_notice;
 mod app_sheet;
 pub(crate) use app_sheet::layer as apps_layer;
 pub(crate) mod app_shelf;
@@ -394,8 +395,9 @@ mod take_back;
 mod talk;
 mod talk_scenes;
 pub use talk_scenes::{
-    arrived_scene as member_arrived_scene, days_scene as member_days_scene, doing_scene as member_doing_scene, group_left_scene,
-    group_long_words_scene, group_new_line_scene, group_unread_long_scene, group_unread_scene,
+    app_sign_in_scene as member_app_sign_in_scene, arrived_scene as member_arrived_scene, days_scene as member_days_scene,
+    detailed_apps_scene as member_detailed_apps_scene, doing_scene as member_doing_scene, group_left_scene, group_long_words_scene, group_new_line_scene, group_unread_long_scene, group_unread_scene, limit_scene as member_limit_scene,
+    limit_told_scene as member_limit_told_scene, limit_wait_scene as member_limit_wait_scene,
 };
 mod talk_seen;
 mod today;
@@ -417,10 +419,10 @@ mod use_skill_scenes;
 #[cfg(test)]
 pub(crate) use use_skill_scenes::know as skills_to_use;
 pub use use_skill_scenes::{
-    box_add_scene as box_skills_add_scene, box_light_scene as box_skills_light_scene, box_long_scene as box_skills_long_scene,
+    box_add_scene as box_skills_add_scene, box_ask_scene, box_light_scene as box_skills_light_scene, box_long_scene as box_skills_long_scene,
     box_scene as box_skills_scene,
     box_written_scene as box_skills_written_scene, code_box_scene as code_box_skills_scene, code_group_box_scene as code_group_box_skills_scene,
-    group_box_many_scene as group_box_skills_many_scene, group_box_scene as group_box_skills_scene,
+    group_box_ask_scene, group_box_many_scene as group_box_skills_many_scene, group_box_scene as group_box_skills_scene,
 };
 mod waiting_row;
 mod work_scenes;

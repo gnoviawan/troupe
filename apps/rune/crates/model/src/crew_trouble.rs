@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use crate::acp::agents::AUTH_REQUIRED_RPC_CODE;
+use crate::acp::agents::{describe_provider_failure, AUTH_REQUIRED_RPC_CODE};
 use crate::acp::host_error::HostError;
 use crate::acp::setup_error::{setup_category, SetupCategory};
 
@@ -11,7 +11,12 @@ use crate::acp::setup_error::{setup_category, SetupCategory};
 pub enum Trouble {
     SignedOut,
     ModelGone,
+    /// The plan is used up until it resets.
+    Limit,
 }
+
+/// What AIs say when the plan is used up. Too many messages at once, or no credit, is not that.
+const USED_UP: [&str; 4] = ["usage limit", "session limit", "5-hour limit", "current quota"];
 
 /// What AIs say about a model they do not have, on one line with the word "model".
 const GONE: [&str; 13] = [
@@ -40,6 +45,9 @@ pub fn trouble(raw: &str, code: Option<f64>, data: Option<&Value>) -> Option<Tro
     if is_model_gone(raw) || data.is_some_and(says_model_gone) {
         return Some(Trouble::ModelGone);
     }
+    if is_used_up(raw) || data.is_some_and(says_used_up) {
+        return Some(Trouble::Limit);
+    }
     let all = match data {
         Some(data) => format!("{raw}\n{data}"),
         None => raw.to_owned(),
@@ -67,6 +75,30 @@ fn says_model_gone(data: &Value) -> bool {
         }
         _ => false,
     }
+}
+
+fn says_used_up(data: &Value) -> bool {
+    match data {
+        Value::String(text) => is_used_up(text),
+        Value::Array(all) => all.iter().any(says_used_up),
+        Value::Object(all) => {
+            let named = |key: &str, kinds: [&str; 2]| {
+                let kind = all.get(key).and_then(Value::as_str);
+                kind.is_some_and(|kind| kinds.contains(&kind))
+            };
+            named("errorKind", ["quota_exhausted", "rate_limited"])
+                || named("codexErrorInfo", ["usageLimitExceeded", "rateLimitExceeded"])
+                || all.values().any(says_used_up)
+        }
+        _ => false,
+    }
+}
+
+fn is_used_up(text: &str) -> bool {
+    // The host puts this sentence before every failure about money or speed, so it proves nothing.
+    let plain = describe_provider_failure(Some("provider_quota_exceeded"), "").unwrap_or_default();
+    let own = text.replace(&plain, "").to_lowercase();
+    USED_UP.iter().any(|words| own.contains(words))
 }
 
 fn is_model_gone(text: &str) -> bool {

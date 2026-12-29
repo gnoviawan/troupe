@@ -237,13 +237,21 @@ impl State {
                 body: ctx.reset.as_deref().map(lim::sentence),
                 scheduled: None,
                 next: Next::Warning { switch_to, menu },
+                teammate: None,
                 phone,
             });
         }
         if !at {
             return None;
         }
-        let scheduled = ui.resume.get(session).map(|r| (crate::ids::clock_time(r.at), ui.cancelling.contains_key(session)));
+        let teammate = self.crew_member_for_chat(session).map(|m| m.name.clone());
+        let scheduled = ui.resume.get(session).map(|r| {
+            let words = match &teammate {
+                Some(name) => crate::crew::failures::goes_on(name, r.at),
+                None => format!("Continues at {}", crate::ids::clock_time(r.at)),
+            };
+            (words, ui.cancelling.contains_key(session))
+        });
         let claude = ctx.provider == Provider::Claude;
         let chosen = if claude {
             ui.chosen.get(session).and_then(|id| ctx.alternatives.iter().find(|c| &c.id == id)).or(ctx.alternatives.first())
@@ -293,15 +301,18 @@ impl State {
         } else {
             Next::NoRoom { add_account: self.writes_admitted(), resume: ctx.limit.resets_at.is_some() }
         };
-        Some(LimitDock {
-            key,
-            at_limit: true,
-            title: lim::notice_title(ctx.provider, &ctx.name, &ctx.limit),
-            body: Some(lim::notice_body(ctx.provider, ctx.reset.as_deref(), chosen)),
-            scheduled,
-            next,
-            phone,
-        })
+        let (title, body) = match &teammate {
+            Some(name) => {
+                let ai = self.chat_ai(session);
+                let at = ctx.limit.resets_at.map(|s| s * 1000.0).filter(|_| scheduled.is_none());
+                (crate::crew::failures::limit_reached(ai.as_deref()), at.map(|at| crate::crew::failures::can_go_on(name, at)))
+            }
+            None => (
+                lim::notice_title(ctx.provider, &ctx.name, &ctx.limit),
+                Some(lim::notice_body(ctx.provider, ctx.reset.as_deref(), chosen)),
+            ),
+        };
+        Some(LimitDock { key, at_limit: true, title, body, scheduled, next, teammate, phone })
     }
 
     /// A press in a chat's limit dock.
@@ -335,6 +346,11 @@ impl State {
             }
             LimitAct::CancelResume => self.limit_resume(ctx.provider, session, None),
             LimitAct::AddAccount => self.open_settings(Some(crate::settings_accounts::PAGE)),
+            LimitAct::PickAi => {
+                if let Some(id) = self.crew_member_for_chat(session).map(|m| m.id.clone()) {
+                    self.open_member_brain(&id);
+                }
+            }
         }
     }
 
