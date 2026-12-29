@@ -12,9 +12,9 @@ use crate::State;
 
 pub(super) const WIDTH: f32 = 420.0;
 
-/// A section of a side sheet.
-pub(super) fn part(t: &Tokens, key: &str) -> El {
-    col().key(key.to_owned()).w_full().px(20.0).py(16.0).gap(8.0).border_sides([0.0, 0.0, 0.5, 0.0], t.colors.border)
+/// A part of a side panel, all of whose panels use this one. The panel draws the line between two.
+pub(super) fn part(key: &str) -> El {
+    col().key(key.to_owned()).w_full().px(20.0).py(16.0).gap(8.0)
 }
 
 /// Draws the open rule, while a list with it is on screen. `phone` is a phone's width.
@@ -33,7 +33,7 @@ pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<f32>, layer: &m
         .child(rule_face(s, t, rule, 32.0))
         .child(label(t, touch, 500.0, &title, rule.covers().as_deref(), None));
     let facts = Some(rule_meta(s, rule)).filter(|meta| !meta.is_empty());
-    let about = part(t, "crew-rule-sheet-about").child(head).children(facts.map(|line| quiet(t, touch, line).wrap()));
+    let about = part("crew-rule-sheet-about").child(head).children(facts.map(|line| quiet(t, touch, line).wrap()));
     // A teammate set to act without asking does so with this rule or without it.
     let now = match (member.is_some_and(|m| m.just_does_it()), on) {
         (false, true) => "Turn it off, and the next one waits for your yes.".to_owned(),
@@ -48,7 +48,7 @@ pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<f32>, layer: &m
         .child(text(format!("Let {name} do this")).font(words(touch, 400.0)).color(t.colors.foreground).wrap().grow(1.0).min_w(0.0))
         .child(rule_switch(s, t, rule, on, touch, "crew-rule-sheet-switch"));
     let failed = ui.rule_errors.get(&rule.id).map(|failed| error(t, &failed.why, touch).key("crew-rule-sheet-error"));
-    let change = part(t, "crew-rule-sheet-change").child(switch).child(quiet(t, touch, now).wrap()).children(failed);
+    let change = part("crew-rule-sheet-change").child(switch).child(quiet(t, touch, now).wrap()).children(failed);
     let rail = if s.layout.record.rail_expanded { s.layout.record.rail_width as f32 } else { ui::shell::COLLAPSED_RAIL };
     let mut sheet = Sheet::new("crew-rule-sheet", "Without asking")
         .pane(phone.unwrap_or(WIDTH))

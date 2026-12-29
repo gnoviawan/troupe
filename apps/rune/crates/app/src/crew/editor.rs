@@ -100,7 +100,7 @@ pub fn layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, layer: &m
                 Sheet::new("crew-hire", title)
                     .pane(WIDTH)
                     .page(rail, ui::shell::TOP_ROW)
-                    .child(rule_sheet::part(t, "crew-edit-form").gap(16.0).children(body))
+                    .child(rule_sheet::part("crew-edit-form").gap(16.0).children(body))
                     .footer(foot)
                     .open(true)
                     .on_close(close)

@@ -366,7 +366,7 @@ impl Page<'_> {
     /// What is given and to whom, and whether it can be.
     fn body(&self, others: &[&CrewMemberView]) -> (El, bool) {
         let name = text(self.skill.name.clone()).font(words(self.touch, 500.0)).color(self.t.colors.foreground).wrap_anywhere();
-        let out = part(self.t, self.touch, "crew-skill-give-who").child(name);
+        let out = part(self.touch, "crew-skill-give-who").child(name);
         // Another device can have changed the group while this was open.
         if let Some(group) = &self.skill.only_in {
             let giver = &self.giver;

@@ -172,6 +172,35 @@ fn every_panel_of_a_desktop_has_its_main_button_at_the_right_of_one_foot() {
     assert!(rect(&rt, "crew-routine-panel-delete")[0] < 1050.0, "a delete stays at the other end");
 }
 
+/// A line stood under the last part with nothing beneath it, and the bar had an edge of its own.
+#[test]
+fn a_panel_has_lines_only_between_its_parts_and_one_edge() {
+    const DESKTOP: (f32, f32) = (1440.0, 900.0);
+    let panels: [(fn(&mut State), (f32, f32), &[&str]); 8] = [
+        (crew::edit_name_scene, DESKTOP, &["crew-edit-form"]),
+        (crew::skill_sheet_scene, DESKTOP, &["crew-skill-fields", "crew-skill-about"]),
+        (crew::approval_rule_scene, DESKTOP, &["crew-rule-sheet-about", "crew-rule-sheet-change"]),
+        (crew::approval_rule_scene, PHONES[0], &["crew-rule-sheet-about", "crew-rule-sheet-change"]),
+        (crew::apps_sheet_scene, DESKTOP, &["crew-app-sheet-about", "crew-app-sheet-who", "crew-app-sheet-remove"]),
+        (crew::apps_sheet_scene, PHONES[0], &["crew-app-sheet-about", "crew-app-sheet-who", "crew-app-sheet-remove"]),
+        (crew::panel_scene, DESKTOP, &["crew-routine-panel-about", "crew-routine-panel-asleep", "crew-routine-panel-runs"]),
+        (crew::panel_scene, PHONES[0], &["crew-routine-panel-about", "crew-routine-panel-asleep", "crew-routine-panel-runs"]),
+    ];
+    for (scene_of, size, parts) in panels {
+        let mut rt = runtime_with(scene(scene_of), size);
+        rt.settle_all();
+        let all: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("-dialog")).collect();
+        let lines: Vec<f32> = all.iter().filter(|e| e.key.as_deref().is_some_and(|key| key.starts_with("rule-"))).map(|e| e.rect[1]).collect();
+        let tops: Vec<f32> = parts.iter().map(|part| rect(&rt, part)[1]).collect();
+        assert_eq!(lines.len(), parts.len() - 1, "{parts:?} at {size:?}");
+        for (line, top) in lines.iter().zip(&tops[1..]) {
+            assert!((top - line - 0.5).abs() < 0.6, "the line at {line} is over the part at {top}: {parts:?} at {size:?}");
+        }
+        let title = all.iter().find(|e| e.key.as_deref() == Some("title")).expect("the title").rect;
+        assert!((title[0] - rect(&rt, parts[0])[0] - 20.0).abs() < 0.5, "{title:?}: {parts:?} at {size:?}");
+    }
+}
+
 /// What takes something away for good is red in the panel of an app, of a rule and of a routine.
 #[test]
 fn what_a_panel_takes_away_has_one_look() {

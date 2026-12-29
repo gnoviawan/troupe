@@ -135,14 +135,14 @@ impl Frame {
     }
 }
 
-/// A part of the sheet. A side sheet has a line under each, and a phone more room between them.
-pub(super) fn part(t: &Tokens, touch: bool, key: &str) -> El {
-    if touch { col().key(key.to_owned()).w_full().gap(8.0) } else { rule_sheet::part(t, key) }
+/// A part of the sheet. A side sheet has a line between two, and a phone more room.
+pub(super) fn part(touch: bool, key: &str) -> El {
+    if touch { col().key(key.to_owned()).w_full().gap(8.0) } else { rule_sheet::part(key) }
 }
 
 impl Page<'_> {
     fn part(&self, key: &str) -> El {
-        part(self.t, self.touch, key)
+        part(self.touch, key)
     }
 
     /// A small button with a picture, as big as a finger on a phone.

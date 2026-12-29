@@ -138,7 +138,7 @@ fn found(s: &State, t: &'static Tokens, touch: bool) -> El {
         return if ui.failed { out } else { out.child(said("crew-known-loading", "Loading\u{2026}")) };
     };
     let now = crate::ids::now_ms() as i64;
-    let rows: Vec<El> = ui.rows().map(|known| address_row(s, t, touch, known, locked, now)).collect();
+    let rows: Vec<El> = ui.rows().enumerate().map(|(n, known)| address_row(s, t, touch, known, locked, now, n == 0)).collect();
     if rows.is_empty() && !ui.has_more() {
         return out.child(if list.words.is_empty() {
             said("crew-known-empty", EMPTY)
@@ -164,7 +164,8 @@ fn inset(line: El) -> El {
     row().w_full().px(SIDE - LINE_SIDE).child(line)
 }
 
-fn address_row(s: &State, t: &'static Tokens, touch: bool, known: &KnownAddress, locked: bool, now: i64) -> El {
+/// The line stands over every row but the first, as between the parts of a panel.
+fn address_row(s: &State, t: &'static Tokens, touch: bool, known: &KnownAddress, locked: bool, now: i64, first: bool) -> El {
     let c = &t.colors;
     let address = &known.address;
     let key = row_key(address);
@@ -191,7 +192,7 @@ fn address_row(s: &State, t: &'static Tokens, touch: bool, known: &KnownAddress,
         .py(8.0)
         .gap(12.0)
         .items_center()
-        .border_sides([0.0, 0.0, 0.5, 0.0], c.border)
+        .border_sides([if first { 0.0 } else { 0.5 }, 0.0, 0.0, 0.0], c.border)
         .child(about)
         .children(remove)
 }

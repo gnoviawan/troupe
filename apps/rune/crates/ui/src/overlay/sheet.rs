@@ -107,8 +107,9 @@ impl Sheet {
         self
     }
 
-    /// A side pane up to `width` px wide: a 44 px title bar like the page's own, then sections
-    /// that draw their padding and hairlines themselves. The page behind stays half visible.
+    /// A side pane up to `width` px wide: a 44 px title bar like the page's own, then parts that
+    /// draw their own padding, 20 px at the sides like the bar and the foot. A line stands over
+    /// every part but the first. The page behind stays half visible.
     pub fn pane(mut self, width: f32) -> Self {
         self.pane = Some(width);
         self
@@ -148,18 +149,19 @@ impl Sheet {
         // pressed from 6 points above what is drawn (8 with a finger), and that part is below too.
         let caption = crate::shell::caption_width();
         if let Some(width) = self.pane {
-            let (high, font, left, line) = if self.touch {
-                (crate::mobile::HEADER, sans(16.0, 500.0, 24.0), 20.0, 0.0)
+            let (high, font, line) = if self.touch {
+                (crate::mobile::HEADER, sans(16.0, 500.0, 24.0), 0.0)
             } else {
-                (TOP_ROW, TEXT_XS_MEDIUM, 17.0, 1.0)
+                (TOP_ROW, TEXT_XS_MEDIUM, 1.0)
             };
             let drag = || el().h(high).window_drag();
             let bar = row()
                 .key("header")
                 .w_full()
                 .h(high)
-                .pl(left)
-                .pr(if caption > 0.0 { 0.0 } else { 8.0 })
+                .pl(20.0)
+                // The cross itself, not its button, ends where the parts do.
+                .pr(if caption > 0.0 { 0.0 } else { 11.0 })
                 .items_center()
                 .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
                 .child(text(self.title.clone()).key("title").font(font).color(c.foreground).single_line().truncate().min_w(0.0))
@@ -172,7 +174,10 @@ impl Sheet {
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(rune::ScrollSpec { stick_bottom: false })
-                .children(self.body);
+                .children(self.body.into_iter().enumerate().flat_map(|(n, part)| {
+                    let line = || el().key(format!("rule-{n}")).h(0.5).w_full().shrink_by(0.0).fill(c.border).a11y_hidden();
+                    (n > 0).then(line).into_iter().chain([part])
+                }));
             // Before the bar, whose box is another element.
             let body = match self.wire_body {
                 Some(wire) => wire(body),
