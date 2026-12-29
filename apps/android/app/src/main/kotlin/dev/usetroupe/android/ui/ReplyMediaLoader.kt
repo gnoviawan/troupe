@@ -146,19 +146,15 @@ class ReplyMediaLoader(
 
     private fun followFile(file: ComputerFile, maxPx: Int, works: Boolean): Flow<MediaImageState> = channelFlow {
         val url = file.address
-        var drawn = shown(url, maxPx)
+        // What the phone has shows at once. The computer is asked below whether it has the same.
+        var drawn = shown(url, maxPx) ?: files.stored(file)?.let { decoded(url, maxPx, it) }
         drawn?.let { send(MediaImageState.Ready(it)) }
         var said: MediaFailure? = null
         // Beside the reading: what was asked before the connection went has its answer only when it is back.
         val link = launch {
             reach(file.hostId).collect { now ->
-                val stored = if (drawn == null && now != Reach.Here) files.stored(file)?.let { decoded(url, maxPx, it) } else null
                 when {
                     drawn != null -> Unit
-                    stored != null -> {
-                        drawn = stored
-                        send(MediaImageState.Ready(stored))
-                    }
                     now == Reach.Away && (said == null || said == MediaFailure.NoAnswer) -> {
                         said = MediaFailure.Away
                         send(MediaImageState.Failed(MediaFailure.Away))
@@ -187,19 +183,17 @@ class ReplyMediaLoader(
                     if (bitmap != null) {
                         if (bitmap !== drawn) send(MediaImageState.Ready(bitmap))
                         drawn = bitmap
-                        if (!works || looks++ > 0) break
-                        retries.worked()
-                        delay(SECOND_LOOK_MS)
-                        continue
                     }
-                    MediaFailure.Broken
-                }
-            }
-            // What it was shows while it is written again.
-            if (drawn == null && why == MediaFailure.Locked) {
-                files.stored(file)?.let { decoded(url, maxPx, it) }?.let {
-                    drawn = it
-                    send(MediaImageState.Ready(it))
+                    when {
+                        bitmap == null -> MediaFailure.Broken
+                        !answer.compared -> MediaFailure.NoAnswer
+                        !works || looks++ > 0 -> break
+                        else -> {
+                            retries.worked()
+                            delay(SECOND_LOOK_MS)
+                            continue
+                        }
+                    }
                 }
             }
             // A picture that was here stays, also when the agent has tidied its file away.

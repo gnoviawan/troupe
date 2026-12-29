@@ -212,8 +212,7 @@ private fun VisualTile(attachment: SentAttachment, lone: Boolean, place: String?
         when {
             bitmap != null -> Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             away && lone -> MediaFailedWords(attachment.name, MediaFailure.Away, plays = video)
-            // No room for the words here: they come with a tap.
-            away -> Icon(TroupeIcons.WifiOff, contentDescription = null, tint = TroupeTheme.colors.mutedForeground, modifier = Modifier.size(20.dp))
+            away -> AwayGlyph()
             !video -> Icon(TroupeIcons.ImageIcon, contentDescription = null, tint = TroupeTheme.colors.mutedForeground, modifier = Modifier.size(20.dp))
         }
         if (video && !away) PlayDisc()

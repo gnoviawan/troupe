@@ -284,6 +284,30 @@ class ReplyMediaLoaderTest {
     }
 
     @Test
+    fun `after a new start the copy shows before the computer has answered`() = runTest {
+        host.files[sales.path] = png(40, 20)
+        untilShown(works = false)
+        val answers = CompletableDeferred<Unit>().also { host.answers = it }
+        val states = linked(MutableStateFlow(Reach.Here)).follow(sales.address, 1024, works = false).onEach { answers.complete(Unit) }.toList()
+        assertEquals("the same picture is drawn once", listOf(40 to 20), states.map(::size))
+    }
+
+    @Test
+    fun `a copy that could not be compared is compared once there is an answer`() = runTest {
+        host.files[sales.path] = png(40, 20)
+        untilShown(works = false)
+        host.files[sales.path] = png(80, 20)
+        host.away = true
+        var looks = 0
+        // The third look at the connection comes before the second question.
+        val link = flow {
+            if (++looks > 2) host.away = false
+            emit(Reach.Here)
+        }
+        assertEquals(listOf(40 to 20, 80 to 20), linked(link).follow(sales.address, 1024, works = false).toList().map(::size))
+    }
+
+    @Test
     fun `the copy on the phone shows while the file is written again`() = runTest {
         host.files[sales.path] = png(40, 20)
         untilShown(works = false)

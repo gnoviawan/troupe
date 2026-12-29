@@ -258,9 +258,11 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Search chats|Chat menu"
     timeout: 30000
-# Home is there for a moment before a chat comes back.
-- waitForAnimationToEnd:
+# A chat that comes back does so a moment after Home is there. None may.
+- extendedWaitUntil:
+    visible: "Chat menu"
     timeout: 3000
+    optional: true
 - assertVisible: "Search chats"
 - assertNotVisible: "Chat menu"
 - takeScreenshot: back-relaunch

@@ -206,6 +206,14 @@ class AgentPicturesTest {
         capture("V57b-away-dark-200")
     }
 
+    @Test
+    fun `small tiles of a computer that is away have no words in large letters`() {
+        val small = "Three:\n\n![One](1.png) ![Two](away1.png) ![Three](away2.png)\n\n| Before | After |\n| --- | --- |\n| ![Before](a.png) | ![After](away.png) |"
+        composeRule.setContent { Page(scale = 2f) { AgentProse(small, streaming = false) } }
+        composeRule.onNodeWithContentDescription("After shows here once this computer is connected").assertExists()
+        capture("V62-away-small-200")
+    }
+
     private val ways = "The chart is done.\n\n![Sales chart](charts/sales.png)\n\nIn a sentence: ![Costs](charts/costs.png)\n\n" +
         "See [the plan](docs/plan.png) for the rest.\n\n| Before | After |\n| --- | --- |\n| ![Before](a.png) | ![After](b.png) |"
 

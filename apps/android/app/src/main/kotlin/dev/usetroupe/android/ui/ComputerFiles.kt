@@ -54,8 +54,8 @@ class ComputerFiles(
     private val api: (hostId: String) -> MediaApi?,
 ) {
     sealed interface Answer {
-        /** [version] is another one each time the file's bytes changed. */
-        data class Got(val file: File, val version: Long) : Answer
+        /** [version] is another one each time the file's bytes changed. Without [compared] the computer can have others by now. */
+        data class Got(val file: File, val version: Long, val compared: Boolean = true) : Answer
 
         data class Missing(val why: MediaFailure) : Answer
     }
@@ -125,7 +125,7 @@ class ComputerFiles(
     suspend fun stored(file: ComputerFile): Answer.Got? = withContext(Dispatchers.IO) {
         kept(file)?.let { target ->
             target.setLastModified(System.currentTimeMillis())
-            Answer.Got(target, versionOf(target))
+            Answer.Got(target, versionOf(target), compared = false)
         }
     }
 
@@ -175,7 +175,7 @@ class ComputerFiles(
                 null
             }
             // What it was is better than nothing while the computer is away.
-            MediaRead.Unreachable -> got.takeUnless { outdated }
+            MediaRead.Unreachable -> got.copy(compared = false).takeUnless { outdated }
             // It is being written again.
             MediaRead.Locked -> Answer.Missing(failureOf(now))
             else -> {
