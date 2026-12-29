@@ -983,13 +983,27 @@ fn a_terminal_the_host_did_not_kill_comes_back_and_one_that_is_gone_does_not() {
     assert_eq!(toasts, ["Not authorized for terminal"]);
     assert_eq!(s.session.terms.names.get("pty-1").map(String::as_str), Some("api"));
     assert!(s.session.terms.layout_sync["p-a"].removed.is_empty(), "the saved layout keeps it");
-    assert!(s.session.terms.sessions.should_restore("pty-1"), "and it is attached again");
+    assert!(s.session.terms.sessions.sessions.contains_key("pty-1"), "it is this client's again");
+    assert!(last_request(&s, troupe_protocol::terminal::WebTerminalRequestType::ListPreserved).is_none_or(|asked| asked == call), "with what the answer said");
+    s.reap_closed_tabs();
+    assert!(last_request(&s, troupe_protocol::terminal::WebTerminalRequestType::ListPreserved).is_none_or(|asked| asked == call), "nothing more is asked");
+    let (pane, tab) = tab_of(&s, "pty-1");
+    s.session.workspace.step(model::workspace::Event::CloseTab(pane, tab));
+    s.reap_closed_tabs();
+    assert_eq!(s.session.terms.closing.len(), 1, "and can be closed again");
 
     let mut s = alpha_with_layout(serde_json::Value::Null);
     let call = refused_close(&mut s);
     s.terminal_output(client::terminal::Output::Reply { call, result: Ok(json!({ "terminals": [] })) });
     assert!(!s.shows_terminal("pty-1"));
     assert!(s.toasts.visible().is_empty() && s.session.terms.closing.is_empty());
+
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    let call = refused_close(&mut s);
+    let lost = client::terminal::TermError { code: "NETWORK_ERROR".into(), message: "closed".into() };
+    s.terminal_output(client::terminal::Output::Reply { call, result: Err(lost) });
+    assert!(!s.shows_terminal("pty-1"), "a tab could end up with a new shell");
+    assert_eq!(s.toasts.visible()[0].title, "Not authorized for terminal", "it may run on");
 }
 
 #[test]

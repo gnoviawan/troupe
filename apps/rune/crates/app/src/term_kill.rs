@@ -83,7 +83,7 @@ impl State {
     /// (`closeTerminalByRecordId` keeps the tab). One that is gone needed no kill.
     pub(crate) fn terminal_close_answered(&mut self, call: CallId, result: Result<Value, TermError>) {
         let Some(mut closing) = self.session.terms.closing.remove(&call) else { return };
-        let refusal = match (closing.refusal.take(), result) {
+        let (refusal, found) = match (closing.refusal.take(), result) {
             (None, Ok(_)) => return,
             (None, Err(e)) => {
                 log::warn!("[term] killing {} failed: {} {}", closing.id, e.code, e.message);
@@ -93,19 +93,30 @@ impl State {
                 self.session.terms.closing.insert(call, closing);
                 return;
             }
-            (Some(refusal), Ok(data)) if preserved_entry(&data, &closing.id).is_some() => refusal,
-            (Some(_), Ok(_)) => return log::info!("[term] {} was gone already", closing.id),
-            (Some(_), Err(e)) => {
-                return log::warn!("[term] whether {} still runs is unknown: {} {}", closing.id, e.code, e.message);
+            (Some(refusal), Ok(data)) => match preserved_entry(&data, &closing.id) {
+                Some(found) => (refusal, Some(found)),
+                None => return log::info!("[term] {} was gone already", closing.id),
+            },
+            // It may run on. A tab for it could end up with a new shell, so only the error shows.
+            (Some(refusal), Err(e)) => {
+                log::warn!("[term] whether {} still runs is unknown: {} {}", closing.id, e.code, e.message);
+                (refusal, None)
             }
         };
         let words = if refusal.is_empty() { "Failed to close terminal process. Please try again." } else { refusal.as_str() };
         self.toast_error(words, "");
+        let Some(found) = found else { return };
         if self.session.workspace.project() != Some(closing.project.as_str()) {
             return log::warn!("[term] {} runs on in a project that is not shown", closing.id);
         }
         log::info!("[term] {} still runs; its tab comes back", closing.id);
-        self.session.terms.sessions.retry_restore(&closing.id);
+        // The answer holds all it takes to attach. Asking again could fail, and the tab would
+        // get a new shell.
+        let (claim, cols, rows) = (found.claim.clone(), found.cols, found.rows);
+        self.session.terms.sessions.restore(call, &closing.project, &closing.id);
+        if self.session.terms.sessions.restored(call, Some(found)).is_some() {
+            self.terminal_attach(&closing.id, &claim, cols, rows);
+        }
         if let Some(sync) = self.session.terms.layout_sync.get_mut(&closing.project) {
             sync.removed.remove(&closing.id);
         }

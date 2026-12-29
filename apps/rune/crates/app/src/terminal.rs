@@ -471,7 +471,7 @@ impl State {
 
     /// Opens the cells of a session this client now holds and attaches from the start, so the
     /// host replays what the PTY printed.
-    fn terminal_attach(&mut self, id: &str, claim: &str, cols: u16, rows: u16) {
+    pub(crate) fn terminal_attach(&mut self, id: &str, claim: &str, cols: u16, rows: u16) {
         let scrollback = terminal_scrollback(&self.settings);
         let screen_reader = self.settings.bool("terminalScreenReaderMode");
         let cells = {
