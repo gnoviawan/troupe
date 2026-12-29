@@ -134,6 +134,8 @@ pub(super) fn latest(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     }
     let all = ghost(t, "Show all", phone)
         .label("Show all activity")
+        // Its words end where the rows do.
+        .mr(if phone { -16.0 } else { -8.0 })
         .key("code-crew-latest-all")
         .on_press(|s: &mut State| s.open_code_page(CrewTab::Activity));
     let rows = rows.iter().take(LATEST).map(|entry| {

@@ -20,7 +20,7 @@ mod another_ai_view;
 mod apart;
 pub(crate) use apart::dock as apart_dock;
 mod apart_bar;
-pub(crate) use apart_bar::top as apart_top;
+pub(crate) use apart_bar::{over_code as apart_over_code, phone_head as apart_head, top as apart_top};
 mod apart_row;
 mod apart_scenes;
 pub use apart_scenes::{

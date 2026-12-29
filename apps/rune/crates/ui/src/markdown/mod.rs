@@ -190,6 +190,8 @@ pub struct Hooks<S> {
     pub taught: Option<Taught<S>>,
     /// Whose chat this is, when a crew member has it: a turn's work row says their name.
     pub worker: Option<String>,
+    /// Whether they wait for the person there, which the work row says in place of "is working".
+    pub worker_waits: bool,
     /// What of the chat stands somewhere else as well, one line for each run. A member's chat sets
     /// it.
     pub folds: Option<crate::chat::folds::Folds<S>>,
@@ -284,6 +286,7 @@ impl<S> Clone for Hooks<S> {
             end_open: self.end_open,
             taught: self.taught.clone(),
             worker: self.worker.clone(),
+            worker_waits: self.worker_waits,
             folds: self.folds.clone(),
             diagrams: self.diagrams.clone(),
             cards: self.cards.clone(),
@@ -320,6 +323,7 @@ impl<S> Default for Hooks<S> {
             end_open: false,
             taught: None,
             worker: None,
+            worker_waits: false,
             folds: None,
             diagrams: None,
             cards: None,

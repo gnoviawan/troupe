@@ -2,6 +2,7 @@
 
 use model::crew::{CrewPage, WorkspaceMode};
 use model::workspace::{CrewTab, Direction, Event, Tab};
+use serde_json::json;
 
 use super::about_state::AboutTab;
 use super::code_rail::FromCode;
@@ -92,6 +93,8 @@ pub fn code_folded_scene(s: &mut State) {
 /// `--scene code-crew-working`: Mia at work in her chat, in Code.
 pub fn code_working_scene(s: &mut State) {
     in_code(s, scenes::working_scene);
+    let activity = json!({"sessions": {"crew-mia": {"busy": true}}});
+    s.rail.live.activity.replace(activity).expect("scene activity");
     s.show_home_chat_in_code("crew-mia");
 }
 

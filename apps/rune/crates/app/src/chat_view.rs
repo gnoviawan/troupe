@@ -273,6 +273,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
         taught: crate::crew::skill_press::in_code(s, session),
         // Of somebody an older host kept no name of there is nobody to name.
         worker: session.and_then(|id| s.crew_chat_member(id)).map(|m| m.name.clone()).filter(|name| name != model::crew_activity::PAST),
+        worker_waits: session.is_some_and(|id| s.crew_chat_member(id).is_some() && s.chat_waiting(id) > 0),
         folds: None,
         scope,
         href_as_written: false,

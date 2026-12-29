@@ -210,8 +210,9 @@ pub fn footer(t: &Tokens, rows: usize, status: Option<String>, buttons: Vec<El>,
 /// The button that sends the answers or moves on; Return presses it.
 pub fn send(t: &Tokens, label: &str, disabled: bool, phone: bool) -> El {
     let b = answer(t, label, Weight::Primary, phone).disabled(disabled);
+    let ink = if disabled { t.colors.disabled_foreground } else { t.colors.primary_foreground };
     // Touch has no Return key to press here.
-    let b = if phone { b } else { b.trailing(text("↵").font(TEXT_SM).color(t.colors.primary_foreground).a11y_hidden()) };
+    let b = if phone { b } else { b.trailing(text("↵").font(TEXT_SM).color(ink).a11y_hidden()) };
     b.build(t)
 }
 

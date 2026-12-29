@@ -658,12 +658,11 @@ fn main_area(
     let main = if ui::workspace::swapped("shell-main", shown) { main.instant_changes() } else { main };
     let width = cx.layout_size("shell-main").map_or_else(|| main_width(s, cx), |[w, _]| w);
     if s.new_chat.quick.is_some() {
+        let named = || start.into_iter().chain(crate::crew::code_tabs::view_name(s, t)).collect();
+        let top = crate::crew::apart_over_code(s, t, caption)
+            .unwrap_or_else(|| shell::top_row(t, named(), shell::controls_inset(caption).into_iter().collect()));
         return main
-            .child(shell::top_row(
-                t,
-                start.into_iter().chain(crate::crew::code_tabs::view_name(s, t)).collect(),
-                shell::controls_inset(caption).into_iter().collect(),
-            ))
+            .child(top)
             .child(crate::crew::code_tabs::over_panes(s, t, width, layer).unwrap_or_else(|| quick_main(s, t, false)));
     }
     let shown = s.active_project().filter(|p| s.session.workspace.project() == Some(p.id.as_str()));

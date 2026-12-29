@@ -240,6 +240,8 @@ fn codes_folded_rail_shows_that_there_is_more_and_that_a_hidden_row_waits() {
     };
     // There is room for everybody in a window of this height.
     let rt = folded(DESKTOP, |_| {});
+    let tops = ["rail-automations", "rail-section-crew", "code-crew-home", "code-crew-toggle", "code-crew-add"].map(|key| of(&rt, key).rect[1]);
+    assert!(tops.is_sorted(), "a line, then who it is, then what one can do: {tops:?}");
     let band = of(&rt, "code-crew-rows").rect;
     let last = of(&rt, "crew-rail-group-month-end").rect;
     assert!(last[1] + last[3] <= band[1] + band[3] + 0.5, "nobody is cut: {last:?} in {band:?}");

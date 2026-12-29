@@ -99,6 +99,29 @@ fn a_teammates_chat_in_code_is_named_after_them_and_says_what_they_do() {
     assert!(present(&rt, "phone-member-face") && !present(&rt, "phone-project-line"));
 }
 
+/// A new teammate asks something in the first chat, and the person answers.
+#[test]
+fn a_teammate_who_waits_for_an_answer_is_not_said_to_work() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(scene(crew::code_first_chat_scene), size);
+        let line = |rt: &Runtime<State>| (says(rt, "Sari needs you"), says(rt, "Sari is working"));
+        assert_eq!(line(&rt), (true, false), "{size:?}");
+        let mut then = |change: fn(&mut State)| {
+            rt.update_if(|s, _| {
+                change(s);
+                true
+            });
+            rt.settle_all();
+            rt.frame(0.1);
+            line(&rt)
+        };
+        // The answer is on its way: the host still says that she waits.
+        assert_eq!(then(|s| s.session.chat.acp.pending_questions.clear()), (true, false), "{size:?}");
+        let works = then(|s| drop(s.rail.live.activity.replace(serde_json::json!({"sessions": {"crew-sari": {"busy": true}}}))));
+        assert_eq!(works, (false, true), "{size:?}");
+    }
+}
+
 /// What an answer left behind belongs to that answer, not to the message after it.
 #[test]
 fn what_an_answer_left_behind_stands_close_under_it() {
@@ -296,6 +319,13 @@ fn a_page_in_a_narrow_pane_has_the_margins_of_a_phone() {
     rt.settle_all();
     let (pane, show) = (info(&rt, "crew-activity-body").rect, info(&rt, "crew-activity-filters-scroll").rect);
     assert!(show[0] + show[2] <= pane[0] + pane[2] - 15.0, "{show:?} in {pane:?}");
+    // What waits has the whole line, and its button stands under that.
+    let drawn: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.rect[0] >= pane[0]).collect();
+    let asks = |e: &&rune::ElementInfo| e.label.as_deref().is_some_and(|label| label.starts_with("Look: "));
+    let look = drawn.iter().find(asks).expect("something waits");
+    let title = look.label.as_deref().and_then(|label| label.strip_prefix("Look: "));
+    let title = drawn.iter().find(|e| e.text.as_deref() == title).expect("what waits").rect;
+    assert!(title[1] + title[3] <= look.rect[1], "{title:?} over {:?}", look.rect);
 }
 
 /// Crew's page on a window tall enough to show all of it.
@@ -303,6 +333,19 @@ fn home() -> Runtime<State> {
     let mut rt = runtime_with(scene(crew::code_home_scene), (1440.0, 1800.0));
     rt.settle_all();
     rt
+}
+
+#[test]
+fn what_stands_over_and_beside_a_card_has_its_edges() {
+    let rt = home();
+    let (go, cards) = (info(&rt, "code-crew-open-workspace").rect, info(&rt, "code-crew-coming-up").rect);
+    assert!((go[0] - cards[0]).abs() < 0.5, "{go:?} over {cards:?}");
+    let ends = |words: &str| {
+        let found = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(words));
+        let [x, _, w, _] = found.unwrap_or_else(|| panic!("no {words}")).rect;
+        x + w
+    };
+    assert!((ends("Show all") - ends("Settings in Crew")).abs() < 0.5);
 }
 
 #[test]

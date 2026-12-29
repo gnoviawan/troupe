@@ -169,7 +169,8 @@ pub fn several_words(changes: &[&CrewRemembered]) -> String {
         if out.is_empty() {
             out = format!("{word} {n} {}", if n == 1 { "thing" } else { "things" });
         } else {
-            out.push_str(&format!(", {} {n}", word.to_lowercase()));
+            // A no-break space: a line may not begin with a number alone.
+            out.push_str(&format!(", {}\u{a0}{n}", word.to_lowercase()));
         }
     }
     out

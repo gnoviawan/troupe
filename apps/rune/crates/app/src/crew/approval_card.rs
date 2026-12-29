@@ -6,7 +6,7 @@
 
 use model::crew_request_words::{Missing, RuleWords, Words, room_words};
 use model::crew_requests::{Act, ApprovalRequest, READ_ONLY_COPY, RequestState, Support};
-use rune::{El, col, el, icon, row, text};
+use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::type_::sans;
@@ -42,7 +42,8 @@ pub(super) fn today_group(s: &State, t: &'static Tokens, phone: bool) -> Option<
     }
     let group = super::today_routines::section(t, "crew-waiting", "Needs you", count, phone).role("region").label("Needs you");
     let group = group.children(open.map(|r| stands(today_card(s, t, r, phone), TODAY, &r.request_id)));
-    let mut list = col().w_full().pt(4.0).gap(if phone { 4.0 } else { 0.0 });
+    // The rows under the card are requests of their own, so it keeps more from them than they do.
+    let mut list = col().w_full().pt(if open.is_some() { 8.0 } else { 4.0 }).gap(if phone { 4.0 } else { 0.0 });
     for r in s.crew_requests().filter(|r| open.is_none_or(|o| o.request_id != r.request_id)) {
         list = list.child(compact_row(s, t, r, phone));
     }
@@ -318,18 +319,10 @@ fn foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone
 }
 
 fn always_chip(t: &Tokens, id: &str, label: &str, phone: bool) -> El {
-    row()
+    super::code_home_view::amber_mark(t, "Always asks", phone)
         .key(format!("crew-approval-always-{id}"))
         .label(format!("Always asks: {label}"))
         .help(label.to_owned())
-        .h(if phone { 26.0 } else { 22.0 })
-        .px(8.0)
-        .gap(4.0)
-        .items_center()
-        .radius(13.0)
-        .fill(t.colors.warning.alpha(0.16))
-        .child(el().size(5.0, 5.0).radius(2.5).fill(t.colors.warning))
-        .child(text("Always asks").font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 16.0)).color(t.colors.warning).single_line())
 }
 
 /// Yes, Edit and no, and in a talk the "without asking" switch under them. What the card can't

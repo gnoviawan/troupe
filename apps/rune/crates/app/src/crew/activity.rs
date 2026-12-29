@@ -192,7 +192,7 @@ fn filters_bar(s: &State, t: &'static Tokens, show: El, whose: Option<&str>, pho
         |e| e.on_press(|s: &mut State| s.crew_ui.feeds.activity.search = TextEdit::default()),
     );
     let select = member_picker(s, t, whose, phone, layer);
-    if phone || page::is_narrow(s.crew_ui.pane_width.get()) {
+    if page::is_tight(s, phone) {
         let first = row().w_full().gap(8.0).items_center().child(search.grow(1.0)).children(select.map(|e| e.max_w(132.0)));
         let show = row().key("crew-activity-filters-scroll").w_full().scroll_x().scroll_edge_fade(16.0).child(show);
         return col().key("crew-activity-filters").w_full().gap(8.0).child(first).child(show);
