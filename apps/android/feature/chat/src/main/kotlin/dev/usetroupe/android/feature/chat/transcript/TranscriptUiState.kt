@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import dev.usetroupe.android.core.data.composer.SentAttachment
 import dev.usetroupe.android.core.data.composer.promptCopyText
 import dev.usetroupe.android.core.design.AgentLogoSpec
+import dev.usetroupe.android.feature.chat.transcript.media.MediaPlace
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 
 /**
@@ -49,6 +50,8 @@ data class ChatTranscriptUiState(
      * what sending it does.
      */
     val editing: Boolean = false,
+    /** Where the paths in the agent's words lead; null while the chat's computer is not known. */
+    val place: MediaPlace? = null,
 ) {
     /** The key of the message the host has not echoed yet: always the last row. */
     val pendingKey: String? get() = (rows.lastOrNull() as? TranscriptRow.User)?.takeIf { it.pending }?.key
@@ -162,6 +165,8 @@ sealed interface TranscriptRow {
         val cardId: String = messageId,
         /** Its words stand among the steps of a turn, where nothing can select them. */
         val amongSteps: Boolean = false,
+        /** What the agent sent beside its words, drawn under them. */
+        val attachments: List<SentAttachment> = emptyList(),
     ) : TranscriptRow
 
     /** Agent handoff divider (`AgentSwitchSeparator.tsx`). Null names use the web fallbacks. */

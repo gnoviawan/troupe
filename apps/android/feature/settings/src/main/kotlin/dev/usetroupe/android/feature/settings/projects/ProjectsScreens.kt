@@ -8,8 +8,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
+import dev.usetroupe.android.core.design.ProjectTile
 import dev.usetroupe.android.core.design.RowNote
-import dev.usetroupe.android.core.design.RowTile
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -18,7 +18,6 @@ import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.feature.settings.ComputerLead
 import dev.usetroupe.android.feature.settings.FormSheetPadding
-import dev.usetroupe.android.feature.settings.MarkText
 import dev.usetroupe.android.feature.settings.SettingsComputer
 import dev.usetroupe.android.feature.settings.SettingsCopy
 import dev.usetroupe.android.feature.settings.SettingsField
@@ -90,22 +89,13 @@ fun ProjectsScreen(state: ProjectsUiState, onBack: () -> Unit, onOpen: (projectI
             SheetRow(
                 project.name,
                 subtitle = project.path,
-                leading = { ProjectTile(project.name) },
+                leading = { ProjectTile(project.id, project.name) },
                 value = ProjectsCopy.DEFAULT.takeIf { project.isDefault },
                 chevron = true,
                 onClick = { onOpen(project.id) },
             )
         }
     }
-
-@Composable
-private fun ProjectTile(name: String) = RowTile {
-    MarkText(
-        name.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?",
-        TroupeTheme.typography.control,
-        TroupeTheme.colors.secondaryForeground,
-    )
-}
 
 /** A project's page before the computer has sent its projects: whose it is, and the way back. */
 @Composable

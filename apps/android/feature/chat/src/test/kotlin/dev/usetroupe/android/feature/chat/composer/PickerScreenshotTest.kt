@@ -81,6 +81,18 @@ class PickerScreenshotTest {
     @Test fun noUsage() = composer("c-model-no-usage", PickerFakes.agentPickerNoUsage)
     @Test fun nearLimit() = composer("c-model-near-limit", PickerFakes.agentPickerNearLimit)
     @Test fun nearLimitLight() = composer("c-model-near-limit-light", PickerFakes.agentPickerNearLimit, dark = false)
+    // What the picked model can be set to, agent by agent.
+    @Test fun settingsSixLevels() = settings("claude", PickerFakes.Settings.claude)
+    @Test fun settingsSpeed() = settings("devin", PickerFakes.Settings.devin)
+    @Test fun settingsNextModel() = settings("devin-next", PickerFakes.Settings.devinNextModel)
+    @Test fun settingsNone() = settings("opencode", PickerFakes.Settings.openCode)
+    @Test fun settingsSevenLevels() = settings("opencode-next", PickerFakes.Settings.openCodeNextModel)
+    @Test fun settingsAsking() = settings("asking", PickerFakes.Settings.asking)
+    @Test fun settingsFailed() = settings("failed", PickerFakes.Settings.failed, dark = false)
+
+    private fun settings(name: String, picker: ModelPickerState, dark: Boolean = true) =
+        composer("c-settings-$name", ComposerUiState(picker = picker.copy(sheetOpen = true)), dark)
+
     @Test fun armedSheet() = composer("c-model-armed", PickerFakes.agentPickerArmed)
 
     @Test fun limit() = composer("c-limit", ComposerFakes.limitReached, open = false)

@@ -6,6 +6,8 @@ import dev.usetroupe.android.core.data.epochMillis
 import dev.usetroupe.android.core.data.randomUuid
 import dev.usetroupe.android.core.data.session.SignInAgents
 import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
+import dev.usetroupe.android.core.data.workspace.ProjectIconApi
+import dev.usetroupe.android.core.model.SessionConfigOption
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WsMethods
@@ -32,7 +34,7 @@ import kotlinx.coroutines.launch
  *   and [TranscriptRepository.turnEnds].
  * - [actions] mutates: new chat, send and queue, stop, permission and question answers, reopen,
  *   and a chat's rename, delete and close, which show in [chats] at once.
- * - [catalogs] is what each agent offers before it has a chat.
+ * - [catalogs] is what each agent offers before it has a chat, and [asker] asks it.
  * - [chatDetails], [changes] and [answers] are for a chat list: what each chat asks and does, a
  *   project's uncommitted changes, and answering without opening the chat. Pins and the archive are in [chats].
  * - [settings] is what the app settings of every device say on this host.
@@ -44,6 +46,7 @@ import kotlinx.coroutines.launch
  * - [accounts] has the logins of each provider and how much of them is left, [limits] says when a
  *   chat ran out, and [moves] goes on with another account.
  * - [setup] installs agents and signs them in, [subagents] says what agents may start themselves.
+ * - [icons] has the icon of each project, for the lists that name projects.
  *
  * The wiring that is not obvious: the picker's per-chat controls are fed by the transcript's live
  * events, resets and history pages (they are not in `SessionControls`' own stream), the prompt queue is
@@ -55,7 +58,7 @@ import kotlinx.coroutines.launch
  */
 class HostDomain(
     link: HostLink,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     hostId: String,
     cache: TranscriptCache? = null,
     pageSize: Int = TranscriptRepository.DEFAULT_PAGE_SIZE,
@@ -63,6 +66,7 @@ class HostDomain(
     idFactory: () -> String = ::randomUuid,
     handoff: HandoffBuilder = HandoffBuilder.DraftOnly,
     snapshots: HostSnapshots? = null,
+    keptIcons: ProjectIconStore? = null,
     signIns: SignInAgents = SignInAgents(),
     /** This phone's id on the host, once signed in. */
     deviceId: () -> String? = { null },
@@ -81,9 +85,12 @@ class HostDomain(
     val changes: ProjectChangesRepository =
         ProjectChangesRepository(chats, scope, HttpWorkspaceApi(WorkspaceHttp { link.request(WsMethods.HttpInvoke, it) })::diffStat)
 
+    val icons: ProjectIconsRepository =
+        ProjectIconsRepository(link, projects.state, scope, hostId, keptIcons, clock, ProjectIconApi(WorkspaceHttp { link.request(WsMethods.HttpInvoke, it) })::find)
+
     val agents: AgentsRepository = AgentsRepository(link, scope)
 
-    val picker: PickerRepository = PickerRepository(link, scope)
+    val picker: PickerRepository = PickerRepository(link, scope, onModelSettings = ::learn)
 
     val catalogs: AgentCatalogs = AgentCatalogs(link, deviceId, clock)
 
@@ -125,6 +132,8 @@ class HostDomain(
         connectors = connectorList,
         onAgentControls = catalogs::keep,
     )
+
+    val asker: ModelAsker = ModelAsker(link, actions, catalogs, scope)
 
     val connectors: HostConnectors = HostConnectors(link, scope, connectorList, agents, picker, actions, transcript::settleInstall)
 
@@ -174,6 +183,11 @@ class HostDomain(
         }
         scope.launch { chats.workStarts.filter { it > 0 }.collect { agents.refresh() } }
         if (snapshots != null) scope.launch { keepList(hostId, snapshots) }
+    }
+
+    private fun learn(chatId: SessionId, modelId: String, options: List<SessionConfigOption>) {
+        val config = agents.agentFor(chatId)?.configId ?: return
+        scope.launch { catalogs.learn(picker.entryForConfig(config)?.configId ?: config, modelId, options) }
     }
 
     private suspend fun keepList(hostId: String, snapshots: HostSnapshots) {

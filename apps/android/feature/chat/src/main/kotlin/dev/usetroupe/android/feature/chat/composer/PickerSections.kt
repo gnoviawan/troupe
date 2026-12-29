@@ -60,10 +60,10 @@ fun agentHint(agent: AgentChoice): String? = when (agent.group) {
     AgentGroup.Setup -> "It is on this computer and not set up yet."
 }
 
-/** Effort-like choices, then switches. The mode has its own sheet. */
-fun settingRows(options: List<AgentOption>): List<SettingRow> =
-    options.filterIsInstance<AgentOption.Choice>().filter { !it.isMode && it.choices.isNotEmpty() }.map(::choiceRow) +
-        options.filterIsInstance<AgentOption.Toggle>().map { SettingRow.Toggle(it.id, it.label, it.checked) }
+/** The choices, then the switches. */
+fun settingRows(settings: ModelSettings): List<SettingRow> =
+    settings.options.filterIsInstance<AgentOption.Choice>().filter { it.choices.isNotEmpty() }.map(::choiceRow) +
+        settings.options.filterIsInstance<AgentOption.Toggle>().map { SettingRow.Toggle(it.id, it.label, it.checked) }
 
 private fun choiceRow(option: AgentOption.Choice): SettingRow =
     if (option.choices.size <= SEGMENT_MAX && option.choices.none { it.unavailable }) {

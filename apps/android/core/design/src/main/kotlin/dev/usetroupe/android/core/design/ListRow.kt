@@ -77,7 +77,7 @@ enum class RowWeight(internal val font: FontWeight) {
  * @param title an `AnnotatedString` marks what a search found
  * @param meta a time, a count or a stat, tabular; an `AnnotatedString` colours its parts
  * @param quietColor `warning` when it needs you, `destructive` when it failed; muted otherwise
- * @param glyph 13dp in front of the second line, for an agent's mark
+ * @param glyph 13dp in front of the second line, or of the title in a row without one, for an agent's mark
  * @param leading takes the 48dp in front of the words and moves them over, for a [TickBox]
  * @param trailing follows [meta] on the first line
  * @param onLongClick ticks the phone by itself. [onLongClickLabel] says what it does ("Open the chat menu")
@@ -102,7 +102,7 @@ fun ListRow(
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
     val edge = LocalTextEdge.current
-    val second = strong != null || quiet != null || glyph != null
+    val second = strong != null || quiet != null
     Box(
         modifier
             .fillMaxWidth()
@@ -139,6 +139,7 @@ fun ListRow(
             FirstLine(
                 title = title,
                 style = type.listTitle.copy(fontWeight = weight.font),
+                glyph = glyph.takeIf { !second },
                 end = {
                     if (meta != null) {
                         Text(meta.annotated(), style = type.meta, color = colors.mutedForeground, maxLines = 1, modifier = Modifier.alignByBaseline())
@@ -153,6 +154,8 @@ fun ListRow(
 
 private val LEADING_OVERHANG = 14.dp
 private val QUIET_FADE = 20.dp
+private val GLYPH = 13.dp
+private val GLYPH_GAP = 7.dp
 
 /**
  * The title with [end] beside it. At a large text size [end] goes under a title whose longest word would
@@ -160,7 +163,14 @@ private val QUIET_FADE = 20.dp
  * cut or fades beside it and is whole on a line of its own. One that is cut either way keeps [end] beside it.
  */
 @Composable
-private fun FirstLine(title: CharSequence, style: TextStyle, end: @Composable RowScope.() -> Unit) {
+private fun FirstLine(title: CharSequence, style: TextStyle, glyph: (@Composable () -> Unit)?, end: @Composable RowScope.() -> Unit) {
+    if (glyph != null) {
+        Row(horizontalArrangement = Arrangement.spacedBy(GLYPH_GAP)) {
+            Box(Modifier.size(width = GLYPH, height = sizeOf("0", style).height), contentAlignment = Alignment.Center) { glyph() }
+            Box(Modifier.weight(1f)) { FirstLine(title, style, glyph = null, end) }
+        }
+        return
+    }
     val large = largeText()
     val longestWord = if (large) title.split(' ').maxOf { sizeOf(it, style).width } else 0.dp
     val measurer = if (tightLine()) rememberTextMeasurer() else null
@@ -203,9 +213,9 @@ private fun SecondLine(strong: String?, quiet: CharSequence?, quietColor: Color,
     val large = largeText()
     val tight = tightLine()
     // Beside the first line, also when there is a second one.
-    val glyphHeight = if (tight) sizeOf("0", style).height else 13.dp
-    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = if (tight) Alignment.Top else Alignment.CenterVertically) {
-        if (glyph != null) Box(Modifier.size(width = 13.dp, height = glyphHeight), contentAlignment = Alignment.Center) { glyph() }
+    val glyphHeight = if (tight) sizeOf("0", style).height else GLYPH
+    Row(horizontalArrangement = Arrangement.spacedBy(GLYPH_GAP), verticalAlignment = if (tight) Alignment.Top else Alignment.CenterVertically) {
+        if (glyph != null) Box(Modifier.size(width = GLYPH, height = glyphHeight), contentAlignment = Alignment.Center) { glyph() }
         val name: @Composable (Modifier) -> Unit = { modifier ->
             Text(
                 strong.orEmpty(),

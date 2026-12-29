@@ -216,6 +216,22 @@ data class TroupeColors(
     val projectOrange: Color,
     /** `--project-gray` */
     val projectGray: Color,
+    /** `--project-avatar-foreground`: the letter on a tile in one of the colours below. */
+    val projectAvatarForeground: Color,
+    /** `--project-avatar-purple` */
+    val projectAvatarPurple: Color,
+    /** `--project-avatar-green` */
+    val projectAvatarGreen: Color,
+    /** `--project-avatar-yellow` */
+    val projectAvatarYellow: Color,
+    /** `--project-avatar-red` */
+    val projectAvatarRed: Color,
+    /** `--project-avatar-cyan` */
+    val projectAvatarCyan: Color,
+    /** `--project-avatar-pink` */
+    val projectAvatarPink: Color,
+    /** `--project-avatar-orange` */
+    val projectAvatarOrange: Color,
 ) {
     /** Every token as (name, colour), in theme order: the gallery and lookups by name. */
     fun tokens(): List<Pair<String, Color>> = listOf(
@@ -320,6 +336,14 @@ data class TroupeColors(
         "projectPink" to projectPink,
         "projectOrange" to projectOrange,
         "projectGray" to projectGray,
+        "projectAvatarForeground" to projectAvatarForeground,
+        "projectAvatarPurple" to projectAvatarPurple,
+        "projectAvatarGreen" to projectAvatarGreen,
+        "projectAvatarYellow" to projectAvatarYellow,
+        "projectAvatarRed" to projectAvatarRed,
+        "projectAvatarCyan" to projectAvatarCyan,
+        "projectAvatarPink" to projectAvatarPink,
+        "projectAvatarOrange" to projectAvatarOrange,
     )
 
     companion object {
@@ -427,6 +451,14 @@ data class TroupeColors(
             projectPink = Color(0xFFEC4699),
             projectOrange = Color(0xFFF97415),
             projectGray = Color(0xFF6B7280),
+            projectAvatarForeground = Color(0xFFFFFFFF),
+            projectAvatarPurple = Color(0xFF4D1E7D),
+            projectAvatarGreen = Color(0xFF1D5E30),
+            projectAvatarYellow = Color(0xFF68552B),
+            projectAvatarRed = Color(0xFF782221),
+            projectAvatarCyan = Color(0xFF005B66),
+            projectAvatarPink = Color(0xFF892F5A),
+            projectAvatarOrange = Color(0xFF723D20),
         )
 
         /** Troupe light (`termul-light`). */
@@ -533,6 +565,14 @@ data class TroupeColors(
             projectPink = Color(0xFFEC4699),
             projectOrange = Color(0xFFF97415),
             projectGray = Color(0xFF6B7280),
+            projectAvatarForeground = Color(0xFFFFFFFF),
+            projectAvatarPurple = Color(0xFF8336CF),
+            projectAvatarGreen = Color(0xFF2CA653),
+            projectAvatarYellow = Color(0xFFDCA91C),
+            projectAvatarRed = Color(0xFFDB3839),
+            projectAvatarCyan = Color(0xFF009CB1),
+            projectAvatarPink = Color(0xFFE24092),
+            projectAvatarOrange = Color(0xFFE97124),
         )
     }
 }

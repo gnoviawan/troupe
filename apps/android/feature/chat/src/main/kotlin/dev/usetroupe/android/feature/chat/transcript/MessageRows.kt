@@ -69,6 +69,7 @@ import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
 import dev.usetroupe.android.feature.chat.transcript.markdown.CopyAction
 import dev.usetroupe.android.feature.chat.transcript.markdown.IconAction
 import dev.usetroupe.android.feature.chat.transcript.media.AttachmentPreview
+import dev.usetroupe.android.feature.chat.transcript.media.ReplyAttachments
 import dev.usetroupe.android.feature.chat.transcript.media.SentAttachments
 import dev.usetroupe.android.feature.chat.work.WorkMessage
 import dev.usetroupe.android.feature.chat.work.agentText
@@ -253,7 +254,7 @@ internal fun AssistantMessage(
         },
     ) { revealed ->
         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (row.markdown.isEmpty() && row.streaming) {
+            if (row.markdown.isEmpty() && row.streaming && row.attachments.isEmpty()) {
                 // `ml-0.5 h-[1.1em] w-[2px] translate-y-0.5`: the bar before the first token.
                 Box(Modifier.height(22.5.dp).padding(start = 2.dp), contentAlignment = Alignment.CenterStart) {
                     StreamingCaret(Modifier.offset(y = 2.dp))
@@ -263,6 +264,7 @@ internal fun AssistantMessage(
                     AgentProse(row.markdown, streaming = row.streaming, filePathLinks = filePathLinks, cardId = row.cardId, modifier = Modifier.fillMaxWidth())
                 }
             }
+            if (row.attachments.isNotEmpty()) ReplyAttachments(row.attachments, onText = { callbacks.openAttachment(AttachmentPreview.Text(it)) })
             if (hasActions && !selecting) {
                 ReplyActions(row, callbacks, visible = revealed)
             }

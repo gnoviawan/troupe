@@ -269,7 +269,7 @@ object SearchModel {
         return chats
             .filter { it.passes(filter) && it.has(words) }
             .sortedByDescending { it.updatedAt }
-            .map { chatRow(it, showPlace = true, nowMs, zone, locale).copy(agentName = it.agentName, agentLogo = it.agentLogo) }
+            .map { chatRow(it, showPlace = true, nowMs, zone, locale) }
     }
 
     private fun HomeChat.passes(filter: SearchFilter?): Boolean = archived == (filter == SearchFilter.Archived) && when (filter) {
@@ -296,6 +296,8 @@ private fun chatRow(chat: HomeChat, showPlace: Boolean, nowMs: Long, zone: ZoneI
     branch = chat.branch,
     // Under the heading "Yesterday" the hour says more. By project and in the search the design has the hour too.
     time = rowTime(chat.updatedAt, nowMs, zone, locale, yesterday = { clockTime(it, locale) }).ifEmpty { null },
+    agentName = chat.agentName,
+    agentLogo = chat.agentLogo,
 )
 
 /**

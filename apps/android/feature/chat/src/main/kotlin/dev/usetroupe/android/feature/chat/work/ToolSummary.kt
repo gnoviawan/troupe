@@ -1,13 +1,15 @@
 package dev.usetroupe.android.feature.chat.work
 
+import dev.usetroupe.android.core.data.composer.SentAttachment
+import dev.usetroupe.android.core.data.composer.sentAttachments
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.ToolCallContent
+import kotlin.math.abs
+import kotlin.math.floor
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
-import kotlin.math.abs
-import kotlin.math.floor
 
 /*
  * Tool call one-liners and run summaries, ported from `components/chat/tool-call-summary.ts`.
@@ -323,6 +325,11 @@ internal fun extractItemText(item: ToolCallContent): String? {
     }
     return null
 }
+
+/** The pictures and videos a call gave back, such as a screenshot it took. */
+internal fun callPictures(call: WorkToolCall): List<SentAttachment> =
+    sentAttachments(call.content.mapNotNull { (it as? ToolCallContent.Content)?.content?.takeIf { block -> block !is ContentBlock.Text } })
+        .filter { it is SentAttachment.Image || it is SentAttachment.Video }
 
 /** The text of a `content` item, when it is a text block. */
 internal fun ToolCallContent.textBlock(): String? =

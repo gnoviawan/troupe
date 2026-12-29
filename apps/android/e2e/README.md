@@ -14,7 +14,7 @@ uses the fake ACP agent and a seeded project. Each user journey is a Maestro flo
      use the runner's GitHub login, because `GH_CONFIG_DIR` points at an empty
      temporary directory.
    - Registers the fake agent (`tests/e2e/fake-longrun-agent.ts`) and seeds two
-     projects, `alpha-app` and `beta-service`.
+     projects, `alpha-app` and `beta-service`, which has an icon in `public/favicon.svg`.
    - Seeds one chat in `alpha-app` named "Seeded chat from the fixture". It already
      has one answered turn.
    - Serves a small control API on `127.0.0.1:8190`. The flows call it from
@@ -144,7 +144,7 @@ Each lane screenshot in `android-e2e-screenshots`:
 | 4    | `send`           | `send/send.png`                    |                                                             |
 | 5    | `stop`           | `stop/stop.png`                    | `stop/stop-running.png`                                     |
 | 6    | `permission`     | `permission/permission.png`        | `permission/permission-asked.png`                           |
-| 7    | `switch-project` | `switch-project/switch-project.png`| `switch-project/switch-project-beta.png`                    |
+| 7    | `switch-project` | `switch-project/switch-project.png`| `switch-project/switch-project-beta.png`, `switch-project-sheet` (beta-service has an icon)                    |
 | 8    | `resume`         | `resume/resume.png`                | `resume/resume-answered.png`                                |
 | 9    | `reconnect`      | `reconnect/reconnect.png`          | `reconnect/reconnect-down.png`, `reconnect/reconnect-answered.png` |
 | 10   | `cleartext-off`  | `cleartext-off/cleartext-off.png`  | `cleartext-off/cleartext-off-cover.png`                     |
@@ -169,6 +169,7 @@ Flows after the lanes:
 | `terminal`     | U07b: the Terminal tab opens a real shell in alpha-app's folder, takes keys, Ctrl-C, an output flood and the exit | `terminal-list`, `terminal-snapshots`, `terminal-new`, `terminal-hello`, `terminal-ctrl-c`, `terminal-flood`, `terminal-exited`, `terminal-actions`, `terminal-list-after`; videos `U07b-review.mp4` and `U07b-review-exit.mp4` and `terminal/gfxinfo-flood.txt` in the logs artifact |
 | `chat-states`  | C1: a chat made on another device: its models in the chip and the Agent sheet, a markdown reply with a long URL, thinking, a failed turn, the idle strip, typing, and a JPEG attached from the photo picker | `states-markdown`, `states-markdown-2`, `states-agent-sheet`, `states-thinking`, `states-failed`, `states-strip-idle`, `states-composer-typing`, `states-attach`, `states-attach-sent`; video `C1-review.mp4` in the logs artifact |
 | `sent-attachments` | R7: a photo sent with a prompt shows as a tile, is still there after leaving and reopening the chat, opens full screen and closes; one picked in the composer opens before it is sent; one sent without words | `sent-photo`, `sent-photo-reopened`, `sent-photo-open`, `sent-preview`, `sent-photo-alone` |
+| `pictures`     | V57: an agent names a picture and a video by their paths in its folder before it has written them: the reason, then both without leaving the chat; the picture opens full screen and is saved, the video plays, and both are there when the chat is opened again; then a picture of 1.4 MB, which comes in many parts | `pictures-missing`, `pictures`, `picture-open`, `video-plays`, `pictures-reopened`, `picture-large` |
 | `drafts`       | V08: a chat's words and photo and a project's words on Home come back after the app was killed; a sent message leaves none | `drafts-typed`, `drafts-back`, `drafts-sent`, `drafts-home`, `drafts-home-back` |
 | `never-lost`   | V08c: the app is killed with words in the field, with two messages that wait, and with a chat that was sent while the computer was away: each is sent once or still there | `never-lost-typed`, `never-lost-queued`, `never-lost-paused`, `never-lost-sent`, `never-lost-away`, `never-lost-home`, `never-lost-started` |
 | `steer`        | V08, V13: "Steer" puts a queued message into the running turn, which goes on | `steer-queued`, `steer-sent`, `steer-reopened` |

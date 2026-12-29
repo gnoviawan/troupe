@@ -72,7 +72,7 @@ class ParityScreensTest {
             shell = shell,
             home = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, shell.seen, clock = { fixture.now }, compute = Dispatchers.Main.immediate),
             chat = ChatViewModel(sessions, places, clock = { fixture.now }, compute = Dispatchers.Main.immediate),
-            launcher = LauncherViewModel(sessions),
+            launcher = LauncherViewModel(sessions, compute = Dispatchers.Main.immediate),
             connectors = ConnectorsViewModel(sessions),
             settings = SettingsViewModel(
                 InMemoryConnectionSettings(),

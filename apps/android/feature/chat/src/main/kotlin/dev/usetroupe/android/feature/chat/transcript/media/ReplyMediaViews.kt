@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -65,6 +67,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.keycap
 import dev.usetroupe.android.core.design.parseDataUrl
+import dev.usetroupe.android.feature.chat.transcript.LocalTranscriptPlace
 import dev.usetroupe.android.feature.chat.transcript.markdown.MediaAltChip
 import dev.usetroupe.android.feature.chat.transcript.markdown.cardSurface
 import java.io.File
@@ -78,6 +81,9 @@ import kotlinx.coroutines.withContext
 private val MediaShape = RoundedCornerShape(16.dp)
 private val GridHeight = 204.dp
 private val GridGap = 4.dp
+
+/** The place held for a lone picture whose shape is not known yet. */
+private val UnknownHeight = 160.dp
 
 /**
  * A reply's media run (v2 E3): consecutive images as the grid, each video as a 190dp tile, each
@@ -103,11 +109,7 @@ fun ReplyMediaBlock(items: List<ReplyMediaItem>, onOpen: (index: Int) -> Unit, m
 private fun ImageGridView(images: List<ReplyMediaItem>, onOpen: (Int) -> Unit) {
     when (val grid = imageGrid(images.size)) {
         null -> Unit
-        ImageGrid.Single -> {
-            val state = rememberMediaImage(images[0].url, TILE_IMAGE_PX)
-            val aspect = (state as? MediaImageState.Ready)?.bitmap?.let { singleImageAspect(it.width, it.height) } ?: DEFAULT_IMAGE_ASPECT
-            ImageTile(images[0], state, Modifier.fillMaxWidth().aspectRatio(aspect).clip(MediaShape)) { onOpen(0) }
-        }
+        ImageGrid.Single -> LoneImage(images[0]) { onOpen(0) }
         ImageGrid.SideBySide -> Row(
             Modifier.fillMaxWidth().height(GridHeight).clip(MediaShape),
             horizontalArrangement = Arrangement.spacedBy(GridGap),
@@ -122,18 +124,51 @@ private fun ImageGridView(images: List<ReplyMediaItem>, onOpen: (Int) -> Unit) {
         ) {
             ImageTile(images[0], rememberMediaImage(images[0].url, TILE_IMAGE_PX), Modifier.weight(2f).fillMaxHeight()) { onOpen(0) }
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(GridGap)) {
-                ImageTile(images[1], rememberMediaImage(images[1].url, TILE_IMAGE_PX), Modifier.weight(1f).fillMaxWidth()) { onOpen(1) }
-                ImageTile(images[2], rememberMediaImage(images[2].url, TILE_IMAGE_PX), Modifier.weight(1f).fillMaxWidth(), more = grid.hidden) { onOpen(2) }
+                ImageTile(images[1], rememberMediaImage(images[1].url, TILE_IMAGE_PX), Modifier.weight(1f).fillMaxWidth(), small = true) { onOpen(1) }
+                ImageTile(images[2], rememberMediaImage(images[2].url, TILE_IMAGE_PX), Modifier.weight(1f).fillMaxWidth(), more = grid.hidden, small = true) { onOpen(2) }
             }
         }
     }
 }
 
-/** A crop-filled tile on `muted`; the alt chip until the pixels arrive or when they never do. */
+/** A picture on its own, at its own shape as soon as that is known: from an earlier time, or from its first bytes. */
 @Composable
-private fun ImageTile(item: ReplyMediaItem, state: MediaImageState, modifier: Modifier, more: Int = 0, onClick: () -> Unit) {
+private fun LoneImage(item: ReplyMediaItem, onOpen: () -> Unit) {
+    val state = rememberMediaImage(item.url, TILE_IMAGE_PX)
+    val aspect = when (state) {
+        is MediaImageState.Failed -> null
+        is MediaImageState.Ready -> singleImageAspect(state.bitmap.width, state.bitmap.height)
+        is MediaImageState.Loading -> state.ratio?.let(::keptAspect)
+    }
+    val room = remember { PictureRoom() }
+    val density = LocalDensity.current
+    room.take(aspect, reason = state is MediaImageState.Failed, unknown = with(density) { UnknownHeight.roundToPx() }, LocalTranscriptPlace.current)
+    Box(Modifier.fillMaxWidth().then(room.placed).heightIn(min = with(density) { room.least.toDp() })) {
+        if (state is MediaImageState.Failed) {
+            MediaFailedChip(item.name, state.why)
+        } else {
+            val size = if (aspect == null) Modifier.height(UnknownHeight) else Modifier.aspectRatio(aspect)
+            ImageTile(item, state, Modifier.fillMaxWidth().then(size).clip(MediaShape), onClick = onOpen)
+        }
+    }
+}
+
+private const val CHIP_NAME = 48
+private const val TIGHT_CHIP_NAME = 16
+
+/** Why [name] is not shown. The reason ends the sentence, so a long name is cut and the lines are not, [tight] where few fit. */
+@Composable
+internal fun MediaFailedChip(name: String, why: MediaFailure, modifier: Modifier = Modifier, plays: Boolean = false, tight: Boolean = false) {
+    val room = if (tight) TIGHT_CHIP_NAME else CHIP_NAME
+    val short = if (name.length <= room) name else name.take(room - 1).trimEnd() + "…"
+    MediaAltChip(mediaFailureText(short, why, plays), modifier, description = mediaFailureText(name, why, plays), maxLines = Int.MAX_VALUE)
+}
+
+/** A crop-filled tile on `muted`: a picture glyph until the pixels arrive, the reason when they never do. */
+@Composable
+private fun ImageTile(item: ReplyMediaItem, state: MediaImageState, modifier: Modifier, more: Int = 0, small: Boolean = false, onClick: () -> Unit) {
     val colors = TroupeTheme.colors
-    val label = item.alt.ifEmpty { "image" }
+    val label = (state as? MediaImageState.Failed)?.let { mediaFailureText(item.name, it.why) } ?: item.alt.ifEmpty { "image" }
     Box(
         modifier
             .background(colors.muted)
@@ -141,10 +176,10 @@ private fun ImageTile(item: ReplyMediaItem, state: MediaImageState, modifier: Mo
             .semantics { contentDescription = if (more > 0) "$label, $more more" else label },
         contentAlignment = Alignment.Center,
     ) {
-        if (state is MediaImageState.Ready) {
-            Image(state.bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        } else {
-            MediaAltChip(item.alt, Modifier.clearAndSetSemantics {}.padding(8.dp))
+        when (state) {
+            is MediaImageState.Ready -> Image(state.bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            is MediaImageState.Loading -> Icon(TroupeIcons.ImageIcon, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(20.dp))
+            is MediaImageState.Failed -> MediaFailedChip(item.name, state.why, Modifier.clearAndSetSemantics {}.padding(8.dp), tight = small || LocalDensity.current.fontScale > 1.3f)
         }
         if (more > 0) {
             Box(Modifier.fillMaxSize().background(colors.background.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
@@ -154,12 +189,16 @@ private fun ImageTile(item: ReplyMediaItem, state: MediaImageState, modifier: Mo
     }
 }
 
-/** v2 `.vid`: 190dp, the poster (or `muted`), a 52dp play disc, the duration badge once known. */
+/**
+ * v2 `.vid`: 190dp, the poster (or `muted`), a 52dp play disc, the duration badge once known. A video
+ * on the computer is not fetched before it is played: its badge says how much that will load.
+ */
 @Composable
 private fun VideoTile(item: ReplyMediaItem, onClick: () -> Unit) {
     val colors = TroupeTheme.colors
     val info = rememberVideoInfo(item.url)
-    val duration = info?.durationMs?.let(::formatDuration)
+    info?.failure?.let { return MediaFailedChip(item.name, it, plays = true) }
+    val duration = info?.durationMs?.let(::formatDuration) ?: info?.sizeBytes?.let(::formatFileSize)
     val label = item.alt.ifEmpty { "video" }
     Box(
         Modifier
@@ -531,3 +570,32 @@ private fun PreviewSketch() {
         Box(Modifier.fillMaxWidth(0.42f).height(26.dp).clip(RoundedCornerShape(6.dp)).background(page.primary))
     }
 }
+
+private val CellShape = RoundedCornerShape(10.dp)
+
+/** The pictures of a table's cell: small tiles, since a full one would push the other columns off the screen. */
+@Composable
+internal fun CellPictures(items: List<ReplyMediaItem>, onOpen: (ReplyMediaItem) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(GridGap)) {
+        items.forEach { item ->
+            val tile = Modifier.size(width = 120.dp, height = 90.dp).clip(CellShape)
+            when {
+                !isLoadableMediaUrl(item.url) -> MediaAltChip(item.alt)
+                item.kind == ReplyMediaKind.Video -> Box(
+                    tile
+                        .background(TroupeTheme.colors.muted)
+                        .clickable(role = Role.Button, onClickLabel = "Open video") { onOpen(item) }
+                        .semantics { contentDescription = "Video: ${item.name}" },
+                    contentAlignment = Alignment.Center,
+                ) { PlayGlyph(18.dp, TroupeTheme.colors.foreground) }
+                else -> when (val state = rememberMediaImage(item.url, CELL_IMAGE_PX)) {
+                    is MediaImageState.Failed -> MediaFailedChip(item.name, state.why)
+                    else -> ImageTile(item, state, tile) { onOpen(item) }
+                }
+            }
+        }
+    }
+}
+
+/** The long edge a cell's tile asks for: 120dp on a 3x screen, and more for a wide picture it crops. */
+private const val CELL_IMAGE_PX = 576

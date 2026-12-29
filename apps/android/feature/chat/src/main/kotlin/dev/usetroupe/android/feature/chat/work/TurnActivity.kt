@@ -62,6 +62,7 @@ import dev.usetroupe.android.feature.chat.transcript.ListTop
 import dev.usetroupe.android.feature.chat.transcript.LocalTranscriptPlace
 import dev.usetroupe.android.feature.chat.transcript.StickyHeader
 import dev.usetroupe.android.feature.chat.transcript.WorkedLine
+import dev.usetroupe.android.feature.chat.transcript.media.ReplyAttachments
 import dev.usetroupe.android.feature.chat.transcript.skipTop
 import dev.usetroupe.android.feature.chat.transcript.stickToListTop
 import dev.usetroupe.android.feature.chat.transcript.workedSummary
@@ -335,7 +336,8 @@ private fun CallStepRow(line: CallLine, modifier: Modifier = Modifier) {
     val path = line.diffPath
     val output = remember(line.call) { if (line.call.kind?.value == "execute") commandOutput(line.call).trimEnd() else "" }
     val diff = remember(line.call) { line.call.content.firstOrNull { it is ToolCallContent.Diff } as? ToolCallContent.Diff }?.takeIf { path != null }
-    val expands = diff != null || output.isNotBlank()
+    val pictures = remember(line.call.content) { callPictures(line.call) }
+    val expands = diff != null || output.isNotBlank() || pictures.isNotEmpty()
     val opensScreen = !expands && path != null
     var open by rememberSaveable(line.key) { mutableStateOf(false) }
     val text = sentenceText(line.sentence, line.diff)
@@ -410,9 +412,10 @@ private fun CallStepRow(line: CallLine, modifier: Modifier = Modifier) {
                                 .clickable(role = Role.Button) { env.onEvent(WorkEvent.OpenChangedFile(path)) }
                                 .wrapContentHeight(),
                         )
-                    } else {
+                    } else if (output.isNotBlank()) {
                         StepOutput(output)
                     }
+                    if (pictures.isNotEmpty()) ReplyAttachments(pictures, Modifier.padding(top = 6.dp))
                 }
             }
         }

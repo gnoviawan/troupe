@@ -2,7 +2,6 @@ package dev.usetroupe.android.feature.projects.shell
 
 import androidx.compose.runtime.Immutable
 import dev.usetroupe.android.core.design.AgentLogoSpec
-import java.util.Locale
 
 /*
  * The phone shell's state: the four tabs, Home (one chat list across projects), the sheet behind
@@ -33,7 +32,6 @@ data class ProjectEntry(
     val hasPath: Boolean = true,
 ) {
     val startsChats: Boolean get() = hasPath && !archived
-    val letter: String get() = name.trim().take(1).uppercase(Locale.ROOT)
 }
 
 /** The nine project tints (`index.css:373-381`); never a palette primitive. */
@@ -134,13 +132,12 @@ data class ChatRowUi(
     val branch: String? = null,
     /** `now`, `5m`, `2h`, `14:20`, `Tue` or `20 Dec`. */
     val time: String? = null,
-    /** Shown where a list mixes agents and asks for it. */
     val agentName: String? = null,
     val agentLogo: AgentLogoSpec? = null,
 ) {
     /** TalkBack's one sentence for the row, title first (Maestro flows match on the prefix). */
     val label: String
-        get() = listOfNotNull(title, statusWord(status), "unread".takeIf { unread }, "pinned".takeIf { pinned }, place, note ?: branch, time)
+        get() = listOfNotNull(title, statusWord(status), "unread".takeIf { unread }, "pinned".takeIf { pinned }, agentName, place, note ?: branch, time)
             .joinToString(", ")
 }
 

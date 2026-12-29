@@ -30,7 +30,7 @@ class LauncherPicksTest {
     @Test
     fun pickingAgentAndModelBeforeSendCreatesNoChat() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
-        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW })
+        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW }, compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()
@@ -72,7 +72,7 @@ class LauncherPicksTest {
     @Test
     fun thePillShowsTheAgentsLastModelAndEffortAndSendUsesThem() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { historyControls["c1"] = Fixtures.controls }
-        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW })
+        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW }, compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()
@@ -89,13 +89,13 @@ class LauncherPicksTest {
         runCurrent()
         vm.onEvent(LauncherEvent.Launch)
         runCurrent()
-        assertEquals("opus" to ("thought_level" to JsonPrimitive("low")), ws.newChatPicks.single())
+        assertEquals("opus" to listOf("thought_level" to JsonPrimitive("low")), ws.newChatPicks.single())
     }
 
     @Test
     fun anotherAgentNeverShowsThisAgentsModel() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { historyControls["c1"] = Fixtures.controls }
-        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW })
+        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW }, compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()
@@ -115,7 +115,7 @@ class LauncherPicksTest {
             liveControls["c1"] = MutableStateFlow(Fixtures.controls)
             historyControls["c1"] = Fixtures.controls.copy(models = Fixtures.controls.models!!.copy(currentModelId = "opus"))
         }
-        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW })
+        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW }, compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()
@@ -125,7 +125,7 @@ class LauncherPicksTest {
     @Test
     fun anotherComputerNeverShowsThisOnesModel() = runTest(main.dispatcher) {
         val sessions = FakeSessions(FakeWorkspace().apply { historyControls["c1"] = Fixtures.controls })
-        val vm = LauncherViewModel(sessions, clock = { Fixtures.NOW })
+        val vm = LauncherViewModel(sessions, clock = { Fixtures.NOW }, compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()
@@ -140,7 +140,7 @@ class LauncherPicksTest {
     @Test
     fun aNewerChatTakesTheOlderChatsModelOffThePillAtOnce() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { historyControls["c1"] = Fixtures.controls }
-        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW })
+        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW }, compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()
@@ -161,7 +161,7 @@ class LauncherPicksTest {
     fun theNextChatIsOfferedThePicksOfTheLastOne() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { historyControls["c1"] = Fixtures.controls }
         val started = ws.newChatResult
-        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW })
+        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW }, compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()
@@ -177,7 +177,7 @@ class LauncherPicksTest {
         ws.newChatResult = started
         vm.onEvent(LauncherEvent.Launch)
         runCurrent()
-        val picks = "opus" to ("thought_level" to JsonPrimitive("low"))
+        val picks = "opus" to listOf("thought_level" to JsonPrimitive("low"))
         assertEquals(listOf(picks, picks), ws.newChatPicks)
         assertEquals("the next chat is offered them again", "Opus 5.5. Low. Claude Code | Always ask", vm.chips())
     }
@@ -185,7 +185,7 @@ class LauncherPicksTest {
     @Test
     fun aComputerWithoutThePickedAgentTakesNoneOfItsPicks() = runTest(main.dispatcher) {
         val sessions = FakeSessions(FakeWorkspace().apply { historyControls["c1"] = Fixtures.controls })
-        val vm = LauncherViewModel(sessions, clock = { Fixtures.NOW })
+        val vm = LauncherViewModel(sessions, clock = { Fixtures.NOW }, compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()
@@ -207,7 +207,7 @@ class LauncherPicksTest {
             liveControls["c1"] = live
             historyControls["c1"] = Fixtures.controls
         }
-        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW })
+        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW }, compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()

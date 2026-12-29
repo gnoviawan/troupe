@@ -101,7 +101,7 @@ class HomeListTest {
 
         home = HomeSamples.home(HomeSamples.input(answers = mapOf("cache" to HomeAnswer.Settled(ask))))
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Clean up the build cache, Working, troupe-web, now").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Clean up the build cache, Working, Claude Code, troupe-web, now").assertIsDisplayed()
         composeRule.onNodeWithText("Which footer should I keep?").assertIsDisplayed()
         composeRule.onNodeWithText("Answer").assertIsDisplayed()
         composeRule.onAllNodesWithText("rm -rf dist .turbo && bun run build").assertCountEquals(0)

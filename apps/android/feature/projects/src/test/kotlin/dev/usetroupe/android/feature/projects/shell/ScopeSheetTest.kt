@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
@@ -34,8 +36,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.AgentLogoSpec
+import dev.usetroupe.android.core.design.LocalProjectLooks
 import dev.usetroupe.android.core.design.TroupeTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -106,7 +110,7 @@ class ScopeSheetTest {
     private fun show(state: ShellUiState, dark: Boolean = true, fontScale: Float = 1f, stats: Map<String, DiffStat> = changes, overHome: Boolean = false) {
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
-                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale), LocalProjectLooks provides IconSamples) {
                     Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
                         if (overHome) {
                             HomeScreen(
@@ -127,6 +131,7 @@ class ScopeSheetTest {
     }
 
     private fun picture(name: String) {
+        IconSamples.drawn(composeRule)
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
     }
 
@@ -155,6 +160,18 @@ class ScopeSheetTest {
     fun narrow() {
         show(long.open(), stats = mapOf("p1" to DiffStat(12_840, 9_034)))
         picture("scope_sheet_360_long")
+    }
+
+    @Test
+    fun aProjectWithAnIconShowsItAndOneWithoutItsLetter() {
+        show(home.open())
+        IconSamples.drawn(composeRule)
+        fun orange(project: String): Int {
+            val pixels = composeRule.onNode(hasText(project) and hasClickAction()).captureToImage().toPixelMap()
+            return (0 until pixels.height).sumOf { y -> (0 until pixels.width).count { x -> pixels[x, y] == IconSamples.ORANGE } }
+        }
+        assertTrue("the icon of troupe-web", orange("troupe-web") > 1_000)
+        assertEquals("billing-api has none", 0, orange("billing-api"))
     }
 
     @Test
