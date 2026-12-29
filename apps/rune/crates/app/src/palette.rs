@@ -204,7 +204,6 @@ fn chat_rows(s: &State) -> Vec<(Heading, Row)> {
         .map(|p| {
             s.session.chats
                 .of_project(&p.id)
-                .filter(|c| !c.discovered)
                 .map(|c| ChatCard {
                     id: c.session_id.clone(),
                     title: if c.title.is_empty() { UNTITLED.to_owned() } else { c.title.clone() },
