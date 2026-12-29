@@ -423,6 +423,38 @@ impl State {
         }
     }
 
+    /// A new link took over, and what the old one still had to answer for files never comes.
+    /// A save may have landed or not (`NETWORK_ERROR`: the model reads the file back), a rename
+    /// counts as failed, and a file that was being read is read again.
+    pub(crate) fn file_calls_link_replaced(&mut self) {
+        self.session.editor_host.writing.clear();
+        let docs = self.session.editors.docs.docs.values();
+        let (mut saving, mut reading) = (Vec::new(), Vec::new());
+        for doc in docs {
+            if let Some(content) = &doc.saving {
+                saving.push((doc.path.clone(), content.clone()));
+            }
+            if doc.load == Load::Loading {
+                reading.push(doc.path.clone());
+            }
+        }
+        let renames: Vec<_> = self.session.editor_host.renames.iter().filter(|hold| hold.sent).map(|hold| (hold.from.clone(), hold.to.clone())).collect();
+        if saving.len() + reading.len() + renames.len() > 0 {
+            log::warn!("[editor] a new link: {} saves, {} reads and {} renames had no answer yet", saving.len(), reading.len(), renames.len());
+        }
+        let lost = || HttpError::Network("the connection was replaced".to_owned());
+        for (path, content) in saving {
+            self.editor_fetched(Fetch::FileWrite { path, content }, Err(lost()));
+        }
+        for path in reading {
+            self.session.editors.effects.push(Effect::Read { path });
+        }
+        for (from, to) in renames {
+            self.explorer_fetched(Fetch::ExplorerOp(model::explorer::Op::Rename { from, to }), Err(lost()));
+        }
+        self.run_editor_effects();
+    }
+
     /// An answer to a read or write the editor asked for.
     pub(crate) fn editor_fetched(&mut self, tag: Fetch, result: Result<Value, HttpError>) {
         match tag {
