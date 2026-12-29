@@ -185,6 +185,19 @@ class HostDomain(
         if (snapshots != null) scope.launch { keepList(hostId, snapshots) }
     }
 
+    /**
+     * A chat that rests, and whose history says nothing its model can be set to, shows what the phone knows of
+     * that model. When the history says that there is nothing, only what was heard since the chat last ran counts.
+     */
+    fun showKnown(chat: ChatSummary) {
+        if (agents.agentFor(chat.id) != null) return
+        val had = picker.reported(chat.id)
+        val model = had.currentModelId?.takeIf { had.modelSettings.isEmpty() } ?: return
+        val config = picker.entryForConfig(chat.agentConfigId)?.configId ?: chat.agentConfigId ?: return
+        val known = catalogs.catalogs.value[config]?.settingsOf(model)?.takeIf { it.at > if (had.settingsUnknown) 0L else chat.updatedAt } ?: return
+        picker.rests(chat.id, model, known.options)
+    }
+
     private fun learn(chatId: SessionId, modelId: String, options: List<SessionConfigOption>) {
         val config = agents.agentFor(chatId)?.configId ?: return
         scope.launch { catalogs.learn(picker.entryForConfig(config)?.configId ?: config, modelId, options) }

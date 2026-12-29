@@ -704,6 +704,7 @@ function composerSession(sessionId: string, cwd: string): JsonValue | null {
   const { models } = startPlan()
   if (!models && !cwd.includes(COMPOSER_CWD_MARKER)) return null
   if (models === 'own-settings') ownSettingsSessions.add(sessionId)
+  else ownSettingsSessions.delete(sessionId)
   composerValuesBySession.set(sessionId, {})
   return {
     sessionId,

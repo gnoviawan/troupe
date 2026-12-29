@@ -312,8 +312,7 @@ class HostsViewModel(
         }
         viewModelScope.launch {
             sessions.activeHostId.filterNotNull().collect { hostId ->
-                val place = lastPlace.load()
-                if (place.hostId != hostId) lastPlace.save(LastPlace(hostId = hostId))
+                lastPlace.change { if (it.hostId == hostId) it else LastPlace(hostId = hostId) }
             }
         }
     }
