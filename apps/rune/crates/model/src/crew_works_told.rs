@@ -49,11 +49,11 @@ pub fn ms(at: u64) -> i64 {
     i64::try_from(at).unwrap_or(i64::MAX)
 }
 
-/// "Five suppliers, 2 of 5".
+/// "“Five suppliers”, 2 of 5".
 #[must_use]
 pub fn how_far(work: &CrewWork) -> String {
-    let goal = work.goal.trim();
-    count(work).map_or_else(|| goal.to_owned(), |count| format!("{goal}, {count}"))
+    let goal = format!("“{}”", work.goal.trim());
+    count(work).map_or_else(|| goal.clone(), |count| format!("{goal}, {count}"))
 }
 
 /// What stands between the teammate's name and the title of a job that wants an answer.

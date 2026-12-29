@@ -85,7 +85,7 @@ impl<'a> Entry<'a> {
             Some(run) => {
                 let since = local_time::clock(run.started_at);
                 let said = format!("since {since}");
-                Self { end: Some((since, said)), ..Self::of_chat(s, chat, format!("is working on {}", run.routine_name.trim())) }
+                Self { end: Some((since, said)), ..Self::of_chat(s, chat, format!("is working on “{}”", run.routine_name.trim())) }
             }
             None => Self::of_chat(s, chat, super::apart::works_words(s, chat.session_id).to_owned()),
         }
@@ -99,7 +99,7 @@ impl<'a> Entry<'a> {
         Self {
             member: job.member,
             group: job.group.map(|group| group.name.as_str()),
-            words: format!("{lead} {}", job.work.goal.trim()),
+            words: format!("{lead} “{}”", job.work.goal.trim()),
             under: needs.then(|| job.line(s)),
             end: count(job.work).filter(|_| !needs).map(|count| (count.clone(), count)),
             go: Go::Job(job.work.id.clone()),
