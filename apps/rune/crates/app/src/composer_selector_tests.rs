@@ -2066,3 +2066,18 @@ fn a_model_pick_moves_the_fill_and_nothing_else() {
         assert!(!rt.elements().iter().any(|e| e.exiting), "nothing is left fading");
     }
 }
+
+#[test]
+fn the_apps_poll_starts_the_agent_of_a_launcher_on_screen() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
+    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
+    read_agents(&mut s, serde_json::from_str(SAVED).unwrap());
+    s.last_agent_loaded(Some(json!({ "agentId": "agent-1" })));
+    s.open_new_chat(None, None, "test");
+    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    crate::tests::polled(&mut rt);
+    assert_eq!(store_calls_of(&rt.state, WsRequestType::SpawnAgent).len(), 1);
+}
