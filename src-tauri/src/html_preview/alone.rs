@@ -51,6 +51,10 @@ pub(crate) const PAGE_CSP: &str = "sandbox allow-scripts; default-src 'none'; \
     worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; \
     form-action 'none'; frame-ancestors 'self'; webrtc 'block'";
 
+/// A policy has no word for calls (WebRTC) that browsers know: Chrome lets them
+/// out with [`PAGE_CSP`] alone. This stops them there, from Chrome 152 on.
+const PAGE_REACHES: &str = "()";
+
 const SAID_CSP: &str =
     "sandbox; default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
 
@@ -257,7 +261,11 @@ pub(crate) async fn serve_page(
             // Only the page itself can say which other letters it is in.
             let is_utf8 = std::str::from_utf8(&bytes).is_ok();
             let html = if is_utf8 { UTF8 } else { "text/html" };
-            guarded((typed(html), bytes).into_response(), PAGE_CSP)
+            let reaches = HeaderName::from_static("connection-allowlist");
+            let mut page = (typed(html), bytes).into_response();
+            let headers = page.headers_mut();
+            headers.insert(reaches, HeaderValue::from_static(PAGE_REACHES));
+            guarded(page, PAGE_CSP)
         }
         Err(error) => {
             log::info!(

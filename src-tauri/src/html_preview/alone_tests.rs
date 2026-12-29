@@ -191,6 +191,8 @@ async fn a_page_runs_its_scripts_and_loads_nothing() {
     ] {
         assert_eq!(page.policy(what), sources, "{what}");
     }
+    // Calls go past the policy.
+    assert_eq!(page.header("connection-allowlist"), "()");
     assert_eq!(page.header("access-control-allow-origin"), "");
     for answer in [&page, &frame] {
         assert_eq!(answer.header("x-content-type-options"), "nosniff");
