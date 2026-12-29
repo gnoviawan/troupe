@@ -167,8 +167,14 @@ async function hasLine(id) {
 /** Requires that the card of `id` says that a mail goes out, who gets it and what it says. */
 async function isMail(id, to, what) {
   await poll('Send', { key: SEND + id, contains: 'Send' }, 5_000)
-  const uses = { key: `crew-approval-uses-${id}`, contains: '"Send email" in Mail' }
-  await poll('the app', uses, 5_000)
+  // The title has it, or the line under a title in her own words.
+  const contains = '"Send email" in Mail'
+  const places = [`crew-approval-title-${id}`, `crew-approval-uses-${id}`]
+  await pollAny(
+    'the app',
+    places.map((key) => ({ key, contains })),
+    5_000
+  )
   await pollWithin('who gets it', { key: `crew-approval-facts-${id}` }, { text: to }, 5_000)
   const letter = {
     key: `crew-approval-preview-${id}`,
