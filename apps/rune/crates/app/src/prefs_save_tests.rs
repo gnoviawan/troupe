@@ -136,6 +136,23 @@ fn a_save_that_lands_leaves_the_retry_of_a_newer_one() {
     let writes = prefs_calls(&s, WsRequestType::StoreWrite);
     assert_eq!(writes.len(), 3);
     assert_eq!((shell(&writes[2].1, "p-a"), shell(&writes[2].1, "p-b")), (json!("nu"), json!("bash")));
+    s.apply(failed(writes[2].0));
+    assert_eq!(s.prefs_save_tick(101.0), Some(106.0), "its second try was not forgotten: the wait is the longer one");
+}
+
+#[test]
+fn an_older_save_that_fails_does_not_repeat_a_refused_secrets_message() {
+    let mut s = state(Ok(saved()));
+    s.now = 100.0;
+    set_shell(&mut s, "p-b", "bash");
+    let (older, _) = prefs_calls(&s, WsRequestType::StoreWrite)[0];
+    let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-b").expect("a project");
+    project.client.env_vars = serde_json::from_value(json!([{ "key": "KEY", "value": "hush", "isSecret": true }])).expect("a variable");
+    s.projects_step(ProjectEvent::PersistProjectPrefs);
+    let toasts = s.toasts.visible().len();
+    s.apply(failed(older));
+    assert_eq!(s.prefs_save_tick(200.0), None);
+    assert_eq!(s.toasts.visible().len(), toasts);
 }
 
 #[test]
@@ -176,8 +193,9 @@ fn prefs_not_saved_for_a_refused_secret_go_with_the_next_link() {
     assert!(prefs_calls(&s, WsRequestType::StoreWrite).is_empty());
     assert_eq!(s.prefs_save_tick(1_000.0), None, "no timer repeats the toast");
     let toasts = s.toasts.visible().len();
-    s.prefs_save_owed();
-    assert!(s.toasts.visible().len() > toasts || !prefs_calls(&s, WsRequestType::StoreWrite).is_empty(), "it is tried again");
+    s.apply(Output::Status(Status::Reconnecting { tries: 1, delay_s: 1.0 }));
+    s.apply(Output::Status(Status::Live));
+    assert!(s.toasts.visible().len() > toasts, "the new link tries it again");
 }
 
 #[test]

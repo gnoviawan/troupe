@@ -18,6 +18,8 @@ pub(crate) struct PrefsSave {
     due: Option<f64>,
     /// The save that starts now is a retry, not a change of the user's.
     retrying: bool,
+    /// The newest save stopped at a secret the user was told about: no timer tries it again.
+    refused: bool,
 }
 
 impl State {
@@ -43,10 +45,16 @@ impl State {
         let now = self.now;
         let save = &mut self.session.prefs_save;
         if ok {
-            save.failures = 0;
+            // An older save: the tries of the newer one still count.
+            if !save.owed {
+                save.failures = 0;
+            }
             return;
         }
         save.owed = true;
+        if save.refused {
+            return;
+        }
         let Some(wait) = RETRY_WAITS.get(save.failures) else {
             return log::error!("[project-prefs] saving failed {} times; the next change or link tries again", save.failures + 1);
         };
@@ -57,7 +65,13 @@ impl State {
     /// A secret could not be stored, so the prefs were not saved and the user was told: the next
     /// change or link tries again, not a timer that tells it again.
     pub(crate) fn prefs_save_refused(&mut self) {
-        self.session.prefs_save.owed = true;
+        let save = &mut self.session.prefs_save;
+        (save.owed, save.refused) = (true, true);
+    }
+
+    /// A save waits for the prefs to be read.
+    pub(crate) fn prefs_save_held(&self) -> bool {
+        self.session.prefs_save.owed && self.session.sidebar.prefs_unread
     }
 
     /// Saves what a failed or held save left, now that the host can take it.
