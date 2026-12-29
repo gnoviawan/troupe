@@ -1,11 +1,16 @@
 //! `withAuthRetry` and `authenticateBeforeSession` (`slices/agent.ts`) for
 //! the session calls the model sends: `session/set_mode`,
-//! `session/set_model`, `session/list` and the import's `session/load`.
+//! `session/set_model`, `session/set_config_option`, `session/list` and the
+//! import's `session/load`.
 //!
 //! A call that fails because the agent wants a sign-in runs the
 //! authenticate the agent's methods allow, then is sent once more. The
 //! authenticate shares the in-flight one of the same agent and method, a
 //! click's included, as the TypeScript `inFlightAuth` map does.
+//!
+//! A prompt that fails this way signs in too, but is not sent again: the
+//! agent may have run part of the turn before its token expired, and would
+//! repeat its tool calls. The chat says to select Retry.
 
 use std::collections::BTreeMap;
 
@@ -14,6 +19,7 @@ use serde_json::Value;
 use super::discovery::SessionList;
 use super::host_error::HostError;
 use super::setup_error::{SetupCategory, setup_category};
+use super::types::SessionStatus;
 use super::{Effect, FlightId, State};
 
 /// Names one session call waiting on an authenticate on demand.
@@ -29,6 +35,9 @@ const FACTORY_KEY_METHOD: &str = "factory-api-key";
 
 /// `authPickerUnavailableError`: the text surface has no method picker.
 pub(crate) const PICKER_UNAVAILABLE: &str = "This agent requires sign-in. Start a new chat for this agent to choose a sign-in method, then retry.";
+
+/// `PROMPT_REAUTHENTICATED_MESSAGE`.
+pub(crate) const SIGNED_IN_AGAIN: &str = "Signed in to the agent again. Select Retry to send your message.";
 
 /// What an authenticate sent on demand does on its answer.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,11 +72,23 @@ impl AuthFailure {
     }
 }
 
-/// A set command waiting on its authenticate on demand.
+/// What waits on an authenticate on demand.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct AuthRetry {
-    command: Effect,
-    first_error: HostError,
+pub(crate) enum AuthRetry {
+    /// A session call, sent again once signed in.
+    Call { command: Effect, first_error: HostError },
+    /// A failed prompt: its chat says what to do next.
+    /// `rejection` is the refusal its sender hears once the sign-in is over.
+    Prompt { agent_id: String, session_id: String, turn_id: String, rejection: Option<Effect> },
+}
+
+impl AuthRetry {
+    fn agent_id(&self) -> &str {
+        match self {
+            Self::Call { command, .. } => agent_of(command),
+            Self::Prompt { agent_id, .. } => agent_id,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -83,6 +104,7 @@ fn auth_op(command: &Effect) -> Option<&'static str> {
     match command {
         Effect::SetMode { .. } => Some("session/set_mode"),
         Effect::SetModel { .. } => Some("session/set_model"),
+        Effect::SetConfigOption { .. } => Some("session/set_config_option"),
         Effect::ListSessions { .. } => Some("session/list"),
         Effect::ImportAgentSession { .. } => Some("session/load"),
         Effect::NewSession { .. } => Some("session/new"),
@@ -96,6 +118,7 @@ fn agent_of(command: &Effect) -> &str {
     match command {
         Effect::SetMode { agent_id, .. }
         | Effect::SetModel { agent_id, .. }
+        | Effect::SetConfigOption { agent_id, .. }
         | Effect::ListSessions { agent_id, .. }
         | Effect::ImportAgentSession { agent_id, .. }
         | Effect::NewSession { agent_id, .. }
@@ -108,6 +131,7 @@ fn agent_of(command: &Effect) -> &str {
 fn mark_retried(mut command: Effect) -> Effect {
     if let Effect::SetMode { retried, .. }
     | Effect::SetModel { retried, .. }
+    | Effect::SetConfigOption { retried, .. }
     | Effect::ListSessions { retried, .. }
     | Effect::ImportAgentSession { retried, .. }
     | Effect::NewSession { retried, .. }
@@ -208,26 +232,35 @@ impl State {
         }
     }
 
-    /// `reauthenticateOnDemand`.
     fn reauthenticate(&mut self, command: Effect, first_error: HostError, fx: &mut Vec<Effect>) {
         let op = auth_op(&command).unwrap_or_default();
+        self.authenticate_on_demand(op, AuthRetry::Call { command, first_error }, fx);
+    }
+
+    /// `reauthenticateWithoutResendingPrompt`.
+    pub(crate) fn reauthenticate_for_prompt(&mut self, agent_id: &str, session_id: &str, turn_id: &str, rejection: Option<Effect>, fx: &mut Vec<Effect>) {
+        let prompt = AuthRetry::Prompt {
+            agent_id: agent_id.to_owned(),
+            session_id: session_id.to_owned(),
+            turn_id: turn_id.to_owned(),
+            rejection,
+        };
+        self.authenticate_on_demand("session/prompt", prompt, fx);
+    }
+
+    /// `reauthenticateOnDemand`.
+    fn authenticate_on_demand(&mut self, op: &str, waiter: AuthRetry, fx: &mut Vec<Effect>) {
         fx.push(Effect::info(
             SOURCE,
             format!("{op} reported auth required; authenticating on demand"),
         ));
-        let agent_id = agent_of(&command).to_owned();
+        let agent_id = waiter.agent_id().to_owned();
         // The failed call proved the process is not signed in.
         self.book.authenticated_agents.remove(&agent_id);
         let book = &mut self.book.auth_retry;
         book.seq += 1;
         let retry = book.seq;
-        book.retries.insert(
-            retry,
-            AuthRetry {
-                command,
-                first_error,
-            },
-        );
+        book.retries.insert(retry, waiter);
         self.authenticate_before_session(retry, &agent_id, None, fx);
     }
 
@@ -422,7 +455,7 @@ impl State {
             .auth_retry
             .retries
             .get(&retry)
-            .map(|waiting| agent_of(&waiting.command).to_owned())
+            .map(|waiting| waiting.agent_id().to_owned())
         else {
             return;
         };
@@ -490,23 +523,62 @@ impl State {
         let Some(waiting) = self.book.auth_retry.retries.remove(&retry) else {
             return;
         };
+        let (command, first_error) = match waiting {
+            AuthRetry::Call { command, first_error } => (command, first_error),
+            AuthRetry::Prompt { agent_id, session_id, turn_id, rejection } => {
+                self.prompt_reauthenticated(&agent_id, &session_id, &turn_id, outcome);
+                return fx.extend(rejection);
+            }
+        };
         match outcome {
-            Ok(true) => fx.push(mark_retried(waiting.command)),
-            Ok(false) => self.control_rejected(waiting.command, waiting.first_error, fx),
+            Ok(true) => fx.push(mark_retried(command)),
+            Ok(false) => self.control_rejected(command, first_error, fx),
             // `session/new` is the picker surface: the launcher lists the
             // methods. Every other call shows text.
             Err(AuthFailure::Ambiguous(message))
-                if matches!(waiting.command, Effect::NewSession { .. }) =>
+                if matches!(command, Effect::NewSession { .. }) =>
             {
-                self.control_rejected(waiting.command, HostError::ambiguous(message), fx);
+                self.control_rejected(command, HostError::ambiguous(message), fx);
             }
             Err(AuthFailure::Ambiguous(_)) => {
                 let error = HostError::new(PICKER_UNAVAILABLE.into(), None);
-                self.control_rejected(waiting.command, error, fx);
+                self.control_rejected(command, error, fx);
             }
             Err(AuthFailure::Other(message)) => {
-                self.control_rejected(waiting.command, HostError::new(message, None), fx);
+                self.control_rejected(command, HostError::new(message, None), fx);
             }
+        }
+    }
+}
+
+impl State {
+    /// The sign-in after a failed prompt is over: the chat says so, or why it did not work. With
+    /// nothing to sign in to, the prompt's own error stays, as it does behind a newer turn.
+    fn prompt_reauthenticated(&mut self, agent_id: &str, session_id: &str, turn_id: &str, outcome: Result<bool, AuthFailure>) {
+        let (signed_in, message) = match outcome {
+            Ok(false) => return,
+            Ok(true) => (true, SIGNED_IN_AGAIN.to_owned()),
+            Err(AuthFailure::Ambiguous(_)) => (false, PICKER_UNAVAILABLE.to_owned()),
+            Err(AuthFailure::Other(message)) => (false, message),
+        };
+        let Some(session) = self.sessions.get_mut(session_id) else { return };
+        let newest = session.rest.get("latestPromptTurnId").and_then(Value::as_str) == Some(turn_id);
+        if session.agent_id != agent_id || session.active_turn || !newest {
+            return;
+        }
+        session.last_error = Some(Some(message));
+        session.last_error_code = Some(None);
+        session.last_error_data = None;
+        if !signed_in {
+            return;
+        }
+        if session.status == SessionStatus::Error {
+            session.status = SessionStatus::Active;
+        }
+        if let Some(status) = self.agent_status.get_mut(agent_id)
+            && status.as_str() == Some("error")
+        {
+            *status = Value::from("connected");
         }
     }
 }
