@@ -23,9 +23,9 @@ use crate::automation::events::EventTrigger;
 use crate::automation::mcp::ServerTools;
 use crate::automation::model::{AutomationId, Op, Trigger};
 use crate::automation::routines::{RoutineDraft, RoutineWhen};
-use crate::automation::scope::Missed;
+use crate::automation::scope::{Missed, Owner};
 use crate::automation::service::{AutomationDetail, AutomationService, ServiceError};
-use crate::crew::model::MemberId;
+use crate::crew::model::{CrewGroup, MemberId};
 use crate::crew::CrewStore;
 use troupe_protocol::ws::CrewNoteFrom;
 
@@ -95,6 +95,15 @@ struct ProposedRoutine {
     when: RoutineWhen,
     #[serde(default)]
     missed: Option<Missed>,
+    #[serde(default)]
+    for_group: Option<bool>,
+}
+
+/// A routine as it is saved, and whose it is.
+#[derive(Clone)]
+struct Proposal {
+    owner: Owner,
+    draft: RoutineDraft,
 }
 
 /// One line per automation in `automation_list`.
@@ -328,8 +337,18 @@ fn not_a_member_chat() -> Refusal {
     )
 }
 
+/// `for_group` where there is no group to suggest one for.
+fn no_group() -> Refusal {
+    Refusal::new(
+        "no_group",
+        "for_group works in a group you are in, or after the user picked a group and asked you \
+         for its routine; leave it out for a routine of your own",
+    )
+}
+
 /// `crew_routine_propose`: a routine of the member whose chat is
-/// `session_id`, waiting for a person's approval.
+/// `session_id`, or of the group it may suggest one for, waiting for a person's
+/// approval.
 async fn propose_routine(
     service: Arc<AutomationService>,
     session_id: &str,
@@ -342,14 +361,15 @@ async fn propose_routine(
         let id = MemberId::parse(&member.id).ok()?;
         // Read now: the turn can end while an app is asked.
         let from = crew.works_from(session_id);
-        Some((crew, id, member.name, from))
+        let group = crew.may_suggest_for(session_id);
+        Some((crew, id, member.name, from, group))
     });
-    let Some((crew, member, name, from)) = member else {
+    let Some((crew, member, name, from, group)) = member else {
         log::warn!("[host-mcp] crew_routine_propose refused for session {session}: not_a_member_chat");
         return not_a_member_chat().reply();
     };
-    let draft = match read_proposal(&service, &member, input).await {
-        Ok(draft) => draft,
+    let proposal = match read_proposal(&service, &member, group, input).await {
+        Ok(proposal) => proposal,
         Err(refusal) => {
             log::warn!(
                 "[host-mcp] crew_routine_propose refused for session {session}: {}",
@@ -359,7 +379,7 @@ async fn propose_routine(
         }
     };
     let answered = tokio::task::spawn_blocking(move || {
-        save_proposal(&service, &crew, &member, name, draft, from, asked)
+        save_proposal(&service, &crew, &member, name, proposal, from, asked)
     })
     .await;
     match answered {
@@ -388,10 +408,11 @@ fn save_proposal(
     crew: &CrewStore,
     member: &MemberId,
     name: String,
-    draft: RoutineDraft,
+    proposal: Proposal,
     from: Option<CrewNoteFrom>,
     asked: Instant,
 ) -> Result<Value, Refusal> {
+    let Proposal { owner, draft } = proposal;
     let next_runs = match &draft.when {
         RoutineWhen::Schedule(schedule) => service.preview(schedule)?,
         RoutineWhen::Event(_) => Vec::new(),
@@ -404,17 +425,21 @@ fn save_proposal(
             "the app took too long to answer; nothing was proposed, so try again",
         ));
     }
-    let waiting = service.waiting_routine(member, &draft)?;
+    let waiting = service.waiting_routine(owner.clone(), &draft)?;
     let is_new = waiting.is_none();
     let proposed = match waiting {
         Some(waiting) => waiting,
-        None => service.create_routine(member, draft)?,
+        None => service.create_routine(owner.clone(), draft)?,
     };
     drop(one_at_a_time);
     // Let go since the check above: that cleanup may have missed this one.
     if crew.state().member(member.as_str()).is_none() {
         service.delete_routine(&proposed.id, None)?;
         return Err(not_a_member_chat());
+    }
+    if matches!(&owner, Owner::Group(id) if crew.state().group(id).is_none()) {
+        service.delete_routine(&proposed.id, None)?;
+        return Err(no_group());
     }
     if let Some(from) = from {
         // The routine is saved: without the link it waits in Schedule alone.
@@ -441,19 +466,44 @@ fn save_proposal(
 async fn read_proposal(
     service: &AutomationService,
     member: &MemberId,
+    group: Option<CrewGroup>,
     input: Option<Value>,
-) -> Result<RoutineDraft, Refusal> {
+) -> Result<Proposal, Refusal> {
     let mut draft: ProposedRoutine = parse(input.unwrap_or(Value::Null))?;
+    let group = if draft.for_group == Some(true) {
+        Some(group.ok_or_else(no_group)?)
+    } else {
+        None
+    };
+    if group.is_some() && matches!(draft.when, RoutineWhen::Event(_)) {
+        return Err(Refusal::new(
+            "invalid_input",
+            "a routine of a group runs at set times; to watch an app, leave for_group out",
+        ));
+    }
     if let RoutineWhen::Event(EventTrigger::AppItems(source)) = &mut draft.when {
         service.name_to_app(member, source);
         service.check_app(member, source).await?;
     }
-    Ok(RoutineDraft {
-        name: draft.name,
-        message: draft.message,
-        when: draft.when,
-        missed: draft.missed.unwrap_or_default(),
-        answers: None,
+    // Who suggests it would do it. The one who leads answers without being picked,
+    // so that goes on with whoever leads after it.
+    let answers = group
+        .as_ref()
+        .filter(|group| group.lead.as_deref() != Some(member.as_str()))
+        .map(|_| member.to_string());
+    let owner = match group {
+        Some(group) => Owner::Group(group.id),
+        None => Owner::Member(member.clone()),
+    };
+    Ok(Proposal {
+        owner,
+        draft: RoutineDraft {
+            name: draft.name,
+            message: draft.message,
+            when: draft.when,
+            missed: draft.missed.unwrap_or_default(),
+            answers,
+        },
     })
 }
 

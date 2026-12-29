@@ -98,6 +98,19 @@ fn a_job_says_how_it_stands() {
 }
 
 #[test]
+fn a_routine_of_a_group_stands_before_what_it_brought() {
+    let plan = |says: Says| routine("Plan for the week", says);
+    let says = plan(answer("Nina", "**Monday:** the shop window.\n\nTuesday: beans.").unwrap());
+    assert_eq!(both(&says), ("Plan for the week: Monday: the shop window. Tuesday: beans.", "Nina answered."));
+    assert_eq!(both(&plan(silent("Nina"))), ("Plan for the week: Is done, but wrote no answer.", "Nina is done."));
+    assert_eq!(both(&plan(failed("Nina"))), ("Plan for the week: Something went wrong while Nina was working.", "Nina couldn't answer."));
+    assert_eq!(both(&plan(answer("Nina", "The plan is ready.").unwrap()).kept()), ("Nina answered.", "Nina answered."));
+    let long = routine(&"beans ".repeat(30), answer("Nina", &"plan ".repeat(200)).unwrap());
+    assert!(long.shown.chars().count() <= MOST && long.shown.contains("…: plan"), "{}", long.shown);
+    assert_eq!(both(&routine("Password: hunter2", silent("Nina"))), ("Nina is done.", "Nina is done."));
+}
+
+#[test]
 fn a_question_begins_with_its_own_words() {
     assert_eq!(both(&question("Raka", Some("Which **size**?"))), ("Which size?", "Raka needs you."));
     assert_eq!(both(&question("Raka", None)), ("Has a question.", "Raka needs you."));

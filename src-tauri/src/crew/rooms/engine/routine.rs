@@ -8,8 +8,12 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 use super::{is_paused, target, RoomsEngine, Sent, ROUND};
+use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::crew::rooms::model::{ByRoutine, Entry, RoomError, Turn, TurnState};
+use crate::crew::rooms::store::command_of_run;
+use crate::crew::routine_chat::{run_of, turn_of_run};
 use crate::crew::CrewError;
+use crate::web::push::events::{End, Kind};
 
 /// How long a run waits for the queue to open: both start with the host.
 const OPENS_WITHIN: Duration = Duration::from_secs(60);
@@ -69,7 +73,7 @@ impl RoomsEngine {
         text: &str,
         by: &ByRoutine,
     ) -> Result<Turn, NotPosted> {
-        let command = format!("routine:{}", by.run_id);
+        let command = command_of_run(&by.run_id);
         if let Some(turn) = turn_in(self.store.sent(group_id, &command)?) {
             return Ok(turn);
         }
@@ -159,6 +163,52 @@ impl RoomsEngine {
                 error.code()
             );
         }
+    }
+
+    /// The person hears that the run of each of `ended` is over: one push for each.
+    /// Not of one that somebody stopped, that no teammate began, or that went
+    /// with the host, as for a routine in a teammate's own chat. A group that
+    /// keeps to itself tells nothing.
+    pub(super) fn tell_runs(&self, ended: &[Turn]) {
+        for turn in ended.iter().filter(|turn| is_of_a_run(turn)) {
+            let how = match turn.state {
+                TurnState::Done => End::Well,
+                TurnState::Failed => End::Failed,
+                _ => continue,
+            };
+            let (Some(by), Some(chat)) = (&turn.routine, turn.chat_id.as_deref()) else {
+                continue;
+            };
+            let how = match how {
+                End::Failed if turn.reason.as_deref() == Some("host_stopped") => continue,
+                End::Failed if turn.reason.as_deref() == Some(WENT_IN_CIRCLES) => End::InCircles,
+                End::Failed if self.sink.is_limited(chat) => End::AtLimit,
+                how => how,
+            };
+            let crew = self.crew.state();
+            let group = turn.group_id.as_deref().and_then(|id| crew.group(id));
+            if let Some(group) = group.filter(|group| !group.keeps_to_itself) {
+                let title = Some(group.name.clone());
+                self.push_news(
+                    chat,
+                    turn_of_run(&by.run_id),
+                    title,
+                    Kind::TurnFinished,
+                    how,
+                );
+            }
+        }
+    }
+
+    /// The turn in a group whose end the news `notice` tells of
+    /// ([`Self::tell_runs`]).
+    pub(crate) fn run_told(&self, notice: &str) -> Option<Turn> {
+        self.store
+            .turn_of_run(run_of(notice)?)
+            .unwrap_or_else(|error| {
+                log::warn!("[crew-rooms] the turn of a run cannot be read: {error}");
+                None
+            })
     }
 
     /// Waits until the queue opened. One that stays closed refuses the message.

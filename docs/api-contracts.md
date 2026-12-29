@@ -623,7 +623,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_routine_run_now` | command | Write access and `command_id`; `{routineId, revision?}` starts a run and returns `{run}`; a stale `revision` is `REVISION_CONFLICT`. |
 | `crew_routine_cancel_run` | idempotent | Write access; `{runId}` returns `{cancelled}`, false when the run is not in progress. |
 | `crew_routine_delete` | idempotent | Write access; `{routineId, revision?}` cancels its run and returns `{}`, also when it was already deleted; a stale `revision` is `REVISION_CONFLICT` and deletes nothing. |
-| `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text}` sends the sentence to the member's home chat and returns `{chatId}`. `CREW_CANNOT_ASK_FIRST` and `TURN_STOPPED_BEFORE_SENT` as for `send_prompt`. |
+| `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text, forGroup?}` sends the sentence to the member's home chat and returns `{chatId}`. `CREW_CANNOT_ASK_FIRST` and `TURN_STOPPED_BEFORE_SENT` as for `send_prompt`. |
 | `crew_app_checks` | read | Write access, because it starts the member's apps; `{memberId}` → `{apps}`, the tools a routine can check; see Event routines below. |
 | `crew_app_sample` | read | Write access, because it calls the app; `{memberId, serverId, tool, arguments, items?, key?, time?}` → `{lists}`; see Event routines below. |
 | `crew_initiative` | read | `{memberId?}` → `{members, ideas, offers}`: what members may do unasked, their looks and their ideas, and the rules to offer (see Crew initiative). |
@@ -1046,6 +1046,7 @@ In a chat of a crew member the host ends a turn itself when the member did the s
 | A chat opened again | `lastTurnError.providerCode: "went_in_circles"` |
 | A turn of a group (`CrewTurn`) | `state: "failed"`, `reason: "went_in_circles"` |
 | A run of a routine | `status: "failed"`, `stopReason: "went_in_circles"`, written as every other reason of a failed run |
+| The run of a group's routine that ended last (`routineEnded` of the `groups` scope) | `how: "failed"`, `reason: "went_in_circles"` |
 | A job (`CrewWork`) | `state: "halted"`, `why: "stuck"`, `inCircles: true`. The host did the round once more before that; until then the job stays `working` |
 
 A client that does not know the name shows a turn that failed. A person's own Stop in the same moment wins and stays `cancelled`.
@@ -1498,7 +1499,7 @@ one, and clients should always send it:
 | `crew_routine_run_now` | command | `{routineId, revision?}` | `{run: RoutineRun}` |
 | `crew_routine_cancel_run` | idempotent | `{runId}` | `{cancelled: boolean}` |
 | `crew_routine_delete` | idempotent | `{routineId, revision?}` | `{}` |
-| `crew_routine_ask` | command | `{memberId, text}` | `{chatId}` |
+| `crew_routine_ask` | command | `{memberId, text, forGroup?}` | `{chatId}` |
 
 `CrewRoutine` has `id`, `memberId` or, for a group's, `groupId` and `answers?` (see
 Routines of a group), `name`, `message` (what the member gets each time), `when` (`{kind:"cron", expr, timezone}`, `{kind:"every", every_ms,
@@ -1562,9 +1563,9 @@ stays `skipped`.
   give one run when it is back. With `skip`, a slot more than 15 minutes late is
   recorded `skipped` with `missed`.
 - **Proposals:** a member proposes with the host MCP tool `crew_routine_propose`
-  (`{name, message, when, missed?}`, returns `{routineId, revision, whenLabel,
+  (`{name, message, when, missed?, for_group?}`, returns `{routineId, revision, whenLabel,
   nextRuns}`). It works in every chat of a member, and what is proposed runs in the
-  member's home chat; any other chat gets `not_a_member_chat`. The routine is
+  member's home chat, unless it is for a group (see Routines of a group); any other chat gets `not_a_member_chat`. The routine is
   `proposed` and never runs until `crew_routine_approve`. Approving raises the `revision`, so a second approval or a
   delete that still names the proposal's revision is `REVISION_CONFLICT`. Approving
   a revision that is approved already only turns the routine on or off and keeps
@@ -1619,6 +1620,23 @@ a message a person typed there without a mention.
   posted. Saved by a person, it is what that person wrote for this group alone.
 - **A host that stops** in the middle ends the run, and its next start the turn, with
   `host_stopped`. Neither is tried again by itself.
+- **Told once.** When a run's turn is done or failed, the host sends one push, titled
+  with the group's name: "Plan for the week: " and how the answer begins, or without
+  the contents "Nina answered.". Its `eventId` is `routine-<runId>`, so a client that
+  shows a notice of its own makes the same id of `routineEnded` in the `groups` scope of
+  the `crew` watch. There is none for a group that keeps to itself, for a run that was
+  stopped, that no member began or that ended with the host, or for a turn that a
+  person tried again. The messenger on the phone tells it as it tells any routine.
+- **A member may suggest one** with `for_group: true` in `crew_routine_propose`. In a
+  group's chat it is for that group, which the host reads from the chat. In the
+  member's own chat it is for the group that a person picked with `forGroup` in the
+  last `crew_routine_ask`, until the host restarts. Anywhere else it is refused with
+  `no_group`, and with `app_items` as `invalid_input`. No other group can be named. The
+  member who suggests it is its `answers`, unless that member leads the group.
+- **`forGroup`** of `crew_routine_ask` is the id of a group. It has to be there
+  (`not_found`), `memberId` has to be in it, and it must not keep to itself, because the
+  sentence stands in the member's own chat (both `VALIDATION_ERROR`). For a group that
+  keeps to itself, send `crew_routine_save`.
 - **Deleting the group** deletes its routines and cancels their runs. One a crash left is
   deleted at the next start, when `crew.json` was read whole, and then also before a
   new group of the same id is made. Runs that ended stay listed until they are pruned.
@@ -2491,7 +2509,11 @@ replacement delta:
     {
       "groupId": "launch", "running": 1, "lastAt": 1766102400000,
       "last": { "memberId": null, "line": "Draft the launch post, please." },
-      "unread": false, "readRev": 6, "saidRev": 5
+      "unread": false, "readRev": 6, "saidRev": 5,
+      "routineEnded": {
+        "runId": "run-7", "id": "plan", "name": "Plan for the week", "at": 1766102300000,
+        "how": "done"
+      }
     }
   ],
   "handoffsRev": 0,
@@ -2505,10 +2527,14 @@ replacement delta:
 read `crew_handoffs` again then. A burst of changes is one delta, at most one every 500 ms.
 
 `running` counts the turns that run. `last` is the newest message or reply, one line of at
-most 160 characters, with `memberId: null` for a person. A group with no messages has no
+most 160 characters, with `memberId: null` for a person and for a routine. A group with no messages has no
 `last` and `lastAt: 0`. `unread`, `readRev` and `saidRev` are how far the group was read, see
 [Reading a group](#reading-a-group). An older host leaves them out, and so does one that could
-not read its mark: say nothing about a group then.
+not read its mark: say nothing about a group then. `routineEnded` is the run of a routine of
+the group that ended last, with `how` one of `done`, `failed` and `stopped`. One that failed has
+the `reason` of its turn too, so a notice of the app does not say of `went_in_circles` that
+something went wrong. A group that keeps to itself has none, and one in which no run ended yet has
+none either.
 
 `watch {watch:"crew", scope:"group:<groupId>"}` starts with the newest 50 entries,
 `{groupId, entries, hasMore, canTakeBack, takesFiles, live}`. A delta is `{groupId, entries}` with only new and

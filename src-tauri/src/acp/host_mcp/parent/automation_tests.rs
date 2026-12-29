@@ -5,6 +5,7 @@ use std::time::Duration;
 use super::*;
 use crate::automation::mcp::test_support::{registry, server, tool, FakeMcp};
 use crate::automation::mcp::ToolSchema;
+use crate::automation::routines::answers_of;
 use crate::automation::store::AutomationStore;
 use crate::automation::test_support::{no_history, test_engine_with_apps, FakeChats};
 
@@ -70,7 +71,7 @@ async fn an_app_that_hangs_gives_its_reason_and_a_slow_one_is_proposed() {
 async fn a_proposal_is_not_saved_once_its_caller_may_be_gone() {
     let (crew, member) = hired("mcp-late");
     let (service, _) = host();
-    let draft = read_proposal(&service, &member, Some(new_mail()))
+    let proposal = read_proposal(&service, &member, None, Some(new_mail()))
         .await
         .map_err(|refusal| refusal.code)
         .unwrap();
@@ -78,8 +79,8 @@ async fn a_proposal_is_not_saved_once_its_caller_may_be_gone() {
         .checked_sub(PROPOSAL_SAVED_WITHIN + Duration::from_secs(1))
         .unwrap();
     let save = |asked| {
-        let (name, draft) = ("Late".into(), draft.clone());
-        save_proposal(&service, &crew, &member, name, draft, None, asked)
+        let (name, proposal) = ("Late".into(), proposal.clone());
+        save_proposal(&service, &crew, &member, name, proposal, None, asked)
     };
     let saved = save(late);
     assert_eq!(saved.map_err(|refusal| refusal.code), Err("unavailable"));
@@ -137,4 +138,69 @@ async fn a_proposal_tells_the_answer_it_is_part_of_and_the_newest_one_wins() {
     // Outside a turn only the chat is known.
     assert!(propose().await.ok);
     assert_eq!(suggested_in(&service), (chat, None, None));
+}
+
+fn group(id: &str, members: &[&str], keeps_to_itself: bool) -> CrewGroup {
+    let group = json!({
+        "id": id, "name": "Shop team", "members": members, "lead": members[0],
+        "keepsToItself": keeps_to_itself,
+    });
+    serde_json::from_value(group).unwrap()
+}
+
+fn for_group() -> Value {
+    let mut plan = digest();
+    plan["for_group"] = json!(true);
+    plan
+}
+
+/// The host reads the group from the chat, so no other one can be named.
+#[tokio::test]
+async fn a_member_proposes_for_the_group_it_speaks_in_and_for_no_other() {
+    let (crew, _) = hired("mcp-nina");
+    hired("mcp-raka");
+    let (service, _) = host();
+    // One that keeps to itself is told of it in its own chat there.
+    let team = group("mcp-team", &["mcp-nina", "mcp-raka"], true);
+    crew.upsert_group(team).unwrap();
+    for id in ["mcp-nina", "mcp-raka"] {
+        crew.chat_in_group(id, "mcp-team", &format!("{id}-in-team"));
+    }
+    let propose = |chat: &'static str, input: Value| {
+        let service = service.clone();
+        async move { propose_routine(service, chat, Some(input)).await }
+    };
+    let code = |reply: FrameReply| reply.result.unwrap()["code"].clone();
+    assert_eq!(
+        code(propose("mcp-raka-chat", for_group()).await),
+        "no_group"
+    );
+    let mut mail = new_mail();
+    mail["for_group"] = json!(true);
+    assert_eq!(
+        code(propose("mcp-raka-in-team", mail).await),
+        "invalid_input"
+    );
+    assert!(service.routines().unwrap().is_empty());
+
+    assert!(propose("mcp-raka-in-team", for_group()).await.ok);
+    assert!(propose("mcp-raka-in-team", for_group()).await.ok);
+    // Who leads it answers without being picked.
+    assert!(propose("mcp-nina-in-team", for_group()).await.ok);
+    assert!(propose("mcp-raka-in-team", digest()).await.ok);
+    let mut all: Vec<_> = service
+        .routines()
+        .unwrap()
+        .iter()
+        .map(|routine| {
+            let answers = answers_of(routine).map(str::to_string);
+            assert_eq!(routine.approved_revision, None);
+            (routine.project_id.clone(), answers)
+        })
+        .collect();
+    all.sort();
+    let of_team = "crew:group:mcp-team".to_string();
+    let raka = Some("mcp-raka".to_string());
+    let own = "crew:mcp-raka".to_string();
+    assert_eq!(all, [(of_team.clone(), None), (of_team, raka), (own, None)]);
 }
