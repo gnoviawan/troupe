@@ -356,7 +356,8 @@ pub fn press(file: &CrewMadeFile, here: bool) -> Option<Press> {
     }
     Some(match file.kind {
         Kind::Pdf if file.size <= PDF_SHOWS => Press::Open,
-        Kind::Picture | Kind::Text | Kind::Page => Press::Open,
+        Kind::Picture if shown_as(file) == Shown::Picture => Press::Open,
+        Kind::Text | Kind::Page => Press::Open,
         Kind::Table if is_words(&file.name) => Press::Open,
         // These run things or can load some, and nobody looked at what a kind without a name is.
         Kind::Program | Kind::Drawing | Kind::Other => Press::Copy,
@@ -412,7 +413,7 @@ pub fn more(file: &CrewMadeFile, here: bool, asks: bool) -> Vec<More> {
 #[must_use]
 pub fn has_picture(file: &CrewMadeFile, light: bool) -> bool {
     let most = if light { PICTURE_LIGHT } else { PICTURE };
-    file.state == Is::Here && file.fits && file.size <= most && matches!(file.kind, Kind::Pdf | Kind::Picture)
+    file.state == Is::Here && file.fits && file.size <= most && matches!(shown_as(file), Shown::Pdf | Shown::Picture)
 }
 
 /// The name whose ending gives a row its icon. What is not what it is called does not get that.

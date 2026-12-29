@@ -208,6 +208,8 @@ fn the_button_does_what_this_device_can_do() {
     let table = [
         (json!({}), Some(Press::Open), Some(Press::Open)),
         (json!({"kind": "picture", "name": "Flyer.png"}), Some(Press::Open), Some(Press::Open)),
+        (json!({"kind": "picture", "name": "Kitchen.heic"}), Some(Press::OwnApp), Some(Press::Copy)),
+        (json!({"kind": "picture", "name": "Menu.psd"}), Some(Press::OwnApp), Some(Press::Copy)),
         (json!({"kind": "text", "name": "Notes.md"}), Some(Press::Open), Some(Press::Open)),
         (json!({"kind": "table", "name": "Prices.csv"}), Some(Press::Open), Some(Press::Open)),
         (json!({"kind": "table", "name": "Prices.xlsx"}), Some(Press::OwnApp), Some(Press::Copy)),
@@ -265,6 +267,8 @@ fn only_a_light_file_that_is_what_it_is_called_shows_itself() {
     for fields in [json!({"size": 11 * 1024 * 1024}), json!({"state": "changed"}), json!({"fits": false}), json!({"kind": "drawing"}), json!({"kind": "table"})] {
         assert!(!has_picture(&file(fields), false));
     }
+    assert!(has_picture(&file(json!({"kind": "picture", "name": "Flyer.png"})), true));
+    assert!(!has_picture(&file(json!({"kind": "picture", "name": "Kitchen.heic"})), false), "nothing here draws it");
     assert_eq!(icon_name(&file(json!({"fits": false}))), "");
     assert_eq!(icon_name(&file(json!({}))), "Invoice 0412.pdf");
 }

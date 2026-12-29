@@ -516,3 +516,5 @@ fn a_pdf_of_a_request_opens_in_code_too() {
 
 #[path = "viewer_kinds_tests.rs"]
 mod kinds;
+#[path = "viewer_picture_tests.rs"]
+mod pictures;

@@ -25,15 +25,16 @@ pub enum Shown {
     Program,
 }
 
-const PICTURES: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "ico"];
+/// What the app draws. Its decoders know no other kind.
+const PICTURES: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"];
 const MARKDOWN: [&str; 3] = ["md", "markdown", "mdx"];
 const TABLES: [&str; 2] = ["csv", "tsv"];
 const PAGES: [&str; 2] = ["html", "htm"];
 /// Kinds that need an app of their own.
-const OTHER_APPS: [&str; 38] = [
+const OTHER_APPS: [&str; 39] = [
     "doc", "docx", "odt", "rtf", "pages", "epub", "xls", "xlsx", "ods", "numbers", "ppt", "pptx", "odp", "key", "zip", "gz", "tgz",
-    "tar", "7z", "rar", "mp3", "m4a", "aac", "wav", "ogg", "flac", "heic", "heif", "tif", "tiff", "psd", "mp4", "m4v", "webm", "mov",
-    "ogv", "avi", "mkv",
+    "tar", "7z", "rar", "mp3", "m4a", "aac", "wav", "ogg", "flac", "avif", "heic", "heif", "tif", "tiff", "psd", "mp4", "m4v", "webm",
+    "mov", "ogv", "avi", "mkv",
 ];
 /// Office files that bring a program of their own, which their app may run.
 const WITH_PROGRAMS: [&str; 3] = ["docm", "xlsm", "pptm"];
@@ -55,6 +56,8 @@ pub fn shown(name: &str) -> Shown {
         "pdf" => Shown::Pdf,
         // It can load and run things, so it is not drawn.
         "svg" => Shown::OtherApp,
+        // There the browser is the decoder.
+        "avif" if cfg!(target_arch = "wasm32") => Shown::Picture,
         _ if PICTURES.contains(&ending) => Shown::Picture,
         _ if MARKDOWN.contains(&ending) => Shown::Markdown,
         _ if TABLES.contains(&ending) => Shown::Table,
@@ -68,11 +71,13 @@ pub fn shown(name: &str) -> Shown {
 impl Shown {
     /// What a file called `name` is shown as when the host looked into it and says it is a `kind`
     /// (`pdf`, `picture`, `page`, `program`, and the others). What is only called PDF or picture is
-    /// not shown as one, and what is only called a web page is shown as text.
+    /// not shown as one, and what is only called a web page is shown as text. A picture whose kind is
+    /// not drawn here is one for another app.
     #[must_use]
     pub fn told(kind: &str, name: &str) -> Self {
         match kind {
             "pdf" => Self::Pdf,
+            "picture" if shown(name) == Self::OtherApp => Self::OtherApp,
             "picture" => Self::Picture,
             "program" => Self::Program,
             "drawing" => Self::OtherApp,

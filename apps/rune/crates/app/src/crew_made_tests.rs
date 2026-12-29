@@ -362,6 +362,21 @@ fn a_small_picture_is_asked_for_near_the_window_and_one_at_a_time_on_a_phone() {
     assert_eq!(fetched(&rt, &invoice_key()), 1, "once");
 }
 
+#[test]
+fn a_photo_nothing_here_draws_goes_to_its_own_app_and_is_not_fetched_for_its_row() {
+    for (name, wanted, at_home, button) in [("Kitchen.png", 1, true, "Open"), ("Kitchen.heic", 0, true, "Open"), ("Kitchen.heic", 0, false, "Save a copy")] {
+        let mut rt = row_of(&json!({"name": name, "kind": "picture"}), at_home, DESKTOP);
+        let store = crate::chat_images::ChatImages::new(std::sync::Arc::new(|| {}));
+        update(&mut rt, |s| s.session.chat.images = Some(store.clone()));
+        rt.update_if(|s, tx| s.crew_made_tick(1.0, tx).0);
+        assert_eq!(store.take_wanted().files.len(), wanted, "{button}");
+        assert!(says(&rt, button), "{button}");
+        tap_settled(&mut rt, OPEN);
+        assert_eq!(rt.state.overlays.is_open(LIGHTBOX), wanted == 1, "{button}");
+        assert!(!present(&rt, VIEWER));
+    }
+}
+
 /// Bima's answer, which is written while his turn is still at work. `knows` is whether the computer
 /// tells what teammates make.
 fn at_work(size: (f32, f32), knows: bool) -> Runtime<State> {

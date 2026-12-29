@@ -30,6 +30,8 @@ use crate::host::Fetch;
 
 #[path = "viewer_page.rs"]
 mod page;
+#[path = "viewer_picture.rs"]
+mod picture;
 
 /// The overlay the viewer opens under.
 pub(crate) const VIEWER: &str = "crew-viewer";
@@ -665,23 +667,6 @@ impl State {
         changed |= self.take_pages();
         let next_look = self.look_again(now, live && tx.window_visible());
         (changed, next_page.into_iter().chain(next_look).min_by(f64::total_cmp))
-    }
-
-    /// A picture that is here but is none, and one that somebody closed.
-    fn watch_picture(&mut self) -> bool {
-        let ui = &mut self.crew_ui.viewer;
-        let Some(file) = &ui.picture else { return false };
-        if !self.overlays.is_open(LIGHTBOX) {
-            ui.picture = None;
-            return false;
-        }
-        let place = file.places.first().map_or("", String::as_str);
-        let kept = self.session.chat.images.as_ref().and_then(|store| store.kept(place));
-        let is_broken = kept.is_some_and(|image| image.error().is_some());
-        if is_broken {
-            self.picture_failed(Trouble::Damaged);
-        }
-        is_broken
     }
 
     /// Takes in a PDF that was parsed and the pages that were drawn since the last poll.

@@ -11,7 +11,7 @@ fn the_ending_says_what_a_file_is_shown_as() {
     for words in ["notes", "table.xyz", ".hidden", "csv"] {
         assert_eq!(shown(words), Shown::Text, "{words}");
     }
-    for other in ["offer.docx", "clip.mp4", "logo.svg", "photos.zip"] {
+    for other in ["offer.docx", "clip.mp4", "logo.svg", "photos.zip", "kitchen.heic", "menu.avif"] {
         assert_eq!(shown(other), Shown::OtherApp, "{other}");
     }
 }
@@ -85,6 +85,7 @@ fn a_file_that_is_only_called_pdf_is_told_from_one_that_is() {
 #[test]
 fn what_the_host_saw_in_a_file_counts_more_than_its_name() {
     assert_eq!(Shown::told("picture", "file"), Shown::Picture);
+    assert_eq!(Shown::told("picture", "Kitchen.HEIC"), Shown::OtherApp, "nothing here draws it");
     assert_eq!(Shown::told("program", "Invoice.pdf"), Shown::Program);
     assert_eq!(Shown::told("other", "Invoice.pdf"), Shown::OtherApp, "it is only called PDF");
     assert_eq!(Shown::told("table", "orders.csv"), Shown::Table);
