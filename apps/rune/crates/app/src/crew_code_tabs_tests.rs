@@ -336,6 +336,19 @@ fn home() -> Runtime<State> {
 }
 
 #[test]
+fn what_stands_over_and_beside_a_card_has_its_edges() {
+    let rt = home();
+    let (go, cards) = (info(&rt, "code-crew-open-workspace").rect, info(&rt, "code-crew-coming-up").rect);
+    assert!((go[0] - cards[0]).abs() < 0.5, "{go:?} over {cards:?}");
+    let ends = |words: &str| {
+        let found = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(words));
+        let [x, _, w, _] = found.unwrap_or_else(|| panic!("no {words}")).rect;
+        x + w
+    };
+    assert!((ends("Show all") - ends("Settings in Crew")).abs() < 0.5);
+}
+
+#[test]
 fn the_table_says_what_a_free_teammate_did_and_which_ai_they_use() {
     let rt = home();
     assert!(says(&rt, "Finished “Answer the inbox”, 5 h ago"));

@@ -276,15 +276,16 @@ fn members(s: &State, t: &'static Tokens, width: f32, phone: bool) -> El {
     if working > 0 {
         words.push(format!("{working} working"));
     }
-    let head = row()
-        .w_full()
-        .gap(12.0)
-        .flex_wrap()
-        .items_center()
-        .child(heading(t, words.join(" · "), phone).grow(1.0).flex_basis(0.0).min_w(180.0))
-        .child(workspace_button(s, t, "Open Crew workspace", ButtonVariant::Secondary, phone))
-        .child(code_home_parts::more_button(s, t, phone));
     let split = !phone && width >= SPLIT;
+    let name = heading(t, words.join(" · "), phone).grow(1.0).flex_basis(0.0).min_w(180.0);
+    let ways = [workspace_button(s, t, "Open Crew workspace", ButtonVariant::Secondary, phone), code_home_parts::more_button(s, t, phone)];
+    let head = row().w_full().gap(12.0).items_center().child(name);
+    let head = if split {
+        // Over the cards that stand beside the table.
+        head.child(row().w(NEXT).shrink_by(0.0).items_center().justify_between().children(ways))
+    } else {
+        head.flex_wrap().children(ways)
+    };
     let room = width.min(1120.0) - 2.0 * SIDE - if split { NEXT + GAP } else { 0.0 };
     let asks = approval_card::today_group(s, t, phone);
     let nothing = asks.is_none();
