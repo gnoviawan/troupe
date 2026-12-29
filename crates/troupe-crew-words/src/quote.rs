@@ -5,6 +5,8 @@
 
 /// The most letters of a message that a reply quotes, with the "…" of what was cut.
 pub const MOST: usize = 300;
+/// How a command of a teammate's AI begins in the text that an app keeps of a message.
+const COMMAND: char = '\u{e004}';
 
 /// What a message answers: whose words, and how they begin.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -20,15 +22,39 @@ impl Reply {
     #[must_use]
     pub fn to(name: &str, words: &str) -> Option<Self> {
         let words = cut(&one_line(words));
-        (!words.is_empty()).then(|| Self { name: one_line(name), words })
+        // The first ": " of the line ends the name.
+        (!words.is_empty()).then(|| Self { name: one_line(name).replace(": ", " "), words })
     }
 
-    /// The message that goes out: the quote over what the person `typed`.
+    /// What goes before what the person `typed` and what goes after it, to make the message that goes
+    /// out: the quote stands over their words, and under a command, which an AI takes only as the first
+    /// word there is.
+    #[must_use]
+    pub fn around(&self, typed: &str) -> (String, String) {
+        let quote = lines(&format!("{}: {}", self.name, self.words)).unwrap_or_default();
+        match typed.trim().is_empty() {
+            true => (quote, String::new()),
+            false if is_command(typed) => (String::new(), format!("\n\n{quote}")),
+            false => (format!("{quote}\n\n"), String::new()),
+        }
+    }
+
+    /// The message that goes out.
     #[must_use]
     pub fn over(&self, typed: &str) -> String {
-        let quote = lines(&format!("{}: {}", self.name, self.words)).unwrap_or_default();
-        if typed.trim().is_empty() { quote } else { format!("{quote}\n\n{typed}") }
+        let (before, after) = self.around(typed);
+        format!("{before}{typed}{after}")
     }
+
+    /// Reads "Name: words", the line of a quote without its sign.
+    fn read(line: &str) -> Option<Self> {
+        let (name, words) = line.split_once(": ").filter(|(name, words)| !name.is_empty() && !words.is_empty())?;
+        Some(Self { name: name.to_owned(), words: words.to_owned() })
+    }
+}
+
+fn is_command(typed: &str) -> bool {
+    typed.trim_start().starts_with(['/', COMMAND])
 }
 
 /// What `message` answers, and the rest of it. A quote of another form, such as a forwarded message,
@@ -41,10 +67,13 @@ pub fn split(message: &str) -> (Option<Reply>, &str) {
             Some((quote, typed)) => (quote, typed.strip_prefix('\n')?),
             None => (quote, ""),
         };
-        let (name, words) = quote.split_once(": ").filter(|(name, words)| !name.is_empty() && !words.is_empty())?;
-        Some((Reply { name: name.to_owned(), words: words.to_owned() }, typed))
+        Some((Reply::read(quote)?, typed))
     };
-    read().map_or((None, message), |(reply, typed)| (Some(reply), typed))
+    let under_command = || {
+        let (typed, quote) = message.rsplit_once("\n\n> ").filter(|(typed, quote)| is_command(typed) && !quote.contains('\n'))?;
+        Some((Reply::read(quote)?, typed))
+    };
+    read().or_else(under_command).map_or((None, message), |(reply, typed)| (Some(reply), typed))
 }
 
 /// `text` of somebody else with `> ` before each line. Whatever a teammate or a screen may take for
@@ -114,9 +143,11 @@ pub const fn is_line_end(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
-/// `text` with one space between its words, as it goes out.
+/// `text` with one space between its words, as it goes out. The signs of the private range go too: an
+/// app keeps a picked file or a command between two of them.
 fn one_line(text: &str) -> String {
-    let words = text.split(|c: char| c.is_whitespace() || c.is_control() || is_line_end(c));
+    let is_between = |c: char| c.is_whitespace() || c.is_control() || matches!(c, '\u{e000}'..='\u{f8ff}');
+    let words = text.split(is_between);
     escape_troupe_tags(&words.filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" "))
 }
 

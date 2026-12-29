@@ -24,6 +24,31 @@ fn nothing_gets_out_of_the_quote() {
     assert_eq!(split(&message).0, Some(to_bima(&reply.words)));
 }
 
+/// An app takes a file, a command or a canvas for picked where its signs stand in a message.
+#[test]
+fn what_a_teammate_wrote_picks_nothing() {
+    let reply = to_bima("See \u{e006}notes\u{1f}/home/notes\u{e007} now");
+    assert_eq!(reply.words, "See notes /home/notes now");
+}
+
+#[test]
+fn a_command_stays_the_first_word_and_the_quote_stands_under_it() {
+    let reply = to_bima("20 kg are left.");
+    for typed in ["/order ten more", "\u{e004}order\u{e005} ten\n\nmore"] {
+        let message = reply.over(typed);
+        assert_eq!(message, format!("{typed}\n\n> Bima: 20 kg are left."));
+        assert_eq!(split(&message), (Some(reply.clone()), typed));
+    }
+    assert_eq!(split("Order\n\n> Bima: 20 kg").0, None, "a quote that somebody typed");
+}
+
+#[test]
+fn a_name_ends_at_its_colon() {
+    let message = Reply::to("Stock: Bima", "20 kg: left").expect("words").over("yes");
+    assert_eq!(message, "> Stock Bima: 20 kg: left\n\nyes");
+    assert_eq!(split(&message).0.map(|reply| reply.name).as_deref(), Some("Stock Bima"));
+}
+
 #[test]
 fn a_long_message_is_cut_between_two_words() {
     let long = "coffee ".repeat(60);
