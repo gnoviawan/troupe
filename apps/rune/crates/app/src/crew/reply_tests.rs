@@ -303,11 +303,11 @@ fn reply_stands_beside_copy() {
     let mut rt = drawn(crew::code_chat_reply_scene, PHONE);
     rest(&mut rt);
     let all = rt.elements();
-    let named = |label: &str| all.iter().filter(|e| !e.exiting && e.label.as_deref() == Some(label)).map(|e| e.rect);
+    let named = |label: &str| -> Vec<_> { all.iter().filter(|e| !e.exiting && e.label.as_deref() == Some(label)).map(|e| e.rect).collect() };
     let [x, y, w, h] = rect(&rt, "crew-reply-a3");
     assert!(w >= 44.0 && h >= 44.0, "{w} {h}");
-    assert!(named("Copy").any(|copy| (copy[0] + copy[2] - x).abs() < 0.5 && (copy[1] - y).abs() < 0.5), "{x} {y}");
-    assert!(named("More actions").any(|more| more[0] >= x + w - 0.5 && (more[1] - y).abs() < 0.5));
+    assert!(named("Copy").iter().any(|copy| (copy[0] + copy[2] - x).abs() < 0.5 && (copy[1] - y).abs() < 0.5), "{x} {y}");
+    assert!(named("More actions").iter().any(|more| more[0] >= x + w - 0.5 && (more[1] - y).abs() < 0.5));
 }
 
 #[test]
