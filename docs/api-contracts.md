@@ -2577,7 +2577,8 @@ connection without write access may watch and does not count, because it cannot 
   nothing changed. Without words of the person in `user_said` it can only offer a work and report
   on one, neither start, shrink nor stop it. A message of a word or two counts only to stop it, or
   to give a work that goes on a smaller `total`. The message has to hold that number, in digits or
-  as an English word from "two" to "twenty". It changes nothing else: no goal, no part, and nothing
+  as an English word from "two" to "twenty", and no other one. A number that may be something else
+  does not count: "3 more", "not 3", "at 3", "3 pm", "$3". It changes nothing else: no goal, no part, and nothing
   that is offered or stands still. Work a teammate handed on is `not_yours`, a member's
   own idea is `not_here`, and until a client has watched `works` it is `not_shown`, and no member is
   told to use it. Only a session that runs in a member's home has the tool, as with

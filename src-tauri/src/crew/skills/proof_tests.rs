@@ -43,9 +43,9 @@ fn a_word_or_two_letters_prove_nothing() {
 
 #[test]
 fn a_message_of_one_word_is_known_as_the_whole_message() {
-    assert!(Said::of("Stop!").is_message("stop"));
-    assert!(!Said::of("Never stop").is_message("stop"));
-    assert!(!Said::of("...").is_message(""));
+    assert_eq!(Said::of("Stop!").message("stop"), Some("stop!"));
+    assert_eq!(Said::of("Never stop").message("stop"), None);
+    assert_eq!(Said::of("...").message(""), None);
 }
 
 #[test]

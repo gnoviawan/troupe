@@ -279,6 +279,13 @@ async fn a_short_message_makes_a_job_smaller_but_not_larger() {
     assert_eq!(smaller.work.total, Some(2));
     assert_eq!(smaller.quote, Quote::OnlyLess);
     crew.ends("t2", true);
+    // The signs count, whatever the member leaves out of them.
+    for (turn, said) in [("price", "$1"), ("more", "1 more"), ("time", "at 1")] {
+        crew.asks(turn, said);
+        assert_eq!(crew.refusal(of(1, said)), "needs_user_words", "{said}");
+        assert_eq!(crew.refusal(of(1, "1")), "needs_user_words", "{said}");
+        crew.ends(turn, true);
+    }
     crew.asks("t3", "Now 5");
     assert_eq!(crew.refusal(of(5, "now 5")), "needs_user_words");
 }
@@ -320,6 +327,38 @@ fn a_number_is_found_in_digits_and_as_a_word() {
         assert!(holds_number(said, 3), "{said}");
     }
     for said in ["no", "only 13", "thirteen", "tiga"] {
+        assert!(!holds_number(said, 3), "{said}");
+    }
+    // It is not how many the job is to have.
+    let others = [
+        "3 more",
+        "three more!",
+        "not 3",
+        "No 3",
+        "at 3",
+        "in 3 days",
+        "3 am",
+        "3 p.m.",
+        "3pm",
+        "3 o'clock",
+        "3 min",
+        "3 h",
+        "3%",
+        "3 %",
+        "$3",
+        "$3.50",
+        "3 \u{20ac}",
+        "3 dollars",
+        "3.50",
+        "3,000",
+        "3 000",
+        "3:30",
+        "3/4",
+        "555 3 12",
+        "thirty three",
+        "3 or 4",
+    ];
+    for said in others {
         assert!(!holds_number(said, 3), "{said}");
     }
     assert!(!holds_number("good one", 1));

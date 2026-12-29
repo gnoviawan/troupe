@@ -270,18 +270,19 @@ impl RoomsEngine {
             return Quote::NotFound;
         };
         // "Stop" and "only 3" are too short to prove anything else.
-        let is_short = said.is_message(words);
+        let message = said.message(words);
         let is_stop = call.next == Wish::UserStopped;
-        if said.proves(words) || (is_stop && is_short) {
+        if said.proves(words) || (is_stop && message.is_some()) {
             return Quote::Found;
         }
         let is_less = work.filter(|work| work.is_running()).is_some_and(|work| {
             let (_, of) = work_progress(&work.parts, work.total);
             // The same call again changes nothing.
             let total = call.total.filter(|total| *total <= of);
-            total.is_some_and(|total| holds_number(words, total))
+            let both = total.zip(message);
+            both.is_some_and(|(total, message)| holds_number(message, total))
         });
-        if is_short && !is_stop && is_less {
+        if !is_stop && is_less {
             Quote::OnlyLess
         } else {
             Quote::NotFound
@@ -392,8 +393,9 @@ impl UntilDone {
     }
 }
 
-/// Whether `message` has `number` in it, in digits or as an English word. Not
-/// "one", which mostly counts nothing: "good one".
+/// Whether `message` says no other number than `number`, in digits or as an
+/// English word. Not "one", which mostly counts nothing: "good one". One that
+/// may be a time, a price or a number to add does not count, nor any in doubt.
 fn holds_number(message: &str, number: u32) -> bool {
     const FROM_TWO: [&str; 19] = [
         "two",
@@ -416,12 +418,36 @@ fn holds_number(message: &str, number: u32) -> bool {
         "nineteen",
         "twenty",
     ];
+    /// What makes another thing of the number beside it.
+    const BESIDE: [&str; 42] = [
+        "more", "less", "fewer", "than", "least", "or", "not", "no", "number", "at", "in", "by",
+        "until", "after", "before", "am", "pm", "a.m", "p.m", "o'clock", "min", "mins", "minutes",
+        "h", "hour", "hours", "days", "percent", "dollars", "euros", "usd", "eur", "one",
+        "hundred", "thousand", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+    ];
     let word = number
         .checked_sub(2)
         .and_then(|at| FROM_TWO.get(at as usize));
-    let digits = number.to_string();
-    let mut said = message.split(|c: char| !c.is_alphanumeric());
-    said.any(|said| said == digits || word.is_some_and(|word| said.eq_ignore_ascii_case(word)))
+    let message = message.to_lowercase();
+    // Any other sign is of the number: "$3", "3%", "3:30".
+    let words = message.split_whitespace().map(|word| {
+        let word = word.trim_start_matches(['(', '\'']);
+        word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '\''])
+    });
+    let words: Vec<&str> = words.collect();
+    let is_number = |word: &str| word.contains(char::is_numeric) || FROM_TWO.contains(&word);
+    let mut numbers = words.iter().enumerate().filter(|(_, word)| is_number(word));
+    let (Some((at, said)), None) = (numbers.next(), numbers.next()) else {
+        return false;
+    };
+    // A sign that stands alone is one of the number too: "3 %".
+    let is_sign = |word: &str| !word.is_empty() && !word.contains(char::is_alphanumeric);
+    let mut beside = [at.checked_sub(1), Some(at + 1)]
+        .into_iter()
+        .flatten()
+        .filter_map(|at| words.get(at));
+    let is_other = beside.any(|word| BESIDE.contains(word) || is_sign(word));
+    !is_other && (*said == number.to_string() || word == Some(said))
 }
 
 fn line(text: &str) -> String {
