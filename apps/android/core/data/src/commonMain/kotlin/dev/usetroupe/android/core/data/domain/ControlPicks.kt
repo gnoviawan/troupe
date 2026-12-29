@@ -45,8 +45,8 @@ internal data class ChatControls(
     val pending: List<PendingPick> = emptyList(),
     /** Where in the chat's log [reported] was last changed. */
     val seq: Long? = null,
-    /** A model by its id, and what it can be set to, as far as the phone knows without the chat. */
-    val offered: Pair<String, List<SessionConfigOption>>? = null,
+    /** What each model can be set to, by its id, as far as the phone knows without the chat. */
+    val offered: Map<String, List<SessionConfigOption>> = emptyMap(),
 ) {
     /** What the next message runs on. */
     val shown: SessionControls
@@ -55,7 +55,7 @@ internal data class ChatControls(
     /** Another model than [reported] is on has settings of its own. */
     private fun SessionControls.settingsFrom(model: ControlPick.Model): SessionControls {
         if (modelOption == null || currentModelId != model.id || reported.currentModelId == model.id) return this
-        val known = offered?.takeIf { it.first == model.id }?.second
+        val known = offered[model.id]
         return copy(configOptions = listOfNotNull(modelOption, modeOption) + known.orEmpty(), settingsUnknown = known == null)
     }
 

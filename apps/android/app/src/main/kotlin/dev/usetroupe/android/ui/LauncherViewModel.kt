@@ -566,7 +566,7 @@ class LauncherViewModel(
             is LauncherEvent.Picker -> when (val e = event.event) {
                 is ModelPickerEvent.PickAgent -> {
                     local.update { it.copy(agentKey = e.agentId, agentPicked = true, picks = null, error = null) }
-                    askIfUnknown()
+                    askIfUnknown(justPicked = true)
                     AccountProvider.forConfig(e.agentId)?.let(::loadAccounts)
                 }
                 is ModelPickerEvent.SelectModel -> {
@@ -667,26 +667,33 @@ class LauncherViewModel(
      * Has the picked agent say what it offers, and what the picked model can be set to, when the phone does
      * not know or has not heard it for a while ([STALE_MS]). What it knows shows meanwhile. It starts the
      * agent, so only a pick or a look at the models does it. It needs a project's folder, and a phone that
-     * may start agents.
+     * may start agents. An agent that was [justPicked] starts only when it stays picked for a moment
+     * ([PICK_SETTLES_MS]): who taps through the agents does not start them all.
      */
-    private fun askIfUnknown() {
+    private fun askIfUnknown(justPicked: Boolean = false) {
         val ws = sessions.workspace.value ?: return
         val entry = agentOf(dataOf(ws), local.value.ask)?.takeIf { it.ready } ?: return
         val project = local.value.projectId?.let { id -> ws.projects.value.projects.firstOrNull { it.id.value == id } }?.takeIf { it.path != null } ?: return
         if (!canChange(ws)) return
+        val modelPicked = local.value.picksOn(entry.configId).modelId
+        fun stillPicked() = local.value.let {
+            agentOf(dataOf(ws), it.ask)?.configId == entry.configId && it.projectId == project.id.value && it.picksOn(entry.configId).modelId == modelPicked
+        }
         viewModelScope.launch {
             // What the phone keeps may still be on its way.
             ws.loadCatalog(entry.configId)
-            // Another agent was picked meanwhile, and asked: this question would end that one.
-            if (agentOf(dataOf(ws), local.value.ask)?.configId != entry.configId || local.value.projectId != project.id.value) return@launch
             val chat = newestChat(ws.chats.value, entry)
             val ran = lastUsed.value?.takeIf { it.host === ws && it.chatId == chat }?.controls ?: chat?.let { ws.storedControls(it) }
             val catalog = ws.agentCatalogs.value[entry.configId]
             val model = controlsOf(ws.hostId, ran, catalog, entry, local.value, modelUses.uses.value).currentModelId
             val heard = catalog?.settingsOf(model)
             val key = AskKey(ws.hostId, entry.configId, model)
-            if (heard != null && clock() - heard.at < STALE_MS) return@launch
-            val answer = asks.ask(key) { ws.askAgent(project, entry, model) }
+            // Something else can be picked and asked by now, and this question would end that one.
+            if (!stillPicked() || heard != null && clock() - heard.at < STALE_MS) return@launch
+            val answer = asks.ask(key) {
+                if (justPicked) delay(PICK_SETTLES_MS)
+                if (stillPicked()) ws.askAgent(project, entry, model) else null
+            }
             // Now that the models are here, the one picked for the last chat can be another than the agent starts on.
             if (model == null && (answer as? AskResult.Offered)?.controls?.currentModelId != null) askIfUnknown()
         }
@@ -938,6 +945,8 @@ class LauncherViewModel(
 
         /** After this what an agent said is asked again, as on the desktop (`MODEL_CATALOG_STALE_MS`). */
         internal const val STALE_MS = 5 * 60_000L
+
+        internal const val PICK_SETTLES_MS = 300L
 
         /** How many folders are asked for their branch at once. */
         private const val BRANCHES_AT_ONCE = 6

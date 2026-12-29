@@ -358,6 +358,24 @@ class ModelSettingsTest : PlatformTest() {
     }
 
     @Test
+    fun `a late answer for one model leaves the settings of the next one picked`() = runTest(UnconfinedTestDispatcher()) {
+        val host = PicksHost(backgroundScope)
+        host.efforts = mapOf("sonnet-5-5" to listOf("low", "medium"), "haiku-5-5" to listOf("low", "high"))
+        host.showed(Running())
+        fun efforts(on: Running) = host.options(on).filter { it.id == "thought_level" }
+
+        host.actions.pick(host.chat, ControlPick.Model("sonnet-5-5"))
+        host.picker.offer(host.chat, "haiku-5-5", efforts(Running("haiku-5-5", "low")))
+        host.actions.pick(host.chat, ControlPick.Model("haiku-5-5"))
+        assertEquals(Running("haiku-5-5", "low"), host.shown)
+
+        host.picker.offer(host.chat, "sonnet-5-5", efforts(Running("sonnet-5-5", "medium")))
+        assertEquals(Running("haiku-5-5", "low"), host.shown)
+        host.actions.pick(host.chat, ControlPick.Model("sonnet-5-5"))
+        assertEquals(Running("sonnet-5-5", "medium"), host.shown)
+    }
+
+    @Test
     fun `a model comes with what it was last set to as far as it still has that`() = runTest(UnconfinedTestDispatcher()) {
         for ((remembered, told) in listOf("low" to listOf("model sonnet-5-5", "thought_level low"), "high" to listOf("model sonnet-5-5"))) {
             val host = PicksHost(backgroundScope)

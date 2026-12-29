@@ -339,8 +339,8 @@ class PickerRepository(
     internal fun pickAlong(chatId: SessionId, pick: ControlPick.Option) =
         held(chatId).update { it.wanting(PendingPick(pick, own = true, optional = true)) }
 
-    /** What [modelId] can be set to, for as long as [chatId] waits to run on it. */
-    fun offer(chatId: SessionId, modelId: String, options: List<SessionConfigOption>) = held(chatId).update { it.copy(offered = modelId to options) }
+    /** What [modelId] can be set to, for as long as [chatId] waits to run on it. An answer can come after the reader went on to another one. */
+    fun offer(chatId: SessionId, modelId: String, options: List<SessionConfigOption>) = held(chatId).update { it.copy(offered = it.offered + (modelId to options)) }
 
     /** [pick] is what the reader sees, without having picked it. */
     internal fun show(chatId: SessionId, pick: ControlPick) = held(chatId).update { it.wanting(PendingPick(pick, own = false)) }
