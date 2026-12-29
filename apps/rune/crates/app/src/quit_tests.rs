@@ -9,20 +9,10 @@ use super::{FLUSH_SECS, Quit, QuitStep};
 use crate::State;
 use crate::composer::Host;
 use crate::host::Fetch;
-use crate::tests::{present, tap};
+use crate::tests::{polled, present, tap};
 
 const CHAT: &str = "chat-1";
 const FILE: &str = "/w/alpha/a.md";
-
-/// The app's whole poll, as a window runs it before a frame, then the frame.
-fn polled(rt: &mut Runtime<State>) {
-    let now = rt.state.now + 0.1;
-    rt.update_if(|s, tx| {
-        crate::poll(s, now, tx);
-        true
-    });
-    rt.frame(now);
-}
 
 /// Alpha with a chat on screen, and a window that polls.
 fn window() -> Runtime<State> {

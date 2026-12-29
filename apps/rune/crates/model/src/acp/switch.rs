@@ -168,6 +168,7 @@ impl State {
             .launching_session_ids
             .get(session_id)
             .is_some_and(js::truthy)
+            || self.book.awaiting_launch.contains(session_id)
         {
             Some("the chat is still starting up — wait for it to open before switching")
         } else if self

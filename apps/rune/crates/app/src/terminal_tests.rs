@@ -905,3 +905,54 @@ fn a_terminal_name_changed_right_before_quitting_is_saved_without_the_pause() {
     s.apply(crate::tests::read_reply(read, serde_json::Value::Null));
     assert_eq!(layout_writes(&s).pop().expect("and written")["terminals"][0]["name"], "api");
 }
+
+#[test]
+fn a_new_terminal_behind_another_tab_leaves_focus_where_it_is() {
+    let mut rt = crate::term_select::tests::shown(b"one");
+    rt.update_if(|s, _| {
+        s.session.terms.views.insert("pty-2".into(), crate::terminal::TermView::new(std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::new(80, 24)))));
+        let pane = s.session.workspace.tree().active_pane_id.clone();
+        s.session.workspace.step(model::workspace::Event::AddTerminalTab("pty-2".into(), Some(pane)));
+        let (pane, first) = tab_of(s, "pty-1");
+        s.session.workspace.select(&pane, &first);
+        s.session.terms.focused = Some("pty-1".into());
+        s.session.terms.focus_new = Some("pty-2".into());
+        true
+    });
+    crate::tests::polled(&mut rt);
+    assert_eq!(rt.state.session.terms.focus_new, None, "asked once");
+    assert_eq!(rt.state.session.terms.focused.as_deref(), Some("pty-1"));
+}
+
+#[test]
+fn the_apps_poll_hands_focus_on_when_a_terminal_closes() {
+    let mut rt = crate::term_select::tests::shown(b"one");
+    rt.update_if(|s, _| {
+        s.session.terms.views.insert("pty-2".into(), crate::terminal::TermView::new(std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::new(80, 24)))));
+        let pane = s.session.workspace.tree().active_pane_id.clone();
+        s.session.workspace.step(model::workspace::Event::AddTerminalTab("pty-2".into(), Some(pane.clone())));
+        let (_, tab) = tab_of(s, "pty-2");
+        s.session.workspace.step(model::workspace::Event::MoveTabToNewSplit(tab, pane.clone(), pane, model::workspace::Position::Right));
+        true
+    });
+    rt.update_if(|s, _| s.reap_closed_tabs());
+    crate::tests::polled(&mut rt);
+    rt.update_if(|_, tx| {
+        tx.focus("terminal-surface-pty-2", false);
+        true
+    });
+    rt.frame(rt.state.now + 0.05);
+    crate::tests::polled(&mut rt);
+    assert_eq!(focused_key(&mut rt).as_deref(), Some("terminal-surface-pty-2"));
+    rt.update_if(|s, _| {
+        let (pane, tab) = tab_of(s, "pty-2");
+        s.session.workspace.step(model::workspace::Event::CloseTab(pane, tab));
+        true
+    });
+    // The close's own frame moves focus off the surface that went, before the poll runs. The
+    // poll finds closed tabs only with a terminal link, which a test has not.
+    rt.frame(rt.state.now + 0.05);
+    rt.update_if(|s, _| s.reap_closed_tabs());
+    crate::tests::polled(&mut rt);
+    assert_eq!(focused_key(&mut rt).as_deref(), Some("terminal-surface-pty-1"));
+}
