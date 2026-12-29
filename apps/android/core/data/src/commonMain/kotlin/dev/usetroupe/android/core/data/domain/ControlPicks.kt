@@ -55,14 +55,24 @@ internal data class ChatControls(
     val seq: Long? = null,
     /** What each model can be set to, by its id, as far as the phone knows without the chat. */
     val offered: Map<String, List<SessionConfigOption>> = emptyMap(),
+    /** The model the chat rests on and what the phone knows it can be set to, for a history that does not say. The agent's own word ends it. */
+    val resting: Pair<String, List<SessionConfigOption>>? = null,
 ) {
+    /** [reported], with [resting] where it says nothing. */
+    val known: SessionControls
+        get() {
+            val (model, options) = resting ?: return reported
+            if (model != reported.currentModelId || reported.modelSettings.isNotEmpty()) return reported
+            return reported.copy(configOptions = reported.configOptions.filter { had -> options.none { it.id == had.id } } + options, settingsUnknown = false)
+        }
+
     /** What the next message runs on. */
     val shown: SessionControls
-        get() = pending.fold(reported) { controls, next -> controls.with(next.pick).let { if (next.pick is ControlPick.Model) it.settingsFrom(next.pick) else it } }
+        get() = pending.fold(known) { controls, next -> controls.with(next.pick).let { if (next.pick is ControlPick.Model) it.settingsFrom(next.pick) else it } }
 
     /** Another model than [reported] is on has settings of its own. */
     private fun SessionControls.settingsFrom(model: ControlPick.Model): SessionControls {
-        if (modelOption == null || currentModelId != model.id || reported.currentModelId == model.id) return this
+        if (modelOption == null && !reported.settingsUnknown || currentModelId != model.id || reported.currentModelId == model.id) return this
         val known = offered[model.id]
         return copy(configOptions = listOfNotNull(modelOption, modeOption) + known.orEmpty(), settingsUnknown = known == null)
     }

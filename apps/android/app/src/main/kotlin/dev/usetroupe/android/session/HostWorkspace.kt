@@ -156,6 +156,9 @@ interface HostWorkspace {
     /** Whether more questions for [askAgent] may follow soon, as while the list of models is open. */
     fun keepAsking(open: Boolean) = Unit
 
+    /** Where the history of [chat] does not say what its model can be set to, [controls] shows what [agentCatalogs] has of it. Not while an agent has the chat. */
+    fun showKnown(chat: ChatSummary) = Unit
+
     /** [askAgent] for the model picked in [chat], which has no agent now; then [controls] shows its settings. */
     suspend fun askSettings(chat: ChatSummary, modelId: String): AskResult? = null
 
@@ -447,10 +450,15 @@ class DomainWorkspace(
 
     override fun keepAsking(open: Boolean) = domain.asker.keepOpen(open)
 
+    override fun showKnown(chat: ChatSummary) = domain.showKnown(chat)
+
     override suspend fun askSettings(chat: ChatSummary, modelId: String): AskResult? {
         val entry = domain.picker.entryForConfig(chat.agentConfigId)?.takeIf { it.ready } ?: return null
         val project = projects.value.projects.firstOrNull { it.id == chat.projectId }?.takeIf { it.path != null } ?: return null
-        return domain.asker.ask(project, entry, modelId).also { offerKnown(chat.id, entry.configId, modelId) }
+        return domain.asker.ask(project, entry, modelId).also {
+            offerKnown(chat.id, entry.configId, modelId)
+            showKnown(chat)
+        }
     }
 
     private fun offerKnown(chatId: SessionId, configId: String, modelId: String) {
