@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use model::crew_requests::{ApprovalRequest, FileKind, FileState, RequestFile};
 use model::crew_sources::Source;
-use model::crew_viewer::Shown;
+use model::crew_viewer::{LAST_WORD, Shown};
 use rune::{Align, Cursor, El, Image, Span, SurfaceFit, TextStyle, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -20,6 +20,7 @@ use ui::type_::{TEXT_SM_MEDIUM, sans};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::approval_finding::over_buttons;
+use super::talk::file_name;
 use super::viewer::Handed;
 use crate::State;
 use crate::composer::Host;
@@ -309,24 +310,38 @@ impl<'a> Frame<'a> {
         let c = &self.t.colors;
         let wide = self.place == Place::Over;
         let font = self.words_font();
-        let words = text(says.to_owned()).key(self.key("-says")).role("status").font(font).color(c.foreground).wrap_anywhere();
-        let words = if self.place == Place::Small { words } else { words.align(Align::Center).px(if wide { 24.0 } else { 10.0 }) };
+        let line = |says: &str| {
+            let words = text(says.to_owned()).role("status").font(font).color(c.foreground).wrap_anywhere();
+            if self.place == Place::Small { words } else { words.align(Align::Center) }
+        };
+        // Where it is has a line of its own, so that no address breaks inside a word.
+        let place = self.file.place().and_then(|place| says.split_once(&place)).zip(self.file.whole_place());
+        let words = match place {
+            None => line(says).key(self.key("-says")),
+            Some(((before, after), place)) => {
+                let is_link = matches!(press, Press::Address(_));
+                let link = is_link.then(|| Span::new(0, place.len()).color(c.foreground).underline(c.muted_foreground));
+                let place = file_name(place, LAST_WORD, font, c.foreground).key(self.key("-place")).max_w_full().spans(link.into_iter().collect::<Vec<_>>());
+                let after = after.trim_start_matches(['.', ' ']);
+                let lines = col().w_full().min_w(0.0).gap(4.0).child(line(before.trim_end()).key(self.key("-says"))).child(place);
+                let lines = lines.children((!after.is_empty()).then(|| line(after)));
+                if self.place == Place::Small { lines.items_start() } else { lines.items_center() }
+            }
+        };
+        let words = if self.place == Place::Small { words } else { words.px(if wide { 24.0 } else { 10.0 }) };
         let id = self.r.request_id.clone();
         let file = self.file.id.clone();
         let area = area.radius(CORNER).focus_ring(2.0, -2.0, c.focus_ring);
         match press {
             Press::Nothing => area.child(words),
-            Press::Address(address) => {
-                let place = self.file.place().unwrap_or_default();
-                let link = says.find(&place).map(|at| Span::new(at, at + place.len()).color(c.foreground).underline(c.muted_foreground));
-                area.child(words.spans(link.into_iter().collect::<Vec<_>>()))
-                    .role("link")
-                    .label(says.to_owned())
-                    .help(address.clone())
-                    .focusable(true)
-                    .hover(c.row_hover)
-                    .on_press(move |s: &mut State| s.request_link_open(&address))
-            }
+            Press::Address(address) => area
+                .child(words)
+                .role("link")
+                .label(says.to_owned())
+                .help(address.clone())
+                .focusable(true)
+                .hover(c.row_hover)
+                .on_press(move |s: &mut State| s.request_link_open(&address)),
             Press::Again => {
                 let again = text("Try again").font(TextStyle { weight: 500.0, ..font }).color(c.foreground).single_line();
                 area.child(col().gap(6.0).center().child(words).child(again))

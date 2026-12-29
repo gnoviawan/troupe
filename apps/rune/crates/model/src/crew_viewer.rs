@@ -108,7 +108,7 @@ pub fn keeps(name: &str, most: usize) -> usize {
     let letters: Vec<char> = name.chars().collect();
     let is_ending = |dot: &usize| *dot > 0 && !letters[*dot..].iter().any(|letter| letter.is_whitespace());
     let dot = letters.iter().rposition(|letter| *letter == '.').filter(is_ending).unwrap_or(letters.len());
-    let word = letters[..dot].iter().rposition(|letter| letter.is_whitespace() || matches!(letter, '-' | '_' | '.')).map(|at| at + 1);
+    let word = letters[..dot].iter().rposition(|letter| letter.is_whitespace() || matches!(letter, '-' | '_' | '.' | '/' | '\\')).map(|at| at + 1);
     if let Some(at) = word.filter(|at| *at < dot && letters.len() - at <= most) {
         return letters.len() - at;
     }

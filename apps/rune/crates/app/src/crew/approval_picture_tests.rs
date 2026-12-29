@@ -302,7 +302,7 @@ fn a_file_that_only_came_to_be_read_holds_no_button_back() {
 fn what_the_card_cannot_show_it_says_and_the_yes_too() {
     let cases: [(fn(&mut State), &str); 2] = [
         (scenes::unreadable_scene, "This picture could not be read. Look at it before you say yes."),
-        (scenes::online_scene, "This picture is on the internet: kopiarunika.example/weekend.png. Look at it before you say yes."),
+        (scenes::online_scene, "This picture is on the internet:"),
     ];
     for size in [DESKTOP, PHONE] {
         for (scene, words) in cases {
@@ -322,6 +322,21 @@ fn the_address_of_a_picture_on_the_internet_is_opened_only_after_a_question() {
     assert!(rt.state.session.chat.link_confirm.is_none(), "nothing asks for it by itself");
     tap(&mut rt, PRESS);
     assert!(rt.state.session.chat.link_confirm.is_some());
+}
+
+#[test]
+fn an_address_has_a_line_of_its_own_and_keeps_its_name() {
+    for size in [DESKTOP, PHONE, (320.0, 640.0)] {
+        let rt = drawn(scenes::online_scene, size);
+        let [before, address] = ["says", "place"].map(|part| rect(&rt, &format!("crew-approval-picture-{part}-perm-mia")));
+        let frame = rect(&rt, FRAME);
+        assert!(address[3] < 25.0 && address[1] >= before[1] + before[3], "one line under the sentence at {size:?}");
+        assert!(address[0] >= frame[0] && address[0] + address[2] <= frame[0] + frame[2], "in the frame at {size:?}");
+        assert!(says(&rt, "Look at it before you say yes.") && says(&rt, "weekend.png"));
+        let all = rt.elements();
+        let link = all.iter().find(|e| e.key.as_deref() == Some(PRESS)).expect("the frame");
+        assert_eq!(link.label.as_deref(), Some("This picture is on the internet: kopiarunika.example/weekend.png. Look at it before you say yes."));
+    }
 }
 
 #[test]

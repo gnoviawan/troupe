@@ -133,7 +133,7 @@ crew-approval-picture-coming
 crew-approval-picture-group
 crew-approval-picture-light
 crew-approval-picture-many
-crew-approval-picture-online
+crew-approval-picture-online 1440x900 390x844 320x640
 crew-approval-picture-pdf
 crew-approval-picture-slow
 crew-approval-picture-today

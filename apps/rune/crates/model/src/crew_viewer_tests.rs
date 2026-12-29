@@ -46,6 +46,7 @@ fn a_long_name_keeps_its_last_word_and_its_ending() {
         ("stock_of_december.csv", "december.csv"),
         ("invoice.0412.pdf", "0412.pdf"),
         ("Notes for the shop", "shop"),
+        ("kopiarunika.example/weekend.png", "weekend.png"),
         ("kopiarunika.example/pictures/of the weekend.png", "weekend.png"),
         // Too long a word, and a name that is one word.
         ("Speisekarte für die schöne Außenterrasse.pdf", "asse.pdf"),
