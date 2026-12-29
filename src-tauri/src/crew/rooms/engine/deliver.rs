@@ -58,7 +58,7 @@ impl RoomsEngine {
             return Outcome::Ended(End::Failed("turn_failed"));
         };
         let chat = &started.chat.0;
-        self.keep_ran_on(turn, &started).await;
+        self.keep_ran_on(turn, &started.agent, &started.chat).await;
         match self.store.accepted(&turn.id, chat) {
             Ok(Some(turn)) => {
                 log_turn("started", &turn);
@@ -129,8 +129,8 @@ impl RoomsEngine {
 
     /// Keeps which AI and model give the answer. The member may get another one
     /// later, and this answer still came from this one.
-    async fn keep_ran_on(&self, turn: &Turn, started: &Started) {
-        let Some(ran_on) = picks::runs_on(&self.acp, &started.agent, &started.chat).await else {
+    async fn keep_ran_on(&self, turn: &Turn, agent: &AgentId, chat: &SessionId) {
+        let Some(ran_on) = picks::runs_on(&self.acp, agent, chat).await else {
             return;
         };
         if let Err(error) = self.store.set_ran_on(&turn.id, &ran_on) {

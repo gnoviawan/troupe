@@ -94,7 +94,7 @@ mod saved_talks;
 mod says;
 mod words;
 
-pub(super) use again::Again;
+pub(super) use again::{Again, OPENS as CHECK_OPENS};
 pub(super) use known::Known;
 pub(super) use look::Looks;
 pub use saved_talks::read_saved_talks;

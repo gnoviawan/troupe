@@ -620,8 +620,7 @@ impl State {
     /// "Add apps" and "All apps": Crew's own Apps page, without a technical word.
     pub(crate) fn finish_crew_for_apps(&mut self) {
         self.finish_crew_first_run();
-        self.open_crew_apps(None);
-        self.crew_apps.tab = super::apps::Tab::All;
+        self.browse_crew_apps();
     }
 
     /// "Approve from my phone": the remote access setup, over Crew.
