@@ -79,7 +79,7 @@ fn the_box_starts_on_the_member_last_used_and_keeps_its_words_for_another() {
     assert_eq!(asked_member(&s), Some("mia"));
     s.open_crew_page(CrewPage::Schedule);
     assert_eq!(asked_member(&s), Some("mia"), "opening the page it is on changes nothing");
-    s.ask_for_routine("mia");
+    s.send_ask("mia", model::crew_routines::Whose::Member("mia".into()));
     let sent = &calls(&s, "crew_routine_ask")[0].1;
     assert_eq!(sent, &json!({"memberId": "mia", "text": "Every Friday, send me the sales"}));
     s.ask_someone_else(Whose::Member("leo".into()));
@@ -93,7 +93,7 @@ fn schedule_opens_only_the_answer_to_its_sentence() {
     assert!(s.crew_ui.routines.dialog.is_none(), "a member's own idea waits in the list");
     s.crew_ui.routines.ask = TextEdit::new("Every Friday, send me the sales");
     s.ask_someone_else(Whose::Member("mia".into()));
-    s.ask_for_routine("mia");
+    s.send_ask("mia", model::crew_routines::Whose::Member("mia".into()));
     answer(&mut s, "crew_routine_ask", Ok(json!({"chatId": "crew-mia"})));
     assert_eq!(s.crew_ui.routines.ask_note, Some(AskNote::Sent));
     frame(&mut s, &[proposal("idea"), proposal("answer")]);

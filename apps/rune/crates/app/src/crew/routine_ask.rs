@@ -85,12 +85,8 @@ impl State {
         ui.ask_whose = Some(Whose::Member(member.to_owned()));
     }
 
-    pub(crate) fn ask_for_routine(&mut self, member: &str) {
-        self.send_ask(member, Whose::Member(member.to_owned()));
-    }
-
     /// Send the sentence to the teammate `by`, for a routine of theirs or of a group.
-    fn send_ask(&mut self, by: &str, whose: Whose) {
+    pub(crate) fn send_ask(&mut self, by: &str, whose: Whose) {
         let text = self.crew_ui.routines.ask.text.trim().to_owned();
         if text.is_empty() || self.routines_locked() || self.crew_ui.routines.ask_note == Some(AskNote::Sending) {
             return;

@@ -440,7 +440,7 @@ fn schedules_sentence_is_there_after_other_pages() {
 fn an_answer_finds_the_sentence_it_is_about_when_another_page_is_open() {
     let sent = || {
         let mut s = sentence_for_mia();
-        s.ask_for_routine("mia");
+        s.send_ask("mia", model::crew_routines::Whose::Member("mia".into()));
         leos_routines(&mut s);
         s
     };
