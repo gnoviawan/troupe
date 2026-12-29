@@ -93,8 +93,21 @@ pub(super) fn mail_of(fields: &Map<String, Value>) -> Option<Mail> {
 /// The lines at the top of `text`, by their [`plain`] names, when it is a mail:
 /// each has a name, and one says who sent it.
 pub(super) fn head_of(text: &str) -> Option<Vec<(String, String)>> {
-    let mut head: Vec<(String, String)> = Vec::new();
-    for line in text.trim_start().lines() {
+    let (head, _) = split_head(text)?;
+    let says_who = head.iter().any(|(name, _)| is_sender(name));
+    let head = head.into_iter().map(|(name, value)| (plain(name), value));
+    let head: Vec<(String, String)> = head.collect();
+    (says_who && head.len() > 1).then_some(head)
+}
+
+/// The lines before the first empty one, by their names, and what follows
+/// them. `None` when one of them has no name.
+pub(in crate::crew::check) fn split_head(text: &str) -> Option<(Vec<(&str, String)>, &str)> {
+    let mut head: Vec<(&str, String)> = Vec::new();
+    let mut rest = text.trim_start();
+    while !rest.is_empty() {
+        let (line, after) = rest.split_once('\n').unwrap_or((rest, ""));
+        rest = after;
         if line.trim().is_empty() {
             break;
         }
@@ -109,10 +122,7 @@ pub(super) fn head_of(text: &str) -> Option<Vec<(String, String)>> {
         if head.len() >= MAX_HEAD_LINES || name.len() > MAX_NAME || !name.chars().all(is_in_name) {
             return None;
         }
-        head.push((plain(name), value.to_string()));
+        head.push((name, value.to_string()));
     }
-    let says_who = head
-        .iter()
-        .any(|(name, _)| matches!(name.as_str(), "from" | "sender"));
-    (says_who && head.len() > 1).then_some(head)
+    Some((head, rest))
 }

@@ -43,13 +43,14 @@ fn lines(parts: &Parts) -> Vec<String> {
     lines
 }
 
-fn found(tool: &str, arguments: &Value) -> Vec<String> {
+pub(super) fn found(tool: &str, arguments: &Value) -> Vec<String> {
     lines(&of(Some(tool), arguments).unwrap())
 }
 
-/// What a mail with these words has in it, but for numbers that are no money.
+/// What the words of an answer to a mail have in them, but for numbers that are
+/// no money.
 fn in_words(text: &str) -> Vec<String> {
-    let mut lines = found(MAIL, &json!({ "body": text }));
+    let mut lines = found(MAIL, &json!({ "body": text, "thread_id": "18f2a77" }));
     lines.retain(|line| !line.starts_with("number "));
     lines
 }
@@ -736,6 +737,12 @@ fn no_text_takes_long() {
         "x@y.example|",
         "bca12345678",
         "8877 ",
+        "\"@",
+        "\"a\"@",
+        "(a)@x ",
+        "Sari, ",
+        "To: a\n",
+        "a@b@",
         "1",
         "DE89 ",
         "rek. ",
@@ -746,7 +753,7 @@ fn no_text_takes_long() {
     ] {
         let text = part.repeat(MAX_TEXT / part.len());
         let begin = Instant::now();
-        let arguments = json!({"to": text, "body": text});
+        let arguments = json!({"to": text, "body": text, "raw": text, "instructions": text});
         assert!(of(Some(MAIL), &arguments).is_some());
         assert!(begin.elapsed() < Duration::from_secs(20), "{part}");
     }

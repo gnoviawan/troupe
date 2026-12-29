@@ -4,7 +4,8 @@
 use std::ops::Range;
 
 use super::forms::{
-    account, clean, cut, digits, iban_length, is_clear_phone, is_date, phone, places, Place,
+    account, clean, cut, digits, iban_length, is_clear_phone, is_date, phone, places,
+    without_quotes, Place,
 };
 use crate::crew::check::{amounts, Address, Amount, Link};
 use crate::crew::tool_name::{holds, word_parts};
@@ -45,7 +46,8 @@ pub(in crate::crew::check) struct Words {
 
 pub(in crate::crew::check) fn read(text: &str) -> Words {
     let mut words = Words::default();
-    let text = words.take_marks(without_styles(&clean(text)));
+    let text = without_styles(&clean(text));
+    let text = words.take_marks(without_quotes(&text).into_owned());
     let text = words.take_places(&text);
     let text = words.take_ibans(&text);
     words.read_numbers(&text);
@@ -152,7 +154,7 @@ impl Words {
         let mut places = places(&target[..cut(target, LONGEST_WORD)]).into_iter();
         let link = places.find_map(|place| match place {
             Place::Link { link, site, .. } => Some((link, site)),
-            Place::Person(_) => None,
+            Place::Person(_) | Place::Id => None,
         });
         let Some((mut link, goes_to)) = link else {
             return format!("{words} {target} ");
@@ -163,7 +165,7 @@ impl Words {
             let before = shown.len();
             shown.extend(places_in(word).into_iter().filter_map(|place| match place {
                 Place::Link { site, whole, .. } => Some((site, whole)),
-                Place::Person(_) => None,
+                Place::Person(_) | Place::Id => None,
             }));
             left.push_str(if shown.len() > before { " " } else { word });
         }
@@ -190,6 +192,7 @@ impl Words {
                 match place {
                     Place::Person(person) => self.people.push(person),
                     Place::Link { link, .. } => self.links.push(link),
+                    Place::Id => {}
                 }
             }
         }
