@@ -11,6 +11,8 @@ use crate::acp::work_turn::WorkTurn;
 use crate::crew::asking::AskLevel;
 use crate::crew::rooms::{test_install, turn_asks_for, AsksFor};
 
+#[path = "phone_turns_tests.rs"]
+mod phone_turns_tests;
 #[path = "said_tests.rs"]
 mod said_tests;
 

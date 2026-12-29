@@ -24,6 +24,9 @@ pub struct UserSteerEvent {
     pub steer_id: Option<String>,
     #[serde(default)]
     pub content: Option<Vec<Value>>,
+    /// Where the person wrote it, when that was not in Troupe.
+    #[serde(default)]
+    pub via: Option<Value>,
 }
 
 /// What became of a steer (`SteerAttempt` in `prompt-steer.ts`, plus the
@@ -246,12 +249,15 @@ impl State {
         }
         // A read-only chat's steer leads with its guard: off the display, kept
         // on the message like a prompt's.
-        let (guard, blocks) = super::transcript::split_read_only_guard(event.content.unwrap_or_default());
-        let content: Vec<Value> = wire_blocks_to_display_with_skills(blocks)
-            .0
-            .into_iter()
-            .map(clamp::content_block)
-            .collect();
+        let content = event.content.unwrap_or_default();
+        let (guard, blocks) = if event.via.is_none() {
+            let (guard, blocks) = super::transcript::split_read_only_guard(content);
+            (guard, wire_blocks_to_display_with_skills(blocks).0)
+        } else {
+            // Nobody framed what was typed on a phone.
+            (None, content)
+        };
+        let content: Vec<Value> = blocks.into_iter().map(clamp::content_block).collect();
         if content.is_empty() || !self.sessions.contains_key(&session_id) {
             return;
         }
@@ -269,6 +275,7 @@ impl State {
         let seq = self.book.next_seq();
         let mut rest = Object::new();
         rest.insert("steered".into(), Value::Bool(true));
+        crate::crew_via::keep(&mut rest, event.via);
         self.messages.entry(session_id).or_default().push(ChatMessage {
             id,
             role: Role::User,

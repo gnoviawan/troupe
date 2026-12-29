@@ -230,6 +230,95 @@ fn in_work_a_member_began_alone_only_a_rule_for_what_is_harmless_passes() {
     }
 }
 
+/// In work that the user wrote on their phone a rule counts as always, but none
+/// for a command, whatever the tool for it is called.
+#[test]
+fn a_rule_for_a_command_does_not_count_in_work_from_the_phone() {
+    let ls = json!({ "command": "ls" });
+    for (asked, arguments, allowed) in [
+        (call("create_draft"), json!({}), true),
+        (command("Edit", "edit"), json!({}), true),
+        (command("Bash", "execute"), ls.clone(), false),
+        (command("shell", "other"), ls.clone(), false),
+        (call("run_command"), ls, false),
+    ] {
+        let tool = asked.tool_name.as_deref().unwrap();
+        let (_dir, store) = store(SubagentApprovals::Ask);
+        store.rule_from_request(&asked, None, None).unwrap();
+        let passes = |on_phone: bool| {
+            let context = GuardContext {
+                on_phone,
+                ..GuardContext::from_raw(Some(&arguments))
+            };
+            // Such work asks first, whatever the member is set to.
+            let option = store.approve_request(&mut asked.clone(), &context, &registry(), on_phone);
+            option.unwrap().is_some()
+        };
+        assert!(passes(false), "{tool}");
+        assert_eq!(passes(true), allowed, "{tool}");
+    }
+}
+
+/// Work that is not from the phone, while the user has not seen what they wrote
+/// there: it asks as if it were, and says why only when nothing else has it ask.
+#[test]
+fn unseen_words_have_a_member_ask_and_the_request_says_so_when_that_is_why() {
+    use SubagentApprovals::{AllowAll, Ask};
+    let mail = || (call("send_email"), json!({}));
+    let ls = || (command("Bash", "execute"), json!({ "command": "ls" }));
+    let talk = Talk::Member("ana".to_string());
+    // (the member, the work asks anyway, a rule for it, allowed, says why)
+    for (approvals, asks_anyway, (asked, raw), rule, allowed, says) in [
+        (AllowAll, false, mail(), false, false, true),
+        (AllowAll, false, mail(), true, true, false),
+        (AllowAll, true, mail(), false, false, false),
+        (Ask, false, mail(), false, false, false),
+        (AllowAll, false, ls(), true, false, true),
+        (Ask, false, ls(), true, false, true),
+        (Ask, false, ls(), false, false, false),
+    ] {
+        let tool = asked.tool_name.clone().unwrap();
+        let case = format!("{approvals:?}, {asks_anyway}, {tool}, {rule}");
+        let (_dir, store) = store(approvals);
+        if rule {
+            store.rule_from_request(&asked, None, None).unwrap();
+        }
+        let passes = |unseen: Option<Option<Talk>>| {
+            let context = GuardContext {
+                unseen: unseen.map(|talk| BecauseUnseen { talk, asks_anyway }),
+                ..GuardContext::from_raw(Some(&raw))
+            };
+            let mut asked = asked.clone();
+            let asks_first = asks_anyway || context.unseen.is_some();
+            let option = store.approve_request(&mut asked, &context, &registry(), asks_first);
+            (option.unwrap().is_some(), asked.unseen)
+        };
+        let why = says.then(|| talk.clone());
+        assert_eq!(passes(Some(Some(talk.clone()))), (allowed, why), "{case}");
+        assert_eq!(passes(Some(None)), (allowed, None), "{case}, unreadable");
+        assert_eq!(passes(None).1, None, "{case}, seen");
+    }
+}
+
+/// What always asks does so with and without a look.
+#[test]
+fn a_request_that_always_asks_does_not_say_that_it_waits_for_a_look() {
+    let (_dir, store) = store(SubagentApprovals::AllowAll);
+    let mut payment = request();
+    payment.title = "Refund customer".into();
+    let context = GuardContext {
+        unseen: Some(BecauseUnseen {
+            talk: Some(Talk::Member("ana".to_string())),
+            asks_anyway: false,
+        }),
+        ..plain()
+    };
+    let option = store.approve_request(&mut payment, &context, &registry(), true);
+    assert_eq!(option.unwrap(), None);
+    assert_eq!(payment.always_asks.as_deref(), Some("payments"));
+    assert_eq!(payment.unseen, None);
+}
+
 #[test]
 fn a_rule_for_a_file_tool_covers_only_the_chats_own_folder_in_work_begun_alone() {
     let (_dir, store) = store(SubagentApprovals::Ask);

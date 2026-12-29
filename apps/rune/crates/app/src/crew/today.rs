@@ -47,6 +47,7 @@ pub(super) fn main_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut 
             SettingsPage::Approvals => super::approval_settings_view::pane(s, t, phone),
             SettingsPage::Apps => super::apps_view::pane(s, t, phone),
             SettingsPage::Initiative => super::initiative_page::pane(s, t, phone, layer),
+            SettingsPage::Phone => super::phone_view::pane(s, t, phone, layer),
         },
         CrewPage::Member { id } => super::member_view::pane(s, t, id, phone, layer),
         CrewPage::Group { id } => super::group_page::pane(s, t, id, phone, layer),
@@ -89,6 +90,7 @@ impl State {
         self.crew_ui.routines.link_back();
         self.crew_ui.hand_offs.link_back();
         self.crew_ui.works.heard.link_back();
+        self.crew_ui.rooms.link_back();
     }
 }
 
@@ -168,8 +170,9 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
         return page.child(scroller(super::zero::view(s, t, phone, pad)));
     }
     let banner = super::member_view::banner_card(s, t, phone).filter(|_| !phone);
+    let messenger = super::phone_view::today_line(s, t, phone);
     let body = body
-        .children(banner.map(|card| row().w_full().max_w(MAIN).child(card)))
+        .children(banner.into_iter().chain(messenger).map(|card| row().w_full().max_w(MAIN).child(card)))
         .child(headline(s, t, phone, layer))
         .children(s.crew.unavailable.as_ref().map(|reason| super::member_view::unavailable(t, reason, phone)));
     // What needs the user pushes the rest down, so the rest comes with it and not before. After a

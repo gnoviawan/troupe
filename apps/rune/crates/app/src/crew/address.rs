@@ -153,6 +153,7 @@ impl State {
                 SettingsPage::Approvals => Place::Approvals,
                 SettingsPage::Apps => Place::Apps,
                 SettingsPage::Initiative => Place::Initiative,
+                SettingsPage::Phone => Place::YourPhone,
             },
         }
     }
@@ -177,7 +178,7 @@ impl State {
             Place::Chat(id) => CrewPage::Chat { session_id: id.clone() },
             Place::Member { id, .. } => CrewPage::Member { id: id.clone() },
             Place::Group { id, .. } => CrewPage::Group { id: id.clone() },
-            Place::Settings | Place::Approvals | Place::Apps | Place::Initiative => CrewPage::Settings,
+            Place::Settings | Place::Approvals | Place::Apps | Place::Initiative | Place::YourPhone => CrewPage::Settings,
         };
         self.route = Route::Workspace;
         if self.crew.mode != WorkspaceMode::Crew {
@@ -222,6 +223,7 @@ impl State {
             Place::Approvals => self.open_crew_approvals(),
             Place::Apps => self.open_crew_apps(None),
             Place::Initiative => self.open_crew_initiative(),
+            Place::YourPhone => self.open_crew_phone(),
         }
     }
 
@@ -270,6 +272,7 @@ impl State {
             Place::Approvals => "Back to Approvals",
             Place::Apps => "Back to Apps",
             Place::Initiative => "Back to Initiative",
+            Place::YourPhone => "Back to Your phone",
         }
     }
 
@@ -352,6 +355,7 @@ impl State {
             || page && ui.let_go.take().is_some()
             || page && std::mem::take(&mut ui.pause_all)
             || crew && self.crew_apps.asking.take().is_some()
+            || crew && std::mem::take(&mut ui.phone.asking)
             || page && ui.routines.menu.take().is_some()
             || page && ideas.settings.menu.take().is_some()
             || !crew && ui.code_tabs.card_menu.take().is_some()

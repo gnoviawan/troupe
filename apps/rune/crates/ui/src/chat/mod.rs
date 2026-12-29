@@ -42,6 +42,8 @@ mod past_agents;
 mod reveal;
 mod rows;
 pub mod user_chips;
+mod via;
+pub mod watched;
 pub mod selection;
 pub mod subagent_detail;
 pub mod subagent_panel;
@@ -984,7 +986,7 @@ pub fn transcript_mode_on<S: 'static>(
             120.0,
             move |_s: &S, n| Cow::Owned(keys.rows.get(n).map_or_else(String::new, |r| r.key.clone())),
             move |s: &S, n| match build.rows.get(n) {
-                Some(row) => rows::build(&build, s, row, n),
+                Some(row) => watched::row(&build, s, row, rows::build(&build, s, row, n)),
                 None => el(),
             },
         )
@@ -1035,6 +1037,7 @@ pub fn transcript_mode_on<S: 'static>(
     };
     let session = session_id.to_owned();
     let measured = session.clone();
+    let watch = ctx.hooks.watched.clone();
     let frame = el()
         .key(format!("chat-transcript-{session_id}"))
         .w_full()
@@ -1073,6 +1076,10 @@ pub fn transcript_mode_on<S: 'static>(
         )
         .child(fade(true))
         .child(fade(false));
+    let frame = match watch {
+        Some(watch) => (watch.list)(frame),
+        None => frame,
+    };
     let frame = if away { frame.child(latest::scroll_to_latest::<S>(t, session_id, new)) } else { frame };
     let at_start = away && (lenses.reader)(state).at_top.contains(session_id);
     match older_status::older_banner_kind(acp_state, session_id, at_start) {

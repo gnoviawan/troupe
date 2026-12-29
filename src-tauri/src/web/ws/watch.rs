@@ -133,6 +133,9 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
             if scope == crate::crew::rooms::works::WORKS_SCOPE {
                 return super::crew_works::watch_works(id, env);
             }
+            if scope == crate::crew::messenger::link::SCOPE {
+                return super::crew_messenger::watch_messenger(id, env);
+            }
             let of_automations = [
                 crate::crew::routine_watch::ROUTINES_SCOPE,
                 crate::crew::initiative::INITIATIVE_SCOPE,

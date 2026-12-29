@@ -273,6 +273,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
         // Of somebody an older host kept no name of there is nobody to name.
         worker: session.and_then(|id| s.crew_chat_member(id)).map(|m| m.name.clone()).filter(|name| name != model::crew_activity::PAST),
         folds: None,
+        watched: session.and_then(|id| s.crew_home_member(id)).and(session).map(crate::crew::unseen::in_code),
         scope,
         href_as_written: false,
         body_font: None,
@@ -334,7 +335,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
         Some(rail) => col().key(format!("chat-notes-rail-{session_id}")).w_full().grow(1.0).min_h(0.0).child(body).child(rail),
         None => body,
     };
-    let body = match s.transport_pill_shown() {
+    let body = match s.transport_pill_shown().filter(|_| !crate::crew::told_over_talk(s)) {
         Some(host_offline) => col()
             .key(format!("chat-body-{session_id}"))
             .w_full()

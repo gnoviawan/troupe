@@ -267,6 +267,18 @@ pub struct Message {
     /// that does not know them.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub only_files: bool,
+    /// The messenger the person wrote it in, by its id: "telegram".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+}
+
+/// Where a message was written that did not come from Troupe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Via<'a> {
+    /// The id of the messenger.
+    pub messenger: &'a str,
+    /// When (epoch ms). The computer may have got it later.
+    pub written_at: i64,
 }
 
 /// The AI that a turn ran on.

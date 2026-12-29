@@ -4,10 +4,9 @@
 
 use serde_json::{Map, Value};
 
-use crate::crew_activity::act;
-use crate::crew_finding_words::goes_along;
-use crate::crew_offers::{file_work, plain_label, plain_tool, runs_commands};
-use crate::crew_requests::{ApprovalRequest, CHECK_FIRST, MAX_EDIT_BYTES, RequestState, humanize};
+use crate::finding_words::goes_along;
+use crate::names::{act, file_work, humanize, plain_label, plain_tool, runs_commands};
+use crate::requests::{ApprovalRequest, CHECK_FIRST, MAX_EDIT_BYTES, RequestState};
 
 /// What the buttons say, and what they allow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,9 +168,20 @@ pub struct Words {
     /// The words that would go out.
     pub text: Option<String>,
     pub missing: Missing,
+    /// Something here only stands for what a yes allows, and says so where it stands: a secret, a
+    /// file by its name, a title the host cut or masked. `missing` does not count it, so the card
+    /// says it once.
+    pub hides: bool,
 }
 
 impl Words {
+    /// Whether these are all of what a yes allows. Whoever gives a yes to words alone, without the
+    /// computer beside them, asks this.
+    #[must_use]
+    pub fn tell_all(&self) -> bool {
+        self.missing == Missing::Nothing && !self.hides
+    }
+
     /// What was asked, for the line after the answer: "Send the reply to Pak Budi".
     #[must_use]
     pub fn asked(&self, name: &str) -> String {
@@ -316,6 +326,22 @@ fn secret(key: &str) -> bool {
     }) || parts
         .windows(2)
         .any(|pair| pair[1] == "key" && matches!(pair[0].as_str(), "api" | "access" | "private"))
+}
+
+/// Whether `key` is a secret, or anything in `value` is.
+fn holds_secret(key: &str, value: &Value) -> bool {
+    secret(key)
+        || match value {
+            Value::Array(list) => list.iter().any(|value| holds_secret("", value)),
+            Value::Object(map) => map.iter().any(|(key, value)| holds_secret(key, value)),
+            _ => false,
+        }
+}
+
+/// Whether the host neither cut `title` nor masked something in it (`redact_title` in its
+/// `crew/approvals.rs`).
+fn is_whole(title: &str) -> bool {
+    !title.ends_with('…') && !title.contains("[redacted]")
 }
 
 fn plain(value: &Value) -> String {
@@ -507,6 +533,7 @@ impl ApprovalRequest {
         } else {
             let own = self.sentence(name, title);
             words.uses = self.uses().filter(|_| own.is_some());
+            words.hides = own.is_some() && !is_whole(title);
             words.title = own.unwrap_or_else(|| self.nameless(name));
         }
 
@@ -531,6 +558,9 @@ impl ApprovalRequest {
                     .filter(|s| !s.is_empty());
                 taken = Some(key);
             }
+            words.hides |= raw.iter().any(|(key, value)| {
+                holds_secret(key, value) || goes_along(self.verb(), key, value).is_some()
+            });
             let twice = words.text.as_deref().filter(|_| taken.is_none());
             words.facts = raw
                 .iter()
@@ -579,7 +609,12 @@ impl ApprovalRequest {
 
     /// The member's own words for it. None when they are only the tool's name, or none.
     fn sentence(&self, name: &str, title: &str) -> Option<String> {
-        let same = |tool: &str| title == tool || humanize(title) == plain_tool(tool);
+        // "Gmail: send_reply", as some AIs name a call.
+        let of_app = title
+            .split_once(": ")
+            .filter(|(app, _)| self.app() == Some(humanize(app)));
+        let own = of_app.map_or(title, |(_, tool)| tool);
+        let same = |tool: &str| title == tool || humanize(own) == plain_tool(tool);
         if title.is_empty()
             || title.contains("__")
             || known(self.tool_name.as_ref()).is_some_and(same)
@@ -768,5 +803,5 @@ pub fn answered_on(device: Option<&str>, name: Option<&str>, this: Option<&str>)
 }
 
 #[cfg(test)]
-#[path = "crew_request_words_tests.rs"]
+#[path = "request_words_tests.rs"]
 mod tests;

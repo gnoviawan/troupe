@@ -15,10 +15,11 @@ use agent_client_protocol::schema::v1::ContentBlock;
 use serde_json::Value;
 use tokio::runtime::Handle;
 
-use super::known::KEEP_MS;
+use super::known::{on_phone, KEEP_MS};
 use crate::acp::session_persistence::SessionPersistence;
 use crate::acp::AcpManager;
 use crate::crew::follow_up::request_of;
+use crate::crew::rooms::text::without_names_line;
 use crate::crew::rooms::{self, RoomsEngine};
 use crate::crew::skills::{own_words, typed};
 use crate::crew::store::now_ms;
@@ -106,10 +107,19 @@ fn read_chat(store: &CrewStore, saved: &SessionPersistence, chat: &str) -> u64 {
     };
     for prompt in prompts {
         if is_of_person(&prompt.payload) {
-            let words = typed(&blocks(&prompt.payload["content"]));
+            let all = typed(&blocks(&prompt.payload["content"]));
+            let is_from_phone = !prompt.payload["via"].is_null();
+            if is_from_phone && !on_phone::MAKES_KNOWN {
+                continue;
+            }
+            let words = if is_from_phone {
+                without_names_line(&all)
+            } else {
+                all.as_str()
+            };
             store
                 .known
-                .wrote_before(place.group(), &words, prompt.recorded_at);
+                .wrote_before(place.group(), words, prompt.recorded_at);
         }
     }
     bytes
@@ -135,7 +145,11 @@ fn blocks(content: &Value) -> Vec<ContentBlock> {
 
 /// Answers how many messages it read.
 fn read_groups(store: &CrewStore, rooms: Option<&RoomsEngine>) -> usize {
-    let texts = rooms.map(|rooms| rooms.store().typed_texts(MAX_GROUP_MESSAGES));
+    let texts = |rooms: &RoomsEngine| {
+        let store = rooms.store();
+        store.typed_texts(MAX_GROUP_MESSAGES, on_phone::MAKES_KNOWN)
+    };
+    let texts = rooms.map(texts);
     let Some(Ok(texts)) = texts else {
         return 0;
     };

@@ -4,7 +4,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
-use super::{next_rev, read_turn_row, PostedBy, Result, RoomStore};
+use super::{next_rev, read_turn_row, unseen, PostedBy, Result, RoomStore};
 use crate::crew::rooms::model::{Turn, TurnState};
 
 /// Kept in place of a message that was taken back, without its text and its
@@ -55,6 +55,7 @@ impl RoomStore {
              WHERE id = ?1",
             params![id, TAKEN_BACK, next_rev(&tx)?],
         )?;
+        unseen::taken_back(&tx, id)?;
         tx.commit()?;
         Ok(TakeBack::Gone(turns))
     }

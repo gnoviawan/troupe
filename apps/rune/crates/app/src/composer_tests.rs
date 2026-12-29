@@ -628,7 +628,7 @@ fn agent_reads_a_dropped_socket_lost_are_asked_again() {
     let error = |code: &str| troupe_protocol::ws::WsError { code: code.into(), message: String::new(), details: None };
     let mut s = loaded();
     s.session.composer.agents_asked = true;
-    let agents = read_call(&mut s, Pending::ReadAgents);
+    let agents = read_call(&mut s, Pending::ReadAgents(None));
     let last = read_call(&mut s, Pending::ReadLastAgent);
     s.apply(client::ws::Output::Reply { call: agents, result: Err(error("closed")) });
     s.apply(client::ws::Output::Reply { call: last, result: Err(error("closed")) });

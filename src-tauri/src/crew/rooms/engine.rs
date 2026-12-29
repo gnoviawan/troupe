@@ -29,14 +29,19 @@ mod deliver;
 mod elsewhere;
 pub(crate) use elsewhere::{news_for, news_of_cut_off, News};
 mod files;
+mod for_news;
+mod for_phone;
+pub(crate) use for_phone::{InGroup, Limit, PhoneEnd, Said, WhyNot};
+mod from_phone;
+pub(crate) use from_phone::{Own, ToGroup};
 mod hand_offs;
 pub use hand_offs::HandOffError;
 mod in_chat;
 pub(crate) use in_chat::{
-    asks_first, at_work_in, began_alone, cannot_tell_work, chat_turn_of, goes_on_with,
-    helper_works, installed_work_for, is_for_a_group, may_be_alone, member_turn_of,
-    open_work_asks_for, reported_in, reports_to, turn_asks_for, wakes_for, work_turn, AsksFor,
-    WorkFor,
+    asks_first, at_work_in, began_alone, began_on_phone, cannot_tell_work, chat_turn_of,
+    goes_on_with, helper_works, installed_work_for, is_for_a_group, may_be_alone, member_turn_of,
+    must_ask, open_work_asks_for, reported_in, reports_to, turn_asks_for, wakes_for, work_turn,
+    AsksFor, WorkFor,
 };
 mod late;
 pub(crate) use late::shown_in;
@@ -51,6 +56,10 @@ pub(crate) use places::{place_for, place_for_turn_in, Taken};
 mod read_mark;
 mod rounds;
 mod take_back;
+mod unseen;
+pub(crate) use unseen::{
+    may_be_unseen, turn_begins, unseen_in, unseen_without_a_turn, Starting, Unseen,
+};
 mod until_done;
 pub use until_done::{Answered, Quote, UntilDone, UntilDoneError, UntilDonePart};
 mod works;
@@ -61,8 +70,8 @@ pub(crate) use works_after::{tells_later, will_not_resume};
 use super::files::stand_in;
 use super::live::{self, Live};
 use super::model::{
-    End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Wait, Waiting, WaitsFor, MAX_MENTIONS,
-    MAX_MESSAGE_BYTES,
+    End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Via, Wait, Waiting, WaitsFor,
+    MAX_MENTIONS, MAX_MESSAGE_BYTES,
 };
 use super::sink::RoomsSink;
 use super::store::{RoomStore, Scope, Sent};
@@ -155,6 +164,9 @@ pub struct RoomsEngine {
     arriving: arriving::Arriving,
     cut_off: elsewhere::CutOff,
     after: works_after::After,
+    /// The unseen words that work was told, by the turn that began it. The store
+    /// is read while this is locked.
+    unseen: Mutex<HashMap<String, unseen::Knows>>,
 }
 
 impl RoomsEngine {
@@ -194,6 +206,7 @@ impl RoomsEngine {
             arriving: Mutex::default(),
             cut_off: elsewhere::CutOff::default(),
             after: works_after::After::default(),
+            unseen: Mutex::default(),
         });
         engine.sink.attach(&engine);
         let weak = Arc::downgrade(&engine);
@@ -265,7 +278,7 @@ impl RoomsEngine {
         self.due.notify_one();
     }
 
-    /// [`Self::send_with`] without files.
+    /// [`Self::send_via`] without files.
     #[cfg(test)]
     pub fn send(
         &self,
@@ -274,20 +287,21 @@ impl RoomsEngine {
         mentions: &[String],
         command: Option<&str>,
     ) -> Result<Vec<Entry>, RoomError> {
-        self.send_with(group_id, text, mentions, &[], command)
+        self.send_via(group_id, text, mentions, &[], command, None)
     }
 
     /// Posts a person's message with the files it has by id, and queues a turn
     /// for everyone it is for: those it mentions, or else who leads the group.
     /// Answers the message and its turns, also when `command` posted them
-    /// before.
-    pub fn send_with(
+    /// before. `via` says where it was written, if not in Troupe.
+    pub fn send_via(
         &self,
         group_id: &str,
         text: &str,
         mentions: &[String],
         files: &[String],
         command: Option<&str>,
+        via: Option<Via<'_>>,
     ) -> Result<Vec<Entry>, RoomError> {
         // Before any refusal: the group may have changed since.
         if let Some(command) = command {
@@ -359,6 +373,7 @@ impl RoomsEngine {
             files: &files,
             only_files,
             command,
+            via,
         };
         let entries = self.store.post_message(sent, targets, now())?;
         self.keep_only_in_a_group(group_id)?;
@@ -471,6 +486,7 @@ impl RoomsEngine {
             }
         }
         self.end_let_go();
+        self.forget_unseen(&view.state);
         self.note_ended_chats(&view.state);
         if before != now_there {
             self.groups_changed();
@@ -488,6 +504,7 @@ impl RoomsEngine {
         let is_clean = self.clean_up();
         self.save_again();
         self.end_late();
+        self.tell_phone();
         let crew = self.crew.state();
         let followed = self.follow_up(&crew);
         let job_is_due = self.follow_jobs(&crew);

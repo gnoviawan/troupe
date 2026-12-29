@@ -44,6 +44,11 @@ impl HeldEvents {
         self.read_again.remove(session_id);
     }
 
+    /// Whether the chat on screen can lack words that came.
+    pub(crate) fn lacks_words(&self, session_id: &str) -> bool {
+        self.waiting.contains_key(session_id) || self.read_again.contains(session_id)
+    }
+
     #[cfg(test)]
     pub(crate) fn waiting(&self, session_id: &str) -> usize {
         self.waiting.get(session_id).map_or(0, |held| held.events.len())

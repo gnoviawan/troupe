@@ -110,3 +110,52 @@ fn a_toast_stands_above_a_phones_tabs() {
     let gap = tabs[1] - toast[1] - toast[3];
     assert!((gap - 8.0).abs() <= 1.0, "{toast:?} is 8 points above {tabs:?}");
 }
+
+/// What stands over the bottom edge of a phone, and a toast that is raised over it.
+fn over_what_ends_with(scene: fn(&mut State), size: (f32, f32), foot: &str) -> ([f32; 4], [f32; 4]) {
+    let mut s = State::default();
+    scene(&mut s);
+    let id = s.toasts.push(s.now, ToastKind::Info, "Saved", None);
+    let mut rt = crate::tests::runtime_with(s, size);
+    rt.settle_all();
+    rt.frame(0.016);
+    let ends = |e: &rune::ElementInfo| e.path.ends_with(foot) || e.key.as_deref().is_some_and(|key| key.ends_with(foot));
+    let foot = rt.elements().into_iter().find(|e| !e.exiting && ends(e)).unwrap_or_else(|| panic!("no {foot} at {size:?}"));
+    (rect(&rt, &format!("toast{id}")), foot.rect)
+}
+
+/// A question stands where the message box would, and its "Answer" where the box has Send.
+#[test]
+fn a_toast_lies_over_no_answer_of_a_question() {
+    for size in [(1000.0, 800.0), (390.0, 844.0), (320.0, 640.0)] {
+        let (toast, card) = over_what_ends_with(crate::crew::code_first_chat_scene, size, "question-dock-stack-crew-sari");
+        // Over a card that fills the window it rises to the middle, and covers only who asks.
+        let free = (card[1] - 7.5).max(size.1 / 2.0 + 0.5);
+        assert!(toast[1] + toast[3] <= free, "{size:?}: {toast:?} over {card:?}");
+        assert!(card[1] + card[3] > size.1 - 60.0, "{size:?}: {card:?} is at the bottom");
+    }
+}
+
+#[test]
+fn a_toast_on_a_phone_lies_over_no_message_box_and_no_buttons_of_a_sheet() {
+    use crate::crew;
+    let places: [(fn(&mut State), &str); 10] = [
+        (crew::member_went_over_scene, "-tray"),
+        (crew::group_chat_scene, "crew-group-composer"),
+        (crew::edit_brain_scene, "crew-edit-foot"),
+        (crew::edit_name_scene, "crew-edit-foot"),
+        (crew::initiative_look_scene, "crew-look-foot"),
+        (crew::dialog_new_scene, "crew-routine-foot"),
+        (crew::group_new_phone_scene, "crew-group-form-foot"),
+        (crew::ideas_edit_scene, "crew-idea-edit-foot"),
+        (crew::panel_scene, "crew-routine-panel-dialog/footer"),
+        (crew::apps_sheet_scene, "crew-app-sheet-dialog/footer"),
+    ];
+    for size in [(390.0, 844.0), (320.0, 640.0)] {
+        for (scene, foot) in places {
+            let (toast, foot_at) = over_what_ends_with(scene, size, foot);
+            assert!(toast[1] + toast[3] <= foot_at[1] - 7.5, "{size:?}: {toast:?} over {foot} at {foot_at:?}");
+            assert!(toast[1] >= 0.0 && toast[0] >= 15.5 && toast[0] + toast[2] <= size.0 - 15.5, "{size:?}: {toast:?} is whole");
+        }
+    }
+}

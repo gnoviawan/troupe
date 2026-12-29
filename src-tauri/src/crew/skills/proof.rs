@@ -6,7 +6,7 @@
 //! match. Which words of a message are the user's is in [`super::words`]. They
 //! are only ever in memory, and never in a log.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -18,6 +18,7 @@ use super::words::{own_words, says_something, typed, CUT};
 use super::CrewStore;
 use crate::crew::draft::DraftText;
 use crate::crew::follow_up::{is_check, request_of};
+use crate::crew::rooms::began_on_phone;
 
 /// The messages of one turn.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,23 +30,32 @@ struct Message {
     text: String,
     /// The same as [`plain`] makes it.
     plain: String,
+    /// They typed it on their phone, into a question.
+    is_from_phone: bool,
 }
 
 impl Said {
     #[cfg(test)]
     pub(super) fn of(message: &str) -> Self {
         let mut said = Self::default();
-        said.add(message);
+        said.add(message, false);
         said
     }
 
-    fn add(&mut self, message: &str) {
+    fn add(&mut self, message: &str, is_from_phone: bool) {
         if says_something(message) {
             self.0.push(Message {
                 text: message.to_string(),
                 plain: plain(message),
+                is_from_phone,
             });
         }
+    }
+
+    /// Whether the user typed any of it on their phone, in the middle of work
+    /// that began in Troupe.
+    pub(super) fn has_from_phone(&self) -> bool {
+        self.0.iter().any(|message| message.is_from_phone)
     }
 
     /// Whether `quote` stands in one of the messages and says something. "OK"
@@ -180,7 +190,13 @@ struct Answer {
 pub(super) struct Answers {
     chats: Mutex<HashMap<String, Answer>>,
     begun: AtomicU64,
+    /// The questions that the user answers on their phone, the newest last. The
+    /// answer is read a moment after it was given.
+    on_phone: Mutex<VecDeque<String>>,
 }
+
+/// Nobody types so many answers in that moment.
+const MOST_ON_PHONE: usize = 100;
 
 /// Why a chat may save no skill now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,7 +303,7 @@ impl CrewStore {
         answer.number = number;
         answer.is_running = true;
         if let Some(said) = said {
-            answer.said.add(said);
+            answer.said.add(said, false);
         }
         chats.insert(chat.to_string(), answer);
         drop(chats);
@@ -300,7 +316,12 @@ impl CrewStore {
             let ids = request.map(|request| self.requests.looked_at_with(request));
             self.known.looks_again(chat, &ids.unwrap_or_default());
         } else {
-            self.known.begins(chat, goes_on, said);
+            let from_phone = said.filter(|_| turn.is_some_and(began_on_phone));
+            self.known
+                .begins(chat, goes_on, said.filter(|_| from_phone.is_none()));
+            if let Some(said) = from_phone {
+                self.known.adds_from_phone(chat, said);
+            }
             let edit = request.and_then(|request| Some((request, self.requests.edit_of(request)?)));
             if let Some((request, edit)) = edit {
                 let draft = self.requests.take_draft(request);
@@ -326,24 +347,49 @@ impl CrewStore {
 
     /// The user wrote more while the member answers in `chat`.
     pub(crate) fn user_adds(&self, chat: &str, content: &[ContentBlock]) {
-        self.add_words(chat, &typed(content));
+        let words = typed(content);
+        self.add_words(chat, &words, false);
+        self.known.adds(chat, &words);
     }
 
-    /// The user typed `text` into a question of the member that answers in
-    /// `chat`. What the user only picks there are the words of the member.
-    pub(crate) fn user_answers(&self, chat: &str, text: &str) {
-        self.add_words(chat, &own_words(text));
+    /// The user typed `text` into the question `question` of the member that
+    /// answers in `chat`. What the user only picks there are the words of the
+    /// member.
+    pub(crate) fn user_answers(&self, chat: &str, question: &str, text: &str) {
+        let words = own_words(text);
+        let is_from_phone = self.not_on_phone(question);
+        self.add_words(chat, &words, is_from_phone);
+        if is_from_phone {
+            self.known.adds_from_phone(chat, &words);
+        } else {
+            self.known.adds(chat, &words);
+        }
     }
 
-    fn add_words(&self, chat: &str, words: &str) {
+    /// The user types the answer to `question` on their phone. Say it before the
+    /// answer is given, and [`Self::not_on_phone`] when it did not count.
+    pub(in crate::crew) fn answers_on_phone(&self, question: &str) {
+        let mut on_phone = self.skills.answers.on_phone.lock();
+        if on_phone.len() >= MOST_ON_PHONE {
+            on_phone.pop_front();
+        }
+        on_phone.push_back(question.to_string());
+    }
+
+    /// Takes back [`Self::answers_on_phone`]. Answers whether it was said.
+    pub(in crate::crew) fn not_on_phone(&self, question: &str) -> bool {
+        let mut on_phone = self.skills.answers.on_phone.lock();
+        let at = on_phone.iter().position(|one| one == question);
+        at.and_then(|at| on_phone.remove(at)).is_some()
+    }
+
+    fn add_words(&self, chat: &str, words: &str, is_from_phone: bool) {
         let mut chats = self.skills.answers.chats.lock();
         let answer = chats.get_mut(chat).filter(|answer| answer.is_running);
         if let Some(answer) = answer.filter(|_| says_something(words)) {
-            answer.said.add(words);
+            answer.said.add(words, is_from_phone);
             answer.has_saved = false;
         }
-        drop(chats);
-        self.known.adds(chat, words);
     }
 
     /// The user wrote `text` where no chat is: a role or a routine. What stood

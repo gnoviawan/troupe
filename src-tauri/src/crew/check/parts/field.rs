@@ -28,6 +28,9 @@ const SOMEBODY: [&str; 9] = [
 ];
 /// Fields that hold the id of a talk, and only sometimes an address.
 const TALKS: [&str; 5] = ["channel", "chat", "conversation", "group", "jid"];
+/// Fields for a talk that never hold an address: in a call with one of these
+/// and an address, that is a room somebody booked.
+const ROOMS: [&str; 3] = ["room", "space", "stream"];
 /// With one of these a field is about the sender, or no address at all:
 /// "reply_to", "email_body".
 const NOT_TO: [&str; 9] = [
@@ -273,6 +276,13 @@ impl Field {
         let is_to = matches!(field, Self::To { by_name: true, .. }) && name.len() < 4;
         (is_to || matches!(field, Self::ReplyTo)).then_some(field)
     }
+}
+
+/// Whether the field `key` is for the id of a talk.
+pub(super) fn is_talk(key: &str) -> bool {
+    let parts = word_parts(key);
+    let mut parts = parts.iter();
+    parts.any(|part| holds(&TALKS, part) || holds(&ROOMS, part))
 }
 
 /// Whether the field `key` says where a call goes, to nobody in particular: to

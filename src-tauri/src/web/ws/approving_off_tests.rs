@@ -207,6 +207,7 @@ async fn a_rule_can_be_turned_off_or_deleted_but_not_on() {
         rule_id: None,
         beyond_offer: false,
         found: Default::default(),
+        unseen: None,
         state: RequestState::Pending,
         answer: None,
         resolved_at: None,
@@ -543,4 +544,52 @@ async fn a_member_can_be_let_act_less_but_not_more() {
     assert_eq!(send(env, kind, "gate-quiet", quiet).await, None);
     let moved = set(4, json!({ "hours": zone("Pacific/Kiritimati") }));
     assert_eq!(send(env, kind, "gate-zone-quiet", moved).await, None);
+}
+
+/// Who connects a phone gives somebody a way to write. Ending that, or making
+/// it quiet, is open to every device that may change something.
+#[tokio::test]
+async fn a_messenger_can_be_ended_and_made_quiet_but_not_connected() {
+    use crate::crew::messenger::{test_host::TestHost, test_install, test_server};
+
+    let phone = phone();
+    let telegram = test_server::StandIn::start().await;
+    let host = TestHost::with_dina(&telegram).await;
+    let _installed = test_install::install(Arc::clone(&host.messenger));
+    let env = &phone.env;
+    let asked = telegram.calls_of("getMe").len();
+    let connect = json!({ "kind": "telegram", "key": test_server::KEY });
+    assert!(refused(send(env, "crew_messenger_connect", "phone-connect", connect).await));
+    let again = json!({ "kind": "telegram" });
+    assert!(refused(send(env, "crew_messenger_connect", "phone-again", again).await));
+    assert_eq!(telegram.calls_of("getMe").len(), asked, "nobody was asked");
+
+    let tells = |tells: bool| json!({ "tells": tells });
+    assert_eq!(send(env, "crew_messenger_set", "phone-quiet", tells(false)).await, None);
+    assert!(refused(send(env, "crew_messenger_set", "phone-loud", tells(true)).await));
+    assert!(!host.messenger.view().unwrap().tells);
+    assert_eq!(send(env, "crew_messenger_disconnect", "phone-end", json!({})).await, None);
+    assert!(host.messenger.view().unwrap().contact.is_none());
+}
+
+/// With a look a member works without asking again, so it takes a device that
+/// may approve.
+#[tokio::test]
+async fn a_look_from_here_does_not_count() {
+    let phone = phone();
+    let _groups = groups(&phone);
+    let rooms = crate::crew::rooms::installed().unwrap();
+    // Of a member who is not there the words are forgotten.
+    let member = crate::crew::test_member("gate-look");
+    crate::crew::installed_for_test().upsert_member(member, None).unwrap();
+    let talk = troupe_crew_words::talks::Talk::Member("gate-look".into());
+    rooms.store().wrote_for_test(&talk, "turn:1");
+    let listed = || rooms.store().unseen(|_, _| true).unwrap();
+    let unseen = listed();
+    let look = json!({ "memberId": "gate-look", "rev": unseen[0].rev });
+    assert!(refused(send(&phone.env, "crew_talk_seen", "look-1", look.clone()).await));
+    assert_eq!(listed(), unseen);
+    phone.auth.registry.write().set_can_approve(phone.auth.dir(), "off-phone", true).unwrap();
+    assert_eq!(send(&phone.env, "crew_talk_seen", "look-2", look).await, None);
+    assert!(listed().is_empty());
 }

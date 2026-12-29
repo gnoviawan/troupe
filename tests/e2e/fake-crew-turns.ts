@@ -38,6 +38,8 @@ interface Part {
 
 interface Job {
   goal: string
+  /** With these words of the person it begins without a marker, and goes on without an offer. */
+  asked?: string
   parts: Part[]
   /** How many parts are done in the answer that offers to go on. */
   first: number
@@ -77,6 +79,7 @@ const JOBS: { [name: string]: Job } = {
   },
   prices: {
     goal: 'Make the price table',
+    asked: 'go on until the price table is done',
     parts: [
       file('Prices of the beans', 'prices/beans.md'),
       file('Prices of the drinks', 'prices/drinks.md'),
@@ -176,12 +179,12 @@ const proofs = (parts: Part[]): CrewTurn['files'] =>
     part.file ? [{ path: part.file, text: `# ${part.text}\n\nWritten for the live E2E.\n` }] : []
   )
 
-/** The answer that ends with a part of the job and offers to go on. */
-function offer(job: Job): CrewTurn {
+/** The answer that ends with a part of the job and offers to go on, or does: the person `said` so. */
+function offer(job: Job, said?: string): CrewTurn {
   const [done, open] = [job.parts.slice(0, job.first), job.parts.slice(job.first)]
   return {
     tool: 'crew_until_done',
-    args: report(job, job.first, 'go_on'),
+    args: { ...report(job, job.first, 'go_on'), ...(said ? { user_said: said } : {}) },
     seconds: 1,
     files: proofs(done),
     say: (result) =>
@@ -284,6 +287,8 @@ export function crewTurn(text: string, whole: string): CrewTurn | null {
   if (block && job) return round(job, Number(block[2]), block[0])
   const began = known(JOB_MARKER, JOBS)
   if (began) return offer(began)
+  const asked = Object.values(JOBS).find((one) => one.asked && text.includes(one.asked))
+  if (asked) return offer(asked, asked.asked)
   const learned = known(LEARN_MARKER, SKILLS)
   if (learned) return learn(learned)
   const followed = known(FOLLOW_MARKER, SKILLS)

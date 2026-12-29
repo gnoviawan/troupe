@@ -178,6 +178,10 @@ fn three_lines_and_the_rest_opens_in_place() {
         wait(&mut rt);
         assert_eq!(lines(&rt), 3);
         assert!(says(&rt, "perm-mia", "2 more to check"));
+        // Its words begin where the sentences do, and what is after them is the arrow.
+        let (button, words) = (at(&rt, MORE).rect, rt.elements().into_iter().find(|e| e.text.as_deref() == Some("2 more to check")).expect("its words").rect);
+        let side = if size == PHONE { 16.0 } else { 8.0 };
+        assert!(button[0] + button[2] - words[0] - words[2] >= side + 14.0, "{size:?}: {button:?} {words:?}");
         let first = at(&rt, &line(0)).rect[1];
         let third = at(&rt, &line(2)).rect[1] - first;
         // The app looks before every frame, so what moves now moved now.

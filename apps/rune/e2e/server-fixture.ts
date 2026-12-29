@@ -9,6 +9,9 @@
  * kills it. Nothing here touches the developer's real Troupe state or GitHub
  * login.
  *
+ * SIGUSR2 takes the server off, and the next one starts it again on the same
+ * state dir and port; `server-is` says `off` or `on` once that is done.
+ *
  * Env: TROUPE_SERVER_BIN (required), E2E_PORT (8288), E2E_OUT (required),
  * E2E_FIRST_RUN=1 leaves onboarding undone and seeds no project and no
  * sub-agent profile, so the app opens on its first run. E2E_SECOND_AGENT=1
@@ -50,7 +53,7 @@ export const SEED = {
     allowTerminal: false
   },
   /** The other AI of E2E_SECOND_AGENT=1. */
-  second: { configId: 'fake-second', name: 'Fake Second' },
+  second: { configId: 'fake-second', name: 'Fake Second', env: { ASKS_LIKE: 'codex' } },
   // Code opens a chat as a tab only in a project.
   project: { id: 'e2e-shop', name: 'shop-site', color: 'blue' },
   /** A sub-agent profile with a mode that a hire must not copy. */
@@ -63,6 +66,13 @@ export const SEED = {
     description: 'Review changes for bugs before they merge.'
   }
 } as const
+
+/** It does the same, and asks for the tools of apps as another AI does. */
+const SECOND = {
+  ...SEED.agent,
+  ...SEED.second,
+  env: { ...SEED.agent.env, ...SEED.second.env }
+}
 
 function required(name: string): string {
   const value = process.env[name]?.trim()
@@ -176,7 +186,7 @@ class Fixture {
     try {
       const key = 'shared/lww/acp/agents'
       const current = await ws.request<{ revision?: number }>('store_read', { key })
-      const agents = [SEED.agent, ...(SECOND_AGENT ? [{ ...SEED.agent, ...SEED.second }] : [])]
+      const agents = [SEED.agent, ...(SECOND_AGENT ? [SECOND] : [])]
       await ws.request('store_write', {
         key,
         value: {
@@ -238,6 +248,19 @@ class Fixture {
     }
   }
 
+  /** Takes the server off, or starts it again. */
+  async switch(): Promise<void> {
+    const isOn = this.child !== null
+    if (isOn) {
+      await this.stop()
+      this.child = null
+    } else {
+      await this.start()
+    }
+    await writeFile(join(OUT, 'server-is'), isOn ? 'off' : 'on')
+    console.log(`[fixture] server ${isOn ? 'off' : 'on again'}`)
+  }
+
   async stop(): Promise<void> {
     const child = this.child
     if (!child || child.exitCode !== null || child.signalCode !== null) return
@@ -266,8 +289,14 @@ async function main(): Promise<void> {
   }
   process.on('SIGTERM', shutdown)
   process.on('SIGINT', shutdown)
-  // Keep the fixture process alive; the runner owns its lifetime.
-  await new Promise<void>(() => {})
+  process.on('SIGUSR2', () => {
+    fixture.switch().catch((error) => {
+      console.error(error)
+      process.exit(1)
+    })
+  })
+  // The runner owns its lifetime. While the server is off, nothing else keeps this process alive.
+  setInterval(() => {}, 60_000)
 }
 
 if (import.meta.main) {

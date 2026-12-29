@@ -43,8 +43,9 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             }
             scan_message(ctx, m);
             let steered = is_steered(m);
-            let inputs = ("user", stamp(ctx, s, *i), last, steered, Shown::of(ctx, s, &m.id));
-            cached_row(ctx, &r.key, inputs, || user(ctx, s, &m.id, &message_text(m), &m.blocks, last, steered))
+            let via = model::crew_via::of(m);
+            let inputs = ("user", stamp(ctx, s, *i), last, steered, via, Shown::of(ctx, s, &m.id));
+            cached_row(ctx, &r.key, inputs, || user(ctx, s, m, last, steered, via))
         }),
         RowKind::Reply { index, tail, turn } => messages.get(*index).map(|m| {
             scan_message(ctx, m);
@@ -148,7 +149,7 @@ fn began_at<S>(ctx: &Ctx<S>, s: &S, kind: &RowKind) -> Option<f64> {
 
 /// The message a crew hire puts on record in place of the prompt it sends.
 fn is_hired_marker(m: &ChatMessage) -> bool {
-    m.role == Role::User && model::crew_intro::hired_marker(&message_text(m)).is_some()
+    m.role == Role::User && !model::crew_via::is_elsewhere(m) && model::crew_intro::hired_marker(&message_text(m)).is_some()
 }
 
 /// What the host wrote in a crew member's chat, with Copy as the only action.
@@ -329,11 +330,17 @@ pub(crate) fn is_steered(m: &model::acp::types::ChatMessage) -> bool {
 
 /// The user's turn: its attachments, then a tinted bubble at the end of the row,
 /// `max-w-[85%]`, with its actions.
-fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_json::Value], last: bool, steered: bool) -> El {
+fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: bool, via: Option<&'static str>) -> El {
+    let id = m.id.as_str();
+    let words = &message_text(m);
     // Edit keeps the raw token text, so the composer re-seeds with its chips inline.
     let edit = if words.is_empty() { Second::None } else { Second::Edit(words.to_owned()) };
     let copy = crate::composer::wire::copy_text(words);
-    let super::user_chips::Inline { text: shown, spans, links, chips } = super::user_chips::inline(ctx.t, words, &ctx.hooks);
+    let drawn = super::user_chips::inline(ctx.t, words, &ctx.hooks);
+    // A chip can say less than its words. What came from a phone is there to be read whole.
+    let is_elsewhere = model::crew_via::is_elsewhere(m);
+    let cuts = is_elsewhere && drawn.text != *words;
+    let super::user_chips::Inline { text: shown, spans, links, chips } = if cuts { super::user_chips::plain(words) } else { drawn };
     // The bubble's own text, its chips as their labels (`messageExcerpt` reads `innerText`).
     let excerpt = markdown::Rendered { text: shown.trim().to_owned(), is_code: false };
     let sheet = phone_sheet(ctx, s, MessageSheet {
@@ -345,7 +352,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
         edit: (!words.is_empty()).then(|| words.to_owned()),
         retry: false,
     });
-    let bubble = crate::Bubble::new(shown).spans(spans).links(links).chips(chips).variant(BubbleVariant::Muted).align(BubbleAlign::End).selectable(true);
+    let bubble = crate::Bubble::new(shown).spans(spans).links(links).chips(chips).variant(BubbleVariant::Muted).align(BubbleAlign::End).selectable(true).breaks_words(is_elsewhere);
     let on_link = ctx.hooks.on_link.clone();
     let bubble = bubble.build_with_links(ctx.t, move |s: &mut S, url: &str, tx: &mut rune::Tx| {
         if tx.button() != rune::PointerButton::Middle {
@@ -359,11 +366,15 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
             text(STEERED_LABEL).key(format!("steered-{id}")).font(TEXT_XS).color(ctx.t.colors.muted_foreground).px(4.0),
         );
     }
-    content = content.children(media(ctx, id, blocks, Stands::Own));
+    content = content.children(media(ctx, id, &m.blocks, Stands::Own));
     if !words.is_empty() {
         content = content.child(bubble);
     }
-    let content = content.child(actions(ctx, id, copy, edit, last, sheet.clone()));
+    let bar = actions(ctx, id, copy, edit, last, sheet.clone());
+    let content = content.child(match via {
+        Some(via) => super::via::beside(ctx.t, ctx.phone, bar, via),
+        None => bar,
+    });
     let mut out = col().w_full().py(8.0).items_end().hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, true) {
         out = out.child(hint);

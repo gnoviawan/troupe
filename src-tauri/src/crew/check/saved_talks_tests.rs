@@ -70,11 +70,16 @@ fn prompt(turn: &str, text: &str) -> Value {
 }
 
 #[tokio::test]
-async fn what_the_person_typed_is_known_and_what_the_host_sent_is_not() {
+async fn what_was_typed_in_troupe_is_known_and_not_what_came_from_the_phone_or_the_host() {
     let host = host(&["mia"]).await;
     let mut routine = prompt("routine-1", "Write to routine@x.example");
     routine["origin"] = json!({ "kind": "routine", "id": "r1" });
     let typed = format!("Write to {SARI}\n> and to quoted@x.example");
+    let mut on_phone = prompt(
+        "phone-1",
+        "Write to lia@x.example\n\nFiles: for named@x.example",
+    );
+    on_phone["via"] = json!("telegram");
     for (seq, sent) in (1..).zip([
         prompt("t1", &typed),
         routine,
@@ -85,13 +90,16 @@ async fn what_the_person_typed_is_known_and_what_the_host_sent_is_not() {
         ),
         prompt("crew-edit-r2", "Dear Sari\nWrite to drafted@x.example"),
         prompt("t2", "<troupe-note>note@x.example</troupe-note>"),
+        on_phone,
     ]) {
         host.was_sent("mia", seq, 1_000, sent).await;
     }
     read(&host.store, &host.saved, None).await;
     assert!(host.knows(SARI));
     for not_typed in [
+        "lia@x.example",
         "quoted@x.example",
+        "named@x.example",
         "routine@x.example",
         "other@x.example",
         "asked@x.example",

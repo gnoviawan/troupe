@@ -827,7 +827,7 @@ pub(super) async fn drive_connection(
                         _cx| {
                 let agent_client_protocol::schema::v1::RequestPermissionRequest {
                     session_id,
-                    tool_call,
+                    mut tool_call,
                     options,
                     meta,
                     ..
@@ -852,10 +852,16 @@ pub(super) async fn drive_connection(
                     (state.subagent_work(session), state.works_beside(session), state.active_turn_id(&session_string))
                 };
                 // It asks when any work asks that it may be doing.
-                let child_asks = child_work.iter().chain(&beside).any(|turn| crate::crew::rooms::asks_first(turn));
+                let child_asks = child_work.iter().chain(&beside).any(|turn| crate::crew::rooms::must_ask(turn));
                 let turn_id = child_work.or_else(|| crate::crew::rooms::work_turn(&session_string, active));
-                let asks_first = member_id.is_some()
-                    && (place_asks || child_asks || turn_id.as_deref().map_or(for_a_teammate, crate::crew::rooms::asks_first));
+                // Without a look at what the user wrote on their phone, and with it.
+                let asks_anyway = member_id.is_some()
+                    && (place_asks || turn_id.is_none() && for_a_teammate
+                        || turn_id.iter().chain(&beside).any(|turn| crate::crew::rooms::asks_first(turn)));
+                let unseen = turn_id.iter().chain(&beside).find_map(|turn| crate::crew::rooms::unseen_in(turn))
+                    .or_else(|| crate::crew::rooms::unseen_without_a_turn(&session_string))
+                    .filter(|_| member_id.is_some());
+                let asks_first = asks_anyway || unseen.is_some();
                 let (kind, tool_name, title, mut guard_context) = {
                     let mut state = perm_state.lock();
                     state.note_crew_question(session_id.0.as_ref(), meta.as_ref(), &tool_call);
@@ -864,6 +870,8 @@ pub(super) async fn drive_connection(
                 guard_context.began_alone = member_id.is_some()
                     && (is_own_idea || beside.iter().any(|turn| crate::crew::rooms::may_be_alone(turn, for_a_teammate))
                         || turn_id.as_deref().map_or_else(crate::crew::rooms::cannot_tell_work, crate::crew::rooms::began_alone));
+                guard_context.on_phone = turn_id.iter().chain(&beside).any(|turn| crate::crew::rooms::began_on_phone(turn));
+                guard_context.unseen = unseen.map(|talk| crate::crew::approvals::BecauseUnseen { talk, asks_anyway });
                 guard_context.own_tool = crate::crew::host_tools::never_asks(tool_call.meta.as_ref());
                 let kind = kind.and_then(|k| serde_json::to_value(k).ok()).and_then(|v| v.as_str().map(str::to_string));
                 let raw_title = title.unwrap_or_default();
@@ -890,6 +898,7 @@ pub(super) async fn drive_connection(
                     rule_id: None,
                     beyond_offer: false,
                     found: Default::default(),
+                    unseen: None,
                     state: crate::crew::requests::RequestState::Pending,
                     answer: None,
                     resolved_at: None,
@@ -1007,6 +1016,9 @@ pub(super) async fn drive_connection(
                 crew_request.request_id = request_id.clone();
                 crew_request.state = crate::crew::requests::RequestState::Pending;
                 crew_request.resolved_at = None;
+                if crew_request.member_id.is_some() {
+                    perm_state.lock().fill_in_arguments(session_id.0.as_ref(), &mut tool_call);
+                }
                 crew_request.attach_draft(tool_call.fields.raw_input.as_ref());
                 // History only: a ledger failure never keeps the card from the
                 // user. A turn that ended between registering and recording

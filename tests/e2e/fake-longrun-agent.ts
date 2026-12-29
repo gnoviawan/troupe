@@ -163,6 +163,12 @@
  * `[TOLD:<words>]`: answers whether `<words>` stood in anything the host added to
  * a prompt of this session since the agent started, and ends the turn at once.
  *
+ * A crew member with the apps Mail and Bank (Crew live E2E, journey `check`) sends
+ * mails and money with them after words of the message, without a marker, and asks
+ * for each call as Claude's adapter does, or as Codex's with ASKS_LIKE=codex. See
+ * `fake-check-turns.ts`. What a person writes from the phone (journey `phone`) is
+ * found by its words too, see `fake-phone-turns.ts`.
+ *
  * No marker counts inside a `<troupe-…>…</troupe-…>` block. The host writes
  * those, and they quote what others wrote, with the markers of earlier prompts.
  */
@@ -171,7 +177,9 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { type AsksLike, type CheckStep, checkTurn, runCheckTurn } from './fake-check-turns'
 import { type CrewTurn, crewTurn, hostBlocks, toldOf } from './fake-crew-turns'
+import { phoneTurn } from './fake-phone-turns'
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 interface JsonRpcMessage {
@@ -871,16 +879,32 @@ interface StdioMcpConfig {
  */
 const troupeMcpBySession = new Map<string, StdioMcpConfig>()
 
+/** The apps of each session: the other stdio entries of its `mcpServers`, by name. */
+const appsBySession = new Map<string, Map<string, StdioMcpConfig>>()
+
+function keepApps(sessionId: string, params: Record<string, JsonValue>): void {
+  const list = Array.isArray(params.mcpServers) ? params.mcpServers : []
+  const apps = list.flatMap((entry) => {
+    const name = (entry as Record<string, JsonValue> | null)?.name
+    const app = typeof name === 'string' ? stdioMcpConfig(params, name) : null
+    return app ? [[app.name, app] as const] : []
+  })
+  appsBySession.set(sessionId, new Map(apps))
+}
+
 /** The `troupe` stdio entry of a `mcpServers` param list, else null. */
-function troupeMcpConfig(params: Record<string, JsonValue>): StdioMcpConfig | null {
+const troupeMcpConfig = (params: Record<string, JsonValue>): StdioMcpConfig | null =>
+  stdioMcpConfig(params, 'troupe')
+
+function stdioMcpConfig(params: Record<string, JsonValue>, name: string): StdioMcpConfig | null {
   const list = params.mcpServers
   if (!Array.isArray(list)) return null
   for (const entry of list) {
     if (entry === null || typeof entry !== 'object') continue
     const server = entry as Record<string, JsonValue>
-    if (server.name !== 'troupe' || typeof server.command !== 'string') continue
+    if (server.name !== name || typeof server.command !== 'string') continue
     return {
-      name: 'troupe',
+      name,
       command: server.command,
       args: Array.isArray(server.args) ? server.args.map(String) : [],
       env: Array.isArray(server.env)
@@ -1110,6 +1134,60 @@ async function runCrewTurn(id: number | string, sessionId: string, turn: CrewTur
   if (turn.holds) return
   inFlightBySession.delete(sessionId)
   respond(id, { stopReason: 'end_turn' })
+}
+
+const ASKS_LIKE: AsksLike = process.env.ASKS_LIKE === 'codex' ? 'codex' : 'claude'
+/** Who waits for the answer to a request of `fake-check-turns.ts`, by its id. */
+const appAnswers = new Map<string, (answer: JsonRpcMessage) => void>()
+let nextAppAsk = 1
+
+/** A turn of `fake-check-turns.ts`: asks for what it does with an app, does it and answers. */
+async function runAppTurn(
+  id: number | string,
+  sessionId: string,
+  steps: CheckStep[]
+): Promise<void> {
+  const inFlight = { id, sessionId, startedAt: Date.now(), chunks: 0, scripted: true }
+  inFlightBySession.set(sessionId, inFlight)
+  const isOver = (): boolean => inFlightBySession.get(sessionId) !== inFlight
+  const call = (
+    server: StdioMcpConfig | undefined,
+    tool: string,
+    args: Record<string, JsonValue>
+  ) => (server ? callTroupeMcp(server, tool, args) : Promise.resolve('the session has no such app'))
+  const request = (method: string, params: JsonValue): Promise<JsonRpcMessage> =>
+    new Promise((done) => {
+      const ask = `fake-app-ask-${nextAppAsk++}`
+      appAnswers.set(ask, done)
+      write(JSON.stringify({ jsonrpc: '2.0', id: ask, method, params }))
+    })
+  const end = await runCheckTurn(steps, {
+    asksLike: ASKS_LIKE,
+    sessionId,
+    isOver,
+    update: (update) => notify('session/update', { sessionId, update }),
+    ask: async (params) => pickedOption(await request('session/request_permission', params)),
+    callApp: (app, tool, args) => call(appsBySession.get(sessionId)?.get(app), tool, args),
+    callHost: (tool, args) => call(troupeMcpBySession.get(sessionId), tool, args)
+  })
+  // Cancelled meanwhile: the cancel already answered the prompt.
+  if (end === 'over' || isOver()) return
+  inFlightBySession.delete(sessionId)
+  if (end === 'end') return respond(id, { stopReason: 'end_turn' })
+  // As the host's own tests have it from Claude's adapter.
+  const error = {
+    code: -32603,
+    message: "You've hit your session limit",
+    data: { errorKind: 'rate_limit' }
+  }
+  write(JSON.stringify({ jsonrpc: '2.0', id, error }))
+}
+
+/** The option the client picked, null when it was cancelled or failed. */
+function pickedOption(msg: JsonRpcMessage): string | null {
+  const result = (msg.result ?? {}) as Record<string, JsonValue>
+  const outcome = result.outcome as Record<string, JsonValue> | undefined
+  return outcome?.outcome === 'selected' ? String(outcome.optionId) : null
 }
 
 function sayText(sessionId: string, text: string): void {
@@ -1470,6 +1548,12 @@ function handle(msg: JsonRpcMessage): void {
   // `[ELICIT]` flow.
   if (method === undefined) {
     if (id !== undefined && permissionRequestIds.delete(String(id))) return
+    const answered = appAnswers.get(String(id))
+    if (answered) {
+      appAnswers.delete(String(id))
+      answered(msg)
+      return
+    }
     if (typeof id === 'string' && pendingAsks.has(id)) {
       onAskAnswered(id, msg as JsonRpcMessage & { result?: JsonValue; error?: JsonValue })
     } else {
@@ -1498,6 +1582,7 @@ function handle(msg: JsonRpcMessage): void {
       cwdBySession.set(sid, String(p.cwd ?? ''))
       const troupeMcp = troupeMcpConfig(p)
       if (troupeMcp) troupeMcpBySession.set(sid, troupeMcp)
+      keepApps(sid, p)
       if (String(p.cwd ?? '').includes(COMPOSER_CWD_MARKER)) {
         composerValuesBySession.set(sid, {})
         respond(id, {
@@ -1539,6 +1624,7 @@ function handle(msg: JsonRpcMessage): void {
       cwdBySession.set(sid, String(p.cwd ?? ''))
       const troupeMcp = troupeMcpConfig(p)
       if (troupeMcp) troupeMcpBySession.set(sid, troupeMcp)
+      keepApps(sid, p)
       respond(id, { sessionId: sid, modes: [], models: [] })
       break
     }
@@ -1558,9 +1644,20 @@ function handle(msg: JsonRpcMessage): void {
         void runHandOffs(id, sessionId, handOffs)
         return
       }
+      const withApps = checkTurn(promptText(p.prompt), whole, ASKS_LIKE)
+      if (withApps && id !== undefined) {
+        void runAppTurn(id, sessionId, withApps)
+        return
+      }
       const crew = crewTurn(promptText(p.prompt), whole)
       if (crew && id !== undefined) {
         void runCrewTurn(id, sessionId, crew)
+        return
+      }
+      // After the rounds of a job, which may quote what began it.
+      const fromPhone = phoneTurn(promptText(p.prompt))
+      if (fromPhone && id !== undefined) {
+        void runAppTurn(id, sessionId, fromPhone)
         return
       }
       const toldAnswer = toldOf(promptText(p.prompt), told)

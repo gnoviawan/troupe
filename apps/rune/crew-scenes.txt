@@ -16,6 +16,8 @@ code-crew-chat-knows
 code-crew-chat-learned
 code-crew-chat-remembered
 code-crew-chat-routine
+code-crew-chat-via 1440x900 390x844 320x640
+code-crew-chat-via-light
 code-crew-check
 code-crew-collapsed
 code-crew-expanded
@@ -27,7 +29,7 @@ code-crew-group-settings
 code-crew-group-until-away
 code-crew-groups
 code-crew-hire-profile
-code-crew-home
+code-crew-home 1440x900 390x844 320x640
 code-crew-home-empty
 code-crew-home-light
 code-crew-menu
@@ -49,7 +51,7 @@ crew-about-abilities 1440x1100 390x1900
 crew-about-abilities-empty 1440x900 390x1100
 crew-about-brain
 crew-about-brain-account
-crew-about-brain-go-on
+crew-about-brain-go-on 1440x900 390x844 320x640
 crew-about-brain-none
 crew-about-brain-other-ai
 crew-about-brain-signed-out
@@ -94,6 +96,8 @@ crew-apart-ideas
 crew-apart-left
 crew-apart-open
 crew-apart-waiting
+crew-approval-answered-there 1440x900 390x844 320x640
+crew-approval-answered-there-light
 crew-approval-chat
 crew-approval-command
 crew-approval-command-today
@@ -109,6 +113,7 @@ crew-approval-payment
 crew-approval-sent
 crew-approval-shape
 crew-approval-two
+crew-approval-unread 1440x900 390x844 320x640
 crew-approval-unseen
 crew-apps
 crew-apps-all
@@ -165,6 +170,8 @@ crew-chat-skill-kept
 crew-chat-skill-offer
 crew-chat-skill-offer-light
 crew-chat-teach
+crew-chat-via 1440x900 390x844 320x640
+crew-chat-via-light
 crew-check-account
 crew-check-again 1440x900 390x844 320x640
 crew-check-alike 1440x900 390x844 320x640
@@ -175,7 +182,7 @@ crew-check-command
 crew-check-edit
 crew-check-group
 crew-check-link
-crew-check-many
+crew-check-many 1440x900 390x844 320x640
 crew-check-many-open
 crew-check-older-host
 crew-check-rtl
@@ -184,11 +191,12 @@ crew-check-today
 crew-computer-off
 crew-computer-off-chat
 crew-computer-off-light
+crew-computer-off-other 390x844 320x640
 crew-done-alone
 crew-done-alone-menu
 crew-done-alone-page
-crew-edit-brain
-crew-edit-name
+crew-edit-brain 1440x900 390x844 320x640
+crew-edit-name 1440x900 390x844 320x640
 crew-faces-done
 crew-faces-idle
 crew-faces-working
@@ -212,7 +220,7 @@ crew-first-hiring
 crew-first-meet
 crew-first-refused
 crew-first-refused-all
-crew-first-suggested
+crew-first-suggested 1440x900 390x844 320x640
 crew-first-suggested-light
 crew-from-code 1440x900
 crew-group
@@ -227,7 +235,7 @@ crew-group-box-skills-many
 crew-group-changed
 crew-group-command
 crew-group-delete-working
-crew-group-detailed
+crew-group-detailed 1440x900 390x844 320x640
 crew-group-draft
 crew-group-empty
 crew-group-empty-rail
@@ -258,7 +266,7 @@ crew-group-paused
 crew-group-picture
 crew-group-picture-words
 crew-group-picture-words-light
-crew-group-pictures
+crew-group-pictures 1440x900 390x844 320x640
 crew-group-pictures-coming
 crew-group-pictures-coming-light
 crew-group-pictures-missing
@@ -286,6 +294,8 @@ crew-group-until-away-light
 crew-group-until-detailed
 crew-group-until-hand-offs
 crew-group-until-rounds 1440x900 390x844 320x640
+crew-group-via 1440x900 390x844 320x640
+crew-group-via-light
 crew-group-waiting
 crew-group-waiting-answer
 crew-group-waiting-apps
@@ -342,7 +352,7 @@ crew-member-limit-wait
 crew-member-menu 390x844 320x640
 crew-member-queued
 crew-member-simple
-crew-member-went-over
+crew-member-went-over 1440x900 390x844 320x640
 crew-member-window-buttons 1440x900 390x844 1024x768
 crew-member-working
 crew-members
@@ -353,6 +363,19 @@ crew-pause-all
 crew-paused
 crew-people-empty 390x844 320x640
 crew-people-menu 390x844 320x640
+crew-phone-blocked
+crew-phone-disconnect
+crew-phone-elsewhere
+crew-phone-goes-on
+crew-phone-hello 1440x1200 390x1400
+crew-phone-key-refused 1440x900 390x844 320x640
+crew-phone-no-line
+crew-phone-not-allowed
+crew-phone-on
+crew-phone-on-light
+crew-phone-steps 1440x1200 390x844 390x1400
+crew-phone-steps-light 1440x1200 390x1400
+crew-phone-turned-off
 crew-question
 crew-question-explained
 crew-question-light
@@ -456,6 +479,8 @@ crew-today-link-back
 crew-today-menu 390x844
 crew-today-paused
 crew-today-paused-light
+crew-today-phone-broken
+crew-today-phone-broken-light
 crew-today-quiet
 crew-today-routine-offer
 crew-today-routines

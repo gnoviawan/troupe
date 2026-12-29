@@ -821,7 +821,7 @@ pub(super) fn derive_title(payload: &Value) -> String {
 /// What the user typed in a `user_prompt` payload: its first text block with
 /// handoff and skills framing removed. `None` when it carries no user text.
 pub fn user_prompt_text(payload: &Value) -> Option<String> {
-    payload
+    let text = payload
         .get("content")
         .and_then(Value::as_array)
         .into_iter()
@@ -830,19 +830,22 @@ pub fn user_prompt_text(payload: &Value) -> Option<String> {
             (block.get("type").and_then(Value::as_str) == Some("text"))
                 .then(|| block.get("text").and_then(Value::as_str))
                 .flatten()
-        })
-        // spec-agent-switch-separator-redesign: a legacy framed handoff
-        // `user_prompt` (`summary + --- + draft`) yields the draft, not the
-        // wire header — same strip the materialize fold applies. `Dropped`
-        // (summary-only) carries no user text.
-        .and_then(
-            |text| match crate::acp::session_payload::strip_handoff_display_text(text) {
-                Some(crate::acp::session_payload::HandoffText::Draft(draft)) => Some(draft),
-                Some(crate::acp::session_payload::HandoffText::Dropped) => None,
-                None => Some(text.to_string()),
-            },
-        )
-        .map(|text| skills_framing_title(&text).unwrap_or(text))
+        });
+    if crate::acp::session_payload::is_from_a_phone(payload) {
+        return text.map(str::to_string);
+    }
+    // spec-agent-switch-separator-redesign: a legacy framed handoff
+    // `user_prompt` (`summary + --- + draft`) yields the draft, not the
+    // wire header — same strip the materialize fold applies. `Dropped`
+    // (summary-only) carries no user text.
+    text.and_then(
+        |text| match crate::acp::session_payload::strip_handoff_display_text(text) {
+            Some(crate::acp::session_payload::HandoffText::Draft(draft)) => Some(draft),
+            Some(crate::acp::session_payload::HandoffText::Dropped) => None,
+            None => Some(text.to_string()),
+        },
+    )
+    .map(|text| skills_framing_title(&text).unwrap_or(text))
 }
 
 /// The tool hints a composer tool pill sends, keyed to the pill's label. Must

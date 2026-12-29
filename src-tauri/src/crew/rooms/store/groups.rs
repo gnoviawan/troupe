@@ -1,8 +1,9 @@
 //! What a group shows as a whole, and that it shows nothing once it is gone.
 
 use rusqlite::{params, OptionalExtension};
+use troupe_crew_words::talks::Talk;
 
-use super::{files, read_entry, read_mark, read_posted, Page, Result, RoomStore, Summary};
+use super::{files, read_entry, read_mark, read_posted, unseen, Page, Result, RoomStore, Summary};
 
 impl RoomStore {
     /// The newest `limit` entries of `group`, or those before `before`.
@@ -70,7 +71,8 @@ impl RoomStore {
              UNION SELECT group_id FROM request WHERE group_id IS NOT NULL
              UNION SELECT group_id FROM group_read
              UNION SELECT group_id FROM file WHERE message_id IS NULL
-             UNION SELECT group_id FROM work WHERE group_id IS NOT NULL",
+             UNION SELECT group_id FROM work WHERE group_id IS NOT NULL
+             UNION SELECT substr(talk, 7) FROM unseen_words WHERE talk LIKE 'group:%'",
         )?;
         let groups = query.query_map([], |row| row.get(0))?.collect();
         groups
@@ -83,6 +85,7 @@ impl RoomStore {
         files::forget_waiting(&db, group)?;
         db.execute("DELETE FROM request WHERE group_id = ?1", params![group])?;
         read_mark::forget(&db, group)?;
+        unseen::forget(&db, &Talk::Group(group.to_string()))?;
         let entries = db.execute("DELETE FROM entry WHERE group_id = ?1", params![group])?;
         self.hidden.lock().remove(group);
         Ok(entries)

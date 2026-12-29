@@ -71,6 +71,7 @@ jobs:
               crates/troupe-protocol|crates/troupe-protocol/*) return 0 ;;
               crates/troupe-update|crates/troupe-update/*) return 0 ;;
               crates/troupe-fuzzy|crates/troupe-fuzzy/*) return 0 ;;
+              crates/troupe-crew-words|crates/troupe-crew-words/*) return 0 ;;
               .cargo|.cargo/*) return 0 ;;
               # apps/rune is its own workspace, which the Rune workflow tests. Its
               # Cargo files must not match the patterns below. One src-tauri test
@@ -373,6 +374,11 @@ jobs:
       # Also its own package: src-tauri's `cargo test` runs only its own workspace.
       - name: Cargo test (troupe-fuzzy)
         run: cargo test --manifest-path crates/troupe-fuzzy/Cargo.toml
+
+      # Not in the cache list above: with another list no job finds a cache until dev has saved
+      # one, and this crate has only serde to build.
+      - name: Cargo test (troupe-crew-words)
+        run: cargo test --manifest-path crates/troupe-crew-words/Cargo.toml
 
   standalone-server-build:
     name: Standalone Server Build

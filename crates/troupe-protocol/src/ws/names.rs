@@ -327,6 +327,8 @@ wire_enum! {
         // `crew_group_send` `{ groupId, text, mentions,
         // files? }` → `{ entries }` (the message and its turns),
         // `crew_group_mark_read` `{ groupId, rev }` → `{ groupId, readRev }`,
+        // `crew_talk_seen` `{ memberId, rev }` or `{ groupId, rev }` → `{ seen }`
+        // (a person looked at a talk of `unseen` in the `groups` scope),
         // `crew_message_take_back` `{ groupId, messageId }` → `{ takenBack,
         // readBy }` (who has read it, and then it stays),
         // `crew_turn_steps` `{ turnId }` → `{ steps }` (the tools it used),
@@ -341,6 +343,7 @@ wire_enum! {
         CrewGroupFile = "crew_group_file",
         CrewGroupSend = "crew_group_send",
         CrewGroupMarkRead = "crew_group_mark_read",
+        CrewTalkSeen = "crew_talk_seen",
         CrewMessageTakeBack = "crew_message_take_back",
         CrewTurnStop = "crew_turn_stop",
         CrewTurnRetry = "crew_turn_retry",
@@ -351,6 +354,15 @@ wire_enum! {
         // `CREW_WORK_OTHER_RUNS` (both with the job in `err.details`),
         // `CREW_READ_ONLY`, `CREW_WRITE_FAILED` or `CREW_ROOMS_UNAVAILABLE`.
         CrewWorkAnswer = "crew_work_answer",
+        // Writing with the crew from a messenger on the phone. `connect`
+        // ([`super::CrewMessengerConnectPayload`]) carries the key and answers
+        // the code of a hello, so it is in no ledger. `set`
+        // ([`super::CrewMessengerSetPayload`]) and `disconnect` `{}`. Each →
+        // [`super::CrewMessengerReply`], or `unsupported` from a host that does
+        // not offer it.
+        CrewMessengerConnect = "crew_messenger_connect",
+        CrewMessengerSet = "crew_messenger_set",
+        CrewMessengerDisconnect = "crew_messenger_disconnect",
         CrewHandoffs = "crew_handoffs",
         CrewSetPaused = "crew_set_paused",
         // `{ memberId }` → `{ memberId, chatId }`: the member's one home chat,
@@ -605,7 +617,9 @@ wire_enum! {
         // scope `routines` every member's routines and scope `skills`
         // ([`super::CrewSkills`]) every member's skills. Scope `works` carries
         // the jobs that go on until they are done
-        // ([`super::CrewWorksWatchState`], [`super::CrewWorksWatchDelta`]).
+        // ([`super::CrewWorksWatchState`], [`super::CrewWorksWatchDelta`]),
+        // and scope `messenger` the connection with a messenger
+        // ([`super::CrewMessengerWatchState`]).
         Crew = "crew",
     }
 }

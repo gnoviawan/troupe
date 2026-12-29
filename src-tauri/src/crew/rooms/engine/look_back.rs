@@ -265,6 +265,7 @@ impl RoomsEngine {
             return Err(RoomError::Unavailable.into());
         }
         let looker = self.looker(chat)?;
+        self.reads_the_group(chat)?;
         let id = ask
             .turn
             .as_deref()
@@ -355,12 +356,16 @@ impl RoomsEngine {
         });
         let asked = match for_whom {
             WorkFor::Unknown if talk.said.is_some() => return Err(NotTold::Unknown),
-            WorkFor::Group(_) | WorkFor::Unknown => return Err(NotTold::NotHere),
+            WorkFor::Group(_) | WorkFor::Phone(Some(_)) | WorkFor::Unknown => {
+                return Err(NotTold::NotHere)
+            }
             WorkFor::Alone => AskedBy::Nobody,
             // The host went on with it, so what was asked is the host's.
             WorkFor::Teammates(_) => AskedBy::Unknown(Some(talk.asked)),
-            WorkFor::NoGroup if talk.origin.is_some() => AskedBy::Unknown(Some(talk.asked)),
-            WorkFor::NoGroup => AskedBy::User(talk.asked),
+            WorkFor::NoGroup | WorkFor::Phone(None) if talk.origin.is_some() => {
+                AskedBy::Unknown(Some(talk.asked))
+            }
+            WorkFor::NoGroup | WorkFor::Phone(None) => AskedBy::User(talk.asked),
         };
         Ok(Piece {
             id: PieceId::talk(&place, talk.seq).ok_or(NotTold::NotHere)?,

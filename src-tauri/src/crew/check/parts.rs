@@ -19,9 +19,15 @@ use crate::crew::tool_name::{
 };
 
 use field::{is_place, Field};
+pub(in crate::crew) use ids::{ids_in, Ids};
+pub(in crate::crew) use labels::has_plain_labels;
+pub(in crate::crew) use seen::{has_more_than_words, shows_who};
 
 mod field;
 mod forms;
+mod ids;
+mod labels;
+mod seen;
 pub(super) mod words;
 
 /// So much text is read of a request, once for its words and once for who gets

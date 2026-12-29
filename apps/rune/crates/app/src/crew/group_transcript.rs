@@ -122,12 +122,15 @@ impl<'a> Page<'a> {
 
     /// A member's Markdown, with the names in it as chips. `open` while more words come.
     pub fn markdown(&self, turn: &Turn, said: &str, open: bool) -> El {
-        let chat = turn.chat_id.clone().unwrap_or_default();
-        let mut cache = self.hooks.borrow_mut();
-        let hooks = cache.entry(chat.clone()).or_insert_with(|| hooks(self.s, self.t, &chat, self.look().prose()));
         let crew: Vec<&CrewMemberView> = self.s.crew.members.iter().collect();
-        let linked = crew_mentions::linked(said, &crew);
-        ui::markdown::prose(self.t, &format!("md-{}", turn.id), &linked, open, &hooks.for_message(&turn.id))
+        self.prose(turn.chat_id.as_deref().unwrap_or_default(), &turn.id, &crew_mentions::linked(said, &crew), open)
+    }
+
+    /// Markdown with the files and images of `chat`.
+    fn prose(&self, chat: &str, id: &str, markdown: &str, open: bool) -> El {
+        let mut cache = self.hooks.borrow_mut();
+        let hooks = cache.entry(chat.to_owned()).or_insert_with(|| hooks(self.s, self.t, chat, self.look().prose()));
+        ui::markdown::prose(self.t, &format!("md-{id}"), markdown, open, &hooks.for_message(id))
     }
 }
 
@@ -240,7 +243,12 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
             Some(new_at) => marks.lines(at as f64, new_at == Some(n)),
             None => marks.before(at as f64, said.map(|said| said as f64)),
         };
-        content = content.children(lines).child(drawn.key(key(item)));
+        let drawn = drawn.key(key(item));
+        let drawn = match item {
+            Item::Message(message) => super::unseen::message(s, drawn, &page.talk, &message.id),
+            _ => drawn,
+        };
+        content = content.children(lines).child(drawn);
     }
     let strays: Vec<&ApprovalRequest> = s.stray_requests(group).filter(|r| s.crew_turn_shows(r)).collect();
     let waiting: Vec<_> = s.stray_chats(&group.id).collect();
@@ -283,7 +291,8 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .child(content)
         .thin_bar(t);
     let jump = s.session.chat.reader.is_away(&session).then(|| ui::chat::latest::scroll_to_latest::<State>(t, &session, 0));
-    let out = el().key("crew-group-transcript").w_full().grow(1.0).min_h(0.0).child(list).children(jump);
+    let out = super::unseen::stands(el(), &session);
+    let out = out.key("crew-group-transcript").w_full().grow(1.0).min_h(0.0).child(list).children(jump);
     if !s.crew_ui.rooms.reads.is_opening(&group.id) {
         return out;
     }
@@ -343,22 +352,16 @@ fn empty(p: &Page) -> El {
 /// The person's message.
 fn written(p: &Page, message: &Message) -> El {
     let named: Vec<&CrewMemberView> = message.mentions.iter().filter_map(|id| p.member(id)).collect();
-    let (shown, names) = crew_mentions::shown(&message.text, &named);
-    let style = ui::mention_pill(p.t);
-    let bold: Vec<rune::Span> = names.iter().map(|(at, _)| rune::Span::new(at.start, at.end).weight(600.0)).collect();
-    let mut body = text(shown).font(p.look().prose()).color(p.t.colors.foreground).wrap_anywhere().spans(bold);
-    for (at, member) in names {
-        body = match portrait(p.s, member) {
-            Some(face) => body.pill_with_image(at, style, face),
-            None => body.pill(at, style),
-        };
-    }
+    let via = model::crew_via::words(message.via.as_deref());
     let has_words = !message.text.trim().is_empty();
     let files = super::group_file_view::files(p, message);
+    let body = (has_words || files.is_none()).then(|| {
+        let draws = if message.via.is_some() { super::written::elsewhere } else { super::written::plain };
+        draws(p.s, p.look(), &message.text, &named)
+    });
     let own = p.said(&message.id, &message.text);
     let copy = (!p.phone && has_words).then(|| talk::copy(p.s, p.look(), own));
-    let body = (has_words || files.is_none()).then_some(body);
-    talk::held(p.look(), talk::written(p.look(), talk::COLUMN, files, copy, body), own, false)
+    talk::held(p.look(), talk::written(p.look(), talk::COLUMN, via, files, copy, body), own, false)
 }
 
 /// "Raka asked Bima · Bima asked Raka": the hand-offs a limit ended, as one line that opens.

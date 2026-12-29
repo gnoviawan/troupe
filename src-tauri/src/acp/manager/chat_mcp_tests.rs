@@ -769,7 +769,10 @@ async fn a_member_is_told_everything_again_after_its_chat_was_loaded() {
     let turn = || async {
         let admitted = crew.admit_turn_at(chat, TurnOrigin::User, 0).unwrap();
         let session = AgentSession::Process(agent.clone());
-        let telling = crew.tell(admitted.unwrap(), session, false).await.unwrap();
+        let telling = crew
+            .tell(admitted.unwrap(), session, false, None)
+            .await
+            .unwrap();
         let is_told = telling.text.is_some();
         telling.told();
         is_told

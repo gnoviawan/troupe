@@ -39,10 +39,28 @@ const MAX_SUMMARY_CHARS: usize = 160;
 #[must_use]
 pub fn routine_text(name: &str, message: &str) -> String {
     format!(
-        "Routine · {}\n\n{}",
+        "{MARKER}{}\n\n{}",
         escape_troupe_tags(name),
         escape_troupe_tags(message)
     )
+}
+
+/// Starts the first line of [`routine_text`].
+const MARKER: &str = "Routine · ";
+/// Starts the id of the turn of a run.
+const TURN: &str = "routine-";
+/// Starts the id of the turn in which a person asked for a routine.
+const ASK_TURN: &str = "routine-ask-";
+
+/// Whether `turn` is a run of a routine, and not a person's sentence about one.
+pub(super) fn is_routine_turn(turn: &str) -> bool {
+    turn.starts_with(TURN) && !turn.starts_with(ASK_TURN)
+}
+
+/// The first line of [`routine_text`] when `asked` is one: "Routine · Prices".
+pub(super) fn routine_line(asked: &str) -> Option<&str> {
+    let line = asked.lines().next()?.trim_end();
+    line.starts_with(MARKER).then_some(line)
 }
 
 /// What the agent reads for a person's routine sentence: a hidden block that
@@ -75,12 +93,14 @@ pub async fn ask(
         content: ask_text(sentence),
         pictures: Vec::new(),
         record: sentence.to_string(),
-        turn_id: format!("routine-ask-{}", uuid::Uuid::new_v4()),
+        turn_id: format!("{ASK_TURN}{}", uuid::Uuid::new_v4()),
         origin: TurnOrigin::User,
         sent_for: None,
         said: None,
         max_wait,
         still_wanted: None,
+        from_phone: None,
+        on_taken: None,
     };
     store.user_wrote(sentence, "");
     let never = CancellationToken::new();
@@ -123,7 +143,7 @@ impl HostMemberChats {
     ) -> Result<RoutineTurn, RoutinePostError> {
         let store = super::installed().ok_or(RoutinePostError::Unavailable("crew_unavailable"))?;
         let text = routine_text(&post.routine_name, &post.text);
-        let turn_id = format!("routine-{}", post.run_id);
+        let turn_id = format!("{TURN}{}", post.run_id);
         let turn = Turn {
             content: text.clone(),
             pictures: Vec::new(),
@@ -137,6 +157,8 @@ impl HostMemberChats {
             said: None,
             max_wait: ROUTINE_BUSY_WAIT,
             still_wanted: None,
+            from_phone: None,
+            on_taken: None,
         };
         let started = start(
             &self.acp,

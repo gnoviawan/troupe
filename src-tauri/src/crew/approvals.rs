@@ -3,8 +3,9 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use troupe_crew_words::talks::Talk;
 
-use super::harmless::{is_plain_argument, known_tool, FileArguments, KnownTool};
+use super::harmless::{is_plain_argument, known_tool, only_reads, FileArguments, KnownTool};
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
 use super::tool_name::{bare_delete_verb, deletes, deletes_as, on_public_network, posts_as, posts_publicly, split, word_parts};
@@ -31,6 +32,13 @@ impl RuleMatch {
             && self.tool_name.as_ref().is_none_or(|v| request.tool_name.as_ref() == Some(v))
             && self.mcp_server.as_ref().is_none_or(|v| request.mcp_server.as_ref() == Some(v))
             && self.kind.as_ref().is_none_or(|v| request.kind.as_ref() == Some(v))
+    }
+
+    /// Whether it can cover a request that [`runs_commands`]. A field that it
+    /// leaves open can be anything there.
+    fn covers_commands(&self) -> bool {
+        let is_own = self.mcp_server.is_none() && self.kind.as_deref().is_none_or(|kind| kind == "execute");
+        is_own || self.tool_name.as_deref().is_none_or(names_command)
     }
 }
 
@@ -105,6 +113,12 @@ pub struct GuardContext {
     /// ([`began_alone`](super::rooms::began_alone)): only a rule counts, and
     /// only for what the host recognises as harmless.
     pub began_alone: bool,
+    /// The user wrote it on their phone
+    /// ([`began_on_phone`](super::rooms::began_on_phone)): no rule for a
+    /// command counts.
+    pub on_phone: bool,
+    /// Unseen words from the phone have it ask: it counts as on the phone.
+    pub unseen: Option<BecauseUnseen>,
     /// Every file the call names is in the folder of the chat, and none can
     /// allow commands or steer the member (`acp::session::tool_policy`).
     pub in_own_folder: bool,
@@ -129,6 +143,16 @@ pub struct GuardContext {
     /// `{tool_slug: "TWITTER_CREATE_POST"}`. Whether that posts publicly is
     /// judged with the tool's name.
     actions: BTreeSet<String>,
+}
+
+/// The member asks in work that is not from the phone, because the user has not
+/// seen in Troupe what they wrote there ([`unseen_in`](super::rooms::unseen_in)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BecauseUnseen {
+    /// Where it stands; `None` when the host cannot tell.
+    pub talk: Option<Talk>,
+    /// The work asks first without that too.
+    pub asks_anyway: bool,
 }
 
 impl GuardContext {
@@ -208,6 +232,21 @@ impl GuardContext {
             Some(KnownTool::App) => !self.holds_unknown,
             None => false,
         }
+    }
+
+    /// Whether the call only reads: one file that it names, or what an app has.
+    pub(super) fn only_reads(&self, request: &ApprovalRequest) -> bool {
+        let tool_name = request.tool_name.as_deref().unwrap_or_default();
+        self.known && match known_tool(request.kind.as_deref(), tool_name, &self.actions) {
+            Some(KnownTool::File) => self.file == FileArguments::OneFile && request.kind.as_deref() == Some("read"),
+            Some(KnownTool::App) => only_reads(tool_name, &self.actions),
+            None => false,
+        }
+    }
+
+    /// Whether the arguments choose what the tool does, whatever they say.
+    pub(super) fn names_action(&self) -> bool {
+        self.names_action
     }
 
     fn posts(&self, tool_name: &str) -> bool {
@@ -484,6 +523,25 @@ fn rule_for(crew: &mut CrewState, request: &ApprovalRequest, label: &str, device
     Ok(crew.rules.len() - 1)
 }
 
+/// Whether `request` is to run a command on this computer, with the agent's own
+/// tool or one of an app.
+pub(super) fn runs_commands(request: &ApprovalRequest) -> bool {
+    let is_own = request.mcp_server.is_none() && request.kind.as_deref() == Some("execute");
+    is_own || request.tool_name.as_deref().is_some_and(names_command)
+}
+
+/// Whether a tool of this name runs commands.
+fn names_command(tool_name: &str) -> bool {
+    const WORDS: [&str; 9] = ["bash", "shell", "command", "commands", "cmd", "exec", "terminal", "powershell", "script"];
+    word_parts(tool_name).iter().any(|word| WORDS.contains(&word.as_str()))
+}
+
+/// Whether one of `rules` that is on may let a command of `member` through,
+/// whatever its label says: "npm test" can cover every command.
+pub(super) fn lets_commands_through(rules: &[ApprovalRule], member: &str) -> bool {
+    rules.iter().any(|rule| rule.enabled && rule.member_id == member && rule.matcher.covers_commands())
+}
+
 /// The answer that lets `request` of `member` through and the rule it is by,
 /// `None` for the member's own setting. Nothing when the user is to be asked.
 pub(super) fn allowed_by(rules: &[ApprovalRule], member: &CrewMember, request: &mut ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry], asks_first: bool) -> Option<(String, Option<String>)> {
@@ -496,12 +554,22 @@ pub(super) fn allowed_by(rules: &[ApprovalRule], member: &CrewMember, request: &
     // `other` says nothing about what the tool does: only a rule made for that
     // exact kind, or AllowAll, covers it.
     let other = request.kind.as_deref() == Some("other");
+    let no_rule = (context.on_phone || context.unseen.is_some()) && runs_commands(request);
     let rule = rules.iter()
+        .filter(|_| !no_rule)
         .find(|r| r.matches(request) && (!other || r.matcher.kind.as_deref() == Some("other")))
         .map(|r| r.id.clone());
     if rule.is_none() && !allow_all { return None; }
     // Some agents offer no "once": then nothing is decided here.
     Some((request.option("allow_once")?, rule))
+}
+
+/// The talk with the unseen words, when nothing else has `request` wait.
+fn waits_for_a_look(rules: &[ApprovalRule], member: &CrewMember, request: &ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry]) -> Option<Talk> {
+    let BecauseUnseen { talk, asks_anyway } = context.unseen.clone()?;
+    let seen = GuardContext { unseen: None, ..context.clone() };
+    allowed_by(rules, member, &mut request.clone(), &seen, registry, asks_anyway)?;
+    talk
 }
 
 impl CrewStore {
@@ -596,7 +664,12 @@ impl CrewStore {
             log::debug!("[crew-approvals] one of the host's own tools allowed once");
             return Ok(Some(option));
         }
-        let Some((option, rule)) = allowed_by(&self.state().rules, &member, request, context, registry, asks_first) else { return Ok(None); };
+        let state = self.state();
+        let rules = &state.rules;
+        let Some((option, rule)) = allowed_by(rules, &member, request, context, registry, asks_first) else {
+            request.unseen = waits_for_a_look(rules, &member, request, context, registry);
+            return Ok(None);
+        };
         // After the guards, so a read-only crew still names the one that fired.
         self.writable()?;
         request.rule_id.clone_from(&rule);

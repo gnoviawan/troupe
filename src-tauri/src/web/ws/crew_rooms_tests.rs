@@ -309,6 +309,12 @@ async fn malformed_and_unknown_requests_are_refused() {
             "crew_group_mark_read",
             json!({ "groupId": group, "rev": 1, "extra": 1 }),
         ),
+        ("crew_talk_seen", json!({ "groupId": group })),
+        ("crew_talk_seen", json!({ "rev": 1 })),
+        (
+            "crew_talk_seen",
+            json!({ "groupId": group, "memberId": "ana", "rev": 1 }),
+        ),
         ("crew_message_take_back", json!({ "groupId": group })),
         (
             "crew_message_take_back",

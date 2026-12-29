@@ -68,6 +68,7 @@ impl State {
         self.crew_has_unanswered()
             || ui.role.unsaved()
             || !ui.memory.add.text.trim().is_empty()
+            || ui.phone.typed()
             || ui.editor.is_some()
             || ui.code_tabs.hire_waits()
             || ui.routines.unsaved()
@@ -104,6 +105,7 @@ impl State {
             || !settings.rule_changes.is_empty()
             || !settings.approve_changes.is_empty()
             || ui.known.unanswered()
+            || ui.phone.asked().is_some()
             || ui.offers.unanswered()
             || ui.skill_work.waits()
     }

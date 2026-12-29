@@ -46,6 +46,7 @@ pub mod requests;
 pub mod chat;
 pub mod draft;
 mod failed_opens;
+pub(crate) mod from_phone;
 mod given;
 mod gone;
 mod harmless;
@@ -59,6 +60,7 @@ mod let_go;
 mod load;
 pub mod model;
 pub mod memory;
+pub(crate) mod messenger;
 pub mod offers;
 mod open_agents;
 pub(crate) mod picks;
@@ -242,6 +244,9 @@ mod ask_rules_tests;
 #[cfg(test)]
 #[path = "ask_options_tests.rs"]
 mod ask_options_tests;
+#[cfg(test)]
+#[path = "request_words_tests.rs"]
+mod request_words_tests;
 #[cfg(test)]
 #[path = "reopen_order_tests.rs"]
 mod reopen_order_tests;

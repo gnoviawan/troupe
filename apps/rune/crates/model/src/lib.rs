@@ -35,7 +35,6 @@ pub mod crew_asks;
 pub mod crew_box_words;
 pub mod crew_face;
 pub mod crew_intro;
-pub mod crew_finding_words;
 pub mod crew_first_run;
 pub mod crew_group_files;
 pub mod crew_group_unread;
@@ -47,11 +46,11 @@ pub mod crew_knows;
 pub mod crew_learned;
 pub mod crew_live;
 pub mod crew_mentions;
+pub mod crew_messenger;
 pub mod crew_offers;
 pub mod crew_places;
 pub mod crew_posts;
 pub mod crew_profile;
-pub mod crew_request_words;
 pub mod crew_remembered;
 pub mod crew_requests;
 pub mod crew_room_words;
@@ -65,6 +64,7 @@ pub mod crew_schedule;
 pub mod crew_skills;
 pub mod crew_skipped;
 pub mod crew_trouble;
+pub mod crew_via;
 pub mod crew_works;
 pub mod crew_works_told;
 pub mod device_changes;
@@ -115,6 +115,7 @@ pub mod working_copies;
 pub mod worktrees;
 
 use serde::{Deserialize, Serialize};
+pub use troupe_crew_words::{finding_words as crew_finding_words, request_words as crew_request_words, talks as crew_talks};
 
 /// Where new ids come from. The app passes a random source; a replay passes
 /// the ids the TypeScript store drew.

@@ -191,6 +191,7 @@ fn heard_prompt() -> Event {
             turn_id: Some("other".into()),
             content: Some(vec![json!({ "type": "text", "text": "hi" })]),
             knows: None,
+            via: None,
         },
         Some(3.0),
     )
@@ -221,6 +222,45 @@ fn a_turn_the_host_still_gets_ready_shows_once_its_prompt_is_in_the_log() {
     assert!(!state.sessions["s1"].active_turn, "it may be stopped before the agent has it");
     run(&mut state, heard_prompt());
     assert!(state.sessions["s1"].active_turn);
+}
+#[test]
+fn a_turn_that_begins_while_the_host_is_asked_is_the_open_one() {
+    let (mut state, fx) = refused_reopen();
+    let idle = payload(json!({ "turnActive": false }), json!([]), json!([]));
+    let fx = answer_read(&mut state, fx, idle);
+    let id = lookup(&fx).expect("the host is asked who runs it");
+    run(&mut state, heard_prompt());
+    let fx = listed(&mut state, id, owners("config"));
+    assert_attached(&state, &fx);
+    assert!(state.sessions["s1"].active_turn);
+    assert_eq!(state.sessions["s1"].open_turn_id.as_deref(), Some("turn:other"));
+}
+#[test]
+fn an_agent_that_is_not_in_the_list_starts_once_the_list_was_read_again() {
+    let read_again = |fx: &[Effect]| fx.iter().find_map(|e| match e {
+        Effect::ReadAgentConfigs { open } => Some(*open),
+        _ => None,
+    });
+    let starts = |fx: &[Effect]| fx.iter().any(|e| matches!(e, Effect::SpawnAgent { .. }));
+    for is_there in [true, false] {
+        let (mut state, id) = opening(false);
+        let configs = std::mem::take(&mut state.agent_configs);
+        let fx = listed(&mut state, id, json!([]));
+        assert_eq!(read_again(&fx), Some(id), "{fx:?}");
+        assert!(!starts(&fx));
+        if is_there {
+            state.agent_configs = configs;
+        }
+        let fx = run(&mut state, Event::AgentConfigsRead(id));
+        let id = lookup(&fx).expect("somebody may have it by now");
+        let fx = listed(&mut state, id, json!([]));
+        assert_eq!(read_again(&fx), None, "once per open");
+        assert_eq!(starts(&fx), is_there);
+    }
+    let (mut state, id) = opening(false);
+    state.agent_configs.clear();
+    let fx = listed(&mut state, id, owners("config"));
+    assert_attached(&state, &fx);
 }
 #[test]
 fn a_refused_reopen_without_an_owner_is_tried_once_more_on_the_same_agent() {

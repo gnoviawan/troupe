@@ -7,12 +7,14 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::outside::Askers;
+use super::unseen::{unseen_in, unseen_without_a_turn, Unseen};
 use super::{HandOffError, RoomError, RoomsEngine, Turn};
 use crate::acp::host_mcp::chat_reader::{turn_records, ReadChatError};
 use crate::acp::orchestrator::SubagentApprovals;
 use crate::acp::work_turn::WorkTurn;
 use crate::automation::initiative::is_begun_alone;
 use crate::crew::follow_up::{request_of, EDIT_TURN};
+use crate::crew::from_phone::is_from_phone;
 use crate::crew::rooms::installed;
 use crate::crew::rooms::model::{chat_turn_id, turn_of_chat_turn, TurnState};
 use crate::crew::rooms::sink::goes_on;
@@ -31,8 +33,20 @@ pub(crate) enum WorkFor {
     Teammates(Askers),
     /// Nobody: a member began it by itself, or it was handed off from that.
     Alone,
+    /// The user, who wrote it in a messenger on their phone: in the member's
+    /// own chat, or in this group.
+    Phone(Option<String>),
     /// The host cannot tell. Then it counts as a group's.
     Unknown,
+}
+
+impl WorkFor {
+    fn group(&self) -> Option<&str> {
+        match self {
+            Self::Group(group) | Self::Phone(Some(group)) => Some(group),
+            _ => None,
+        }
+    }
 }
 
 pub(super) fn work_for(
@@ -51,6 +65,9 @@ pub(super) fn work_for(
     }
     if is_begun_alone(turn_id) {
         return WorkFor::Alone;
+    }
+    if is_from_phone(turn_id) {
+        return WorkFor::Phone(None);
     }
     // The first turn of the work is lost.
     if goes_on(turn_id) {
@@ -78,10 +95,21 @@ pub(crate) fn installed_work_for(turn_id: &str) -> WorkFor {
 
 /// Whether a member asks in work the chat turn `turn_id` began even when it is
 /// allowed everything: the turn is for a group that has its members ask first,
-/// a teammate that asks first handed it over, the member began it by itself, or
-/// the host cannot tell what it is for.
+/// a teammate that asks first handed it over, the member began it by itself, the
+/// user wrote it on their phone, or the host cannot tell what it is for.
+///
+/// Words from the phone that the user has not seen are not counted here: what
+/// is told in the messenger goes by this. Whether something asks goes by
+/// [`must_ask`].
 #[must_use]
 pub fn asks_first(turn_id: &str) -> bool {
+    asks_by_itself(turn_id).is_some()
+}
+
+/// [`asks_first`], or its member has worked on words from the phone that the
+/// user has not seen in Troupe ([`super::unseen`]).
+#[must_use]
+pub fn must_ask(turn_id: &str) -> bool {
     asks_for(turn_id).is_some()
 }
 
@@ -96,6 +124,13 @@ pub fn began_alone(turn_id: &str) -> bool {
     )
 }
 
+/// Whether the user wrote on their phone what the chat turn `turn_id` began.
+/// Then a rule counts, but none for a command.
+#[must_use]
+pub fn began_on_phone(turn_id: &str) -> bool {
+    matches!(installed_work_for(turn_id), WorkFor::Phone(_))
+}
+
 /// [`began_alone`] for work that a chat may do beside its turn, such as what a
 /// command brings that runs since a turn whose beginning the host lost in a
 /// restart. That asks, but a rule for it counts. Not in a chat `for_teammates`:
@@ -106,7 +141,7 @@ pub fn may_be_alone(turn_id: &str, for_teammates: bool) -> bool {
     match installed_work_for(turn_id) {
         WorkFor::Alone => true,
         WorkFor::Unknown => for_teammates,
-        WorkFor::Group(_) | WorkFor::NoGroup | WorkFor::Teammates(_) => false,
+        WorkFor::Group(_) | WorkFor::NoGroup | WorkFor::Teammates(_) | WorkFor::Phone(_) => false,
     }
 }
 
@@ -130,27 +165,39 @@ pub enum AsksFor {
     Teammate(String),
     /// The member began the work by itself.
     Alone,
+    /// The user wrote it on their phone.
+    Phone,
+    /// The member knows of words the user wrote on their phone and has not seen
+    /// in Troupe, in this talk. `None` when the host cannot tell whether.
+    Unseen(Unseen),
     /// The host cannot tell what the turn goes on with.
     Unknown,
 }
 
-/// Who has a member ask in the work the chat turn `turn_id` began, if anyone.
+/// Why a member asks in the work the chat turn `turn_id` began, if it does.
 fn asks_for(turn_id: &str) -> Option<AsksFor> {
-    let group = match installed_work_for(turn_id) {
-        WorkFor::NoGroup => return None,
+    asks_by_itself(turn_id).or_else(|| unseen_in(turn_id).map(AsksFor::Unseen))
+}
+
+/// [`asks_for`] as the work itself says.
+fn asks_by_itself(turn_id: &str) -> Option<AsksFor> {
+    let whom = installed_work_for(turn_id);
+    let on_phone = matches!(whom, WorkFor::Phone(_)).then_some(AsksFor::Phone);
+    let group = match whom {
+        WorkFor::NoGroup | WorkFor::Phone(None) => return on_phone,
         WorkFor::Alone => return Some(AsksFor::Alone),
         WorkFor::Unknown => return Some(AsksFor::Unknown),
         WorkFor::Teammates(askers) => {
             let rooms = installed();
             return rooms.map_or(Some(AsksFor::Unknown), |rooms| rooms.who_asks(&askers));
         }
-        WorkFor::Group(group) => group,
+        WorkFor::Group(group) | WorkFor::Phone(Some(group)) => group,
     };
     let Some(rooms) = installed() else {
         return Some(AsksFor::Unknown);
     };
     if !rooms.group_asks_first(&group) {
-        return None;
+        return on_phone;
     }
     let crew = rooms.crew.state();
     let name = crew.group(&group).map(|group| group.name.clone());
@@ -165,12 +212,15 @@ pub fn turn_asks_for(chat: &str, turn: Option<&str>, origin: TurnOrigin) -> Opti
     let Some(rooms) = installed() else {
         // The store of the groups did not open, so what a turn goes on with is
         // not known.
-        return turn.and_then(asks_for);
+        let asks = turn.and_then(asks_for);
+        return asks.or_else(|| unseen_without_a_turn(chat).map(AsksFor::Unseen));
     };
     let began = turn.map(|turn| rooms.sink.will_work_for(chat, turn, origin));
-    began
-        .and_then(|began| asks_for(&began))
-        .or_else(|| helper_asks_for(&rooms.sink.helpers_of(chat)))
+    let asks = match &began {
+        Some(began) => asks_for(began),
+        None => unseen_without_a_turn(chat).map(AsksFor::Unseen),
+    };
+    asks.or_else(|| helper_asks_for(&rooms.sink.helpers_of(chat)))
 }
 
 /// The earlier turn that the turn `turn`, about to start in the member's chat
@@ -201,7 +251,8 @@ fn helper_asks_for(helpers: &[String]) -> Option<AsksFor> {
         AsksFor::Group(group) => AsksFor::Helper(Some(group)),
         AsksFor::Helper(group) => AsksFor::Helper(group),
         AsksFor::Teammate(name) => AsksFor::Teammate(name),
-        AsksFor::Alone | AsksFor::Unknown => AsksFor::Helper(None),
+        AsksFor::Phone => AsksFor::Phone,
+        AsksFor::Alone | AsksFor::Unknown | AsksFor::Unseen(_) => AsksFor::Helper(None),
     })
 }
 
@@ -210,7 +261,7 @@ fn helper_asks_for(helpers: &[String]) -> Option<AsksFor> {
 pub fn is_for_a_group(turn_id: &str) -> bool {
     matches!(
         installed_work_for(turn_id),
-        WorkFor::Group(_) | WorkFor::Unknown
+        WorkFor::Group(_) | WorkFor::Phone(Some(_)) | WorkFor::Unknown
     )
 }
 
@@ -251,13 +302,14 @@ pub fn helper_works(chat: &str, work: &Arc<WorkTurn>) {
 /// A sub-agent told the member's chat `chat` what it did for `turn`. The chat
 /// may go on with that in a turn that is for something else, or by itself after
 /// it. The end of the next turn drops it. Nothing for what the chat does
-/// anyway, and for the member's own work, which nothing has it ask in.
+/// anyway, and for the member's own work, unless that asks.
 pub fn reports_to(chat: &str, turn: &str) {
     let Some(rooms) = installed() else {
         return;
     };
     let of_chat = rooms.sink.open_work_of_member(chat).map(before_edit);
-    if of_chat.as_deref() != Some(turn) && installed_work_for(turn) != WorkFor::NoGroup {
+    let counts = installed_work_for(turn) != WorkFor::NoGroup || must_ask(turn);
+    if of_chat.as_deref() != Some(turn) && counts {
         rooms.sink.reported(chat, turn);
     }
 }
@@ -276,11 +328,7 @@ pub fn at_work_in(chat: &str) -> Vec<String> {
     let Some(rooms) = installed() else {
         return Vec::new();
     };
-    let of_chat = rooms.sink.open_work_of_member(chat).map(before_edit);
-    let mut turns = rooms.sink.reported_in(chat);
-    turns.extend(of_chat);
-    turns.extend(rooms.sink.helpers_of(chat));
-    turns
+    rooms.at_work_in(chat)
 }
 
 /// [`chat_turn_of`] for a chat whose agent says that it runs `active`.
@@ -305,7 +353,7 @@ impl RoomsEngine {
     fn turn_for(&self, id: &str) -> WorkFor {
         match self.store.turn(id) {
             Ok(Some(turn)) => match &turn.group_id {
-                Some(group) => WorkFor::Group(group.clone()),
+                Some(group) => self.group_work(group, &turn),
                 None => self.outside_groups(&turn).unwrap_or_else(|error| {
                     log::warn!("[crew-rooms] what began turn {id} could not be read: {error}");
                     WorkFor::Unknown
@@ -320,6 +368,29 @@ impl RoomsEngine {
                 WorkFor::Unknown
             }
         }
+    }
+
+    /// For whom `turn` in `group` is, by the message that began it all.
+    fn group_work(&self, group: &str, turn: &Turn) -> WorkFor {
+        match self.store.written_in(&turn.request_id) {
+            Ok(None) => WorkFor::Group(group.to_string()),
+            Ok(Some(_)) => WorkFor::Phone(Some(group.to_string())),
+            Err(error) => {
+                log::warn!(
+                    "[crew-rooms] where turn {} was written could not be read: {error}",
+                    turn.id
+                );
+                WorkFor::Unknown
+            }
+        }
+    }
+
+    /// See [`at_work_in`].
+    pub(super) fn at_work_in(&self, chat: &str) -> Vec<String> {
+        let mut turns = self.sink.reported_in(chat);
+        turns.extend(self.sink.open_work_of_member(chat).map(before_edit));
+        turns.extend(self.sink.helpers_of(chat));
+        turns
     }
 
     /// For whom `turn` is, which is in no group: for whom the work is that it
@@ -366,8 +437,8 @@ impl RoomsEngine {
     }
 
     /// Refuses a hand-off from `chat` that would leave the group its work is
-    /// for, or would hide that the member began the work by itself. It is
-    /// stored below `root`, the first turn of the chat's newest work, which is
+    /// for, or would hide that the member began the work by itself or that the
+    /// user wrote it on their phone. It is stored below `root`, the first turn of the chat's newest work, which is
     /// not that work's when the host woke the chat for an earlier one or hands
     /// an edited draft over.
     pub(super) fn check_stays_in_group(&self, chat: &str, root: &str) -> Result<(), HandOffError> {
@@ -376,36 +447,35 @@ impl RoomsEngine {
         let here = for_whom(root);
         // An edited draft goes out in a turn that is stored without a group,
         // also when the draft was a group's.
-        let stays_in = |group: &str| {
-            !root.starts_with(EDIT_TURN) && matches!(&here, WorkFor::Group(here) if here == group)
-        };
+        let stays_in = |group: &str| !root.starts_with(EDIT_TURN) && here.group() == Some(group);
         // Stored below `root` it would no longer ask as this work does.
         let hides = |whom: &WorkFor| match whom {
+            WorkFor::NoGroup | WorkFor::Group(_) => false,
+            WorkFor::Phone(_) => !matches!(here, WorkFor::Alone | WorkFor::Phone(_)),
             WorkFor::Teammates(askers) => {
-                here != *whom && here != WorkFor::Alone && self.who_asks(askers).is_some()
+                here != *whom
+                    && !matches!(here, WorkFor::Alone | WorkFor::Phone(_))
+                    && self.who_asks(askers).is_some()
             }
-            _ => here != *whom,
+            WorkFor::Alone => here != *whom,
+            WorkFor::Unknown => true,
         };
+        let leaves = |whom: &WorkFor| whom.group().is_some_and(|group| !stays_in(group));
         if began != root || root.starts_with(EDIT_TURN) {
-            match for_whom(&began) {
-                WorkFor::NoGroup => {}
-                whom @ (WorkFor::Alone | WorkFor::Teammates(_)) if hides(&whom) => {
-                    return Err(HandOffError::LostTurn)
-                }
-                WorkFor::Alone | WorkFor::Teammates(_) => {}
-                WorkFor::Group(group) if stays_in(&group) => {}
-                WorkFor::Group(_) => return Err(HandOffError::GroupWork),
-                WorkFor::Unknown => return Err(HandOffError::LostTurn),
+            let whom = for_whom(&began);
+            if leaves(&whom) {
+                return Err(HandOffError::GroupWork);
+            }
+            if hides(&whom) {
+                return Err(HandOffError::LostTurn);
             }
         }
         // A sub-agent inside the member's agent calls the tool as the member,
         // so one that works for another group may be who asks.
         let helpers = self.sink.helpers_of(chat);
-        let elsewhere = helpers.iter().any(|turn| match for_whom(turn) {
-            WorkFor::NoGroup => false,
-            whom @ (WorkFor::Alone | WorkFor::Teammates(_)) => hides(&whom),
-            WorkFor::Group(group) => !stays_in(&group),
-            WorkFor::Unknown => true,
+        let elsewhere = helpers.iter().any(|turn| {
+            let whom = for_whom(turn);
+            leaves(&whom) || hides(&whom)
         });
         if elsewhere {
             return Err(HandOffError::GroupHelper);

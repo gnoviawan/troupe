@@ -163,7 +163,7 @@ enum AuthSource {
     },
 }
 
-fn push_file_exists(dir: &Path) -> bool {
+pub(super) fn push_file_exists(dir: &Path) -> bool {
     std::fs::symlink_metadata(dir.join("remote").join("push.json")).is_ok()
 }
 
@@ -290,7 +290,7 @@ pub struct Dispatcher {
     notify: Notify,
 }
 
-fn device_is_eligible(
+pub(super) fn device_is_eligible(
     registry: &DeviceRegistry,
     expected_host_id: &str,
     expected_generation: u64,

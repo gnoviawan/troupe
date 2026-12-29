@@ -244,6 +244,7 @@ pub(super) fn hear(
         next_at: None,
         command_id: None,
         stopped_by: None,
+        changed_on_phone: None,
         created_at: at.map_or(now, |at| works[at].created_at),
         changed_at: now,
         ended_at: None,

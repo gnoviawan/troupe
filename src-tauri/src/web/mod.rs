@@ -20,6 +20,7 @@ pub mod agent_reaper;
 mod agent_reaper_tests;
 
 pub mod acp_api;
+pub(crate) mod answer_outside;
 pub mod assets;
 pub mod auth;
 pub mod automation_api;
@@ -341,6 +342,11 @@ pub async fn serve(
         }
     };
     crate::crew::rooms::start_queue(automations, &tokio::runtime::Handle::current());
+    crate::crew::messenger::start(
+        &cfg.service_account_state_dir(),
+        Arc::clone(&ws_relay),
+        &tokio::runtime::Handle::current(),
+    );
 
     let host_allow = if web_auth.is_some() {
         host_allow::HostAllowList::any()
@@ -427,6 +433,7 @@ pub async fn serve(
     if let Some(engine) = &automation_engine {
         engine.stop().await;
     }
+    crate::crew::messenger::stop().await;
 
     // Cleanup: always attempt ALL resource cleanup even if one step fails.
     // PTY cleanup must not be skipped because ACP persistence errored.

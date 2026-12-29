@@ -424,3 +424,28 @@ fn a_plain_column_covers_new_lines_and_a_growth_stack_does_not() {
         assert_eq!(covered, !growth, "growth stack: {growth}");
     }
 }
+
+/// The time of Mia's first step can be the same as that of the message, or before it, when the two are
+/// from different clocks. The step answers the message all the same.
+#[test]
+fn a_step_that_began_at_once_stands_under_the_message_it_answers() {
+    for size in SIZES {
+        let mut s = State::default();
+        crew::simple_scene(&mut s);
+        let messages = s.session.chat.acp.messages.get_mut("crew-mia").expect("the chat");
+        for (message, seq) in messages.iter_mut().zip([1.0, 2.0, 5.0, 6.0, 8.0]) {
+            message.seq = Some(seq);
+        }
+        let tools = s.session.chat.acp.tool_calls.get_mut("crew-mia").expect("the steps");
+        for (tool, seq) in tools.iter_mut().zip([3, 4, 7]) {
+            tool.insert("seq".into(), json!(seq));
+        }
+        tools[2].insert("timestamp".into(), json!(2.9));
+
+        let rt = runtime_with(s, size);
+        let step = top(&rt, "crew-steps-crew-mia-draft");
+        assert!(top(&rt, "crew-message-u2") < step, "{size:?}: under the message");
+        assert!(step < top(&rt, "crew-message-a2"), "{size:?}: with the answer");
+        assert!(top(&rt, "crew-steps-crew-mia-search") < top(&rt, "crew-message-u2"), "{size:?}: the earlier steps stay");
+    }
+}

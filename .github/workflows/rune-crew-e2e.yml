@@ -9,8 +9,11 @@ on:
       - 'apps/rune/**'
       - 'scripts/rune/**'
       - 'src-tauri/src/crew/**'
+      - 'crates/troupe-crew-words/**'
       - 'tests/e2e/fake-longrun-agent.ts'
       - 'tests/e2e/fake-crew-turns.ts'
+      - 'tests/e2e/fake-check-turns.ts'
+      - 'tests/e2e/fake-phone-turns.ts'
       - 'tests/e2e/seeded-server-args.ts'
   workflow_dispatch:
     inputs:
@@ -21,7 +24,7 @@ on:
       journey:
         description: Which journey to drive
         type: choice
-        options: [all, crew, first-run, until-done]
+        options: [all, crew, first-run, until-done, check, phone]
         default: all
 
 permissions:
@@ -50,7 +53,7 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: src-tauri/target/debug/troupe-server
-          key: linux-rune-crew-server-${{ hashFiles('src-tauri/**', 'crates/troupe-protocol/**') }}
+          key: linux-rune-crew-server-${{ hashFiles('src-tauri/**', 'crates/**') }}
 
       - name: Install Linux dependencies
         if: steps.compiled.outputs.cache-hit != 'true'
@@ -183,7 +186,7 @@ jobs:
     name: Drive Crew live
     needs: [server, app]
     runs-on: ubuntu-22.04
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -227,7 +230,7 @@ jobs:
           chmod +x server-bin/troupe-server rune-bin/troupe-rune apps/rune/e2e/run-crew-e2e.sh
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           if [ -n "${MANUAL_REASON:-}" ]; then echo "manual run: $MANUAL_REASON"; fi
-          VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1300x1200x24' \
+          VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1500x1200x24' \
             apps/rune/e2e/run-crew-e2e.sh \
             server-bin/troupe-server \
             rune-bin/troupe-rune \
@@ -253,6 +256,8 @@ jobs:
             ${{ runner.temp }}/rune-crew-e2e-artifacts/*.md
             ${{ runner.temp }}/rune-crew-e2e-artifacts/*.log
             ${{ runner.temp }}/rune-crew-e2e-artifacts/failure-*
+            ${{ runner.temp }}/rune-crew-e2e-artifacts/check/sent/*.jsonl
+            ${{ runner.temp }}/rune-crew-e2e-artifacts/phone/sent/*.jsonl
             ${{ runner.temp }}/rune-crew-e2e-artifacts/app-logs/
             ${{ runner.temp }}/rune-crew-e2e-artifacts/server/server.log
           retention-days: 14

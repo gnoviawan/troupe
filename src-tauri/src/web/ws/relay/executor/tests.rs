@@ -55,6 +55,20 @@ fn what_waits_for_an_app_or_a_chat_does_not_queue_with_crew_changes() {
     }
 }
 
+/// Asking the messenger may take a minute, and "Disconnect" comes after the
+/// "Connect" that was pressed before it.
+#[test]
+fn the_messenger_has_a_queue_of_its_own() {
+    for type_ in [
+        "crew_messenger_connect",
+        "crew_messenger_set",
+        "crew_messenger_disconnect",
+    ] {
+        let key = entity_key(&request(type_, json!({"kind": "telegram"})));
+        assert_eq!(key.as_deref(), Some("crew_messenger"), "{type_}");
+    }
+}
+
 #[test]
 fn browser_tab_requests_key_by_tab_with_input_on_its_own_queue() {
     let key = |type_, payload| entity_key(&request(type_, payload));

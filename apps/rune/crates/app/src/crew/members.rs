@@ -64,6 +64,8 @@ pub struct Ui {
     pub approval_settings: super::approval_settings::Ui,
     /// The addresses Troupe knows, in Settings → Approvals.
     pub(crate) known: super::known_addresses::KnownUi,
+    /// Settings → Your phone.
+    pub(crate) phone: super::phone::PhoneUi,
     pub place_loaded: bool,
     pub pause_banner_shown: bool,
     pub let_go: Option<String>,
@@ -127,6 +129,8 @@ pub(crate) enum Call {
     Settings(super::approval_settings::SettingsCall),
     /// The addresses Troupe knows, with the call id.
     Known(super::known_addresses::KnownCall, u64),
+    /// The messenger on the phone, with the number of the request.
+    Phone(super::phone::PhoneCall, u64),
     Save {
         id: String,
         editor: bool,
@@ -534,6 +538,10 @@ impl State {
             }
             Call::Known(asked, call) => {
                 self.known_addresses_reply(*asked, *call, result);
+                return;
+            }
+            Call::Phone(asked, tag) => {
+                self.crew_phone_reply(*asked, *tag, result);
                 return;
             }
             Call::Hire(id) => {

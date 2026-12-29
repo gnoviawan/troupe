@@ -590,11 +590,20 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_group_file" => super::crew_rooms::take_group_file(id, req.payload).await,
         "crew_group_send" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_group_mark_read" => super::crew_rooms::handle_crew_rooms(id, &req),
+        // A device that may not approve cannot say that a person looked: with
+        // that a member may work without asking again.
+        "crew_talk_seen" => match approve_capability_refusal(&id, env) {
+            Some(refusal) => refusal,
+            None => super::crew_rooms::handle_crew_rooms(id, &req),
+        },
         "crew_message_take_back" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_turn_stop" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_turn_retry" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_turn_continue" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_work_answer" => super::crew_works::handle_crew_work_answer(id, &req),
+        "crew_messenger_connect" => super::crew_messenger::handle_connect(id, &req.payload, env).await,
+        "crew_messenger_set" => super::crew_messenger::handle_set(id, &req.payload, env),
+        "crew_messenger_disconnect" => super::crew_messenger::handle_disconnect(id).await,
         "crew_handoffs" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_set_paused" => handle_crew_set_paused(id, &req.payload),
         "crew_member_open_chat" => {

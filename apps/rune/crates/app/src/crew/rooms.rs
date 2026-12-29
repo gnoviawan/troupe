@@ -12,6 +12,7 @@ use model::crew_mentions;
 use model::crew_requests::unknown_command;
 use model::crew_rooms::{self, GROUPS_SCOPE, MAX_MENTIONS, MAX_TEXT_BYTES, Room, Step, Turn};
 use model::crew_routines::Status;
+use model::crew_talks::Talk;
 use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsWatchName};
@@ -53,6 +54,8 @@ pub(crate) enum RoomCall {
     Act(String, Act),
     /// The group was read up to `rev` (`group_read`).
     Read { group: String, rev: i64 },
+    /// A person saw what was written in Telegram there (`unseen`).
+    Seen { talk: Talk, rev: i64, tries: usize },
     /// Take a message back that nobody has read (`take_back`).
     TakeBack { group: String, message: String },
 }
@@ -212,6 +215,7 @@ pub(crate) struct RoomsUi {
     no_steps: bool,
     /// How far each group was read.
     pub(super) reads: super::group_read::GroupReads,
+    pub(crate) looks: super::unseen::Looks,
     /// Commands on the wire, by fingerprint.
     busy: BTreeSet<u64>,
     /// The command id each action went out with, until the host answers it.
@@ -235,10 +239,17 @@ impl RoomsUi {
         self.groups.values().any(|group| group.is_sending() || waits(group))
     }
 
+    /// The link is back. What was written meanwhile is on its way.
+    pub fn link_back(&mut self) {
+        self.looks.link_back();
+        self.groups.values_mut().for_each(|group| group.fresh = false);
+    }
+
     /// The link was replaced. A read on the old one never answers.
     pub fn relink(&mut self) {
         self.ask_afresh();
         self.reads.relink();
+        self.looks.relink();
         for group in self.groups.values_mut() {
             group.older = None;
             group.fresh = false;
@@ -430,6 +441,7 @@ impl State {
         let rows = crew_rooms::parse_activity(value);
         let written = rows.iter().filter(|row| row.last_at > 0);
         self.crew_ui.rooms.reads.told(value);
+        self.crew_ui.rooms.looks.told(value);
         self.crew_ui.rooms.last_at = written.map(|row| (row.group_id.clone(), row.last_at)).collect();
         self.crew_ui.rooms.running = rows.into_iter().map(|row| (row.group_id, row.running)).collect();
         self.hand_offs_changed(value);
@@ -595,6 +607,7 @@ impl State {
         room.sending = Some(room.draft.text.clone());
         room.error = None;
         room.note = None;
+        self.crew_ui.rooms.looks.person_is_here();
         self.forget_group_not_sent(|group| group == id);
         self.send_with_files(id, text, mentions);
         true
@@ -655,6 +668,7 @@ impl State {
             RoomCall::DraftRead(group, seq) => self.group_draft_read(&group, seq, result),
             RoomCall::DraftWritten(group) => self.group_draft_written(&group, &result),
             RoomCall::Read { group, rev } => self.group_read_answered(&group, rev, result),
+            RoomCall::Seen { talk, rev, tries } => self.talk_seen_answered(&talk, rev, tries, &result),
             RoomCall::Send(group) => self.group_message_sent(&group, result),
             RoomCall::Taught(group) => self.group_taught(&group, result),
             RoomCall::File { group, staged, part } => self.group_part_sent(&group, &staged, part, result),

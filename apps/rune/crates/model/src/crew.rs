@@ -156,6 +156,9 @@ pub struct Record {
     /// The tabs of groups and of Crew's pages in Code's panes, by project.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub group_tabs: BTreeMap<String, Vec<GroupPlace>>,
+    /// Why the messenger did not work when Today's line about it was put away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub messenger_put_away: Option<String>,
 }
 
 /// Live Crew view state. Members and groups stay empty until the host lists them.
@@ -188,6 +191,8 @@ pub struct State {
     pub last_member: Option<String>,
     /// As in [`Record::group_tabs`].
     pub group_tabs: BTreeMap<String, Vec<GroupPlace>>,
+    /// As in [`Record::messenger_put_away`].
+    pub messenger_put_away: Option<String>,
     pub member_chat: MemberChat,
     pub open_attempt: u64,
     /// The host this device's place was last linked to.
@@ -218,6 +223,7 @@ impl Default for State {
             group_panel_closed: false,
             last_member: None,
             group_tabs: BTreeMap::new(),
+            messenger_put_away: None,
             member_chat: MemberChat::Idle,
             open_attempt: 0,
             host: None,
@@ -258,6 +264,7 @@ impl State {
             self.group_panel_closed = old.group_panel_closed;
             self.last_member = old.last_member;
             self.group_tabs = old.group_tabs;
+            self.messenger_put_away = old.messenger_put_away;
         }
         same_host
     }
@@ -280,6 +287,7 @@ impl State {
             group_panel_closed: self.group_panel_closed,
             last_member: self.last_member.clone(),
             group_tabs: self.group_tabs.clone(),
+            messenger_put_away: self.messenger_put_away.clone(),
         }
     }
 
@@ -300,6 +308,7 @@ impl State {
         self.group_panel_closed = record.group_panel_closed;
         self.last_member = record.last_member;
         self.group_tabs = record.group_tabs;
+        self.messenger_put_away = record.messenger_put_away;
         self.mode = record.mode;
         self.crew_page = record.crew_page;
         self.last_crew_page = self.crew_page.clone();

@@ -2,11 +2,12 @@
 //! what they think with. It draws fields; where they scroll is the page's or the sheet's to say.
 use crate::State;
 use model::automations::agents::{Picker, model_picker};
-use rune::{El, col, icon, row, text};
+use rune::{El, ScrollSpec, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::overlay::mobile_sheet::safe_area_bottom;
-use ui::overlay::{FieldMenu, Menu, MenuItem, Sheet, SheetSide};
+use ui::ThinBar as _;
+use ui::overlay::{FieldMenu, Menu, MenuItem, MobileSheet, Sheet, SheetSide};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input, Textarea};
 
@@ -35,7 +36,9 @@ pub(crate) fn close_editor(s: &mut State) {
     s.close(super::code_hire_page::START_MENU);
 }
 
-pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
+/// `phone` is the window on a phone.
+pub fn layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, layer: &mut Vec<El>) {
+    let touch = phone.is_some();
     if let Some(e) = &s.crew_ui.editor
         && let Some(id) = &e.id
     {
@@ -45,33 +48,62 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         } else {
             "Edit name and face".to_owned()
         };
-        let fields = if e.brain { brain_fields(s, t, phone) } else { who_fields(s, t, phone) };
-        let body = col().w_full().gap(16.0).children(fields).children(problems(s, t, phone));
-        let size = if phone { ButtonSize::Touch } else { ButtonSize::Sm };
-        let save = save_button(s, t, size);
-        Sheet::new("crew-hire", title)
-            .side(if phone { SheetSide::Bottom } else { SheetSide::Right })
-            .child(body)
-            .footer(
-                row()
+        let fields = if e.brain { brain_fields(s, t, touch) } else { who_fields(s, t, touch) };
+        let body = fields.into_iter().chain(problems(s, t, touch));
+        let close = |s: &mut State| {
+            if !s.crew_ui.editor.as_ref().is_some_and(|e| e.saving) {
+                close_editor(s);
+            }
+        };
+        match phone {
+            Some(window) => {
+                let form = col()
+                    .key("crew-edit-form")
                     .w_full()
-                    .gap(8.0)
-                    .justify_end()
-                    .pb(if phone { safe_area_bottom() } else { 0.0 })
-                    .child(cancel_button(s, t, ButtonVariant::Secondary, size))
-                    .child(if phone { save.grow(1.0) } else { save }),
-            )
-            .open(true)
-            .on_close(|s: &mut State| {
-                if !s.crew_ui.editor.as_ref().is_some_and(|e| e.saving) {
-                    close_editor(s);
-                }
-            })
-            .build(t, layer);
+                    .shrink()
+                    .min_h(0.0)
+                    .gap(16.0)
+                    .px(28.0)
+                    .pt(4.0)
+                    .pb(16.0)
+                    .scroll(ScrollSpec { stick_bottom: false })
+                    .children(body)
+                    .thin_bar(t);
+                // Under the form, not in it, as every sheet of Crew has it: the way out is its ✕.
+                let foot = row()
+                    .key("crew-edit-foot")
+                    .w_full()
+                    .px(28.0)
+                    .pt(12.0)
+                    .child(save_button(s, t, ButtonSize::Touch).grow(1.0));
+                let rule = el().h(0.5).w_full().fill(t.colors.border).a11y_hidden();
+                MobileSheet::new("crew-hire", title)
+                    .open(true)
+                    .fill()
+                    .close_button()
+                    .child(col().w_full().shrink().min_h(0.0).child(form).child(rule).child(foot))
+                    .on_close(close)
+                    .build(t, window, layer);
+            }
+            None => Sheet::new("crew-hire", title)
+                .side(SheetSide::Right)
+                .child(col().w_full().gap(16.0).children(body))
+                .footer(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .justify_end()
+                        .child(cancel_button(s, t, ButtonVariant::Secondary, ButtonSize::Sm))
+                        .child(save_button(s, t, ButtonSize::Sm)),
+                )
+                .open(true)
+                .on_close(close)
+                .build(t, layer),
+        }
     }
-    form_menus(s, t, phone, layer);
-    super::pause::dialog(s, t, phone, layer);
-    super::about::let_go_dialog(s, t, phone, layer);
+    form_menus(s, t, touch, layer);
+    super::pause::dialog(s, t, touch, layer);
+    super::about::let_go_dialog(s, t, touch, layer);
     // "Sign in" of the form and of Brain, over the sheet it may be pressed in.
     crate::settings_accounts_dialogs::dialogs(s, t, layer);
 }

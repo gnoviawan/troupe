@@ -46,6 +46,7 @@ use crate::acp::events::{self, AcpErrorDetail};
 use crate::acp::limit_runtime::is_notice_turn;
 use crate::acp::manager::{PromptAcceptHook, StartedPrompt};
 use crate::acp::{AcpManager, AgentId, SessionId};
+use crate::crew::from_phone::FromPhone;
 use crate::crew::remembered::Remembering;
 use crate::crew::rooms::{goes_on_with, news_for, news_of_cut_off, News};
 use crate::crew::skills::{typed, Answering};
@@ -233,6 +234,8 @@ pub(crate) struct HostPart {
     /// The user's own words, when the user wrote this turn. The origin alone
     /// says less: the host also writes some that count as a person's.
     pub said: Option<String>,
+    /// The user wrote it in a messenger on their phone.
+    pub from_phone: Option<FromPhone>,
 }
 
 /// Holds the session turn claim while the prompt runs.
@@ -528,6 +531,7 @@ async fn start_claimed_prompt(
         still_wanted,
         on_taken,
         said,
+        from_phone,
     } = part;
     let ephemeral = acp
         .is_ephemeral_session(&agent_id, session_id.clone())
@@ -540,6 +544,7 @@ async fn start_claimed_prompt(
             .await
             .map_err(PromptTurnError::Failed)?;
         let turn = turn_id.as_deref();
+        crate::crew::rooms::turn_begins(&session_id.0, turn, origin);
         crate::crew::picks::before_turn(acp, &agent_id, &session_id, turn, origin).await?;
         crate::crew::asking::before_turn(acp, &agent_id, &session_id, turn, origin)
             .await
@@ -580,7 +585,9 @@ async fn start_claimed_prompt(
                 let answering = crew.answers(&session_id.0, turn, cut_off, said.as_deref());
                 let remembering = crew.remembers(admitted.clone(), turn_id.clone(), earlier);
                 let remembering = remembering.await;
-                let telling = crew.tell(admitted, session, is_command(&content)).await;
+                let telling =
+                    crew.tell(admitted, session, is_command(&content), from_phone.as_ref());
+                let telling = telling.await;
                 (telling, remembering, Some(answering))
             }
         },
@@ -616,6 +623,16 @@ async fn start_claimed_prompt(
             content.push(ContentBlock::Text(TextContent::new(job)));
         }
     }
+    let begins = crate::crew::rooms::Starting::of(&session_id.0, turn_id.as_deref());
+    let begins = match begins {
+        Ok(begins) => begins,
+        Err(error) => {
+            if let Some(remembering) = remembering {
+                remembering.never_began();
+            }
+            return Err(PromptTurnError::Failed(error));
+        }
+    };
     starting.hand_over();
 
     // Durable `user_prompt`: sequenced + fanned out on the driver thread the
@@ -630,6 +647,9 @@ async fn start_claimed_prompt(
         });
         if let Some(sent_for) = sent_for {
             payload["origin"] = json!(sent_for);
+        }
+        if let Some(from) = from_phone {
+            payload["via"] = json!(from.kind.id());
         }
         if let Some(knows) = knows {
             payload["knows"] = json!(knows);
@@ -665,6 +685,9 @@ async fn start_claimed_prompt(
             return Err(PromptTurnError::Failed(error));
         }
     };
+    if let Some(begins) = begins {
+        begins.began();
+    }
     // A Stop that reached the driver just before the prompt ended nothing. The
     // claim is still held, so this is the turn it meant.
     if starting.is_stopped()

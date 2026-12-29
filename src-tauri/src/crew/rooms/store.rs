@@ -18,6 +18,7 @@ use rusqlite::types::Type;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use troupe_crew_words::talks::Talk;
 
 mod context;
 pub use context::{Asked, Missed, Read};
@@ -25,6 +26,7 @@ mod elsewhere;
 pub use elsewhere::{AskedBy, Did, Elsewhere, MAX_QUOTED};
 mod files;
 pub use files::{FileCopy, GroupFile, Waits};
+mod from_phone;
 mod groups;
 mod hand_offs;
 pub use hand_offs::Ask;
@@ -39,13 +41,15 @@ mod read_mark;
 pub use read_mark::ReadMark;
 mod take_back;
 pub use take_back::TakeBack;
+mod unseen;
+pub use unseen::{Seen, Told, Written};
 mod waits;
 mod works;
 pub use works::Works;
 
 use super::files::{RoomFile, RoomFiles};
 use super::model::{
-    chat_turn_id, Cause, End, Entry, Message, NewTurn, Target, Turn, TurnState, Wait,
+    chat_turn_id, Cause, End, Entry, Message, NewTurn, Target, Turn, TurnState, Via, Wait,
     MAX_REPLY_BYTES,
 };
 use crate::automation::model::wire_name;
@@ -228,6 +232,43 @@ ALTER TABLE entry ADD COLUMN work_id TEXT;
     r#"
 ALTER TABLE entry ADD COLUMN ran_on_json TEXT;
 "#,
+    // `via` is the messenger the person wrote a message in, `written_at` when.
+    r#"
+ALTER TABLE entry ADD COLUMN via TEXT;
+ALTER TABLE entry ADD COLUMN written_at INTEGER;
+"#,
+    // The talks with words from the messenger that nobody looked at in Troupe,
+    // `member:<id>` or `group:<id>`, and who has worked on them.
+    r#"
+CREATE TABLE unseen_talk (
+    talk TEXT PRIMARY KEY,
+    rev INTEGER NOT NULL
+);
+CREATE TABLE unseen_by (
+    member_id TEXT NOT NULL,
+    talk TEXT NOT NULL,
+    PRIMARY KEY (member_id, talk)
+);
+"#,
+    // Each message of it by itself, with the chat it stands in, and up to which
+    // `rev` a member was told those of a talk. No release had the two before.
+    r#"
+DROP TABLE unseen_talk;
+DROP TABLE unseen_by;
+CREATE TABLE unseen_words (
+    rev INTEGER PRIMARY KEY,
+    talk TEXT NOT NULL,
+    chat TEXT,
+    message TEXT NOT NULL
+);
+CREATE INDEX unseen_words_talk ON unseen_words (talk, rev);
+CREATE TABLE unseen_by (
+    member_id TEXT NOT NULL,
+    talk TEXT NOT NULL,
+    rev INTEGER NOT NULL,
+    PRIMARY KEY (member_id, talk)
+);
+"#,
 ];
 
 /// The `reason` of a turn that did not fail but began a new chat, see
@@ -295,6 +336,8 @@ pub struct Sent<'a> {
     /// The text only stands for the files.
     pub only_files: bool,
     pub command: Option<&'a str>,
+    /// Where it was written, if not in Troupe.
+    pub via: Option<Via<'a>>,
 }
 
 pub struct RoomStore {
@@ -342,6 +385,7 @@ impl RoomStore {
             files: &[],
             only_files: false,
             command,
+            via: None,
         };
         self.post_message(sent, targets, now)
     }
@@ -359,6 +403,7 @@ impl RoomStore {
             text,
             mentions,
             command,
+            via,
             ..
         } = sent;
         let db = self.db.lock();
@@ -372,8 +417,8 @@ impl RoomStore {
         let id = uuid::Uuid::new_v4().to_string();
         tx.execute(
             "INSERT INTO entry (id, rev, kind, group_id, request_id, text, mentions_json, created_at, command_id,
-                 posted_rev)
-             VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6, ?7, ?2)",
+                 posted_rev, via, written_at)
+             VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6, ?7, ?2, ?8, ?9)",
             params![
                 id,
                 next_rev(&tx)?,
@@ -381,11 +426,21 @@ impl RoomStore {
                 text,
                 Value::from(mentions.to_vec()).to_string(),
                 now,
-                command
+                command,
+                via.map(|via| via.messenger),
+                via.map(|via| via.written_at)
             ],
         )?;
         files::attach(&tx, group, &id, sent.files, sent.only_files)?;
         read_mark::wrote(&tx, group, &id)?;
+        if via.is_some() {
+            let words = Written {
+                talk: Talk::Group(group.to_string()),
+                chat: None,
+                message: id.clone(),
+            };
+            unseen::wrote(&tx, &words)?;
+        }
         let mut ids = vec![id.clone()];
         for target in targets {
             ids.push(insert_turn(
@@ -740,8 +795,9 @@ fn insert_turn(tx: &Transaction<'_>, turn: &NewTurn, now: i64) -> Result<String>
 /// Drops the oldest entries of a group, or of the hand-offs outside one, past
 /// the cap. What belongs to a request with a turn that is not over, with a job
 /// that is not, or with something that is still to be told, stays. A message
-/// goes with the last of its turns, which need it to be tried again, so a few
-/// entries more than the cap may be left.
+/// goes with the last of its turns, which need it to be tried again, and not
+/// before a person saw it when it came from their phone, so a few entries more
+/// than the cap may be left.
 fn prune(tx: &Transaction<'_>, group: Option<&str>) -> Result<()> {
     let held: i64 = tx.query_row(
         "SELECT COUNT(*) FROM entry WHERE group_id IS ?1",
@@ -774,7 +830,8 @@ fn prune(tx: &Transaction<'_>, group: Option<&str>) -> Result<()> {
              DELETE FROM entry WHERE seq IN (SELECT seq FROM old)
              AND NOT (kind = 'message' AND EXISTS (
                  SELECT 1 FROM entry AS turn WHERE turn.request_id = entry.id
-                 AND turn.kind = 'turn' AND turn.seq NOT IN (SELECT seq FROM old)))"
+                 AND turn.kind = 'turn' AND turn.seq NOT IN (SELECT seq FROM old)))
+             AND id NOT IN (SELECT message FROM unseen_words)"
         ),
         params![group, held - MAX_ENTRIES],
     )?;
@@ -845,6 +902,7 @@ fn read_entry(row: &Row<'_>) -> Result<Entry> {
             mentions: parse(row, "mentions_json")?.unwrap_or_default(),
             files: files::files_in(row)?,
             only_files: row.get("only_files")?,
+            via: row.get("via")?,
         }));
     }
     Ok(Entry::Turn(Box::new(read_turn_row(row)?)))

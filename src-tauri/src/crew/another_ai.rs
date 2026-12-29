@@ -277,9 +277,19 @@ impl CrewStore {
         self.finish(next)
     }
 
+    /// Whether the talk with `member` in its own chat has `chat` in it: it is
+    /// that chat, or one from before the member went on with another AI.
+    pub(super) fn shows_chat(&self, member: &str, chat: &str) -> bool {
+        let now = self
+            .state()
+            .member(member)
+            .and_then(|it| it.chat_id.clone());
+        now.is_some_and(|now| now == chat || self.chats_before(&now).iter().any(|it| it == chat))
+    }
+
     /// The personal chats the member of `chat` had before that one, the newest
     /// first. None when `chat` is not its personal chat now.
-    fn chats_before(&self, chat: &str) -> Vec<String> {
+    pub(super) fn chats_before(&self, chat: &str) -> Vec<String> {
         let state = self.state.lock();
         let is_its = |member: &&CrewMember| member.chat_id.as_deref() == Some(chat);
         let Some(member) = state.members.iter().find(is_its) else {

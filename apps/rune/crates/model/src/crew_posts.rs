@@ -196,6 +196,13 @@ fn own_id<'a>(id: &'a str, origin: Option<&'a SpliceOrigin>) -> &'a str {
     origin.map_or(id, |origin| &origin.original_id)
 }
 
+/// The id a message had when it was written, also when an earlier chat stands before this one.
+#[must_use]
+pub fn written_as(id: &str) -> String {
+    let origin = splice_origin(id);
+    own_id(id, origin.as_ref()).to_owned()
+}
+
 fn is_notice(id: &str) -> bool {
     ["turn:claude-limit-", "turn:codex-limit-", "turn:antigravity-limit-"].iter().any(|start| id.starts_with(start))
 }

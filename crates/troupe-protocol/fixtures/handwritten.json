@@ -4270,6 +4270,20 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_talk_seen",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_talk_seen",
+      "type": "crew_talk_seen",
+      "payload": {
+        "groupId": "launch",
+        "rev": 41
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_message_take_back",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_rooms.rs",
@@ -4338,6 +4352,44 @@
         "rounds": 10
       },
       "command_id": "cmd-crew_work_answer"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_messenger_connect",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/messenger.rs",
+    "frame": {
+      "id": "req-crew_messenger_connect",
+      "type": "crew_messenger_connect",
+      "payload": {
+        "kind": "telegram",
+        "key": "123456789:not-a-real-key-not-a-real-key-xxx"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_messenger_set",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/messenger.rs",
+    "frame": {
+      "id": "req-crew_messenger_set",
+      "type": "crew_messenger_set",
+      "payload": {
+        "tells": false
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_messenger_disconnect",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/messenger.rs",
+    "frame": {
+      "id": "req-crew_messenger_disconnect",
+      "type": "crew_messenger_disconnect",
+      "payload": {}
     }
   },
   {
@@ -4535,6 +4587,19 @@
       "payload": {
         "groupId": "launch",
         "readRev": 41
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_talk_seen",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_talk_seen",
+      "ok": true,
+      "payload": {
+        "seen": true
       }
     }
   },
@@ -4779,6 +4844,154 @@
             "createdAt": 1766966400000
           }
         }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_messenger_connect",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/messenger.rs",
+    "frame": {
+      "id": "req-crew_messenger_connect",
+      "ok": true,
+      "payload": {
+        "messenger": {
+          "rev": 1766966400000,
+          "state": "hello",
+          "kind": "telegram",
+          "contact": {
+            "name": "Kopi Arunika crew",
+            "username": "kopi_arunika_crew_bot"
+          },
+          "tells": true
+        },
+        "code": {
+          "link": "https://t.me/kopi_arunika_crew_bot?start=K7QM3XPD",
+          "typed": "K7QM3XPD",
+          "until": 1766967000000
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_messenger_connect.again",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/messenger.rs",
+    "frame": {
+      "id": "req-crew_messenger_connect",
+      "ok": true,
+      "payload": {
+        "messenger": {
+          "rev": 1766966460000,
+          "state": "on",
+          "kind": "telegram",
+          "contact": {
+            "name": "Kopi Arunika crew",
+            "username": "kopi_arunika_crew_bot"
+          },
+          "person": {
+            "name": "Dina",
+            "username": "dina_kopi"
+          },
+          "since": 1766966455000,
+          "tells": true
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_messenger_connect.key_refused",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/messenger.rs",
+    "frame": {
+      "id": "req-crew_messenger_connect",
+      "ok": false,
+      "err": {
+        "code": "CREW_MESSENGER_KEY_REFUSED",
+        "message": "Telegram does not know this key"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_messenger_set",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/messenger.rs",
+    "frame": {
+      "id": "req-crew_messenger_set",
+      "ok": true,
+      "payload": {
+        "messenger": {
+          "rev": 1766966500000,
+          "state": "on",
+          "kind": "telegram",
+          "contact": {
+            "name": "Kopi Arunika crew",
+            "username": "kopi_arunika_crew_bot"
+          },
+          "person": {
+            "name": "Dina",
+            "username": "dina_kopi"
+          },
+          "since": 1766966455000,
+          "tells": false
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_messenger_disconnect",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/messenger.rs",
+    "frame": {
+      "id": "req-crew_messenger_disconnect",
+      "ok": true,
+      "payload": {
+        "messenger": {
+          "rev": 1766966600000,
+          "state": "none",
+          "tells": true
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_messenger_disconnect.key_left",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/messenger.rs",
+    "frame": {
+      "id": "req-crew_messenger_disconnect",
+      "ok": true,
+      "payload": {
+        "messenger": {
+          "rev": 1766966600000,
+          "state": "none",
+          "tells": true
+        },
+        "keyLeft": true
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_messenger_disconnect.goes_on",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/messenger.rs",
+    "frame": {
+      "id": "req-crew_messenger_disconnect",
+      "ok": true,
+      "payload": {
+        "messenger": {
+          "rev": 1766966600000,
+          "state": "none",
+          "tells": true
+        },
+        "goesOn": true
       }
     }
   },
@@ -7098,6 +7311,71 @@
           }
         ],
         "removed": ["work-3"]
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.messenger.state",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/messenger.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "messenger",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 1
+      },
+      "reset": true,
+      "state": {
+        "messenger": {
+          "rev": 1766966460000,
+          "state": "on",
+          "kind": "telegram",
+          "contact": {
+            "name": "Kopi Arunika crew",
+            "username": "kopi_arunika_crew_bot"
+          },
+          "person": {
+            "name": "Dina",
+            "username": "dina_kopi"
+          },
+          "since": 1766966455000,
+          "tells": true
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.messenger.delta",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/messenger.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "messenger",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 2
+      },
+      "delta": {
+        "messenger": {
+          "rev": 1766970600000,
+          "state": "no_line",
+          "kind": "telegram",
+          "contact": {
+            "name": "Kopi Arunika crew",
+            "username": "kopi_arunika_crew_bot"
+          },
+          "person": {
+            "name": "Dina",
+            "username": "dina_kopi"
+          },
+          "since": 1766970000000,
+          "tells": true
+        }
       }
     }
   },

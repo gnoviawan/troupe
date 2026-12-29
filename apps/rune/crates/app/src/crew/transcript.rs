@@ -8,7 +8,7 @@ use super::talk::{self, COLUMN, Look, NameLine, Said, Step, Went};
 use super::talk_seen::Marks;
 use super::works_rounds::{self, Rounds};
 use crate::State;
-use model::acp::types::{Object, Role};
+use model::acp::types::{ChatMessage, Object, Role};
 use model::crew::CrewMemberView;
 use model::crew_posts::{self, Kind, Post};
 use rune::{El, col, el, icon, row, text};
@@ -74,7 +74,7 @@ pub fn view(
         .get(session)
         .map_or(&[][..], Vec::as_slice);
     let tools = super::skill_steps::in_chat(s, session, messages, tools);
-    // Tool calls are placed by their host timestamp, ahead of the next message.
+    // Tool calls stand ahead of the message that came after them.
     let mut next_tool = 0;
     let mut handed = super::transcript_hand_offs::HandedOff::of(s, t, member, session, phone);
     let mut told = super::remembered::Told::of(s, look, session, messages);
@@ -104,7 +104,7 @@ pub fn view(
         folded = folded.filter(|last| n <= *last).or_else(|| rounds.folds(n));
         let mut steps = Vec::new();
         while let Some(tool) = tools.get(next_tool) {
-            if tool_at(tool) > message.timestamp {
+            if came_after(tool, message) {
                 break;
             }
             steps.push(&**tool);
@@ -183,7 +183,10 @@ pub fn view(
             }
             words = post.body.to_owned();
         }
+        let via = model::crew_via::of(message);
+        let is_elsewhere = model::crew_via::is_elsewhere(message);
         if message.role == Role::User
+            && !is_elsewhere
             && message.blocks.iter().all(|b| b.get("text").is_some())
             && model::crew_intro::hired_marker(&words).is_some()
         {
@@ -195,14 +198,12 @@ pub fn view(
             }
             continue;
         }
-        let linked = model::crew_mentions::linked(&words, &crew);
-        let prose = ui::markdown::prose(
-            t,
-            &format!("md-{}", message.id),
-            &linked,
-            message.streaming,
-            &hooks.for_message(&message.id),
-        );
+        let prose = if is_elsewhere {
+            super::written::elsewhere(s, look, &words, &crew)
+        } else {
+            let linked = model::crew_mentions::linked(&words, &crew);
+            ui::markdown::prose(t, &format!("md-{}", message.id), &linked, message.streaming, &hooks.for_message(&message.id))
+        };
         let items = model::chat_media::attachments(&message.blocks);
         let media = ui::chat::attachments::media_blocks(
             t,
@@ -217,8 +218,9 @@ pub fn view(
         let copy = (can_copy && !phone).then(|| super::skill_press::beside(s, look, own, talk::copy(s, look, own)));
         if message.role == Role::User {
             let body = (media.is_none() || !words.trim().is_empty()).then(|| col().w_full().child(prose));
-            let written = talk::written(look, COLUMN, media, copy, body);
-            content = content.child(talk::held(look, written.key(key), own, false)).children(knows);
+            let written = talk::written(look, COLUMN, via, media, copy, body);
+            let written = super::unseen::message(s, talk::held(look, written.key(key), own, false), session, &message.id);
+            content = content.child(written).children(knows);
             continue;
         }
         let took = with.first().map(|first| (message.timestamp - tool_at(first)) as i64);
@@ -335,7 +337,7 @@ pub fn view(
     // Older messages that are read or did not come. That there are no more needs no word.
     let older = ui::chat::older_status::older_banner_kind(&s.session.chat.acp, session, false)
         .map(|kind| ui::chat::older_status::banner(t, kind, session, crate::chat_view::lenses().step));
-    el().key(format!("chat-transcript-{session}")).w_full().grow(1.0).min_h(0.0).child(list).children(older).children(jump)
+    super::unseen::stands(el(), session).key(format!("chat-transcript-{session}")).w_full().grow(1.0).min_h(0.0).child(list).children(older).children(jump)
 }
 
 impl State {
@@ -422,6 +424,15 @@ fn asked(
         None => col().w_full().pl(44.0).child(item.el),
     };
     row.key(format!("crew-approval-place-{}", item.id))
+}
+
+/// Whether a tool call came after a message, by the number each got as it arrived. Their times do not
+/// tell: a turn that arrives at once has one time, and what was loaded has those of another computer.
+pub(super) fn came_after(tool: &Object, message: &ChatMessage) -> bool {
+    match (tool.get("seq").and_then(serde_json::Value::as_f64), message.seq) {
+        (Some(call), Some(said)) => call > said,
+        _ => tool_at(tool) > message.timestamp,
+    }
 }
 
 /// A tool call's host timestamp.

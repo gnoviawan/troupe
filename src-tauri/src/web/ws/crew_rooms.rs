@@ -3,6 +3,8 @@
 //! stopping, repeating or continuing a turn. Changes reach watchers through
 //! the `groups` and `group:<id>` scopes of the `crew` watch.
 
+use troupe_crew_words::talks::{Talk, UnseenTalk};
+
 use super::*;
 use crate::crew::rooms::model::{Entry, RoomError, Turn, DEFAULT_PAGE, MAX_PAGE};
 use crate::crew::rooms::{RoomsEngine, Upload};
@@ -48,6 +50,14 @@ struct MarkReadPayload {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TalkSeenPayload {
+    member_id: Option<String>,
+    group_id: Option<String>,
+    rev: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StopPayload {
     turn_id: Option<String>,
     request_id: Option<String>,
@@ -86,7 +96,7 @@ fn no_crew(id: String) -> WsReply {
 }
 
 /// `crew_group_messages`, `crew_group_send`, `crew_group_mark_read`,
-/// `crew_message_take_back`, `crew_turn_stop`, `crew_turn_retry`,
+/// `crew_talk_seen`, `crew_message_take_back`, `crew_turn_stop`, `crew_turn_retry`,
 /// `crew_turn_continue` and `crew_handoffs`. What a command stored keeps its id, so a resend after a
 /// restart does nothing twice.
 pub(super) fn handle_crew_rooms(id: String, request: &WsRequest) -> WsReply {
@@ -102,6 +112,7 @@ pub(super) fn handle_crew_rooms(id: String, request: &WsRequest) -> WsReply {
         "crew_group_messages" => messages(&crew, &rooms, payload),
         "crew_group_send" => send(&rooms, payload, command),
         "crew_group_mark_read" => mark_read(&rooms, payload),
+        "crew_talk_seen" => talk_seen(&rooms, payload),
         "crew_message_take_back" => take_back(&rooms, payload),
         "crew_turn_stop" => stop(&rooms, payload),
         "crew_turn_retry" => parse(payload, "turnId")
@@ -195,12 +206,13 @@ fn hand_offs(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
 
 fn send(rooms: &RoomsEngine, payload: &Value, command: Option<&str>) -> Result<Value, RoomError> {
     let parsed: SendPayload = parse(payload, "groupId, text, mentions, files?")?;
-    let entries = rooms.send_with(
+    let entries = rooms.send_via(
         &parsed.group_id,
         &parsed.text,
         &parsed.mentions,
         &parsed.files,
         command,
+        None,
     )?;
     Ok(json!({ "entries": entries }))
 }
@@ -247,6 +259,18 @@ fn mark_read(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
     let parsed: MarkReadPayload = parse(payload, "groupId, rev")?;
     let read_rev = rooms.mark_read(&parsed.group_id, parsed.rev)?;
     Ok(json!({ "groupId": parsed.group_id, "readRev": read_rev }))
+}
+
+fn talk_seen(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
+    let what = "rev and one of memberId, groupId";
+    let parsed: TalkSeenPayload = parse(payload, what)?;
+    let talk = match (parsed.member_id, parsed.group_id) {
+        (Some(member), None) => Talk::Member(member),
+        (None, Some(group)) => Talk::Group(group),
+        _ => return Err(RoomError::Invalid(format!("send {what}"))),
+    };
+    let at = UnseenTalk::up_to(talk, parsed.rev);
+    Ok(json!({ "seen": rooms.talk_seen(&at)? }))
 }
 
 fn take_back(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
