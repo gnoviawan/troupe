@@ -5,7 +5,7 @@ use rune::{El, row, text};
 use troupe_protocol::ws::{CrewSkillOffer, CrewSkillOfferState};
 use ui::ButtonVariant;
 
-use super::super::skill_form::{Doing, Field};
+use super::super::skill_form::{Doing, Field, Of};
 use super::super::skill_words;
 use super::{Page, words_of};
 
@@ -35,6 +35,13 @@ impl Page<'_> {
         let words = if self.locked { "This address or number is not from you." } else { "This address or number is not from you. Check it before you keep it." };
         let out = || self.quiet(words).color(self.t.colors.warning).role("status").key(format!("{}-stranger", field.key()));
         self.sheet.strangers.stand_in(line).then(out)
+    }
+
+    /// The sheet says that one has to be switched off before this suggestion can be kept.
+    pub(super) fn full(&self) -> bool {
+        let Of::Offer(id) = &self.sheet.of else { return false };
+        let offer = self.s.crew_ui.skills.list.offer(&self.m.id, id);
+        offer.is_some_and(|offer| skill_words::cannot_keep(self.s, &self.m.id, offer))
     }
 
     /// The buttons under the suggestion `id`. `keep` is made of the label it has while nothing is asked.

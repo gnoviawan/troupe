@@ -472,6 +472,8 @@ impl State {
     pub(super) fn save_skill_sheet(&mut self) -> Option<String> {
         let sheet = self.shown_skill_sheet().filter(|sheet| !sheet.busy() && !sheet.unread() && sheet.newer.is_none())?;
         let (id, name, offered) = (sheet.id, self.crew_name(&sheet.member), matches!(sheet.of, Of::Offer(_)));
+        let offer = if let Of::Offer(id) = &sheet.of { self.crew_ui.skills.list.offer(&sheet.member, id) } else { None };
+        let full = offer.is_some_and(|offer| super::skill_words::cannot_keep(self, &sheet.member, offer));
         if matches!(sheet.of, Of::Skill(_)) && !sheet.filled() {
             self.close_skill_sheet();
             return None;
@@ -481,7 +483,10 @@ impl State {
             return Some(field.key());
         }
         if offered {
-            self.answer_skill_offer(true);
+            // The sheet says what has to be done first.
+            if !full {
+                self.answer_skill_offer(true);
+            }
             return None;
         }
         self.ask_sheet("crew_skill_write", Doing::Save, |sheet| {

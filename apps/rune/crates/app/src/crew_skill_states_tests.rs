@@ -223,6 +223,27 @@ fn with_20_on_a_new_skill_is_refused_before_it_is_written() {
     assert!(says(&runtime_with(s, (1440.0, 6000.0)), "Bima has no room for another skill. Delete one first."));
 }
 
+/// The sheet says "Switch one off before you keep it.", and its button does not say otherwise.
+#[test]
+fn a_new_skill_cannot_be_kept_while_20_are_on() {
+    const FIRST: &str = "Bima follows 20 skills already. Switch one off before you keep it.";
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(crew::skill_sheet_offer_full_scene, size);
+        assert!(says(&rt, FIRST) && disabled(&rt, "crew-skill-keep") && !disabled(&rt, "crew-skill-refuse"));
+        tap(&mut rt, "crew-skill-keep");
+        write(&mut rt, "crew-skill-name", "s");
+        rt.key(KeyEvent { key: Key::Enter, mods: Mods { ctrl: true, ..Mods::default() } });
+        rt.frame(0.2);
+        assert!(calls(&rt.state, "crew_skill_answer").is_empty());
+
+        let new = new_offer("offer-3", "u1", &json!({"why": "tooManyOn"}));
+        update(&mut rt, |s| s.crew_skills_watched(&frame(&shelves(19), &[new])));
+        assert!(!says(&rt, FIRST) && !disabled(&rt, "crew-skill-keep"));
+        tap(&mut rt, "crew-skill-keep");
+        assert_eq!(calls(&rt.state, "crew_skill_answer").len(), 1);
+    }
+}
+
 /// The switches are under the sheet, so it has to be closed before one can be moved.
 #[test]
 fn words_that_found_no_room_wait_until_there_is_some() {

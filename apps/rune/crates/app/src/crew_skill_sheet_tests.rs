@@ -183,6 +183,9 @@ fn a_row_opens_its_skill_and_reads_it() {
 fn the_sheet_says_whose_a_line_is_and_where_the_skill_comes_from() {
     let rt = drawn(crew::skill_sheet_scene, DESKTOP);
     assert!(says(&rt, "You") && says(&rt, "Bima never changes a line marked You without asking."));
+    // A small remark, as quiet as the number over it.
+    let you = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("you")).and_then(|e| e.text_style).expect("the mark");
+    assert!(you.weight < 500.0, "{}", you.weight);
     assert!(tells(&rt, "From your chat") && tells(&rt, "Used 4 times, last on"));
     assert!(says(&rt, "Because you wrote: “the total has to be on top”"));
 }

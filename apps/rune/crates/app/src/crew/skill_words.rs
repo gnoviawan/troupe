@@ -60,8 +60,7 @@ pub(super) fn why_asked(s: &State, member: &str, offer: &CrewSkillOffer) -> Vec<
         CrewSkillWhy::OwnIdea | CrewSkillWhy::PrivateGroup | CrewSkillWhy::TooManyOn | CrewSkillWhy::NewAddress | CrewSkillWhy::Unknown => None,
     };
     // Whatever the reason was then, a new one cannot be kept while so many are on.
-    let full = offer.skill_id.is_none() && follows_enough(s, member);
-    let full = full.then(|| format!("{name} follows {MAX_ON} skills already. Switch one off before you keep it."));
+    let full = cannot_keep(s, member, offer).then(|| format!("{name} follows {MAX_ON} skills already. Switch one off before you keep it."));
     let own = own.then(|| format!("It is {name}'s own idea."));
     counts_where(s, member, offer).into_iter().chain(own).chain(why).chain(full).collect()
 }
@@ -110,6 +109,11 @@ pub(super) fn only_there(s: &State, offer: &CrewSkillOffer) -> Option<String> {
 /// Whether a teammate follows as many skills as is possible at a time.
 pub(super) fn follows_enough(s: &State, member: &str) -> bool {
     s.crew_ui.skills.list.list(member).iter().filter(|skill| skill.on).count() >= MAX_ON
+}
+
+/// A new skill cannot be kept while so many are on.
+pub(super) fn cannot_keep(s: &State, member: &str, offer: &CrewSkillOffer) -> bool {
+    offer.skill_id.is_none() && follows_enough(s, member)
 }
 
 /// Why a teammate can get no new skill now, as the host would say it.

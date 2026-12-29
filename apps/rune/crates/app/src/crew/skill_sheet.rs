@@ -561,7 +561,7 @@ impl Page<'_> {
         let line = row().w_full().gap(8.0).items_center();
         let save_label = if sheet.doing == Some(Doing::Save) { "Saving\u{2026}" } else { "Save" };
         let primary = |key: &str, label: &str| {
-            let busy = sheet.busy() || sheet.unread();
+            let busy = sheet.busy() || sheet.unread() || self.full();
             let out = button(self.t, key, label, ButtonVariant::Default, busy, self.touch);
             let out = if self.touch { out.grow(1.0) } else { out };
             if busy { out } else { out.on_press(|s: &mut State, tx: &mut Tx| save(s, tx)) }
@@ -626,7 +626,7 @@ fn words_of(touch: bool) -> rune::TextStyle {
 /// What stands left of a line: its number, and "You" where the words are the person's.
 fn lead(t: &'static Tokens, touch: bool, number: Option<usize>, mine: bool) -> El {
     let number = number.map(|n| quiet(t, touch, (n + 1).to_string()).a11y_hidden());
-    let mine = mine.then(|| text("You").key("you").font(super::apps_view::words(touch, 500.0)).color(t.colors.secondary_foreground));
+    let mine = mine.then(|| quiet(t, touch, "You").key("you"));
     let width = lead_width(touch);
     col().shrink_by(0.0).w(width).min_w(width).items_start().children(number).children(mine)
 }
