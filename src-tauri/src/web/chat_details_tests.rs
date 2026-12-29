@@ -695,14 +695,19 @@ fn a_command_with_a_character_that_does_not_show_is_cut() {
         '\u{1b}',
         '\u{7f}',
         '\u{85}',
+        '\u{a0}',
         '\u{ad}',
         '\u{34f}',
+        '\u{2009}',
         '\u{200b}',
         '\u{200d}',
         '\u{200f}',
         '\u{2028}',
         '\u{202e}',
+        '\u{202f}',
         '\u{2066}',
+        '\u{2800}',
+        '\u{3000}',
         '\u{3164}',
         '\u{feff}',
         '\u{e0041}',
@@ -711,6 +716,9 @@ fn a_command_with_a_character_that_does_not_show_is_cut() {
         let said = asked_to_run(json!({ "command": command }));
         assert_eq!(said, (command, true), "{hidden:?}");
     }
+    // The text loses it at the end, and a shell would run another file.
+    let said = asked_to_run(json!({ "command": "sh check.sh\u{a0}" }));
+    assert_eq!(said, ("sh check.sh".to_string(), true));
 }
 
 /// `cut` speaks for permissions: a question or a form is answered in the chat.

@@ -712,11 +712,11 @@ fn only_a_command(input: &Value, folder: Option<&str>) -> bool {
         })
 }
 
-/// Whether `command` holds a character that does not show, or turns the
-/// direction of the text: it can then read as another command.
+/// Whether `command` holds a character that does not show, looks like a plain
+/// space, or turns the direction of the text: it can then read as another command.
 fn hides(command: &str) -> bool {
     static HIDDEN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}&&[^\n\t]]")
+        Regex::new(r"[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u{2800}&&[^ \n\t]]")
             .expect("static regex")
     });
     HIDDEN.is_match(command)
