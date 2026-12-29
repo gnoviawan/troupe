@@ -278,7 +278,7 @@ fn in_group(group: &CrewGroup, rest: &str, crew: &CrewState) -> Whom {
     }
     let members: Vec<&CrewMember> = members_of(group, crew).collect();
     let mut asked: Vec<String> = Vec::new();
-    let mut rest = rest;
+    let mut rest = after_and(rest);
     while let Some(found) = find(rest, members.iter().map(|member| member.name.as_str())) {
         let [at] = found.at.as_slice() else {
             let same = found.at.iter().map(|at| members[*at]);
