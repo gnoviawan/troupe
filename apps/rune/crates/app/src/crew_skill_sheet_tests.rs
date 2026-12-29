@@ -375,3 +375,19 @@ fn a_finger_finds_every_button_and_nothing_runs_out_of_a_narrow_phone() {
         assert!(x >= 0.0 && x + w <= width && h >= 44.0);
     }
 }
+
+/// What is wrong, in the foot, and what stands under a line.
+#[test]
+fn a_long_line_of_the_sheet_wraps_on_a_narrow_phone() {
+    for width in [320.0, 390.0] {
+        for (scene, key) in [
+            (crew::skill_sheet_offer_scene as fn(&mut State), "crew-skill-strange"),
+            (crew::skill_sheet_failed_scene, "crew-skill-fault"),
+        ] {
+            let rt = drawn(scene, (width, 844.0));
+            let [x, _, w, h] = rect(&rt, key);
+            assert!(x >= 0.0 && x + w <= width - 16.0, "{key} ends at {} of {width}", x + w);
+            assert!(width > 320.0 || h >= 36.0, "{key} has more than one line");
+        }
+    }
+}

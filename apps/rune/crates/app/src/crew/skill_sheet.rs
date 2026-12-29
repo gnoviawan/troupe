@@ -328,7 +328,7 @@ impl Page<'_> {
                 .w_full()
                 .gap(4.0)
                 .child(line)
-                .children(under.into_iter().chain(strange).map(|words| row().w_full().pl(LEAD).child(words.min_w(0.0))))
+                .children(under.into_iter().chain(strange).map(|words| row().w_full().pl(LEAD).child(words.w_full())))
         });
         let rows: Vec<El> = rows.collect();
         let many = self.sheet.too_many(part).map(|why| error(self.t, &why, self.touch));
@@ -446,7 +446,7 @@ impl Page<'_> {
         }
         let deleted = sheet.deleted.then(|| note(self.t, "This skill was deleted meanwhile. Save adds it again.", self.touch));
         let fault = sheet.fault.as_ref().map(|fault| {
-            let why = error(self.t, &fault.words, self.touch).key("crew-skill-fault").grow(1.0).min_w(0.0);
+            let why = error(self.t, &fault.words, self.touch).key("crew-skill-fault").grow(1.0).shrink().min_w(0.0);
             let open = fault.open.clone().map(|id| {
                 let member = sheet.member.clone();
                 self.button("crew-skill-open-other", "Open it", ButtonVariant::Secondary, move |s| s.open_skill(&member, &id))
