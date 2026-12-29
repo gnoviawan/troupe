@@ -2,10 +2,13 @@
 # Starts the isolated troupe-server fixture and the real Rune desktop app,
 # then drives the Crew journey through RUNE_DRIVE_SOCK. After it, a second
 # server and app start clean and drive Crew's first run, and a third pair
-# drives a teammate that goes on until it is done and learns skills. A failure
-# in any fails the script. The caller normally runs this under xvfb-run. Usage:
+# drives a teammate that goes on until it is done and learns skills. A fourth
+# pair drives one that sends mails and money, where a wrong address is seen
+# before it goes out. A fifth pair, with a stand-in for the messenger, drives a
+# person who writes with the crew from the phone. A failure in any fails the
+# script. The caller normally runs this under xvfb-run. Usage:
 #   apps/rune/e2e/run-crew-e2e.sh <troupe-server-bin> <troupe-rune-bin> <out-dir>
-# E2E_JOURNEY=crew, first-run or until-done drives only that one.
+# E2E_JOURNEY=crew, first-run, until-done, check or phone drives only that one.
 set -uo pipefail
 
 SERVER_BIN=${1:?troupe-server binary path required}
@@ -15,7 +18,7 @@ REPO_ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 PORT=${E2E_PORT:-8288}
 JOURNEY=${E2E_JOURNEY:-all}
 case "$JOURNEY" in
-  all | crew | first-run | until-done) ;;
+  all | crew | first-run | until-done | check | phone) ;;
   *)
     echo "unknown E2E_JOURNEY: $JOURNEY" >&2
     exit 2
@@ -37,6 +40,7 @@ fi
 
 fixture_pid=
 app_pid=
+messenger_pid=
 app_env=()
 status=1
 
@@ -61,13 +65,15 @@ stop_all() {
   stop_app
   stop "$fixture_pid"
   fixture_pid=
+  stop "$messenger_pid"
+  messenger_pid=
 }
 
 keep_logs() {
   mkdir -p "$OUT/app-logs"
   if [[ -d "$OUT/app-data/logs" ]]; then cp -a "$OUT/app-data/logs/." "$OUT/app-logs/" 2>/dev/null || true; fi
   local name
-  for name in first-run until-done; do
+  for name in first-run until-done check phone; do
     if [[ -d "$OUT/$name/app-data/logs" ]]; then
       mkdir -p "$OUT/app-logs/$name"
       cp -a "$OUT/$name/app-data/logs/." "$OUT/app-logs/$name/" 2>/dev/null || true
@@ -173,6 +179,50 @@ drive_until_done() {
     node "$REPO_ROOT/apps/rune/e2e/drive-crew-until-done.mjs" "$dir/driver.sock" "$OUT"
 }
 
+# A teammate with a mail app and a bank app: what goes to a wrong address, or to
+# another account, is seen before it goes out. Two AIs are there, one that asks
+# for a tool as Claude does and one that asks as Codex does.
+drive_check() {
+  local dir="$OUT/check" port=$((PORT + 3))
+  rm -f "$OUT/check-summary.md"
+  export E2E_SECOND_AGENT=1
+  start_fixture "$dir/server" "$port" "$OUT/check-fixture.log" 0 || return 1
+  # What the apps really send ends up in this folder.
+  mkdir -p "$dir/sent"
+  E2E_PORT="$port" bun "$REPO_ROOT/apps/rune/e2e/check-apps.ts" "$dir/sent" || return 1
+  start_app "$dir/app-data" "$port" "$dir/driver.sock" "$OUT/check-app-stdout.log"
+  env "${app_env[@]}" E2E_APP_PID="$app_pid" E2E_SENT="$dir/sent" \
+    node "$REPO_ROOT/apps/rune/e2e/drive-crew-check.mjs" "$dir/driver.sock" "$OUT"
+}
+
+# A person who writes with the crew from the messenger on the phone. The server
+# asks the stand-in, never the real messenger: only a debug build reads the
+# variable, and only an address on this computer is taken.
+drive_phone() {
+  local dir="$OUT/phone" port=$((PORT + 4)) messenger_port=$((PORT + 104))
+  rm -f "$OUT/phone-summary.md" "$dir/messenger-ready"
+  mkdir -p "$dir/sent"
+  FAKE_MESSENGER_PORT="$messenger_port" \
+    bun "$REPO_ROOT/apps/rune/e2e/fake-messenger.ts" "$dir/messenger-ready" >"$OUT/phone-messenger.log" 2>&1 &
+  messenger_pid=$!
+  for _ in $(seq 1 60); do
+    [[ -f "$dir/messenger-ready" ]] && break
+    sleep 0.25
+  done
+  if [[ ! -f "$dir/messenger-ready" ]]; then
+    echo "the stand-in for the messenger did not become ready" >&2
+    cat "$OUT/phone-messenger.log" >&2 || true
+    return 1
+  fi
+  export TROUPE_TELEGRAM_STAND_IN="http://127.0.0.1:${messenger_port}"
+  start_fixture "$dir/server" "$port" "$OUT/phone-fixture.log" 0 || return 1
+  E2E_PORT="$port" bun "$REPO_ROOT/apps/rune/e2e/check-apps.ts" "$dir/sent" || return 1
+  start_app "$dir/app-data" "$port" "$dir/driver.sock" "$OUT/phone-app-stdout.log"
+  env "${app_env[@]}" E2E_APP_PID="$app_pid" E2E_SENT="$dir/sent" \
+    E2E_SERVER_DIR="$dir/server" E2E_FIXTURE_PID="$fixture_pid" E2E_MESSENGER_PORT="$messenger_port" \
+    node "$REPO_ROOT/apps/rune/e2e/drive-crew-phone.mjs" "$dir/driver.sock" "$OUT"
+}
+
 # journey <name> <function>: drives it on a clean start, unless another one was asked for.
 failed=0
 journey() {
@@ -188,4 +238,6 @@ journey() {
 journey crew drive_crew
 journey first-run drive_first_run
 journey until-done drive_until_done
+journey check drive_check
+journey phone drive_phone
 status=$failed

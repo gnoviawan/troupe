@@ -833,6 +833,9 @@ jobs:
           file target/release/troupe-server
           file target/release/troupe-server | grep -F "$ELF_MACHINE"
 
+      - name: Assert the server has no stand-in for the messenger
+        run: scripts/check-release-has-no-stand-in.sh src-tauri/target/release/troupe-server
+
       - name: Split off the debug symbols
         run: node scripts/telemetry/collect-symbols.mjs native src-tauri/target/release/troupe-server
 
