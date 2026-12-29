@@ -144,21 +144,26 @@ struct Place {
 struct Places {
     talks: BTreeMap<String, [f32; 4]>,
     messages: BTreeMap<(String, String), Place>,
+    /// From where to where the last view was in sight.
+    sight: Cell<[f32; 2]>,
 }
 
 impl Places {
-    /// Whether the parts of a message are in view.
+    /// Whether the parts of a message are in view: in its talk, and where that is in sight.
     fn in_view(&self, talk: &str, id: &str) -> [bool; PARTS] {
         let at = self.messages.get(&(talk.to_owned(), id.to_owned()));
         let row = at.and_then(|at| Some((at.row?, at.words)));
         let Some((&[_, top, _, height], ([_, y, _, high], words))) = self.talks.get(talk).zip(row) else { return [false; PARTS] };
+        let [from, to] = self.sight.get();
+        let (top, bottom) = (top.max(from), (top + height).min(to));
+        let height = bottom - top;
         if height < END {
             return [false; PARTS];
         }
         let words = words.map_or(y, |[_, words, ..]| words);
         let end = high.min(END).min(height - TOP);
         [(y, high.min(LINE)), (words, (y + high - words).min(LINE)), (y + high - end, end)]
-            .map(|(at, high)| at >= top - SLACK && at + high <= top + height + SLACK)
+            .map(|(at, high)| at >= top - SLACK && at + high <= bottom + SLACK)
     }
 }
 
@@ -179,8 +184,6 @@ pub(crate) struct Looks {
     is_told: bool,
     places: Places,
     goes: Option<Goes>,
-    /// From where to where the last view was in sight.
-    sight: Cell<[f32; 2]>,
 }
 
 impl Looks {
@@ -246,19 +249,13 @@ impl Looks {
     }
 
     /// The first message of `talk` that nobody saw in this window.
-    pub(super) fn first(&self, talk: &Talk) -> Option<&str> {
+    fn first(&self, talk: &Talk) -> Option<&str> {
         let mut messages = self.talks.get(talk)?.messages.iter();
         messages.find(|(_, read)| !read.is_done()).map(|(id, _)| id.as_str())
     }
 
     fn has(&self, id: &str) -> bool {
         self.talks.values().flat_map(|unseen| &unseen.messages).any(|(other, _)| other == id)
-    }
-
-    /// Whether all of the talk named `talk` is in sight. One with nothing in it has no place.
-    fn is_in_sight(&self, talk: &str) -> bool {
-        let [from, to] = self.sight.get();
-        self.places.talks.get(talk).is_none_or(|[_, top, _, height]| *top >= from - SLACK && top + height <= to + SLACK)
     }
 }
 
@@ -329,13 +326,27 @@ pub(crate) fn notes_sight(s: &State, cx: &Cx<State>) {
     let [_, y, _, height] = cx.visible_viewport();
     let sight = [cx.window_height() - height, y + height];
     let looks = &s.crew_ui.rooms.looks;
-    if looks.sight.replace(sight) != sight
+    if looks.places.sight.replace(sight) != sight
         && !looks.is_empty()
         && let Some(wake) = &s.waker
     {
         // The last poll was before this view.
         wake();
     }
+}
+
+/// Whether two fingers made the page larger than the window. A browser tells that only to those who
+/// ask, so [`notes_sight`] does not know it.
+#[cfg(target_arch = "wasm32")]
+fn is_zoomed() -> bool {
+    let get = |of: &wasm_bindgen::JsValue, name: &str| js_sys::Reflect::get(of, &wasm_bindgen::JsValue::from_str(name)).ok();
+    let scale = get(&js_sys::global(), "visualViewport").and_then(|view| get(&view, "scale"));
+    scale.and_then(|scale| scale.as_f64()).is_some_and(|scale| scale > 1.01)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_zoomed() -> bool {
+    false
 }
 
 impl State {
@@ -346,7 +357,7 @@ impl State {
     }
 
     /// Whether `talk` is on screen, with what was said in it.
-    pub(super) fn talk_on_screen(&self, talk: &Talk) -> bool {
+    fn talk_on_screen(&self, talk: &Talk) -> bool {
         match talk {
             Talk::Group(id) => self.group_talk_on_screen(id),
             Talk::Member(_) => self.chat_of_talk(talk).is_some_and(|chat| self.session.chat.loaded.contains(&chat) && self.viewing().contains(&chat)),
@@ -354,7 +365,7 @@ impl State {
     }
 
     /// Whether `talk` can be opened: its teammate or group is there.
-    pub(super) fn talk_opens(&self, talk: &Talk) -> bool {
+    fn talk_opens(&self, talk: &Talk) -> bool {
         match talk {
             Talk::Group(id) => self.group_named(id).is_some(),
             Talk::Member(id) => self.crew.members.iter().any(|m| m.id == *id),
@@ -376,12 +387,19 @@ impl State {
         }
     }
 
-    /// Whether `talk` is in front of who is here, all of it, with nothing over it. A chat's own
-    /// window does not note what is over it.
+    /// Whether `talk` is in front of who is here, with nothing over it. A chat's own window does not
+    /// note what is over it.
     fn talk_in_front(&self, talk: &Talk) -> bool {
         let is_covered = self.session.strips.overlay_drawn.get() || matches!(self.route, Route::ThreadWindow(_));
-        let name = self.name_of_talk(talk).filter(|_| self.window_watched() && !is_covered && self.talk_on_screen(talk));
-        name.is_some_and(|name| self.crew_ui.rooms.looks.is_in_sight(&name))
+        self.window_watched() && !is_covered && !is_zoomed() && self.talk_on_screen(talk)
+    }
+
+    /// Whether **Read it** leads to something: one of the messages was not in view, and a look at it
+    /// counts in this window.
+    pub(super) fn has_unseen_to_read(&self, talk: &Talk) -> bool {
+        let looks = &self.crew_ui.rooms.looks;
+        let is_left = looks.is_unseen(talk) && (!self.talk_on_screen(talk) || looks.first(talk).is_some());
+        is_left && self.talk_opens(talk) && !matches!(self.route, Route::ThreadWindow(_))
     }
 
     /// The id that the message has in `talk`, when it is here.

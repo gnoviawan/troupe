@@ -96,9 +96,8 @@ pub(super) fn shape(s: &State, r: &ApprovalRequest) -> String {
         // The call shows who gets it, which the ledger does not have.
         s.crew_call(id).is_some(),
         s.crew_ui.approvals.changed(id).is_some(),
-        r.unseen.as_ref().is_some_and(|talk| s.talk_on_screen(talk)),
         r.unseen.as_ref().is_some_and(|talk| s.crew_ui.rooms.looks.is_unseen(talk)),
-        r.unseen.as_ref().is_some_and(|talk| s.crew_ui.rooms.looks.first(talk).is_some()),
+        r.unseen.as_ref().is_some_and(|talk| s.has_unseen_to_read(talk)),
     ];
     let files = (picture::stands_for(s, r), r.changed_after_yes.is_some());
     format!("{id} {parts:?} {} {} {files:?}", r.findings.len(), s.crew_queue(r, false).count())

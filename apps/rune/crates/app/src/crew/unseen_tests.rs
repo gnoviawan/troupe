@@ -9,7 +9,7 @@ use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsWatchName;
 
-use super::{AGAIN, END, GONE, LINE, LOOKED, Place, Places, TOP};
+use super::{AGAIN, END, GONE, LINE, LOOKED, Place, Places, TOP, Talk};
 use crate::crew_rooms_tests::{at_end, rect, rest, says, scene, update, update_in_place};
 use crate::crew_routines_tests::{answer, calls};
 use crate::tests::{present, runtime_with, tap_settled};
@@ -525,35 +525,34 @@ fn the_beginning_and_the_end_have_a_line_of_the_words() {
 /// A browser moves the page up when the keyboard of a phone comes, and the top of a talk goes out of
 /// the window. The bar that a tablet has there instead covers nothing of it.
 #[test]
-fn nobody_looks_at_a_talk_while_the_keyboard_is_up() {
+fn what_a_keyboard_may_hide_was_not_seen() {
     let size = PHONES[0];
-    for (of, talk) in [(crew::group_unread_scene as fn(&mut State), in_group as fn(i64) -> Value), (crew::simple_scene, in_mias)] {
-        let mut rt = live(of, size);
-        rt.set_keyboard_inset(336.0);
+    // The last one stands low, and the tenth where it is in sight however far the page was moved.
+    for (keyboard, id, is_seen) in [(0.0, "m-20", true), (40.0, "m-20", true), (336.0, "m-20", false), (336.0, "m-10", true)] {
+        let mut rt = group_with(1, 20, 0, size);
+        rt.set_keyboard_inset(keyboard);
         rest(&mut rt);
-        assert!(!rt.core().app_handles_keyboard(), "it still does");
-        hears(&mut rt, &[talk(7)]);
+        assert!(!rt.core().app_handles_keyboard(), "the browser still moves the page");
+        if id == "m-10" {
+            let top = rt.state.crew_ui.rooms.looks.places.talks[&crew_rooms::scope(GROUP)][1];
+            reads_at(&mut rt, id, 350.0 - top);
+        }
+        hears(&mut rt, &[with(in_group(20), &[id])]);
         presses(&mut rt, size);
         stands_open(&mut rt, 1.0);
-        stands_open(&mut rt, 10.0);
-        assert_eq!(told(&rt), [] as [Value; 0]);
-        for (now, rev, keyboard) in [(20.0, 7, 0.0), (30.0, 8, 40.0)] {
-            rt.set_keyboard_inset(keyboard);
-            rest(&mut rt);
-            hears(&mut rt, &[talk(rev)]);
-            presses(&mut rt, size);
-            stands_open(&mut rt, now);
-            assert_eq!(told(&rt).last(), Some(&talk(rev)), "{keyboard}");
-        }
+        assert_eq!(told(&rt).len(), usize::from(is_seen), "{id} under {keyboard}");
     }
 }
 
 #[test]
 fn a_chats_own_window_does_not_say_that_somebody_looked() {
+    let leo = Talk::Member("leo".into());
     let mut rt = live(crew::simple_scene, DESKTOP);
-    hears(&mut rt, &[in_mias(7)]);
+    hears(&mut rt, &[in_mias(7), json!({"memberId": "leo", "rev": 7})]);
     presses(&mut rt, DESKTOP);
+    assert!(rt.state.has_unseen_to_read(&leo));
     rt.state.route = Route::ThreadWindow("crew-mia".into());
+    assert!(!rt.state.has_unseen_to_read(&leo), "nor has it a way to them");
     stands_open(&mut rt, 1.0);
     assert_eq!(told(&rt), [] as [Value; 0]);
     rt.state.route = Route::default();
@@ -565,13 +564,14 @@ fn a_chats_own_window_does_not_say_that_somebody_looked() {
 /// where it begins and how high it is.
 #[test]
 fn the_beginning_the_words_and_the_end_are_in_view_or_not() {
-    let sees = |high: f32, row: [f32; 2], words: Option<[f32; 2]>| {
+    let sees_in = |sight: [f32; 2], high: f32, row: [f32; 2], words: Option<[f32; 2]>| {
         let place = |[y, high]: [f32; 2]| [0.0, y, 390.0, high];
-        let mut places = Places::default();
+        let mut places = Places { sight: sight.into(), ..Places::default() };
         places.talks.insert("talk".into(), place([100.0, high]));
         places.messages.insert(("talk".into(), "m".into()), Place { row: Some(place(row)), words: words.map(place) });
         places.in_view("talk", "m")
     };
+    let sees = |high: f32, row: [f32; 2], words: Option<[f32; 2]>| sees_in([0.0, 844.0], high, row, words);
     // One line, and one line under a photo.
     assert_eq!(sees(600.0, [400.0, 60.0], None), [true; 3]);
     assert_eq!(sees(600.0, [300.0, 240.0], Some([476.0, 40.0])), [true; 3]);
@@ -585,6 +585,13 @@ fn the_beginning_the_words_and_the_end_are_in_view_or_not() {
     // A low talk has room for a line at the end of a long text, and a lower one has not.
     assert_eq!(sees(120.0, [-1880.0, 2100.0], None), [false, false, true]);
     assert_eq!(sees(END - 1.0, [120.0, 40.0], None), [false; 3]);
+    // Under the keyboard of a phone, over what the page can have been moved by, and between them.
+    let sees = |row: [f32; 2]| sees_in([336.0, 508.0], 600.0, row, None);
+    assert_eq!(sees([500.0, 60.0]), [false; 3]);
+    assert_eq!(sees([300.0, 60.0]), [false; 3]);
+    assert_eq!(sees([400.0, 60.0]), [true; 3]);
+    assert_eq!(sees([340.0, 400.0]), [true, true, false]);
+    assert_eq!(sees_in([336.0, 336.0 + END - 1.0], 600.0, [340.0, 40.0], None), [false; 3]);
 }
 
 /// The last message from the phone, in each place that shows one: a photo with eighty lines under it.

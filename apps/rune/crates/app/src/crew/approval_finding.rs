@@ -148,14 +148,11 @@ pub(super) fn command_note(t: &Tokens, r: &ApprovalRequest, words: &Words, phone
 /// Telegram. The way there, unless all of it was in front of them in this very talk.
 pub(super) fn unseen_note(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> Option<El> {
     let talk = r.unseen.clone().filter(|_| r.is_pending())?;
-    let (id, looks) = (&r.request_id, &s.crew_ui.rooms.looks);
-    let is_unseen = looks.is_unseen(&talk);
-    let says = if is_unseen { asks_because_unseen } else { asked_because_unseen };
+    let id = &r.request_id;
+    let says = if s.crew_ui.rooms.looks.is_unseen(&talk) { asks_because_unseen } else { asked_because_unseen };
     let says = says(&s.crew_approval_name(r));
     let says = over_buttons(says, phone).color(t.colors.muted_foreground).wrap().key(format!("crew-approval-unread-{id}"));
-    let is_left = is_unseen && (!s.talk_on_screen(&talk) || looks.first(&talk).is_some());
-    let opens = is_left && s.talk_opens(&talk);
-    let read = opens.then(|| {
+    let read = s.has_unseen_to_read(&talk).then(|| {
         let read = Button::new("Read it").variant(ButtonVariant::Outline).size(if phone { ButtonSize::Touch } else { ButtonSize::Xs });
         let read = read.build(t).key(format!("crew-approval-read-{id}"));
         row().child(read.on_press(move |s: &mut State| s.read_unseen(&talk)))
