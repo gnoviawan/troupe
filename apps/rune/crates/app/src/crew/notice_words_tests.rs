@@ -107,6 +107,17 @@ fn a_failed_turn_says_so_and_only_a_teammates_does() {
     }
     assert_eq!(both(|s| ends(s, "cancelled")), [Told::new(), Told::new()], "the person stopped it");
 
+    // The person looks at his chat, and leaves it later.
+    let mut s = asked();
+    s.open_crew_member("bima");
+    s.crew.member_chat = MemberChat::Open { member_id: "bima".into(), chat_id: CHAT.into() };
+    s.notify_tick(0.5, true);
+    fails(&mut s, "error", None);
+    s.notify_tick(1.0, true);
+    s.open_crew_page(CrewPage::Schedule);
+    s.notify_tick(2.0, true);
+    assert!(told(&s).is_empty(), "it was seen");
+
     // Once, and the next answer is told by its words again.
     let mut s = asked();
     fails(&mut s, "error", None);
@@ -270,4 +281,14 @@ fn a_job_of_a_group_that_keeps_to_itself_is_told_without_its_name() {
         s.crew_works_watched(&json!({ "works": [done] }), true);
         assert_eq!(told(&s), one("Bima in Shop team", words));
     }
+
+    // Nobody knows any more how a group was that is gone.
+    let mut s = State::default();
+    group_until_hand_offs_scene(&mut s);
+    s.crew.groups.clear();
+    s.push.hide_content = false;
+    s.open_crew_page(CrewPage::Schedule);
+    let done = crate::crew::works_group_scenes::of_group(&json!({ "rev": 40, "state": "ended", "why": "done" }));
+    s.crew_works_watched(&json!({ "works": [done] }), true);
+    assert_eq!(told(&s), one("Bima", "Bima finished a job."));
 }
