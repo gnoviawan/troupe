@@ -264,7 +264,15 @@ mod own_rules;
 mod page;
 pub(crate) mod page_swap;
 pub(crate) mod palette_rows;
+mod phone;
 mod phone_lists;
+mod phone_scenes;
+pub use phone_scenes::{
+    phone_blocked_scene, phone_disconnect_scene, phone_elsewhere_scene, phone_hello_scene, phone_key_refused_scene, phone_no_line_scene,
+    phone_not_allowed_scene, phone_on_light_scene, phone_on_scene, phone_steps_scene, phone_turned_off_scene, today_phone_broken_scene,
+};
+mod phone_steps;
+mod phone_view;
 pub(crate) mod pause;
 mod paused_strip;
 mod pausing;

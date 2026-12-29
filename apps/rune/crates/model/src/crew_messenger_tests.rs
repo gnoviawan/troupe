@@ -45,6 +45,7 @@ fn each_state_that_does_not_work_says_what_to_do() {
     assert_eq!(broken(&now("elsewhere"), None).as_deref(), Some("Another computer uses this contact."));
     let nobody = CrewMessenger { person: None, ..now("elsewhere") };
     assert!(broken(&nobody, None).is_some_and(|words| words.ends_with("make a new one for this computer.")));
+    assert!(needs_key(&nobody) && !needs_key(&now("elsewhere")) && !needs_key(&now("blocked")));
     for state in ["refused", "blocked", "no_key", "turned_off", "a_newer_word"] {
         assert!(broken(&now(state), None).is_some(), "{state}");
     }

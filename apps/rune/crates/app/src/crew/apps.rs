@@ -30,6 +30,8 @@ pub(crate) enum SettingsPage {
     Approvals,
     Apps,
     Initiative,
+    /// Writing with the crew from a messenger.
+    Phone,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -172,6 +174,18 @@ impl State {
         self.crew_apps_left();
         self.crew_apps.page = SettingsPage::Initiative;
         self.open_crew_page(CrewPage::Settings);
+    }
+
+    /// Writing with the crew from a phone.
+    pub(crate) fn open_crew_phone(&mut self) {
+        self.leave_code_for_settings();
+        self.crew_apps_left();
+        self.crew_apps.page = SettingsPage::Phone;
+        self.open_crew_page(CrewPage::Settings);
+        // The page has a QR code that opens Troupe on a phone, when this computer can be reached there.
+        if self.troupe_connect.model.host_status.is_none() && self.troupe_connect.oauth_poll.is_none() {
+            self.troupe_connect_refresh();
+        }
     }
 
     /// The page is no longer the one Settings shows. A grant on its way still finishes, and an

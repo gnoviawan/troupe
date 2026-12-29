@@ -68,10 +68,11 @@ pub fn contact(messenger: &CrewMessenger) -> String {
     }
 }
 
-/// Whether nothing goes on without a new key.
+/// Whether a key is what the person needs next. Of a contact that went to another computer before
+/// anybody said hello, a new one for this computer is as good.
 #[must_use]
-pub fn needs_key(state: Is) -> bool {
-    matches!(state, Is::None | Is::Refused | Is::NoKey)
+pub fn needs_key(now: &CrewMessenger) -> bool {
+    matches!(now.state, Is::None | Is::Refused | Is::NoKey) || now.state == Is::Elsewhere && now.person.is_none()
 }
 
 /// What the page says of a connection that does not work. `since` is the time of day the line went.
