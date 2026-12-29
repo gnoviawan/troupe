@@ -15,6 +15,7 @@ import dev.usetroupe.android.core.data.domain.switchValues
 import dev.usetroupe.android.core.data.session.LaunchPicks
 import dev.usetroupe.android.core.data.session.ModelUse
 import dev.usetroupe.android.core.data.session.ModelUsesStore
+import dev.usetroupe.android.core.model.ConfigOptionCategory
 import dev.usetroupe.android.core.model.SessionConfigOption
 import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.ModelListState
@@ -46,12 +47,13 @@ internal fun launchControls(agent: String?, ran: SessionControls?, catalog: Agen
     // model comes from a session that named none: the last chat, which was on this one, knows better.
     val options = catalog?.settings?.get(model.orEmpty())?.takeIf { it.at > 0 }?.options ?: last ?: catalog?.settingsOf(model)?.options
     val wanted = model?.let(set).orEmpty()
+    val level = picks.effort?.takeIf { picks.modelId == null || picks.modelId == model }?.let(::JsonPrimitive)
     return SessionControls(
         models = from.models?.let { it.copy(currentModelId = model ?: it.currentModelId) },
         modes = from.modes?.let { it.copy(currentModeId = mode ?: it.currentModeId) },
         configOptions = listOfNotNull(from.modelOption?.let { if (model == null) it else it.copy(currentValue = JsonPrimitive(model)) }) +
             options.orEmpty().map { option ->
-                option.on(wanted[option.id]) ?: option.on(last?.firstOrNull { it.id == option.id }?.currentValue as? JsonPrimitive) ?: option
+                option.on(wanted[option.id] ?: level?.takeIf { option.category == ConfigOptionCategory.ThoughtLevel }) ?: option.on(last?.firstOrNull { it.id == option.id }?.currentValue as? JsonPrimitive) ?: option
             },
         settingsUnknown = model != null && options == null,
     )

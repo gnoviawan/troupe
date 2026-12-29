@@ -250,7 +250,7 @@ class LauncherViewModel(
 
     /**
      * The new chats on their way, by [ChatStart.id]. One that failed leaves, with its draft back in
-     * the launcher; one that started stays until the next one does, so its screen can find its chat.
+     * the launcher; one that started stays for a while ([finished]), so its screen can find its chat.
      */
     val starts: StateFlow<Map<String, ChatStart>> = _starts.asStateFlow()
 
@@ -565,18 +565,20 @@ class LauncherViewModel(
             is LauncherEvent.NameNewWorktree -> local.update { it.copy(place = it.place.copy(typedBranch = event.text, createId = WorktreeApi.newCommandId(), picked = true)) }
             is LauncherEvent.Picker -> when (val e = event.event) {
                 is ModelPickerEvent.PickAgent -> {
+                    if (local.value.agentKey != e.agentId) agentTurn++
                     local.update { it.copy(agentKey = e.agentId, agentPicked = true, picks = null, error = null) }
                     askIfUnknown(justPicked = true)
                     AccountProvider.forConfig(e.agentId)?.let(::loadAccounts)
                 }
                 is ModelPickerEvent.SelectModel -> {
-                    pick(current) { it.copy(modelId = e.modelId) }
+                    pick(current) { it.copy(modelId = e.modelId, effort = it.effort?.takeIf { _ -> it.modelId == e.modelId }) }
                     askIfUnknown()
                 }
                 is ModelPickerEvent.PickRecent -> {
                     val (agent, model, _, effort) = e.pick
                     val level = modelUses.uses.value.settingsWith(sessions.workspace.value?.hostId.orEmpty(), agent, model, effort?.name)
-                    local.update { it.copy(agentKey = agent, agentPicked = true, picks = it.picksOn(agent).copy(modelId = model), set = it.set + ((agent to model) to level), error = null) }
+                    if (local.value.agentKey != agent) agentTurn++
+                    local.update { it.copy(agentKey = agent, agentPicked = true, picks = it.picksOn(agent).copy(modelId = model, effort = null), set = it.set + ((agent to model) to level), error = null) }
                     askIfUnknown()
                     AccountProvider.forConfig(agent)?.let(::loadAccounts)
                 }
@@ -663,12 +665,15 @@ class LauncherViewModel(
         local.update { it.copy(place = it.place.copy(place = place, picked = true), error = null) }
     }
 
+    /** Goes up with each other agent that is picked: one that is picked again has to stay for its own moment. */
+    private var agentTurn = 0
+
     /**
      * Has the picked agent say what it offers, and what the picked model can be set to, when the phone does
      * not know or has not heard it for a while ([STALE_MS]). What it knows shows meanwhile. It starts the
      * agent, so only a pick or a look at the models does it. It needs a project's folder, and a phone that
      * may start agents. An agent that was [justPicked] starts only when it stays picked for a moment
-     * ([PICK_SETTLES_MS]): who taps through the agents does not start them all.
+     * ([PICK_SETTLES_MS]) and the sheet it was picked on is still open: who taps through the agents does not start them all.
      */
     private fun askIfUnknown(justPicked: Boolean = false) {
         val ws = sessions.workspace.value ?: return
@@ -676,6 +681,8 @@ class LauncherViewModel(
         val project = local.value.projectId?.let { id -> ws.projects.value.projects.firstOrNull { it.id.value == id } }?.takeIf { it.path != null } ?: return
         if (!canChange(ws)) return
         val modelPicked = local.value.picksOn(entry.configId).modelId
+        val turn = agentTurn
+        val onSheet = local.value.pickerOpen
         fun stillPicked() = local.value.let {
             agentOf(dataOf(ws), it.ask)?.configId == entry.configId && it.projectId == project.id.value && it.picksOn(entry.configId).modelId == modelPicked
         }
@@ -691,7 +698,10 @@ class LauncherViewModel(
             // Something else can be picked and asked by now, and this question would end that one.
             if (!stillPicked() || heard != null && clock() - heard.at < STALE_MS) return@launch
             val answer = asks.ask(key) {
-                if (justPicked) delay(PICK_SETTLES_MS)
+                if (justPicked) {
+                    delay(PICK_SETTLES_MS)
+                    if (turn != agentTurn || onSheet && !local.value.pickerOpen) return@ask null
+                }
                 if (stillPicked()) ws.askAgent(project, entry, model) else null
             }
             // Now that the models are here, the one picked for the last chat can be another than the agent starts on.
@@ -767,23 +777,28 @@ class LauncherViewModel(
             )
             when (result) {
                 is NewChatResult.Started -> {
-                    _starts.update { all -> all.filterValues { it.startedAs == null } + (start.id to placed.copy(startedAs = result.chatId, refused = result.refused)) }
+                    _starts.update { it.finished(placed.copy(startedAs = result.chatId, refused = result.refused)) }
                     connectors?.started(ws, entry.name, result.connectors)
                     // Not what was shown at the tap: an agent can refuse a level. But when no answer came, the reader still likes that one.
                     val runsOn = result.runsOn?.takeIf { it.currentModelId != null && result.refused?.byAgent != false } ?: controls
                     val use = runsOn.use(ws.hostId, entry.configId, ws.agentCatalogs.value[entry.configId])
-                    val had = if (use == null) picks.settings else picks.settings + (use.modelId to use.settings)
+                    val ran = use?.let { mapOf(it.modelId to it.settings) }.orEmpty()
+                    // A level that an older app saved could not be sent while nobody knew the option it is of.
+                    val effort = picks.effort?.takeIf { controls.settingsUnknown }
                     if (use != null) {
                         result.refused?.let { modelUses.drop(it, ws.hostId, entry.configId, use.modelId) }
                         modelUses.used(use)
                         // It is remembered now, and a later chat can change what it is.
                         val key = entry.configId to use.modelId
                         local.update {
+                            if (it.hostId != ws.hostId) return@update it
                             val here = it.projectId == l.projectId && it.picks?.agentId == entry.configId
-                            it.copy(set = if (it.set[key] == l.set[key]) it.set - key else it.set, picks = if (here) it.picks?.copy(settings = had) else it.picks)
+                            it.copy(set = if (it.set[key] == l.set[key]) it.set - key else it.set, picks = if (here) it.picks?.let { now -> now.copy(settings = now.settings + ran, effort = effort) } else it.picks)
                         }
                     }
-                    lastPicks.save(ws.hostId, l.projectId, picks.copy(settings = had).withoutRisk(listOf(entry)))
+                    // Another chat of this project can have started since the tap.
+                    val latest = lastPicks.last(ws.hostId, l.projectId)?.takeIf { it.agentId == entry.configId }?.settings.orEmpty()
+                    lastPicks.save(ws.hostId, l.projectId, picks.copy(settings = picks.settings + latest + ran, effort = effort).withoutRisk(listOf(entry)))
                 }
                 is NewChatResult.Failed -> {
                     // The worktree is there now, so Retry runs in it and does not make a second one.

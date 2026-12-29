@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.data.domain.RefusedSetting
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.session.InMemoryLaunchPicksStore
 import dev.usetroupe.android.core.data.session.InMemoryModelUsesStore
+import dev.usetroupe.android.core.data.session.LaunchPicks
 import dev.usetroupe.android.core.data.session.ModelUse
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ConfigOptionCategory
@@ -242,6 +243,88 @@ class ModelSettingsViewModelTest {
         advanceTimeBy(LauncherViewModel.PICK_SETTLES_MS + 1)
         assertEquals(listOf(third.configId to null), ws.asked)
         assertEquals("Opus 5.6. Low. Third", pillDescription(vm.state.value.picker))
+    }
+
+    @Test
+    fun anAgentPickedAgainHasToStayForItsOwnMoment() = runTest(main.dispatcher) {
+        val third = Fixtures.gemini.copy(id = "third", configId = "acp-registry:third", name = "Third")
+        ws.agentEntries.value = listOf(Fixtures.claude, Fixtures.gemini, third)
+        val vm = launcher()
+        for (tap in listOf(Fixtures.gemini, third, Fixtures.gemini)) {
+            on(vm, ModelPickerEvent.PickAgent(tap.configId))
+            advanceTimeBy(100)
+        }
+        advanceTimeBy(50)
+        assertTrue("350 ms after the first tap, 150 after the last one", ws.asked.isEmpty())
+        advanceTimeBy(LauncherViewModel.PICK_SETTLES_MS)
+        assertEquals(listOf(Fixtures.gemini.configId to null), ws.asked)
+    }
+
+    @Test
+    fun aSheetThatClosesRightAfterATapStartsNoAgent() = runTest(main.dispatcher) {
+        ws.agentEntries.value = listOf(Fixtures.claude, Fixtures.gemini)
+        ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(on("swe"), now))
+        ws.askResult = AskResult.Offered(on("opus"))
+        val vm = launcher()
+        on(vm, ModelPickerEvent.Open, ModelPickerEvent.PickAgent(Fixtures.gemini.configId), ModelPickerEvent.Close)
+        advanceTimeBy(LauncherViewModel.PICK_SETTLES_MS + 1)
+        assertTrue(ws.asked.isEmpty())
+
+        on(vm, ModelPickerEvent.Open)
+        assertEquals(listOf(Fixtures.gemini.configId to null), ws.asked)
+        assertEquals("Opus 5.6. Low. Gemini CLI", pillDescription(vm.state.value.picker))
+    }
+
+    @Test
+    fun twoChatsThatStartTogetherBothKeepWhatTheyRanWith() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("swe")
+        ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(on("swe"), now).learned("opus", byModel.getValue("opus"), now))
+        val vm = launcher()
+        val started = CompletableDeferred<Unit>()
+        ws.agentStart = { started.await() }
+        on(vm, ModelPickerEvent.SetOption("effort", "max"))
+        send(vm)
+        on(vm, ModelPickerEvent.SelectModel("opus"))
+        send(vm)
+        started.complete(Unit)
+        runCurrent()
+
+        assertEquals(setOf("swe", "opus"), lastPicks.last(ws.hostId, "p-web")?.settings?.keys)
+        assertEquals("each is still taken over by its page", 2, vm.starts.value.values.count { it.startedAs != null })
+    }
+
+    @Test
+    fun aChatThatStartsOnAnotherComputerLeavesThePicksOfThisOne() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("swe")
+        val sessions = FakeSessions(ws)
+        val vm = launcher(sessions)
+        val started = CompletableDeferred<Unit>()
+        ws.agentStart = { started.await() }
+        on(vm, ModelPickerEvent.SetOption("effort", "max"))
+        send(vm)
+
+        val other = FakeWorkspace(hostId = "host-b").apply { historyControls["c1"] = on("swe") }
+        lastPicks.save(other.hostId, "p-web", LaunchPicks(agent, modelId = "swe", settings = mapOf("swe" to mapOf("effort" to JsonPrimitive("high")))))
+        sessions.workspace.value = other
+        runCurrent()
+        assertEquals("High", vm.state.value.picker.effortLabel)
+        started.complete(Unit)
+        runCurrent()
+
+        assertEquals("High", vm.state.value.picker.effortLabel)
+        assertEquals(JsonPrimitive("max"), lastPicks.last(ws.hostId, "p-web")?.settings?.get("swe")?.get("effort"))
+    }
+
+    @Test
+    fun theLevelAnOlderAppSavedGoesWithItsModelUntilAChatRan() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("opus")
+        ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(on("opus"), now).learned("swe", byModel.getValue("swe"), now))
+        lastPicks.save(ws.hostId, "p-web", LaunchPicks(agent, modelId = "swe", effort = "high"))
+        val vm = launcher()
+        assertEquals("SWE-2 High. High. Claude Code", pillDescription(vm.state.value.picker))
+        send(vm)
+        assertEquals("swe" to effort("effort" to "high"), ws.newChatPicks.single())
+        assertEquals(LaunchPicks(agent, modelId = "swe", settings = mapOf("swe" to mapOf("effort" to JsonPrimitive("high")))), lastPicks.last(ws.hostId, "p-web"))
     }
 
     @Test
@@ -574,5 +657,20 @@ class ModelSettingsViewModelTest {
         val picker = chat().composer.value.picker
         assertEquals(ModelSettings.Unknown(), picker.settings)
         assertNull(picker.effortLabel)
+    }
+
+    @Test
+    fun anOldChatThatOnlyKeptItsModelsAsksForTheSettingsWhenItsSheetOpens() = runTest(main.dispatcher) {
+        ws.liveControls["c2"] = MutableStateFlow(on("opus", settings = false).copy(settingsUnknown = true))
+        assertEquals("Low", on(chat(), ModelPickerEvent.Open).effortLabel)
+        assertEquals(listOf(agent to "opus"), ws.asked)
+    }
+
+    @Test
+    fun aRunningAgentThatOnlyListsModelsHasNothingToSet() = runTest(main.dispatcher) {
+        ws.live("c2")
+        ws.liveControls["c2"] = MutableStateFlow(on("opus", settings = false).copy(settingsUnknown = true))
+        assertEquals(ModelSettings.None, on(chat(), ModelPickerEvent.Open).settings)
+        assertTrue(ws.asked.isEmpty())
     }
 }

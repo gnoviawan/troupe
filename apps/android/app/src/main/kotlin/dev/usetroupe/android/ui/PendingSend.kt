@@ -110,6 +110,12 @@ data class ChatStart(
     }
 }
 
+private const val KEPT_STARTS = 8
+
+/** [start] has its chat. The last ones before it stay as well: when several end at the same time, each still has to be taken over. */
+fun Map<String, ChatStart>.finished(start: ChatStart): Map<String, ChatStart> =
+    this - filterValues { it.startedAs != null }.keys.toList().dropLast(KEPT_STARTS - 1) + (start.id to start)
+
 /** The start that [chatId] is, or came from. */
 fun Map<String, ChatStart>.startOf(chatId: String): ChatStart? = this[chatId] ?: values.firstOrNull { it.startedAs?.value == chatId }
 
