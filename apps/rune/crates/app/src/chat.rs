@@ -192,12 +192,12 @@ fn action(kind: WsEventType) -> Option<&'static str> {
 }
 
 /// The model event for one delivered session event, with the event's seq where the action
-/// takes one (`commands_update` takes a log point).
-pub fn to_event(event: &WsEvent) -> Option<Result<Event, serde_json::Error>> {
+/// takes one. `commands_update` takes a log point: a seq only compares within one `log_epoch`.
+pub fn to_event(event: &WsEvent, log_epoch: Option<&str>) -> Option<Result<Event, serde_json::Error>> {
     let name = action(event.kind)?;
     let seq = event.seq as f64;
     let args = match event.kind {
-        WsEventType::CommandsUpdate => json!([event.payload, { "logEpoch": null, "seq": event.seq }]),
+        WsEventType::CommandsUpdate => json!([event.payload, { "logEpoch": log_epoch, "seq": event.seq }]),
         WsEventType::UserPrompt
         | WsEventType::UserSteer
         | WsEventType::MessageChunk
@@ -490,7 +490,7 @@ impl State {
 
     pub(crate) fn apply_chat_event(&mut self, event: WsEvent) {
         let Some(session) = event.sid.as_deref() else { return };
-        match to_event(&event) {
+        match to_event(&event, self.session.chat.follows.log_epoch(session)) {
             Some(Ok(e)) => {
                 self.session.chat.motion.note();
                 // Only these carry a plan (ACP `plan`, plan tools); a streamed chunk can't.
