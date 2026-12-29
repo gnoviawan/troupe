@@ -98,21 +98,20 @@ fn auth_retriable_errors_match_the_typescript_classifier() {
     assert!(wrong.is_empty(), "misclassified with a code: {wrong:?}");
 }
 
-#[test]
-fn queued_prompt_auth_failure_defers_toast_until_sign_in_ends() {
+struct Counter(u32);
+
+impl crate::Ids for Counter {
+    fn next_id(&mut self) -> String {
+        self.0 += 1;
+        format!("id{}", self.0)
+    }
+}
+
+fn start_queued_prompt_auth_retry() -> (super::State, Counter, super::Effect) {
     use serde_json::json;
 
     use super::prompt::{DispatchOutcome, PromptSettled};
     use super::{Effect, Env, Event, State, step};
-    use crate::Ids;
-
-    struct Counter(u32);
-    impl Ids for Counter {
-        fn next_id(&mut self) -> String {
-            self.0 += 1;
-            format!("id{}", self.0)
-        }
-    }
 
     let mut value = serde_json::to_value(State::default()).expect("default state");
     value["agents"] = json!({
@@ -167,32 +166,75 @@ fn queued_prompt_auth_failure_defers_toast_until_sign_in_ends() {
         }),
         &mut env,
     );
-    let flight = fail_fx
-        .iter()
-        .find_map(|effect| match effect {
-            Effect::Authenticate { flight, .. } => Some(*flight),
-            _ => None,
-        })
-        .expect("sign-in started");
     assert!(
         !fail_fx
             .iter()
             .any(|effect| matches!(effect, Effect::Toast { .. })),
         "toast must wait until sign-in ends: {fail_fx:?}"
     );
+    let auth_effect = fail_fx
+        .into_iter()
+        .find(|effect| matches!(effect, Effect::Authenticate { .. }))
+        .expect("sign-in started");
+    (state, ids, auth_effect)
+}
 
-    let mut settle_fx = Vec::new();
-    state.settle_auth_retries(flight, Ok(true), &mut settle_fx);
-    assert!(
-        settle_fx.iter().any(|effect| matches!(
+fn has_queued_auth_toast(effects: &[super::Effect]) -> bool {
+    effects.iter().any(|effect| {
+        matches!(
             effect,
-            Effect::Toast {
+            super::Effect::Toast {
                 level,
                 message,
                 detail: None,
             } if level == "error"
                 && message == "Failed to send queued message: Error: ACP_AUTH_REQUIRED: sign in"
-        )),
-        "toast must be emitted when sign-in ends: {settle_fx:?}"
+        )
+    })
+}
+
+#[test]
+fn queued_prompt_auth_failure_defers_toast_until_sign_in_succeeds() {
+    use serde_json::json;
+
+    use super::{Env, Event, step};
+
+    let (mut state, mut ids, auth_effect) = start_queued_prompt_auth_retry();
+    let mut env = Env {
+        now: 1_000.0,
+        ids: &mut ids,
+        server_history: true,
+    };
+
+    let settle_fx = step(
+        &mut state,
+        Event::AgentCommandDone(auth_effect, json!({})),
+        &mut env,
+    );
+    assert!(
+        has_queued_auth_toast(&settle_fx),
+        "toast must be emitted when sign-in succeeds: {settle_fx:?}"
+    );
+}
+
+#[test]
+fn queued_prompt_auth_failure_defers_toast_until_sign_in_fails() {
+    use super::{Env, Event, step};
+
+    let (mut state, mut ids, auth_effect) = start_queued_prompt_auth_retry();
+    let mut env = Env {
+        now: 1_000.0,
+        ids: &mut ids,
+        server_history: true,
+    };
+
+    let settle_fx = step(
+        &mut state,
+        Event::AgentCommandFailed(auth_effect, "sign-in cancelled".into(), None),
+        &mut env,
+    );
+    assert!(
+        has_queued_auth_toast(&settle_fx),
+        "toast must be emitted when sign-in fails: {settle_fx:?}"
     );
 }
