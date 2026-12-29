@@ -328,6 +328,9 @@ async function savedRule() {
       await clickKey(`crew-approval-rule-switch-${id}`)
       await sleep(500)
       const shot = await snapSettled('without-asking')
+      // On a slow machine the colour of the switch needs some frames.
+      await sleep(4_000)
+      const later = await snapSettled('without-asking-later')
       await allow(id)
       await wasSent('mail', before + 1, [`"to":"${RIGHT}"`, 'Toraja'])
       await poll('that it is out', { contains: 'The order for 2 kg of Toraja is out.' }, 20_000)
@@ -335,7 +338,7 @@ async function savedRule() {
       await wasSent('mail', before + 2, [`"to":"${RIGHT}"`, 'Kintamani'])
       await poll('that it is out', { contains: 'The order for 3 kg of Kintamani is out.' }, 20_000)
       if (await countElements({ keyPrefix: SEND })) throw new Error('it asked in spite of the rule')
-      return `${shot}, ${await snapStill('went-without-asking')}`
+      return `${shot}, ${later}, ${await snapStill('went-without-asking')}`
     }
   )
 

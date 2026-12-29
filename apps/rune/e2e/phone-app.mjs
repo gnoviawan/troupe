@@ -211,6 +211,7 @@ export const SEND = 'crew-approval-send-'
 export const REJECT = 'crew-approval-reject-'
 
 export async function refuseAll() {
+  await toCrew()
   await clickKey('crew-nav-Today')
   for (let n = 0; n < 5; n += 1) {
     if (!(await appears({ keyPrefix: REJECT }, 2_000))) return
