@@ -1,0 +1,138 @@
+//! "Use a skill" in every message box: it writes words that the person can change, and sends nothing.
+
+use model::crew_skills::Status;
+use rune::{Runtime, Tx};
+
+use crate::composer::Host;
+use crate::crew::skills_to_use;
+use crate::crew_groups_tests::{live, says, update};
+use crate::tests::{present, runtime_with, tap, tap_settled};
+use crate::{State, crew};
+
+const DESKTOP: (f32, f32) = (1440.0, 900.0);
+const PHONE: (f32, f32) = (390.0, 844.0);
+const BOX: &str = "composer-chat-crew-bima";
+const GROUP: &str = "crew-group-box-shop-team";
+const ASKS: &str = "Use your skill \"Monthly invoices\". ";
+
+/// The scene as it is before "+" is pressed, with what Bima and Mia know.
+fn drawn(scene: fn(&mut State), size: (f32, f32)) -> Runtime<State> {
+    let mut s = live(scene);
+    skills_to_use(&mut s);
+    runtime_with(s, size)
+}
+
+fn bimas() -> Host {
+    Host::Chat("crew-bima".into())
+}
+
+fn written(rt: &Runtime<State>) -> &str {
+    rt.state.draft(&bimas()).map_or("", |draft| &draft.edit.text)
+}
+
+/// The group's message as Send would send it.
+fn message(rt: &Runtime<State>) -> (String, Vec<String>) {
+    let group = rt.state.crew.groups.iter().find(|group| group.id == "shop-team").expect("Shop team");
+    rt.state.group_message(group)
+}
+
+fn label(rt: &Runtime<State>, key: &str) -> String {
+    let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key));
+    found.and_then(|e| e.label).unwrap_or_else(|| panic!("no name on {key}"))
+}
+
+#[test]
+fn a_pick_writes_the_words_into_a_teammates_box_and_sends_nothing() {
+    let mut rt = drawn(crew::chat_learned_scene, DESKTOP);
+    tap_settled(&mut rt, &format!("{BOX}-add"));
+    assert!(says(&rt, "Add files or photos") && says(&rt, "Use a skill") && !says(&rt, "Packing list for wholesale orders"));
+    tap_settled(&mut rt, &format!("{BOX}-add-menu-item1"));
+    assert!(says(&rt, "Packing list for wholesale orders") && says(&rt, "When a cafe orders more than ten bags"));
+    assert!(!says(&rt, "Late payers"), "it is off");
+    assert!(!says(&rt, "Count the till"), "Shop team has it for itself");
+    tap(&mut rt, &format!("{BOX}-skills-item0"));
+    assert_eq!(written(&rt), ASKS, "it waits in the box");
+    assert!(!present(&rt, &format!("{BOX}-add-menu-menu")) && !present(&rt, &format!("{BOX}-skills-menu")));
+}
+
+#[test]
+fn the_words_go_after_what_is_written_and_only_once() {
+    let mut rt = drawn(crew::chat_learned_scene, DESKTOP);
+    update(&mut rt, |s| {
+        s.draft_mut(&bimas()).edit.insert("November is complete now.");
+        for _ in 0..2 {
+            s.composer_skill(&bimas(), "skill:bima/invoices", &mut Tx::default());
+        }
+    });
+    assert_eq!(written(&rt), format!("November is complete now.\n{ASKS}"));
+}
+
+#[test]
+fn a_teammates_chat_in_code_has_it_beside_the_tools() {
+    let mut rt = drawn(crew::code_chat_learned_scene, DESKTOP);
+    tap_settled(&mut rt, &format!("{BOX}-add"));
+    assert!(says(&rt, "Troupe tools"));
+    tap_settled(&mut rt, &format!("{BOX}-add-menu-item5"));
+    tap(&mut rt, &format!("{BOX}-skills-item0"));
+    assert_eq!(written(&rt), ASKS);
+}
+
+#[test]
+fn a_phone_has_it_in_the_add_sheet() {
+    for scene in [crew::chat_learned_scene, crew::code_chat_learned_scene] {
+        let mut rt = drawn(scene, PHONE);
+        update(&mut rt, |s| s.open_add_sheet(&bimas()));
+        rt.settle_all();
+        rt.frame(2.0);
+        tap_settled(&mut rt, "add-skills");
+        assert!(says(&rt, "Packing list for wholesale orders") && !says(&rt, "Count the till"));
+        tap(&mut rt, "add-skill-bima-invoices");
+        assert_eq!(written(&rt), ASKS);
+        assert!(!rt.state.overlays.is_open(crate::composer_sheet::ADD_SHEET));
+    }
+}
+
+#[test]
+fn a_group_asks_the_one_whose_skill_it_is() {
+    for scene in [crew::group_chat_scene, crew::code_group_scene] {
+        let mut rt = drawn(scene, DESKTOP);
+        tap_settled(&mut rt, "crew-group-add");
+        tap_settled(&mut rt, &format!("{GROUP}-add-menu-item1"));
+        assert!(says(&rt, "Count the till") && says(&rt, "Answer a complaint"), "theirs, and Mia's");
+        // Mia's name, her skill, Bima's name, and his.
+        tap(&mut rt, &format!("{GROUP}-skills-item3"));
+        let (words, mentions) = message(&rt);
+        assert_eq!((words.trim_end(), mentions), ("@Bima use your skill \"Monthly invoices\".", vec!["bima".to_owned()]));
+    }
+}
+
+#[test]
+fn a_phone_shows_whose_each_skill_of_a_group_is() {
+    let mut rt = drawn(crew::group_chat_scene, PHONE);
+    update(&mut rt, |s| s.open_add_sheet(&Host::Group("shop-team".into())));
+    rt.settle_all();
+    rt.frame(2.0);
+    tap_settled(&mut rt, "add-skills");
+    assert!(says(&rt, "Mia") && says(&rt, "Bima") && says(&rt, "Count the till"));
+    tap(&mut rt, "add-skill-mia-replies");
+    assert_eq!(message(&rt).1, ["mia"]);
+}
+
+#[test]
+fn without_a_skill_to_use_there_is_no_row_for_it() {
+    let chat: fn(&mut State) = crew::chat_learned_scene;
+    for status in [Status::Loading, Status::Failed, Status::Unsupported] {
+        for (scene, add) in [(chat, format!("{BOX}-add")), (crew::group_chat_scene, "crew-group-add".to_owned())] {
+            let mut rt = drawn(scene, DESKTOP);
+            assert_eq!(label(&rt, &add), "Add to chat");
+            update(&mut rt, |s| s.crew_ui.skills.list.status = status);
+            assert_eq!(label(&rt, &add), "Add files or photos", "it picks files at once: {status:?}");
+        }
+        let mut rt = drawn(crew::chat_learned_scene, PHONE);
+        update(&mut rt, |s| {
+            s.crew_ui.skills.list.status = status;
+            s.open_add_sheet(&bimas());
+        });
+        assert!(says(&rt, "Photos") && !present(&rt, "add-skills"), "{status:?}");
+    }
+}

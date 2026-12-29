@@ -54,6 +54,7 @@ const MUTATIONS: &[&str] = &[
     "crew_skill_answer",
     "crew_skill_undo",
     "crew_skill_file",
+    "crew_skill_give",
     "crew_skill_delete",
     "crew_member_open_chat",
     "crew_group_file",

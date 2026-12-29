@@ -379,6 +379,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   crew_skill_answer: ['idempotent', null],
   crew_skill_undo: ['idempotent', null],
   crew_skill_file: ['idempotent', null],
+  crew_skill_give: ['command', 'payload'],
   crew_skill_delete: ['idempotent', null],
   crew_list: ['read', null],
   crew_member_upsert: ['idempotent', null],

@@ -9,6 +9,7 @@ code-crew-apart
 code-crew-apart-open
 code-crew-approval
 code-crew-approval-own-answers
+code-crew-box-skills
 code-crew-chat-group
 code-crew-chat-knows
 code-crew-chat-learned
@@ -19,6 +20,7 @@ code-crew-expanded
 code-crew-first-chat
 code-crew-folded
 code-crew-group
+code-crew-group-box-skills
 code-crew-group-settings
 code-crew-group-until-away
 code-crew-groups
@@ -33,6 +35,7 @@ code-crew-rail 1440x900
 code-crew-rail-folded 1440x900
 code-crew-routine
 code-crew-settings
+code-crew-skill-give
 code-crew-unasked
 code-crew-until
 code-crew-until-away
@@ -119,6 +122,10 @@ crew-apps-sign-out
 crew-apps-who
 crew-apps-who-free
 crew-apps-who-nobody
+crew-box-skills
+crew-box-skills-add
+crew-box-skills-light
+crew-box-skills-written
 crew-chat-failed
 crew-chat-followed
 crew-chat-group-gone
@@ -176,6 +183,7 @@ crew-group-about-asks
 crew-group-approval
 crew-group-archive-undo
 crew-group-archived
+crew-group-box-skills
 crew-group-changed
 crew-group-command
 crew-group-delete-working
@@ -348,6 +356,14 @@ crew-settings-approvals-waiting
 crew-settings-initiative
 crew-settings-list 390x844 320x640
 crew-shell
+crew-skill-give 1440x900 390x844 320x640
+crew-skill-give-failed
+crew-skill-give-light
+crew-skill-give-nobody
+crew-skill-give-older
+crew-skill-give-only-in-group
+crew-skill-give-same-name 1440x900 390x844 320x640
+crew-skill-give-waits
 crew-skill-sheet 1440x900 390x844 320x640
 crew-skill-sheet-change
 crew-skill-sheet-change-private 1440x900 390x844 320x640

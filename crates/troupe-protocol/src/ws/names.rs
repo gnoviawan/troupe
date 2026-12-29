@@ -289,8 +289,9 @@ wire_enum! {
         CrewRuleOfferAnswer = "crew_rule_offer_answer",
         CrewDoneAlone = "crew_done_alone",
         // A member's skills (`super::skills`): `get` and `delete`
-        // ([`super::CrewSkillPayload`]), `write`, `set`, `answer`, `undo` and
-        // `file`, each with its own `CrewSkill…Payload`. `get`, `write` and
+        // ([`super::CrewSkillPayload`]), `write`, `set`, `answer`, `undo`,
+        // `file` and `give`, each with its own `CrewSkill…Payload`. `give`
+        // answers a [`super::CrewSkillGiven`], `get`, `write` and
         // `file` answer a [`super::CrewSkillDetail`], `set` the
         // [`super::CrewMemberSkills`], `answer` the [`super::CrewSkillOffer`],
         // `undo` and `delete` the [`super::CrewSkillChange`]. A refusal is
@@ -302,6 +303,7 @@ wire_enum! {
         CrewSkillAnswer = "crew_skill_answer",
         CrewSkillUndo = "crew_skill_undo",
         CrewSkillFile = "crew_skill_file",
+        CrewSkillGive = "crew_skill_give",
         CrewSkillDelete = "crew_skill_delete",
         CrewMemberUpsert = "crew_member_upsert",
         CrewMemberLetGo = "crew_member_let_go",

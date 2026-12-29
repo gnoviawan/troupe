@@ -138,7 +138,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     let host = Host::Group(group.id.clone());
     s.session.composer.attach.shown.borrow_mut().push(host.clone());
     let nothing = room.draft.text.trim().is_empty() && s.group_attachments(&group.id).is_empty();
-    let (files, layer) = group_file_view::staged(s, t, room, &host, phone);
+    let (files, mut layer) = group_file_view::staged(s, t, room, &host, phone);
     let boxed = message_box(
         t,
         MessageBox {
@@ -150,7 +150,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
             files,
             above: above(t, group, room, phone),
             field: field(s, t, group, room, phone),
-            start: Some(add(t, group, phone)),
+            start: Some(add(s, t, group, phone, &mut layer)),
             end: buttons(s, t, group, room, blocked.as_deref(), nothing, phone),
             strip: strip(s, group, room, &message, &mentions, blocked),
         },
@@ -222,18 +222,24 @@ fn takes_no_more(s: &State, m: &CrewMemberView) -> bool {
 }
 
 /// "+", as in a teammate's box.
-fn add(t: &'static Tokens, group: &CrewGroupView, phone: bool) -> El {
+fn add(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: bool, layer: &mut Vec<El>) -> El {
     let (side, reach) = if phone { (36.0, TOUCH_TARGET) } else { (32.0, 32.0) };
     let id = group.id.clone();
-    Button::icon_only(&i::PLUS, "Add files or photos", ButtonSize::IconSm)
+    let skills = s.box_skills(&Host::Group(id.clone()));
+    let has_skills = !skills.rows.is_empty();
+    let label = if has_skills { "Add to chat" } else { "Add files or photos" };
+    let button = Button::icon_only(&i::PLUS, label, ButtonSize::IconSm)
         .variant(ButtonVariant::Ghost)
         .side(side)
         .reach(reach)
         .glyph(if phone { 20.0 } else { 18.0 })
         .rest_ink(t.colors.muted_foreground)
         .build(t)
-        .key("crew-group-add")
-        .on_press(move |s: &mut State, tx: &mut rune::Tx| s.add_group_files(&id, phone, tx))
+        .key("crew-group-add");
+    if has_skills && !phone {
+        return s.group_add_menu(t, &id, &skills, button, layer);
+    }
+    button.on_press(move |s: &mut State, tx: &mut rune::Tx| s.add_group_files(&id, phone, tx))
 }
 
 fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> El {
