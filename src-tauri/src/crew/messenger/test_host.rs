@@ -335,6 +335,11 @@ impl TestHost {
         self.change("UPDATE inbox SET kept_at = kept_at - ?1", ms);
     }
 
+    /// As if the last thing had come in `ms` earlier than it did.
+    pub(crate) fn was_quiet_for(&self, ms: i64) {
+        self.change("UPDATE link SET news_at = news_at - ?1", ms);
+    }
+
     pub(crate) fn state(&self) -> CrewMessengerState {
         self.messenger.view().unwrap().state
     }

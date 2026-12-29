@@ -20,6 +20,8 @@ const PICTURE: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 
 #[path = "asks_on_phone_tests.rs"]
 mod asks_on_phone_tests;
+#[path = "quiet_week_on_phone_tests.rs"]
+mod quiet_week_on_phone_tests;
 
 /// Mia and Leo in the group Launch, and Dina with her phone.
 struct Shop {

@@ -16,6 +16,8 @@ use crate::web::sink::ClientId;
 mod just_does_it_on_phone_tests;
 #[path = "no_yes_from_phone_tests.rs"]
 mod no_yes_from_phone_tests;
+#[path = "said_once_on_phone_tests.rs"]
+mod said_once_on_phone_tests;
 
 const ASKS: &str = "asks-agent";
 /// Where the link of the crew's messages goes.

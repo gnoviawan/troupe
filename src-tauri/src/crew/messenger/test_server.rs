@@ -86,6 +86,8 @@ struct Inner {
     webhook: String,
     /// Counts who asks for what came in. The newest one is the only one.
     asked: u64,
+    /// See [`StandIn::goes_by_the_numbers`].
+    goes_by_the_numbers: bool,
 }
 
 type Shared = Arc<Mutex<Inner>>;
@@ -202,6 +204,18 @@ impl StandIn {
         inner.next_update = id + 1;
         inner.updates.push_back(update);
         id
+    }
+
+    /// From now on a number that is asked for ends all below it, however far
+    /// below that is. Nobody can say what the real one does with a number far
+    /// beyond what there is, so nothing may hang on it.
+    pub(crate) fn goes_by_the_numbers(&self) {
+        self.inner.lock().goes_by_the_numbers = true;
+    }
+
+    /// What comes next has the number `next`, as after a quiet week.
+    pub(crate) fn numbers_from(&self, next: i64) {
+        self.inner.lock().next_update = next;
     }
 
     /// The next call of `method` does `fault`, or the next fetching of a file
@@ -433,13 +447,14 @@ async fn updates(inner: &Shared, fields: &Value) -> Response {
             if inner.asked != mine {
                 return refused(409, "Conflict: terminated by other getUpdates request");
             }
-            // As the real one: a number far beyond what there is means that the
-            // numbers began anew, and then all of it is given.
+            // A number far beyond what there is means that the numbers began
+            // anew, and then all of it is given.
             let newest = inner
                 .updates
                 .back()
                 .and_then(|one| one["update_id"].as_i64());
-            let is_ahead = newest.is_some_and(|newest| offset > newest + 10);
+            let is_ahead =
+                !inner.goes_by_the_numbers && newest.is_some_and(|newest| offset > newest + 10);
             while !is_ahead
                 && inner
                     .updates

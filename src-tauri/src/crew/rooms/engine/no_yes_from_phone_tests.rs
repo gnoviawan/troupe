@@ -274,6 +274,107 @@ async fn words_that_do_not_say_all_have_no_yes() {
     .await;
 }
 
+/// The id of a channel, a talk or a message tells nobody who reads it.
+#[tokio::test]
+async fn what_goes_to_somebody_that_nobody_can_name_has_no_send() {
+    let mia = Asking::open().await;
+    let send = |raw: Value| with_app("mcp__gmail__send_message", "Send a message", raw);
+    let reply = |raw: Value| with_app("mcp__gmail__reply", "Reply", raw);
+    let text = "We take 20 kg.";
+    let unseen = [
+        send(json!({ "channel_id": "C0123ABCD", "text": text })),
+        send(json!({ "chat_id": 4002, "text": text })),
+        send(json!({ "to": "U1234567890", "text": text })),
+        send(json!({ "text": text })),
+        reply(json!({ "thread_id": "18c2f", "body": text })),
+        reply(json!({ "message_id": "18c2f", "to": "", "body": text })),
+    ];
+    for (at, wants) in unseen.iter().enumerate() {
+        let (words, buttons) = mia.offers(&format!("r-{at}"), wants).await;
+        let end = "\n\nTroupe can't see who gets this.\n\nTo say yes, open Troupe.";
+        assert!(words.ends_with(end), "{words}");
+        assert!(words.contains(text), "{words}");
+        assert_eq!(buttons, ["Don't send", "Open Troupe"], "{words}");
+    }
+    let seen = [
+        send(json!({ "to": "budi@shop.example", "text": text })),
+        reply(json!({ "thread_id": "18c2f", "to": "Budi", "body": text })),
+    ];
+    for (at, wants) in seen.iter().enumerate() {
+        let (words, buttons) = mia.offers(&format!("s-{at}"), wants).await;
+        assert_eq!(buttons, ["Send", "Don't send", "Open Troupe"], "{words}");
+        assert!(!words.contains("can't see"), "{words}");
+    }
+}
+
+/// What a file is, does not stand in the message.
+#[tokio::test]
+async fn what_takes_something_along_has_no_send() {
+    let mia = Asking::open().await;
+    let data = "data:application/pdf;base64,JVBERi0xLjcK";
+    mia.gives_no_yes(vec![
+        (
+            "a document",
+            mail_with("document", json!("/home/dina/orders.pdf")),
+        ),
+        (
+            "an address of a picture",
+            mail_with("media_url", json!("https://shop.example/bags.png")),
+        ),
+        (
+            "what was uploaded before",
+            mail_with("attachment_ids", json!(["att-7"])),
+        ),
+        ("one of these", mail_with("media_ids", json!([7]))),
+        ("a path", mail_with("note", json!("/home/dina/orders.pdf"))),
+        (
+            "a file by its address",
+            mail_with("note", json!("file:///home/dina/orders.pdf")),
+        ),
+        ("a whole file", mail_with("note", json!(data))),
+        (
+            "one that is packed",
+            mail_with("more", json!("{\"attachments\": [\"orders.pdf\"]}")),
+        ),
+    ])
+    .await;
+}
+
+/// The old and the new text stay on the computer, and so does the folder.
+#[tokio::test]
+async fn of_a_changed_file_only_its_name_and_its_lines_leave() {
+    let mia = Asking::open().await;
+    let path = "/home/dina/shop/orders.txt";
+    let edit =
+        json!({ "file_path": path, "old_string": "10 kg\nBudi", "new_string": "20 kg\nBudi" });
+    let write = json!({ "file_path": path, "content": "20 kg\nBudi\n" });
+    let app = json!({ "path": path, "content": "20 kg\nBudi\n" });
+    let all = [
+        (with_own("Edit", "edit", "Edit orders.txt", edit), "1 line"),
+        (
+            with_own("Write", "edit", "Write orders.txt", write),
+            "2 lines",
+        ),
+        (
+            with_app("mcp__notes__write_file", "Write orders.txt", app),
+            "2 lines",
+        ),
+    ];
+    for (at, (wants, lines)) in all.iter().enumerate() {
+        let (words, _) = mia.offers(&format!("r-{at}"), wants).await;
+        let file = format!("File: orders.txt, {lines}\n");
+        assert!(words.contains(&file), "{words}");
+        assert!(
+            words.ends_with("This is not all of it.\n\nTo say yes, open Troupe."),
+            "{words}"
+        );
+    }
+    let sent = format!("{:?}", mia.shop.telegram.calls());
+    for stays in ["20 kg", "10 kg", "/home/dina"] {
+        assert!(!sent.contains(stays), "{stays}");
+    }
+}
+
 #[tokio::test]
 async fn only_an_option_for_this_once_is_a_yes() {
     let mia = Asking::open().await;
