@@ -4,7 +4,7 @@
 use super::*;
 use crate::acp::codex_limit::{self, CodexLimitHandle};
 use crate::crew::rooms::works::TurnEnd;
-use crate::web::sink::{AcpEvent, EventSink};
+use crate::web::sink::AcpEvent;
 
 fn waits_until(at: u64) -> impl Fn(&Work) -> bool {
     move |job| job.waits_for_limit() && job.next_at == Some(at)
