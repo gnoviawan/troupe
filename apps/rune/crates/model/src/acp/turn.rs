@@ -235,6 +235,19 @@ impl State {
         true
     }
 
+    /// The host's id of the last turn of a chat that this client heard the end of.
+    #[must_use]
+    pub fn ended_turn(&self, session_id: &str) -> Option<&str> {
+        self.book.last_ended_turns.get(session_id).map(String::as_str)
+    }
+
+    /// The host's id of the turn that runs in a chat, whoever began it.
+    #[must_use]
+    pub fn running_turn(&self, session_id: &str) -> Option<&str> {
+        let own = self.book.active_wire_turns.get(session_id);
+        own.or_else(|| self.book.reconcile.others.get(session_id)).map(String::as_str)
+    }
+
     /// `lastErrorAfterStop`: a failed turn keeps the specific error an
     /// `agent_error` recorded; other stops show their note.
     fn last_error_after_stop(&mut self, session_id: &str, reason: &str) {
@@ -292,6 +305,7 @@ impl State {
                 self.flush_next_queued_prompt(session_id, env, fx);
                 return;
             }
+            self.book.last_ended_turns.insert(session_id.to_owned(), turn_id.to_owned());
         }
         if self.settle_collector(session_id, Ok(event.stop_reason.clone())) {
             return;

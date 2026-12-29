@@ -2597,8 +2597,10 @@ connection without write access may watch and does not count, because it cannot 
   id of that turn. The work itself tells nothing until it ends or is `halted`. The `prompt_complete` of
   each round is sent as ever: a client that notifies on its own has to leave out the turns of a work
   that is `working`, and the turn that made it `waiting`, and tells the end or the halt from the
-  change of the work. The React app draws no works, so it leaves out every turn the host began
-  for a member (`crew-<uuid>`).
+  change of the work. An answer to the person that leaves the work as it was is told like any other:
+  the work comes again with a higher `rev` then, and with the same `state`, `why`, `said` and
+  `nextAt`. The React app draws no works, so it leaves out every turn the host began for a member
+  (`crew-<uuid>`).
 - **A restart of the host:** the work reads first what its chat saved. A turn that ended before the
   host did counts as it ended. One that was cut off is never sent again: when the host closed in
   order and all steps of that turn only read or searched, or were refused, the next round goes on and

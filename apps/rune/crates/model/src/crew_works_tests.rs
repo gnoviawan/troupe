@@ -1,7 +1,10 @@
 use serde_json::{Value, json};
 use troupe_protocol::ws::{CrewWork, CrewWorkAnswer as Answer};
 
-use super::{About, News, Press, Proof, Reader, Rows, Works, count, earlier, is_line, line, news, part_word, presses, proof, rows, words};
+use super::{
+    About, News, Press, Proof, Reader, Rows, Works, count, earlier, is_its_turn, is_line, line, news, part_word, presses, proof, rows, stays,
+    took_answer, words,
+};
 
 const MINUTE: i64 = 60_000;
 const NOW: i64 = 1_766_966_460_000;
@@ -356,6 +359,29 @@ fn the_last_answer_there_is_never_stands_behind_the_row() {
 }
 
 #[test]
+fn an_answer_in_between_changes_the_job_or_leaves_it_as_it_is() {
+    let waits = |until: i64| read(json!({"state": "waiting", "nextAt": until}));
+    assert!(stays(&waits(NOW + 1), &waits(NOW + 1)));
+    assert!(!stays(&waits(NOW + 1), &waits(NOW + 2)), "it waits longer now");
+    let asks = |said: &str| read(json!({"state": "halted", "why": "asks", "said": said}));
+    assert!(!stays(&asks("Which size?"), &asks("Which colour?")));
+
+    let works = |phase: Option<&str>| read(json!({"state": "working", "phase": phase}));
+    let ended = |why: &str| read(json!({"state": "ended", "why": why}));
+    for was in [waits(NOW + 1), asks("Which size?"), works(None), works(Some("your_message"))] {
+        assert!(took_answer(&was, &ended("done")));
+        assert!(!took_answer(&was, &ended("stopped")), "they did that themselves");
+        assert!(!took_answer(&was, &works(Some("round"))), "it goes on");
+    }
+    assert!(!took_answer(&works(Some("round")), &ended("done")), "that was the round");
+
+    let job = |state: &str| read(json!({"state": state, "turnId": "u1", "roundTurns": ["r1"]}));
+    let is_its = |state: &str, turns: [&str; 3]| turns.map(|turn| is_its_turn(&job(state), turn));
+    assert_eq!(is_its("working", ["u1", "r1", "u2"]), [true, true, false]);
+    assert_eq!(is_its("offered", ["u1", "r1", "u2"]), [false; 3], "what came before an offer is an answer like any other");
+}
+
+#[test]
 fn the_person_hears_once_that_a_job_is_done_or_needs_them() {
     let job = |rev: u64, state: &str, why: Option<&str>| read(json!({"rev": rev, "state": state, "why": why}));
     let working = job(6, "working", None);
@@ -364,9 +390,10 @@ fn the_person_hears_once_that_a_job_is_done_or_needs_them() {
     assert_eq!(news(&job(6, "waiting", None), &job(7, "halted", Some("ai_limit"))), Some(News::Asks));
     assert_eq!(news(&working, &job(7, "waiting", None)), None, "it goes on by itself");
     assert_eq!(news(&job(6, "halted", Some("asks")), &job(7, "working", None)), None);
-    for why in ["stopped", "declined", "left", "replaced", "chat_gone"] {
+    for why in ["stopped", "declined", "left", "replaced"] {
         assert_eq!(news(&working, &job(7, "ended", Some(why))), None, "{why} is no news of the teammate");
     }
+    assert_eq!(news(&working, &job(7, "ended", Some("chat_gone"))), Some(News::Asks), "it is not done and goes on no more");
     assert_eq!(news(&working, &job(6, "ended", Some("done"))), None, "the same word again");
     assert_eq!(news(&job(1, "offered", None), &job(7, "ended", Some("done"))), None, "the answer itself is told");
 
