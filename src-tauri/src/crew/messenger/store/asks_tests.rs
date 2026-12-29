@@ -34,16 +34,19 @@ fn message() -> MessageRef {
     MessageRef("77".to_string())
 }
 
-/// What it says in the end, with the name still over it.
-fn end() -> Out {
-    Out {
-        who: Some("Mia".to_string().into()),
-        ..plain("Not sent")
-    }
-}
-
 fn next(store: &MessengerStore) -> Option<Parcel> {
     store.next_out().unwrap().map(|next| next.parcel)
+}
+
+/// The change of all that asked it.
+fn becomes(words: &str) -> Option<Parcel> {
+    Some(Parcel::ChangeAbout("r-1".to_string(), plain(words)))
+}
+
+/// Notes the next one as sent.
+fn goes(store: &MessengerStore, message: Option<&MessageRef>) {
+    let next = store.next_out().unwrap().unwrap();
+    store.sent(&next.id, message, NOW).unwrap();
 }
 
 #[test]
@@ -53,58 +56,54 @@ fn it_is_told_once_and_not_at_all_when_it_is_over_before() {
     assert!(!store.ask(&ask(), NOW).unwrap());
     assert_eq!(store.open_asks().unwrap().len(), 1);
     store.ask_is_over("r-1", &plain("Not sent"), NOW).unwrap();
-    assert_eq!(next(&store), None);
+    assert_eq!(next(&store), becomes("Not sent"), "of no message");
+    goes(&store, None);
     assert!(store.open_asks().unwrap().is_empty());
     assert!(!store.ask(&ask(), NOW).unwrap(), "nor later");
+    assert_eq!(next(&store), None);
 }
 
 #[test]
-fn a_message_that_was_on_its_way_says_the_end_when_it_arrives() {
+fn a_message_that_was_on_its_way_is_changed_too() {
     let (store, _dir) = store();
     store.ask(&ask(), NOW).unwrap();
     let on_its_way = store.next_out().unwrap().unwrap();
-    store.ask_is_over("r-1", &end(), NOW).unwrap();
+    store.ask_is_over("r-1", &plain("Not sent"), NOW).unwrap();
     store
         .sent(&on_its_way.id, Some(&message()), NOW + 5)
         .unwrap();
     assert_eq!(store.arrived_at("r-1").unwrap(), Some(NOW + 5));
     let change = store.next_out().unwrap().unwrap();
-    assert_eq!(change.parcel, Parcel::Change(message(), end()));
-    store.sent(&change.id, Some(&message()), NOW + 6).unwrap();
+    assert_eq!(Some(change.parcel), becomes("Not sent"));
+    assert_eq!(change.about, About::default(), "nothing holds it back");
+    assert_eq!(store.shown_for("r-1").unwrap(), [message()]);
+    goes(&store, None);
+    store.ask_is_over("r-1", &plain("Again"), NOW).unwrap();
+    assert_eq!(next(&store), None, "it is over once");
     let about = store.about(&message()).unwrap().unwrap();
     assert_eq!(about.to.as_deref(), Some("mia"));
-    assert_eq!(next(&store), None, "it is changed once");
 }
 
 #[test]
-fn a_message_that_becomes_one_without_a_name_is_for_nobody() {
+fn a_press_on_a_message_that_was_not_changed_changes_it() {
     let (store, _dir) = store();
     store.ask(&ask(), NOW).unwrap();
-    store.sent("ask:r-1", Some(&message()), NOW).unwrap();
-    store.ask_is_over("r-1", &plain("Private"), NOW).unwrap();
-    let change = store.next_out().unwrap().unwrap();
-    store.sent(&change.id, Some(&message()), NOW).unwrap();
-    let about = store.about(&message()).unwrap().unwrap();
-    assert_eq!(about.to, None);
-    assert_eq!(about.request_id.as_deref(), Some("r-1"));
-}
-
-#[test]
-fn a_change_that_was_given_up_is_tried_again_at_a_press() {
-    let (store, _dir) = store();
-    store.ask(&ask(), NOW).unwrap();
-    store.sent("ask:r-1", Some(&message()), NOW).unwrap();
-    let not_over = store.say_over_again("r-1", &message(), &plain("Over"), NOW);
-    not_over.unwrap();
+    goes(&store, Some(&message()));
+    let presses = |now: i64| {
+        let otherwise = plain("Over");
+        store.say_over_again("r-1", &message(), &otherwise, now)
+    };
+    presses(NOW).unwrap();
     assert_eq!(next(&store), None, "it still waits");
 
     store.ask_is_over("r-1", &plain("Not sent"), NOW).unwrap();
     let late = NOW + WAITS_FOR_MS + 1;
     store.tidy(late).unwrap();
-    assert_eq!(next(&store), None);
-    store
-        .say_over_again("r-1", &message(), &plain("Over"), late)
-        .unwrap();
+    assert_eq!(next(&store), None, "that was given up");
+    presses(late).unwrap();
     let change = Parcel::Change(message(), plain("Over"));
     assert_eq!(next(&store), Some(change), "nobody knows the text any more");
+    goes(&store, None);
+    presses(late).unwrap();
+    assert_eq!(next(&store), None, "once is enough");
 }

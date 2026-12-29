@@ -11,19 +11,24 @@
 //!
 //! [`link`] connects the person and ends that, [`reader`] reads what they
 //! write, and [`inbox`] brings it to the teammate it is for, whom [`routing`]
-//! finds. [`asks`] tells what the crew asks and takes the answer. [`start`]
-//! begins it all, once nothing is missing any more ([`IS_OFFERED`]).
-// Sending, files and the buttons have no user before the answers and the
-// requests go out.
+//! finds. What the teammates say to it becomes messages in [`text`], with the
+//! files of [`files_out`], and [`outbox`] sends all that waits. [`at_work`] shows
+//! that somebody works on it. [`asks`] tells what the crew asks and takes the
+//! answer. [`start`] begins it all, once nothing is missing any more
+//! ([`IS_OFFERED`]).
+// Some of what the crew's news will need has no user yet.
 #![allow(dead_code)]
 
 mod asks;
+mod at_work;
 pub mod courier;
 mod files_in;
+mod files_out;
 mod inbox;
 pub mod key;
 mod letter;
 pub(crate) mod link;
+mod outbox;
 mod reader;
 mod routing;
 pub mod store;
@@ -32,6 +37,7 @@ mod telegram;
 pub(crate) mod test_host;
 #[cfg(test)]
 pub(crate) mod test_server;
+mod text;
 mod troupe_at;
 mod words;
 
@@ -44,6 +50,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 pub use courier::Courier;
+pub(crate) use inbox::said_later;
 pub use key::Key;
 pub(crate) use link::Messenger;
 

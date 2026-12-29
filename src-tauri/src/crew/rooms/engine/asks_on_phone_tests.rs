@@ -25,7 +25,6 @@ struct Asking {
     phone: Phone,
     /// The answers that the agent got.
     got: Arc<Mutex<Vec<Value>>>,
-    _installed: messenger::test_install::Installed,
 }
 
 /// What Mia wants to do.
@@ -83,13 +82,8 @@ impl Asking {
         let questions = QuestionRendezvous::new(Arc::clone(acp));
         shop.host.relay.set_question_rendezvous(Arc::new(questions));
         shop.host.crew.requests.on_change(|_| messenger::look());
-        let _installed = messenger::test_install::install(Arc::clone(&shop.dina.messenger));
-        Self {
-            shop,
-            phone: Phone::default(),
-            got,
-            _installed,
-        }
+        let phone = Phone::of(&shop.dina);
+        Self { shop, phone, got }
     }
 
     /// The computer starts again: whatever waited there waits no more.
@@ -100,14 +94,7 @@ impl Asking {
         let requests = PermissionRendezvous::new(Arc::clone(acp));
         self.shop.host.relay.set_rendezvous(Arc::new(requests));
         let shop = self.shop.starts_again(policy).await;
-        drop(self._installed);
-        let _installed = messenger::test_install::install(Arc::clone(&shop.dina.messenger));
-        Self {
-            shop,
-            phone: self.phone,
-            got: self.got,
-            _installed,
-        }
+        Self { shop, ..self }
     }
 
     /// Mia asks for `wants` as the request `id`, the way the driver has it.
@@ -291,6 +278,31 @@ async fn the_first_of_two_presses_counts() {
         ["No longer waiting", "No longer waiting", "Not sent"]
     );
     assert_eq!(mia.told(), ["no"]);
+}
+
+/// The line broke after Telegram had the message, so it came a second time.
+#[tokio::test]
+async fn a_request_that_came_twice_is_answered_once_and_both_say_so() {
+    let mia = Asking::open().await;
+    mia.shop
+        .telegram
+        .fail_next("sendMessage", Fault::LineBreaksAfter);
+    mia.wants("r-1", &mail("We take 20 kg."));
+    mia.phone
+        .shows(&mia.shop.dina, |talk| talk.len() == 2)
+        .await;
+    let first = mia.phone.button(0, "Send");
+    mia.presses(&first);
+    let ended = format!("{}\n\nAllowed to send", told("We take 20 kg."));
+    mia.shows(2, &ended).await;
+    // The host knows only of the second one, until this one is pressed again.
+    mia.presses(&first);
+    let both = |talk: &[String]| talk == [ended.as_str(), ended.as_str()];
+    mia.phone.shows(&mia.shop.dina, both).await;
+    let mut notices = mia.notices(2).await;
+    notices.sort_unstable();
+    assert_eq!(notices, ["Allowed to send", "No longer waiting"]);
+    assert_eq!(mia.told(), ["yes"]);
 }
 
 #[tokio::test]

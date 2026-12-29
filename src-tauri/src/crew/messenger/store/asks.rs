@@ -2,14 +2,14 @@
 //! message says in the end.
 //!
 //! It is told once, together with what its buttons do. Once it is over, every
-//! message that asked it says so. A message that was on its way meanwhile is
-//! changed the moment it arrives.
+//! message that asked it says so, also one that was on its way meanwhile: which
+//! these are is looked up when the change goes out, behind them.
 
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 
 use super::super::{Button, Does, MessageRef, Out};
-use super::outbox::{add_out, offer_in};
+use super::outbox::{add_all, drop_out, offer_in};
 use super::{from_json, json, About, MessengerStore, Parcel, PressFor, Result, Say};
 
 /// What is asked.
@@ -76,7 +76,7 @@ impl MessengerStore {
     /// Tells `ask`, with a code for each answer. `false` when it was told
     /// before.
     pub fn ask(&self, ask: &Ask, now: i64) -> Result<bool> {
-        self.in_one_step(|tx| {
+        let is_new = self.in_one_step(|tx| {
             let is_new = tx.execute(
                 "INSERT OR IGNORE INTO asked (id, asks, at, told) VALUES (?1, ?2, ?3, ?4)",
                 params![ask.id, json(&ask.asks)?, now, json(&ask.out)?],
@@ -93,10 +93,13 @@ impl MessengerStore {
                     to: ask.to.clone(),
                     turn_id: ask.turn_id.clone(),
                     request_id: Some(ask.id.clone()),
+                    ..About::default()
                 },
             };
-            add_out(tx, &say, now)
-        })
+            add_all(tx, &[say], now)
+        })?;
+        self.goes_out.notify_one();
+        Ok(is_new)
     }
 
     /// All that was told and is not over.
@@ -138,26 +141,18 @@ impl MessengerStore {
             if !is_first {
                 return Ok(());
             }
-            tx.execute(
-                "UPDATE outbox SET state = 'dropped', parcel = NULL
-                 WHERE id = ?1 AND state = 'waits'",
-                [ask_id(id)],
-            )?;
-            let messages: Vec<String> = {
-                let mut query = tx.prepare("SELECT message FROM shown WHERE request_id = ?1")?;
-                let rows = query.query_map([id], |row| row.get(0))?;
-                rows.collect::<rusqlite::Result<_>>()?
-            };
-            for message in messages {
-                change(tx, &MessageRef(message), last, now)?;
-            }
-            Ok(())
-        })
+            drop_out(tx, &ask_id(id))?;
+            let change = Parcel::ChangeAbout(id.to_string(), last.clone());
+            change_to(tx, format!("over:{id}"), change, now)
+        })?;
+        self.goes_out.notify_one();
+        Ok(())
     }
 
     /// Somebody pressed a button of `message`, which asked `id`, and that is
-    /// over. When the message could not be changed so far it is tried again,
-    /// into `otherwise` when nobody knows any more what stood there.
+    /// over. So the message still has its buttons: the change of all may have
+    /// been given up, or nobody noted that this one arrived. It becomes what
+    /// they became, or `otherwise` when nobody knows that any more.
     pub fn say_over_again(
         &self,
         id: &str,
@@ -165,24 +160,20 @@ impl MessengerStore {
         otherwise: &Out,
         now: i64,
     ) -> Result<()> {
-        self.in_one_step(|tx| match over(tx, id)? {
-            Some(last) => change(tx, message, last.as_ref().unwrap_or(otherwise), now),
-            None => Ok(()),
-        })
-    }
-}
-
-/// The message `message` arrived, which asks `id`. What is over by now is said
-/// right away.
-pub(super) fn arrived(
-    tx: &Transaction<'_>,
-    id: &str,
-    message: &MessageRef,
-    now: i64,
-) -> Result<()> {
-    match over(tx, id)?.flatten() {
-        Some(last) => change(tx, message, &last, now),
-        None => Ok(()),
+        self.in_one_step(|tx| {
+            let sql = "SELECT told FROM asked WHERE id = ?1 AND over_at IS NOT NULL";
+            let last: Option<Option<String>> =
+                tx.query_row(sql, [id], |row| row.get(0)).optional()?;
+            let last = match last {
+                Some(Some(last)) => from_json(&last)?,
+                Some(None) => otherwise.clone(),
+                None => return Ok(()),
+            };
+            let change = Parcel::Change(message.clone(), last);
+            change_to(tx, format!("over:{id}:{}", message.0), change, now)
+        })?;
+        self.goes_out.notify_one();
+        Ok(())
     }
 }
 
@@ -196,41 +187,21 @@ pub(super) fn tidy(tx: &Transaction<'_>, a_day_ago: i64, old: i64) -> Result<()>
     Ok(())
 }
 
-/// What the messages of `id` say in the end, when it is over.
-fn over(tx: &Transaction<'_>, id: &str) -> Result<Option<Option<Out>>> {
-    let sql = "SELECT told FROM asked WHERE id = ?1 AND over_at IS NOT NULL";
-    let last: Option<Option<String>> = tx.query_row(sql, [id], |row| row.get(0)).optional()?;
-    let read = |last: Option<String>| last.as_deref().map(from_json).transpose();
-    last.map(read).transpose()
-}
-
-/// `message` is to become `last`: once, and again when that was given up. It
-/// stays about what it was, so an answer to it still finds its way. But without
-/// a name over it, it is for nobody any more: then it also goes out when what it
-/// was for is a group that keeps to itself by now.
-fn change(tx: &Transaction<'_>, message: &MessageRef, last: &Out, now: i64) -> Result<()> {
-    let parcel = Parcel::Change(message.clone(), last.clone());
-    let sql = "SELECT about FROM shown WHERE message = ?1";
-    let about: Option<String> = tx
-        .query_row(sql, [&message.0], |row| row.get(0))
-        .optional()?;
-    let about = match about {
-        Some(about) if last.who.is_none() => json(&About {
-            to: None,
-            ..from_json(&about)?
-        })?,
-        Some(about) => about,
-        None => json(&About::default())?,
-    };
+/// Sends `change` as `id`: once, and again when that was given up. It is about
+/// nobody, so it also goes when a group keeps to itself by now: what stands on
+/// the phone of that has to go. What an answer to the message is for stays as it
+/// was.
+fn change_to(tx: &Transaction<'_>, id: String, change: Parcel, now: i64) -> Result<()> {
     tx.execute(
-        "INSERT INTO outbox (id, kept_at, state, parcel, about) VALUES (?1, ?2, 'waits', ?3, ?4)
-         ON CONFLICT (id) DO UPDATE
-         SET state = 'waits', parcel = excluded.parcel, kept_at = excluded.kept_at,
-             tries = 0, not_before = 0
-         WHERE state = 'dropped'",
-        params![format!("over:{}", message.0), now, json(&parcel)?, about],
+        "DELETE FROM outbox WHERE id = ?1 AND state = 'dropped'",
+        [&id],
     )?;
-    Ok(())
+    let say = Say {
+        id,
+        parcel: change,
+        about: About::default(),
+    };
+    add_all(tx, &[say], now).map(drop)
 }
 
 fn ask_id(id: &str) -> String {

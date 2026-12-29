@@ -14,6 +14,11 @@
 //! begins now, and one that has none was cut off: the person is told, and
 //! decides whether to ask again.
 //!
+//! In a teammate's own chat the delivery waits for the end of the turn. A group
+//! runs its turns by itself, so once it has the message this looks at what
+//! became of it ([`Round::follow`]), also after a restart, and for a day after
+//! the answer at what else was said for it ([`Round::look_back`]).
+//!
 //! The deliveries are tasks of their own. They go on when the messenger is
 //! connected again, and end with the host.
 //!
@@ -29,25 +34,33 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use super::asks::{Asks, Questions};
+use super::at_work::{is_over, AtWork};
 use super::letter::message;
 use super::link::{plain, Messenger};
 use super::routing::{is_gone, name_of, To};
 use super::store::{self, About, Inbound, Link, MessengerStore, Parcel, Say};
+use super::words::WasOff;
 use super::{now, words, Courier, Mark, MessageRef, Out};
 use crate::crew::from_phone;
 use crate::crew::rooms::{self, Own, RoomsEngine};
 use crate::crew::CrewState;
 
 mod deliver;
+mod replies;
 mod sort;
 
 use deliver::Delivery;
+pub(crate) use replies::said_later;
+use replies::Asked;
 
 /// How soon a chat that is busy is looked at again.
 const SOON: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 2000 });
 /// How soon after something failed, and how often to look for what waited too
 /// long.
 const LATER: Duration = Duration::from_secs(60);
+/// How often to look whether more was said in a group, and for how long.
+const LOOKS_BACK: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 10_000 });
+const LOOKS_BACK_FOR_MS: i64 = 24 * 60 * 60 * 1000;
 /// The most words and files of one turn. What is more goes with the next one.
 const MAX_TEXT: usize = 64 * 1024;
 const MAX_FILES: usize = 20;
@@ -59,6 +72,9 @@ pub(super) struct Queue {
     /// The turns that begin or run, by [`To::key`].
     working: Mutex<HashMap<String, Working>>,
     pub(super) questions: Questions,
+    pub(super) at_work: AtWork,
+    /// The person has to hear of it before anything else.
+    off: Mutex<Option<WasOff>>,
 }
 
 struct Working {
@@ -72,6 +88,16 @@ impl Queue {
         self.changed.notify_one();
     }
 
+    /// The messenger was not asked for news for so long.
+    pub(super) fn set_off(&self, off: WasOff) {
+        *self.off.lock() = Some(off);
+    }
+
+    /// [`Self::set_off`], while the person was not told yet.
+    pub(super) fn was_off(&self) -> Option<WasOff> {
+        *self.off.lock()
+    }
+
     fn is_working(&self, key: &str) -> bool {
         self.working.lock().contains_key(key)
     }
@@ -79,13 +105,6 @@ impl Queue {
     fn has_turn(&self, turn_id: &str) -> bool {
         let working = self.working.lock();
         working.values().any(|work| work.turn_id == turn_id)
-    }
-
-    /// For whom the turn is that begins or runs.
-    fn is_turn_of(&self, turn_id: &str) -> Option<String> {
-        let working = self.working.lock();
-        let mut all = working.iter();
-        all.find_map(|(key, work)| (work.turn_id == turn_id).then(|| key.clone()))
     }
 
     fn keys(&self) -> Vec<String> {
@@ -171,12 +190,17 @@ impl Inbox {
         if self.messenger.host.policy.forces_view_only() {
             return Ok(asks.unwrap_or(LATER));
         }
-        round.go_on()?;
+        let is_followed = round.go_on()?;
+        let has_groups = round.look_back()?;
         let album = round.sort()?;
+        if album.is_none() {
+            round.tell_was_off()?;
+        }
         let is_busy = round.begin()?;
-        let soon = is_busy.then_some(SOON);
-        let next = album.into_iter().chain(soon).chain(asks).min();
-        Ok(next.unwrap_or(LATER))
+        let soon = (is_followed || is_busy).then_some(SOON);
+        let back = has_groups.then_some(LOOKS_BACK);
+        let all = album.into_iter().chain(soon).chain(back).chain(asks);
+        Ok(all.min().unwrap_or(LATER))
     }
 }
 
@@ -241,23 +265,156 @@ impl Round<'_> {
         Ok(())
     }
 
-    /// The turns that are not over and that nobody works on here: the host was
-    /// stopped before them or in the middle.
-    fn go_on(&self) -> store::Result<()> {
-        for begun in self.store.begun()? {
-            let to = To::of_key(&begun.to);
-            if self.queue().has_turn(&begun.turn_id) || self.queue().is_working(&begun.to) {
+    /// The turns that are not over and that nobody works on here: a group has
+    /// them, or the host was stopped before them or in the middle. Answers
+    /// whether a group still works on one.
+    fn go_on(&self) -> store::Result<bool> {
+        let mut is_followed = false;
+        let all = self.store.begun()?;
+        let at_work = &self.queue().at_work;
+        // Those of a connection that was ended are not known any more.
+        at_work
+            .keep(|turn| self.queue().has_turn(turn) || all.iter().any(|one| one.turn_id == turn));
+        for begun in all {
+            if self.queue().has_turn(&begun.turn_id) {
                 continue;
             }
-            if begun.messages.is_empty() {
-                let words = words::was_cut_off(&self.name(&to));
-                let say = say(format!("end:{}", begun.turn_id), &words, Some(&to), None);
-                self.store.turn_over(&begun.turn_id, Some(&say), self.now)?;
+            let to = To::of_key(&begun.to);
+            if !begun.messages.is_empty() {
+                if !self.queue().is_working(&begun.to) {
+                    self.start(to, begun.turn_id, begun.messages);
+                }
+            } else if let To::Group { id, .. } = &to {
+                is_followed |= self.follow(id, &to, &begun.turn_id)?;
             } else {
-                self.start(to, begun.turn_id, begun.messages);
+                let who = self.name(&to);
+                let words = words::was_cut_off(&who);
+                let cut_off = say(format!("end:{}", begun.turn_id), &words, Some(&to), None);
+                let line = is_over(self.store, &begun.turn_id, &words::works_no_more(&who))?;
+                let says: Vec<Say> = std::iter::once(cut_off).chain(line).collect();
+                self.store.turn_over(&begun.turn_id, &says, self.now)?;
             }
         }
+        Ok(is_followed)
+    }
+
+    /// Looks what became of the turn `turn_id` in `group`, and tells the person
+    /// once nobody works on it any more. Answers whether somebody does.
+    fn follow(&self, group: &str, to: &To, turn_id: &str) -> store::Result<bool> {
+        let at_work = &self.queue().at_work;
+        let found = match self.rooms.in_group(group, turn_id) {
+            Ok(found) => found,
+            Err(error) => {
+                let code = error.code();
+                log::warn!("[crew-messenger] a group cannot be read: {code}");
+                return Ok(true);
+            }
+        };
+        if found.is_open {
+            if found.is_at_work {
+                at_work.begins(turn_id, to);
+            } else {
+                at_work.rests(turn_id);
+            }
+            return Ok(true);
+        }
+        at_work.rests(turn_id);
+        let message = self
+            .store
+            .asked_in(turn_id)?
+            .and_then(|(_, message)| message);
+        let asked = Asked {
+            turn_id,
+            to,
+            message: message.as_ref(),
+        };
+        let mut says = replies::from_group(&self.rooms, &self.crew, &asked, &found, self.now);
+        let who = self.shown_name(to);
+        let words = if found.said.is_empty() {
+            words::works_no_more(&who)
+        } else {
+            words::is_done(&who)
+        };
+        says.extend(is_over(self.store, turn_id, &words)?);
+        self.store.turn_over(turn_id, &says, self.now)?;
+        Ok(false)
+    }
+
+    /// What was said in the groups after a turn was over: a sub-agent reported,
+    /// the limit of an AI passed, or the person tried again in Troupe. Answers
+    /// whether there are such turns.
+    fn look_back(&self) -> store::Result<bool> {
+        let over = self.store.in_groups_since(self.now - LOOKS_BACK_FOR_MS)?;
+        for (turn_id, to) in &over {
+            let to = To::of_key(to);
+            let To::Group { id, .. } = &to else {
+                continue;
+            };
+            let Ok(found) = self.rooms.in_group(id, turn_id) else {
+                continue;
+            };
+            let is_new = |turn: &str| {
+                let was_posted = self.store.was_posted(&format!("answer:{turn}"));
+                was_posted.map(|was_posted| !was_posted)
+            };
+            let mut has_new = false;
+            for said in found.said.iter().chain(&found.said_later) {
+                has_new |= is_new(&said.turn)?;
+            }
+            if found.is_open || !has_new {
+                continue;
+            }
+            let message = self
+                .store
+                .asked_in(turn_id)?
+                .and_then(|(_, message)| message);
+            let asked = Asked {
+                turn_id,
+                to: &to,
+                message: message.as_ref(),
+            };
+            let says = replies::said_in_group(&self.rooms, &asked, &found);
+            self.store.post_all(&says, self.now)?;
+        }
+        Ok(!over.is_empty())
+    }
+
+    /// Says that this computer was off or had no connection, and who has the
+    /// messages from that time. Nothing when none came in a short one.
+    fn tell_was_off(&self) -> store::Result<()> {
+        let Some(off) = self.queue().was_off() else {
+            return Ok(());
+        };
+        let is_from_then = |one: &Inbound| one.kept_at >= off.until;
+        let mut got: Vec<(String, usize)> = Vec::new();
+        for key in self.store.awaited()? {
+            let waiting = self.store.waiting_for(&key)?;
+            let count = waiting.iter().filter(|one| is_from_then(one)).count();
+            let who = self.name(&To::of_key(&key));
+            match got.iter_mut().find(|(name, _)| *name == who) {
+                Some((_, before)) => *before += count,
+                None if count > 0 => got.push((who, count)),
+                None => {}
+            }
+        }
+        let is_asked = self.store.new_ones()?.iter().any(is_from_then);
+        if !got.is_empty() || is_asked || off.is_too_long() {
+            let words = words::was_off(&off, &got, self.link.kind.name());
+            let mut told = say(format!("off:{}", off.since), &words, None, None);
+            if let Parcel::Message(out) = &mut told.parcel {
+                // Nobody has to look at the phone for that.
+                out.silent = got.is_empty() && !is_asked;
+            }
+            self.post(&told)?;
+        }
+        *self.queue().off.lock() = None;
         Ok(())
+    }
+
+    /// [`Self::name`] for a line that also changes when the person may not read
+    /// of `to` there any more.
+    fn shown_name(&self, to: &To) -> String {
+        shown_name(to, &self.crew)
     }
 
     /// Begins a turn for everybody who is free and for whom something waits.
@@ -394,12 +551,22 @@ fn answers(all: &[Inbound]) -> Option<&MessageRef> {
     written.next().map(|written| &written.message)
 }
 
-fn name(to: &To, crew: &CrewState) -> String {
+/// The name of whoever `to` is, or of nobody when it keeps to itself by now.
+fn shown_name(to: &To, crew: &CrewState) -> String {
+    match is_gone(to, crew) {
+        Some(_) if matches!(to, To::Group { .. }) => YOUR_CREW.to_string(),
+        _ => name(to, crew),
+    }
+}
+
+const YOUR_CREW: &str = "Your crew";
+
+pub(super) fn name(to: &To, crew: &CrewState) -> String {
     let known = match to {
         To::Member(id) => name_of(id, crew),
         To::Group { id, .. } => crew.group(id).map(|group| group.name.clone()),
     };
-    known.unwrap_or_else(|| "Your crew".to_string())
+    known.unwrap_or_else(|| YOUR_CREW.to_string())
 }
 
 /// `words`, once under `id`, about `to` and under what they answer.
@@ -417,7 +584,7 @@ fn say(id: String, words: &str, to: Option<&To>, answers: Option<&MessageRef>) -
     }
 }
 
-fn at_limit(to: &To, who: &str, at: u64, now: i64) -> Say {
+pub(super) fn at_limit(to: &To, who: &str, at: u64, now: i64) -> Say {
     let id = format!("limit:{}:{at}", to.key());
     say(id, &words::can_go_on(who, at, now), Some(to), None)
 }

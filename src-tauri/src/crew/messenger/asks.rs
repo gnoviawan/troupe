@@ -380,7 +380,7 @@ impl Asks<'_> {
     fn who(&self, wait: &Wait) -> String {
         let name = &wait.member.name;
         let group = wait.place.group().and_then(|id| self.crew.group(id));
-        group.map_or_else(|| name.clone(), |group| words::who_in(name, &group.name))
+        group.map_or_else(|| name.clone(), |group| words::in_group(name, &group.name))
     }
 
     /// Whom an answer to the message is for.

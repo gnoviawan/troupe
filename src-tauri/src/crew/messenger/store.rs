@@ -17,6 +17,7 @@ use parking_lot::Mutex;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use tokio::sync::Notify;
 
 use super::{Address, Contact, Kind, Mark, Person};
 use crate::web::host_secrets;
@@ -26,7 +27,7 @@ pub use asks::{Ask, Asks, Told};
 mod inbox;
 pub use inbox::{Inbound, Kept};
 mod outbox;
-pub use outbox::{About, Parcel, PressFor, Pressed, Say, CODE_LENGTH};
+pub use outbox::{About, Outbound, Parcel, PressFor, Pressed, ReadUpTo, Say, CODE_LENGTH};
 
 pub const DB_FILE_NAME: &str = "crew-messenger.sqlite";
 
@@ -172,6 +173,8 @@ pub struct Link {
 
 pub struct MessengerStore {
     db: Mutex<Connection>,
+    /// See [`Self::has_something`].
+    goes_out: Notify,
 }
 
 impl MessengerStore {
@@ -201,7 +204,10 @@ impl MessengerStore {
             tx.commit()?;
         }
         log::info!("[crew-messenger] store opened");
-        Ok(Self { db: Mutex::new(db) })
+        Ok(Self {
+            db: Mutex::new(db),
+            goes_out: Notify::new(),
+        })
     }
 
     /// The connection, or `None` when there is none.
@@ -244,6 +250,7 @@ impl MessengerStore {
              WHERE person IS NULL",
             params![json(person)?, talk.0, json(&LinkState::On)?, now],
         )?;
+        self.goes_out.notify_one();
         Ok(changed > 0)
     }
 
@@ -253,6 +260,7 @@ impl MessengerStore {
             "UPDATE link SET state = ?1 WHERE state <> ?1",
             [json(&state)?],
         )?;
+        self.goes_out.notify_one();
         Ok(changed > 0)
     }
 

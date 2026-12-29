@@ -310,7 +310,7 @@ impl Round<'_> {
                 return self.store.finish(mark).map(drop);
             }
             Some(PressFor::Whom { mark, to }) => self.picked(mark, &To::of_key(&to), press)?,
-            Some(PressFor::Stop { turn_id }) => self.stop_turn(&turn_id),
+            Some(PressFor::Stop { turn_id }) => self.stop_turn(&turn_id)?,
             None => words::NOT_WAITING.to_string(),
         };
         self.store.finish(mark)?;
@@ -351,13 +351,25 @@ impl Round<'_> {
         Ok(words)
     }
 
-    /// The button **Stop** under the news that a turn takes long.
-    fn stop_turn(&self, turn_id: &str) -> String {
-        let Some(key) = self.queue().is_turn_of(turn_id) else {
-            return words::NOT_WAITING.to_string();
+    /// The button **Stop** under the news that a turn takes long. It does what
+    /// `/stop` does, for whom that turn is.
+    fn stop_turn(&self, turn_id: &str) -> store::Result<String> {
+        let Some((to, _)) = self.store.asked_in(turn_id)? else {
+            return Ok(words::NOT_WAITING.to_string());
         };
-        self.queue().cancel(&key);
-        words::stopped(&[self.name(&To::of_key(&key))], 0)
+        let to = To::of_key(&to);
+        let (stopped, dropped) = match &to {
+            // Not what somebody began there since.
+            To::Member(_) if !self.queue().has_turn(turn_id) => (false, 0),
+            To::Member(_) => self.stop_one(&to)?,
+            // A group may do more than one thing for the person.
+            To::Group { id, .. } => (self.rooms.stop_sent(id, turn_id).unwrap_or(false), 0),
+        };
+        Ok(if stopped {
+            words::stopped(&[self.shown_name(&to)], dropped)
+        } else {
+            words::NOT_WAITING.to_string()
+        })
     }
 }
 

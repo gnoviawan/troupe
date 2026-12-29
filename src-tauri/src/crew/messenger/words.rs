@@ -1,6 +1,6 @@
 //! What the crew says in the messenger by itself.
 
-use chrono::{Local, TimeZone};
+use chrono::{DateTime, Local, TimeZone};
 
 use super::routing::Nobody;
 use super::{Command, Unreadable};
@@ -127,6 +127,117 @@ pub(super) fn cannot_ask(who: &str) -> String {
     format!("{who} can't ask first with this AI. Write to {who} in Troupe.")
 }
 
+/// The AI of `who` reached its limit, and nobody knows until when.
+pub(super) fn reached_limit(who: &str) -> String {
+    format!("{who}'s AI reached its limit. Ask again later, or give {who} another AI in Troupe.")
+}
+
+/// Stands over an answer or a question from a group.
+pub(super) fn in_group(who: &str, group: &str) -> String {
+    format!("{who} in {group}")
+}
+
+/// Instead of an answer with something in it that must not leave Troupe.
+pub(super) fn has_secret(who: &str) -> String {
+    format!("There is something like a password in {who}'s answer. Read it in Troupe.")
+}
+
+/// A turn that ended well and left no words.
+pub(super) fn said_nothing(who: &str) -> String {
+    format!("{who} is done, but wrote no answer. Look at {who}'s chat in Troupe.")
+}
+
+/// Behind the beginning of an answer that is too long.
+pub(super) const REST_IN_TROUPE: &str = "The rest is in Troupe.";
+/// The file with all of such an answer.
+pub(super) const WHOLE_ANSWER: &str = "answer.md";
+
+/// Under an answer that names files which are not sent.
+pub(super) fn files_stay(count: usize) -> String {
+    match count {
+        1 => "One file of this is only on your computer.".to_string(),
+        count => format!("{count} files of this are only on your computer."),
+    }
+}
+
+/// A file that could not be sent after all.
+pub(super) fn file_not_sent(name: &str) -> String {
+    format!("{name} could not be sent. Look for it in Troupe.")
+}
+
+/// A turn takes long. [`STOP`] stands under it.
+pub(super) fn still_works(who: &str) -> String {
+    format!("{who} is still working on it.")
+}
+
+pub(super) const STOP: &str = "Stop";
+
+/// What [`still_works`] becomes once the answer is there.
+pub(super) fn is_done(who: &str) -> String {
+    format!("{who} is done with this.")
+}
+
+/// What it becomes when somebody stopped that.
+pub(super) fn has_stopped(who: &str) -> String {
+    format!("{who} stopped.")
+}
+
+/// What it becomes when that ended in any other way.
+pub(super) fn works_no_more(who: &str) -> String {
+    format!("{who} is not working on it any more.")
+}
+
+/// How long the messenger was not asked for news, from `since` to `until`
+/// (epoch ms).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct WasOff {
+    pub since: i64,
+    pub until: i64,
+    /// The computer ran, and had no connection.
+    pub had_no_line: bool,
+}
+
+impl WasOff {
+    /// The messenger does not keep messages for so long.
+    pub(super) fn is_too_long(&self) -> bool {
+        self.until - self.since > 24 * 60 * 60 * 1000
+    }
+}
+
+/// The first thing after such a time. `got` says who has how many messages of
+/// it, and `app` is the name of the messenger.
+pub(super) fn was_off(off: &WasOff, got: &[(String, usize)], app: &str) -> String {
+    let local = |ms: i64| Local.timestamp_millis_opt(ms).single();
+    let time = |at: DateTime<Local>| {
+        let format = if off.is_too_long() {
+            "%H:%M on %-d %B"
+        } else {
+            "%H:%M"
+        };
+        at.format(format).to_string()
+    };
+    let when = local(off.since).zip(local(off.until));
+    let when = when.map(|(since, until)| format!(" from {} to {}", time(since), time(until)));
+    let what = if off.had_no_line {
+        "had no connection"
+    } else {
+        "was off"
+    };
+    let mut said = format!("Your computer {what}{}.", when.unwrap_or_default());
+    let who: Vec<String> = got.iter().map(|(who, _)| who.clone()).collect();
+    match got {
+        [] => {}
+        [(who, 1)] => said.push_str(&format!(" {who} has your message now.")),
+        [(who, count)] => said.push_str(&format!(" {who} has your {count} messages now.")),
+        _ => said.push_str(&format!(" {} have your messages now.", names(&who))),
+    }
+    if off.is_too_long() {
+        let missing = "keeps messages for one day. Older ones may be missing.";
+        said.push_str(&format!(" {app} {missing}"));
+    }
+    said
+}
+
 /// The host stopped in the middle of a turn.
 pub(super) fn was_cut_off(who: &str) -> String {
     format!("Troupe was started again while {who} worked. Ask again if you still need it.")
@@ -244,11 +355,6 @@ pub(super) fn own_words(has_answers: bool) -> &'static str {
 pub(super) fn more_findings(count: usize) -> String {
     let thing = if count == 1 { "thing" } else { "things" };
     format!("And {count} more {thing} to look at.")
-}
-
-/// The teammate `who` where they work for `group`.
-pub(super) fn who_in(who: &str, group: &str) -> String {
-    format!("{who} in {group}")
 }
 
 /// The end of a question that was answered here.

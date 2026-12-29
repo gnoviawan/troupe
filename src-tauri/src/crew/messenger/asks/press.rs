@@ -69,7 +69,11 @@ impl Asks<'_> {
                     press_again(&messenger, &code);
                     words::ANSWER_IN_TROUPE
                 }
-                Err(_) => words::NOT_WAITING,
+                Err(
+                    RespondError::NotFound
+                    | RespondError::AlreadyResolved
+                    | RespondError::Duplicate,
+                ) => words::NOT_WAITING,
             };
             messenger.queue.look();
             notice.say(says).await;

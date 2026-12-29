@@ -164,8 +164,8 @@ fn a_turn_has_its_messages_once() {
 
     store.taken("phone-1").unwrap();
     assert!(store.begun().unwrap()[0].messages.is_empty());
-    assert!(store.turn_over("phone-1", None, NOW).unwrap());
-    assert!(!store.turn_over("phone-1", None, NOW).unwrap());
+    assert!(store.turn_over("phone-1", &[], NOW).unwrap());
+    assert!(!store.turn_over("phone-1", &[], NOW).unwrap());
     assert!(store.begun().unwrap().is_empty());
 }
 
@@ -244,7 +244,7 @@ fn after_a_disconnect_a_turn_that_ends_says_nothing_more() {
         parcel: out("that did not work"),
         about: About::default(),
     };
-    assert!(!store.turn_over("phone-1", Some(&say), NOW).unwrap());
+    assert!(!store.turn_over("phone-1", &[say], NOW).unwrap());
     assert!(!store.was_posted("end:phone-1").unwrap());
 }
 
