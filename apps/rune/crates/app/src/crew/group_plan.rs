@@ -11,6 +11,7 @@ use ui::ButtonVariant;
 use super::group_transcript::Page;
 use super::rooms::Act;
 use super::talk::{self, Went};
+use super::works_card::MARK;
 use crate::State;
 
 /// A row per hand-off, or None for a turn that asked nobody and for one whose job's card has them.
@@ -40,7 +41,8 @@ pub(super) fn plan<'a>(p: &Page, key: &str, who: &str, rows: impl Iterator<Item 
     Some(out.children(foot.take().map(|foot| foot.px(12.0).py(6.0).border_sides([1.0, 0.0, 0.0, 0.0], c.border))))
 }
 
-/// A row per hand-off. `named` says who does it where the title does not.
+/// A row per hand-off. `named` is for the card of a job: it says who does it where the title does
+/// not, and stands in line with the parts above it.
 pub(super) fn plan_rows(p: &Page, rows: &[&Turn], named: bool) -> Vec<El> {
     // The words stand under each other, in a column no wider than the widest of them.
     let column = rows.iter().map(|asked| word_width(p, asked)).fold(0.0, f32::max);
@@ -53,13 +55,23 @@ pub(super) fn lined(p: &Page, rows: Vec<El>) -> Vec<El> {
     rows.into_iter().enumerate().map(line).collect()
 }
 
+/// Whether `name` stands in `title` as words of its own: "Mia" is not in "Miami".
+fn is_named(title: &str, name: &str) -> bool {
+    let goes_on = |next: Option<char>| next.is_some_and(char::is_alphanumeric);
+    let alone = |at: usize| !goes_on(title[..at].chars().next_back()) && !goes_on(title[at + name.len()..].chars().next());
+    name.is_empty() || title.match_indices(name).any(|(at, _)| alone(at))
+}
+
 fn plan_row(p: &Page, asked: &Turn, column: f32, named: bool) -> El {
     let c = &p.t.colors;
     let open = p.room.open_rows.contains(&asked.id);
     let title = words::title(asked);
-    let shown = if named && !title.contains(&asked.member_name) { format!("{}: {title}", asked.member_name) } else { title.clone() };
+    let shown = if named && !is_named(&title, &asked.member_name) { format!("{}: {title}", asked.member_name) } else { title.clone() };
     let state = progress(p, asked).words;
+    let size = if p.phone { 24.0 } else { 20.0 };
+    let face = p.face(&asked.member_id, &asked.member_name, size).key("face");
     let column = row().shrink_by(0.0).w(column).child(word(p, asked));
+    let (face, column) = if named { (face.mx((MARK - size) / 2.0), column.justify_end()) } else { (face, column) };
     let line = opens(p, asked, open)
         .label(format!("{}: {title}, {state}", asked.member_name))
         .w_full()
@@ -70,7 +82,7 @@ fn plan_row(p: &Page, asked: &Turn, column: f32, named: bool) -> El {
         .items_center()
         .radius(9.0)
         .focus_ring(2.0, -2.0, c.focus_ring)
-        .child(p.face(&asked.member_id, &asked.member_name, if p.phone { 24.0 } else { 20.0 }).key("face"))
+        .child(face)
         .child(text(shown).font(p.body(400.0)).color(c.foreground).wrap_anywhere().max_lines(2).grow(1.0).min_w(0.0))
         .child(column);
     col().key(format!("crew-group-asked-{}", asked.id)).role("listitem").w_full().child(line).children(open.then(|| opened(p, asked)))

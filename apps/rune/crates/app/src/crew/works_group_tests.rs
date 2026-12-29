@@ -118,6 +118,41 @@ fn what_was_handed_on_in_a_round_is_a_row_of_the_card_and_of_nothing_else() {
     }
 }
 
+/// The texts of the card that read `words`, as they stand.
+fn texts(rt: &Runtime<State>, words: &str) -> Vec<[f32; 4]> {
+    let card = rect(rt, CARD);
+    let in_card = |at: &[f32; 4]| at[1] >= card[1] && at[1] <= card[1] + card[3];
+    let found = rt.elements().into_iter().filter(|e| e.text.as_deref() == Some(words) && !e.exiting);
+    found.map(|e| e.rect).filter(in_card).collect()
+}
+
+#[test]
+fn the_rows_of_others_stand_in_line_with_the_parts() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = live(crew::group_until_hand_offs_scene);
+        tells_of(&mut s, &[of_group(&json!({"parts": [{"text": "Aceh Highland", "done": true, "found": "seen"}]}))]);
+        let mut entries = rounds();
+        entries[3] = asked(4, "t-mia", ("t-r1", "Bima"), "Mia", "Ask Aceh Highland for prices", &json!({"text": "Rp 101.000 per kg."}));
+        room(&mut s, &entries, false);
+        let rt = drawn(s, size);
+        let (part, row) = (texts(&rt, "Aceh Highland")[0], texts(&rt, "Mia: Ask Aceh Highland for prices")[0]);
+        assert!((part[0] - row[0]).abs() < 0.6, "the words begin at one line at {size:?}: {part:?} {row:?}");
+        let ends: Vec<f32> = texts(&rt, "Done").iter().map(|at| at[0] + at[2]).collect();
+        assert!(ends.len() == 2 && (ends[0] - ends[1]).abs() < 1.1, "and so do the ends at {size:?}: {ends:?}");
+    }
+}
+
+#[test]
+fn a_name_inside_another_word_is_not_the_teammates() {
+    let mut s = live(crew::group_until_hand_offs_scene);
+    let mut entries = rounds();
+    entries[3] = asked(4, "t-mia", ("t-r1", "Bima"), "Mia", "Find a roaster in Miami", &json!({"text": "Two of them."}));
+    entries[5] = asked(6, "t-raka", ("t-r2", "Bima"), "Raka", "Raka's list of farmers", &json!({"text": "Here it is."}));
+    room(&mut s, &entries, false);
+    let rt = drawn(s, DESKTOP);
+    assert!(says(&rt, "Mia: Find a roaster in Miami") && says(&rt, "Raka's list of farmers"));
+}
+
 #[test]
 fn what_was_handed_on_in_an_earlier_round_stays_in_the_card_when_the_round_is_folded_away() {
     for size in [DESKTOP, PHONE] {
