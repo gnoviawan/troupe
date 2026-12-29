@@ -40,6 +40,7 @@ pub mod approvals;
 pub mod asking;
 mod cannot_ask;
 mod chat_modes;
+pub(crate) mod circles;
 pub(crate) mod check;
 pub(crate) mod session_asking;
 pub mod follow_up;

@@ -134,6 +134,16 @@ pub fn failed(name: &str) -> Says {
     Says::new(format!("Something went wrong while {name} was working."), no_answer(name))
 }
 
+/// So many times in a row a teammate may do the same step and get the same answer. Then the host stops
+/// the turn.
+pub const SAME_STEPS: usize = 5;
+
+/// A turn that the host stopped at [`SAME_STEPS`].
+#[must_use]
+pub fn in_circles(name: &str) -> Says {
+    Says::new(format!("{name} stopped. The same step gave the same answer {SAME_STEPS} times."), no_answer(name))
+}
+
 /// A turn that the limit of the AI ended.
 #[must_use]
 pub fn at_limit(name: &str) -> Says {

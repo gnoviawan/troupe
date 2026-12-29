@@ -879,6 +879,9 @@ pub struct AcpErrorDetail {
     /// discriminator, not message text): the agent went away mid-turn, so the
     /// terminator is `crashed`.
     pub connection_closed: bool,
+    /// Typed marker for a turn of a crew member that the host stopped, because
+    /// the same step gave the same answer again and again (`crew::circles`).
+    pub in_circles: bool,
 }
 
 impl From<&agent_client_protocol::Error> for AcpErrorDetail {
@@ -895,6 +898,7 @@ impl From<&agent_client_protocol::Error> for AcpErrorDetail {
             .ok(),
             timed_out: false,
             connection_closed: agent_client_protocol::is_incoming_transport_closed(error),
+            in_circles: false,
         }
     }
 }
@@ -914,11 +918,22 @@ impl From<String> for AcpErrorDetail {
             rpc_message_len: None,
             timed_out: false,
             connection_closed: false,
+            in_circles: false,
         }
     }
 }
 
 impl AcpErrorDetail {
+    /// A turn of a crew member that the host stopped at the same step.
+    #[must_use]
+    pub(crate) fn went_in_circles() -> Self {
+        let times = crate::crew::circles::SAME_STEPS;
+        Self {
+            in_circles: true,
+            ..Self::from(format!("The same step gave the same answer {times} times."))
+        }
+    }
+
     /// A Codex turn that hit a plan limit (`rate_limited` or `quota_exhausted`).
     /// The message stays generic: the reset time comes from the usage probe.
     #[must_use]
@@ -932,6 +947,7 @@ impl AcpErrorDetail {
             rpc_message_len,
             timed_out: false,
             connection_closed: false,
+            in_circles: false,
         }
     }
 
@@ -953,6 +969,7 @@ impl AcpErrorDetail {
             rpc_message_len,
             timed_out: false,
             connection_closed: false,
+            in_circles: false,
         }
     }
 
@@ -967,6 +984,7 @@ impl AcpErrorDetail {
             rpc_message_len: None,
             timed_out: self.timed_out,
             connection_closed: self.connection_closed,
+            in_circles: self.in_circles,
         }
     }
 

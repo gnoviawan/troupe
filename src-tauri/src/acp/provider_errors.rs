@@ -10,6 +10,9 @@
 //! prefix (the [`ACP_AUTH_REQUIRED_PREFIX`](crate::acp::manager::ACP_AUTH_REQUIRED_PREFIX)
 //! convention); the WS layer maps it to a `WsErrorCode` and the `agent_error`
 //! event carries it as `providerCode`.
+//!
+//! One kind is the host's own verdict, not a provider's: a crew member that
+//! went in circles. It travels the same way.
 
 use serde_json::Value;
 
@@ -21,6 +24,11 @@ pub const ACP_PROVIDER_QUOTA_EXCEEDED: &str = "ACP_PROVIDER_QUOTA_EXCEEDED";
 pub const ACP_PROVIDER_SESSION_LIMIT: &str = "ACP_PROVIDER_SESSION_LIMIT";
 /// Prefix of a provider 4xx request rejection.
 pub const ACP_PROVIDER_REQUEST_REJECTED: &str = "ACP_PROVIDER_REQUEST_REJECTED";
+/// Prefix of a turn the host stopped at the same step.
+pub const ACP_WENT_IN_CIRCLES: &str = "ACP_WENT_IN_CIRCLES";
+/// How every end of such a turn is named: `providerCode`, the reason of a
+/// group's turn and of a routine's run.
+pub const WENT_IN_CIRCLES: &str = "went_in_circles";
 
 /// Which provider failure an error carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,14 +39,17 @@ pub enum ProviderErrorKind {
     SessionLimit,
     /// Another 4xx rejection of the request.
     RequestRejected,
+    /// The host stopped a crew member that did the same step again and again.
+    WentInCircles,
 }
 
 impl ProviderErrorKind {
     /// Every kind, for tables and tests.
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 4] = [
         Self::QuotaExceeded,
         Self::SessionLimit,
         Self::RequestRejected,
+        Self::WentInCircles,
     ];
 
     /// The stable snake_case wire code (`WsErrorCode` / `providerCode`).
@@ -48,6 +59,7 @@ impl ProviderErrorKind {
             Self::QuotaExceeded => "provider_quota_exceeded",
             Self::SessionLimit => "provider_session_limit",
             Self::RequestRejected => "provider_request_rejected",
+            Self::WentInCircles => WENT_IN_CIRCLES,
         }
     }
 
@@ -66,6 +78,7 @@ impl ProviderErrorKind {
             Self::QuotaExceeded => ACP_PROVIDER_QUOTA_EXCEEDED,
             Self::SessionLimit => ACP_PROVIDER_SESSION_LIMIT,
             Self::RequestRejected => ACP_PROVIDER_REQUEST_REJECTED,
+            Self::WentInCircles => ACP_WENT_IN_CIRCLES,
         }
     }
 }
@@ -204,6 +217,9 @@ pub fn classify_provider_error(detail: &AcpErrorDetail) -> Option<ProviderErrorK
     if detail.timed_out || detail.connection_closed {
         return None;
     }
+    if detail.in_circles {
+        return Some(ProviderErrorKind::WentInCircles);
+    }
     let code = detail.code?;
     if code == i32::from(agent_client_protocol::ErrorCode::AuthRequired) {
         return None;
@@ -266,6 +282,12 @@ pub fn split_provider_tag(error: &str) -> Option<(ProviderErrorKind, &str)> {
             .and_then(|rest| rest.strip_prefix(": "))
             .map(|message| (kind, message))
     })
+}
+
+/// Whether the error string of a turn says that the member went in circles.
+#[must_use]
+pub fn is_in_circles(error: &str) -> bool {
+    split_provider_tag(error).is_some_and(|(kind, _)| kind == ProviderErrorKind::WentInCircles)
 }
 
 #[cfg(test)]

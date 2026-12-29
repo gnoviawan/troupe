@@ -10,6 +10,7 @@ fn rpc(code: i32, message: &str, data: Option<Value>) -> AcpErrorDetail {
         rpc_message_len: None,
         timed_out: false,
         connection_closed: false,
+        in_circles: false,
     }
 }
 

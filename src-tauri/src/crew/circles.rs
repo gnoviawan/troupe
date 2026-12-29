@@ -1,0 +1,395 @@
+//! A member that goes in circles: the same tool with the same input and the
+//! same answer, again and again in one turn. The host stops that turn
+//! (`rooms::engine::in_circles`), and it ends with a reason of its own
+//! ([`WENT_IN_CIRCLES`]).
+//!
+//! Every step of a member passes here. Of each the host keeps a fingerprint,
+//! in memory and for as long as the turn goes on; nothing a step says is kept
+//! or logged. In doubt a step counts as another one, so an AI that does not
+//! tell the input or the answer of its steps is never stopped:
+//!
+//! - Claude, Codex, Cursor and OpenCode tell both. The answer of a command comes
+//!   from Claude and Codex in pieces, as `_meta.terminal_output_delta`.
+//! - Codex tells no input of a command that only reads, lists or searches files,
+//!   and Gemini tells none at all.
+//! - What some of them put in that is new each time is left out: the id of the
+//!   call (Codex), the id of a terminal, and what OpenCode notes of a command
+//!   ([`NEW_EACH_TIME`]).
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+pub(crate) use troupe_crew_words::notices::SAME_STEPS;
+
+use super::rooms::works::is_hosts_own;
+use crate::acp::events;
+use crate::acp::provider_errors::WENT_IN_CIRCLES;
+use crate::web::sink::AcpEvent;
+
+/// A step that takes longer waits for something.
+const LONGEST_STEP: Duration = Duration::from_secs(10);
+/// Steps followed at once in one chat. An AI that never tells the end of its
+/// steps is not followed.
+const MAX_OPEN: usize = 100;
+/// Notes of OpenCode beside the answer of a command, in `rawOutput.metadata`.
+const NEW_EACH_TIME: [&str; 6] = [
+    "shellID",
+    "pid",
+    "callID",
+    "sessionID",
+    "jobID",
+    "outputPath",
+];
+/// Fields whose words are no answer by themselves.
+const SAYS_NOTHING: [&str; 3] = ["type", "status", "mimeType"];
+
+type Fingerprint = [u8; 32];
+
+/// Whether `end`, the payload of `acp:prompt_complete`, is of a turn that the
+/// host stopped for this.
+pub(crate) fn ended_so(end: &Value) -> bool {
+    end["error"]["providerCode"] == WENT_IN_CIRCLES
+}
+
+/// The steps of the members' running turns.
+#[derive(Default)]
+pub(crate) struct Circles {
+    chats: Mutex<HashMap<String, Chat>>,
+}
+
+#[derive(Default)]
+struct Chat {
+    /// The steps that go on, by the id of the call.
+    open: HashMap<String, Step>,
+    /// The step that ended last, and how many times in a row.
+    last: Option<(Fingerprint, usize)>,
+    /// A command of the member was left running.
+    has_command: bool,
+}
+
+struct Step {
+    began: Instant,
+    kind: String,
+    title: Option<Fingerprint>,
+    /// `None` while the AI told none.
+    input: Option<Fingerprint>,
+    /// What a command printed, in the pieces it came in.
+    printed: Sha256,
+    has_printed: bool,
+    /// Another one went on at the same time.
+    is_beside: bool,
+    /// It is a tool of the host itself.
+    is_hosts: bool,
+}
+
+/// What one event says of a step.
+struct Heard<'a> {
+    tool: &'a Value,
+    title: Option<Fingerprint>,
+    input: Option<Fingerprint>,
+    end: Option<End>,
+}
+
+/// The end of a step, with the fingerprint of its answer when it told one.
+struct End {
+    status: &'static str,
+    answer: Option<Fingerprint>,
+}
+
+impl Circles {
+    /// Hears `event` of `chat`. Answers `true` once for each time the turn there
+    /// did the same step [`SAME_STEPS`] times in a row. Asks `is_members` only
+    /// about a tool's event, and `has_helper` only at the end of a step.
+    pub(crate) fn hears(
+        &self,
+        chat: &str,
+        event: &AcpEvent,
+        is_members: impl FnOnce() -> bool,
+        has_helper: impl FnOnce() -> bool,
+    ) -> bool {
+        let (tool, begins) = match event.type_ {
+            events::EVENT_TOOL_CALL => (&event.payload["toolCall"], true),
+            events::EVENT_TOOL_CALL_UPDATE => (&event.payload["update"], false),
+            events::EVENT_BACKGROUND_COMMANDS => {
+                let commands = event.payload["commands"].as_array();
+                let runs =
+                    commands.is_some_and(|all| all.iter().any(|one| one["state"] == "running"));
+                if runs && is_members() {
+                    let mut chats = self.chats.lock();
+                    let chat = chats.entry(chat.to_string()).or_default();
+                    (chat.has_command, chat.last) = (true, None);
+                } else if let Some(chat) = self.chats.lock().get_mut(chat).filter(|_| !runs) {
+                    chat.has_command = false;
+                }
+                return false;
+            }
+            // The person added something while the turn goes on.
+            events::EVENT_MESSAGE_CHUNK if event.payload["role"] == "user" => {
+                self.begins_anew(chat);
+                return false;
+            }
+            events::EVENT_PROMPT_COMPLETE => {
+                let mut chats = self.chats.lock();
+                if let Some(of) = chats.get_mut(chat) {
+                    (of.open, of.last) = (HashMap::new(), None);
+                    if !of.has_command {
+                        chats.remove(chat);
+                    }
+                }
+                return false;
+            }
+            events::EVENT_SESSION_CLOSED => {
+                self.chats.lock().remove(chat);
+                return false;
+            }
+            _ => return false,
+        };
+        if !is_members() {
+            return false;
+        }
+        self.hears_tool(chat, tool, begins, Instant::now(), has_helper)
+    }
+
+    /// The next step of `chat` is the first of its kind.
+    pub(crate) fn begins_anew(&self, chat: &str) {
+        if let Some(chat) = self.chats.lock().get_mut(chat) {
+            chat.last = None;
+        }
+    }
+
+    fn hears_tool(
+        &self,
+        chat: &str,
+        tool: &Value,
+        begins: bool,
+        now: Instant,
+        has_helper: impl FnOnce() -> bool,
+    ) -> bool {
+        // A sub-agent did it, so one works.
+        if tool["_meta"]["claudeCode"]["parentToolUseId"].is_string() {
+            self.begins_anew(chat);
+            return false;
+        }
+        let Some(id) = tool["toolCallId"].as_str() else {
+            return false;
+        };
+        // Before the lock: an answer can be a whole page.
+        let heard = Heard::of(tool, id);
+        let has_helper = heard.end.is_some() && has_helper();
+        let mut chats = self.chats.lock();
+        if begins {
+            chats.entry(chat.to_string()).or_default().begins(id, now);
+        }
+        let Some(chat) = chats.get_mut(chat) else {
+            return false;
+        };
+        chat.hears(id, heard, now, has_helper)
+    }
+}
+
+impl Chat {
+    fn begins(&mut self, id: &str, now: Instant) {
+        if self.open.contains_key(id) {
+            return;
+        }
+        if self.open.len() >= MAX_OPEN {
+            self.open.clear();
+            self.last = None;
+        }
+        let is_beside = !self.open.is_empty();
+        self.open
+            .values_mut()
+            .for_each(|step| step.is_beside = true);
+        self.open
+            .insert(id.to_string(), Step::begin(now, is_beside));
+    }
+
+    /// Answers whether the step that `heard` ends is the same for the last time.
+    fn hears(&mut self, id: &str, heard: Heard<'_>, now: Instant, has_helper: bool) -> bool {
+        // What an AI adds to a step that ended is nothing new.
+        let Some(step) = self.open.get_mut(id) else {
+            return false;
+        };
+        let end = step.hears(heard);
+        let Some(end) = end else {
+            return false;
+        };
+        let step = self.open.remove(id);
+        let is_waiting = has_helper || self.has_command;
+        let step = step
+            .filter(|step| !is_waiting && !step.is_beside && !step.is_hosts)
+            .filter(|step| now.saturating_duration_since(step.began) <= LONGEST_STEP);
+        let Some(print) = step.and_then(|step| step.print(&end)) else {
+            self.last = None;
+            return false;
+        };
+        let times = match self.last {
+            Some((last, times)) if last == print => times + 1,
+            _ => 1,
+        };
+        self.last = (times < SAME_STEPS).then_some((print, times));
+        times >= SAME_STEPS
+    }
+}
+
+impl Step {
+    fn begin(began: Instant, is_beside: bool) -> Self {
+        Self {
+            began,
+            // A call says no kind when it is none of the known ones.
+            kind: "other".to_string(),
+            title: None,
+            input: None,
+            printed: Sha256::new(),
+            has_printed: false,
+            is_beside,
+            is_hosts: false,
+        }
+    }
+
+    fn hears(&mut self, heard: Heard<'_>) -> Option<End> {
+        let Heard {
+            tool,
+            title,
+            input,
+            end,
+        } = heard;
+        if let Some(kind) = tool["kind"].as_str() {
+            self.kind = kind.to_string();
+        }
+        self.is_hosts |= is_hosts_own(tool, &self.kind);
+        self.title = title.or(self.title);
+        self.input = input.or(self.input);
+        for key in ["terminal_output_delta", "terminal_output"] {
+            let printed = tool["_meta"][key]["data"].as_str();
+            if let Some(printed) = printed.filter(|printed| !printed.is_empty()) {
+                self.printed.update(printed.as_bytes());
+                self.has_printed = true;
+            }
+        }
+        end
+    }
+
+    /// `None` when the AI did not tell the input or the answer.
+    fn print(self, end: &End) -> Option<Fingerprint> {
+        let input = self.input?;
+        if end.answer.is_none() && !self.has_printed {
+            return None;
+        }
+        let mut all = Sha256::new();
+        for text in [self.kind.as_str(), end.status] {
+            all.update(text.as_bytes());
+            all.update([0]);
+        }
+        all.update(input);
+        all.update(self.printed.finalize());
+        for part in [self.title, end.answer] {
+            all.update([u8::from(part.is_some())]);
+            all.update(part.unwrap_or_default());
+        }
+        Some(all.finalize().into())
+    }
+}
+
+impl<'a> Heard<'a> {
+    fn of(tool: &'a Value, id: &str) -> Self {
+        let status = match tool["status"].as_str() {
+            Some("completed") => Some("completed"),
+            Some("failed") => Some("failed"),
+            _ => None,
+        };
+        let exit = &tool["_meta"]["terminal_exit"]["exit_code"];
+        let notes = tool["rawOutput"]["metadata"].as_object();
+        Self {
+            tool,
+            title: Marks::of(&[&tool["title"]], id, None),
+            input: Marks::of(&[&tool["rawInput"]], id, None),
+            end: status.map(|status| End {
+                status,
+                answer: Marks::of(&[&tool["rawOutput"], &tool["content"], exit], id, notes),
+            }),
+        }
+    }
+}
+
+/// Takes the fingerprint of what an AI told.
+struct Marks<'a> {
+    /// The call's own id, which some AIs repeat in its input or its answer.
+    id: &'a str,
+    /// Fields that may have some of [`NEW_EACH_TIME`], and are no answer.
+    notes: Option<&'a Map<String, Value>>,
+    all: Sha256,
+}
+
+impl<'a> Marks<'a> {
+    /// `None` when `values` say nothing: no words and no number.
+    fn of(
+        values: &[&Value],
+        id: &'a str,
+        notes: Option<&'a Map<String, Value>>,
+    ) -> Option<Fingerprint> {
+        let mut marks = Self {
+            id,
+            notes,
+            all: Sha256::new(),
+        };
+        let mut says = false;
+        for value in values {
+            says |= marks.take(value);
+        }
+        says.then(|| marks.all.finalize().into())
+    }
+
+    /// Answers whether `value` says something.
+    fn take(&mut self, value: &Value) -> bool {
+        match value {
+            Value::Null => self.mark("-", ""),
+            Value::Bool(is) => self.mark("b", if *is { "1" } else { "0" }),
+            Value::Number(number) => {
+                self.mark("n", &number.to_string());
+                return true;
+            }
+            Value::String(text) => {
+                if text != self.id {
+                    self.mark("s", text);
+                    return !text.trim().is_empty();
+                }
+            }
+            Value::Array(values) => {
+                self.mark("[", &values.len().to_string());
+                return values.iter().fold(false, |says, one| self.take(one) | says);
+            }
+            Value::Object(fields) => return self.take_fields(fields),
+        }
+        false
+    }
+
+    fn take_fields(&mut self, fields: &Map<String, Value>) -> bool {
+        let is_notes = self.notes.is_some_and(|notes| std::ptr::eq(notes, fields));
+        let is_new = |name: &str| {
+            // The terminal is another one each time. What it shows is not told.
+            name == "terminalId" || (is_notes && NEW_EACH_TIME.contains(&name))
+        };
+        let mut says = false;
+        self.mark("{", "");
+        for (name, value) in fields.iter().filter(|(name, _)| !is_new(name)) {
+            self.mark("k", name);
+            says |= self.take(value) && !SAYS_NOTHING.contains(&name.as_str());
+        }
+        self.mark("}", "");
+        says && !is_notes
+    }
+
+    fn mark(&mut self, what: &str, text: &str) {
+        self.all.update(what.as_bytes());
+        self.all.update((text.len() as u64).to_le_bytes());
+        self.all.update(text.as_bytes());
+    }
+}
+
+#[cfg(test)]
+#[path = "circles_tests.rs"]
+mod tests;

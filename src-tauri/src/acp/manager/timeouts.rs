@@ -244,6 +244,7 @@ impl From<TurnTimeout> for events::AcpErrorDetail {
             rpc_message_len: None,
             timed_out: true,
             connection_closed: false,
+            in_circles: false,
         }
     }
 }
