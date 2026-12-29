@@ -613,6 +613,8 @@ mod imp {
         }
         fn send_media(&mut self, path: String) {
             if !self.live {
+                #[cfg(test)]
+                self.asked.push((self.http.base_url.clone(), path));
                 return;
             }
             let (config, wake, done) =

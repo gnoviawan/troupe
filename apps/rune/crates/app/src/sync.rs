@@ -620,6 +620,8 @@ impl State {
         works.relink();
         let mut other_ai = if kept { std::mem::take(&mut self.crew_ui.other_ai) } else { Default::default() };
         other_ai.relink();
+        let mut viewer = if kept { std::mem::take(&mut self.crew_ui.viewer) } else { Default::default() };
+        viewer.relink();
         let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
         let intro = std::mem::take(&mut self.crew_ui.intro);
         // Half-typed edits, switches and the last ledger stay while the link comes back.
@@ -653,6 +655,7 @@ impl State {
             skill_work,
             works,
             other_ai,
+            viewer,
             routines,
             initiative,
             offers,
@@ -1132,6 +1135,7 @@ impl State {
                 }
                 crate::host::Fetch::FileLink(request) => self.file_link_answered(request, result),
                 crate::host::Fetch::CrewFolder(path) => self.crew_folder_read(&path, result),
+                crate::host::Fetch::CrewViewer(ticket, ask) => self.viewer_answered(ticket, ask, result),
                 crate::host::Fetch::FolderEmpty(path) => self.folder_emptiness(path, result),
                 crate::host::Fetch::NewProject(run) => self.new_project_answered(run, result),
                 crate::host::Fetch::HtmlPreview(tag) => self.html_preview_replied(tag, result),

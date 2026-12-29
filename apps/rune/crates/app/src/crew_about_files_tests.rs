@@ -2,13 +2,13 @@
 //! it and on its "⋯" does.
 
 use client::ws::Command;
-use model::crew::{CrewPage, WorkspaceMode};
+use model::crew::CrewPage;
 use rune::Runtime;
 use troupe_protocol::ws::WsRequestType;
 
 use crate::composer::Host;
 use crate::crew_initiative_tests::rect;
-use crate::tests::{present, runtime_with, tap, tap_settled};
+use crate::tests::{present, runtime_with, tap_settled};
 use crate::{State, crew};
 
 const DESKTOP: (f32, f32) = (1440.0, 1600.0);
@@ -85,14 +85,6 @@ fn what_cannot_be_opened_from_here_says_why_and_is_no_button() {
     }
     let rt = runtime_with(at_the_computer(), DESKTOP);
     assert!(presses(&rt, "Price list.xlsx") && presses(&rt, "Photos"), "the computer has an app for them");
-}
-
-#[test]
-fn a_press_on_a_file_opens_it_in_code() {
-    let mut rt = runtime_with(memory(), DESKTOP);
-    let row = row_of(&rt, "Reply templates.md");
-    tap(&mut rt, &row);
-    assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
 }
 
 #[test]

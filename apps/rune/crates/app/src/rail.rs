@@ -346,6 +346,7 @@ impl State {
             ui::markdown::TABLE_ZOOM => self.table_zoom_closed(),
             ui::markdown::DIAGRAM_ZOOM => self.diagram_zoom_closed(),
             ui::chat::lightbox::LIGHTBOX => self.lightbox_closed(),
+            crate::crew::viewer::VIEWER => self.crew_ui.viewer.closed(),
             crate::chat_lifecycle::RELOAD_CONFIRM => {
                 if let Some(request) = self.session.chat.lifecycle.reload_confirm.take() {
                     log::info!("[acp.reloadChat] Reload cancelled: {} background agents and {} background commands running", request.agents, request.commands);

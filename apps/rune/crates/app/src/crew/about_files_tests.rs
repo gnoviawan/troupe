@@ -1,4 +1,21 @@
-use super::{Opens, capital, opens};
+use super::{Opens, capital, opens, opens_in_crew};
+
+#[test]
+fn in_crew_a_file_opens_over_the_page_and_a_program_does_not_open() {
+    for name in ["Reply templates.md", "orders.csv", "Invoice.PDF", "shop.png", "notes", "page.html"] {
+        assert_eq!((opens_in_crew(name, false, true), opens_in_crew(name, false, false)), (Opens::Here, Opens::Here), "{name}");
+    }
+    assert_eq!(opens_in_crew("Price list.xlsx", false, true), Opens::Outside);
+    assert_eq!(opens_in_crew("Price list.xlsx", false, false), Opens::Not("Troupe can't show this kind of file"));
+    // Its bytes can be had, so the viewer keeps a copy.
+    assert_eq!(opens_in_crew("shop.mp4", false, false), Opens::Here);
+    // The computer's own app for it is a browser, which could run what is in it.
+    assert_eq!(opens_in_crew("logo.svg", false, true), Opens::Here);
+    for here in [true, false] {
+        assert!(matches!(opens_in_crew("invoice.pdf.exe", false, here), Opens::Not(_)));
+    }
+    assert_eq!(opens_in_crew("Photos", true, true), Opens::Shown);
+}
 
 #[test]
 fn a_file_opens_where_it_can_be_shown() {

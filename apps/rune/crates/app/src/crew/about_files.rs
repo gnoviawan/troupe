@@ -2,6 +2,8 @@
 //! else there is to do with it.
 
 use model::crew::CrewMemberView;
+use model::crew_viewer::{self, Shown};
+use model::editor::media::mime_for_path;
 use rune::{El, col, el, icon};
 use theme::Tokens;
 use theme::icons as i;
@@ -13,6 +15,7 @@ use super::{folder_actions_offered, folder_label, member_chat_id};
 use crate::State;
 use crate::composer::Host;
 use crate::crew::about_folder::{Entry, changed_words};
+use crate::crew::viewer::Handed;
 use crate::explorer_host;
 
 /// The files the folder card names. The rest is a press away.
@@ -24,9 +27,13 @@ const OTHER_APPS: [&str; 26] = [
     "rar", "mp3", "m4a", "wav", "ogg", "heic", "tif", "tiff", "psd",
 ];
 
+const NO_KIND: &str = "Troupe can't show this kind of file";
+
 /// What a press on a row does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Opens {
+    /// Over this page (`crew::viewer`).
+    Here,
     /// In a tab of Code.
     InCode,
     /// In the computer's own app for it.
@@ -37,7 +44,19 @@ enum Opens {
     Not(&'static str),
 }
 
-/// `here` when this device is the computer that has the file.
+/// In Crew. `here` when this device is the computer that has the file.
+fn opens_in_crew(name: &str, dir: bool, here: bool) -> Opens {
+    match crew_viewer::shown(name) {
+        _ if dir => opens(name, dir, here),
+        Shown::Program => Opens::Not("a program, Troupe doesn't open it"),
+        Shown::OtherApp if here && crew_viewer::opens_in_own_app(name) => Opens::Outside,
+        // The computer hands over some kinds that nothing here shows. The viewer keeps a copy of them.
+        Shown::OtherApp if !here && mime_for_path(name).is_none() => Opens::Not(NO_KIND),
+        _ => Opens::Here,
+    }
+}
+
+/// The same in Code.
 fn opens(name: &str, dir: bool, here: bool) -> Opens {
     let ending = name.rsplit_once('.').map(|(_, ending)| ending.to_ascii_lowercase()).unwrap_or_default();
     match (dir, here) {
@@ -45,7 +64,7 @@ fn opens(name: &str, dir: bool, here: bool) -> Opens {
         (true, false) => Opens::Not("opens only in the app on your computer"),
         (false, _) if !OTHER_APPS.contains(&ending.as_str()) => Opens::InCode,
         (false, true) => Opens::Outside,
-        (false, false) => Opens::Not("Troupe can't show this kind of file"),
+        (false, false) => Opens::Not(NO_KIND),
     }
 }
 
@@ -85,7 +104,8 @@ fn capital(words: &str) -> String {
 }
 
 fn file(s: &State, t: &'static Tokens, m: &CrewMemberView, n: usize, entry: &Entry, phone: bool, layer: &mut Vec<El>) -> El {
-    let opens = opens(&entry.name, entry.dir, folder_actions_offered(s));
+    let kind = if s.in_crew() { opens_in_crew } else { opens };
+    let opens = kind(&entry.name, entry.dir, folder_actions_offered(s));
     let changed = changed_words(entry.changed, crate::ids::now_ms());
     let why = if let Opens::Not(why) = opens { Some(why.to_owned()) } else { None };
     let under = capital(&changed.into_iter().chain(why).collect::<Vec<_>>().join(" · "));
@@ -105,7 +125,10 @@ fn file(s: &State, t: &'static Tokens, m: &CrewMemberView, n: usize, entry: &Ent
         return out.child(more);
     }
     let path = entry.path.clone();
+    let at = (entry.changed > 0.0).then_some(entry.changed);
+    let handed = Handed { places: vec![path.clone()], name: entry.name.clone(), by: Some(m.name.clone()), at, ..Handed::default() };
     let press = move |s: &mut State| match opens {
+        Opens::Here => s.view_file(handed.clone()),
         Opens::InCode => super::open_path_in_code(s, &path),
         Opens::Outside => explorer_host::open_external(s, &path),
         Opens::Shown => explorer_host::reveal(s, &path),
