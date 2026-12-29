@@ -11,7 +11,7 @@ use troupe_protocol::ws::CrewWorkAnswer;
 
 use super::arriving::{Upload, MAX_PART_BYTES};
 use super::in_chat::{work_for, WorkFor};
-use super::RoomsEngine;
+use super::{PhoneEnd, RoomsEngine};
 use crate::crew::from_phone::{late_line, FromPhone};
 use crate::crew::messenger::Kind;
 use crate::crew::post::{self, StartError};
@@ -126,7 +126,14 @@ impl RoomsEngine {
         member: &MemberId,
         turn: post::Turn,
         cancel: &CancellationToken,
-    ) -> Result<End, StartError> {
+    ) -> Result<PhoneEnd, StartError> {
+        let chat = self
+            .crew
+            .state()
+            .member(member.as_str())
+            .and_then(|member| member.chat_id.clone());
+        // What was there before, the user sees only in Troupe.
+        let is_read = chat.is_none_or(|chat| !self.relay.has_unread(&chat));
         let root = turn.turn_id.clone();
         let started = post::start(
             &self.acp,
@@ -140,7 +147,7 @@ impl RoomsEngine {
         .await?;
         let chat = started.chat.0.as_str();
         let Some(running) = started.running else {
-            return Ok(End::Done(self.reply(chat, root).await));
+            return Ok(PhoneEnd::Said(self.said_in(chat, &root, is_read).await));
         };
         let over = self.sink.end_of(chat, &root);
         // Detached: the turn ends also when nobody waits for it here any more.
@@ -163,17 +170,22 @@ impl RoomsEngine {
         };
         let cut_off = !matches!(&ended, Ok(Ok(reason)) if *reason != StopReason::Cancelled);
         if cut_off && !self.is_shutting_down() {
-            if let Some(end) = self.after_move(&root, chat, over, cancel).await {
-                return Ok(end);
+            if let Some((end, last)) = self.after_move(&root, chat, over, cancel).await {
+                return Ok(match end {
+                    End::Done(_) => PhoneEnd::Said(self.said_in(chat, &last, is_read).await),
+                    End::Stopped => PhoneEnd::Stopped,
+                    End::Failed(_) if self.is_shutting_down() => PhoneEnd::HostStopped,
+                    End::Failed(_) => PhoneEnd::Failed,
+                });
             }
         }
         Ok(match ended {
             Ok(Ok(reason)) if reason != StopReason::Cancelled => {
-                End::Done(self.reply(chat, root).await)
+                PhoneEnd::Said(self.said_in(chat, &root, is_read).await)
             }
-            _ if self.is_shutting_down() => End::Failed(HOST_STOPPED),
-            Ok(Ok(_)) => End::Stopped,
-            Ok(Err(_)) | Err(_) => End::Failed("turn_failed"),
+            _ if self.is_shutting_down() => PhoneEnd::HostStopped,
+            Ok(Ok(_)) => PhoneEnd::Stopped,
+            Ok(Err(_)) | Err(_) => PhoneEnd::Failed,
         })
     }
 
@@ -248,6 +260,3 @@ impl RoomsEngine {
         }))
     }
 }
-
-/// The host went down in the middle of it.
-pub(crate) const HOST_STOPPED: &str = "host_stopped";

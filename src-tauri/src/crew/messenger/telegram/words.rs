@@ -6,6 +6,10 @@
 //! that open web apps, pictures and hidden links, and a member's answer may
 //! quote what a stranger wrote. So nothing is sent for Telegram to parse: every
 //! piece goes as text in a field of its own.
+//!
+//! An answer with an address of the internet in it is always a plain message.
+//! Only for that one Telegram has a way to say that it must show no preview, and
+//! it fetches the address for a preview: one can carry something out.
 
 use serde_json::{json, Map, Value};
 
@@ -31,6 +35,46 @@ enum Piece {
     Table(Vec<Vec<String>>),
 }
 
+impl Piece {
+    fn has_address(&self) -> bool {
+        match self {
+            Self::Text(text) | Self::Code { text, .. } => has_address(text),
+            Self::Table(rows) => rows.iter().flatten().any(|cell| has_address(cell)),
+        }
+    }
+
+    fn as_text(&self) -> String {
+        match self {
+            Self::Text(text) | Self::Code { text, .. } => text.clone(),
+            Self::Table(rows) => {
+                let rows: Vec<String> = rows.iter().map(|row| row.join(" | ")).collect();
+                rows.join("\n")
+            }
+        }
+    }
+}
+
+fn as_text(pieces: &[Piece]) -> String {
+    let pieces: Vec<String> = pieces.iter().map(Piece::as_text).collect();
+    pieces.join("\n\n")
+}
+
+/// Whether anything in `text` could be taken for an address of the internet,
+/// also one without its beginning, like `shop.example/menu`. A path of a file
+/// may look like one, and then only its form is lost.
+fn has_address(text: &str) -> bool {
+    text.contains("://")
+        || text.split_whitespace().any(|word| {
+            let host = word.split(['/', '?']).next().unwrap_or(word);
+            let has_more = host.len() < word.len();
+            let has_letters = host.contains(char::is_alphabetic);
+            // Numbers may be a price, or an address of four of them.
+            let dots = host.trim_matches('.').matches('.').count();
+            word.to_ascii_lowercase().contains("www.")
+                || (has_more && dots >= if has_letters { 1 } else { 3 })
+        })
+}
+
 /// The fields of `out` that sending and changing a message have in common.
 pub(super) fn content(out: &Out) -> Result<Map<String, Value>, NotTaken> {
     let mut fields = match &out.words {
@@ -39,6 +83,7 @@ pub(super) fn content(out: &Out) -> Result<Map<String, Value>, NotTaken> {
             let pieces = pieces(words);
             match &pieces[..] {
                 [] => return Err(NotTaken::Empty),
+                _ if pieces.iter().any(Piece::has_address) => plain(out, &as_text(&pieces))?,
                 [Piece::Text(text)] => match plain(out, text) {
                     Err(NotTaken::TooLong) => rich(out, &pieces)?,
                     fields => fields?,
@@ -120,9 +165,8 @@ fn rich(out: &Out, pieces: &[Piece]) -> Result<Map<String, Value>, NotTaken> {
     if characters > MAX_RICH || count > MAX_BLOCKS {
         return Err(NotTaken::TooLong);
     }
-    // Without the detection Telegram makes no links of the addresses in it.
-    // There is no other way named to have no preview of one, and a preview is
-    // fetched by Telegram: an address can carry something out.
+    // It has no address that anybody knows of. Should one be left, Telegram
+    // makes no link of it without the detection.
     let fields = json!({ "rich_message": { "blocks": blocks, "skip_entity_detection": true } });
     Ok(object(fields))
 }

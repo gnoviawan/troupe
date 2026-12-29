@@ -27,7 +27,8 @@ use super::key::{KeyError, KeyPlace};
 use super::reader::Reader;
 use super::store::{self, Link, LinkState, MessengerStore, StoreError};
 use super::{
-    now, random_code, words, Contact, Courier, Failed, Key, Kind, Mark, Out, Reader as By, Words,
+    now, random_code, words, Address, Contact, Courier, Failed, Key, Kind, Mark, Out, Reader as By,
+    Words,
 };
 use crate::secrets::ProjectSecretStore;
 use crate::web::host_policy::RemotePolicy;
@@ -405,6 +406,16 @@ impl Messenger {
     pub(crate) fn watched(&self) -> Result<Value, Refused> {
         let messenger = self.view()?;
         Ok(json!(CrewMessengerWatchState { messenger }))
+    }
+
+    /// The talk with the person, while something may go there.
+    pub(super) fn talk_now(&self) -> store::Result<Option<Address>> {
+        let Ok(store) = self.store() else {
+            return Ok(None);
+        };
+        let link = store.link()?;
+        let link = link.filter(|link| link.state == LinkState::On && !self.host.policy.is_off());
+        Ok(link.and_then(|link| link.person).map(|(_, talk)| talk))
     }
 
     pub(super) fn publish(&self) {

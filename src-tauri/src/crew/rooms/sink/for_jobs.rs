@@ -77,6 +77,7 @@ impl RoomsSink {
         let work = chats.works.get_mut(chat);
         if let Some(work) = work.filter(|work| turn.is_none_or(|turn| turn == work.turn)) {
             work.at_limit = Some(now_ms());
+            chats.limited.insert(chat.to_string());
         }
     }
 }

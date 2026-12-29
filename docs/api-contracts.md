@@ -2771,6 +2771,19 @@ A group that keeps to itself takes nothing from there.
 - **One at a time.** What comes while the teammate works is one turn after that, a paragraph for each message. What waited for a day is given up, and the person is told.
 - **Files** up to 10 MB lie in `phone/` of the teammate's home folder.
 
+#### What goes back to the phone
+
+Whatever a teammate answers to a message from there is sent there as an answer to that message, with the teammate's name over it, or "Mia in Shop" for a group. Of a group the last answer of each one it was for comes when nobody works on that message any more. What a teammate says later for the same message, because a sub-agent reported or the limit of its AI passed, comes too. No AI is asked for any of it.
+
+- **What stays.** An answer with something like a password or a key in it is not sent, and a sentence says so. A group that keeps to itself never sends, also not what waited when it began to. Files come along when the answer links them and they really lie in the teammate's home: up to 5, each up to 50 MB, none that is hidden, holds a password, is the teammate's notes or is of such a group. The file is looked at again when it goes.
+- **How it looks.** Up to 4,096 characters are a plain message. A longer one, or one with a table or code, goes out in blocks. What is too long for that comes as its beginning with the whole answer as a file. An answer with an address of the internet in it is always plain: only for that one the messenger can be told to fetch no preview.
+- **Order and doubt.** One goes after the other, and each cause is told once. What waits is tried for a day. When the line breaks before the messenger's answer, the message is sent again: it may come twice, and never not at all.
+- **While somebody works** the messenger shows that they write, for two minutes, and then a line with **Stop**. Nothing is shown for a message that waits.
+- **After more than 10 minutes** without the messenger, the first thing said is from when to when the computer was off or had no connection, when messages came in that time.
+- **It counts as read.** The chat or the group is marked as read up to an answer once that arrived, unless the chat had something unread before it.
+
+Under `off` nothing is sent.
+
 ### Devices that may not approve
 
 A signed full-control device whose approving is off keeps write access, but the host refuses with `APPROVE_NOT_ALLOWED` a change that lets an agent act with fewer questions. It refuses before anything is saved and does not record the refusal in the command ledger, so the same `command_id` works once approving is on. Changes that make approval stricter, or leave it alone, stay open.

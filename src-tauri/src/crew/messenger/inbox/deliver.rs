@@ -6,17 +6,19 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
+use super::super::at_work::is_over;
 use super::super::files_in::{bring, fetch, Fetched, Missing};
 use super::super::letter::{message, Letter};
 use super::super::routing::{is_gone, To};
 use super::super::store::{Inbound, Say};
 use super::super::{now, words, Kind};
-use super::{answers, at_limit, name, say, Inbox, LATER, SOON};
+use super::replies::{from_own_chat, Asked};
+use super::{answers, at_limit, name, say, shown_name, Inbox, LATER, SOON};
 use crate::crew::from_phone::{late_line, FromPhone};
 use crate::crew::post::{self, StartError};
 use crate::crew::rooms::files::RoomFile;
-use crate::crew::rooms::model::{End, RoomError};
-use crate::crew::rooms::{Own, RoomsEngine, ToGroup, HOST_STOPPED};
+use crate::crew::rooms::model::RoomError;
+use crate::crew::rooms::{Limit, Own, PhoneEnd, RoomsEngine, ToGroup};
 use crate::crew::MemberId;
 use crate::web::prompt_turn::TurnOrigin;
 
@@ -30,10 +32,16 @@ pub(super) struct Delivery {
     pub cancel: CancellationToken,
 }
 
+/// How long a turn that ended at the limit of its AI waits to hear until when.
+const LIMIT_IS_TOLD: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 20_000 });
+
 /// What became of it.
 enum Ended {
-    /// Nothing is left to do, and the person is told this, if anything.
-    Over(Option<Box<Say>>),
+    /// Nothing is left to do, and the person is told this. If they were told
+    /// that it takes long, that line now says the second of whoever it is.
+    Over(Vec<Say>, fn(&str) -> String),
+    /// The group has it, and goes on with it by itself.
+    IsThere,
     /// It did not begin, and may after this time.
     NotYet(Duration),
     /// The host goes down. The next start says so.
@@ -44,17 +52,25 @@ impl Delivery {
     pub(super) async fn run(self) {
         let ended = match self.deliver().await {
             // Or it would wait, and begin after the stop.
-            Ended::NotYet(_) if self.cancel.is_cancelled() => Ended::Over(None),
+            Ended::NotYet(_) if self.cancel.is_cancelled() => {
+                Ended::Over(Vec::new(), words::has_stopped)
+            }
             ended => ended,
         };
         let Ok(store) = self.inbox.messenger.store() else {
             return;
         };
+        self.inbox.messenger.queue.at_work.rests(&self.turn_id);
         let (kept, pause) = match ended {
-            Ended::Over(say) => {
-                let over = store.turn_over(&self.turn_id, say.as_deref(), now());
+            Ended::Over(mut says, becomes) => {
+                let who = shown_name(&self.to, &self.rooms.crew_now());
+                let over = is_over(store, &self.turn_id, &becomes(&who)).and_then(|line| {
+                    says.extend(line);
+                    store.turn_over(&self.turn_id, &says, now())
+                });
                 (over.map(drop), None)
             }
+            Ended::IsThere => (store.taken(&self.turn_id), None),
             Ended::NotYet(pause) => (store.wait_again(&self.turn_id), Some(pause)),
             Ended::HostStopped => return,
         };
@@ -76,7 +92,7 @@ impl Delivery {
         let letter = Letter::of(self.messages.iter().filter_map(|one| message(&one.what)));
         if letter.text.is_empty() && files.is_empty() {
             // Its files did not come, and the person was told why.
-            return Ended::Over(None);
+            return Ended::Over(Vec::new(), words::works_no_more);
         }
         match &self.to {
             To::Member(id) => self.to_member(id, letter, files).await,
@@ -150,9 +166,20 @@ impl Delivery {
         };
         let ended = self.rooms.run_from_phone(&member, turn, &self.cancel).await;
         match ended {
-            Ok(End::Failed(HOST_STOPPED)) => Ended::HostStopped,
-            Ok(End::Done(_) | End::Stopped) | Err(StartError::Cancelled) => Ended::Over(None),
-            Ok(End::Failed(_)) => self.failed(id),
+            Ok(PhoneEnd::HostStopped) => Ended::HostStopped,
+            Ok(PhoneEnd::Said(said)) => {
+                let asked = Asked {
+                    turn_id: &self.turn_id,
+                    to: &self.to,
+                    message: answers(&self.messages),
+                };
+                let says = said.map(|said| from_own_chat(&self.rooms, &asked, &said));
+                Ended::Over(says.unwrap_or_default(), words::is_done)
+            }
+            Ok(PhoneEnd::Stopped) | Err(StartError::Cancelled) => {
+                Ended::Over(Vec::new(), words::has_stopped)
+            }
+            Ok(PhoneEnd::Failed) => self.failed(id).await,
             Err(
                 StartError::Busy | StartError::KeepsApp | StartError::NoRoom | StartError::Paused,
             ) => Ended::NotYet(SOON),
@@ -161,18 +188,37 @@ impl Delivery {
             Err(StartError::CannotAsk(_)) => self.over(&words::cannot_ask(&self.name())),
             Err(StartError::Unavailable(why)) => {
                 log::warn!("[crew-messenger] a turn did not begin: {why}");
-                self.failed(id)
+                self.failed(id).await
             }
         }
     }
 
-    /// The turn of `id` failed, for its limit when it has one now.
-    fn failed(&self, id: &str) -> Ended {
+    /// The turn of `id` failed, for the limit of its AI when that is so now.
+    async fn failed(&self, id: &str) -> Ended {
         let who = self.name();
-        if let Own::AtLimit(at) = self.rooms.own_chat_of(id) {
-            return Ended::Over(Some(Box::new(at_limit(&self.to, &who, at, now()))));
+        let looks = LIMIT_IS_TOLD.as_millis() / SOON.as_millis();
+        let mut limit = self.rooms.own_limit(id);
+        for _ in 0..looks {
+            // The host may still find out until when, or go on with another
+            // account.
+            if limit != Limit::Reached || self.cancel.is_cancelled() {
+                break;
+            }
+            tokio::time::sleep(SOON).await;
+            limit = self.rooms.own_limit(id);
+            if limit == Limit::No && self.rooms.own_chat_of(id) == Own::AtWork {
+                // What it says then comes by itself.
+                return Ended::Over(Vec::new(), words::still_works);
+            }
         }
-        self.over(&words::did_not_work(&who))
+        match limit {
+            Limit::Until(at) => {
+                let say = at_limit(&self.to, &who, at, now());
+                Ended::Over(vec![say], words::works_no_more)
+            }
+            Limit::Reached => self.over(&words::reached_limit(&who)),
+            Limit::No => self.over(&words::did_not_work(&who)),
+        }
     }
 
     /// Whether it still is to begin: not when the connection was ended while it
@@ -188,7 +234,9 @@ impl Delivery {
     /// The agent has the messages, so they are never given again.
     fn on_taken(&self) -> post::OnTaken {
         let (messenger, turn) = (Arc::clone(&self.inbox.messenger), self.turn_id.clone());
+        let to = self.to.clone();
         Arc::new(move || {
+            messenger.queue.at_work.begins(&turn, &to);
             let taken = messenger.store().map(|store| store.taken(&turn));
             if let Ok(Err(error)) = taken {
                 log::error!("[crew-messenger] a turn that began was not kept: {error:?}");
@@ -228,12 +276,11 @@ impl Delivery {
             Err(_) => return Ended::NotYet(LATER),
         };
         match sent {
-            Ok(is_sent) => {
-                if is_sent {
-                    log::info!("[crew-messenger] a message went to a group");
-                }
-                Ended::Over(None)
+            Ok(true) => {
+                log::info!("[crew-messenger] a message went to a group");
+                Ended::IsThere
             }
+            Ok(false) => Ended::Over(Vec::new(), words::has_stopped),
             Err(RoomError::Unavailable) => Ended::NotYet(SOON),
             Err(error) => {
                 log::warn!(
@@ -283,15 +330,22 @@ impl Delivery {
 
     /// Whom it is for is not there any more.
     fn gone(&self) -> Ended {
-        match is_gone(&self.to, &self.rooms.crew_now()) {
-            Some(nobody) => self.over(&words::nobody(&nobody)),
-            None => self.over(&words::did_not_work(&self.name())),
-        }
+        let words = match is_gone(&self.to, &self.rooms.crew_now()) {
+            Some(nobody) => words::nobody(&nobody),
+            None => words::did_not_work(&self.name()),
+        };
+        // It says so to the person who wrote there, so it goes out although it
+        // is about a group that keeps to itself by now.
+        self.over_for(&words, None)
     }
 
     fn over(&self, words: &str) -> Ended {
+        self.over_for(words, Some(&self.to))
+    }
+
+    fn over_for(&self, words: &str, to: Option<&To>) -> Ended {
         let id = format!("end:{}", self.turn_id);
-        let say = say(id, words, Some(&self.to), answers(&self.messages));
-        Ended::Over(Some(Box::new(say)))
+        let say = say(id, words, to, answers(&self.messages));
+        Ended::Over(vec![say], words::works_no_more)
     }
 }
