@@ -29,7 +29,8 @@ pub(super) fn shortened(sentence: String, quote: &str, most: usize) -> String {
     let fits = |from: usize, to: usize| count(&sentence[from..to]) <= most;
     let mut first = words.partition_point(|word| word.start < all.start);
     let start = words[first].start;
-    let mut end = words.partition_point(|word| word.end <= all.end && fits(start, word.end));
+    let has_room = |word: &Range<usize>| word.end <= all.end && fits(start, word.end);
+    let mut end = words.partition_point(|word| word.start < start || has_room(word));
     if end <= first {
         // One word is longer than all there is room for.
         let word: String = sentence[start..].chars().take(most).collect();
