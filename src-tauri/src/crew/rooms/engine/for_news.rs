@@ -3,7 +3,7 @@
 //! brought, and whether they have read it in Troupe since.
 
 use super::RoomsEngine;
-use crate::acp::host_mcp::chat_reader::{talks::talks, turn_records};
+use crate::acp::host_mcp::chat_reader::{talks, turn_records};
 use crate::acp::session_persistence::PersistedEventRecord;
 use crate::crew::messenger::store::ReadUpTo;
 use crate::crew::rooms::works::Work;

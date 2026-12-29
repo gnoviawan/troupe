@@ -553,17 +553,14 @@ async fn a_request_waits_half_a_minute_for_her_at_the_computer() {
     let mia = Asking::open().await;
     mia.shop.dina.is_patient();
     mia.wants("r-1", &mail("We take 20 kg."));
-    a_moment().await;
+    mia.wants("r-2", &mail("We take 30 kg."));
+    assert!(mia.still_shows().await.is_empty());
     let ledger = &mia.shop.host.crew.requests;
     ledger
         .answer("r-1", Some("no".to_string()), None, None)
         .unwrap();
     mia.shop.dina.later(30_000);
-    assert!(mia.still_shows().await.is_empty());
-
-    mia.wants("r-2", &mail("We take 30 kg."));
-    assert!(mia.still_shows().await.is_empty());
-    mia.shop.dina.later(60_000);
     let open = format!("{}\n[Send]\n[Don't send]{OPEN}", told("We take 30 kg."));
     mia.shows(1, &open).await;
+    assert_eq!(mia.still_shows().await, [open]);
 }
