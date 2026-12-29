@@ -140,3 +140,38 @@ fn the_folder_one_is_in_is_as_high_as_up() {
         assert!((up[3] - 44.0).abs() < 0.5 && (path[3] - 44.0).abs() < 0.5 && (up[1] - path[1]).abs() < 0.5, "{size:?}: {up:?} beside {path:?}");
     }
 }
+
+/// The same routine was read in 15 px on Today and in 13 on Schedule.
+#[test]
+fn a_routine_on_schedule_is_as_large_as_on_today() {
+    let clock = |words: &str| words.chars().all(|c| c.is_ascii_digit() || c == ':');
+    for size in PHONES {
+        for (open, page) in [(crew::schedule_scene as Scene, "crew-schedule-week"), (crew::schedule_failed_scene, "crew-schedule-week"), (crew::today_columns_scene, "crew-today-coming-up")] {
+            let rt = settled(open, size);
+            let words = sizes(&rt, page);
+            assert!(words.len() > 5, "{size:?}: {page} has {words:?}");
+            let small: Vec<_> = words.iter().filter(|(words, size)| *size < 15.0 && !clock(words)).collect();
+            assert!(small.is_empty(), "{size:?}: {page} has {small:?}");
+        }
+    }
+}
+
+/// Beside "Stopped by you" the smallest phone had 114 px for "Stock update to regulars".
+#[test]
+fn how_a_run_went_goes_under_the_words_where_a_phone_has_no_room_beside_them() {
+    let places = |size: (f32, f32), row: &str, name: &str, state: &str| {
+        let rt = settled(crew::schedule_failed_scene, size);
+        let drawn = inside(&rt, row);
+        let of = |words: &str| drawn.iter().find(|e| e.text.as_deref() == Some(words)).unwrap_or_else(|| panic!("{size:?}: no {words} in {row}")).rect;
+        let (name, state) = (of(name), of(state));
+        assert!(state[0] + state[2] <= size.0 - 15.0, "{size:?}: {state:?}");
+        state[1] >= name[1] + name[3] + 16.0
+    };
+    let stock = ("crew-schedule-daily-stock", "Stock update to regulars", "Stopped by you");
+    let prices = ("crew-schedule-daily-prices", "Check the supplier's price list for changes", "4 times today, 1 failed");
+    assert!(!places(PHONES[0], stock.0, stock.1, stock.2), "390 has room for it");
+    assert!(places(PHONES[0], prices.0, prices.1, prices.2));
+    for (row, name, state) in [stock, prices] {
+        assert!(places(PHONES[1], row, name, state));
+    }
+}

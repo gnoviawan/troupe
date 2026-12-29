@@ -79,7 +79,7 @@ crew-about-memory 1440x1100 390x1400
 crew-about-memory-alike
 crew-about-memory-detailed
 crew-about-memory-empty
-crew-about-memory-from
+crew-about-memory-from 1440x900 390x844 320x640
 crew-about-memory-kept 1440x900 390x844 320x640
 crew-about-memory-light
 crew-about-memory-menu 1440x1100 390x1400
@@ -102,7 +102,7 @@ crew-activity-handoffs
 crew-activity-light
 crew-activity-needs-you
 crew-activity-no-match
-crew-activity-requests-refused
+crew-activity-requests-refused 1440x900 390x844 320x640
 crew-activity-search
 crew-activity-times
 crew-activity-told 1440x900 390x844 320x640
@@ -158,12 +158,12 @@ crew-approval-unseen
 crew-apps
 crew-apps-all
 crew-apps-all-light
-crew-apps-connect
+crew-apps-connect 1440x900 390x844 320x640
 crew-apps-connect-details
 crew-apps-empty
 crew-apps-failed
 crew-apps-found
-crew-apps-from-code
+crew-apps-from-code 1440x900 390x844 320x640
 crew-apps-hidden
 crew-apps-nothing
 crew-apps-remove
@@ -295,7 +295,7 @@ crew-group-long-words
 crew-group-looked
 crew-group-mention
 crew-group-menu 390x844
-crew-group-new
+crew-group-new 1440x900 390x844 320x640
 crew-group-new-at-once
 crew-group-new-early
 crew-group-new-many
@@ -358,7 +358,7 @@ crew-hire-signed-out 1440x900 390x844 320x640
 crew-hire-throw-away
 crew-idea-marker
 crew-ideas
-crew-ideas-edit
+crew-ideas-edit 1440x900 390x844 320x640
 crew-ideas-hard
 crew-ideas-menu
 crew-ideas-notes
@@ -400,7 +400,7 @@ crew-member-days
 crew-member-detailed
 crew-member-detailed-apps
 crew-member-doing
-crew-member-limit
+crew-member-limit 1440x900 390x844 320x640
 crew-member-limit-pick
 crew-member-limit-told
 crew-member-limit-wait
@@ -414,7 +414,7 @@ crew-members
 crew-offers
 crew-offers-answered
 crew-offers-view-only
-crew-pause-all
+crew-pause-all 1440x900 390x844 320x640
 crew-paused
 crew-people-empty 390x844 320x640
 crew-people-menu 390x844 320x640
@@ -472,7 +472,7 @@ crew-routines-unsupported
 crew-schedule
 crew-schedule-all
 crew-schedule-empty
-crew-schedule-failed
+crew-schedule-failed 1440x900 390x844 320x1200
 crew-schedule-light
 crew-settings-addresses
 crew-settings-addresses-empty
@@ -596,4 +596,4 @@ crew-work-asked
 crew-work-question
 crew-work-remembered
 crew-work-waiting
-crew-zero
+crew-zero 1440x900 390x844 320x640

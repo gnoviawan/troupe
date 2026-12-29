@@ -19,8 +19,6 @@ pub(super) const HIGH: f32 = 64.0;
 /// The side of the picture.
 const SIDE: f32 = 48.0;
 const CORNER: f32 = 6.0;
-/// Under this width a phone has no room for a sentence beside a button.
-const NARROW: f32 = 360.0;
 
 /// Where a row stands.
 pub(super) struct Under<'a> {
@@ -65,10 +63,12 @@ impl<'a> Under<'a> {
 }
 
 fn room(look: Look) -> Room {
-    match rune::memo::layout_size("overlay-root") {
-        _ if !look.phone => Room::Wide,
-        Some([w, _]) if w < NARROW => Room::Narrow,
-        _ => Room::Phone,
+    if !look.phone {
+        Room::Wide
+    } else if super::page::is_small_phone() {
+        Room::Narrow
+    } else {
+        Room::Phone
     }
 }
 

@@ -18,7 +18,7 @@ use super::local_time;
 use super::page::{self, Page};
 use super::routine_app::Fix;
 use super::routine_ask::{AskNote, ask, first_words};
-use super::routine_parts::{FADE, choices, held, runs_failed, time, when_words};
+use super::routine_parts::{FADE, choices, held, row_words, runs_failed, time, when_words};
 use super::routines::RunsOf;
 use super::schedule_daily::daily_row;
 use crate::State;
@@ -354,12 +354,11 @@ fn day_words(start: i64, now: i64) -> (String, String) {
 /// A day beside its rows, or over them on a phone.
 fn group(t: &Tokens, name: &str, date: Option<String>, rows: Vec<El>, line: bool, phone: bool) -> El {
     let c = &t.colors;
-    let small = if phone { 13.0 } else { 12.0 };
     let title = text(name.to_owned())
         .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
         .color(c.foreground)
         .role("heading");
-    let date = date.map(|date| text(date).font(sans(small, 400.0, 16.0)).color(c.muted_foreground).single_line());
+    let date = date.map(|date| row_words(date, phone).color(c.muted_foreground).single_line());
     let rows = col().w_full().min_w(0.0).children(rows);
     let out = if phone {
         col().gap(4.0).child(row().gap(8.0).items_baseline().child(title).children(date)).child(rows)
@@ -383,12 +382,8 @@ fn day_rows(s: &State, t: &'static Tokens, day: &Day, now: i64, phone: bool) -> 
 
 /// A row's last words, after a dot that says how it went.
 pub(super) fn word(t: &Tokens, words: String, mark: Option<El>, phone: bool) -> El {
-    row().shrink_by(0.0).gap(6.0).items_center().children(mark).child(
-        text(words)
-            .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 16.0))
-            .color(t.colors.muted_foreground)
-            .single_line(),
-    )
+    let words = row_words(words, phone).color(t.colors.muted_foreground).single_line();
+    row().shrink_by(0.0).gap(6.0).items_center().children(mark).child(words)
 }
 
 pub(super) fn run_words(t: &Tokens, run: &RoutineRun) -> (&'static str, Option<El>) {
@@ -433,13 +428,41 @@ pub(super) fn end(parts: impl IntoIterator<Item = El>, phone: bool) -> El {
     out.shrink_by(0.0).children(parts)
 }
 
+/// The most letters of "Stopped by you" and its like that a phone has room for beside a name.
+const BESIDE: usize = 16;
+
+/// How a row's last words stand.
+#[derive(Clone, Copy)]
+pub(super) enum Edge {
+    /// At the right edge of a pointer's window.
+    Wide,
+    /// At the right edge of a phone.
+    Beside,
+    /// Under the row's words, where a phone has no room beside them.
+    Under,
+}
+
+impl Edge {
+    pub(super) fn of(words: &str, phone: bool) -> Self {
+        match phone {
+            false => Self::Wide,
+            true if page::is_small_phone() || words.chars().count() > BESIDE => Self::Under,
+            true => Self::Beside,
+        }
+    }
+}
+
 /// `line` with its right edge. The button that puts it right stands before the words there, so that
 /// the words of all rows end under one another. On a phone it has a line of its own under them.
-pub(super) fn ended(line: El, parts: impl IntoIterator<Item = El>, fix: Option<El>, phone: bool) -> El {
-    if !phone {
-        return line.child(end(fix.into_iter().chain(parts), false));
-    }
-    let line = line.child(end(parts, true));
+pub(super) fn ended(line: El, parts: impl IntoIterator<Item = El>, fix: Option<El>, edge: Edge) -> El {
+    let line = match edge {
+        Edge::Wide => return line.child(end(fix.into_iter().chain(parts), false)),
+        Edge::Beside => line.child(end(parts, true)),
+        Edge::Under => {
+            let parts = row().w_full().pl(FACE_AND_GAP).mt(-6.0).pb(8.0).gap(8.0).items_center().children(parts);
+            col().w_full().radius(8.0).child(line).child(parts)
+        }
+    };
     match fix {
         Some(fix) => col().w_full().radius(8.0).child(line).child(row().w_full().pl(FACE_AND_GAP).pb(6.0).child(fix)),
         None => line,
@@ -499,9 +522,13 @@ fn slot_row(s: &State, t: &'static Tokens, slot: &Slot, day: i64, today: bool, p
     // A phone's row says when it runs under its name, so only today's have a time at the right, and
     // a later day's have words there only when it will not run.
     let held = matches!(slot.went, Went::Held | Went::Often { held: true, .. });
+    let edge = if !phone || today || held { Edge::of(&words, phone) } else { Edge::Beside };
     let how = (!phone || today || held).then(|| word(t, words, mark, phone));
-    let time = (phone && today).then(|| time(t, at.clone(), true));
-    let out = ended(line(s, t, m, slot.name, at, who, false, phone), time.into_iter().chain(how), fix, phone)
+    let time = (phone && today).then(|| match slot.went {
+        Went::AllDay { .. } => word(t, at.clone(), None, true),
+        _ => time(t, at.clone(), true),
+    });
+    let out = ended(line(s, t, m, slot.name, at, who, false, phone), time.into_iter().chain(how), fix, edge)
         .key(format!("crew-schedule-{key}"))
         .label(label);
     if let Some(routine) = routine {
@@ -554,14 +581,14 @@ pub(super) fn line(s: &State, t: &Tokens, m: &CrewMemberView, name: &str, at: St
         let name = text(name.to_owned()).font(sans(size, 400.0, 20.0)).color(ink).shrink().min_w(0.0);
         if phone { name.wrap().max_lines(2) } else { name.single_line().truncate_fade_width(FADE) }
     };
-    let who = text(who).font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 16.0)).color(c.muted_foreground).single_line();
+    let who = row_words(who, phone).color(c.muted_foreground);
     let face = |side: f32| super::member_view::avatar(s, m, side, ui::crew_face::Motion::Still);
     let out = row().w_full().gap(10.0).items_center().radius(8.0);
     if phone {
-        let words = col().grow(1.0).min_w(0.0).child(name(15.0)).child(who.truncate_fade_width(FADE).min_w(0.0));
+        let words = col().grow(1.0).min_w(0.0).child(name(15.0)).child(who.wrap().max_lines(2));
         return out.min_h(56.0).py(6.0).child(face(24.0)).child(words);
     }
-    let words = row().grow(1.0).min_w(0.0).gap(8.0).items_baseline().child(name(14.0)).child(who.shrink_by(0.0));
+    let words = row().grow(1.0).min_w(0.0).gap(8.0).items_baseline().child(name(14.0)).child(who.single_line().shrink_by(0.0));
     out.min_h(ROW).child(time(t, at, false).w(60.0).min_w(60.0)).child(face(20.0)).child(words)
 }
 
@@ -578,7 +605,7 @@ fn proposal_row(s: &State, t: &'static Tokens, routine: &CrewRoutine, phone: boo
         .key(format!("crew-schedule-look-{}", routine.id))
         .on_press(move |s: &mut State| s.open_routine(&look));
     let out = line(s, t, m, &routine.name, brief(routine), who(m, routine, false, phone), false, phone);
-    let out = ended(out, None, Some(look), phone)
+    let out = ended(out, None, Some(look), if phone { Edge::Beside } else { Edge::Wide })
         .key(format!("crew-schedule-proposal-{}", routine.id))
         .label(format!("Check {}, {}", routine.name, m.name));
     Some(pressable(out, t).on_press(move |s: &mut State| s.open_routine(&open)))

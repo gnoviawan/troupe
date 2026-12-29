@@ -23,6 +23,13 @@ pub(super) fn missed_at(missed: Missed) -> Option<usize> {
     Missed::ALL.iter().position(|m| *m == missed)
 }
 
+/// The words of a routine's row, the same on Today, on Schedule and in About. A phone sets only a
+/// time or a count smaller.
+pub(super) fn row_words(words: String, phone: bool) -> El {
+    let (size, height) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
+    text(words).font(sans(size, 400.0, height))
+}
+
 /// A time or a day in the design's muted, tabular `tm`.
 pub(super) fn time(t: &Tokens, words: String, phone: bool) -> El {
     text(words)
