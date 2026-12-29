@@ -18,7 +18,11 @@ use crate::State;
 use crate::composer::Host;
 use crate::settings_accounts::{USAGE_POLL, bar, provider_data};
 
-const BAR: f32 = 72.0;
+/// "5 hours 96%" over the bar.
+fn level_width(phone: bool) -> f32 {
+    if phone { 104.0 } else { 84.0 }
+}
+
 /// More teammates than this on one account are a number.
 const NAMED: usize = 2;
 
@@ -84,6 +88,14 @@ fn accounts(s: &State) -> Vec<Account<'_>> {
     out
 }
 
+/// The limit a number is of, as short as a phone needs it. The help has it whole.
+fn limit(reading: &Reading) -> String {
+    match reading.label.as_str() {
+        "5-hour" => "5 hours".to_owned(),
+        whole => whole.split(" · ").next().unwrap_or(whole).to_owned(),
+    }
+}
+
 fn who(users: &[&str]) -> String {
     if users.len() > NAMED { format!("{} teammates", users.len()) } else { name_list(users) }
 }
@@ -112,17 +124,22 @@ fn line(s: &State, t: &'static Tokens, account: &Account<'_>, phone: bool) -> El
         .min_w(0.0)
         .child(word(account.name.clone(), 500.0, c.foreground))
         .child(word(users.clone(), 400.0, c.muted_foreground));
+    let number = row()
+        .w_full()
+        .gap(4.0)
+        .justify_end()
+        .child(word(limit(&account.reading), 400.0, c.muted_foreground).shrink().min_w(0.0))
+        .child(word(format!("{percent}%"), 400.0, c.foreground).shrink_by(0.0));
     let level = col()
-        .w(BAR)
+        .w(level_width(phone))
         .shrink_by(0.0)
         .gap(6.0)
-        .child(word(format!("{percent}%"), 400.0, c.foreground).w_full().align(rune::Align::End))
+        .child(number)
         .child(bar(t, &meter));
     row()
         .key(format!("code-crew-usage-{}-{}", account.provider.id(), account.id))
         .role("group")
         .label(format!("{}, {users}: {used}", account.name))
-        // Which of the plan's limits the number is of.
         .help(used)
         .w_full()
         .min_h(52.0)
