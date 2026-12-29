@@ -155,7 +155,12 @@ impl Reader {
             (Field::Files, Value::Object(map)) => self.read_file(map, depth),
             (Field::Raw, Value::String(text)) => self.read_mail(&unpacked_mail(text), true, depth),
             (Field::Headers, Value::String(text)) => self.read_mail(text, false, depth),
-            (_, Value::Object(map)) => self.read_object(map, field, depth),
+            (_, Value::Object(map)) => {
+                // `to: {name, note}`: the app knows who that is.
+                let is_to = matches!(field, Field::To { is_sure: true, .. });
+                self.has_to |= is_to && !map.is_empty();
+                self.read_object(map, field, depth);
+            }
             (_, Value::Array(items)) => {
                 for item in items {
                     self.read(item, field, depth + 1);

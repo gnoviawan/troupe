@@ -171,6 +171,11 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
         // Right before the edit goes out: meanwhile its chat may be deleted,
         // or its time over, as after the host slept.
         if !store.requests.is_still_queued(entry) { return None; }
+        // The chat of one who left goes on as a quick chat, and nobody there has
+        // this to look at.
+        if is_check(&turn_of(entry)) && store.member_working_in(&entry.session_id).is_none() {
+            return Some(FollowUp::NotDelivered);
+        }
         let left = deadline.saturating_sub(now_ms());
         if left == 0 { return Some(FollowUp::NotDelivered); }
         if owner.is_none() && open_at <= Instant::now() && is_opened_for_edits(store, &entry.session_id) {

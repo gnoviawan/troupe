@@ -290,9 +290,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-22.04
-    # Clippy and test run about 14 minutes on a cold cache, and the
-    # post-job cache save adds about one more.
-    timeout-minutes: 30
+    # Clippy and the 9,200 tests take up to about 30 minutes on a slow runner.
+    # Installing the Linux packages took 10 more at its worst, and the post-job
+    # cache save adds about one.
+    timeout-minutes: 50
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2

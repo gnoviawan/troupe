@@ -459,6 +459,11 @@ impl RequestStore {
         ledger.requests.iter().find(|r| r.request_id == id && r.state == RequestState::Pending).map(read)
     }
 
+    /// The draft of the waiting request `id`. An answer takes it away.
+    pub fn waiting_draft(&self, id: &str) -> Option<DraftText> {
+        self.read_waiting(id, |request| request.draft.clone()).flatten()
+    }
+
     /// Whether a yes to the request `id` counts only where its whole card is
     /// seen. `false` says nothing else about it.
     pub fn needs_screen(&self, id: &str) -> bool {

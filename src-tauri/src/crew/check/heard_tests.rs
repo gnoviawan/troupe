@@ -434,6 +434,17 @@ fn numbers_are_money_by_their_field_and_not_those_that_name_something() {
     assert_eq!(read, [(200, false), (175_000, true), (3_500_000, true)]);
 }
 
+/// An app for sheets may give its rows and nothing around them.
+#[test]
+fn the_numbers_of_bare_rows_are_heard() {
+    let rows = json!([["Gayo beans", 612_500]]);
+    for answer in [rows.clone(), json!(rows.to_string()), json!(612_500)] {
+        let read = after(&answer).known.talk(MIA).figures.read;
+        let read: Vec<u64> = read.iter().map(|one| one.readings[0] / 100).collect();
+        assert_eq!(read, [612_500], "{answer}");
+    }
+}
+
 #[test]
 fn an_answer_that_is_too_long_is_not_all_heard() {
     let host = host();

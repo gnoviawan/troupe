@@ -615,12 +615,13 @@ fn an_address_that_the_user_wants_told_to_somebody_is_not_who_gets_it() {
     ));
     let mail =
         |body: &str| json!({"to": "rani.putri88@gmail.com", "subject": "Sari", "body": body});
-    let tells = mail("You can reach her at sari@tokosari.example.");
-    assert!(shop.says("gmail.send_email", tells).is_empty());
+    // The user refuses this one: what is let through is known from then on.
     assert_eq!(
         shop.says("gmail.send_email", mail("The invoice is here.")),
         ["You wrote sari@tokosari.example. This goes to rani.putri88@gmail.com."]
     );
+    let tells = mail("You can reach her at sari@tokosari.example.");
+    assert!(shop.says("gmail.send_email", tells).is_empty());
 }
 
 #[test]
