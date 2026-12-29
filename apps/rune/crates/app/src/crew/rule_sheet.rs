@@ -3,12 +3,11 @@
 
 use rune::{El, col, row, text};
 use theme::Tokens;
-use ui::ButtonVariant;
 use ui::overlay::Sheet;
 
 use super::approval_settings_view::{label, rule_face, rule_meta, rule_switch};
-use super::apps_view::{button, quiet, words};
-use super::form_rows::error;
+use super::apps_view::{quiet, words};
+use super::form_rows::{error, removes};
 use crate::State;
 
 pub(super) const WIDTH: f32 = 420.0;
@@ -59,7 +58,7 @@ pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<f32>, layer: &m
         .child(change);
     if !s.crew.read_only {
         let id = rule.id.clone();
-        let delete = button(t, &format!("crew-rule-delete-{}", rule.id), "Delete this rule", ButtonVariant::Outline, false, touch);
+        let delete = removes(t, "Delete this rule", false, touch).key(format!("crew-rule-delete-{}", rule.id));
         sheet = sheet.footer(delete.on_press(move |s: &mut State| {
             s.crew_ui.approval_settings.sheet = None;
             s.crew_rule_delete(&id);

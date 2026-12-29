@@ -11,7 +11,7 @@ use ui::overlay::{ConfirmDialog, ConfirmVariant, Sheet};
 use ui::type_::sans;
 use ui::{Button, ButtonVariant, Switch, SwitchSize};
 
-use super::form_rows::{FADE, choices_for, small_button};
+use super::form_rows::{FADE, choices_for, removes, small_button};
 use super::local_time;
 use super::routine_app::{count_today, failing_line, failing_reason, offers_edit};
 use super::routine_commands::run_now;
@@ -41,10 +41,6 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
     } else {
         ui::shell::COLLAPSED_RAIL
     };
-    let remove = Button::new("Delete routine…")
-        .variant(ButtonVariant::Ghost)
-        .ink(t.colors.destructive)
-        .disabled(s.routines_locked());
     Sheet::new("crew-routine-panel", "Routine")
         .pane(phone.map_or(WIDTH, |window| window.0))
         .touch(touch)
@@ -54,10 +50,8 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
         .child(asleep(s, t, routine, touch, menus))
         .child(recent_runs(s, t, routine, member, touch))
         .footer(
-            small_button(t, remove, touch)
+            removes(t, "Delete routine…", s.routines_locked(), touch)
                 .key("crew-routine-panel-delete")
-                // Its words start where the page's do.
-                .ml(if touch { -16.0 } else { -8.0 })
                 .on_press(move |s: &mut State| s.crew_ui.routines.delete = Some(delete.clone())),
         )
         .open(true)

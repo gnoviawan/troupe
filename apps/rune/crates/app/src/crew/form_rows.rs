@@ -6,7 +6,7 @@ use theme::Tokens;
 use theme::icons as i;
 use ui::overlay::{Menu, MenuItem};
 use ui::type_::sans;
-use ui::{Button, ButtonSize};
+use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
 
@@ -139,6 +139,13 @@ pub(super) fn ringed(t: &Tokens, field: El) -> El {
 /// 72 px wide, with 16 px on each side.
 pub(super) fn small_button(t: &Tokens, button: Button, touch: bool) -> El {
     if touch { button.size(ButtonSize::Touch).build(t).min_w(72.0) } else { button.size(ButtonSize::Xs).build(t) }
+}
+
+/// What a side sheet takes away for good: red words without a ground, which start where the words of
+/// the sheet do.
+pub(super) fn removes(t: &Tokens, label: &str, off: bool, touch: bool) -> El {
+    let button = Button::new(label).variant(ButtonVariant::Ghost).ink(t.colors.destructive).disabled(off);
+    small_button(t, button, touch).shrink_by(0.0).ml(if touch { -16.0 } else { -8.0 })
 }
 
 /// What a row says where there is nothing to pick.

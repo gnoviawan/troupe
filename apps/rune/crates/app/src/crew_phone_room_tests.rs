@@ -171,6 +171,24 @@ fn every_panel_of_a_desktop_has_its_main_button_at_the_right_of_one_foot() {
     assert!(rect(&rt, "crew-routine-panel-delete")[0] < 1050.0, "a delete stays at the other end");
 }
 
+/// What takes something away for good is red in the panel of an app, of a rule and of a routine.
+#[test]
+fn what_a_panel_takes_away_has_one_look() {
+    let ways = [
+        (crew::panel_scene as fn(&mut State), "Delete routine…"),
+        (crew::apps_sheet_scene, "Remove app…"),
+        (crew::approval_rule_scene, "Delete this rule"),
+    ];
+    for size in [(1440.0, 900.0), (390.0, 844.0)] {
+        for (panel, words) in ways {
+            let rt = runtime_with(scene(panel), size);
+            let drawn = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(words));
+            let drawn = drawn.unwrap_or_else(|| panic!("nothing says {words} at {size:?}"));
+            assert_eq!(drawn.text_color, Some(rt.state.tokens().colors.destructive), "{words} at {size:?}");
+        }
+    }
+}
+
 /// "On  For Leo, Mia" read as one sentence.
 #[test]
 fn the_state_of_an_app_and_who_has_it_are_two_things() {

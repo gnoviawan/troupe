@@ -12,7 +12,7 @@ use ui::overlay::{ConfirmDialog, ConfirmVariant, Sheet};
 
 use super::apps::{AppState, Asking};
 use super::apps_view::{NOBODY_USES, SIGN_IN_FAILED, button, cancel_sign_in, line_of, quiet, sign_in, state_mark, tile, waiting, who_can_use, words};
-use super::form_rows::{disclosure, pressed};
+use super::form_rows::{disclosure, pressed, removes};
 use crate::State;
 use crate::settings_mcp::id_of;
 
@@ -62,7 +62,7 @@ fn sheet(s: &State, t: &'static Tokens, server: &Object, phone: Option<f32>, lay
     let more = button(t, "crew-app-sheet-settings", "More in Troupe's settings", ButtonVariant::Ghost, false, touch)
         .on_press(|s: &mut State| s.open_settings(Some(crate::settings_mcp::PAGE)));
     let off = s.crew_apps_view_only().is_some();
-    let remove = button(t, "crew-app-remove", "Remove app…", ButtonVariant::Outline, off, touch);
+    let remove = removes(t, "Remove app…", off, touch).key("crew-app-remove");
     let remove = pressed(remove, off, |s| s.crew_apps.asking = Some(Asking::Remove));
     Sheet::new("crew-app-sheet", name.clone())
         .pane(phone.unwrap_or(SHEET))
