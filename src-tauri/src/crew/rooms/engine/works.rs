@@ -200,7 +200,12 @@ impl RoomsEngine {
                     (!is_paused(crew, &work.member_id)).then_some(CrewWorkPhase::FreePlace)
                 }
                 Some(TurnState::Running) => None,
-                _ if self.sink.has_unheard(chat) => return Ok(()),
+                // Only a sub-agent still works on it, which is not the time that
+                // the person allowed.
+                _ if self.sink.has_unheard(chat) => {
+                    let asks = self.relay.waits_for_user(chat);
+                    asks.then_some(CrewWorkPhase::NeedsYou)
+                }
                 _ => {
                     let how = self.how_it_ended(None, row.as_ref())?;
                     self.work_turn_over(chat, round, false, how)?;

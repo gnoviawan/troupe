@@ -296,6 +296,28 @@ async fn a_stop_in_the_chat_counts_while_a_sub_agent_still_works() {
 }
 
 #[tokio::test]
+async fn the_time_of_a_sub_agent_after_a_round_does_not_count() {
+    let host = host(&["ana"], Some("ana"));
+    let (turns, mut ends) = holds(3);
+    host.agent("ana", turns);
+    host.begins_job("ana", &mut ends).await;
+    let round = host.in_round("ana", 1).await;
+    host.until_job("ana", "the round", is_in(CrewWorkPhase::Round))
+        .await;
+    let chat = chat_of("ana");
+    let helper = Arc::new(WorkTurn::new(round.chat_turn_id));
+    host.engine.sink.helper_works(&chat, &helper);
+    release(&mut ends);
+    let rests = |job: &Work| job.phase.is_none() && job.working_since.is_none();
+    let job = host.until_job("ana", "the end of the reply", rests).await;
+    assert_eq!((job.state, job.rounds), (CrewWorkState::Working, 1));
+    assert!(job.open_round.is_some(), "the round is not over");
+    drop(helper);
+    host.engine.wake();
+    host.in_round("ana", 2).await;
+}
+
+#[tokio::test]
 async fn what_a_round_hands_off_comes_back_as_the_next_round() {
     let host = host(&["ana", "ben"], None);
     host.let_ask("ana", &["ben"]);
