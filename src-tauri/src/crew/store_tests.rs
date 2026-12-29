@@ -25,6 +25,7 @@ pub(super) fn member(id: &str) -> CrewMember {
         },
         approvals: crate::acp::orchestrator::SubagentApprovals::Ask,
         from_profile: None,
+        folders: Vec::new(),
         works_in: Vec::new(),
         mcp_servers: Vec::new(),
         can_ask: Vec::new(),

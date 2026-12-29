@@ -51,6 +51,7 @@ impl Place {
             answer,
             proofs: &[],
             tools: &[],
+            folders: &[],
             is_alone: true,
         }
     }

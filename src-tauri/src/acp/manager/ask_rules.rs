@@ -381,8 +381,10 @@ impl AcpManager {
             .ok_or("the host has no launch recipe for this chat")?;
         let caps = self.capabilities(agent)?;
         gate_resume_session(&caps)?;
+        let directories = self.member_directories(&chat.0, Some(ask_rules)).await;
+        let directories = directories.unwrap_or(recipe.additional_directories);
         let additional_directories =
-            filter_additional_directories(&caps, &recipe.cwd, &recipe.additional_directories);
+            filter_additional_directories(&caps, &recipe.cwd, &directories);
         let apps = self.member_apps(&chat.0);
         let saved = match &apps {
             Some(apps) => Some(self.servers_of_apps(&chat.0, apps, Some(agent)).await),

@@ -148,7 +148,7 @@ struct Found {
     seen: Vec<Stamped>,
 }
 
-fn find(home: PathBuf, member: &Path, ended: &Ended, asked: &Asked) -> Found {
+fn find(home: PathBuf, member: &Path, folders: &[PathBuf], ended: &Ended, asked: &Asked) -> Found {
     let made = made(&Turn {
         home: &home,
         home_is_also: &also_named(&home, member),
@@ -158,6 +158,7 @@ fn find(home: PathBuf, member: &Path, ended: &Ended, asked: &Asked) -> Found {
         answer: &ended.answer,
         proofs: &asked.proofs,
         tools: &ended.tools,
+        folders,
         is_alone: ended.is_alone,
     });
     let of_folder = |below: &Path, files: &[Stamped]| {
@@ -250,11 +251,12 @@ impl CrewStore {
         };
         let home = || home_of(self.homes(), &self.state(), &ended.hire);
         let named = self.homes().home_dir(&id);
-        let mut found = find(home(), &named, ended, asked);
+        let folders = self.folders_of(&ended.hire);
+        let mut found = find(home(), &named, &folders, ended, asked);
         // The member was let go meanwhile, and its folder moved away.
         let home = home();
         if home != found.home {
-            found = find(home, &named, ended, asked);
+            found = find(home, &named, &folders, ended, asked);
         }
         let news = self.older_rows(ended, &found);
         let Found { home, rows, .. } = found;

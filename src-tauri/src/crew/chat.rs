@@ -215,6 +215,8 @@ pub(super) async fn start_chat<'a>(
     // A chat for another place runs on the account of the personal one.
     let shares_account = member.chat_id.clone().filter(|_| !place.is_personal());
     let cwd = crate::path_validation::strip_verbatim_prefix(&home.to_string_lossy()).into_owned();
+    let ask_rules = opening_ask_rules(crew, member, place);
+    let additional_directories = store.directories_for(member, ask_rules).await;
     let OpenedChat { agent_id, created } = open_host_chat_resolving(
         acp,
         config,
@@ -231,7 +233,8 @@ pub(super) async fn start_chat<'a>(
         SessionCreationContext {
             project_id: Some(UNASSIGNED_PROJECT_ID.to_string()),
             home_chat: Some(home),
-            ask_rules: opening_ask_rules(crew, member, place),
+            ask_rules,
+            additional_directories,
             ..SessionCreationContext::default()
         },
         "crew",

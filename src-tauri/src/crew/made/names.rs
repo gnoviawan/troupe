@@ -37,7 +37,12 @@ pub fn named(turn: &Turn, tools: &HashSet<PathBuf>, files: &mut Vec<Stamped>) ->
     let (mut shown, mut found) = (HashSet::new(), Vec::new());
     for (at, name, is_picture) in marks(&text).into_iter().take(MAX_MARKS) {
         let readings = readings(&name);
-        let Some(file) = readings.iter().find_map(|name| look::one(turn, name)) else {
+        let file = readings.iter().find_map(|name| look::one(turn, name));
+        let file = file.or_else(|| {
+            let mut readings = readings.iter();
+            readings.find_map(|name| look::in_folders(turn, name, files))
+        });
+        let Some(file) = file else {
             // It may be the name of a file in some folder.
             text.push_str(&readings.join("\n"));
             text.push('\n');
@@ -80,6 +85,18 @@ pub fn named(turn: &Turn, tools: &HashSet<PathBuf>, files: &mut Vec<Stamped>) ->
         // Of two with one name nobody knows which.
         if of_name.len() == 1 {
             folders.extend(of_name.into_iter().map(|folder| (at, folder.to_path_buf())));
+        }
+    }
+    // In a folder of the user the host does not search, so of the files there
+    // it knows by name those that a tool wrote. Whole paths come first.
+    let mut given = look::given(turn);
+    given.sort_by_key(|(names, _)| Reverse(names[0].len()));
+    for (names, file) in given {
+        if let Some(at) = names.iter().find_map(|name| text.find(name, true)) {
+            found.push((at, file.path.clone()));
+            if !files.iter().any(|known| known.path == file.path) {
+                files.push(file);
+            }
         }
     }
     Named {

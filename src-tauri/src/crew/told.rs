@@ -68,6 +68,9 @@ const LEFT_OUT: &str = "Some lines of MEMORY.md are left out here because they b
                         chat. Do not open the file for them, bring them up or write them down \
                         again.\n";
 
+/// Told once when the member has none of its folders any more.
+const NO_FOLDERS: &str = "The folders you were given earlier in this chat no longer count.";
+
 /// What a member has to know in one of its chats, as it is now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Briefing {
@@ -81,6 +84,9 @@ pub struct Briefing {
     pub skills: Option<String>,
     /// What the chat is for, as the member reads it. `None` for a personal one.
     pub place: Option<String>,
+    /// The folders it was given, as it reads of them in its role. `None` when
+    /// it has none.
+    pub folders: Option<String>,
 }
 
 /// The text of MEMORY.md as it may stand in a prompt.
@@ -134,6 +140,8 @@ struct Mark {
     turns: u32,
     /// `None`, here and below: not told as it was then.
     role: Option<u64>,
+    /// The role said which folders the member was given.
+    folders: bool,
     notes: Option<NotesMark>,
     skills: Option<u64>,
     place: Option<u64>,
@@ -178,7 +186,8 @@ impl Briefing {
         let mark = Mark {
             session,
             turns: told.map_or(1, |told| told.turns + 1),
-            role: self.role.as_deref().map(|role| hash(role.trim())),
+            role: self.role.as_deref().map(|role| self.role_mark(role)),
+            folders: self.folders.is_some(),
             notes: self.notes.as_ref().map(Notes::mark),
             skills: self.skills.as_deref().map(hash),
             place: self.place.as_deref().map(hash),
@@ -189,18 +198,28 @@ impl Briefing {
 
     fn role_since(&self, told: Option<&Mark>) -> Option<String> {
         let role = self.role.as_deref()?;
-        if told.is_some_and(|told| told.role == Some(hash(role.trim()))) {
+        if told.is_some_and(|told| told.role == Some(self.role_mark(role))) {
             return None;
         }
+        let had_folders = told.is_some_and(|told| told.folders);
+        let folders = self.folders.as_deref();
+        let folders = folders.or_else(|| had_folders.then_some(NO_FOLDERS));
         if role.trim().is_empty() {
+            let folders = folders.map_or_else(String::new, |words| format!("\n{words}"));
             return Some(format!(
                 "<troupe-role member=\"{}\">\nYour ROLE.md is empty. A role you were given \
                  earlier in this chat no longer counts. This does not change what you must ask \
-                 about first.\n</troupe-role>",
+                 about first.{folders}\n</troupe-role>",
                 self.member
             ));
         }
-        Some(role_envelope(&self.member, role))
+        Some(role_envelope(&self.member, role, folders))
+    }
+
+    /// The mark of `role` with the folders that are told in it.
+    fn role_mark(&self, role: &str) -> u64 {
+        let folders = self.folders.as_deref().unwrap_or_default();
+        hash(&format!("{}\n{folders}", role.trim()))
     }
 
     fn notes_since(&self, told: Option<&Mark>) -> Option<String> {
@@ -464,6 +483,7 @@ impl CrewStore {
         from_phone: Option<&FromPhone>,
     ) -> Option<Telling> {
         let chat = admitted.chat.clone();
+        self.see_folders_of(admitted.member.as_str()).await;
         let store = Arc::clone(self);
         let read = tokio::task::spawn_blocking(move || store.role_block(&admitted)).await;
         let briefing = read.unwrap_or_else(|error| {
@@ -474,6 +494,11 @@ impl CrewStore {
             self.told.forget(&chat);
             return None;
         };
+        if briefing.folders.is_some() {
+            // Nobody waits for that.
+            let store = Arc::clone(self);
+            tokio::task::spawn_blocking(move || store.announce_folders());
+        }
         let ((mut text, mut mark), number) =
             self.told.begin(&chat, |told| briefing.since(told, session));
         if let Some(text) = &text {

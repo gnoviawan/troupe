@@ -117,6 +117,11 @@ pub(super) fn entity_key(request: &WsRequest) -> Option<EntityKey> {
     if request.type_.starts_with("crew_messenger_") {
         return Some("crew_messenger".to_string());
     }
+    // The system may ask the person first, or a disk hang, and a pause must not
+    // wait behind that. Each builds on the record as it is.
+    if request.type_.starts_with("crew_folder_") {
+        return Some("crew_folders".to_string());
+    }
     // Crew changes build on the view the one before answered; run out of
     // order, an older edit would undo a newer one.
     if request.type_.starts_with("crew_") {

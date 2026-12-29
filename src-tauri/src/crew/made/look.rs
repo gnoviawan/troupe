@@ -3,11 +3,12 @@
 
 use std::collections::VecDeque;
 use std::fs::{self, Metadata};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{How, Stamped, Turn};
 use crate::crew::rooms::works::in_home;
+use crate::path_validation::strip_verbatim_prefix;
 use crate::web::host_secrets;
 
 /// Some disks keep the time of a file only in steps of two seconds.
@@ -15,6 +16,8 @@ const CLOCK_STEP_MS: u64 = 2_000;
 const MAX_ENTRIES: usize = 5_000;
 const MAX_LEVELS: usize = 6;
 const MAX_TIME: Duration = Duration::from_millis(400);
+/// The files that tools named in the folders of the user that are looked at.
+const MAX_TOOLS: usize = 100;
 
 /// Folders with what programs keep for themselves.
 const PARTS: [&str; 5] = ["node_modules", "target", "venv", "__pycache__", "tmp"];
@@ -79,6 +82,77 @@ pub fn one(turn: &Turn, name: &str) -> Option<Stamped> {
         return None;
     }
     stamp(turn, real, below, &file)
+}
+
+/// The file that `name` means in one of the folders of the user, when it counts.
+/// `name` begins in the folder or with the folder's own name. Nobody knows which
+/// one it is when two have it, or when one of the member's own `files` is called
+/// so too.
+pub fn in_folders(turn: &Turn, name: &str, files: &[Stamped]) -> Option<Stamped> {
+    let mut below = PathBuf::new();
+    for part in Path::new(name).components() {
+        match part {
+            Component::Normal(part) => below.push(part),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    let own = below.file_name()?;
+    if files.iter().any(|file| file.path.file_name() == Some(own)) {
+        return None;
+    }
+    let places = turn.folders.iter().flat_map(|folder| {
+        let from_above = folder.parent().map(|above| above.join(&below));
+        let from_above = from_above.filter(|path| path.starts_with(folder));
+        [Some(folder.join(&below)), from_above]
+    });
+    let found = places
+        .flatten()
+        .filter_map(|path| one(turn, path.to_str()?));
+    let mut found: Vec<Stamped> = found
+        .filter(|file| folder_of(turn, file).is_some())
+        .collect();
+    found.dedup();
+    let file = found.pop();
+    file.filter(|_| found.is_empty())
+}
+
+/// The files in the folders of the user that a tool named and that count, each
+/// with the names an answer may have for it, in small letters.
+pub fn given(turn: &Turn) -> Vec<(Vec<String>, Stamped)> {
+    if turn.folders.is_empty() {
+        return Vec::new();
+    }
+    let tools = turn.tools.iter().take(MAX_TOOLS);
+    let files = tools.filter_map(|tool| one(turn, tool.to_str()?));
+    let given = files.filter_map(|file| {
+        let folder = folder_of(turn, &file)?;
+        let below = file.path.strip_prefix(folder).ok()?;
+        let whole = file.path.to_string_lossy();
+        let whole = strip_verbatim_prefix(&whole).into_owned();
+        let from_above = folder.file_name().map(|name| Path::new(name).join(below));
+        let others = [
+            from_above.as_deref(),
+            Some(below),
+            below.file_name().map(Path::new),
+        ];
+        let others = others.into_iter().flatten();
+        let others = others.map(|name| name.to_string_lossy().into_owned());
+        let names = std::iter::once(whole).chain(others);
+        let names: Vec<String> = names
+            .map(|name| name.replace('\\', "/").to_ascii_lowercase())
+            .collect();
+        Some((names, file.clone()))
+    });
+    given.collect()
+}
+
+/// The folder of the user that `file` is in, when it is not in the home folder.
+fn folder_of<'a>(turn: &Turn<'a>, file: &Stamped) -> Option<&'a Path> {
+    let mut folders = turn.folders.iter().filter(|_| file.below.is_none());
+    folders
+        .find(|folder| file.path.starts_with(folder))
+        .map(PathBuf::as_path)
 }
 
 /// Whether the file with this real path is nothing to show or to hand out.

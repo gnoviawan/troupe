@@ -2105,8 +2105,12 @@ impl AcpManager {
             .await?;
         let caps = self.capabilities(agent_id)?;
         gate_load_session(&caps)?;
-        let directories = filter_additional_directories(&caps, &cwd, &additional_directories);
         let session_key = session_id.0.clone();
+        let additional_directories = self
+            .member_directories(&session_key, None)
+            .await
+            .unwrap_or(additional_directories);
+        let directories = filter_additional_directories(&caps, &cwd, &additional_directories);
         // No client list: the chat's saved list (`chat_mcp`), so a reopen the
         // host starts keeps the servers the user picked. A host move (account
         // switch, reopen on send) passes the saved list itself, else the
@@ -2308,8 +2312,12 @@ impl AcpManager {
             .await?;
         let caps = self.capabilities(agent_id)?;
         gate_resume_session(&caps)?;
-        let directories = filter_additional_directories(&caps, &cwd, &additional_directories);
         let session_key = session_id.0.clone();
+        let additional_directories = self
+            .member_directories(&session_key, None)
+            .await
+            .unwrap_or(additional_directories);
+        let directories = filter_additional_directories(&caps, &cwd, &additional_directories);
         // No client list: the chat's saved list (`chat_mcp`), so a reopen the
         // host starts keeps the servers the user picked. A host move (account
         // switch, reopen on send) passes the saved list itself, else the
