@@ -2821,6 +2821,14 @@ Whatever a teammate answers to a message from there is sent there as an answer t
 
 Under `off` nothing is sent.
 
+#### What comes there without being asked for
+
+While `tells` is on, three things come that nobody asked for there: a job that is over or stands still, what a routine brought, and what the crew asks the person. A job says it with the words of its card, and all its rounds are one message. What was typed in Troupe is answered in Troupe. A job that the person began there is an answer to them: it comes at once, also when `tells` is off.
+
+- **It waits 30 seconds.** What was read or answered in Troupe by then does not come, and neither does what was switched off, or is from somebody who was let go since. A request that was only looked at still waits for its answer, so it comes. News that are 10 minutes old when they can go, because the computer slept or had no line, say from when they are. After 12 hours they are not told any more.
+- **One thing rings.** For what was written there the messenger rings, and the push waits: it goes only when the messenger cannot bring the answer, or did not within 30 seconds. For everything else the push goes at once. When a phone gets that push, the message there makes no sound. A phone is a device whose name has "iPhone" or "Android" in it. Of the routines one rings in 10 minutes.
+- **It does not count as read.** An answer to what was written there does. News stay unread until the person opens them in Troupe or writes back to that teammate.
+
 ### Devices that may not approve
 
 A signed full-control device whose approving is off keeps write access, but the host refuses with `APPROVE_NOT_ALLOWED` a change that lets an agent act with fewer questions. It refuses before anything is saved and does not record the refusal in the command ledger, so the same `command_id` works once approving is on. Changes that make approval stricter, or leave it alone, stay open.

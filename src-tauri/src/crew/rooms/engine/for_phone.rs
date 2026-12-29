@@ -127,7 +127,17 @@ impl RoomsEngine {
     }
 
     async fn tell_later(self: Arc<Self>, later: SaidLater) {
-        let SaidLater { chat, turn, of } = later;
+        let SaidLater {
+            chat,
+            turn,
+            root,
+            of,
+        } = later;
+        // The job tells of all its rounds once.
+        let row = self.turn_of(&chat, &root).ok().flatten();
+        if row.is_some_and(|row| row.work_id.is_some()) {
+            return;
+        }
         let (root, before) = match of {
             Later::GoesOn(root) => (before_edit(root), None),
             Later::Alone(root) => (before_edit(root), self.sink.told(&chat, &turn)),

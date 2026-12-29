@@ -46,6 +46,9 @@ fn a_time_of_another_day_says_the_day() {
     );
     let other_day = can_go_on("Mia", limit, at(27, 9));
     assert_eq!(other_day, "Mia can go on at 16:00 on 28 December.");
+    assert_eq!(from_then(at(28, 7), at(28, 9)), "From 07:00.");
+    let day_before = from_then(at(27, 22), at(28, 9));
+    assert_eq!(day_before, "From 22:00 on 27 December.");
 }
 
 #[test]

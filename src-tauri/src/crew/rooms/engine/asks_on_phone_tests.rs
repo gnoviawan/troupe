@@ -545,3 +545,22 @@ async fn what_the_phone_cannot_answer_says_so() {
         .await;
     assert!(mia.got.lock().is_empty());
 }
+
+/// She sits at the computer: what she answers there within half a minute never
+/// comes to the phone.
+#[tokio::test]
+async fn a_request_waits_half_a_minute_for_her_at_the_computer() {
+    let mia = Asking::open().await;
+    mia.shop.dina.is_patient();
+    mia.wants("r-1", &mail("We take 20 kg."));
+    mia.wants("r-2", &mail("We take 30 kg."));
+    assert!(mia.still_shows().await.is_empty());
+    let ledger = &mia.shop.host.crew.requests;
+    ledger
+        .answer("r-1", Some("no".to_string()), None, None)
+        .unwrap();
+    mia.shop.dina.later(30_000);
+    let open = format!("{}\n[Send]\n[Don't send]{OPEN}", told("We take 30 kg."));
+    mia.shows(1, &open).await;
+    assert_eq!(mia.still_shows().await, [open]);
+}

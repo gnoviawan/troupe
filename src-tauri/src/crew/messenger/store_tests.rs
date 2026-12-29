@@ -227,7 +227,7 @@ fn a_message_that_waited_a_day_is_given_up_and_the_person_is_told_once() {
     assert!(store.finish_with(&[Mark(1)], Some(&say), NOW).unwrap());
     assert!(!store.finish_with(&[Mark(1)], Some(&say), NOW).unwrap());
     assert!(store.given_up(NOW + DAY_MS + 1).unwrap().is_empty());
-    assert_eq!(store.next_out().unwrap().unwrap().parcel, say.parcel);
+    assert_eq!(store.next_out(NOW).unwrap().unwrap().parcel, say.parcel);
 }
 
 #[test]
@@ -294,7 +294,7 @@ fn what_goes_out_goes_once_and_in_order() {
     store.try_later("ask:perm-1", NOW + 5000).unwrap();
     drop(store);
     let store = MessengerStore::open(dir.path()).unwrap();
-    let first = store.next_out().unwrap().unwrap();
+    let first = store.next_out(NOW).unwrap().unwrap();
     assert_eq!((&*first.id, first.tries), ("ask:perm-1", 1));
     assert_eq!(first.not_before, NOW + 5000);
     assert_eq!(first.parcel, out("send it?"));
@@ -306,9 +306,50 @@ fn what_goes_out_goes_once_and_in_order() {
         .unwrap());
     assert_eq!(store.about(&message).unwrap(), Some(about));
     assert_eq!(store.shown_for("perm-1").unwrap(), [message]);
-    assert_eq!(store.next_out().unwrap().unwrap().id, "turn:2");
+    assert_eq!(store.next_out(NOW).unwrap().unwrap().id, "turn:2");
     store.not_sent("turn:2").unwrap();
-    assert_eq!(store.next_out().unwrap(), None);
+    assert_eq!(store.next_out(NOW).unwrap(), None);
+}
+
+#[test]
+fn one_that_waits_on_purpose_holds_up_nobody() {
+    let (store, _dir) = store();
+    let say = |id: &str| Say {
+        id: id.to_string(),
+        parcel: out(id),
+        about: About::default(),
+    };
+    let half_a_minute = NOW + 30_000;
+    assert!(store
+        .post_later(&say("news:1"), half_a_minute, NOW)
+        .unwrap());
+    assert!(!store.post_later(&say("news:1"), NOW, NOW).unwrap());
+    store
+        .post("answer:1", &out("yes"), &About::default(), NOW)
+        .unwrap();
+    let next = |now: i64| store.next_out(now).unwrap().map(|next| next.id);
+    assert_eq!(next(NOW).as_deref(), Some("answer:1"));
+    store.try_later("answer:1", NOW + 5000).unwrap();
+    assert_eq!(next(half_a_minute).as_deref(), Some("news:1"));
+    store.sent("answer:1", None, NOW).unwrap();
+    assert_eq!(next(NOW), None);
+    assert_eq!(store.next_at(NOW).unwrap(), Some(half_a_minute));
+
+    // What belongs to one goes right behind it, in order.
+    store
+        .post("answer:2", &out("no"), &About::default(), NOW)
+        .unwrap();
+    store
+        .post_first(&[say("file:1"), say("file:2")], NOW)
+        .unwrap();
+    store.sent("news:1", None, NOW).unwrap();
+    for id in ["file:1", "file:2", "answer:2"] {
+        assert_eq!(next(NOW).as_deref(), Some(id));
+        store.sent(id, None, NOW).unwrap();
+    }
+    // The clock was set back a day since.
+    assert!(store.post_later(&say("news:2"), NOW, NOW).unwrap());
+    assert_eq!(next(NOW - 24 * 60 * 60 * 1000).as_deref(), Some("news:2"));
 }
 
 #[test]
@@ -378,7 +419,7 @@ fn a_disconnect_leaves_nothing_behind() {
     store.disconnect().unwrap();
     assert_eq!(store.link().unwrap(), None);
     assert!(store.new_ones().unwrap().is_empty());
-    assert_eq!(store.next_out().unwrap(), None);
+    assert_eq!(store.next_out(NOW).unwrap(), None);
     // The last connection that closes writes everything into the one file.
     drop(store);
     for text in ["about the roaster", "roaster said yes", "Dina Kopi"] {
@@ -405,9 +446,9 @@ fn what_is_old_goes_and_what_waits_stays() {
     let codes = store.offer(&[stop], NOW).unwrap();
 
     store.tidy(NOW + WAITS_FOR_MS).unwrap();
-    assert!(store.next_out().unwrap().is_some());
+    assert!(store.next_out(NOW).unwrap().is_some());
     store.tidy(NOW + WAITS_FOR_MS + 1).unwrap();
-    assert!(store.next_out().unwrap().is_none());
+    assert!(store.next_out(NOW).unwrap().is_none());
     assert!(store.about(&message).unwrap().is_some());
 
     store.tidy(NOW + KNOWN_FOR_MS + 1).unwrap();

@@ -35,7 +35,7 @@ fn message() -> MessageRef {
 }
 
 fn next(store: &MessengerStore) -> Option<Parcel> {
-    store.next_out().unwrap().map(|next| next.parcel)
+    store.next_out(NOW).unwrap().map(|next| next.parcel)
 }
 
 /// The change of all that asked it.
@@ -45,7 +45,7 @@ fn becomes(words: &str) -> Option<Parcel> {
 
 /// Notes the next one as sent.
 fn goes(store: &MessengerStore, message: Option<&MessageRef>) {
-    let next = store.next_out().unwrap().unwrap();
+    let next = store.next_out(NOW).unwrap().unwrap();
     store.sent(&next.id, message, NOW).unwrap();
 }
 
@@ -67,13 +67,13 @@ fn it_is_told_once_and_not_at_all_when_it_is_over_before() {
 fn a_message_that_was_on_its_way_is_changed_too() {
     let (store, _dir) = store();
     store.ask(&ask(), NOW).unwrap();
-    let on_its_way = store.next_out().unwrap().unwrap();
+    let on_its_way = store.next_out(NOW).unwrap().unwrap();
     store.ask_is_over("r-1", &plain("Not sent"), NOW).unwrap();
     store
         .sent(&on_its_way.id, Some(&message()), NOW + 5)
         .unwrap();
     assert_eq!(store.arrived_at("r-1").unwrap(), Some(NOW + 5));
-    let change = store.next_out().unwrap().unwrap();
+    let change = store.next_out(NOW).unwrap().unwrap();
     assert_eq!(Some(change.parcel), becomes("Not sent"));
     assert_eq!(change.about, About::default(), "nothing holds it back");
     assert_eq!(store.shown_for("r-1").unwrap(), [message()]);

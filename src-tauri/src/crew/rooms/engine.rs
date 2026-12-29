@@ -29,6 +29,7 @@ mod deliver;
 mod elsewhere;
 pub(crate) use elsewhere::{news_for, news_of_cut_off, News};
 mod files;
+mod for_news;
 mod for_phone;
 pub(crate) use for_phone::{InGroup, Limit, PhoneEnd, Said, WhyNot};
 mod from_phone;
