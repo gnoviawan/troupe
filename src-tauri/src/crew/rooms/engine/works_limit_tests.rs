@@ -182,7 +182,7 @@ async fn a_job_asks_once_the_person_cancels_that_the_chat_goes_on() {
 /// The limit was of the AI that the member had before.
 #[tokio::test]
 async fn a_member_with_another_ai_does_not_wait_for_the_limit_of_the_old_one() {
-    let host = host(&["ana"], None);
+    let host = host(&["ana"], Some("ana"));
     let (turns, mut ends) = holds(2);
     let (old, new) = (group_chat_of("ana"), "ana-on-another-ai");
     let chats = vec![chat_of("ana"), old.clone(), new.to_string()];

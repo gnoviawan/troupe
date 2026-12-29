@@ -464,8 +464,9 @@ async fn a_job_whose_round_is_gone_is_not_told_as_finished() {
     let heard = |job: &Work| job.ended_turn.is_some();
     room.until("the end of the answer", heard).await;
     let store = &room.host.engine.store;
+    let round = chat_turn_id(&uuid::Uuid::new_v4().to_string());
     let gone = store.change_works(Works::Chat(&chat_of("ana")), now_ms(), |works| {
-        works[0].round_turns.push("crew-gone".to_string());
+        works[0].round_turns.push(round);
         Ok::<_, rusqlite::Error>(Some(0))
     });
     gone.unwrap();
