@@ -137,6 +137,19 @@ impl State {
         }
     }
 
+    /// The files on screen show the line they were opened at.
+    pub(crate) fn revealed_line_tick(&mut self, tx: &mut rune::Tx) -> bool {
+        if !self.session.editors.panes.values().any(|pane| pane.jumped) {
+            return false;
+        }
+        let on_screen: Vec<String> = model::workspace::leaves(self.session.workspace.root())
+            .iter()
+            .filter_map(|leaf| leaf.tabs.iter().find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref()))
+            .filter_map(|tab| if let Tab::Editor { file_path, .. } = tab { Some(file_path.clone()) } else { None })
+            .collect();
+        on_screen.iter().fold(false, |shown, path| self.session.editors.show_revealed(path, tx) || shown)
+    }
+
     /// Mounts a file for every editor tab of the visible project and drops files whose tab
     /// closed; then runs what the files asked.
     pub(crate) fn sync_editors(&mut self) {
