@@ -312,6 +312,48 @@ fn what_goes_out_goes_once_and_in_order() {
 }
 
 #[test]
+fn one_that_waits_on_purpose_holds_up_nobody() {
+    let (store, _dir) = store();
+    let say = |id: &str| Say {
+        id: id.to_string(),
+        parcel: out(id),
+        about: About::default(),
+    };
+    let half_a_minute = NOW + 30_000;
+    assert!(store
+        .post_later(&say("news:1"), half_a_minute, NOW)
+        .unwrap());
+    assert!(!store.post_later(&say("news:1"), NOW, NOW).unwrap());
+    store
+        .post("answer:1", &out("yes"), &About::default(), NOW)
+        .unwrap();
+    let next = |now: i64| store.next_out(now).unwrap().map(|next| next.id);
+    assert_eq!(next(NOW).as_deref(), Some("answer:1"));
+    // The line was lost: those behind this one go after it.
+    store.try_later("answer:1", NOW + 5000).unwrap();
+    assert_eq!(next(half_a_minute).as_deref(), Some("news:1"));
+    store.sent("answer:1", None, NOW).unwrap();
+    assert_eq!(next(NOW), None);
+    assert_eq!(store.next_at(NOW).unwrap(), Some(half_a_minute));
+
+    // What belongs to one goes right behind it, in order.
+    store
+        .post("answer:2", &out("no"), &About::default(), NOW)
+        .unwrap();
+    store
+        .post_first(&[say("file:1"), say("file:2")], NOW)
+        .unwrap();
+    store.sent("news:1", None, NOW).unwrap();
+    for id in ["file:1", "file:2", "answer:2"] {
+        assert_eq!(next(NOW).as_deref(), Some(id));
+        store.sent(id, None, NOW).unwrap();
+    }
+    // The clock was set back a day since.
+    assert!(store.post_later(&say("news:2"), NOW, NOW).unwrap());
+    assert_eq!(next(NOW - 24 * 60 * 60 * 1000).as_deref(), Some("news:2"));
+}
+
+#[test]
 fn of_the_buttons_of_a_message_one_press_counts() {
     let (store, _dir) = store();
     let choice = |option: &str| PressFor::Request {

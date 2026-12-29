@@ -113,8 +113,5 @@ impl RoomsEngine {
 fn has_failed(records: &[PersistedEventRecord]) -> bool {
     let end = records.iter().find(|one| one.type_ == "prompt_complete");
     let stop = end.and_then(|end| end.payload["stopReason"].as_str());
-    matches!(
-        stop,
-        Some("error" | "timeout" | "crashed" | "interrupted") | None
-    )
+    matches!(stop, Some("error" | "timeout" | "crashed" | "interrupted"))
 }
