@@ -464,7 +464,9 @@ impl Reader {
                     }
                 }
             }
-            Value::Number(_) | Value::Bool(_) | Value::Null => {}
+            // In a row of a sheet, or alone.
+            Value::Number(_) => self.data(None, value, None),
+            Value::Bool(_) | Value::Null => {}
         }
     }
 

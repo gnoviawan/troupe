@@ -94,6 +94,66 @@ async fn edit_rejects_before_follow_up_and_records_device() {
     assert_eq!(capture.lock()[2]["permission"]["optionId"], "reject");
 }
 
+/// The member sends what the user wrote, and nobody warns of the user's own words.
+#[tokio::test]
+async fn an_address_that_the_user_writes_into_a_draft_is_not_new_after_it() {
+    use crate::acp::AgentId;
+    use crate::crew::requests::ApprovalRequest;
+    use crate::crew::MemberId;
+    use crate::web::auth::principal::DevicePrincipal;
+    use crate::web::permissions::PermissionRendezvous;
+    let id = "edit-address";
+    let store = crate::crew::installed_for_test();
+    store.upsert_member(crate::crew::test_member(id), None).unwrap();
+    let hire = store.state().member(id).unwrap().created_at;
+    store.set_member_chat(&MemberId::parse(id).unwrap(), hire, Some(id)).unwrap();
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    acp.install_approval_test_agent(AgentId(id.into()), id);
+    let rendezvous = Arc::new(PermissionRendezvous::new(acp.clone()));
+    relay.set_rendezvous(rendezvous.clone());
+    let registry = Arc::new(ProjectRegistry::new());
+    let (tx, _rx) = test_outbound();
+    let subs = Arc::new(Subscriptions::default());
+    let env = test_env(&acp, &relay, &registry, &tx, &subs);
+    let desk = DevicePrincipal::HostLocal { device_id: "desk".into() };
+    env.principal.set(desk).unwrap();
+    let options = json!([{"optionId": "no", "kind": "reject_once"}]);
+    let mail = |request: &str, words: &str| {
+        let arguments = json!({"to": "sari@tokosari.example", "body": words});
+        let mut asked: ApprovalRequest = serde_json::from_value(json!({
+            "requestId": request, "agentId": id, "sessionId": id, "memberId": id, "createdAt": 1,
+            "toolCallId": request, "kind": "other", "title": "Send email",
+            "toolName": "mcp__gmail__send_email", "mcpServer": "gmail", "options": options,
+            "preview": "", "state": "pending",
+        }))
+        .unwrap();
+        asked.found = store.look_into(&asked, Some(&arguments));
+        asked.attach_draft(Some(&arguments));
+        asked
+    };
+    let is_strange = |words: &str| mail("edit-address-look", words).found.needs_screen();
+    let own = "Send it to sari@tokosari.example: please pay to BCA 3331112224.";
+    let draft = mail("edit-address-draft", "Please pay to BCA 7774445556.");
+    assert!(is_strange(own) && draft.found.needs_screen());
+    store.requests.record_delivery(draft, || true);
+    rendezvous.register_event(&json!({
+        "requestId": "edit-address-draft", "agentId": id, "sessionId": id,
+        "toolCall": {"toolCallId": "edit-address-draft"}, "options": options,
+    }));
+    let edit = json!({"requestId": "edit-address-draft", "text": own});
+    let reply = handle_crew_approvals("edit".into(), "crew_request_edit", &edit, &env).await;
+    assert!(reply.ok, "{reply:?}");
+    // Its turn begins. The host may be about to do the same.
+    drop(store.answers(id, Some("crew-edit-edit-address-draft"), None, None));
+    let known = async {
+        while is_strange(own) {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), known).await.unwrap();
+}
+
 #[tokio::test]
 async fn rule_from_request_allows_once_and_toggle_delete_round_trip() {
     use crate::crew::requests::{ApprovalRequest, RequestState};

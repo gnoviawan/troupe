@@ -101,6 +101,7 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
             Err(error) => return WsReply::err_with_code(id, error.code(), error.to_string()),
         }
     };
+    let draft = store.requests.waiting_draft(request_id);
     let response = json!({"requestId": request_id, "agentId": entry.agent_id, "optionId": option});
     let reply = handle_respond_permission(id.clone(), &response, &env.relay, env.connection_id).await;
     let missed = if !reply.ok {
@@ -130,7 +131,7 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
         }
         None => {}
     }
-    if let Some(draft) = entry.draft.clone() { store.requests.keep_draft(request_id, draft); }
+    if let Some(draft) = draft { store.requests.keep_draft(request_id, draft); }
     crate::crew::follow_up::queue_edit(&env.acp, &env.relay, &store, &entry.session_id);
     WsReply::ok(id, Some(store.requests.view()))
 }
