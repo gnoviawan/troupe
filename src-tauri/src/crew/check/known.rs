@@ -43,6 +43,7 @@ use crate::crew::private::Groups;
 use crate::crew::secrets::contains_secret;
 use crate::crew::store::now_ms;
 
+mod chats;
 mod hearing;
 mod like;
 mod list;
@@ -136,6 +137,9 @@ struct Chat {
     talk: ChatTalk,
     /// What the member was asked to look at again: `Again::ids`.
     looked_at: HashSet<u64>,
+    /// The chat that has all of this now ([`Held::hand_on`]). What a tool gave
+    /// at the end of this one may still have to be read.
+    goes_on_in: Option<String>,
     /// By [`Held::clock`].
     heard_at: u64,
 }
@@ -357,6 +361,8 @@ impl Known {
         if held.lacks_removed(&mut gave, day(now)) {
             self.unsaved.store(true, Ordering::Release);
         }
+        let goes_on_in = held.chats.get(chat).and_then(|it| it.goes_on_in.clone());
+        let chat = goes_on_in.as_deref().unwrap_or(chat);
         let Some(chat) = held.chats.get_mut(chat) else {
             return;
         };
@@ -629,8 +635,10 @@ impl Held {
         yeses.any(|yes| yes.source == source && yes.count >= YESES_TO_QUIET)
     }
 
-    /// Chats that are new here were heard from their beginning.
+    /// Chats that are new here were heard from their beginning, and go on from
+    /// the one before them.
     fn follow_chats(&mut self, crew: &CrewState) {
+        self.hand_on(crew);
         let personal = crew.members.iter().filter_map(|member| {
             let chat = member.chat_id.as_deref()?;
             Some((chat, Place::Personal))

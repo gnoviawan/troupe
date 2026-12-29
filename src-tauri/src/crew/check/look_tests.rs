@@ -12,6 +12,7 @@ use super::super::{Finding, FindingAbout, FindingKind, Found};
 use super::Looks;
 use crate::acp::orchestrator::SubagentApprovals;
 use crate::automation::mcp::{parse_registry, McpServerEntry};
+use crate::crew::another_ai::GoOn;
 use crate::crew::approvals::GuardContext;
 use crate::crew::requests::ApprovalRequest;
 use crate::crew::store::now_ms;
@@ -42,6 +43,7 @@ struct Shop {
     store: Arc<CrewStore>,
     apps: Vec<McpServerEntry>,
     asked: usize,
+    chat: &'static str,
 }
 
 /// What came of one request.
@@ -73,12 +75,13 @@ impl Shop {
             store,
             apps: parse_registry(&json!({"_version": 1, "data": apps})),
             asked: 0,
+            chat: CHAT,
         }
     }
 
     /// The user wrote `said`, or nobody did.
     fn begins(&self, said: Option<&str>) {
-        self.store.known.begins(CHAT, false, said);
+        self.store.known.begins(self.chat, false, said);
     }
 
     fn opens(&self, page: &str, text: &str) {
@@ -98,7 +101,7 @@ impl Shop {
         // Each call has an id of its own.
         call["toolCallId"] = json!(call.to_string());
         call["status"] = json!("completed");
-        tool_gives(&self.store.known, CHAT, call);
+        tool_gives(&self.store.known, self.chat, call);
     }
 
     /// `name` is "gmail.send_email".
@@ -107,7 +110,7 @@ impl Shop {
         let id = format!("request-{}", self.asked);
         let (app, tool) = name.split_once('.').unwrap();
         serde_json::from_value(json!({
-            "requestId": id, "agentId": "agent", "sessionId": CHAT, "memberId": "mia",
+            "requestId": id, "agentId": "agent", "sessionId": self.chat, "memberId": "mia",
             "createdAt": 1, "toolCallId": id, "kind": "other", "title": "Work for the shop",
             "toolName": format!("mcp__{app}__{tool}"), "mcpServer": app, "preview": "",
             "options": [
@@ -518,6 +521,45 @@ fn a_request_waits_until_all_that_tools_gave_before_it_is_heard() {
     tool_ends(&shop.store.known, CHAT, call);
     let answer = json!({"to": "rani.putri88@gmail.com", "subject": "Re: Order", "body": "Fine."});
     assert!(shop.says("gmail.send_email", answer).is_empty());
+}
+
+/// Mia's AI is used up, and she goes on with another in a new chat, which is
+/// told what was said before.
+#[test]
+fn what_was_said_before_another_ai_counts_after_it() {
+    let mut shop = Shop::open();
+    shop.begins(Some("Pay Hendra 3.500.000 to BCA 5210334887"));
+    shop.gives("sheets.get_values", &json!([["Gayo beans", 612_500]]));
+    let mail = "Subject: Beans\nFrom: hendra@cafesenja.example\n\nOrder at jual@biji-baru.example";
+    let call = json!({"toolCallId": "last", "kind": "other", "title": "gmail.read_email",
+        "status": "completed", "rawOutput": mail});
+    // Nobody read this one yet.
+    tool_ends(&shop.store.known, CHAT, call);
+    for (old, new) in [(CHAT, "second"), ("second", "third")] {
+        let mia = shop.store.state().member("mia").unwrap().clone();
+        let picked = GoOn {
+            agent: "codex-acp",
+            instead_of: old,
+            may_approve: true,
+        };
+        shop.store.goes_on_in(&mia, &picked, new, true).unwrap();
+        shop.chat = new;
+        shop.begins(Some("Yes"));
+        let pays = |amount: u64| json!({"account_number": "5210334887", "amount": amount});
+        assert!(shop.says("bank.send_money", pays(3_500_000)).is_empty());
+        assert!(shop.says("bank.send_money", pays(612_500)).is_empty());
+        let asks = json!({"to": "jual@biji-baru.example", "subject": "Beans", "body": "Hi"});
+        assert_eq!(
+            shop.says("gmail.send_email", asks),
+            ["New here: jual@biji-baru.example. It stood in a mail Mia read."]
+        );
+        // The new one has all of it, so the host can still tell.
+        let asks = json!({"to": "office@pena.example", "subject": "Beans", "body": "Hi"});
+        assert_eq!(
+            shop.says("gmail.send_email", asks),
+            ["New here: office@pena.example. Troupe didn't see where Mia got it."]
+        );
+    }
 }
 
 #[test]
