@@ -1591,7 +1591,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= talk_changed;
     let (read_changed, next_group_read) = state.crew_groups_read_tick(now, tx);
     changed |= read_changed;
-    let next_look = state.crew_unseen_tick(now);
+    let (look_changed, next_look) = state.crew_unseen_tick(now, tx);
+    changed |= look_changed;
     state.crew_rooms_keep(tx);
     changed |= state.crew_activity_poll(tx);
     changed |= state.crew_talk_end_tick(tx);

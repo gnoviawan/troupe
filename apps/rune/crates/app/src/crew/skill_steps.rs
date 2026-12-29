@@ -73,8 +73,8 @@ pub(super) fn in_chat<'a>(s: &State, session: &str, messages: &[ChatMessage], to
             true
         });
         for used in uses {
-            let at = used.from.at as f64;
-            // The host's clock can be behind this one, and the skill was opened in this turn.
+            // The host's clock can differ from this one, and the skill was opened in this turn.
+            let at = next.map_or(used.from.at as f64, |next| next.timestamp.min(used.from.at as f64));
             let begins = out.partition_point(|tool| !came_after(tool, asked));
             let there = out[begins..].iter().take_while(|tool| of_turn(tool) && tool_at(tool) <= at).count();
             let place = begins + there;

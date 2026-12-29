@@ -474,6 +474,7 @@ pub use via_scenes::{
     code_chat_via_scene, group_via_light_scene, group_via_scene,
 };
 pub(crate) mod unseen;
+mod written;
 mod waiting_row;
 pub mod where_scenes;
 mod work_scenes;

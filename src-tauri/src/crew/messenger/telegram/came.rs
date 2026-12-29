@@ -4,9 +4,11 @@ use serde::de::IgnoredAny;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::crew::addresses::is_unseen;
+
 use super::super::{
     now, Address, Came, Command, FileCame, FileRef, Forwarded, Mark, MessageRef, News, Person,
-    PersonId, Press, PressId, Unreadable, What, Written,
+    PersonId, Press, PressId, Quiet, Unreadable, What, Written,
 };
 
 #[derive(Deserialize)]
@@ -186,6 +188,14 @@ fn millis(seconds: i64) -> i64 {
     seconds.saturating_mul(1000)
 }
 
+/// `text` without the signs that nobody sees and an AI reads. Those that join letters, or change how
+/// an emoji looks, stay.
+fn seen(text: &str) -> Quiet {
+    let is_joining = |c: char| matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe0e}' | '\u{fe0f}');
+    let is_seen = |c: &char| is_joining(*c) || !is_unseen(*c);
+    text.chars().filter(is_seen).collect::<String>().into()
+}
+
 impl User {
     fn full_name(&self) -> String {
         match self.last_name.as_deref() {
@@ -252,7 +262,7 @@ impl Message {
             claimed_type: document.mime_type,
             bytes: document.file_size,
         }));
-        let text = self.text.or(self.caption).unwrap_or_default();
+        let text = seen(&self.text.or(self.caption).unwrap_or_default());
         if text.is_empty() && files.is_empty() && unreadable.is_none() {
             // A note of Telegram's own, such as that a message was pinned.
             return None;
@@ -263,16 +273,16 @@ impl Message {
             return None;
         }
         let by_other = self.via_bot.map(|bot| Forwarded {
-            from: Some(bot.full_name().into()),
+            from: Some(seen(&bot.full_name())),
         });
         let written = Written {
             message,
-            text: text.into(),
+            text,
             forwarded: self.forward_origin.map(Origin::forwarded).or(by_other),
             quoted: self
                 .quote
-                .filter(|quote| !quote.text.is_empty())
-                .map(|quote| quote.text.into()),
+                .map(|quote| seen(&quote.text))
+                .filter(|quote| !quote.is_empty()),
             answers: self
                 .reply_to_message
                 .map(|answered| MessageRef(answered.message_id.to_string())),
@@ -332,7 +342,7 @@ impl Origin {
         let by = self.sender_user.map(|user| user.full_name());
         let of = self.sender_chat.or(self.chat).and_then(|chat| chat.title);
         Forwarded {
-            from: by.or(self.sender_user_name).or(of).map(Into::into),
+            from: by.or(self.sender_user_name).or(of).map(|name| seen(&name)),
         }
     }
 }

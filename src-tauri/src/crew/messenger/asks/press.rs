@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use serde_json::{json, Value};
 use troupe_crew_words::requests::RequestState;
 
 use super::{device_id, resolved, Ask, Asked, Asks, Tells, Wait, What};
@@ -14,11 +15,13 @@ use crate::crew::messenger::letter::{message, Letter};
 use crate::crew::messenger::link::{plain, Messenger};
 use crate::crew::messenger::routing::{after_name, is_only_a_name};
 use crate::crew::messenger::store::{self, Inbound, PressFor, Pressed};
-use crate::crew::messenger::{words, Courier, Mark, Out, Press, PressId, Words};
+use crate::crew::messenger::{words, Courier, Kind, Mark, Out, Press, PressId, Words};
+use crate::crew::rooms::model::RoomError;
+use crate::crew::rooms::RoomsEngine;
 use crate::crew::CrewStore;
 use crate::web::answer_outside::{ready, NotNow, Outside, Ready};
 use crate::web::permissions::{QuestionRespondOutcome, RespondError};
-use crate::web::sink::ClientId;
+use crate::web::sink::{ClientId, SteerHold};
 
 /// The clock of the messenger may be this much behind the one here.
 const CLOCKS_DIFFER_MS: i64 = 120_000;
@@ -158,11 +161,12 @@ impl Asks<'_> {
         let label = label_of(asked, value).unwrap_or(value).to_string();
         let answer = Answer {
             value: value.to_string(),
+            is_typed: false,
             says: words::answered(&label),
             message: None,
             notice: Some(self.notice(&press.press)),
         };
-        self.give(wait, answer)
+        self.give(wait, asked, answer).map(|_| ())
     }
 
     /// Takes the first of `messages` that can be one as the answer to what the
@@ -196,24 +200,31 @@ impl Asks<'_> {
             let Some(said) = self.said_to_it(wait, one)? else {
                 continue;
             };
-            if let Some(value) = self.value_of(&said, wait, asked, &ask) {
+            if let Some((value, is_typed)) = self.value_of(&said, wait, asked, &ask) {
                 let short: String = said.chars().take(MOST_SAID).collect();
                 let more = if short.len() < said.len() { "…" } else { "" };
                 let answer = Answer {
                     value,
+                    is_typed,
                     says: words::answered(&format!("{short}{more}")),
                     message: Some(one.mark),
                     notice: None,
                 };
-                self.give(wait, answer)?;
-                return Ok(true);
+                return self.give(wait, asked, answer);
             }
         }
         Ok(false)
     }
 
-    /// What the agent gets when the person answers `ask` with `said`.
-    fn value_of(&self, said: &str, wait: &Wait, asked: &Asked, ask: &Ask) -> Option<String> {
+    /// What the agent gets when the person answers `ask` with `said`, and
+    /// whether that are words of theirs and none of the answers it offered.
+    fn value_of(
+        &self,
+        said: &str,
+        wait: &Wait,
+        asked: &Asked,
+        ask: &Ask,
+    ) -> Option<(String, bool)> {
         // "Pro", or "Mia, Pro".
         let only = after_name(said, &wait.member.name).unwrap_or(said);
         let only = only.trim_start_matches(|c: char| !c.is_alphanumeric());
@@ -224,9 +235,9 @@ impl Asks<'_> {
         };
         let picked = ask.answers.iter().find(|(label, _)| is_it(label));
         if let Some((_, PressFor::Question { answer, .. })) = picked {
-            return Some(answer.clone());
+            return Some((answer.clone(), false));
         }
-        (self.takes_words(wait, asked) && ask.says_all()).then(|| said.to_string())
+        (self.takes_words(wait, asked) && ask.says_all()).then(|| (said.to_string(), true))
     }
 
     /// Whether the question of `wait` was there to read when `one` was written.
@@ -264,17 +275,33 @@ impl Asks<'_> {
     }
 
     /// Gives `answer` to the question of `wait`. The message that asked it says
-    /// so once the agent has it.
-    fn give(&self, wait: &Wait, answer: Answer) -> store::Result<()> {
+    /// so once the agent has it. `false` when it does not count, because what
+    /// the person typed could not be kept for a look at it in Troupe.
+    fn give(&self, wait: &Wait, asked: &Asked, answer: Answer) -> store::Result<bool> {
         let Some(told) = self.store.told(&wait.id)? else {
-            return Ok(());
+            return Ok(true);
         };
         let Some(questions) = self.rooms.screens().question_rendezvous() else {
-            return Ok(());
+            return Ok(true);
         };
         let queue = &self.messenger.queue.questions;
+        if queue.is_answered(&wait.id) {
+            return Ok(true);
+        }
+        let typed = if answer.is_typed {
+            let typed = Typed::keep(self.rooms, self.link.kind, wait, asked, &answer.value);
+            match typed {
+                Ok(typed) => Some(typed),
+                Err(error) => {
+                    log::error!("[crew-messenger] an answer was not taken: {error}");
+                    return Ok(false);
+                }
+            }
+        } else {
+            None
+        };
         if !queue.answer(&wait.id, &self.to(wait).key(), self.now) {
-            return Ok(());
+            return Ok(true);
         }
         let under_way = UnderWay {
             messenger: Arc::clone(self.messenger),
@@ -287,8 +314,15 @@ impl Asks<'_> {
             let values = [answer.value];
             let id = under_way.id.as_str();
             crew.answers_on_phone(id);
+            // What the agent says to it comes after it in the chat.
+            let hold = typed
+                .as_ref()
+                .map(|typed| relay.hold_for_steer(&typed.chat));
             let given = questions.try_respond(ClientId::new(), id, Some(&values));
             let is_given = matches!(given.await, Ok(QuestionRespondOutcome::Resolved));
+            if let Some((typed, hold)) = typed.zip(hold) {
+                typed.is_given(is_given, hold).await;
+            }
             if is_given {
                 if let Err(error) = under_way.is_over(answer.message, &last, now) {
                     log::error!("[crew-messenger] an answer could not be noted: {error:?}");
@@ -305,7 +339,7 @@ impl Asks<'_> {
                     .await;
             }
         });
-        Ok(())
+        Ok(true)
     }
 
     /// The press does nothing, and `says` why. When what it was about is over,
@@ -345,12 +379,73 @@ impl Ask {
 struct Answer {
     /// What the agent gets.
     value: String,
+    /// The person wrote it, and did not pick it.
+    is_typed: bool,
     /// The end of the message that asked.
     says: String,
     /// The message of the person that it was. It is done with it, and stays one
     /// that waits when the answer came too late.
     message: Option<Mark>,
     notice: Option<Notice>,
+}
+
+/// An answer in the person's own words. It is new text from the phone, so it
+/// counts as unseen until a person looked at it in the chat, where it stands as
+/// a message of theirs. Dropped before [`Self::is_given`], it never was one.
+struct Typed {
+    rooms: Arc<RoomsEngine>,
+    chat: String,
+    rev: Option<i64>,
+    says: Value,
+}
+
+impl Typed {
+    fn keep(
+        rooms: &Arc<RoomsEngine>,
+        kind: Kind,
+        wait: &Wait,
+        asked: &Asked,
+        text: &str,
+    ) -> Result<Self, RoomError> {
+        let id = format!("answer-{}", wait.id);
+        let message = format!("steer:{id}");
+        let rev = rooms.answered_in_words(&wait.member.id, &wait.chat, message)?;
+        Ok(Self {
+            rooms: Arc::clone(rooms),
+            chat: wait.chat.clone(),
+            rev: Some(rev),
+            says: json!({
+                "agentId": asked.agent,
+                "sessionId": wait.chat,
+                "turnId": wait.turn_id,
+                "steerId": id,
+                "content": [{ "type": "text", "text": text }],
+                "via": kind.id(),
+            }),
+        })
+    }
+
+    /// The agent has it, or not. `hold` is for what it says after that.
+    async fn is_given(mut self, is_given: bool, hold: SteerHold) {
+        if !is_given {
+            return;
+        }
+        self.rev = None;
+        hold.release(Some(self.says.take()));
+        let relay = self.rooms.screens();
+        if let Err(error) = relay.flush_prompt_record(&self.chat).await {
+            log::error!("[crew-messenger] an answer may be missing in its chat: {error}");
+        }
+        self.rooms.unseen_words_stand();
+    }
+}
+
+impl Drop for Typed {
+    fn drop(&mut self) {
+        if let Some(rev) = self.rev {
+            self.rooms.take_back_unseen(rev);
+        }
+    }
 }
 
 /// An answer to a question is on its way for as long as this is there.

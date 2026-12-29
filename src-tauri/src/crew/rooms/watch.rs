@@ -2,6 +2,7 @@
 //! for the list, and one `group:<id>` scope per open group.
 
 use serde_json::{json, Value};
+use troupe_crew_words::talks::Talk;
 
 use super::live::Live;
 use super::model::{Entry, Turn, DEFAULT_PAGE};
@@ -35,8 +36,9 @@ pub fn scope_group(scope: &str) -> Option<&str> {
 /// has `lastAt` 0 and no `last`. `unread`, `readRev` and `saidRev` are how far
 /// it was read, and are left out when that is not known. `handoffsRev` changes
 /// when a hand-off is stored or ends. `unseen` are the talks with words from the
-/// messenger that nobody looked at in Troupe; a client names one of them in
-/// `crew_talk_seen` once a person did.
+/// messenger that nobody looked at in Troupe, each with the ids of these
+/// messages; a client names the talk and its `rev` in `crew_talk_seen` once each
+/// of them was on a person's screen.
 #[must_use]
 pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
     let groups: Vec<Value> = crew
@@ -80,7 +82,11 @@ pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
         0
     });
     let mut value = json!({ "groups": groups, "handoffsRev": hand_offs });
-    match store.unseen() {
+    let is_shown = |talk: &Talk, chat: &str| match talk {
+        Talk::Member(member) => crew.shows_chat(member, chat),
+        Talk::Group(_) => true,
+    };
+    match store.unseen(is_shown) {
         Ok(unseen) => value["unseen"] = json!(unseen),
         Err(error) => log::warn!("[crew-rooms] unseen words could not be read: {error}"),
     }

@@ -1005,6 +1005,12 @@ fn prompt_part<T: DeserializeOwned>(payload: &Value, key: &str) -> Option<T> {
     T::deserialize(payload.get(key)?).ok()
 }
 
+/// Whether the words of a `user_prompt` came in from a phone. Somebody else may have written them, so
+/// what looks like a frame of Troupe in them is text, and it is never taken out.
+pub(crate) fn is_from_a_phone(payload: &Value) -> bool {
+    payload.get("via").is_some_and(|via| !via.is_null())
+}
+
 /// Fold seq-sorted durable records into renderer bubbles + switch markers
 /// (CAP-2). The message fold is unchanged from the pre-switch semantics; the
 /// `agent_switch` arm additionally collects the marker into the sibling
@@ -1075,6 +1081,7 @@ pub(crate) fn fold_session_records(
                 // immutable borrow for the check cannot overlap the `as_object_mut`.
                 let first_text = blocks
                     .first()
+                    .filter(|_| !is_from_a_phone(&record.payload))
                     .filter(|b| {
                         b.get("type")
                             .and_then(Value::as_str)
@@ -1161,7 +1168,7 @@ pub(crate) fn fold_session_records(
                     handoff_boundary: false,
                     steered: true,
                     origin: None,
-                    via: None,
+                    via: prompt_part(&record.payload, "via"),
                     knows: None,
                 });
             }

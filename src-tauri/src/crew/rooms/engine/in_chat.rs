@@ -328,11 +328,7 @@ pub fn at_work_in(chat: &str) -> Vec<String> {
     let Some(rooms) = installed() else {
         return Vec::new();
     };
-    let of_chat = rooms.sink.open_work_of_member(chat).map(before_edit);
-    let mut turns = rooms.sink.reported_in(chat);
-    turns.extend(of_chat);
-    turns.extend(rooms.sink.helpers_of(chat));
-    turns
+    rooms.at_work_in(chat)
 }
 
 /// [`chat_turn_of`] for a chat whose agent says that it runs `active`.
@@ -387,6 +383,14 @@ impl RoomsEngine {
                 WorkFor::Unknown
             }
         }
+    }
+
+    /// See [`at_work_in`].
+    pub(super) fn at_work_in(&self, chat: &str) -> Vec<String> {
+        let mut turns = self.sink.reported_in(chat);
+        turns.extend(self.sink.open_work_of_member(chat).map(before_edit));
+        turns.extend(self.sink.helpers_of(chat));
+        turns
     }
 
     /// For whom `turn` is, which is in no group: for whom the work is that it

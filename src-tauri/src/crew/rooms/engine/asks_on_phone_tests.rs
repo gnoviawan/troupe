@@ -10,7 +10,7 @@ use crate::crew::messenger::test_host::{apps, Phone};
 use crate::crew::messenger::{self, Kind};
 use crate::crew::requests::ApprovalRequest;
 use crate::web::permissions::PermissionRendezvous;
-use crate::web::sink::ClientId;
+use crate::web::sink::{ClientId, EventSink};
 
 #[path = "just_does_it_on_phone_tests.rs"]
 mod just_does_it_on_phone_tests;
@@ -18,6 +18,8 @@ mod just_does_it_on_phone_tests;
 mod no_yes_from_phone_tests;
 #[path = "said_once_on_phone_tests.rs"]
 mod said_once_on_phone_tests;
+#[path = "typed_on_phone_tests.rs"]
+mod typed_on_phone_tests;
 
 const ASKS: &str = "asks-agent";
 /// Where the link of the crew's messages goes.
@@ -78,7 +80,10 @@ impl Asking {
 
     /// Mia's next turns go like `turns`.
     async fn with(turns: Vec<FakeTurn>) -> Self {
-        let shop = Shop::open(turns).await;
+        Self::of(Shop::open(turns).await)
+    }
+
+    fn of(shop: Shop) -> Self {
         let mut mia = shop.host.crew.state().member("mia").cloned().unwrap();
         mia.mcp_servers = ["gmail", "instagram", "bank", "notes", "terminal"]
             .map(str::to_string)
@@ -104,6 +109,12 @@ impl Asking {
         self.shop.host.relay.set_rendezvous(Arc::new(requests));
         let shop = self.shop.starts_again(policy).await;
         Self { shop, ..self }
+    }
+
+    /// Mia's own chat runs `turn` from here on.
+    fn runs(&self, turn: &str, origin: TurnOrigin) {
+        let sink = &self.shop.host.engine.sink;
+        sink.note_prompt_accepted(&chat_of("mia"), Some(turn), origin);
     }
 
     /// Mia asks for `wants` as the request `id`, the way the driver has it.
