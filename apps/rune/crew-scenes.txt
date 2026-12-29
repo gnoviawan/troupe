@@ -218,7 +218,7 @@ crew-first-hiring
 crew-first-meet
 crew-first-refused
 crew-first-refused-all
-crew-first-suggested
+crew-first-suggested 1440x900 390x844 320x640
 crew-first-suggested-light
 crew-from-code 1440x900
 crew-group

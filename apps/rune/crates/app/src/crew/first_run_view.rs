@@ -324,31 +324,32 @@ fn meet(s: &State, t: &'static Tokens, phone: bool, apart: bool) -> El {
         return out.child(nina_says(s, t, "question", QUESTION, phone, vec![ask]));
     };
     out = out.child(nina_says(s, t, "question", QUESTION, phone, Vec::new()));
-    let mut said = row().key("answer").w_full().gap(8.0).items_center().justify_end();
-    if !run.started() {
-        said = said.child(
-            Button::new("Change")
-                .variant(ButtonVariant::Ghost)
-                .size(button_size(phone, ButtonSize::Xs))
-                .build(t)
-                .key("crew-meet-change")
-                .on_press(|s: &mut State| s.change_crew_answer()),
-        );
-    }
-    out = out.child(
-        said.child(
-            text(asked.answer.clone())
-                .key("crew-meet-said")
-                .font(sans(16.0, 400.0, 24.0))
-                .color(c.foreground)
-                .wrap()
-                .max_w(if phone { 260.0 } else { 480.0 })
-                .px(14.0)
-                .py(8.0)
-                .radius(16.0)
-                .fill(c.muted),
-        ),
-    );
+    let change = (!run.started()).then(|| {
+        Button::new("Change")
+            .variant(ButtonVariant::Ghost)
+            .size(button_size(phone, ButtonSize::Xs))
+            .build(t)
+            .key("crew-meet-change")
+            .on_press(|s: &mut State| s.change_crew_answer())
+    });
+    let said = text(asked.answer.clone())
+        .key("crew-meet-said")
+        .font(sans(16.0, 400.0, 24.0))
+        .color(c.foreground)
+        .wrap()
+        .max_w(if phone { 260.0 } else { 480.0 })
+        .px(14.0)
+        .py(8.0)
+        .radius(16.0)
+        .fill(c.muted);
+    out = out.child(if phone {
+        // Beside the bubble there is no room. The place stays when the button goes, or all under it
+        // would move up as the hiring begins.
+        let under = row().h(44.0).mb(-12.0).items_center().children(change);
+        col().key("answer").w_full().items_end().child(said).child(under)
+    } else {
+        row().key("answer").w_full().gap(8.0).items_center().justify_end().children(change).child(said)
+    });
     let words = if asked.matched {
         "Then I'd start with these. Turn off anyone you don't need."
     } else {
