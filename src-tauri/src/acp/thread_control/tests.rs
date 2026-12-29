@@ -316,6 +316,8 @@ async fn a_yes_that_takes_the_card_is_not_given_from_outside() {
     let relay = Arc::new(WsRelaySink::new());
     let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
     let id = "outside-picture";
+    let member = crate::crew::test_member(id);
+    store.upsert_member(member, None).unwrap();
     let got = acp.install_approval_test_agent(AgentId(id.into()), id);
     let rendezvous = Arc::new(PermissionRendezvous::new(Arc::clone(&acp)));
     relay.set_rendezvous(Arc::clone(&rendezvous));
@@ -341,7 +343,8 @@ async fn a_yes_that_takes_the_card_is_not_given_from_outside() {
     let yes = control.respond_approval(id.into(), "yes".into()).await;
     assert!(matches!(yes, Err(ThreadControlError::AnswerInTroupe(_))));
     assert!(got.lock().is_empty());
-    assert!(control.respond_approval(id.into(), "no".into()).await.is_ok());
+    let no = control.respond_approval(id.into(), "no".into()).await;
+    assert!(no.is_ok());
 }
 
 #[test]

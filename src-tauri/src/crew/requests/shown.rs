@@ -325,6 +325,9 @@ impl CrewStore {
         let (Some(member), Some(arguments)) = (request.member_id.as_deref(), arguments) else {
             return;
         };
+        if self.state().member(member).is_none() {
+            return;
+        }
         let home = MemberId::parse(member).ok();
         let home = home.and_then(|id| self.homes().checked_home(&id).ok());
         let tool_name = request.tool_name.as_deref().unwrap_or_default();
