@@ -2990,10 +2990,12 @@ edits and checks.
 A pending request may also have `findings`, `moreFindings`, `people`, `needsScreen`, `canCheck`
 and `lookedAgain`: what is strange in it. Each is left out when it says nothing, and all are gone with the answer. They are
 never saved and never logged. `findings` holds at most 8 of `{kind, about, value?, says}`, the
-most important first: `kind` is `alike | elsewhere | link | account | amount | new | short`,
-`about` (what to look at) is `to | words | amount`, `value` is the address, link or amount as it
-stands in the request, absent when there are several or it may be a secret, and `says` is the
-whole sentence for the person. Show `says` unchanged, also for a `kind` you do not know.
+most important first: `kind` is `alike | elsewhere | link | account | amount | new | short |
+unread`, `about` (what to look at) is `to | words | amount | all`, `value` is the address, link or
+amount as it stands in the request, absent when there are several or it may be a secret, and `says`
+is the whole sentence for the person. Show `says` unchanged, also for a `kind` you do not know.
+`unread` with `all` stands alone: the host no longer has what the call was asked with, so it can't
+say what is in it.
 `moreFindings` counts those that had no room, and `people` how many get it when the host could
 count them. `needsScreen: true` means that a yes counts only where the whole card is seen, not
 from a notification or a messenger. A request without `findings` was not found to be safe, so
