@@ -2,12 +2,14 @@
 //! client names a row and the bytes it wants by their mark, and gets those or
 //! none.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::ops::Range;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
+use parking_lot::Mutex;
 use tokio::sync::Semaphore;
 use troupe_protocol::ws::CrewMadeItems;
 
@@ -15,6 +17,7 @@ use super::later::again;
 use super::one::{head, open, One, Print, There, MAX_READ, MAX_READ_OF_MANY};
 use super::record::Record;
 use super::Kind;
+use crate::crew::remembered::Hire;
 use crate::crew::requests::in_time;
 use crate::crew::rooms::files::{type_of, ANY_TYPE};
 use crate::crew::CrewStore;
@@ -27,9 +30,52 @@ const MAX_BYTES: u64 = MediaKind::Video.max_bytes();
 
 /// A disk that does not answer by then cannot be reached.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(20);
-/// So many reads run at once. One that hangs keeps its place, so no more threads
-/// than these ever do.
+/// So many reads run at once, and one for each member. One that hangs keeps that
+/// of the member, so no more threads than one ever wait for its disk, and gives
+/// back the other when nobody waits any more: the files of others stay in reach.
 const READS: usize = 4;
+
+pub(super) struct Places {
+    all: Semaphore,
+    of_member: Mutex<HashMap<Hire, Arc<Semaphore>>>,
+}
+
+impl Default for Places {
+    fn default() -> Self {
+        Self {
+            all: Semaphore::new(READS),
+            of_member: Mutex::default(),
+        }
+    }
+}
+
+impl Places {
+    /// Runs `work`, which reads a file of `hire`, and waits `limit` for it, with
+    /// the time until there is a place.
+    async fn read<T: Send + 'static>(
+        &self,
+        hire: &Hire,
+        limit: Duration,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<T> {
+        let own = {
+            let mut places = self.of_member.lock();
+            let own = places.entry(hire.clone());
+            let own = own.or_insert_with(|| Arc::new(Semaphore::new(1)));
+            Arc::clone(own)
+        };
+        let read = async {
+            let own = own.acquire_owned().await.ok()?;
+            let _place = self.all.acquire().await.ok()?;
+            let work = move |_| {
+                let _own = own;
+                work()
+            };
+            in_time(limit, work).await
+        };
+        tokio::time::timeout(limit, read).await.ok().flatten()
+    }
+}
 
 /// What a client asks for.
 pub(crate) struct Wanted {
@@ -67,19 +113,13 @@ pub(crate) async fn hand_out(
     store: &Arc<CrewStore>,
     wanted: Wanted,
 ) -> Result<Handed, MediaReadError> {
-    static PLACES: OnceLock<Arc<Semaphore>> = OnceLock::new();
-    let places = PLACES.get_or_init(|| Arc::new(Semaphore::new(READS)));
-    let (places, store) = (Arc::clone(places), Arc::clone(store));
-    let read = async move {
-        let place = places.acquire_owned().await.ok()?;
-        let read = move |_| {
-            let _place = place;
-            store.made_file(&wanted)
-        };
-        in_time(ANSWERS_WITHIN, read).await
-    };
-    let read = tokio::time::timeout(ANSWERS_WITHIN, read).await;
-    read.ok().flatten().unwrap_or_else(|| Err(file_is_away()))
+    let row = store.made.rows(|record, _| record.id == wanted.id).pop();
+    let (record, _) = row.ok_or_else(|| refused(MediaErrorCode::NotFound))?;
+    let its = Arc::clone(store);
+    let read = move || its.made_file(&wanted);
+    let places = &store.made.places;
+    let read = places.read(&record.hire(), ANSWERS_WITHIN, read).await;
+    read.unwrap_or_else(|| Err(file_is_away()))
 }
 
 impl CrewStore {
@@ -176,3 +216,7 @@ impl One {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "hand_out_tests.rs"]
+mod tests;

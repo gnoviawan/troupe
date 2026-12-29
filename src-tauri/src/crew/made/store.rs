@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 use troupe_protocol::ws::{CrewMade, CrewMadeFile, CrewMadeLooked, CrewMadeState};
 
 use super::at_work::{AtWork, Works};
+use super::hand_out::Places;
 use super::kept::AllKept;
 use super::record::{Record, What};
 use crate::acp::atomic_file;
@@ -246,6 +247,8 @@ impl Looked {
     }
 }
 
+type Gate = Arc<Mutex<()>>;
+type Gates = Mutex<HashMap<Hire, Gate>>;
 type Listener = Box<dyn Fn(&CrewMade) + Send + Sync>;
 
 /// What the members made with their answers, and who works now.
@@ -257,7 +260,11 @@ pub struct MadeFiles {
     held: Mutex<Held>,
     pub(super) works: Works,
     /// Whoever looks at the files of a member has its gate.
-    gates: Mutex<HashMap<Hire, Arc<Mutex<()>>>>,
+    gates: Gates,
+    /// The same for those of its files that are not in its home folder: their
+    /// disk can hang, and its other work gets its rows all the same.
+    gates_elsewhere: Gates,
+    pub(super) places: Places,
     listeners: Mutex<Vec<Listener>>,
 }
 
@@ -295,7 +302,9 @@ impl MadeFiles {
             writer: Mutex::new(()),
             held: Mutex::new(held),
             works: Works::default(),
-            gates: Mutex::default(),
+            gates: Gates::default(),
+            gates_elsewhere: Gates::default(),
+            places: Places::default(),
             listeners: Mutex::default(),
         }
     }
@@ -326,8 +335,13 @@ impl MadeFiles {
     }
 
     /// The gate of `hire`: while somebody has it, nobody else looks at its files.
-    pub(super) fn gate(&self, hire: &Hire) -> Arc<Mutex<()>> {
+    pub(super) fn gate(&self, hire: &Hire) -> Gate {
         Arc::clone(self.gates.lock().entry(hire.clone()).or_default())
+    }
+
+    pub(super) fn gate_elsewhere(&self, hire: &Hire) -> Gate {
+        let mut gates = self.gates_elsewhere.lock();
+        Arc::clone(gates.entry(hire.clone()).or_default())
     }
 
     /// The members with a row.

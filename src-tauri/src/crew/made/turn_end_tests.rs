@@ -118,7 +118,7 @@ impl Shop {
             chat_id: ended.from.chat_id.clone().unwrap(),
             turn_id: ended.from.turn_id.clone(),
         });
-        self.store.look_after(ended, asked, Some(&looked));
+        self.store.look_after(ended, asked, Some(&looked), None);
         self.store.made.say(&looked);
     }
 
@@ -427,6 +427,37 @@ fn a_file_on_a_disk_that_was_taken_out_is_away_until_it_is_back() {
     fs::rename(&drawer, &disk).unwrap();
     shop.watches();
     assert_eq!(shop.only("1").state, CrewMadeState::Here);
+}
+
+/// Such a disk can hang: whoever looks there has the one gate, and the files in
+/// the home folder have the other.
+#[test]
+fn a_look_elsewhere_and_one_at_home_do_not_wait_for_each_other() {
+    let shop = shop();
+    let hire = shop.hire("bima");
+    let disk = shop.dir.path().canonicalize().unwrap().join("disk");
+    let report = disk.join("Report.txt");
+    write(&report, "All is well.", shop.began);
+    let answer = format!("It is in `{}`.", report.display());
+    shop.answers("1", 0, &answer);
+
+    write(&report, "Nothing is.", shop.began + HOUR);
+    let hangs = shop.store.made.gate_elsewhere(&hire);
+    let hangs = hangs.lock();
+    shop.write("Prices.csv", "Gayo,95000", 1);
+    shop.answers("2", 1, "`Prices.csv`");
+    assert_eq!(shop.names("2"), ["Prices.csv"]);
+    assert_eq!(shop.only("1").state, CrewMadeState::Here, "nobody knows");
+    drop(hangs);
+    shop.answers("3", 2, "Good morning.");
+    assert_eq!(shop.only("1").state, CrewMadeState::Changed);
+
+    write(&report, "All is well.", shop.began);
+    let looks = shop.store.made.gate(&hire);
+    let looks = looks.lock();
+    shop.watches();
+    assert_eq!(shop.only("1").state, CrewMadeState::Here);
+    drop(looks);
 }
 
 #[test]

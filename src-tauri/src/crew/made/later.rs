@@ -78,12 +78,29 @@ impl CrewStore {
     pub(super) fn look_at_made_by(&self, hire: &Hire) {
         let gate = self.made.gate(hire);
         // Whoever has it looks at the same files.
+        if let Some(_gate) = gate.try_lock() {
+            let is_its = |record: &Record| record.hire() == *hire && !record.is_elsewhere();
+            self.look_again(is_its, &[]);
+        }
+        self.look_elsewhere(hire, &[]);
+    }
+
+    /// Looks at the files of `hire` that are not in its home folder. Call it
+    /// without the gate of `hire`, because it can hang.
+    pub(super) fn look_elsewhere(&self, hire: &Hire, moved: &[&Stamped]) {
+        let gate = self.made.gate_elsewhere(hire);
+        // One look that hangs is enough.
         let Some(_gate) = gate.try_lock() else {
             return;
         };
-        let rows = self.made.rows(|record, _| record.hire() == *hire);
+        let is_its = |record: &Record| record.hire() == *hire && record.is_elsewhere();
+        self.look_again(is_its, moved);
+    }
+
+    fn look_again(&self, is_wanted: impl Fn(&Record) -> bool, moved: &[&Stamped]) {
+        let rows = self.made.rows(|record, _| is_wanted(record));
         let rows = rows.iter();
-        let news = rows.filter_map(|(record, home)| again(record, home, 0..0, &[]));
+        let news = rows.filter_map(|(record, home)| again(record, home, 0..0, moved));
         let news: Vec<Record> = news.collect();
         if !news.is_empty() {
             self.made.commit(None, |held| {

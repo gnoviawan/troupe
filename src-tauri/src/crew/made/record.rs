@@ -92,6 +92,11 @@ impl Record {
         }
     }
 
+    /// Whether its file is not in the home folder.
+    pub fn is_elsewhere(&self) -> bool {
+        self.file().is_some_and(One::is_elsewhere)
+    }
+
     pub fn many(&self) -> Option<&Many> {
         match &self.what {
             What::File { .. } => None,
