@@ -120,7 +120,7 @@ class AgentPicturesTest {
     fun `a file by its full path`() = asks("![Sales](/work/alpha/sales.png)", "/work/alpha/sales.png")
 
     @Test
-    fun `a file with spaces in its name`() = asks("![Sales](https://example.test/my sales.png)", "sales.png")
+    fun `a file with spaces in its name`() = asks("![Sales](charts/my sales.png)", "/work/alpha/charts/my sales.png")
 
     @Test
     fun `a picture in a sentence`() = asks("Here it is: ![Sales](https://example.test/sales.png)", "sales.png")
