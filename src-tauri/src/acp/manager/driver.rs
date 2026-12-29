@@ -829,6 +829,7 @@ pub(super) async fn drive_connection(
                     session_id,
                     tool_call,
                     options,
+                    meta,
                     ..
                 } = request;
                 let session_string = perm_state.lock().chat_session_for(session_id.0.as_ref());
@@ -855,7 +856,11 @@ pub(super) async fn drive_connection(
                 let turn_id = child_work.or_else(|| crate::crew::rooms::work_turn(&session_string, active));
                 let asks_first = member_id.is_some()
                     && (place_asks || child_asks || turn_id.as_deref().map_or(for_a_teammate, crate::crew::rooms::asks_first));
-                let (kind, tool_name, title, mut guard_context) = perm_state.lock().crew_tool_details(session_id.0.as_ref(), &tool_call);
+                let (kind, tool_name, title, mut guard_context) = {
+                    let mut state = perm_state.lock();
+                    state.note_crew_question(session_id.0.as_ref(), meta.as_ref(), &tool_call);
+                    state.crew_tool_details(session_id.0.as_ref(), &tool_call)
+                };
                 guard_context.began_alone = member_id.is_some()
                     && (is_own_idea || beside.iter().any(|turn| crate::crew::rooms::may_be_alone(turn, for_a_teammate))
                         || turn_id.as_deref().map_or_else(crate::crew::rooms::cannot_tell_work, crate::crew::rooms::began_alone));

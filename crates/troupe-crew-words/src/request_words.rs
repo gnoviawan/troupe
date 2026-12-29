@@ -458,13 +458,42 @@ impl ApprovalRequest {
         })
     }
 
+    /// What the tool is called with. Codex has it one level down, beside the names of the app and of
+    /// the tool. None when it is not there, as when it was too big for the chat's copy.
+    fn arguments<'a>(&self, raw: &'a Map<String, Value>) -> Option<&'a Map<String, Value>> {
+        // The host has these names the way Claude spells them.
+        let spelled = |key: &str| {
+            let name = raw.get(key)?.as_str()?.chars();
+            Some(
+                name.map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect::<String>(),
+            )
+        };
+        let named = spelled("server")
+            .zip(spelled("tool"))
+            .map(|(app, tool)| format!("mcp__{app}__{tool}"));
+        // Any other tool may have arguments of these names itself, and then they are shown.
+        if named.is_some() && named == self.tool_name {
+            raw.get("arguments")?.as_object()
+        } else {
+            Some(raw)
+        }
+    }
+
     /// The words of the card. `call` is the member's chat's own copy of the tool call, which has
     /// everything; without it the card says what it can't show.
     #[must_use]
     pub fn words(&self, name: &str, call: Option<&Map<String, Value>>) -> Words {
         let raw = call
             .and_then(|c| c.get("rawInput"))
-            .and_then(Value::as_object);
+            .and_then(Value::as_object)
+            .and_then(|raw| self.arguments(raw));
         let shape = Shape::read(&self.preview);
         let live = call
             .and_then(|c| c.get("title"))
