@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use troupe_protocol::ws::{CrewWork, CrewWorkAnswer as Answer};
 
-use super::{About, Press, Proof, Rows, Works, count, earlier, is_line, line, part_word, presses, proof, rows, words};
+use super::{About, Press, Proof, Reader, Rows, Works, count, earlier, is_line, line, part_word, presses, proof, rows, words};
 
 const MINUTE: i64 = 60_000;
 const NOW: i64 = 1_766_966_460_000;
@@ -96,6 +96,8 @@ fn the_words_that_began_it_stand_there_in_the_first_round() {
     let of = |rounds: u32| says(json!({"state": "working", "phase": "round", "words": "until you have five", "rounds": rounds}));
     assert_eq!(of(1), "You wrote: “until you have five”");
     assert_eq!(of(2), "2 of 5 · round 2 of 10");
+    let on_card = card(json!({"state": "working", "phase": "round", "words": "until you have five", "rounds": 1}), &about(None), true);
+    assert_eq!(on_card, pair("2 of 5 · round 1 of 10", "You wrote: “until you have five”"), "the card has room for both");
 }
 
 #[test]
@@ -135,7 +137,7 @@ fn each_reason_to_stand_still_has_its_words() {
 
 /// The card's line, marked with # when it is a heading, and what stands over the buttons.
 fn card(fields: Value, about: &About<'_>, asks: bool) -> (String, Option<String>) {
-    let words = words(&read(fields), about, asks);
+    let words = words(&read(fields), about, Reader { asks, phone: false });
     (if words.heading { format!("# {}", words.line) } else { words.line }, words.more)
 }
 
@@ -178,6 +180,30 @@ fn a_card_that_waits_says_until_when_and_for_what() {
     assert_eq!(card(limit, &next, true), pair("2 of 5 · goes on by itself at 14:00", "ChatGPT's limit is reached."));
     let nothing_to_count = json!({"state": "waiting", "total": null, "parts": []});
     assert_eq!(card(nothing_to_count, &next, true), pair("Bima looks again at 14:00", ""));
+}
+
+/// In a group at 320 px the line has 121 px beside Stop, which is 18 letters, and two lines at most.
+#[test]
+fn on_a_phone_the_line_says_how_far_it_is_and_breaks_at_no_number() {
+    let of = |fields: Value, next: Option<&str>| {
+        let mut all = json!({"state": "working", "rounds": 10, "workedMs": 6 * MINUTE});
+        all.as_object_mut().expect("fields").extend(fields.as_object().expect("fields").clone());
+        let words = words(&read(all), &about(next), Reader { asks: true, phone: true });
+        (words.line.replace('\u{a0}', "_"), words.more)
+    };
+    let line = |fields: Value| of(fields, None).0;
+    assert_eq!(line(json!({"phase": "round"})), "2_of_5 · round_10_of_10");
+    assert_eq!(line(json!({"phase": null})), "2_of_5 · round_10_of_10");
+    assert_eq!(line(json!({"phase": "last_look"})), "2_of_5 · last check");
+    assert_eq!(line(json!({"phase": "free_place"})), "2_of_5 · waits for Bima");
+    assert_eq!(line(json!({"phase": "your_message"})), "2_of_5 · your message first");
+    assert_eq!(line(json!({"phase": "needs_you"})), "Needs you: 2_of_5 so far");
+    let seen = json!([{"text": "A shop", "done": true, "found": "seen"}]);
+    let done = json!({"state": "ended", "why": "done", "rounds": 7, "workedMs": 85 * MINUTE, "total": 1, "parts": seen});
+    assert_eq!(line(done), "Done, 1_of_1 · 7_rounds · 1_h_25_min");
+    let waits = of(json!({"state": "waiting", "said": "Waiting for the reply from Takengon Beans"}), Some("tomorrow at 08:00"));
+    let until = "Waiting for the reply from Takengon Beans. Bima looks again tomorrow at 08:00.";
+    assert_eq!(waits, pair("2_of_5 · waits", until), "when it goes on stands over the buttons");
 }
 
 #[test]

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{CrewWorkPhase, DeviceAccess, WsWatchName};
 
 use crate::crew::{until_at_end, until_at_work, until_fourth, until_job, until_still};
-use crate::crew_groups_tests::{live, says, tells, update};
+use crate::crew_groups_tests::{as_read, live, says, tells, update};
 use crate::crew_rooms_tests::{rest, update_in_place};
 use crate::crew_works_tests::{CARD, DESKTOP, GO, PHONE, SMALL_PHONE, STOP, asked, drawn, hears, place, rect, with, within};
 use crate::tests::{present, runtime_with, tap};
@@ -72,7 +72,7 @@ fn each_way_to_stand_still_has_its_words_and_its_buttons() {
         for (scene, line, why, buttons) in all {
             let rt = drawn(scene, size);
             assert!(line.is_empty() || says(&rt, line), "{line} at {size:?}");
-            assert!(says(&rt, why), "{why} at {size:?}");
+            assert!(tells(&rt, why), "{why} at {size:?}");
             let card = rect(&rt, CARD);
             for (key, words) in buttons {
                 let button = rect(&rt, key);
@@ -121,13 +121,15 @@ fn a_press_asks_for_what_its_words_say() {
 
 #[test]
 fn what_goes_on_by_itself_can_be_stopped_and_asks_nothing() {
-    for (scene, words) in [(crew::until_ai_limit_scene as Scene, "4 of 5 · goes on by itself"), (crew::until_paused_scene, "Paused at 4 of 5")] {
-        for size in [DESKTOP, PHONE] {
+    let limit: Scene = crew::until_ai_limit_scene;
+    for (scene, wide, words) in [(limit, "4 of 5 · goes on by itself", "4 of 5 · waits"), (crew::until_paused_scene, "Paused at 4 of 5", "Paused at 4 of 5")] {
+        for (size, words) in [(DESKTOP, wide), (PHONE, words)] {
             let rt = drawn(scene, size);
             assert!(tells(&rt, words) && present(&rt, STOP) && !present(&rt, GO), "{words} at {size:?}");
         }
     }
-    assert!(says(&drawn(crew::until_ai_limit_scene, DESKTOP), "The AI's limit is reached."));
+    assert!(says(&drawn(limit, DESKTOP), "The AI's limit is reached."));
+    assert!(tells(&drawn(limit, PHONE), "The AI's limit is reached. Goes on by itself "), "with the time, which has no room in the line");
 }
 
 #[test]
@@ -185,6 +187,48 @@ fn the_rows_and_stop_keep_their_places_all_the_way_and_no_line_is_blank() {
             }
         }
     }
+}
+
+/// In a group the answer is narrower than in a chat, and Stop stands beside the line.
+#[test]
+fn the_line_beside_stop_is_whole_in_a_group_on_the_smallest_phone() {
+    let later = crate::ids::now_ms() as i64 + 86_400_000;
+    for size in [PHONE, (320.0, 640.0)] {
+        let mut rt = drawn(crew::group_until_rounds_scene, size);
+        let all = [
+            (json!({"rounds": 10}), "4 of 5 · round 10 of 10"),
+            (json!({"phase": "free_place"}), "4 of 5 · waits for Bima"),
+            (json!({"phase": "your_message"}), "4 of 5 · your message first"),
+            (json!({"phase": "last_look"}), "4 of 5 · last check"),
+            (json!({"phase": "needs_you"}), "Needs you: 4 of 5 so far"),
+            (json!({"state": "waiting", "nextAt": later}), "4 of 5 · waits"),
+        ];
+        for (rev, (fields, line)) in (20..).zip(all) {
+            let in_group = json!({"rev": rev, "groupId": "shop-team", "turnId": "crew-t-bima"});
+            hears(&mut rt, &[with(until_fourth(&fields), &in_group)]);
+            let at = place(&rt, line);
+            assert!(at[0] + at[2] <= rect(&rt, STOP)[0], "{line} beside Stop at {size:?}");
+            let shown = rt.elements().into_iter().find_map(|e| e.text.filter(|text| as_read(text) == line)).expect("the line");
+            assert!(lines(&shown, at[2]) <= 2, "{line} is cut at {size:?}");
+        }
+    }
+}
+
+/// How many lines a phone needs for `words` in `width`. None of them is wider than that.
+fn lines(words: &str, width: f32) -> usize {
+    let long = |words: &str| rune::text::advance(words, ui::type_::sans(15.0, 400.0, 20.0));
+    let (mut count, mut line) = (1, String::new());
+    for word in words.split(' ') {
+        assert!(long(word) <= width, "{word} has no room in {width}");
+        let more = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
+        if long(&more) > width {
+            count += 1;
+            line = word.to_owned();
+        } else {
+            line = more;
+        }
+    }
+    count
 }
 
 /// Bima's chat with so much after the job that its card is far above the end.

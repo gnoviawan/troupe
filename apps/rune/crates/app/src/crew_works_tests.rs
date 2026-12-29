@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, WsError, WsRequestType, WsWatchName};
 
 use crate::crew::{group_silent_scene, until_at_end, until_at_work as at_work, until_job as job, until_next};
-use crate::crew_groups_tests::{disabled, live, says, tells, update};
+use crate::crew_groups_tests::{as_read, disabled, live, says, tells, update};
 use crate::sync::CLOSED;
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
@@ -25,7 +25,13 @@ const ROUNDS: &str = "crew-work-rounds-beans";
 const OFFER: &str = "Not done yet, 2 of 5.";
 const MEANS: &str = "Bima can keep going until it is done.";
 const WORKING: &str = "2 of 5 · round 3 of 10 · 6 min";
+/// The same line on a phone.
+const WORKING_SHORT: &str = "2 of 5 · round 3 of 10";
 const NEXT: &str = "crew-message-turn:u2";
+
+fn working_at(size: (f32, f32)) -> &'static str {
+    if size == DESKTOP { WORKING } else { WORKING_SHORT }
+}
 
 /// The offer with the person's next message under it.
 fn offer(s: &mut State) {
@@ -46,7 +52,7 @@ pub(crate) fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
 }
 
 pub(crate) fn place(rt: &Runtime<State>, words: &str) -> [f32; 4] {
-    let found = rt.elements().into_iter().find(|e| e.text.as_deref() == Some(words) && !e.exiting);
+    let found = rt.elements().into_iter().find(|e| e.text.as_deref().is_some_and(|text| as_read(text) == words) && !e.exiting);
     found.unwrap_or_else(|| panic!("nothing says {words}")).rect
 }
 
@@ -127,7 +133,7 @@ fn keep_going_asks_once_and_the_card_stays_an_offer_until_the_computer_answers()
         assert_eq!(asked(&rt.state).len(), 1, "one press, one request");
 
         reply(&mut rt, Ok(at_work(&json!({}))));
-        assert!(says(&rt, WORKING) && !present(&rt, GO) && !present(&rt, NO) && present(&rt, STOP));
+        assert!(says(&rt, working_at(size)) && !present(&rt, GO) && !present(&rt, NO) && present(&rt, STOP));
     }
 }
 
@@ -237,7 +243,7 @@ fn while_another_job_goes_on_the_offer_says_so_and_has_no_yes() {
 fn a_job_at_work_has_its_stop_beside_the_line_under_the_title() {
     for size in [DESKTOP, PHONE, SMALL_PHONE] {
         let mut rt = drawn(crew::until_working_scene, size);
-        let (card, stop, line) = (rect(&rt, CARD), rect(&rt, STOP), place(&rt, WORKING));
+        let (card, stop, line) = (rect(&rt, CARD), rect(&rt, STOP), place(&rt, working_at(size)));
         assert!(stop[1] >= card[1] && stop[0] >= line[0] + line[2], "at the right of the words at {size:?}");
         assert!(stop[0] + stop[2] <= card[0] + card[2]);
         assert!(size == DESKTOP || stop[3] >= 44.0);

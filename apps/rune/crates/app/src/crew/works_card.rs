@@ -6,7 +6,7 @@
 //! who works, so the card does not.
 
 use model::crew::CrewMemberView;
-use model::crew_works::{self as works, About, Press, Proof, Words};
+use model::crew_works::{self as works, About, Press, Proof, Reader, Words};
 use rune::{El, col, icon, row, text};
 use theme::icons as i;
 use troupe_protocol::ws::{CrewWork, CrewWorkAnswer as Answer, CrewWorkPart, CrewWorkState as Is, CrewWorkWhy as Why};
@@ -106,7 +106,7 @@ impl<'a> Card<'a> {
             now: if self.live { now } else { since },
             next: next.as_deref(),
         };
-        works::words(self.work, &about, !self.s.works_locked())
+        works::words(self.work, &about, Reader { asks: !self.s.works_locked(), phone: self.look.phone })
     }
 
     fn mark(&self) -> El {
