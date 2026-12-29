@@ -171,6 +171,30 @@ fn known_values_of_troupe_dark_and_light() {
     assert_eq!((light.id, light.dark), ("termul-light", false));
 }
 
+/// WCAG relative luminance of an opaque colour.
+fn luminance(c: rune::Color) -> f32 {
+    let hex = c.hex();
+    let channel = |at: usize| {
+        let v = f32::from(u8::from_str_radix(&hex[at..at + 2], 16).unwrap()) / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
+}
+
+#[test]
+fn dark_rails_are_a_step_lighter_than_the_main_area() {
+    for t in theme::all().iter().filter(|t| t.dark) {
+        let c = &t.colors;
+        let steps = [c.background, c.rail_ground, c.rail_row_hover_solid, c.rail_keycap_fill];
+        for pair in steps.windows(2) {
+            assert!(luminance(pair[0]) < luminance(pair[1]), "{}: {} then {}", t.id, pair[0].hex(), pair[1].hex());
+        }
+    }
+    // Troupe Light keeps its gray rail beside the white main area.
+    let light = theme::tokens("termul", false);
+    assert_eq!((light.colors.rail_ground.hex(), light.colors.background.hex()), ("#f5f5f5ff".into(), "#ffffffff".into()));
+}
+
 #[test]
 fn families_resolve_like_the_web_client() {
     assert_eq!(theme::theme_id("nord", false), "nord-light");
