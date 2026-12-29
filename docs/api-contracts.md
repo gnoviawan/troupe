@@ -2523,7 +2523,8 @@ group `turnId` is the `chatTurnId` of the group's turn. The types are in
 over and the newest 50 that are, the oldest first. A delta is `{works, removed}` with the works
 that are new or changed and the ids of those that went with their group. Of two with one `id` the
 higher `rev` counts. Older hosts refuse the scope as `unsupported`. Watch it only when the client
-draws the card: the host remembers for good that somebody did, and offers from then on.
+draws the card: the host remembers for good that somebody did, and offers from then on. A
+connection without write access may watch and does not count, because it cannot press.
 
 ```json
 {
@@ -2558,8 +2559,11 @@ draws the card: the host remembers for good that somebody did, and offers from t
   older than the work, or links that a tool of the member took or gave in that time. The host opens
   no link itself, and says nothing of a file outside the home folder.
 - **Time:** `workedMs` is time at work. While `workingSince` is there, add the time since then.
-  Time in which the round waited for a place or for the person does not count. `why: "limit"`
+  Time in which the round waited for a place, for the person, or only for a sub-agent that goes on
+  after its reply does not count. The host saves it every 5 minutes. `why: "limit"`
   with `rounds` below `roundsMax` means that the 3 hours are used up.
+- **`chatId`** of a group's work becomes another chat when the member gets a new one there, with
+  another AI for example. The turns before that are in the old one.
 - **`roundTurns`** are the turns of the chat that were rounds, the oldest first. A round is in it
   before its message is in the chat, where that message has the id `turn:<turn id>`. A round done
   again after an error is a turn of its own. One that was still waiting when a person's message went
@@ -2570,7 +2574,8 @@ draws the card: the host remembers for good that somebody did, and offers from t
   parts: [{text, done, proof?}], next, why?, look_again_in?, user_said?}`. The answer is `{state,
   done, total, round, rounds, notThere, notOpened, leftOut, note}`, or `{code, message}` when
   nothing changed. Without words of the person in `user_said` it can only offer a work and report
-  on one, neither start, shrink nor stop it. Work a teammate handed on is `not_yours`, a member's
+  on one, neither start, shrink nor stop it. A message of a word or two counts only to stop it or
+  make it smaller. Work a teammate handed on is `not_yours`, a member's
   own idea is `not_here`, and until a client has watched `works` it is `not_shown`. The tool is off
   (`IS_ON` in `host_mcp/crew_until_done.rs`) until the rounds run: no agent is told of it.
 - **A paused member or crew** starts no round. The work stays `working` or `waiting`; the Crew view
@@ -2593,11 +2598,13 @@ over answers as it is.
 ```
 
 - `rounds` is 5, 10 or 25, counted from here on, and only read with `go_on`. Without it a work gets
-  10, or keeps what is left of the rounds it had. Each `go_on` allows 3 more hours of work.
+  10, or keeps what is left of the rounds it had. Each `go_on` allows 3 more hours of work, and more
+  hand-offs when the work was stopped at their limit before anyone was told of it.
 - A chat has one work that is `working` or `waiting`. `go_on` on another one is
   `CREW_WORK_OTHER_RUNS` with the one that goes on in `err.details.work`. A new offer and `go_on`
   end the others that nobody answered, as `replaced`.
-- The same command sent again, also after a host restart, starts nothing twice.
+- The same command sent again, also after a host restart, starts nothing twice. A stop that comes
+  again after a later `go_on` stops nothing.
 - An offer or a halted work that nobody answers for 7 days ends as `declined`.
 - Errors: `VALIDATION_ERROR`, `not_found`, `CREW_WORK_CHANGED`, `CREW_WORK_OTHER_RUNS`,
   `CREW_READ_ONLY`, `CREW_WRITE_FAILED` and `CREW_ROOMS_UNAVAILABLE`.

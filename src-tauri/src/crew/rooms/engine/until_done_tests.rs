@@ -257,6 +257,25 @@ async fn one_word_stops_a_job_but_starts_none() {
     assert_eq!(stopped.why, Some(CrewWorkWhy::Stopped));
 }
 
+#[tokio::test]
+async fn a_short_message_makes_a_job_smaller_but_not_larger() {
+    let mut crew = Crew::new();
+    crew.asks("t1", ASKED);
+    crew.call(call(Some(WORDS))).unwrap();
+    crew.ends("t1", true);
+    let of = |total, said| UntilDone {
+        total: Some(total),
+        ..call(Some(said))
+    };
+    crew.asks("t2", "Only 2");
+    assert_eq!(crew.refusal(of(2, "2")), "needs_user_words");
+    let smaller = crew.call(of(2, "only 2")).unwrap();
+    assert_eq!(smaller.work.total, Some(2));
+    crew.ends("t2", true);
+    crew.asks("t3", "Now 5");
+    assert_eq!(crew.refusal(of(5, "now 5")), "needs_user_words");
+}
+
 /// The member may call again in the same answer, to repair a proof.
 #[tokio::test]
 async fn a_press_on_the_card_counts_for_the_rest_of_the_answer() {
@@ -406,6 +425,51 @@ async fn a_link_that_was_seen_stays_seen_after_a_restart() {
     assert_eq!(told.work.parts[0].found, Some(CrewWorkFound::Seen));
     let other = crew.call(gayo("https://made-up.example")).unwrap();
     assert_eq!(other.work.parts[0].found, Some(CrewWorkFound::Unchecked));
+}
+
+/// A sub-agent reports, or teammates answer, while the person has not said yet
+/// how it goes on.
+#[tokio::test]
+async fn what_comes_in_while_a_job_stands_still_changes_its_card() {
+    let mut crew = Crew::new();
+    crew.asks("t1", ASKED);
+    crew.call(call(Some(WORDS))).unwrap();
+    crew.ends("t1", true);
+    crew.round("round-1");
+    let asks = UntilDone {
+        next: Wish::AskUser,
+        ..call(None)
+    };
+    crew.call(asks).unwrap();
+    assert!(crew.ends("round-1", false).is_asking());
+
+    let more = || UntilDone {
+        parts: vec![part("Gayo", true, None), part("Bener", true, None)],
+        ..call(None)
+    };
+    crew.starts(&format!("{WAKE_TURN_PREFIX}1"));
+    let told = crew.call(more()).unwrap().work;
+    assert!(told.is_asking() && told.wish.is_none());
+    assert_eq!(told.parts.len(), 2);
+
+    let engine = Arc::clone(&crew.host.engine);
+    let ana = || target(&crew.host.crew.state(), "ana").unwrap();
+    let round = engine
+        .store
+        .open_own_turn(ana(), &own(), "round-1", 3, 1)
+        .unwrap();
+    let answers = NewTurn::after(&round, ana(), 0, 3);
+    let answers = engine.store.queue(&answers, 1).unwrap();
+    crew.starts(&chat_turn_id(&answers.id));
+    crew.call(call(None)).unwrap();
+    let work = crew.work();
+    assert_eq!((work.id, work.state), (told.id, CrewWorkState::Halted));
+    assert_eq!(work.parts.iter().filter(|part| part.done).count(), 1);
+
+    // A routine has nothing to do with it.
+    crew.starts("routine-1");
+    let offered = crew.call(call(None)).unwrap_err();
+    assert_eq!(offered.code(), "one_at_a_time");
 }
 
 /// Each part comes back to the member in one line of a block of the host.

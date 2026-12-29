@@ -554,6 +554,15 @@ impl RoomsSink {
         std::mem::take(&mut self.chats.lock().ended)
     }
 
+    /// The job of `chat` goes on in `new`: it hears there what it did not yet.
+    pub(super) fn job_moves(&self, chat: &str, new: &str) {
+        let mut chats = self.chats.lock();
+        let ended = chats.ended.iter_mut();
+        for ended in ended.filter(|ended| ended.chat == chat && !ended.heard) {
+            ended.chat = new.to_string();
+        }
+    }
+
     /// Puts back the ends that could not be used yet, before any newer one.
     pub(super) fn keep_ended(&self, ended: Vec<EndedWork>) {
         self.chats.lock().ended.splice(0..0, ended);

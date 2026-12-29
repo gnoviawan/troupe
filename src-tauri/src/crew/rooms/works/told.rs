@@ -43,6 +43,9 @@ pub enum TurnBy {
     },
     /// A routine or another start of the host, which is no round.
     Host,
+    /// It brings the job that stands still what a round of it asked for: the
+    /// answers of teammates, or the report of a sub-agent.
+    Report,
     Round,
 }
 
@@ -142,7 +145,7 @@ impl Told {
     fn words(&self) -> Option<&String> {
         match &self.by {
             TurnBy::Person { words } => words.as_ref(),
-            TurnBy::Host | TurnBy::Round => None,
+            TurnBy::Host | TurnBy::Report | TurnBy::Round => None,
         }
     }
 
@@ -179,6 +182,7 @@ pub(super) fn hear(
     told.check()?;
     let is_for = |work: &Work| {
         work.is_running()
+            || (told.by == TurnBy::Report && work.state == CrewWorkState::Halted)
             || (work.is_asking() && (work.is_about(&told.goal) || work.is_changed_by(&told)))
     };
     if let Some(at) = works.iter().position(is_for) {
@@ -235,6 +239,7 @@ pub(super) fn hear(
         is_held: false,
         next_at: None,
         command_id: None,
+        stopped_by: None,
         created_at: at.map_or(now, |at| works[at].created_at),
         changed_at: now,
         ended_at: None,
@@ -288,6 +293,7 @@ impl Work {
         let is_allowed = match told.by {
             TurnBy::Person { .. } => self.is_about(&told.goal) || self.is_changed_by(&told),
             TurnBy::Host => false,
+            TurnBy::Report => self.state == CrewWorkState::Halted,
             TurnBy::Round if self.open_round.as_ref() == Some(&told.turn) => true,
             TurnBy::Round => return Err(WorkRefused::Over),
         };
@@ -310,12 +316,30 @@ impl Work {
         if has_words {
             self.goal = told.goal;
         }
-        self.total = told.total.or(self.total);
+        let is_report = told.by == TurnBy::Report;
+        let (_, before) = work_progress(&self.before, self.total);
+        // "These three are enough", which names no number.
+        let is_enough = has_words
+            && told.next == Wish::Done
+            && told
+                .parts
+                .iter()
+                .all(|part| part.done && part.found != Some(CrewWorkFound::Missing));
+        self.total = told.total.or(self.total.filter(|_| !is_enough));
         let left_out = self.set_parts(told.parts, has_words, now);
         if self.parts.len() > MAX_PARTS {
             return Err(WorkRefused::TooMuch);
         }
-        self.set_wish(told.next, told.wait_ms, told.why);
+        if work_progress(&self.parts, self.total).1 > before && self.last_look == LastLook::Made {
+            // It got larger, and nobody looked at what is new.
+            self.last_look = LastLook::No;
+        }
+        if is_report {
+            // It still waits for the person, and hears of no end of this turn.
+            self.before = self.parts.clone();
+        } else {
+            self.set_wish(told.next, told.wait_ms, told.why);
+        }
         Ok(left_out)
     }
 

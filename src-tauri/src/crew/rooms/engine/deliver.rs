@@ -158,6 +158,8 @@ impl RoomsEngine {
         .map_err(refused)?;
         if opened.is_new {
             log::info!("[crew-rooms] turn {} begins a new chat", turn.id);
+            // The member's job goes on there, and it may report at once.
+            self.end_works_left();
         }
         if opened.replaces_lost {
             match self.store.began_new_chat(&turn.id) {

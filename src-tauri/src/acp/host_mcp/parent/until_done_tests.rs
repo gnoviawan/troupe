@@ -27,6 +27,30 @@ fn an_offer_says_that_the_user_has_a_button() {
     assert_eq!(text, expected);
 }
 
+/// A member repeats to the user what it reads here.
+#[test]
+fn the_note_says_what_really_comes_next() {
+    let note = |next: Wish, done: usize| {
+        let mut told = told("chat", "answer", by_words());
+        let mut answered = answered(by_words());
+        told.parts
+            .iter_mut()
+            .take(done)
+            .for_each(|part| part.done = true);
+        (answered.work.parts, answered.work.wish) = (told.parts, Some(next));
+        reply(&answered).result.unwrap()["note"].clone()
+    };
+    assert_eq!(note(Wish::GoOn, 1), GOES_ON);
+    assert_eq!(note(Wish::Done, 3), RESULT);
+    assert_eq!(note(Wish::Done, 2), GOES_ON, "a part is still open");
+    assert_eq!(note(Wish::AskUser, 1), ASKS);
+    assert_eq!(note(Wish::Cannot, 1), CANNOT);
+    assert_eq!(note(Wish::Wait, 1), LATER);
+    let mut halted = answered(by_words());
+    (halted.work.state, halted.work.wish) = (CrewWorkState::Halted, None);
+    assert_eq!(reply(&halted).result.unwrap()["note"], STANDS_STILL);
+}
+
 #[test]
 fn what_the_host_found_can_be_repaired_in_the_same_turn() {
     let found = Answered {

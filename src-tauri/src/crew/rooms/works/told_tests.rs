@@ -111,6 +111,50 @@ fn the_persons_words_for_another_job_leave_the_running_one_as_it_is() {
     assert_eq!((works.len(), works[1].state), (2, CrewWorkState::Working));
 }
 
+#[test]
+fn the_persons_words_can_take_the_number_away() {
+    let mut five = told(CHAT, "answer", by_words());
+    five.total = Some(5);
+    let mut works = vec![new_work(five)];
+    let done = |by| Told {
+        parts: vec![seen("One"), seen("Two"), seen("Three")],
+        next: Wish::Done,
+        ..told(CHAT, "message", by)
+    };
+    call(&mut works, done(TurnBy::Person { words: None })).unwrap();
+    assert_eq!(works[0].total, Some(5));
+    let mut one_open = done(by_words());
+    one_open.parts[2].found = Some(CrewWorkFound::Missing);
+    call(&mut works, one_open).unwrap();
+    assert_eq!(works[0].total, Some(5));
+
+    call(&mut works, done(by_words())).unwrap();
+    assert_eq!(works[0].total, None);
+    works[0].turn_over(TurnEnd::Finished, 0);
+    assert_eq!(works[0].why, Some(CrewWorkWhy::Done));
+}
+
+#[test]
+fn what_comes_after_the_last_look_gets_one_of_its_own() {
+    let looked = |by, more: usize| {
+        let mut works = vec![new_work(told(CHAT, "answer", by_words()))];
+        works[0].begin_round("round");
+        works[0].last_look = LastLook::Made;
+        let mut call_of_it = told(CHAT, "round", by);
+        for at in 0..more {
+            call_of_it.parts.push(part(&at.to_string(), false));
+        }
+        call(&mut works, call_of_it).unwrap();
+        works.remove(0)
+    };
+    assert_eq!(looked(TurnBy::Round, 0).last_look, LastLook::Made);
+    assert_eq!(looked(TurnBy::Round, 1).last_look, LastLook::No);
+    assert_eq!(looked(by_words(), 2).last_look, LastLook::No);
+    let mut goes_on = looked(TurnBy::Round, 0);
+    goes_on.start(None, 0);
+    assert_eq!(goes_on.last_look, LastLook::No, "the person wants more");
+}
+
 /// A member that is told to stop says no more than that.
 #[test]
 fn a_stop_in_words_leaves_the_parts_on_the_card() {

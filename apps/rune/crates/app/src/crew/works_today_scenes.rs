@@ -53,7 +53,8 @@ fn others() -> Vec<Value> {
     let now = now_ms() as i64;
     let mut sorted = at_end(&[json!({"text": "240 old emails", "done": true, "found": "unchecked"})]);
     let nina = job(&json!({
-        "id": "rent", "memberId": "nina", "chatId": "crew-nina", "goal": "Pak Budi's answer about the rent", "total": null, "parts": [],
+        "id": "rent", "memberId": "nina", "chatId": "crew-nina", "goal": "Pak Budi's answer about the rent", "total": null,
+        "parts": [{"text": "The new price for a year", "done": false}],
         "state": "waiting", "nextAt": now + 90 * MIN, "rounds": 1, "answers": ["look_now", "stop"],
     }));
     sorted.as_object_mut().expect("a job").extend(

@@ -60,6 +60,16 @@ async fn of_two_presses_one_starts_it_and_the_same_one_again_starts_nothing() {
     assert_eq!(ok(env, ANSWER, Some("stop-2"), stop).await, stopped);
     let late = refused(&without_ledger(env), "go-1", go).await;
     assert_eq!(late, (changed, stopped["work"].clone()));
+
+    // Another device lets it go on. The first stop comes again and is not for
+    // that.
+    let more = press(&stopped["work"], "go_on");
+    let more = ok(env, ANSWER, Some("go-3"), more).await;
+    let stop = press(&offered, "stop");
+    let again = ok(&without_ledger(env), ANSWER, Some("stop-1"), stop.clone()).await;
+    assert_eq!(again, more);
+    let stopped = ok(env, ANSWER, Some("stop-3"), stop).await;
+    assert_eq!(stopped["work"]["why"], "stopped");
 }
 
 #[tokio::test]
@@ -88,6 +98,17 @@ async fn a_chat_goes_on_with_one_job_and_a_wrong_press_does_nothing() {
     assert_eq!(sing, "VALIDATION_ERROR");
     let gone = json!({ "workId": "gone", "rev": 1, "answer": "stop" });
     assert_eq!(code(env, ANSWER, Some("gone-1"), gone).await, "not_found");
+}
+
+#[tokio::test]
+async fn a_screen_that_may_not_press_is_none_to_offer_a_job_to() {
+    let host = host("rm-looks");
+    let rooms = crate::crew::rooms::installed().unwrap();
+    let name = "remote-read-only".to_string();
+    host.env.browser_principal.set(name).unwrap();
+    let watch = json!({ "watch": "crew", "scope": "works" });
+    ok(&host.env, "watch", None, watch).await;
+    assert!(!rooms.store().were_works_shown().unwrap());
 }
 
 #[tokio::test]

@@ -54,8 +54,7 @@ pub fn ms(at: u64) -> i64 {
 /// "“Five suppliers”, 2 of 5".
 #[must_use]
 pub fn how_far(work: &CrewWork) -> String {
-    let goal = format!("“{}”", work.goal.trim());
-    count(work).map_or_else(|| goal.clone(), |count| format!("{goal}, {count}"))
+    format!("“{}”, {}", work.goal.trim(), count(work))
 }
 
 /// What stands between the teammate's name and the title of a job that wants an answer.
@@ -80,12 +79,10 @@ pub fn reason(work: &CrewWork, about: &About<'_>) -> String {
 #[must_use]
 pub fn result(work: &CrewWork) -> String {
     let unchecked = work.parts.iter().filter(|part| part.done && !is_seen(part)).count();
-    let unchecked = match unchecked {
-        0 if work.parts.is_empty() => Some("Not checked".to_owned()),
-        0 => None,
-        n => Some(format!("{n} not checked")),
-    };
-    count(work).into_iter().chain(unchecked).collect::<Vec<_>>().join(" · ")
+    match unchecked {
+        0 => count(work),
+        n => format!("{} · {n} not checked", count(work)),
+    }
 }
 
 /// The first line of its row in Activity, about the teammate called `name`.

@@ -57,13 +57,19 @@ fn folded<'a>(s: &State, works: impl Iterator<Item = &'a CrewWork>) -> BTreeSet<
 
 /// What gives the cards of a teammate's chat, and the talk under them, another height.
 pub(super) fn chat_shape(s: &State, chat: &str) -> String {
-    let group = Spot::chat(s, chat).group();
-    shape(s, |work| work.chat_id == chat && work.group_id.as_deref() == group)
+    shape(s, told_in(s, chat))
 }
 
 /// The same in the conversations of groups. Code can have two side by side, so all of them count.
 pub(super) fn group_shape(s: &State) -> String {
     shape(s, |work| work.group_id.is_some())
+}
+
+/// Which jobs `chat` tells of. One of a group is told of in that group alone, also in the chat its
+/// teammate had there before.
+fn told_in<'a>(s: &'a State, chat: &'a str) -> impl Fn(&CrewWork) -> bool + 'a {
+    let group = Spot::chat(s, chat).group();
+    move |work| works::is_in(work, chat) && work.group_id.as_deref() == group
 }
 
 /// One number for all of it, since every drawing asks.
@@ -95,9 +101,8 @@ pub(super) struct Rounds {
 
 impl Rounds {
     pub fn of(s: &State, chat: &str, shown: &[&ChatMessage]) -> Self {
-        // A job of a group is told of in that group alone.
-        let group = Spot::chat(s, chat).group();
-        let works = s.crew_ui.works.list.all().iter().filter(|work| work.chat_id == chat && work.group_id.as_deref() == group);
+        let here = told_in(s, chat);
+        let works = s.crew_ui.works.list.all().iter().filter(|work| here(work));
         let all: BTreeSet<&str> = works.clone().flat_map(|work| &work.round_turns).map(String::as_str).collect();
         let mut out = Self::default();
         if all.is_empty() {
