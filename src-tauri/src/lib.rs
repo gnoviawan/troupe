@@ -46,6 +46,8 @@ mod junction;
 // Removes a leftover pre-rename (0.4.x) install on Windows startup (#2156).
 mod legacy_uninstall;
 mod logging;
+// Stops glibc from keeping freed arena tops; `server_main.rs` applies it.
+pub mod malloc_tuning;
 // Renames a macOS bundle still installed as "Termul Manager.app" to
 // "Troupe.app" at start; pure decisions tested on every CI platform.
 mod macos_bundle_name;
