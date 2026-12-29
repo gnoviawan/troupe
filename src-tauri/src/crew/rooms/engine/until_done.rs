@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use troupe_protocol::ws::{CrewWorkFound, CrewWorkPart};
+use troupe_protocol::ws::{work_progress, CrewWorkFound, CrewWorkPart};
 
 use super::RoomsEngine;
 use crate::acp::quick_chat::home_dir;
@@ -178,7 +178,11 @@ impl RoomsEngine {
         if call.goal.is_empty() {
             return Err(UntilDoneError::NoGoal);
         }
-        let quote = self.quote(chat, &call);
+        // The job that this call may be about.
+        let work = works
+            .iter()
+            .find(|work| work.is_running() || work.is_asking() || work.is_about(&call.goal));
+        let quote = self.quote(chat, &call, work);
         let by = match quote {
             // Also in a round: the user wrote in the middle of it.
             Quote::Found => TurnBy::Person {
@@ -188,10 +192,6 @@ impl RoomsEngine {
             _ if running.by_person => TurnBy::Person { words: None },
             _ => TurnBy::Host,
         };
-        // The job that this call may be about.
-        let work = works
-            .iter()
-            .find(|work| work.is_running() || work.is_asking() || work.is_about(&call.goal));
         let since = work.map_or(running.began_at, |work| work.began_at);
         let looked = self.look_at(chat, &member, call.parts, work, since);
         let told = Told {
@@ -231,14 +231,20 @@ impl RoomsEngine {
         Ok(turn.cause == Cause::Handoff)
     }
 
-    fn quote(&self, chat: &str, call: &UntilDone) -> Quote {
+    fn quote(&self, chat: &str, call: &UntilDone, work: Option<&Work>) -> Quote {
         let Some(words) = &call.user_said else {
             return Quote::None;
         };
-        let is_found = self.crew.said_in(chat).is_some_and(|said| {
-            // Of the short ones only a stop is sure to be meant.
-            said.proves(words) || (call.next == Wish::UserStopped && said.is_message(words))
+        // "Stop" and "only 3" are short, and can do no more than end the job sooner.
+        let gets_smaller = work.is_some_and(|work| {
+            let (_, of) = work_progress(&work.parts, work.total);
+            call.total.is_some_and(|total| total < of)
         });
+        let is_less = call.next == Wish::UserStopped || gets_smaller;
+        let is_found = self
+            .crew
+            .said_in(chat)
+            .is_some_and(|said| said.proves(words) || (is_less && said.is_message(words)));
         if is_found {
             Quote::Found
         } else {

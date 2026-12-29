@@ -257,6 +257,25 @@ async fn one_word_stops_a_job_but_starts_none() {
     assert_eq!(stopped.why, Some(CrewWorkWhy::Stopped));
 }
 
+#[tokio::test]
+async fn a_short_message_makes_a_job_smaller_but_not_larger() {
+    let mut crew = Crew::new();
+    crew.asks("t1", ASKED);
+    crew.call(call(Some(WORDS))).unwrap();
+    crew.ends("t1", true);
+    let of = |total, said| UntilDone {
+        total: Some(total),
+        ..call(Some(said))
+    };
+    crew.asks("t2", "Only 2");
+    assert_eq!(crew.refusal(of(2, "2")), "needs_user_words");
+    let smaller = crew.call(of(2, "only 2")).unwrap();
+    assert_eq!(smaller.work.total, Some(2));
+    crew.ends("t2", true);
+    crew.asks("t3", "Now 5");
+    assert_eq!(crew.refusal(of(5, "now 5")), "needs_user_words");
+}
+
 /// The member may call again in the same answer, to repair a proof.
 #[tokio::test]
 async fn a_press_on_the_card_counts_for_the_rest_of_the_answer() {
