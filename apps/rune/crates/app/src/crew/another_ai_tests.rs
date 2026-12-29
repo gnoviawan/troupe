@@ -269,6 +269,43 @@ fn a_lost_answer_is_read_from_the_crew() {
     assert_eq!(sent(&rt), [(TO.to_owned(), ASKED.to_owned())]);
 }
 
+/// The first press did it, and its answer is lost: the second one hears that nothing was left to do.
+#[test]
+fn pressing_again_after_a_lost_answer_sends_the_message_once() {
+    for again_with in [AGENT, "assistant"] {
+        let mut rt = drawn(SIZES[0]);
+        pick(&mut rt, SIZES[0]);
+        answer(&mut rt, Err(CLOSED));
+        update(&mut rt, |s| s.go_on_with(FROM, again_with, true));
+        assert_eq!(calls(&rt.state, OPEN).len(), 2);
+        update(&mut rt, |s| new_chat(s, TO, AGENT));
+        answer(&mut rt, went(false));
+        assert_eq!(on_screen(&rt).as_deref(), Some(TO));
+        assert_eq!(sent(&rt), [(TO.to_owned(), ASKED.to_owned())]);
+        assert!(says(&rt, "Mia thinks with ChatGPT now, in every chat."), "the AI that it is");
+        watch(&mut rt);
+        assert_eq!(sent(&rt).len(), 1);
+    }
+}
+
+#[test]
+fn a_change_that_never_comes_lets_what_waits_go_on() {
+    let mut rt = drawn(SIZES[0]);
+    held_with(&mut rt, "And ask her for the date.");
+    pick(&mut rt, SIZES[0]);
+    answer(&mut rt, Err(CLOSED));
+    let same = json!({"members": rt.state.crew.members, "takesAnotherAi": true});
+    update(&mut rt, |s| s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: String::new(), delta: same }));
+    ends(&mut rt, FROM, "end_turn");
+    assert!(sent(&rt).is_empty(), "the computer may still be at it");
+    update(&mut rt, |s| {
+        s.now += 121.0;
+        s.crew_other_ai_tick();
+    });
+    settle(&mut rt);
+    assert_eq!(sent(&rt), [(FROM.to_owned(), "And ask her for the date.".to_owned())]);
+}
+
 #[test]
 fn a_change_on_another_device_takes_the_draft_along_and_sends_nothing() {
     let mut rt = drawn(SIZES[0]);

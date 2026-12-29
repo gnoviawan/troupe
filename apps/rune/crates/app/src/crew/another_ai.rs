@@ -8,7 +8,8 @@
 //! got no answer.
 //!
 //! A second press, another device and a lost answer all end in the same chat. Only the press that
-//! changed it sends the message again.
+//! changed it sends the message again. After a lost answer nobody knows whose press that was, so this
+//! window counts it as its own unless the message is in the new chat already.
 
 use std::collections::BTreeMap;
 
@@ -33,6 +34,10 @@ use crate::composer_drafts::add_below;
 use crate::new_chat::QuickView;
 use crate::sync::{CLOSED, Pending};
 
+/// How long an answer that is lost may still come true, from the first word of the crew after it.
+/// The computer goes on with the change by itself, and an AI needs up to a minute to start.
+const MAY_STILL_LAND_S: f64 = 120.0;
+
 const OLDER: &str = "Your computer has an older Troupe. Update it, and they can go on with another AI here.";
 
 /// The computer was asked and has not answered.
@@ -48,6 +53,10 @@ struct Going {
     in_notice: bool,
     /// The link closed on the answer.
     lost: bool,
+    /// An answer to an earlier press was lost, for this AI: that press may be the one that counts.
+    tried: Option<String>,
+    /// Since when the crew names the old chat after the answer was lost.
+    unchanged_since: Option<f64>,
 }
 
 /// `to` is their chat now. `from` stays on screen until it is read.
@@ -85,6 +94,7 @@ impl OtherAi {
         self.open = None;
         for going in self.going.values_mut() {
             going.lost = true;
+            going.unchanged_since = None;
         }
     }
 }
@@ -152,13 +162,14 @@ impl State {
             return;
         }
         let Some(member) = self.crew.seat(chat).and_then(|seat| seat.member) else { return };
-        let going = Going {
-            member: member.id.clone(),
-            agent: agent.to_owned(),
-            brain: member.rest.get("brain").cloned().unwrap_or(Value::Null),
-            again: self.last_user_turn(chat).filter(|_| self.is_unanswered(chat)),
-            in_notice,
-            lost: false,
+        let (member, brain) = (member.id.clone(), member.rest.get("brain").cloned().unwrap_or(Value::Null));
+        let again = self.last_user_turn(chat).filter(|_| self.is_unanswered(chat));
+        let before = self.crew_ui.other_ai.going.remove(chat);
+        let going = Going { member, agent: agent.to_owned(), brain, again, in_notice, lost: false, tried: None, unchanged_since: None };
+        // What was read at the first press counts: since then the old chat may have been closed.
+        let going = match before {
+            Some(Going { agent, tried, brain, again, .. }) => Going { tried: tried.or(Some(agent)), brain, again, ..going },
+            None => going,
         };
         log::info!("[crew] a teammate goes on with another AI");
         let payload = json!({ "memberId": going.member, "goOn": { "agentId": agent, "insteadOf": chat } });
@@ -235,13 +246,17 @@ impl State {
         }
     }
 
-    /// The computer has the teammate in another chat now, after a press here. `changed`: this press
-    /// did it, as far as anybody knows. `stopped`: something still ran in the old chat.
+    /// The computer has the teammate in another chat now, after a press here. `changed`: the press
+    /// that was answered did it. `stopped`: something still ran in the old chat.
     fn went_over(&mut self, from: &str, to: &str, changed: bool, stopped: bool) {
         let ui = &mut self.crew_ui.other_ai;
-        let Some(Going { member, agent, brain, again, .. }) = ui.going.remove(from) else { return };
+        let Some(Going { member, agent, brain, again, lost, tried, .. }) = ui.going.remove(from) else { return };
         ui.refused = None;
-        if changed && brain["agentId"].as_str() != Some(agent.as_str()) {
+        let ours = changed || lost || tried.is_some();
+        let theirs = self.crew.members.iter().find(|m| m.id == member && m.chat_id.as_deref() == Some(to)).map(brain_agent);
+        // Another press counted, and it can have been for another AI.
+        let agent = if changed { agent } else { theirs.map(str::to_owned).or(tried).unwrap_or(agent) };
+        if ours && brain["agentId"].as_str() != Some(agent.as_str()) {
             let name = self.crew_name(&member);
             let title = format!("{name} thinks with {} now, in every chat.", self.ai_name(&agent));
             let ended = stopped.then(|| format!("What {name} still had running in the background was stopped."));
@@ -249,7 +264,7 @@ impl State {
             self.toasts.action(toast, "Undo");
             self.crew_ui.other_ai.back.push(Back { toast, member: member.clone(), agent: agent.clone(), brain });
         }
-        self.take_over(Over { member, from: from.to_owned(), to: to.to_owned(), agent, again: again.filter(|_| changed) });
+        self.take_over(Over { member, from: from.to_owned(), to: to.to_owned(), agent, again: again.filter(|_| ours) });
     }
 
     /// A toast's button was pressed; it does something here when the toast is one of these.
@@ -282,11 +297,14 @@ impl State {
             Some((from.clone(), to))
         });
         let landed: Vec<_> = landed.collect();
+        for going in ui.going.values_mut().filter(|going| going.lost) {
+            going.unchanged_since.get_or_insert(self.now);
+        }
         for from in let_go {
             self.acp_step(Event::LetQueueGo(from));
         }
         for (from, to) in landed {
-            self.went_over(&from, &to, true, false);
+            self.went_over(&from, &to, false, false);
         }
         let mut left = Vec::new();
         for m in self.crew.members.iter().filter(|_| self.crew.takes_another_ai) {
@@ -351,8 +369,16 @@ impl State {
         self.crew_other_ai_tick();
     }
 
-    /// Puts a new chat in the place of the old one, once it is read.
+    /// Puts a new chat in the place of the old one, once it is read. A change that never came after a
+    /// lost answer holds nothing back any more.
     pub(crate) fn crew_other_ai_tick(&mut self) -> bool {
+        let now = self.now;
+        let is_over = |going: &Going| going.unchanged_since.is_some_and(|since| now - since >= MAY_STILL_LAND_S);
+        let never: Vec<String> = self.crew_ui.other_ai.going.extract_if(.., |_, going| is_over(going)).map(|(from, _)| from).collect();
+        for from in never {
+            log::info!("[crew] going on with another AI came to nothing");
+            self.acp_step(Event::LetQueueGo(from));
+        }
         let chats = &self.session.chat;
         let is_here = |to: &str| chats.loaded.contains(to) && !chats.acp.history_opening(to) || chats.restore.error(to).is_some();
         let here: Vec<Over> = self.crew_ui.other_ai.over.extract_if(.., |over| is_here(&over.to)).collect();
