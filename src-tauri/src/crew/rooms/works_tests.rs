@@ -30,6 +30,7 @@ pub fn told(chat: &str, turn: &str, by: TurnBy) -> Told {
     Told {
         chat: chat.to_string(),
         turn: turn.to_string(),
+        began_at: 0,
         by,
         goal: "Three suppliers".to_string(),
         total: None,

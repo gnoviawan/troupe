@@ -21,6 +21,8 @@ const SHOWN: i64 = 50;
 pub enum Works<'a> {
     /// All of the chat that are not over.
     Chat(&'a str),
+    /// The same, and those that ended at this time (epoch ms) or later.
+    ChatSince(&'a str, u64),
     /// The job itself, and all of its chat that are not over.
     OfWork(&'a str),
 }
@@ -67,6 +69,11 @@ impl RoomStore {
         let tx = db.unchecked_transaction()?;
         let mut works = match which {
             Works::Chat(chat) => read_all(&tx, "state <> 'ended' AND chat_id = ?1", &chat)?,
+            Works::ChatSince(chat, since) => {
+                let mut works = read_all(&tx, "chat_id = ?1", &chat)?;
+                works.retain(|work| work.ended_at.is_none_or(|at| at >= since));
+                works
+            }
             Works::OfWork(id) => read_all(
                 &tx,
                 "id = ?1 OR (state <> 'ended' AND chat_id = (

@@ -84,6 +84,102 @@ fn without_the_persons_words_a_job_neither_ends_nor_gets_smaller() {
     assert_eq!(works[0].why, Some(CrewWorkWhy::Stopped));
 }
 
+/// "Find logos too, until you have three", while the suppliers go on.
+#[test]
+fn the_persons_words_for_another_job_leave_the_running_one_as_it_is() {
+    let logos = Told {
+        goal: "Three logos".to_string(),
+        parts: vec![part("First logo", false)],
+        ..told(CHAT, "message", by_words())
+    };
+    let mut works = vec![new_work(told(CHAT, "answer", by_words()))];
+    assert_eq!(refusal(&works, logos.clone()), WorkRefused::OneAtATime);
+
+    // The goal in other words, and one of its parts.
+    let mut changed = told(CHAT, "message", by_words());
+    changed.goal = "Two suppliers from Aceh".to_string();
+    changed.parts.pop();
+    call(&mut works, changed).unwrap();
+    assert_eq!(works[0].goal, "Two suppliers from Aceh");
+    assert_eq!((works.len(), works[0].parts.len()), (1, 2));
+
+    // One that waits for an answer is not running: the new one takes its place.
+    (works[0].state, works[0].why) = (CrewWorkState::Halted, Some(CrewWorkWhy::Asks));
+    call(&mut works, logos).unwrap();
+    assert_eq!(works[0].goal, "Two suppliers from Aceh");
+    assert_eq!(works[0].why, Some(CrewWorkWhy::Replaced));
+    assert_eq!((works.len(), works[1].state), (2, CrewWorkState::Working));
+}
+
+/// A member that is told to stop says no more than that.
+#[test]
+fn a_stop_in_words_leaves_the_parts_on_the_card() {
+    let mut works = vec![new_work(told(CHAT, "answer", by_words()))];
+    let parts = works[0].parts.clone();
+    let mut short = told(CHAT, "message", by_words());
+    (short.goal, short.parts) = ("Stop".to_string(), Vec::new());
+    assert_eq!(refusal(&works, short.clone()), WorkRefused::OneAtATime);
+    short.goal = "Three suppliers".to_string();
+    assert_eq!(refusal(&works, short.clone()), WorkRefused::NothingOpen);
+
+    (short.goal, short.next) = ("Stop".to_string(), Wish::UserStopped);
+    call(&mut works, short).unwrap();
+    assert_eq!(works[0].why, Some(CrewWorkWhy::Stopped));
+    assert_eq!(works[0].parts, parts);
+    assert_eq!(works[0].goal, "Three suppliers");
+}
+
+#[test]
+fn after_a_press_on_stop_the_same_turn_starts_and_offers_nothing() {
+    for why in [CrewWorkWhy::Stopped, CrewWorkWhy::Declined] {
+        let mut again = told(CHAT, "answer", by_words());
+        again.began_at = 5;
+        let mut works = vec![new_work(again.clone())];
+        works[0].end(why, 7);
+        assert_eq!(refusal(&works, again.clone()), WorkRefused::Over);
+        again.by = TurnBy::Person { words: None };
+        assert_eq!(refusal(&works, again), WorkRefused::Over);
+
+        // The person writes again.
+        let mut next = told(CHAT, "message", by_words());
+        next.began_at = 8;
+        call(&mut works, next).unwrap();
+        assert_eq!(works[0].why, Some(why));
+        assert_eq!(works[1].state, CrewWorkState::Working);
+    }
+}
+
+#[test]
+fn a_secret_is_refused_by_the_number_of_its_part_and_the_id_of_a_document_is_none() {
+    let with = |proof: &str| {
+        let mut told = offered("answer");
+        told.parts[1].proof = Some(proof.to_string());
+        call(&mut Vec::new(), told)
+    };
+    let id = "1aB9xK2mQ7pLr4TzV8wYc3NdE6fGh5JkS0uXiO";
+    for proof in [
+        format!("https://docs.example.com/document/d/{id}/edit#heading=h.1"),
+        format!("The table (https://drive.example.com/open?id={id})."),
+    ] {
+        assert!(with(&proof).is_ok(), "{proof}");
+    }
+    let hook = ["https://hooks.example.com/services/T1/B2", id].join("/");
+    for proof in [
+        id.to_string(),
+        "https://ana:hunter22@example.com/list".to_string(),
+        format!("https://example.com/list?token={id}"),
+        format!("https://example.com/list and {id}"),
+        hook,
+    ] {
+        let refused = with(&proof).unwrap_err();
+        assert_eq!(refused, WorkRefused::Secret { part: Some(2) }, "{proof}");
+        assert!(refused.advice().starts_with("Part 2 of the list"));
+    }
+    let mut told = offered("answer");
+    told.why = Some("The password is hunter22".to_string());
+    assert_eq!(refusal(&[], told), WorkRefused::Secret { part: None });
+}
+
 #[test]
 fn a_part_whose_proof_is_missing_is_not_done() {
     let mut told = offered("answer");
@@ -103,9 +199,6 @@ fn a_call_that_makes_no_job_is_refused() {
     let mut many = offered("answer");
     many.parts = (0..21).map(|n| part(&n.to_string(), false)).collect();
     assert_eq!(refusal(&[], many), WorkRefused::TooMuch);
-    let mut secret = offered("answer");
-    secret.parts[0].proof = Some("https://ana:hunter22@example.com/list".to_string());
-    assert_eq!(refusal(&[], secret), WorkRefused::Secret);
     let round = told(CHAT, "round", TurnBy::Round);
     assert_eq!(refusal(&[], round), WorkRefused::Over);
 }

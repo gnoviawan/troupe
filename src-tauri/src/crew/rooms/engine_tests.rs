@@ -41,6 +41,8 @@ mod opening_tests;
 mod queue_tests;
 #[path = "engine/take_back_tests.rs"]
 mod take_back_tests;
+#[path = "engine/until_done_tests.rs"]
+mod until_done_tests;
 
 const GROUP: &str = "launch";
 

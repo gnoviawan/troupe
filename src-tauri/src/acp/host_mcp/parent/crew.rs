@@ -52,6 +52,14 @@ pub(super) async fn hand_off(session_id: &str, input: Option<HandOffInput>) -> F
 }
 
 impl HostPlanServer {
+    /// Whether the chat `session_id` is the only one its agent works in. An
+    /// agent may call with the tools of an earlier chat of its own. With more
+    /// than one at work nobody can say which of them asks.
+    pub(super) fn is_only_one_at_work(&self, agent_id: &str, session_id: &str) -> bool {
+        let at_work = self.active_turns.routable(agent_id);
+        at_work.len() == 1 && at_work.contains(session_id)
+    }
+
     /// `crew_look_back` from the chat `session_id`.
     pub(super) async fn look_back(
         &self,
@@ -60,18 +68,14 @@ impl HostPlanServer {
         input: Option<LookBackInput>,
     ) -> FrameReply {
         let input = input.unwrap_or_default();
-        // An agent may call with the tools of an earlier chat of its own. With
-        // more than one at work nobody can say which of them asks, and the
-        // answer of one is not for the others.
-        let at_work = self.active_turns.routable(agent_id);
-        let is_only_one = at_work.len() == 1 && at_work.contains(session_id);
         let ask = LookBack {
             place: input.place,
             query: input.query,
             turn: input.turn,
             before: input.before,
         };
-        let found = if is_only_one {
+        // The answer of one chat is not for the others.
+        let found = if self.is_only_one_at_work(agent_id, session_id) {
             look_back(session_id, ask).await
         } else {
             Err(LookBackError::NoTurn)

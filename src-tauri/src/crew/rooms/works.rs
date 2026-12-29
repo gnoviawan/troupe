@@ -22,9 +22,14 @@ use troupe_protocol::ws::{
 
 mod changes;
 mod decide;
+mod opened;
+mod proofs;
 mod told;
 pub use changes::{Press, WorkError};
 pub use decide::{counts_after, decide, Step, TurnEnd};
+pub(super) use opened::Opened;
+pub(super) use proofs::{Judged, Look};
+pub(super) use told::find;
 pub use told::{Heard, Seat, Told, TurnBy, WorkRefused};
 
 use super::store::RoomStore;
@@ -100,6 +105,9 @@ pub struct Work {
     pub hire: i64,
     /// The turn of the chat whose answer the card stands under.
     pub turn_id: String,
+    /// When that turn began. What a proof shows has to be newer.
+    #[serde(default)]
+    pub began_at: u64,
     pub goal: String,
     pub total: Option<u32>,
     pub parts: Vec<CrewWorkPart>,
