@@ -151,6 +151,13 @@ impl Skills {
         self.members.iter().flat_map(|one| one.offers.iter().map(move |offer| (one.member_id.as_str(), offer)))
     }
 
+    /// Whether a skill was followed in `chat` at all. Most talks have none, and need not ask for each
+    /// of their turns.
+    #[must_use]
+    pub fn followed_in(&self, chat: &str) -> bool {
+        self.members.iter().flat_map(|one| &one.last_uses).any(|one| one.from.chat_id.as_deref() == Some(chat))
+    }
+
     /// The skills that turn followed.
     #[must_use]
     pub fn uses_of(&self, chat: &str, turn: &str, placed: impl Fn(&str) -> bool) -> Vec<&CrewSkillUse> {
