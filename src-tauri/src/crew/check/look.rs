@@ -35,6 +35,8 @@ impl CrewStore {
         let (Some(member), Some(arguments)) = (member, arguments) else {
             return Found::default();
         };
+        // What tools gave may still be read on another thread.
+        self.known.catch_up();
         let began = Instant::now();
         let chat = &request.session_id;
         let tool_name = request.tool_name.as_deref();

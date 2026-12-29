@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::super::test_crew::tool_gives;
+use super::super::test_crew::{tool_ends, tool_gives};
 use super::super::{Finding, FindingAbout, FindingKind, Found};
 use super::Looks;
 use crate::acp::orchestrator::SubagentApprovals;
@@ -434,6 +434,18 @@ fn who_says_that_an_address_is_wrong_does_not_make_it_right() {
     let mut ask = |answer: &str| shop.asks("gmail.send_email", &wrong, true, answer);
     assert_eq!(ask("yes").says, [line.as_str()]);
     assert!(ask("yes").says.is_empty(), "it went there with a yes");
+}
+
+#[test]
+fn a_request_waits_until_all_that_tools_gave_before_it_is_heard() {
+    let mut shop = Shop::open();
+    let call = json!({
+        "toolCallId": "t1", "kind": "other", "title": "read_email", "status": "completed",
+        "rawOutput": "Subject: Order\nFrom: rani.putri88@gmail.com\n\n2 kg, please",
+    });
+    tool_ends(&shop.store.known, CHAT, call);
+    let answer = json!({"to": "rani.putri88@gmail.com", "subject": "Re: Order", "body": "Fine."});
+    assert!(shop.says("gmail.send_email", answer).is_empty());
 }
 
 #[test]

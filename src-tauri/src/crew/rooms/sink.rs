@@ -843,6 +843,18 @@ fn how(stop_reason: Option<&str>) -> How {
     }
 }
 
+/// Reads what a tool gave on a thread that may wait: it can be a whole page,
+/// and the connection of the agent waits for this one.
+fn hear_beside(engine: Arc<RoomsEngine>) {
+    let hear = move || engine.crew().known.catch_up();
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) => {
+            runtime.spawn_blocking(hear);
+        }
+        Err(_) => hear(),
+    }
+}
+
 impl EventSink for RoomsSink {
     fn emit(&self, event: &AcpEvent) {
         let Some(chat) = event.sid.as_deref() else {
@@ -856,7 +868,9 @@ impl EventSink for RoomsSink {
         });
         if let Some(engine) = self.engine() {
             let known = &engine.crew().known;
-            known.hears(chat, event, || engine.is_member_chat(chat));
+            if known.hears(chat, event, || engine.is_member_chat(chat)) {
+                hear_beside(engine);
+            }
         }
         match event.type_ {
             events::EVENT_PROMPT_COMPLETE => {
