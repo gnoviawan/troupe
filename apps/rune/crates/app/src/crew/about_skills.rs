@@ -111,7 +111,8 @@ fn skill_row(s: &State, t: &'static Tokens, m: &CrewMemberView, skill: &CrewSkil
         .grow(1.0)
         .min_w(0.0)
         .gap(2.0)
-        .child(title(t, &skill.name, phone))
+        // Beside a button a phone has room for half of a name, and two can begin with the same words.
+        .child(if phone { title(t, &skill.name, phone).max_lines(2) } else { title(t, &skill.name, phone) })
         .child(detail(t, &when_line(&skill.when), phone))
         .children(waits.collect::<Vec<_>>())
         .children((!meta.is_empty()).then(|| detail(t, &meta, phone).key("meta")))

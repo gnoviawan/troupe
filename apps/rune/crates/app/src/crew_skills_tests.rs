@@ -226,3 +226,13 @@ fn the_tab_of_abilities_shows_the_skills_between_apps_and_teammates() {
     let rt = drawn(crew::about_abilities_empty_scene, DESKTOP);
     assert!(says(&rt, "No skills yet. Correct Mia in a chat, or teach a skill here."));
 }
+
+#[test]
+fn a_long_name_takes_two_lines_on_a_phone() {
+    for width in [320.0, 390.0] {
+        let rt = drawn(crew::about_skills_long_scene, (width, 1900.0));
+        let names: Vec<[f32; 4]> = rt.elements().into_iter().filter(|e| e.text.as_deref().is_some_and(|text| text.starts_with("Monthly invoices for"))).map(|e| e.rect).collect();
+        assert_eq!(names.len(), 2);
+        assert!(names.iter().all(|[x, _, w, h]| *h > 30.0 && x + w <= width), "{names:?} at {width}");
+    }
+}

@@ -215,6 +215,20 @@ pub fn full_scene(s: &mut State) {
     super::skill_calls::leave(s);
 }
 
+/// `--scene crew-about-skills-long`: names as long as they can be, two of which begin with the same
+/// words, beside a switch and beside a button.
+pub fn long_scene(s: &mut State) {
+    bima(s);
+    told(
+        s,
+        &[
+            skill("cafes", "Monthly invoices for the cafes in Bandung and Jakarta Barat", "The month ends and the invoices go out", &json!({})),
+            skill("shops", "Monthly invoices for the shops in Bandung and Jakarta Barat", "The month ends and the invoices go out", &json!({"fileChanged": true})),
+        ],
+        &[],
+    );
+}
+
 /// `--scene crew-about-skills-view-only`: a device that may only look.
 pub fn view_only_scene(s: &mut State) {
     list_scene(s);
@@ -259,6 +273,18 @@ pub fn sheet_off_scene(s: &mut State) {
     list_scene(s);
     s.open_skill("bima", "late");
     heard(s, late(&json!({})));
+}
+
+/// `--scene crew-skill-sheet-long`: as many lines as a skill can have, two of them long.
+pub fn sheet_long_scene(s: &mut State) {
+    list_scene(s);
+    s.open_skill("bima", "invoices");
+    let long = "Look in the sheet Orders for everybody who bought something this month, also when they paid at once, and leave out those whose order was sent back or never left the roastery.";
+    let steps: Vec<Value> = (1..=12).map(|n| line(&if n == 1 { long.to_owned() } else { format!("Do part {n} of the invoice.") }, if n % 3 == 0 { "user" } else { "member" })).collect();
+    let look_out: Vec<Value> = (1..=6).map(|n| line(&if n == 6 { long.to_owned() } else { format!("Send nothing on holiday {n}.") }, "member")).collect();
+    let mut all = words("Put the total on top.");
+    (all["steps"], all["lookOut"]) = (json!(steps), json!(look_out));
+    heard(s, detail(&invoices(&json!({})), &all));
 }
 
 /// `--scene crew-skill-sheet-light`: the same in the light theme.

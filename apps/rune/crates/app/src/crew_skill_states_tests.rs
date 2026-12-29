@@ -291,3 +291,15 @@ fn what_was_being_written_stays_in_sight_when_the_device_may_only_look() {
     assert!(!present(&rt, "crew-skill-save") && !present(&rt, "crew-skill-name"));
     assert!(tells(&locked(crew::skill_sheet_scene), "Invoices for cafes"), "over a skill too");
 }
+
+#[test]
+fn a_skill_with_every_line_it_can_have_fits_a_narrow_phone() {
+    let rt = drawn(crew::skill_sheet_long_scene, (320.0, 640.0));
+    for key in ["crew-skill-step-0", "crew-skill-step-11", "crew-skill-look-5"] {
+        let [x, _, w, _] = rect(&rt, key);
+        assert!(x >= 0.0 && x + w <= 320.0, "{key}");
+    }
+    let [_, y, _, h] = rect(&rt, "crew-skill-save");
+    assert!(y + h <= 640.0, "the button stays in sight under a long form");
+    assert!(!present(&rt, "crew-skill-step-12") && !present(&rt, "crew-skill-look-6"), "there is room for no other line");
+}
