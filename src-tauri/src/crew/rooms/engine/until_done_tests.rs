@@ -370,6 +370,33 @@ fn a_number_is_found_in_digits_and_as_a_word() {
     assert!(holds_number("just 1", 1));
 }
 
+/// The next round asks first then, and all after it go on with that one.
+#[tokio::test]
+async fn a_job_that_was_changed_from_the_phone_goes_on_from_there() {
+    let mut crew = Crew::new();
+    crew.asks("t1", ASKED);
+    crew.call(call(Some(WORDS))).unwrap();
+    assert_eq!(crew.ends("t1", true).goes_on_from(), "t1");
+    crew.round("round-1");
+    assert_eq!(crew.ends("round-1", false).goes_on_from(), "round-1");
+
+    // A message about something else leaves the job as it is.
+    crew.asks("phone-telegram-42-1", "What is the price of Gayo?");
+    let work = crew.ends("phone-telegram-42-1", true);
+    assert_eq!(work.goes_on_from(), "round-1");
+
+    crew.asks("phone-telegram-42-2", "Only 2");
+    let fewer = UntilDone {
+        total: Some(2),
+        ..call(Some("only 2"))
+    };
+    assert_eq!(crew.call(fewer).unwrap().work.total, Some(2));
+    let work = crew.ends("phone-telegram-42-2", true);
+    assert_eq!(work.goes_on_from(), "phone-telegram-42-2");
+    crew.round("round-2");
+    assert_eq!(crew.ends("round-2", false).goes_on_from(), "round-2");
+}
+
 /// The member may call again in the same answer, to repair a proof.
 #[tokio::test]
 async fn a_press_on_the_card_counts_for_the_rest_of_the_answer() {

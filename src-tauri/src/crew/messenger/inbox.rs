@@ -16,6 +16,9 @@
 //!
 //! The deliveries are tasks of their own. They go on when the messenger is
 //! connected again, and end with the host.
+//!
+//! The tests are beside the crew that gets the messages:
+//! `crew/rooms/engine/from_phone_tests.rs` and `phone_turns_tests.rs`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -394,7 +397,3 @@ fn at_limit(to: &To, who: &str, at: u64, now: i64) -> Say {
     let id = format!("limit:{}:{at}", to.key());
     say(id, &words::can_go_on(who, at, now), Some(to), None)
 }
-
-#[cfg(test)]
-#[path = "inbox_tests.rs"]
-mod tests;

@@ -230,6 +230,35 @@ fn in_work_a_member_began_alone_only_a_rule_for_what_is_harmless_passes() {
     }
 }
 
+/// In work that the user wrote on their phone a rule counts as always, but none
+/// for a command, whatever the tool for it is called.
+#[test]
+fn a_rule_for_a_command_does_not_count_in_work_from_the_phone() {
+    let ls = json!({ "command": "ls" });
+    for (asked, arguments, allowed) in [
+        (call("create_draft"), json!({}), true),
+        (command("Edit", "edit"), json!({}), true),
+        (command("Bash", "execute"), ls.clone(), false),
+        (command("shell", "other"), ls.clone(), false),
+        (call("run_command"), ls, false),
+    ] {
+        let tool = asked.tool_name.as_deref().unwrap();
+        let (_dir, store) = store(SubagentApprovals::Ask);
+        store.rule_from_request(&asked, None, None).unwrap();
+        let passes = |on_phone: bool| {
+            let context = GuardContext {
+                on_phone,
+                ..GuardContext::from_raw(Some(&arguments))
+            };
+            // Such work asks first, whatever the member is set to.
+            let option = store.approve_request(&mut asked.clone(), &context, &registry(), on_phone);
+            option.unwrap().is_some()
+        };
+        assert!(passes(false), "{tool}");
+        assert_eq!(passes(true), allowed, "{tool}");
+    }
+}
+
 #[test]
 fn a_rule_for_a_file_tool_covers_only_the_chats_own_folder_in_work_begun_alone() {
     let (_dir, store) = store(SubagentApprovals::Ask);
