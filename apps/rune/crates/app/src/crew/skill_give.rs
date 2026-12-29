@@ -8,14 +8,17 @@ use model::crew::CrewMemberView;
 use rune::{El, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
-use troupe_protocol::ws::{CrewSkill, CrewSkillGift, CrewSkillGiftState, CrewSkillGiven, CrewSkillGivePayload, CrewSkillOnSame, CrewSkillRefusal, WsError};
+use troupe_protocol::ws::{
+    CrewSkill, CrewSkillChange, CrewSkillGift, CrewSkillGiftState, CrewSkillGiven, CrewSkillGivePayload, CrewSkillOnSame, CrewSkillRefusal,
+    CrewSkillUndoPayload, WsError,
+};
 use ui::overlay::{MenuItem, ToastKind};
 use ui::{ButtonVariant, git::checkbox};
 
 use super::apps_view::{button, quiet, words};
 use super::form_rows::{error, pressed};
 use super::initiative_settings::Request;
-use super::skill_calls::{MENU, SkillCall, leave, read};
+use super::skill_calls::{MENU, SkillCall, leave, read, refused};
 use super::skill_form::{Of, SkillSheet};
 use super::skill_sheet::{FOOT, Frame, part};
 use crate::State;
@@ -26,8 +29,8 @@ const FACE: f32 = 28.0;
 /// What came of it for one teammate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Came {
-    /// They have it, and follow it when it is on.
-    Has { on: bool },
+    /// They have it, and follow it when it is on. `told` says that a notice of its own named them.
+    Has { on: bool, told: bool },
     /// They have another skill with this name, and the person picks.
     Same,
     /// Why they did not get it.
@@ -52,6 +55,18 @@ pub(crate) struct Gift {
     sheet: u64,
     member: String,
     skill: String,
+}
+
+/// A gift that took the place of a skill they had, and the way back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Replaced {
+    sheet: u64,
+    member: String,
+    skill: String,
+    on: bool,
+    change: String,
+    /// The same one after a lost link, so the host does it once.
+    command: String,
 }
 
 impl Giving {
@@ -90,11 +105,11 @@ fn listed(names: &[String]) -> String {
     }
 }
 
-/// Those who have it, and whether it is on.
+/// Those who have it and were not named yet, and whether it is on.
 fn who_has<'a>(came: impl IntoIterator<Item = (&'a String, &'a Came)>) -> Vec<(String, bool)> {
     let has = came.into_iter().filter_map(|(id, came)| match came {
-        Came::Has { on } => Some((id.clone(), *on)),
-        Came::Same | Came::Not(_) => None,
+        Came::Has { on, told: false } => Some((id.clone(), *on)),
+        Came::Has { .. } | Came::Same | Came::Not(_) => None,
     });
     has.collect()
 }
@@ -160,7 +175,7 @@ impl State {
         }
         match read::<CrewSkillGiven>(result) {
             Ok(CrewSkillGiven { gifts }) => {
-                let came: Vec<_> = gifts.into_iter().map(|one| self.what_came(one)).collect();
+                let came: Vec<_> = gifts.into_iter().map(|one| self.what_came(gift, one)).collect();
                 if shown { self.show_given(came) } else { self.tell_given(gift, &came) }
             }
             Err(error) => {
@@ -183,15 +198,70 @@ impl State {
         }
     }
 
-    fn what_came(&self, gift: CrewSkillGift) -> (String, Came) {
-        let came = match gift.state {
-            CrewSkillGiftState::Given => Came::Has { on: gift.on.unwrap_or(true) },
-            CrewSkillGiftState::SameName => Came::Same,
-            CrewSkillGiftState::Refused => {
-                Came::Not(self.skill_refusal(&gift.member_id, gift.reason.unwrap_or(CrewSkillRefusal::Unknown)))
+    fn what_came(&mut self, gift: &Gift, came: CrewSkillGift) -> (String, Came) {
+        let CrewSkillGift { member_id: member, state, on, change_id, reason, .. } = came;
+        let came = match state {
+            CrewSkillGiftState::Given => {
+                let (on, told) = (on.unwrap_or(true), change_id.is_some());
+                if let Some(change) = change_id {
+                    let (sheet, skill, command) = (gift.sheet, gift.skill.clone(), crate::ids::uuid());
+                    self.offer_replaced(Replaced { sheet, member: member.clone(), skill, on, change, command });
+                }
+                Came::Has { on, told }
             }
+            CrewSkillGiftState::SameName => Came::Same,
+            CrewSkillGiftState::Refused => Came::Not(self.skill_refusal(&member, reason.unwrap_or(CrewSkillRefusal::Unknown))),
         };
-        (gift.member_id, came)
+        (member, came)
+    }
+
+    /// Says that a skill of theirs gave way, and offers it back.
+    pub(super) fn offer_replaced(&mut self, new: Replaced) {
+        let title = format!("{} has \u{201c}{}\u{201d} too, in place of the old one.", self.crew_name(&new.member), new.skill);
+        let toast = self.toasts.push(self.now, ToastKind::Message, title, (!new.on).then_some("It is switched off."));
+        self.toasts.action(toast, "Undo");
+        self.crew_ui.skill_work.replaced.push((toast, new));
+    }
+
+    /// A notice's button was pressed; it does something here when the notice is one of these.
+    pub(crate) fn run_replaced_undo(&mut self, toast: u64) {
+        let Some(at) = self.crew_ui.skill_work.replaced.iter().position(|(on, _)| *on == toast) else { return };
+        let (_, new) = self.crew_ui.skill_work.replaced.remove(at);
+        self.toasts.dismiss(toast);
+        let payload = json!(CrewSkillUndoPayload { change_id: new.change.clone(), undone: true });
+        self.send_skill("crew_skill_undo", payload, new.command.clone(), SkillCall::Unreplace(new));
+    }
+
+    pub(super) fn skill_unreplaced(&mut self, new: Replaced, result: Result<CrewSkillChange, WsError>) {
+        let name = self.crew_name(&new.member);
+        let title = format!("{name} has the old \u{201c}{}\u{201d} again.", new.skill);
+        match result {
+            // The skill itself comes with the next list.
+            Ok(change) => {
+                self.crew_ui.skills.list.put_change(change);
+                if let Some(giving) = self.crew_ui.skill_work.giving.as_mut().filter(|giving| giving.sheet == new.sheet) {
+                    giving.came.remove(&new.member);
+                }
+                self.toasts.push(self.now, ToastKind::Message, title, None);
+            }
+            Err(error) => {
+                log::warn!("[crew.skills] a gift was not taken back: {}", error.code);
+                let why = self.skill_fault(&new.member, "", &error).words;
+                self.toast_error(&format!("Could not bring {name}'s old \u{201c}{}\u{201d} back", new.skill), &why);
+                // One that is gone or was changed since cannot be turned round, now or later.
+                if error.code != "not_found" && refused(&error).is_none() {
+                    let command = if error.code == CLOSED { new.command.clone() } else { crate::ids::uuid() };
+                    self.offer_replaced(Replaced { command, ..new });
+                }
+            }
+        }
+    }
+
+    /// Another computer opens, and its teammates can have the same ids.
+    pub(super) fn forget_replaced(&mut self) {
+        for (toast, _) in std::mem::take(&mut self.crew_ui.skill_work.replaced) {
+            self.toasts.dismiss(toast);
+        }
     }
 
     pub(super) fn show_given(&mut self, came: Vec<(String, Came)>) {
@@ -310,7 +380,7 @@ impl Page<'_> {
             .child(super::member_view::avatar_on_page(self.s, m, FACE, ui::crew_face::Motion::Still))
             .child(who);
         let out = match came {
-            Some(Came::Has { on }) => out.child(quiet(t, touch, if *on { "Has it too" } else { "Has it, switched off" }).shrink_by(0.0)),
+            Some(Came::Has { on, .. }) => out.child(quiet(t, touch, if *on { "Has it too" } else { "Has it, switched off" }).shrink_by(0.0)),
             Some(Came::Same) => out,
             Some(Came::Not(_)) | None => {
                 let out = out.role("checkbox").label(label).checked(picked).child(checkbox(t, picked, self.giving.busy).a11y_hidden());

@@ -414,6 +414,10 @@ pub struct CrewSkillGift {
     /// switched off when it was off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<bool>,
+    /// The change that put the words over the ones they had, for
+    /// `crew_skill_undo`. Only after a `replace`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_id: Option<String>,
     /// Why they did not get it, with `refused`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<CrewSkillRefusal>,

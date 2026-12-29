@@ -5331,7 +5331,7 @@
         "memberId": "ana",
         "skillId": "skill-1",
         "to": ["ben", "eva", "kim"],
-        "onSame": "both"
+        "onSame": "replace"
       }
     }
   },
@@ -6103,7 +6103,8 @@
             "memberId": "ben",
             "state": "given",
             "skillId": "skill-7",
-            "on": false
+            "on": false,
+            "changeId": "change-7"
           },
           {
             "memberId": "eva",

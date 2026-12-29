@@ -85,6 +85,36 @@ fn a_skill_with_that_name_is_a_question_and_the_person_picks() {
 }
 
 #[test]
+fn what_gave_way_to_a_gift_comes_back_with_undo() {
+    const UNDO: &str = "crew_skill_undo";
+    let mut rt = drawn(crew::skill_give_scene, DESKTOP);
+    tap(&mut rt, GO);
+    reply(&mut rt, Ok(gifts(&[("mia", "given"), ("raka", "sameName")])));
+    tap(&mut rt, "crew-skill-give-replace-raka");
+    let gift = json!({"memberId": "raka", "state": "given", "skillId": "skill-8", "on": false, "changeId": "change-8"});
+    reply(&mut rt, Ok(json!({"gifts": [gift]})));
+    let title = "Raka has “Monthly invoices” too, in place of the old one.";
+    assert!(says(&rt, title) && says(&rt, "It is switched off.") && says(&rt, "Mia has it too."), "each is named once");
+    let notice = |rt: &Runtime<State>| rt.state.toasts.visible().iter().find(|t| t.title == title).map(|t| (t.id, t.action.clone()));
+    let (toast, action) = notice(&rt).expect("the notice");
+    assert_eq!(action.as_deref(), Some("Undo"));
+
+    update(&mut rt, |s| s.run_replaced_undo(toast));
+    assert_eq!(calls(&rt.state, UNDO)[0].1, json!({"changeId": "change-8", "undone": true}));
+    update(&mut rt, |s| answer(s, UNDO, Err((CLOSED, ""))));
+    assert!(says(&rt, "Could not bring Raka's old “Monthly invoices” back"));
+    let (toast, _) = notice(&rt).expect("the way back is still there");
+    update(&mut rt, |s| s.run_replaced_undo(toast));
+    let sent = calls(&rt.state, UNDO);
+    assert_eq!(sent[0].2, sent[1].2, "the host does it once");
+    let from = json!({"by": "user", "at": 1});
+    let change = json!({"id": "change-8", "rev": 2, "memberId": "raka", "skillId": "skill-8", "name": "Monthly invoices", "kind": "changed",
+                        "added": [], "removed": [], "from": from, "undone": true, "canUndo": true});
+    update(&mut rt, |s| answer(s, UNDO, Ok(change)));
+    assert!(says(&rt, "Raka has the old “Monthly invoices” again.") && notice(&rt).is_none());
+}
+
+#[test]
 fn one_who_cannot_have_it_says_why_and_can_be_asked_again() {
     let mut rt = drawn(crew::skill_give_scene, PHONE);
     tap(&mut rt, GO);

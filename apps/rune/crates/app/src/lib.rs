@@ -2033,6 +2033,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-skill-give-off", crew::skill_give_off_scene),
             ("crew-skill-give-older", crew::skill_give_older_scene),
             ("crew-skill-give-only-in-group", crew::skill_give_only_in_group_scene),
+            ("crew-skill-give-replaced", crew::skill_give_replaced_scene),
             ("crew-skill-give-same-name", crew::skill_give_same_name_scene),
             ("crew-skill-give-waits", crew::skill_give_waits_scene),
             ("crew-skill-sheet", crew::skill_sheet_scene),

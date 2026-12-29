@@ -1155,10 +1155,10 @@ A skill says how the user wants a kind of work done: a name, when it is used, up
 
 `crew_skill_give` puts a copy of a skill into the skills of each member in `to`. The copy is that member's own from then on: a later change on either side changes nothing on the other. It is on and counts everywhere, `givenBy` names the member it came from, and `from` says that a person gave it, and when. Each line keeps its owner. What the user once wrote about the first one (`because`) does not come along.
 
-The reply has one entry for each member in `to`, in that order: `{memberId, state, skillId?, on?, reason?}`. What stops one member stops no other.
+The reply has one entry for each member in `to`, in that order: `{memberId, state, skillId?, on?, changeId?, reason?}`. What stops one member stops no other.
 
 - `given`: the member has it, as `skillId`. A member that has a skill with the same name and the same words gets no second one, so the same request sent twice gives one copy. `on` says whether the member follows it: a skill that was switched off before stays off.
-- `sameName`: the member has another skill with that name, `skillId`, and nothing was changed. The person picks, and the client sends the request again for that member with `onSame`. `replace` puts the words into that skill. It is a change like any other, so `crew_skill_undo` brings back the old words and where they came from. It leaves the skill off when it was off. `both` gives the copy a name of its own, such as "Monthly invoices (from Ana)", and a number after the name of the giver when that is taken too.
+- `sameName`: the member has another skill with that name, `skillId`, and nothing was changed. The person picks, and the client sends the request again for that member with `onSame`. `replace` puts the words into that skill. It is a change like any other, `changeId`, so `crew_skill_undo` brings back the old words and where they came from. It leaves the skill off when it was off. `both` gives the copy a name of its own, such as "Monthly invoices (from Ana)", and a number after the name of the giver when that is taken too.
 - `refused`: the member did not get it. `reason` is a word of `CrewSkillRefused`, such as `tooManyOn`, `full`, `memberIsGone` or `notSaved`, or `onlyInGroup` when `replace` was asked over a skill that counts in one private group alone. A client reads a `state` it does not know as `refused`.
 
 A skill with `onlyIn` is not given at all: the whole request is a `VALIDATION_ERROR` with the reason `onlyInGroup`.

@@ -20,6 +20,25 @@ struct Gift {
     text: CrewSkillText,
 }
 
+/// What came of a gift that was not refused.
+struct Taken {
+    state: CrewSkillGiftState,
+    skill_id: String,
+    /// The change that took the place of other words.
+    change_id: Option<String>,
+}
+
+impl Taken {
+    /// Nothing was changed.
+    fn as_it_was(state: CrewSkillGiftState, skill_id: String) -> Self {
+        Self {
+            state,
+            skill_id,
+            change_id: None,
+        }
+    }
+}
+
 impl CrewStore {
     /// Gives a copy of a skill to each member in `to`. One who cannot have it, or
     /// has one with that name, keeps nobody else from getting it. The same
@@ -42,24 +61,30 @@ impl CrewStore {
         };
         let give = |to: &String| {
             let taken = self.change_skills(to, |book| book.take(&gift, asked.on_same));
-            let (state, skill_id, on, reason) = match taken {
-                Ok(((state, id), book)) => {
-                    let is_given = state == CrewSkillGiftState::Given;
-                    let skill = book.skill(&id).ok().filter(|_| is_given);
-                    (state, Some(id), skill.map(|skill| skill.on), None)
+            match taken {
+                Ok((taken, book)) => {
+                    let is_given = taken.state == CrewSkillGiftState::Given;
+                    let skill = book.skill(&taken.skill_id).ok().filter(|_| is_given);
+                    CrewSkillGift {
+                        member_id: to.clone(),
+                        state: taken.state,
+                        on: skill.map(|skill| skill.on),
+                        skill_id: Some(taken.skill_id),
+                        change_id: taken.change_id,
+                        reason: None,
+                    }
                 }
                 Err(error) => {
                     log::info!("[crew] {to} was not given a skill ({})", error.code());
-                    let why = why_not(&error);
-                    (CrewSkillGiftState::Refused, None, None, Some(why))
+                    CrewSkillGift {
+                        member_id: to.clone(),
+                        state: CrewSkillGiftState::Refused,
+                        on: None,
+                        skill_id: None,
+                        change_id: None,
+                        reason: Some(why_not(&error)),
+                    }
                 }
-            };
-            CrewSkillGift {
-                member_id: to.clone(),
-                state,
-                skill_id,
-                on,
-                reason,
             }
         };
         let gifts = asked.to.iter().map(give).collect();
@@ -76,13 +101,9 @@ fn why_not(error: &SkillError) -> CrewSkillRefusal {
 }
 
 impl Book {
-    /// Takes a copy of `gift`. Answers what came of it, and the skill that is
-    /// meant.
-    fn take(
-        &mut self,
-        gift: &Gift,
-        on_same: Option<CrewSkillOnSame>,
-    ) -> Result<(CrewSkillGiftState, String), SkillError> {
+    /// Takes a copy of `gift`.
+    fn take(&mut self, gift: &Gift, on_same: Option<CrewSkillOnSame>) -> Result<Taken, SkillError> {
+        use CrewSkillGiftState::{Given, SameName};
         let mut text = gift.text.clone();
         let mut over = None;
         if let Some(theirs) = self.named(&text.name, None) {
@@ -92,9 +113,9 @@ impl Book {
             let is_private = theirs.only_in.is_some();
             match on_same {
                 _ if theirs.text == text && !is_private => {
-                    return Ok((CrewSkillGiftState::Given, id));
+                    return Ok(Taken::as_it_was(Given, id));
                 }
-                None => return Ok((CrewSkillGiftState::SameName, id)),
+                None => return Ok(Taken::as_it_was(SameName, id)),
                 Some(CrewSkillOnSame::Replace) if is_private => {
                     return Err(SkillError::refused(CrewSkillRefusal::OnlyInGroup));
                 }
@@ -102,7 +123,7 @@ impl Book {
                 Some(CrewSkillOnSame::Both) => {
                     text = self.under_another_name(text, &gift.giver_name);
                     if let Some(copy) = self.named(&text.name, None) {
-                        return Ok((CrewSkillGiftState::Given, copy.id.clone()));
+                        return Ok(Taken::as_it_was(Given, copy.id.clone()));
                     }
                 }
             }
@@ -122,12 +143,14 @@ impl Book {
             given_by: Some(gift.giver.clone()),
         };
         self.skill_mut(&id)?.swap_origin(&mut origin);
+        let mut taken = Taken::as_it_was(Given, id);
         if takes_place {
             if let Some(change) = self.changes.last_mut() {
                 change.origin = Some(origin);
+                taken.change_id = Some(change.id.clone());
             }
         }
-        Ok((CrewSkillGiftState::Given, id))
+        Ok(taken)
     }
 
     /// `text` as "Monthly invoices (from Ana)", with a number when another skill
