@@ -130,6 +130,11 @@ impl GroupReads {
         self.end_since.remove(id);
     }
 
+    /// The host knows that everything there was read.
+    pub fn is_read(&self, id: &str) -> bool {
+        self.mark(id).is_some_and(|mark| !mark.is_unread())
+    }
+
     fn is_unread(&self, id: &str) -> bool {
         self.mark(id).is_some_and(GroupRead::is_unread)
     }

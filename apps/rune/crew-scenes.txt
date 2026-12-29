@@ -39,6 +39,8 @@ code-crew-folded
 code-crew-group
 code-crew-group-beside 1440x900 1024x768
 code-crew-group-box-skills
+code-crew-group-routine-new
+code-crew-group-routines
 code-crew-group-settings
 code-crew-group-until-away
 code-crew-groups
@@ -280,7 +282,9 @@ crew-group
 crew-group-about
 crew-group-about-asks
 crew-group-about-asks-older 1440x900 390x1400
+crew-group-about-routines 1440x1300 390x2000
 crew-group-approval
+crew-group-archive-routines
 crew-group-archive-undo
 crew-group-archived
 crew-group-box-ask
@@ -288,6 +292,7 @@ crew-group-box-skills
 crew-group-box-skills-many
 crew-group-changed
 crew-group-command
+crew-group-delete-routines
 crew-group-delete-working
 crew-group-detailed 1440x900 390x844 320x640
 crew-group-draft
@@ -332,6 +337,11 @@ crew-group-read-already
 crew-group-remembered
 crew-group-remembered-kept
 crew-group-routine
+crew-group-routine-offer
+crew-group-routines 1440x900 390x844 320x640
+crew-group-routines-detailed 1440x900 390x844 320x640
+crew-group-routines-light
+crew-group-routines-none
 crew-group-send-failed
 crew-group-skill-answered
 crew-group-stray

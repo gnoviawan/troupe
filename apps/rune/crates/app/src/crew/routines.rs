@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use model::crew::{CrewMemberView, CrewPage};
 use model::crew_groups::CrewGroupView;
 use model::crew_routines::{self as routines, CrewRoutine, RoutineRun, Routines, Status, Whose};
+use model::crew_routines_ended::{Ended, LastRuns};
 use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, WsError, WsWatchName};
@@ -24,6 +25,14 @@ use crate::sync::{CLOSED, Pending};
 
 #[path = "routine_group_scenes.rs"]
 pub mod group_scenes;
+#[path = "routine_here.rs"]
+pub(crate) mod here;
+#[path = "routine_posted.rs"]
+pub(crate) mod posted;
+#[path = "routine_talk_scenes.rs"]
+pub mod talk_scenes;
+#[path = "routine_told.rs"]
+pub(crate) mod told;
 #[path = "routines_in_code.rs"]
 pub(crate) mod in_code;
 #[path = "routine_who.rs"]
@@ -122,6 +131,8 @@ pub(crate) enum Act {
     /// The delete of a proposal, seen here at `revision`, whose copy another member now has.
     /// `again` after a link took the first answer with it.
     Replace { id: String, revision: i64, again: bool },
+    /// What was said in `group`, to tell that its run `run` ended.
+    Told { group: String, run: Ended },
     /// A sentence for the teammate `by`, and whose routine it asks for.
     Ask { by: String, whose: Whose },
 }
@@ -172,6 +183,8 @@ pub(crate) struct RoutinesUi {
     pub(super) unanswered: Vec<(String, i64)>,
     /// The host refused a change from this device.
     pub(super) view_only: bool,
+    /// The runs in groups that ended last, once the host has said which.
+    ended: Option<LastRuns>,
     /// Which lists Code's Automations tab shows.
     pub(super) in_code: in_code::Show,
 }

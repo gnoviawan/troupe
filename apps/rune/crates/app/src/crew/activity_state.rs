@@ -34,7 +34,7 @@ pub(super) fn turn_of_run(run: &str) -> String {
 const RUN: &str = "routine-";
 
 /// The turn that answers the message a run posted in a group.
-fn answer_of<'a>(room: &'a Room, run: &str) -> Option<&'a str> {
+pub(super) fn answer_of<'a>(room: &'a Room, run: &str) -> Option<&'a str> {
     let posted = room.messages().into_iter().find(|m| m.routine.as_ref().is_some_and(|by| by.run_id == run))?;
     room.turns().filter(|turn| turn.request_id == posted.id).min_by_key(|turn| turn.seq).map(|turn| turn.id.as_str())
 }

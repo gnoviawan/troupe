@@ -62,6 +62,7 @@ pub mod crew_route;
 pub mod crew_routine_event;
 pub mod crew_routine_when;
 pub mod crew_routines;
+pub mod crew_routines_ended;
 pub mod crew_rules;
 pub mod crew_schedule;
 pub mod crew_skills;

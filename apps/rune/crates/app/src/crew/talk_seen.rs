@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use model::acp::types::{ChatMessage, Role, Session};
 use model::crew::{CrewPage, MemberChat};
 use model::crew_posts;
-use model::crew_rooms::{self, TurnState};
+use model::crew_rooms::{self, Message, TurnState};
 use rune::El;
 
 use super::local_time;
@@ -87,13 +87,15 @@ impl State {
         }
         for id in self.groups_on_screen() {
             let Some(room) = self.crew_ui.rooms.group(&id).map(|group| &group.room) else { continue };
-            let typed = room.messages().last().map(|message| message.at as f64);
+            let written = room.messages();
+            let at = |message: Option<&&Message>| message.map(|message| message.at as f64);
+            let typed = at(written.iter().rfind(|message| message.routine.is_none()));
             let said = room.turns().filter_map(|turn| turn.finished_at.or(turn.started_at)).max().map(|at| at as f64);
             out.push(Shown {
                 key: crew_rooms::scope(&id),
                 unread: false,
                 busy: room.turns().any(|turn| turn.state == TurnState::Running),
-                last: said.into_iter().chain(typed).reduce(f64::max).filter(|_| room.loaded),
+                last: said.into_iter().chain(at(written.last())).reduce(f64::max).filter(|_| room.loaded),
                 asked: None,
                 typed,
             });

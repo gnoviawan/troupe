@@ -65,7 +65,7 @@ impl State {
         Some(self.notice_saying(title, &work.chat_id, &if is_kept { says.kept() } else { says }))
     }
 
-    fn notice_saying(&self, title: &str, chat: &str, says: &Says) -> Notice {
+    pub(in crate::crew) fn notice_saying(&self, title: &str, chat: &str, says: &Says) -> Notice {
         let hides = self.push.hide_content;
         Notice {
             title: if hides { HIDDEN_TITLE.to_owned() } else { clean(title) },
@@ -90,15 +90,18 @@ impl State {
             return if failed.at_limit { words::at_limit(name) } else { words::failed(name) };
         }
         let Some(answer) = self.newest_words(chat) else { return words::unknown(name) };
-        if let Some(says) = words::answer(name, &answer) {
+        self.answer_says(name, &answer, self.session.chat.acp.ended_turn(chat).map(|turn| (chat, turn)))
+    }
+
+    /// What tells of a turn that ended well and said `answer`: how that begins, else what it made. `at`
+    /// is its chat and its own id there.
+    pub(in crate::crew) fn answer_says(&self, name: &str, answer: &str, at: Option<(&str, &str)>) -> Says {
+        if let Some(says) = words::answer(name, answer) {
             return says;
         }
         let list = &self.crew_ui.made.list;
-        let Some(turn) = self.session.chat.acp.ended_turn(chat).filter(|turn| list.has_looked(chat, turn)) else {
-            return words::unknown(name);
-        };
-        let made = list.under((chat, turn), |_| false, &[], None);
-        crew_made::in_notice(name, &made).unwrap_or_else(|| words::silent(name))
+        let Some(at) = at.filter(|(chat, turn)| list.has_looked(chat, turn)) else { return words::unknown(name) };
+        crew_made::in_notice(name, &list.under(at, |_| false, &[], None)).unwrap_or_else(|| words::silent(name))
     }
 
     /// What the agent said last in the turn that ended in `chat`: after a tool or a thought begins a new

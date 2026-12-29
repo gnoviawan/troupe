@@ -6,7 +6,7 @@ use model::crew_groups::CrewGroupView;
 use model::crew_routines::Whose;
 use rune::{El, col, row, text};
 use theme::Tokens;
-use ui::overlay::{FieldMenu, Menu, MenuItem};
+use ui::overlay::{Menu, MenuItem};
 use ui::type_::sans;
 
 use super::whose::{self, Owner};
@@ -137,7 +137,8 @@ pub(crate) fn line(
     };
     let out = row().key("crew-routine-for").w_full().gap(6.0).items_center().flex_wrap();
     let groups = groups(s);
-    let everyones = matches!(s.crew.crew_page, CrewPage::Schedule | CrewPage::Today);
+    // Code's page stays behind a group's tab.
+    let everyones = matches!(s.crew.crew_page, CrewPage::Schedule | CrewPage::Today) && !s.routine_over_its_group();
     if !everyones || !draft.can_move() || s.crew.members.len() + groups.len() < 2 {
         let name = owner.name();
         return out.child(words(match from {

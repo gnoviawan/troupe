@@ -439,12 +439,12 @@ impl State {
     /// The `groups` scope: which groups work now.
     pub(crate) fn crew_rooms_activity(&mut self, value: &Value) {
         let rows = crew_rooms::parse_activity(value);
-        let written = rows.iter().filter(|row| row.last_at > 0);
         self.crew_ui.rooms.reads.told(value);
         self.crew_ui.rooms.looks.told(value);
-        self.crew_ui.rooms.last_at = written.map(|row| (row.group_id.clone(), row.last_at)).collect();
+        self.crew_ui.rooms.last_at = rows.iter().filter(|row| row.last_at > 0).map(|row| (row.group_id.clone(), row.last_at)).collect();
         self.crew_ui.rooms.running = rows.into_iter().map(|row| (row.group_id, row.running)).collect();
         self.hand_offs_changed(value);
+        self.group_runs_ended(value);
     }
 
     /// A frame of one group's conversation: its newest page, or with `delta` what changed.

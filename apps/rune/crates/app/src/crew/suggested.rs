@@ -128,10 +128,13 @@ impl State {
         self.session.chat.drawn.borrow().iter().any(|drawn| drawn == chat) || self.groups_on_screen().iter().any(of_group)
     }
 
-    /// Whether the routine that is open belongs to an answer on screen, so that it stays over it in
-    /// Code.
+    /// Whether the routine that is open belongs to an answer or to a group on screen, so that it stays
+    /// over it in Code.
     pub(super) fn routine_over_its_answer(&self) -> bool {
         let ui = &self.crew_ui.routines;
+        if self.routine_over_its_group() {
+            return true;
+        }
         let edited = ui.dialog.as_ref().and_then(|draft| draft.routine.as_deref());
         let open = edited.into_iter().chain(ui.panel.as_deref()).filter_map(|id| ui.list.get(id));
         open.filter_map(chat_of).any(|chat| self.answers_on_screen(chat))
@@ -228,8 +231,10 @@ fn card_row(s: &State, look: Look, kept: &Kept, row: &Row) -> El {
     let waits = row.waits();
     let routine = row.now.unwrap_or(row.was);
     let id = routine.id.clone();
+    // In a teammate's own chat, and beside one that is for the teammate alone.
+    let group = Owner::of(s, &routine.whose).and_then(Owner::group).map(|group| format!(" · for {}", group.name)).unwrap_or_default();
     let said = match row.now {
-        Some(routine) if waits => when_words(routine),
+        Some(routine) if waits => when_words(routine) + &group,
         Some(routine) => capital(&standing(s, routine)),
         None => s.crew_ui.routines.suggested.gone(&id),
     };

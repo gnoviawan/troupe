@@ -39,7 +39,12 @@ impl State {
     pub(super) fn say_group_archived(&mut self, id: &str) {
         let Some(group) = self.shown_group(id) else { return };
         let title = format!("{} is archived", group.name);
-        self.offer_group_undo(id, Change::Archived(false), &title, Some("Work under way still finishes, but nobody can pass it on."));
+        let more = match self.routines_that_wait(id) {
+            0 => "Work under way still finishes, but nobody can pass it on.",
+            1 => "Work under way still finishes, but nobody can pass it on. Its routine waits until you bring it back.",
+            _ => "Work under way still finishes, but nobody can pass it on. Its routines wait until you bring it back.",
+        };
+        self.offer_group_undo(id, Change::Archived(false), &title, Some(more));
     }
 
     /// Says what was done, unless nothing came of the press.

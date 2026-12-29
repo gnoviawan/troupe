@@ -272,6 +272,7 @@ impl State {
                 return;
             }
             Act::Runs(of) => return self.runs_read(&of, tag, result),
+            Act::Told { group, run } => return self.group_run_read(&group, &run, result),
             _ => {}
         }
         let ui = &mut self.crew_ui.routines;
@@ -341,7 +342,7 @@ impl State {
                 _ => self.routine_deleted(&id),
             },
             Act::Ask { by, whose } => self.asked(&by, whose, tag, result),
-            Act::List | Act::Refresh | Act::Runs(_) => {}
+            Act::List | Act::Refresh | Act::Runs(_) | Act::Told { .. } => {}
         }
     }
 

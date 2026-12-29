@@ -22,6 +22,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::made::Homes;
 use super::rooms::GroupRoom;
+use super::routines::posted;
 use super::talk::{self, Look, Said};
 use super::talk_seen::Marks;
 use crate::State;
@@ -243,7 +244,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     let new_at = s.crew_ui.rooms.reads.new_at(&group.id, &page.reading);
     for (n, item) in page.reading.items.iter().enumerate() {
         let (at, said, drawn) = match item {
-            Item::Message(message) => (message.at, None, written(&page, message)),
+            Item::Message(message) => (message.at, None, posted::marker(&page, message).unwrap_or_else(|| written(&page, message))),
             Item::Turn(turn) => {
                 let said = turn.said().or(room.room.writing(turn)).and(turn.finished_at.or(turn.started_at));
                 (turn.started_at.unwrap_or(turn.created_at), said, super::group_turn::view(&page, turn))
