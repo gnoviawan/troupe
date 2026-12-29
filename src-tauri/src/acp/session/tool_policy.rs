@@ -140,6 +140,17 @@ struct SeenCall {
     name: Option<String>,
     title: Option<String>,
     guard: crate::crew::approvals::GuardContext,
+    had_arguments: bool,
+}
+
+/// What a crew member's call is asked with.
+#[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub(crate) struct CrewArguments {
+    pub(crate) arguments: Option<serde_json::Value>,
+    /// The call had some, and the host does not have them any more. So nobody
+    /// can say what is in the request.
+    pub(crate) are_gone: bool,
 }
 
 struct CallArguments {
@@ -150,8 +161,11 @@ struct CallArguments {
 
 /// Calls whose arguments are kept.
 const MOST_ARGUMENTS: usize = 16;
-/// Text in the arguments of a call that is kept. Longer ones are files.
+/// Text in the arguments of a call that is kept.
 const MOST_ARGUMENT_TEXT: usize = 256 * 1024;
+/// The length to which each text of longer ones is cut, the first that is
+/// enough. Who gets it stands beside the long one, which is mostly a file.
+const CUT_TO: [usize; 4] = [64 * 1024, 16 * 1024, 4 * 1024, 1024];
 
 /// How much text `value` holds.
 fn text_in(value: &serde_json::Value) -> usize {
@@ -163,6 +177,35 @@ fn text_in(value: &serde_json::Value) -> usize {
         }
         _ => 1,
     }
+}
+
+fn has_nothing(arguments: &serde_json::Value) -> bool {
+    arguments.is_null() || arguments.as_object().is_some_and(serde_json::Map::is_empty)
+}
+
+/// `raw` with so much text as is kept. `None` when it cannot be cut to that.
+fn fitting(raw: &serde_json::Value) -> Option<serde_json::Value> {
+    if text_in(raw) <= MOST_ARGUMENT_TEXT { return Some(raw.clone()); }
+    CUT_TO.iter().filter_map(|longest| cut_texts(raw, *longest)).find(|cut| text_in(cut) <= MOST_ARGUMENT_TEXT)
+}
+
+/// `value` with no text over `longest` bytes. `None` when one of these holds
+/// JSON: who gets it may stand in there, and half of it cannot be read.
+fn cut_texts(value: &serde_json::Value, longest: usize) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    Some(match value {
+        Value::String(text) if text.len() > longest => {
+            if text.trim_start().starts_with(['{', '[']) { return None; }
+            let end = (0..=longest).rev().find(|end| text.is_char_boundary(*end));
+            Value::String(text[..end.unwrap_or(0)].to_string())
+        }
+        Value::Array(values) => Value::Array(values.iter().map(|value| cut_texts(value, longest)).collect::<Option<_>>()?),
+        Value::Object(map) => {
+            let fields = map.iter().map(|(key, value)| Some((key.clone(), cut_texts(value, longest)?)));
+            Value::Object(fields.collect::<Option<_>>()?)
+        }
+        _ => value.clone(),
+    })
 }
 
 impl ToolPolicies {
@@ -269,23 +312,33 @@ impl ToolPolicies {
             let earlier = std::mem::replace(&mut seen.guard, crate::crew::approvals::GuardContext::from_raw(raw));
             seen.guard.keep(&earlier);
         }
-        if let Some(raw) = raw { self.keep_arguments(session, id, raw); }
+        // Some agents begin or end a call with empty ones.
+        if let Some(raw) = raw.filter(|raw| !has_nothing(raw)) {
+            seen.had_arguments = true;
+            self.keep_arguments(session, id, raw);
+        }
     }
 
     /// An update has the arguments whole, not what is new in them.
     fn keep_arguments(&mut self, session: &str, id: &str, raw: &serde_json::Value) {
         self.crew_arguments.retain(|kept| kept.session != session || kept.call != id);
-        if text_in(raw) > MOST_ARGUMENT_TEXT { return; }
+        let Some(arguments) = fitting(raw) else { return };
         if self.crew_arguments.len() >= MOST_ARGUMENTS { self.crew_arguments.pop_front(); }
-        self.crew_arguments.push_back(CallArguments { session: session.to_string(), call: id.to_string(), arguments: raw.clone() });
+        self.crew_arguments.push_back(CallArguments { session: session.to_string(), call: id.to_string(), arguments });
     }
 
     /// What `call` is asked with: its own arguments, or those of the last
     /// update when the request has none.
-    pub(super) fn crew_arguments(&self, session: &str, call: &ToolCallUpdate) -> Option<serde_json::Value> {
+    pub(super) fn crew_arguments(&self, session: &str, call: &ToolCallUpdate) -> CrewArguments {
         let id = call.tool_call_id.0.as_ref();
+        let own = call.fields.raw_input.clone().filter(|raw| !has_nothing(raw));
         let kept = || self.crew_arguments.iter().find(|kept| kept.session == session && kept.call == id);
-        call.fields.raw_input.clone().or_else(|| kept().map(|kept| kept.arguments.clone()))
+        let arguments = own.or_else(|| kept().map(|kept| kept.arguments.clone()));
+        let seen = self.crew_calls.get(session).and_then(|calls| calls.get(id));
+        CrewArguments {
+            are_gone: arguments.is_none() && seen.is_some_and(|seen| seen.had_arguments),
+            arguments,
+        }
     }
 
     /// The files an update of a call that [`Self::note_crew_call`] knows names.

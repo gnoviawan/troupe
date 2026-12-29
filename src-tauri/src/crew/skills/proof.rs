@@ -16,6 +16,7 @@ use parking_lot::Mutex;
 use super::sentence::sentence_with;
 use super::words::{own_words, says_something, typed, CUT};
 use super::CrewStore;
+use crate::crew::draft::DraftText;
 use crate::crew::follow_up::{is_check, request_of};
 
 /// The messages of one turn.
@@ -299,9 +300,13 @@ impl CrewStore {
             let ids = request.map(|request| self.requests.looked_at_with(request));
             self.known.looks_again(chat, &ids.unwrap_or_default());
         } else {
-            let edit = request.and_then(|request| self.requests.edit_of(request));
-            let edit = edit.map(|edit| own_words(&edit));
-            self.known.begins(chat, goes_on, said.or(edit.as_deref()));
+            self.known.begins(chat, goes_on, said);
+            let edit = request.and_then(|request| Some((request, self.requests.edit_of(request)?)));
+            if let Some((request, edit)) = edit {
+                let draft = self.requests.take_draft(request);
+                let draft = draft.as_ref().map(DraftText::as_str);
+                self.known.edits(chat, &own_words(&edit), draft);
+            }
         }
         Answering {
             store: Arc::clone(self),

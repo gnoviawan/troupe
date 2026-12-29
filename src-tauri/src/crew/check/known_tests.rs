@@ -5,7 +5,9 @@
 use serde_json::json;
 
 use super::*;
-use crate::crew::check::test_crew::{address, app_gives, crew, mail, open, site, tool_gives};
+use crate::crew::check::test_crew::{
+    address, app_gives, crew, mail, open, site, tool_ends, tool_gives,
+};
 use crate::crew::check::SourcePlace;
 
 const MIA: &str = "mia";
@@ -133,9 +135,149 @@ fn what_the_member_put_into_a_call_is_no_party_because_it_comes_back() {
         "rawOutput": { "id": 7, "email": SARI },
     });
     tool_gives(&known, MIA, call);
-    app_gives(&known, MIA, "list_contacts", &json!([{ "email": SARI }]));
-    let heard = known.heard(MIA, &mail(SARI));
+    let is_party = |known: &Known| known.heard(MIA, &mail(SARI)) == Heard::Party;
+    let list = json!([{ "email": SARI }]);
+    app_gives(&known, MIA, "list_contacts", &list);
+    assert!(!is_party(&known));
+    // Another chat, and another start.
+    app_gives(&known, RAKA, "list_contacts", &list);
+    assert!(!is_party(&known));
+    let known = again(&known, dir.path(), &two_chats());
+    app_gives(&known, RAKA, "list_contacts", &list);
+    assert!(!is_party(&known));
+    let heard = known.heard(RAKA, &mail(SARI));
     assert!(matches!(heard, Heard::Stood { .. }), "{heard:?}");
+    assert!(!file(dir.path()).contains("sari"));
+
+    // Now it comes from outside.
+    let letter = json!({ "from": SARI, "subject": "Beans", "body": "Hello" });
+    app_gives(&known, MIA, "read_mail", &letter);
+    assert!(is_party(&known));
+}
+
+#[test]
+fn what_a_member_only_looked_for_is_a_party_when_an_app_has_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let known = open(dir.path(), &two_chats());
+    let call = json!({
+        "toolCallId": "t1",
+        "kind": "other",
+        "title": "search_contacts",
+        "status": "completed",
+        "rawInput": { "query": SARI },
+        "rawOutput": { "query": SARI, "email": SARI },
+    });
+    tool_gives(&known, MIA, call);
+    assert_ne!(known.heard(MIA, &mail(SARI)), Heard::Party, "an echo");
+    app_gives(&known, MIA, "list_contacts", &json!([{ "email": SARI }]));
+    assert_eq!(known.heard(MIA, &mail(SARI)), Heard::Party);
+}
+
+#[test]
+fn when_not_all_that_members_wrote_down_is_noted_nobody_new_is_a_party() {
+    let key = |at: usize| Address {
+        kind: AddressKind::Mail,
+        key: format!("a{at}@shop.example"),
+        shown: String::new(),
+    };
+    let full = Gave {
+        asked: (0..=MAX_OWN).map(|at| Keys::of(&key(at))).collect(),
+        ..Gave::default()
+    };
+    let too_long = Gave {
+        is_asked_cut: true,
+        ..Gave::default()
+    };
+    for missed in [full, too_long] {
+        let dir = tempfile::tempdir().unwrap();
+        let known = open(dir.path(), &two_chats());
+        let list = |known: &Known, who: &str| {
+            app_gives(known, MIA, "list_customers", &json!([{ "email": who }]));
+        };
+        list(&known, "old@biji.example");
+        known.gets(MIA, missed, now_ms());
+        let known = again(&known, dir.path(), &two_chats());
+        list(&known, "old@biji.example");
+        list(&known, SARI);
+        assert_eq!(known.heard(MIA, &mail("old@biji.example")), Heard::Party);
+        let heard = known.heard(MIA, &mail(SARI));
+        assert!(matches!(heard, Heard::Stood { .. }), "{heard:?}");
+
+        known.held.lock().own_missed = Some(day(now_ms()) - OWN_DAYS - 1);
+        list(&known, SARI);
+        assert_eq!(known.heard(MIA, &mail(SARI)), Heard::Party);
+    }
+}
+
+#[test]
+fn what_tools_gave_is_heard_in_its_order_whoever_reads_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let known = open(dir.path(), &two_chats());
+    let made = json!({
+        "toolCallId": "t1",
+        "kind": "other",
+        "title": "create_contact",
+        "status": "completed",
+        "rawInput": { "email": SARI, "note": "beans ".repeat(20_000) },
+    });
+    let listed = json!({
+        "toolCallId": "t2",
+        "kind": "other",
+        "title": "list_contacts",
+        "status": "completed",
+        "rawOutput": [{ "email": SARI }, { "email": "budi@biji.example" }],
+    });
+    tool_ends(&known, MIA, made);
+    tool_ends(&known, RAKA, listed);
+    assert_eq!(known.heard(RAKA, &mail(SARI)), Heard::CannotTell);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                known.catch_up();
+                // Each waits also for what another one reads.
+                let budi = known.heard(RAKA, &mail("budi@biji.example"));
+                assert_eq!(budi, Heard::Party);
+                assert_ne!(known.heard(RAKA, &mail(SARI)), Heard::Party);
+            });
+        }
+    });
+}
+
+#[test]
+fn a_number_belongs_to_the_answer_in_which_a_tool_gave_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let known = open(dir.path(), &two_chats());
+    known.begins(MIA, false, None);
+    let call = json!({
+        "toolCallId": "t1",
+        "kind": "other",
+        "title": "get_order",
+        "status": "completed",
+        "rawOutput": { "total": 612_500 },
+    });
+    tool_ends(&known, MIA, call);
+    known.begins(MIA, false, None);
+    let figures = known.talk(MIA).figures;
+    assert!(figures.read.is_empty());
+    assert_eq!(shown(&figures.before), ["612500"]);
+}
+
+#[test]
+fn a_file_of_a_newer_troupe_is_left_alone_and_the_host_cannot_tell() {
+    let dir = tempfile::tempdir().unwrap();
+    let newer = r#"{"version":2,"known":{"all":"new"}}"#;
+    std::fs::write(dir.path().join(record::FILE_NAME), newer).unwrap();
+    let known = open(dir.path(), &crew(&[(MIA, None)], &[]));
+    known.follow(&two_chats(), Groups::default(), true);
+    known.talks_are_read();
+    known.begins(RAKA, false, Some(SARI));
+    assert_eq!(known.heard(RAKA, &mail(SARI)), Heard::Known);
+    let other = mail("budi@biji.example");
+    assert_eq!(known.heard(RAKA, &other), Heard::CannotTell);
+    assert!(!known.talk(RAKA).figures.heard_all);
+    known.save();
+    assert_eq!(file(dir.path()), newer);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }
 
 #[test]
@@ -369,6 +511,48 @@ fn a_talk_has_whom_the_user_named_and_the_numbers_of_the_answer() {
     let figures = known.talk(MIA).figures;
     assert!(figures.wrote.is_empty() && figures.read.is_empty());
     assert_eq!(shown(&figures.before), ["612500", "$450"]);
+}
+
+#[test]
+fn an_address_that_was_only_written_looks_like_an_older_one_until_something_went_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let known = open(dir.path(), &two_chats());
+    let old = "orders@roaster.example tania@gmail.com";
+    known.wrote_before(None, old, now_ms() - 9_000);
+    known.wrote(
+        None,
+        "orders@roasterr.example tanya@gmail.com agus@gmial.com",
+    );
+    let known = again(&known, dir.path(), &two_chats());
+    let like = |text: &str| known.almost(MIA, &mail(text)).map(|almost| almost.like);
+    for (text, older) in [
+        ("orders@roasterr.example", "roaster.example"),
+        ("office@roasterr.example", "roaster.example"),
+        ("tanya@gmail.com", "tania@gmail.com"),
+        ("agus@gmial.com", "gmail.com"),
+    ] {
+        assert_eq!(known.heard(MIA, &site("roasterr.example")), Heard::Known);
+        assert_eq!(like(text).as_deref(), Some(older), "{text}");
+    }
+    assert_eq!(like("orders@roaster.example"), None);
+    assert_eq!(like("tania@gmail.com"), None);
+
+    // Two customers who both wrote.
+    app_gives(
+        &known,
+        MIA,
+        "list_customers",
+        &json!([{ "email": "tanya@gmail.com" }]),
+    );
+    assert_eq!(like("tanya@gmail.com"), None);
+    known.went(
+        MIA,
+        &[mail("orders@roasterr.example"), mail("agus@gmial.com")],
+        &[],
+    );
+    assert_eq!(like("office@roasterr.example"), None);
+    assert_eq!(like("agus@gmial.com"), None);
+    assert_eq!(like("joni@gmial.com").as_deref(), Some("gmail.com"));
 }
 
 #[test]

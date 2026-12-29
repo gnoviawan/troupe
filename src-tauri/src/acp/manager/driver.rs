@@ -892,9 +892,12 @@ pub(super) async fn drive_connection(
                 // Before anybody is told of it. The host's own tools send
                 // nothing to anybody.
                 if let Some(store) = crew.as_ref().filter(|_| crew_request.member_id.is_some() && !guard_context.own_tool) {
-                    let arguments = perm_state.lock().crew_arguments(session_id.0.as_ref(), &tool_call);
-                    crew_request.found = store.look_into(&crew_request, arguments.as_ref());
-                    guard_context.looks_wrong = crew_request.found.needs_screen();
+                    let asked = perm_state.lock().crew_arguments(session_id.0.as_ref(), &tool_call);
+                    crew_request.found = store.look_into(&crew_request, asked.arguments.as_ref());
+                    if asked.are_gone {
+                        log::warn!("[crew-approvals] the arguments of a call are gone, so it asks without a look into them");
+                    }
+                    guard_context.looks_wrong = asked.are_gone || crew_request.found.needs_screen();
                 }
                 // Crew policy is authoritative: a guard refusal must not fall
                 // through to a profile's broader auto-approval policy.

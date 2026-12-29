@@ -5,7 +5,10 @@ use agent_client_protocol::schema::v1::{
 };
 use serde_json::json;
 
-use super::{claude_tool_name, ToolAllowlist, ToolPolicies, MOST_ARGUMENTS, MOST_ARGUMENT_TEXT};
+use super::{
+    claude_tool_name, CrewArguments, ToolAllowlist, ToolPolicies, CUT_TO, MOST_ARGUMENTS,
+    MOST_ARGUMENT_TEXT,
+};
 
 fn tool_call(id: &str, kind: Option<&str>, paths: &[&Path]) -> ToolCallUpdate {
     let mut value = json!({ "toolCallId": id });
@@ -528,20 +531,56 @@ fn a_request_without_arguments_has_those_of_the_last_update() {
     note("send", json!({"to": "ra"}));
     note("send", json!({"to": "rani@shop.example"}));
     note("other", json!({"to": "sari@shop.example"}));
-    note("long", json!({"text": "a".repeat(MOST_ARGUMENT_TEXT + 1)}));
     let bare = tool_call("send", None, &[]);
-    let rani = Some(json!({"to": "rani@shop.example"}));
-    assert_eq!(policies.crew_arguments("chat", &bare), rani);
-    assert_eq!(policies.crew_arguments("elsewhere", &bare), None);
-    assert_eq!(policies.crew_arguments("chat", &tool_call("long", None, &[])), None);
+    let has = |arguments: serde_json::Value| CrewArguments { arguments: Some(arguments), are_gone: false };
+    let rani = json!({"to": "rani@shop.example"});
+    assert_eq!(policies.crew_arguments("chat", &bare), has(rani.clone()));
+    assert_eq!(policies.crew_arguments("elsewhere", &bare), CrewArguments::default());
     let mut own = bare.clone();
     own.fields.raw_input = Some(json!({"to": "tia@shop.example"}));
-    assert_eq!(policies.crew_arguments("chat", &own), own.fields.raw_input);
+    assert_eq!(policies.crew_arguments("chat", &own), has(json!({"to": "tia@shop.example"})));
+    // Empty ones hide nothing, in the request or in a later update.
+    policies.note_crew_call("chat", "send", None, None, None, Some(&json!({})));
+    own.fields.raw_input = Some(json!({}));
+    assert_eq!(policies.crew_arguments("chat", &own), has(rani));
+}
 
+#[test]
+fn long_arguments_are_cut_and_who_gets_it_stays() {
+    let mut policies = ToolPolicies::default();
+    let mut asked = |arguments: serde_json::Value| {
+        policies.note_crew_call("chat", "send", None, None, None, Some(&arguments));
+        policies.crew_arguments("chat", &tool_call("send", None, &[]))
+    };
+    let picture = "é".repeat(MOST_ARGUMENT_TEXT);
+    let asked_with = asked(json!({"picture": picture, "to": ["rani@shop.example"], "count": 2})).arguments.unwrap();
+    assert_eq!(asked_with["to"], json!(["rani@shop.example"]));
+    assert_eq!(asked_with["count"], 2);
+    assert_eq!(asked_with["picture"].as_str().unwrap().len(), CUT_TO[0]);
+    // Many long ones, each cut to less.
+    let many = asked(json!({"texts": vec!["a".repeat(20_000); 40], "to": "rani@shop.example"}));
+    assert_eq!(many.arguments.unwrap()["to"], "rani@shop.example");
+
+    let gone = CrewArguments { arguments: None, are_gone: true };
+    let packed = format!("{{\"text\": \"{}\", \"to\": \"rani@shop.example\"}}", "a".repeat(MOST_ARGUMENT_TEXT));
+    assert_eq!(asked(json!({ "arguments": packed })), gone);
+    assert_eq!(asked(json!(vec!["ab"; MOST_ARGUMENT_TEXT])), gone);
+}
+
+#[test]
+fn arguments_that_the_host_had_and_lost_are_told_from_none() {
+    let mut policies = ToolPolicies::default();
+    let mut note = |id: &str, raw: serde_json::Value| {
+        policies.note_crew_call("chat", id, None, None, None, Some(&raw));
+    };
+    note("send", json!({"to": "rani@shop.example"}));
+    note("empty", json!({}));
     for at in 0..MOST_ARGUMENTS {
-        policies.note_crew_call("chat", &format!("new-{at}"), None, None, None, Some(&json!({})));
+        note(&format!("new-{at}"), json!({"to": "sari@shop.example"}));
     }
-    assert_eq!(policies.crew_arguments("chat", &bare), None);
+    let asked = |policies: &ToolPolicies, id: &str| policies.crew_arguments("chat", &tool_call(id, None, &[]));
+    assert!(asked(&policies, "send").are_gone);
+    assert_eq!(asked(&policies, "empty"), CrewArguments::default());
     policies.forget("chat");
-    assert_eq!(policies.crew_arguments("chat", &tool_call("new-15", None, &[])), None);
+    assert_eq!(asked(&policies, "new-15"), CrewArguments::default());
 }

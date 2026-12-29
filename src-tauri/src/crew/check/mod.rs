@@ -48,15 +48,18 @@
 //!   struct Known            one for the crew, a field of `CrewStore`
 //!   fn Known::heard(&self, chat: &str, address: &Address) -> Heard
 //!   fn Known::almost(&self, chat: &str, address: &Address) -> Option<Almost>
-//!       `Sites::almost`, with `may_name` as the place of `chat` has it.
+//!       `Sites::almost`, with `may_name` as the place of `chat` has it. Also
+//!       of one that is known, until something went there.
+//!   fn Known::catch_up(&self)
+//!       Reads what tools gave until now. A request is looked into after that.
 //!   fn Known::talk(&self, chat: &str) -> Talk
 //!   fn Known::asks_for(&self, chat: &str, to: &[Address])
 //!       A request of the running answer goes to these, so they are no longer
 //!       in `Talk::named`. Whatever the user answers to it.
 //!   fn Known::went(&self, chat: &str, addresses: &[Address], sources: &[Source])
-//!       A request was let through. `addresses` is all that was in it, and
-//!       `sources` where those came from that were shown as new. That is one
-//!       yes for each source.
+//!       A request was let through. `addresses` is all that it went to or that
+//!       a line of it named, and `sources` where those came from that were
+//!       shown as new. That is one yes for each source.
 //!   fn CrewStore::known_addresses(&self, query: &str, after: Option<&str>)
 //!   fn CrewStore::forget_address(&self, address: &str, undone: bool)
 //!       The list in the settings.
@@ -155,7 +158,8 @@ struct Parts {
 #[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 struct Link {
-    /// Where it goes: a site, or the phone number of a "wa.me" link.
+    /// Where it goes: a site, the phone number of a "wa.me" link, or the mail
+    /// address that answers go to.
     goes_to: Address,
     /// `goes_to` is a short link (`alike::is_short_link`).
     is_short: bool,
@@ -415,7 +419,9 @@ pub struct Found {
 /// What a yes to a request makes known.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct Taught {
-    /// All that was in it.
+    /// Who got it, the accounts, where its links go, and what was shown as
+    /// almost a known one. What only stood in the words is not here: nobody was
+    /// told of it.
     addresses: Vec<Address>,
     /// Where those came from that were shown as new.
     sources: Vec<Source>,

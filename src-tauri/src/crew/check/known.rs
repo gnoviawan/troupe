@@ -4,9 +4,9 @@
 //!
 //! An address is learned at these doors:
 //!
-//! - the user writes: [`Known::begins`] and [`Known::adds`] for the running
-//!   answer of a chat, [`Known::wrote`] for a role, a routine or a line of a
-//!   skill, [`Known::wrote_before`] for a saved talk;
+//! - the user writes: [`Known::begins`], [`Known::adds`] and [`Known::edits`]
+//!   for the running answer of a chat, [`Known::wrote`] for a role, a routine or
+//!   a line of a skill, [`Known::wrote_before`] for a saved talk;
 //! - a request is let through: [`Known::went`];
 //! - a tool answers: [`Known::hears`], see [`super::heard`].
 //!
@@ -20,10 +20,14 @@
 //! that only keeps a request quiet. Its name is another matter
 //! ([`Known::almost`]), and it goes with its group.
 //!
+//! Not a party is what a member put into a call itself, in whatever chat, and
+//! got back from an app: that did not come from outside.
+//!
 //! Locks: `held` is never locked while something is written to the disk or a
-//! text is read, and nothing else is locked under it. So a request never waits.
+//! text is read, and nothing else is locked under it. So a request waits only
+//! for what tools gave before it ([`hearing`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -32,18 +36,20 @@ use parking_lot::Mutex;
 use super::alike::{self, Sites};
 use super::heard::{Calls, Gave};
 use super::words::heard_in;
-use super::{Address, AddressKind, Almost, Amount, Heard, Likeness, Source, Talk};
+use super::{Address, AddressKind, Almost, Amount, Heard, Source, Talk};
 use crate::crew::model::CrewState;
 use crate::crew::place::Place;
 use crate::crew::private::Groups;
 use crate::crew::secrets::contains_secret;
 use crate::crew::store::now_ms;
-use crate::web::sink::AcpEvent;
 
+mod hearing;
+mod like;
 mod list;
 mod record;
 mod table;
 mod talk;
+use hearing::Hearing;
 use list::Gone;
 use record::{Entry, How, Saved, Text, Yes};
 pub(super) use table::Keys;
@@ -57,6 +63,10 @@ pub(super) const KEEP_MS: u64 = 365 * DAY_MS;
 const MAX_KNOWN: usize = 5_000;
 const PARTY_DAYS: u64 = 30;
 const MAX_PARTIES: usize = 20_000;
+/// So long a member's own address counts as its own, and is no party because an
+/// app gives it.
+const OWN_DAYS: u64 = 180;
+const MAX_OWN: usize = 20_000;
 const MAX_YESES: usize = 5_000;
 /// After as many, a new address of the source is not strange for being new.
 const YESES_TO_QUIET: u32 = 2;
@@ -78,6 +88,7 @@ pub(in crate::crew) struct Known {
     /// One save at a time, so that an older one never lands last.
     saving: Mutex<()>,
     calls: Calls,
+    hearing: Hearing,
     held: Mutex<Held>,
 }
 
@@ -85,10 +96,16 @@ struct Held {
     known: Table<Entry>,
     /// The mail addresses and sites of `known`.
     sites: Sites,
-    /// Those by their site.
-    by_site: HashMap<String, HashSet<u64>>,
+    /// Those by their site, the one that is known for the longest time first.
+    by_site: HashMap<String, BTreeSet<(u64, u64)>>,
+    /// How many of a site something went to. The others the user only wrote.
+    went_to: HashMap<String, usize>,
     /// With the day each was last heard.
     parties: Table<u64>,
+    /// What members put into calls themselves, with the day each was last heard.
+    own: Table<u64>,
+    /// The last day on which some of that could not be noted.
+    own_missed: Option<u64>,
     yeses: Vec<Yes>,
     talks_read: bool,
     /// Taken out of the list before all saved talks were read, which would
@@ -96,6 +113,8 @@ struct Held {
     kept_out: Table<()>,
     /// Taken out a moment ago, so they can go back. In memory only.
     gone: Vec<Gone>,
+    /// What was learned is in a file that cannot be read.
+    lacks_file: bool,
     /// Every chat of the record.
     chats: HashMap<String, Chat>,
     /// Every group of it.
@@ -111,9 +130,6 @@ struct Chat {
     /// All that its tools gave was heard and is still here.
     is_whole: bool,
     stood: Table<Stood>,
-    /// What the member put into a call itself. That it comes back from there
-    /// does not make it a party.
-    own: HashSet<u64>,
     talk: ChatTalk,
     /// What the member was asked to look at again: `Again::ids`.
     looked_at: HashSet<u64>,
@@ -201,11 +217,15 @@ impl Known {
             known: Table::default(),
             sites: Sites::default(),
             by_site: HashMap::new(),
+            went_to: HashMap::new(),
             parties: Table::default(),
+            own: Table::default(),
+            own_missed: saved.own_missed,
             yeses: saved.yeses,
             talks_read: saved.talks_read,
             kept_out: Table::default(),
             gone: Vec::new(),
+            lacks_file: stays,
             chats: HashMap::new(),
             groups: HashSet::new(),
             who_tells: groups.clone(),
@@ -220,6 +240,9 @@ impl Known {
         for row in saved.kept_out {
             held.kept_out.put(row);
         }
+        for row in saved.own {
+            held.own.put(row);
+        }
         held.follow_chats(crew);
         for chat in held.chats.values_mut() {
             chat.is_whole = false;
@@ -233,6 +256,7 @@ impl Known {
             unsaved: AtomicBool::new(forgets),
             saving: Mutex::new(()),
             calls: Calls::default(),
+            hearing: Hearing::default(),
             held: Mutex::new(held),
         }
     }
@@ -259,6 +283,8 @@ impl Known {
     /// wrote `said` for it, or nobody did.
     pub(in crate::crew) fn begins(&self, chat: &str, goes_on: bool, said: Option<&str>) {
         if !goes_on {
+            // What tools gave belongs to the answer before.
+            self.catch_up();
             if let Some(chat) = self.held.lock().chats.get_mut(chat) {
                 chat.talk.begins();
             }
@@ -270,7 +296,22 @@ impl Known {
 
     /// The user wrote `words` for the running answer.
     pub(in crate::crew) fn adds(&self, chat: &str, words: &str) {
-        let words = Words::of(words);
+        self.adds_all(chat, Words::of(words));
+    }
+
+    /// The user sent `edit` instead of the member's `draft`, `None` when that is
+    /// not known any more. Who stood in the draft is as new as before: to leave
+    /// an address in it is not to write it.
+    pub(in crate::crew) fn edits(&self, chat: &str, edit: &str, draft: Option<&str>) {
+        let mut words = Words::of(edit);
+        let old = Words::of(draft.unwrap_or(edit)).addresses;
+        let old: HashSet<u64> = old.iter().map(|old| old.keys.number).collect();
+        let is_new = |new: &New| !old.contains(&new.keys.number);
+        words.addresses.retain(is_new);
+        self.adds_all(chat, words);
+    }
+
+    fn adds_all(&self, chat: &str, words: Words) {
         let mut held = self.held.lock();
         let Some(its) = held.chats.get_mut(chat) else {
             return;
@@ -307,19 +348,7 @@ impl Known {
         self.unsaved.store(true, Ordering::Release);
     }
 
-    /// Hears `event` of `chat`. Asks `is_members` only about a tool's.
-    pub(in crate::crew) fn hears(
-        &self,
-        chat: &str,
-        event: &AcpEvent,
-        is_members: impl FnOnce() -> bool,
-    ) {
-        if let Some(call) = self.calls.follow(chat, event, is_members) {
-            self.gets(chat, call.read(), now_ms());
-        }
-    }
-
-    fn gets(&self, chat: &str, gave: Gave, now: u64) {
+    fn gets(&self, chat: &str, mut gave: Gave, now: u64) {
         let mut held = self.held.lock();
         let held = &mut *held;
         let Some(chat) = held.chats.get_mut(chat) else {
@@ -327,22 +356,7 @@ impl Known {
         };
         held.clock += 1;
         chat.heard_at = held.clock;
-        for keys in gave.asked {
-            let is_heard = held.known.get(&keys).is_some() || held.parties.get(&keys).is_some();
-            if !is_heard && chat.own.len() < MAX_STOOD {
-                chat.own.insert(keys.number);
-            }
-        }
-        let today = day(now);
-        for keys in gave.people {
-            let is_news = held.parties.get(&keys) != Some(&today);
-            if is_news && !chat.own.contains(&keys.number) {
-                held.parties.take(&keys);
-                held.parties.put(Row { keys, value: today });
-                self.unsaved.store(true, Ordering::Release);
-            }
-        }
-        for (keys, source) in gave.stood {
+        for (keys, source) in std::mem::take(&mut gave.stood) {
             let before = chat.stood.get(&keys).map(|stood| stood.source);
             let source = before.map_or(source, |before| before.better(source));
             let at = held.clock;
@@ -357,10 +371,13 @@ impl Known {
             }
             chat.is_whole = false;
         }
-        chat.talk.tool_gave(gave.amounts);
+        chat.talk.tool_gave(std::mem::take(&mut gave.amounts));
         if gave.is_cut {
             chat.is_whole = false;
             chat.talk.missed_some();
+        }
+        if held.meets(gave, day(now)) {
+            self.unsaved.store(true, Ordering::Release);
         }
         if held.parties.len() > MAX_PARTIES {
             held.drop_old_parties(now);
@@ -387,7 +404,7 @@ impl Known {
                 is_quiet: held.is_quiet(stood.source),
             };
         }
-        if held.talks_read && chat.is_some_and(|chat| chat.is_whole) {
+        if held.knows_all() && chat.is_some_and(|chat| chat.is_whole) {
             Heard::Nowhere
         } else {
             Heard::CannotTell
@@ -395,10 +412,11 @@ impl Known {
     }
 
     /// What `address` looks like and is not, and whether that may be named in
-    /// `chat`.
+    /// `chat`. Also of one that the user wrote: maybe to say that it is wrong.
+    /// `None` once something went there.
     pub(super) fn almost(&self, chat: &str, address: &Address) -> Option<Almost> {
         let held = self.held.lock();
-        let almost = held.sites.almost(address)?;
+        let almost = held.almost(address)?;
         let may_name = almost.is_public || held.may_name(chat, &almost);
         Some(Almost { may_name, ..almost })
     }
@@ -407,7 +425,7 @@ impl Known {
         let held = self.held.lock();
         let chat = held.chats.get(chat);
         chat.map_or_else(Talk::default, |chat| {
-            chat.talk.now(chat.is_whole && held.talks_read)
+            chat.talk.now(chat.is_whole && held.knows_all())
         })
     }
 
@@ -430,8 +448,9 @@ impl Known {
         }
     }
 
-    /// A request of `chat` was let through. `addresses` is all that was in it,
-    /// and `sources` where those came from that were shown as new.
+    /// A request of `chat` was let through. `addresses` is all that it went to
+    /// or that a line of it named, and `sources` where those came from that were
+    /// shown as new.
     pub(super) fn went(&self, chat: &str, addresses: &[Address], sources: &[Source]) {
         let now = now_ms();
         let mut held = self.held.lock();
@@ -472,6 +491,7 @@ impl Known {
 
     /// Saves what changed. What cannot be saved stays for the next try.
     pub(in crate::crew) fn save(&self) {
+        self.catch_up();
         if !self.is_unsaved() {
             return;
         }
@@ -494,11 +514,19 @@ impl Held {
         if let Some(address) = row.value.address() {
             self.sites.add(&address);
             if let Some(site) = site_of(&address) {
+                if row.value.how == How::Went {
+                    *self.went_to.entry(site.clone()).or_default() += 1;
+                }
                 let its = self.by_site.entry(site).or_default();
-                its.insert(row.keys.number);
+                its.insert((row.value.since, row.keys.number));
             }
         }
         self.known.put(row);
+    }
+
+    /// Nothing that was learned is missing.
+    fn knows_all(&self) -> bool {
+        self.talks_read && !self.lacks_file
     }
 
     fn take(&mut self, keys: &Keys) -> Option<Row<Entry>> {
@@ -521,8 +549,16 @@ impl Held {
         let Some(site) = site_of(&address) else {
             return;
         };
+        if row.value.how == How::Went {
+            if let Some(times) = self.went_to.get_mut(&site) {
+                *times -= 1;
+                if *times == 0 {
+                    self.went_to.remove(&site);
+                }
+            }
+        }
         if let Some(its) = self.by_site.get_mut(&site) {
-            its.remove(&row.keys.number);
+            its.remove(&(row.value.since, row.keys.number));
             if its.is_empty() {
                 self.by_site.remove(&site);
             }
@@ -554,6 +590,7 @@ impl Held {
                 text,
                 how,
                 at,
+                since: at,
                 only_in,
                 stays_here,
             },
@@ -581,30 +618,6 @@ impl Held {
     fn is_quiet(&self, source: Source) -> bool {
         let mut yeses = self.yeses.iter();
         yeses.any(|yes| yes.source == source && yes.count >= YESES_TO_QUIET)
-    }
-
-    /// Whether somebody may be told in `chat` that the user knows what `almost`
-    /// is like: one of the addresses that make it known is from elsewhere than
-    /// from another group that keeps to itself.
-    fn may_name(&self, chat: &str, almost: &Almost) -> bool {
-        let Some(chat) = self.chats.get(chat) else {
-            return false;
-        };
-        let may_tell = |entry: &Entry| {
-            let mut groups = entry.only_in.iter().map(std::slice::from_ref);
-            entry.only_in.is_empty() || groups.any(|id| self.who_tells.may_tell(id, &chat.place))
-        };
-        if almost.likeness == Likeness::Name {
-            let mail = Address {
-                kind: AddressKind::Mail,
-                key: almost.like.clone(),
-                shown: almost.like.clone(),
-            };
-            return self.known.get(&Keys::of(&mail)).is_some_and(may_tell);
-        }
-        let its = self.by_site.get(&almost.like).into_iter().flatten();
-        its.filter_map(|number| self.known.row(*number))
-            .any(may_tell)
     }
 
     /// Chats that are new here were heard from their beginning.
@@ -673,6 +686,7 @@ impl Held {
         self.drop_old_known(now);
         self.drop_old_parties(now);
         self.drop_gone(now);
+        self.drop_old_own(day(now));
         let since = now.saturating_sub(KEEP_MS);
         self.yeses.retain(|yes| yes.at >= since);
         if self.yeses.len() > MAX_YESES {
@@ -714,6 +728,8 @@ impl Held {
             talks_read: self.talks_read,
             known: known.cloned().collect(),
             parties: self.parties.rows().cloned().collect(),
+            own: self.own.rows().cloned().collect(),
+            own_missed: self.own_missed,
             yeses: self.yeses.clone(),
             kept_out: self.kept_out.rows().cloned().collect(),
             ..Saved::default()

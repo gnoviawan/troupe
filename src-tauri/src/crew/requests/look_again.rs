@@ -150,6 +150,13 @@ impl Ledger {
 }
 
 impl RequestStore {
+    /// Whether what `entry` had queued is queued still, and not something newer.
+    pub(in crate::crew) fn is_still_queued(&self, entry: &ApprovalRequest) -> bool {
+        let is_queued =
+            |r: &ApprovalRequest| r.is_same_follow_up(entry) && r.edit_deadline().is_some();
+        self.ledger.lock().requests.iter().any(is_queued)
+    }
+
     /// The user wants the member to look again at what is strange in the
     /// waiting request `id`. For one that was answered so already, nothing is
     /// left, unless its chat could not be asked: then it is asked again.
