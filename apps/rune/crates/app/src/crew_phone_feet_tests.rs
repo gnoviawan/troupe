@@ -49,3 +49,60 @@ fn about_a_group_is_as_large_as_about_a_teammate() {
         }
     }
 }
+
+/// "Create group" lay 310 px under the edge of the sheet, and there was no cross.
+#[test]
+fn a_form_on_a_phone_keeps_its_button_in_sight() {
+    let forms: [(Scene, &str, &str); 5] = [
+        (crew::group_new_scene, "crew-group-form", "crew-group-create"),
+        (crew::group_new_early_scene, "crew-group-form", "crew-group-create"),
+        (crew::group_new_many_scene, "crew-group-form", "crew-group-create"),
+        (crew::group_new_at_once_scene, "crew-group-form", "crew-group-create"),
+        (crew::ideas_edit_scene, "crew-idea-edit", "crew-idea-edit-start"),
+    ];
+    for size in PHONES {
+        for (open, form, main) in forms {
+            let mut rt = settled(open, size);
+            let (body, main_at) = (rect(&rt, &format!("{form}-body")), rect(&rt, main));
+            assert!((main_at[2] - (size.0 - 56.0)).abs() < 1.0 && main_at[3] >= 44.0, "{size:?}: {main} fills the foot: {main_at:?}");
+            assert!(body[1] + body[3] <= main_at[1] && main_at[1] + main_at[3] <= size.1, "{size:?}: {body:?} over {main_at:?}");
+            // Nothing typed yet, or typed and then thrown away: the cross is the way out.
+            tap_settled(&mut rt, "header/close");
+            if present(&rt, "crew-group-throw-away-dialog") {
+                update(&mut rt, State::close_new_group);
+            }
+            assert!(!present(&rt, &format!("{form}-sheet")), "{size:?}: {form}");
+        }
+        let rt = settled(crew::group_new_early_scene, size);
+        let (why, create) = (rect(&rt, "crew-group-error"), rect(&rt, "crew-group-create"));
+        assert!(why[1] + why[3] <= create[1] && why[1] >= rect(&rt, "crew-group-form-foot")[1], "{size:?}: {why:?} over {create:?}");
+    }
+    let rt = settled(crew::group_new_scene, DESKTOP);
+    assert!(present(&rt, "crew-group-cancel") && !present(&rt, "crew-group-form-foot"), "a desktop keeps its dialog");
+}
+
+/// The keyboard covers the lower part of the window, and nothing in the sheet may stay under it.
+#[test]
+fn over_a_keyboard_the_button_and_the_field_in_use_are_seen() {
+    let fields: [(Scene, &str, &str); 3] = [
+        (crew::group_new_scene, "crew-group-name", "crew-group-create"),
+        (crew::group_new_many_scene, "crew-group-find", "crew-group-create"),
+        (crew::ideas_edit_scene, "crew-idea-edit-field", "crew-idea-edit-start"),
+    ];
+    for (size, keyboard) in [(PHONES[0], 336.0), (PHONES[1], 253.0)] {
+        for (open, field, main) in fields {
+            let mut rt = settled(open, size);
+            let before = rect(&rt, main);
+            tap_settled(&mut rt, field);
+            rt.set_keyboard_inset(keyboard);
+            update(&mut rt, |_| {});
+            let free = size.1 - keyboard;
+            let (at, main_at) = (rect(&rt, field), rect(&rt, main));
+            assert!(main_at[1] + main_at[3] <= free && main_at[1] >= free - 80.0, "{size:?}: {main} at {main_at:?}, {free} are free");
+            assert!(at[1] >= 0.0 && at[1] + at[3].min(44.0) <= main_at[1], "{size:?}: {field} at {at:?} over {main_at:?}");
+            rt.set_keyboard_inset(0.0);
+            update(&mut rt, |_| {});
+            assert_eq!(rect(&rt, main), before, "{size:?}: and back down");
+        }
+    }
+}

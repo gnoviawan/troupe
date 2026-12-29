@@ -1,15 +1,17 @@
-//! The new group form (mockup 20): a centred dialog on a desktop window, a sheet on a phone.
+//! The new group form (mockup 20): a centred dialog on a desktop window. On a phone a sheet, whose
+//! Create group stays under the form and whose ✕ is the way out.
 
 use model::crew::CrewMemberView;
 use model::crew_groups::{MAX_NAME_CHARS, MIN_HOPS};
 use rune::{El, TextEdit, col, row, text};
 use theme::Tokens;
-use ui::overlay::{Dialog, FieldMenu, MobileSheet};
+use ui::overlay::{Dialog, FieldMenu};
 use ui::ThinBar as _;
 use ui::settings::card;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input, Switch, SwitchSize};
 
+use super::form_rows::phone_form;
 use super::group_parts::{
     ACTS, ACTS_NOTE, ANSWERS, ANSWERS_NOTE, Answerers, HOPS, HOPS_NOTE, at_once, before_acting, hop_labels, new_group_notes,
     setting, under_words,
@@ -43,34 +45,20 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
     let c = &t.colors;
     let touch = phone.is_some();
     let mut body = vec![name_field(t, draft, touch), who_field(s, t, draft, touch), rules(s, t, draft, touch, menus)];
-    if let Some(why) = &draft.error {
-        body.push(
-            text(why.clone())
-                .key("crew-group-error")
-                .role("alert")
-                .font(sans(if touch { 15.0 } else { 12.0 }, 400.0, 18.0))
-                .color(c.destructive)
-                .wrap(),
-        );
-    }
+    let error = draft.error.clone().map(|why| {
+        text(why)
+            .key("crew-group-error")
+            .role("alert")
+            .font(sans(if touch { 15.0 } else { 12.0 }, 400.0, 18.0))
+            .color(c.destructive)
+            .wrap()
+    });
     let [cancel, create] = buttons(s, t, draft, touch);
     match phone {
         Some(window) => {
-            let note = text(NOTE).font(sans(15.0, 400.0, 20.0)).color(c.muted_foreground).wrap();
-            MobileSheet::new("crew-group-form", TITLE)
-                .open(true)
-                .child(
-                    col()
-                        .w_full()
-                        .gap(18.0)
-                        .px(16.0)
-                        .pb(16.0)
-                        .child(note)
-                        .children(body)
-                        .child(row().key("crew-group-form-foot").w_full().gap(8.0).justify_end().child(cancel).child(create)),
-                )
-                .on_close(|s: &mut State| leave(s, &FORM))
-                .build(t, window, layer);
+            body.insert(0, text(NOTE).font(sans(15.0, 400.0, 20.0)).color(c.muted_foreground).wrap());
+            let foot = error.into_iter().chain([create.w_full()]).collect();
+            phone_form(t, "crew-group-form", TITLE, window, body, foot, |s| leave(s, &FORM), layer);
         }
         None => {
             let header = col()
@@ -79,7 +67,7 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                 .child(text(TITLE).font(sans(14.0, 500.0, 20.0)).color(c.foreground).role("heading"))
                 .child(text(NOTE).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
             let mut dialog = Dialog::new("crew-group-form", TITLE).width(560.0).header(header);
-            for part in body {
+            for part in body.into_iter().chain(error) {
                 dialog = dialog.child(part);
             }
             dialog

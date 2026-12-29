@@ -79,7 +79,7 @@ pub fn ideas_starting_scene(s: &mut State) {
     ideas_scene(s);
     let ui = &mut s.crew_ui.initiative;
     ui.list.set_state("gayo", model::crew_initiative::IdeaState::Starting);
-    ui.errors.insert("rasa".into(), "Bima is busy. Try again in a moment".into());
+    ui.errors.insert("rasa".into(), "Bima is busy. Try again in a moment.".into());
 }
 
 /// `--scene crew-ideas-notes`: the lines that take an answered idea's place.
