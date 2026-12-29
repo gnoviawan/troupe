@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use troupe_crew_words::talks::Talk;
 
 use super::harmless::{is_plain_argument, known_tool, only_reads, FileArguments, KnownTool};
 use super::requests::{ApprovalRequest, RequestState};
@@ -109,6 +110,8 @@ pub struct GuardContext {
     /// ([`began_on_phone`](super::rooms::began_on_phone)): no rule for a
     /// command counts.
     pub on_phone: bool,
+    /// Unseen words from the phone have it ask: it counts as on the phone.
+    pub unseen: Option<BecauseUnseen>,
     /// Every file the call names is in the folder of the chat, and none can
     /// allow commands or steer the member (`acp::session::tool_policy`).
     pub in_own_folder: bool,
@@ -133,6 +136,16 @@ pub struct GuardContext {
     /// `{tool_slug: "TWITTER_CREATE_POST"}`. Whether that posts publicly is
     /// judged with the tool's name.
     actions: BTreeSet<String>,
+}
+
+/// The member asks in work that is not from the phone, because the user has not
+/// seen in Troupe what they wrote there ([`unseen_in`](super::rooms::unseen_in)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BecauseUnseen {
+    /// Where it stands; `None` when the host cannot tell.
+    pub talk: Option<Talk>,
+    /// The work asks first without that too.
+    pub asks_anyway: bool,
 }
 
 impl GuardContext {
@@ -524,7 +537,7 @@ pub(super) fn allowed_by(rules: &[ApprovalRule], member: &CrewMember, request: &
     // `other` says nothing about what the tool does: only a rule made for that
     // exact kind, or AllowAll, covers it.
     let other = request.kind.as_deref() == Some("other");
-    let no_rule = context.on_phone && runs_commands(request);
+    let no_rule = (context.on_phone || context.unseen.is_some()) && runs_commands(request);
     let rule = rules.iter()
         .filter(|_| !no_rule)
         .find(|r| r.matches(request) && (!other || r.matcher.kind.as_deref() == Some("other")))
@@ -532,6 +545,14 @@ pub(super) fn allowed_by(rules: &[ApprovalRule], member: &CrewMember, request: &
     if rule.is_none() && !allow_all { return None; }
     // Some agents offer no "once": then nothing is decided here.
     Some((request.option("allow_once")?, rule))
+}
+
+/// The talk with the unseen words, when nothing else has `request` wait.
+fn waits_for_a_look(rules: &[ApprovalRule], member: &CrewMember, request: &ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry]) -> Option<Talk> {
+    let BecauseUnseen { talk, asks_anyway } = context.unseen.clone()?;
+    let seen = GuardContext { unseen: None, ..context.clone() };
+    allowed_by(rules, member, &mut request.clone(), &seen, registry, asks_anyway)?;
+    talk
 }
 
 impl CrewStore {
@@ -626,7 +647,12 @@ impl CrewStore {
             log::debug!("[crew-approvals] one of the host's own tools allowed once");
             return Ok(Some(option));
         }
-        let Some((option, rule)) = allowed_by(&self.state().rules, &member, request, context, registry, asks_first) else { return Ok(None); };
+        let state = self.state();
+        let rules = &state.rules;
+        let Some((option, rule)) = allowed_by(rules, &member, request, context, registry, asks_first) else {
+            request.unseen = waits_for_a_look(rules, &member, request, context, registry);
+            return Ok(None);
+        };
         // After the guards, so a read-only crew still names the one that fired.
         self.writable()?;
         request.rule_id.clone_from(&rule);

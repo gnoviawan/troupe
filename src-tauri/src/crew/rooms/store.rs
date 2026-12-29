@@ -18,6 +18,7 @@ use rusqlite::types::Type;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use troupe_crew_words::talks::Talk;
 
 mod context;
 pub use context::{Asked, Missed, Read};
@@ -40,6 +41,8 @@ mod read_mark;
 pub use read_mark::ReadMark;
 mod take_back;
 pub use take_back::TakeBack;
+mod unseen;
+pub use unseen::Noted;
 mod waits;
 mod works;
 pub use works::Works;
@@ -234,6 +237,19 @@ ALTER TABLE entry ADD COLUMN ran_on_json TEXT;
 ALTER TABLE entry ADD COLUMN via TEXT;
 ALTER TABLE entry ADD COLUMN written_at INTEGER;
 "#,
+    // The talks with words from the messenger that nobody looked at in Troupe,
+    // `member:<id>` or `group:<id>`, and who has worked on them.
+    r#"
+CREATE TABLE unseen_talk (
+    talk TEXT PRIMARY KEY,
+    rev INTEGER NOT NULL
+);
+CREATE TABLE unseen_by (
+    member_id TEXT NOT NULL,
+    talk TEXT NOT NULL,
+    PRIMARY KEY (member_id, talk)
+);
+"#,
 ];
 
 /// The `reason` of a turn that did not fail but began a new chat, see
@@ -398,6 +414,9 @@ impl RoomStore {
         )?;
         files::attach(&tx, group, &id, sent.files, sent.only_files)?;
         read_mark::wrote(&tx, group, &id)?;
+        if via.is_some() {
+            unseen::wrote(&tx, &Talk::Group(group.to_string()))?;
+        }
         let mut ids = vec![id.clone()];
         for target in targets {
             ids.push(insert_turn(

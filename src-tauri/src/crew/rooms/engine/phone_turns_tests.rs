@@ -9,6 +9,9 @@ use crate::crew::messenger::test_host::{until, TestHost};
 use crate::crew::messenger::test_server::{StandIn, DINA};
 use crate::crew::rooms::works::Wish;
 
+#[path = "unseen_tests.rs"]
+mod unseen_tests;
+
 /// A member on "Just do it", and Dina with her phone.
 struct OnPhone {
     room: Room,
@@ -53,6 +56,14 @@ impl OnPhone {
             .await;
     }
 
+    /// Dina looks at what was written there, on a screen of Troupe.
+    fn looks(&self) {
+        let engine = &self.room.host.engine;
+        for unseen in engine.store().unseen().unwrap() {
+            assert!(engine.looked(&unseen).unwrap());
+        }
+    }
+
     /// The newest prompt.
     fn prompt(&self) -> String {
         let prompts = self.room.prompts.lock();
@@ -92,7 +103,7 @@ impl OnPhone {
 }
 
 #[tokio::test]
-async fn a_member_that_just_does_it_asks_first_there_and_not_in_troupe() {
+async fn a_member_that_just_does_it_asks_first_there_and_in_troupe_until_that_was_seen() {
     let mut phone = OnPhone::open("phone-ana", "Sarinah", 3).await;
     let mode = phone.begins(json!({ "text": "Sarinah, order it" })).await;
     assert_eq!(mode.as_deref(), ASKING);
@@ -102,6 +113,7 @@ async fn a_member_that_just_does_it_asks_first_there_and_not_in_troupe() {
     assert!(read.contains(whole), "{read}");
     phone.ends().await;
 
+    phone.looks();
     let typed = phone.room.mode_of("own-1", TurnOrigin::User).await;
     assert_eq!(typed.as_deref(), OWN);
     assert!(!phone.prompt().contains("troupe-from-phone"));

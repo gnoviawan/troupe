@@ -3,7 +3,9 @@
 //!
 //! At once only with the user's own words as proof ([`super::proof`]), and
 //! when nothing in it is for the user alone to say: a line of the user's, an
-//! address nobody wrote, a skill the user took back. Everything else asks.
+//! address nobody wrote, a skill the user took back. Everything else asks, and
+//! so does all that the user wrote on their phone: whoever has that could change
+//! how the member works from then on.
 //! This decides from what it is given and changes nothing.
 
 use std::collections::BTreeSet;
@@ -49,6 +51,8 @@ pub(super) struct Moment<'a> {
     pub(super) from: CrewNoteFrom,
     /// The chat is for a group that keeps to itself.
     pub(super) is_private: bool,
+    /// The user wrote on their phone what the chat works on.
+    pub(super) on_phone: bool,
     /// Whether the skill may be told in this chat.
     pub(super) may_tell: &'a dyn Fn(&Skill) -> bool,
 }
@@ -299,6 +303,8 @@ fn why_ask(
     // First, because a yes takes the words of the group everywhere.
     if old.is_some_and(is_elsewhere_too) {
         Some(CrewSkillWhy::PrivateGroup)
+    } else if moment.on_phone {
+        Some(CrewSkillWhy::FromPhone)
     } else if is_strange {
         Some(CrewSkillWhy::NewAddress)
     } else if old.is_some_and(|skill| touches_the_users(skill, text, moment.said)) {

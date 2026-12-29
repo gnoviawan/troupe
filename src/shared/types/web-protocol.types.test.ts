@@ -97,7 +97,7 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
   })
 
   it('exports exactly 222 request types, including Crew approvals, known addresses, routines, skills, group chats and taking a message back, hand-offs, initiative, the messenger and per-device approve', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(222)
+    expect(WS_REQUEST_TYPES).toHaveLength(223)
     const expected = [
       'connect.status',
       'connect.link',
@@ -262,6 +262,7 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'crew_group_file',
       'crew_group_send',
       'crew_group_mark_read',
+      'crew_talk_seen',
       'crew_message_take_back',
       'crew_turn_stop',
       'crew_turn_retry',

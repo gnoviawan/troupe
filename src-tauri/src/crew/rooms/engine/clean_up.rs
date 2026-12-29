@@ -37,12 +37,14 @@ impl RoomsEngine {
         let nothing_left_to_stop = self.stop_ended_chats();
         let no_file_left = self.remove_files_beside();
         let no_work_left = self.end_works_left();
+        let no_words_left = self.forget_unseen(&self.crew.state());
         self.end_let_go()
             && all_cleared
             && no_chat_left
             && nothing_left_to_stop
             && no_file_left
             && no_work_left
+            && no_words_left
     }
 
     /// Keeps the chats that ended with this change of the crew.

@@ -6,4 +6,5 @@ pub mod finding_words;
 pub mod names;
 pub mod request_words;
 pub mod requests;
+pub mod talks;
 pub mod work_words;

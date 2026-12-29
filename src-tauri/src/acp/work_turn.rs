@@ -6,7 +6,8 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 
 use crate::crew::rooms::{
-    asks_first, began_alone, installed_work_for, member_turn_of, reported_in, WorkFor,
+    began_alone, installed_work_for, member_turn_of, must_ask, reported_in, unseen_in, Unseen,
+    WorkFor,
 };
 
 /// The chat turn a sub-agent works for. Its run and the route of its session
@@ -35,12 +36,12 @@ impl WorkTurn {
     /// The turn, when the sub-agent asks first in its work.
     #[must_use]
     pub fn asking(&self) -> Option<String> {
-        self.get().filter(|turn| asks_first(turn))
+        self.get().filter(|turn| must_ask(turn))
     }
 
-    fn whom(&self) -> WorkFor {
-        let turn = self.get();
-        turn.map_or(WorkFor::NoGroup, |turn| installed_work_for(&turn))
+    /// For whom it is, and the unseen words that have it ask.
+    fn whom(&self) -> (WorkFor, Option<Unseen>) {
+        whom(self.get().as_deref())
     }
 
     /// It works for `turn` from here on.
@@ -69,7 +70,7 @@ impl WorkTurn {
         let judged = |work: &Self| {
             let turn = work.get();
             let turn = turn.as_deref();
-            (turn.is_some_and(began_alone), turn.is_some_and(asks_first))
+            (turn.is_some_and(began_alone), turn.is_some_and(must_ask))
         };
         if judged(other) > judged(self) {
             other
@@ -95,8 +96,8 @@ impl WorkTurn {
 pub(crate) struct Works {
     /// What it does as far as the host can tell. Its requests are shown there.
     first: WorkTurn,
-    /// For whom else it may work, each once. Never the member's own work,
-    /// which nothing has it ask in.
+    /// For whom else it may work, each once. The member's own work only when it
+    /// asks because of unseen words.
     also: Vec<WorkTurn>,
 }
 
@@ -143,7 +144,7 @@ impl Works {
 
     fn keep(&mut self, work: &WorkTurn) {
         let whom = work.whom();
-        if whom != WorkFor::NoGroup && self.all().all(|work| work.whom() != whom) {
+        if whom != (WorkFor::NoGroup, None) && self.all().all(|work| work.whom() != whom) {
             self.also.push(work.clone());
         }
     }
@@ -182,16 +183,23 @@ impl More {
     /// For a sub-agent that works for the turn `doing` and gets more to do from
     /// the turn `more`. Work for a group, whether that asks or not, or work a
     /// member began by itself replaces work that is neither, and never the
-    /// other way round. It reads the store of the groups.
+    /// other way round. So does work that asks because of unseen words. It reads the store of the groups.
     pub(crate) fn of(doing: Option<&str>, more: Option<&str>) -> Self {
-        let whom = |turn: Option<&str>| turn.map_or(WorkFor::NoGroup, installed_work_for);
         match (whom(doing), whom(more)) {
-            (_, WorkFor::NoGroup) => Self::Same,
-            (WorkFor::NoGroup, _) => Self::Replaces,
-            (doing, more) if doing == more => Self::Replaces,
+            (_, (WorkFor::NoGroup, None)) => Self::Same,
+            ((WorkFor::NoGroup, None), _) => Self::Replaces,
+            // The same people, and only what it does asks: it goes on asking.
+            ((doing, Some(_)), (more, None)) if doing == more => Self::Same,
+            ((doing, _), (more, _)) if doing == more => Self::Replaces,
             _ => Self::Apart,
         }
     }
+}
+
+fn whom(turn: Option<&str>) -> (WorkFor, Option<Unseen>) {
+    turn.map_or((WorkFor::NoGroup, None), |turn| {
+        (installed_work_for(turn), unseen_in(turn))
+    })
 }
 
 impl PartialEq for WorkTurn {
