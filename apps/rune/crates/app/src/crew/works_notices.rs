@@ -43,7 +43,8 @@ impl State {
         if jobs().any(goes_on) {
             return true;
         }
-        let waits = jobs().any(works::hears_answers);
+        // What a paused teammate answers may end their job too.
+        let waits = jobs().any(|work| works::goes_on(work) || works::hears_answers(work));
         if waits {
             self.crew_ui.works.ends.held.insert(chat.clone(), now + WORD);
         }

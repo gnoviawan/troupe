@@ -2550,7 +2550,7 @@ connection without write access may watch and does not count, because it cannot 
 | `working` | Rounds follow each other. `phase` says what goes on now and is left out between two rounds. | `stop` |
 | `waiting` | It goes on by itself at `nextAt`: the member waits for something (`said`), or with `why: "ai_limit"` the AI's limit has to pass. | `look_now`, `stop`; only `stop` at an AI limit, and while a press would begin nothing: the member or the crew is paused, the group is put away, or what it handed to others is still open |
 | `halted` | It stands still for `why`: `limit`, `stuck`, `cannot`, `asks`, `ai_limit`, `failed`, `restarted` or `hand_offs`. | `go_on`, `stop`; only `stop` for `asks`, which the person's next message answers, and for `hand_offs`, which `crew_turn_continue` lets go on |
-| `ended` | It is over for `why`: `done`, `stopped`, `declined`, `left`, `replaced` or `chat_gone`. | `go_on` after `stopped`, `declined` and `replaced`, else none |
+| `ended` | It is over for `why`: `done`, `stopped`, `declined`, `left` (the member was let go or is no longer in the group), `replaced` or `chat_gone`. | `go_on` after `stopped`, `declined` and `replaced`, else none |
 
 - **How far:** done parts of `total`, or of all `parts` when there is no `total`. Never more than
   that (`CrewWork::progress`).
@@ -2578,8 +2578,8 @@ connection without write access may watch and does not count, because it cannot 
   on one, neither start, shrink nor stop it. A message of a word or two counts only to stop it, or
   to give a work that goes on a smaller `total`. The message has to hold that number, in digits or
   as an English word from "two" to "twenty", and no other one. A number that may be something else
-  does not count: "3 more", "not 3", "at 3", "3 pm", "$3". It changes nothing else: no goal, no part, and nothing
-  that is offered or stands still. Work a teammate handed on is `not_yours`, a member's
+  does not count: "3 more", "not 3", "at 3", "3 pm", "$3", nor the same in Indonesian. It changes
+  nothing else: no goal, no part, and nothing that is offered or stands still. Work a teammate handed on is `not_yours`, a member's
   own idea is `not_here`, and until a client has watched `works` it is `not_shown`, and no member is
   told to use it. Only a session that runs in a member's home has the tool, as with
   `crew_skill_save`.

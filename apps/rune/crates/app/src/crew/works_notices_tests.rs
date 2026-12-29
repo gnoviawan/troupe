@@ -188,6 +188,17 @@ fn the_answer_to_his_question_waits_for_what_it_did_to_the_job() {
     s.notify_tick(30.0, true);
     assert_eq!(bodies(&s), [QUESTION, FINISHED], "nobody said anything of the job");
 
+    // In the answer he says that he goes on, so the question is gone before the answer is over.
+    let mut s = stands(asks());
+    begins(&mut s, "u2");
+    s.notify_tick(5.0, true);
+    hears(&mut s, job(&after(3, json!({ "rev": 41, "state": "halted", "why": "asks" }))));
+    s.notify_tick(6.0, true);
+    ends(&mut s, "u2");
+    hears(&mut s, at_work(&after(3, json!({ "rev": 42, "phase": null }))));
+    s.notify_tick(30.0, true);
+    assert_eq!(bodies(&s), [QUESTION], "the person has answered it");
+
     let mut s = stands(asks());
     answers(&mut s, "u2", 5.0);
     begins(&mut s, "r4");
@@ -220,19 +231,56 @@ fn an_answer_that_leaves_the_job_as_it_was_is_told() {
 }
 
 #[test]
-fn what_a_paused_teammate_answers_is_told_at_once() {
+fn what_a_paused_teammate_answers_is_told_once() {
     let pause = |s: &mut State, paused: bool| s.crew.members.iter_mut().find(|m| m.id == "bima").expect("Bima").paused = paused;
-    let mut s = stands(between(3));
-    pause(&mut s, true);
-    answers(&mut s, "u2", 5.0);
-    assert_eq!(bodies(&s), [FINISHED], "no round follows that could tell more");
+    let paused = || {
+        let mut s = stands(between(3));
+        pause(&mut s, true);
+        answers(&mut s, "u2", 5.0);
+        assert!(bodies(&s).is_empty(), "the answer may have ended the job");
+        s
+    };
+    let mut s = paused();
     hears(&mut s, at_work(&after(3, json!({ "rev": 8, "phase": null }))));
+    s.notify_tick(5.1, true);
     s.notify_tick(30.0, true);
-    assert_eq!(bodies(&s), [FINISHED]);
-
+    assert_eq!(bodies(&s), [FINISHED], "no round follows that could tell more");
     pause(&mut s, false);
     answers(&mut s, "u3", 40.0);
+    s.notify_tick(60.0, true);
     assert_eq!(bodies(&s), [FINISHED], "the next round follows, and the job tells at its end");
+
+    let mut s = paused();
+    hears(&mut s, done());
+    s.notify_tick(30.0, true);
+    assert_eq!(bodies(&s), [FINISHED], "it did end the job");
+}
+
+/// His AI reached its limit, or a sub-agent reported: the computer goes on with the round in a turn
+/// of its own.
+#[test]
+fn the_rest_of_a_round_is_told_like_the_round() {
+    for rest in ["claude-limit-1", "subagent-wake-1"] {
+        let mut s = away();
+        ends(&mut s, "r3");
+        begins(&mut s, rest);
+        s.notify_tick(1.0, true);
+        ends(&mut s, rest);
+        hears(&mut s, done());
+        s.notify_tick(2.0, true);
+        s.notify_tick(30.0, true);
+        assert_eq!(bodies(&s), [FINISHED], "{rest}");
+
+        let mut s = away();
+        ends(&mut s, "r3");
+        begins(&mut s, rest);
+        s.notify_tick(1.0, true);
+        ends(&mut s, rest);
+        hears(&mut s, waits(40, crate::ids::now_ms() as i64 + 3_600_000));
+        s.notify_tick(2.0, true);
+        s.notify_tick(30.0, true);
+        assert!(bodies(&s).is_empty(), "{rest}: he waits for something");
+    }
 }
 
 /// The person wrote it while he worked, so the app sends it in the moment the round is over.

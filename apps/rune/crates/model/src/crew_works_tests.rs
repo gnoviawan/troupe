@@ -401,5 +401,7 @@ fn the_person_hears_once_that_a_job_is_done_or_needs_them() {
     let first = asked(6, "Which size?");
     assert_eq!(news(&first, &asked(7, "Which colour?")), Some(News::Asks), "another question");
     assert_eq!(news(&first, &asked(7, "Which size?")), None);
+    assert_eq!(news(&first, &job(7, "halted", Some("asks"))), None, "the answer took the question back and still runs");
+    assert_eq!(news(&first, &job(7, "halted", Some("failed"))), Some(News::Asks));
     assert_eq!(news(&first, &job(7, "ended", Some("done"))), Some(News::Done), "the answer was all it needed");
 }

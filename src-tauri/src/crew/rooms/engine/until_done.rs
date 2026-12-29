@@ -418,12 +418,17 @@ pub(super) fn holds_number(message: &str, number: u32) -> bool {
         "nineteen",
         "twenty",
     ];
-    /// What makes another thing of the number beside it.
-    const BESIDE: [&str; 42] = [
+    /// What makes another thing of the number beside it, in English and in
+    /// Indonesian.
+    const BESIDE: [&str; 73] = [
         "more", "less", "fewer", "than", "least", "or", "not", "no", "number", "at", "in", "by",
         "until", "after", "before", "am", "pm", "a.m", "p.m", "o'clock", "min", "mins", "minutes",
         "h", "hour", "hours", "days", "percent", "dollars", "euros", "usd", "eur", "one",
         "hundred", "thousand", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+        "day", "week", "weeks", "month", "months", "year", "years", "room", "page", "step",
+        "version", "lagi", "lebih", "kurang", "atau", "bukan", "nomor", "ke", "jam", "pukul",
+        "tanggal", "menit", "hari", "minggu", "bulan", "tahun", "persen", "rb", "ribu", "jt",
+        "juta",
     ];
     let word = number
         .checked_sub(2)

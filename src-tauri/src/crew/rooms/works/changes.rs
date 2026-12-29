@@ -393,12 +393,16 @@ impl RoomsEngine {
             Some(member) => member.created_at != hire,
             None => self.was_let_go(&work.member_id),
         };
-        if is_gone {
-            return Some(CrewWorkWhy::Left);
+        if !is_gone && self.chat_of(work).is_some() {
+            return None;
         }
-        self.chat_of(work)
-            .is_none()
-            .then_some(CrewWorkWhy::ChatGone)
+        // Without a chat in its group the member is no longer in it.
+        let left = is_gone || work.group_id.is_some();
+        Some(if left {
+            CrewWorkWhy::Left
+        } else {
+            CrewWorkWhy::ChatGone
+        })
     }
 
     /// The chat in which the member of `work` goes on with it. A group's is a

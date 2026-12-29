@@ -139,11 +139,13 @@ pub fn stays(was: &CrewWork, is: &CrewWork) -> bool {
 }
 
 /// Whether the job stands as it does because of an answer to the person, which came while it waited
-/// for one or between two rounds. Nothing says so of one that goes on or that they stopped.
+/// for one or between two rounds. Nothing says so of one that goes on or that they stopped, nor while
+/// the answer still runs and took the question back.
 #[must_use]
 pub fn took_answer(was: &CrewWork, is: &CrewWork) -> bool {
     let is_between = was.state == Is::Working && matches!(was.phase, None | Some(Phase::YourMessage));
-    (is_between || hears_answers(was)) && is.state != Is::Working && is.why != Some(Why::Stopped)
+    let took_back = was.state == is.state && is.why == Some(Why::Asks) && is.said.is_none();
+    (is_between || hears_answers(was)) && is.state != Is::Working && is.why != Some(Why::Stopped) && !took_back
 }
 
 /// What the person hears of a job.
@@ -165,8 +167,10 @@ pub fn news(was: &CrewWork, is: &CrewWork) -> Option<News> {
     match is.state {
         Is::Ended if is.why == Some(Why::Done) => Some(News::Done),
         Is::Ended if is.why == Some(Why::ChatGone) => Some(News::Asks),
-        // Of one that stood still already only another question is new.
-        Is::Halted if was.state != Is::Halted || (was.why, &was.said) != (is.why, &is.said) => Some(News::Asks),
+        // Of one that stood still already only another question is new, and none that was taken back.
+        Is::Halted if was.state != Is::Halted || was.why != is.why || (is.said.is_some() && was.said != is.said) => {
+            Some(News::Asks)
+        }
         _ => None,
     }
 }

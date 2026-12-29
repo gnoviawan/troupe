@@ -324,7 +324,7 @@ async fn a_short_message_never_starts_a_job_that_does_not_go_on() {
 
 #[test]
 fn a_number_is_found_in_digits_and_as_a_word() {
-    for said in ["only 3", "three is enough", "no, just Three.", "3"] {
+    for said in ["only 3", "three is enough", "no, just Three.", "3", "3 aja"] {
         assert!(holds_number(said, 3), "{said}");
     }
     for said in ["no", "only 13", "thirteen", "tiga"] {
@@ -358,6 +358,10 @@ fn a_number_is_found_in_digits_and_as_a_word() {
         "555 3 12",
         "thirty three",
         "3 or 4",
+        "week 3",
+        "3 lagi",
+        "jam 3",
+        "3 juta",
     ];
     for said in others {
         assert!(!holds_number(said, 3), "{said}");
