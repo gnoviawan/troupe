@@ -70,6 +70,12 @@ pub(super) fn is_off(s: &State) -> bool {
     }
 }
 
+/// Whether the line over a talk says that the computer does not answer, or will in a few seconds.
+/// Then the talk's own pill is one too many. Code has no such line.
+pub(crate) fn told_over_talk(s: &State) -> bool {
+    s.in_crew() && (is_off(s) || s.session.status == Status::HostOffline)
+}
+
 /// A computer's name inside a sentence.
 fn named(host: Option<&DisplayHost>) -> String {
     match host {

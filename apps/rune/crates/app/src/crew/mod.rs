@@ -120,6 +120,7 @@ pub(crate) use code_chat::{member_card, member_face, member_speaker};
 pub(crate) use remembered::member_noted;
 pub(crate) mod computer;
 mod computers;
+pub(crate) use computers::told_over_talk;
 pub(crate) mod code_address;
 pub(crate) mod code_hire;
 mod code_hire_brain;
