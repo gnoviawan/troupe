@@ -175,6 +175,26 @@ async fn whoever_works_in_a_group_knows_what_was_written_there() {
     assert_eq!(mode.as_deref(), ASKING);
 }
 
+/// It was told nothing of the message as it began.
+#[tokio::test]
+async fn whoever_looks_back_into_a_group_asks_from_then_on() {
+    let mut phone = OnPhone::open("unseen-back", "Rahmawati", 5).await;
+    phone.room.set_group(SubagentApprovals::AllowAll);
+    let engine = Arc::clone(&phone.room.host.engine);
+    let turn = phone.room.posts();
+    phone.room.host.runs(&turn).await;
+    let talk = Talk::Group(phone.room.group());
+    engine.store().wrote_for_test(&talk, "m-1");
+    let id = chat_turn_id(&turn.id);
+    assert_eq!(unseen_in(&id), None);
+    let chat = phone.room.group_chat();
+    let found = engine.look_back(&chat, LookBack::default()).await;
+    assert!(found.is_ok(), "{found:?}");
+    assert_eq!(unseen_in(&id), Some(Some(talk)));
+    release(&mut phone.room.ends);
+    phone.room.host.ended(&turn.id).await;
+}
+
 #[tokio::test]
 async fn a_turn_that_never_began_leaves_nothing_behind() {
     let phone = OnPhone::open("unseen-dian", "Dewanti", 0).await;

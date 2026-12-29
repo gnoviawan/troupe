@@ -579,11 +579,14 @@ async fn a_look_from_here_does_not_count() {
     let phone = phone();
     let _groups = groups(&phone);
     let rooms = crate::crew::rooms::installed().unwrap();
-    let talk = troupe_crew_words::talks::Talk::Member("gate-member".into());
+    // Of a member who is not there the words are forgotten.
+    let member = crate::crew::test_member("gate-look");
+    crate::crew::installed_for_test().upsert_member(member, None).unwrap();
+    let talk = troupe_crew_words::talks::Talk::Member("gate-look".into());
     rooms.store().wrote_for_test(&talk, "turn:1");
     let listed = || rooms.store().unseen(|_, _| true).unwrap();
     let unseen = listed();
-    let look = json!(unseen[0]);
+    let look = json!({ "memberId": "gate-look", "rev": unseen[0].rev });
     assert!(refused(send(&phone.env, "crew_talk_seen", "look-1", look.clone()).await));
     assert_eq!(listed(), unseen);
     phone.auth.registry.write().set_can_approve(phone.auth.dir(), "off-phone", true).unwrap();
