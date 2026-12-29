@@ -36,7 +36,7 @@ fn unseen_words_are_there_after_a_restart_and_gone_after_a_look() {
     let unseen = writes_to(&store, "ana");
     drop(store);
     let store = open(&dir);
-    assert_eq!(store.unseen().unwrap(), [unseen.clone()]);
+    assert_eq!(store.unseen().unwrap(), std::slice::from_ref(&unseen));
     assert_eq!(store.unseen_by("ana", None).unwrap(), [member("ana")]);
     assert!(store.unseen_by("ben", None).unwrap().is_empty());
     assert!(store.talk_seen(&unseen).unwrap());
