@@ -1301,7 +1301,7 @@ For a `folder` or a `list`, `?id=<id>` answers `{success: true, data: CrewMadeIt
 
 - **For one browser, for ten minutes.** The first browser that opens the link gets a cookie for it. Another one is answered 403. The one that has it can load the page again for ten minutes, then it is 404. The links also end with the remote token and with the host.
 - **Always those bytes.** The page is read each time. When the row is gone or stands for another file, the tab says so and shows nothing of it.
-- **Cut off.** `GET /preview/alone/<token>/` answers a frame without a script, and the page stands in an `iframe` of it. The page runs the scripts written in it and draws the pictures and fonts it carries. It has an origin of its own and so no storage, and it can load no address, no file beside it and no page of the host. It cannot leave its frame, send a form, open a window or start a download.
+- **Cut off.** `GET /preview/alone/<token>/` answers a frame without a script, and the page stands in an `iframe` of it. The page runs the scripts written in it and draws the pictures and fonts it carries. It has an origin of its own and so no storage, and it can load no address, no file beside it and no page of the host. It cannot leave its frame, send a form, open a window or start a download. Calls (WebRTC) are stopped by `Connection-Allowlist: ()` in Chrome from version 152 on. Firefox knows no header for that and lets them out, and with them whatever the page puts in one; Safari was not tried.
 - Nothing of this is shared with the previews of the editor (`/html-preview/open` and `/preview/<token>/<file>`), which serve the files beside a page.
 
 ### One seq authority per session log

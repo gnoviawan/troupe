@@ -53,6 +53,7 @@ pub(crate) const PAGE_CSP: &str = "sandbox allow-scripts; default-src 'none'; \
 
 /// A policy has no word for calls (WebRTC) that browsers know: Chrome lets them
 /// out with [`PAGE_CSP`] alone. This stops them there, from Chrome 152 on.
+/// Firefox does not know it and still lets them out.
 const PAGE_REACHES: &str = "()";
 
 const SAID_CSP: &str =

@@ -244,16 +244,24 @@ async function invoice() {
   await step('ask Bima for an invoice and find it under his answer', async () => {
     await ask('bima', 'Make the invoice for Kopi Senja')
     first = await row('Open', INVOICE)
-    const before = (await poll('the row', { key: first }, 2_000)).rect
+    // Where it stands from the moment it is there, and when its picture came.
+    const tops = []
+    const since = Date.now()
+    while (Date.now() - since < 2_500) {
+      const elements = await tree()
+      const top = findElement(elements, { key: first })?.rect[1]
+      const picture = findElement(elements, { key: `${first}-picture` }) ? ' with picture' : ''
+      const now = `${Math.round(top)}${picture}`
+      if (tops.at(-1)?.now !== now) tops.push({ now, ms: Date.now() - since })
+      await sleep(50)
+    }
     await hasPicture(first)
     await says(first, 'PDF')
-    await sleep(1_500)
     const after = (await poll('the row', { key: first }, 2_000)).rect
     if ((await countElements({ keyPrefix: ROW, keySuffix: '-press' })) !== 1)
       throw new Error('there is more than one row')
-    const moved = Math.round(after[1] - before[1])
     const shots = await bothWidths('invoice', { key: first })
-    return `the row is ${after[2]} x ${after[3]}, and moved ${moved} px while its picture came. ${shots}`
+    return `the row is ${after[2]} x ${after[3]}, its top: ${tops.map(({ now, ms }) => `${now} (${ms} ms)`).join(', ')}. ${shots}`
   })
 
   await step('press Open and read it over the talk', async () => {

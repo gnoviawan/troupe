@@ -50,7 +50,7 @@ What leaves the app is caught by stand-ins, and each part looks at what really a
 - `fake-portal.py` is the window that asks where to keep a file, on a session bus of its own. It keeps every copy in `made/saved/`.
 - A small `xdg-open`, first in the app's path, notes the address of a page. `made-web.mjs` opens that in the runner's own Chrome and Firefox, over WebDriver.
 
-`tests/e2e/hostile-page.txt` is the page that Bima makes. It asks a server of `made-web.mjs` for something in every way a page can, wants Troupe's own things, and leads its tab away. The same page without Troupe around it runs first, and must reach that server in all of those ways: only then does it say something that nothing comes when Troupe shows it.
+`tests/e2e/hostile-page.txt` is the page that Bima makes. It asks a server of `made-web.mjs` for something in every way a page can, wants Troupe's own things, and leads its tab away. The same page without Troupe around it runs first, and must reach that server in all of those ways: only then does it say something that nothing comes when Troupe shows it. One thing is known to come in Firefox, calls (`KNOWN` in `made-web.mjs`): the step passes with it, and its evidence begins with KNOWN GAP.
 
 The journey has nine parts: an invoice (open, keep, changed, changed while it is open, another name, gone), pictures with a folder and a table, groups, a post with a picture that is swapped before the yes and after it, a post in Codex's shape, a folder of the person, the page, the rows after an app restart, and thirty answers.
 
