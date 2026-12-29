@@ -474,6 +474,6 @@ impl Page<'_> {
         if self.touch {
             return out.children(give.into_iter().chain([back]).map(|button| button.w_full()).collect::<Vec<_>>());
         }
-        out.child(row().w_full().gap(8.0).items_center().children(give).child(back))
+        out.child(row().w_full().gap(8.0).items_center().justify_end().child(back).children(give))
     }
 }

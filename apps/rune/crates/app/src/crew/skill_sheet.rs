@@ -503,7 +503,7 @@ impl Page<'_> {
         let foot = || col().key(FOOT).w_full().gap(8.0);
         if sheet.versions {
             let back = self.button("crew-skill-versions-back", "Back to the skill", ButtonVariant::Ghost, leave);
-            return Some(if self.touch { foot().child(back.w_full()) } else { foot().items_start().child(back) });
+            return Some(if self.touch { foot().child(back.w_full()) } else { foot().items_end().child(back) });
         }
         let was = sheet.was.map(|was| note(self.t, &self.went(was), self.touch).key("crew-skill-went"));
         let wrong = |key: &str, words: &str, way_on: Option<El>| {
@@ -554,13 +554,14 @@ impl Page<'_> {
         // On the narrowest phone half of the foot is too little for these words.
         let theirs = if self.touch { theirs.min_w(158.0) } else { theirs };
         let mine = self.button("crew-skill-mine-stays", "Keep mine", ButtonVariant::Secondary, |s| s.settle_newer_skill(true));
-        [note(self.t, &words, self.touch).key("crew-skill-changed").role("alert"), row().w_full().gap(8.0).flex_wrap().children(self.filled(vec![theirs, mine]))]
+        [note(self.t, &words, self.touch).key("crew-skill-changed").role("alert"), row().w_full().gap(8.0).flex_wrap().justify_end().children(self.filled(vec![theirs, mine]))]
     }
 
-    /// On a phone the main button fills the row, and "No thanks" has one of its own.
+    /// The main button is the last at the right. On a phone it fills the row, and "No thanks" has one
+    /// of its own.
     fn buttons(&self) -> Vec<El> {
         let sheet = self.sheet;
-        let line = row().w_full().gap(8.0).items_center();
+        let line = row().w_full().gap(8.0).items_center().justify_end();
         let save_label = if sheet.doing == Some(Doing::Save) { "Saving\u{2026}" } else { "Save" };
         let primary = |key: &str, label: &str| {
             let busy = sheet.busy() || sheet.unread() || self.full();
@@ -575,7 +576,7 @@ impl Page<'_> {
             Of::Skill(_) => {
                 let more = self.icon_button(&i::MORE_HORIZONTAL, "More for this skill".to_owned(), "crew-skill-more".to_owned(), |s| s.overlays.open(MENU));
                 let save = primary("crew-skill-save", save_label);
-                vec![if self.touch { line.child(more).child(save) } else { line.child(save).child(el().grow(1.0)).child(more) }]
+                vec![line.child(more).children((!self.touch).then(|| el().grow(1.0))).child(save)]
             }
         }
     }
@@ -590,7 +591,7 @@ impl Page<'_> {
             .name("Skill")
             .touch(self.touch)
             .open(true)
-            .placement(if self.touch { Placement::TopStart } else { Placement::TopEnd })
+            .placement(Placement::TopStart)
             .on_close(|s: &mut State| s.close(MENU));
         if !detail.earlier.is_empty() {
             let mut item = MenuItem::new("Earlier versions");

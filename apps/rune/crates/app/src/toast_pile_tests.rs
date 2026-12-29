@@ -100,6 +100,8 @@ fn a_toast_stands_above_the_buttons_of_a_page() {
         let (toast, foot) = over_the_foot(crate::crew::hire_scene, size, "crew-hire-foot");
         assert!(toast[1] + toast[3] <= foot[1] - 7.5, "{toast:?} over {foot:?} at {size:?}");
     }
+    let (toast, foot) = over_the_foot(crate::crew::edit_name_scene, (1440.0, 900.0), "crew-edit-foot");
+    assert!(toast[1] + toast[3] <= foot[1] - 7.5, "{toast:?} over {foot:?}");
     let (toast, foot) = over_the_foot(crate::crew::welcome_scene, (390.0, 844.0), "onboarding-foot");
     assert!(toast[1] + toast[3] <= foot[1] - 7.5, "{toast:?} over {foot:?}");
 }

@@ -142,11 +142,33 @@ fn a_sheet_that_changes_a_teammate_looks_like_every_other_sheet() {
             assert!(rt.state.crew_ui.editor.is_none() && !present(&rt, "crew-hire-sheet"), "{size:?}");
         }
     }
-    let mut rt = runtime_with(scene(crew::edit_brain_scene), (1440.0, 900.0));
+}
+
+/// The panels of a desktop are of one kind: one width, a bar, and a foot whose main button is at the right.
+#[test]
+fn every_panel_of_a_desktop_has_its_main_button_at_the_right_of_one_foot() {
+    let panels: [(fn(&mut State), &str, &str, Option<&str>); 6] = [
+        (crew::edit_name_scene, "crew-hire-dialog", "crew-hire-save", Some("crew-hire-cancel")),
+        (crew::edit_brain_scene, "crew-hire-dialog", "crew-hire-save", Some("crew-hire-cancel")),
+        (crew::skill_sheet_new_scene, "crew-skill-sheet-dialog", "crew-skill-save", None),
+        (crew::skill_sheet_scene, "crew-skill-sheet-dialog", "crew-skill-save", Some("crew-skill-more")),
+        (crew::skill_sheet_offer_scene, "crew-skill-sheet-dialog", "crew-skill-keep", Some("crew-skill-refuse")),
+        (crew::skill_give_scene, "crew-skill-sheet-dialog", "crew-skill-give-go", Some("crew-skill-give-back")),
+    ];
+    for (scene_of, panel, main, other) in panels {
+        let mut rt = runtime_with(scene(scene_of), (1440.0, 900.0));
+        rt.settle_all();
+        let (side, main_at) = (rect(&rt, panel), rect(&rt, main));
+        assert_eq!([side[0], side[1], side[2]], [1020.0, 0.0, 420.0], "{main}");
+        assert!((main_at[0] + main_at[2] - 1420.0).abs() < 1.0 && main_at[1] > 840.0, "{main} is at the right of the foot: {main_at:?}");
+        if let Some(other) = other {
+            let other_at = rect(&rt, other);
+            assert!(other_at[0] + other_at[2] <= main_at[0] - 7.5 && (other_at[1] - main_at[1]).abs() < 1.0, "{other} comes before it: {other_at:?}");
+        }
+    }
+    let mut rt = runtime_with(scene(crew::panel_scene), (1440.0, 900.0));
     rt.settle_all();
-    let (side, save) = (rect(&rt, "crew-hire-dialog"), rect(&rt, "crew-hire-save"));
-    assert!(present(&rt, "crew-hire-cancel") && side[1] == 0.0 && side[0] + side[2] == 1440.0, "a desktop keeps its side sheet: {side:?}");
-    assert!(save[2] < side[2] / 2.0, "{save:?}");
+    assert!(rect(&rt, "crew-routine-panel-delete")[0] < 1050.0, "a delete stays at the other end");
 }
 
 /// "On  For Leo, Mia" read as one sentence.

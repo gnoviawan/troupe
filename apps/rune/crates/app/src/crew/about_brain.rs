@@ -24,7 +24,7 @@ use super::rows::{blank, button, part, shell, title, words};
 /// Overlay keys of the menus.
 const THINKING: &str = "crew-brain-thinking-menu";
 const MODE: &str = "crew-brain-mode-menu";
-pub(super) const USUAL: &str = "Its usual model";
+pub(in crate::crew) const USUAL: &str = "Its usual model";
 
 pub(super) fn sections(
     s: &State,
