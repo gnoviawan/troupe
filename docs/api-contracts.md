@@ -2100,6 +2100,11 @@ that does shows only the files.
 - `saidRev` is set once a turn has something to read: `text` of a `done` turn, or that it
   `failed`. A person has read it when the group is read up to there, see
   [Reading a group](#reading-a-group). It is left out on every other turn, and by older hosts.
+- `ranOn: { "agentId": "acp-registry:…", "model": "…" }` is the AI and the model the member's chat
+  ran on when it took the turn. It stays when the member gets another AI later. `model` is left
+  out when the agent does not say it, and `ranOn` before the chat took the turn, when the AI is
+  not known, and by older hosts. A client then names none: what the member runs on now may not be
+  what gave the answer.
 
 While a `running` turn waits for an answer, `question` is the oldest question of its work
 that nobody answered yet (one left in the chat from other work is not shown):

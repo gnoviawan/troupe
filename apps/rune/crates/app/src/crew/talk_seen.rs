@@ -40,6 +40,7 @@ pub(crate) struct TalkUi {
     /// The chat the person wrote in just now: it goes to its end, where their message stands.
     to_end: Option<String>,
     pub(super) apps: super::app_notice::Looks,
+    pub(super) brains: super::ran_on::Brains,
     /// The list that is open in the "+" menu of a box is the one of who can be asked, and not the
     /// one of the skills.
     pub(super) asks: bool,
@@ -121,6 +122,7 @@ impl State {
         let shown = self.talks_on_screen();
         let near = self.crew_ui.talk.near_top.clone().filter(|chat| self.crew_member_for_chat(chat).is_some());
         let mut changed = near.is_some_and(|chat| self.read_older_in(&chat));
+        changed |= self.crew_brains_tick();
         let ui = &mut self.crew_ui.talk;
         ui.open.retain(|key, _| shown.iter().any(|talk| talk.key == *key));
         for talk in &shown {

@@ -251,6 +251,19 @@ pub struct Turn {
     /// From where on there is something of it to read (`crew_group_unread`).
     #[serde(default)]
     pub said_rev: Option<i64>,
+    /// What gave the answer. None before the member's chat took the turn, and on an older host.
+    #[serde(default, deserialize_with = "soft")]
+    pub ran_on: Option<RanOn>,
+}
+
+/// The AI and the model a turn ran on.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RanOn {
+    /// As in a member's `brain.agentId`.
+    pub agent_id: String,
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 fn known_places<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<CrewPlace>, D::Error> {

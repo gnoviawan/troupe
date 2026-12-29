@@ -269,6 +269,17 @@ pub struct Message {
     pub only_files: bool,
 }
 
+/// The AI that a turn ran on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RanOn {
+    /// As in `brain.agentId` of a member.
+    pub agent_id: String,
+    /// Left out when the agent does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Turn {
@@ -330,6 +341,10 @@ pub struct Turn {
     /// ([`super::works`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub work_id: Option<String>,
+    /// What the member's chat ran on when it took the turn. `None` before that,
+    /// and for a turn that an older host kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ran_on: Option<RanOn>,
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,

@@ -232,8 +232,13 @@ pub fn view(
         let parts = tool_steps(s, look, member, session, &with, took).into_iter().chain(handed_off).chain([words]).chain(under);
         // The steps are here before the words: the row keeps its name when they come.
         let id = with.first().map_or(message.id.as_str(), |first| ui::chat::timeline::tool_id(first));
-        // No answer has on record who gave it, so only the newest one says what the chat runs on.
-        let after = (newest == Some(n)).then(|| runs_on(s, member, session)).flatten();
+        // No answer has on record what gave it, so only the newest one says what the chat runs on,
+        // unless that is something else since it was asked.
+        let is_newest = newest == Some(n) && {
+            let asked = shown[..n].iter().rfind(|m| m.role == Role::User).map_or(message.timestamp, |m| m.timestamp);
+            !s.thought_otherwise(&member.id, asked)
+        };
+        let after = is_newest.then(|| runs_on(s, member, session)).flatten();
         let over = Over { at: message.timestamp, after, copy };
         content = content.child(said(s, look, member, session, over, parts.collect()).key(format!("crew-said-{id}")));
     }
@@ -585,22 +590,29 @@ fn tool_steps(s: &State, look: Look, member: &CrewMemberView, session: &str, too
     });
     // Every call is watched, open or not, so one that settles while folded still has a time.
     let now = ui::chat::subagents::now_ms();
-    let rows: Vec<El> = tools.iter().map(|tool| step(s, look, member, session, tool, now)).collect();
-    Some(col().key(format!("crew-work-{key}")).w_full().items_start().children(fold).children(open.then_some(rows).into_iter().flatten()))
+    let went: Vec<Went> = tools.iter().map(|tool| went(s, session, tool, now)).collect();
+    // The app of a step and its picture are only looked up for a row that is drawn.
+    let rows = tools.iter().zip(went).filter(|_| open).map(|(tool, went)| step(s, look, member, session, tool, went));
+    Some(col().key(format!("crew-work-{key}")).w_full().items_start().children(fold).children(rows))
 }
 
-/// One step. It is timed as the Code transcript times it: from its host timestamp to the frame that
-/// saw it settle. A call loaded already settled has no time to show.
-fn step(s: &State, look: Look, member: &CrewMemberView, session: &str, tool: &Object, now: f64) -> El {
+/// How a step went. It is timed as the Code transcript times it: from its host timestamp to the
+/// frame that saw it settle. A call loaded already settled has no time to show.
+fn went(s: &State, session: &str, tool: &Object, now: f64) -> Went {
     let id = ui::chat::timeline::tool_id(tool);
     let status = tool.get("status").and_then(serde_json::Value::as_str);
     let settled = matches!(status, Some("completed" | "failed"));
     let seen = s.session.chat.reader.tool_settled_at(&format!("{session}/crew-step-{id}"), settled, now);
-    let went = match status {
+    match status {
         Some("failed") => Went::Failed,
         _ if !settled => Went::Working,
         _ => Went::Done(seen.map(|at| (at - tool_at(tool)) as i64)),
-    };
+    }
+}
+
+/// One step.
+fn step(s: &State, look: Look, member: &CrewMemberView, session: &str, tool: &Object, went: Went) -> El {
+    let id = ui::chat::timeline::tool_id(tool);
     let (glyph, title) = match super::skill_steps::followed(tool) {
         Some(name) => (&i::SPARKLES, super::skill_steps::title(name)),
         None => (ui::chat::tool_call::glyph(tool), doing::step_title(tool)),

@@ -110,14 +110,11 @@ fn held(p: &Page, turn: &Turn) -> Option<Side> {
     if waits { p.s.group_card_out_of_view(&p.group.id) } else { None }
 }
 
-/// Name, time, then for whom; Detailed also says what the member runs on, when that is known.
+/// Name, time, then for whom; Detailed also says what gave the answer, when that is known.
 fn name(p: &Page, turn: &Turn, copy: Option<El>) -> NameLine {
     let leads = p.group.lead.as_ref() == Some(&turn.member_id);
-    let mut runs = p.member(&turn.member_id).filter(|_| p.detailed()).map(|m| super::about::runs_on(p.s, m)).unwrap_or_default();
-    // An agent this app does not know has only an id, which is no name.
-    if runs.first().is_some_and(|agent| !p.s.session.composer.agents.iter().any(|a| a.name == *agent)) {
-        runs.remove(0);
-    }
+    // What the member thinks with now may not be what gave this answer, so only the host's word counts.
+    let runs = turn.ran_on.as_ref().filter(|_| p.detailed()).map(|on| super::ran_on::names(p.s, on)).unwrap_or_default();
     let why = match round_of(p, turn) {
         Some(work) => turn.chat_turn_id.as_deref().filter(|_| p.detailed()).and_then(|turn| round_words(work, turn)),
         None => words::cause_words(turn, leads, p.detailed()),
