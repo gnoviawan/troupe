@@ -91,6 +91,17 @@ async fn a_chat_goes_on_with_one_job_and_a_wrong_press_does_nothing() {
 }
 
 #[tokio::test]
+async fn a_screen_that_may_not_press_is_none_to_offer_a_job_to() {
+    let host = host("rm-looks");
+    let rooms = crate::crew::rooms::installed().unwrap();
+    let name = "remote-read-only".to_string();
+    host.env.browser_principal.set(name).unwrap();
+    let watch = json!({ "watch": "crew", "scope": "works" });
+    ok(&host.env, "watch", None, watch).await;
+    assert!(!rooms.store().were_works_shown().unwrap());
+}
+
+#[tokio::test]
 async fn a_watching_screen_gets_every_card_and_the_host_knows_that_there_is_one() {
     let mut host = host("rm-cards");
     let rooms = crate::crew::rooms::installed().unwrap();

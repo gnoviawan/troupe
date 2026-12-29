@@ -2510,7 +2510,8 @@ group `turnId` is the `chatTurnId` of the group's turn. The types are in
 over and the newest 50 that are, the oldest first. A delta is `{works, removed}` with the works
 that are new or changed and the ids of those that went with their group. Of two with one `id` the
 higher `rev` counts. Older hosts refuse the scope as `unsupported`. Watch it only when the client
-draws the card: the host remembers for good that somebody did, and offers from then on.
+draws the card: the host remembers for good that somebody did, and offers from then on. A
+connection without write access may watch and does not count, because it cannot press.
 
 ```json
 {
