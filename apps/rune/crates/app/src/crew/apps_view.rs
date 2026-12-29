@@ -734,7 +734,8 @@ fn by_link(s: &State, t: &'static Tokens, phone: bool) -> El {
     out = if phone {
         out.w_full().child(col().key("words").grow(1.0).min_w(0.0).child(title.wrap()).child(hint.wrap()))
     } else {
-        out.child(title).child(hint)
+        // Closer they read as one sentence.
+        out.child(title).child(hint.ml(4.0))
     };
     out = if off { out.disabled(true).opacity(0.5) } else { out.focusable(true).on_press(|s: &mut State| s.open_mcp_add_for(s.crew_apps_for())) };
     row().w_full().child(out)

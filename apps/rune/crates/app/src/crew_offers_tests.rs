@@ -96,6 +96,25 @@ fn requests_frame(s: &mut State) {
     });
 }
 
+/// A card alone under the box says nothing of what it is.
+#[test]
+fn an_offer_without_an_idea_has_the_heading_of_the_ideas() {
+    for size in TALL {
+        let headings = |rt: &Runtime<State>| {
+            let all = rt.elements();
+            all.iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Ideas from your crew")).map(|e| e.rect[1]).collect::<Vec<_>>()
+        };
+        let rt = open(today(&[offer("a", 9)]), size);
+        let title = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("crew-offer-title-a")).expect("the offer").rect;
+        assert!(matches!(headings(&rt)[..], [y] if *y < title[1]), "at {size:?}");
+        assert!(headings(&open(today(&[]), size)).is_empty(), "nothing is offered at {size:?}");
+        let mut s = with(&[]);
+        let delta = json!({"members": [{"memberId": "leo", "level": "suggest"}], "ideas": [idea("i")], "offers": [offer("a", 9)]});
+        s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: "initiative".into(), delta });
+        assert_eq!(headings(&open(s, size)).len(), 1, "one heading for both at {size:?}");
+    }
+}
+
 #[test]
 fn an_offer_says_what_a_yes_covers_and_a_yes_makes_the_rule() {
     for size in TALL {

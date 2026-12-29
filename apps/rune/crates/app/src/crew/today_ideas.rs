@@ -35,9 +35,19 @@ pub(super) fn waiting(s: &State) -> usize {
     open.filter(|idea| idea.waits() && member(s, &idea.member_id).is_some()).count()
 }
 
+/// The words over the ideas, with how many are `new`. Today has them over an offer without ideas too.
+pub(super) fn head(t: &Tokens, new: usize, phone: bool) -> El {
+    let size = if phone { 15.0 } else { 14.0 };
+    row()
+        .w_full()
+        .gap(8.0)
+        .items_baseline()
+        .child(text("Ideas from your crew").font(sans(size, 500.0, 20.0)).color(t.colors.foreground).role("heading"))
+        .children((new > 0).then(|| time(t, format!("{new} new"), phone).key("crew-ideas-count")))
+}
+
 /// The group, or None while no idea waits.
 pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
-    let c = &t.colors;
     let ui = &s.crew_ui.initiative;
     let (mut new, mut live, mut rows) = (0, false, Vec::new());
     for (id, idea) in ui.rows() {
@@ -67,13 +77,6 @@ pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
         let more = button(t, "crew-ideas-more", &format!("Show {more} more"), phone);
         under(more.on_press(|s: &mut State| s.crew_ui.intro.all.ideas = true), phone)
     });
-    let size = if phone { 15.0 } else { 14.0 };
-    let head = row()
-        .w_full()
-        .gap(8.0)
-        .items_baseline()
-        .child(text("Ideas from your crew").font(sans(size, 500.0, 20.0)).color(c.foreground).role("heading"))
-        .children((new > 0).then(|| time(t, format!("{new} new"), phone).key("crew-ideas-count")));
     Some(
         col()
             .key(IDEAS)
@@ -81,7 +84,7 @@ pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
             .label("Ideas from your crew")
             .w_full()
             .gap(8.0)
-            .child(head)
+            .child(head(t, new, phone))
             .children(rows)
             .children(more)
             .on_any_press(|s: &mut State, _, p, tx| {
