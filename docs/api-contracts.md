@@ -2750,6 +2750,8 @@ A person can write with the crew from Telegram on the phone. The host reads ther
 
 Under the policy `off` the host does not read there (`turned_off`). Under `view-only` nothing that is written there reaches the crew.
 
+The host keeps its records of the messenger in `crew-messenger.sqlite`. The file is made when somebody connects for the first time; until then the state is `none`, `crew_messenger_disconnect` succeeds and `crew_messenger_set` answers `CREW_MESSENGER_NOT_CONNECTED`.
+
 The key is in no answer, error or log line, and no error or log line holds a name or what somebody wrote. Somebody else who writes to the contact gets no answer and is not kept or counted.
 
 #### What reaches the crew
@@ -2767,6 +2769,7 @@ A group that keeps to itself takes nothing from there.
 - **It is an ordinary turn of the chat**, with the text as the person wrote it. Its `user_prompt` and the user message of `get_session_payload` have `via: "telegram"`, and so has the entry of a message to a group.
 - **It asks first**, whatever the teammate or the group is set to, in the work it hands on and in a job that begins or changes with it too. A saved rule counts, but none for a command. A teammate whose AI cannot ask first takes no work from there.
 - **Only what the person typed proves anything** (what a member learns, what starts a job). What they forwarded or quoted, or another program put in for them, stands in the text with `> ` before each line.
+- **An address typed there stays new**, in a message and in an answer to a question. For that answer the host knows whom the person named, so it still says when something goes elsewhere. But the address gets a finding ("New here: … You wrote it in Telegram."), and is not among [the addresses Troupe knows](#the-addresses-troupe-knows) before a yes to it in Troupe.
 - **Once.** The turn id is made of the contact and the number of the message, so the same message never begins two turns. That holds also after a week without news, when the messenger may count from another number: the host then asks for all there is, and leaves out what it had. A message that waited goes on after a restart; a turn that was cut off does not, and the person is told.
 - **One at a time.** What comes while the teammate works is one turn after that, a paragraph for each message. What waited for a day is given up, and the person is told.
 - **Files** up to 10 MB lie in `phone/` of the teammate's home folder.
@@ -2796,8 +2799,9 @@ While `tells` is on, three things come that nobody asked for there: a job that i
 
 What the crew asks the person comes there as a message, with buttons as far as these rules allow. They count when the message is made, and again at the press or the typed answer. Where one does not allow it, the message says "To say yes, open Troupe." or "To answer, open Troupe.".
 
-- **A question** has its answers as buttons, and takes the person's next words, only when the work asks before it acts anyway: the teammate or the place asks first, or the work was begun from the messenger. One with signs in it that nobody sees has none.
-- **A yes to a message that is to be sent** stands there only when all of it can be read there. It has to say who gets it, by a name or an address: the id of a channel, a talk or a message is neither, and then the message says "Troupe can't see who gets this.". Nothing may go along: no file, no path or address of one, and no id of something that was uploaded.
+- **A question** has its answers as buttons, and takes the person's next words, only when the work asks before it acts anyway: the teammate or the place asks first, or the work was begun from the messenger. In work that was not begun there it has none either while the teammate has a rule that is on and can match a command, whatever its label says. One with signs in it that nobody sees has none.
+- **A yes to a message that is to be sent** stands there only when all of it can be read there. It has to say who gets it, by a name or an address: the id of a channel, a talk or a message is neither, and then the message says "Troupe can't see who gets this.". It says so also when a name stands beside the id of a channel, a chat, a conversation or a group. No other id may be in the call: no field whose name ends in "id", "key", "ref" or "uuid", no number, and no text that is no word, such as "U1234567890", at any depth. Let through are the thread and the message that is answered (`thread_id`, `in_reply_to`, `references`, `reply_to…`, and `message_id` when the name of the tool says "reply") and `user_id: "me"`. Numbers and signs in the words of the message, its subject or its title are none. Nothing may go along: no file, no path or address of one, and no id of something that was uploaded.
+- **No yes stands under words that could be taken for Troupe's.** Every name of a field, at any depth, is made of ASCII letters, digits, spaces, `_`, `-` and `.`, and neither such a name nor the title of the request nor the name of its app or tool has "Troupe" in it, also not in letters that look like it.
 - **A change of a file** never has a yes there. Of the file only the name and the number of lines that change leave the computer, not the text and not the folder. Every other request goes there whole, also a command, which never has a yes there either.
 
 ### Devices that may not approve
@@ -3470,7 +3474,8 @@ categories and their settings labels. Ordinary answers continue through
 #### The addresses Troupe knows
 
 A new address is one of the things that get a request `findings`. An address is known
-after the user wrote it, or after they allowed something to it. `crew_addresses` lists
+after the user wrote it in Troupe, or after they allowed something to it. One that they
+typed in a messenger is not. `crew_addresses` lists
 those of which the host has the text. It does not have it of a phone number or an
 account the user only typed, which can be a code, nor of anything that looks like a
 secret, so these are neither listed nor counted.
