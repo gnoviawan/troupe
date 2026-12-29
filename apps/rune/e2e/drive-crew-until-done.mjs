@@ -71,21 +71,9 @@ async function toCrew() {
 }
 
 /**
- * Goes to the end of the talk that is open, as a person has to: after a press on a card the talk
- * stays where it is, and Send does not bring it to its end.
+ * Opens a teammate's own chat in Crew, and gives its composer. What is read of a talk after this
+ * stands at its end: Send leads there by itself, so nothing here presses the arrow down.
  */
-async function toEnd() {
-  const arrow = { keyPrefix: 'chat-latest-', role: 'button' }
-  for (let tries = 0; tries < 3; tries += 1) {
-    if (!(await appears(arrow, 500))) return
-    const at = findElement(await tree(), arrow)
-    if (at) await clickElement(at)
-    await sleep(1_000)
-  }
-  await pollGone('the arrow to the end of the talk', arrow, 5_000)
-}
-
-/** Opens a teammate's own chat in Crew at its end, and gives its composer. */
 async function openChat(member) {
   await toCrew()
   await clickKey(`crew-member-${member}`)
@@ -93,10 +81,12 @@ async function openChat(member) {
   const name = member[0].toUpperCase() + member.slice(1)
   const about = { key: 'crew-member-about', text: `About ${name}` }
   await poll(`the page of ${name}`, about, 20_000)
-  const base = await waitForComposerReady()
-  await toEnd()
-  return base
+  return waitForComposerReady()
 }
+
+/** That a talk stands at its end: the arrow down to it is only there further up. */
+const atEnd = () =>
+  pollGone('the arrow to the end of the talk', { keyPrefix: 'chat-latest-', role: 'button' }, 5_000)
 
 const openGroup = async () => {
   await toCrew()
@@ -220,6 +210,7 @@ async function untilDone() {
   await step('write in the middle of the round and be answered before the next', async () => {
     await sendComposer(base, 'Is Toraja Utara one of them? [DURATION:6]')
     await poll('the message that waits', { keyPrefix: `${base}-queue-row-` }, 10_000)
+    await atEnd()
     // Its list opens over the box, and the round has seconds left.
     await sleep(700)
     const waits = await snapSettled('job-message-waits')
@@ -320,10 +311,9 @@ async function stuck() {
   })
 
   await step('find it in Needs you on Today and go from there to the card', async () => {
-    // From the end of the talk, where the card is out of view.
-    await clickElement(
-      await pollStill('the way to the end', { keyPrefix: 'chat-latest-', role: 'button' }, 10_000)
-    )
+    // What is written now stands at the end, though the button led up to the card.
+    await sendComposer(await waitForComposerReady(), 'And what about Kerinci?')
+    await atEnd()
     await poll('the button over the talk again', away(id), 15_000)
     await clickKey('crew-nav-Today')
     await pollWithin('the job in Needs you', { key: 'crew-waiting' }, { contains: REVIEWS }, 20_000)

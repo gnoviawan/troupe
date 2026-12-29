@@ -128,7 +128,7 @@ fn is_picture_name(words: &str) -> bool {
 /// Send, and show the end of the conversation, where the message lands.
 fn send(s: &mut State, id: &str, tx: &mut rune::Tx) {
     if !s.group_send_was_stop(id) && s.send_group_message(id) {
-        tx.scroll_to_bottom(ui::chat::scroll_key(&crew_rooms::scope(id)));
+        tx.scroll_to_bottom_instant(ui::chat::scroll_key(&crew_rooms::scope(id)));
     }
 }
 

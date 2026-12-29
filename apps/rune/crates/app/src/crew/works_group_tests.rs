@@ -7,6 +7,7 @@ use model::workspace::CrewTab;
 use rune::{App, AppSpec, Env, Runtime};
 use serde_json::{Value, json};
 
+use crate::composer::Host;
 use crate::crew::room_scenes::{asked, turn};
 use crate::crew::works_group_scenes::{of_group, rounds};
 use crate::crew::works_scenes::{CHAT, at_work};
@@ -447,6 +448,99 @@ fn a_press_in_code_leads_to_the_card_too() {
         runs(&mut rt);
         assert!(card_shows(&rt, size), "in his chat at {size:?}");
     }
+}
+
+fn ends(rt: &Runtime<State>, talk: &str) -> bool {
+    rt.scroll_at_bottom(&ui::chat::scroll_key(talk)).expect("a talk that scrolls")
+}
+
+#[test]
+fn what_is_sent_stands_at_the_end_after_the_way_to_a_card() {
+    let (in_crew, in_code): (fn(&mut State), fn(&mut State)) = (crew::until_away_scene, crew::code_until_away_scene);
+    for scene_of in [in_crew, in_code] {
+        for size in [DESKTOP, PHONE] {
+            let mut rt = as_app(live(scene_of), size);
+            runs(&mut rt);
+            update(&mut rt, |s| s.open_job("beans"));
+            runs(&mut rt);
+            assert!(card_shows(&rt, size) && !ends(&rt, CHAT), "they look at the card at {size:?}");
+            let host = Host::Chat(CHAT.into());
+            rt.update(|s, _| {
+                s.draft_mut(&host).edit.insert("And on Monday?");
+                s.composer_send(&host);
+            });
+            // A jump: no way through the talk is drawn.
+            for _ in 0..4 {
+                rt.frame(0.016);
+            }
+            assert!(rt.state.draft(&host).is_none_or(|draft| draft.edit.text.is_empty()), "it went out");
+            assert!(ends(&rt, CHAT), "at {size:?}");
+            runs(&mut rt);
+            assert!(ends(&rt, CHAT), "and it stays there at {size:?}");
+        }
+    }
+}
+
+#[test]
+fn what_is_sent_in_a_group_stands_at_the_end_after_the_way_to_a_card() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = as_app(live(crew::group_until_away_scene), size);
+        runs(&mut rt);
+        update(&mut rt, |s| s.open_job("beans"));
+        runs(&mut rt);
+        let talk = model::crew_rooms::scope("shop-team");
+        assert!(card_shows(&rt, size) && !ends(&rt, &talk), "they look at the card at {size:?}");
+        update(&mut rt, |s| s.crew_ui.rooms.group_mut("shop-team").draft.insert("And on Monday?"));
+        // A jump: `tap` draws two frames.
+        tap(&mut rt, "crew-group-send");
+        assert!(ends(&rt, &talk), "at {size:?}");
+    }
+}
+
+/// Bima's chat with his job near its end: `after` questions and answers stand under the card.
+fn job_near_the_end(after: usize) -> State {
+    let mut s = scene(crew::until_away_scene);
+    let said = s.session.chat.acp.messages.get_mut(CHAT).expect("his chat");
+    let begun = said[0].timestamp;
+    said.rotate_left(2);
+    let under = said.split_off(said.len() - 2 - after * 2);
+    let (under, job) = under.split_at(after * 2);
+    said.extend(job.iter().chain(under).cloned());
+    for (n, message) in said.iter_mut().enumerate() {
+        message.timestamp = begun + n as f64 * 60_000.0;
+    }
+    s
+}
+
+#[test]
+fn a_card_that_shows_at_the_end_does_not_take_the_talk_off_it() {
+    // The card stands in the upper half, from where its middle would be a way up.
+    let upper = |rt: &Runtime<State>| {
+        let talk = rect(rt, &format!("chat-transcript-{CHAT}"));
+        rects(rt, CARD).first().is_some_and(|card| card[1] > talk[1] + 8.0 && card[1] < talk[1] + talk[3] * 0.45)
+    };
+    let mut seen = 0;
+    for after in 0..5 {
+        let mut rt = as_app(job_near_the_end(after), DESKTOP);
+        runs(&mut rt);
+        assert!(ends(&rt, CHAT), "a talk opens at its end");
+        if !upper(&rt) {
+            continue;
+        }
+        seen += 1;
+        update(&mut rt, |s| s.open_job("beans"));
+        runs(&mut rt);
+        assert!(ends(&rt, CHAT), "with {after} answers under it");
+        update(&mut rt, |s| {
+            let said = s.session.chat.acp.messages.get_mut(CHAT).expect("his chat");
+            let last = said.last_mut().expect("an answer");
+            let row = json!({"id": last.id, "role": "agent", "blocks": [{"type": "text", "text": long()}], "streaming": true, "timestamp": last.timestamp});
+            *last = serde_json::from_value::<ChatMessage>(row).expect("a message");
+        });
+        runs(&mut rt);
+        assert!(ends(&rt, CHAT), "and it follows the answer that grows");
+    }
+    assert!(seen > 0, "one of them has the card in the upper half");
 }
 
 /// Who went elsewhere, or waited for long, is not moved when they read the chat later.
