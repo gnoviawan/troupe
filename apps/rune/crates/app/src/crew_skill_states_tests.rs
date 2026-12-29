@@ -32,6 +32,19 @@ fn a_skill_that_is_off_says_so_before_anything_else() {
     assert!(!present(&drawn(crew::skill_sheet_scene, DESKTOP), "crew-skill-off"));
 }
 
+/// Nobody uses it now, so the line about the group does not say that somebody does.
+#[test]
+fn a_skill_of_one_group_that_is_off_is_not_said_to_be_used_there() {
+    let rt = |on: bool| {
+        let mut rt = drawn(crew::skill_sheet_file_scene, DESKTOP);
+        let skill = invoices(&json!({"on": on, "onlyIn": "board-team"}));
+        update(&mut rt, |s| s.crew_skills_watched(&frame(&[skill], &[])));
+        rt
+    };
+    assert!(says(&rt(true), "Bima uses this only for Board team.") && !says(&rt(true), OFF));
+    assert!(says(&rt(false), "Only for Board team.") && says(&rt(false), OFF) && !tells(&rt(false), "uses this only"));
+}
+
 /// After the computer lost its record it made the skills anew from their files, every one of them off.
 #[test]
 fn nobody_is_said_to_follow_a_skill_that_is_off() {

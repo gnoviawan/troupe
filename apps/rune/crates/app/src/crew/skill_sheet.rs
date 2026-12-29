@@ -294,9 +294,12 @@ impl Page<'_> {
     /// The skill counts only where it was learned.
     fn only_in(&self) -> Option<El> {
         let Of::Skill(id) = &self.sheet.of else { return None };
-        let group = self.s.crew_ui.skills.list.skill(&self.m.id, id)?.only_in.as_deref()?;
+        let skill = self.s.crew_ui.skills.list.skill(&self.m.id, id)?;
+        let group = skill.only_in.as_deref()?;
         let name = &self.m.name;
         let words = match self.s.group_named(group) {
+            // Over this stands that nobody uses it now.
+            Some(group) if !skill.on => format!("Only for {}.", group.name),
             Some(group) => format!("{name} uses this only for {}.", group.name),
             None => format!("Learned in a group that is gone, so {name} uses it nowhere."),
         };
