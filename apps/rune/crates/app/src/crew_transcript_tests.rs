@@ -425,8 +425,8 @@ fn a_plain_column_covers_new_lines_and_a_growth_stack_does_not() {
     }
 }
 
-/// A message from the phone has the time it arrived in this window. The computer Mia works on
-/// stamped her first step some milliseconds before that, and her step still answers the message.
+/// The time of Mia's first step can be the same as that of the message, or before it, when the two are
+/// from different clocks. The step answers the message all the same.
 #[test]
 fn a_step_that_began_at_once_stands_under_the_message_it_answers() {
     for size in SIZES {
