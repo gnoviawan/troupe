@@ -335,7 +335,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
         Some(rail) => col().key(format!("chat-notes-rail-{session_id}")).w_full().grow(1.0).min_h(0.0).child(body).child(rail),
         None => body,
     };
-    let body = match s.transport_pill_shown() {
+    let body = match s.transport_pill_shown().filter(|_| !crate::crew::told_over_talk(s)) {
         Some(host_offline) => col()
             .key(format!("chat-body-{session_id}"))
             .w_full()

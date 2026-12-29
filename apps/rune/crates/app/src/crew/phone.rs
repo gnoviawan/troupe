@@ -78,6 +78,9 @@ pub(crate) struct PhoneUi {
     pub(super) too_old: bool,
     pub(super) trouble: Option<Trouble>,
     pub(super) after: Option<After>,
+    /// The connection was ended, and work that was begun from there is not over. Said until the
+    /// page is left, so nothing under it moves while the next key is pasted.
+    pub(super) goes_on: bool,
     /// "Disconnect" was pressed and asks first.
     pub(crate) asking: bool,
     /// Somebody said hello while this page showed the steps, so they stay where they are.
@@ -110,6 +113,7 @@ impl PhoneUi {
         self.too_old = false;
         self.trouble = None;
         self.after = None;
+        self.goes_on = false;
         self.asking = false;
         self.just_done = false;
     }
@@ -154,7 +158,7 @@ impl PhoneUi {
     /// What the page shows, for `page_swap`: a step that opens or ends is there at once.
     pub(super) fn place(&self) -> String {
         let now = self.now.as_ref().map(|now| (now.state, now.person.is_some()));
-        format!("{:?} {now:?} {} {:?} {}", self.support, self.code.is_some(), self.trouble, self.wants_key())
+        format!("{:?} {now:?} {} {:?} {} {}", self.support, self.code.is_some(), self.trouble, self.wants_key(), self.goes_on)
     }
 
     /// Takes what the computer tells of the connection, unless something newer is known. Whether it
@@ -400,8 +404,12 @@ impl State {
                     ui.waits_for_hello(code);
                 }
             }
-            PhoneCall::Tells(_) | PhoneCall::NotMe => {}
-            PhoneCall::Disconnect => ui.after = reply.key_left.then_some(After::KeyLeft),
+            PhoneCall::Tells(_) => {}
+            PhoneCall::NotMe => ui.goes_on = reply.goes_on,
+            PhoneCall::Disconnect => {
+                ui.after = reply.key_left.then_some(After::KeyLeft);
+                ui.goes_on = reply.goes_on;
+            }
         }
     }
 

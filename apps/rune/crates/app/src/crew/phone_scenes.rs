@@ -51,6 +51,17 @@ pub fn phone_steps_scene(s: &mut State) {
     page(s, "none", &json!({}));
 }
 
+pub fn phone_steps_light_scene(s: &mut State) {
+    phone_steps_scene(s);
+    s.dark = false;
+}
+
+/// Disconnected, while somebody still works on what was begun from the phone.
+pub fn phone_goes_on_scene(s: &mut State) {
+    phone_steps_scene(s);
+    s.crew_ui.phone.goes_on = true;
+}
+
 /// Telegram does not know the key, which is still in the field.
 pub fn phone_key_refused_scene(s: &mut State) {
     phone_steps_scene(s);

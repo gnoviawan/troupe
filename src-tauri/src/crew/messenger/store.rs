@@ -107,6 +107,11 @@ CREATE TABLE pushed (
     at INTEGER NOT NULL
 );
 "#,
+    r#"
+ALTER TABLE link ADD COLUMN news_at INTEGER;
+ALTER TABLE inbox ADD COLUMN is_answer INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE inbox ADD COLUMN print TEXT;
+"#,
 ];
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -114,6 +119,9 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const KNOWN_FOR_MS: i64 = 30 * DAY_MS;
 /// How long something waits to go out, or for its turn, before it is given up.
 pub const WAITS_FOR_MS: i64 = DAY_MS;
+/// After a week without anything new the messenger may give the next thing any
+/// number, also a lower one.
+const NUMBERS_LAST_FOR_MS: i64 = 6 * DAY_MS;
 /// So many of our messages are known, the newest.
 const MAX_SHOWN: i64 = 5000;
 
@@ -168,8 +176,10 @@ pub struct Link {
     /// The one person who may write, and their talk.
     pub person: Option<(Person, Address)>,
     pub state: LinkState,
-    /// For the next [`super::Courier::receive`].
+    /// Up to where all that came in was read. See [`Self::looks_after`].
     pub after: Option<Mark>,
+    /// When something came in last, from anybody.
+    pub news_at: Option<i64>,
     /// Whether the person wants to be told what they did not ask for there.
     pub tells: bool,
     /// Whom the person wrote to last, and when.
@@ -177,6 +187,17 @@ pub struct Link {
     /// When the messenger last answered.
     pub heard_at: Option<i64>,
     pub since: i64,
+}
+
+impl Link {
+    /// What the next [`super::Courier::receive`] is given. After a quiet week
+    /// nothing: the messenger would hold back what has a lower number. What it
+    /// gives a second time then is known by its number. It is also nothing when
+    /// the clock was set, for then nobody knows how long it was quiet.
+    pub fn looks_after(&self, now: i64) -> Option<Mark> {
+        let is_soon = |at: i64| (0..NUMBERS_LAST_FOR_MS).contains(&(now - at));
+        self.after.filter(|_| self.news_at.is_some_and(is_soon))
+    }
 }
 
 pub struct MessengerStore {
@@ -383,6 +404,7 @@ fn link_of(row: &Row<'_>) -> Result<Link> {
         person: person.zip(talk.map(Address)),
         state: from_json(&row.get::<_, String>("state")?)?,
         after: after.map(Mark),
+        news_at: row.get("news_at")?,
         tells: row.get("tells")?,
         last_to: last_to.zip(last_to_at),
         heard_at: row.get("heard_at")?,

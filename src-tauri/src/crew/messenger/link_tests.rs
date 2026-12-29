@@ -89,6 +89,23 @@ async fn the_code_works_for_ten_minutes_and_a_new_one_ends_it() {
     host.becomes(CrewMessengerState::On).await;
 }
 
+/// Setting the clock back does not make the code work for longer.
+#[tokio::test]
+async fn the_code_works_for_ten_minutes_whatever_the_clock_says() {
+    let telegram = StandIn::start().await;
+    let host = TestHost::new(&telegram);
+    let code = host.connects(KEY).await;
+    if let Some(hello) = host.messenger.hello.lock().as_mut() {
+        // Ten minutes went by, and the clock was set back by as much.
+        hello.ends = Instant::now();
+    }
+    assert_eq!(host.messenger.code(now()), None);
+    assert_eq!(host.messenger.next_look(now()), Ok(None));
+    telegram.writes(&format!("/start {}", code.typed));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(host.state(), CrewMessengerState::Hello);
+}
+
 /// After a start nobody can say hello before there is a new code.
 #[tokio::test]
 async fn the_code_is_gone_when_the_host_is_started_again() {
@@ -185,8 +202,11 @@ async fn a_disconnect_leaves_nothing_and_says_so_there() {
     telegram.writes("Mia, did the roaster answer?");
     host.has_read(&telegram).await;
 
-    let (view, is_key_left) = host.messenger.disconnect().await.unwrap();
-    assert_eq!((view.state, is_key_left), (NOTHING, false));
+    let gone = host.messenger.disconnect().await.unwrap();
+    let view = gone.view;
+    assert_eq!((view.state, gone.is_key_left), (NOTHING, false));
+    // It waited, and nobody has it.
+    assert!(!gone.goes_on);
     assert_eq!((view.kind, view.contact, view.person), (None, None, None));
     assert_eq!(host.keychain.count(), 0);
     assert_eq!(host.store().link().unwrap(), None);
@@ -204,7 +224,7 @@ async fn a_disconnect_leaves_nothing_and_says_so_there() {
     assert_eq!(telegram.calls_of("getUpdates").len(), looks);
 
     let again = host.messenger.disconnect().await.unwrap();
-    assert_eq!((again.0.state, again.1), (NOTHING, false));
+    assert_eq!((again.view.state, again.is_key_left), (NOTHING, false));
 }
 
 /// Only a new key ends the old one for sure then, and the page says that.
@@ -213,8 +233,8 @@ async fn a_key_that_the_keychain_does_not_give_up_is_told() {
     let telegram = StandIn::start().await;
     let host = TestHost::with_dina(&telegram).await;
     *host.keychain.is_gone.lock() = true;
-    let (view, is_key_left) = host.messenger.disconnect().await.unwrap();
-    assert_eq!((view.state, is_key_left), (NOTHING, true));
+    let gone = host.messenger.disconnect().await.unwrap();
+    assert_eq!((gone.view.state, gone.is_key_left), (NOTHING, true));
 }
 
 #[tokio::test]
@@ -232,7 +252,7 @@ async fn every_change_is_told_with_a_higher_number() {
     let policy = host.messenger.host.policy;
     let host = host.starts_again(&telegram, policy).await;
     assert!(!newer(host.messenger.view().unwrap()).tells);
-    newer(host.messenger.disconnect().await.unwrap().0);
+    newer(host.messenger.disconnect().await.unwrap().view);
     let refused = host.messenger.set_tells(true).unwrap_err();
     assert_eq!(refused, Refused::NotConnected);
 }

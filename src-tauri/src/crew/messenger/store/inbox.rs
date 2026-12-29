@@ -9,8 +9,10 @@
 //! | `done` | is over. Only its mark is left, so it is known when it comes again. |
 
 use rusqlite::{params, OptionalExtension, Transaction};
+use sha2::{Digest, Sha256};
 
-use super::super::{Came, Mark, MessageRef, What};
+use super::super::letter::message;
+use super::super::{Came, Mark, MessageRef, What, Written};
 use super::outbox::{add_all, Say};
 use super::{from_json, json, read_link, MessengerStore, Result, WAITS_FOR_MS};
 
@@ -53,7 +55,8 @@ impl MessengerStore {
     /// this may the messenger be asked for more. What is known already and what
     /// is not from the connected person is left out. A changed message takes the
     /// place of the first one while that one waits; when it is too late for
-    /// that, since a turn has the first one, it is kept as [`What::Changed`].
+    /// that, since a turn has the first one, it is kept as [`What::Changed`]. A
+    /// change after which it says the same is over at once.
     pub fn keep(&self, came: &[Came], up_to: Option<Mark>, now: i64) -> Result<Kept> {
         self.in_one_step(|tx| {
             let mut kept = Kept::default();
@@ -74,24 +77,27 @@ impl MessengerStore {
                 if !is_theirs {
                     continue;
                 }
-                let message = match &one.what {
-                    What::Message(written) | What::Changed(written) => Some(&written.message.0),
-                    _ => None,
-                };
+                let written = message(&one.what);
+                let message = written.map(|written| &written.message.0);
+                let print = written.map(print_of).transpose()?;
                 // A change may only take the place of one that waits.
                 let is_message = matches!(one.what, What::Message(_));
                 let is_too_many = is_message && waiting >= MAX_WAITING;
-                let (state, what) = if is_too_many {
+                let is_same = match (&one.what, &print) {
+                    (What::Changed(written), Some(print)) => says_the_same(tx, written, print)?,
+                    _ => false,
+                };
+                let (state, what) = if is_too_many || is_same {
                     ("done", None)
                 } else {
                     ("new", Some(json(&one.what)?))
                 };
                 let added = tx.execute(
-                    "INSERT OR IGNORE INTO inbox (mark, at, kept_at, state, message, what)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![one.mark.0, one.at, now, state, message, what],
+                    "INSERT OR IGNORE INTO inbox (mark, at, kept_at, state, message, what, print)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![one.mark.0, one.at, now, state, message, what, print],
                 )?;
-                if added == 0 {
+                if added == 0 || is_same {
                     continue;
                 }
                 if is_too_many {
@@ -107,7 +113,10 @@ impl MessengerStore {
                 }
             }
             if let Some(Mark(up_to)) = up_to {
-                tx.execute("UPDATE link SET after = ?1", [up_to])?;
+                tx.execute(
+                    "UPDATE link SET after = ?1, news_at = ?2",
+                    params![up_to, now],
+                )?;
             }
             Ok(kept)
         })
@@ -244,14 +253,25 @@ impl MessengerStore {
         Ok(is_first)
     }
 
-    /// Whom the person's own `message` was for, and whether it was in a turn
-    /// with them. `None` when that is not known, or it was for nobody.
+    /// The message `mark` answered a question, so the one who asked has it.
+    pub fn was_answer(&self, mark: Mark) -> Result<()> {
+        self.db.lock().execute(
+            "UPDATE inbox SET state = 'done', what = NULL, is_answer = 1
+             WHERE mark = ?1 AND state IN ('new', 'waits')",
+            [mark.0],
+        )?;
+        Ok(())
+    }
+
+    /// Whom the person's own `message` was for, and whether they have it: in a
+    /// turn, or as an answer. `None` when that is not known, or it was for
+    /// nobody.
     pub fn went_to(&self, message: &MessageRef) -> Result<Option<(String, bool)>> {
         let db = self.db.lock();
         let to = db.query_row(
-            "SELECT goes_to, turn_id IS NOT NULL FROM inbox
+            "SELECT goes_to, turn_id IS NOT NULL OR is_answer FROM inbox
              WHERE message = ?1 AND goes_to IS NOT NULL
-             ORDER BY turn_id IS NULL, seq DESC LIMIT 1",
+             ORDER BY turn_id IS NULL AND NOT is_answer, seq DESC LIMIT 1",
             [&message.0],
             |row| Ok((row.get(0)?, row.get(1)?)),
         );
@@ -346,6 +366,37 @@ impl MessengerStore {
         }
         Ok(all)
     }
+}
+
+/// What `written` says, as a number that nobody reads anything from. Not under
+/// which number the messenger has its files: that may be another one each time.
+fn print_of(written: &Written) -> Result<String> {
+    let files = written.files.iter();
+    let files: Vec<_> = files
+        .map(|file| (&file.name, &file.claimed_type, file.bytes))
+        .collect();
+    let says = json(&(
+        &written.message,
+        &written.text,
+        &written.forwarded,
+        &written.quoted,
+        files,
+        written.unreadable,
+    ))?;
+    Ok(format!("{:x}", Sha256::digest(says)))
+}
+
+/// Whether the newest version of the message in `written` has the same `print`.
+/// The messenger also tells of a change when only a mark was put on it.
+fn says_the_same(tx: &Transaction<'_>, written: &Written, print: &str) -> Result<bool> {
+    let newest: Option<Option<String>> = tx
+        .query_row(
+            "SELECT print FROM inbox WHERE message = ?1 ORDER BY seq DESC LIMIT 1",
+            [&written.message.0],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(newest.flatten().as_deref() == Some(print))
 }
 
 /// Whether `one` changes a message that still waits. That one is changed then.

@@ -298,12 +298,55 @@ fn disconnect_asks_first_and_that_is_not_me_ends_it_at_once() {
     left["keyLeft"] = json!(true);
     update(&mut rt, |s| answer(s, DISCONNECT, Ok(left)));
     assert!(present(&rt, FIELD) && tells(&rt, "Your computer couldn't throw the old key away."));
+    assert!(!present(&rt, "crew-your-phone-goes-on"), "the computer did not say so");
 
     let mut rt = on(crew::phone_on_scene, DESKTOP);
     tap(&mut rt, "crew-your-phone-not-me");
     assert_eq!(calls(&rt.state, DISCONNECT).len(), 1);
     update(&mut rt, |s| answer(s, DISCONNECT, Ok(told(4, "none", &json!({})))));
     assert!(says(&rt, "Make a new key: send BotFather /token, then paste the new one."));
+}
+
+#[test]
+fn what_leaves_the_computer_is_said_before_the_key_and_beside_the_switch() {
+    const REQUEST: &str = "When somebody needs you, the whole request goes there: the mail, the command or the question.";
+    for size in [DESKTOP, PHONE] {
+        let rt = on(crew::phone_steps_scene, size);
+        assert!(tells(&rt, REQUEST) && tells(&rt, "is kept by Telegram too"));
+        assert!(top(&rt, "crew-your-phone-leaves") < top(&rt, FIELD));
+        let rt = on(crew::phone_on_scene, size);
+        assert!(tells(&rt, REQUEST) && tells(&rt, "What a job or a routine brings goes there too, and so do files that your crew makes or an answer links."));
+    }
+}
+
+#[test]
+fn what_was_begun_from_the_phone_is_told_after_either_end_and_moves_nothing_later() {
+    const GOES_ON: &str = "What was begun from there goes on. Stop it in the chat.";
+    let gone = || {
+        let mut gone = told(4, "none", &json!({}));
+        gone["goesOn"] = json!(true);
+        gone
+    };
+    for (size, not_me) in [(DESKTOP, true), (PHONE, false)] {
+        let mut rt = on(crew::phone_on_scene, size);
+        if not_me {
+            tap(&mut rt, "crew-your-phone-not-me");
+        } else {
+            update(&mut rt, |s| s.phone_disconnect(PhoneCall::Disconnect));
+        }
+        assert!(!says(&rt, GOES_ON), "nobody knows it yet");
+        update(&mut rt, |s| answer(s, DISCONNECT, Ok(gone())));
+        assert!(says(&rt, GOES_ON));
+        let before = top(&rt, HELLO);
+        paste(&mut rt, KEY);
+        tap(&mut rt, PRESS);
+        update(&mut rt, |s| answer(s, CONNECT, Ok(hello(5, 600_000))));
+        assert!(says(&rt, GOES_ON));
+        assert_eq!(top(&rt, HELLO), before);
+        tap(&mut rt, "crew-your-phone-start-over");
+        update(&mut rt, |s| answer(s, DISCONNECT, Ok(told(6, "none", &json!({})))));
+        assert!(!says(&rt, GOES_ON), "nothing was begun since");
+    }
 }
 
 #[test]

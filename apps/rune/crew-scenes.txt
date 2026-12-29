@@ -32,7 +32,7 @@ code-crew-group-settings
 code-crew-group-until-away
 code-crew-groups
 code-crew-hire-profile
-code-crew-home
+code-crew-home 1440x900 390x844 320x640
 code-crew-home-empty
 code-crew-home-light
 code-crew-menu
@@ -55,7 +55,7 @@ crew-about-abilities-empty 1440x900 390x1100
 crew-about-brain 1440x900 390x844 320x640
 crew-about-brain-account 1440x900 390x844 320x640
 crew-about-brain-account-used 1440x900 390x844 320x640
-crew-about-brain-go-on
+crew-about-brain-go-on 1440x900 390x844 320x640
 crew-about-brain-none
 crew-about-brain-other-ai 1440x900 390x844 320x640
 crew-about-brain-signed-out 1440x900 390x844 320x640
@@ -208,7 +208,7 @@ crew-check-command
 crew-check-edit
 crew-check-group
 crew-check-link
-crew-check-many
+crew-check-many 1440x900 390x844 320x640
 crew-check-many-open
 crew-check-older-host
 crew-check-rtl
@@ -217,11 +217,12 @@ crew-check-today
 crew-computer-off
 crew-computer-off-chat
 crew-computer-off-light
+crew-computer-off-other 390x844 320x640
 crew-done-alone
 crew-done-alone-menu
 crew-done-alone-page
-crew-edit-brain
-crew-edit-name
+crew-edit-brain 1440x900 390x844 320x640
+crew-edit-name 1440x900 390x844 320x640
 crew-faces-done
 crew-faces-idle
 crew-faces-working
@@ -260,7 +261,7 @@ crew-group-box-skills-many
 crew-group-changed
 crew-group-command
 crew-group-delete-working
-crew-group-detailed
+crew-group-detailed 1440x900 390x844 320x640
 crew-group-draft
 crew-group-empty
 crew-group-empty-rail
@@ -291,7 +292,7 @@ crew-group-paused
 crew-group-picture
 crew-group-picture-words
 crew-group-picture-words-light
-crew-group-pictures
+crew-group-pictures 1440x900 390x844 320x640
 crew-group-pictures-coming
 crew-group-pictures-coming-light
 crew-group-pictures-missing
@@ -391,7 +392,7 @@ crew-member-limit-wait
 crew-member-menu 390x844 320x640
 crew-member-queued
 crew-member-simple
-crew-member-went-over
+crew-member-went-over 1440x900 390x844 320x640
 crew-member-window-buttons 1440x900 390x844 1024x768
 crew-member-working
 crew-members
@@ -405,6 +406,7 @@ crew-people-menu 390x844 320x640
 crew-phone-blocked
 crew-phone-disconnect
 crew-phone-elsewhere
+crew-phone-goes-on
 crew-phone-hello 1440x1200 390x1400
 crew-phone-key-refused 1440x900 390x844 320x640
 crew-phone-no-line
@@ -412,6 +414,7 @@ crew-phone-not-allowed
 crew-phone-on
 crew-phone-on-light
 crew-phone-steps 1440x1200 390x844 390x1400
+crew-phone-steps-light 1440x1200 390x1400
 crew-phone-turned-off
 crew-question
 crew-question-explained

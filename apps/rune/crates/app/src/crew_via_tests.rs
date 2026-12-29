@@ -29,6 +29,17 @@ fn others(rt: &Runtime<State>) -> Vec<[f32; 4]> {
     all.map(|e| e.rect).collect()
 }
 
+/// How far apart what stood still and what moved went, when every text is as wide and high as before.
+fn moved(before: &[[f32; 4]], after: &[[f32; 4]]) -> f32 {
+    assert_eq!(before.len(), after.len());
+    let down = before.iter().zip(after).map(|(a, b)| {
+        assert!((a[0] - b[0]).abs() < 0.5 && (a[2] - b[2]).abs() < 0.5 && (a[3] - b[3]).abs() < 0.5, "{a:?} {b:?}");
+        b[1] - a[1]
+    });
+    let (least, most) = down.fold((f32::MAX, f32::MIN), |(least, most), d| (least.min(d), most.max(d)));
+    most - least
+}
+
 /// What the person wrote in Raka's chat, all of it from `via`.
 fn all_from(s: &mut State, via: &str) {
     let messages = s.session.chat.acp.messages.get_mut("crew-raka").expect("the chat");
@@ -41,7 +52,7 @@ fn all_from(s: &mut State, via: &str) {
 
 #[test]
 fn each_message_from_the_phone_says_so_once_and_covers_nothing() {
-    for scene_of in [crew::chat_via_scene as Scene, crew::group_via_scene, crew::code_chat_via_scene] {
+    for (scene_of, free) in [(crew::chat_via_scene as Scene, 8.0), (crew::group_via_scene, 8.0), (crew::code_chat_via_scene, 0.0)] {
         for size in SIZES {
             let rt = runtime_with(scene(scene_of), size);
             let marks = marks(&rt);
@@ -50,14 +61,16 @@ fn each_message_from_the_phone_says_so_once_and_covers_nothing() {
                 assert!(x >= 0.0 && x + w <= size.0, "{size:?}: {x} + {w}");
                 let over = |&[ox, oy, ow, oh]: &[f32; 4]| ox + 0.5 < x + w && x + 0.5 < ox + ow && oy + 0.5 < y + h && y + 0.5 < oy + oh;
                 assert_eq!(others(&rt).iter().find(|other| over(other)), None, "{size:?}: under the mark at {x}, {y}");
+                let next = others(&rt).iter().map(|other| other[1]).filter(|top| *top >= y + h - 0.5).fold(f32::MAX, f32::min);
+                assert!(next >= y + h + free - 0.5, "{size:?}: what comes next begins at {next}, under {y} + {h}");
             }
         }
     }
 }
 
 #[test]
-fn nothing_moves_for_it_and_a_messenger_nobody_knows_says_nothing() {
-    for scene_of in [crew::chat_knows_scene as Scene, crew::code_chat_knows_scene] {
+fn it_takes_eight_px_in_crew_and_a_messenger_nobody_knows_says_nothing() {
+    for (scene_of, takes) in [(crew::chat_knows_scene as Scene, 8.0), (crew::code_chat_knows_scene, 0.0)] {
         for size in SIZES {
             let drawn = |via: Option<&str>| {
                 let mut s = scene(scene_of);
@@ -68,14 +81,16 @@ fn nothing_moves_for_it_and_a_messenger_nobody_knows_says_nothing() {
             };
             let (here, there, unknown) = (drawn(None), drawn(Some("telegram")), drawn(Some("pigeon")));
             assert_eq!((marks(&here).len(), marks(&there).len(), marks(&unknown).len()), (0, 2, 0), "{size:?}");
-            assert_eq!(others(&here), others(&there), "{size:?}");
+            // Two messages have it. What is under both moved by both.
+            let far = moved(&others(&here), &others(&there));
+            assert!((far - 2.0 * takes).abs() < 0.5, "{size:?}: {far}");
             assert_eq!(others(&here), others(&unknown), "{size:?}");
         }
     }
 }
 
 #[test]
-fn nothing_moves_for_it_in_a_group() {
+fn it_takes_eight_px_in_a_group() {
     for size in SIZES {
         let mut rt = runtime_with(scene(crew::group_looked_scene), size);
         update(&mut rt, |_| {});
@@ -92,7 +107,9 @@ fn nothing_moves_for_it_in_a_group() {
             });
             (marks(&rt).len(), others(&rt))
         };
-        assert_eq!(from(100, "telegram"), (1, before.clone()), "{size:?}");
+        let (marks, after) = from(100, "telegram");
+        let far = moved(&before, &after);
+        assert!(marks == 1 && (far - 8.0).abs() < 0.5, "{size:?}: {marks} {far}");
         assert_eq!(from(101, "pigeon"), (0, before.clone()), "{size:?}");
     }
 }

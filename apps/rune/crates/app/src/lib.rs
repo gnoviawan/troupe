@@ -326,6 +326,8 @@ mod crew_group_read_tests;
 #[cfg(test)]
 mod crew_talk_tests;
 #[cfg(test)]
+mod crew_phone_room_tests;
+#[cfg(test)]
 mod crew_transcript_tests;
 mod device_trust;
 mod device_trust_access;
@@ -1745,6 +1747,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-phone-blocked", crew::phone_blocked_scene),
             ("crew-phone-disconnect", crew::phone_disconnect_scene),
             ("crew-phone-elsewhere", crew::phone_elsewhere_scene),
+            ("crew-phone-goes-on", crew::phone_goes_on_scene),
             ("crew-phone-hello", crew::phone_hello_scene),
             ("crew-phone-key-refused", crew::phone_key_refused_scene),
             ("crew-phone-no-line", crew::phone_no_line_scene),
@@ -1752,6 +1755,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-phone-on", crew::phone_on_scene),
             ("crew-phone-on-light", crew::phone_on_light_scene),
             ("crew-phone-steps", crew::phone_steps_scene),
+            ("crew-phone-steps-light", crew::phone_steps_light_scene),
             ("crew-phone-turned-off", crew::phone_turned_off_scene),
             ("crew-today-phone-broken", crew::today_phone_broken_scene),
             ("crew-today-phone-broken-light", crew::today_phone_broken_light_scene),
@@ -1792,6 +1796,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-computer-off", crew::computer_off_scene),
             ("crew-computer-off-chat", crew::computer_off_chat_scene),
             ("crew-computer-off-light", crew::computer_off_light_scene),
+            ("crew-computer-off-other", crew::computer_off_other_scene),
             ("crew-rail", crew::rail_scene),
             ("crew-rail-light", crew::rail_light_scene),
             ("crew-rail-folded", crew::rail_folded_scene),

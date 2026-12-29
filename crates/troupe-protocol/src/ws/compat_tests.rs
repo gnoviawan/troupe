@@ -170,7 +170,8 @@ fn a_job_with_words_of_a_newer_host_still_gives_a_card() {
 }
 
 /// A newer host may have a word for a trouble that this reader does not know.
-/// Who is connected is still there. `keyLeft` is there only when it is so.
+/// Who is connected is still there. `keyLeft` and `goesOn` are there only when
+/// they are so.
 #[test]
 fn a_messenger_with_words_of_a_newer_host_still_says_who_is_connected() {
     let reply: CrewMessengerReply = serde_json::from_value(json!({
@@ -184,7 +185,7 @@ fn a_messenger_with_words_of_a_newer_host_still_says_who_is_connected() {
     assert_eq!(reply.messenger.state, CrewMessengerState::Unknown);
     let person = reply.messenger.person.unwrap();
     assert_eq!((person.name.as_str(), person.username), ("Dina", None));
-    assert!(!reply.key_left);
+    assert!(!reply.key_left && !reply.goes_on);
 }
 
 /// A payload that ends up in a log line by mistake tells neither the key nor

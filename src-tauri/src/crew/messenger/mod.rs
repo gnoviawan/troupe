@@ -384,7 +384,8 @@ pub struct Written {
     pub unreadable: Option<Unreadable>,
 }
 
-/// Somebody else wrote it. By whom, when the messenger tells.
+/// Somebody else wrote it, or another program put it in. By whom, when the
+/// messenger tells.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Forwarded {
     pub from: Option<Quiet>,

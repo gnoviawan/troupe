@@ -20,6 +20,8 @@ const PICTURE: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 
 #[path = "asks_on_phone_tests.rs"]
 mod asks_on_phone_tests;
+#[path = "quiet_week_on_phone_tests.rs"]
+mod quiet_week_on_phone_tests;
 
 /// Mia and Leo in the group Launch, and Dina with her phone.
 struct Shop {
@@ -538,7 +540,7 @@ async fn a_message_waits_behind_her_question_and_dina_is_told_once() {
         .chat_event(events::EVENT_QUESTION_REQUEST, question);
     shop.hears("Mia, did the roaster answer?").await;
     let told = [
-        "Mia: Which plan?",
+        "Mia asks:: Which plan?",
         "Mia waits for your answer above. This comes after it.",
     ];
     let mut says = shop.dina.hears().await;

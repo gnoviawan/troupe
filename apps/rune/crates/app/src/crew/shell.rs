@@ -16,7 +16,7 @@ use crate::window_caption::Caption;
 /// Desktop Crew: left rail and main pane. No Code side panel or tool strip, so nothing but the
 /// page's own bar reaches the window's buttons (`Page::desktop`).
 pub(crate) fn desktop_frame(s: &State, t: &'static Tokens, window: f32, caption: Caption, layer: &mut Vec<El>) -> Vec<El> {
-    super::editor::layer(s, t, false, layer);
+    super::editor::layer(s, t, None, layer);
     super::routine_panel::layer(s, t, None, layer);
     super::today_ideas::layer(s, t, None, layer);
     super::done_alone_view::layer(s, t, false, layer);
@@ -93,7 +93,7 @@ pub fn phone_frame(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
         None => today::main_pane(s, t, true, layer),
     };
     let tabs = matches!(s.crew_place(), Place::Today | Place::People | Place::Schedule);
-    super::editor::layer(s, t, true, layer);
+    super::editor::layer(s, t, Some(window), layer);
     super::routine_panel::layer(s, t, Some(window), layer);
     super::today_ideas::layer(s, t, Some(window), layer);
     super::done_alone_view::layer(s, t, true, layer);

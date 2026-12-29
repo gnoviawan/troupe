@@ -135,6 +135,13 @@ pub fn computer_off_chat_scene(s: &mut State) {
     shop_is_off(s);
 }
 
+/// `--scene crew-computer-off-other`: the same while Troupe tries again by itself, so the button
+/// leads to a computer that is on.
+pub fn computer_off_other_scene(s: &mut State) {
+    computer_off_chat_scene(s);
+    s.session.status = Status::Reconnecting { tries: 3, delay_s: 1.0 };
+}
+
 /// `--scene crew-computer-off-light`: the same in light mode, before its crew was read.
 pub fn computer_off_light_scene(s: &mut State) {
     computer_off_scene(s);

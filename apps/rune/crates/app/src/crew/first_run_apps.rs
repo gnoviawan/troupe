@@ -139,8 +139,8 @@ pub(super) fn app_row(s: &State, t: &'static Tokens, server: &mcp::Object, phone
     } else {
         let word = state_word(t, tone, said(&status), status.pending, phone);
         if phone {
-            let users = quiet(t, phone, who).key("who").single_line().truncate().shrink().min_w(0.0);
-            under = row().gap(8.0).items_center().child(word.shrink_by(0.0)).child(users);
+            let users = quiet(t, phone, format!("· {who}")).key("who").single_line().truncate().shrink().min_w(0.0);
+            under = row().gap(4.0).items_center().child(word.shrink_by(0.0)).child(users);
         } else {
             end = end.child(word);
         }
