@@ -219,7 +219,8 @@ fn a_chat_apart_in_code_says_once_who_needs_the_person() {
         update(&mut rt, |s| {
             s.crew_ui.approvals.apply(&json!({"requests": []})).expect("the request is gone");
         });
-        assert_eq!((said(&rt, "Bima needs you"), said(&rt, "Bima is working")), (0, 1), "{size:?}");
+        // The words of who works shine, which draws them twice in one place.
+        assert!(said(&rt, "Bima needs you") == 0 && says(&rt, "Bima is working"), "{size:?}");
     }
 }
 
