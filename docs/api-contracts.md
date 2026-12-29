@@ -2577,7 +2577,8 @@ connection without write access may watch and does not count, because it cannot 
   nothing changed. Without words of the person in `user_said` it can only offer a work and report
   on one, neither start, shrink nor stop it. A message of a word or two counts only to stop it, or
   to give a work that goes on a smaller `total`. The message has to hold that number, in digits or
-  as an English word from "two" to "twenty". It changes nothing else: no goal, no part, and nothing
+  as an English word from "two" to "twenty", and no other one. A number that may be something else
+  does not count: "3 more", "not 3", "at 3", "3 pm", "$3". It changes nothing else: no goal, no part, and nothing
   that is offered or stands still. Work a teammate handed on is `not_yours`, a member's
   own idea is `not_here`, and until a client has watched `works` it is `not_shown`, and no member is
   told to use it. Only a session that runs in a member's home has the tool, as with
@@ -2591,7 +2592,9 @@ connection without write access may watch and does not count, because it cannot 
   then, not the id of a turn: one turn can halt a work and end it, and both are heard. A stop by the
   person sends none, also when a sub-agent of the last round ends later. In a group only the turn
   `turnId` and the rounds wait for that. What the member answers there in between makes the group
-  unread at once and sends no push, as every turn of a group. The `prompt_complete` of
+  unread at once and sends no push, as every turn of a group. While the member or the crew is paused no
+  round follows, so an answer to the person in the member's own chat is told at once too, with the
+  id of that turn. The work itself tells nothing until it ends or is `halted`. The `prompt_complete` of
   each round is sent as ever: a client that notifies on its own has to leave out the turns of a work
   that is `working`, and the turn that made it `waiting`, and tells the end or the halt from the
   change of the work. The React app draws no works, so it leaves out every turn the host began
@@ -2602,7 +2605,9 @@ connection without write access may watch and does not count, because it cannot 
   the member is told of the break. After any other step, and when that cannot be told, for example
   after a crash or with a clock that was set back, the work is `halted` with `restarted`. The
   `interrupted` record of the turn says which it was: `atClose` is `true` when the host closed in
-  order and `false` when a later start wrote it. One without `atClose` counts as a crash.
+  order and had saved every record of the turn. It is `false` when a record was lost, on a full disk
+  for example, when another writer began the turn, and when a later start wrote it. One without
+  `atClose` counts as a crash.
 - **The AI's limit:** when the host knows when the chat goes on by itself, the work is `waiting` until
   then with `why: "ai_limit"`, and what the chat goes on with is the same round. While the host
   still reads the accounts or moves the chat to another one, the work stays as it is and nothing is

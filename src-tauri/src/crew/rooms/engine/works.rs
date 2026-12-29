@@ -304,8 +304,7 @@ impl RoomsEngine {
     /// Whether `work` stands still until something else than the time changes.
     /// "Look now" is not offered then.
     fn is_held(&self, crew: &CrewState, work: &Work) -> rusqlite::Result<bool> {
-        let group = work.group_id.as_deref().and_then(|id| crew.group(id));
-        if is_paused(crew, &work.member_id) || group.is_some_and(|group| group.archived) {
+        if work.is_paused(crew) {
             return Ok(true);
         }
         // What the job handed to others comes back as its next round.

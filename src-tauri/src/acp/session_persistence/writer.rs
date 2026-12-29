@@ -29,6 +29,9 @@ pub(super) fn writer_loop(
     // The head-ahead mark could not be written (see `PersistMetadata`): the
     // error text it left in `unhealthy`.
     let mut mark_unsaved: Option<String> = None;
+    // Every record since the newest turn began is on the disk. `unhealthy` does
+    // not say so: a mark that is saved later clears it, also after a lost record.
+    let mut is_turn_whole = false;
     while let Ok(command) = rx.recv() {
         #[cfg(test)]
         {
@@ -42,13 +45,20 @@ pub(super) fn writer_loop(
         let result = match command {
             WriterCommand::Append(record) => {
                 let derived = session_cache::AppendedLogDerived::of(&record);
+                let turn = record.payload["turnId"].as_str().unwrap_or_default();
+                // One that goes on with the turn before lacks what that one does.
+                let begins = record.type_ == "user_prompt" && !crate::crew::rooms::goes_on(turn);
                 // Applied under the entry lock: a salvage cannot rewrite the
                 // log and forget the caches between the write and the apply.
-                append_record_then(&inner.root, &metadata, &mut tails, record, || {
+                let result = append_record_then(&inner.root, &metadata, &mut tails, record, || {
                     if let Some(derived) = derived {
                         derived.apply(&inner, &metadata);
                     }
-                })
+                });
+                if begins && result.is_ok() {
+                    is_turn_whole = unhealthy.lock().is_none();
+                }
+                result
             }
             WriterCommand::Flush(reply) => {
                 let result = sync_session_files(&inner.root, &metadata);
@@ -71,15 +81,13 @@ pub(super) fn writer_loop(
                     &mut tails,
                     &unhealthy,
                     Some(status),
-                    false,
+                    None,
                     reply,
                 );
                 return;
             }
             WriterCommand::Shutdown(reply) => {
-                close_writer(
-                    &inner, &metadata, &mut tails, &unhealthy, None, false, reply,
-                );
+                close_writer(&inner, &metadata, &mut tails, &unhealthy, None, None, reply);
                 break;
             }
             // Process shutdown: marker (if the turn is open) then status
@@ -92,13 +100,14 @@ pub(super) fn writer_loop(
                     &mut tails,
                     &unhealthy,
                     Some(PersistedSessionStatus::Closed),
-                    true,
+                    Some(is_turn_whole),
                     reply,
                 );
                 break;
             }
         };
         if let Err(error) = result {
+            is_turn_whole = false;
             latch_unhealthy(&unhealthy, &error);
         } else if let Some(message) = mark_unsaved.take() {
             // Retry once per command: the disk may have recovered.
@@ -120,7 +129,8 @@ pub(super) fn writer_loop(
 
 /// Stop the writer after optionally appending the #842 interrupted marker.
 ///
-/// `mark_interrupted` runs only once every `Append` queued ahead of this
+/// `mark_interrupted` says that it is to be, and whether every record of the
+/// open turn was written. It runs only once every `Append` queued ahead of this
 /// command has been written, so the marker follows the final persisted
 /// chunks. A scan failure is warn-logged and does not fail the close —
 /// one unreadable transcript must not block shutdown of the rest.
@@ -130,12 +140,18 @@ fn close_writer(
     tails: &mut TailState,
     unhealthy: &Arc<Mutex<Option<String>>>,
     status: Option<PersistedSessionStatus>,
-    mark_interrupted: bool,
+    mark_interrupted: Option<bool>,
     reply: oneshot::Sender<Result<()>>,
 ) {
-    if mark_interrupted {
+    if let Some(is_whole) = mark_interrupted {
         let authority = inner.seq_authority.lock().clone();
-        append_interrupted_marker_if_open(&inner.root, metadata, tails, authority.as_deref(), true);
+        append_interrupted_marker_if_open(
+            &inner.root,
+            metadata,
+            tails,
+            authority.as_deref(),
+            is_whole,
+        );
     }
     let snapshot = {
         let mut current = metadata.lock();
@@ -203,9 +219,10 @@ pub(super) fn writer_failure(
 /// authority (no relay, hence no second allocator) it is `last_seq + 1`. A
 /// marker failure is logged and skipped.
 ///
-/// `at_close` says that the host closes in order, so nothing of the turn is
-/// missing before the marker. A sweep after a crash cannot say that. The marker
-/// keeps it as `atClose`; one without it is of an older host, and nobody knows.
+/// `at_close` says that the host closes in order and wrote every record of the
+/// turn, so nothing is missing before the marker. A sweep after a crash cannot
+/// say that. The marker keeps it as `atClose`; one without it is of an older
+/// host, and nobody knows.
 pub(super) fn append_interrupted_marker_if_open(
     root: &Path,
     metadata: &Arc<Mutex<SessionMetadata>>,

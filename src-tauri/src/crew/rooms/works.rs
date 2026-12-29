@@ -35,6 +35,8 @@ pub(super) use told::find;
 pub use told::{Heard, Seat, Told, TurnBy, WorkRefused};
 
 use super::store::RoomStore;
+use crate::crew::post::is_paused;
+use crate::crew::CrewState;
 use crate::web::watch::WatchKind;
 use crate::web::WsRelaySink;
 
@@ -167,6 +169,13 @@ impl Work {
     #[must_use]
     pub const fn is_running(&self) -> bool {
         matches!(self.state, CrewWorkState::Working | CrewWorkState::Waiting)
+    }
+
+    /// The person holds its rounds back: its member or the crew is paused, or
+    /// its group is archived.
+    pub(super) fn is_paused(&self, crew: &CrewState) -> bool {
+        let group = self.group_id.as_deref().and_then(|id| crew.group(id));
+        is_paused(crew, &self.member_id) || group.is_some_and(|group| group.archived)
     }
 
     /// The member asked the person something, who answers with a message.
