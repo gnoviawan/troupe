@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use parking_lot::Mutex;
 use tokio::sync::Semaphore;
-use troupe_protocol::ws::CrewMadeItems;
+use troupe_protocol::ws::{CrewMadeItems, CrewMadeState};
 
 use super::later::again;
 use super::one::{head, open, One, Print, There, MAX_READ, MAX_READ_OF_MANY};
@@ -156,6 +156,7 @@ impl CrewStore {
         file.hand_out(&home, wanted, max_read).map(Handed::Bytes)
     }
 
+    /// A file that is gone is gone from every answer that has a row for it.
     fn looked_at(&self, record: Record, home: &Path, items: Range<usize>) -> Record {
         let Some(next) = again(&record, home, items, &[]) else {
             return record;
@@ -165,6 +166,13 @@ impl CrewStore {
             held.put(news);
             Vec::new()
         });
+        let is_gone = |file: &&One| file.state == CrewMadeState::Gone;
+        if let Some(gone) = next.file().filter(is_gone) {
+            let is_same = |file: &One| file.at == gone.at;
+            let is_its =
+                |row: &Record| row.hire() == next.hire() && row.file().is_some_and(is_same);
+            self.look_again(is_its, &[]);
+        }
         next
     }
 }

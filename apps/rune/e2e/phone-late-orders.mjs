@@ -125,6 +125,7 @@ export async function notFromThere() {
 export async function countsLater() {
   const last = '9 kg of Java'
   const because = "Bo asks because you haven't seen what was written in Telegram."
+  const since = "Bo asked because you hadn't seen what was written in Telegram."
   const way = { keyPrefix: 'crew-approval-read-' }
 
   await both(
@@ -171,7 +172,7 @@ export async function countsLater() {
       await stillSent(count)
       await readsOnTo({ keyPrefix: SEND })
       await pollGone('the way to it', way, 10_000)
-      await poll('why he asked', { contains: because }, 5_000)
+      await poll('why he asked', { contains: since }, 5_000)
       const all = await snapStill('unseen-all-read')
       await clickKey((await stands('Send', { keyPrefix: SEND }, 20_000)).key)
       // The look freed the turn, so the second mail needs no yes.

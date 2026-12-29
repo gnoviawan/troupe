@@ -212,6 +212,11 @@ impl Looks {
         self.talks.values().any(Unseen::waits)
     }
 
+    /// Whether the computer still waits for a look at `talk`.
+    pub(super) fn is_unseen(&self, talk: &Talk) -> bool {
+        self.talks.contains_key(talk)
+    }
+
     /// The first message of `talk` that nobody saw in this window.
     pub(super) fn first(&self, talk: &Talk) -> Option<&str> {
         let mut messages = self.talks.get(talk)?.messages.iter();

@@ -20,6 +20,7 @@ const PHONES: [(f32, f32); 2] = [(390.0, 844.0), (320.0, 640.0)];
 const GROUP: &str = "shop-team";
 const SEEN: &str = "crew_talk_seen";
 const SAYS: &str = "Mia asks because you haven't seen what was written in Telegram.";
+const SAID: &str = "Mia asked because you hadn't seen what was written in Telegram.";
 
 fn in_group(rev: i64) -> Value {
     json!({"groupId": GROUP, "rev": rev})
@@ -254,8 +255,11 @@ fn the_card_says_why_it_asks_and_has_the_way_to_a_talk_that_is_elsewhere() {
         let mut rt = live(crew::approval_chat_scene, size);
         assert!(!present(&rt, note), "a request of an older computer");
         waits_for(&mut rt, &json!({"memberId": "mia"}));
+        assert!(says(&rt, SAID) && !present(&rt, read), "somebody looked since");
+        hears(&mut rt, &[in_mias(7)]);
         assert!(says(&rt, SAYS) && !present(&rt, read), "it is this talk");
         waits_for(&mut rt, &json!({"groupId": "nobody-knows"}));
+        hears(&mut rt, &[json!({"groupId": "nobody-knows", "rev": 7})]);
         assert!(says(&rt, SAYS) && !present(&rt, read), "nothing to open");
 
         // What stands in this talk and was not in view has a way to it as well.
@@ -366,6 +370,8 @@ fn read_it_goes_to_the_first_message_that_nobody_saw() {
         });
         rest(&mut rt);
         assert!(says(&rt, SAYS) && !present(&rt, read), "{size:?}: it was all in view");
+        hears(&mut rt, &[]);
+        assert!(says(&rt, SAID) && !says(&rt, SAYS), "{size:?}: the computer has the look");
     }
 }
 

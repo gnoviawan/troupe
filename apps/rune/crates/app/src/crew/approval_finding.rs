@@ -7,7 +7,7 @@ use std::ops::Range;
 use model::crew_finding_words::{COMMAND_MAY_SEND, EDIT_KEEPS_WHO, may_send};
 use model::crew_request_words::Words;
 use model::crew_requests::{ApprovalRequest, Finding};
-use model::crew_talks::asks_because_unseen;
+use model::crew_talks::{asked_because_unseen, asks_because_unseen};
 use rune::{Direction, El, TextStyle, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -144,14 +144,16 @@ pub(super) fn command_note(t: &Tokens, r: &ApprovalRequest, words: &Words, phone
     sends.then(|| note().key(format!("crew-approval-may-send-{}", r.request_id)))
 }
 
-/// Why this asks, when that is only because the person has not seen what was written in Telegram.
-/// The way there, unless all of it was in front of them in this very talk.
+/// Why this asks, or asked, when that is only because the person had not seen what was written in
+/// Telegram. The way there, unless all of it was in front of them in this very talk.
 pub(super) fn unseen_note(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> Option<El> {
     let talk = r.unseen.clone().filter(|_| r.is_pending())?;
-    let id = &r.request_id;
-    let says = asks_because_unseen(&s.crew_approval_name(r));
+    let (id, looks) = (&r.request_id, &s.crew_ui.rooms.looks);
+    let is_unseen = looks.is_unseen(&talk);
+    let says = if is_unseen { asks_because_unseen } else { asked_because_unseen };
+    let says = says(&s.crew_approval_name(r));
     let says = over_buttons(says, phone).color(t.colors.muted_foreground).wrap().key(format!("crew-approval-unread-{id}"));
-    let is_left = !s.talk_on_screen(&talk) || s.crew_ui.rooms.looks.first(&talk).is_some();
+    let is_left = is_unseen && (!s.talk_on_screen(&talk) || looks.first(&talk).is_some());
     let opens = is_left && s.talk_opens(&talk);
     let read = opens.then(|| {
         let read = Button::new("Read it").variant(ButtonVariant::Outline).size(if phone { ButtonSize::Touch } else { ButtonSize::Xs });

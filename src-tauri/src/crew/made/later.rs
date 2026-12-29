@@ -97,7 +97,7 @@ impl CrewStore {
         self.look_again(is_its, moved);
     }
 
-    fn look_again(&self, is_wanted: impl Fn(&Record) -> bool, moved: &[&Stamped]) {
+    pub(super) fn look_again(&self, is_wanted: impl Fn(&Record) -> bool, moved: &[&Stamped]) {
         let rows = self.made.rows(|record, _| is_wanted(record));
         let rows = rows.iter();
         let news = rows.filter_map(|(record, home)| again(record, home, 0..0, moved));

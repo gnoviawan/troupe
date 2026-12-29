@@ -57,6 +57,7 @@ pub fn unread_scene(s: &mut State) {
     let mut entry = request("perm-leo", "leo", "crew-leo", 1, "Send the reply to Pak Budi", "mcp__gmail__send_reply", "gmail", Some("Halo Pak Budi, pesanan 1204 sudah dikirim ulang hari ini."), None);
     entry["unseen"] = json!({"memberId": "leo"});
     s.crew_ui.approvals.apply(&json!({"requests": [entry]})).expect("scene requests");
+    s.crew_ui.rooms.looks.told(&json!({"unseen": [{"memberId": "leo", "rev": 1}]}));
 }
 
 /// `--scene crew-approval-long`: the letter that is folded.

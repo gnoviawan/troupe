@@ -603,6 +603,38 @@ fn a_file_that_two_name_in_one_group_turn_stands_under_the_first() {
     assert_eq!(shop.only("1").changed_by.as_deref(), Some("raka"));
 }
 
+#[tokio::test]
+async fn a_file_that_one_row_finds_gone_is_gone_in_every_row() {
+    use crate::crew::made::{hand_out, Wanted};
+    let shop = shop();
+    let answer = "Here is [the flyer](Flyer.pdf).";
+    shop.write("Flyer.pdf", "%PDF-1.7", 0);
+    shop.write("Menu.pdf", "%PDF-1.7 menu", 0);
+    shop.answers(
+        "1",
+        0,
+        "Here are [the flyer](Flyer.pdf) and [the menu](Menu.pdf).",
+    );
+    shop.write("Flyer.pdf", "%PDF-1.7 with the price", 1);
+    shop.answers("2", 1, answer);
+    fs::remove_file(shop.path("Flyer.pdf")).unwrap();
+
+    let row = shop.only("2");
+    let wanted = Wanted {
+        id: row.id,
+        item: None,
+        mark: Some(row.mark),
+        offset: 0,
+        length: 100,
+    };
+    assert!(hand_out(&shop.store, wanted).await.is_err());
+    assert_eq!(shop.only("2").state, CrewMadeState::Gone);
+    let states = shop.under("1").into_iter().map(|row| (row.name, row.state));
+    let gone = ("Flyer.pdf".to_string(), CrewMadeState::Gone);
+    let here = ("Menu.pdf".to_string(), CrewMadeState::Here);
+    assert_eq!(states.collect::<Vec<_>>(), [gone, here]);
+}
+
 /// Other programs write there too, so nothing is looked for: what counts is what
 /// the answer names.
 #[tokio::test]
