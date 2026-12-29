@@ -361,11 +361,11 @@ impl Toasts {
         cancel: impl Fn(u64) -> Option<Box<dyn Fn(&mut S)>>,
     ) -> El {
         let c = &t.colors;
+        // A window too narrow for a whole toast gives it what is between its two insets.
+        let window = rune::memo::layout_size("overlay-root").map_or(WIDTH + 2.0 * INSET, |[w, _]| w);
         // The app's poll holds the clocks while `toaster` is hovered (sonner's mouseenter and
         // mouseleave). A pointer that leaves onto plain background draws no frame by itself,
         // so the region asks for a poll as it enters and leaves.
-        // A window too narrow for a whole toast gives it what is between its two insets.
-        let window = rune::memo::layout_size("overlay-root").map_or(WIDTH + 2.0 * INSET, |[w, _]| w);
         let mut region = col()
             .key("toaster")
             .role("region")
