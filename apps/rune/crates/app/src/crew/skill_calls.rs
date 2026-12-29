@@ -71,8 +71,8 @@ pub(crate) struct SkillWork {
     pub scratch: TextEdit,
     /// The switches the host was asked to move.
     asked: BTreeSet<Which>,
-    /// Why one did not move.
-    faults: BTreeMap<Which, String>,
+    /// Why one did not move, and whether nobody knows because the link broke.
+    faults: BTreeMap<Which, (String, bool)>,
     /// The skills that are being deleted. Their rows are gone already.
     leaving: BTreeSet<Which>,
     /// By the notice that offers it.
@@ -102,7 +102,12 @@ impl SkillWork {
     }
 
     pub fn fault(&self, of: &Which) -> Option<&str> {
-        self.faults.get(of).map(String::as_str)
+        self.faults.get(of).map(|(why, _)| why.as_str())
+    }
+
+    /// The host told the whole list, so every switch stands as it is now.
+    pub fn told(&mut self) {
+        self.faults.retain(|_, (_, lost)| !*lost);
     }
 
     pub fn leaves(&self, member: &str, skill: &str) -> bool {
@@ -308,7 +313,7 @@ impl State {
         let (member, skill) = of;
         if on && skill.is_some() && super::skill_words::follows_enough(self, member) {
             let words = self.skill_refusal(member, CrewSkillRefusal::TooManyOn);
-            self.crew_ui.skill_work.faults.insert(of.clone(), words);
+            self.crew_ui.skill_work.faults.insert(of.clone(), (words, false));
             return;
         }
         // What was wrong with another one may be cured by this.
@@ -436,7 +441,7 @@ impl State {
                     Ok(now) => self.crew_ui.skills.list.put(now),
                     Err(error) => {
                         let fault = self.skill_fault(&of.0, "Could not change it.", &error);
-                        self.crew_ui.skill_work.faults.insert(of, fault.words);
+                        self.crew_ui.skill_work.faults.insert(of, (fault.words, error.code == CLOSED));
                     }
                 }
             }

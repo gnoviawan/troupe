@@ -108,6 +108,22 @@ fn a_switch_that_did_not_move_says_why_under_its_row() {
     assert!(!disabled(&rt, "crew-skill-switch-late"));
 }
 
+/// The switch was moved and only the answer was lost, or it was not. The list shows which.
+#[test]
+fn the_next_list_takes_away_that_nobody_knew_whether_a_switch_moved() {
+    let mut rt = drawn(crew::about_skills_scene, DESKTOP);
+    tap(&mut rt, "crew-skill-switch-invoices");
+    reply(&mut rt, SET, Err((CLOSED, "")));
+    let now = frame(&[invoices(&json!({"on": false}))], &[]);
+    update(&mut rt, |s| s.crew_skills_watched(&now));
+    assert!(!tells(&rt, "Could not change it."));
+
+    tap(&mut rt, "crew-skill-switch-invoices");
+    refuse(&mut rt, SET, "tooManyOn");
+    update(&mut rt, |s| s.crew_skills_watched(&now));
+    assert!(tells(&rt, "Bima can follow 20 skills at a time."), "a no of the computer stays");
+}
+
 #[test]
 fn the_21st_skill_stays_off_and_nothing_is_sent() {
     let mut s = live(crew::about_skills_scene);
