@@ -512,6 +512,10 @@ fn ordinary_words_hold_no_link_and_no_account() {
         "<style>td.total { color: red }</style><p>Halo</p>",
         "Your account was opened on 2026-12-29",
         "Pay by BCA for order 12345678",
+        "Pesanan no. 12345678 BCA sudah masuk",
+        "Kami transfer 35000000 ke BCA",
+        "We have 12345678. BCA is closed today",
+        "Laporan 20261229 BCA",
         "I have 12345678 beans",
         "Follow @kopi.arunika or @kopiarunika.example",
         "Halo kak.nanti kami kirim, dll.terima kasih",
@@ -522,6 +526,11 @@ fn ordinary_words_hold_no_link_and_no_account() {
     }
     assert_eq!(
         in_words("Transfer ke BCA no.rek 5210334887"),
+        ["account 5210334887"]
+    );
+    // The bank is that of the second.
+    assert_eq!(
+        in_words("Nota 12345678, BCA no. rek 5210334887"),
         ["account 5210334887"]
     );
     assert_eq!(
@@ -555,6 +564,25 @@ fn an_account_is_found_behind_a_word_for_it() {
             "account 1370012345678",
         ),
         ("Our account number is 88770012.", "account 88770012"),
+        // The bank stands after it.
+        (
+            "Transfer ke 5210334887 (BCA a.n. Arunika)",
+            "account 5210334887",
+        ),
+        ("5210334887 BCA a/n Kopi Arunika", "account 5210334887"),
+        (
+            "Order 12345678: 5210334887 a.n. Kopi Arunika, BCA",
+            "account 5210334887",
+        ),
+        // BRI writes the last digit alone.
+        (
+            "BRI 0021-01-012345-50-1 a.n. Budi",
+            "account 002101012345501 as 0021-01-012345-50-1",
+        ),
+        (
+            "Transfer ke 0021-01-012345-50-1 (BRI)",
+            "account 002101012345501 as 0021-01-012345-50-1",
+        ),
         (
             "Pay to DE89 3704 0044 0532 0130 00 today",
             "account DE89370400440532013000 as DE89 3704 0044 0532 0130 00",
@@ -746,6 +774,8 @@ fn no_text_takes_long() {
         "1",
         "DE89 ",
         "rek. ",
+        "12345678 bca ",
+        "0021-01-012345-50-1 ",
         "0812345678901 ",
         "&nbsp;",
         "to:",

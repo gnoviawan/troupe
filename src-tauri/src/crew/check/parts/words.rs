@@ -4,8 +4,8 @@
 use std::ops::Range;
 
 use super::forms::{
-    account, clean, cut, digits, iban_length, is_clear_phone, is_date, phone, places,
-    without_quotes, Place,
+    account, clean, cut, digits, iban_length, is_clear_phone, is_date, is_mobile, is_short_date,
+    phone, places, without_quotes, Place,
 };
 use crate::crew::check::{amounts, Address, Amount, Link};
 use crate::crew::tool_name::{holds, word_parts};
@@ -16,6 +16,13 @@ const LONGEST_WORD: usize = 4096;
 /// in words.
 const NEAR: usize = 48;
 const NEAR_WORDS: usize = 6;
+/// How many words after a number may name it.
+const NEXT_WORDS: usize = 5;
+/// The digits that a number has at least which only words around it name.
+const LONG: usize = 8;
+/// The digits of an account at BRI without the last, which stands for itself:
+/// "0021-01-012345-50-1".
+const BEFORE_LAST: usize = 14;
 
 /// Words for a bank account.
 const ACCOUNT_WORDS: [&str; 4] = ["iban", "norek", "rek", "rekening"];
@@ -34,6 +41,10 @@ const OTHER_NUMBERS: [&str; 24] = [
     "order", "pesanan", "phone", "pin", "resi", "sebesar", "tanggal", "tel", "telp", "total",
     "tracking", "wa", "whatsapp",
 ];
+
+/// With one of these before it a bank after a number is where that goes: "Pay
+/// 35000000 to BCA".
+const LEADS: [&str; 7] = ["dari", "from", "ke", "lewat", "through", "to", "via"];
 
 #[derive(Default)]
 pub(in crate::crew::check) struct Words {
@@ -227,7 +238,9 @@ impl Words {
     }
 
     fn read_numbers(&mut self, text: &str) {
-        for number in numbers(text) {
+        let all = numbers(text);
+        for (at, number) in all.iter().enumerate() {
+            let next = all.get(at + 1);
             let has_plus = text[..number.start].ends_with('+');
             let begin = number.start - usize::from(has_plus);
             let shown = &text[begin..number.end];
@@ -239,8 +252,17 @@ impl Words {
             let before = near(&text[..number.start]);
             let is_account = match named_by(before) {
                 Some(Name::Bank) => !has_plus && !is_money(before, shown),
-                Some(Name::Account) => !is_phone && digits.len() >= 8,
-                None => false,
+                Some(Name::Account) => !is_phone && digits.len() >= LONG,
+                Some(Name::Other) => false,
+                None => {
+                    let can_be = digits.len() >= LONG
+                        && !is_mobile(shown)
+                        && !is_short_date(shown)
+                        && !is_money(before, shown);
+                    let is_long = |next: &Range<usize>| count_digits(&text[next.clone()]) >= LONG;
+                    let after = &text[number.end..next.map_or(text.len(), |next| next.start)];
+                    can_be && is_named_after(after, next.is_some_and(is_long))
+                }
             };
             if is_account {
                 self.accounts.extend(account(shown));
@@ -419,9 +441,12 @@ fn numbers(text: &str) -> Vec<Range<usize>> {
                 // A whole number, or an amount, stands for itself.
                 let is_amount = matches!(bytes.get(next.end), Some(b'.' | b','))
                     && bytes.get(next.end + 1).is_some_and(u8::is_ascii_digit);
+                let is_last = next.len() == 1
+                    && bytes[group.end..begin] == *b"-"
+                    && count_digits(&text[start..group.end]) == BEFORE_LAST;
                 (1..=2).contains(&gap)
                     && group.len() < 8
-                    && (2..8).contains(&next.len())
+                    && ((2..8).contains(&next.len()) || is_last)
                     && !is_amount
             };
             if next.is_empty() || !joins {
@@ -449,10 +474,26 @@ fn near(text: &str) -> &str {
     first.map_or("", |first| &end[first..])
 }
 
+/// The begin of `text`, without a word that is cut in two.
+fn begin(text: &str) -> &str {
+    let begin = &text[..cut(text, NEAR)];
+    if begin.len() == text.len() {
+        return begin;
+    }
+    let last = begin.rfind(|c: char| !c.is_alphanumeric());
+    last.map_or("", |last| &begin[..last])
+}
+
+fn count_digits(text: &str) -> usize {
+    text.bytes().filter(u8::is_ascii_digit).count()
+}
+
 /// What the words before a number name it.
 enum Name {
     Bank,
     Account,
+    /// The word next to it says that it is something else.
+    Other,
 }
 
 fn named_by(before: &str) -> Option<Name> {
@@ -462,7 +503,7 @@ fn named_by(before: &str) -> Option<Name> {
         let is = |words: &[&str]| words.contains(&word.as_str());
         let is_number = word.len() > 3 && word.bytes().all(|b| b.is_ascii_digit());
         if is_number || is(&OTHER_NUMBERS) {
-            return None;
+            return (is_next_to && !is_number).then_some(Name::Other);
         }
         if is(&ACCOUNT_WORDS) || is(&BANKS) {
             return Some(Name::Bank);
@@ -473,6 +514,34 @@ fn named_by(before: &str) -> Option<Name> {
         is_next_to &= is(&BETWEEN);
     }
     None
+}
+
+/// Whether the words after a number name it: "5210334887 (BCA a.n. Arunika)".
+/// Those that lead on to the next long number are the name of that one.
+fn is_named_after(after: &str, has_next: bool) -> bool {
+    let near = begin(after);
+    let said = first_sentence(near);
+    let words = word_parts(said);
+    let is = |names: &[&str], word: &String| names.contains(&word.as_str());
+    let is_name = |word: &String| is(&ACCOUNT_WORDS, word) || is(&BANKS, word);
+    let Some(at) = words.iter().take(NEXT_WORDS).position(is_name) else {
+        return false;
+    };
+    let is_other = |word: &String| is(&LEADS, word) || is(&OTHER_NUMBERS, word);
+    let is_between = |word: &String| is_name(word) || is(&ANY_ACCOUNT, word) || is(&BETWEEN, word);
+    let leads_on = has_next && said.len() == after.len() && words[at..].iter().all(is_between);
+    !leads_on && !words[..at].iter().any(is_other)
+}
+
+/// What stands before the first end of a sentence, as [`last_sentence`] knows
+/// it. Right behind a number a dot ends one too.
+fn first_sentence(text: &str) -> &str {
+    let mut ends = text.match_indices(['.', '!', '?']).filter(|(at, sign)| {
+        let word = text[..*at].rsplit(|c: char| !c.is_alphanumeric()).next();
+        let is_long = *at == 0 || word.is_some_and(|word| word.len() > 3);
+        is_long && text[at + sign.len()..].starts_with(char::is_whitespace)
+    });
+    ends.next().map_or(text, |(at, _)| &text[..at])
 }
 
 /// What follows the last sentence that ended. A dot after a short word, as in

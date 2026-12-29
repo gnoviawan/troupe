@@ -464,7 +464,7 @@ fn phones(text: &str, numbers: Numbers) -> Vec<Address> {
 }
 
 /// "20261229", as a report has it in its field "to".
-fn is_short_date(text: &str) -> bool {
+pub(super) fn is_short_date(text: &str) -> bool {
     let part = |range: Range<usize>| text.get(range).and_then(|part| part.parse::<u32>().ok());
     text.len() == 8
         && part(0..4).is_some_and(|year| (1900..2100).contains(&year))
