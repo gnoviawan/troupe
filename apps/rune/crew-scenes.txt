@@ -54,13 +54,14 @@ crew-about-brain-signed-out
 crew-about-job-full
 crew-about-job-saved
 crew-about-job-shared
-crew-about-memory
+crew-about-memory 1440x1100 390x1400
 crew-about-memory-alike
 crew-about-memory-detailed
 crew-about-memory-empty
 crew-about-memory-from
 crew-about-memory-kept 1440x900 390x844 320x640
 crew-about-memory-light
+crew-about-memory-menu 1440x1100 390x1400
 crew-about-older
 crew-about-routines 390x844
 crew-about-skills 1440x1100 390x1500

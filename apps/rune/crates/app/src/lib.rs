@@ -200,6 +200,8 @@ mod crew;
 #[cfg(test)]
 mod crew_about_tests;
 #[cfg(test)]
+mod crew_about_files_tests;
+#[cfg(test)]
 mod crew_about_head_tests;
 #[cfg(test)]
 mod crew_about_pages_tests;
@@ -1712,6 +1714,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-memory-detailed", crew::about_memory_detailed_scene),
             ("crew-about-memory-empty", crew::about_memory_empty_scene),
             ("crew-about-memory-light", crew::about_memory_light_scene),
+            ("crew-about-memory-menu", crew::about_memory_menu_scene),
             ("crew-about-older", crew::about_older_scene),
             ("crew-member-working", crew::working_scene),
             ("crew-switch", crew::switch_scene),

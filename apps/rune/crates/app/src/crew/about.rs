@@ -21,6 +21,8 @@ mod skills;
 pub(super) use skills::when_line;
 #[path = "about_initiative.rs"]
 pub(super) mod initiative;
+#[path = "about_files.rs"]
+mod files;
 #[path = "about_memory.rs"]
 mod memory;
 #[path = "about_routines.rs"]
@@ -190,7 +192,7 @@ pub(super) fn page(
             }
             AboutTab::Brain => brain::sections(s, t, m, phone, layer),
             AboutTab::Abilities => abilities::sections(s, t, m, phone),
-            AboutTab::Memory => memory::sections(s, t, m, phone),
+            AboutTab::Memory => memory::sections(s, t, m, phone, layer),
             AboutTab::Routines => routines::sections(s, t, m, phone, layer),
             AboutTab::Initiative => initiative::sections(s, t, m, phone, layer),
         }

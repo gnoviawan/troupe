@@ -74,7 +74,7 @@ pub use about_scenes::{
     job_saved_scene as about_job_saved_scene, job_shared_scene as about_job_shared_scene,
     let_go_since_scene,
     from_code_home_scene as code_about_from_home_scene, memory_detailed_scene as about_memory_detailed_scene, memory_empty_scene as about_memory_empty_scene,
-    memory_light_scene as about_memory_light_scene,
+    memory_light_scene as about_memory_light_scene, memory_menu_scene as about_memory_menu_scene,
     memory_scene as about_memory_scene, older_scene as about_older_scene, runs_scene as routines_runs_scene,
 };
 pub(crate) mod about_state;

@@ -64,7 +64,10 @@ fn files() -> Value {
         file("ROLE.md", 9.0),
         file("MEMORY.md", 0.0),
         file("Customers who asked for wholesale prices in December.csv", 0.0),
+        file("December invoices.pdf", 0.0),
+        file("Price list.xlsx", 1.0),
         file("Reply templates.md", 1.0),
+        file("Storefront.png", 1.0),
         {"name": "Photos", "path": format!("{HOME}/Photos"), "type": "directory", "modifiedAt": now - 12.0 * DAY},
     ])
 }
@@ -188,7 +191,7 @@ fn remembers(s: &mut State, notes: &[(&str, f64)]) {
     memory.stale = false;
 }
 
-/// `--scene crew-about-memory`: three notes and three things Mia made.
+/// `--scene crew-about-memory`: three notes, and what Mia made: a file of each kind and a folder.
 pub fn memory_scene(s: &mut State) {
     mia(s, AboutTab::Memory);
     remembers(
@@ -199,6 +202,12 @@ pub fn memory_scene(s: &mut State) {
             ("Refunds over 200 thousand rupiah are for you to decide.", 20.0),
         ],
     );
+}
+
+/// `--scene crew-about-memory-menu`: what there is to do with a file.
+pub fn memory_menu_scene(s: &mut State) {
+    memory_scene(s);
+    s.overlays.open("crew-memory-file-menu-0");
 }
 
 /// `--scene crew-about-memory-light`: the same in the light theme.
