@@ -26,7 +26,6 @@ import {
   openHire,
   poll,
   pollAny,
-  pollCount,
   pollGone,
   pollStill,
   pollWithin,
@@ -37,7 +36,6 @@ import {
   snapSettled,
   snapStill,
   step,
-  TURN_END,
   tree,
   typeInto,
   waitForComposerReady,
@@ -76,7 +74,10 @@ async function toCrew() {
 async function openChat(member) {
   await toCrew()
   await clickKey(`crew-member-${member}`)
-  await poll(`the page of ${member}`, { key: 'crew-member-about' }, 20_000)
+  // The page of the one before has the same keys, and is there until this one is drawn.
+  const name = member[0].toUpperCase() + member.slice(1)
+  const about = { key: 'crew-member-about', text: `About ${name}` }
+  await poll(`the page of ${name}`, about, 20_000)
   return await waitForComposerReady()
 }
 
@@ -186,7 +187,7 @@ async function untilDone() {
     await says(SUPPLIERS, 'Ana can keep going until it is done.')
     await says(SUPPLIERS, 'Each one uses your plan like a message you send.')
     await partsAre(SUPPLIERS, 'Done', 2)
-    await partsAre(SUPPLIERS, 'Open', 3)
+    await partsAre(SUPPLIERS, 'Not yet', 3)
     await poll('her answer over it', { contains: '2 of 5 are done: Aceh Highland' }, 10_000)
     return await snapStill('job-offer')
   })
@@ -200,12 +201,13 @@ async function untilDone() {
   })
 
   await step('write in the middle of the round and be answered before the next', async () => {
-    const ended = await countElements(TURN_END)
     await sendComposer(base, 'Is Toraja Utara one of them? [DURATION:6]')
     const waits = await snapSettled('job-message-waits')
     await says(SUPPLIERS, '3 of 5 · goes on after your message', 60_000)
     const first = await snapSettled('job-message-first')
-    await pollCount('the answer to the message', TURN_END, ended + 1, 60_000)
+    // Its own end: her first turn took 2 s, and is not in the tree when it is far off screen.
+    const ends = [{ contains: 'over 6s]' }, { contains: 'over 7s]' }]
+    await pollAny('the end of the answer to the message', ends, 60_000)
     // The answer to the person stands before the second round began to answer.
     if (await countElements({ contains: 'New: Bajawa Union' }))
       throw new Error('the second round answered before the message was')
@@ -228,7 +230,8 @@ async function untilDone() {
     const now = { key: 'crew-today-working-now' }
     await pollWithin('the job under Working now', now, { contains: SUPPLIERS }, 20_000)
     await pollWithin('how far it is', row, [{ text: '3 of 5' }, { text: '4 of 5' }], 10_000)
-    const today = await snapStill('job-today-working')
+    // Not still: the mark of a job at work turns all the time, and the job must not end meanwhile.
+    const today = await snapSettled('job-today-working')
     await pollStill('the row of the job', row, 20_000)
     await clickKey(row.key)
     await cardInView(SUPPLIERS)
@@ -317,10 +320,12 @@ async function stuck() {
     await poll('the Crew section in Code', { key: 'code-crew-section' }, 20_000)
     await clickKey('crew-member-ana')
     await poll("Ana's card over the chat", { key: 'code-crew-card-ana' }, 30_000)
-    await says(REVIEWS, 'Stop here', 30_000)
-    // The talk may open at its end, where the button leads to the card as it does in Crew.
-    if (await appears(away(id), 3_000)) await clickKey(away(id).key)
+    // The talk opens at its end, where the button leads to the card as it does in Crew.
+    await pollStill('the button over the talk in Code', away(id), 20_000)
+    await clickKey(away(id).key)
+    await cardInView(REVIEWS)
     await pollGone('the button over the talk', away(id), 15_000)
+    await says(REVIEWS, 'Stop here')
     const code = await snapStill('stuck-code')
     await pressCard('stop', id)
     await says(REVIEWS, 'Stopped by you at 1 of 3', 20_000)

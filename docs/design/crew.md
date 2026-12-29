@@ -41,7 +41,7 @@ A shop owner reads these pages, not a developer. Every page of Crew, and every p
 | round ("round 3 of 10", "10 more rounds"), keep going | turn, run, loop, iteration, attempt, budget |
 | part of a job, "2 of 5" | item, subtask, milestone, percent, progress |
 | Done, Done · not checked, "1 is only Bima's word" | verified, unverified, proof, evidence, confidence |
-| Not done yet, Open | incomplete, pending, to do, remaining |
+| Not done yet, Not yet | incomplete, open, pending, to do, remaining |
 | "Bima checks it once more", last check | verification, validation, review pass |
 | "What Bima did · 2 earlier rounds" | history, log, previous iterations |
 | goes on after your message | queued, deferred, preempted |
