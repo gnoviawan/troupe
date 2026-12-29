@@ -354,8 +354,8 @@ async function setUp() {
       await clickKey(toggle)
       const name = member === 'ana' ? 'Ana' : 'Bo'
       await pollWithin(
-        `${name} in the sheet`,
-        { key: 'crew-app-sheet-status' },
+        `${name} on the card behind the sheet`,
+        { key: 'crew-app-mail' },
         { contains: name },
         15_000
       )
