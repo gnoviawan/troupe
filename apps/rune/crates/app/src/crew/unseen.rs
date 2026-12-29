@@ -160,7 +160,8 @@ impl Places {
         // What covers a part of a talk does not make it a low one.
         let (whole, height) = (height, bottom - top);
         let is_low = whole < END;
-        if height < if is_low { (whole - SLACK).max(LINE) } else { END } {
+        let least = if is_low { (whole - SLACK).max(LINE) } else { END };
+        if height < least {
             return [false; PARTS];
         }
         let words = words.map_or(y, |[_, words, ..]| words);
