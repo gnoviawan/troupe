@@ -86,10 +86,13 @@ impl RoomsEngine {
             self.work_goes_on(&work.id, root)?;
             is_round = work.last_turn() == root;
         }
-        if is_round || ended.by_person {
+        // A person may have written into a turn that the host began, a routine's
+        // for example. What the member then told of the job is of that turn.
+        let is_told = ended.by_person || work.wish.is_some();
+        if is_round || is_told {
             let row = self.turn_of(chat, root)?;
             let how = self.how_it_ended(Some(ended.how), row.as_ref())?;
-            self.work_turn_over(chat, root, ended.by_person, how)?;
+            self.work_turn_over(chat, root, is_told, how)?;
         }
         Ok(true)
     }

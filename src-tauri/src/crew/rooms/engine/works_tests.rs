@@ -402,6 +402,19 @@ async fn a_round_waits_as_long_as_the_person_needs() {
     host.in_round("ana", 2).await;
 }
 
+#[tokio::test]
+async fn a_job_that_begins_in_a_routines_turn_goes_on() {
+    let host = host(&["ana"], Some("ana"));
+    let (turns, mut ends) = holds(2);
+    host.agent("ana", turns);
+    let chat = chat_of("ana");
+    host.goes_on_in(&chat, "ana", "routine-1").await;
+    // The user wrote into it.
+    host.reports(&chat, by_words(), 1, Wish::GoOn);
+    release(&mut ends);
+    host.in_round("ana", 1).await;
+}
+
 /// The member began it alone, so it asks for everything. That a person lets it
 /// go on allows no more.
 #[tokio::test]

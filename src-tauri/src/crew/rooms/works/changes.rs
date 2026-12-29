@@ -120,7 +120,8 @@ impl RoomsEngine {
     /// pressed after it would take a second one for a turn of the job.
     ///
     /// Any turn of a member's chat may be told. `is_by_person` says that a
-    /// message of a person began it, which also answers what the member asked.
+    /// message of a person began it, or came in the middle and the member told
+    /// of the job after it. That also answers what the member asked.
     /// Whoever stops the answer to a message in between stops only that, and
     /// what the member asked is still open.
     pub fn work_turn_over(
