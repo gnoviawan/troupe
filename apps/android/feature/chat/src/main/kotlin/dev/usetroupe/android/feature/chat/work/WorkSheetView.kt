@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -300,10 +301,12 @@ private fun SubagentsTab(state: ChatWorkUiState, onEvent: (WorkEvent) -> Unit, o
         return
     }
     val ids = rows.map { it.toolCallId }
-    rows.sortedBy { it.status != SubagentStatus.Running }.forEach { row ->
+    var limit by rememberSaveable { mutableIntStateOf(SUBAGENTS_PER_PAGE) }
+    rows.sortedBy { it.status != SubagentStatus.Running }.firstRows(limit).forEach { row ->
         SheetRow(
             title = row.title,
             subtitle = row.words(),
+            subtitleLines = 1,
             leading = {
                 val bot = @Composable { Icon(TroupeIcons.Bot, contentDescription = null, tint = TroupeTheme.colors.secondaryForeground, modifier = Modifier.size(20.dp)) }
                 row.agentLogo?.let { AgentLogo(spec = it, size = 20.dp, placeholder = bot) } ?: bot()
@@ -314,6 +317,8 @@ private fun SubagentsTab(state: ChatWorkUiState, onEvent: (WorkEvent) -> Unit, o
             onClick = { onEvent(WorkEvent.OpenSubagent(row.toolCallId, ids)) },
         )
     }
+    val more = rows.size - rows.firstRows(limit).size
+    if (more > 0) SheetRow(title = moreSubagents(more), icon = TroupeIcons.ChevronDown) { limit += SUBAGENTS_PER_PAGE }
     subagentWaitingLabel(state.waitingBackground)?.let { RowNote(it) }
     if (rows.any { it.canStop && !it.stopping }) RowNote("Hold a running one to stop it.")
 }
