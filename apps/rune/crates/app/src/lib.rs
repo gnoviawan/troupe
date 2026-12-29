@@ -274,6 +274,8 @@ mod crew_skills_tests;
 #[cfg(test)]
 mod crew_suggested_tests;
 #[cfg(test)]
+mod crew_use_skill_tests;
+#[cfg(test)]
 mod crew_look_hours_tests;
 #[cfg(test)]
 mod crew_offers_tests;
@@ -2016,6 +2018,13 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-skills-older", crew::about_skills_older_scene),
             ("crew-about-skills-unreadable", crew::about_skills_unreadable_scene),
             ("crew-about-skills-view-only", crew::about_skills_view_only_scene),
+            ("code-crew-box-skills", crew::code_box_skills_scene),
+            ("code-crew-group-box-skills", crew::code_group_box_skills_scene),
+            ("crew-box-skills", crew::box_skills_scene),
+            ("crew-box-skills-add", crew::box_skills_add_scene),
+            ("crew-box-skills-light", crew::box_skills_light_scene),
+            ("crew-box-skills-written", crew::box_skills_written_scene),
+            ("crew-group-box-skills", crew::group_box_skills_scene),
             ("code-crew-skill-give", crew::code_skill_give_scene),
             ("crew-skill-give", crew::skill_give_scene),
             ("crew-skill-give-failed", crew::skill_give_failed_scene),

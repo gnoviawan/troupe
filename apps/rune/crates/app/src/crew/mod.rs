@@ -381,6 +381,15 @@ pub use today_scenes::{
 mod transcript;
 mod transcript_hand_offs;
 mod turn_asks;
+pub(crate) mod use_skill;
+mod use_skill_scenes;
+#[cfg(test)]
+pub(crate) use use_skill_scenes::know as skills_to_use;
+pub use use_skill_scenes::{
+    box_add_scene as box_skills_add_scene, box_light_scene as box_skills_light_scene, box_scene as box_skills_scene,
+    box_written_scene as box_skills_written_scene, code_box_scene as code_box_skills_scene, code_group_box_scene as code_group_box_skills_scene,
+    group_box_scene as group_box_skills_scene,
+};
 mod waiting_row;
 mod work_scenes;
 pub use work_scenes::{code_work_scene, group_stray_scene, work_asked_scene, work_scene, work_waiting_scene};

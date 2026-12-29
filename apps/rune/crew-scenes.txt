@@ -9,6 +9,7 @@ code-crew-apart
 code-crew-apart-open
 code-crew-approval
 code-crew-approval-own-answers
+code-crew-box-skills
 code-crew-chat-group
 code-crew-chat-knows
 code-crew-chat-learned
@@ -19,6 +20,7 @@ code-crew-expanded
 code-crew-first-chat
 code-crew-folded
 code-crew-group
+code-crew-group-box-skills
 code-crew-group-settings
 code-crew-group-until-away
 code-crew-groups
@@ -120,6 +122,10 @@ crew-apps-sign-out
 crew-apps-who
 crew-apps-who-free
 crew-apps-who-nobody
+crew-box-skills
+crew-box-skills-add
+crew-box-skills-light
+crew-box-skills-written
 crew-chat-failed
 crew-chat-followed
 crew-chat-group-gone
@@ -177,6 +183,7 @@ crew-group-about-asks
 crew-group-approval
 crew-group-archive-undo
 crew-group-archived
+crew-group-box-skills
 crew-group-changed
 crew-group-command
 crew-group-delete-working
