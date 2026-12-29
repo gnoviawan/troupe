@@ -62,6 +62,59 @@ pub struct RequestOption {
     pub kind: String,
 }
 
+/// One strange thing in a request, as the host found it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Finding {
+    #[serde(default)]
+    pub kind: FindingKind,
+    #[serde(default)]
+    pub about: FindingAbout,
+    /// The address, link or amount in `says` that has to stay in one piece. None when there are
+    /// several, or when it may be a secret.
+    #[serde(default)]
+    pub value: Option<String>,
+    /// The whole sentence, shown as it is.
+    #[serde(default)]
+    pub says: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum FindingKind {
+    /// Almost a known address.
+    Alike,
+    /// Not where the person said.
+    Elsewhere,
+    /// The words of a link show another site than it goes to.
+    Link,
+    /// A bank account nothing went to yet.
+    Account,
+    Amount,
+    /// An address nobody named.
+    New,
+    /// A short link.
+    Short,
+    /// A kind a newer host added. Its sentence is shown all the same.
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+/// What of the request to look at.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum FindingAbout {
+    /// Who gets it.
+    To,
+    /// A link or an address in the words.
+    Words,
+    Amount,
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalRequest {
@@ -104,6 +157,19 @@ pub struct ApprovalRequest {
     /// does not say; `Some(None)` is a host that says no guard fired.
     #[serde(default, rename = "alwaysAsks", deserialize_with = "told")]
     pub always_asks_id: Option<Option<String>>,
+    /// What is strange in it, the most important first, only while it waits. Empty when nothing
+    /// is, and from an older host: nothing tells the two apart, so say neither.
+    #[serde(default)]
+    pub findings: Vec<Finding>,
+    /// How many more there are than `findings` has.
+    #[serde(default)]
+    pub more_findings: usize,
+    /// How many people get it, when the host could count them.
+    #[serde(default)]
+    pub people: Option<usize>,
+    /// A yes counts only where the whole card is seen, as here. Not from a notification.
+    #[serde(default)]
+    pub needs_screen: bool,
     /// The rule that let it through without a person.
     #[serde(default)]
     pub rule_id: Option<String>,

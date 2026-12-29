@@ -183,6 +183,7 @@ async fn a_push_answer_records_the_device_on_the_crew_approval_ledger() {
         always_asks: None,
         rule_id: None,
         beyond_offer: false,
+        found: Default::default(),
         state: RequestState::Pending,
         answer: None,
         resolved_at: None,

@@ -2954,6 +2954,17 @@ the member's own setting did, and from older hosts), `state`, and nullable
 `{optionId: string|null, at, deviceId: string|null, deviceName: string|null,
 edited: boolean, followUp?: "queued" | "delivered" | "not_delivered"}`; `followUp`
 is present only on edits.
+A pending request may also have `findings`, `moreFindings`, `people` and `needsScreen`: what is
+strange in it. Each is left out when it says nothing, and all are gone with the answer. They are
+never saved and never logged. `findings` holds at most 8 of `{kind, about, value?, says}`, the
+most important first: `kind` is `alike | elsewhere | link | account | amount | new | short`,
+`about` (what to look at) is `to | words | amount`, `value` is the address, link or amount as it
+stands in the request, absent when there are several or it may be a secret, and `says` is the
+whole sentence for the person. Show `says` unchanged, also for a `kind` you do not know.
+`moreFindings` counts those that had no room, and `people` how many get it when the host could
+count them. `needsScreen: true` means that a yes counts only where the whole card is seen, not
+from a notification or a messenger. A request without `findings` was not found to be safe, so
+never say that it was checked.
 `title` is redacted before it is stored and capped at 200 characters: a
 command (`Bash` or kind `execute`) keeps only its leading command words
 (`git push …`); elsewhere URL credentials, URL query strings, token-like

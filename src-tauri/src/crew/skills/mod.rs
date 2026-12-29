@@ -35,7 +35,6 @@ use super::remembered::plain;
 use super::store::{io_error, now_ms, CrewStore};
 use crate::acp::atomic_file::{self, NewerSchema};
 
-mod addresses;
 mod book;
 mod change;
 mod decide;

@@ -33,10 +33,12 @@
 //! and has its members answer in their own home chats.
 
 mod act;
+mod addresses;
 pub mod approvals;
 pub mod asking;
 mod cannot_ask;
 mod chat_modes;
+pub(crate) mod check;
 pub(crate) mod session_asking;
 pub mod follow_up;
 pub mod requests;
