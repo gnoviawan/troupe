@@ -15,6 +15,12 @@ use crate::crew::rooms::{Answered, Quote, UntilDone, UntilDoneError, UntilDonePa
 const OFFERED: &str = "The user now sees a button to let you go on. Finish your reply, and do not \
                        ask in words.";
 const GOES_ON: &str = "Finish your reply now. Troupe goes on with the job by itself.";
+const RESULT: &str = "Your reply is the result now: write it whole. Troupe may ask you to look at \
+                      it once more.";
+const ASKS: &str = "Ask it in your reply. The job stands still until the user answers.";
+const CANNOT: &str = "Say in your reply what is in the way. The job stands still until the user \
+                      lets you go on.";
+const LATER: &str = "Finish your reply now. Troupe has you look again later.";
 const STOPPED: &str = "The job is stopped. Finish your reply.";
 const NOT_SAID: &str = "The words in user_said are not in the user's message, so they count for \
                         nothing.";
@@ -101,9 +107,13 @@ fn call(input: UntilDoneInput) -> UntilDone {
 fn reply(answered: &Answered) -> FrameReply {
     let work = &answered.work;
     let (done, total) = work_progress(&work.parts, work.total);
-    let next = match work.state {
-        CrewWorkState::Offered => OFFERED,
-        CrewWorkState::Ended => STOPPED,
+    let next = match (work.state, work.wish) {
+        (CrewWorkState::Offered, _) => OFFERED,
+        (CrewWorkState::Ended, _) => STOPPED,
+        (_, Some(Wish::Done)) if done == total => RESULT,
+        (_, Some(Wish::AskUser)) => ASKS,
+        (_, Some(Wish::Cannot)) => CANNOT,
+        (_, Some(Wish::Wait)) => LATER,
         _ => GOES_ON,
     };
     let notes = [
