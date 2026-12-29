@@ -144,7 +144,7 @@ impl State {
         match host {
             Host::Launcher(project) => Some(Some(launch_draft_key(project))),
             // Its words are saved with the group (`crew::group_drafts`).
-            Host::Group(_) => None,
+            Host::Group(_) | Host::Today => None,
             Host::Chat(session) => {
                 // A quick chat is filed under `__unassigned__` from its first frame, as
                 // React's launch placeholder is, before the host's chat list names it.
@@ -175,6 +175,31 @@ impl State {
     /// The draft's text as React's composer value holds it: typed text, each pill as its token.
     fn draft_text(&self, host: &Host) -> Option<String> {
         self.draft(host).map(|d| field::doc_of(&d.edit).display_text())
+    }
+
+    /// Writes each changed draft now rather than after its pause (the app is quitting).
+    pub(crate) fn flush_composer_drafts(&mut self) {
+        let hosts: Vec<Host> = self.session.composer.saved.by_host.keys().cloned().collect();
+        for host in hosts {
+            let Some(text) = self.draft_text(&host) else { continue };
+            let now = self.now;
+            if let Some(saved) = self.session.composer.saved.by_host.get_mut(&host)
+                && saved.key.is_some()
+                // The text of a message that is edited is never saved.
+                && !saved.seeded
+                && saved.stored.as_deref() != Some(&text)
+            {
+                saved.waiting = Some((text, now));
+            }
+        }
+        self.composer_drafts_tick();
+    }
+
+    /// How many drafts still wait to be written: for their turn, or for the read of the stored copy,
+    /// which goes first.
+    pub(crate) fn composer_drafts_unsaved(&self) -> usize {
+        let saved = self.session.composer.saved.by_host.values();
+        saved.filter(|saved| saved.key.is_some() && saved.waiting.is_some()).count()
     }
 
     /// Reads the saved draft of every composer on screen once, then writes each change.

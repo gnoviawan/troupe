@@ -106,7 +106,7 @@ impl WakeNotice {
         }
     }
 
-    fn work(&self) -> &WorkTurn {
+    pub(super) fn work(&self) -> &WorkTurn {
         match self {
             Self::Settled { run, .. } | Self::Message { run, .. } | Self::Question { run, .. } => {
                 &run.work
@@ -209,9 +209,9 @@ impl EventSink for WakeSink {
 }
 
 /// A settled run, or one stopped because its chat closed, must not recreate
-/// the closed chat's mailbox.
+/// the closed chat's mailbox. Nobody hears of a stopped job either.
 fn accepts_notices(entry: &ChildRun) -> bool {
-    entry.is_live() && entry.stop_origin != Some(StopOrigin::ChatClosed)
+    entry.is_live() && !entry.stop_origin.is_some_and(StopOrigin::tells_nobody)
 }
 
 /// The run ends among `notices` the ledger owes a wake for.
@@ -821,3 +821,7 @@ mod wake_groups_tests;
 #[cfg(test)]
 #[path = "wake_owed_tests.rs"]
 mod wake_owed_tests;
+
+#[cfg(test)]
+#[path = "stop_work_tests.rs"]
+mod stop_work_tests;

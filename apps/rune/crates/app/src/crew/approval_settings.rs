@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use client::link::Status;
 use model::crew::CrewPage;
-use model::crew_requests::APPROVE_NOT_ALLOWED;
+use model::crew_requests::{APPROVE_NOT_ALLOWED, CHECK_FIRST};
 use model::crew_rules::{self, AlwaysAsks, Rule, Support, unknown_command};
 use model::device_trust::is_compat_device;
 use serde_json::{Value, json};
@@ -31,9 +31,17 @@ const RULE_NOT_ALLOWED: &str = "This device can't approve, so it can't turn this
 const DEVICE_FAILED: &str = "Could not change this device. Try again.";
 const NOT_AN_APPROVER: &str = "This device can't approve, so it can't let another one.";
 /// What always asks, and how far that holds: the host sees only what an AI sends a request for.
-/// The same words wherever Troupe says it.
-pub(crate) const ALWAYS_ASKS: &str = "Troupe asks you before a teammate pays, deletes, messages many people or uses an app that teammate wasn't given, also on \"Without asking\". An AI that doesn't check with Troupe first can still do these.";
+/// The same words wherever Troupe says it: [`always_asks_words`].
+const ALWAYS_ASKS: &str = "Troupe asks you before a teammate pays, deletes, messages many people or uses an app that teammate wasn't given, also on \"Without asking\". An AI that doesn't check with Troupe first can still do these.";
+/// The same of a computer that has `CHECK_FIRST` in its list. An older one does not look for it.
+const ALWAYS_ASKS_WHO_TOO: &str = "Troupe asks you before a teammate pays, deletes, messages many people, uses an app that teammate wasn't given or sends to an address that looks wrong, also on \"Without asking\". An AI that doesn't check with Troupe first can still do these.";
 pub(crate) const NEEDS_FULL_CONTROL: &str = "Give it full control in Remote access first.";
+
+/// What always asks on this computer, in one sentence.
+pub(crate) fn always_asks_words(s: &State) -> &'static str {
+    let listed = s.crew_ui.approval_settings.always.iter().any(|a| a.id == CHECK_FIRST);
+    if listed || s.crew_ui.approvals.always_asks.iter().any(|a| a.id == CHECK_FIRST) { ALWAYS_ASKS_WHO_TOO } else { ALWAYS_ASKS }
+}
 
 /// A rule change on the wire, drawn at once and dropped when the host answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +137,8 @@ impl State {
         ui.always_failed = false;
         ui.rule_errors.clear();
         ui.approve_errors.clear();
+        self.crew_ui.known.close();
+        self.crew_ui.known.ask_again();
         self.crew_approval_settings_tick();
     }
 
@@ -157,6 +167,7 @@ impl State {
             self.crew_ui.approval_settings.devices_asked = true;
             self.refresh_devices();
         }
+        self.known_addresses_tick();
     }
 
     fn crew_settings_command(&mut self, kind: &str, payload: Value, call: SettingsCall) {

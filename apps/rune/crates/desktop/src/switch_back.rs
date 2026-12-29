@@ -271,7 +271,7 @@ pub fn prepare() -> Result<(), String> {
 /// The menu item's and the About button's action.
 pub fn switch_back(s: &mut State, tx: &mut Tx) {
     match prepare() {
-        Ok(()) => tx.quit(),
+        Ok(()) => crate::quit::after_saves(s, tx),
         Err(e) => s.toast_error("Could not switch back", &e),
     }
 }

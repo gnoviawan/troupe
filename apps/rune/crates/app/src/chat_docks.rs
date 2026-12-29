@@ -36,7 +36,7 @@ pub(crate) fn bottom(s: &State, t: &'static Tokens, session_id: &str, place: Pla
         let picks = &s.session.chat.reader.picks;
         let id = &q.question_id;
         ("question-dock", vec![ui::chat::approvals::question_card(t, q, picks.of(id), picks.other_of(id), picks.is_minimized(id), phone, lenses(), asker(s, session_id))])
-    } else if s.crew.only_to_read(session_id) {
+    } else if s.only_reads(session_id) {
         // The user reads a teammate's work here, and the host takes no words for it.
         ("work-dock", crate::crew::apart_dock(s, t, session_id, phone))
     } else {
@@ -120,9 +120,10 @@ fn permission_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool)
     }
     let card = ui::chat::approvals::permission_prompt(t, request, asking, phone, ways, asker(s, session_id));
     let note = asker(s, session_id).and_then(|name| always_note(t, request, name, phone));
+    let over = crews.then(|| crate::crew::over_approval_prompt(s, t, &request.request_id, phone)).flatten();
     let after = crews.then(|| crate::crew::after_approval_prompt(s, t, &request.request_id, phone)).flatten();
     // The one card that gives way in a window too short for it: its details scroll.
-    let dock = col().key(format!("permission-dock-{session_id}")).w_full().shrink().min_h(0.0).child(card).children(note).children(after);
+    let dock = col().key(format!("permission-dock-{session_id}")).w_full().shrink().min_h(0.0).children(over).child(card).children(note).children(after);
     Some(if crews { crate::crew::stands_as_card(dock, crate::crew::PROMPT, &request.request_id) } else { dock })
 }
 
@@ -165,6 +166,10 @@ fn browser_ticket<'s>(s: &'s State, session_id: &str) -> Option<&'s serde_json::
     // The strip the last view drew hosts its ticket (`useConsentStripHost`); a strip not on
     // screen (another route, an SSH workspace, the quick chat) hosts nothing.
     let hosted = s.session.strips.strip_last.borrow().clone();
+    // An overlay covering the workspace hands the card to the corner (`showBrowserConsentCard`).
+    if s.session.strips.overlay_drawn.get() {
+        return None;
+    }
     s.session.chat
         .acp
         .pending_browser_consents
@@ -182,7 +187,7 @@ fn consent_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool) ->
     let ticket = browser_ticket(s, session_id)?;
     let agent = s.shown_agent_name(&crate::composer::Host::Chat(session_id.to_owned()));
     let armed = request_of(ticket).is_some_and(|id| s.consent_drawn(crate::consent_host::Surface::Chat, &id));
-    let card = ui::chat::consent::card(t, ticket, agent.as_deref().unwrap_or("The agent"), phone, armed, |s: &mut State, request, option| {
+    let card = ui::chat::consent::card(t, ticket, agent.as_deref().unwrap_or("The agent"), phone, ui::chat::comu_consent::Place::Chat, armed, |s: &mut State, request, option| {
         s.browser_consent_answer(crate::consent_host::Surface::Chat, request, option)
     });
     Some(col().key(format!("browser-consent-dock-{session_id}")).w_full().child(card))

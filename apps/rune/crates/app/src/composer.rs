@@ -33,6 +33,9 @@ pub enum Host {
     /// The box of a group in Crew, by group. Only its files are here (`crew::group_files`): the
     /// words are in the group's room.
     Group(String),
+    /// The field on Crew's Today. Only its files are here (`crew::today_files`): the words are in
+    /// `crew::intro`.
+    Today,
 }
 
 impl Host {
@@ -41,6 +44,7 @@ impl Host {
             Host::Chat(id) => format!("composer-chat-{id}"),
             Host::Launcher(id) => format!("composer-launcher-{id}"),
             Host::Group(id) => format!("crew-group-box-{id}"),
+            Host::Today => "crew-today-box".to_owned(),
         }
     }
 }
@@ -68,7 +72,7 @@ pub(crate) fn chat_gutter(narrow: bool) -> f32 {
 fn composer_outer(host: &Host, width: f32, narrow: bool) -> f32 {
     match host {
         Host::Chat(_) => width + if narrow { CHAT_DOCK_GUTTERS_NARROW } else { CHAT_DOCK_GUTTERS },
-        Host::Launcher(_) | Host::Group(_) => width,
+        Host::Launcher(_) | Host::Group(_) | Host::Today => width,
     }
 }
 
@@ -219,6 +223,9 @@ pub struct ComposerUi {
     pub picked_read: bool,
     /// The model refused the send this step (`ActionRejected`): the draft goes back.
     pub(crate) rejected: bool,
+    /// What chats sent into an agent switch that still runs. It stays in the composer, read-only,
+    /// until the new chat exists; if none comes, nothing was lost.
+    pub(crate) switch_sends: BTreeMap<String, (String, Vec<Attachment>)>,
     /// Per session, the agent namespace its history names.
     pub namespaces: BTreeMap<String, String>,
     /// The project and folder of each chat the launcher started, until the chat list names it.
@@ -329,7 +336,7 @@ impl State {
     pub(crate) fn project_of(&self, host: &Host) -> Option<String> {
         match host {
             Host::Launcher(id) => Some(id.clone()),
-            Host::Group(_) => None,
+            Host::Group(_) | Host::Today => None,
             Host::Chat(id) => self
                 .session.chats
                 .get(id)
@@ -365,7 +372,7 @@ impl State {
                 Some((worktree, branch)) => ui::composer::view::Foot::Chat { worktree: Some(worktree), branch },
                 None => ui::composer::view::Foot::Chat { worktree: None, branch },
             },
-            Host::Group(_) => ui::composer::view::Foot::Chat { worktree: None, branch },
+            Host::Group(_) | Host::Today => ui::composer::view::Foot::Chat { worktree: None, branch },
             Host::Launcher(id) if id == crate::new_chat::QUICK => ui::composer::view::Foot::Quick,
             Host::Launcher(id) => {
                 let workspace = self.launch_workspace(id, branch.as_deref());
@@ -403,7 +410,7 @@ impl State {
             TriggerKind::Slash => {
                 let commands = match host {
                     Host::Chat(id) => self.session.chat.acp.commands.get(id).cloned().unwrap_or_default(),
-                    Host::Launcher(_) | Host::Group(_) => Vec::new(),
+                    Host::Launcher(_) | Host::Group(_) | Host::Today => Vec::new(),
                 };
                 let root = self.root_of(host).unwrap_or_default();
                 let skills = self.session.composer.skills.get(&root).cloned().unwrap_or_default();
@@ -423,7 +430,7 @@ impl State {
                     .map(|r| menu::normalize_root(&r));
                 let skip = match host {
                     Host::Chat(id) => id.as_str(),
-                    Host::Launcher(_) | Host::Group(_) => NO_DRAFT,
+                    Host::Launcher(_) | Host::Group(_) | Host::Today => NO_DRAFT,
                 };
                 let chats: Vec<ChatRef> = self
                     .project_of(host)
@@ -457,7 +464,7 @@ impl State {
                             kind: model::notes::note_kind_label(n).to_owned(),
                         })
                         .collect(),
-                    Host::Launcher(_) | Host::Group(_) => Vec::new(),
+                    Host::Launcher(_) | Host::Group(_) | Host::Today => Vec::new(),
                 };
                 let searching = self
                     .draft(host)
@@ -960,6 +967,10 @@ impl State {
             self.launch_from(host);
             return;
         };
+        if self.session.composer.switch_sends.contains_key(session) {
+            log::info!("[composer] send to {session} ignored: its last message is still on the way to another agent");
+            return;
+        }
         if !self.session.chat.loaded.contains(session) {
             log::warn!("[composer] send to {session} before its transcript loaded; kept the draft");
             return;
@@ -1033,6 +1044,36 @@ impl State {
             self.draft_mut(host).history = Default::default();
             // The agent reads them during the turn: they go when the session closes.
             self.register_sent_temps(session, &kept.1);
+            self.wrote_in_chat(session);
+            if self.session.chat.acp.switch_in_flight(session) {
+                self.session.composer.switch_sends.insert(session.clone(), (kept.0.text.clone(), kept.1.clone()));
+                let draft = self.draft_mut(host);
+                (draft.edit, draft.attachments) = kept;
+            }
+        }
+    }
+
+    /// An agent switch that a chat sent its message into is over: with a new chat the message
+    /// leaves the old one's composer, without one it is there to send again.
+    pub(crate) fn settle_switch_sends(&mut self) {
+        let returned = self.session.chat.acp.take_returned_sends();
+        let over: Vec<String> =
+            self.session.composer.switch_sends.keys().filter(|chat| !self.session.chat.acp.switch_in_flight(chat)).cloned().collect();
+        for session in over {
+            let Some((text, sent)) = self.session.composer.switch_sends.remove(&session) else { continue };
+            if returned.contains(&session) {
+                log::info!("[composer] an agent switch failed; {session} keeps its message");
+                self.unregister_sent_temps(&session, &sent);
+                continue;
+            }
+            let host = Host::Chat(session);
+            // Nothing should have changed it; if something did, that was not sent.
+            if self.draft(&host).is_some_and(|draft| draft.edit.text == text && draft.attachments == sent) {
+                let draft = self.draft_mut(&host);
+                draft.edit.clear();
+                draft.attachments.clear();
+                self.composer_changed(&host);
+            }
         }
     }
 
@@ -1229,6 +1270,9 @@ impl State {
                 self.acp_step(Event::RemoveQueuedPrompt(session, Value::String(id)))
             }
             QueueAct::Move(id, to) => self.move_queued(&session, id, to),
+            QueueAct::Edit(_) if self.composer_locked(host) => {
+                log::info!("[composer] a queued prompt stays: the composer holds one that is on its way");
+            }
             QueueAct::Edit(id) => {
                 let Some((text, true)) = self
                     .session.chat

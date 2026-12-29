@@ -436,6 +436,12 @@ enum AcpCommand {
             >,
         >,
     },
+    /// Stop the subagents inside the agent of the chat that work in one of its
+    /// turns `turns`, as far as the agent lets the host.
+    StopSubagentsIn {
+        root_session_id: String,
+        turns: std::collections::HashSet<String>,
+    },
     /// Upsert an orchestrated subagent's record into the chat it renders in
     /// and deliver its card (announce, change, resume, or settle + result).
     /// Sent by the orchestrator engine to the chat's agent driver; registers
@@ -819,6 +825,9 @@ pub struct AcpManager {
     /// The orchestrator's view of the runs each agent parents (issue #2222).
     /// Weak: the engine owns an `Arc` of this manager.
     parent_activity: Mutex<Option<std::sync::Weak<dyn ParentActivitySource>>>,
+    /// The chats and turns of [`Self::stop_subagents_in`].
+    #[cfg(test)]
+    pub(crate) stopped_in: Mutex<Vec<(String, std::collections::HashSet<String>)>>,
 }
 
 impl AcpManager {
@@ -879,6 +888,8 @@ impl AcpManager {
             reopen_gates: Arc::default(),
             starting_turns: Arc::default(),
             parent_activity: Mutex::new(None),
+            #[cfg(test)]
+            stopped_in: Mutex::default(),
         }
     }
 
@@ -950,6 +961,8 @@ impl AcpManager {
             reopen_gates: Arc::default(),
             starting_turns: Arc::default(),
             parent_activity: Mutex::new(None),
+            #[cfg(test)]
+            stopped_in: Mutex::default(),
         }
     }
 
@@ -2788,6 +2801,28 @@ impl AcpManager {
             }
         }
         result
+    }
+
+    /// Tells `agent_id` to stop its own subagents that work in one of the turns
+    /// `turns` of the chat `root_session_id`. Each confirms on its record.
+    pub(crate) fn stop_subagents_in(
+        &self,
+        agent_id: &AgentId,
+        root_session_id: String,
+        turns: std::collections::HashSet<String>,
+    ) {
+        #[cfg(test)]
+        self.stopped_in
+            .lock()
+            .push((root_session_id.clone(), turns.clone()));
+        let command = AcpCommand::StopSubagentsIn {
+            root_session_id,
+            turns,
+        };
+        let sent = self.command_tx(agent_id).map(|tx| tx.send(command).is_ok());
+        if sent != Ok(true) {
+            log::info!("[acp] an agent that is gone has no subagents to stop");
+        }
     }
 
     /// Upsert an orchestrated subagent's record into the chat it renders in,

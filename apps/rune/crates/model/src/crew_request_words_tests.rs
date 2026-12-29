@@ -429,3 +429,29 @@ fn an_answer_names_the_device_only_when_it_was_another() {
     assert_eq!(on("Safari on iPhone").as_deref(), Some("your phone"));
     assert_eq!(on("Dina's phone").as_deref(), Some("Dina's phone"));
 }
+
+/// Codex says the names of the app and the tool beside the arguments.
+#[test]
+fn a_card_has_the_same_words_whichever_ai_asks() {
+    let letter = json!({
+        "to": "ayu@gayo.example", "subject": "October", "body": "Twelve bags, please."
+    });
+    let like_codex = |app: &str| json!({ "server": app, "tool": "send_email", "arguments": letter });
+    let tool = "mcp__My_Mail__send_email";
+    let request = request(tool, tool, Some("My_Mail"), "other");
+    let words = |raw: Value| request.words("Raka", Some(&call("My Mail: send_email", raw)));
+    let shown = words(letter.clone());
+    assert_eq!(shown.title, "Raka wants to use \"Send email\" in My Mail");
+    assert_eq!(shown.text.as_deref(), Some("Twelve bags, please."));
+    assert_eq!(words(like_codex("My Mail")), shown);
+
+    // The chat's copy leaves out what is too big for it. Then the card says so, and the two names
+    // are no part of the letter.
+    let lost = words(json!({ "server": "My Mail", "tool": "send_email" }));
+    assert_ne!(lost.missing, Missing::Nothing);
+    assert!(lost.facts.is_empty());
+
+    // Where a tool passes a call on to is a part of what it asks for.
+    let passed_on = words(like_codex("Bank"));
+    assert!(passed_on.facts.iter().any(|(_, value)| value == "Bank"));
+}

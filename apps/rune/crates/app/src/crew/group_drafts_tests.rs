@@ -439,3 +439,33 @@ fn a_message_that_was_taken_back_when_the_app_ended_asks_for_its_files() {
         assert_eq!(room.note.is_some(), asks);
     }
 }
+
+#[test]
+fn a_draft_typed_right_before_the_app_quits_is_saved_and_waited_for() {
+    let mut s = open();
+    s.group_drafts_tick();
+    reply(&mut s, WsRequestType::StoreRead, Ok(None));
+    write(&mut s, "Ask about the grinder");
+    s.flush_saves();
+    let writes = sent(&s, WsRequestType::StoreWrite);
+    assert_eq!(writes.len(), 1, "without the pause of a draft");
+    assert!(writes[0].1["value"].to_string().contains("Ask about the grinder"));
+    assert!(s.saves_out() > 0, "the store has not answered");
+    reply(&mut s, WsRequestType::StoreWrite, Ok(None));
+    assert!(!s.crew_ui.rooms.unsaved());
+    s.flush_saves();
+    assert_eq!(sent(&s, WsRequestType::StoreWrite).len(), 1, "it is saved once");
+}
+
+#[test]
+fn a_draft_typed_before_its_saved_copy_was_read_is_saved_once_it_is() {
+    let mut s = open();
+    s.group_drafts_tick();
+    write(&mut s, "early");
+    s.flush_saves();
+    assert!(sent(&s, WsRequestType::StoreWrite).is_empty(), "the saved copy is unknown");
+    assert!(s.saves_out() > 0);
+    reply(&mut s, WsRequestType::StoreRead, Ok(None));
+    s.continue_saves(s.now);
+    assert_eq!(sent(&s, WsRequestType::StoreWrite).len(), 1, "without a pause of its own");
+}

@@ -162,6 +162,7 @@ async fn reaper_keeps_a_parent_with_a_start_in_flight() {
             root: CHAT.to_string(),
             parent_agent: AgentId(PARENT.to_string()),
             parent_run: None,
+            work: Default::default(),
             cancel: tokio_util::sync::CancellationToken::new(),
         },
     );

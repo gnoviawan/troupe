@@ -53,11 +53,14 @@ pub enum Next {
     Warning { switch_to: Option<(String, String)>, menu: Option<Menu> },
     /// "Switching to Work and continuing…".
     Switching(String),
+    /// A teammate goes on with this other AI in a moment.
+    GoingOn(String),
     /// Go on with an Account: the label of the primary button, and the menu of the others.
     /// `target`: the id of the Account the primary button switches to.
     Switch { lead: Option<&'static str>, menu: Option<Menu>, primary: String, primary_icon: bool, target: String },
     /// No Account has room: Add account (when the host takes writes) and Continue when it resets.
-    NoRoom { add_account: bool, resume: bool },
+    /// `passed`: that time is over.
+    NoRoom { add_account: bool, resume: bool, passed: bool },
     /// Nothing more than the scheduled continue.
     None,
 }
@@ -72,6 +75,10 @@ pub struct LimitDock {
     /// "Continues at 14:05", with Cancel ("Cancelling…" while it runs).
     pub scheduled: Option<(String, bool)>,
     pub next: Next,
+    /// In a teammate's chat, the teammate's name.
+    pub teammate: Option<String>,
+    /// The teammate can also get another AI.
+    pub pick_ai: bool,
     pub phone: bool,
 }
 
@@ -88,6 +95,7 @@ pub enum LimitAct {
     Resume,
     CancelResume,
     AddAccount,
+    PickAi,
 }
 
 pub type OnLimit<S> = Rc<dyn Fn(&mut S, LimitAct)>;
@@ -153,6 +161,14 @@ fn warning<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, la
 /// The narrowest the warning's sentence gets beside its actions.
 const MIN_SENTENCE: f32 = 240.0;
 
+/// What the notice says while the chat gets another Account, or `name` as another AI.
+fn under_way(spec: &LimitDock, name: &str) -> String {
+    match (&spec.next, &spec.teammate) {
+        (Next::GoingOn(_), Some(who)) => format!("{who} goes on with {name} in a moment…"),
+        _ => format!("Switching to {name} and continuing…"),
+    }
+}
+
 /// The at-limit notice.
 fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
@@ -161,11 +177,11 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
     let mut secondary = Vec::new();
     let mut hang = 0.0;
     let mut primary = None;
-    if let Some((clock, cancelling)) = &spec.scheduled {
-        secondary.push(scheduled(t, spec, clock, *cancelling, on));
+    if let Some((words, cancelling)) = &spec.scheduled {
+        secondary.push(scheduled(t, spec, words, *cancelling, on));
     }
     match &spec.next {
-        Next::Switching(name) => secondary.push(
+        Next::Switching(name) | Next::GoingOn(name) => secondary.push(
             row()
                 .key(format!("{}-switching", spec.key))
                 .role("status")
@@ -173,7 +189,7 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
                 .gap(8.0)
                 .items_center()
                 .child(Spinner::new().size(13.0).decorative().build(c.muted_foreground, false))
-                .child(text(format!("Switching to {name} and continuing…")).font(font).color(c.foreground)),
+                .child(text(under_way(spec, name)).font(font).color(c.foreground)),
         ),
         Next::Switch { lead, menu, primary: label, primary_icon, target } => {
             secondary.extend(lead.map(|lead| text(lead).font(font).color(c.muted_foreground)));
@@ -189,7 +205,7 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
             }
             primary = Some(b.build(t).key(format!("{}-switch", spec.key)).on_press(press(on, LimitAct::Switch(target.clone()))));
         }
-        Next::NoRoom { add_account, resume } => {
+        Next::NoRoom { add_account, resume, passed } => {
             if *add_account {
                 if secondary.is_empty() {
                     hang = dock::size(phone).1;
@@ -203,7 +219,12 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
                 );
             }
             primary = resume.then(|| {
-                dock::primary(phone, "Continue when it resets")
+                let label = match &spec.teammate {
+                    Some(name) if *passed => format!("Let {name} go on"),
+                    Some(name) => format!("Let {name} go on then"),
+                    None => "Continue when it resets".to_owned(),
+                };
+                dock::primary(phone, label)
                     .icon(&i::CLOCK)
                     .glyph(14.0)
                     .build(t)
@@ -212,6 +233,18 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
             });
         }
         Next::Warning { .. } | Next::None => {}
+    }
+    if spec.pick_ai && !matches!(spec.next, Next::Switching(_) | Next::GoingOn(_)) {
+        if secondary.is_empty() {
+            hang = dock::size(phone).1;
+        }
+        secondary.push(
+            dock::ghost(phone, "Pick another AI")
+                .rest_ink(c.muted_foreground)
+                .build(t)
+                .key(format!("{}-pick-ai", spec.key))
+                .on_press(press(on, LimitAct::PickAi)),
+        );
     }
     Dock {
         key: spec.key.clone(),
@@ -231,14 +264,15 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
 }
 
 /// `ScheduledResume`: the clock, "Continues at 14:05" and Cancel.
-fn scheduled<S: 'static>(t: &'static Tokens, spec: &LimitDock, clock: &str, cancelling: bool, on: &OnLimit<S>) -> El {
+fn scheduled<S: 'static>(t: &'static Tokens, spec: &LimitDock, words: &str, cancelling: bool, on: &OnLimit<S>) -> El {
     let c = &t.colors;
     row()
         .key(format!("{}-scheduled", spec.key))
+        .min_w(0.0)
         .gap(8.0)
         .items_center()
         .child(icon(&i::CLOCK, 14.0).color(c.muted_foreground).a11y_hidden())
-        .child(text(format!("Continues at {clock}")).font(if spec.phone { TEXT_TOUCH } else { TEXT_XS }).color(c.foreground))
+        .child(text(words.to_owned()).wrap().min_w(0.0).font(if spec.phone { TEXT_TOUCH } else { TEXT_XS }).color(c.foreground))
         .child(
             dock::ghost(spec.phone, if cancelling { "Cancelling…" } else { "Cancel" })
                 .disabled(cancelling)

@@ -421,7 +421,8 @@ impl State {
         let same_computer =
             self.session.host.as_ref().map(|old| self.session.chat.follows.link_replaced(old.config(), host.config()));
         let mut project_loading = false;
-        if self.session.host.is_some() {
+        let replaced = self.session.host.is_some();
+        if replaced {
             let lost = |pending: &Pending| {
                 matches!(pending, Pending::ReadShared(_) | Pending::ReadWorkspace(_) | Pending::ReadTerminals { .. })
             };
@@ -441,6 +442,9 @@ impl State {
         self.follow_chats_again();
         self.settle_orphaned_calls(orphaned);
         self.reread_lost_writes();
+        if replaced {
+            self.file_calls_link_replaced();
+        }
         if project_loading {
             // Its record was being read on the old link.
             self.show_active_project();
@@ -583,6 +587,9 @@ impl State {
         memory.stale = kept;
         // The answers that the old link owes come as `closed` after this.
         let memory_undo = if kept { std::mem::take(&mut self.crew_ui.memory_undo) } else { Default::default() };
+        // What is typed in its search stays, and so does what it offers to put back.
+        let mut known = if kept { std::mem::take(&mut self.crew_ui.known) } else { Default::default() };
+        known.relink();
         let mut routines = if kept {
             std::mem::take(&mut self.crew_ui.routines)
         } else {
@@ -608,6 +615,8 @@ impl State {
         skill_work.relink();
         let mut works = if kept { std::mem::take(&mut self.crew_ui.works) } else { Default::default() };
         works.relink();
+        let mut other_ai = if kept { std::mem::take(&mut self.crew_ui.other_ai) } else { Default::default() };
+        other_ai.relink();
         let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
         let intro = std::mem::take(&mut self.crew_ui.intro);
         // Half-typed edits, switches and the last ledger stay while the link comes back.
@@ -634,10 +643,12 @@ impl State {
             role,
             memory,
             memory_undo,
+            known,
             remembered,
             skills,
             skill_work,
             works,
+            other_ai,
             routines,
             initiative,
             offers,
@@ -2020,6 +2031,15 @@ impl State {
             *at = 0.0;
         }
         self.persist_workspace();
+    }
+
+    /// Writes the workspace record now, also when only a browser page moved (the app is quitting).
+    pub(crate) fn flush_workspace_record(&mut self) {
+        self.persist_workspace();
+        if let Some((_, at)) = &mut self.session.sync.pages_due {
+            *at = f64::NEG_INFINITY;
+            self.persist_workspace();
+        }
     }
 
     pub(crate) fn persist_workspace(&mut self) {

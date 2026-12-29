@@ -290,6 +290,13 @@ impl State {
         self.sidebar_settle();
     }
 
+    /// Reads prefs that hold back a save again now, not after the pause (the app is quitting).
+    pub(crate) fn sidebar_reread_prefs_now(&mut self) {
+        if self.session.sidebar.prefs_unread && !self.session.sidebar.prefs_rereading && self.prefs_answered() {
+            self.sidebar_reread_prefs();
+        }
+    }
+
     /// Read this device's unreadable `project-prefs` again.
     fn sidebar_reread_prefs(&mut self) {
         log::info!("[sidebar-layout] reading this device's prefs again");

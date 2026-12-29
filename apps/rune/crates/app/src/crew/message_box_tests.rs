@@ -4,7 +4,7 @@ use serde_json::json;
 use crate::composer::Host;
 use crate::crew_rooms_tests::update;
 use crate::crew_routines_tests::{answer, calls};
-use crate::tests::{present, runtime_with, tap};
+use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{crew, State};
 
 const DESKTOP: (f32, f32) = (1440.0, 900.0);
@@ -257,7 +257,8 @@ fn a_file_for_a_group_is_answered_in_words_until_the_draft_changes() {
     let mut rt = drawn(crew::group_empty_scene, DESKTOP);
     let only = model::crew_box_words::ONLY_WORDS;
     assert!(!says(&rt, only));
-    tap(&mut rt, "crew-group-add");
+    tap_settled(&mut rt, "crew-group-add");
+    tap_settled(&mut rt, "crew-group-box-shop-team-add-menu-item0");
     assert!(says(&rt, only));
     tap(&mut rt, "crew-group-field");
     rt.key(rune::KeyEvent {

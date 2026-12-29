@@ -148,6 +148,12 @@ async fn a_new_model_reaches_every_open_chat_once_at_its_next_turn() {
         assert_eq!(options_set(&crew), both);
     }
     assert_eq!(now(&crew, &own, "model").await, "small");
+    for (chat, model) in [(&group, "big"), (&own, "small")] {
+        let agent = crew.agent(chat).await;
+        let on = runs_on(&crew.host.acp, &agent, chat).await.unwrap();
+        assert_eq!(on.model.as_deref(), Some(model), "what each chat has now");
+        assert_eq!(Some(on.agent_id), config_of(&crew, chat).config_id);
+    }
     crew.turn(&own, "mode").await.unwrap();
     assert_eq!(options_set(&crew), [both, both].concat());
 

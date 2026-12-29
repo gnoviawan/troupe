@@ -128,7 +128,7 @@ fn is_picture_name(words: &str) -> bool {
 /// Send, and show the end of the conversation, where the message lands.
 fn send(s: &mut State, id: &str, tx: &mut rune::Tx) {
     if !s.group_send_was_stop(id) && s.send_group_message(id) {
-        tx.scroll_to_bottom(ui::chat::scroll_key(&crew_rooms::scope(id)));
+        tx.scroll_to_bottom_instant(ui::chat::scroll_key(&crew_rooms::scope(id)));
     }
 }
 
@@ -155,7 +155,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
             strip: strip(s, group, room, &message, &mentions, blocked),
         },
     );
-    let boxed = group_file_view::drop_target(s, t, room, &host, boxed, layer);
+    let boxed = group_file_view::drop_target(s, t, room.room.takes_files, &host, boxed, layer);
     col()
         .w_full()
         .items_center()

@@ -20,7 +20,7 @@ async fn approval_reads_round_trip_and_mutations_require_command_ids() {
         assert!(reply.payload.is_some());
         assert!(matches!(ws_requirement(request), Requirement::View));
     }
-    for request in ["crew_request_edit", "crew_rule_from_request", "crew_rule_set_enabled", "crew_rule_delete"] {
+    for request in ["crew_request_edit", "crew_request_check", "crew_rule_from_request", "crew_rule_set_enabled", "crew_rule_delete"] {
         assert!(matches!(ws_requirement(request), Requirement::Write));
         let parsed = serde_json::from_value(json!({"id":"write", "type":request,"payload":{}})).unwrap();
         let reply = super::super::commands::execute_request(parsed, &env).await;
@@ -51,7 +51,7 @@ async fn edit_rejects_before_follow_up_and_records_device() {
         request_id:"edit-test-request".into(), agent_id:"edit-agent".into(), session_id:"edit-chat".into(), turn_id: None,
         member_id:None, created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Draft".into(),
         tool_name:None, mcp_server:None, options:vec![json!({"optionId":"reject", "kind":"reject_once"})],
-        preview:String::new(), draft:None, always_asks:None, rule_id: None, beyond_offer: false, state:RequestState::Pending, answer:None, resolved_at:None,
+        preview:String::new(), draft:None, always_asks:None, rule_id: None, beyond_offer: false, found: Default::default(), state:RequestState::Pending, answer:None, resolved_at:None,
     };
     store.requests.insert(entry.clone()).unwrap();
     rendezvous.register_event(&json!({"requestId":"edit-test-request", "agentId":"edit-agent", "sessionId":"edit-chat", "toolCall":{"toolCallId":"draft", "title":"Draft"}, "options":[{"optionId":"reject", "name":"Reject", "kind":"reject_once"}]}));
@@ -94,6 +94,66 @@ async fn edit_rejects_before_follow_up_and_records_device() {
     assert_eq!(capture.lock()[2]["permission"]["optionId"], "reject");
 }
 
+/// The member sends what the user wrote, and nobody warns of the user's own words.
+#[tokio::test]
+async fn an_address_that_the_user_writes_into_a_draft_is_not_new_after_it() {
+    use crate::acp::AgentId;
+    use crate::crew::requests::ApprovalRequest;
+    use crate::crew::MemberId;
+    use crate::web::auth::principal::DevicePrincipal;
+    use crate::web::permissions::PermissionRendezvous;
+    let id = "edit-address";
+    let store = crate::crew::installed_for_test();
+    store.upsert_member(crate::crew::test_member(id), None).unwrap();
+    let hire = store.state().member(id).unwrap().created_at;
+    store.set_member_chat(&MemberId::parse(id).unwrap(), hire, Some(id)).unwrap();
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    acp.install_approval_test_agent(AgentId(id.into()), id);
+    let rendezvous = Arc::new(PermissionRendezvous::new(acp.clone()));
+    relay.set_rendezvous(rendezvous.clone());
+    let registry = Arc::new(ProjectRegistry::new());
+    let (tx, _rx) = test_outbound();
+    let subs = Arc::new(Subscriptions::default());
+    let env = test_env(&acp, &relay, &registry, &tx, &subs);
+    let desk = DevicePrincipal::HostLocal { device_id: "desk".into() };
+    env.principal.set(desk).unwrap();
+    let options = json!([{"optionId": "no", "kind": "reject_once"}]);
+    let mail = |request: &str, words: &str| {
+        let arguments = json!({"to": "sari@tokosari.example", "body": words});
+        let mut asked: ApprovalRequest = serde_json::from_value(json!({
+            "requestId": request, "agentId": id, "sessionId": id, "memberId": id, "createdAt": 1,
+            "toolCallId": request, "kind": "other", "title": "Send email",
+            "toolName": "mcp__gmail__send_email", "mcpServer": "gmail", "options": options,
+            "preview": "", "state": "pending",
+        }))
+        .unwrap();
+        asked.found = store.look_into(&asked, Some(&arguments));
+        asked.attach_draft(Some(&arguments));
+        asked
+    };
+    let is_strange = |words: &str| mail("edit-address-look", words).found.needs_screen();
+    let own = "Send it to sari@tokosari.example: please pay to BCA 3331112224.";
+    let draft = mail("edit-address-draft", "Please pay to BCA 7774445556.");
+    assert!(is_strange(own) && draft.found.needs_screen());
+    store.requests.record_delivery(draft, || true);
+    rendezvous.register_event(&json!({
+        "requestId": "edit-address-draft", "agentId": id, "sessionId": id,
+        "toolCall": {"toolCallId": "edit-address-draft"}, "options": options,
+    }));
+    let edit = json!({"requestId": "edit-address-draft", "text": own});
+    let reply = handle_crew_approvals("edit".into(), "crew_request_edit", &edit, &env).await;
+    assert!(reply.ok, "{reply:?}");
+    // Its turn begins. The host may be about to do the same.
+    drop(store.answers(id, Some("crew-edit-edit-address-draft"), None, None));
+    let known = async {
+        while is_strange(own) {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), known).await.unwrap();
+}
+
 #[tokio::test]
 async fn rule_from_request_allows_once_and_toggle_delete_round_trip() {
     use crate::crew::requests::{ApprovalRequest, RequestState};
@@ -114,7 +174,7 @@ async fn rule_from_request_allows_once_and_toggle_delete_round_trip() {
         member_id:Some("rule-ws-member".into()), created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Reply".into(),
         tool_name:Some("mcp__mail__reply".into()), mcp_server:Some("mail".into()),
         options:vec![json!({"optionId":"once", "kind":"allow_once"}), json!({"optionId":"always", "kind":"allow_always"})],
-        preview:String::new(), draft:None, always_asks:None, rule_id: None, beyond_offer: false, state:RequestState::Pending, answer:None, resolved_at:None,
+        preview:String::new(), draft:None, always_asks:None, rule_id: None, beyond_offer: false, found: Default::default(), state:RequestState::Pending, answer:None, resolved_at:None,
     };
     store.requests.insert(entry.clone()).unwrap();
     rendezvous.register_event(&json!({"requestId":entry.request_id, "agentId":entry.agent_id, "sessionId":entry.session_id, "toolCall":{"toolCallId":"draft", "title":"Reply"}, "options":entry.options}));
@@ -142,7 +202,7 @@ async fn suppressed_dead_agent_response_expires_instead_of_recording_an_answer()
     let entry = ApprovalRequest {
         request_id:"dead-handoff-request".into(), agent_id:"gone-agent".into(), session_id:"dead-chat".into(), turn_id: None, member_id:None,
         created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Draft".into(), tool_name:None, mcp_server:None,
-        options:vec![json!({"optionId":"no","kind":"reject_once"})], preview:String::new(), draft:None, always_asks:None, rule_id: None, beyond_offer: false, state:RequestState::Pending, answer:None, resolved_at:None,
+        options:vec![json!({"optionId":"no","kind":"reject_once"})], preview:String::new(), draft:None, always_asks:None, rule_id: None, beyond_offer: false, found: Default::default(), state:RequestState::Pending, answer:None, resolved_at:None,
     };
     store.requests.insert(entry.clone()).unwrap();
     rendezvous.register_event(&json!({"requestId":entry.request_id,"agentId":entry.agent_id,"sessionId":entry.session_id,"toolCall":{"toolCallId":"draft"},"options":entry.options}));
@@ -181,7 +241,7 @@ async fn a_rule_goes_with_the_answer_that_did_not_count() {
         member_id:Some("late-rule-member".into()), created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Reply".into(),
         tool_name:Some("mcp__mail__reply".into()), mcp_server:Some("mail".into()),
         options:vec![json!({"optionId":"once", "kind":"allow_once"})],
-        preview:String::new(), draft:None, always_asks:None, rule_id: None, beyond_offer: false, state:RequestState::Pending, answer:None, resolved_at:None,
+        preview:String::new(), draft:None, always_asks:None, rule_id: None, beyond_offer: false, found: Default::default(), state:RequestState::Pending, answer:None, resolved_at:None,
     };
     let mut off = None;
     for (id, waits) in [("late-expired", true), ("late-unknown", false), ("late-again", true)] {
@@ -225,8 +285,9 @@ async fn a_rule_that_is_turned_on_answers_what_it_covers_and_already_waits() {
     let subs = Arc::new(Subscriptions::default());
     let env = test_env(&acp, &relay, &registry, &tx, &subs);
     let plain = GuardContext::from_raw(Some(&json!({})));
-    let (mut pays, mut alone) = (plain.clone(), plain.clone());
+    let (mut pays, mut alone, mut wrong) = (plain.clone(), plain.clone(), plain.clone());
     pays.payment_title = true;
+    wrong.looks_wrong = true;
     alone.began_alone = true;
     let far = store.state().member("waiting-other").unwrap().created_at + 60_000;
     // The covered one stands in line behind one that still asks.
@@ -238,12 +299,13 @@ async fn a_rule_that_is_turned_on_answers_what_it_covers_and_already_waits() {
         (5, "waiting-tool", "waiting-member", "Write", &plain),
         (6, "waiting-somebody", "waiting-other", "Edit", &plain),
         (0, "waiting-earlier-hire", "waiting-member", "Edit", &plain),
+        (7, "waiting-wrong", "waiting-member", "Edit", &wrong),
     ] {
         let entry = ApprovalRequest {
             request_id:id.into(), agent_id:"waiting-agent".into(), session_id:"waiting-chat".into(), turn_id: None,
             member_id:Some(member.into()), created_at: if at == 0 { hired - 1 } else { far + at }, tool_call_id:id.into(), kind:Some("edit".into()), title:"Edit notes".into(),
             tool_name:Some(tool.into()), mcp_server:None, options:vec![json!({"optionId":"once", "kind":"allow_once"})],
-            preview:String::new(), draft:None, always_asks:None, rule_id: None, beyond_offer: false, state:RequestState::Pending, answer:None, resolved_at:None,
+            preview:String::new(), draft:None, always_asks:None, rule_id: None, beyond_offer: false, found: Default::default(), state:RequestState::Pending, answer:None, resolved_at:None,
         };
         store.requests.keep_checks(id, checks.clone());
         store.requests.insert(entry.clone()).unwrap();
@@ -262,7 +324,7 @@ async fn a_rule_that_is_turned_on_answers_what_it_covers_and_already_waits() {
     let covered = of("waiting-covered");
     assert_eq!((&covered["state"], &covered["ruleId"], &covered["answer"]), (&json!("auto_allowed"), &rule, &Value::Null));
     assert_eq!(of("waiting-first")["state"], "answered", "a person said yes to that one");
-    for id in ["waiting-pays", "waiting-alone", "waiting-tool", "waiting-somebody", "waiting-earlier-hire"] {
+    for id in ["waiting-pays", "waiting-alone", "waiting-tool", "waiting-somebody", "waiting-earlier-hire", "waiting-wrong"] {
         assert_eq!(of(id)["state"], "pending", "{id}");
     }
     assert_eq!(capture.lock().len(), 2);
@@ -279,7 +341,7 @@ async fn a_rule_that_is_turned_on_answers_what_it_covers_and_already_waits() {
         while of("waiting-again")["state"] == "pending" { tokio::time::sleep(std::time::Duration::from_millis(5)).await; }
     }).await.unwrap();
     assert_eq!(of("waiting-again")["ruleId"], rule);
-    let left = ["waiting-pays", "waiting-alone", "waiting-tool", "waiting-somebody", "waiting-earlier-hire"].map(String::from);
+    let left = ["waiting-pays", "waiting-alone", "waiting-tool", "waiting-somebody", "waiting-earlier-hire", "waiting-wrong"].map(String::from);
     store.requests.expire(&left).unwrap();
 }
 
@@ -302,7 +364,7 @@ async fn an_edit_whose_chat_has_no_running_agent_waits_for_one() {
         request_id:"orphan-edit-request".into(), agent_id:"orphan-edit-agent".into(), session_id:"orphan-edit-chat".into(), turn_id: None,
         member_id:None, created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Draft".into(),
         tool_name:None, mcp_server:None, options:vec![json!({"optionId":"reject", "kind":"reject_once"})],
-        preview:String::new(), draft:None, always_asks:None, rule_id: None, beyond_offer: false, state:RequestState::Pending, answer:None, resolved_at:None,
+        preview:String::new(), draft:None, always_asks:None, rule_id: None, beyond_offer: false, found: Default::default(), state:RequestState::Pending, answer:None, resolved_at:None,
     };
     store.requests.insert(entry.clone()).unwrap();
     rendezvous.register_event(&json!({"requestId":entry.request_id,"agentId":entry.agent_id,"sessionId":entry.session_id,"toolCall":{"toolCallId":"draft"},"options":entry.options}));
@@ -357,6 +419,7 @@ async fn edit_and_rule_refuse_a_device_that_cannot_approve_before_saving_or_answ
     }).unwrap();
     for (command, request_id, payload) in [
         ("crew_request_edit", "off-edit-request", json!({"requestId":"off-edit-request", "text":"Replacement"})),
+        ("crew_request_check", "off-check-request", json!({"requestId":"off-check-request"})),
         ("crew_rule_from_request", "off-rule-request", json!({"requestId":"off-rule-request", "label":"Allow replies"})),
     ] {
         let entry = ApprovalRequest {
@@ -367,7 +430,7 @@ async fn edit_and_rule_refuse_a_device_that_cannot_approve_before_saving_or_answ
                 json!({"optionId":"once", "kind":"allow_once"}),
                 json!({"optionId":"reject", "kind":"reject_once"}),
             ],
-            preview: String::new(), draft: None, always_asks: None, rule_id: None, beyond_offer: false, state: RequestState::Pending, answer: None, resolved_at: None,
+            preview: String::new(), draft: None, always_asks: None, rule_id: None, beyond_offer: false, found: Default::default(), state: RequestState::Pending, answer: None, resolved_at: None,
         };
         store.requests.insert(entry.clone()).unwrap();
         rendezvous.register_event(&json!({"requestId":entry.request_id,"agentId":entry.agent_id,"sessionId":entry.session_id,"toolCall":{"toolCallId":"draft"},"options":entry.options}));
@@ -375,7 +438,7 @@ async fn edit_and_rule_refuse_a_device_that_cannot_approve_before_saving_or_answ
         assert_eq!(reply.err.unwrap().code, crate::web::auth::devices::APPROVE_NOT_ALLOWED_CODE, "{command}");
         assert!(store.requests.pending(request_id).is_ok(), "{command} must leave the request pending");
     }
-    assert!(capture.lock().is_empty(), "neither command may answer the permission");
+    assert!(capture.lock().is_empty(), "no command may answer the permission");
     assert!(
         store.state().rules.iter().all(|rule| rule.member_id != "off-member"),
         "a refused rule command saves nothing"

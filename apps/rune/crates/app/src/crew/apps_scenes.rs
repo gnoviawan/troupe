@@ -93,6 +93,11 @@ pub fn installed_scene(s: &mut State) {
     acp.mcp_tools.insert("gmail".into(), json!([{"name": "search"}, {"name": "send"}]));
     s.mcp_ui.probed = Some("gmail|whatsapp|sheets|instagram|calendar".into());
     s.mcp_ui.catalog.listed = catalog().into_iter().map(|r| (r.name.clone(), r)).collect();
+    shelf_is_here(s);
+}
+
+/// The whole catalog is on this computer, with every app of the shelf in it.
+pub(super) fn shelf_is_here(s: &mut State) {
     s.mcp_ui.catalog.search = Search::Ready { results: results("", catalog(), 1240), more: More::Idle };
     let shelf = &mut s.crew_apps.shelf;
     shelf.rows = SHELF.iter().map(|app| (app.listing.to_owned(), shelf_row(app.listing, app.title, app.line))).collect();
@@ -207,6 +212,32 @@ pub fn connect_scene(s: &mut State) {
     s.overlays.open(INSTALL);
 }
 
+/// Zapier's consent over first run's last step.
+pub(super) fn connect_from_first_run(s: &mut State) {
+    let zapier = shelf_row("com.zapier/mcp", "Zapier", "");
+    let mut target = Target::of(&zapier).expect("an installable row");
+    target.title = "Zapier".into();
+    let filling = Filling::new(target, json!({"fields": []})).expect("a form");
+    let plan = json!({
+        "planId": "plan-2", "name": "zapier", "launchDigest": "sha256:9f2e",
+        "consentView": {
+            "transport": "http", "url": "https://mcp.zapier.com/api/mcp", "argv": [], "env": [], "headers": [],
+            "hostMounts": [], "warnings": ["sends-data-remote"],
+            "provenance": {"namespace": {"kind": "domain", "domain": "zapier.com"}, "version": "1.0.0"}
+        }
+    });
+    s.mcp_ui.install.who = For::Crew;
+    s.mcp_ui.install.flow = Flow::Consent { filling, plan };
+    s.overlays.open(INSTALL);
+}
+
+/// An app of the shelf as the computer keeps it once it is in.
+pub(super) fn from_the_shelf(id: &str, listing: &str, title: &str) -> Object {
+    let mut app = server(id, title, true);
+    app.insert("catalog".into(), json!({"source": "mcp-registry", "name": listing, "title": title}));
+    app
+}
+
 /// The same with the whole review open.
 pub fn connect_details_scene(s: &mut State) {
     connect_scene(s);
@@ -217,8 +248,7 @@ pub fn connect_details_scene(s: &mut State) {
 pub fn who_scene(s: &mut State) {
     all_scene(s);
     let listing = "com.stripe/mcp";
-    let mut app = server("stripe", "Stripe", true);
-    app.insert("catalog".into(), json!({"source": "mcp-registry", "name": listing, "title": "Stripe"}));
+    let app = from_the_shelf("stripe", listing, "Stripe");
     s.session.chat.acp.mcp_servers.push(app.clone());
     let mut target = Target::of(&shelf_row(listing, "Stripe", "")).expect("an installable row");
     target.title = "Stripe".into();

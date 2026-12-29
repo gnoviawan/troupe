@@ -458,7 +458,7 @@ impl State {
     fn composer_mounted(&self, host: &Host) -> bool {
         match host {
             Host::Chat(session) => self.chats_open_anywhere().contains(session) || self.composer_shown(host),
-            Host::Launcher(_) | Host::Group(_) => self.composer_shown(host),
+            Host::Launcher(_) | Host::Group(_) | Host::Today => self.composer_shown(host),
         }
     }
 
@@ -647,6 +647,14 @@ impl State {
             return;
         }
         self.session.composer.attach.session_temps.entry(session.to_owned()).or_default().extend(paths);
+    }
+
+    /// What [`Self::register_sent_temps`] noted for a prompt that came back: its files are the
+    /// draft's again.
+    pub(crate) fn unregister_sent_temps(&mut self, session: &str, sent: &[Attachment]) {
+        if let Some(paths) = self.session.composer.attach.session_temps.get_mut(session) {
+            paths.retain(|path| !sent.iter().filter_map(Attachment::owned_temp).any(|own| own == path));
+        }
     }
 
     /// `deleteSessionTempFiles`: the session closed, so the files its prompts linked go. One a

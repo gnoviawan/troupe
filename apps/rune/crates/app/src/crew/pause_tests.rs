@@ -22,6 +22,19 @@ fn a_pause_until_it_is_turned_back_on_outlasts_any_other() {
 }
 
 #[test]
+fn the_dialog_counts_the_routines_it_can_count() {
+    let some = |times, least| Some(Skips { times, least });
+    let words = |pick: PauseFor, counted| pick.routines(counted);
+    assert_eq!(words(PauseFor::Monday, some(5, false)), "5 would run before Monday. They are skipped.");
+    assert_eq!(words(PauseFor::Tomorrow, some(1, false)), "1 would run before tomorrow 08:00. It is skipped.");
+    assert_eq!(words(PauseFor::Monday, some(25, true)), "At least 25 would run before Monday. They are skipped.");
+    assert_eq!(words(PauseFor::Tomorrow, some(0, false)), "None would run before then.");
+    let plain = "They wait. One that comes up is skipped.";
+    assert_eq!(words(PauseFor::Tomorrow, None), plain);
+    assert_eq!(words(PauseFor::TurnedOn, some(5, false)), plain, "nobody knows when that ends");
+}
+
+#[test]
 fn sunday_offers_its_monday_once() {
     assert_eq!(PauseFor::choices(at(17, 9, 0)), [PauseFor::Tomorrow, PauseFor::Monday, PauseFor::TurnedOn]);
     assert_eq!(PauseFor::choices(at(20, 9, 0)), [PauseFor::Tomorrow, PauseFor::TurnedOn]);

@@ -356,7 +356,7 @@ fn way(s: &State, from: &CrewNoteFrom) -> Option<Way> {
             Way::Group(s.group_named(id)?.id.clone(), turn.map(str::to_owned))
         }
         Place::Personal => Way::Own(seat.member?.id.clone(), turn),
-        Place::Teammates | Place::Initiative => Way::Work(chat.to_owned()),
+        Place::Earlier | Place::Teammates | Place::Initiative => Way::Work(chat.to_owned()),
     })
 }
 

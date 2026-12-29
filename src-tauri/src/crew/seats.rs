@@ -129,12 +129,13 @@ impl ChatIndex {
         self.seats.get(chat).or_else(|| self.opening.get(chat))
     }
 
-    /// The chats that are not personal and are over, but kept.
+    /// The chats that are over, but kept. A personal chat is one of them once
+    /// another AI has taken its place.
     fn ended(&self) -> HashSet<String> {
         let ended = self
             .seats
             .iter()
-            .filter(|(_, seat)| seat.stand == Stand::Ended && !seat.place.is_personal());
+            .filter(|(_, seat)| seat.stand == Stand::Ended);
         ended.map(|(chat, _)| chat.clone()).collect()
     }
 
@@ -216,6 +217,13 @@ impl CrewStore {
         let state = self.state.lock();
         let member = state.member(seat.member.as_str())?;
         (member.created_at == hire).then(|| member.clone())
+    }
+
+    /// Whether whoever had `chat` was let go. A personal chat goes on as a quick
+    /// chat then.
+    pub(super) fn was_let_go(&self, chat: &str) -> bool {
+        self.seat(chat)
+            .is_some_and(|seat| matches!(seat.holder, Holder::LetGo { .. }))
     }
 
     /// Whose chat `chat` is and what for, also one that takes no new turn any

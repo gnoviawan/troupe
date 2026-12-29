@@ -17,6 +17,7 @@ use troupe_protocol::ws::DeviceAccess;
 
 use super::about_state::AboutTab;
 use super::app_shelf::{Shelf, listing_of};
+use super::first_run_offers::Room;
 use crate::State;
 use crate::mcp_install::For;
 use crate::settings_mcp::{enabled, id_of, name_of};
@@ -86,6 +87,8 @@ pub(crate) struct Ui {
     /// Oldest first; one member change is on the wire at a time.
     pub grants: Vec<Grant>,
     pub shelf: Shelf,
+    /// Whether first run's last step has a place for the shelf.
+    pub(super) room: Room,
     /// Who is switched on in the last step of an install. None until someone is touched: then
     /// the teammates whose job the app fits are.
     pub picks: Option<BTreeSet<String>>,
@@ -98,9 +101,9 @@ fn uses(member: &CrewMemberView, app: &str) -> bool {
 }
 
 impl State {
-    /// Crew Settings → Apps is on screen.
+    /// Apps are on screen to add and to sign in to: Crew Settings → Apps, or first run's last step.
     pub(crate) fn crew_apps_open(&self) -> bool {
-        self.in_crew() && self.crew.crew_page == CrewPage::Settings && self.crew_apps.page == SettingsPage::Apps
+        self.first_run_apps_open() || self.in_crew() && self.crew.crew_page == CrewPage::Settings && self.crew_apps.page == SettingsPage::Apps
     }
 
     /// The words of a control that opens a page of Crew Settings, as the ones that set up an app do.
@@ -127,6 +130,12 @@ impl State {
         self.open_crew_page(CrewPage::Settings);
         self.mcp_ui.catalog.query = TextEdit::new("");
         self.mcp_page_opened();
+    }
+
+    /// Opens the page on what there is to add, for somebody who has nothing there yet.
+    pub(super) fn browse_crew_apps(&mut self) {
+        self.open_crew_apps(None);
+        self.crew_apps.tab = Tab::All;
     }
 
     /// Opens an app one of the members has: its own sheet, or the member's Abilities when the
@@ -182,6 +191,7 @@ impl State {
         self.crew_apps.member = None;
         self.close_app_sheet();
         self.crew_ui.approval_settings.sheet = None;
+        self.crew_ui.known.close();
     }
 
     /// Opens an app's sheet. A question about another app, whose sheet went when somebody removed

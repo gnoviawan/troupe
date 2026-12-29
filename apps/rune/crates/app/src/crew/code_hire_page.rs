@@ -267,5 +267,17 @@ fn aside(s: &State, t: &'static Tokens, e: &Editor) -> El {
         .gap(8.0)
         .child(note(t, "In Crew", false))
         .child(card)
-        .child(note(t, "Their first chat opens after hiring: they say hello and ask one question.", false).px(4.0))
+        .child(note(t, &first_chat(e.name.text.trim()), false).px(4.0))
 }
+
+/// What comes after the hire, with their name once there is one.
+fn first_chat(name: &str) -> String {
+    if name.is_empty() {
+        return "Their first chat opens after hiring: they say hello and ask one question.".to_owned();
+    }
+    format!("{name}'s first chat opens after hiring: {name} says hello and asks one question.")
+}
+
+#[cfg(test)]
+#[path = "code_hire_page_tests.rs"]
+mod tests;

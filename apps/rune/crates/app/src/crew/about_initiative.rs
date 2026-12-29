@@ -23,7 +23,7 @@ use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 use super::rows::{blank, button, detail, leads, older, part, says, shell, title};
 use crate::State;
 use crate::crew::about_state::AboutTab;
-use crate::crew::approval_settings::ALWAYS_ASKS;
+use crate::crew::approval_settings::always_asks_words;
 use crate::crew::form_rows::{FADE, choices, error, line, picker, pressed, under, value};
 use crate::crew::initiative_settings::{FROM, HoursEdit, Spot, TO, edit_from, edit_to};
 use crate::crew::local_time;
@@ -92,7 +92,7 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
 fn alone(s: &State, t: &Tokens, m: &CrewMemberView, phone: bool, content: Vec<El>) -> El {
     let name = &m.name;
     // The short words would be untrue of an AI that is known not to ask.
-    let asks = if acts_unasked(s.crew.asks.as_ref(), m) { ALWAYS_ASKS } else { ASKS_FIRST };
+    let asks = if acts_unasked(s.crew.asks.as_ref(), m) { always_asks_words(s) } else { ASKS_FIRST };
     part(t, phone, "crew-initiative", &format!("How much {name} does alone"), "", asks, content)
 }
 

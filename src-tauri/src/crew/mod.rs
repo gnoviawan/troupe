@@ -33,10 +33,13 @@
 //! and has its members answer in their own home chats.
 
 mod act;
+mod addresses;
+pub mod another_ai;
 pub mod approvals;
 pub mod asking;
 mod cannot_ask;
 mod chat_modes;
+pub(crate) mod check;
 pub(crate) mod session_asking;
 pub mod follow_up;
 pub mod requests;
@@ -81,6 +84,7 @@ use std::sync::{Arc, OnceLock};
 use serde_json::{json, Value};
 use troupe_protocol::ws::CrewRetainedChat;
 
+pub use check::read_saved_talks;
 pub use model::{
     CrewError, CrewGroup, CrewGroupEdit, CrewMember, CrewState, Initiative, MemberBrain, MemberId, Notify,
     PendingMove, RetainedChat,
@@ -113,6 +117,8 @@ pub fn view_value(view: &CrewView) -> Value {
     };
     fields.remove("placeChats");
     fields.remove("privateWork");
+    // `crew_member_open_chat` takes another AI.
+    fields.insert("takesAnotherAi".to_string(), Value::Bool(true));
     let members = fields.get_mut("members").and_then(Value::as_array_mut);
     for (member, of) in members.into_iter().flatten().zip(&view.state.members) {
         member["chats"] = json!(view.state.chats_of(of));

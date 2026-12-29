@@ -364,6 +364,9 @@ impl Toasts {
         // The app's poll holds the clocks while `toaster` is hovered (sonner's mouseenter and
         // mouseleave). A pointer that leaves onto plain background draws no frame by itself,
         // so the region asks for a poll as it enters and leaves.
+        // It draws over every dialog. Rune makes all that is outside the top one inert, and this
+        // is exempt, so an Undo works while the sheet it is about is open. A press here leaves the
+        // focus, and with it a phone's keyboard, where it is.
         let mut region = col()
             .key("toaster")
             .role("region")
@@ -371,7 +374,9 @@ impl Toasts {
             .pin(None, None, Some(inset[0]), Some(inset[1]))
             .w(WIDTH)
             .gap(14.0)
-            .on_hover_change_any(|_, tx| tx.request_poll());
+            .on_hover_change_any(|_, tx| tx.request_poll())
+            .modal_exempt(true)
+            .preserve_focus_on_press(true);
         let visible = self.visible();
         let piled = collapse && !self.expanded() && visible.len() > 1;
         let shown = if piled { &visible[visible.len() - 1..] } else { visible };
@@ -414,14 +419,14 @@ impl Toasts {
             }
             card = card.child(body);
             if let Some(label) = &toast.cancel {
-                let mut button = Button::new(label.clone()).variant(ButtonVariant::Secondary).size(ButtonSize::Xs).build(t).key("cancel");
+                let mut button = Button::new(label.clone()).variant(ButtonVariant::Secondary).size(ButtonSize::Xs).build(t).key("cancel").preserve_focus_on_press(true);
                 if let Some(press) = cancel(toast.id) {
                     button = button.on_press(press);
                 }
                 card = card.child(button);
             }
             if let Some(label) = &toast.action {
-                let mut button = Button::new(label.clone()).variant(ButtonVariant::Default).size(ButtonSize::Xs).build(t).key("action");
+                let mut button = Button::new(label.clone()).variant(ButtonVariant::Default).size(ButtonSize::Xs).build(t).key("action").preserve_focus_on_press(true);
                 if let Some(press) = action(toast.id) {
                     button = button.on_press(press);
                 }
@@ -429,7 +434,7 @@ impl Toasts {
             }
             // The ✕ sits in the card's row, after its buttons: a 28 px ghost button with hover and
             // pressed washes and the focus ring, not a 20 px chip hanging off the corner.
-            card = card.child(super::close_button(t, "Close toast", 28.0).on_press(close(toast.id)));
+            card = card.child(super::close_button(t, "Close toast", 28.0).on_press(close(toast.id)).preserve_focus_on_press(true));
             region = region.child(shadows(card, &t.shadows.elevation_md));
         }
         region

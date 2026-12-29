@@ -53,7 +53,9 @@ pub struct Sheet {
     side: SheetSide,
     title: String,
     description: Option<String>,
+    over: Option<El>,
     body: Vec<El>,
+    wire_body: Option<Box<dyn FnOnce(El) -> El>>,
     footer: Vec<El>,
     open: bool,
     close: Option<Close>,
@@ -69,7 +71,9 @@ impl Sheet {
             side: SheetSide::Right,
             title: title.into(),
             description: None,
+            over: None,
             body: Vec::new(),
+            wire_body: None,
             footer: Vec::new(),
             open: false,
             close: None,
@@ -107,6 +111,18 @@ impl Sheet {
     /// that draw their padding and hairlines themselves. The page behind stays half visible.
     pub fn pane(mut self, width: f32) -> Self {
         self.pane = Some(width);
+        self
+    }
+
+    /// Stands between the title bar and the sections of a [`Sheet::pane`], and does not scroll.
+    pub fn over(mut self, e: El) -> Self {
+        self.over = Some(e);
+        self
+    }
+
+    /// What the scrolling part of a [`Sheet::pane`] does besides, such as asking for more at its end.
+    pub fn wire_body(mut self, wire: impl FnOnce(El) -> El + 'static) -> Self {
+        self.wire_body = Some(Box::new(wire));
         self
     }
 
@@ -150,6 +166,18 @@ impl Sheet {
                 .child(drag().grow(1.0))
                 .child(close.press(super::close_button(t, "Close", 28.0)).shrink_by(0.0))
                 .children((caption > 0.0).then(|| drag().ml(8.0).w(caption).min_w(caption)));
+            let body = col()
+                .key("body")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec { stick_bottom: false })
+                .children(self.body);
+            // Before the bar, whose box is another element.
+            let body = match self.wire_body {
+                Some(wire) => wire(body),
+                None => body,
+            };
             let mut panel = col()
                 .key(format!("{}-dialog", self.key))
                 .role("dialog")
@@ -161,16 +189,8 @@ impl Sheet {
                 .fill(c.background)
                 .border_sides([0.0, 0.0, 0.0, line], c.border)
                 .child(bar)
-                .child(
-                    col()
-                        .key("body")
-                        .w_full()
-                        .grow(1.0)
-                        .min_h(0.0)
-                        .scroll(rune::ScrollSpec { stick_bottom: false })
-                        .children(self.body)
-                        .thin_bar(t),
-                );
+                .children(self.over)
+                .child(body.thin_bar(t));
             if !self.footer.is_empty() {
                 panel = panel.child(
                     row()

@@ -388,6 +388,7 @@ impl OrchestratorEngine {
                 root: checks.root.clone(),
                 parent_agent: checks.parent_agent.clone(),
                 parent_run: checks.parent_run.clone(),
+                work: checks.work.clone(),
                 cancel: cancel.clone(),
             },
         );

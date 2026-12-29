@@ -16,7 +16,7 @@ use ui::crew_face::Motion;
 use ui::mobile;
 use ui::settings::{StatusTone, card, status_word};
 use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant, Switch};
+use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 
 /// Width of the setup column beside the jobs.
 const SETUP: f32 = 400.0;
@@ -284,8 +284,7 @@ pub(super) fn apps(s: &State, t: &'static Tokens, phone: bool, locked: bool) -> 
     } else if acp.mcp_servers.is_empty() {
         vec![
             line("crew-hire-apps-empty").child(quiet("No apps added yet.")).child(
-                button("Browse apps", "crew-hire-browse-apps")
-                    .on_press(|s: &mut State| s.open_settings(Some(crate::settings_mcp::PAGE))),
+                button(&s.app_words("Browse apps"), "crew-hire-browse-apps").on_press(State::browse_crew_apps),
             ),
         ]
     } else {
@@ -304,19 +303,20 @@ fn app_row(
 ) -> El {
     let acp = &s.session.chat.acp;
     let id = crate::settings_mcp::id_of(server).to_owned();
-    let name = crate::settings_mcp::name_of(server).to_owned();
+    let name = s.app_title(server);
     let on = s.crew_ui.editor.as_ref().is_some_and(|e| e.apps.contains(&id));
     let enabled = crate::settings_mcp::enabled(server);
     let probe = acp.mcp_probe_status.get(&id).and_then(Value::as_str);
     let checking = s.mcp_flag(&acp.mcp_probing, &id);
-    let state = if enabled && probe == Some("authRequired") {
-        let connecting = s.mcp_flag(&acp.mcp_oauth_connecting, &id);
+    let connecting = enabled && s.mcp_flag(&acp.mcp_oauth_connecting, &id);
+    let state = if connecting {
+        Some(super::apps_view::cancel_sign_in(t, &id, phone))
+    } else if enabled && probe == Some("authRequired") {
         let target = id.clone();
         Some(
-            Button::new(if connecting { "Connecting…" } else { "Sign in" })
+            Button::new("Sign in")
                 .variant(ButtonVariant::Secondary)
                 .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
-                .disabled(connecting)
                 .build(t)
                 .label(format!("Sign in to {name}"))
                 .key(format!("crew-hire-app-{id}-sign-in"))
@@ -347,17 +347,23 @@ fn app_row(
     line(&format!("crew-hire-app-{id}"))
         .child(super::apps_view::tile(s, t, &name, Some(&id), if phone { 24.0 } else { 18.0 }))
         .child(
-            text(name.clone())
-                .font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 20.0))
-                .color(if enabled { t.colors.foreground } else { t.colors.muted_foreground })
-                .single_line()
-                .truncate()
+            col()
+                .key("words")
                 .grow(1.0)
-                .min_w(0.0),
+                .min_w(0.0)
+                .child(
+                    text(name.clone())
+                        .font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 20.0))
+                        .color(if enabled { t.colors.foreground } else { t.colors.muted_foreground })
+                        .single_line()
+                        .truncate(),
+                )
+                .children(connecting.then(|| super::apps_view::waiting(t, phone))),
         )
         .children(state)
         .child(
             Switch::new(on)
+                .size(if phone { SwitchSize::Default } else { SwitchSize::Sm })
                 .label(format!("Use {name}"))
                 .disabled(locked)
                 .build(t)

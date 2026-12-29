@@ -119,9 +119,12 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     // The reply lists the pending requests with their drafts, which must not
     // outlive them.
     ("crew_request_edit", CommandClass::command(Replay::ReceiptOnly)),
+    ("crew_request_check", CommandClass::command(Replay::ReceiptOnly)),
     ("crew_rule_set_enabled", CommandClass::command(Replay::Payload)),
     ("crew_rule_delete", CommandClass::command(Replay::Payload)),
     ("crew_rule_from_request", CommandClass::command(Replay::Payload)),
+    ("crew_addresses", CommandClass::read()),
+    ("crew_address_forget", CommandClass::command(Replay::Payload)),
     ("crew_rule_offers", CommandClass::read()),
     ("crew_rule_offer_answer", CommandClass::command(Replay::Payload)),
     ("crew_done_alone", CommandClass::read()),
@@ -430,7 +433,8 @@ pub fn class_of(request_type: &str) -> Option<(&'static str, CommandClass)> {
 /// urls, tokens or any other content, so a fingerprint derives from nothing
 /// secret. The one url is `projects.ensure_repo`'s `cloneBaseUrl`: it names
 /// which Git host the repository lives on, and a url carrying credentials is
-/// refused before any clone.
+/// refused before any clone. `crew_address_forget`'s `address` is the entry
+/// itself: only its digest is kept, in memory and never logged.
 fn identifying_fields(request_type: &str) -> &'static [&'static str] {
     match request_type {
         "create_session" => &["agentId", "cwd", "projectId", "kind"],
@@ -450,8 +454,9 @@ fn identifying_fields(request_type: &str) -> &'static [&'static str] {
             &["agentId", "sessionId", "cwd", "projectId"]
         }
         "record_agent_switch" => &["sessionId", "fromConfigId", "toConfigId", "newSessionId"],
-        "crew_request_edit" | "crew_rule_from_request" => &["requestId"],
+        "crew_request_edit" | "crew_request_check" | "crew_rule_from_request" => &["requestId"],
         "crew_rule_set_enabled" | "crew_rule_delete" => &["ruleId"],
+        "crew_address_forget" => &["address", "undone"],
         "crew_rule_offer_answer" => &["offerId", "answer"],
         "crew_routine_save" => &["memberId", "routineId", "baseRevision"],
         "crew_routine_approve" => &["routineId", "revision", "enabled"],

@@ -105,6 +105,14 @@ impl Works {
     }
 }
 
+/// Whether `work` began with `turn` and goes on by itself once its teammate has another AI. A limit
+/// that nobody knew the end of halted it, and the computer begins the next round with the new one.
+#[must_use]
+pub fn goes_on_from(work: &CrewWork, turn: &str) -> bool {
+    let at_limit = work.state == Is::Halted && work.why == Some(Why::AiLimit);
+    work.turn_id == turn && (goes_on(work) || at_limit)
+}
+
 /// Whether turns of `chat` can be of `work`. In a group its chat is a new one once the teammate got
 /// another AI, and the turns before that are in the old one. Each turn there has an id of its own.
 #[must_use]
@@ -386,6 +394,22 @@ fn rounds_now(work: &CrewWork, now: i64, short: bool) -> String {
     let round = work.rounds.min(work.rounds_max);
     let round = (round > 0).then(|| format!("round {round} of {}", work.rounds_max));
     round.into_iter().chain(minutes(work, now).filter(|_| !short)).collect::<Vec<_>>().join(" · ")
+}
+
+/// "round 3 of 10", for the answer of the chat's turn `turn`. None when it is no round of `work`, and
+/// while the card says the same: it names the round that runs.
+#[must_use]
+pub fn round_words(work: &CrewWork, turn: &str) -> Option<String> {
+    let at = work.round_turns.iter().position(|round| round == turn)?;
+    let round = u32::try_from(at + 1).ok()?;
+    let runs = work.state == Is::Working && matches!(work.phase, Some(Phase::Round | Phase::Unknown) | None);
+    // In the first round the card has the words of the person that began the job instead.
+    let has_words = work.rounds <= 1 && work.words.as_deref().is_some_and(|words| !words.is_empty());
+    if runs && round == work.rounds && !has_words {
+        return None;
+    }
+    // The last look may be one more than was allowed.
+    Some(if round > work.rounds_max { "last check".to_owned() } else { format!("round {round} of {}", work.rounds_max) })
 }
 
 /// The time at work, once it is a minute.

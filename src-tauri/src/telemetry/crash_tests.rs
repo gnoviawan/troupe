@@ -370,3 +370,16 @@ fn the_addresses_of_a_deep_backtrace_are_cut_at_a_whole_line() {
         "{last}"
     );
 }
+
+#[test]
+fn a_quiet_panic_tells_only_its_place() {
+    static LOGGED: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+    crash::install_panic_hook(|panic| LOGGED.lock().push(panic.log_line()));
+    let words = "to \u{e9}va@quiet-panic.example";
+    let cut = std::hint::black_box(4);
+    let place = crash::quietly(|| words[..cut].len()).unwrap_err();
+    assert!(place.contains("crash_tests.rs") && !place.contains("quiet-panic"));
+    let nothing = |lines: &[String]| lines.iter().all(|line| !line.contains("quiet-panic"));
+    assert!(nothing(&LOGGED.lock()));
+    assert_eq!(crash::quietly(|| words.len()), Ok(words.len()));
+}

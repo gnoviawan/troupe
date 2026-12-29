@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use super::harmless::{is_plain_argument, known_tool, FileArguments, KnownTool};
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
-use super::tool_name::{bare_delete_verb, deletes, deletes_as, on_public_network, posts_as, posts_publicly, word_parts};
+use super::tool_name::{bare_delete_verb, deletes, deletes_as, on_public_network, posts_as, posts_publicly, split, word_parts};
 use super::{CrewError, CrewMember, CrewState, CrewStore};
 use crate::acp::approval_reach::{listed_asking_mode, setup_asks_less, unsets_a_known_mode, StartSetup};
 use crate::acp::orchestrator::SubagentApprovals;
@@ -79,6 +79,7 @@ pub fn always_asks() -> Value {
         {"id":"delete", "label":"Deleting email, chats or files"},
         {"id":"public_posting", "label":"Posting publicly"},
         {"id":"unassigned_app", "label":"Using an app the member wasn't given"},
+        {"id":"check_first", "label":"An address, link or amount that is new or looks wrong"},
         {"id":"unverified", "label":"Anything Troupe can't check or allow just once"}
     ])
 }
@@ -107,11 +108,16 @@ pub struct GuardContext {
     /// Every file the call names is in the folder of the chat, and none can
     /// allow commands or steer the member (`acp::session::tool_policy`).
     pub in_own_folder: bool,
+    /// Something in the request looks wrong ([`super::check`]), or nobody could
+    /// look because its arguments are gone. `false` says nothing about it.
+    pub looks_wrong: bool,
     /// An app's tool gets an argument that is not on the list of plain ones,
     /// see [`is_plain_argument`].
     holds_unknown: bool,
     /// What the arguments say to one of the agent's own file tools.
     file: FileArguments,
+    /// The arguments have the path of an API for payments, "/v1/refunds".
+    payment_path: bool,
     /// The arguments choose what the tool does, whatever they say.
     names_action: bool,
     /// The arguments name a delete, as in `{tool_slug: "GMAIL_DELETE_MESSAGE"}`.
@@ -144,6 +150,7 @@ impl GuardContext {
         self.file = self.file.max(earlier.file);
         self.names_action |= earlier.names_action;
         self.names_delete |= earlier.names_delete;
+        self.payment_path |= earlier.payment_path;
         self.delete_verbs.extend(&earlier.delete_verbs);
         self.actions.extend(earlier.actions.iter().cloned());
     }
@@ -163,6 +170,7 @@ impl GuardContext {
                         else if ARGUMENT_KEYS.contains(&key.as_str()) { value.is_object() }
                         else { is_plain_argument(key, value) };
                     self.holds_unknown |= !is_known;
+                    self.payment_path |= is_api_path(key) && value.as_str().is_some_and(mentions_payment);
                     if longest > 0 {
                         let several = value.as_array().into_iter().flatten().filter_map(Value::as_str);
                         for action in value.as_str().into_iter().chain(several) { self.note_action(action, longest); }
@@ -210,15 +218,25 @@ impl GuardContext {
 }
 
 /// Whether an argument of this name holds an action or a tool name.
-fn action_key(key: &str) -> bool {
+pub(super) fn action_key(key: &str) -> bool {
     matches!(word_parts(key).concat().as_str(),
         "action" | "actions" | "actionname" | "actionslug" | "actiontype" | "operation" | "operations" | "operationname"
         | "operationtype" | "op" | "method" | "methodname" | "verb" | "function" | "functionname" | "tool" | "tools"
         | "toolname" | "toolnames" | "toolslug" | "toolslugs" | "toolid")
 }
 
+/// Whether an argument of this name says what a tool for a whole app does.
+pub(super) fn is_api_path(key: &str) -> bool {
+    matches!(word_parts(key).concat().as_str(), "endpoint" | "path" | "route" | "url")
+}
+
+/// Whether `tool_name` is a tool for a whole app: its arguments have the path.
+pub(super) fn is_api(tool_name: &str) -> bool {
+    word_parts(split(tool_name).1).iter().any(|word| word == "api")
+}
+
 /// Arguments that hold the arguments of another call.
-const ARGUMENT_KEYS: [&str; 5] = ["arguments", "args", "input", "params", "parameters"];
+pub(super) const ARGUMENT_KEYS: [&str; 5] = ["arguments", "args", "input", "params", "parameters"];
 
 /// Conservative: a false positive only costs one extra ask.
 const PAYMENT_WORDS: [&str; 12] = [
@@ -234,7 +252,7 @@ pub fn mentions_payment(text: &str) -> bool {
 /// More recipients than this in one call is mass messaging.
 const MAX_RECIPIENTS: usize = 10;
 
-fn recipient_key(key: &str) -> bool {
+pub(super) fn recipient_key(key: &str) -> bool {
     let key: String = key.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
     key.contains("recipient") || matches!(key.as_str(),
         "to" | "cc" | "bcc" | "emails" | "emailaddresses" | "addresses" | "phonenumbers" | "phones"
@@ -391,7 +409,7 @@ fn app_of(member: &CrewMember, tool_name: &str, name: Option<&str>, registry: &[
     if !unsure && registry.iter().any(same) { App::NotGiven } else { App::Unknown }
 }
 
-fn exposed_name(name: &str) -> String {
+pub(crate) fn exposed_name(name: &str) -> String {
     name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
 }
 
@@ -404,11 +422,13 @@ pub fn fired_guard(member: &CrewMember, request: &ApprovalRequest, context: &Gua
     // An app's delete tool reports kind `other`; only its name tells, or the
     // action in its arguments.
     if request.kind.as_deref() == Some("delete") || deletes(tool_name) || context.deletes(tool_name) { return Some("delete"); }
-    if context.payment_title || mentions_payment(&format!("{tool_name} {}", request.title)) { return Some("payments"); }
+    let pays_by_path = context.payment_path && is_api(tool_name);
+    if pays_by_path || context.payment_title || mentions_payment(&format!("{tool_name} {}", request.title)) { return Some("payments"); }
     if context.many_recipients { return Some("mass_messaging"); }
     if context.posts(tool_name) { return Some("public_posting"); }
     let app = app_of(member, tool_name, request.mcp_server.as_deref(), registry);
     if app == App::NotGiven { return Some("unassigned_app"); }
+    if context.looks_wrong { return Some("check_first"); }
     let unverified = app == App::Unknown
         || !context.known || request.title.trim().is_empty() || tool_name.trim().is_empty()
         || matches!(request.kind.as_deref(), None | Some("switch_mode")) || request.option("allow_once").is_none();
@@ -590,6 +610,7 @@ impl CrewStore {
             return Err(error);
         }
         if let Some(rule) = &rule { self.count_rule_use(rule); }
+        self.let_through(&request.session_id, &request.found.taught());
         log::info!("[crew-approvals] request allowed once by host policy");
         Ok(Some(option))
     }

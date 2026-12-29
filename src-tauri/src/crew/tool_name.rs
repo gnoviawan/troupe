@@ -177,7 +177,7 @@ pub(super) fn deletes_as(verb: &str, tool_name: &str) -> bool {
 }
 
 /// Words that mean sending wherever they stand in the name.
-const SEND_WORDS: [&str; 12] = [
+pub(super) const SEND_WORDS: [&str; 12] = [
     "send", "reply", "respond", "post", "dm", "tweet", "broadcast", "announce",
     "sendmessage", "sendemail", "sendmail", "postmessage",
 ];
@@ -235,7 +235,7 @@ pub(super) fn comments(tool_name: &str) -> bool {
 }
 
 /// Verbs that make a new post, wherever they stand before the post.
-const POST_MAKERS: [&str; 14] = [
+pub(super) const POST_MAKERS: [&str; 14] = [
     "create", "creation", "add", "new", "make", "submit", "schedule", "compose", "upload", "send", "quote",
     "post", "share", "publish",
 ];
@@ -259,7 +259,7 @@ const THREAD_APPS: [&str; 9] = [
 /// Apps that post to networks. Their names mean something else in a tool's name.
 const SCHEDULERS: [&str; 2] = ["buffer", "hootsuite"];
 /// What only looks. On a public network a name has to start with one of these.
-const READ_WORDS: [&str; 13] = [
+pub(super) const READ_WORDS: [&str; 13] = [
     "get", "list", "search", "find", "read", "count", "fetch", "browse", "query", "view", "show", "lookup", "retrieve",
 ];
 /// Words of a tool that leave it to an action to say what happens.

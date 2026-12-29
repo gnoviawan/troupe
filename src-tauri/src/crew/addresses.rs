@@ -12,6 +12,10 @@ const FILE_ENDINGS: [&str; 22] = [
     "csv", "doc", "docx", "gif", "heic", "htm", "html", "jpeg", "jpg", "json", "key", "md",
     "numbers", "odt", "pages", "pdf", "png", "ppt", "pptx", "txt", "xls", "xlsx",
 ];
+/// Signs that the name of a mail address may have, next to those of a host:
+/// "o'brien@shop.com". It may also have "=", "/", "|", "?" and "#", but those
+/// stand before a whole address more often: "to=anna@shop.com".
+const OF_A_MAIL: [char; 12] = ['!', '$', '%', '&', '\'', '’', '*', '^', '`', '{', '}', '~'];
 
 /// The addresses in `text`, each the same however it is written: without what
 /// begins every web address, and a number without its spaces and dashes.
@@ -27,7 +31,7 @@ pub(super) fn addresses(text: &str) -> BTreeSet<String> {
 }
 
 /// Whether nobody sees `c`: it would only break an address in two.
-fn is_unseen(c: char) -> bool {
+pub(super) fn is_unseen(c: char) -> bool {
     matches!(
         c,
         '\u{ad}'
@@ -48,10 +52,23 @@ fn is_unseen(c: char) -> bool {
 fn in_word(word: &str, found: &mut BTreeSet<String>) {
     let is_edge = |c: char| !c.is_alphanumeric();
     let ends_name = |c: char| is_edge(c) && !matches!(c, '-' | '_' | '.' | '@' | '+');
+    let ends_who = |c: char| c == '@' || (ends_name(c) && !OF_A_MAIL.contains(&c));
     let mut rest = word.trim_matches(is_edge);
     let mut is_marked = false;
+    // How much was left behind the last sign that ends a mail address before
+    // its "@". Up to there none begins, and it is not looked for again.
+    let mut left = usize::MAX;
     while !rest.is_empty() {
-        let (name, after) = rest.split_at(rest.find(ends_name).unwrap_or(rest.len()));
+        let mut host = 0;
+        if rest.len() <= left {
+            let end = rest.find(ends_who).unwrap_or(rest.len());
+            left = rest.len() - end;
+            if rest[end..].starts_with('@') {
+                host = end;
+            }
+        }
+        let end = rest[host..].find(ends_name).map(|end| host + end);
+        let (name, after) = rest.split_at(end.unwrap_or(rest.len()));
         let name = name.trim_end_matches(is_edge);
         let has_path = after.starts_with(['/', '?', '#']);
         let port = after.strip_prefix(':').unwrap_or_default();
@@ -166,6 +183,10 @@ mod tests {
             ("shop.com|now", "shop.com"),
             ("to=shop.com", "shop.com"),
             ("Look at shop.com's page", "shop.com"),
+            ("Ask o'brien@shop.com's friend", "o'brien@shop.com"),
+            ("Ask 'anna@shop.com'", "anna@shop.com"),
+            ("Ask x'y&z@shop.com!", "x'y&z@shop.com"),
+            ("{'to':'anna@shop.com'}", "anna@shop.com"),
             ("Look at “shop.com”—now", "shop.com"),
             ("[here](https://shop.com)", "shop.com"),
             ("Open http://10.0.0.7:80/x", "10.0.0.7:80/x"),
@@ -175,6 +196,14 @@ mod tests {
         ] {
             assert_eq!(found(text), [address], "{text}");
         }
+    }
+
+    #[test]
+    fn a_long_word_is_gone_through_once() {
+        let word = "a'".repeat(200_000);
+        let begin = std::time::Instant::now();
+        assert!(found(&word).is_empty());
+        assert!(begin.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]

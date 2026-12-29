@@ -108,6 +108,13 @@ pub(crate) struct Gate {
     pub(crate) sent: Vec<(SecretCall, HttpRequest)>,
 }
 
+impl Gate {
+    /// A prefs save waits for its secrets, or for the secrets of the save before it.
+    pub(crate) fn committing(&self) -> bool {
+        self.batch.is_some() || self.queued.is_some()
+    }
+}
+
 impl State {
     /// Store secrets, then write `record` with env vars filled in.
     /// A second save waits until the secret calls already on the wire finish,

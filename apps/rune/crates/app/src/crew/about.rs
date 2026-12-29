@@ -3,8 +3,12 @@
 
 #[path = "about_rows.rs"]
 mod rows;
-pub(super) use rows::{button, part};
+pub(super) use rows::{button, leads, part};
 
+#[path = "about_does.rs"]
+mod does;
+#[path = "about_head.rs"]
+mod head;
 #[path = "about_job.rs"]
 mod job;
 #[path = "about_brain.rs"]
@@ -17,6 +21,8 @@ mod skills;
 pub(super) use skills::when_line;
 #[path = "about_initiative.rs"]
 pub(super) mod initiative;
+#[path = "about_files.rs"]
+mod files;
 #[path = "about_memory.rs"]
 mod memory;
 #[path = "about_routines.rs"]
@@ -33,10 +39,8 @@ use theme::icons as i;
 use ui::ThinBar as _;
 use ui::settings::{self, Heading, Layout};
 use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::about_state::AboutTab;
-use super::form_rows::pressed;
 use super::page::Page;
 
 /// Build one split settings-style section: its title and note on the left at desktop width,
@@ -153,7 +157,7 @@ const GAP: f32 = 24.0;
 pub(super) const TABS: &str = "crew-about-tabs";
 pub(super) const PAD: f32 = 56.0;
 
-/// The room the sections have in a `pane` wide main pane. Before the first layout it is the
+/// The room the page's column has in a `pane` wide main pane. Before the first layout it is the
 /// whole column.
 pub(super) fn column_width(pane: f32) -> f32 {
     if pane > 0.0 { (pane - 2.0 * PAD).clamp(0.0, COLUMN) } else { COLUMN }
@@ -188,7 +192,7 @@ pub(super) fn page(
             }
             AboutTab::Brain => brain::sections(s, t, m, phone, layer),
             AboutTab::Abilities => abilities::sections(s, t, m, phone),
-            AboutTab::Memory => memory::sections(s, t, m, phone),
+            AboutTab::Memory => memory::sections(s, t, m, phone, layer),
             AboutTab::Routines => routines::sections(s, t, m, phone, layer),
             AboutTab::Initiative => initiative::sections(s, t, m, phone, layer),
         }
@@ -206,7 +210,7 @@ pub(super) fn page(
                 .w_full()
                 .items_stretch()
                 .gap(18.0)
-                .child(head(s, t, m, phone))
+                .child(head::head(s, t, m, phone))
                 .child(tabs(s, t, phone)),
         )
         .children(sections);
@@ -266,46 +270,6 @@ fn bar(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
         .child(back)
         .children(super::about_saved::in_bar(s, t, phone))
         .child(el().grow(1.0).h_full().window_drag())
-}
-
-/// Who this is: the face, the name, the title, and the way to change those three.
-fn head(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
-    let locked = s.crew.read_only || s.crew_ui.mutation_pending;
-    let face = super::member_view::avatar(s, m, if phone { 48.0 } else { 56.0 }, ui::crew_face::Motion::Ambient);
-    let words = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .child(
-            text(m.name.clone())
-                .font(sans(22.0, 500.0, 28.0))
-                .color(t.colors.foreground)
-                .role("heading")
-                .single_line()
-                .truncate(),
-        )
-        .children((!m.job.is_empty()).then(|| {
-            text(m.job.clone())
-                .key("crew-about-title")
-                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 18.0 }))
-                .color(t.colors.muted_foreground)
-                .single_line()
-                .truncate()
-        }));
-    let id = m.id.clone();
-    let edit = Button::new("Edit name and face")
-        .variant(ButtonVariant::Outline)
-        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
-        .icon(&i::EDIT)
-        .disabled(locked)
-        .build(t)
-        .key("crew-member-edit");
-    let edit = pressed(edit, locked, move |s| s.edit_crew_member(Some(&id)));
-    let who = row().key("crew-about-head").w_full().gap(14.0).items_center().child(face).child(words);
-    if phone {
-        // Beside a face and a name there is no room for the button's words.
-        return col().w_full().gap(14.0).items_stretch().child(who).child(row().w_full().child(edit));
-    }
-    who.child(edit.shrink_by(0.0))
 }
 
 /// The strip starts a tab's own side room before the column, so its words start with the page's,

@@ -185,6 +185,12 @@ pub fn by_host(id: &str) -> bool {
     of("turn:crew-", "turn:crew-edit-") || of("turn:routine-", "turn:routine-ask-") || id.starts_with("turn:idea-")
 }
 
+/// Whether it asks a member to look again at what is strange in a request. The person pressed for
+/// it, and the words are the host's: sent again as typed they would make that thing known.
+fn is_check(id: &str) -> bool {
+    id.strip_prefix("turn:crew-edit-").is_some_and(|request| request.contains('~'))
+}
+
 /// The id a message had when it was written: an agent switch puts a prefix on it.
 fn own_id<'a>(id: &'a str, origin: Option<&'a SpliceOrigin>) -> &'a str {
     origin.map_or(id, |origin| &origin.original_id)
@@ -194,13 +200,14 @@ fn is_notice(id: &str) -> bool {
     ["turn:claude-limit-", "turn:codex-limit-", "turn:antigravity-limit-"].iter().any(|start| id.starts_with(start))
 }
 
-/// Whether the message with this id must not go again as the person's own words: the host's post,
-/// and in a member's chat also its notice after a limit. An ordinary chat keeps Retry and ArrowUp
+/// Whether the message with this id must not go again as the person's own words: the host's post, a
+/// check, and in a member's chat also its notice after a limit. An ordinary chat keeps Retry and ArrowUp
 /// on the notice, which only asks the agent to go on.
 #[must_use]
 pub fn not_typed(id: &str, member_chat: bool) -> bool {
     let origin = splice_origin(id);
-    by_host(id) || member_chat && is_notice(own_id(id, origin.as_ref()))
+    let own = own_id(id, origin.as_ref());
+    by_host(id) || is_check(own) || member_chat && is_notice(own)
 }
 
 /// The host's own word that the chat went on after a limit, which can be in any chat.

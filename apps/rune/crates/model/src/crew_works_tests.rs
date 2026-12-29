@@ -2,8 +2,8 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{CrewWork, CrewWorkAnswer as Answer};
 
 use super::{
-    About, News, Press, Proof, Reader, Rows, Works, count, earlier, is_its_turn, is_line, line, news, part_word, presses, proof, rows, stays,
-    took_answer, words,
+    About, News, Press, Proof, Reader, Rows, Works, count, earlier, goes_on_from, is_its_turn, is_line, line, news, part_word, presses, proof, rows, stays,
+    round_words, took_answer, words,
 };
 
 const MINUTE: i64 = 60_000;
@@ -42,6 +42,21 @@ fn list(rows: &[Value]) -> Works {
     let mut out = Works::default();
     assert!(out.replace(&json!({"works": rows})));
     out
+}
+
+#[test]
+fn a_job_goes_on_from_its_first_turn_with_another_ai() {
+    for (state, why, goes_on) in [
+        ("working", Value::Null, true),
+        ("waiting", json!("ai_limit"), true),
+        ("halted", json!("ai_limit"), true),
+        ("halted", json!("stuck"), false),
+        ("ended", json!("stopped"), false),
+    ] {
+        let work = read(json!({"state": state, "why": why}));
+        assert_eq!(goes_on_from(&work, "u1"), goes_on, "{state} {why}");
+        assert!(!goes_on_from(&work, "u2"));
+    }
 }
 
 #[test]
@@ -339,6 +354,22 @@ fn a_turn_belongs_to_the_job_it_was_a_round_of_and_else_to_the_one_it_began() {
     assert!(works.of_turn("crew-raka", "r1").is_none());
     let turns = |id: &str| works.turns_of(works.get(id).expect("the job")).collect::<Vec<_>>();
     assert_eq!((turns("w1"), turns("w2")), (vec!["u1", "r1", "r2"], vec!["r3"]));
+}
+
+#[test]
+fn an_answer_says_which_round_it_is_unless_the_card_does() {
+    let of = |turn: &str, fields: Value| {
+        let mut all = json!({"state": "working", "phase": "round", "rounds": 3, "roundTurns": ["r1", "r2", "r3"]});
+        all.as_object_mut().expect("fields").extend(fields.as_object().expect("fields").clone());
+        round_words(&read(all), turn)
+    };
+    assert_eq!(of("r2", json!({})).as_deref(), Some("round 2 of 10"));
+    assert_eq!(of("r3", json!({})), None, "the card names the round that runs");
+    assert_eq!(of("r3", json!({"phase": "your_message"})).as_deref(), Some("round 3 of 10"), "here it says something else");
+    assert_eq!(of("r3", json!({"state": "ended", "why": "done"})).as_deref(), Some("round 3 of 10"));
+    assert_eq!(of("r3", json!({"roundsMax": 2, "phase": "last_look"})).as_deref(), Some("last check"));
+    assert_eq!(of("r1", json!({"rounds": 1, "roundTurns": ["r1"], "words": "Find five."})).as_deref(), Some("round 1 of 10"));
+    assert_eq!(of("u1", json!({})), None, "what came before the job is no round");
 }
 
 #[test]

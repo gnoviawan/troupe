@@ -89,11 +89,24 @@ pub(super) fn call_words(tool: &Object) -> String {
     words.to_owned()
 }
 
+/// Crew's word for what Code calls a sub-agent.
+fn helpers(words: &str) -> String {
+    words.replace("sub-agent", "helper")
+}
+
+/// "1 update from a helper": what the sub-agents of a teammate reported.
+pub(super) fn helper_updates(count: usize) -> String {
+    if count == 1 { "1 update from a helper".to_owned() } else { format!("{count} updates from helpers") }
+}
+
 /// A step as a row says it: "Gmail · Search messages", or the title it came with.
 pub(super) fn step_title(tool: &Object) -> String {
     match tool_names::human_title(tool, tool_call::is_running(tool)) {
         Some(human) => {
-            let words = [human.verb, human.primary].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
+            // The verb is ours. Without one the whole phrase is, and with one the rest names something.
+            let (verb, primary) =
+                if human.verb.is_empty() { (human.verb, helpers(&human.primary)) } else { (helpers(&human.verb), human.primary) };
+            let words = [verb, primary].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
             human.detail.map(|server| format!("{} · {words}", app_name(&server))).unwrap_or(words)
         }
         None if title(tool).is_empty() => "Used a tool".to_owned(),

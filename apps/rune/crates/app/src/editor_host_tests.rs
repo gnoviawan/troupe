@@ -206,6 +206,116 @@ fn saves_held_by_a_folder_rename() -> (State, model::explorer::Op) {
 }
 
 #[test]
+fn a_rename_waits_for_the_write_of_a_file_that_closed_meanwhile() {
+    let mut s = State::default();
+    activate_project(&mut s, "project-a", "/p", vec![json!({ "type": "editor", "filePath": SRC_A })], vec![file(SRC_A, true)], "edit-/p/src/a.md");
+    dirty_editor(&mut s, SRC_A);
+    s.session.host = Some(crate::host::Host::quiet());
+    s.session.editors.save(SRC_A);
+    s.run_editor_effects();
+    assert_eq!(s.session.editor_host.writes.len(), 1, "the write is on the wire");
+    s.session.explorer.effects.push(model::explorer::Effect::Run(model::explorer::Op::Rename { from: "/p/src".into(), to: "/p/lib".into() }));
+    s.run_explorer_effects();
+    let sent = |s: &State| s.session.editor_host.renames.iter().any(|hold| hold.sent);
+    assert!(!sent(&s));
+    // Another project closes this one's files.
+    activate_project(&mut s, "project-b", "/q", vec![json!({ "type": "editor", "filePath": "/q/b.md" })], vec![file("/q/b.md", false)], "edit-/q/b.md");
+    s.sync_editors();
+    assert!(!s.session.editors.docs.docs.contains_key(SRC_A));
+    s.run_editor_effects();
+    assert!(!sent(&s), "a write that lands after the move would bring the old file back");
+    s.editor_fetched(Fetch::FileWrite { path: SRC_A.into(), content: "ab".into() }, Ok(Value::Null));
+    assert!(sent(&s));
+}
+
+/// The renames on hold that went out.
+fn sent_renames(s: &State) -> Vec<(&str, &str)> {
+    s.session.editor_host.renames.iter().filter(|hold| hold.sent).map(|hold| (hold.from.as_str(), hold.to.as_str())).collect()
+}
+
+/// `SRC_A` with a save on the wire and a rename of its folder that waits for it.
+fn saving_with_a_rename_on_hold() -> State {
+    let mut s = State::default();
+    activate_project(&mut s, "project-a", "/p", vec![json!({ "type": "editor", "filePath": SRC_A })], vec![file(SRC_A, true)], "edit-/p/src/a.md");
+    dirty_editor(&mut s, SRC_A);
+    s.session.host = Some(crate::host::Host::quiet());
+    s.session.editors.save(SRC_A);
+    s.run_editor_effects();
+    s.session.explorer.effects.push(model::explorer::Effect::Run(model::explorer::Op::Rename { from: "/p/src".into(), to: "/p/lib".into() }));
+    s.run_explorer_effects();
+    s
+}
+
+#[test]
+fn a_save_whose_link_was_replaced_is_read_back_and_can_be_saved_again() {
+    let mut s = saving_with_a_rename_on_hold();
+    let text = s.session.editors.docs.docs[SRC_A].editor.text();
+    s.connect(crate::host::Host::quiet());
+    let read_back = format!("/fs/read?path={}", ui::composer::encode_query(SRC_A));
+    assert_eq!(s.session.host.as_ref().expect("the new link").asked(&read_back).len(), 1);
+    // The host never got it.
+    s.editor_fetched(Fetch::FileReadBack { path: SRC_A.into(), content: text.clone() }, Ok(json!({ "content": "a" })));
+    let doc = &s.session.editors.docs.docs[SRC_A];
+    assert_eq!((doc.saving.is_some(), doc.is_dirty(), doc.editor.text()), (false, true, text));
+    s.run_editor_effects();
+    assert_eq!(sent_renames(&s), [("/p/src", "/p/lib")], "the rename goes on");
+}
+
+#[test]
+fn a_replaced_link_frees_a_rename_that_waits_for_a_closed_file() {
+    let mut s = saving_with_a_rename_on_hold();
+    activate_project(&mut s, "project-b", "/q", vec![json!({ "type": "editor", "filePath": "/q/b.md" })], vec![file("/q/b.md", false)], "edit-/q/b.md");
+    s.sync_editors();
+    s.connect(crate::host::Host::quiet());
+    assert_eq!(sent_renames(&s), [("/p/src", "/p/lib")]);
+}
+
+#[test]
+fn an_overwrite_held_by_a_rename_that_may_have_landed_checks_the_disk_first() {
+    let mut s = saving_with_a_rename_on_hold();
+    let content = s.session.editors.docs.docs[SRC_A].saving.clone().expect("saving");
+    s.editor_fetched(Fetch::FileWrite { path: SRC_A.into(), content }, Ok(Value::Null));
+    assert_eq!(sent_renames(&s).len(), 1);
+    dirty_editor(&mut s, SRC_A);
+    s.session.editors.step(model::editor::Event::Overwrite { path: SRC_A.into() });
+    s.run_editor_effects();
+    let before = s.session.editor_host.writes.len();
+    s.connect(crate::host::Host::quiet());
+    let writes = &s.session.editor_host.writes[before..];
+    assert_eq!(writes.len(), 1);
+    assert!(writes[0].2.is_some(), "it is refused if the file has moved");
+}
+
+/// The project on screen asks again; one that was left can't.
+#[test]
+fn an_overwrite_held_in_a_project_that_was_left_is_not_sent_blindly() {
+    let mut s = saving_with_a_rename_on_hold();
+    let content = s.session.editors.docs.docs[SRC_A].saving.clone().expect("saving");
+    s.editor_fetched(Fetch::FileWrite { path: SRC_A.into(), content }, Ok(Value::Null));
+    dirty_editor(&mut s, SRC_A);
+    s.session.editors.step(model::editor::Event::Overwrite { path: SRC_A.into() });
+    s.run_editor_effects();
+    let before = s.session.editor_host.writes.len();
+    s.session.workspace.store.active_project_id = "another".into();
+    s.connect(crate::host::Host::quiet());
+    assert_eq!(s.session.editor_host.writes.len(), before, "the file may be at its new path");
+    assert!(s.toasts.visible().iter().any(|t| t.title == "Failed to save a.md"), "and the user knows");
+}
+
+#[test]
+fn a_replaced_link_ends_a_rename_and_reads_a_loading_file_again() {
+    let mut s = saving_with_a_rename_on_hold();
+    s.editor_fetched(Fetch::FileWrite { path: SRC_A.into(), content: s.session.editors.docs.docs[SRC_A].saving.clone().expect("saving") }, Ok(Value::Null));
+    assert!(s.session.editor_host.renames.iter().any(|hold| hold.sent));
+    s.session.editors.step(model::editor::Event::Reload { path: SRC_A.into() });
+    s.run_editor_effects();
+    let reads = s.session.editor_host.reads.len();
+    s.connect(crate::host::Host::quiet());
+    assert!(s.session.editor_host.renames.is_empty(), "saves are not held for ever");
+    assert_eq!(s.session.editor_host.reads[reads..], [SRC_A.to_owned()]);
+}
+
+#[test]
 fn discarding_a_file_while_a_rename_holds_its_save_never_writes_the_discarded_text() {
     let (mut s, rename) = saves_held_by_a_folder_rename();
     s.session.workspace.close("edit-/p/src/a.md");

@@ -486,7 +486,7 @@ fn a_hand_off_is_not_done_while_work_below_it_goes_on() {
         let row = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-group-row-t-bima") && !e.exiting);
         row.and_then(|e| e.label.clone()).expect("Bima's row")
     };
-    assert!(label(&rt).ends_with(", Done"), "{}", label(&rt));
+    assert!(label(&rt).ends_with(", Done, 41 s"), "{}", label(&rt));
     let below = json!({"cause": "handoff", "fromTurnId": "t-bima", "fromMemberId": "bima", "fromMemberName": "Bima", "hop": 2});
     let work = turn("t-below", 20, &below);
     update(&mut rt, |s| s.apply(room_delta(&json!([work]))));
@@ -499,7 +499,26 @@ fn a_hand_off_is_not_done_while_work_below_it_goes_on() {
     let mut ended = turn("t-replies", 23, &replies);
     ended["state"] = json!("done");
     update(&mut rt, |s| s.apply(room_delta(&json!([ended]))));
-    assert!(label(&rt).ends_with(", Done"), "{}", label(&rt));
+    assert!(label(&rt).ends_with(", Done, 41 s"), "{}", label(&rt));
+}
+
+#[test]
+fn a_row_of_the_plan_card_says_how_long_its_part_took_once_it_is_done() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(scene(crew::group_chat_scene), size);
+        let words = |rt: &Runtime<State>, id: &str| {
+            let [x, y, w, h] = rect(rt, &format!("crew-group-row-{id}"));
+            let inside = |r: [f32; 4]| r[0] >= x && r[0] + r[2] <= x + w && r[1] >= y && r[1] + r[3] <= y + h;
+            rt.elements().iter().filter(|e| inside(e.rect)).filter_map(|e| e.text.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(words(&rt, "t-bima"), ["Bima checks Gayo stock", "41 s", "Done"]);
+        assert_eq!(words(&rt, "t-mia"), ["Mia messages 46 regulars on WhatsApp", "Working"]);
+        let mut done = turn("t-bima", 20, &json!({"cause": "handoff", "fromTurnId": "t-nina", "memberId": "bima", "memberName": "Bima"}));
+        done["title"] = json!("Bima checks Gayo stock");
+        done["state"] = json!("done");
+        update(&mut rt, |s| s.apply(room_delta(&json!([done]))));
+        assert_eq!(words(&rt, "t-bima"), ["Bima checks Gayo stock", "Done"], "nobody knows when it ended");
+    }
 }
 
 /// A page of messages, `from` to `to`, with older ones before it.
@@ -810,7 +829,7 @@ fn what_the_host_says_about_a_limit_or_sub_agents_is_a_marker() {
     s.session.chat.acp.messages.get_mut("crew-mia").expect("Mia's chat").splice(0..0, posts);
     let mut rt = runtime_with(s, DESKTOP);
     assert!(present(&rt, "crew-notice-marker-turn:claude-limit-1") && says(&rt, "Troupe moved this chat from Claude account Work to Home"));
-    assert!(present(&rt, "crew-sub-agent-marker-turn:subagent-wake-1") && says(&rt, "3 sub-agent updates"));
+    assert!(present(&rt, "crew-sub-agent-marker-turn:subagent-wake-1") && says(&rt, "3 updates from helpers"));
     assert!(!says(&rt, "reached its weekly limit") && !says(&rt, "reported back") && !says(&rt, "Count the stock"));
     update(&mut rt, |s| s.crew.detailed = true);
     assert!(says(&rt, "reached its weekly limit"));

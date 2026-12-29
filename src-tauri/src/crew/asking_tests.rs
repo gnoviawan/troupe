@@ -1195,6 +1195,7 @@ fn accept_edit(store: &CrewStore, id: &str, chat: &SessionId) {
         always_asks: None,
         rule_id: None,
         beyond_offer: false,
+        found: Default::default(),
         state: RequestState::Pending,
         answer: None,
         resolved_at: None,
@@ -1202,7 +1203,7 @@ fn accept_edit(store: &CrewStore, id: &str, chat: &SessionId) {
     store.requests.insert(request).unwrap();
     let no = Some("no".to_string());
     store.requests.answer(id, no, None, Some("Hi")).unwrap();
-    assert!(store.requests.is_edit_queued(id));
+    assert_eq!(follow_up(store, id), "queued");
 }
 
 /// Wait until the edit of `id` is given up, and for as long as several more
@@ -1215,7 +1216,7 @@ async fn edit_is_given_up(store: &CrewStore, id: &str) {
 
 async fn edit_is_settled(store: &CrewStore, id: &str) {
     let began = std::time::Instant::now();
-    while store.requests.is_edit_queued(id) {
+    while follow_up(store, id) == "queued" {
         assert!(began.elapsed() < Duration::from_secs(10), "still queued");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -1321,6 +1322,50 @@ async fn a_stopped_edit_is_never_sent_again() {
     assert!(asked.try_recv().is_err(), "it was tried again");
     assert_eq!(*prompts.lock(), 0);
     notices.are_one(&chat, PromptTurnError::STOPPED_MESSAGE);
+}
+
+/// The user refused what member `id` asked in `chat` and wants it looked at
+/// again.
+fn wants_another_look(store: &CrewStore, id: &str, chat: &SessionId) {
+    let request = json!({
+        "requestId": id, "agentId": "agent-gone", "sessionId": chat.0, "memberId": id,
+        "createdAt": 1, "toolCallId": "call", "title": "Send email", "preview": "",
+        "options": [{ "kind": "reject_once", "optionId": "no" }], "state": "pending",
+    });
+    let mut request: ApprovalRequest = serde_json::from_value(request).unwrap();
+    request.found = crate::crew::check::one_to_check();
+    store.requests.insert(request).unwrap();
+    store.requests.look_again(id).unwrap();
+    store.answered(id, Some("no".into())).unwrap();
+}
+
+/// A pause holds back what the crew starts by itself, and this is a person's
+/// press.
+#[tokio::test]
+async fn a_paused_member_looks_again_and_one_that_was_let_go_does_not() {
+    let id = "asking-look-paused";
+    let (store, chat) = member_in(id, &["default"]);
+    let mut member = store.state().member(id).cloned().unwrap();
+    member.paused = true;
+    store.upsert_member(member, None).unwrap();
+    let (acp, relay, _notices) = host_that_notices();
+    let agent = AgentId("asking-look-paused-agent".into());
+    let prompts = acp.install_scripted_agent(agent, &chat.0, vec![]);
+    wants_another_look(&store, id, &chat);
+    crate::crew::follow_up::queue_edit(&acp, &relay, &store, &chat.0);
+    edit_is_settled(&store, id).await;
+    assert_eq!(follow_up(&store, id), "delivered");
+    assert_eq!(prompts.lock().len(), 1);
+
+    let id = "asking-look-left";
+    let (store, chat) = member_in(id, &["default"]);
+    let agent = AgentId("asking-look-left-agent".into());
+    let prompts = acp.install_scripted_agent(agent, &chat.0, vec![]);
+    wants_another_look(&store, id, &chat);
+    store.let_go(id).unwrap();
+    crate::crew::follow_up::queue_edit(&acp, &relay, &store, &chat.0);
+    edit_is_given_up(&store, id).await;
+    assert!(prompts.lock().is_empty());
 }
 
 #[test]

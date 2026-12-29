@@ -36,7 +36,7 @@ pub(crate) fn lenses() -> Lenses<State> {
         },
         edit_message: |s: &mut State, session_id, typed, tx| s.seed_composer(session_id, &typed, tx),
         can_retry: |s: &State, session_id| {
-            !s.crew.only_to_read(session_id)
+            !s.only_reads(session_id)
                 && (s.can_retry_failed_launch(session_id) || (!s.session.chat.acp.is_failed_launch(session_id) && (s.can_offer_retry(session_id) || s.can_retry_stopped(session_id))))
         },
         retry: |s: &mut State, session_id| {
@@ -367,8 +367,8 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
 /// resumes on input) and no card standing in its place.
 pub(crate) fn composer_shown(s: &State, session_id: &str) -> bool {
     let Some(session) = s.session.chat.acp.sessions.get(session_id) else { return false };
-    !s.crew.only_to_read(session_id)
-        && (session.status != model::acp::types::SessionStatus::Closed || s.resumable_stop(session_id))
+    !s.only_reads(session_id)
+        && (session.status != model::acp::types::SessionStatus::Closed || s.resumable_stop(session_id) || s.goes_on_elsewhere(session_id))
         && crate::chat_docks::pending_elicitation(s, session_id).is_none()
         && s.pending_mcp_install(session_id).is_none()
         && crate::chat_docks::pending_question(s, session_id).is_none()
@@ -393,6 +393,15 @@ fn mcp_install_menus(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             let _ = crate::mcp_card::card(s, t, install, false, layer);
         }
     }
+}
+
+/// A turn of the person that can go out again.
+pub(crate) struct UserTurn {
+    display: Vec<serde_json::Value>,
+    /// The skills it names, with the path of each.
+    skills: Vec<(String, String)>,
+    /// The host's id of the turn.
+    pub(crate) turn: Option<String>,
 }
 
 impl State {
@@ -444,48 +453,58 @@ impl State {
 
     /// Retry for a live chat (the error notice's and a reply's): send the last user turn again.
     pub(crate) fn retry_last_turn(&mut self, session_id: &str) {
-        if !self.can_offer_retry(session_id) {
-            return;
+        if self.can_offer_retry(session_id) {
+            if let Some(turn) = self.last_user_turn(session_id) {
+                self.send_turn_again(turn, session_id);
+            }
         }
-        let Some(display) = self.last_user_blocks(session_id) else { return };
+    }
+
+    /// The last turn of the person in this chat, to be sent again: there, or in the chat that takes
+    /// its place.
+    pub(crate) fn last_user_turn(&self, session_id: &str) -> Option<UserTurn> {
+        let display = self.last_user_blocks(session_id)?;
+        // A restored prompt keeps the paths its original wire framed its skills with.
+        let last = self.last_turn(session_id);
+        let skills = last.map(model::acp::queries::wire_skills).unwrap_or_default();
+        let turn = last.and_then(|message| model::crew_posts::turn_id(&message.id));
+        Some(UserTurn { display, skills, turn })
+    }
+
+    /// `turn` goes out in this chat. Whether it is on its way, or waits for what it mentions.
+    pub(crate) fn send_turn_again(&mut self, turn: UserTurn, session_id: &str) -> bool {
+        let UserTurn { display, skills: kept, .. } = turn;
         if !self.notes_ready_for(session_id, &ui::composer::send::display_token_text(&display)) {
-            return;
+            return false;
         }
         // Skill paths are not kept with the message: frame the pills from the agent's skills
         // list as the composer's send does, and stop if one no longer resolves.
-        // A restored prompt keeps the paths its original wire framed its skills with.
-        let kept = self
-            .session
-            .chat
-            .acp
-            .messages
-            .get(session_id)
-            .and_then(|messages| messages.iter().rev().find(|m| model::acp::queries::opens_turn(m)))
-            .map(model::acp::queries::wire_skills)
-            .unwrap_or_default();
         let skills = [kept.clone(), self.skill_paths(&crate::composer::Host::Chat(session_id.to_owned()))].concat();
         let framed = match ui::composer::retry_skills(&display, &skills) {
             Ok(framed) => framed,
             Err(e) => {
                 self.toast_error(&e.to_string(), "");
-                return;
+                return false;
             }
         };
         // `retryWireBlocks` reads the mentioned canvas layers again; Retry runs once they are back.
-        let Some(canvas) = self.retry_canvas(session_id, false, &display) else { return };
+        let Some(canvas) = self.retry_canvas(session_id, false, &display) else { return true };
         // A hello shows only its marker, so its hidden prompt is built again.
         let hello = crate::crew::intro::hidden_wire(self, session_id, &display);
         let record_display = hello.is_some();
         let wire = hello.unwrap_or_else(|| ui::composer::retry_wire_blocks_with_notes(&display, &framed, self.notes_of(session_id), canvas.as_ref()));
         if wire.is_empty() {
             self.toast_error("Nothing left to retry", "The prompt only mentioned a note that was deleted.");
-            return;
+            return false;
         }
         if let Some(error) = self.session.chat.acp.sessions.get(session_id).and_then(|s| s.last_error.clone().flatten()) {
             self.session.chat.reader.dismissed_error.insert(session_id.to_owned(), error);
         }
-        log::info!("[chat] retry the last turn of {session_id}");
-        self.acp_step(model::acp::Event::SendPromptBlocks(session_id.to_owned(), wire, Some(model::acp::prompt::SendOptions { display_blocks: Some(display), record_display })));
+        log::info!("[chat] send the last turn again in {session_id}");
+        // What was held back in this chat waits for this turn.
+        let leads_queue = self.session.chat.acp.book.awaiting_launch.contains(session_id);
+        let options = model::acp::prompt::SendOptions { display_blocks: Some(display), record_display, leads_queue };
+        self.acp_step(model::acp::Event::SendPromptBlocks(session_id.to_owned(), wire, Some(options)));
         // The new bubble shows pathless chips: it keeps the restored paths for the next Retry.
         let last = self.session.chat.acp.messages.get_mut(session_id).and_then(|messages| {
             messages.iter_mut().rev().find(|m| model::acp::queries::opens_turn(m))
@@ -493,6 +512,7 @@ impl State {
         if let (false, Some(last)) = (kept.is_empty(), last) {
             model::acp::turn::carry_wire_skills(last, kept);
         }
+        true
     }
 }
 

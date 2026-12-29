@@ -144,9 +144,10 @@ fn a_dropped_image_for_an_agent_without_images_links_where_it_lies() {
     let (mut s, host) = chat(false, true);
     s.composer_attachment(&host, AttachAct::Drop(vec![shot.clone(), dir.0.clone()]));
     let all = staged(&s, &host);
-    let [Attachment::FileRef { path, app_owned_temp: false, preview_url: Some(_), .. }] = all.as_slice() else {
+    let [Attachment::FileRef { path, app_owned_temp: false, preview_url: Some(preview), .. }] = all.as_slice() else {
         panic!("a link: {all:?}");
     };
+    assert_eq!(preview, "", "the chip draws the file itself; no copy of it is held as text");
     assert_eq!(path, &shot.to_string_lossy());
     assert_eq!(toasts(&s), [UNSUPPORTED], "a folder is not a file");
 }
@@ -840,4 +841,26 @@ fn a_dropped_image_for_a_remote_host_writes_no_temp_file() {
     let all = staged(&s, &host);
     let [Attachment::FileRef { path, app_owned_temp: false, .. }] = all.as_slice() else { panic!("a link: {all:?}") };
     assert_eq!(path, &shot.to_string_lossy(), "the local server reads the file where it lies");
+}
+
+#[test]
+fn the_apps_poll_hands_focus_back_to_the_prompt_after_a_web_pick() {
+    let mut rt = open_chat((1280.0, 800.0));
+    let host = crate::composer::Host::Chat("chat-1".into());
+    let focused = |rt: &mut rune::Runtime<State>| {
+        let mut key = None;
+        rt.update(|_, tx| key = tx.focused().map(str::to_owned));
+        key
+    };
+    rt.update_if(|s, tx| {
+        tx.blur();
+        let cancelled = s.pick_answer(&host, true);
+        s.session.composer.attach.inbox.borrow_mut().push(cancelled);
+        true
+    });
+    rt.frame(0.1);
+    let field = format!("{}-field", host.key());
+    assert_ne!(focused(&mut rt).as_deref(), Some(field.as_str()));
+    crate::tests::polled(&mut rt);
+    assert_eq!(focused(&mut rt).as_deref(), Some(field.as_str()));
 }

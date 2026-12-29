@@ -34,6 +34,7 @@ pub use late::Late;
 mod look_back;
 pub use look_back::{By, Look, Piece, PieceId};
 mod outside;
+mod ran_on;
 mod read_mark;
 pub use read_mark::ReadMark;
 mod take_back;
@@ -48,6 +49,7 @@ use super::model::{
     MAX_REPLY_BYTES,
 };
 use crate::automation::model::wire_name;
+use crate::crew::rooms::works::Work;
 
 pub const DB_FILE_NAME: &str = "crew-rooms.sqlite";
 /// Entries one group keeps; past it the oldest finished ones go.
@@ -222,6 +224,10 @@ CREATE TABLE work_shown (
 );
 ALTER TABLE entry ADD COLUMN work_id TEXT;
 "#,
+    // `ran_on_json` is what the member's chat ran on, on a turn that it took.
+    r#"
+ALTER TABLE entry ADD COLUMN ran_on_json TEXT;
+"#,
 ];
 
 /// The `reason` of a turn that did not fail but began a new chat, see
@@ -245,6 +251,12 @@ pub enum Scope<'a> {
     Turn(&'a str),
     Request(&'a str),
     Group(&'a str),
+    /// The turns of a job, see [`RoomStore::turns_of_job`].
+    Job {
+        work: &'a Work,
+        /// Its chat answers the person now, and may finish that.
+        answers_on: bool,
+    },
     All,
 }
 
@@ -468,6 +480,7 @@ impl RoomStore {
                 format!("SELECT * FROM entry WHERE group_id = ?1 AND {OPEN} ORDER BY seq"),
                 Some(id),
             ),
+            Scope::Job { work, answers_on } => return self.open_turns_of_job(work, answers_on),
             Scope::All => (
                 format!("SELECT * FROM entry WHERE {OPEN} ORDER BY seq"),
                 None,
@@ -878,6 +891,7 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         hire: row.get("hire")?,
         start_rev: row.get("start_rev")?,
         work_id: row.get("work_id")?,
+        ran_on: parse(row, "ran_on_json")?,
     })
 }
 

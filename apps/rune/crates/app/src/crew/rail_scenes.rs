@@ -1,11 +1,15 @@
 //! Scenes of the rail for the snapshot runner: every mark a row can have, open and folded, on a
 //! computer and in a phone's list, in both workspaces.
 
+use client::link::Status;
 use model::crew::{CrewPage, WorkspaceMode};
+use model::remote_cache::LOCAL_HOST_ID;
 use serde_json::{json, Value};
+use troupe_protocol::ws::{AuthHost, Route, RouteKind, RouteSource};
 
 use super::routine_scenes::today;
 use crate::State;
+use crate::host_switcher::HostReachability;
 
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
@@ -75,6 +79,68 @@ fn crew(s: &mut State) {
         .chats
         .replace(serde_json::from_value(chats).expect("scene chats"));
     s.crew.enter(CrewPage::Today);
+}
+
+const MINUTE: u64 = 60_000;
+
+/// This desktop, the shop's computer and a laptop that is off, as the app keeps them.
+fn computers(s: &mut State) {
+    s.host_switcher.is_desktop = true;
+    s.host_switcher.active_host_id = LOCAL_HOST_ID.to_owned();
+    s.session.projects.store.is_loaded = true;
+    // Not the ones that the person who takes the picture has.
+    s.remote_hosts = Default::default();
+    let now = crate::ids::now_ms() as u64;
+    for (id, name, status, ago) in [
+        ("shop-mac", "Shop Mac mini", HostReachability::Online, 2 * MINUTE),
+        ("laptop", "Old laptop", HostReachability::Offline, 3 * 24 * 60 * MINUTE),
+    ] {
+        let host = AuthHost { id: id.into(), display_name: name.into(), public_spki: id.into(), generation: 1 };
+        let route = Route { url: format!("https://{id}.example.com"), kind: RouteKind::Tunnel, source: RouteSource::Advertised };
+        s.remote_hosts.upsert_host(&host, &[route], now - ago).expect("a scene computer");
+        s.host_switcher.host_statuses.insert(id.to_owned(), status);
+    }
+}
+
+/// `--scene crew-switch-computers`: the switch, with the computers this app knows. Three requests
+/// wait on the shop's.
+pub fn switch_computers_scene(s: &mut State) {
+    super::members_scene(s);
+    computers(s);
+    let mut shop = State::default();
+    super::today_waiting_scene(&mut shop);
+    s.fleet.parked.insert("shop-mac".into(), Box::new(shop));
+    s.overlays.open(super::SWITCH_MENU);
+}
+
+/// The shop's computer is on screen, and was switched off a while ago.
+fn shop_is_off(s: &mut State) {
+    computers(s);
+    s.host_switcher.active_host_id = "shop-mac".into();
+    s.host_switcher.host_statuses.remove("shop-mac");
+    s.session.status = Status::HostOffline;
+    s.session.connection.long_away();
+}
+
+/// `--scene crew-computer-off`: the shop's computer was switched off while its crew was on screen.
+pub fn computer_off_scene(s: &mut State) {
+    super::members_scene(s);
+    super::routine_scenes::mias_day(s);
+    shop_is_off(s);
+}
+
+/// `--scene crew-computer-off-chat`: the same over Mia's chat, where it is one line.
+pub fn computer_off_chat_scene(s: &mut State) {
+    super::simple_scene(s);
+    shop_is_off(s);
+}
+
+/// `--scene crew-computer-off-light`: the same in light mode, before its crew was read.
+pub fn computer_off_light_scene(s: &mut State) {
+    computer_off_scene(s);
+    s.crew.members.clear();
+    s.crew.loaded = false;
+    s.dark = false;
 }
 
 /// `--scene crew-rail`: the open rail.

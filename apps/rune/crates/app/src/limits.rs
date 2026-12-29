@@ -196,7 +196,9 @@ impl State {
 
     /// `atUsageLimit`: a live chat at its limit, whose dock the at-limit notice takes.
     pub(crate) fn at_usage_limit(&self, session: &str) -> bool {
-        let live = self.session.chat.acp.sessions.get(session).is_some_and(|s| s.status == SessionStatus::Active);
+        let status = self.session.chat.acp.sessions.get(session).map(|s| s.status);
+        // The computer closes a teammate's old chat a moment before the one with the other AI is here.
+        let live = status == Some(SessionStatus::Active) || status == Some(SessionStatus::Closed) && self.goes_on_elsewhere(session);
         live && self.limit_ctx(session).is_some_and(|c| lim::is_at_limit(c.provider, &c.limit))
     }
 
@@ -237,21 +239,33 @@ impl State {
                 body: ctx.reset.as_deref().map(lim::sentence),
                 scheduled: None,
                 next: Next::Warning { switch_to, menu },
+                teammate: None,
+                pick_ai: false,
                 phone,
             });
         }
         if !at {
             return None;
         }
-        let scheduled = ui.resume.get(session).map(|r| (crate::ids::clock_time(r.at), ui.cancelling.contains_key(session)));
+        let teammate = self.crew_member_for_chat(session).map(|m| m.name.clone());
+        let scheduled = ui.resume.get(session).map(|r| {
+            let words = match &teammate {
+                Some(name) => crate::crew::failures::goes_on(name, r.at),
+                None => format!("Continues at {}", crate::ids::clock_time(r.at)),
+            };
+            (words, ui.cancelling.contains_key(session))
+        });
         let claude = ctx.provider == Provider::Claude;
         let chosen = if claude {
             ui.chosen.get(session).and_then(|id| ctx.alternatives.iter().find(|c| &c.id == id)).or(ctx.alternatives.first())
         } else {
             ctx.alternatives.first()
         };
+        let other_ai = self.goes_on_with(session);
         let next = if let Some(name) = ui.switching.get(session) {
             Next::Switching(name.clone())
+        } else if let Some(ai) = other_ai {
+            Next::GoingOn(ai)
         } else if let Some(best) = chosen {
             if claude {
                 Next::Switch {
@@ -291,17 +305,25 @@ impl State {
         } else if scheduled.is_some() {
             Next::None
         } else {
-            Next::NoRoom { add_account: self.writes_admitted(), resume: ctx.limit.resets_at.is_some() }
+            let passed = ctx.limit.resets_at.is_some_and(|at| at * 1000.0 <= crate::ids::now_ms());
+            Next::NoRoom { add_account: self.writes_admitted(), resume: ctx.limit.resets_at.is_some(), passed }
         };
-        Some(LimitDock {
-            key,
-            at_limit: true,
-            title: lim::notice_title(ctx.provider, &ctx.name, &ctx.limit),
-            body: Some(lim::notice_body(ctx.provider, ctx.reset.as_deref(), chosen)),
-            scheduled,
-            next,
-            phone,
-        })
+        let (title, body) = match &teammate {
+            Some(name) => {
+                let ai = self.chat_ai(session);
+                let at = ctx.limit.resets_at.map(|s| s * 1000.0).filter(|_| scheduled.is_none());
+                let on = at.map(|at| crate::crew::failures::can_go_on(name, at));
+                let refused = self.another_ai_refused(session).map(str::to_owned);
+                let body = refused.into_iter().chain(on).collect::<Vec<_>>().join(" ");
+                (crate::crew::failures::limit_reached(ai.as_deref()), Some(body).filter(|body| !body.is_empty()))
+            }
+            None => (
+                lim::notice_title(ctx.provider, &ctx.name, &ctx.limit),
+                Some(lim::notice_body(ctx.provider, ctx.reset.as_deref(), chosen)),
+            ),
+        };
+        let pick_ai = teammate.is_some() && self.groups_locked().is_none();
+        Some(LimitDock { key, at_limit: true, title, body, scheduled, next, teammate, pick_ai, phone })
     }
 
     /// A press in a chat's limit dock.
@@ -335,6 +357,7 @@ impl State {
             }
             LimitAct::CancelResume => self.limit_resume(ctx.provider, session, None),
             LimitAct::AddAccount => self.open_settings(Some(crate::settings_accounts::PAGE)),
+            LimitAct::PickAi => self.ask_which_ai(session, format!("limit-{}-{session}-pick-ai", ctx.provider.id())),
         }
     }
 

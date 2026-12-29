@@ -88,6 +88,19 @@ fn an_ended_chat_takes_no_turn_and_a_let_go_members_own_chat_is_a_quick_chat() {
     assert_eq!(admits(&store, "own"), [Ok(false), Ok(false)]);
 }
 
+#[test]
+fn a_person_reads_plain_words_when_they_write_in_an_ended_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = raka(&dir);
+    save_shop(&store, &[], SubagentApprovals::Ask);
+    let refused = store.admit_turn_at("for-shop", TurnOrigin::User, 1);
+    let Err(NotAdmitted::Ended(ended)) = refused else {
+        panic!("the chat takes a turn");
+    };
+    let words = "This chat is over and can only be read. Nothing was sent.";
+    assert_eq!(ended.to_string(), words);
+}
+
 /// The agent of the chat may still work at each of these moments.
 #[test]
 fn a_chat_that_can_still_act_asks_whatever_happens_to_its_member_and_group() {

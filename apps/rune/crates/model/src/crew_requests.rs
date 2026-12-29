@@ -18,6 +18,10 @@ pub const APPROVE_NOT_ALLOWED: &str = "APPROVE_NOT_ALLOWED";
 /// The host caps edited text at 8 KiB of UTF-8.
 pub const MAX_EDIT_BYTES: usize = 8192;
 
+/// The Always-asks category of a request that has something strange in it. A computer that does not
+/// know it looks for nothing.
+pub const CHECK_FIRST: &str = "check_first";
+
 pub const READ_ONLY_COPY: &str = "This device can't answer. Use one that can approve.";
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -46,6 +50,10 @@ pub struct RequestAnswer {
     pub device_name: Option<String>,
     #[serde(default)]
     pub edited: bool,
+    /// When the member was asked to look at what is strange again. Only with a no.
+    #[serde(default)]
+    pub check_at: Option<u64>,
+    /// Whether an edit or a check reached the member's chat.
     #[serde(default)]
     pub follow_up: Option<String>,
 }
@@ -60,6 +68,59 @@ pub struct RequestOption {
     pub name: String,
     #[serde(default)]
     pub kind: String,
+}
+
+/// One strange thing in a request, as the host found it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Finding {
+    #[serde(default)]
+    pub kind: FindingKind,
+    #[serde(default)]
+    pub about: FindingAbout,
+    /// The address, link or amount in `says` that has to stay in one piece. None when there are
+    /// several, or when it may be a secret.
+    #[serde(default)]
+    pub value: Option<String>,
+    /// The whole sentence, shown as it is.
+    #[serde(default)]
+    pub says: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum FindingKind {
+    /// Almost a known address.
+    Alike,
+    /// Not where the person said.
+    Elsewhere,
+    /// The words of a link show another site than it goes to.
+    Link,
+    /// A bank account nothing went to yet.
+    Account,
+    Amount,
+    /// An address nobody named.
+    New,
+    /// A short link.
+    Short,
+    /// A kind a newer host added. Its sentence is shown all the same.
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+/// What of the request to look at.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum FindingAbout {
+    /// Who gets it.
+    To,
+    /// A link or an address in the words.
+    Words,
+    Amount,
+    #[default]
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -104,6 +165,25 @@ pub struct ApprovalRequest {
     /// does not say; `Some(None)` is a host that says no guard fired.
     #[serde(default, rename = "alwaysAsks", deserialize_with = "told")]
     pub always_asks_id: Option<Option<String>>,
+    /// What is strange in it, the most important first, only while it waits. Empty when nothing
+    /// is, and from an older host: nothing tells the two apart, so say neither.
+    #[serde(default)]
+    pub findings: Vec<Finding>,
+    /// How many more there are than `findings` has.
+    #[serde(default)]
+    pub more_findings: usize,
+    /// How many people get it, when the host could count them.
+    #[serde(default)]
+    pub people: Option<usize>,
+    /// A yes counts only where the whole card is seen, as here. Not from a notification.
+    #[serde(default)]
+    pub needs_screen: bool,
+    /// The member can be asked to look at what is strange again. Never from an older host.
+    #[serde(default)]
+    pub can_check: bool,
+    /// The host's sentence for a member that was asked and still uses all of it.
+    #[serde(default)]
+    pub looked_again: Option<String>,
     /// The rule that let it through without a person.
     #[serde(default)]
     pub rule_id: Option<String>,
@@ -207,7 +287,7 @@ pub enum Act {
 /// through a host rule instead.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Offer {
-    /// The `allow_once` option and its label ("Send", "Allow").
+    /// The `allow_once` option and its label ("Send", "Send anyway").
     pub allow: Option<(String, &'static str)>,
     /// The `reject_once` option and its label ("Don't send", "Don't allow").
     pub reject: Option<(String, &'static str)>,
@@ -271,7 +351,8 @@ impl ApprovalRequest {
     #[must_use]
     pub fn offer(&self, edit_supported: bool) -> Offer {
         let verb = self.verb();
-        let allow = self.option("allow_once").map(|id| (id, verb.yes()));
+        let yes = if self.looks_wrong() { verb.anyway() } else { verb.yes() };
+        let allow = self.option("allow_once").map(|id| (id, yes));
         let reject = self.option("reject_once").map(|id| (id, verb.no()));
         // Edit gives the member other words, which only makes sense for something with words.
         let worded = matches!(verb, Verb::Send | Verb::Post) || self.drafted().is_some();
@@ -319,8 +400,16 @@ impl ApprovalRequest {
         categories.iter().find(|c| hit(&c.id)).map(|c| c.label.clone())
     }
 
+    /// The label of the mark on the card. None where a finding stands, which says why this asks.
+    #[must_use]
+    pub fn always_mark(&self, categories: &[AlwaysAsk]) -> Option<String> {
+        let found = self.looks_wrong() || self.always_asks_id.as_ref().and_then(Option::as_deref) == Some(CHECK_FIRST);
+        if found { None } else { self.always_asks(categories) }
+    }
+
     /// Whether the "without asking" switch can show: the host supports rules,
-    /// the request names a member and a tool or server, and it is not an Always-asks one.
+    /// the request names a member and a tool or server, nothing in it is strange, and it is not an
+    /// Always-asks one.
     #[must_use]
     pub fn rule_switch(&self, rules: Support, categories: &[AlwaysAsk]) -> bool {
         rules != Support::No
@@ -330,6 +419,7 @@ impl ApprovalRequest {
             && !matches!(self.kind.as_deref(), None | Some("switch_mode"))
             && !(self.mcp_server.is_none() && self.tool_name.as_deref().is_some_and(|t| t.starts_with("mcp__")))
             && self.option("allow_once").is_some()
+            && !self.looks_wrong()
             && self.always_asks(categories).is_none()
     }
 
@@ -340,10 +430,26 @@ impl ApprovalRequest {
         self.drafted().unwrap_or_default().to_owned()
     }
 
-    /// Answered with an edit that still waits to reach its member.
+    /// Answered with an edit or a check that still waits to reach its member.
     #[must_use]
-    pub fn edit_queued(&self) -> bool {
-        !self.is_pending() && self.answer.as_ref().is_some_and(|a| a.edited && a.follow_up.as_deref() == Some("queued"))
+    pub fn is_follow_up_queued(&self) -> bool {
+        self.has_follow_up("queued")
+    }
+
+    fn has_follow_up(&self, state: &str) -> bool {
+        !self.is_pending() && self.answer.as_ref().is_some_and(|a| (a.edited || a.check_at.is_some()) && a.follow_up.as_deref() == Some(state))
+    }
+
+    /// Refused so that the member looks at what is strange again.
+    #[must_use]
+    pub fn is_check(&self) -> bool {
+        self.answer.as_ref().is_some_and(|a| a.check_at.is_some())
+    }
+
+    /// The member could not be asked for that. The host tries once more when it is told to.
+    #[must_use]
+    pub fn check_failed(&self) -> bool {
+        self.is_check() && self.has_follow_up("not_delivered")
     }
 }
 
@@ -471,16 +577,21 @@ impl Approvals {
         self.requests.iter().find(|r| r.request_id == id)
     }
 
-    /// Why an answered request's outcome did not reach the member: its edit was never
-    /// delivered. The host resolves the request before it reports this, so it belongs on the
+    /// Why an answered request's outcome did not reach the member: its edit or its check was
+    /// never delivered. The host resolves the request before it reports this, so it belongs on the
     /// result line, not only on the card.
     #[must_use]
     pub fn failure(&self, r: &ApprovalRequest, name: &str) -> Option<String> {
         if r.is_pending() {
             return None;
         }
-        let undelivered = r.answer.as_ref().is_some_and(|a| a.edited && a.follow_up.as_deref() == Some("not_delivered"));
-        self.errors.get(&r.request_id).cloned().or_else(|| undelivered.then(|| not_delivered_copy(name)))
+        let lost = || {
+            if r.check_failed() {
+                return Some(r.check_not_delivered(name));
+            }
+            r.has_follow_up("not_delivered").then(|| not_delivered_copy(name))
+        };
+        self.errors.get(&r.request_id).cloned().or_else(lost)
     }
 
     /// The rule that let `r` through: the one the host names, or the first that fits when it names none.

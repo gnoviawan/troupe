@@ -95,9 +95,9 @@ fn limit(t: &Tokens, name: &str, phone: bool) -> Option<LimitDock> {
     let (title, body, scheduled, next) = match name {
         "limit" => (LIMIT, format!("{RESETS} Your draft is kept."), None, chosen(false)),
         "limit menu" => (LIMIT, format!("{RESETS} Your draft is kept."), None, chosen(true)),
-        "limit no room" => (LIMIT, format!("{RESETS} No other account has room left right now."), None, Next::NoRoom { add_account: true, resume: true }),
+        "limit no room" => (LIMIT, format!("{RESETS} No other account has room left right now."), None, Next::NoRoom { add_account: true, resume: true, passed: false }),
         "limit switching" => (LIMIT, format!("{RESETS} Your draft is kept."), None, Next::Switching("Work".into())),
-        "limit scheduled" => (LIMIT, format!("{RESETS} Your draft is kept."), Some(("14:05".to_owned(), false)), Next::None),
+        "limit scheduled" => (LIMIT, format!("{RESETS} Your draft is kept."), Some(("Continues at 14:05".to_owned(), false)), Next::None),
         "limit one account" => (
             LIMIT,
             format!("{RESETS} Switch to Work (12% used) and continue?"),
@@ -112,7 +112,7 @@ fn limit(t: &Tokens, name: &str, phone: bool) -> Option<LimitDock> {
         ),
         _ => return None,
     };
-    Some(LimitDock { key: "n".into(), at_limit: name != "near limit notice", title: title.into(), body: Some(body), scheduled, next, phone })
+    Some(LimitDock { key: "n".into(), at_limit: name != "near limit notice", title: title.into(), body: Some(body), scheduled, next, teammate: None, pick_ai: false, phone })
 }
 
 /// One of [`STRIPS`].

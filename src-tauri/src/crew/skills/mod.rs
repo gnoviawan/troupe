@@ -23,8 +23,8 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 use troupe_protocol::ws::{
     CrewMemberSkills, CrewNoteBy, CrewNoteFrom, CrewSkillAnswerPayload, CrewSkillChange,
-    CrewSkillDetail, CrewSkillFilePayload, CrewSkillOffer, CrewSkillPayload, CrewSkillRefusal,
-    CrewSkillRefused, CrewSkillSetPayload, CrewSkillUndoPayload, CrewSkillWhy,
+    CrewSkillDetail, CrewSkillFilePayload, CrewSkillLineBy, CrewSkillOffer, CrewSkillPayload,
+    CrewSkillRefusal, CrewSkillRefused, CrewSkillSetPayload, CrewSkillUndoPayload, CrewSkillWhy,
     CrewSkillWritePayload, CrewSkills,
 };
 
@@ -35,7 +35,6 @@ use super::remembered::plain;
 use super::store::{io_error, now_ms, CrewStore};
 use crate::acp::atomic_file::{self, NewerSchema};
 
-mod addresses;
 mod book;
 mod change;
 mod decide;
@@ -450,10 +449,25 @@ impl CrewStore {
             }
         }
         if *book != *before {
+            self.know_lines_of_user(before, book);
             self.skills.keep(id.as_str(), book.clone());
             self.skills.publish();
         }
         Ok(())
+    }
+
+    /// An address in a line that the user wrote is one they know.
+    fn know_lines_of_user(&self, before: &Book, book: &Book) {
+        for skill in &book.skills {
+            let old = before.skill(&skill.id).ok();
+            if old.is_some_and(|old| old.text == skill.text) {
+                continue;
+            }
+            let lines = skill.text.steps.iter().chain(&skill.text.look_out);
+            for line in lines.filter(|line| line.by == CrewSkillLineBy::User) {
+                self.known.wrote(skill.only_in.as_deref(), &line.text);
+            }
+        }
     }
 
     /// The crew changed: drops the skills of who is no longer on it, and says

@@ -108,7 +108,19 @@ pub fn group_detailed_scene(s: &mut State) {
     entries.push(asked(6, "t-leo", ("t-mia", "Mia"), "Leo", "Send me the customer list", &json!({
         "state": "refused", "reason": "not_in_group", "startedAt": null, "finishedAt": at(4), "hop": 2,
     })));
+    // Bima has another AI since, and his answer still names the one it came from.
+    for entry in entries.iter_mut().filter(|entry| entry["state"] == "done" || entry["state"] == "running") {
+        let (agent, model) = if entry["memberId"] == "bima" { ("second-assistant", "swift") } else { ("assistant", "large") };
+        entry["ranOn"] = json!({"agentId": agent, "model": model});
+    }
     show(s, &entries, 1);
+    s.session.composer.agents = [("assistant", "Assistant"), ("second-assistant", "Second assistant")]
+        .map(|(id, name)| crate::composer::AgentConfig { id: id.into(), name: name.into(), raw: json!({"id": id, "name": name}) })
+        .into();
+    for (agent, model, name) in [("assistant", "large", "Large"), ("second-assistant", "swift", "Swift")] {
+        let models = json!({"models": {"availableModels": [{"modelId": model, "name": name}], "currentModelId": model}});
+        s.session.chat.acp.agent_options_cache.insert(agent.into(), models);
+    }
     s.crew.detailed = true;
     steps(s, "t-nina", &json!([{"id": "s1", "title": "Skill · Plan a promo", "kind": "read", "status": "completed", "startedAt": at(0), "finishedAt": at(0) + 900}]));
     steps(s, "t-bima", &json!([{"id": "s2", "title": "Sheets · read Stok!A1:F40", "kind": "read", "status": "completed", "startedAt": at(1), "finishedAt": at(1) + 900}]));

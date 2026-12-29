@@ -9,7 +9,7 @@ const WAKE: &str = "subagent-wake-1";
 
 impl Host {
     /// The entries of late work, oldest first.
-    fn late(&self) -> Vec<Turn> {
+    pub(in super::super) fn late(&self) -> Vec<Turn> {
         let turns = self.because(Cause::Message).into_iter();
         turns.filter(|turn| turn.follows.is_some()).collect()
     }
@@ -28,7 +28,9 @@ impl Host {
             .await;
     }
 
-    fn agent_works(&self, member: &str, working: bool) {
+    /// The agent of `member` begins or ends work in the group's chat without a
+    /// turn.
+    pub(in super::super) fn agent_works(&self, member: &str, working: bool) {
         let chat = group_chat_of(member);
         events::emit_agent_working(self.acp.sinks(), &agent_of(member), &chat, working);
     }
@@ -108,9 +110,16 @@ async fn a_late_question_shows_in_the_group_and_the_entry_can_be_stopped() {
     host.chat_is_free(&group_chat_of("ana")).await;
 }
 
-/// The user corrects a draft after the turn that made it.
+/// The user corrects a draft after the turn that made it, or asks the member to
+/// look again at what was strange in it. The group gets the answer.
 #[tokio::test]
-async fn an_edited_draft_of_an_ended_turn_goes_on_below_it() {
+async fn an_edited_draft_and_a_check_of_an_ended_turn_go_on_below_it() {
+    for goes_on in ["crew-edit-late-draft", "crew-edit-late-draft~5"] {
+        goes_on_below_its_turn(goes_on).await;
+    }
+}
+
+async fn goes_on_below_its_turn(goes_on: &str) {
     let host = host(&["ana"], Some("ana"));
     let _installed = test_install::install(Arc::clone(&host.engine));
     let (turns, mut ends) = holds(2);
@@ -123,7 +132,7 @@ async fn an_edited_draft_of_an_ended_turn_goes_on_below_it() {
     });
     let request = serde_json::from_value(request).unwrap();
     host.crew.requests.insert(request).unwrap();
-    host.goes_on("ana", "crew-edit-late-draft").await;
+    host.goes_on("ana", goes_on).await;
     host.say("ana", "Sent it");
     let late = host.late().remove(0);
     assert_eq!(late.follows.as_ref(), Some(&turn.id));

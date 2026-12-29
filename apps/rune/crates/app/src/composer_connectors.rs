@@ -31,7 +31,7 @@ impl State {
             })
             .collect();
         let footnote = match host {
-            Host::Group(_) => Footnote::None,
+            Host::Group(_) | Host::Today => Footnote::None,
             Host::Launcher(_) if rows.is_empty() => Footnote::None,
             Host::Launcher(_) => Footnote::NextChat,
             // A chat with no recorded list (reopened from history) may be stale: it offers Reload.

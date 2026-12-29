@@ -195,6 +195,7 @@ fn permission_event(tool_title: Option<&str>) -> Event {
             tool_title: tool_title.map(str::to_owned),
             allow_once: Some("allow-1".to_string()),
             reject_once: Some("reject-1".to_string()),
+            look_first: None,
         }),
         ..sample_event(Kind::PermissionNeeded, Some("chat-1"), Some("Chat title"))
     }
@@ -295,5 +296,27 @@ fn approve_needs_the_whole_tool_title_on_show_and_its_own_token() {
     for payload in [crowded, unnamed, hidden, cut] {
         assert_eq!(payload["actions"], serde_json::json!([{"action": "reject", "title": "Reject"}]));
         assert_eq!(payload["answerToken"], "reject-token", "a Reject-only push never carries the approving token");
+    }
+}
+
+#[test]
+fn a_request_that_needs_a_screen_can_only_be_rejected() {
+    let mut event = permission_event(Some("Send email"));
+    let look_first = "Mia wants to send something. Check who gets it.";
+    if let Some(permission) = event.permission.as_mut() {
+        permission.look_first = Some(look_first.to_string());
+    }
+    for (hides, body) in [(false, look_first), (true, "An agent needs you")] {
+        let minted = std::cell::RefCell::new(Vec::new());
+        let mint = |approve: bool| {
+            minted.borrow_mut().push(approve);
+            Some("token".to_string())
+        };
+        let encoded = encode_with_answer("host-1", &event, hides, mint).unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(payload["body"], body);
+        let reject = serde_json::json!([{"action": "reject", "title": "Reject"}]);
+        assert_eq!(payload["actions"], reject);
+        assert_eq!(*minted.borrow(), [false]);
     }
 }

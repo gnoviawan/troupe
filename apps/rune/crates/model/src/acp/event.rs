@@ -312,6 +312,13 @@ pub enum Event {
     RetryCrashedSession(String, #[serde(default)] Option<super::RetryWire>),
     #[serde(rename = "sendPrompt")]
     SendPrompt(String, String),
+    /// A new chat's first prompt waits for the launcher's picks; it comes with
+    /// [`SendOptions::leads_queue`].
+    #[serde(rename = "holdForLaunch")]
+    HoldForLaunch(String),
+    /// That prompt does not come: what waits behind it goes out.
+    #[serde(rename = "letQueueGo")]
+    LetQueueGo(String),
     #[serde(rename = "sendPromptBlocks")]
     SendPromptBlocks(String, Vec<Value>, #[serde(default)] Option<SendOptions>),
     #[serde(rename = "cancelPrompt")]

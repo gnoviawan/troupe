@@ -17,7 +17,7 @@ use ui::settings::{card, letter_tile};
 use ui::type_::sans;
 use ui::{ButtonVariant, Switch, SwitchSize};
 
-use super::approval_settings::{ALWAYS_ASKS, NEEDS_FULL_CONTROL};
+use super::approval_settings::{NEEDS_FULL_CONTROL, always_asks_words};
 use super::page::Page;
 use crate::State;
 
@@ -79,8 +79,8 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
             phone,
             "Always asks",
             None,
-            ALWAYS_ASKS,
-            always_card(s, t, phone),
+            always_asks_words(s),
+            col().w_full().gap(12.0).child(always_card(s, t, phone)).children(super::known_addresses_view::row_card(s, t, phone)),
         ))
         .child(section(
             t,

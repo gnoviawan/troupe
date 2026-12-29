@@ -14,7 +14,7 @@ use crate::State;
 use crate::crew::apps_view::{cancel_sign_in, sign_in, sign_in_error, tile, tone_of, waiting};
 use crate::crew::form_rows::pressed;
 
-use super::rows::{button, detail, leads, part, says, shell, title, words};
+use super::rows::{button, detail, leads, part, says, shell, switch_size, title, words};
 
 pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> Vec<El> {
     let mut sections = vec![apps_section(s, t, m, phone), super::skills::section(s, t, m, phone), teammates_section(s, t, m, phone)];
@@ -105,16 +105,16 @@ fn app_row(s: &State, t: &'static Tokens, m: &CrewMemberView, server: &rules::Ob
         .child(title(t, &name, phone).color(if registry_on { t.colors.foreground } else { t.colors.muted_foreground }))
         .children((!about.is_empty()).then(|| detail(t, &about, phone).max_lines(1)))
         .children(under);
-    let toggle = may(s, t, &key, format!("{} can use {name}", m.name), on, &m.id, "mcpServers", server_id.clone());
+    let toggle = may(s, t, &key, format!("{} can use {name}", m.name), on, &m.id, "mcpServers", server_id.clone(), phone);
     shell(key, phone).child(tile(s, t, &name, Some(&server_id), 32.0)).child(said).child(right.child(toggle))
 }
 
 /// The switch that puts `id` on the member's `list`, or takes it off.
 #[allow(clippy::too_many_arguments)]
-fn may(s: &State, t: &'static Tokens, key: &str, label: String, on: bool, member: &str, list: &'static str, id: String) -> El {
+fn may(s: &State, t: &'static Tokens, key: &str, label: String, on: bool, member: &str, list: &'static str, id: String, phone: bool) -> El {
     let locked = locked(s);
     let member = member.to_owned();
-    let toggle = Switch::new(on).label(label).disabled(locked).build(t).key(format!("{key}-switch"));
+    let toggle = Switch::new(on).label(label).size(switch_size(phone)).disabled(locked).build(t).key(format!("{key}-switch"));
     pressed(toggle, locked, move |s| s.toggle_member_list(&member, list, &id, !on))
 }
 
@@ -125,7 +125,7 @@ fn teammates_section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: b
     for other in s.crew.members.iter().filter(|other| other.id != m.id) {
         let on = asked.iter().any(|id| id == &other.id);
         let key = format!("crew-about-teammate-{}", other.id);
-        let toggle = may(s, t, &key, format!("{} can ask {}", m.name, other.name), on, &m.id, "canAsk", other.id.clone());
+        let toggle = may(s, t, &key, format!("{} can ask {}", m.name, other.name), on, &m.id, "canAsk", other.id.clone(), phone);
         rows.push(
             shell(key, phone)
                 .child(crate::crew::member_view::avatar(s, other, 24.0, ui::crew_face::Motion::Ambient))
@@ -156,7 +156,7 @@ fn teammates_section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: b
 fn one_thing_section(s: &State, t: &'static Tokens, m: &CrewMemberView, on: bool, phone: bool) -> El {
     let (locked, name, member) = (locked(s), &m.name, m.id.clone());
     let label = "Finish one job before the next";
-    let toggle = Switch::new(on).label(label).disabled(locked).build(t).key("crew-about-one-thing-switch");
+    let toggle = Switch::new(on).label(label).size(switch_size(phone)).disabled(locked).build(t).key("crew-about-one-thing-switch");
     let toggle = pressed(toggle, locked, move |s| s.set_member_field(&member, crew::ONE_AT_A_TIME, Value::from(!on)));
     let row = shell("crew-about-one-thing-row", phone).child(words(t, label, "", phone)).child(toggle);
     let writes = format!("What you write in {name}'s own chat doesn't wait for work elsewhere.");

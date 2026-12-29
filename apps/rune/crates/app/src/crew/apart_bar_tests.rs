@@ -49,11 +49,13 @@ fn says(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.contains(words)))
 }
 
-/// The words between the edges of the element with this key, with where each stands.
+/// The words that show between the edges of the element with this key, with where each stands. A
+/// talk that is longer than its place has more of them above it, which nobody sees.
 fn words_in(rt: &Runtime<State>, key: &str) -> Vec<(String, [f32; 4])> {
     let [x, y, w, h] = rect(rt, key);
     let inside = |r: &[f32; 4]| r[0] + r[2] / 2.0 >= x && r[0] + r[2] / 2.0 <= x + w && r[1] >= y - 0.5 && r[1] + r[3] <= y + h + 0.5;
-    let all = rt.elements().into_iter().filter(|e| !e.exiting && inside(&e.rect));
+    let shows = |r: &[f32; 4]| r[2] > 0.0 && r[3] > 0.0;
+    let all = rt.elements().into_iter().filter(|e| !e.exiting && shows(&e.visible) && inside(&e.rect));
     all.filter_map(|e| Some((e.text.as_deref()?.to_owned(), e.rect))).collect()
 }
 
@@ -192,6 +194,37 @@ fn long_talk(open: fn(&mut State)) -> State {
     s
 }
 
+/// The long talk is read further up while `over` puts something over it (true) and takes it away.
+/// What is read keeps its place both times. `key` is what comes.
+fn stays_where_it_is_read(open: fn(&mut State), rows: &str, size: (f32, f32), key: &str, over: impl Fn(&mut State, bool)) {
+    let mut rt = runtime_with(long_talk(open), size);
+    let tick = |rt: &mut Runtime<State>, on: bool| {
+        rt.update_if(|s, tx| {
+            over(s, on);
+            s.crew_apart_tick(tx);
+            true
+        });
+        for _ in 0..30 {
+            rt.frame(0.1);
+        }
+    };
+    tick(&mut rt, false);
+    for _ in 0..8 {
+        rt.wheel(size.0 / 2.0 + 60.0, 400.0, 120.0);
+        rt.frame(0.016);
+    }
+    tick(&mut rt, false);
+    let scroller = ui::chat::scroll_key(OWN);
+    assert_eq!(rt.scroll_at_bottom(&scroller), Some(false), "it is read further up at {size:?}");
+    let before = rect(&rt, rows)[1];
+    for on in [true, false] {
+        tick(&mut rt, on);
+        assert_eq!(present(&rt, key), on, "{key} at {size:?}");
+        let after = rect(&rt, rows)[1];
+        assert!((after - before).abs() <= 1.0, "{before} then {after} in {rows} at {size:?}, {key}: {on}");
+    }
+}
+
 #[test]
 fn the_row_that_comes_over_a_talk_leaves_it_where_it_is_read() {
     for size in [DESKTOP, PHONE] {
@@ -199,35 +232,25 @@ fn the_row_that_comes_over_a_talk_leaves_it_where_it_is_read() {
             (crew::apart_scene as fn(&mut State), crate::crew::transcript::rows_key(OWN)),
             (crew::apart_code_scene, ui::chat::rows_key(OWN)),
         ] {
-            let mut rt = runtime_with(long_talk(open), size);
-            let tick = |rt: &mut Runtime<State>, apart: &[(&str, &str, bool)]| {
-                rt.update_if(|s, tx| {
-                    chats(s, apart);
-                    s.crew_apart_tick(tx);
-                    true
-                });
-                for _ in 0..30 {
-                    rt.frame(0.1);
-                }
-            };
-            tick(&mut rt, &[]);
-            for _ in 0..8 {
-                rt.wheel(size.0 / 2.0 + 60.0, 400.0, 120.0);
-                rt.frame(0.016);
-            }
-            tick(&mut rt, &[]);
-            let scroller = ui::chat::scroll_key(OWN);
-            assert_eq!(rt.scroll_at_bottom(&scroller), Some(false), "it is read further up at {size:?}");
-            let before = rect(&rt, &rows)[1];
-            tick(&mut rt, &[(ASKED, "teammates", false), (IDEAS, "initiative", false)]);
-            assert!(present(&rt, ROW));
-            let with = rect(&rt, &rows)[1];
-            assert!((with - before).abs() <= 1.0, "{before} then {with} in {rows} at {size:?}");
-            tick(&mut rt, &[]);
-            assert!(!present(&rt, ROW));
-            let after = rect(&rt, &rows)[1];
-            assert!((after - before).abs() <= 1.0, "{before} then {after} in {rows} at {size:?}");
+            stays_where_it_is_read(open, &rows, size, ROW, |s, on| {
+                let apart: &[(&str, &str, bool)] = if on { &[(ASKED, "teammates", false), (IDEAS, "initiative", false)] } else { &[] };
+                chats(s, apart);
+            });
         }
+    }
+}
+
+#[test]
+fn the_line_of_a_pause_or_of_a_computer_that_is_off_leaves_the_talk_where_it_is_read() {
+    let rows = crate::crew::transcript::rows_key(OWN);
+    for size in [DESKTOP, PHONE] {
+        stays_where_it_is_read(crew::apart_scene, &rows, size, "crew-record-banner", |s, on| {
+            s.crew.paused_until = on.then(|| crate::ids::now_ms() as u64 + 3_600_000);
+        });
+        stays_where_it_is_read(crew::apart_scene, &rows, size, "crew-computer-off", |s, on| {
+            use client::link::Status;
+            s.session.status = if on { Status::Reconnecting { tries: 3, delay_s: 1.0 } } else { Status::Live };
+        });
     }
 }
 

@@ -30,6 +30,7 @@ pub use changes::{Press, WorkError};
 pub use decide::{counts_after, decide, Step, Telling, TurnEnd};
 pub(super) use left::{left, Left};
 pub(super) use opened::Opened;
+pub(in crate::crew) use opened::{names_of, repeats};
 pub(super) use proofs::{Judged, Look};
 pub(super) use told::find;
 pub use told::{Heard, Seat, Told, TurnBy, WorkRefused};
@@ -182,6 +183,12 @@ impl Work {
     #[must_use]
     pub fn is_asking(&self) -> bool {
         self.state == CrewWorkState::Halted && self.why == Some(CrewWorkWhy::Asks)
+    }
+
+    /// A person ended it before it was done.
+    #[must_use]
+    pub fn is_stopped(&self) -> bool {
+        self.why == Some(CrewWorkWhy::Stopped)
     }
 
     /// It stands still until the members may hand off again.

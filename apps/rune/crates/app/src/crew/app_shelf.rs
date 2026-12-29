@@ -2,15 +2,15 @@
 //! catalog has them. They are asked for once the page is open and the catalog has answered, by
 //! exact name, so an app that is gone, or cannot be installed here, is not offered.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use client::http::{HttpError, HttpRequest};
 use model::crew_apps::{fits, shelf_matches, ShelfApp, SHELF, SHELF_ROOM};
 use model::settings::mcp::Object;
-use model::settings::mcp_catalog::{Page, Row};
+use model::settings::mcp_catalog::{sync_state, Page, Row, Search};
 use serde_json::{json, Value};
 
-use crate::mcp_catalog::CatalogFetch;
+use crate::mcp_catalog::{CatalogFetch, CatalogStatus};
 use crate::State;
 
 /// The exact name is the first hit; the rest is room for names that hold it.
@@ -21,6 +21,18 @@ pub(crate) struct Shelf {
     pub rows: BTreeMap<String, Row>,
     /// The catalog version the rows were asked for.
     pub asked: Option<String>,
+    /// The listings of the first look that are not answered yet.
+    waiting: BTreeSet<&'static str>,
+}
+
+/// What is known of the shelf.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Standing {
+    /// The whole catalog is on its way, or the shelf is being looked up in it.
+    Coming,
+    Here,
+    /// It could not be read, nothing brings it, or this device may add no app.
+    Away,
 }
 
 impl Shelf {
@@ -54,6 +66,27 @@ impl State {
         results.updated_at.as_deref().filter(|_| !results.sample)
     }
 
+    pub(super) fn crew_shelf_standing(&self) -> Standing {
+        let catalog = &self.mcp_ui.catalog;
+        if self.crew_apps_view_only().is_some() {
+            return Standing::Away;
+        }
+        if self.crew_catalog_version().is_some() {
+            let shelf = &self.crew_apps.shelf;
+            let looked = shelf.asked.is_some() || !shelf.rows.is_empty();
+            return if looked && shelf.waiting.is_empty() { Standing::Here } else { Standing::Coming };
+        }
+        let coming = match (&catalog.search, &catalog.status) {
+            (Search::Loading { .. }, _) => true,
+            (Search::Failed | Search::TooManyTerms, _) => false,
+            // Only the sample is here. A computer that keeps its list up to date gets the rest.
+            (Search::Ready { .. }, CatalogStatus::Ready { catalog, .. }) => matches!(sync_state(catalog), "syncing" | "idle"),
+            (Search::Ready { .. }, CatalogStatus::Loading) => true,
+            (Search::Ready { .. }, CatalogStatus::Unavailable) => false,
+        };
+        if coming { Standing::Coming } else { Standing::Away }
+    }
+
     pub(super) fn crew_shelf_tick(&mut self) {
         if !self.crew_apps_open() || self.overlays.is_open(crate::settings_view::APP) {
             return;
@@ -64,7 +97,12 @@ impl State {
         if self.crew_apps.shelf.asked.as_ref() == Some(&version) {
             return;
         }
-        self.crew_apps.shelf.asked = Some(version);
+        let shelf = &mut self.crew_apps.shelf;
+        shelf.asked = Some(version);
+        // Rows that are here stay on screen while a newer catalog is looked through.
+        if shelf.rows.is_empty() || !shelf.waiting.is_empty() {
+            shelf.waiting = SHELF.iter().map(|app| app.listing).collect();
+        }
         log::info!("[crew.apps] looking the shelf up in the catalog");
         for app in &SHELF {
             let name = ui::composer::encode_query(app.listing);
@@ -75,6 +113,7 @@ impl State {
     }
 
     pub(crate) fn crew_shelf_fetched(&mut self, listing: &str, result: Result<Value, HttpError>) {
+        self.crew_apps.shelf.waiting.remove(listing);
         let page = result
             .map_err(|e| e.to_string())
             .and_then(|value| serde_json::from_value::<Page>(value).map_err(|e| e.to_string()));

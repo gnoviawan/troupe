@@ -200,6 +200,10 @@ mod crew;
 #[cfg(test)]
 mod crew_about_tests;
 #[cfg(test)]
+mod crew_about_files_tests;
+#[cfg(test)]
+mod crew_about_head_tests;
+#[cfg(test)]
 mod crew_about_pages_tests;
 #[cfg(test)]
 mod crew_role_saves_tests;
@@ -215,6 +219,8 @@ mod crew_approval_words_tests;
 mod crew_today_tests;
 #[cfg(test)]
 mod crew_approvals_tests;
+#[cfg(test)]
+mod crew_check_tests;
 #[cfg(test)]
 mod crew_intro_tests;
 #[cfg(test)]
@@ -233,6 +239,8 @@ mod crew_approval_settings_tests;
 mod crew_fidelity_tests;
 #[cfg(test)]
 mod crew_notices_tests;
+#[cfg(test)]
+mod crew_first_look_tests;
 #[cfg(test)]
 mod crew_first_run_tests;
 #[cfg(test)]
@@ -508,6 +516,8 @@ mod offline_chat_cache;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod offline_chat_cache_tests;
 mod push;
+mod quit;
+pub use quit::{FLUSH_SECS as QUIT_FLUSH_SECS, QuitStep};
 mod push_deep_link;
 mod push_move;
 mod push_platform;
@@ -866,6 +876,8 @@ pub struct State {
     pub(crate) popout_blocked: std::collections::BTreeMap<u64, String>,
     pub shortcuts: shortcuts::State,
     pub toasts: Toasts,
+    /// Whether the app is quitting (`quit`).
+    pub(crate) quit: quit::Quit,
     /// The frame clock (seconds) `poll` last saw: toasts expire on it.
     pub now: f64,
     pub rail: rail::RailUi,
@@ -1056,6 +1068,7 @@ impl Default for State {
             popout_blocked: std::collections::BTreeMap::new(),
             shortcuts: shortcuts::State::new(keys::platform()),
             toasts: Toasts::default(),
+            quit: quit::Quit::default(),
             now: 0.0,
             rail: rail::RailUi::default(),
             crew: model::crew::State::default(),
@@ -1487,6 +1500,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_accounts = state.accounts_tick(now);
     let next_codex_auth = state.codex_auth_tick(now);
     let next_chips = state.account_chips_tick(now);
+    let next_plans = state.plan_usage_tick(now, tx.window_visible());
     let next_limits = state.limits_tick(now);
     let (target_ended, next_target) = state.settings_target_tick(now);
     changed |= target_ended;
@@ -1558,8 +1572,10 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= read_changed;
     state.crew_rooms_keep(tx);
     changed |= state.crew_activity_poll(tx);
+    changed |= state.crew_talk_end_tick(tx);
     changed |= state.crew_work_way_tick(tx);
     changed |= state.crew_intro_tick();
+    changed |= state.crew_other_ai_tick();
     changed |= state.crew_approvals_tick(now, tx);
     state.crew_approval_settings_tick();
     changed |= state.crew_apps_tick();
@@ -1608,6 +1624,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_accounts,
         next_codex_auth,
         next_chips,
+        next_plans,
         next_limits,
         next_target,
         next_clock,
@@ -1640,6 +1657,12 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.session.workspace.reveal_active_tabs(tx);
     state.persist_workspace();
     if let Some(due) = state.pages_wake() {
+        tx.wake_at(due);
+    }
+    // After every save of this poll.
+    let (quit_changed, next_quit) = state.quit_tick(now, tx);
+    changed |= quit_changed;
+    if let Some(due) = next_quit {
         tx.wake_at(due);
     }
     // Last among the host work: requests held for the `/ws` sign-in this poll start their clock.
@@ -1699,25 +1722,37 @@ fn window_spec() -> AppSpec<State> {
             ("crew-settings-approvals-sometimes", crew::approval_settings_sometimes_scene),
             ("crew-settings-approvals-waiting", crew::approval_settings_waiting_scene),
             ("crew-settings-approvals-rule", crew::approval_rule_scene),
+            ("crew-settings-addresses", crew::settings_addresses_scene),
+            ("crew-settings-addresses-empty", crew::settings_addresses_empty_scene),
+            ("crew-settings-addresses-light", crew::settings_addresses_light_scene),
             ("crew-pause-all", crew::pause_scene),
             ("crew-paused", crew::paused_scene),
             ("crew-let-go", crew::let_go_scene),
+            ("crew-let-go-since", crew::let_go_since_scene),
             ("crew-about", crew::about_scene),
             ("crew-about-abilities", crew::about_abilities_scene),
             ("crew-about-abilities-empty", crew::about_abilities_empty_scene),
             ("crew-about-brain", crew::about_brain_scene),
+            ("crew-about-brain-account", crew::about_brain_account_scene),
+            ("crew-about-brain-go-on", crew::about_brain_go_on_scene),
             ("crew-about-brain-none", crew::about_brain_none_scene),
             ("crew-about-brain-other-ai", crew::about_brain_other_ai_scene),
             ("crew-about-brain-signed-out", crew::about_brain_signed_out_scene),
             ("crew-about-job-full", crew::about_job_full_scene),
             ("crew-about-job-saved", crew::about_job_saved_scene),
+            ("crew-about-job-shared", crew::about_job_shared_scene),
             ("crew-about-memory", crew::about_memory_scene),
             ("crew-about-memory-detailed", crew::about_memory_detailed_scene),
             ("crew-about-memory-empty", crew::about_memory_empty_scene),
             ("crew-about-memory-light", crew::about_memory_light_scene),
+            ("crew-about-memory-menu", crew::about_memory_menu_scene),
             ("crew-about-older", crew::about_older_scene),
             ("crew-member-working", crew::working_scene),
             ("crew-switch", crew::switch_scene),
+            ("crew-switch-computers", crew::switch_computers_scene),
+            ("crew-computer-off", crew::computer_off_scene),
+            ("crew-computer-off-chat", crew::computer_off_chat_scene),
+            ("crew-computer-off-light", crew::computer_off_light_scene),
             ("crew-rail", crew::rail_scene),
             ("crew-rail-light", crew::rail_light_scene),
             ("crew-rail-folded", crew::rail_folded_scene),
@@ -1802,6 +1837,8 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routine-app-edit", crew::event_edit_scene),
             ("crew-about-routines", crew::about_phone_scene),
             ("crew-today-ask", crew::today_ask_scene),
+            ("crew-today-ask-files", crew::today_ask_files_scene),
+            ("crew-today-ask-drop", crew::today_ask_drop_scene),
             ("crew-today-busy", crew::today_busy_scene),
             ("crew-today-busy-light", crew::today_busy_light_scene),
             ("crew-today-checking", crew::today_checking_scene),
@@ -1809,6 +1846,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-today-link-back", crew::today_link_back_scene),
             ("crew-today-menu", crew::today_menu_scene),
             ("crew-today-paused", crew::today_paused_scene),
+            ("crew-today-paused-light", crew::today_paused_light_scene),
             ("crew-today-quiet", crew::today_quiet_scene),
             ("crew-today-routines", crew::today_columns_scene),
             ("crew-today-routines-all", crew::today_all_scene),
@@ -1881,6 +1919,23 @@ fn window_spec() -> AppSpec<State> {
             ("crew-approval-sent", crew::approval_sent_scene),
             ("crew-approval-shape", crew::approval_shape_scene),
             ("crew-approval-payment", crew::approval_payment_scene),
+            ("crew-check-account", crew::check_account_scene),
+            ("crew-check-again", crew::check_again_scene),
+            ("crew-check-alike", crew::check_alike_scene),
+            ("crew-check-alike-light", crew::check_alike_light_scene),
+            ("crew-check-amount", crew::check_amount_scene),
+            ("crew-check-asked", crew::check_asked_scene),
+            ("crew-check-command", crew::check_command_scene),
+            ("crew-check-edit", crew::check_edit_scene),
+            ("crew-check-group", crew::check_group_scene),
+            ("crew-check-link", crew::check_link_scene),
+            ("crew-check-many", crew::check_many_scene),
+            ("crew-check-many-open", crew::check_many_open_scene),
+            ("crew-check-older-host", crew::check_older_host_scene),
+            ("crew-check-rtl", crew::check_rtl_scene),
+            ("crew-check-several", crew::check_several_scene),
+            ("crew-check-today", crew::check_today_scene),
+            ("code-crew-check", crew::check_code_scene),
             ("crew-welcome", crew::welcome_scene),
             ("crew-welcome-code", crew::welcome_code_scene),
             ("crew-welcome-off", crew::welcome_off_scene),
@@ -1889,6 +1944,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-first-ai-failed", crew::ai_failed_scene),
             ("crew-first-ai-installing", crew::ai_installing_scene),
             ("crew-first-ai-other", crew::ai_other_scene),
+            ("crew-first-ai-sign-in", crew::ai_sign_in_scene),
             ("crew-first-ai-why", crew::ai_why_scene),
             ("crew-first-meet", crew::meet_scene),
             ("crew-first-suggested", crew::suggested_scene),
@@ -1897,7 +1953,14 @@ fn window_spec() -> AppSpec<State> {
             ("crew-first-refused", crew::refused_scene),
             ("crew-first-refused-all", crew::refused_all_scene),
             ("crew-first-apps", crew::apps_step_scene),
+            ("crew-first-apps-added", crew::first_apps_added_scene),
+            ("crew-first-apps-connect", crew::first_apps_connect_scene),
             ("crew-first-apps-empty", crew::first_apps_empty_scene),
+            ("crew-first-apps-loading", crew::first_apps_loading_scene),
+            ("crew-first-apps-offer", crew::first_apps_offer_scene),
+            ("crew-first-apps-offers", crew::first_apps_offers_scene),
+            ("crew-first-apps-offers-light", crew::first_apps_offers_light_scene),
+            ("crew-first-apps-waiting", crew::apps_waiting_scene),
             ("crew-zero", crew::zero_scene),
             ("crew-apps", crew::apps_scene),
             ("crew-apps-all", crew::apps_all_scene),
@@ -1994,8 +2057,16 @@ fn window_spec() -> AppSpec<State> {
             ("crew-work-waiting", crew::work_waiting_scene),
             ("crew-work-asked", crew::work_asked_scene),
             ("code-crew-work", crew::code_work_scene),
+            ("crew-member-detailed-apps", crew::member_detailed_apps_scene),
             ("crew-member-doing", crew::member_doing_scene),
             ("crew-member-days", crew::member_days_scene),
+            ("crew-member-limit", crew::member_limit_scene),
+            ("crew-member-limit-pick", crew::member_limit_pick_scene),
+            ("crew-member-went-over", crew::member_went_over_scene),
+            ("crew-member-limit-told", crew::member_limit_told_scene),
+            ("crew-member-limit-wait", crew::member_limit_wait_scene),
+            ("crew-member-app-sign-in", crew::member_app_sign_in_scene),
+            ("crew-member-app-signing-in", crew::member_app_signing_in_scene),
             ("crew-member-arrived", crew::member_arrived_scene),
             ("crew-group-long-words", crew::group_long_words_scene),
             ("crew-group-left", crew::group_left_scene),
@@ -2040,11 +2111,13 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-skills-view-only", crew::about_skills_view_only_scene),
             ("code-crew-box-skills", crew::code_box_skills_scene),
             ("code-crew-group-box-skills", crew::code_group_box_skills_scene),
+            ("crew-box-ask", crew::box_ask_scene),
             ("crew-box-skills", crew::box_skills_scene),
             ("crew-box-skills-add", crew::box_skills_add_scene),
             ("crew-box-skills-light", crew::box_skills_light_scene),
             ("crew-box-skills-long", crew::box_skills_long_scene),
             ("crew-box-skills-written", crew::box_skills_written_scene),
+            ("crew-group-box-ask", crew::group_box_ask_scene),
             ("crew-group-box-skills", crew::group_box_skills_scene),
             ("crew-group-box-skills-many", crew::group_box_skills_many_scene),
             ("code-crew-skill-give", crew::code_skill_give_scene),
@@ -2136,6 +2209,7 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-group-settings", crew::code_group_settings_scene),
             ("code-crew-new-group", crew::code_new_group_scene),
             ("code-crew-about", crew::code_about_scene),
+            ("code-crew-about-from-home", crew::code_about_from_home_scene),
             ("code-crew-about-initiative", crew::code_initiative_scene),
             ("code-crew-routine", crew::code_routine_scene),
             ("crew-apps-from-code", crew::apps_from_code_scene),

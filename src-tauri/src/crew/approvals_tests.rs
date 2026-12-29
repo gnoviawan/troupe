@@ -8,7 +8,7 @@ pub(super) fn request() -> ApprovalRequest {
         member_id: Some("ana".into()), created_at: now_ms(), tool_call_id: "call".into(),
         kind: Some("edit".into()), title: "Reply in thread".into(), tool_name: Some("mcp__mail__reply".into()),
         mcp_server: Some("mail".into()), options: vec![json!({"kind":"allow_once", "optionId":"once"}), json!({"kind":"reject_once", "optionId":"no"})],
-        preview: String::new(), draft: None, always_asks: None, rule_id: None, beyond_offer: false, state: RequestState::Pending, answer: None, resolved_at: None,
+        preview: String::new(), draft: None, always_asks: None, rule_id: None, beyond_offer: false, found: Default::default(), state: RequestState::Pending, answer: None, resolved_at: None,
     }
 }
 
@@ -52,7 +52,7 @@ fn each_fixed_guard_blocks_auto_allow() {
     assert!(guarded(&member, &no_once, None));
     assert!(guarded(&member, &entry, Some(&json!({"recipients": vec!["person"; 11]}))));
     assert!(!guarded(&member, &entry, Some(&json!({"recipients": vec!["person"; 10]}))));
-    assert_eq!(always_asks().as_array().unwrap().len(), 6);
+    assert_eq!(always_asks().as_array().unwrap().len(), 7);
 }
 
 #[test]
@@ -422,6 +422,14 @@ fn payment_words_and_spread_recipients_always_ask() {
         let mut payment = entry.clone(); payment.tool_name = Some(format!("mcp__mail__{word}"));
         assert!(guarded(&member, &payment, None), "{word}");
     }
+    // A tool for a whole app has what it does in a path.
+    let api = |tool: &str, path: &str| {
+        let mut call = entry.clone(); call.tool_name = Some(format!("mcp__mail__{tool}"));
+        guarded(&member, &call, Some(&json!({"params": {"amount": 175_000}, "path": path})))
+    };
+    assert!(api("stripe_api_write", "/v1/refunds"));
+    assert!(!api("stripe_api_write", "/v1/customers"));
+    assert!(!api("save_note", "notes/refunds.md"));
     // The stored title of a command is redacted; the guard reads the original.
     let mut context = GuardContext::from_raw(Some(&json!({})));
     assert!(!must_ask(&member, &entry, &context, &registry()));
@@ -511,6 +519,12 @@ fn a_request_names_the_guard_that_sent_it_to_the_user() {
         let mut entry = request(); entry.mcp_server = Some(server.into());
         assert_eq!(fired(entry, &plain).as_deref(), Some("unassigned_app"), "{server}");
     }
+    let mut wrong = plain.clone(); wrong.looks_wrong = true;
+    assert_eq!(fired(request(), &wrong).as_deref(), Some("check_first"));
+    let mut entry = request(); entry.mcp_server = Some("My CRM".into());
+    assert_eq!(fired(entry, &wrong).as_deref(), Some("unassigned_app"));
+    let mut entry = request(); entry.options.clear();
+    assert_eq!(fired(entry, &wrong).as_deref(), Some("check_first"), "the line says more than that Troupe can't check it");
     // An app the host does not know, and a name that does not parse.
     for server in [Some("other".to_string()), None] {
         let mut entry = request(); entry.mcp_server = server;

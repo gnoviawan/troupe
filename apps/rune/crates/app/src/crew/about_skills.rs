@@ -8,9 +8,9 @@ use theme::Tokens;
 use theme::icons as i;
 use troupe_protocol::ws::{CrewSkill, CrewSkillOffer};
 use ui::settings::card;
-use ui::{Switch, SwitchSize};
+use ui::Switch;
 
-use super::rows::{button, detail, leads, part, says, shell, title, words};
+use super::rows::{button, detail, leads, part, says, shell, switch_size, title, words};
 use crate::State;
 use crate::crew::form_rows::pressed;
 use crate::crew::skill_words;
@@ -136,8 +136,7 @@ fn skill_row(s: &State, t: &'static Tokens, m: &CrewMemberView, skill: &CrewSkil
 }
 
 fn toggle(t: &'static Tokens, key: String, label: &str, on: bool, locked: bool, phone: bool, of: crate::crew::skill_calls::Which) -> El {
-    let size = if phone { SwitchSize::Default } else { SwitchSize::Sm };
-    let out = Switch::new(on).size(size).label(label).disabled(locked).build(t).key(key).shrink_by(0.0);
+    let out = Switch::new(on).size(switch_size(phone)).label(label).disabled(locked).build(t).key(key).shrink_by(0.0);
     pressed(out, locked, move |s| s.set_skill(&of, !on))
 }
 

@@ -19,7 +19,7 @@ struct S {
 fn view(s: &S, _: &mut rune::Cx<S>) -> rune::El {
     let t = theme::tokens("termul", true);
     let limit = |next: Next| {
-        let dock = LimitDock { key: "n".into(), at_limit: true, title: "Personal reached its 5-hour limit".into(), body: Some("Resets in 2h 40m.".into()), scheduled: None, next, phone: s.phone };
+        let dock = LimitDock { key: "n".into(), at_limit: true, title: "Personal reached its 5-hour limit".into(), body: Some("Resets in 2h 40m.".into()), scheduled: None, next, teammate: None, pick_ai: false, phone: s.phone };
         limit_dock(t, &dock, &(Rc::new(|_: &mut S, _| {}) as super::limit_dock::OnLimit<S>))
     };
     let notice = match s.kind {
@@ -29,7 +29,7 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> rune::El {
             Spec { key: "n".into(), title: "The last turn did not finish.", message: "Internal error".into(), code: (s.kind == "error").then_some(-32603.0), data: None, raw: None, details_open: false, retry: (s.kind == "error").then_some("Retry"), phone: s.phone },
             Actions { details: Box::new(|_: &mut S| {}), retry: Box::new(|_: &mut S| {}), dismiss: Box::new(|_: &mut S| {}), fix: None },
         ),
-        "no room" => limit(Next::NoRoom { add_account: true, resume: true }),
+        "no room" => limit(Next::NoRoom { add_account: true, resume: true, passed: false }),
         _ => limit(Next::Switch {
             lead: Some("Go on with"),
             menu: Some(Menu {

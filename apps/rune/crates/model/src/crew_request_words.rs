@@ -5,8 +5,9 @@
 use serde_json::{Map, Value};
 
 use crate::crew_activity::act;
+use crate::crew_finding_words::goes_along;
 use crate::crew_offers::{file_work, plain_label, plain_tool, runs_commands};
-use crate::crew_requests::{ApprovalRequest, MAX_EDIT_BYTES, RequestState, humanize};
+use crate::crew_requests::{ApprovalRequest, CHECK_FIRST, MAX_EDIT_BYTES, RequestState, humanize};
 
 /// What the buttons say, and what they allow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +27,17 @@ impl Verb {
             Self::Post => "Post",
             Self::Pay => "Pay",
             Self::Allow => "Allow",
+        }
+    }
+
+    /// The yes of a request that has something strange in it.
+    #[must_use]
+    pub const fn anyway(self) -> &'static str {
+        match self {
+            Self::Send => "Send anyway",
+            Self::Post => "Post anyway",
+            Self::Pay => "Pay anyway",
+            Self::Allow => "Allow anyway",
         }
     }
 
@@ -329,7 +341,10 @@ fn shown(key: &str, value: &Value) -> String {
     }
 }
 
-fn fact(key: &str, value: &Value) -> (String, String) {
+fn fact(verb: Verb, key: &str, value: &Value) -> (String, String) {
+    if let Some(files) = goes_along(verb, key, value) {
+        return files;
+    }
     let label = match key {
         "old_string" => "Old text".to_owned(),
         "new_string" => "New text".to_owned(),
@@ -417,13 +432,42 @@ impl ApprovalRequest {
         })
     }
 
+    /// What the tool is called with. Codex has it one level down, beside the names of the app and of
+    /// the tool. None when it is not there, as when it was too big for the chat's copy.
+    fn arguments<'a>(&self, raw: &'a Map<String, Value>) -> Option<&'a Map<String, Value>> {
+        // The host has these names the way Claude spells them.
+        let spelled = |key: &str| {
+            let name = raw.get(key)?.as_str()?.chars();
+            Some(
+                name.map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect::<String>(),
+            )
+        };
+        let named = spelled("server")
+            .zip(spelled("tool"))
+            .map(|(app, tool)| format!("mcp__{app}__{tool}"));
+        // Any other tool may have arguments of these names itself, and then they are shown.
+        if named.is_some() && named == self.tool_name {
+            raw.get("arguments")?.as_object()
+        } else {
+            Some(raw)
+        }
+    }
+
     /// The words of the card. `call` is the member's chat's own copy of the tool call, which has
     /// everything; without it the card says what it can't show.
     #[must_use]
     pub fn words(&self, name: &str, call: Option<&Map<String, Value>>) -> Words {
         let raw = call
             .and_then(|c| c.get("rawInput"))
-            .and_then(Value::as_object);
+            .and_then(Value::as_object)
+            .and_then(|raw| self.arguments(raw));
         let shape = Shape::read(&self.preview);
         let live = call
             .and_then(|c| c.get("title"))
@@ -491,7 +535,7 @@ impl ApprovalRequest {
             words.facts = raw
                 .iter()
                 .filter(|(key, _)| taken != Some(key.as_str()))
-                .filter_map(|(key, value)| Some(fact(key, &without(value, twice)?)))
+                .filter_map(|(key, value)| Some(fact(self.verb(), key, &without(value, twice)?)))
                 .collect();
             // The chat drops a field too big to hold, so the ledger can know of more.
             let dropped = shape.map_or(0, |shape| match shape.hidden {
@@ -563,6 +607,7 @@ impl ApprovalRequest {
 
     /// What can follow from a yes, for the kinds the host always asks about. The host's guards look
     /// at names and not at what the app does, so these say what can happen, never that it will.
+    /// Where a finding is why it asks, the finding says so and nothing does a second time.
     #[must_use]
     pub fn consequence(&self, name: &str) -> Option<String> {
         const LASTING: &str = "Troupe can't undo it.";
@@ -571,13 +616,18 @@ impl ApprovalRequest {
             .or_else(|| (self.kind.as_deref() == Some("delete")).then_some("delete"))?;
         Some(match id {
             "payments" => format!("This can move money. {LASTING}"),
-            "mass_messaging" => format!("This can reach more than 10 people at once. {LASTING}"),
+            "mass_messaging" => match self.people {
+                Some(people) => format!("{people} people get this. {LASTING}"),
+                None => format!("This can reach more than 10 people at once. {LASTING}"),
+            },
             "delete" => format!("This can delete things. {LASTING}"),
             "public_posting" => format!("Anyone may be able to see this. {LASTING}"),
             "unassigned_app" => match self.app() {
                 Some(app) => format!("{app} is not one of the apps you gave {name}."),
                 None => format!("This is not one of the apps you gave {name}."),
             },
+            CHECK_FIRST => return None,
+            _ if self.looks_wrong() => return None,
             _ => "Troupe can't tell what this does, so it always asks.".to_owned(),
         })
     }
@@ -599,13 +649,15 @@ impl ApprovalRequest {
                     _ => format!("{}. Your version went to {name}", self.verb().refused()),
                 }
             }
+            // Always a no: a yes that came first is the answer.
+            _ if self.is_check() => format!("{}. {name} checks it.", self.verb().refused()),
             _ if self.allowed() => self.verb().allowed().to_owned(),
             _ => self.verb().refused().to_owned(),
         };
         match answer
             .and_then(|a| answered_on(a.device_id.as_deref(), a.device_name.as_deref(), this))
         {
-            Some(device) => format!("{base} · from {device}"),
+            Some(device) => format!("{} · from {device}", base.trim_end_matches('.')),
             None => base,
         }
     }

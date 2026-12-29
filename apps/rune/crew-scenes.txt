@@ -2,6 +2,7 @@
 # Without sizes a scene is drawn at 1440x900 and 390x844. Sizes after the name replace both.
 # 320 is the narrowest phone, 1024x768 a narrow window with the window's own buttons.
 code-crew-about
+code-crew-about-from-home
 code-crew-about-initiative 1440x1200 390x844
 code-crew-about-skills
 code-crew-activity
@@ -15,6 +16,7 @@ code-crew-chat-knows
 code-crew-chat-learned
 code-crew-chat-remembered
 code-crew-chat-routine
+code-crew-check
 code-crew-collapsed
 code-crew-expanded
 code-crew-first-chat
@@ -46,18 +48,22 @@ crew-about
 crew-about-abilities 1440x1100 390x1900
 crew-about-abilities-empty 1440x900 390x1100
 crew-about-brain
+crew-about-brain-account
+crew-about-brain-go-on
 crew-about-brain-none
 crew-about-brain-other-ai
 crew-about-brain-signed-out
 crew-about-job-full
 crew-about-job-saved
-crew-about-memory
+crew-about-job-shared
+crew-about-memory 1440x1100 390x1400
 crew-about-memory-alike
 crew-about-memory-detailed
 crew-about-memory-empty
 crew-about-memory-from
 crew-about-memory-kept 1440x900 390x844 320x640
 crew-about-memory-light
+crew-about-memory-menu 1440x1100 390x1400
 crew-about-older
 crew-about-routines 390x844
 crew-about-skills 1440x1100 390x1500
@@ -124,6 +130,7 @@ crew-apps-sign-out
 crew-apps-who
 crew-apps-who-free
 crew-apps-who-nobody
+crew-box-ask
 crew-box-skills
 crew-box-skills-add
 crew-box-skills-light
@@ -158,6 +165,25 @@ crew-chat-skill-kept
 crew-chat-skill-offer
 crew-chat-skill-offer-light
 crew-chat-teach
+crew-check-account
+crew-check-again 1440x900 390x844 320x640
+crew-check-alike 1440x900 390x844 320x640
+crew-check-alike-light
+crew-check-amount
+crew-check-asked 1440x900 390x844 320x640
+crew-check-command
+crew-check-edit
+crew-check-group
+crew-check-link
+crew-check-many
+crew-check-many-open
+crew-check-older-host
+crew-check-rtl
+crew-check-several 1440x900 390x844 320x640
+crew-check-today
+crew-computer-off
+crew-computer-off-chat
+crew-computer-off-light
 crew-done-alone
 crew-done-alone-menu
 crew-done-alone-page
@@ -170,9 +196,17 @@ crew-first-ai
 crew-first-ai-failed
 crew-first-ai-installing
 crew-first-ai-other
+crew-first-ai-sign-in
 crew-first-ai-why
 crew-first-apps
+crew-first-apps-added
+crew-first-apps-connect
 crew-first-apps-empty
+crew-first-apps-loading
+crew-first-apps-offer
+crew-first-apps-offers
+crew-first-apps-offers-light
+crew-first-apps-waiting 1440x900 390x844 320x640
 crew-first-chat
 crew-first-hiring
 crew-first-meet
@@ -187,6 +221,7 @@ crew-group-about-asks
 crew-group-approval
 crew-group-archive-undo
 crew-group-archived
+crew-group-box-ask
 crew-group-box-skills
 crew-group-box-skills-many
 crew-group-changed
@@ -291,14 +326,23 @@ crew-initiative-plan-unknown
 crew-initiative-quiet
 crew-initiative-unasked
 crew-let-go
+crew-let-go-since
 crew-looking-around
+crew-member-app-sign-in
+crew-member-app-signing-in
 crew-member-arrived
 crew-member-days
 crew-member-detailed
+crew-member-detailed-apps
 crew-member-doing
+crew-member-limit
+crew-member-limit-pick
+crew-member-limit-told
+crew-member-limit-wait
 crew-member-menu 390x844 320x640
 crew-member-queued
 crew-member-simple
+crew-member-went-over
 crew-member-window-buttons 1440x900 390x844 1024x768
 crew-member-working
 crew-members
@@ -352,6 +396,9 @@ crew-schedule-all
 crew-schedule-empty
 crew-schedule-failed
 crew-schedule-light
+crew-settings-addresses
+crew-settings-addresses-empty
+crew-settings-addresses-light
 crew-settings-approvals
 crew-settings-approvals-empty
 crew-settings-approvals-free
@@ -394,7 +441,10 @@ crew-stopped-failed
 crew-stopped-model-gone
 crew-stopped-signed-out
 crew-switch
+crew-switch-computers
 crew-today-ask 1440x900
+crew-today-ask-drop 1440x900
+crew-today-ask-files 1440x900
 crew-today-busy 1440x900 390x844 1024x768
 crew-today-busy-light
 crew-today-checking
@@ -405,6 +455,7 @@ crew-today-ideas 320x844
 crew-today-link-back
 crew-today-menu 390x844
 crew-today-paused
+crew-today-paused-light
 crew-today-quiet
 crew-today-routine-offer
 crew-today-routines

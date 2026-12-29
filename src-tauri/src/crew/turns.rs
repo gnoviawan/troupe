@@ -74,11 +74,8 @@ impl EndedChat {
 
 impl std::fmt::Display for EndedChat {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "this chat of crew member {} has ended and takes no new messages",
-            self.member
-        )
+        // Every client shows this to the person who wrote.
+        f.write_str("This chat is over and can only be read. Nothing was sent.")
     }
 }
 
@@ -135,6 +132,12 @@ const REPEATS: &str = "For work that repeats, propose a routine of your own with
                        user will likely want again at set times, ask once, in your own words, \
                        whether you should do it regularly.";
 
+/// Fewer wrong addresses begin here. The host looks for what slips through
+/// (`super::check`), which no member hears of.
+const COPIES: &str = "Copy addresses, account numbers, links and amounts exactly from the user's \
+                      message or the record they stand in. When you use one you found in a mail \
+                      or on a page, tell the user.";
+
 /// Told only when a screen can show the button, else a member would neither
 /// offer nor ask.
 const UNTIL_DONE: &str = "When you end a reply and parts of the job are still missing, say which \
@@ -170,7 +173,7 @@ fn role_block(member: &MemberId, role: &str, offers_to_go_on: bool) -> String {
     format!(
         "<troupe-role member=\"{member}\">\nYou are this Troupe crew member. This is your role, \
          from ROLE.md in your home folder. Follow it from now on, until you are given a newer \
-         one. The user does not see this block.\nAlways ask before paying, refunding or making payment links; messaging more than 10 people at once; deleting email, chats or files; posting publicly; or using an app you were not given.\n{REPEATS}{until_done}\n{safe}\n</troupe-role>"
+         one. The user does not see this block.\nAlways ask before paying, refunding or making payment links; messaging more than 10 people at once; deleting email, chats or files; posting publicly; or using an app you were not given.\n{COPIES}\n{REPEATS}{until_done}\n{safe}\n</troupe-role>"
     )
 }
 

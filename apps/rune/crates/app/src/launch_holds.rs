@@ -39,7 +39,8 @@ impl State {
         if let Some(hold) = self.session.composer.launch_holds.values_mut().find(|h| h.session_id == session_id && h.send.is_none()) {
             log::info!("[launch] the first prompt waits for the launcher's picks");
             hold.send = Some(send);
-            return;
+            // What the user sends meanwhile waits behind it.
+            return self.acp_step(Event::HoldForLaunch(session_id));
         }
         self.dispatch_launch(session_id, send);
     }
@@ -87,17 +88,11 @@ impl State {
     }
 
     fn dispatch_launch(&mut self, session_id: String, send: Send) {
-        let event = match send {
-            Send::Text { text } => Event::SendPrompt(session_id, text),
-            Send::Blocks { wire, display } => Event::SendPromptBlocks(
-                session_id,
-                wire,
-                Some(SendOptions {
-                    display_blocks: display,
-                    ..Default::default()
-                }),
-            ),
+        let (wire, display_blocks) = match send {
+            Send::Text { text } => (vec![serde_json::json!({ "type": "text", "text": text })], None),
+            Send::Blocks { wire, display } => (wire, display),
         };
-        self.acp_step(event);
+        let options = SendOptions { display_blocks, leads_queue: true, ..Default::default() };
+        self.acp_step(Event::SendPromptBlocks(session_id, wire, Some(options)));
     }
 }

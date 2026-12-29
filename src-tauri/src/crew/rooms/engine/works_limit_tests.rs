@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::acp::codex_limit::{self, CodexLimitHandle};
+use crate::crew::another_ai::GoOn;
 use crate::crew::rooms::works::TurnEnd;
 use crate::web::sink::AcpEvent;
 
@@ -203,4 +204,41 @@ async fn a_member_with_another_ai_does_not_wait_for_the_limit_of_the_old_one() {
     host.crew.chat_in_group("ana", GROUP, new);
     host.set_paused("ana", false);
     host.in_round("ana", 1).await;
+}
+
+/// The person picked another AI in the member's own chat. A job that knew no
+/// end of the limit goes on there too, and neither begins anew.
+#[tokio::test]
+async fn a_job_in_the_members_own_chat_goes_on_with_the_ai_that_was_picked() {
+    for until in [Some(now_ms() + 60 * 60 * 1000), None] {
+        let host = host(&["ana"], Some("ana"));
+        let (turns, mut ends) = holds(2);
+        let (old, new) = (chat_of("ana"), "ana-on-another-ai");
+        let chats = vec![old.clone(), new.to_string()];
+        let acp = &host.acp;
+        acp.install_scripted_agent_with_chats(agent_of("ana"), chats, turns);
+        let first = host.writes("ana").await;
+        host.reports(&old, by_words(), 1, Wish::GoOn);
+        host.set_paused("ana", true);
+        release(&mut ends);
+        assert!(first.await.unwrap());
+        let heard = |job: &Work| job.ended_turn.is_some();
+        let job = host.until_job("ana", "the end of the answer", heard).await;
+        let limit = TurnEnd::AiLimit { until };
+        host.engine.work_hears(&job.id, limit).unwrap();
+        assert_eq!(host.job("ana").why, Some(CrewWorkWhy::AiLimit));
+
+        let member = host.crew.state().member("ana").cloned().unwrap();
+        let picked = GoOn {
+            agent: "another-ai",
+            instead_of: &old,
+            may_approve: true,
+        };
+        let goes_on = host.crew.goes_on_in(&member, &picked, new, true);
+        goes_on.unwrap();
+        host.set_paused("ana", false);
+        host.in_round("ana", 1).await;
+        let now = host.job("ana");
+        assert_eq!((now.id, now.chat_id.as_str()), (job.id, new));
+    }
 }

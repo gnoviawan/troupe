@@ -384,7 +384,7 @@ pub fn tray(handle: AppHandle<State>) -> Option<Tray> {
         TrayEvent::Activate { token: Some(token) } => handle.activate(token),
         TrayEvent::Menu(id) if id == "tray-quit" => {
             log::info!("[tray] quit");
-            handle.quit();
+            handle.request_quit();
         }
         TrayEvent::Activate { token: None } | TrayEvent::Menu(_) => {
             log::info!("[tray] show");

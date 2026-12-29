@@ -157,7 +157,7 @@ impl State {
     fn chip_scope(&self, host: &Host) -> Option<(Provider, String, Option<String>)> {
         let (config, session) = match host {
             Host::Chat(id) => (self.chat_config_id(id)?, Some(id.clone())),
-            Host::Launcher(_) | Host::Group(_) => (self.shown_agent_id(host)?, None),
+            Host::Launcher(_) | Host::Group(_) | Host::Today => (self.shown_agent_id(host)?, None),
         };
         let provider = chip::provider_for_config(&config)?;
         let project = self.project_of(host).filter(|p| !p.is_empty())?;
@@ -632,11 +632,9 @@ impl State {
         {
             hosts.push(Host::Chat(chat_id.clone()));
         }
-        for host in hosts {
-            if let Some((provider, _, _)) = self.chip_scope(&host)
-                && self.session.composer.account_chips.asked.insert(provider.id())
-                && self.account_group(provider).snapshot.is_none()
-            {
+        let providers: Vec<Provider> = hosts.iter().filter_map(|host| self.chip_scope(host)).map(|(provider, _, _)| provider).collect();
+        for provider in providers {
+            if self.session.composer.account_chips.asked.insert(provider.id()) && self.account_group(provider).snapshot.is_none() {
                 self.accounts_reload(provider);
                 self.accounts_usage(provider, false);
             }

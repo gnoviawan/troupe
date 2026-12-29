@@ -3,7 +3,7 @@
 
 use model::crew::{self, CrewMemberView};
 use model::selector as sel;
-use rune::{El, icon, row, text};
+use rune::{El, col, icon, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use theme::icons as i;
@@ -50,7 +50,7 @@ pub(super) fn sections(
             "crew-brain-account-section",
             "Account",
             "",
-            &format!("Which sign-in {name} uses, and what happens at the limit."),
+            &format!("Which sign-in {name} uses."),
             vec![account],
         ));
     }
@@ -85,18 +85,41 @@ fn counts_from(s: &State, m: &CrewMemberView) -> String {
     };
     // A first chat starts with what is picked.
     let Some(chat) = member_chat_id(s, m) else { return everywhere };
-    let id = s.chat_config_id(&chat);
-    if id.as_deref() == Some(brain_agent(m)) {
+    if s.chat_config_id(&chat).as_deref() == Some(brain_agent(m)) {
         return everywhere;
     }
-    match s.session.composer.agents.iter().find(|agent| Some(&agent.id) == id.as_ref()) {
-        Some(agent) => {
-            let ai = model::setup::agents::crew_name(&agent.id, &agent.name);
-            format!("Groups use this one from {name}'s next answer. {name}'s own chat stays with {ai}.")
-        }
+    match stays_with(s, m) {
+        // The row with the way to change that says the rest.
+        Some(_) if s.takes_another_ai(&chat) => format!("Groups use this one from {name}'s next answer."),
+        Some((_, ai)) => format!("Groups use this one from {name}'s next answer. {name}'s own chat stays with {ai}."),
         // The own chat can be on another AI, and nobody knows which.
         None => format!("What you change here counts from {name}'s next answer."),
     }
+}
+
+/// The own chat of a teammate that is on another AI than the one picked here, and that AI's name.
+fn stays_with(s: &State, m: &CrewMemberView) -> Option<(String, String)> {
+    let chat = member_chat_id(s, m)?;
+    let id = s.chat_config_id(&chat).filter(|id| id != brain_agent(m))?;
+    let agent = s.session.composer.agents.iter().find(|agent| agent.id == id)?;
+    Some((chat, model::setup::agents::crew_name(&agent.id, &agent.name)))
+}
+
+/// That chat, and the button with which it goes on with the AI picked here too.
+fn own_chat_row(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> Option<El> {
+    let (chat, ai) = stays_with(s, m).filter(|(chat, _)| s.takes_another_ai(chat))?;
+    let picked = brain_agent(m).to_owned();
+    let says = match s.goes_on_with(&chat) {
+        Some(ai) => format!("{} goes on with {ai} in a moment…", m.name),
+        None => format!("{}'s own chat stays with {ai}", m.name),
+    };
+    let says = words(t, &says, "", phone);
+    let label = format!("Go on with {} there too", s.ai_name(&picked));
+    let going = s.goes_on_elsewhere(&chat);
+    let go_on = button(t, "crew-brain-go-on", &label, phone, going, move |s| s.go_on_with(&chat, &picked, false));
+    let row = shell("crew-brain-own-chat", phone);
+    // Beside the button of a phone the words have no room.
+    Some(if phone { row.child(col().w_full().gap(8.0).items_start().child(says.w_full()).child(go_on)) } else { row.child(says).child(go_on) })
 }
 
 fn brain(m: &CrewMemberView) -> &Value {
@@ -238,6 +261,7 @@ fn thinks_with(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, l
     }
     if config.is_some() {
         rows.extend(thinking_row(s, t, m, phone, layer));
+        rows.extend(own_chat_row(s, t, m, phone));
     }
     card(t, "crew-brain-runs-card", rows)
 }
@@ -427,7 +451,7 @@ fn mode_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, lay
             shell("crew-brain-allow-warning", phone)
                 .items_start()
                 .child(icon(&i::ALERT_TRIANGLE, 14.0).color(t.colors.warning).mt(2.0).a11y_hidden())
-                .child(crate::crew::group_parts::warned(t, &first, phone)),
+                .child(crate::crew::group_parts::warned(s, t, &first, phone)),
         );
     }
     card(t, "crew-brain-mode-card", rows)

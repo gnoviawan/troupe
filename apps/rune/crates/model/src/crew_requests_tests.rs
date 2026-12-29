@@ -43,6 +43,30 @@ fn pending_comes_first_oldest_first_then_resolved_by_resolve_time() {
 }
 
 #[test]
+fn a_finding_of_a_kind_this_client_does_not_know_keeps_its_sentence() {
+    let mut strange = entry("p1", "pending", 1);
+    strange["findings"] = json!([
+        {"kind": "alike", "about": "to", "value": "orders@roaster-pay.example", "says": "New here: orders@roaster-pay.example."},
+        {"kind": "weather", "about": "sky", "says": "It rains there."}
+    ]);
+    strange["moreFindings"] = json!(2);
+    strange["people"] = json!(46);
+    strange["needsScreen"] = json!(true);
+    let mut a = Approvals::default();
+    a.apply(&ledger(vec![strange, entry("p2", "pending", 2)])).unwrap();
+
+    let r = a.get("p1").unwrap();
+    let about = |f: &Finding| (f.kind, f.about);
+    assert_eq!(r.findings.iter().map(about).collect::<Vec<_>>(), [(FindingKind::Alike, FindingAbout::To), (FindingKind::Other, FindingAbout::Other)]);
+    assert_eq!(r.findings[0].value.as_deref(), Some("orders@roaster-pay.example"));
+    assert_eq!(r.findings[1].says, "It rains there.");
+    assert_eq!((r.more_findings, r.people, r.needs_screen), (2, Some(46), true));
+    // An older host sends none of it.
+    let plain = a.get("p2").unwrap();
+    assert!(plain.findings.is_empty() && plain.people.is_none() && !plain.needs_screen);
+}
+
+#[test]
 fn watch_updates_replace_the_ledger_and_collapse_what_resolved_here() {
     let mut a = Approvals::default();
     a.apply(&ledger(vec![entry("p1", "pending", 1), entry("p2", "pending", 2)])).unwrap();
@@ -303,4 +327,29 @@ fn ages_read_like_the_mockup() {
     assert_eq!(age(0, 30_000), "just now");
     assert_eq!(age(0, 8 * 60_000), "8 min ago");
     assert_eq!(age(0, 3 * 3_600_000), "3 h ago");
+}
+
+#[test]
+fn a_check_reads_as_a_no_and_says_who_looks() {
+    let mut a = Approvals::default();
+    let check = |id: &str, follow_up: &str| {
+        let mut r = entry(id, "answered", 1);
+        r["answer"] = json!({"optionId":"no","at":2,"edited":false,"checkAt":2,"followUp":follow_up});
+        r
+    };
+    let mut phone = check("phone", "queued");
+    phone["answer"]["deviceName"] = json!("Dina's phone");
+    let mut offered = entry("offered", "pending", 3);
+    offered["canCheck"] = json!(true);
+    a.apply(&ledger(vec![check("q", "queued"), check("d", "delivered"), check("n", "not_delivered"), phone, offered, entry("old", "pending", 4)])).unwrap();
+    let line = |id: &str| a.get(id).unwrap().outcome("Leo", None);
+    assert_eq!((line("q"), line("d")), ("Not sent. Leo checks it.".to_owned(), "Not sent. Leo checks it.".to_owned()));
+    assert_eq!(line("phone"), "Not sent. Leo checks it · from Dina's phone");
+    let failure = |id: &str| a.failure(a.get(id).unwrap(), "Leo");
+    assert_eq!(failure("n").as_deref(), Some("Not sent. Leo couldn't be asked."));
+    assert!(failure("q").is_none() && failure("d").is_none());
+    assert!(a.get("n").unwrap().check_failed() && !a.get("q").unwrap().check_failed());
+    assert!(a.get("q").unwrap().is_follow_up_queued() && !a.get("d").unwrap().is_follow_up_queued());
+    // An older computer offers nothing.
+    assert!(a.get("offered").unwrap().can_check && !a.get("old").unwrap().can_check);
 }

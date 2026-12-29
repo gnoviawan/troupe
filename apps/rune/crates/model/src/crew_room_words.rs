@@ -226,9 +226,13 @@ pub fn asked_words(turn: &Turn) -> String {
 }
 
 /// What follows the time in a message's header: for whom it was written, or that this member
-/// leads. Detailed also names the other causes.
+/// leads. Detailed also names the other causes. A round of a job has no such cause: nobody was
+/// asked, and the job itself says which round it is.
 #[must_use]
 pub fn cause_words(turn: &Turn, leads: bool, detailed: bool) -> Option<String> {
+    if turn.work_id.is_some() {
+        return None;
+    }
     match turn.cause {
         Cause::Cap if leads => Some("leads".to_owned()),
         Cause::Cap => detailed.then(|| "after they stopped".to_owned()),

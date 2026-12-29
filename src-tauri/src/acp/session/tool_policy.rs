@@ -43,6 +43,8 @@ use agent_client_protocol::schema::v1::{
     SelectedPermissionOutcome, ToolCallUpdate, ToolKind,
 };
 
+use super::app_call;
+
 /// Claude's tool that starts a sub-agent.
 pub(crate) const SUBAGENT_TOOL: &str = "Agent";
 
@@ -119,6 +121,10 @@ pub(super) struct ToolPolicies {
     // ACP session-scoped identities; root policy ownership must not namespace calls.
     crew_calls: HashMap<String, HashMap<String, SeenCall>>,
     crew_order: VecDeque<(String, String)>,
+    /// The arguments of the newest calls in full, the newest last, for a
+    /// request that comes without them. In memory only, at most
+    /// [`MOST_ARGUMENTS`].
+    crew_arguments: VecDeque<CallArguments>,
     /// Orchestrated child sessions whose sub-agent profile allows every
     /// tool, keyed by the child's own session id, with the kind each of
     /// their tool calls reported.
@@ -136,6 +142,74 @@ struct SeenCall {
     name: Option<String>,
     title: Option<String>,
     guard: crate::crew::approvals::GuardContext,
+    had_arguments: bool,
+    /// An app's call that Codex's adapter reports like a command ([`app_call`]).
+    is_app_call: bool,
+}
+
+/// What a crew member's call is asked with.
+#[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub(crate) struct CrewArguments {
+    pub(crate) arguments: Option<serde_json::Value>,
+    /// The call had some, and the host does not have them any more. So nobody
+    /// can say what is in the request.
+    pub(crate) are_gone: bool,
+}
+
+struct CallArguments {
+    session: String,
+    call: String,
+    arguments: serde_json::Value,
+}
+
+/// Calls whose arguments are kept.
+const MOST_ARGUMENTS: usize = 16;
+/// Text in the arguments of a call that is kept.
+const MOST_ARGUMENT_TEXT: usize = 256 * 1024;
+/// The length to which each text of longer ones is cut, the first that is
+/// enough. Who gets it stands beside the long one, which is mostly a file.
+const CUT_TO: [usize; 4] = [64 * 1024, 16 * 1024, 4 * 1024, 1024];
+
+/// How much text `value` holds.
+fn text_in(value: &serde_json::Value) -> usize {
+    match value {
+        serde_json::Value::String(text) => text.len(),
+        serde_json::Value::Array(values) => values.iter().map(text_in).sum(),
+        serde_json::Value::Object(map) => {
+            map.iter().map(|(key, value)| key.len() + text_in(value)).sum()
+        }
+        _ => 1,
+    }
+}
+
+fn has_nothing(arguments: &serde_json::Value) -> bool {
+    arguments.is_null() || arguments.as_object().is_some_and(serde_json::Map::is_empty)
+}
+
+/// `raw` with so much text as is kept. `None` when it cannot be cut to that.
+fn fitting(raw: &serde_json::Value) -> Option<serde_json::Value> {
+    if text_in(raw) <= MOST_ARGUMENT_TEXT { return Some(raw.clone()); }
+    CUT_TO.iter().filter_map(|longest| cut_texts(raw, *longest)).find(|cut| text_in(cut) <= MOST_ARGUMENT_TEXT)
+}
+
+/// `value` with no text over `longest` bytes. `None` when one of these holds
+/// JSON: who gets it may stand in there, and half of it cannot be read.
+fn cut_texts(value: &serde_json::Value, longest: usize) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    Some(match value {
+        Value::String(text) if text.len() > longest => {
+            if text.trim_start().starts_with(['{', '[']) { return None; }
+            let end = (0..=longest).rev().find(|end| text.is_char_boundary(*end));
+            Value::String(text[..end.unwrap_or(0)].to_string())
+        }
+        Value::Array(values) => Value::Array(values.iter().map(|value| cut_texts(value, longest)).collect::<Option<_>>()?),
+        Value::Object(map) => {
+            let fields = map.iter().map(|(key, value)| Some((key.clone(), cut_texts(value, longest)?)));
+            Value::Object(fields.collect::<Option<_>>()?)
+        }
+        _ => value.clone(),
+    })
 }
 
 impl ToolPolicies {
@@ -242,6 +316,74 @@ impl ToolPolicies {
             let earlier = std::mem::replace(&mut seen.guard, crate::crew::approvals::GuardContext::from_raw(raw));
             seen.guard.keep(&earlier);
         }
+        // Some agents begin or end a call with empty ones.
+        if let Some(raw) = raw.filter(|raw| !has_nothing(raw)) {
+            seen.had_arguments = true;
+            self.keep_arguments(session, id, raw);
+        }
+    }
+
+    /// [`Self::note_crew_call`] for what an agent reported of a call, with the `meta` of the report.
+    /// An app's call reads the same whichever agent made it, see [`app_call`].
+    pub(super) fn note_crew_report(&mut self, session: &str, id: &str, meta: Option<&Meta>, kind: Option<ToolKind>, title: Option<&str>, raw: Option<&serde_json::Value>) {
+        if !app_call::is_marked(meta) && !self.is_app_call(session, id) {
+            self.note_crew_call(session, id, kind, claude_tool_name(meta), title, raw);
+            return;
+        }
+        let empty = serde_json::json!({});
+        let app = raw.and_then(app_call::read);
+        let name = app.as_ref().map(|(name, _)| name.as_str());
+        // The title is the adapter's own: the two names once more.
+        let arguments = app.as_ref().map(|(_, arguments)| arguments.unwrap_or(&empty)).or(raw);
+        self.note_crew_call(session, id, Some(ToolKind::Other), name, name.or(title), arguments);
+        self.mark_app_call(session, id);
+    }
+
+    /// Note what the request `call` asks for when its `meta` says that it is for an app's call and no
+    /// report was of that call. Nobody knows what that one holds, but it is no command.
+    pub(super) fn note_crew_question(&mut self, session: &str, meta: Option<&Meta>, call: &ToolCallUpdate) {
+        let id = call.tool_call_id.0.as_ref();
+        if !app_call::is_request(meta) || self.is_app_call(session, id) { return; }
+        self.note_crew_call(session, id, Some(ToolKind::Other), None, app_call::question(call), None);
+        if let Some(seen) = self.mark_app_call(session, id) { seen.had_arguments = true; }
+    }
+
+    /// The arguments that the request `call` has itself.
+    fn own_arguments<'a>(&self, session: &str, call: &'a ToolCallUpdate) -> Option<&'a serde_json::Value> {
+        let raw = call.fields.raw_input.as_ref()?;
+        if self.is_app_call(session, call.tool_call_id.0.as_ref()) { app_call::read(raw)?.1 } else { Some(raw) }
+    }
+
+    fn is_app_call(&self, session: &str, id: &str) -> bool {
+        self.crew_calls.get(session).and_then(|calls| calls.get(id)).is_some_and(|seen| seen.is_app_call)
+    }
+
+    fn mark_app_call(&mut self, session: &str, id: &str) -> Option<&mut SeenCall> {
+        let seen = self.crew_calls.get_mut(session)?.get_mut(id)?;
+        seen.is_app_call = true;
+        Some(seen)
+    }
+
+    /// An update has the arguments whole, not what is new in them.
+    fn keep_arguments(&mut self, session: &str, id: &str, raw: &serde_json::Value) {
+        self.crew_arguments.retain(|kept| kept.session != session || kept.call != id);
+        let Some(arguments) = fitting(raw) else { return };
+        if self.crew_arguments.len() >= MOST_ARGUMENTS { self.crew_arguments.pop_front(); }
+        self.crew_arguments.push_back(CallArguments { session: session.to_string(), call: id.to_string(), arguments });
+    }
+
+    /// What `call` is asked with: its own arguments, or those of the last
+    /// update when the request has none.
+    pub(super) fn crew_arguments(&self, session: &str, call: &ToolCallUpdate) -> CrewArguments {
+        let id = call.tool_call_id.0.as_ref();
+        let own = self.own_arguments(session, call).filter(|raw| !has_nothing(raw)).cloned();
+        let kept = || self.crew_arguments.iter().find(|kept| kept.session == session && kept.call == id);
+        let arguments = own.or_else(|| kept().map(|kept| kept.arguments.clone()));
+        let seen = self.crew_calls.get(session).and_then(|calls| calls.get(id));
+        CrewArguments {
+            are_gone: arguments.is_none() && seen.is_some_and(|seen| seen.had_arguments),
+            arguments,
+        }
     }
 
     /// The files an update of a call that [`Self::note_crew_call`] knows names.
@@ -274,12 +416,13 @@ impl ToolPolicies {
     pub(super) fn forget_crew(&mut self, session: &str) {
         self.crew_calls.remove(session);
         self.crew_order.retain(|(owner, _)| owner != session);
+        self.crew_arguments.retain(|kept| kept.session != session);
     }
 
     pub(super) fn details(&self, session: &str, call: &ToolCallUpdate) -> (Option<ToolKind>, Option<String>, Option<String>, crate::crew::approvals::GuardContext) {
         let seen = self.crew_calls.get(session).and_then(|calls| calls.get(call.tool_call_id.0.as_ref()));
         let earlier = seen.map(|s| &s.guard);
-        let guard = match &call.fields.raw_input {
+        let guard = match self.own_arguments(session, call) {
             Some(raw) => {
                 let mut guard = crate::crew::approvals::GuardContext::from_raw(Some(raw));
                 if let Some(earlier) = earlier { guard.keep(earlier); }
@@ -287,9 +430,11 @@ impl ToolPolicies {
             }
             None => earlier.cloned().unwrap_or_default(),
         };
-        (call.fields.kind.or_else(|| seen.and_then(|s| s.kind)),
+        // A request for an app's call says that it executes something, and may have a title of its own.
+        let is_sure = seen.is_none_or(|s| !s.is_app_call);
+        (call.fields.kind.filter(|_| is_sure).or_else(|| seen.and_then(|s| s.kind)),
          claude_tool_name(call.meta.as_ref()).filter(|name| !name.trim().is_empty()).map(str::to_string).or_else(|| seen.and_then(|s| s.name.clone())),
-         call.fields.title.as_ref().filter(|title| !title.trim().is_empty()).cloned().or_else(|| seen.and_then(|s| s.title.clone())), guard)
+         call.fields.title.as_ref().filter(|title| is_sure && !title.trim().is_empty()).cloned().or_else(|| seen.and_then(|s| s.title.clone())), guard)
     }
 
     /// `None` when the session has no allowlist. `root` is the session's

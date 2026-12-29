@@ -37,6 +37,13 @@ pub(crate) struct TalkUi {
     /// The first message there was when the ones before it were asked for last. An answer that
     /// brings none is no reason to ask again: the person comes back to the top for that.
     pub(super) older_than: Option<String>,
+    /// The chat the person wrote in just now: it goes to its end, where their message stands.
+    to_end: Option<String>,
+    pub(super) apps: super::app_notice::Looks,
+    pub(super) brains: super::ran_on::Brains,
+    /// The list that is open in the "+" menu of a box is the one of who can be asked, and not the
+    /// one of the skills.
+    pub(super) asks: bool,
     beat: f64,
 }
 
@@ -94,11 +101,28 @@ impl State {
         out
     }
 
+    /// The person wrote in `session`. A talk with a teammate goes to its end then, wherever they
+    /// were reading. Code's other chats stay where they are, as their React ones do.
+    pub(crate) fn wrote_in_chat(&mut self, session: &str) {
+        if self.crew_chat_member(session).is_some() {
+            self.crew_ui.talk.to_end = Some(session.to_owned());
+        }
+    }
+
+    /// Takes the talk that was written in to its end, at once.
+    pub(crate) fn crew_talk_end_tick(&mut self, tx: &mut rune::Tx) -> bool {
+        let Some(session) = self.crew_ui.talk.to_end.take() else { return false };
+        tx.scroll_to_bottom_instant(ui::chat::scroll_key(&session));
+        true
+    }
+
     /// Follows the talks on screen. The time is when to look again while somebody works.
     pub(crate) fn crew_talk_tick(&mut self, now: f64) -> (bool, Option<f64>) {
+        self.app_notice_tick();
         let shown = self.talks_on_screen();
         let near = self.crew_ui.talk.near_top.clone().filter(|chat| self.crew_member_for_chat(chat).is_some());
         let mut changed = near.is_some_and(|chat| self.read_older_in(&chat));
+        changed |= self.crew_brains_tick();
         let ui = &mut self.crew_ui.talk;
         ui.open.retain(|key, _| shown.iter().any(|talk| talk.key == *key));
         for talk in &shown {

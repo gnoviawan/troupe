@@ -255,13 +255,9 @@ impl State {
         match step {
             Step::Ai => self.onboarding_agents_opened(),
             Step::Meet => {}
-            // The registry is read with the link; ask again only if that read failed.
             Step::Apps => {
                 self.read_notification_permission(false);
-                let acp = &self.session.chat.acp;
-                if !acp.mcp_servers_loaded && !acp.mcp_read_pending {
-                    self.retry_about_abilities();
-                }
+                self.first_run_apps_opened();
                 // The phone row needs the administrator's policy. The desktop app reads it
                 // nowhere else before Settings opens.
                 if self.first_run.remote_policy.is_none() {
@@ -621,10 +617,10 @@ impl State {
         self.open_crew_page(CrewPage::Today);
     }
 
-    /// "Add apps": the apps page is in Settings, over Crew.
+    /// "Add apps" and "All apps": Crew's own Apps page, without a technical word.
     pub(crate) fn finish_crew_for_apps(&mut self) {
         self.finish_crew_first_run();
-        self.open_settings(Some(crate::settings_mcp::PAGE));
+        self.browse_crew_apps();
     }
 
     /// "Approve from my phone": the remote access setup, over Crew.

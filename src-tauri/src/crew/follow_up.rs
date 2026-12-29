@@ -12,6 +12,9 @@
 //! for a group, a routine or an idea, waits for the edit. A member that cannot
 //! ask first and a Stop end the edit at once; a member whose agent did not
 //! take the asking mode just now is told once and tried again.
+//!
+//! A member that is asked to look again (`super::requests::ToLookAgain`) gets
+//! that turn the same way.
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,8 +32,10 @@ use crate::acp::{AcpManager, SessionId};
 use crate::web::prompt_turn::{accept_prompt_turn, complete_prompt_turn, tell, tell_refused, PromptAdmission, PromptTurnError, PromptTurnRequest, TurnOrigin};
 use crate::web::WsRelaySink;
 
-/// Starts the id of the turn that hands the user's version over.
+/// Starts the id of the turn that hands the user's version over, or asks the
+/// member to look again: "crew-edit-<request>" and "crew-edit-<request>~<when>".
 pub(super) const EDIT_TURN: &str = "crew-edit-";
+const CHECK_MARK: char = '~';
 const RETRY: Duration = Duration::from_millis(250);
 /// Longest wait between two tries.
 const MAX_RETRY: Duration = Duration::from_secs(5);
@@ -42,13 +47,48 @@ const OPEN_RETRY: Duration = Duration::from_secs(5 * 60);
 /// The same when there was no free place for its agent.
 const PLACE_RETRY: Duration = Duration::from_secs(30);
 
+/// How the turn begins that hands the user's version over.
+pub(super) const EDIT_OPENS: &str = "Use this version instead of what you drafted:";
+
 pub fn edit_text(text: &str) -> String {
-    format!("Use this version instead of what you drafted:\n\n{text}")
+    format!("{EDIT_OPENS}\n\n{text}")
 }
 
-/// Send the edit that was just recorded for chat `session`.
+/// What the member is told, and what the chat shows of it.
+pub(super) struct FollowUpPrompt {
+    pub(super) told: String,
+    pub(super) shown: String,
+}
+
+impl FollowUpPrompt {
+    pub(super) fn of_edit(text: &str) -> Self {
+        let told = edit_text(text);
+        Self { shown: told.clone(), told }
+    }
+}
+
+fn turn_of(entry: &ApprovalRequest) -> String {
+    let id = &entry.request_id;
+    match entry.answer.as_ref().and_then(|answer| answer.check_at) {
+        Some(at) => format!("{EDIT_TURN}{id}{CHECK_MARK}{at}"),
+        None => format!("{EDIT_TURN}{id}"),
+    }
+}
+
+/// The request that the turn `turn` is about, for one of [`EDIT_TURN`].
+pub(super) fn request_of(turn: &str) -> Option<&str> {
+    let request = turn.strip_prefix(EDIT_TURN)?;
+    Some(request.split_once(CHECK_MARK).map_or(request, |(request, _)| request))
+}
+
+/// Whether `turn` asks the member to look again. Its words are the host's.
+pub(super) fn is_check(turn: &str) -> bool {
+    turn.strip_prefix(EDIT_TURN).is_some_and(|request| request.contains(CHECK_MARK))
+}
+
+/// Send the edit or check that was just recorded for chat `session`.
 pub fn queue_edit(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &Arc<CrewStore>, session: &str) {
-    log::info!("[crew-approvals] edited follow-up queued");
+    log::info!("[crew-approvals] follow-up queued");
     send_edits(acp, relay, store, session, &Handle::current());
 }
 
@@ -61,7 +101,7 @@ pub fn resume_queued(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &Ar
         if history.as_ref().is_some_and(|history| history.is_gone(&session)) {
             store.requests.chat_deleted(&session);
         } else {
-            log::info!("[crew-approvals] edited follow-up(s) wait for their chat after the restart");
+            log::info!("[crew-approvals] follow-up(s) wait for their chat after the restart");
             send_edits(acp, relay, store, &session, handle);
         }
     }
@@ -77,12 +117,12 @@ fn send_edits(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &Arc<CrewS
     if !store.requests.claim_edits(session) { return; }
     let (acp, relay, store, session) = (Arc::clone(acp), Arc::clone(relay), Arc::clone(store), session.to_string());
     handle.spawn(async move {
-        while let Some((entry, text)) = store.requests.next_edit(&session) {
-            let Some(outcome) = deliver(&acp, &relay, &store, &entry, &text).await else { continue };
+        while let Some((entry, prompt)) = store.requests.next_edit(&session) {
+            let Some(outcome) = deliver(&acp, &relay, &store, &entry, &prompt).await else { continue };
             if outcome == FollowUp::NotDelivered {
-                log::warn!("[crew-approvals] edited follow-up gave up; its chat did not take it");
+                log::warn!("[crew-approvals] follow-up gave up; its chat did not take it");
             }
-            store.requests.set_follow_up(&entry.request_id, outcome);
+            store.requests.set_follow_up(&entry, outcome);
         }
         chat_freed(&acp, &session);
     });
@@ -98,7 +138,7 @@ fn chat_freed(acp: &AcpManager, session: &str) {
 fn let_others_go(acp: &AcpManager, store: &CrewStore, session: &str, why: &str) {
     store.requests.edit_refused(session);
     chat_freed(acp, session);
-    log::warn!("[crew-approvals] edited follow-up refused ({why}); it is tried again");
+    log::warn!("[crew-approvals] follow-up refused ({why}); it is tried again");
 }
 
 /// Whether `session` is a chat that takes turns and that nobody opens by hand.
@@ -117,8 +157,8 @@ async fn open_for_an_edit(acp: &AcpManager, store: &CrewStore, chat: &SessionId)
 /// Hand the edit to its chat as soon as the chat can take a turn. `None` when
 /// the edit stopped being queued meanwhile. Nothing is decided before the
 /// edit's time is over, so a host that stops leaves it queued.
-async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewStore, entry: &ApprovalRequest, text: &str) -> Option<FollowUp> {
-    let blocks = vec![ContentBlock::Text(TextContent::new(edit_text(text)))];
+async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewStore, entry: &ApprovalRequest, prompt: &FollowUpPrompt) -> Option<FollowUp> {
+    let block = |text: &str| vec![ContentBlock::Text(TextContent::new(text.to_string()))];
     let session_id = SessionId(entry.session_id.clone());
     let deadline = entry.edit_deadline().unwrap_or(0);
     let mut refused = false;
@@ -130,7 +170,12 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
         let owner = crate::acp::chat_turn::live_owner(acp, &session_id).await;
         // Right before the edit goes out: meanwhile its chat may be deleted,
         // or its time over, as after the host slept.
-        if !store.requests.is_edit_queued(&entry.request_id) { return None; }
+        if !store.requests.is_still_queued(entry) { return None; }
+        // The chat of one who left goes on as a quick chat, and nobody there has
+        // this to look at.
+        if is_check(&turn_of(entry)) && store.was_let_go(&entry.session_id) {
+            return Some(FollowUp::NotDelivered);
+        }
         let left = deadline.saturating_sub(now_ms());
         if left == 0 { return Some(FollowUp::NotDelivered); }
         if owner.is_none() && open_at <= Instant::now() && is_opened_for_edits(store, &entry.session_id) {
@@ -157,8 +202,8 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
         if let Some(agent_id) = owner.filter(|_| !acp.is_host_moving(&entry.session_id)) {
             let request = PromptTurnRequest {
                 agent_id: agent_id.clone(), session_id: session_id.clone(),
-                content: blocks.clone(), record_content: blocks.clone(),
-                turn_id: Some(format!("{EDIT_TURN}{}", entry.request_id)), origin: TurnOrigin::User,
+                content: block(&prompt.told), record_content: block(&prompt.shown),
+                turn_id: Some(turn_of(entry)), origin: TurnOrigin::User,
             };
             match accept_prompt_turn(acp, relay, request).await {
                 Ok(PromptAdmission::Running(running)) => {
@@ -166,7 +211,7 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
                     let acp = Arc::clone(acp);
                     tokio::spawn(async move {
                         if complete_prompt_turn(&acp, running).await.is_err() {
-                            log::warn!("[crew-approvals] edited follow-up turn failed");
+                            log::warn!("[crew-approvals] follow-up turn failed");
                         }
                     });
                     return Some(FollowUp::Delivered);
@@ -194,7 +239,7 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
                     | PromptTurnError::Ended(_)),
                 ) => {
                     tell_refused(acp, &agent_id, &session_id, &error);
-                    log::warn!("[crew-approvals] edited follow-up is not sent ({})", error.kind());
+                    log::warn!("[crew-approvals] follow-up is not sent ({})", error.kind());
                     return Some(FollowUp::NotDelivered);
                 }
                 Err(error) if crate::acp::chat_turn::is_busy(&error) => {}

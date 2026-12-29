@@ -239,6 +239,14 @@ impl WakeRegistry {
         mailbox.keep(|notice| notice.question_id().is_none_or(|id| id != question_id));
     }
 
+    /// Drop what waits for `root` and `is_its` names. A run among it does not
+    /// report the same end again.
+    pub(crate) fn drop_notices(&self, root: &str, is_its: impl Fn(&WakeNotice) -> bool) {
+        if let Some(mailbox) = self.mailboxes.lock().get_mut(root) {
+            mailbox.keep(|notice| !is_its(notice));
+        }
+    }
+
     /// Claim the `Idle -> Starting` transition for `root` if notices are
     /// pending and the consecutive-wake guard allows another wake.
     pub(crate) fn begin_delivery(&self, root: &str) -> bool {

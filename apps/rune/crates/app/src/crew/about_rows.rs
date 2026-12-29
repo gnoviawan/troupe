@@ -6,7 +6,7 @@ use theme::Tokens;
 use theme::icons as i;
 use ui::settings::{self, Heading, Layout};
 use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant};
+use ui::{Button, ButtonSize, ButtonVariant, SwitchSize};
 
 use super::super::form_rows::{FADE, pressed};
 use crate::State;
@@ -45,6 +45,11 @@ pub(super) fn shell(key: impl Into<String>, phone: bool) -> El {
         .items_center()
 }
 
+/// A row's switch: small beside a pointer's words, and a finger's on a phone.
+pub(super) fn switch_size(phone: bool) -> SwitchSize {
+    if phone { SwitchSize::Default } else { SwitchSize::Sm }
+}
+
 /// A row's title, on one line.
 pub(super) fn title(t: &Tokens, words: &str, phone: bool) -> El {
     text(words.to_owned())
@@ -80,7 +85,7 @@ pub(super) fn says(t: &Tokens, key: impl Into<String>, words: &str, phone: bool)
 }
 
 /// A row that leads somewhere: a mark at its end, and the whole of it presses.
-pub(super) fn leads(t: &'static Tokens, out: El, label: &str, locked: bool, press: impl Fn(&mut State) + 'static) -> El {
+pub(in crate::crew) fn leads(t: &'static Tokens, out: El, label: &str, locked: bool, press: impl Fn(&mut State) + 'static) -> El {
     let c = &t.colors;
     let out = out
         .role("button")

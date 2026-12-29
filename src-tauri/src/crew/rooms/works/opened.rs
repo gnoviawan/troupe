@@ -138,9 +138,8 @@ fn numbers(text: &str) -> impl Iterator<Item = u64> {
     addresses(text).into_iter().map(|address| number(&address))
 }
 
-/// The tools of the host's own server answer with what AIs wrote, a proof of
-/// the member too. Only its browser shows pages.
-fn repeats(tool: &Value, kind: &str) -> bool {
+/// What `tool` is called, in all the places where an agent may say it.
+pub(in crate::crew) fn names_of<'a>(tool: &'a Value, kind: &str) -> Vec<&'a str> {
     let input = &tool["rawInput"];
     let names = [
         // The title of a page that is opened is no name.
@@ -150,7 +149,13 @@ fn repeats(tool: &Value, kind: &str) -> bool {
         input["server"].as_str(),
         input["tool"].as_str(),
     ];
-    let names: Vec<&str> = names.into_iter().flatten().collect();
+    names.into_iter().flatten().collect()
+}
+
+/// The tools of the host's own server answer with what AIs wrote, a proof of
+/// the member too. Only its browser shows pages.
+pub(in crate::crew) fn repeats(tool: &Value, kind: &str) -> bool {
+    let names = names_of(tool, kind);
     let has = |words: &[&str]| {
         let mut names = names.iter().map(|name| name.to_lowercase());
         names.any(|name| words.iter().any(|word| name.contains(word)))

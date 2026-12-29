@@ -160,7 +160,7 @@ impl State {
     fn rejected_agent_id(&self, host: &Host) -> Option<String> {
         match host {
             Host::Chat(id) => self.armed_config(id).or_else(|| self.chat_config_id(id)),
-            Host::Launcher(_) | Host::Group(_) => self.shown_agent_id(host),
+            Host::Launcher(_) | Host::Group(_) | Host::Today => self.shown_agent_id(host),
         }
     }
 
@@ -184,7 +184,7 @@ impl State {
                         .unwrap_or_default(),
                 }
             }
-            Host::Group(_) => Vec::new(),
+            Host::Group(_) | Host::Today => Vec::new(),
             Host::Launcher(_) => {
                 let cwd = self.selector_cwd(host);
                 self.known_options(config_id, &cwd).0

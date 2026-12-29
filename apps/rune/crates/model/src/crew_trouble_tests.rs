@@ -22,6 +22,11 @@ fn a_teammate_who_is_not_signed_in_is_told_from_one_who_failed() {
 }
 
 #[test]
+fn an_ai_that_is_signed_in_again_is_not_told_to_be_signed_out() {
+    assert_eq!(trouble(SIGNED_IN_AGAIN, None, None), Some(Trouble::SignedInAgain));
+}
+
+#[test]
 fn a_model_that_is_gone_is_told_apart() {
     let gone = [
         "The model `gpt-9` does not exist or you do not have access to it.",
@@ -80,4 +85,48 @@ fn anything_else_may_work_at_the_next_try() {
     for raw in other {
         assert_eq!(trouble(raw, None, None), None, "{raw}");
     }
+}
+
+/// The texts that the host's code and its tests hold for a plan that is used up.
+#[test]
+fn a_plan_that_is_used_up_is_told_apart() {
+    let used_up = [
+        "Internal error: You've hit your session limit · resets 8:20pm",
+        "Internal error: You've hit your 5-hour limit · resets 4am (Europe/Berlin)",
+        "session limit reached",
+        "The provider's session limit was reached. Wait for it to reset, then try again.",
+        "Internal error: usage limit",
+        "You have reached your usage limit for this period",
+        "You exceeded your current quota, please check your plan",
+        "You've hit your usage limit",
+        "Codex reached its usage limit",
+        "Antigravity reached its usage limit",
+        "Usage Limit Reached\n\nYou have reached your current quota for this period.",
+    ];
+    for raw in used_up {
+        assert_eq!(trouble(raw, None, None), Some(Trouble::Limit), "{raw}");
+    }
+    let data = [
+        json!({"errorKind": "quota_exhausted"}),
+        json!({"errorKind": "rate_limited"}),
+        json!({"codexErrorInfo": "usageLimitExceeded"}),
+        json!({"codexErrorInfo": "rateLimitExceeded"}),
+        json!({"error": {"title": "You've hit your usage limit"}}),
+    ];
+    for data in data {
+        let got = trouble("Internal error", Some(-32603.0), Some(&data));
+        assert_eq!(got, Some(Trouble::Limit), "{data}");
+    }
+}
+
+/// The host's sentence about a usage limit also stands before a failure that is about speed or
+/// money, with the AI's own words after it.
+#[test]
+fn the_hosts_sentence_alone_does_not_prove_a_limit() {
+    let own = |own: &str| describe_provider_failure(Some("provider_quota_exceeded"), own).expect("a known code");
+    for words in ["", "429 Too many requests", "insufficient credit"] {
+        assert_eq!(trouble(&own(words), None, None), None, "{words}");
+    }
+    let raw = own("Internal error: usage limit");
+    assert_eq!(trouble(&raw, None, None), Some(Trouble::Limit));
 }
