@@ -220,6 +220,29 @@ fn a_page_says_where_each_answer_stands() {
     assert_eq!(revs, [Some(said)]);
 }
 
+/// Also those in the chat that the member had with another AI.
+#[test]
+fn the_rounds_of_a_job_are_unread_once_it_stops() {
+    let room = Room::new();
+    let change = |sql: &str| {
+        room.store.db.lock().execute(sql, []).unwrap();
+    };
+    change(
+        "INSERT INTO work (id, rev, chat_id, group_id, state, work_json)
+         VALUES ('job', 1, 'ana-launch', 'launch', 'working', '{}')",
+    );
+    let said = room.answered();
+    assert!(!room.is_unread());
+    change("UPDATE work SET state = 'waiting'");
+    assert!(!room.is_unread());
+    change("UPDATE entry SET work_id = 'job' WHERE kind = 'turn'");
+    change("UPDATE work SET chat_id = 'ana-on-another-ai'");
+    assert!(!room.is_unread());
+    change("UPDATE work SET state = 'halted'");
+    assert!(room.is_unread());
+    assert_eq!(room.mark().said_rev, said);
+}
+
 #[test]
 fn a_group_deleted_and_made_again_with_its_id_begins_anew() {
     let room = Room::new();

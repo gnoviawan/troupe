@@ -150,7 +150,7 @@ pub fn decide(work: &Work, how: TurnEnd, now: u64) -> Step {
     if counts.since_new >= MAX_STUCK {
         return Step::Halt(CrewWorkWhy::Stuck);
     }
-    if work.rounds >= work.rounds_max || work.worked(now) >= work.worked_max_ms {
+    if work.is_used_up(now) {
         return Step::Halt(CrewWorkWhy::Limit);
     }
     if work.wish == Some(Wish::Wait) {

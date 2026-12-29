@@ -57,8 +57,8 @@ impl<'a> Spot<'a> {
 
 /// The turn of this group that a job knows as `turn`, once it is read.
 fn turn_in<'a>(room: &'a GroupRoom, work: &CrewWork, turn: &str) -> Option<&'a Turn> {
-    let chat = Some(work.chat_id.as_str());
-    room.room.turns().find(|t| t.chat_id.as_deref() == chat && t.chat_turn_id.as_deref() == Some(turn))
+    let is_there = |t: &&Turn| t.chat_id.as_deref().is_some_and(|chat| works::is_in(work, chat));
+    room.room.turns().find(|t| is_there(t) && t.chat_turn_id.as_deref() == Some(turn))
 }
 
 /// The answer a job began with, among the turns of its group that are here.

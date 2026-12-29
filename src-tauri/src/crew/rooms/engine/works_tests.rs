@@ -6,6 +6,7 @@ use troupe_protocol::ws::{
 };
 
 use super::*;
+use crate::acp::work_turn::WorkTurn;
 use crate::crew::rooms::works::tests::{by_words, told};
 use crate::crew::rooms::works::{Press, TurnBy, Wish, Work, WorkError};
 
@@ -77,6 +78,20 @@ impl Host {
 
     fn press(&self, job: &Work, answer: CrewWorkAnswer) -> Work {
         self.engine.answer_work(&press(job, answer)).unwrap()
+    }
+
+    /// `turn` is the last that may hand off, and asks ben.
+    fn reaches_limit(&self, mut turn: Turn) {
+        turn.hop = 3;
+        let ask = Ask {
+            target: target(&self.crew.state(), "ben").unwrap(),
+            title: TITLE,
+            message: "Please",
+            chat_turn: "crew-1",
+            barred: None,
+        };
+        let refused = self.engine.store.hand_off(&turn, ask, 3, now()).unwrap();
+        assert_eq!(refused.refused, Some(Refused::HopCap));
     }
 
     /// A person stops what the member's own chat runs.
@@ -232,6 +247,79 @@ async fn a_stop_ends_the_round_that_runs_and_the_one_that_waits() {
     assert_eq!(ana.lock().len(), 3, "its round never began");
 }
 
+/// The user wrote "stop" into it, and reads the answer to that.
+#[tokio::test]
+async fn a_stop_in_words_lets_the_round_finish_its_reply() {
+    let host = host(&["ana", "ben"], None);
+    host.let_ask("ana", &["ben"]);
+    let (turns, mut ends) = holds(2);
+    let ana = host.agent("ana", turns);
+    let (work, _release, _) = hold();
+    host.agent("ben", vec![work]);
+    host.begins_job("ana", &mut ends).await;
+    let round = host.in_round("ana", 1).await;
+    let asked = host.asked("ana", "ben");
+    host.runs(&asked).await;
+    host.reports(&chat_of("ana"), by_words(), 1, Wish::UserStopped);
+    assert_eq!(host.job("ana").why, Some(CrewWorkWhy::Stopped));
+    assert_eq!(host.ended(&asked.id).await.state, TurnState::Stopped);
+    assert_eq!(host.turn(&round.id).state, TurnState::Running);
+    release(&mut ends);
+    assert_eq!(host.ended(&round.id).await.state, TurnState::Done);
+    host.quiet().await;
+    assert_eq!(ana.lock().len(), 2, "nobody is told of ben's");
+}
+
+/// Its report begins a turn that goes on with the round, and ends well.
+#[tokio::test]
+async fn a_stop_in_the_chat_counts_while_a_sub_agent_still_works() {
+    let host = host(&["ana"], Some("ana"));
+    let (turns, mut ends) = holds(3);
+    let ana = host.agent("ana", turns);
+    host.begins_job("ana", &mut ends).await;
+    let round = host.in_round("ana", 1).await;
+    let chat = chat_of("ana");
+    let helper = Arc::new(WorkTurn::new(round.chat_turn_id));
+    host.engine.sink.helper_works(&chat, &helper);
+    let stop = host
+        .acp
+        .cancel_prompt(&agent_of("ana"), SessionId(chat.clone()));
+    stop.await.unwrap();
+    host.wait("the chat", || host.is_free("ana")).await;
+    drop(ends.pop_front());
+
+    host.goes_on_in(&chat, "ana", "subagent-wake-1").await;
+    drop(helper);
+    release(&mut ends);
+    let is_over = |job: &Work| job.state == CrewWorkState::Ended;
+    let job = host.until_job("ana", "the stop", is_over).await;
+    assert_eq!(job.why, Some(CrewWorkWhy::Stopped));
+    host.quiet().await;
+    assert_eq!(ana.lock().len(), 3, "no round follows");
+}
+
+#[tokio::test]
+async fn the_time_of_a_sub_agent_after_a_round_does_not_count() {
+    let host = host(&["ana"], Some("ana"));
+    let (turns, mut ends) = holds(3);
+    host.agent("ana", turns);
+    host.begins_job("ana", &mut ends).await;
+    let round = host.in_round("ana", 1).await;
+    host.until_job("ana", "the round", is_in(CrewWorkPhase::Round))
+        .await;
+    let chat = chat_of("ana");
+    let helper = Arc::new(WorkTurn::new(round.chat_turn_id));
+    host.engine.sink.helper_works(&chat, &helper);
+    release(&mut ends);
+    let rests = |job: &Work| job.phase.is_none() && job.working_since.is_none();
+    let job = host.until_job("ana", "the end of the reply", rests).await;
+    assert_eq!((job.state, job.rounds), (CrewWorkState::Working, 1));
+    assert!(job.open_round.is_some(), "the round is not over");
+    drop(helper);
+    host.engine.wake();
+    host.in_round("ana", 2).await;
+}
+
 #[tokio::test]
 async fn what_a_round_hands_off_comes_back_as_the_next_round() {
     let host = host(&["ana", "ben"], None);
@@ -315,17 +403,7 @@ async fn at_the_hand_off_limit_it_stands_still_until_they_may_go_on() {
     turns.push(last);
     host.agent("ana", turns);
     host.begins_job("ana", &mut ends).await;
-    let mut deep = host.in_round("ana", 1).await;
-    deep.hop = 3;
-    let ask = Ask {
-        target: target(&host.crew.state(), "ben").unwrap(),
-        title: TITLE,
-        message: "Please",
-        chat_turn: "crew-1",
-        barred: None,
-    };
-    let refused = host.engine.store.hand_off(&deep, ask, 3, now()).unwrap();
-    assert_eq!(refused.refused, Some(Refused::HopCap));
+    host.reaches_limit(host.in_round("ana", 1).await);
     release(&mut ends);
     let halted = |job: &Work| job.why == Some(CrewWorkWhy::HandOffs);
     host.until_job("ana", "the limit", halted).await;
@@ -342,6 +420,27 @@ async fn at_the_hand_off_limit_it_stands_still_until_they_may_go_on() {
     let round = host.in_round("ana", 2).await;
     assert_eq!(host.turn(&more.id).state, TurnState::Done);
     assert!(more.seq < round.seq, "what the person allowed goes first");
+}
+
+/// After a stop nobody tells of the limit, so the card is the only place where
+/// a person can allow more.
+#[tokio::test]
+async fn a_job_stopped_at_the_hand_off_limit_can_go_on() {
+    let host = host(&["ana", "ben"], None);
+    let (turns, mut ends) = holds(3);
+    host.agent("ana", turns);
+    host.begins_job("ana", &mut ends).await;
+    let round = host.in_round("ana", 1).await;
+    let id = round.id.clone();
+    host.reaches_limit(round);
+    host.press(&host.job("ana"), CrewWorkAnswer::Stop);
+    host.ended(&id).await;
+    host.wait("the chat", || host.is_free("ana")).await;
+    drop(ends.pop_front());
+
+    host.press(&host.job("ana"), CrewWorkAnswer::GoOn);
+    host.in_round("ana", 2).await;
+    assert_eq!(host.job("ana").why, None);
 }
 
 /// The transcript stops to wait for a turn after two hours. A round that asked
@@ -374,6 +473,49 @@ async fn a_round_waits_as_long_as_the_person_needs() {
         .await;
     release(&mut ends);
     host.in_round("ana", 2).await;
+}
+
+#[tokio::test]
+async fn a_job_that_begins_in_a_routines_turn_goes_on() {
+    let host = host(&["ana"], Some("ana"));
+    let (turns, mut ends) = holds(2);
+    host.agent("ana", turns);
+    let chat = chat_of("ana");
+    host.goes_on_in(&chat, "ana", "routine-1").await;
+    // The user wrote into it.
+    host.reports(&chat, by_words(), 1, Wish::GoOn);
+    release(&mut ends);
+    host.in_round("ana", 1).await;
+}
+
+/// With another AI a member gets a new chat for each group.
+#[tokio::test]
+async fn a_job_in_a_group_goes_on_in_the_new_chat_of_its_member() {
+    let host = host(&["ana"], Some("ana"));
+    let (turns, mut ends) = holds(3);
+    let (old, new) = (group_chat_of("ana"), "ana-on-another-ai");
+    let chats = vec![chat_of("ana"), old.clone(), new.to_string()];
+    let acp = &host.acp;
+    let ana = acp.install_scripted_agent_with_chats(agent_of("ana"), chats, turns);
+    let first = host.send("All three, please", &[]).remove(0);
+    host.runs(&first).await;
+    host.reports(&old, by_words(), 1, Wish::GoOn);
+    release(&mut ends);
+    host.in_round("ana", 1).await;
+    host.set_paused("ana", true);
+    host.reports(&old, TurnBy::Round, 2, Wish::GoOn);
+    release(&mut ends);
+
+    host.crew.chat_in_group("ana", GROUP, new);
+    host.set_paused("ana", false);
+    let round = host.in_round("ana", 2).await;
+    host.reports(new, TurnBy::Round, 2, Wish::GoOn);
+    let job = host.job("ana");
+    assert_eq!((job.state, job.why), (CrewWorkState::Working, None));
+    assert_eq!(job.chat_id, new);
+    assert_eq!(times(&ana, "Round 2 of 10. Done 2 of 3."), 1);
+    host.press(&host.job("ana"), CrewWorkAnswer::Stop);
+    assert_eq!(host.ended(&round.id).await.state, TurnState::Stopped);
 }
 
 /// The member began it alone, so it asks for everything. That a person lets it

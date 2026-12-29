@@ -244,6 +244,10 @@ impl RoomsEngine {
         &self.crew
     }
 
+    pub(super) fn sink(&self) -> &RoomsSink {
+        &self.sink
+    }
+
     pub(super) fn relay(&self) -> &WsRelaySink {
         &self.relay
     }

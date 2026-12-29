@@ -200,6 +200,11 @@ impl Work {
         self.worked_ms.saturating_add(running.unwrap_or(0))
     }
 
+    /// Whether it had all the rounds or all the time that the person allowed.
+    fn is_used_up(&self, now: u64) -> bool {
+        self.rounds >= self.rounds_max || self.worked(now) >= self.worked_max_ms
+    }
+
     /// The presses it takes now. The card shows these and the host takes no
     /// other.
     #[must_use]
@@ -274,15 +279,15 @@ impl Work {
     }
 
     /// Whether the job hears of the end of the work `root` of its chat, and says
-    /// what follows. `is_by_person` as in [`RoomsEngine::work_turn_over`].
-    ///
-    /// [`RoomsEngine::work_turn_over`]: super::RoomsEngine::work_turn_over
+    /// what follows. `is_by_person` says that a message of a person began it.
+    /// What the member told of the job in it is of that turn, whoever began it.
     #[must_use]
     pub fn hears_of(&self, root: &str, is_by_person: bool) -> bool {
         let is_its = |turn: &Option<String>| turn.as_deref() == Some(root);
+        let is_told = is_by_person || self.wish.is_some();
         is_its(&self.open_round)
             || (self.is_running() && self.open_round.is_none() && is_its(&self.ended_turn))
-            || (is_by_person && (self.is_running() || self.is_asking()))
+            || (is_told && (self.is_running() || self.is_asking()))
     }
 
     /// A turn of the chat ended as `how`: what [`decide`] says happens. Answers
@@ -353,6 +358,17 @@ impl Work {
         self.counts = Counts::default();
         self.said = None;
         self.ended_at = None;
+    }
+
+    /// The members may hand off again, and nothing else: the rounds and the time
+    /// are as they were.
+    fn may_hand_off(&mut self, now: u64) {
+        if self.is_used_up(now) {
+            self.rest(CrewWorkState::Halted, Some(CrewWorkWhy::Limit), now);
+        } else {
+            self.rest(CrewWorkState::Working, None, now);
+        }
+        self.said = None;
     }
 
     /// The person does not want to wait for `next_at`.

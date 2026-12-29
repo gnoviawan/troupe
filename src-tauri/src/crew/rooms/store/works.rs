@@ -8,7 +8,9 @@ use super::hand_offs::hops_after;
 use super::{
     insert_turn, next_rev, parse, prune, read_turn, read_turn_row, wire_name, Result, RoomStore,
 };
-use crate::crew::rooms::model::{chat_turn_id, NewTurn, Target, Turn, TurnState};
+use crate::crew::rooms::model::{
+    chat_turn_id, NewTurn, Target, Turn, TurnState, REQUEST_HAND_OFFS,
+};
 use crate::crew::rooms::works::Work;
 
 /// Jobs that are over and that the store keeps, and how many of them a client
@@ -174,6 +176,19 @@ impl RoomStore {
             .optional()
     }
 
+    /// Lets `request` go on past its hand-off limit when nobody is told of that,
+    /// so no turn of it can be continued: `more` in a row, and as many in all as
+    /// at the start. Answers whether there was such a limit.
+    pub fn lift_untold_cap(&self, request: &str, more: u32) -> Result<bool> {
+        let lifted = self.db.lock().execute(
+            "UPDATE request SET hop_cap = hop_cap + ?2, hand_off_cap = hand_off_cap + ?3,
+                 capped = NULL, cap_turn = NULL
+             WHERE id = ?1 AND capped IS NOT NULL AND cap_turn = ''",
+            params![request, more, REQUEST_HAND_OFFS],
+        )?;
+        Ok(lifted > 0)
+    }
+
     /// `group` is gone. Answers the jobs that went with it.
     pub fn forget_works(&self, group: &str) -> Result<Vec<String>> {
         let db = self.db.lock();
@@ -213,7 +228,8 @@ pub(super) fn next_round_of(db: &Connection, turn: &Turn) -> Result<Option<Work>
     let is_its = |work: &Work| {
         turn.work_id.as_ref() == Some(&work.id) || turn.chat_turn_id.as_ref() == Some(&work.turn_id)
     };
-    let works = read_all(db, "state <> 'ended' AND chat_id = ?1", &turn.chat_id)?;
+    // Not by the chat: a group's may be a new one since.
+    let works = read_all(db, "state <> 'ended' AND group_id IS ?1", &turn.group_id)?;
     Ok(works
         .into_iter()
         .find(|work| is_between_rounds(work) && is_its(work)))
@@ -240,8 +256,8 @@ fn save(tx: &Transaction<'_>, work: &mut Work) -> Result<()> {
     tx.execute(
         "INSERT INTO work (id, rev, chat_id, group_id, state, work_json)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT (id) DO UPDATE SET rev = excluded.rev, state = excluded.state,
-             work_json = excluded.work_json",
+         ON CONFLICT (id) DO UPDATE SET rev = excluded.rev, chat_id = excluded.chat_id,
+             state = excluded.state, work_json = excluded.work_json",
         params![
             work.id,
             rev,

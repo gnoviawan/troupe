@@ -16,6 +16,7 @@ use std::time::Duration;
 use troupe_protocol::ws::{CrewWorkPhase, CrewWorkState, CrewWorkWhy};
 
 use super::deliver::STILL_WORKING;
+use super::hand_offs::{group_of, hop_cap};
 use super::works_after::{begins_at, LIMIT_IS_TOLD};
 use super::{log_turn, now, target, RoomsEngine, Scope, ROUND};
 use crate::crew::post::is_paused;
@@ -77,8 +78,12 @@ impl RoomsEngine {
         let Some(work) = works.find(|work| work.is_running() || work.is_asking()) else {
             return Ok(Some(false));
         };
-        // What a sub-agent reports belongs to the same turn.
-        if self.sink.open_root(chat).as_ref() == Some(root) || has_helpers(self, chat) {
+        // What a sub-agent reports belongs to the same turn. A stop does not wait
+        // for that: the person means the job.
+        let is_stop =
+            ended.how == How::Cancelled && (work.last_turn() == root || work.turn_id == *root);
+        let is_open = self.sink.open_root(chat).as_ref() == Some(root) || has_helpers(self, chat);
+        if is_open && !is_stop {
             return Ok(None);
         }
         let mut is_round = work.open_round.as_ref() == Some(root);
@@ -101,7 +106,10 @@ impl RoomsEngine {
             self.work_goes_on(&work.id, root)?;
             is_round = work.last_turn() == root;
         }
-        if !is_round && !ended.by_person {
+        // A person may have written into a turn that the host began, a routine's
+        // for example. What the member then told of the job is of that turn.
+        let is_told = ended.by_person || work.wish.is_some();
+        if !is_round && !is_told {
             return Ok(Some(false));
         }
         let row = self.turn_of(chat, root)?;
@@ -109,7 +117,7 @@ impl RoomsEngine {
         let Some(how) = self.with_its_limit(ended, how) else {
             return Ok(None);
         };
-        let heard = self.work_turn_over(chat, root, ended.by_person, how)?;
+        let heard = self.work_turn_over(chat, root, is_told, how)?;
         Ok(Some(heard.is_some()))
     }
 
@@ -236,7 +244,12 @@ impl RoomsEngine {
                     (!is_paused(crew, &work.member_id)).then_some(CrewWorkPhase::FreePlace)
                 }
                 Some(TurnState::Running) => None,
-                _ if self.sink.has_unheard(chat) => return Ok(()),
+                // Only a sub-agent still works on it, which is not the time that
+                // the person allowed.
+                _ if self.sink.has_unheard(chat) => {
+                    let asks = self.relay.waits_for_user(chat);
+                    asks.then_some(CrewWorkPhase::NeedsYou)
+                }
                 _ => {
                     let how = self.how_it_ended(None, row.as_ref())?;
                     self.work_turn_over(chat, round, false, how)?;
@@ -366,13 +379,41 @@ impl RoomsEngine {
     }
 
     /// A person stopped `work`: its round stops, and what it handed to others.
-    /// The turn that told of it is left alone while it runs.
-    pub(in crate::crew::rooms) fn stop_rounds(&self, work: &Work) -> rusqlite::Result<()> {
+    /// The turn that told of it is left alone while it runs, and so is the round
+    /// `from` in which the member heard of the stop: it answers that.
+    pub(in crate::crew::rooms) fn stop_rounds(
+        &self,
+        work: &Work,
+        from: Option<&str>,
+    ) -> rusqlite::Result<()> {
         let Some(last) = self.turn_of(&work.chat_id, work.last_turn())? else {
             return Ok(());
         };
+        if last.work_id.is_some() && from == Some(work.last_turn()) {
+            self.store.forget(Scope::Turn(&last.id))?;
+            for turn in self.store.open_turns(Scope::Turn(&last.id))? {
+                if turn.from_turn_id.as_ref() == Some(&last.id) {
+                    self.stop(Scope::Turn(&turn.id))?;
+                }
+            }
+            return Ok(());
+        }
         if last.work_id.is_some() || last.state != TurnState::Running {
             self.stop(Scope::Turn(&last.id))?;
+        }
+        Ok(())
+    }
+
+    /// A person lets `work` go on, also past a hand-off limit that a stop left
+    /// untold: there is no other place to allow more.
+    pub(in crate::crew::rooms) fn lets_hand_off(&self, work: &Work) -> Result<(), WorkError> {
+        let Some(last) = self.turn_of(&work.chat_id, work.last_turn())? else {
+            return Ok(());
+        };
+        let more = hop_cap(group_of(&self.crew.state(), &last)?);
+        if self.store.lift_untold_cap(&last.request_id, more)? {
+            // The queue may have looked in between.
+            self.jobs_may_hand_off(&last.request_id)?;
         }
         Ok(())
     }

@@ -68,6 +68,16 @@ fn a_job_stands_under_its_own_answer_only() {
     assert_eq!(works.under("crew-raka", "u1").count(), 0);
 }
 
+/// The teammate got another AI after the first round, and with it another chat for the group.
+#[test]
+fn a_job_of_a_group_keeps_its_turns_when_its_chat_is_a_new_one() {
+    let works = list(&[work(json!({"chatId": "new", "groupId": "shop", "state": "working", "roundTurns": ["r1", "r2"]}))]);
+    assert_eq!(works.under("old", "u1").count(), 1);
+    assert!(works.of_turn("old", "r1").is_some() && works.of_turn("new", "r2").is_some());
+    assert_eq!(works.turns_of(&works.all()[0]).count(), 3);
+    assert!(works.running_in("old").is_none());
+}
+
 #[test]
 fn an_offer_says_how_far_it_is_when_that_can_be_counted() {
     assert_eq!(says(json!({})), "Not done yet, 2 of 5. Bima can keep going until it is done.");

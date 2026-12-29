@@ -216,7 +216,8 @@ impl RoomsEngine {
         match root.filter(|root| work.hears_of(root, is_by_person)) {
             // Some agents hold the turn open until then.
             Some(root) => {
-                self.work_turn_over(chat, &root, is_by_person, limit)?;
+                let is_told = is_by_person || work.wish.is_some();
+                self.work_turn_over(chat, &root, is_told, limit)?;
                 Ok(())
             }
             None => self.work_hears(&work.id, limit),

@@ -77,16 +77,16 @@ impl Works {
         self.works.iter().find(|work| work.id == id)
     }
 
-    /// The jobs whose card stands under the answer of the turn `turn` of `chat`.
+    /// The jobs whose card stands under the answer of the turn `turn` of `chat`. See [`is_in`].
     pub fn under<'a>(&'a self, chat: &'a str, turn: &'a str) -> impl Iterator<Item = &'a CrewWork> {
-        self.works.iter().filter(move |work| work.chat_id == chat && work.turn_id == turn)
+        self.works.iter().filter(move |work| is_in(work, chat) && work.turn_id == turn)
     }
 
     /// The job that the turn `turn` of `chat` worked for: as one of its rounds, else as the answer it
     /// began with. Each turn has one at most, so what it handed on stands in one card.
     #[must_use]
     pub fn of_turn(&self, chat: &str, turn: &str) -> Option<&CrewWork> {
-        let find = |is: &dyn Fn(&CrewWork) -> bool| self.works.iter().rev().find(|work| work.chat_id == chat && !is_line(work) && is(work));
+        let find = |is: &dyn Fn(&CrewWork) -> bool| self.works.iter().rev().find(|work| is_in(work, chat) && !is_line(work) && is(work));
         find(&|work| work.round_turns.iter().any(|round| round == turn)).or_else(|| find(&|work| work.turn_id == turn))
     }
 
@@ -102,6 +102,13 @@ impl Works {
     pub fn running_in(&self, chat: &str) -> Option<&CrewWork> {
         self.works.iter().find(|work| work.chat_id == chat && goes_on(work))
     }
+}
+
+/// Whether turns of `chat` can be of `work`. In a group its chat is a new one once the teammate got
+/// another AI, and the turns before that are in the old one. Each turn there has an id of its own.
+#[must_use]
+pub fn is_in(work: &CrewWork, chat: &str) -> bool {
+    work.chat_id == chat || work.group_id.is_some()
 }
 
 /// Whether a job needs no press to go on.

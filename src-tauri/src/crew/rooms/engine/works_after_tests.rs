@@ -7,6 +7,7 @@ use std::path::Path;
 use super::*;
 use crate::crew::requests::ApprovalRequest;
 use crate::crew::rooms::works::tests::{part, seen};
+use crate::crew::rooms::works::TurnEnd;
 use crate::web::push::events::{register, Event, Kind, Listener};
 
 /// What a person's devices are sent of one host. Other tests push too.
@@ -543,4 +544,30 @@ async fn a_limit_nobody_knows_the_end_of_asks_and_the_job_goes_on_with_its_chat(
     room.until("the round", is_in(CrewWorkPhase::Round)).await;
     let job = room.ends_well().await;
     assert_eq!(job.rounds, 1);
+}
+
+/// The limit was of the AI that the member had before.
+#[tokio::test]
+async fn a_member_with_another_ai_does_not_wait_for_the_limit_of_the_old_one() {
+    let host = host(&["ana"], None);
+    let (turns, mut ends) = holds(2);
+    let (old, new) = (group_chat_of("ana"), "ana-on-another-ai");
+    let chats = vec![chat_of("ana"), old.clone(), new.to_string()];
+    let acp = &host.acp;
+    acp.install_scripted_agent_with_chats(agent_of("ana"), chats, turns);
+    let first = host.send("All three, please", &[]).remove(0);
+    host.runs(&first).await;
+    host.set_paused("ana", true);
+    host.reports(&old, by_words(), 1, Wish::GoOn);
+    release(&mut ends);
+    let heard = |job: &Work| job.ended_turn.is_some();
+    let job = host.until_job("ana", "the end of the answer", heard).await;
+    let at = now_ms() + 60 * 60 * 1000;
+    let limit = TurnEnd::AiLimit { until: Some(at) };
+    host.engine.work_hears(&job.id, limit).unwrap();
+    assert!(waits_until(at)(&host.job("ana")));
+
+    host.crew.chat_in_group("ana", GROUP, new);
+    host.set_paused("ana", false);
+    host.in_round("ana", 1).await;
 }
