@@ -46,6 +46,30 @@ class TranscriptFoldTest : PlatformTest() {
     private fun fold(vararg frames: String): TranscriptModel =
         TranscriptFold.applyAll(empty(), frames.map(Fixtures::at))
 
+    /** ACP `image` block in an agent's `message_chunk`, the frame of [Fixtures.MESSAGE_CHUNK] with another content. */
+    private val pictureChunk =
+        """{"sid":"sess-b9ac9edb","seq":11,"type":"message_chunk","payload":{"agentId":"${Fixtures.AGENT}","sessionId":"${Fixtures.CHAT}","role":"agent","content":{"type":"image","data":"iVBORw0KGgo=","mimeType":"image/png"}}}"""
+
+    @Test
+    fun `a picture in an answer stays with the answer`() {
+        val model = fold(Fixtures.USER_PROMPT, Fixtures.MESSAGE_CHUNK, pictureChunk)
+        val answer = model.items.last() as TranscriptItem.AssistantText
+        assertEquals("chunk-1 t=0s", answer.text)
+        assertEquals(listOf(SentAttachment.Image("Image", SentMedia.bytes("image/png", "iVBORw0KGgo="))), answer.attachments)
+    }
+
+    @Test
+    fun `an answer that only links a picture is read again with it`() {
+        val link = ContentBlock.ResourceLink(uri = "file:///w/plan.png", name = "plan.png")
+        val payload = MaterializedSessionPayload(
+            metadata = SessionPayloadMetadata(id = chat, messageCount = 1, lastSeq = 3),
+            messages = listOf(MaterializedChatMessage("m1", ChunkRole.Agent, listOf(link), false, timestamp = 1_000, seq = 3)),
+        )
+        val answer = TranscriptFold.fromHistory(chat, payload).items.single() as TranscriptItem.AssistantText
+        assertEquals("", answer.text)
+        assertEquals(listOf(SentAttachment.Image("plan.png", SentMedia.url("file:///w/plan.png"))), answer.attachments)
+    }
+
     @Test
     fun `a recorded turn folds to one prompt turn with text plan and tool card`() {
         val model = fold(

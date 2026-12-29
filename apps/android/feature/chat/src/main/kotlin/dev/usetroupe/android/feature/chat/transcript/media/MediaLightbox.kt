@@ -80,7 +80,6 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.rememberMenuMotion
 import dev.usetroupe.android.core.design.sheet.coversPage
-import dev.usetroupe.android.feature.chat.transcript.markdown.MediaAltChip
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -202,7 +201,7 @@ fun MediaLightbox(
                     pageSpacing = 16.dp,
                     userScrollEnabled = !zoomed,
                 ) { page ->
-                    LightboxPage(items[page], zooms[page], reduced, scope)
+                    LightboxPage(items[page], zooms[page], reduced, scope, current = page == current, start = page == startIndex)
                 }
             }
             if (items.size > 1) {
@@ -237,7 +236,7 @@ private fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit, mod
 }
 
 @Composable
-private fun LightboxPage(item: ReplyMediaItem, zoom: ZoomState, reduced: Boolean, scope: CoroutineScope) {
+private fun LightboxPage(item: ReplyMediaItem, zoom: ZoomState, reduced: Boolean, scope: CoroutineScope, current: Boolean, start: Boolean) {
     val label = item.alt.ifEmpty { if (item.kind == ReplyMediaKind.Video) "video" else "image" }
     Box(
         Modifier
@@ -277,7 +276,7 @@ private fun LightboxPage(item: ReplyMediaItem, zoom: ZoomState, reduced: Boolean
             },
             contentAlignment = Alignment.Center,
         ) {
-            if (item.kind == ReplyMediaKind.Video) VideoPage(item) else ImagePage(item)
+            if (item.kind == ReplyMediaKind.Video) VideoPage(item, current, start) else ImagePage(item)
         }
     }
 }
@@ -321,17 +320,8 @@ private fun ImagePage(item: ReplyMediaItem) {
     if (bitmap != null) {
         Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
     } else {
-        MediaAltChip(item.alt)
+        (full as? MediaImageState.Failed)?.let { MediaFailedChip(item.name, it.why) }
     }
-}
-
-@Composable
-private fun VideoPage(item: ReplyMediaItem) {
-    val poster = rememberVideoInfo(item.url)?.poster
-    if (poster != null) {
-        Image(poster, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-    }
-    PlayDisc()
 }
 
 /** `.lbx .str`: 46dp thumbnails 6dp apart, the rest at half opacity, the current one ringed. */

@@ -167,11 +167,11 @@ private suspend fun CoroutineScope.onChatNav(app: NavScope, nav: ChatNav) {
         is ChatNav.OpenDiff -> app.nav.editTab(Tab.Chats) { BackStack.openDiff(it, ChatsRoute.Diff(nav.chatId, nav.path, nav.subagentId)) }
         is ChatNav.OpenFile -> app.nav.pushOn(Tab.Chats, FilesRoute.FileView(nav.path, nav.line))
         is ChatNav.SaveMedia -> launch {
-            val saved = saveMedia(app.context, nav.item)
+            val saved = saveMedia(app.context, nav.item, app.vms.chat.mediaLoader)
             Toast.makeText(app.context, if (saved) "Saved to your device" else "Couldn't save this file", Toast.LENGTH_SHORT).show()
         }
         is ChatNav.ShareMedia -> launch {
-            if (!shareMedia(app.context, nav.item)) Toast.makeText(app.context, "Couldn't share this file", Toast.LENGTH_SHORT).show()
+            if (!shareMedia(app.context, nav.item, app.vms.chat.mediaLoader)) Toast.makeText(app.context, "Couldn't share this file", Toast.LENGTH_SHORT).show()
         }
         ChatNav.OpenGit -> app.vms.shell.openGit()
         ChatNav.Agents -> app.nav.push(SettingsRoute.Agents)
